@@ -1,0 +1,11 @@
+Well-formed wrong image control of requalified-dependent-friend-right (WP-232 FR1 R4(a)):
+A global `template <class U> constexpr int fsp(U u) { return 0; }` coexists with
+`legacy::fsp`. Pre befriends `legacy::fsp` (via unqualified lookup inside `legacy`).
+Post moves `legacy::fsp` to `acme::fsp` while `legacy::FS` stays, leaving
+`friend constexpr int fsp<>(FS);` unqualified.
+Both pre and post compile cleanly under `clang++-19 -std=c++20` (well-formed, NOT
+`not_parsed`), yet post is WRONG: unqualified lookup inside `legacy` now binds
+`fsp<>` to global `::fsp` instead of `acme::fsp` (granting friendship to the wrong
+template). Because `FriendForm.qualifier` is `None` on both sides, any digest that
+compared only qualifiers would falsely accept this wrong image; `slip verify` rejects
+it on `states mismatch` via `FriendForm.{entity, found}`.

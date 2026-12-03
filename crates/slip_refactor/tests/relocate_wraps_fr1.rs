@@ -118,7 +118,7 @@ const A_VARIANTS: &[Variant] = &[
     Variant {
         class: "A",
         name: "a5-ro-inline-macro-nested-opening",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("dep/cfg.h", "#pragma once\n#define INL inline\n"),
             (
@@ -363,17 +363,39 @@ fn class_b_runs_come_from_the_fold() {
     }
 }
 
-/// `zz_f2` exactly: `MAYBE` (a stayer under `-DA`) stays in `legacy` in one run
-/// with `s1` and `s3`, which the fold computed over both observers.
+/// `zz_f2`: with WP-193 K3 (I-b, `kiln/token-uses`), renaming through an owned macro
+/// (`BEGIN_NS`) refuses `macro_body` (with RA withholding any wrap); the same two-view
+/// `MAYBE` shape in a plain opening wraps `s1`, `MAYBE`, and `s3` in one run from the fold.
 #[test]
 fn f2_owned_macro_block_wraps_one_run_from_the_fold() {
+    const PLAIN_FILES: &[(&str, &str)] = &[
+        (
+            "h.h",
+            "#pragma once\n#ifdef A\n#define MAYBE inline int s2() { return 2; }\n#else\n#define MAYBE\n#endif\nnamespace legacy {\ninline int s1() { return 1; }\nMAYBE\ninline int s3() { return 3; }\ninline int m() { return 0; }\n}\n",
+        ),
+        ("a.cpp", "#include \"h.h\"\n"),
+        ("b.cpp", "#include \"h.h\"\n"),
+    ];
     let v = &B_VARIANTS[0];
     let r = run("fr1-f2-exact", v.policy, v.files, v.views);
-    let p = post(&r, "h.h");
-    assert!(!p.contains("} namespace acme {\nMAYBE\n"), "{p}");
+    assert_eq!(r.edit_set.as_ref().map(|e| e.state), Some(SetState::Refused), "{}", r.summary());
     assert!(
-        p.contains("BEGIN_NS\n} namespace legacy {\ninline int s1() { return 1; }\nMAYBE\ninline int s3() { return 3; }\n} namespace acme {\nEND_NS\n"),
-        "{p}"
+        r.rendered_refusals.iter().any(|s| s.contains("refuse(macro_body)")),
+        "{:?}",
+        r.rendered_refusals
+    );
+    assert_eq!(post(&r, "h.h"), v.files[0].1, "RA: refused owned-macro root emits no wrap");
+
+    // Non-macro two-view control: `MAYBE` (stayer under `-DA`) stays in `legacy` in one run
+    // with `s1` and `s3`, which the fold computed over both observers.
+    let r2 = run("fr1-f2-plain-two-views", v.policy, PLAIN_FILES, v.views);
+    let p2 = post(&r2, "h.h");
+    assert!(!p2.contains("} namespace acme {\nMAYBE\n"), "{p2}");
+    assert!(
+        p2.contains(
+            "namespace legacy {\ninline int s1() { return 1; }\nMAYBE\ninline int s3() { return 3; }\n} namespace acme {\ninline int m() { return 0; }\n}\n"
+        ),
+        "{p2}"
     );
 }
 
@@ -454,7 +476,7 @@ const C_VARIANTS: &[Variant] = &[
         views: None,
         include: &["a.cpp", "b.cpp"],
         checks: &[f("legacy::s()", "s"), f("legacy::m()", "m")],
-        first: &["refuse(conditional_split) b.cpp:4:1 pin legacy::m()"],
+        first: &["refuse(macro_body) a.cpp:2:1 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // The same where the movers of the renaming expansions are in two other TUs.
@@ -482,7 +504,7 @@ const C_VARIANTS: &[Variant] = &[
             f("legacy::m3()", "m3"),
             f("legacy::s3()", "s3"),
         ],
-        first: &["refuse(conditional_split) b.cpp:4:1 pin legacy::m(), legacy::m3()"],
+        first: &["refuse(macro_body) a.cpp:2:1 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // Ruling 3 in the fold: an inexact owned macro with one expansion of movers
@@ -765,7 +787,7 @@ const D_VARIANTS: &[Variant] = &[
     Variant {
         class: "D",
         name: "d12-owned-macro-header-through-a-separator-macro",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -788,18 +810,36 @@ fn class_d_wraps_write_only_the_sources_bytes() {
     }
 }
 
-/// N3 exactly: the respelled owned-macro header keeps `inline` in both halves.
+/// N3: with WP-193 K3 (I-b, `kiln/token-uses`), an owned-macro `inline namespace legacy {`
+/// refuses `macro_body` (with RA emitting no edits); the plain `inline namespace legacy {`
+/// form copies `inline` into both wrap halves.
 #[test]
 fn owned_macro_inline_header_respelled_with_inline() {
+    const PLAIN_INLINE: &[(&str, &str)] = &[
+        (
+            "a.h",
+            "#pragma once\ninline namespace legacy {\ninline int m() { return 1; }\ninline int s() { return 2; }\ninline int m2() { return 3; }\n}\n",
+        ),
+        ("a.cpp", "#include \"a.h\"\n"),
+    ];
     let v = &D_VARIANTS[3];
     let r = run("fr1-n3-exact", v.policy, v.files, v.views);
-    assert_eq!(r.edit_set.as_ref().map(|e| e.state), Some(SetState::Accepted), "{}", r.summary());
-    let p = post(&r, "a.h");
+    assert_eq!(r.edit_set.as_ref().map(|e| e.state), Some(SetState::Refused), "{}", r.summary());
     assert!(
-        p.contains(
+        r.rendered_refusals.iter().any(|s| s.contains("refuse(macro_body)")),
+        "{:?}",
+        r.rendered_refusals
+    );
+    assert_eq!(post(&r, "a.h"), v.files[0].1, "RA: refused root emits no wrap");
+
+    let r2 = run("fr1-n3-plain-inline", v.policy, PLAIN_INLINE, None);
+    assert_eq!(r2.edit_set.as_ref().map(|e| e.state), Some(SetState::Accepted), "{}", r2.summary());
+    let p2 = post(&r2, "a.h");
+    assert!(
+        p2.contains(
             "inline int m() { return 1; }\n} inline namespace legacy {\ninline int s() { return 2; }\n} inline namespace acme {\ninline int m2()"
         ),
-        "{p}"
+        "{p2}"
     );
 }
 
@@ -835,7 +875,7 @@ const F6_VARIANTS: &[Variant] = &[
     Variant {
         class: "F6",
         name: "f6a-inline-owned-stays",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -850,7 +890,7 @@ const F6_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // The `inline` opening in a read-only file.
@@ -872,7 +912,7 @@ const F6_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // The `inline` opening in a dependency the migration owns none of (another
@@ -902,7 +942,7 @@ const F6_VARIANTS: &[Variant] = &[
     Variant {
         class: "F6",
         name: "f6d-nested-two-levels",
-        policy: "stay legacy::a::v1::s()\n",
+        policy: "stay legacy::a::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -924,7 +964,7 @@ const F6_VARIANTS: &[Variant] = &[
     Variant {
         class: "F6",
         name: "f6e-inline-moves-plain-stays",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -939,14 +979,14 @@ const F6_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) a.h:2:20 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) a.h:2:20 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // The `inline` opening after the plain one: ill-formed C++ before Slip runs.
     Variant {
         class: "F6",
         name: "f6f-inline-after-plain",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -968,7 +1008,7 @@ const F6_VARIANTS: &[Variant] = &[
     Variant {
         class: "F6",
         name: "f6g-inline-in-one-view",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -984,7 +1024,8 @@ const F6_VARIANTS: &[Variant] = &[
         views: Some(&[("a.cpp", &["-DA"]), ("b.cpp", &[])]),
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "v1::s"), f("legacy::v1::m()", "v1::m")],
-        first: &["refuse(inline_mismatch)"],
+        // WP-193 K3 reading guard catches the inline-flag disagreement across views at the fold.
+        first: &["refuse(include_split) b.h:3:1 pin legacy::m()"],
         pre_ill_formed: false,
     },
 ];

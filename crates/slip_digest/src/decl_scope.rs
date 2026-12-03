@@ -428,7 +428,7 @@ fn write_keys_sorted(w: &mut Walk<'_>, s: &mut Stream, ds: &[DeclId]) {
 /// (§11.9), defined only on use, every declaration counts but a
 /// definition that is not the first declaration: the use made it, and
 /// the row does not move with a use (`demand/_/lexical-ctx-*`).
-fn lexical(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
+pub(crate) fn lexical(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let ast = w.ast;
     let first = ast.first(d);
     let definition = crate::units::defining_decl(w, first);
@@ -480,9 +480,10 @@ fn lexical(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         if written != semantic_scope(w, x) {
             let mut one = Stream::new();
             // WP-209 (`spec/digest.md` §3.4): when the lexical scope is a
-            // namespace, write it in the same view (mapped or unmapped) as
-            // the entity's semantic parent chain rather than the namespace's
-            // own view.
+            // namespace (outside probe writing and numbering mode), write it
+            // in the same view (mapped or unmapped) as the entity's semantic
+            // parent chain (or §3.4's C-linkage membership view) rather than
+            // the namespace's own view.
             match written {
                 Some(scope)
                     if ast.decls.get(scope).kind() == DeclKind::Namespace
@@ -493,7 +494,12 @@ fn lexical(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
                     if let Some((view, cause)) = w.key_namespace_view(x) {
                         w.write_ns_in_view(&mut one, scope, view, cause);
                     } else {
+                        debug_assert!(
+                            false,
+                            "lexical_ctx: namespace scope {scope:?} has no key_namespace_view for {x:?}"
+                        );
                         w.write_ref(&mut one, scope);
+                        one.indeterminate(Cause::Unaccounted("lexical-ctx/no-view"));
                     }
                 }
                 _ => w.write_ref_opt(&mut one, written),

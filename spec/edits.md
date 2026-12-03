@@ -517,8 +517,12 @@ Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4
         | directive = 10 | instantiated = 11 | rebuilt = 13 | captured_at_instance = 14
         | unsupported_role = 15 | outcome_only = 16
         | include_split = 24 | nested_opening = 25 | unkeyed_unit = 26
+        | inline_mismatch = 27 | to_ambiguous = 28 | inline_unknown = 29
+        | stay_not_honoured = 31
         | mixed_expansion = 32 | mixed_declaration = 33 | conditional_split = 34
-        | inline_reopening = 35 | inline_mismatch = 36 | linkage_block = 37
+        | inline_reopening = 35 | linkage_block = 37
+          30 is reserved (content_key_split, WP-232 fix rounds 1-2), never reused;
+          36 is unused (inline_mismatch landed at 27 in WP-193 fix round 2)
 
 MacroSite := name_start: uv          offset, in the claim's file, of the name token of the outermost
                                       macro invocation the bytes are an argument of or were produced by
@@ -555,9 +559,34 @@ read under disagreeing views (`09-namespace-migration.md` §5.3).
 written onto an `inline` or attributed namespace opening (`inline
 namespace a::b` and `namespace [[attr]] a::b` are ill-formed in C++).
 `unkeyed_unit` = 26 (WP-193 / WP-175 FR10): a namespace opening holds a
-unit under `from` with no unit key (`09-namespace-migration.md` §5.3). All
-were added without a change of shard format version, as `instantiated`,
-`rebuilt` and `captured_at_instance` were.
+unit under `from` with no unit key (`09-namespace-migration.md` §5.3).
+`inline_mismatch` = 27 (WP-193 fix round 2): the root opening being renamed
+and a declaration of the destination namespace that some observer sees
+disagree on `inline` (§5.3 of `09`, the root form); from WP-193 fix round 3
+also an opening written without `inline` of an inline root, and from fix
+round 4 an opening written `inline` of a root that has a declaration not
+written `inline` (`migrate.md` §9). `to_ambiguous` = 28 (WP-193 fix round 4):
+renaming the opening declares a prefix of the destination in a scope where
+its name would also be found as another declaration, or would hide one
+(`migrate.md` §4.6); from WP-193 package K1 also any declaration, dependent
+name or macro definition bearing a component the rename writes.
+`inline_unknown` = 29 (WP-193 package K1): an opening of an inline namespace
+being renamed that is not its first declaration; no Kiln record tells whether
+it is written `inline` (cause `kiln/written-inline`, until Kiln WP-3850), so it
+refuses (`migrate.md` §9). 30 (`content_key_split`) is retired and
+reserved: WP-232's fix rounds 1 and 2 refused a content-key collision with it;
+design 232r §5.5 makes every such collision a fold error
+(`FoldError::ContentKeySplit`, `migrate.md` §2.2), so it is no longer emitted,
+and the number is not reused. A reader rejects reason 30 as a bad reason (the shard is
+malformed), as it does any unlisted reason. `stay_not_honoured` = 31 (WP-252):
+a root opening the plan would rename holds a stayer that no stayer run covers,
+so renaming it would move what must stay (rule H-F, `migrate.md` §4.4); the
+fold refuses the root with its subtree movers as the pins. (Design 195-Ka
+named 30, which is reserved.) From package K1 `inline_mismatch` compares entity
+flags only, and `nested_opening` is no longer produced (a `--to` tail of more
+than one component is refused at the rule, `to_tail`). All were added without
+a change of shard format version, as `instantiated`, `rebuilt` and
+`captured_at_instance` were.
 
 **Pieces** are those of `api.md` §7.1, and mean what it says:
 
@@ -829,7 +858,11 @@ An `after` insertion bound to a
   votes per `09` §9.2–§9.3); `unresolved` claims have tiers 0 and 1 only;
   their range is a token's file range (§2.3).
 - A `refuse` claim's range is where a person must look: for `macro_body`
-  the token's bytes in the macro definition; for `not_owned`,
+  the token's bytes in the macro definition (but a block refusal of
+  `migrate`, which the fold records on the block's root opening, is at the
+  opening's first token, or at the outermost invocation when a macro writes
+  that token: `namespace NSNAME {` with `#define NSNAME legacy` refuses at
+  `namespace`; `spec/migrate.md` §4.4, `09` §11.2); for `not_owned`,
   `rebuilt` and `not_plain` the range Kiln gave for the name (§2.2), in whatever file
   it is; for every other reason the name token of the outermost
   invocation, or `[0, 0)` of the main file if there is none. It is also
@@ -1406,9 +1439,10 @@ the store by `slip_cli` and over a vector by tests.
 Kind `EDTS`, version 3 or 4, deterministic. One required section `set`
 (id 1), and two optional critical sections: `insertions` (id 2, WP-174;
 omitted when empty so edit sets without insertions keep their exact
-bytes and content ids) and `pins` (id 3, WP-193, `migrate.md` §8; omitted
-when empty so edit sets without pin sets keep their exact bytes and
-content ids). The **edit set id** is the container's content id.
+bytes and content ids) and `pins` (id 3, WP-193, `migrate.md` §8: the pin
+sets of the site refusals of a namespace migration's `refuse` claims and,
+from WP-193 fix round 4, of its `contested` sites; omitted when empty so
+edit sets without pin sets keep their exact bytes and content ids). The **edit set id** is the container's content id.
 
 ```
 EditSet := scheme:     uv                    1
@@ -1575,7 +1609,7 @@ row's rules and messages).
 | `instances` strictly ascending by `instance`; each place the range of an edit or of a refusal of a site; an instance's `subjects` strictly ascending; `first` as above | that record, its `subjects`, its `first` | `sections.set.instances[i]`, `….instance.subjects`, `….first` |
 | `unresolved_reasons` (version 4): non-empty in version 4 (absent in version 3); strictly ascending by `(place, reason, text)`; each `place` in `unresolved`; `reason` is `outcome_only`; `first` as above | the list, that record, its `reason`, its `first` | `sections.set.unresolved_reasons`, `…[i]`, `…[i].reason`, `…[i].first` |
 | `insertions` (section 2, WP-174): non-empty when present (omitted only when all five lists are empty); `edits` and `groups` empty when `state = refused`; `edits` strictly ascending by `(file, at, side, rank)`, valid `at`, `token`, non-empty valid `pieces`, tier 0 only (no macro), non-empty strictly ascending `subjects`, `notes`, `observers >= 1`, `votes >= observers`, `first`; `groups` valid mixed/insertion groups disjoint from `set.groups`; `kept` and `unresolved` strictly ascending valid `InsertSite`s; `refusals` strictly ascending by `(cause, file, at, side, rank, subject)` with site causes, valid `reason` (not `none` and not `outcome_only` iff `site_refused`), `display`, `other`/`other_insert` (mutually exclusive) and `first`. Files named by section 2 satisfy row 12; copies in `insertions.edits` participate in row 7; an accepted set needs at least one `set.edits` or `insertions.edits` entry and a refused set needs at least one `set.refusals` or `insertions.refusals` entry | that record or field | `sections.insertions.*` |
-| `pins` (section 3, WP-193, `migrate.md` §8.2): non-empty when present (omitted when empty); each `site` within `set.files`; entries strictly ascending by `site`; each entry's `pins` strictly ascending and every pin key present in `set.subjects`; every `site` names a site refusal in `set.refusals` (`file` present) or `insertions.refusals` | that record or field | `sections.pins`, `sections.pins[i]`, `….site`, `….pins[j]` |
+| `pins` (section 3, WP-193, `migrate.md` §8.2): non-empty when present (omitted when empty); each `site` within `set.files`; entries strictly ascending by `site`; each entry's `pins` strictly ascending and every pin key present in `set.subjects`; each entry's `reasons` strictly ascending, never `none` or `outcome_only`, empty exactly when the site's refusal has cause `contested` (WP-193 fix round 4: a `contested` site of a namespace migration pins the rejected claim's subjects); every `site` names a site refusal in `set.refusals` (`file` present) or `insertions.refusals` | that record or field | `sections.pins`, `sections.pins[i]`, `….site`, `….pins[j]` |
 
 Not checked by the format: the order of `unparsed` and of a `first`
 list (plan order, which needs the plan), the values of `observers` and
@@ -3474,8 +3508,11 @@ report <severity>: [<path>:<line>:<column>: ]<message> (<n> observer(s), first <
 failed run <kind>: <message> (<n> observer(s), first <main file>)
 finding <kind> <name>: <n> observer(s), first <main file>[: <path>:<line>:<column>]
 ownership pending <causes> at <path>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    the lines of verify.md §9.4 (section 44, WP-180 fix round 4), after the ownership lines of verify.md §9.6; each makes the result not verified
-note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; not refused, limit (iii))    informational (section 47, WP-180 limit (iii) option (c)); omitted when 0
-note: cmdline skipped group at <path>:<line>:<column> (<macros, ", ">) in <n> observer(s) (first <main file>)    at most 100, then `note: cmdline skipped group: <n> more (see the report)`
+note: verify.ownership.predefine_skipped_includes <groups> (predefine skipped read-only group holding an inclusion; another standard, compiler, target or flag set may enter it, and a -D may have decided it through a skipped definition (L1); not refused, a lower bound until Kiln WP-3865, limit (iii))    verify.md §9.4, WP-216 round 4, ledger row 86; omitted when 0
+note: verify.ownership.cmdline_once_guard_skips <skips> (guard or once skip of a read-only file decided by a command-line macro or forced include; another build's flags may enter the file; not refused, limit (iii))    verify.md §9.4, WP-247 fix round 1; omitted when 0
+note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; indeterminate where it holds an inclusion, limit (iii))    section 47, WP-180 limit (iii) option (c); each such group that holds a skipped inclusion is also a `kiln/skipped-include-rows` cause (WP-216); omitted when 0
+note: cmdline skipped by macro[ (top 20 of <n>)]: <name>=<groups>, …    top 20 root macros by groups descending, macro name ascending on ties (N-g1); `(top 20 of <n>)` shown only when more than 20 distinct root macros occur
+note: cmdline skipped group at <path>:<line>:<column> (<macros, ", ">) in <n> observer(s) (first <main file>)    at most 100, then `note: cmdline skipped group: <n> more (see the report)` (the JSON report holds every site; SF-F2)
 stale <display>: still declared under its old name in <main file>
 spelling <why>: <path>:<line>:<column>: meant <key, first 16 digits>[, found <name>] (<n> observer(s))
 exempt <key, first 16 digits> <reason>: <path>:<line>:<column>[ (not in force)]
@@ -3543,6 +3580,54 @@ not the result's verdict: status 1 never means that something was
 written, and a result written under the options that permit it exits 0
 (its state is the `state` line). `map`'s status is `parse`'s (`exec.md` §8.5), with a failed
 run counted like a shard that is not `ok`; `reduce` runs after either.
+
+**Standard error on write/patch refusal** (`N-E2`, `N-F4`, `N-F5`, `N-g3`).
+When `rename` or `apply` refuses `--write` or `--patch` because the result's
+state does not permit it with the options given, it prints to standard
+error:
+
+```
+slip: result <result id>: its state `<State>` (<causes, ", ">) does not permit `<--write|--patch>` with the options given; nothing was written
+```
+
+or, when `<causes>` is empty, without the parenthesised list:
+
+```
+slip: result <result id>: its state `<State>` does not permit `<--write|--patch>` with the options given; nothing was written
+```
+
+where `<causes>` lists every concrete count or reason that blocked the
+action:
+
+- for `not_verified`: any non-zero among `mismatch <n>`, `not_parsed <n>`,
+  `stale <n>`, `spellings failed <n>`, and `tokens failed <n>`, plus:
+  - in `rename` (which has the verify run's in-memory `Report`), any
+    non-zero among `ownership conflicts <n>`, `ownership unkeyable <n>`,
+    and `ownership pending <n>`;
+  - in `apply` (which has no in-memory `Report`), `ownership pending <n>`
+    when non-zero — counted by reading section 44 only from the **latest
+    verify run of the round** (`store.latest_run_of_round`) among its
+    accepted `ok` verify shards matching the result's
+    `(declared, overlay, round)` binding — and otherwise `ownership check`
+    when no other cause applied (`apply` does not print
+    `ownership conflicts <n>` or `ownership unkeyable <n>`);
+- for `incomplete`: any non-zero among `unverifiable <n>`,
+  `never_parsed <n>`, `failed <n>`, `unparsed <n>` (unless
+  `--allow-unparsed`), `failed_runs <n>`, or `verify incomplete` when the
+  verify phase did not finish;
+- for `verified_with_residue`: `residue <n>` (non-mention entries, unless
+  `--allow-residue`), `partial selection` (unless `--allow-partial`), and
+  `error_reports <n>` (unless `--allow-errors`);
+- for `verified`: `partial selection` (unless `--allow-partial`) and
+  `error_reports <n>` (unless `--allow-errors`);
+- for `refused`: `edit set refused`.
+
+When the state permits the action but the tree or patch write itself is
+refused (§7.2, §7.3), standard error carries:
+
+```
+slip: refused <name>: <detail>; nothing was written
+```
 
 ### 10.6 The transform run record
 

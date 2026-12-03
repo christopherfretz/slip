@@ -9,6 +9,9 @@ pub mod wraps_driver;
 #[path = "../../../slip_kiln/tests/common/work_root.rs"]
 pub mod work_root;
 
+pub mod verify_cli;
+pub mod verify_cli_part2;
+
 use std::path::PathBuf;
 
 /// The directory under which a test makes its trees: under

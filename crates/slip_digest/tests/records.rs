@@ -53,7 +53,7 @@ fn with_input<R: Send>(
 /// `all` under the same rules.
 fn snippet(source: &str, rules: &RuleTable) -> (Vec<Record>, Output) {
     let ((recs, out), errors) = with_input(&[("main.cpp", source)], "c++20", &[], |input| {
-        let recs = records(input, rules, slip_digest::ReadOnly::NO_FILE, &[], &[]);
+        let recs = records(input, rules, slip_digest::ReadOnly::NO_FILE, &[], &[], &[]);
         let out = slip_digest::digest(
             input,
             &Options {
@@ -61,6 +61,7 @@ fn snippet(source: &str, rules: &RuleTable) -> (Vec<Record>, Output) {
                 read_only: slip_digest::ReadOnly::NO_FILE,
                 existing: &[],
                 existing_local: &[],
+                existing_openings: &[],
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
@@ -134,6 +135,18 @@ fn check(recs: &[Record], out: &Output) -> Result<(), String> {
             .any(|g| g.units.iter().flatten().any(|u| u.key == r.id && (u.flags & 1) == flag));
         if !unit {
             return Err(format!("no unit of {} in class {:?} with flag {flag}", r.name, r.class));
+        }
+        // A part unit (`resolved`, `default_argument`, `operands`) is a derived unit
+        // whatever its owner is (`spec/digest.md` §2.2), with no designator and its key
+        // for unit id (review of P-b, F3: so `slip units --name` lists none, as the
+        // fold binds none).
+        if matches!(r.kind, KeyKind::Resolved | KeyKind::DefaultArgument | KeyKind::Operands)
+            && (r.class != GroupClass::Derived
+                || r.designator.is_some()
+                || r.tu_local
+                || r.unit_id != Some(r.id))
+        {
+            return Err(format!("the part unit {} is not derived, or named: {r:?}", r.name));
         }
     }
     Ok(())
@@ -268,7 +281,7 @@ fn wp144_record_local_and_files() {
     ];
     let ((recs, out), errors) = with_input(&files, "c++20", &[], |input| {
         let rules = RuleTable::empty();
-        let recs = records(input, &rules, slip_digest::ReadOnly::NO_FILE, &[], &[]);
+        let recs = records(input, &rules, slip_digest::ReadOnly::NO_FILE, &[], &[], &[]);
         let out = slip_digest::digest(
             input,
             &Options {
@@ -276,6 +289,7 @@ fn wp144_record_local_and_files() {
                 read_only: slip_digest::ReadOnly::NO_FILE,
                 existing: &[],
                 existing_local: &[],
+                existing_openings: &[],
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
@@ -312,6 +326,185 @@ fn wp144_record_local_and_files() {
     let macro_fn = named(&recs, "acme::macro_fn()");
     assert!(macro_fn.local, "{macro_fn:?}");
     assert_eq!(macro_fn.files, vec![b"main.cpp".to_vec()]);
+}
+
+/// The records (no rules) of `files`, the first the main file, under subject paths
+/// `/s/<name>` (absolute, canonical, as a run's are), and `Keys::unit_id` of every
+/// declaration that has a key, by its `KeyId`.
+fn records_and_unit_ids(
+    files: &[(&str, &str)],
+) -> (Vec<Record>, std::collections::BTreeMap<Digest, Digest>) {
+    let snippet =
+        slip_kiln::snippet::Snippet { files, main: files[0].0, include: &[""], std: "c++20" };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
+    let ((recs, ids), errors) = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+        // Subject paths that are file paths (absolute, canonical), as a run's are.
+        let paths: Vec<Vec<u8>> = p
+            .sm
+            .file_ids()
+            .map(|f| match p.path(f) {
+                Some(s) if !s.is_empty() && !s.starts_with('<') => format!("/s/{s}").into_bytes(),
+                Some(s) => s.as_bytes().to_vec(),
+                None => Vec::new(),
+            })
+            .collect();
+        let (ast, sm) = (p.ast, p.sm);
+        let r = common::on_walk_stack(|| {
+            let path = |f: slip_kiln::kiln::source::FileId| {
+                paths.get(f.index()).cloned().unwrap_or_default()
+            };
+            let input = Input { ast, sm, subject_path: &path, inclusions: None };
+            let recs =
+                records(&input, &RuleTable::empty(), slip_digest::ReadOnly::NO_FILE, &[], &[], &[]);
+            // `Keys::unit_id` of every declaration that has a key, by its `KeyId`.
+            let mut keys = slip_digest::query::Keys::new(&input);
+            let mut ids = std::collections::BTreeMap::new();
+            for d in ast.decls.ids() {
+                if let (Ok(k), Ok(u)) = (keys.key_id(d), keys.unit_id(d)) {
+                    ids.insert(k, u);
+                }
+            }
+            (recs, ids)
+        });
+        (r, p.errors)
+    })
+    .expect("parses");
+    assert_eq!(errors, 0, "{files:?}");
+    (recs.expect("records"), ids)
+}
+
+// Review of P-b, finding 1 (bug class: a target bound by something other than the one
+// structured unit-id source): `Record::unit_id` is `query::unit_id_of`'s, the function
+// `Keys::unit_id` (the fold's unit keys) calls; for a TU-local unit it hashes the file of
+// its first declaration in the TU (Kiln's order), whatever other files redeclare it:
+// - `sf` declared in the header and defined here: the header's;
+// - `sp` declared here before the header redeclares it: this file's;
+// - `using dep2::ud;` in an unnamed namespace (no linkage of its own): TU-local, so not
+//   its `KeyId` (mutant X3, linkage only, makes it its `KeyId`);
+// - `mk`, written by a macro defined in the header: the file of the expansion;
+// - a program-wide unit: its `KeyId`; a part unit (`dfl`'s default argument): its key's.
+// Every record's id equals `Keys::unit_id` of its entity.
+#[test]
+fn unit_id_one_function() {
+    let files = [
+        (
+            "main.cpp",
+            "namespace legacy { static int sp(); }\n\
+             #include \"h.h\"\n\
+             namespace legacy {\n\
+               static int sf() { return 3; }\n\
+               static int sp() { return 5; }\n\
+               MK(mk)\n\
+               int dfl(int v) { return v; }\n\
+             }\n\
+             int u() { return legacy::sf() + legacy::sp() + legacy::ud(1.5) + legacy::mk() + legacy::dfl()\n\
+               + legacy::tdf(1) + legacy::op(1); }\n",
+        ),
+        (
+            "h.h",
+            "#define MK(n) static int n() { return 1; }\n\
+             namespace dep2 { inline int ud(double) { return 1; } }\n\
+             namespace legacy {\n\
+               static int sf();\n\
+               static int sp();\n\
+               namespace { using dep2::ud; }\n\
+               int dfl(int = 1);\n\
+               template <class T> int tdf(T, int d = sizeof(T)) { return d; }\n\
+               inline int m() { return 2; }\n\
+               inline int op(decltype(m()) x) { return x; }\n\
+             }\n",
+        ),
+    ];
+    let (recs, ids) = records_and_unit_ids(&files);
+    let local = |k: &Digest, f: &str| slip_model::migrate::local_unit_key(k, f.as_bytes());
+    let sf = named(&recs, "legacy::sf()");
+    assert_eq!((sf.tu_local, sf.unit_id), (true, Some(local(&sf.id, "/s/h.h"))), "{sf:?}");
+    assert_eq!(sf.unit_file.as_deref(), Some(&b"/s/h.h"[..]));
+    let sp = named(&recs, "legacy::sp()");
+    assert_eq!(sp.unit_id, Some(local(&sp.id, "/s/main.cpp")), "{sp:?}");
+    let ud = recs.iter().find(|r| r.kind == KeyKind::UsingDeclaration).expect("ud");
+    assert!(ud.tu_local, "{ud:?}");
+    assert_eq!(ud.unit_id, Some(local(&ud.id, "/s/h.h")), "{ud:?}");
+    let mk = named(&recs, "legacy::mk()");
+    assert_eq!(mk.unit_id, Some(local(&mk.id, "/s/main.cpp")), "{mk:?}");
+    let dfl = named(&recs, "legacy::dfl(int)");
+    assert_eq!((dfl.tu_local, dfl.unit_id), (false, Some(dfl.id)), "{dfl:?}");
+    // Part units (`tdf<int>`'s instantiated default argument, `op`'s operand unit): derived,
+    // no designator, their key for unit id (`check`).
+    for kind in [KeyKind::DefaultArgument, KeyKind::Operands] {
+        assert!(recs.iter().any(|r| r.kind == kind), "no {kind:?} part: {recs:#?}");
+    }
+    let part = |r: &Record| {
+        matches!(r.kind, KeyKind::Resolved | KeyKind::DefaultArgument | KeyKind::Operands)
+    };
+    for r in recs.iter().filter(|r| part(r)) {
+        assert_eq!(
+            (r.class, r.tu_local, r.unit_id, r.designator.as_ref()),
+            (GroupClass::Derived, false, Some(r.id), None),
+            "{r:?}"
+        );
+    }
+    // The fold's function, for every record whose `KeyId` an entity has.
+    for r in recs.iter().filter(|r| !part(r)) {
+        if let Some(u) = ids.get(&r.id) {
+            assert_eq!(r.unit_id, Some(*u), "{r:?}");
+        }
+    }
+}
+
+// PR #83 (WP-233) re-check b, MF-1 (bug class: a target bound by something other than
+// the one structured unit-id source; a parity test that never reads the second source):
+// the record of an explicit function template specialisation has `Keys::unit_id` of its
+// entity, TU-local (`legacy::f<X>`, `X` in an unnamed namespace) and public
+// (`legacy::f<Y>`). Mutant M1 (`designation` gives a TU-local record with `spec_info`
+// the local unit key of another file) fails here.
+// Kiln WP-3996 (ledger row 74): `ast.first` of an explicit function specialisation is a
+// synthesized declaration at the primary template's location, so the TU-local unit's
+// file is `h.h`, not `a.cpp`. Pinned: when WP-3996 lands this flips to `/s/a.cpp`
+// (update it then, with the ledger row).
+#[test]
+fn unit_id_explicit_fn_spec() {
+    let h = "namespace legacy { template <class T> int f(T) { return 0; } }\n";
+    let local = |k: &Digest, f: &str| slip_model::migrate::local_unit_key(k, f.as_bytes());
+    for (tu_local, a) in [
+        (
+            true,
+            "#include \"h.h\"\nnamespace { struct X {}; }\n\
+             template <> int legacy::f<X>(X) { return 10; }\n\
+             int ca() { return legacy::f(X{}); }\n",
+        ),
+        (
+            false,
+            "#include \"h.h\"\nstruct Y {};\n\
+             template <> int legacy::f<Y>(Y) { return 10; }\n\
+             int ca() { return legacy::f(Y{}); }\n",
+        ),
+    ] {
+        let (recs, ids) = records_and_unit_ids(&[("a.cpp", a), ("h.h", h)]);
+        let fs: Vec<&Record> = recs.iter().filter(|r| r.name.contains("legacy::f")).collect();
+        // The primary template and the specialisation, each with `Keys::unit_id` of its
+        // entity.
+        assert_eq!(fs.len(), 2, "{fs:#?}");
+        for r in &fs {
+            let u = ids.get(&r.id).unwrap_or_else(|| panic!("no Keys::unit_id: {r:?}"));
+            assert_eq!(r.unit_id, Some(*u), "{r:?}");
+        }
+        let tpl = named(&recs, "template <class> int legacy::f(type-parameter-0-0)");
+        assert_eq!(
+            (tpl.kind, tpl.tu_local, tpl.unit_id),
+            (KeyKind::FunctionTemplate, false, Some(tpl.id))
+        );
+        let spec = fs.iter().find(|r| r.kind == KeyKind::Specialisation).expect("the spec");
+        assert!(spec.name.starts_with("legacy::f<"), "{spec:?}");
+        assert_eq!(spec.tu_local, tu_local, "{spec:?}");
+        if tu_local {
+            // WP-3996 pin: the header's file, not a.cpp's.
+            assert_eq!(spec.unit_id, Some(local(&spec.id, "/s/h.h")), "{spec:?}");
+            assert_eq!(spec.unit_file.as_deref(), Some(&b"/s/h.h"[..]), "{spec:?}");
+        } else {
+            assert_eq!((spec.unit_id, spec.unit_file.as_ref()), (Some(spec.id), None), "{spec:?}");
+        }
+    }
 }
 
 // WP-144 (PR 2c, D13): a local entity whose chain has both a real-file
@@ -362,7 +555,7 @@ fn wp144_record_local_no_buffer_and_empty_path_clears_files() {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
             let input = Input { ast, sm, subject_path: &path, inclusions: Some(inclusions) };
-            records(&input, &RuleTable::empty(), slip_digest::ReadOnly::NO_FILE, &[], &[])
+            records(&input, &RuleTable::empty(), slip_digest::ReadOnly::NO_FILE, &[], &[], &[])
         });
         (recs, p.errors)
     })
@@ -476,7 +669,7 @@ fn sweep_side(dir: &Path, side: Side, t: &mut Tally) {
     let name = format!("{} {side:?}", common::rel(dir));
     let Some((recs, out)) = sweep_side_with(dir, side, t, |input| {
         let empty = RuleTable::empty();
-        let recs = records(input, &empty, slip_digest::ReadOnly::EVERY_FILE, &[], &[]);
+        let recs = records(input, &empty, slip_digest::ReadOnly::EVERY_FILE, &[], &[], &[]);
         let out = slip_digest::digest(
             input,
             &Options {
@@ -484,6 +677,7 @@ fn sweep_side(dir: &Path, side: Side, t: &mut Tally) {
                 read_only: slip_digest::ReadOnly::NO_FILE,
                 existing: &[],
                 existing_local: &[],
+                existing_openings: &[],
                 detail: Detail::All,
                 names: true,
                 rule_use: false,

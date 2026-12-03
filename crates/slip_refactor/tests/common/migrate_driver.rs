@@ -37,11 +37,12 @@ use slip_model::hash::content_digest;
 use slip_model::keys::RuleTable;
 use slip_model::migrate::{
     BasisPartLoader, FACT_KIND_OWNERSHIP, MigrateRule, OwnershipFact, Policy, local_unit_key,
+    policy_name,
 };
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Command, Digest, EditSet, FileRef, Language, Observer, Origin, Phase, Shard};
 use slip_reduce::fold::{
-    BasisCheckOutcome, BlobStore, FileSource, FoldError, FoldOptions, fold, verify_basis,
+    BasisCheckOutcome, BlobStore, FileSource, FoldError, FoldOptions, Wraps, fold, verify_basis,
 };
 use slip_reduce::{Options as ReduceOptions, Shards, reduce};
 use slip_refactor::relocate::{
@@ -142,6 +143,10 @@ pub struct TestConfig {
     pub policy: Option<String>,
     pub post_none: bool,
     pub xfail: Option<String>,
+    /// The fold's wraps mode (design 195-Ka §2.2). Production, and every fixture,
+    /// folds [`Wraps::Unwired`]; a test pinning the member-refusal path WP-194 (K6a)
+    /// reopens runs [`Wraps::Wired`] through [`run_inline_case_wraps`].
+    pub wraps: Wraps,
 }
 
 /// Difference on one file between actual applied post-image and expected post-image.
@@ -160,6 +165,7 @@ pub struct CaseResult {
     pub expected_state: String,
     pub edit_set: Option<EditSet>,
     pub fold_error: Option<String>,
+    pub fold_notes: Vec<String>,
     pub actual_post: BTreeMap<String, Vec<u8>>,
     pub expected_post: BTreeMap<String, Vec<u8>>,
     pub file_diffs: Vec<FileDiff>,
@@ -168,6 +174,19 @@ pub struct CaseResult {
     /// The notes of every round-1 claim, over every observer (a refusal's detail).
     pub claim_notes: BTreeSet<String>,
     pub elapsed: Duration,
+    /// Load-independent work counter summed across round-0 and round-1
+    /// `extract_facts_from_digest` calls (WP-229).
+    pub extract_work: u64,
+    /// Exact number of observer parses executed for this case (WP-229).
+    pub parse_runs: u64,
+    /// Number of round-1 observers verified by `verify_basis`
+    /// (`BasisCheckOutcome::Fresh(out).basis.observers.len()`; 0 if the case
+    /// returned before `verify_basis` completed; WP-229 FR2 N-B).
+    pub verify_basis_observers: u64,
+    /// Encoded EDTS byte size produced by `slip_reduce::reduce` (WP-229 FR1).
+    pub reduce_edts_bytes: u64,
+    /// Number of overlay files built by `slip_apply::build` (WP-229 FR1).
+    pub applied_files: u64,
 }
 
 impl CaseResult {
@@ -199,6 +218,17 @@ impl CaseResult {
 
 /// Runs a `tests/transform/migrate/<case>` directory through the in-process driver.
 pub fn run_case(case_dir: &Path) -> Result<CaseResult, String> {
+    run_case_with(case_dir, false)
+}
+
+/// [`run_case`] with `stay <from>::*` appended to the case's policy: every unit
+/// under `--from` stays (WP-193 FR4, WD4: whether some stay set cures a refusal
+/// rendered `pin none`).
+pub fn run_case_staying_everything(case_dir: &Path) -> Result<CaseResult, String> {
+    run_case_with(case_dir, true)
+}
+
+fn run_case_with(case_dir: &Path, stay_everything: bool) -> Result<CaseResult, String> {
     let t0 = Instant::now();
     let case_name = case_dir
         .file_name()
@@ -213,6 +243,12 @@ pub fn run_case(case_dir: &Path) -> Result<CaseResult, String> {
         }
         None => String::new(),
     };
+    let policy_text = if stay_everything {
+        let nl = if policy_text.is_empty() || policy_text.ends_with('\n') { "" } else { "\n" };
+        format!("{policy_text}{nl}stay {}::*\n", MigrateRule::format_path(&cfg.rule.from))
+    } else {
+        policy_text
+    };
     let policy = match Policy::parse(&policy_text) {
         Ok(p) => p,
         Err(e) => {
@@ -223,6 +259,7 @@ pub fn run_case(case_dir: &Path) -> Result<CaseResult, String> {
                 expected_state: cfg.state,
                 edit_set: None,
                 fold_error: Some(e.to_string()),
+                fold_notes: Vec::new(),
                 actual_post: BTreeMap::new(),
                 expected_post: BTreeMap::new(),
                 file_diffs: Vec::new(),
@@ -230,6 +267,11 @@ pub fn run_case(case_dir: &Path) -> Result<CaseResult, String> {
                 expected_refusals: BTreeSet::new(),
                 claim_notes: BTreeSet::new(),
                 elapsed: t0.elapsed(),
+                extract_work: 0,
+                parse_runs: 0,
+                verify_basis_observers: 0,
+                reduce_edts_bytes: 0,
+                applied_files: 0,
             });
         }
     };
@@ -265,7 +307,8 @@ pub fn run_case(case_dir: &Path) -> Result<CaseResult, String> {
 }
 
 /// Runs a self-contained inline case (for unit/integration tests that do not
-/// live under `tests/transform/migrate/`).
+/// live under `tests/transform/migrate/`), folding [`Wraps::Wired`] as
+/// production does.
 #[allow(clippy::too_many_arguments)]
 pub fn run_inline_case(
     name: &str,
@@ -276,6 +319,32 @@ pub fn run_inline_case(
     expected_state: &str,
     expected_refusals: &[&str],
     observers: Option<&[(&str, &[&str])]>,
+) -> Result<CaseResult, String> {
+    run_inline_case_wraps(
+        name,
+        rule,
+        policy_text,
+        pre_files,
+        expected_post_overrides,
+        expected_state,
+        expected_refusals,
+        observers,
+        Wraps::Wired,
+    )
+}
+
+/// [`run_inline_case`] folding (and verifying the basis) under `wraps`.
+#[allow(clippy::too_many_arguments)]
+pub fn run_inline_case_wraps(
+    name: &str,
+    rule: MigrateRule,
+    policy_text: &str,
+    pre_files: &[(&str, &str)],
+    expected_post_overrides: &[(&str, &str)],
+    expected_state: &str,
+    expected_refusals: &[&str],
+    observers: Option<&[(&str, &[&str])]>,
+    wraps: Wraps,
 ) -> Result<CaseResult, String> {
     let t0 = Instant::now();
     let policy = Policy::parse(policy_text).map_err(|e| e.to_string())?;
@@ -297,6 +366,7 @@ pub fn run_inline_case(
         policy: None,
         post_none: expected_post_overrides.is_empty() && expected_state != "refused",
         xfail: None,
+        wraps,
     };
     let exp_ref: BTreeSet<String> = expected_refusals.iter().map(|s| (*s).to_owned()).collect();
 
@@ -412,7 +482,7 @@ impl Shards for MemShards {
     }
 }
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines, clippy::items_after_statements)]
 fn run_pipeline(
     case_name: &str,
     cfg: &TestConfig,
@@ -427,6 +497,7 @@ fn run_pipeline(
         pre_files.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
     let tree = Tree::new(&work_root(), &format!("drv-{case_name}"), &file_pairs)
         .map_err(|e| format!("create temp tree for {case_name}: {e}"))?;
+    dirlinks(tree.root(), pre_files);
     let root_str = tree.root().to_string_lossy().into_owned();
     let root_prefix = format!("{root_str}/");
 
@@ -459,7 +530,10 @@ fn run_pipeline(
     // Round 0: parse each observer and extract raw facts.
     let mut blob_store = MemStore::default();
     let mut r0_shards: Vec<(Digest, Vec<u8>, String)> = Vec::with_capacity(observers.len());
+    let mut extract_work = 0u64;
+    let mut parse_runs = 0u64;
     for (obs, tu_rel) in &observers {
+        parse_runs += 1;
         let obs_c = obs.clone();
         let rule_c = cfg.rule.clone();
         let own_c = ownership.clone();
@@ -513,6 +587,7 @@ fn run_pipeline(
                     expected_state: cfg.state.clone(),
                     edit_set: None,
                     fold_error: Some(e),
+                    fold_notes: Vec::new(),
                     actual_post: pre_files.clone(),
                     expected_post: expected_post.clone(),
                     file_diffs: Vec::new(),
@@ -520,11 +595,40 @@ fn run_pipeline(
                     expected_refusals: expected_refusals.clone(),
                     claim_notes: BTreeSet::new(),
                     elapsed: t0.elapsed(),
+                    extract_work,
+                    parse_runs,
+                    verify_basis_observers: 0,
+                    reduce_edts_bytes: 0,
+                    applied_files: 0,
                 });
             }
             None => return Err(format!("observer {tu_rel} produced no unit")),
         };
+        extract_work = extract_work.saturating_add(obs_facts.work.total());
 
+        for (blob, _) in obs_facts.blobs.values() {
+            if let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) {
+                let own_fact = OwnershipFact::from_bytes(pl).map_err(|e| e.to_string())?;
+                // N-B1 (WP-193 FR2) & WP-224: pins render by the name a `stay` names them by.
+                for e in own_fact.entities {
+                    entity_display.entry(e.key).or_insert_with(|| {
+                        e.designator.as_ref().map_or_else(
+                            || policy_name(&e.name, &e.namespace_path),
+                            |d| slip_model::designator::qualify_display_with_designator(&e.name, d),
+                        )
+                    });
+                }
+                for e in own_fact.local {
+                    let lk = local_unit_key(&e.key, &blob.file);
+                    entity_display.entry(lk).or_insert_with(|| {
+                        e.designator.as_ref().map_or_else(
+                            || policy_name(&e.name, &e.namespace_path),
+                            |d| slip_model::designator::qualify_display_with_designator(&e.name, d),
+                        )
+                    });
+                }
+            }
+        }
         for (k, (disp, pos)) in decl_positions {
             entity_display.entry(k).or_insert(disp);
             entity_first_decl
@@ -536,18 +640,6 @@ fn run_pipeline(
                 })
                 .or_insert(pos);
         }
-        for (blob, _) in obs_facts.blobs.values() {
-            if let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) {
-                let own_fact = OwnershipFact::from_bytes(pl).map_err(|e| e.to_string())?;
-                for e in own_fact.entities {
-                    entity_display.entry(e.key).or_insert(e.name);
-                }
-                for e in own_fact.local {
-                    let lk = local_unit_key(&e.key, &blob.file);
-                    entity_display.entry(lk).or_insert(e.name);
-                }
-            }
-        }
 
         shard.facts = Some(publish_facts(&obs_facts, &mut blob_store)?);
         let bytes = shard.to_bytes();
@@ -557,14 +649,20 @@ fn run_pipeline(
 
     // Fold round-0 facts into the basis.
     let r0_table = MemShards { items: r0_shards };
-    let mut fold_opts = FoldOptions::new(cfg.rule.clone());
+    // WP-193 K2: every owned input of every shard must carry its readings.
+    let mut fold_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone(), cfg.wraps);
     fold_opts.policy = policy.clone();
     let fold_out = match fold(&r0_table, &blob_store, &mem_files, &mut fold_opts) {
         Ok(o) => o,
         Err(e) => {
             let is_input = matches!(
                 e,
-                FoldError::PolicyNamesNothing { .. } | FoldError::ObserverErrors { .. }
+                FoldError::PolicyNamesNothing { .. }
+                    | FoldError::PolicyAmbiguous { .. }
+                    | FoldError::ObserverErrors { .. }
+                    | FoldError::ToNotNamespace { .. }
+                    | FoldError::ToIsMacro { .. }
+                    | FoldError::ToTail { .. }
             );
             return Ok(CaseResult {
                 case: case_name.to_owned(),
@@ -572,6 +670,7 @@ fn run_pipeline(
                 expected_state: cfg.state.clone(),
                 edit_set: None,
                 fold_error: Some(e.to_string()),
+                fold_notes: Vec::new(),
                 actual_post: pre_files.clone(),
                 expected_post: expected_post.clone(),
                 file_diffs: Vec::new(),
@@ -579,6 +678,11 @@ fn run_pipeline(
                 expected_refusals: expected_refusals.clone(),
                 claim_notes: BTreeSet::new(),
                 elapsed: t0.elapsed(),
+                extract_work,
+                parse_runs,
+                verify_basis_observers: 0,
+                reduce_edts_bytes: 0,
+                applied_files: 0,
             });
         }
     };
@@ -681,6 +785,8 @@ fn run_pipeline(
             .map_err(|e| format!("parse observer {tu_rel} round 1: {e}"))?;
 
         let (obs_facts, plan) = r1_res.ok_or_else(|| format!("observer {tu_rel} no unit"))??;
+        parse_runs += 1;
+        extract_work = extract_work.saturating_add(obs_facts.work.total());
         shard.facts = Some(publish_facts(&obs_facts, &mut blob_store)?);
         shard.consulted = Some(plan.consulted);
         for c in &plan.edits.claims {
@@ -702,9 +808,9 @@ fn run_pipeline(
 
     // Verify basis against round-1 shards (checks section 41 `consulted` too!).
     let r1_table = MemShards { items: r1_shards };
-    let mut verify_opts = FoldOptions::new(cfg.rule.clone());
+    let mut verify_opts = FoldOptions::new(cfg.rule.clone(), ownership.clone(), cfg.wraps);
     verify_opts.policy = policy.clone();
-    match verify_basis(
+    let verify_basis_observers = match verify_basis(
         &fold_out.basis,
         &part_store,
         &r1_table,
@@ -714,21 +820,33 @@ fn run_pipeline(
     )
     .map_err(|e| format!("verify_basis: {e}"))?
     {
-        BasisCheckOutcome::Fresh(_) => {}
+        BasisCheckOutcome::Fresh(verified) => verified.basis.observers.len() as u64,
         BasisCheckOutcome::Stale(reason) => {
             return Err(format!("basis_stale on round 1: {reason}"));
         }
-    }
+    };
 
     // Reduce round-1 shards into EditSet (checks EDTS section 3 round-trip!).
-    let scratch = work_root().join(format!("drv-reduce-{case_name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
-    fs::create_dir_all(&scratch).map_err(|e| format!("mkdir scratch: {e}"))?;
+    // One directory per call with an RAII Drop guard so concurrent threads
+    // never collide and early errors never leak scratch directories (WP-229).
+    struct ScratchGuard(PathBuf);
+    impl Drop for ScratchGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let scratch = ScratchGuard(
+        work_root().join(format!("drv-reduce-{case_name}-{}-{call}", std::process::id())),
+    );
+    let _ = fs::remove_dir_all(&scratch.0);
+    fs::create_dir_all(&scratch.0).map_err(|e| format!("mkdir scratch: {e}"))?;
     let plan_id = content_digest(case_name.as_bytes());
     let reduced =
-        reduce(&request, request_id, plan_id, 1, &r1_table, &ReduceOptions::new(scratch.clone()))
+        reduce(&request, request_id, plan_id, 1, &r1_table, &ReduceOptions::new(scratch.0.clone()))
             .map_err(|e| format!("reduce: {e}"))?;
-    let _ = fs::remove_dir_all(&scratch);
+    drop(scratch);
     let edit_set = reduced.edits;
     let edit_set_bytes = edit_set.to_bytes();
     let edit_set_id = slip_model::formats::content_id(&edit_set_bytes)
@@ -750,9 +868,11 @@ fn run_pipeline(
 
     // Apply edits if accepted.
     let mut actual_post = pre_files.clone();
+    let mut applied_files = 0u64;
     if edit_set.state == SetState::Accepted {
         let built = slip_apply::build(&edit_set, edit_set_id, &mem_files)
             .map_err(|e| format!("apply::build: {e:?}"))?;
+        applied_files = built.overlay.files.len() as u64;
         let blobs_by_id: BTreeMap<Digest, &[u8]> =
             built.blobs.iter().map(|(id, b)| (*id, b.as_slice())).collect();
         for f in &built.overlay.files {
@@ -795,6 +915,7 @@ fn run_pipeline(
         expected_state: cfg.state.clone(),
         edit_set: Some(edit_set),
         fold_error: None,
+        fold_notes: fold_out.notes,
         actual_post,
         expected_post: expected_post.clone(),
         file_diffs,
@@ -802,6 +923,11 @@ fn run_pipeline(
         expected_refusals: expected_refusals.clone(),
         claim_notes,
         elapsed: t0.elapsed(),
+        extract_work,
+        parse_runs,
+        verify_basis_observers,
+        reduce_edts_bytes: edit_set_bytes.len() as u64,
+        applied_files,
     })
 }
 
@@ -844,8 +970,17 @@ fn render_refusals(
         let (line, col) = pre_files.get(&rel).map_or((1, 1), |b| byte_offset_to_line_col(b, r.lo));
         let reason_name =
             if r.cause == Cause::SiteRefused { r.reason.name() } else { r.cause.name() };
-        let pin_str = format_pins(PinSite::Range(Place { file: fi, lo: r.lo, hi: r.hi }));
+        let site = PinSite::Range(Place { file: fi, lo: r.lo, hi: r.hi });
+        let pin_str = format_pins(site);
         out.insert(format!("refuse({reason_name}) {rel}:{line}:{col} pin {pin_str}"));
+        // N-B2 (WP-193 FR2): a site refused for several reasons renders each.
+        if r.cause == Cause::SiteRefused
+            && let Some(reasons) = edit_set.pin_reasons_of(site)
+        {
+            for reason in reasons {
+                out.insert(format!("refuse({}) {rel}:{line}:{col} pin {pin_str}", reason.name()));
+            }
+        }
     }
 
     for r in &edit_set.insertions.refusals {
@@ -856,13 +991,17 @@ fn render_refusals(
         let (line, col) = pre_files.get(&rel).map_or((1, 1), |b| byte_offset_to_line_col(b, r.at));
         let reason_name =
             if r.cause == Cause::SiteRefused { r.reason.name() } else { r.cause.name() };
-        let pin_str = format_pins(PinSite::Insert(InsertSite {
-            file: r.file,
-            at: r.at,
-            side: r.side,
-            rank: r.rank,
-        }));
+        let site =
+            PinSite::Insert(InsertSite { file: r.file, at: r.at, side: r.side, rank: r.rank });
+        let pin_str = format_pins(site);
         out.insert(format!("refuse({reason_name}) {rel}:{line}:{col} pin {pin_str}"));
+        if r.cause == Cause::SiteRefused
+            && let Some(reasons) = edit_set.pin_reasons_of(site)
+        {
+            for reason in reasons {
+                out.insert(format!("refuse({}) {rel}:{line}:{col} pin {pin_str}", reason.name()));
+            }
+        }
     }
     out
 }
@@ -1099,6 +1238,7 @@ fn parse_test_txt(path: &Path) -> Result<TestConfig, String> {
         policy,
         post_none,
         xfail,
+        wraps: Wraps::Wired,
     })
 }
 
@@ -1249,4 +1389,17 @@ fn build_observers(
         out.push((obs, tu));
     }
     Ok(out)
+}
+
+/// A file `<dir>/@@dirlink` whose content is `<target>` makes `<dir>` a
+/// symbolic link to `<target>` under `root`: one header reached by two paths
+/// (re-check l of WP-193, variant v7). Call it after writing `files` there.
+pub fn dirlinks(root: &Path, files: &BTreeMap<String, Vec<u8>>) {
+    for (rel, bytes) in files {
+        if let Some(dir) = rel.strip_suffix("/@@dirlink") {
+            let p = root.join(dir);
+            let _ = fs::remove_dir_all(&p);
+            std::os::unix::fs::symlink(String::from_utf8_lossy(bytes).as_ref(), &p).unwrap();
+        }
+    }
 }

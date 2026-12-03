@@ -35,6 +35,7 @@ fn units_of(input: &Input<'_>) -> BTreeMap<String, U> {
             read_only: crate::ReadOnly::NO_FILE,
             existing: &[],
             existing_local: &[],
+            existing_openings: &[],
             detail: crate::Detail::All,
             names: true,
             rule_use: false,
@@ -989,6 +990,66 @@ fn friend_form_class_requires_is_indeterminate() {
     assert_eq!(s.cause(), Some(Cause::Unaccounted("FriendForm/class-requires")));
 }
 
+/// WP-238 (FD-1, kills M6 `EVERY_SPEC`/`DEPENDENT` flags mutant): unresolved
+/// `FriendForm` rows differing only in `EVERY_SPEC` or `DEPENDENT` must
+/// produce distinct stream bytes, while `GLOBAL` alone must not.
+#[test]
+fn friend_form_every_spec_and_dependent_flags_distinguish_streams() {
+    use slip_kiln::kiln::ast::Ast;
+    use slip_kiln::kiln::ast::QualType;
+    use slip_kiln::kiln::ast::builder::{AstBuilder, DeclHead};
+    use slip_kiln::kiln::ast::decl::{FriendTarget, TagKind};
+    use slip_kiln::kiln::ast::friend_form::{FriendForm, FriendFormFlags, FriendFormKind};
+    use slip_kiln::kiln::ast::names::DeclName;
+    use slip_kiln::kiln::ast::types::{ExcSpec, FuncInfo, TargetTypes, TypeContext};
+    use slip_kiln::kiln::source::symbol::Interner;
+    use slip_kiln::kiln::source::{Loc, SourceManager};
+    use std::sync::Arc;
+
+    let bytes_for = |flags: FriendFormFlags| -> Vec<u8> {
+        let interner = Arc::new(Interner::new());
+        let mut types = TypeContext::new(TargetTypes::default());
+        let fn_ty = types.function(QualType::VOID, &[], FuncInfo::default(), ExcSpec::None);
+        let mut ast = Ast::new(Arc::clone(&interner), types);
+        let tu = ast.tu;
+        let s_name = interner.intern("S");
+        let f_name = interner.intern("f");
+        let (fd, target) = {
+            let mut b = AstBuilder::new(&mut ast);
+            let rec = b.record(
+                DeclHead::new(tu, DeclName::ident(s_name), Loc::INVALID),
+                TagKind::Struct,
+                None,
+            );
+            let target = FriendTarget::Type { ty: fn_ty, owned_tag: None };
+            let fd = b.friend(rec, Loc::INVALID, target);
+            (fd, target)
+        };
+        let mut row =
+            FriendForm::new(FriendFormKind::Specialization, DeclName::ident(f_name), Loc::INVALID);
+        row.flags = flags;
+        ast.decls.set_friend_form(fd, row).expect("set friend form");
+
+        let sm = SourceManager::new();
+        let path = |_| Vec::new();
+        let input = Input { ast: &ast, sm: &sm, subject_path: &path, inclusions: None };
+        let rules = RuleTable::empty();
+        let mut w = Walk::new(&input, &rules);
+        let mut s = Stream::new();
+        super::friend_name(&mut w, &mut s, fd, target);
+        assert_eq!(s.cause(), None);
+        s.as_bytes().to_vec()
+    };
+
+    let base = bytes_for(FriendFormFlags::NONE);
+    let global = bytes_for(FriendFormFlags::GLOBAL);
+    let dep = bytes_for(FriendFormFlags::DEPENDENT);
+    let every = bytes_for(FriendFormFlags::DEPENDENT | FriendFormFlags::EVERY_SPEC);
+    assert_eq!(base, global, "GLOBAL is spelling and must not change the stream");
+    assert_ne!(base, dep, "DEPENDENT must distinguish unresolved friend-form streams");
+    assert_ne!(dep, every, "EVERY_SPEC must distinguish unresolved friend-form streams");
+}
+
 /// PR #61 FR1 (SF-2): `profile_expr` (`RAISED`) and `own_spelling::expr`
 /// (`DIRECT`) must agree on the exact `ExprId`s across every friend head form
 /// and constraint operand kind, plus sibling non-friend template argument lists
@@ -1222,8 +1283,18 @@ fn q4_matrix_src(setup: &str, ns: &str, inst: &str, kind: &str, side_b: bool) ->
 
 /// WP-211 follow-up (WB1 + SF-B1): pins all 72 cells of the Q4 friend-function-template
 /// matrix `{direct, inline, both, udir, udecl, bothrev} x {N, N::K, inline N::J} x
-/// {inst, noinst} x {tmpl, plain}`. Only the 4 `direct x N` cells are `equal`; the
-/// remaining 68 cells differ (closing WB1 on `both x N x {inst, noinst} x plain`).
+/// {inst, noinst} x {tmpl, plain}`. The 4 `direct x N` cells and, from the Kiln pin
+/// `76435783a` (WP-218), the 2 `bothrev x N x plain` cells are `equal`; the remaining
+/// 66 cells differ (closing WB1 on `both x N x {inst, noinst} x plain`). In `bothrev`
+/// the direct `N::peek` is declared before the inline namespace's: Kiln WP-3799/3806
+/// bind the qualified friend `N::peek` to the first declared, as clang 19 does, and
+/// the unqualified friend binds the same function (clang 19, compiled and run:
+/// `.build/impl-pin140/clang/q4/bothrev_{A,B}_direct.cpp` and `bothrev_tmpl_*`; the
+/// `_inl` probes fail on access, so `N::I::peek` is befriended on neither side). In a
+/// class template (`tmpl`) the qualified friend is dependent and Kiln records no
+/// target at the pattern; Slip's match (`resolved_friend_fn_template`) accepts only a
+/// namespace whose every other entry is a direct visible function template, so the
+/// `bothrev x N x tmpl` cells still fail closed (KR18 item 1).
 #[test]
 fn wp211_q4_72_cell_matrix() {
     let parse_units = |src: &str| -> (u32, BTreeMap<String, U>) {
@@ -1262,7 +1333,8 @@ fn wp211_q4_72_cell_matrix() {
                     let (eb, ub) = parse_units(&q4_matrix_src(setup, ns, inst, kind, true));
                     let cell = format!("{setup}/{ns}/{inst}/{kind}");
                     let is_equal = ea == 0 && eb == 0 && ua == ub;
-                    let want_equal = setup == "direct" && ns == "N";
+                    let want_equal =
+                        ns == "N" && (setup == "direct" || (setup == "bothrev" && kind == "plain"));
                     assert_eq!(
                         is_equal, want_equal,
                         "cell {cell}: equal={is_equal} (ea={ea}, eb={eb}), want={want_equal}"
@@ -1282,6 +1354,8 @@ fn wp211_q4_72_cell_matrix() {
             "direct/N/inst/plain",
             "direct/N/noinst/tmpl",
             "direct/N/noinst/plain",
+            "bothrev/N/inst/plain",
+            "bothrev/N/noinst/plain",
         ]
     );
 }

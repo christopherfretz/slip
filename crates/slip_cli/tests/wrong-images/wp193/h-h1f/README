@@ -1,0 +1,5 @@
+Wrong image from review-193/h HA1 (probe h1f; cxx/h1f-pre, h1f-post)
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: ./dep/late.h:2:32: error: non-inline namespace cannot be reopened as inline.
+slip (WP-220 run): declare dropped ['relocate a::legacy => a :: acme']; verify `not_verified`, observers ['not_parsed'].

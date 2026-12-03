@@ -39,6 +39,7 @@ fn unit_of(label: &str, source: &str, name: &str) -> (Digest, bool, u64) {
                             read_only: slip_digest::ReadOnly::NO_FILE,
                             existing: &[],
                             existing_local: &[],
+                            existing_openings: &[],
                             detail: Detail::All,
                             names: true,
                             rule_use: false,

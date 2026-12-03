@@ -1,0 +1,5 @@
+Wrong image from review-193/i WA-I1 (i1h; cxx/i1h-pre, i1h-post)
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: a.cpp:4:17: error: static assertion failed due to requirement '__is_base_of(other::legacy, other::S)'.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['not_parsed'].

@@ -1,0 +1,1 @@
+WP-220 fix round 2 re-check c (landed in fix round 3), class "a declared line verify does not observe": kept [class] legacy::T beside a function legacy::T(int) (one name, two kinds); the class moved. clang: `struct legacy::T` no longer names a class in the post-image.

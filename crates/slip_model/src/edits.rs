@@ -162,6 +162,32 @@ pub enum Reason {
     /// A namespace opening holds a unit under `from` with no unit key
     /// (`09-namespace-migration.md` §5.3, WP-175 FR10). Added by WP-193.
     UnkeyedUnit = 26,
+    /// The root opening being renamed and a declaration of the destination
+    /// namespace that some observer sees disagree on `inline`
+    /// (`09-namespace-migration.md` §5.3, root and nested forms). Added by
+    /// WP-193 fix round 2 (shared with WP-194).
+    InlineMismatch = 27,
+    /// Renaming the opening declares a prefix of the destination in a scope
+    /// where its name would also be found as another declaration, or would
+    /// hide one, so a name that resolves today becomes ambiguous or resolves
+    /// to the new namespace (`spec/migrate.md` §4.6, `to_ambiguous`). Added by
+    /// WP-193 fix round 4.
+    ToAmbiguous = 28,
+    /// No Kiln record tells whether an opening of the namespace being renamed
+    /// is written `inline` (an opening of an inline namespace that is not its
+    /// first declaration), so renaming the opening could change the inline-ness
+    /// of the destination (`spec/migrate.md` §9, cause `kiln/written-inline`,
+    /// until Kiln WP-3850 records the bit per opening). Added by WP-193
+    /// package K1.
+    InlineUnknown = 29,
+    // 30 is reserved (`content_key_split`, WP-232 fix rounds 1 and 2): a content-key
+    // collision is a fold error now (design 232r §5.5). Not reused.
+    /// A root opening the plan would rename holds a stayer that no stayer run
+    /// covers, so the rename would move what must stay (rule H-F, design 195-Ka
+    /// §2.2; `migrate.md` §4.4). The fold's `BlockRefusalKind::StayNotHonoured`,
+    /// pinning the root's subtree movers. Added by WP-252 (31: design 195-Ka
+    /// named 30, which is reserved).
+    StayNotHonoured = 31,
     /// A single macro invocation declares both a stayer and a mover
     /// (`09-namespace-migration.md` §5.3). Added by WP-194.
     MixedExpansion = 32,
@@ -175,9 +201,7 @@ pub enum Reason {
     /// the first opening of that namespace in some observer is in a read-only
     /// file (`09-namespace-migration.md` §5.3). Added by WP-194.
     InlineReopening = 35,
-    /// A moved namespace and the destination's namespace of the same name
-    /// disagree on inline-ness (`09-namespace-migration.md` §5.3). Added by WP-194.
-    InlineMismatch = 36,
+    // 36 is unused (`InlineMismatch` landed at 27 in WP-193 fix round 2).
     /// A stayer lies inside an `extern "C" { … }` / linkage specification
     /// block that also holds movers (`09-namespace-migration.md` §5.3). Added by WP-194.
     LinkageBlock = 37,
@@ -332,6 +356,10 @@ pub struct PinEntry {
     /// Strictly ascending pre-image entity keys (`KeyId`) whose staying would
     /// cure the refusal; empty means `pin none` (`09` §11.3).
     pub pins: Vec<KeyId>,
+    /// Strictly ascending, not empty, none `none` or `outcome_only`: every
+    /// reason a refusal at the site was given, by any refusing claim of any
+    /// observer, so a site refused for two reasons says both (WP-193 FR2, N-B2).
+    pub reasons: Vec<Reason>,
 }
 
 /// How much a report matters (§4.5).

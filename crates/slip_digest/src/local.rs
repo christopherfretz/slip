@@ -185,7 +185,7 @@ pub(crate) struct UnitLocals {
     next: crate::walk::FastMap<DeclId, u64>,
     /// The named local types whose streams are being written in place,
     /// outermost first ([`write_scope_names`]).
-    scopes: Vec<DeclId>,
+    pub(crate) scopes: Vec<DeclId>,
     /// How many generic lambdas' closure types are being written in
     /// place ([`lambda_expr`]): their bodies are templated whatever the
     /// holder is (`own_spelling::templated_at`).
@@ -1044,7 +1044,7 @@ fn local_type(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
 
 /// `t` is a local class or enumeration with a name of its own (not a
 /// closure, not unnamed): what a printed name shows of it.
-fn is_named_local(w: &Walk<'_>, t: DeclId) -> bool {
+pub(crate) fn is_named_local(w: &Walk<'_>, t: DeclId) -> bool {
     !is_closure(w, t) && !w.ast.decls.get(t).name().is_empty()
 }
 
@@ -1762,6 +1762,7 @@ mod tests {
                                 read_only: crate::ReadOnly::NO_FILE,
                                 existing: &[],
                                 existing_local: &[],
+                                existing_openings: &[],
                                 detail: Detail::None,
                                 names: true,
                                 rule_use: false,
@@ -2213,6 +2214,7 @@ mod tests {
                                 read_only: crate::ReadOnly::NO_FILE,
                                 existing: &[],
                                 existing_local: &[],
+                                existing_openings: &[],
                                 detail: Detail::None,
                                 names: false,
                                 rule_use: false,
@@ -2309,6 +2311,7 @@ mod tests {
                                 read_only: crate::ReadOnly::NO_FILE,
                                 existing: &[],
                                 existing_local: &[],
+                                existing_openings: &[],
                                 detail: Detail::None,
                                 names: false,
                                 rule_use: false,

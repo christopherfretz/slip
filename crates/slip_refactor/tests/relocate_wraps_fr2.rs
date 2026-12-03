@@ -196,12 +196,14 @@ fn class_a_owned_macro_rename_asks_the_writer() {
     for v in A_VARIANTS {
         let rounds = run_variant(v);
         if v.name.contains("control") {
-            assert!(rounds.len() == 1 && rounds[0].rendered_refusals.is_empty(), "{}", v.name);
+            // WP-193 K3 (I-b, `kiln/token-uses`): owned-macro body renaming (`NSNAME`)
+            // refuses `macro_body` in round 1 and cures to identity in round 2.
+            assert_eq!(rounds.len(), 2, "{}", v.name);
             assert!(
-                String::from_utf8_lossy(&rounds[0].actual_post["a.h"])
-                    .contains("#define NSNAME acme"),
-                "{}",
-                v.name
+                rounds[0].rendered_refusals.iter().any(|r| r.starts_with("refuse(macro_body)")),
+                "{}: {:?}",
+                v.name,
+                rounds[0].rendered_refusals
             );
         }
     }
@@ -378,7 +380,7 @@ const F6_VARIANTS: &[Variant] = &[
     Variant {
         class: "C",
         name: "q3c-f6-three-openings",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -403,8 +405,8 @@ const F6_VARIANTS: &[Variant] = &[
             f("legacy::other()", "other"),
         ],
         first: &[
-            "refuse(inline_mismatch) b.h:3:20 pin legacy::v1::m()",
-            "refuse(inline_mismatch) c.h:3:20 pin legacy::v1::m3()",
+            "refuse(inline_mismatch) b.h:3:20 pin legacy::m()",
+            "refuse(inline_mismatch) c.h:3:20 pin legacy::m3()",
         ],
         pre_ill_formed: false,
     },
@@ -414,7 +416,7 @@ const F6_VARIANTS: &[Variant] = &[
     Variant {
         class: "C",
         name: "q3d-f6-mixed-inline-opening",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -457,10 +459,12 @@ const F6_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::m()"],
         pre_ill_formed: false,
     },
-    // q3g2: the empty inline opening alone in its block; everything moves.
+    // q3g2: the empty inline opening alone in its block has no mover in the basis,
+    // so WP-194 FR6 (re-check f P2-2) keeps it in `legacy`; `b.h` then refuses
+    // `inline_mismatch` pinning `legacy::m()` and converges in one cure round.
     Variant {
         class: "C",
         name: "q3g2-f6-empty-inline-opening-alone",
@@ -476,7 +480,7 @@ const F6_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::m()", "m")],
-        first: &[],
+        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // q3e: every opening writes `inline`: the namespace splits with no refusal.
@@ -486,7 +490,7 @@ const F6_VARIANTS: &[Variant] = &[
     Variant {
         class: "C",
         name: "q3e-all-inline-split",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -501,19 +505,16 @@ const F6_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::m()"],
         pre_ill_formed: false,
     },
-    // q3f: the empty inline opening is first in each TU; the inline opening of the
-    // stayer is read in one TU only. Fix round 5 (ruling 1): `b.h`'s empty
-    // `inline namespace v1 {}` is an extension (`a.cpp` reads `a.h`'s first), so
-    // whether it writes `inline` is unknown (`kiln/written-inline`, WP-3850); its
-    // root declares nothing, so no pin cures it (`pin none`): refused, not run in
-    // the cure loop (see `class_c_first_opening_rule_cures`).
+    // q3f (re-check f P2-2): `b.h`'s empty `inline namespace v1 {}` has no mover
+    // in the basis, so the planner keeps it in `legacy` instead of emitting a
+    // dead-end `pin none` refusal; `b.h:3:20` pins `legacy::m()` and converges.
     Variant {
         class: "C",
         name: "q3f-inline-opening-in-one-tu",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -529,10 +530,7 @@ const F6_VARIANTS: &[Variant] = &[
         views: None,
         include: &["a.h", "b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &[
-            "refuse(inline_mismatch) b.h:2:20 pin none",
-            "refuse(inline_mismatch) b.h:3:20 pin legacy::v1::m()",
-        ],
+        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // q3h: the inline opening moves and a plain opening stays: `legacy::v1` would
@@ -541,7 +539,7 @@ const F6_VARIANTS: &[Variant] = &[
     Variant {
         class: "C",
         name: "q3h-f6-inline-opening-moves-plain-stays",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -598,6 +596,8 @@ fn class_c_first_opening_rule_cures() {
         assert_eq!(
             moved,
             !(v.name.starts_with("q3g-")
+                || v.name.starts_with("q3g2-")
+                || v.name.starts_with("q3f-")
                 || v.name.starts_with("q3h-")
                 || v.name.starts_with("q3e-")),
             "{}",
@@ -655,7 +655,7 @@ const D_VARIANTS: &[Variant] = &[
     Variant {
         class: "D",
         name: "q4c-header-macro-redefined-in-body",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -798,7 +798,7 @@ const SF_B1_VARIANTS: &[Variant] = &[
     Variant {
         class: "A",
         name: "b2-nested-form-read-only-component",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("dep/ver.h", "#pragma once\n#define V v1\n"),
             (
@@ -858,7 +858,7 @@ const SF_B1_VARIANTS: &[Variant] = &[
         views: None,
         include: &["a.h"],
         checks: &[f("legacy::v1::m()", "m"), f("legacy::v1::d()", "d")],
-        first: &["refuse(inline_mismatch) a.h:3:20 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) a.h:3:20 pin legacy::m()"],
         pre_ill_formed: false,
     },
 ];
@@ -1072,16 +1072,12 @@ fn fr2_mutant_kills() {
             "q4l-header-macro-undefined-in-body" => {
                 assert!(unchanged("a.h"), "{}: {}", v.name, post("a.h"));
             }
-            // B1: an owned closing-brace macro makes the opening the owned macro's:
-            // the full wrap, no M4 omission and no refusal.
+            // B1: WP-193 K3 (I-b) refuses macro-written closing brace `END_NS` with
+            // `macro_body` (+ `stay_not_honoured` on the refused mixed block), curing
+            // cleanly in round 2 with nothing written.
             "b1b-owned-closing-brace" => {
-                assert_eq!(rounds.len(), 1, "{}", v.name);
-                assert_eq!(
-                    post("a.h"),
-                    "#pragma once\n#define END_NS }\nnamespace acme {\ninline int m() { return 0; }\n} namespace legacy {\ninline int s() { return 0; }\n} namespace acme {\nEND_NS\n",
-                    "{}",
-                    v.name
-                );
+                assert_eq!(rounds.len(), 2, "{}", v.name);
+                assert!(unchanged("a.h"), "{}: {}", v.name, post("a.h"));
             }
             other => panic!("unexpected variant {other}"),
         }

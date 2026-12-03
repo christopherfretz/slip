@@ -23,7 +23,7 @@ use crate::geometry::{
 use crate::groups::Ties;
 use crate::outcome::{InsertOutcome, Outcome, insert_site, site};
 use crate::records::{
-    ClaimVal, Entry, FailVal, IEntry, ISite, KPiece, Key, Sample, Site, Val, identity,
+    ClaimVal, Entry, FailVal, IEntry, ISite, KPiece, Key, PinVal, Sample, Site, Val, identity,
     insert_identity,
 };
 
@@ -168,7 +168,7 @@ struct InsertSiteRefusal {
     sample: Sample,
     other: Option<Span>,
     other_insert: Option<PSite>,
-    pins: Option<Vec<Digest>>,
+    pins: Option<PinVal>,
 }
 
 /// A refusal of a site made by the table.
@@ -183,7 +183,7 @@ struct SiteRefusal {
     subject: Option<Digest>,
     sample: Sample,
     other: Option<Span>,
-    pins: Option<Vec<Digest>>,
+    pins: Option<PinVal>,
 }
 
 type PPlace = (u32, u64, u64);
@@ -1462,7 +1462,7 @@ impl Builder {
 
         // Pin sets (EDTS section 3, WP-193): per-site join over refusing
         // observers, with empty (`pin none`, incurable) absorbing (`spec/migrate.md` §8.3).
-        let mut pin_map: BTreeMap<PinSite, BTreeSet<Digest>> = BTreeMap::new();
+        let mut pin_map: BTreeMap<PinSite, (BTreeSet<Digest>, BTreeSet<Reason>)> = BTreeMap::new();
         for r in &site_refusals {
             if let Some(ps) = &r.pins {
                 let site =
@@ -1478,7 +1478,11 @@ impl Builder {
         }
         let pins: Vec<PinEntry> = pin_map
             .into_iter()
-            .map(|(site, ks)| PinEntry { site, pins: ks.into_iter().collect() })
+            .map(|(site, (ks, rs))| PinEntry {
+                site,
+                pins: ks.into_iter().collect(),
+                reasons: rs.into_iter().collect(),
+            })
             .collect();
 
         EditSet {
@@ -1515,17 +1519,23 @@ impl Builder {
     }
 }
 
-fn merge_pins(map: &mut BTreeMap<PinSite, BTreeSet<Digest>>, site: PinSite, ps: &[Digest]) {
+fn merge_pins(
+    map: &mut BTreeMap<PinSite, (BTreeSet<Digest>, BTreeSet<Reason>)>,
+    site: PinSite,
+    (ps, rs): &PinVal,
+) {
     match map.entry(site) {
         std::collections::btree_map::Entry::Vacant(e) => {
-            e.insert(ps.iter().copied().collect());
+            e.insert((ps.iter().copied().collect(), rs.iter().copied().collect()));
         }
         std::collections::btree_map::Entry::Occupied(mut e) => {
-            if ps.is_empty() || e.get().is_empty() {
-                e.get_mut().clear();
+            let (keys, reasons) = e.get_mut();
+            if ps.is_empty() || keys.is_empty() {
+                keys.clear();
             } else {
-                e.get_mut().extend(ps.iter().copied());
+                keys.extend(ps.iter().copied());
             }
+            reasons.extend(rs.iter().copied());
         }
     }
 }

@@ -1,0 +1,1 @@
+WP-220 fix round 2 re-check c (landed in fix round 3), class "a declared line verify does not observe": kept stayer moved into an inline namespace legacy::v2 (source spelling legacy::s() still works). nm: legacy::v2::s() instead of legacy::s().

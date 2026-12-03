@@ -260,6 +260,7 @@ fn records_of(source: &str, rules: &RuleTable) -> Vec<slip_digest::records::Reco
                         slip_digest::ReadOnly::NO_FILE,
                         &[],
                         &[],
+                        &[],
                     )
                 })
                 .expect("walk thread")
@@ -890,7 +891,13 @@ fn synthetic_shard_with(
         }),
         binding: Some(Binding { overlay: None, declared, pre: 0 }),
         names: Some(Names { units: Vec::new(), notes: Vec::new() }),
-        rule_use: Some(RuleUse { rules, uses: Vec::new(), kept: Vec::new() }),
+        rule_use: Some(RuleUse {
+            rules,
+            uses: Vec::new(),
+            kept: Vec::new(),
+            named: Vec::new(),
+            named_more: [0; 3],
+        }),
         spellings: None,
         edits: None,
         rebuilt_use: None,

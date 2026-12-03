@@ -278,7 +278,8 @@ member).
 
 Kiln's account of what in the AST exists only because the translation unit
 used it (Kiln `62afe3289`), and where each goes. At the pinned
-`fd3b10ed0` (WP-191; `040bc36bf` from WP-173, `60fb5ab9d` from WP-163,
+`49015a109` (WP-218; `76435783a` before its merge round 2, `fba458ceb` from PR #61, `fd3b10ed0` from WP-191,
+`040bc36bf` from WP-173, `60fb5ab9d` from WP-163,
 `4a83f6e3c` from WP-066) it still holds: what Kiln added since (the
 definition-context operator sets, the names of an overloaded member access,
 the shadows of a using-declaration, the owner of a closure, the checked mark
@@ -577,7 +578,9 @@ return type, have no written type but the placeholder's
 type-constraint, `Same<decltype(make(x))> auto`: its initialiser or
 body is in its own stream; the type-constraint is read where Kiln keeps
 it, a template parameter's or an undeduced placeholder's; where it
-does not, its names are site-9 entries and trigger T4's, below). An instantiation-dependent alias
+does not, or keeps it apart from the deduced type (a placeholder
+variable's `written_decl_type`, a `new`'s `cast_written` since Kiln
+WP-3784, WP-218), its names are site-9 entries and trigger T4's, below). An instantiation-dependent alias
 specialisation's list is not written, but an operand in it that is not
 instantiation-dependent is, as is one in a dependent name's qualifier
 or arguments: no pattern's spelling holds it. A holder met inside an operand gives
@@ -630,6 +633,34 @@ that holds its holder (for a declarator group's shared entry, each
 declaration's); one the translation unit holds, or a declaration no
 unit holds (a parameter of a function type), belongs to `<order>`.
 
+**A friend-form row** (WP-238, FD-1, design 232r §2.3 & §6.4). A resolved
+friend-form row (`FriendTarget::Decl`, not `DEPENDENT`) has already selected
+its target entity: it reads its written `qualifier` and template `args` into
+the unit's own-spelling list (and does not write `found` — any arrival that
+changes the winner changes the target, while a losing candidate has no effect),
+and for `FriendFormKind::Class` writes its own heads in key form. An unresolved
+or per-specialisation friend-form row is written by what it names: its kind,
+`EVERY_SPEC`, `DEPENDENT`, its `entity` and sorted `found` set by referent, its
+template `args` as written, its own heads, its trailing requires-clause, and
+its qualifier — dropping a pure-namespace or `::` qualifier (leaving only type,
+dependent-identifier, or splice components) **for `FriendFormKind::Specialization`
+rows only** (which always carry a non-empty `found` set, so `friend int g<>(C);`
+and `friend int ::n::g<>(C);` are equal exactly when they find the same
+templates and name the same one). For every other `FriendFormKind` (such as
+dependent `Function` and function-template rows), clang binds each
+specialisation by qualified lookup in the named namespace, so the canonical
+qualifier is the referent and is written. `operands::friend_form` scans the
+qualifier's type components only for `Specialization` rows and scans the
+qualifier for all other non-`Class` rows. **Known over-refusal (two-view
+unresolved `Specialization` loser, WP-238 re-check b SF2):** an unresolved
+`Specialization` row inside a class template compares its `found` set by
+referent, so a two-view migration where a staying old-root dependency retains
+a losing candidate (e.g. a `requires false` overload) still rejects the
+template even though the candidate never wins
+(`verify_wrong_images::wp238_fr1_two_view_dep_loser_tmpl_overrefuse`; resolved
+non-template friends do not write `found` and verify,
+`wp238_fr1_two_view_dep_loser_right`).
+
 **A friend class template's own head** (WP-126 fix round 3, WP-211). An entry
 written in the template-head of a friend that names a class template of
 no class is the friend's unit's, on both spellings of the friend. An
@@ -642,15 +673,17 @@ friend class template on the friend's unit (never scanning defaults, since a
 friend template's outer parameter list cannot carry default template arguments
 — nested template-template parameter defaults are legal in C++ and are omitted
 from the friend's key-form head too — and member targets' defaults belong to
-their own declaration). A qualified one (a resolved `Class` row of
+their own declaration). In a class template's pattern an unqualified
+friend class template redeclares nothing Kiln records since Kiln WP-3781
+(it is linked only in a specialisation, as clang does): it is keyed in its
+class (`keys.rs` `friend_class`) and the pair fails closed (ledger row 77,
+WP-218). A qualified one (a resolved `Class` row of
 `Ast::friend_form` with a head of its own) leaves them to the befriending
-class, so an entry that class holds is the friend's when its preprocessed
-translation-unit position (`operands::ledger::tu_path`, climbing macro
-expansions and `#include` sites from outermost to innermost) lies in
-exactly one such friend's span, from its first head's `template` through
-its name (covering several friends in one macro invocation and an
-`#include` in the middle of a head; any overlapping span still fails
-closed to `None`). The friend's key-form head
+class, so an entry that class holds is the friend's when Kiln records it in
+that friend's own template-heads (`Ast::friend_head_refs`, Kiln WP-3782;
+`operands::ledger::FriendHeads`). Until WP-218 Slip matched the entry's
+preprocessed translation-unit position against each friend's span, a
+second reading of the source that the record replaces (ledger row 33). The friend's key-form head
 (`own_spelling::write_friend_heads_key`) meets the names its expressions
 write in its own stream, concept-ids included, not those of a key or a
 type's digest it computes (`type_nesting == 0`): a non-dependent name in a
@@ -693,7 +726,13 @@ argument's substitution) is a site-9 entry of the unit that holds it:
 an alias template, a default template argument and a constraint are
 keyed by the template, concept or declaration itself, so their rows
 are entries of its unit (`tests/differ/_/operands-spec-*`; pitfall
-N53).
+N53). A row keyed by a specialisation of a deduction guide Kiln
+synthesized (an implicit `CXXDeductionGuide`: Kiln WP-3794 records the
+names its explicit-specifier met for the deduced arguments) belongs to
+no unit, since that guide is an on-demand unit nothing names: it is
+`<order>`'s, claimed and written at site 9 like any row no unit holds,
+so a rebinding there is a difference of `<order>`'s operand unit (WP-218;
+`differ/_/k6-tu-*`).
 
 - **Met**: the entry's name expression (role `Expr`, `Member`,
   `Operator`, `UdSuffix`, `Concept`, and `Template` for a class
@@ -751,40 +790,29 @@ or class template, is in no trigger's range). It is counted under the trigger wh
 of one of its pattern entry's holders holds the pattern entry (fix
 round 5, the coordinator's ruling 2), else as `unjoined`.
 
-Kiln records no specialisation's row for a dependent type or template
-named in a placeholder's type-constraint (`C<typename T::X> auto v`, a
-deduced return type, a variable template, `T::template Z<int>`): such a
-name is `DEPENDENT` in T4's range of its holder and has no row. What it
-binds to in a specialisation is kept only in the declaration's type as
-written (`DeclArena::written_decl_type`, KT1 2.1), which a later package
-reads. Until then every declaration instantiated from such a holder, or
-from one of its contexts up to its class or namespace (the function
-of a local, a lambda's closure type), fails closed: its operand unit is
-indeterminate for `kiln/placeholder-constraint-spec-rows`
-(`tests/indeterminate/_/operands-placeholder-constraint-*`; pitfall
-R27).
-
-Kiln WP-3743 (pin `fba458ceb`) records per-specialisation `SpecRef` rows
-for dependent names in template-heads (a non-type parameter's type,
-including inside template-template parameter heads, and its
-placeholder's type-constraint: `template <class T, C<typename T::X> auto V>`,
-`template <class T, decltype(mk(T{})) *P>`) and in deduction-guide and
-constructor `explicit(expr)` specifiers (`explicit(sizeof(typename T::X) > 0)`),
-making `tests/differ/_/operands-template-head-{alias,guide-explicit,nttp-constraint,nttp-type}`,
-`operands-explicit-specialisation`, and pitfall R29 determinate. One
-remaining gap — a 2-level member function template's non-type parameter
-type (`M2<int>::g<n::S, 0>` in
-`tests/indeterminate/_/operands-template-head-member-enable-if`) — still
-produces no `SpecRef` row. Because `TEMPLATE_HEAD` in `operands/ledger.rs`
-is already gated on `!with_rows.contains(&id)`, it stays in place as a
-narrowed fail-closed guard for any holder with an unrowed `DEPENDENT`
-entry within one of its own template-heads (`<` through `>`) or, for a
-deduction guide, before its name: declarations instantiated from such a
-gap holder fail closed for `kiln/template-head-spec-rows` (an alias
-template in its own operand unit; cause test
-`tests/differ/_/operands-template-head-cause`, control
-`tests/differ/_/operands-template-head-not-dependent-control`). A unit
-that is a gap of both kinds takes the placeholder's cause.
+Kiln WP-3743 (pin `fba458ceb`) and Kiln WP-3919 / WP-3920 (pin
+`ad39b2f43`, PR #1049) now record per-specialisation `SpecRef` rows for
+dependent names in template-heads (including 2-level member function
+template non-type parameter types such as `M2<int>::g<n::S, 0>`),
+deduction-guide and constructor `explicit(expr)` specifiers, and
+placeholder type-constraints (`C<typename T::X> auto v`, deduced return
+types, variable templates, dependent template names `T::template
+Z<int>`), making `tests/differ/_/operands-placeholder-constraint-*` (6
+pairs), `tests/differ/_/operands-template-head-*` (including
+`operands-template-head-member-enable-if`), `operands-explicit-specialisation`,
+pitfall R27 (`bad` / `bad-2`), and pitfall R29 determinate. Because `PLACEHOLDER_CONSTRAINT` and
+`TEMPLATE_HEAD` in `operands/ledger.rs` are gated on
+`!with_rows.contains(&id)`, both remain in place as fail-closed guards
+for any holder with an unrowed `DEPENDENT` entry (until a follow-up
+replaces them with Kiln's `WrittenRefs::spec_misses()` backstop):
+- `kiln/placeholder-constraint-spec-rows` for an unrowed `DEPENDENT`
+  entry in T4's range of a deduced holder;
+- `kiln/template-head-spec-rows` for an unrowed `DEPENDENT` entry within
+  one of a holder's own template-heads (`<` through `>`) or, for a
+  deduction guide, before its name (cause test
+  `tests/differ/_/operands-template-head-cause`, control
+  `tests/differ/_/operands-template-head-not-dependent-control`). A unit
+  that is a gap of both kinds takes the placeholder's cause.
 
 **Conservation.** Every entry that takes part is decided by its
 unit's end (or its part's). After the walk, an entry no unit decided
@@ -804,8 +832,7 @@ the digest's tests (§13 item 9).
 `operands/unclaimed-name`; `kiln/friend-form-not-carried` (a friend
 read from a module image); `kiln/bit-int-width` (a pattern's
 `_BitInt(e)`, whose width Kiln keeps as a profile);
-`kiln/coawait-no-oper-set` (a pattern's `co_await` or `co_yield` with
-no `operator co_await` set, §8.1); `kiln/fold-arrow-star-no-oper-set`
+`kiln/fold-arrow-star-no-oper-set`
 (a pattern's fold over `->*` with no `operator->*` set, §8.1);
 `operands/splice`;
 `operands/dependent-body`; `operands/limit`; `operands/unwalked-local`
@@ -1135,22 +1162,35 @@ keyed: the same namespace can have two keys in one walk, one in the
 **mapped** (owned, moved) view and one in the **unmapped** (dependency or
 existing) view, and its own unit has the key of its own view. Likewise,
 a stream row that writes an enclosing namespace scope
-(`ColdDeclData::lexical_ctx`, WP-209) writes that namespace in the same
+(`ColdDeclData::lexical_ctx`, WP-209) writes that namespace — outside
+probe writing (`probe == 0`) and numbering mode, where it falls back to
+`write_ref` as probe-writing rule (a) requires — in the same
 view — mapped or unmapped — as the entity's semantic parent chain uses
-for its enclosing namespaces (`Walk::key_namespace_view`), rather than
+for its enclosing namespaces (`Walk::key_namespace_view`; for an entity
+with C language linkage, whose key's parent is `c_linkage`, §3.4's
+C-linkage membership view for that declaration — mapped iff the
+declaration lies in an owned file and its semantic enclosing namespace
+is not listed whole — and if no anchor exists, which is unreachable for
+valid C++, asserting in debug builds and marking the unit indeterminate
+with `Unaccounted("lexical-ctx/no-view")`), rather than
 in the namespace's own view: an out-of-line member defined inside a
 namespace opening (`namespace acme { int C::f() {…} }`) writes the
 opening in the mapped view when its class moves and in the unmapped view
 when its class stays (existing or dependency), whatever `Declared.existing`
 holds, while any real lexical change (moving to file scope, to another
-opening, or into an unmoved namespace) still differs.
+namespace's opening, or into an unmoved namespace) still differs.
 
-**A namespace's unit in each view** (WP-140, WP-144). A namespace is
+**A namespace's unit in each view** (WP-140, WP-144, WP-223). A namespace is
 owned iff none of its openings lies in a read-only file (`verify.md`
 §2.1); any named namespace (owned or not) is **listed** iff its probe key
-is in `Declared.existing` or its enclosing namespace is listed; it
-**stays** iff it is listed, holds an existing member, or holds a nested
-namespace that stays. Its **own view**
+is in `Declared.existing` or its enclosing namespace is listed; it has a
+**pre-existing owned opening** iff some owned opening (`in_owned_file`)
+of it lies in a file `F` such that `(U(ns), F)` is in this observer's
+active `existing_openings` (the subset of `Declared.existing_openings`
+present as an owned opening in this observer's own pre-image; presence-only:
+never sets `listed` and never makes any member existing); it
+**stays** iff it is listed, has a pre-existing owned opening, holds an
+existing member, or holds a nested namespace that stays. Its **own view**
 is the mapped view iff it is owned and does not stay (`owned && !stays`);
 otherwise its own unit is keyed in the unmapped (dependency) view. It has
 a unit in the **other** view too when that view exists. **A view of a
@@ -1165,12 +1205,16 @@ namespace is not listed whole), (b) a written content-keyed declaration
 (using-directive, namespace alias, using-declaration, `static_assert`),
 or (c) a nested namespace, named, inline or unnamed, one of whose views
 of that view exists. A read-only opening (decided per inclusion,
-`in_owned_file`, WP-144) or a namespace listed whole in
-`Declared.existing` holds in the unmapped view even when it is empty
-(Addendum A4, WP-144: what a dependency opens or what was already there,
-lookup finds); an empty owned opening is nothing (what a transform leaves
-behind); a declaration the compiler makes that is no entity (the
-using-directive an unnamed namespace implies) is nothing. The predicate
+`in_owned_file`, WP-144), a namespace listed whole in `Declared.existing`,
+or a namespace matching an entry of this observer's active subset of
+`Declared.existing_openings` (`verify.md` §2.1: the entries whose
+opening this observer's own pre-image has) holds in the unmapped view
+even when it is empty (Addendum A4, WP-144, WP-223: what a dependency
+opens or what was already there, lookup finds); an empty owned opening
+is nothing (what a transform leaves behind) unless it matches an entry
+of this observer's active subset; a declaration the compiler makes
+that is no entity (the using-directive an unnamed namespace implies) is
+nothing. The predicate
 is decided from the declarations of the image, never from what the walk
 keyed (`Walk::ns_holds`, one function for this unit and for `E(k)` below;
 WP-141). The **mapped** view applies the rules along the chain; the
@@ -1284,9 +1328,9 @@ or namespace is in `Declared.existing` or `Declared.existing_local`, the
 walk computes its **probe key** `U(e)` without consulting `ns_table`, R1
 or R2: `e`'s key formed with namespace parents in the unmapped view and
 no rule applied to `e`'s own key, in probe writing. In probe writing:
-(a) any namespace named (by `write_ref`, `write_ns_found` or
-`write_ns_whole`, or as a key) is written by its unmapped view key, never
-consulting R1, R2 or `ns_table`; (b) a parent namespace is keyed directly
+(a) any namespace named (by `write_ref`, `write_ns_in_view`,
+`write_ns_found` or `write_ns_whole`, or as a key) is written by its
+unmapped view key, never consulting R1, R2 or `ns_table`; (b) a parent namespace is keyed directly
 in the member's view (`key_in(ns, Some(b))`) without reading `ns_own_view`;
 (c) any other entity mentioned in a discriminator is written by its own
 key formed in probe writing (mapped or unmapped by its own `mapped(e)`);
@@ -1933,26 +1977,17 @@ no `RelaxedUnit` is emitted.
   `constraint_spine`) were retired at that pin (`docs/wp/WP-189.md`, "Retired
   at pin fba458ceb"): a candidate with no `PatternNode::Oper` is refused
   (`not_admitted`).
-  - **Except `co_await` and `co_yield` (PR #61 fix round 2, WC1).** Kiln's
-    gate asks whether the written operand can overload, but the argument
-    of `operator co_await` is `promise.await_transform(e)` or
-    `promise.yield_value(e)` (`[expr.await]/3.2-3.3`), which can be a
-    class whatever `e` is: Kiln at `fba458ceb` drops a set that decides
-    the instantiation, and its instantiation then looks the operator up
-    at the point of instantiation. So a pattern's `DependentCoawaitExpr`,
-    and a pattern's `CoyieldExpr` (Kiln's form holding the operand alone),
-    with no `oper_lookups` entry is **indeterminate**,
-    `kiln/coawait-no-oper-set`, never equal in the strict digest. This is
-    a workaround while Kiln is frozen (`docs/requests/kiln-workarounds.md`
-    row 1): once Kiln records the set for every pattern `co_await` and
-    `co_yield`, it is removed and such pairs differ (`Changed`) through
-    their sets.
-    The cost: a coroutine template whose `co_await` or `co_yield` operand
-    cannot overload (a pointer, a scalar) never verifies, even between
-    identical trees, until Kiln WP-3842 lands. LLVM 19.1.7's
-    `llvm/lib/Support` and the libc++ headers have no `co_await` or
-    `co_yield` (`llvm/lib` and `llvm/include` name them only in comments
-    and in the demangler's strings), so the corpus does not pay it.
+  - **`co_await` and `co_yield` (PR #61 fix round 2, WC1; gate removed by
+    WP-218 fix round 1).** The argument of `operator co_await` is
+    `promise.await_transform(e)` or `promise.yield_value(e)`
+    (`[expr.await]/3.2-3.3`), a class whatever `e` is. Kiln at
+    `fba458ceb` dropped the set when the written operand could not
+    overload, and Slip made such a pattern indeterminate
+    (`kiln/coawait-no-oper-set`, ledger row 1). Since Kiln WP-3805 (the pin
+    `76435783a`) the set is recorded for every pattern `co_await` and
+    `co_yield`, so they are read like any other set
+    (`tests/gpat.rs` `wc1_coawait_and_coyield_have_a_set_and_change`,
+    `equal/_/wp218-row1-coawait-shapes`), and the cause is gone.
   - **Except a fold over `->*` (PR #61 fix round 3, WD1).** Kiln's gate
     asks whether a fold's written operands (the pattern, the init) can
     overload, but a fold's later `->*` takes an intermediate result as an
@@ -1960,7 +1995,8 @@ no `RelaxedUnit` is emitted.
     can be a class or an enumeration whatever the written operands are
     (`(p ->* ... ->* m)` with `T* p` and `X T::*... m`, where `p->*m1` is
     a class `D` and the next `->*` calls a user `operator->*(D&, int C::*)`).
-    Kiln at `fba458ceb` drops that set, and its instantiation then looks
+    Kiln at `fba458ceb` drops that set (and still does at `76435783a`:
+    Kiln WP-3842, WP-218), and its instantiation then looks
     the operator up at the point of instantiation. So a pattern's
     `CXXFoldExpr` whose operator is `->*`, with no `oper_lookups` entry, is
     **indeterminate**, `kiln/fold-arrow-star-no-oper-set`, in the full
@@ -2779,11 +2815,16 @@ WP-144 (`Declared.existing` and `Declared.existing_local`, §3.4) adds
 `Options` (passed by every caller that walks under a non-empty rule
 table: the verify job, `records`, `query.rs`, `spelling.rs`) and
 `existing_use: slip_model::ExistingUse` to `Output` (section 34 of the
-verify shard when non-empty). `scheme` stays unchanged (at 3): the
-`existing` lists are covered by `rules_id` (`slip.rules.v4`) and the
-`DECL`'s content id in the shard's `binding`, the pre shard is walked
-under no rule, and with both lists empty no byte changes. The separate
-`ns_refs.rs` per-inclusion alignment (`:563` and `:580`) only moves a
+verify shard when non-empty). WP-223 (`Declared.existing_openings`, DECL
+v6) adds `existing_openings: &'a [ExistingOpening]` to `Options` (and to
+`records`, `query.rs`, `spelling.rs`), filtered per observer to entries
+present as owned openings in that observer's own pre-image map shard
+(FR1 WA1), covered by `rules_id` (`slip.rules.v5`) and `Binding.declared`.
+`scheme` stays unchanged (at 3): the `existing` lists and
+`existing_openings` are covered by `rules_id` (`slip.rules.v4` /
+`slip.rules.v5`) and the `DECL`'s content id in the shard's `binding`,
+the pre shard is walked under no rule, and when empty no byte changes.
+The separate `ns_refs.rs` per-inclusion alignment (`:563` and `:580`) only moves a
 whole reading toward a part or routes through the dependency view (zero
 existing fixtures changed from a difference to equal).
 
@@ -2902,6 +2943,101 @@ retires interims closed at the pin while keeping `scheme = 3`:
      ADL template (conservative in Slip: safe false-differ direction; reported
      to `kiln-helper`).
 
+The Kiln pin move `fba458ceb` → `76435783a` (WP-218; the Kiln 1.4.0
+release candidate, Kiln PRs #995–#1016, PCH `FORMAT_VERSION` 212, BMI
+`IMAGE_VERSION` 116; then, in WP-218 merge round 2, `49015a109`, Kiln
+`release/1.4` RC#3, which adds PRs #1017–#1019, #1025 and #1026 and PCH
+213; the `v1.4.0` tag differs from it in docs only) updates schema tables, retires the workarounds the pin
+closes and keeps `scheme = 3`
+(`docs/wp/WP-218.md`; ledger `docs/requests/kiln-workarounds.md`):
+- **Schema (Kiln WP-3784):** `TypeView::BitInt.width_expr` and
+  `TypeView::Vector.size_expr` (the written width or count of a
+  non-dependent type, sugar) are bound operands beside the folded value,
+  which keeps L4's trigger T3 (§2.4); `ColdExprData::dtor_written_type` and
+  `TemplateTables::explicit_inst_types` get census rows; a `new`'s
+  `cast_written` (the type as written before a placeholder's deduction) is
+  accounted and not written, its names site-9 entries under T4 (§2.4). A
+  late-parsed `noexcept` of a member function now holds its own written
+  references (`claim_written_refs`), so a destructor's `noexcept` names are
+  no longer a site-9 duplicate on its class (`operands/_/operands-deferred-names`),
+  and a friend's is the friend's unit's (`differ/_/operands-unread-a2-c14`).
+- **K6 and K-e1 retired (Kiln WP-3794):** `explicit(bool)` rows of
+  synthesized guides and explicit specialisations are recorded and the
+  explicit-specifier evaluated, so `walk::refuse_k6_tu`, `holds_k6` and the
+  slip_kiln site lists are gone; the `k6-tu-*` pairs differ as clang
+  reads them, except `k6-tu-static-member-template`, whose side A clang
+  19 reads otherwise (Kiln types a reference to a variable template
+  specialization with the bare CTAD placeholder; ledger row 80, and the
+  TU refused for it, `kiln/var-template-ctad-undeduced`, WP-218 fix round
+  1), and a specialisation of a guide
+  Kiln synthesized, a unit no `Ref` names, is `<order>`'s (§2.4, "A
+  specialisation's own rows"). K-f1 (an in-class explicit specialisation,
+  CWG727) is fixed by the same Kiln change in a non-template class and in
+  the out-of-class `template <> template <>` form (`slip_kiln --test
+  written_operators wp218_kf1_*`), so ledger row 4 is retired; **in a
+  class template it is not** (WP-218 review WA-1): the specialisation is a
+  plain constructor with no explicit-specifier, a wrong answer no Kiln
+  record lets Slip refuse (ledger row 79; pending pairs
+  `differ/_/kf1-class-template-cwg727` and `-nondep`).
+- **K9 retired (Kiln WP-3800):** deduction from an address-space lvalue
+  drops the address space, so `walk::refuse_k9_tu` and
+  `arena_holds_addr_space` are gone and the K9-moved fixtures are restored
+  to `differ` (with pairs whose side B writes the old misreading).
+- **Friends (Kiln WP-3781, WP-3782, WP-3799, WP-3806, WP-3825):** a
+  qualified friend into a namespace with an inline namespace binds the
+  first-declared entity, as clang (K-b), and a qualified friend no longer
+  searches namespaces a using-directive nominates (K-d: the qualified side
+  of WP-211's pair is now an error, so the pair is the indeterminate test
+  `indeterminate/_/wp211-q4-using-directive-ill-formed`): ledger
+  rows 7 (`resolved_friend_has_inline_ns`) and 33 are retired, and two WB1
+  pins are equal. Friend head references come from `Ast::friend_head_refs`
+  (the determinism test's `KILN_FRIEND_HEAD` exemptions are gone), and the
+  four `equal/_/wp126-*` pairs pending on `Substituter::friend_head` parse.
+  **New divergence, ledger row 77:** Kiln WP-3781 leaves an unqualified
+  friend class template of a class template unlinked at the pattern (as
+  clang) and records no declaration it redeclares there; Slip keys it in
+  its class (`keys.rs` `friend_class`) and fails closed: 28 pairs that
+  were equal now differ, as do the class-template parts of two operands
+  tests (split out as `differ/_/wp126-fr3-friend-head-names-met-tmpl` and
+  `differ/_/wp211-d4-head-dependent-decltype-unqualified`) and the rules
+  case `kinds/class_template-first-declared-as-friend-in-class-template`
+  (KR18 item 2).
+- **Operators (Kiln WP-3789, WP-3790, WP-3791, WP-3805):** the ADL sets of
+  operator rows are of the unconverted operands, member-operator and
+  `co_await` rows carry theirs, and a pattern's `co_await` / `co_yield` of
+  a non-overloadable operand has its definition-context set (ledger row 1
+  and its gate removed by WP-218 fix round 1, §8.1). The `->*` fold's set is still dropped
+  (Kiln WP-3842, ledger row 2). In `slip_kiln`'s operator walk the sets of
+  WP-191 K1, K2 and K3 are now `Known` where the walk agrees, a
+  specialisation's `explicit(expr)` rows (K5) are reported
+  `operator/unwalked-spec-row` (the walk has no instantiated specifier to
+  check them against); `operator/explicit-spec-no-row` is gone (WP-218
+  fix round 1: it fired for no shape). **New gap, ledger row 78**: a
+  condition made non-dependent while Kiln synthesizes an alias template's
+  guide has no row at all, so the walk has no entry (fails open; the walk is
+  unconsumed outside `slip_kiln`). In the digest the shape is
+  indeterminate only through the unrelated `kiln/template-head-spec-rows`
+  on the alias guide's operands (WP-218 review SF-2,
+  `indeterminate/_/wp218-r78-alias`): retiring that cause opens row 78.
+- **Non-type parameters (Kiln WP-3799):** a parameter's top-level cv is
+  dropped (`[temp.param]/6`) with the sugar of a `const` type, so
+  `decltype(K)` of a `constexpr` K writes K as a site-9 entry, not a site-1
+  operand (`operands/_/wp218-nttp-decltype-const-site9`).
+- **Known Kiln-vs-clang divergences at `76435783a`:** ledger row 77 above
+  (fails closed); the `->*` fold (WP-3842, fails closed); K-f1 in a class
+  template (ledger row 79, a wrong answer no record lets Slip refuse;
+  WP-218 fix round 1); a reference to a variable template specialization
+  typed with the bare CTAD placeholder (ledger row 80: the TU is
+  indeterminate, `kiln/var-template-ctad-undeduced`, `walk.rs`
+  `refuse_var_ctad_tu`); a dependent class template argument deduction in
+  a new-expression of a pattern (`new H2(t)`, `new H2{t}`) recorded with
+  an undeduced, not a dependent, placeholder, so a call around it binds at
+  the definition (ledger row 81, WP-218 fix round 3: the TU is
+  indeterminate, `kiln/new-ctad-undeduced`, the same function; it also
+  refuses `new TT(i)` through a template template parameter, which Kiln
+  binds right); and items 1, 2 and 4 of the `fba458ceb` list. Ledger row 78 is a gap in Kiln's record,
+  not a divergence.
+
 WP-214 reads `TemplateTables` `pattern_mem_inits` (Kiln WP-3026,
 WP-3200): every constructor's stream writes, after `ColdDeclData`
 `ctor_inits`, the presence byte of the record and, for a constructor
@@ -2912,6 +3048,26 @@ determinate. No comparison goes from a difference to equal: the units
 that change were indeterminate, or change on both sides alike.
 No baseline of scheme 3 has been recorded since WP-050, so WP-214
 shares `scheme = 3` (to be confirmed by the supervisor at the merge).
+
+WP-219 part 1 (`023cdb92a`) and WP-230 also change entity keys: C-linkage
+entities are keyed by Kiln's `Ast::language_linkage(e) == LanguageLinkage::C`
+(with `info(kind).c_linkage && !is_decomposition(e)`), moving structured-binding
+holders in `extern "C"` blocks back under their enclosing namespace and moving
+unnamed-namespace `extern "C"`, friend-in-`extern "C"`-class, block-scope
+`extern`, `const` array, `const volatile`, `inline const`, and
+`__attribute__((internal_linkage))` declarations to match clang 19's linkage.
+`scheme` stays `3` for the same reason: no scheme-3 baseline has ever been
+recorded since WP-050, so no recorded pre-image can collide across the change.
+
+WP-238 (FD-1, design 232r §2.3 & §6.4) writes a friend-form row by referent
+(`own_spelling::friend_name` and `write_unresolved_friend_form`): an unresolved
+`FriendFormKind::Specialization` row writes only the type components of its
+qualifier (not whether a qualifier is written, its namespace components, or
+`GLOBAL`), while every other unresolved `FriendFormKind` writes its canonical
+qualifier; a resolved row reads `qualifier` and `args` into own-spelling and
+does not write `found` (design 232r §2.3: target selection already happened);
+and `operands::friend_form` gates pure-namespace qualifier skipping to
+`Specialization` rows. `scheme` stays `3` for the same reason.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
@@ -3406,7 +3562,659 @@ A pair test's directory (`spec/digest-kinds.md` §1.5) may hold
    equal and whose strings changed is therefore an `equal` pair with
    `names-changed` lines.
 
+## 15. The tree digest, the authentication tree and the spine
+
+Structural verification (`docs/design/08-transform-api-v1.md` §9.2, WP-185)
+compares an entity before and after an edit with **holes** at the edited
+ranges so that every AST node outside the holes must hash equal. Because
+verify parses only the post-image, map computes a self-authenticating
+**spine** for each edited entity on demand.
+
+The tree digest lives beside the flat entity digest of §1–§11: it changes no
+existing entity stream, key, table row, or `scheme` (which stays 3), and
+nothing is computed for an entity nobody asks about (`TreeContext`).
+
+### 15.1 Tree digest `t(n)`
+
+Every AST node `n` of an entity has a shallow digest `s(n) = H("slip.tree.shallow.v4", stream(n))`
+(the domain names the tree encoding's version, `SPINE_WIRE_VERSION`, §15.6:
+2 from WP-185 fix round 4, after FR3 moved the own-spelling facts into the
+declarations' nodes and fix round 4 added `PARTIAL`; 3 from fix round 5,
+which folds a declarator group's shared specifiers into its `DeclStmt`,
+below; 4 from fix round 6, which marks scanned extents (§15.3), ends
+statements without their `;` and binds the tree's identity into `a_root`;
+a spine of another version is refused by name)
+carrying only the semantic properties attributed to `n` (never source
+locations, §1 rule 2), and an ordered list of child nodes `c_0, ..., c_{k-1}`
+(AST walk order). Nodes are identified strictly **by position** (path of child
+indices from the entity root), never by AST node identity: a node shared
+between positions in an instantiated body DAG is hashed freshly at every
+position it occupies, with no back-references.
+
+- **Non-list node** (`flags.IS_LIST == 0`, not a transparent `ParenExpr`):
+  - If `k == 0`: `t(n) = H("slip.tree.node.v1", s(n), H("slip.tree.empty.v1", ""))`.
+  - If `k > 0`: let `M_t(c_0..c_k)` be the balanced binary Merkle root splitting
+    `[lo..hi)` at `mid = lo + (hi - lo) / 2`, with leaf `t(c_i)` and internal
+    node `H("slip.tree.merkle.v1", left, right)`. Then
+    `t(n) = H("slip.tree.node.v1", s(n), M_t(c_0..c_k))`.
+- **Transparent `ParenExpr`** (`flags.TRANSPARENT_PAREN == 1`, `k == 1`):
+  `t(n) = t(c_0)`. Redundant parentheses therefore do not change `t(n)` while
+  still carrying their own extent in `a(n)` so `locate` can target `(x)`.
+- **List node** (`flags.IS_LIST == 1`, e.g. `CompoundStmt`, `ArgList`,
+  `InitListExpr`, `ParamList`, `CtorInitList`, `Handlers`, `DeclStmt`
+  declarator group, `Class` members, `Enum` enumerators):
+  - Each child `t(c_i)` is mapped deterministically to a `2 × 2` matrix
+    `M(t(c_i)) ∈ SL_2(F_p)` over the 12th Mersenne prime `p = 2^127 - 1`
+    using the Bruhat/LU decomposition
+    `[[1, u], [0, 1]] · [[1, 0], [v, 1]] · [[1, w], [0, 1]]`
+    with `u, v, w` derived from `H("slip.tree.sl2.a.v1", d)` and
+    `H("slip.tree.sl2.b.v1", d)` (`v != 0`, `det == 1 mod p` identically).
+  - The balanced binary Merkle tree over `c_0..c_k` multiplies matrices
+    `left · right (mod p)` (identity `I` for `k == 0`). Because matrix
+    multiplication in `SL_2(F_p)` is associative and non-commutative, any
+    contiguous unmodified segment of a list hashes identically regardless of
+    list length or split boundaries while preserving element order.
+  - `t(n) = H("slip.tree.list.v1", s(n), enc_64(M_0 · ... · M_{k-1}))`.
+
+**A declarator group's shared specifiers (WP-185 fix round 5, WE-E1b).**
+The declarators of a multi-declarator `DeclStmt` (`int a, b = g(1);`) are
+children with their **own** extents (Kiln's `DeclExtent.own`), which leave
+out the decl-specifiers they share. So the `DeclStmt`'s shallow digest
+folds in the shallow digest of its first declarator: the first declaration
+of the group whose `own` extent ends after the group's shared
+decl-specifier prefix, which Kiln records (`DeclExtent::specs_end`, the end
+of `DeclExtent::prefix()`; fix round 6). A tag the prefix defines (`struct
+L { ... } const a, b;`, `enum E { x } a, b;`) is spelled inside the prefix
+and is a child of its own, so it is skipped; round 5's rule (skip a
+`CXXRecord` or `Enum` declaration) gave the same declarator on every group
+test and corpus fixture, and is not kept: the tree reads Kiln's record and
+does not re-derive it. Where no row of the group
+records `specs_end`, or its ends are in another file, every declarator is
+folded (fail-closed):
+`s(DeclStmt) = H("slip.tree.shallow.v3", uv(12) · s_own · s(first))`,
+where `s_own` is the statement's own shallow digest. That declarator's
+stream holds every specifier the group shares: the written type and its
+resolution, the storage class, `constexpr`, `inline`, `thread_local` and
+the attributes. Holes on every declarator, or a run over all of them, thus
+leave the specifiers in the `DeclStmt`'s node, which is a hole only for a
+range equal to its whole extent, prefix included (Rule B). A change in the
+first declarator's own facts changes `s(DeclStmt)` too: an edit of that
+declarator alone differs (fail-closed, never a wrong equal). Groups at
+namespace scope and fields are entities, each tree holding its own
+specifiers; a `for`- and `if`-init group is a `DeclStmt` and is folded.
+
+**Local objects by place.** Inside `t(n)`, a reference to a local object
+(parameter, local variable, structured binding, local label) writes tag `6`
+(`REF_LOCAL_PLACE`) together with the declaring name's place (`LocalPlace`:
+either `Written { offset, len }` relative to the entity's first byte and
+mapped through the caller's pre-image offset map on the post-image, or
+`Implicit { ordinal }` for compiler-implicit locals with no written name).
+Walk-order ordinals are never used for written locals, so adding or removing a
+local inside an edit hole does not shift the digest of references outside the
+hole.
+
+### 15.2 Attribution table (entity digest field → node)
+
+Every field of the flat entity digest (§1–§9, `spec/digest-kinds.md`)
+attributes to an AST node; `own_spelling` facts produced while writing a
+node's types or qualifiers are drained via `own_spelling::write_unit_list`
+onto that node's own shallow stream. A fact lands in the node whose
+expansion read it, and in no other (WP-185 fix round 3 part b): a
+synthetic list node (`ParamList`, `CtorInitList`, `ArgList`, `Handlers`,
+an init run) takes no fact, and every sub-build a node runs before its own
+shallow digest is finished (a nested build of a child, a constructor
+initialiser) runs with the node's pending facts held aside. So a
+function's own type and exception specification are its declaration's
+node's, not its `ParamList`'s, and a hole over a child never hides a
+change to a fact of its parent.
+
+| Entity digest area | Fields attributed to shallow stream `s(n)` | Owning node `n` & children |
+|---|---|---|
+| **Shallow domain prefix** | 1-byte domain tag (`1` Decl, `2` Stmt, `3` Expr, `4..11` synthetic list/root/init-run/placeholder) + kind code | Every node `n` |
+| **Function / Method / Ctor / Dtor / Conv** (`decl_func.rs`) | `DeclFlags`, `FnStorage`, `FnSpec`, linkage, `ConstexprKind`, `Defaulted`, `inline`/`virtual`/`pure`/`final`/`override`/`deleted`/`explicit`, return type, `ExcSpec`, template head/args, attributes, cold decl data (`lexical_ctx` on every declaration node), `own_spelling` | Decl node; children: synthetic `ParamList` (list of `Param` decls, extent covering `(...)`), optional `CtorInitList` (list of `CtorInit` nodes, each covering `m(...)`), optional trailing `RequiresClause` `Expr`, optional body `Stmt`. The entity and definition trees of a constructor definition in a template are indeterminate (`tree/pattern-mem-initializers`): the flat walk reads Kiln's `pattern_mem_inits` record (WP-214, `digest-kinds.md` §9.5), and the tree has no node for it yet |
+| **Variable / Field / Param / Binding / Enumerator** (`decl.rs`) | `DeclFlags`, storage/TLS/spec, `ConstexprKind`, `InitStyle`, declared `QualType`, bitfield width flag, alignment/attributes (including `attrs::own_attrs` and own `default_arg` on block-scope function declaration parameters), evaluated `ConstValue` (when read in entity mode), cold decl data, `own_spelling` | Decl node; children: optional bitfield/default/initialiser `Expr` |
+| **Record / Class / Struct / Union / Enum** (`decl_class.rs`) | `DeclFlags`, `TagKind`, `DefinitionBits`, complete flag, base specs (virtual/access/base type), underlying enum type, scoped flag, attributes, cold decl data (`friends`, `record_pack`), `own_spelling`; named local classes/enums push onto `local.scopes` for `__func__`/`__PRETTY_FUNCTION__`/`__builtin_FUNCTION()` | Decl node (list); children: non-implicit member `Decl`s (and for lambda closures, capture init `Expr`s and call operator / call-operator template) / enumerators |
+| **Typedef / TypeAlias / Namespace / Using / Friend / StaticAssert / Template / Concept / Guide** (`decl_scope.rs`, `decl_templ.rs`) | `DeclFlags`, underlying/aliased `QualType` or target `Ref` / `Nns`, `FriendKind`/`FriendTarget`, template parameter list & `default_giver` defaults from later redeclarations, attributes, cold decl data, `own_spelling` | Decl node; children: template parameters, requires clause `Expr`, pattern `Decl`, concept constraint `Expr`, static_assert condition & message `Expr` |
+| **Resolved `definition` unit** (`demand.rs`) | Synthetic `DOMAIN_SYNTH_DEF_ROOT` + defining declaration's body/init attributes, `own_spelling` | Synthetic root for `definition_tree`; children: defining `ParamList`, optional `CtorInitList`, body `Stmt` (or var init `Expr`) |
+| **Statements** (all 26 `StmtKind`s, `stmt.rs`) | `StmtKind`, statement-specific flags/headers (`IfKind`, `LoopKind`, `AsmData` strings/constraints/clobbers, `ContractKind`, `ExpansionForm`, label `LocalPlace`, `CaseData` range flag, `CoroutineBodyData` flags, `CXXTryStmt`), `own_spelling` | Stmt node (`CompoundStmt`, `DeclStmt` groups, `Handlers` have `IS_LIST`); children: sub-statements, conditions, init/inc (synthesised range-for `cond`/`inc` marked non-written), declarations, catch handlers |
+| **Expressions** (all 97 `ExprKind`s, `expr.rs`) | `ExprKind`, `ExprFlags`, `ValueCategory`, `ObjectKind`, expression `QualType`, `ExprDeps`, operator/cast/trait/literal/char/string/radix/fp-override/predefined (with `local::write_scope_names`)/source-loc (with `local::write_scope_names`)/storage-duration/construction/new-init/non-odr-use tags, resolved `Ref` (callee / `DeclRefExpr` / member / constructor / destructor / operator / `NonTypeTemplateParm`), `Designator` / `OffsetofStep` metadata, `own_spelling` | Expr node (`InitListExpr` — with synthetic `DOMAIN_SYNTH_INIT_RUN` for GNU range runs `len > 1` — and synthetic `ArgList` have `IS_LIST`); children: sub-expressions, callee & `ArgList`, cast operand, init elements, lambda closure `Decl` (via `LambdaId`) |
+| **Implicit conversions** (`ImplicitCastExpr`) | `CastKind`, target `QualType`, `ValueCategory`, `BasePath` steps, `own_spelling`; `L2R_SCALAR` flag set when `CastKind::LValueToRValue` on scalar type | `ImplicitCastExpr` node (implicit, `WRITTEN == 0`); child: operand `Expr` |
+| **Types & Qualifiers** (`types.rs`) | Canonical/sugar type stream written into the owning node's shallow stream (`write_type`), with any `own_spelling` facts drained into the same node | Owning `Decl`, `Stmt`, or `Expr` node |
+| **Local references** (`local.rs`, `refs.rs`) | `REF_LOCAL_PLACE` + `LocalPlace` (mapped written `(offset, len)` or implicit ordinal) | Referencing `DeclRefExpr`, `GotoStmt`, `AddrLabelExpr`, lambda capture, etc. |
+| **Non-defining redeclarations' spellings** (`digest-kinds.md` §4.4 "Spellings" rule 13) | the `Redecl` entry `own_spelling::redecl_spellings` writes (each redeclaration whose own-spelling facts differ from the read declaration's), and the causes of its readings | The node of declaration `d` where the flat walk writes it (`decl_node(d, e)`): a template's node (the root of its tree; the pattern writes nothing), a member's or a variable's root, a block-scope declaration's own node (the eager children, `ParamList` and `CtorInitList`, take no fact of the node's: see above) |
+
+**Context facts and how verify covers them.** Five cross-declaration context
+facts are also checked by the flat entity digest and attributed onto the
+owning root/parameter node in `t(n)` so `differ` corpus attribution holds
+with zero misses:
+- **Friends (`ColdDeclData::friends`, `FriendTarget`):** attributed to the
+  befriending class definition via `decl_scope::class_definition`, while the
+  befriended entity records the befriending class in its declaration node's
+  `lexical_ctx`; verify also compares every unedited entity's full flat digest.
+- **Lexical contexts (`ColdDeclData::lexical_ctx`):** written via
+  `decl_scope::lexical` on **every declaration node** (the entity root and
+  every declaration inside it: members, a template's pattern, parameters),
+  as the flat stream writes it in every declaration's stream, catching added
+  friend declarations, out-of-line member definitions moved to another
+  namespace, and block-scope redeclarations. A friend redeclaration of a
+  function template is in the redeclaration chain of the template's
+  **pattern**, not of the template, so it is caught on the pattern node
+  (WP-185 FR2: on the root only, it was missed). Verify also compares full
+  flat digests for unedited entities.
+- **Template parameter defaults from later redeclarations (`TemplateTables::defaults`):**
+  resolved via `templ::default_giver` onto the template parameter node in `t(n)`
+  and checked in the flat template unit digest.
+- **Block-scope function declarations (`DeclStmt` holding `DeclKind::Function`):**
+  attributed to the enclosing function via the block-scope declaration's `Ref`
+  and its parameters' own `default_arg` and `attrs::own_attrs`, while the
+  declared function entity records the enclosing function in its root
+  `lexical_ctx`; verify checks both the caller's holed tree digest and the
+  callee's full digest.
+- **Redeclarations' spellings (rule 13):** a forward or in-class
+  declaration of a templated entity whose found sets or
+  instantiation-dependent spellings differ from the read declaration's is
+  the `Redecl` entry of that declaration's node (table above), computed by
+  the flat walk's own `own_spelling::redecl_spellings` with the same
+  `(d, e)` and guards; a redeclaration that agrees writes nothing, so the
+  node's digest is what it was without it (WP-185 fix round 3).
+
+**`noexcept(expr)` and `explicit(expr)`.** As in the flat digest, a
+computed exception specification is **value-based**: `noexcept(e)` writes
+the evaluated specification (`ExcSpec`) into the declaration's shallow
+stream and has no child, so `noexcept(sizeof(int) == 4)` and
+`noexcept(sizeof(char) == 1)` hash equal. `explicit(e)` is
+**expression-based**: the expression is a child of the declaration node
+(`ColdDeclData::explicit_expr`), so two different expressions of the same
+value hash differently.
+
+The only digest outputs that remain outside `t(n)` are the separate `names`
+digest of §9 (predefined/source-location string values compared across units
+in verify's `names` check) and on-demand/derived units (which verify compares
+as separate units or via `definition_tree`).
+
+### 15.3 Authentication tree `a(n)`
+
+Every node `n` carries:
+- `flags: u8` (bit 0 `WRITTEN`, bit 1 `IS_LIST`, bit 2 `TRANSPARENT_PAREN`,
+  bit 3 `L2R_SCALAR`, bit 4 `IS_EXPR`, bit 5 `SYNTHETIC_LIST`, bit 6
+  `INDETERMINATE`, bit 7 `PARTIAL`; every bit is known from version 2).
+  `PARTIAL` (WP-185 fix round 4): the node's extent spans source the tree
+  does not hold below it — a declaration whose extent is its pattern's (an
+  instantiated member whose body is not in this tree), a definition-class
+  declaration (its definition is another tree), an instantiated field whose
+  initialiser is not written, a class, class specialisation or partial
+  specialisation that is not local (its members are their own entities) and
+  every enumeration (its enumerators are not nodes). `locate` never returns a `PARTIAL` node for a
+  range narrower than its extent (§15.5 rule b);
+- `extent: opt<(offset: uv, len: uv, macro_expanded: bool, scanned: bool)>`
+  relative to the entity's first byte (`base_offset` in `base_file`).
+  `scanned` (fix round 6): an end of the extent was found by Slip scanning
+  raw bytes, not from a Kiln record: a parameter list's parentheses
+  (`scan_param_parens`, and the `ends_with(')')` test that chooses where
+  it starts), a call's or construction's opening bracket
+  (`find_next_punct`), a constructor initialiser's closing bracket when it
+  extends the extent past its arguments (`scan_balanced_delim`), and a
+  `goto`'s label and `;` (`scan_to_semicolon_after`); a synthetic list
+  whose children include a scanned extent is scanned too. A scanned extent
+  is never a hole's boundary (§15.5 rule (g)). No statement's or
+  declaration's extent takes its `;` from the bytes any more: a
+  declaration with a row in Kiln's table ends where `DeclExtent::full` ends
+  (`DeclEnd::semi`), and a statement ends at its last recorded token, so a
+  range over `g(1);` is a one-statement run of its list, not a hole on the
+  `ExprStmt` (whose extent is its expression's). For a macro-expanded
+  written node whose spelling lies in a macro body, `extent` is the written
+  macro invocation or argument span and `macro_expanded = true`. Instantiated
+  template nodes carry their pattern node's extent (Kiln KS9). The entity's
+  first byte and every declaration's extent come from Kiln's `decl_extents`
+  table (`FrontEndOptions::decl_extents` / `-fkiln-decl-extents`):
+  `Ast::decl_extent(d).full` runs from a leading attribute or `template`
+  through the decl-specifiers, so they are covered (e.g. `int e` in
+  range-`for`, `int q = k` in `if`/`switch`). **A tree is defined only over
+  an AST that has the table** (WP-185 FR2, SF-C): without it every
+  `entity_tree` and `definition_tree` is indeterminate with cause
+  `Unaccounted("tree/no-decl-extents")` (§15.6), so `t` and `a` never depend
+  on the parse option. (Without the table the base falls back to the name
+  and the extents before it are lost; Kiln records no table-independent
+  declaration start for every declaration.) A declaration with no entry in
+  the table, its own or its pattern's, has **no** extent in the tree (the
+  name-based fallback is not a written extent), so it is never a hole
+  (§15.5 rule a).
+- `expr_info: opt<(ty: digest, value_category: u8)>` present iff
+  `flags.IS_EXPR == 1` (`0 = LValue`, `1 = XValue`, `2 = PrValue`).
+
+Each subtree also tracks `bounds: opt<(lo: uv, hi: uv)>` (the union of the
+node's own extent and all descendants' extents) and `any_unknown: bool`
+(whether any written node in the subtree lacks a file extent). Neither is on
+the wire for a node: both are **derived** from the node's `extent`, `flags`
+and its children's summary,
+`bounds(n) = extent(n) ∪ children_bounds(n)` and
+`any_unknown(n) = children_any_unknown(n) || (WRITTEN && extent == None)`,
+where `children_bounds` and `children_any_unknown` are the union and the
+disjunction over the children (`None` and `false` without children; the
+child's own for a transparent paren).
+
+The authentication digest `a(n)` is defined bottom-up and commits to every
+subtree's `t`-summary (`MerkleT`: either a 32-byte `Hash` for non-list parents
+or a 64-byte `SL_2(F_p)` matrix for list parents) in addition to its `a`
+digest, `bounds`, `any_unknown`, and leaf `count`:
+- `enc_merkle_t(Hash(h)) = (0u8, h)`; `enc_merkle_t(Sl2(M)) = (1u8, enc_64(M))`.
+- Child leaf:
+  `a_leaf(c) = H("slip.auth.leaf.v1", enc_merkle_t(t_leaf(c)), a(c), bounds(c), any_unknown(c))`.
+- Internal binary Merkle node (splitting `[lo..hi)` at `mid = lo + (hi - lo) / 2`):
+  `a_merkle(L, R) = H("slip.auth.merkle.v1", enc_merkle_t(L.t), enc_merkle_t(R.t), L.a, R.a, L.bounds, R.bounds, L.any_unknown, R.any_unknown, L.count, R.count)`.
+- Empty children: `a_empty = H("slip.auth.empty.v1", "")`.
+- Node:
+  `a(n) = H("slip.auth.node.v1", s(n), flags, extent, expr_info, child_count, children_bounds, children_any_unknown, a_children)`,
+  where `a_children` is `a_empty`, the children's Merkle root `a`, or for a
+  transparent paren `a_leaf(c_0)`; `extent` encodes both of its bits.
+- **The roots (fix round 6, SF-F1).** `t_root = t(root)`, the content's
+  digest. `a_root = H("slip.auth.root.v1", u8 kind, opt<owner>,
+  a(root))`, where `kind` is `0` for an entity tree and `1` for a
+  definition tree and `owner` is the entity's key (absent when the entity
+  has none, and then the tree is indeterminate, `key/none`). A spine
+  carries the kind and owner, and `check` recomputes `a_root` from them, so
+  a spine that passes `check` against a stored `a_root` is of the unit it
+  says. The image (the translation unit, `image_id`) is in neither root: a
+  spine stays content-addressed across translation units (§15.6).
+
+Because `SL_2(F_p)` multiplication in `t(n)` is associative, checking `t_root`
+and `a_root` without binding each pruned block's `t`-summary in `a_leaf` /
+`a_merkle` would allow rewriting two or more pruned blocks while preserving
+their matrix product. Committing `enc_merkle_t` inside `a_leaf` and `a_merkle`
+binds every pruned block's exact `t`-summary under collision-resistant BLAKE3
+all the way to `a_root`.
+
+**Where every field is committed.** A pruned block under a `Branch` has its
+`t`, `a`, `bounds`, `any_unknown` and `count` committed by the parent
+`a_merkle`. A pruned block that is a node's **whole** children (no `Branch`
+above it) has no `a_merkle` above it: its `a` is `a_children`, its `count`
+is `child_count`, its `t` enters `t(n)`, and its `bounds` and `any_unknown`
+are `children_bounds` and `children_any_unknown`, committed in `a(n)` (WP-185
+FR2, MF1; before that nothing bound them, and a spine could set them to
+`None` / `false` and stop `locate_in_spine` above a child it hides). The
+root's own `bounds` and `any_unknown` are derived (above) from fields `a_root`
+commits. `check` (pruned and `FullTree`), the `FullTree` cache check and the
+decoder's `FullTree` rebuild compute `a(n)` with the same inputs. So a spine
+cannot change any pruned block's `t`, `a`, `bounds`, `any_unknown` or
+`count`, nor any expanded node's `shallow`, `flags`, `extent`, `expr_info` or
+`child_count`, without breaking `a_root` or `t_root`; the Merkle shape is
+fixed by the counts (`check` refuses a split other than `mid = lo + (hi - lo) / 2`).
+`spine.places` is not committed (§15.6); the types table only spells each
+`expr_info.ty`, which `a(n)` commits.
+
+### 15.4 Holed digest `holed(entity, holes)`
+
+A **hole** is either `Hole::Node { path }` (a single node) or
+`Hole::ListRun { path, start, end }` (a contiguous half-open run
+`[start..end)` in a list node, where `start == end` represents a zero-length
+insertion gap).
+
+- **Non-expression node hole**: replaced by `H("slip.tree.hole.v1", "")`.
+- **Expression node hole**: replaced by
+  `H("slip.tree.hole.expr.v1", expr_info.ty, expr_info.value_category)`.
+  **Absorbed scalar `LValueToRValue` (`08` §9.2 rule 5):** if a parent node `p`
+  has `flags.L2R_SCALAR == 1` and its single child `c_0` is a `Hole::Node`
+  (or is a chain of `TRANSPARENT_PAREN` nodes whose single inner node is a
+  `Hole::Node`), `p` itself is replaced by the expression hole marker carrying
+  `p.expr_info` (the post-conversion type and `PrValue`), so an lvalue hole
+  and an rvalue hole in an rvalue context hash identically.
+- **List run hole `[start..end)`** (for any `start <= end`, including
+  `end - start == 0, 1, 2, ...`): the entire run is replaced by the single
+  matrix `M_hole = Sl2::from_digest(H("slip.tree.hole.v1", ""))`, so the
+  parent's `SL_2(F_p)` product is `M(prefix) · M_hole · M(suffix)`. Because
+  `M_hole` does not depend on `end - start`, inserting, deleting, or replacing
+  any number of list elements hashes identically.
+- **Overlapping or touching runs** in one list are **merged** first: a
+  `Hole::Node` on a list child that is not an expression counts as the run
+  `[i..i+1)`; the runs are sorted, and each run that starts at or before the
+  end of the one before it joins it (`[1..3)` and `[2..5)`, or `[1..3)` and
+  `[3..5)`, give the digest of `[1..5)`; a gap `[3..3)` after `[1..3)` is
+  absorbed). Each merged run is one `M_hole`. Any other hole at an index
+  inside a merged run is absorbed by it.
+
+### 15.5 Finding a hole: `locate(tree or spine, range)`
+
+Given a relative `ByteRange { offset, len }`:
+
+1. **Coverage.** An interval `[lo, hi)` covers `range`:
+   - If `range.len > 0`: `lo <= range.offset && range.end() <= hi`.
+   - If `range.len == 0` (insertion point): `lo < range.offset && range.offset < hi`
+     (strictly inside; a zero-length range at a child's first byte `lo` or last
+     byte `hi` is **not** covered by that child — it falls in the gap between
+     siblings).
+   - **Narrow/missing own extent (WA6):** a child covers `range` whenever
+     either its own `extent` OR its subtree `bounds` covers `range`. Descent
+     therefore enters any child whose `bounds` covers `range` even when its
+     own `extent` is missing or narrower than its spelling (such as rewritten
+     `<`/`<=>` comparisons, Kiln K1/K8, or `template for` expansion
+     statements). When descent stops at a non-list node `n`, `locate` returns
+     `TreeError::Unaligned` if `n`'s own `extent` is missing or does not cover
+     `range`, or under rules (a)–(f) below: `locate` never widens a hole to a
+     node that would swallow unedited code.
+   - **Fail closed (WP-185 fix round 4, WA-d2, WA-d3).** A hole must not be
+     larger than the edit where the tree cannot show that the rest of the
+     hole is unedited. Where descent stops at a node `n` (after Rule B, so a
+     range equal to `n`'s extent is unaffected):
+     - **(a)** a node whose extent would be a fallback (no `decl_extents`
+       entry for the declaration or its pattern) has no extent, so it is
+       never a hole; nor has a declaration statement whose first
+       declaration has none (an instantiated local, which Kiln does not
+       link to its pattern: the statement's scanned extent would be its
+       first token);
+     - **(b)** a range that falls in a part the tree does not hold — `n` is
+       `PARTIAL` (§15.3) and `range` is strictly narrower than `n`'s extent,
+       or empty — is `Unaligned` (an edit to the body of `A<3>::g`, whose
+       tree has no body);
+     - **(c)** the root is a hole only when `range` equals the root's
+       extent;
+     - **(d)** at every stop node that is not a list, with children or
+       without, a range strictly narrower than the node's extent (or empty)
+       is `Unaligned`: written types, names, keywords, specifiers,
+       attributes and operators have no node of their own, so a hole over
+       the enclosing node would hide its other children and its other own
+       facts (a childless `int x;` against `int x [[maybe_unused]];`, the
+       edit on `int`). A hole is therefore a node's exact extent or a list
+       run, and (b) and (c) add nothing while (d) stands. This rule
+       subsumes the earlier one (a narrower sub-range overlapping a child).
+       It is to be **removed when D17 / Kiln KR13 make written types
+       nodes**; until then edits that touch only part of a node (a written
+       type, a name, a keyword, an operator) are refused (the cost is
+       measured in WP-185's fix round 4 section).
+     - **(e)** (fix round 5, WE-E1) a list run's ends are holed whole, so
+       for a non-empty `range` every child of the run — the first and the
+       last among them — lies wholly inside `range`: its own extent and its
+       bounds (when it has them) inside `range`, and the first and last
+       child **have** an own extent (an instantiated declaration statement
+       with bounds only is never a run end). Otherwise `Unaligned`:
+       `g2(1); return` over `int a = g2(1); return a + g(5);` would hole
+       the whole `return` statement, hiding `g(5)`. Rule (d) is this rule
+       for one node; (e) is it for the ends of a run.
+     - **(f)** (fix round 5, N-E1) a non-empty `range` that finds no child
+       (`start == end`: whitespace or a comment between two children) is
+       `Unaligned`; an empty `range` there is an insertion point (Rule D).
+     - **(g)** (fix round 6) a scanned extent (§15.3) is never a hole's
+       boundary: a node whose extent is scanned is never a hole (at Rule B
+       and at the end of descent), a run's first or last child whose own
+       extent is scanned makes the run `Unaligned`, and a gap (an empty
+       run) in a list whose extent is scanned is `Unaligned` (whether the
+       place lies inside the list's delimiters is read from that extent).
+       A non-empty run in such a list stays: its ends are its end
+       children's own extents, which Kiln records. So no hole depends on
+       Slip's reading of the bytes, which a macro supplying a bracket or a
+       `#if` inside the list could mislead. The cost: an insertion at the
+       end of a parameter or argument list, and a range over a whole
+       constructor initialiser `m(v + 1)`, are refused until Kiln records
+       the punctuation's places (WP-185 fix round 6, the request to Kiln).
+2. **Global tie rules.**
+   - **Rule A (implicit nodes):** an implicit node (`flags.WRITTEN == 0`) is
+     never returned as a hole. Descent passes transparently through implicit
+     nodes; if no written descendant covers `range`, return `TreeError::Unaligned`.
+   - **Rule B (equal-extent written nodes):** if the current node is written
+     (and not `SYNTHETIC_LIST`) and has `extent == Some(e)` with
+     `e.range() == range` (when `range.len > 0`), stop immediately and return
+     this **outermost** written node (whether macro-expanded or not, e.g.
+     functional cast over construction or `DeclStmt` over `VarDecl`).
+   - **Rule C (multiple matching nodes / duplicate macro argument):** if at
+     any descent step strictly more than one child's subtree covers `range`
+     (or a range spells two sibling/separate positions such as a macro
+     argument expanded twice), return `TreeError::Unaligned`.
+   - **Rule D (list run):** when descent stops at a list node (`IS_LIST`)
+     because no single child covers `range`, the hole is `Hole::ListRun { path, start, end }`:
+     - If `range.len == 0`: `start == end` is the gap index where every
+       preceding child with a known extent ends `<= range.offset` and every
+       following child begins `>= range.offset`.
+     - If `range.len > 0`: `[start..end)` is the contiguous run of children
+       whose extents overlap `range` (plus any children bracketed between them);
+       each of them must lie wholly inside `range` (rule (e)), and a run with
+       `start == end` (a range in whitespace between statements) is
+       `Unaligned` (rule (f), fix round 5; before it, a zero-element run).
+3. **Spine soundness (`TreeError::SpineTooShallow`).** When `locate_in_spine`
+   inspects a `SpineMerkle::Pruned { bounds, any_unknown, .. }` at a level
+   where `range` could be covered by a child inside that pruned subtree
+   (`any_unknown` is true, or `bounds` covers `range`, or in a list `bounds`
+   overlaps `range`, or on a non-list parent a multi-leaf pruned subtree's
+   `bounds` overlaps a non-empty sub-range), `locate_in_spine` refuses with
+   `TreeError::SpineTooShallow` rather than stopping at the parent.
+   **List-run ends (WP-185 FR2).** Rule D reads each child's **own**
+   extent (or, without one, its bounds); a pruned block has only its
+   subtree's bounds, and a many-leaf block's first and last bounded leaves
+   may lie anywhere inside it. So in a spine a run's first and last children
+   must be expanded (`Leaf`), and an insertion index must come from a
+   `Leaf` or a count-1 pruned block (whose bounds are that child's);
+   otherwise `locate_in_spine` refuses with `SpineTooShallow`. `spine()`
+   expands exactly those children. Rule (e) reads the run's interior
+   children through the Merkle: a `Pruned` block wholly between the ends is
+   checked by its bounds (inside `range`, else `Unaligned`), a `Leaf` by its
+   own extent and bounds, as in the tree. Rules (f) and (g) are applied on
+   the Merkle path as in the tree (`sf_f4_…`, `rule_g_…`).
+
+### 15.6 The spine, canonical wire format, and tree fallback
+
+`spine(tree, places)` builds a minimal self-authenticating `Spine` covering
+every `place` in `places` (the edit sites and every copy source inside a site):
+
+- **The TU's refusals (WP-185 fix round 4, WA-d1, N-d1):** before any
+  other cause, every `entity_tree` and `definition_tree` of a TU takes, in
+  order: `K9_TU` when the walk holds an address space, `K6_TU` when it
+  holds a Kiln K6 / K-e1 site
+  (WP-191 fix round 5) (the predicates by which the flat walk refuses the
+  whole TU, shared, not copied), then `Cause::Error` in an error TU (a
+  declaration Kiln found invalid without a substitution-failure mark, or an
+  erroneous expression: `ExprDeps::ERROR` or `RecoveryExpr`). Kiln's
+  recovery may change what other declarations mean, and two entities that
+  share a key (`struct S { int x; int x; }`) have one flat unit but a tree
+  each. Every key whose flat unit is indeterminate has an indeterminate
+  tree (`determinacy_flat_indeterminate_tree_indeterminate`). The key's own
+  cause is the tree's too (fix round 5, SF-E1): the walk merges the cause
+  of an entity's key (`local/lambda-in-key`, `undeclared_local`, ...) into
+  every unit keyed by it — the entity's, its `definition` unit, `Derived`
+  ones of a local entity included — so `entity_tree` and `definition_tree`
+  take it after the TU's refusals and the builder's own, and the corpus
+  test covers `Derived` and `definition` units
+  (`indeterminate/_/lambda-in-lambda-requires-clause` pins it).
+- **The verdict is the tree and the flat walk together (fix round 5,
+  WE-E2; `08` §9.2 rule 3).** A tree hashes a written type by its
+  canonical form, so what a name in an unevaluated operand of a written
+  type resolves to (`decltype(make(1))`, `W<sizeof(make(1))>`) is in no
+  node; it is in the flat walk's operand unit, a `Derived` unit keyed under
+  the entity (§2.4), and so are the entity's other resolved and
+  `default_argument` units. Equal holed digests are therefore not a
+  verdict. **An edited entity's flat `Derived` units must be equal and
+  determinate**, and its own flat unit determinate: `tree::edit_verdict`
+  takes each side's image (a tree, or a stored spine with its roots), its
+  places, and a `FlatSide` that only `FlatUnits` makes from a walk of the
+  same image, and returns `Refused` (a flat cause on either side: the
+  unit's, or a `Derived` unit's under it at any depth; or a tree error),
+  `HoledDiffers`, `DerivedDiffers` (the `Derived` units under the unit,
+  at any depth, differ as multisets of `(key, digest)`: an
+  instantiation's `default_argument` unit's operand unit is two levels
+  down), or `Aligned`. For an entity tree
+  the side leaves out the entity's `definition` unit and the units under
+  it, which the definition tree's side (`FlatUnits::definition`) holds;
+  where no site lies in the definition, that unit is compared flat like
+  any unedited unit. Every other `Derived` unit is compared whole: an edit
+  inside a default argument, a `noexcept` operand or a constant's
+  initialiser that changes that unit's stream is not aligned
+  (fail-closed). `holed`, `holed_at_places` and `holed_from_spine` are the
+  tree's half only.
+- **The verdict's inputs are paired (fix round 6, SF-F1).** A tree and a
+  `FlatSide` each record their identity: the owner (the entity's key), the
+  kind (entity or definition tree) and the image (`image_id`: `H("slip.tree.image.v1",
+  count · per file (subject path, opt<BLAKE3 of the file's original
+  bytes>))`, computed by `TreeContext::new` and `FlatUnits::walk` from the
+  same `Input`). Before anything else `edit_verdict` returns
+  `Refused(Mispaired(m))`, where `m` is:
+  `Keys` when the two sides' flat sides are of different units; `Kind`
+  when a side's flat side or tree is not of the kind its place requires
+  (an entity's side: entity; a definition side: definition); `Owner` when
+  a flat side's owner is not its tree's; `Image` when a flat side is of
+  another image than its tree (the post-image's flat side on the pre side,
+  or the reverse); `SameImage` when the pre and post sides are of the
+  same image (WP-185 closing commit, SF-G1: an edit changes bytes of its
+  own translation unit, so an honest pre and post image always differ);
+  `Definition` when a definition side is given on one side only, holds a
+  definition side of its own, or its flat side is not its entity's
+  `FlatSide::definition`. The checks run in that order (`Keys`, then
+  each side's `Kind`, `Owner` and `Image`, then `SameImage`, then
+  `Definition`).
+- **The definition (N-F5).** With definition sides (a site in the
+  definition tree), the definition is decided as the entity is, holed and
+  derived. Without them its unit is compared **flat**: present on both
+  sides or neither, equal own digests and equal derived units, else
+  `DerivedDiffers`. So an entity's verdict never leaves its definition
+  out.
+- **The spine path.** A stored spine stands for the pre-image's tree. The
+  pre side's `FlatSide` must come from a flat walk of the pre-image
+  (verify re-parses the pre-image for each observer it checks); map
+  stores no `FlatSide`. The spine holds its owner and kind (bound by
+  `a_root`, §15.3) but no image, since it is content-addressed across
+  translation units: the caller states the pre-image's `image_id` with
+  `t_root` and `a_root` (`Image::Spine`), and nothing binds that
+  statement. So a caller that holds only a spine and the post-image
+  **can** call the verdict, with the post-image's `FlatSide` and the
+  post-image's `image_id` stated on the spine (WP-185 re-check g,
+  SF-G1). That call is refused by `SameImage`: both sides are of the
+  post-image. A flat side of another image than the one stated is
+  refused by `Image`. What the image check cannot see is a pre side
+  taken from another translation unit's walk: that pairing is the
+  caller's to get right, and the first caller brings a design revisit of
+  how callers pair the verdict's inputs (WP-185, "Closing commit and
+  park").
+- **Indeterminate trees refused:** if `tree.cause.is_some()`, `locate_in_tree`,
+  `holed`, `holed_at_places`, `spine`, and `copy_source_from_tree` all return
+  `Err(TreeError::Indeterminate(cause))`. The root node also carries
+  `NodeFlags::INDETERMINATE` (committed into `a_root`), so `check`,
+  `holed_from_spine`, `copy_source_from_spine` and `locate_in_spine` (WP-185
+  FR2, SF-D) refuse even a manually constructed spine for an indeterminate
+  tree. A tree over an AST without Kiln's `decl_extents` table is
+  indeterminate (`Unaccounted("tree/no-decl-extents")`, §15.3).
+- Along each path to a place, every ancestor node is expanded; at each level
+  the balanced binary Merkle tree expands any subtree whose authenticated
+  `bounds` covers an active or stopping place, has `any_unknown == true`, or
+  brackets a terminal list run, replacing all other subtrees with
+  `SpineMerkle::Pruned`; in a list, the first and last children of a
+  place's run and the child at its insertion index are expanded to `Leaf`s
+  (§15.5). A block of `N` statements therefore needs at most
+  `ceil(log2 N)` sibling pairs per site (at most 14 for `N = 10 000`).
+  Building is linear in the expanded nodes' children: each level's Merkle
+  summaries are computed once (`O(k)` for `k` children), not once per
+  split.
+- **Exact tree fallback:** `spine` stores `SpineBody::FullTree(tree.root)` if
+  and only if its canonical encoded byte length is `<=` the canonical encoded
+  byte length of `SpineBody::Pruned` (skipping `FullTree` serialisation only
+  when `pruned_len < total_tree_nodes * 35`, since every `TreeNode` encodes at
+  least 35 bytes). Every operation (`check`, `locate_in_spine`,
+  `holed_from_spine`, `copy_source_from_spine`, `encode`, `decode`) accepts
+  both variants transparently.
+- **Never a spine its own decoder refuses (WP-185 FR2, SF-A):** a body is a
+  candidate only if it is within the decode limits below (depth and items,
+  counted as `decode` counts them). If the pruned body is not, `spine`
+  stores the full tree; if neither is, `spine` returns
+  `TreeError::SpineLimit("entity tree deeper than MAX_DECODE_DEPTH")` or
+  `SpineLimit("entity tree has more nodes than MAX_DECODE_ITEMS")` (and
+  `SpineLimit("more places than MAX_DECODE_ITEMS")` for the places). A pruned
+  chain is deeper than its tree (a node, its Merkle branches and a `Leaf` per
+  level), so a deep honest entity falls back to the full tree before its
+  tree reaches the limit.
+- **Content key and `places` authentication:**
+  `spine_key(t_root, a_root, places) = H("slip.spine.key.v1", t_root, a_root, sorted_dedup(places))`.
+  Two observers that produce the same entity roots and the same set of places
+  (including a template specialisation instantiated identically in two
+  observers) therefore produce the exact same spine content key.
+  `spine.places` is **not** authenticated by `(t_root, a_root)` (because
+  `(t_root, a_root)` is an entity property shared across place sets); it is
+  bound by `spine_key` when fetched by key, and `check`, `locate_in_spine`,
+  `holed_from_spine`, and `copy_source_from_spine` never read `spine.places`
+  (they take `site_places` exclusively from the caller's plan), so modifying
+  `spine.places` cannot alter any hole location or holed digest.
+- **Verification (`check(spine, stored_t_root, stored_a_root)`):** iteratively
+  recomputes both `t_root` and `a_root` with no holes (checking all flag bits,
+  `SL_2(F_p)` validity, `child_count` agreement, `MerkleT` variant agreement,
+  absent `INDETERMINATE` flags, and for `SpineBody::FullTree` that every
+  in-memory node's cached `(t_digest, a_digest, bounds, any_unknown)` matches
+  its recomputed values) and rejects on any mismatch.
+- **Copy sources:** `copy_source_from_spine(spine, t_root, a_root, place)`
+  verifies the spine first, locates `place`, and returns its authenticated
+  `node_digest` (`t(n)` for a single node, or `H("slip.tree.run.v1", enc_64(M_run))`
+  for a list run), `extent`, and `expr_info`.
+
+**Canonical binary wire format (`SPINE_WIRE_VERSION = 4`):**
+
+The version is the tree encoding's: the wire format and the shallow
+streams (§15.1). `Spine::decode` refuses another version with
+`TreeError::Version(found)`, before reading anything else, so a spine from
+an older or newer build is refused by name, not merely unequal. Version 1
+predates FR3's own-spelling move and fix round 4's `PARTIAL` (bit 7 unused);
+version 2 predates fix round 5's declarator-group fold (§15.1), so a
+version-2 spine's `DeclStmt` shallow digests are not this build's;
+version 3 predates fix round 6's identity, scanned extents and statements
+without `;`.
+
+```text
+Spine       := version: u8 (= 4)
+               owner:   opt<digest>                       // the tree's entity key
+               tree:    u8                                // 0 = entity, 1 = definition
+               places:  list<(offset: uv, len: uv)>       // strictly ascending
+               types:   list<digest>                      // strictly ascending (deduplicated)
+               kind:    u8                                // 0 = Pruned, 1 = FullTree
+               body:    SpineNode (kind = 0) | TreeNode (kind = 1)
+
+NodeHead    := shallow:   digest
+               flags:     u8                              // bits 0–7 (bit 7 PARTIAL)
+               extent:    opt<(offset: uv, len: uv, bits: u8)>  // 1 = macro, 2 = scanned
+               expr_info: if flags.IS_EXPR { (ty_idx: uv, valcat: u8) }
+               children:  uv                              // child_count
+
+SpineNode   := NodeHead, if child_count > 0 { SpineMerkle }
+
+SpineMerkle := tag: u8
+               0 (Pruned) => count: uv (> 0),
+                             t: if parent.IS_LIST { Sl2(64B) } else { digest },
+                             a: digest,
+                             bounds: opt<(lo: uv, hi: uv)>,  // lo <= hi
+                             any_unknown: bool
+               1 (Branch) => left: SpineMerkle, right: SpineMerkle
+               2 (Leaf)   => SpineNode
+
+TreeNode    := NodeHead, child_count × TreeNode (pre-order)
+```
+
+`Spine::decode` is iterative (explicit heap stack), enforces strict ascending
+order on `places` and `types`, checks `lo <= hi`, `count > 0`, `SL_2` canonical
+range and `det == 1 (mod p)`, known flags, known extent bits and tree kind, type index bounds, and zero
+trailing bytes (the last two pinned by
+`fr5_sf_e3_decode_refuses_trailing_bytes_and_a_zero_pruned_count`), and bounds every count, length and depth before it reserves
+anything for it (WP-185 FR2, MF2):
+
+| Bound | Rule |
+|---|---|
+| depth | an item at decode depth `> MAX_DECODE_DEPTH = 65 536` is refused. Pruned body: a node at `d`, its Merkle at `d + 1`, each `Branch` half one deeper, a `Leaf`'s node one deeper than the `Leaf`. `FullTree`: the root at `0`, a child one deeper than its parent |
+| items | at most `MAX_DECODE_ITEMS = 2 000 000` nodes and Merkle entries are read |
+| places count | `<= MAX_DECODE_ITEMS` and `<=` bytes left `/ 2` (a place is at least 2 B) |
+| types count | `<= MAX_DECODE_ITEMS` and `<=` bytes left `/ 32` |
+| `FullTree` child count `k` | with `pending` children announced and not yet read: `pending + k <=` bytes left `/ 35` (a `TreeNode` is at least 35 B: shallow 32, flags 1, extent tag 1, child count 1; `expr_info` only with `IS_EXPR`), and `read + pending + k <= MAX_DECODE_ITEMS`, both checked at the head before anything is pushed; the children of a head are one counter, not `k` tasks |
+| Pruned-body child count, `Pruned` count | reserve nothing; `check` requires each node's `child_count` to equal its Merkle's leaf count, and each `Branch` to split its count at `mid` |
+| `uv` values | an offset, length, bound, count or type index above `u32::MAX` is refused |
+
+So a 41 B input claiming two million children is refused at its first head.
+
+Every function over a tree or a spine is iterative or recursive only along
+a balanced split (at most `log2` of the children, under 32 frames): `Drop`,
+`Clone`, `PartialEq` and `Debug` of `TreeNode`, `SpineNode` and
+`SpineMerkle` (hand-written; `Debug` prints a node's own fields and its
+number of children), the hole trie's `Drop`, `decode`, `encode`, `check`,
+`locate_in_tree`, `locate_in_spine`, `holed`, `holed_from_spine`,
+`copy_source_from_spine` and `spine` (which clones nothing per level). Untrusted
+input therefore cannot overflow the call stack, and an honest tree of
+`MAX_DECODE_DEPTH` levels is processed on an 8 MiB thread (WP-185 FR2, MF3).
+
 ## Tests
+
+- `crates/slip_digest/tests/tree_spine.rs`, `crates/slip_digest/tests/tree_spine_corpus.rs`,
+  and `crates/slip_digest/src/tree/{sl2,merkle}.rs` —
+  §15, the tree digest, authentication tree, holed digest, `locate`, spine
+  verification, canonical wire format, tree fallback, adversarial forgery and
+  depth tests, and full-corpus attribution/`locate` regression probes (WP-185).
 
 - `crates/slip_digest/tests/equal.rs`, `differ.rs` — §14 pairs, one
   directory of sources per test under `tests/equal/` and `tests/differ/`.

@@ -2,7 +2,7 @@
 
 A request from Slip to Kiln. Status: **for Thursday 2026-12-03**, not sent. Read at Kiln `fd3b10ed0` (Slip's pin), `fba458ceb` (PR #61) and main `76435783a`. Several parts are already done on Kiln main; they are listed so that kiln-helper can confirm them, not redo them.
 
-## Already done on Kiln main (not at `fba458ceb`)
+## Already done on Kiln main (not at `fba458ceb`; at Slip's pin `76435783a` since WP-218)
 
 | Slip name | What | Kiln WP |
 |---|---|---|
@@ -12,7 +12,7 @@ A request from Slip to Kiln. Status: **for Thursday 2026-12-03**, not sent. Read
 
 Reproduction for K-b: `namespace N { inline namespace I { void peek(); } void peek(); }` then `class C { friend void N::peek(); };`. clang befriends `N::I::peek`.
 
-Slip removes ledger rows 7 and 33 when the pin moves past these WPs. Item 4 below asks only for confirmation.
+Slip removed ledger rows 7 and 33 with the pin move to `76435783a` (WP-218). Item 4 below asks only for confirmation.
 
 ## The Slip need
 
@@ -37,7 +37,7 @@ At the pin a qualified friend in a pattern that is matched per specialization is
 ## What is asked
 
 1. **The qualified friend resolved at the pattern.** For a friend in a class template pattern whose qualifier and declarator do not depend on the template's parameters, the declarations it redeclares, recorded at the pattern (a found set, as for a dependent call's definition context). For one that does depend on them, `DEPENDENT` as today, with the complete candidate set rather than one candidate.
-2. **The unqualified friend's target namespace and redeclared declaration** ([namespace.memdef]/3): the innermost enclosing namespace, and the prior declaration it redeclares there, or none.
+2. **The unqualified friend's target namespace and redeclared declaration** ([namespace.memdef]/3): the innermost enclosing namespace, and the prior declaration it redeclares there, or none. Since Kiln WP-3781 (at Slip's pin `76435783a`) an unqualified friend class template in a pattern is left unlinked, as clang does, and nothing records what it redeclares: Slip keys it in its class and fails closed (ledger row 77, 34 pairs). `namespace N { template <class> struct X; template <class T> struct S { template <class> friend struct X; }; }` against `friend struct N::X`: both befriend `N::X`, and Slip cannot see it at the pattern.
 3. **`instantiated_from` for friends:** for each friend declaration Kiln makes by instantiating a class, the pattern friend it came from and the class specialization that made it. Kiln keeps a sparse map for fields, enumerators, parameters, typedefs and locals; this asks for friends in it, or in a map like it.
 4. **Confirm** that WP-3782's head names cover a friend function template's head and a friend class template's head, and that they are total (every written name in the head has a row).
 
@@ -70,4 +70,4 @@ Item 1 is **M** (recorded where the friend is matched). Item 2 is **S** to **M**
 
 ## What Slip does until then
 
-By-name ties (over-pinning), a Slip copy of redeclaration matching that fails closed, and location-order matching of head names. Ledger rows 7, 10, 32, 33 and 34.
+By-name ties (over-pinning), a Slip copy of redeclaration matching that fails closed, and location-order matching of head names. Ledger rows 10, 32, 34 and 41 (7 and 33 retired by WP-218).

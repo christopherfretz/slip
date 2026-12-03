@@ -7,16 +7,27 @@
 
 pub mod blocks;
 mod defined;
+mod destination;
 mod existing;
+mod holds;
 mod keyless;
 mod members;
 pub mod opening;
 mod ownership;
 mod primaries;
+mod readings;
+pub mod requalify;
+mod survey_adl;
+mod survey_directives;
+mod survey_names;
+mod survey_pp;
 pub mod wrap;
 mod wrap_meta;
 
-pub use blocks::{MigrateClaimBuilder, MigratePlan, plan_blocks, plan_unit};
+pub use blocks::{
+    MigrateClaimBuilder, MigratePlan, RootSegment, RootSegments, plan_blocks,
+    plan_blocks_and_wraps, plan_unit,
+};
 pub use opening::OpeningWriter;
 pub use wrap::{
     ChainOpening, EmptyBlocks, FileCondMap, NameComponent, WRAP_CLOSE_RANK, WRAP_REOPEN_RANK,
@@ -26,13 +37,12 @@ pub use wrap::{
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use slip_digest::query::Keys;
+use slip_digest::query::{Keys, NoKey, NoUnitId};
 use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData, VarStorage};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::ast::linkage::Linkage;
 use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::TypeNames;
@@ -41,7 +51,7 @@ use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::hash::content_digest;
 use slip_model::keys::RuleTable;
-use slip_model::migrate::{FactBlob, FactRow, Facts, MigrateRule, local_unit_key};
+use slip_model::migrate::{FactBlob, FactRow, Facts, MigrateRule};
 use slip_model::transform::{FileClass, Ownership, is_file_path};
 
 /// Sink for publishing content-addressed [`FactBlob`]s.
@@ -67,6 +77,39 @@ impl BlobSink for BTreeMap<Digest, Vec<u8>> {
     }
 }
 
+/// Exact deterministic work counters recorded during [`extract_facts_from_digest`]
+/// (WP-229): load-independent counts of calls into the shared extraction caches
+/// (`Keys`, `NsCache`, `FileCache`), the counted preprocessor/opening searches in
+/// `members.rs`, and assembled blob rows (snapshotted after `collect_survey_rows`
+/// and `build_fact_blobs`).
+///
+/// These counters do **not** observe pure inner loops inside individual extract
+/// passes (`ownership`, `defined`, `primaries`, `existing`, `destination`,
+/// `readings`, `survey_*`) that bypass those shared caches and searches.
+/// Uncounted quadratic loops in any pass are caught by the widened, interleaved
+/// thread on-CPU scaling check in
+/// `relocate_fold::fold_mf2_openings_linear_growth_1600_vs_25600`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExtractWork {
+    /// Key query and redeclaration-chain steps recorded by `slip_digest::query::Keys`
+    /// across all passes (snapshotted after `collect_survey_rows`).
+    pub key_steps: u64,
+    /// Preprocessor barrier binary-search / scan steps (`conds`, `incs`,
+    /// `defs_undefs`) and opening/include index searches (`innermost_opening`,
+    /// `compute_include_targets`) in `members.rs`.
+    pub pp_barrier_checks: u64,
+    /// Shared `NsCache` and `FileCache` lookup steps invoked by extract passes
+    /// plus assembled blob rows.
+    pub lookup_steps: u64,
+}
+
+impl ExtractWork {
+    /// Combined deterministic work units (`key_steps + pp_barrier_checks + lookup_steps`).
+    pub fn total(self) -> u64 {
+        self.key_steps.saturating_add(self.pp_barrier_checks).saturating_add(self.lookup_steps)
+    }
+}
+
 /// All raw facts extracted from one translation unit.
 #[derive(Clone, Debug)]
 pub struct ObserverFacts {
@@ -75,6 +118,22 @@ pub struct ObserverFacts {
     pub pp_complete: bool,
     /// Per-file [`FactBlob`]s keyed by their content digest `BLAKE3(bytes)`.
     pub blobs: BTreeMap<Digest, (FactBlob, Vec<u8>)>,
+    /// Total encoded payload bytes of WP-192's survey fact rows (`16..=28`) for
+    /// this observer (`m4.s0.fact_bytes`).
+    pub survey_fact_bytes: u64,
+    /// Number of token-table passes made to build the directive table for this
+    /// translation unit (`m4.s0.directive_table_passes`, always 1).
+    pub directive_table_passes: u64,
+    /// WP-217: declared-only members the S2 use scan found used that Kiln does not mark
+    /// odr-used (`DeclFlags::USED`): a counter, not a refusal (ledger row 13).
+    pub used_unconfirmed: u64,
+    /// WP-217 fix round 1: declared-only members Kiln marks odr-used (`DeclFlags::USED`)
+    /// that the S2 use scan placed in no file, recorded as used in the translation unit's
+    /// main file instead (ledger row 13). The stay decision is the same; a census reads
+    /// how often the scan misses.
+    pub used_attributed: u64,
+    /// Exact deterministic work counters recorded during fact extraction (WP-229).
+    pub work: ExtractWork,
 }
 
 /// Returns the [`slip_digest::Options`] that produce the `made` and `fixed`
@@ -85,6 +144,7 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
         read_only: ReadOnly::files(ro_files),
         existing: &[],
         existing_local: &[],
+        existing_openings: &[],
         detail: Detail::None,
         names: false,
         rule_use: true,
@@ -101,12 +161,24 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
 /// Pure function of `(unit, digest_out, rule, ownership)`: takes no stay set,
 /// policy, basis or other observer (`WP-175` decision 1).
 ///
+/// `digest_out` must be `slip_digest::digest`'s output for this same parse of `unit`:
+/// its `made` and `fixed` entries carry `DeclId`s of this unit's AST. Nothing checks
+/// this; `slip_digest::Output` carries no fingerprint of the parse it came from
+/// (review 222b N3).
+///
 /// # Errors
 ///
 /// Returns `Err` if `rule` is invalid, if the unit was not parsed with
 /// declaration extents (`ParseOptions::written`), or (`unit_unknown`, MF-F1) if an
 /// owned unit is written in a namespace opened by one included file and closed by
-/// another, inside no opening of any file (`spec/migrate.md` §4.3).
+/// another, inside no opening of any file (`spec/migrate.md` §4.3). Also `unit_unknown`
+/// when a keyless unit is found by argument-dependent lookup whose recorded set does not
+/// say which classes it depends on (WP-217, `keyless.rs`), and `use_unplaced` when Kiln
+/// marks a declared-only member under `--from` odr-used, the S2 use scan found no use of
+/// it, and the unit has no main file to record the use in (WP-217, `defined.rs`), and
+/// `ownership_unkeyed` when a `made` or `fixed` (`FixedAs::M`) entity carried by
+/// `digest_out` has no pre-image key (WP-222 FR1, `ownership.rs`).
+#[allow(clippy::too_many_lines)]
 pub fn extract_facts_from_digest(
     unit: &Unit<'_>,
     digest_out: &slip_digest::Output,
@@ -133,15 +205,31 @@ pub fn extract_facts_from_digest(
     let mut file_cache = FileCache::new(ownership, subject_path);
 
     let mut own_rows =
-        ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache);
-    let (def_rows, used_rows) =
-        defined::collect(unit, rule, pp_complete, &mut keys, &mut ns_cache, &mut file_cache);
+        ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache)?;
+    let defined::Collected {
+        defined: def_rows,
+        used: used_rows,
+        used_unconfirmed,
+        used_attributed,
+    } = defined::collect(unit, rule, pp_complete, &mut keys, &mut ns_cache, &mut file_cache)?;
     let mut ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache);
     block_scope_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::specialisation_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
     keyless::use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
-    let mem_rows =
-        members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
+    keyless::macro_using_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
+    let hold_rows =
+        holds::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
+    let rd = slip_kiln::readings::Readings::of(unit);
+    let mut pp_barrier_checks = 0u64;
+    let (mem_rows, role_rows) = members::collect(
+        unit,
+        &rd,
+        &mut keys,
+        &mut ns_cache,
+        &mut file_cache,
+        &mut ties,
+        &mut pp_barrier_checks,
+    )?;
     let pri_rows = primaries::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties);
     ownership::add_link_endpoints(
         unit,
@@ -154,6 +242,8 @@ pub fn extract_facts_from_digest(
     );
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
     let meta_rows = wrap_meta::collect(unit, rule, &mut ns_cache, &mut file_cache);
+    let dest_rows = destination::collect(unit, rule, &mut file_cache)?;
+    let read_rows = readings::collect(unit, &rd, role_rows, &mut file_cache);
 
     // Group rows by canonical file path.
     let mut by_file: BTreeMap<Vec<u8>, Vec<FactRow>> = BTreeMap::new();
@@ -178,12 +268,49 @@ pub fn extract_facts_from_digest(
     for (file, fact) in meta_rows {
         by_file.entry(file).or_default().push(fact.into_row());
     }
+    for (file, fact) in hold_rows {
+        by_file.entry(file).or_default().push(fact.into_row());
+    }
+    for (file, fact) in dest_rows {
+        by_file.entry(file).or_default().push(fact.into_row());
+    }
+    for (file, fact) in read_rows {
+        by_file.entry(file).or_default().push(fact.into_row());
+    }
 
-    let mut blobs: BTreeMap<Digest, (FactBlob, Vec<u8>)> = BTreeMap::new();
+    let (survey_fact_bytes, directive_table_passes) =
+        collect_survey_rows(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut by_file);
+    let (blobs, blob_rows) = build_fact_blobs(by_file)?;
+
+    let work = ExtractWork {
+        key_steps: keys.work_steps(),
+        pp_barrier_checks,
+        lookup_steps: ns_cache.steps().saturating_add(file_cache.steps()).saturating_add(blob_rows),
+    };
+    Ok(ObserverFacts {
+        rule: rule.clone(),
+        pp_complete,
+        blobs,
+        survey_fact_bytes,
+        directive_table_passes,
+        used_unconfirmed,
+        used_attributed,
+        work,
+    })
+}
+
+type FactBlobMap = BTreeMap<Digest, (FactBlob, Vec<u8>)>;
+
+fn build_fact_blobs(
+    by_file: BTreeMap<Vec<u8>, Vec<FactRow>>,
+) -> Result<(FactBlobMap, u64), String> {
+    let mut blobs: FactBlobMap = BTreeMap::new();
+    let mut blob_rows = 0u64;
     for (file, mut rows) in by_file {
         if rows.is_empty() || !is_file_path(&file) {
             continue;
         }
+        blob_rows = blob_rows.saturating_add(rows.len() as u64);
         rows.sort_by_key(|r| r.kind);
         let blob = FactBlob::new(file, rows);
         blob.validate().map_err(|e| format!("internal invalid FactBlob: {e}"))?;
@@ -191,8 +318,113 @@ pub fn extract_facts_from_digest(
         let id = content_digest(&bytes);
         blobs.insert(id, (blob, bytes));
     }
+    Ok((blobs, blob_rows))
+}
 
-    Ok(ObserverFacts { rule: rule.clone(), pp_complete, blobs })
+/// Collects WP-192 survey raw facts (kinds `16..=28`) into `by_file`, sharing
+/// one pre-filtered written-reference scan, and returns
+/// `(survey_fact_bytes, directive_table_passes)`.
+fn collect_survey_rows(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    by_file: &mut BTreeMap<Vec<u8>, Vec<FactRow>>,
+) -> (u64, u64) {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let has_using_to = ast.decls.ids().any(|d| {
+        ast.decls.get(d).kind() == DeclKind::UsingDirective
+            && ast.using_target(d).is_some_and(|t| {
+                ast.decls.get(t).kind() == DeclKind::Namespace && ns_cache.under_to(ast, t)
+            })
+    });
+    let all_refs = slip_kiln::written::all_written_refs_where(unit, |id, e| {
+        let Some(referent) = e.entity else { return false };
+        if file_cache.loc_class(sm, e.range.lo).is_some_and(|(_, c)| c != FileClass::ReadOnly) {
+            return true;
+        }
+        if ns_cache.under_from(ast, referent) {
+            return true;
+        }
+        if e.found.is_some_and(|f| ns_cache.under_from(ast, f)) {
+            return true;
+        }
+        if e.enclosing.is_some_and(|enc| ns_cache.under_to(ast, enc)) {
+            return true;
+        }
+        if has_using_to {
+            return true;
+        }
+        if let Some(kset) = ast.written_refs.adl_set(id)
+            && (kset.namespaces().iter().any(|&ns| ns_cache.under_from(ast, ns))
+                || kset.classes().iter().any(|&c| ns_cache.under_from(ast, c))
+                || kset.enums().iter().any(|&en| ns_cache.under_from(ast, en)))
+        {
+            return true;
+        }
+        false
+    });
+    let (sig_rows, adl_rows) =
+        survey_adl::collect(unit, &all_refs, rule, keys, ns_cache, file_cache);
+    let names_out = survey_names::collect(unit, &all_refs, rule, keys, ns_cache, file_cache);
+    let dir_out = survey_directives::collect(
+        unit,
+        &all_refs,
+        &names_out.dest_closure_idents,
+        rule,
+        keys,
+        ns_cache,
+        file_cache,
+    );
+    let pp_out = survey_pp::collect(unit, &all_refs, rule, keys, ns_cache, file_cache);
+
+    let mut survey_fact_bytes: u64 = 0;
+    let mut push_survey = |file: Vec<u8>, row: FactRow| {
+        survey_fact_bytes = survey_fact_bytes.saturating_add(row.payload.len() as u64);
+        by_file.entry(file).or_default().push(row);
+    };
+    for (file, fact) in sig_rows {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in adl_rows {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in names_out.names {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in names_out.root_entities {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in names_out.shadows {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in dir_out.directives {
+        push_survey(file, fact.into_row());
+    }
+    if let Some((file, fact)) = dir_out.directive_table {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in pp_out.macro_names {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in dir_out.aliases {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in pp_out.uncovered {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in pp_out.strings_rtti {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in names_out.readonly_refs {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in names_out.generated {
+        push_survey(file, fact.into_row());
+    }
+    (survey_fact_bytes, dir_out.directive_table_passes)
 }
 
 /// Convenience wrapper over [`extract_facts_from_digest`] for callers that do
@@ -265,61 +497,6 @@ pub(super) fn is_pp_complete(unit: &Unit<'_>) -> bool {
     true
 }
 
-/// The cause of an `include_split` refusal of an edit in a file this unit reads
-/// more than once (WP-194 fix round 5, ruling 2, i1h): Kiln does not record how
-/// each inclusion reads a byte range, so an edit made from one inclusion's reading
-/// cannot be shown to mean the same in the others.
-pub(super) const PER_INCLUSION_READING: &str = "kiln/per-inclusion-reading";
-
-/// The files this unit reads more than once, from Kiln's inclusion record (WP-194
-/// fix round 5, ruling 2): the main file and every inclusion that entered a file
-/// or imported it as a header unit, counted per file. A file entered once and then
-/// skipped (`#pragma once`, an include guard) is read once. Without a complete
-/// record every file counts (fail closed).
-pub(super) struct MultiRead {
-    /// `None`: no record, or a record that may have lost rows.
-    files: Option<BTreeSet<FileId>>,
-}
-
-impl MultiRead {
-    pub(super) fn of(unit: &Unit<'_>) -> Self {
-        let Some(incs) = unit.inclusions() else { return MultiRead { files: None } };
-        if incs.incomplete {
-            return MultiRead { files: None };
-        }
-        let mut seen: HashMap<FileId, u32> = HashMap::new();
-        for f in incs.main_file.into_iter().chain(incs.rows.iter().filter_map(|r| {
-            matches!(
-                r.outcome,
-                slip_kiln::inclusions::InclusionOutcome::Entered { .. }
-                    | slip_kiln::inclusions::InclusionOutcome::Imported
-            )
-            .then_some(r.file)
-            .flatten()
-        })) {
-            *seen.entry(f).or_default() += 1;
-        }
-        MultiRead {
-            files: Some(seen.into_iter().filter(|&(_, n)| n > 1).map(|(f, _)| f).collect()),
-        }
-    }
-
-    /// Whether this unit reads `file` more than once (or cannot tell).
-    pub(super) fn contains(&self, file: FileId) -> bool {
-        self.files.as_ref().is_none_or(|s| s.contains(&file))
-    }
-
-    /// The note of a refusal for an edit in such a file.
-    pub(super) fn note() -> Vec<u8> {
-        format!(
-            "cause {PER_INCLUSION_READING}: this file is read more than once in this \
-             translation unit, and Kiln does not record how each inclusion reads the \
-             edited bytes"
-        )
-        .into_bytes()
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Per-TU caches (MF2: O(1) namespace-path & file-ownership lookups)
 
@@ -348,18 +525,24 @@ pub(super) struct NsInfo {
 pub(super) struct NsCache<'a> {
     rule: &'a MigrateRule,
     by_ns: HashMap<DeclId, NsInfo>,
+    steps: u64,
 }
 
 impl<'a> NsCache<'a> {
     pub(super) fn new(rule: &'a MigrateRule) -> Self {
-        NsCache { rule, by_ns: HashMap::new() }
+        NsCache { rule, by_ns: HashMap::new(), steps: 0 }
+    }
+
+    pub(super) fn steps(&self) -> u64 {
+        self.steps
     }
 
     /// Finds the innermost `DeclKind::Namespace` at or enclosing `d`, if any.
-    fn nearest_ns(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    fn nearest_ns(&mut self, ast: &Ast, d: DeclId) -> Option<DeclId> {
         let mut cur = Some(d);
         for _ in 0..256 {
             let x = cur?;
+            self.steps = self.steps.saturating_add(1);
             let node = ast.decls.get(x);
             match node.kind() {
                 DeclKind::Namespace => return Some(x),
@@ -371,12 +554,14 @@ impl<'a> NsCache<'a> {
     }
 
     fn info_of_ns(&mut self, ast: &Ast, ns: DeclId) -> &NsInfo {
+        self.steps = self.steps.saturating_add(1);
         if !self.by_ns.contains_key(&ns) {
             let mut path_with_anon: Vec<Vec<u8>> = Vec::new();
             let mut has_anon = false;
             let mut cur = Some(ns);
             for _ in 0..256 {
                 let Some(x) = cur else { break };
+                self.steps = self.steps.saturating_add(1);
                 let node = ast.decls.get(x);
                 match node.kind() {
                     DeclKind::TranslationUnit => break,
@@ -415,7 +600,7 @@ impl<'a> NsCache<'a> {
     /// O(1) amortised check: whether `d` lies under `rule.from` (including inside
     /// a nested unnamed namespace beneath `rule.from`, W3).
     pub(super) fn under_from(&mut self, ast: &Ast, d: DeclId) -> bool {
-        let Some(ns) = Self::nearest_ns(ast, d) else { return false };
+        let Some(ns) = self.nearest_ns(ast, d) else { return false };
         self.info_of_ns(ast, ns).under_from
     }
 
@@ -423,7 +608,7 @@ impl<'a> NsCache<'a> {
     /// than `from` and starts with it).
     pub(super) fn strictly_under_from(&mut self, ast: &Ast, ns: DeclId) -> bool {
         let from_len = self.rule.from.len();
-        let Some(n) = Self::nearest_ns(ast, ns) else { return false };
+        let Some(n) = self.nearest_ns(ast, ns) else { return false };
         let info = self.info_of_ns(ast, n);
         info.under_from && info.path_with_anon.len() > from_len
     }
@@ -431,30 +616,31 @@ impl<'a> NsCache<'a> {
     /// O(1) amortised check: whether `d` lies under `rule.to` (including inside
     /// an anonymous namespace beneath `rule.to`, for local residents).
     pub(super) fn under_to(&mut self, ast: &Ast, d: DeclId) -> bool {
-        let Some(ns) = Self::nearest_ns(ast, d) else { return false };
+        let Some(ns) = self.nearest_ns(ast, d) else { return false };
         self.info_of_ns(ast, ns).under_to
     }
 
     /// Returns the canonical namespace path enclosing `d` (outermost first), or
     /// `None` if `d` is inside an anonymous namespace.
     pub(super) fn canonical_path(&mut self, ast: &Ast, d: DeclId) -> Option<Vec<Vec<u8>>> {
-        let Some(ns) = Self::nearest_ns(ast, d) else { return Some(Vec::new()) };
+        let Some(ns) = self.nearest_ns(ast, d) else { return Some(Vec::new()) };
         self.info_of_ns(ast, ns).canonical_path.clone()
     }
 
     /// Returns the namespace path enclosing `d` (outermost first), representing
     /// each anonymous namespace segment as `"(anonymous)"` (W3).
     pub(super) fn path_with_anon(&mut self, ast: &Ast, d: DeclId) -> Vec<Vec<u8>> {
-        let Some(ns) = Self::nearest_ns(ast, d) else { return Vec::new() };
+        let Some(ns) = self.nearest_ns(ast, d) else { return Vec::new() };
         self.info_of_ns(ast, ns).path_with_anon.clone()
     }
 }
 
 /// Memoises subject path and [`FileClass`] per [`FileId`] (MF2).
 pub(super) struct FileCache<'a> {
-    ownership: &'a Ownership,
+    pub(super) ownership: &'a Ownership,
     subject_path: &'a dyn Fn(FileId) -> Vec<u8>,
     entries: HashMap<FileId, (Option<Vec<u8>>, FileClass)>,
+    steps: u64,
 }
 
 impl<'a> FileCache<'a> {
@@ -462,10 +648,15 @@ impl<'a> FileCache<'a> {
         ownership: &'a Ownership,
         subject_path: &'a dyn Fn(FileId) -> Vec<u8>,
     ) -> Self {
-        FileCache { ownership, subject_path, entries: HashMap::new() }
+        FileCache { ownership, subject_path, entries: HashMap::new(), steps: 0 }
+    }
+
+    pub(super) fn steps(&self) -> u64 {
+        self.steps
     }
 
     fn get(&mut self, file: FileId) -> &(Option<Vec<u8>>, FileClass) {
+        self.steps = self.steps.saturating_add(1);
         self.entries.entry(file).or_insert_with(|| {
             let path = (self.subject_path)(file);
             if is_file_path(&path) {
@@ -490,6 +681,23 @@ impl<'a> FileCache<'a> {
     /// Whether `file` is owned (`FileClass::Owned`).
     pub(super) fn is_owned(&mut self, file: FileId) -> bool {
         self.class(file) == FileClass::Owned
+    }
+
+    /// [`FileId`] and [`FileClass`] of `loc` (expansion location) without
+    /// cloning the file path.
+    pub(super) fn loc_class(
+        &mut self,
+        sm: &SourceManager,
+        loc: Loc,
+    ) -> Option<(FileId, FileClass)> {
+        if !loc.is_valid() {
+            return None;
+        }
+        let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
+        let (file, _) = sm.offset_of(exp)?;
+        let (path_opt, class) = self.get(file);
+        path_opt.as_ref()?;
+        Some((file, *class))
     }
 
     /// Canonical file path and [`FileClass`] of `loc` (expansion location).
@@ -903,17 +1111,9 @@ fn template_params(ast: &Ast) -> HashMap<DeclId, DeclId> {
 }
 
 /// True iff `d` is a block-scope `extern` variable or block-scope function declaration:
-/// Kiln's `local_extern` bit, or (as `slip_digest` reads it, the way Kiln's mangler does)
-/// a function, or a variable declared `extern`, whose semantic context is a function.
+/// Kiln's `Ast::is_block_scope_extern` (WP-219 T9).
 fn is_block_scope_namespace_member(ast: &Ast, d: DeclId) -> bool {
-    let n = ast.decls.get(d);
-    if n.misc().local_extern() {
-        return true;
-    }
-    let candidate = n.kind() == DeclKind::Function
-        || (n.kind() == DeclKind::Var
-            && ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Extern));
-    candidate && n.ctx().is_some_and(|c| ast.decls.function(c).is_some())
+    ast.is_block_scope_extern(d)
 }
 
 // ---------------------------------------------------------------------------
@@ -938,14 +1138,17 @@ fn canonical_unit_entity(ast: &Ast, keys: &Keys<'_>, cur: DeclId) -> DeclId {
 
 /// True iff `e` is a TU-local entity (internal linkage or inside an unnamed
 /// namespace) whose identity must be scoped by `(key, declaring_file)` (MF-B).
+/// The criterion of a unit id (`spec/model.md` §3.1), shared with `slip
+/// declare` and `slip units`: [`slip_digest::query::is_tu_local`].
 pub(super) fn is_internal_linkage(ast: &Ast, e: DeclId) -> bool {
-    ast.in_anonymous_namespace(e) || ast.linkage(e) == Linkage::Internal
+    slip_digest::query::is_tu_local(ast, e)
 }
 
-/// Returns the fold unit key for namespace-scope entity `unit_ent`: its raw
-/// pre-image `KeyId` for program-wide entities, or `local_unit_key(raw, decl_file)`
-/// scoped by the first declaration's file for internal-linkage / unnamed-namespace
-/// entities (MF-B).
+/// Returns the fold unit key (the unit id, `spec/model.md` §3.1) for namespace-scope
+/// entity `unit_ent`: its raw pre-image `KeyId` for program-wide entities, or
+/// `local_unit_key(raw, decl_file)` scoped by the file of its first declaration in the
+/// TU for internal-linkage / unnamed-namespace entities (MF-B), as
+/// `slip_digest::query::Keys::unit_id` gives it.
 pub(super) fn unit_key(
     ast: &Ast,
     sm: &SourceManager,
@@ -961,37 +1164,36 @@ pub(super) fn unit_key(
 /// `NoKey::Indeterminate`, or a TU-local unit whose declaration is in no file);
 /// `Err(None)` for text that is no unit keyed by name (content-keyed: `static_assert`,
 /// a using-directive, `asm`; or no unit at all), which moves with its block as text.
+///
+/// `_sm` and `_file_cache` are no longer read: the file a TU-local unit id hashes is
+/// `slip_digest`'s (`Keys::unit_id`), never worked out here.
 pub(super) fn unit_key_why(
     ast: &Ast,
-    sm: &SourceManager,
+    _sm: &SourceManager,
     keys: &mut Keys<'_>,
-    file_cache: &mut FileCache<'_>,
+    _file_cache: &mut FileCache<'_>,
     unit_ent: DeclId,
 ) -> Result<Digest, Option<String>> {
-    let raw = match keys.key_id(unit_ent) {
-        Ok(raw) => raw,
-        Err(slip_digest::query::NoKey::Indeterminate(cause)) => {
-            return Err(Some(format!("indeterminate: {cause}")));
+    // The one function that gives a unit id (`slip_digest::query::unit_id_of`, review
+    // of P-b finding 1): `slip units` and `slip declare` take theirs from it too.
+    match keys.unit_id(unit_ent) {
+        Ok(id) => Ok(id),
+        Err(NoUnitId::Key(NoKey::Indeterminate(cause))) => {
+            Err(Some(format!("indeterminate: {cause}")))
         }
-        Err(_) => return Err(None),
-    };
-    if is_internal_linkage(ast, unit_ent) {
-        let decl_file = file_cache.loc_file(sm, ast.decls.get(unit_ent).loc());
-        // N-J1 (FR11): `loc_file` takes the expansion location, so a TU-local unit a
-        // macro writes is in the file of its invocation; one with no file at all (a
-        // predefined or command-line buffer) is not known to arise. Kept as a cause, and
-        // asserted unreachable in debug builds (`spec/migrate.md` §4.4).
-        debug_assert!(
-            decl_file.is_some(),
-            "N-J1: a TU-local unit under --from declared in no file: {}",
-            slip_digest::display_name(ast, unit_ent)
-        );
-        let Some((decl_file, _)) = decl_file else {
-            return Err(Some("a TU-local unit declared in no file".to_owned()));
-        };
-        Ok(local_unit_key(&raw, &decl_file))
-    } else {
-        Ok(raw)
+        Err(NoUnitId::Key(_)) => Err(None),
+        Err(NoUnitId::NoFile) => {
+            // N-J1 (FR11): the file is the expansion file, so a TU-local unit a macro
+            // writes is in the file of its invocation; one with no file at all (a
+            // predefined or command-line buffer) is not known to arise. Kept as a cause,
+            // and asserted unreachable in debug builds (`spec/migrate.md` §4.4).
+            debug_assert!(
+                false,
+                "N-J1: a TU-local unit under --from declared in no file: {}",
+                slip_digest::display_name(ast, unit_ent)
+            );
+            Err(Some("a TU-local unit declared in no file".to_owned()))
+        }
     }
 }
 
@@ -1033,6 +1235,8 @@ pub(super) fn namespace_scope_unit(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> Dec
             }
             DeclKind::LinkageSpec | DeclKind::Export => {
                 // Transparent iff the linkage spec itself sits at namespace/TU scope.
+                // Re-derives Kiln's private `Ast::is_file_context` (Kiln request sent
+                // to make `is_file_context` public; replace this check once exposed).
                 let mut check = ast.decls.get(parent_ent).ctx();
                 let mut at_ns_scope = false;
                 for _ in 0..64 {
@@ -1076,6 +1280,83 @@ pub(super) fn deduction_guide_template(ast: &Ast, d: DeclId) -> Option<DeclId> {
         DeclNameView::DeductionGuide(template) => Some(template),
         _ => None,
     }
+}
+
+/// The re-declarations of each namespace alias (WP-192 fix round 2, WB2).
+///
+/// **Kiln workaround** (`docs/requests/kiln-workarounds.md`, "namespace alias
+/// re-declarations"): Kiln links no redeclaration chain for a `NamespaceAlias`
+/// (`kiln/spec/ast.md` §4.2: an alias's `prev` "is not yet a redeclaration-chain
+/// link"), so [`Ast::first`] is the declaration itself, and
+/// `namespace GL = legacy::in; namespace GL = legacy::in;` are two unrelated
+/// declarations to every map keyed by it. A use names the one declaration Kiln's
+/// lookup chose (after the second, the second). Here an alias's re-declarations are the alias declarations with the same
+/// declaring scope ([`alias_scope`]), the same name and the same namespace
+/// ([`Ast::resolve_alias`]): exactly what [namespace.alias]/2 allows a
+/// re-declaration to be. Removed when Kiln chains them (then `ast.first(d)` and
+/// `ast.redecls` serve).
+///
+/// A block-scope alias's scope is its function (Kiln records no block): two
+/// declarations of one name and namespace in sibling blocks of one function are
+/// grouped too. That over-credits reach, never under-credits it.
+pub(super) struct AliasRedecls {
+    /// Each alias with re-declarations -> the group's first declaration (lowest id).
+    canon: HashMap<DeclId, DeclId>,
+    /// The group's first declaration -> every declaration of the group, ascending.
+    groups: HashMap<DeclId, Vec<DeclId>>,
+}
+
+impl AliasRedecls {
+    /// One pass over the translation unit's declarations.
+    pub(super) fn build(ast: &Ast) -> AliasRedecls {
+        let mut by_identity: HashMap<(DeclId, DeclName, DeclId), Vec<DeclId>> = HashMap::new();
+        for d in ast.decls.ids() {
+            if ast.decls.get(d).kind() != DeclKind::NamespaceAlias {
+                continue;
+            }
+            let Some(scope) = alias_scope(ast, d) else { continue };
+            let target = ast.resolve_alias(d);
+            if target == d {
+                continue;
+            }
+            by_identity.entry((scope, ast.decls.get(d).name(), target)).or_default().push(d);
+        }
+        let mut canon = HashMap::new();
+        let mut groups = HashMap::new();
+        for (_, mut decls) in by_identity {
+            if decls.len() < 2 {
+                continue;
+            }
+            decls.sort_unstable();
+            let first = decls[0];
+            for &d in &decls {
+                canon.insert(d, first);
+            }
+            groups.insert(first, decls);
+        }
+        AliasRedecls { canon, groups }
+    }
+
+    /// The representative of `d`'s re-declarations (its first declaration); `d` itself
+    /// for an alias declared once, or for any other declaration.
+    pub(super) fn canon(&self, d: DeclId) -> DeclId {
+        self.canon.get(&d).copied().unwrap_or(d)
+    }
+
+    /// Every declaration of the alias `d` declares, `d` included, ascending.
+    pub(super) fn all(&self, d: DeclId) -> impl Iterator<Item = DeclId> + '_ {
+        let group = self.canon.get(&d).and_then(|c| self.groups.get(c));
+        let single = group.is_none().then_some(d);
+        group.into_iter().flatten().copied().chain(single)
+    }
+}
+
+/// The scope that declares namespace alias `d`: its semantic context through
+/// transparent linkage and `export` blocks (`Ast::redecl_context`), a namespace
+/// by its first declaration (`Ast::primary_context`), the translation unit, or
+/// (block scope) the function.
+pub(super) fn alias_scope(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    ast.decls.get(d).ctx().map(|c| ast.primary_context(ast.redecl_context(c)))
 }
 
 /// True if `d` is an implicit or invalid declaration that should be skipped.

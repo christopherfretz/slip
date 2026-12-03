@@ -71,11 +71,14 @@ impl Enumeration for Reason {
         (Reason::IncludeSplit, 24, "include_split"),
         (Reason::NestedOpening, 25, "nested_opening"),
         (Reason::UnkeyedUnit, 26, "unkeyed_unit"),
+        (Reason::InlineMismatch, 27, "inline_mismatch"),
+        (Reason::ToAmbiguous, 28, "to_ambiguous"),
+        (Reason::InlineUnknown, 29, "inline_unknown"),
+        (Reason::StayNotHonoured, 31, "stay_not_honoured"),
         (Reason::MixedExpansion, 32, "mixed_expansion"),
         (Reason::MixedDeclaration, 33, "mixed_declaration"),
         (Reason::ConditionalSplit, 34, "conditional_split"),
         (Reason::InlineReopening, 35, "inline_reopening"),
-        (Reason::InlineMismatch, 36, "inline_mismatch"),
         (Reason::LinkageBlock, 37, "linkage_block"),
     ];
     const UNLISTED: &'static str = "unlisted Reason value";
@@ -83,8 +86,9 @@ impl Enumeration for Reason {
          \"crossing\", \"not_a_file\", \"not_owned\", \"file_recoded\", \"not_plain\", \
          \"mixed_set\", \"mixed_instances\", \"directive\", \"instantiated\", \"rebuilt\", \
          \"captured_at_instance\", \"unsupported_role\", \"outcome_only\", \"include_split\", \
-         \"nested_opening\", \"unkeyed_unit\", \"mixed_expansion\", \"mixed_declaration\", \
-         \"conditional_split\", \"inline_reopening\", \"inline_mismatch\", \"linkage_block\"";
+         \"nested_opening\", \"unkeyed_unit\", \"inline_mismatch\", \"to_ambiguous\", \
+         \"inline_unknown\", \"stay_not_honoured\", \"mixed_expansion\", \"mixed_declaration\", \
+         \"conditional_split\", \"inline_reopening\", \"linkage_block\"";
 }
 
 impl Enumeration for Severity {

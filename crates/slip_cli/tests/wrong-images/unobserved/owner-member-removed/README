@@ -1,0 +1,1 @@
+WP-220 fix round 4 (design 220r2), class "a stayer for which some writer decides no line is needed": re-check d MF1 o3. `stayer` names the owned unit (not its owner); `slip declare` covers it with its owner, whose key verify proves. The image: the static member `C::g` is removed and `acme::g` added; clang 19: a dependency's `legacy::C::g()` gives "no member named 'g'". Rejected.

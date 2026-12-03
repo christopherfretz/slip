@@ -6,7 +6,6 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Instant;
 
 use common::migrate_driver::{
     CaseResult, cases_assigned_to_merged, cases_for_package, migrate_fixtures_dir, parse_index,
@@ -16,7 +15,7 @@ use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::sites::Sites;
 use slip_kiln::tree::Tree;
-use slip_model::edits::{Piece, Reason, tiers};
+use slip_model::edits::{Piece, Reason};
 use slip_model::editset::{Cause, SetState};
 use slip_model::hash::content_digest;
 use slip_model::migrate::{
@@ -25,7 +24,7 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Phase};
 use slip_reduce::Shards;
-use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, fold, observers_to_remap};
+use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold, observers_to_remap};
 use slip_refactor::relocate::{BlobSink, extract_facts, plan_unit, publish_facts};
 
 fn rule() -> MigrateRule {
@@ -288,7 +287,13 @@ fn move_two_observers_one_claim() {
             .map(|&(k, v)| (format!("{root_str}/{k}").into_bytes(), v.as_bytes().to_vec()))
             .collect(),
     );
-    let folded = fold(&TestShards(r0), &store, &mem_files, &mut FoldOptions::new(rule())).unwrap();
+    let folded = fold(
+        &TestShards(r0),
+        &store,
+        &mem_files,
+        &mut FoldOptions::new(rule(), ownership.clone(), Wraps::Wired),
+    )
+    .unwrap();
 
     let req_id = content_digest(b"two-observers-one-claim");
     let mut edits_list = Vec::new();
@@ -341,7 +346,7 @@ fn move_two_observers_one_claim() {
 
 #[test]
 fn move_mixed_block_header_renamed() {
-    // Un-xfailed in WP-194 (M4-M1b):
+    // Un-xfailed in WP-194 (M4-M1b / K6a):
     // 1. Stayer first (`09` §5.1 M4): root opening keeps `legacy` and only the
     //    trailing half `} namespace acme {` is inserted after `stayer()`.
     let res_m4 = run_inline_case(
@@ -422,9 +427,12 @@ fn move_nested_opening_inside_renamed_untouched() {
 }
 
 #[test]
-fn move_owned_macro_block_name_votes() {
-    // 09 §9.3 row 1: `#define NSNAME legacy` in an owned file votes at the body with `tiers::T2`.
-    // 1. Unanimous movers across two expansions -> macro body is renamed to `#define NSNAME acme`!
+fn move_owned_macro_block_name_refuses_until_token_uses() {
+    // 09 §9.3 row 1: `#define NSNAME legacy` in an owned file voted at the body with
+    // `tiers::T2` until WP-193 package K3. I-b (design revisit §4): a macro body token
+    // is renamed only once Kiln records its uses (ledger row 49, `kiln/token-uses`), so
+    // every such opening refuses `macro_body` at its root, pinning its movers.
+    // 1. Unanimous movers across two expansions: each opening refuses, nothing edited.
     let res_unanimous = run_inline_case(
         "owned-macro-unanimous",
         rule(),
@@ -434,23 +442,24 @@ fn move_owned_macro_block_name_votes() {
             ("a.cpp", "#include \"ns.h\"\nnamespace NSNAME {\nint m1() { return 1; }\n}\n"),
             ("b.cpp", "#include \"ns.h\"\nnamespace NSNAME {\nint m2() { return 2; }\n}\n"),
         ],
-        &[("ns.h", "#pragma once\n#define NSNAME acme\n")],
-        "verified",
         &[],
+        "refused",
+        &[
+            "refuse(macro_body) a.cpp:2:1 pin legacy::m1()",
+            "refuse(macro_body) b.cpp:2:1 pin legacy::m2()",
+        ],
         None,
     )
     .unwrap();
     assert!(res_unanimous.passed, "{}", res_unanimous.summary());
     let set = res_unanimous.edit_set.as_ref().unwrap();
-    assert_eq!(set.edits.len(), 1);
-    assert_eq!(set.edits[0].observers, 2);
-    assert_eq!(set.edits[0].tiers, tiers::T2, "owned macro-body edit must carry tiers::T2");
+    assert!(set.edits.is_empty(), "no edit in the macro body: {:?}", set.edits);
 
-    // 2. One expansion is AllMovers and another is AllStayers (`09` §9.3 row 1 / WP-194):
-    //    the AllStayers expansion wraps its stayers whole at tier 0 and votes rename on
-    //    the owned macro body so the vote is unanimous and both TUs compile cleanly!
-    let res_mixed_exp = run_inline_case(
-        "owned-macro-mixed-expansions",
+    // 2. One expansion is AllMovers and another AllStayers: until K3 the body site was
+    //    `contested` (`ns.h:2:16`); from K3 the movers' opening refuses `macro_body` at
+    //    its root, pinning the mover, and the stayers' opening keeps.
+    let res_contested = run_inline_case(
+        "owned-macro-contested",
         rule(),
         "stay legacy::s()",
         &[
@@ -458,31 +467,29 @@ fn move_owned_macro_block_name_votes() {
             ("a.cpp", "#include \"ns.h\"\nnamespace NSNAME {\nint m1() { return 1; }\n}\n"),
             ("b.cpp", "#include \"ns.h\"\nnamespace NSNAME {\nint s() { return 2; }\n}\n"),
         ],
-        &[
-            ("ns.h", "#pragma once\n#define NSNAME acme\n"),
-            (
-                "b.cpp",
-                "#include \"ns.h\"\nnamespace NSNAME {\n} namespace legacy {\nint s() { return 2; }\n} namespace acme {\n}\n",
-            ),
-        ],
-        "verified",
         &[],
+        "refused",
+        &["refuse(macro_body) a.cpp:2:1 pin legacy::m1()"],
         None,
     )
     .unwrap();
-    assert!(res_mixed_exp.passed, "{}", res_mixed_exp.summary());
-    let set_c = res_mixed_exp.edit_set.as_ref().unwrap();
-    assert_eq!(set_c.state, SetState::Accepted);
-    assert_eq!(set_c.edits.len(), 1);
-    assert_eq!(set_c.edits[0].observers, 2);
-    assert_eq!(set_c.edits[0].tiers, tiers::T2);
-    assert_eq!(set_c.insertions.edits.len(), 2);
-    assert_post_compiles_cxx20("owned-macro-mixed-exp-cxx20", &res_mixed_exp.actual_post);
+    assert!(res_contested.passed, "{}", res_contested.summary());
+    let set_c = res_contested.edit_set.as_ref().unwrap();
+    assert_eq!(set_c.state, SetState::Refused);
+    assert!(
+        set_c
+            .refusals
+            .iter()
+            .filter(|r| r.cause == Cause::SiteRefused)
+            .all(|r| r.reason == Reason::MacroBody),
+        "{:?}",
+        set_c.refusals
+    );
 
-    // 3. p05 & p05b (owned BEGIN_NS macro that also supplies `{`):
-    //    `p05` renames `BEGIN_NS` cleanly to `acme` (`tiers::T2`, single edit), and
-    //    `p05b` (SF1, resolved in WP-194 per `09` §9.3 row 1) wraps the `AllStayers`
-    //    expansion whole at tier 0 so `BEGIN_NS` renames unanimously!
+    // 3. p05 & p05b (owned BEGIN_NS macro that also supplies `{`): from WP-175 FR9
+    //    (`052bd2dff`) to WP-193 K3, `p05` renamed `BEGIN_NS` to `acme` (`tiers::T2`)
+    //    and `p05b` refused `contested` at `ns.h:2:28`. From K3 (I-b, the fold's
+    //    `owned_movers` exemption deleted) each movers' opening refuses `macro_body`.
     let res_p05 = run_inline_case(
         "p05-owned-begin-macro",
         rule(),
@@ -494,20 +501,17 @@ fn move_owned_macro_block_name_votes() {
                 "#include \"ns.h\"\nBEGIN_NS\ninline int m1() { return 1; }\nEND_NS\nBEGIN_NS\ninline int m2() { return 2; }\nEND_NS\n",
             ),
         ],
-        &[("ns.h", "#pragma once\n#define BEGIN_NS namespace acme {\n#define END_NS }\n")],
-        "verified",
         &[],
+        "refused",
+        &[
+            "refuse(macro_body) a.cpp:2:1 pin legacy::m1()",
+            "refuse(macro_body) a.cpp:5:1 pin legacy::m2()",
+        ],
         None,
     )
     .unwrap();
-    assert!(
-        res_p05.passed,
-        "p05 must rename owned BEGIN_NS cleanly after 175 FR9: {}",
-        res_p05.summary()
-    );
-    assert_eq!(res_p05.edit_set.as_ref().unwrap().edits.len(), 1);
-    assert_eq!(res_p05.edit_set.as_ref().unwrap().edits[0].tiers, tiers::T2);
-    assert_post_compiles_cxx20("p05-cxx20", &res_p05.actual_post);
+    assert!(res_p05.passed, "p05 refuses until token uses (K3 I-b): {}", res_p05.summary());
+    assert!(res_p05.edit_set.as_ref().unwrap().edits.is_empty());
 
     let res_p05b = run_inline_case(
         "p05b-owned-begin-stayer-block",
@@ -520,20 +524,13 @@ fn move_owned_macro_block_name_votes() {
                 "#include \"ns.h\"\nBEGIN_NS\ninline int m1() { return 1; }\nEND_NS\nBEGIN_NS\ninline int s() { return 2; }\nEND_NS\n",
             ),
         ],
-        &[
-            ("ns.h", "#pragma once\n#define BEGIN_NS namespace acme {\n#define END_NS }\n"),
-            (
-                "a.cpp",
-                "#include \"ns.h\"\nBEGIN_NS\ninline int m1() { return 1; }\nEND_NS\nBEGIN_NS\n} namespace legacy {\ninline int s() { return 2; }\n} namespace acme {\nEND_NS\n",
-            ),
-        ],
-        "verified",
         &[],
+        "refused",
+        &["refuse(macro_body) a.cpp:2:1 pin legacy::m1()"],
         None,
     )
     .unwrap();
-    assert!(res_p05b.passed, "p05b (SF1) must wrap AllStayers block whole: {}", res_p05b.summary());
-    assert_post_compiles_cxx20("p05b-cxx20", &res_p05b.actual_post);
+    assert!(res_p05b.passed, "p05b refuses until token uses (K3 I-b): {}", res_p05b.summary());
 }
 
 #[test]
@@ -557,7 +554,12 @@ fn move_readonly_macro_block_name_pins_movers() {
         ],
         &[],
         "refused",
-        &["refuse(macro_body) a.cpp:2:1 pin legacy::m1(), legacy::m2()"],
+        // WP-252 (rule H-F, `Unwired`): the `Mixed` root also refuses `stay_not_honoured`,
+        // with the same pins (its subtree movers).
+        &[
+            "refuse(macro_body) a.cpp:2:1 pin legacy::m1(), legacy::m2()",
+            "refuse(stay_not_honoured) a.cpp:2:1 pin legacy::m1(), legacy::m2()",
+        ],
         None,
     )
     .unwrap();
@@ -566,9 +568,11 @@ fn move_readonly_macro_block_name_pins_movers() {
     assert_eq!(set.state, SetState::Refused);
     let site_refusals: Vec<_> =
         set.refusals.iter().filter(|r| r.cause == Cause::SiteRefused).collect();
+    // One refusal per site (the first reason); the site's pin entry says both (WP-252).
     assert_eq!(site_refusals.len(), 1);
     assert_eq!(site_refusals[0].reason, Reason::MacroBody);
     assert_eq!(set.pins.len(), 1);
+    assert_eq!(set.pins[0].reasons, vec![Reason::MacroBody, Reason::StayNotHonoured]);
     assert_eq!(set.pins[0].pins.len(), 2, "must pin exactly the 2 movers, never the stayer");
     let pin_names: BTreeSet<&str> = set.pins[0]
         .pins
@@ -594,13 +598,21 @@ fn move_crossing_block_name_refused_and_pins_movers() {
         )],
         &[],
         "refused",
-        &["refuse(crossing) a.cpp:2:1 pin legacy::sub::mover()"],
+        // WP-193 fix rounds 7 to 9 refused this `inline_mismatch` (the opening was
+        // outside `opening_inline`'s whitelist); package K1 refused `crossing` again.
+        // From package K3 the fold refuses first, `macro_body` (`kiln/token-uses`):
+        // the name is a macro argument or the braces an owned macro's, same pins.
+        // WP-252 (rule H-F, `Unwired`): beside it, `stay_not_honoured`, same pins.
+        &[
+            "refuse(macro_body) a.cpp:2:1 pin legacy::sub::mover()",
+            "refuse(stay_not_honoured) a.cpp:2:1 pin legacy::sub::mover()",
+        ],
         None,
     )
     .unwrap();
     assert!(res.passed, "{}", res.summary());
     let set = res.edit_set.as_ref().unwrap();
-    assert_eq!(set.refusals[0].reason, Reason::Crossing);
+    assert_eq!(set.refusals[0].reason, Reason::MacroBody);
     assert_eq!(set.pins.len(), 1);
     assert_eq!(set.pins[0].pins.len(), 1);
 }
@@ -706,7 +718,7 @@ fn move_basis_lookups_recorded_as_consulted() {
     let mem_files = TestFiles(BTreeMap::from([(abs_a.clone(), src.as_bytes().to_vec())]));
 
     let policy_s = Policy::parse("stay legacy::s()").unwrap();
-    let mut opts0 = FoldOptions::new(rule());
+    let mut opts0 = FoldOptions::new(rule(), ownership.clone(), Wraps::Wired);
     opts0.policy = policy_s.clone();
     let basis0 = fold(&r0_shards, &store, &mem_files, &mut opts0).unwrap();
 
@@ -752,7 +764,7 @@ fn move_basis_lookups_recorded_as_consulted() {
     );
 
     // Pinning `m` changes basis0 -> basis1; `observers_to_remap` MUST schedule `obs` for remapping!
-    let mut opts1 = FoldOptions::new(rule());
+    let mut opts1 = FoldOptions::new(rule(), ownership.clone(), Wraps::Wired);
     opts1.policy = policy_s;
     opts1.pins = vec![key_m];
     let basis1 = fold(&r0_shards, &store, &mem_files, &mut opts1).unwrap();
@@ -766,6 +778,93 @@ fn move_basis_lookups_recorded_as_consulted() {
     )
     .unwrap();
     assert_eq!(to_remap, vec![obs.id], "pinning m() must trigger remap via negative consulted key");
+}
+
+/// Reads process-wide on-CPU `utime + stime` ticks across all threads from
+/// `/proc/self/stat` (1 tick = 10 ms on Linux `USER_HZ = 100`; immune to
+/// host-load wall-clock preemption, zero `unsafe`; WP-229 FR1/FR2).
+///
+/// Process-wide accounting (rather than `/proc/thread-self/stat`) is required
+/// because `migrate_driver::run_case` spawns per-observer parse/extract worker
+/// threads. Consequently, when this test binary runs multiple tests in parallel,
+/// the delta also includes on-CPU ticks from sibling tests executing concurrently
+/// in the same process (observed 51–92 ticks unfiltered vs 4–15 ticks isolated,
+/// well inside the 1,000-tick / 10 s CPU budget; WP-229 FR2 N-C).
+fn process_cpu_ticks() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/self/stat").ok()?;
+    let rest = text.rsplit_once(')')?.1;
+    let mut fields = rest.split_whitespace().skip(11);
+    let utime: u64 = fields.next()?.parse().ok()?;
+    let stime: u64 = fields.next()?.parse().ok()?;
+    Some(utime.saturating_add(stime))
+}
+
+struct DriverTotals {
+    cpu_ticks: Option<u64>,
+    cases: u64,
+    parse_runs: u64,
+    extract_work: u64,
+    verify_basis_observers: u64,
+    reduce_bytes: u64,
+    applied_files: u64,
+}
+
+/// Whole-driver load-independent cost guard (WP-229 FR1/FR2, MF-2, N-B, N-C):
+/// 1. Process-wide on-CPU time (`< 10s` = 1,000 ticks at 100 Hz; baseline
+///    ~4–15 ticks isolated even under 48 spinners, and ~51–92 ticks when
+///    sibling tests run in parallel inside the same test binary process) covers
+///    the entire pipeline (parse + extract + fold + `verify_basis` + reduce +
+///    apply) while excluding host-load scheduler preemption.
+/// 2. Deterministic pipeline counters bound parse rounds, extract work,
+///    round-1 observers verified by `verify_basis`, reduced EDTS bytes, and
+///    applied overlay files.
+fn assert_driver_cost_budget(t: &DriverTotals) {
+    eprintln!(
+        "driver over M4-M1a cases: cpu_ticks={:?}, parse_runs={}, extract_work={}, \
+         verify_basis_observers={}, reduce_edts_bytes={}, applied_files={}",
+        t.cpu_ticks,
+        t.parse_runs,
+        t.extract_work,
+        t.verify_basis_observers,
+        t.reduce_bytes,
+        t.applied_files
+    );
+    if let Some(ticks) = t.cpu_ticks {
+        assert!(
+            ticks < 1_000,
+            "driver over M4-M1a cases consumed {ticks} on-CPU ticks (~{}.{:02}s; CPU budget: < 10s)",
+            ticks / 100,
+            ticks % 100
+        );
+    }
+    assert!(
+        t.parse_runs > 0 && t.parse_runs <= t.cases * 4,
+        "driver over M4-M1a cases executed unexpected parse_runs={}",
+        t.parse_runs
+    );
+    assert!(
+        t.extract_work > 0 && t.extract_work <= 10_000,
+        "driver over M4-M1a cases exceeded deterministic extract_work budget: {}",
+        t.extract_work
+    );
+    assert!(
+        t.verify_basis_observers >= t.cases && t.verify_basis_observers * 2 == t.parse_runs,
+        "verify_basis must verify every observer parsed across round 0/1: \
+         verify_basis_observers={}, parse_runs={}, cases={}",
+        t.verify_basis_observers,
+        t.parse_runs,
+        t.cases
+    );
+    assert!(
+        t.reduce_bytes > 0 && t.reduce_bytes <= 65_536,
+        "driver over M4-M1a cases produced unexpected reduce_edts_bytes={}",
+        t.reduce_bytes
+    );
+    assert!(
+        t.applied_files > 0 && t.applied_files <= 64,
+        "driver over M4-M1a cases applied unexpected applied_files={}",
+        t.applied_files
+    );
 }
 
 #[test]
@@ -783,15 +882,27 @@ fn driver_runs_assigned_cases() {
             "move-unnamed-inside",
             "move-extern-c-inside",
             "move-braces-from-macro-refused",
+            "move-inline-mismatch-root-forward-refused",
+            "move-inline-mismatch-root-reverse-refused",
         ],
         "INDEX.md M4-M1a assignment changed"
     );
 
-    let t0 = Instant::now();
+    let cpu_before = process_cpu_ticks();
     let mut passed_cases = Vec::new();
     let mut waiting_r3 = Vec::new();
+    let mut total_parse_runs = 0u64;
+    let mut total_extract_work = 0u64;
+    let mut total_verify_basis_observers = 0u64;
+    let mut total_reduce_bytes = 0u64;
+    let mut total_applied_files = 0u64;
     for case in &assigned {
         let res = run_case(&fixtures_dir.join(case)).unwrap();
+        total_parse_runs += res.parse_runs;
+        total_extract_work += res.extract_work;
+        total_verify_basis_observers += res.verify_basis_observers;
+        total_reduce_bytes += res.reduce_edts_bytes;
+        total_applied_files += res.applied_files;
         if res.passed {
             passed_cases.push(case.clone());
         } else {
@@ -800,13 +911,24 @@ fn driver_runs_assigned_cases() {
             waiting_r3.push(case.clone());
         }
     }
-    let elapsed = t0.elapsed();
-    assert!(
-        elapsed.as_secs() < 60,
-        "driver over M4-M1a cases took {:.2}s (cost guide budget: < 60s)",
-        elapsed.as_secs_f64()
+    let cpu_ticks = cpu_before.zip(process_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
+    assert_driver_cost_budget(&DriverTotals {
+        cpu_ticks,
+        cases: assigned.len() as u64,
+        parse_runs: total_parse_runs,
+        extract_work: total_extract_work,
+        verify_basis_observers: total_verify_basis_observers,
+        reduce_bytes: total_reduce_bytes,
+        applied_files: total_applied_files,
+    });
+    assert_eq!(
+        passed_cases,
+        vec![
+            "move-braces-from-macro-refused",
+            "move-inline-mismatch-root-forward-refused",
+            "move-inline-mismatch-root-reverse-refused",
+        ]
     );
-    assert_eq!(passed_cases, vec!["move-braces-from-macro-refused"]);
     assert_eq!(
         waiting_r3,
         vec![
@@ -853,7 +975,7 @@ fn driver_runs_assigned_cases() {
 // WP-193 FR1: W1–W4, SF2 (M12), and adversarial variant probes (non-zz)
 
 /// Verifies that every `.cpp` TU in `post_files` compiles cleanly under
-/// `clang++-19 -std=c++20 -fsyntax-only` (when `clang++-19` is available).
+/// `clang++-19 -std=c++20 -fsyntax-only` (gate prerequisite, WP-240).
 fn assert_post_compiles_cxx20(tag: &str, post_files: &BTreeMap<String, Vec<u8>>) {
     let pairs: Vec<(&str, &[u8])> =
         post_files.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
@@ -866,13 +988,13 @@ fn assert_post_compiles_cxx20(tag: &str, post_files: &BTreeMap<String, Vec<u8>>)
         {
             continue;
         }
-        let status = std::process::Command::new("clang++-19")
+        let out = std::process::Command::new("clang++-19")
             .args(["-std=c++20", "-fsyntax-only", &inc])
             .arg(root.join(rel))
-            .output();
-        let Ok(out) = status else {
-            continue;
-        };
+            .output()
+            .unwrap_or_else(|e| {
+                panic!("{tag}: clang++-19 is required (checked by `cargo xtask ci` preflight): {e}")
+            });
         assert!(
             out.status.success(),
             "{tag}: clang++-19 rejected post-image {rel}:\n{}",
@@ -1052,204 +1174,102 @@ fn fr1_w3_p09c_and_variants_unrecorded_split_root_never_skips_silently() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "p04b plus adversarial grammar/piece variants B1-B7")]
 fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
-    let multi_rule = MigrateRule::parse("legacy", "acme::v2").unwrap();
-
-    // W2 (`p04b`): `inline namespace legacy` and `namespace [[deprecated]] legacy` with
-    // `--to acme::v2` MUST both be refused with `nested_opening`. WP-194 fix round 5
-    // (ruling 4, SF-E2; reverses WP-193 FR1 ruling 3): the refusal pins its movers, so
-    // the next round keeps the opening and converges (`pin none` never cured).
+    // WP-193 package K1: a `--to` that writes more than one component past the
+    // parent of `--from` is refused at the rule (`to_tail`, cause
+    // `kiln/opening-header`) until Kiln records each opening's header (K-F). The
+    // p04b fixture and B1 to B7 of fix round 1 ran `--to acme::v2` (and B4
+    // `outer::acme::v2`, B6 `a::b::c`); every one now refuses before any edit.
     let a_p04b = concat!(
-        "inline namespace legacy {\n",
-        "inline int f() { return 1; }\n",
-        "}\n",
-        "namespace [[deprecated]] legacy {\n",
-        "inline int g() { return 2; }\n",
-        "}\n",
+        "inline namespace legacy {\ninline int f() { return 1; }\n}\n",
+        "namespace [[deprecated]] legacy {\ninline int g() { return 2; }\n}\n",
     );
-    let r_p04b = run_inline_case(
-        "p04b-inline-attr-multi-to",
-        multi_rule.clone(),
-        "",
-        &[("a.cpp", a_p04b)],
-        &[],
-        "refused",
-        &[
-            "refuse(nested_opening) a.cpp:1:1 pin legacy::f()",
-            "refuse(nested_opening) a.cpp:4:1 pin legacy::g()",
-        ],
-        None,
-    )
-    .unwrap();
-    assert!(r_p04b.passed, "{}", r_p04b.summary());
-    let set = r_p04b.edit_set.as_ref().unwrap();
-    assert_eq!(set.pins.len(), 2);
-    assert!(set.pins.iter().all(|p| p.pins.len() == 1), "W2 pins its movers (fix round 5)");
-
-    // Variant B1: valid multi-component `--to acme::v2` openings — plain, nested form,
-    // nested `::inline detail`, and `#pragma GCC visibility` (not a written header attribute) —
-    // MUST all rename using structured pieces `[Identifier("acme"), Literal("::"), Identifier("v2")]`
-    // and compile cleanly under `clang++-19 -std=c++20`!
     let a_b1 = concat!(
         "namespace legacy {\ninline int f() { return 1; }\n}\n",
         "namespace legacy::detail {\ninline int g() { return 2; }\n}\n",
         "namespace legacy::inline v1 {\ninline int h() { return 3; }\n}\n",
-        "#pragma GCC visibility push(default)\n",
-        "namespace legacy {\ninline int p() { return 4; }\n}\n",
-        "#pragma GCC visibility pop\n",
     );
-    let post_b1 = concat!(
-        "namespace acme::v2 {\ninline int f() { return 1; }\n}\n",
-        "namespace acme::v2::detail {\ninline int g() { return 2; }\n}\n",
-        "namespace acme::v2::inline v1 {\ninline int h() { return 3; }\n}\n",
-        "#pragma GCC visibility push(default)\n",
-        "namespace acme::v2 {\ninline int p() { return 4; }\n}\n",
-        "#pragma GCC visibility pop\n",
-    );
-    let r_b1 = run_inline_case(
-        "var-b1-multi-to-valid",
-        multi_rule.clone(),
-        "",
-        &[("a.cpp", a_b1)],
-        &[("a.cpp", post_b1)],
-        "verified",
-        &[],
-        None,
-    )
-    .unwrap();
-    assert!(r_b1.passed, "{}", r_b1.summary());
-    let set_b1 = r_b1.edit_set.as_ref().unwrap();
-    assert_eq!(set_b1.edits.len(), 4);
-    let expected_pieces = vec![
-        Piece::Identifier { text: b"acme".to_vec(), key: None },
-        Piece::Literal(b"::".to_vec()),
-        Piece::Identifier { text: b"v2".to_vec(), key: None },
-    ];
-    for e in &set_b1.edits {
-        assert_eq!(e.pieces, expected_pieces, "must use structured name pieces, not join(\"::\")");
-    }
-    assert_post_compiles_cxx20("var-b1-cxx20", &r_b1.actual_post);
-
-    // Variant B2: empty `[[]]` attribute and GNU `__attribute__((visibility("default")))`
-    // are both rejected by clang on nested namespace definitions -> must refuse `nested_opening`!
-    let a_b2 = concat!(
-        "namespace [[]] legacy {\ninline int f() { return 1; }\n}\n",
-        "namespace legacy __attribute__((visibility(\"default\"))) {\ninline int g() { return 2; }\n}\n",
-    );
-    let r_b2 = run_inline_case(
-        "var-b2-empty-and-gnu-attr",
-        multi_rule.clone(),
-        "",
-        &[("a.cpp", a_b2)],
-        &[],
-        "refused",
-        &[
-            "refuse(nested_opening) a.cpp:1:1 pin legacy::f()",
-            "refuse(nested_opening) a.cpp:4:1 pin legacy::g()",
-        ],
-        None,
-    )
-    .unwrap();
-    assert!(r_b2.passed, "{}", r_b2.summary());
-
-    // Variant B3: macro-expanded `inline` and macro-expanded `[[deprecated]]` -> must refuse!
-    let a_b3 = concat!(
-        "#define INL inline\n",
-        "#define DEPR [[deprecated]]\n",
-        "INL namespace legacy {\ninline int f() { return 1; }\n}\n",
-        "namespace DEPR legacy {\ninline int g() { return 2; }\n}\n",
-    );
-    let r_b3 = run_inline_case(
-        "var-b3-macro-inline-attr",
-        multi_rule.clone(),
-        "",
-        &[("a.cpp", a_b3)],
-        &[],
-        "refused",
-        &[
-            "refuse(nested_opening) a.cpp:3:1 pin legacy::f()",
-            "refuse(nested_opening) a.cpp:6:1 pin legacy::g()",
-        ],
-        None,
-    )
-    .unwrap();
-    assert!(r_b3.passed, "{}", r_b3.summary());
-
-    // Variant B4: `--from outer::legacy --to outer::acme::v2` on `namespace outer::inline legacy {`
-    // must refuse `nested_opening` (replacing `legacy` with `acme::v2` would make `acme` inline!).
-    let r_b4 = run_inline_case(
-        "var-b4-nested-inline-root",
-        MigrateRule::parse("outer::legacy", "outer::acme::v2").unwrap(),
-        "",
-        &[("a.cpp", "namespace outer::inline legacy {\ninline int f() { return 1; }\n}\n")],
-        &[],
-        "refused",
-        &["refuse(nested_opening) a.cpp:1:1 pin outer::legacy::f()"],
-        None,
-    )
-    .unwrap();
-    assert!(r_b4.passed, "{}", r_b4.summary());
-
-    // Variant B5: `inline namespace legacy` with ONLY stayers under `--to acme::v2` -> kept,
-    // no refusal, compiles cleanly!
+    let a_b2 = "namespace [[]] legacy {\ninline int f() { return 1; }\n}\n";
+    let a_b3 = "#define INL inline\nINL namespace legacy {\ninline int f() { return 1; }\n}\n";
     let a_b5 = "inline namespace legacy {\ninline int s() { return 0; }\n}\n";
-    let r_b5 = run_inline_case(
-        "var-b5-inline-all-stayers",
-        multi_rule.clone(),
-        "stay legacy::s()\n",
-        &[("a.cpp", a_b5)],
-        &[],
-        "verified",
-        &[],
-        None,
-    )
-    .unwrap();
-    assert!(r_b5.passed, "{}", r_b5.summary());
-    assert_post_compiles_cxx20("var-b5-cxx20", &r_b5.actual_post);
+    let a_b7 = "namespace /* [[deprecated]] */ legacy {\ninline int f() { return 1; }\n}\n";
+    let cases: &[(&str, &str, &str, &str, &str)] = &[
+        ("p04b-inline-attr-multi-to", "legacy", "acme::v2", "", a_p04b),
+        ("var-b1-multi-to-valid", "legacy", "acme::v2", "", a_b1),
+        ("var-b2-empty-attr", "legacy", "acme::v2", "", a_b2),
+        ("var-b3-macro-inline", "legacy", "acme::v2", "", a_b3),
+        (
+            "var-b4-nested-inline-root",
+            "outer::legacy",
+            "outer::acme::v2",
+            "",
+            "namespace outer::inline legacy {\ninline int f() { return 1; }\n}\n",
+        ),
+        ("var-b5-inline-all-stayers", "legacy", "acme::v2", "stay legacy::s()\n", a_b5),
+        (
+            "var-b6-three-components",
+            "legacy",
+            "a::b::c",
+            "",
+            "namespace legacy {\ninline int f() { return 1; }\n}\n",
+        ),
+        ("var-b7-comment-multi", "legacy", "acme::v2", "", a_b7),
+    ];
+    for (tag, from, to, policy, a) in cases {
+        let res = run_inline_case(
+            tag,
+            MigrateRule::parse(from, to).unwrap(),
+            policy,
+            &[("a.cpp", a)],
+            &[],
+            "input",
+            &[],
+            None,
+        )
+        .unwrap();
+        let err = res.fold_error.as_deref().unwrap_or_default();
+        assert!(res.passed && err.contains("to_tail"), "{tag}: {}", res.summary());
+        assert!(err.contains("kiln/opening-header"), "{tag}: {err}");
+    }
 
-    // Variant B6: 3-component `--to a::b::c` builds 5 structured pieces and compiles!
-    let r_b6 = run_inline_case(
-        "var-b6-three-components",
-        MigrateRule::parse("legacy", "a::b::c").unwrap(),
-        "",
-        &[("a.cpp", "namespace legacy {\ninline int f() { return 1; }\n}\n")],
-        &[("a.cpp", "namespace a::b::c {\ninline int f() { return 1; }\n}\n")],
-        "verified",
-        &[],
-        None,
-    )
-    .unwrap();
-    assert!(r_b6.passed, "{}", r_b6.summary());
-    assert_eq!(
-        r_b6.edit_set.as_ref().unwrap().edits[0].pieces,
-        vec![
-            Piece::Identifier { text: b"a".to_vec(), key: None },
-            Piece::Literal(b"::".to_vec()),
-            Piece::Identifier { text: b"b".to_vec(), key: None },
-            Piece::Literal(b"::".to_vec()),
-            Piece::Identifier { text: b"c".to_vec(), key: None },
-        ]
-    );
-    assert_post_compiles_cxx20("var-b6-cxx20", &r_b6.actual_post);
-
-    // Variant B7: comment containing `[[deprecated]]` in header is NOT an attribute -> renames cleanly!
-    let r_b7 = run_inline_case(
-        "var-b7-comment-not-attr",
-        multi_rule,
-        "",
-        &[("a.cpp", "namespace /* [[deprecated]] */ legacy {\ninline int f() { return 1; }\n}\n")],
-        &[(
-            "a.cpp",
-            "namespace /* [[deprecated]] */ acme::v2 {\ninline int f() { return 1; }\n}\n",
-        )],
-        "verified",
-        &[],
-        None,
-    )
-    .unwrap();
-    assert!(r_b7.passed, "{}", r_b7.summary());
-    assert_post_compiles_cxx20("var-b7-cxx20", &r_b7.actual_post);
+    // The single-component rename of the same headers: the rename edits only the
+    // name token at Kiln's recorded location, so an attribute or a comment in the
+    // header is kept as written (the header lexer of fix rounds 4 to 9 is gone).
+    for (tag, a, post) in [
+        ("var-b2-single", a_b2, "namespace [[]] acme {\ninline int f() { return 1; }\n}\n"),
+        (
+            "var-b7-comment-single",
+            a_b7,
+            "namespace /* [[deprecated]] */ acme {\ninline int f() { return 1; }\n}\n",
+        ),
+        (
+            "var-b1-single",
+            a_b1,
+            concat!(
+                "namespace acme {\ninline int f() { return 1; }\n}\n",
+                "namespace acme::detail {\ninline int g() { return 2; }\n}\n",
+                "namespace acme::inline v1 {\ninline int h() { return 3; }\n}\n",
+            ),
+        ),
+    ] {
+        let res = run_inline_case(
+            tag,
+            rule(),
+            "",
+            &[("a.cpp", a)],
+            &[("a.cpp", post)],
+            "verified",
+            &[],
+            None,
+        )
+        .unwrap();
+        assert!(res.passed, "{}", res.summary());
+        let set = res.edit_set.as_ref().unwrap();
+        for e in &set.edits {
+            assert_eq!(e.pieces, [Piece::Identifier { text: b"acme".to_vec(), key: None }]);
+        }
+        assert_post_compiles_cxx20(&format!("{tag}-cxx20"), &res.actual_post);
+    }
 }
 
 #[test]
@@ -1259,7 +1279,8 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
 
     // W4 (`p18`): read-only `#define NSNAME legacy` with `#ifdef A` across two configs.
     // Round 1: `-DA` sees no local movers -> writes `keep`; default config sees `m()` ->
-    // writes `refuse(macro_body) h.h:3:11 pin legacy::m()`. Refuse wins with pin `{m}`!
+    // writes `refuse(macro_body) h.h:3:1 pin legacy::m()` (from WP-193 package K3 the
+    // fold's refusal at the root; until then the map's at the name, `h.h:3:11`).
     // Round 2: with `stay legacy::m()`, BOTH configs write `keep` -> converges with 0 refusals!
     let h_p18 = concat!(
         "#pragma once\n",
@@ -1280,7 +1301,12 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
         &[("dep/n.h", dep_n), ("h.h", h_p18), ("a.cpp", "#include \"h.h\"\n")],
         &[],
         "refused",
-        &["refuse(macro_body) h.h:3:11 pin legacy::m()"],
+        // WP-252 (rule H-F, `Unwired`): the `Mixed` root also refuses `stay_not_honoured`,
+        // pinning its subtree movers across both views (the same `m()`).
+        &[
+            "refuse(macro_body) h.h:3:1 pin legacy::m()",
+            "refuse(stay_not_honoured) h.h:3:1 pin legacy::m()",
+        ],
         Some(obs_p18),
     )
     .unwrap();
@@ -1318,7 +1344,7 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
         &[("dep/n.h", dep_n), ("a.cpp", a_p11c)],
         &[],
         "refused",
-        &["refuse(macro_body) a.cpp:2:11 pin legacy::m()"],
+        &["refuse(macro_body) a.cpp:2:1 pin legacy::m()"],
         None,
     )
     .unwrap();
@@ -1371,7 +1397,7 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
         &[("dep/n.h", dep_n), ("a.cpp", src_readonly_define)],
         &[],
         "refused",
-        &["refuse(macro_body) a.cpp:2:11 pin legacy::m()"],
+        &["refuse(macro_body) a.cpp:2:1 pin legacy::m()"],
         None,
     )
     .unwrap();
@@ -1395,7 +1421,11 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
         &[("a.cpp", a_c1)],
         &[],
         "refused",
-        &["refuse(crossing) a.cpp:2:1 pin legacy::sub::m()"],
+        // WP-193 fix rounds 7 to 9 refused this `inline_mismatch` (the opening was
+        // outside `opening_inline`'s whitelist); package K1 refused `crossing` again.
+        // From package K3 the fold refuses first, `macro_body` (`kiln/token-uses`):
+        // the name is a macro argument or the braces an owned macro's, same pins.
+        &["refuse(macro_body) a.cpp:2:1 pin legacy::sub::m()"],
         None,
     )
     .unwrap();
@@ -1435,7 +1465,7 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
         &[("dep/n.h", dep_n), ("h.h", h_c2), ("a.cpp", "#include \"h.h\"\n")],
         &[],
         "refused",
-        &["refuse(macro_body) h.h:3:11 pin legacy::m1(), legacy::m2()"],
+        &["refuse(macro_body) h.h:3:1 pin legacy::m1(), legacy::m2()"],
         Some(obs_p18),
     )
     .unwrap();
@@ -1448,7 +1478,12 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
         &[("dep/n.h", dep_n), ("h.h", h_c2), ("a.cpp", "#include \"h.h\"\n")],
         &[],
         "refused",
-        &["refuse(macro_body) h.h:3:11 pin legacy::m2()"],
+        // WP-252 H-F: `m1` stays, `m2` moves (across the views): the `Mixed` root also
+        // refuses `stay_not_honoured`, same pins.
+        &[
+            "refuse(macro_body) h.h:3:1 pin legacy::m2()",
+            "refuse(stay_not_honoured) h.h:3:1 pin legacy::m2()",
+        ],
         Some(obs_p18),
     )
     .unwrap();
@@ -1482,7 +1517,11 @@ fn fr1_sf2_p19_refused_block_pins_nested_namespace_movers() {
         &[("a.cpp", a)],
         &[],
         "refused",
-        &["refuse(crossing) a.cpp:2:1 pin legacy::sub::m()"],
+        // WP-193 fix rounds 7 to 9 refused this `inline_mismatch` (the opening was
+        // outside `opening_inline`'s whitelist); package K1 refused `crossing` again.
+        // From package K3 the fold refuses first, `macro_body` (`kiln/token-uses`):
+        // the name is a macro argument or the braces an owned macro's, same pins.
+        &["refuse(macro_body) a.cpp:2:1 pin legacy::sub::m()"],
         None,
     )
     .unwrap();
@@ -1502,7 +1541,7 @@ fn fr1_sf2_p19_refused_block_pins_nested_namespace_movers() {
         &[("dep/n.h", dep_n), ("a.cpp", a_nested)],
         &[],
         "refused",
-        &["refuse(macro_body) a.cpp:2:11 pin legacy::sub::m()"],
+        &["refuse(macro_body) a.cpp:2:1 pin legacy::sub::m()"],
         None,
     )
     .unwrap();

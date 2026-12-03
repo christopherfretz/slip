@@ -1,0 +1,5 @@
+# WP-218 re-check c, WA-1 (ledger row 81); live in WP-233 after Kiln
+# WP-3880 (pin 7445c40de) marks dependent `new H2(t)` type-dependent.
+added pick(H2<int> *)
+changed template <class> auto f(type-parameter-0-0)
+changed use

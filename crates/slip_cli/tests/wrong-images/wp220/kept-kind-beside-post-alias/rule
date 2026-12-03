@@ -1,0 +1,3 @@
+relocate legacy => :: acme
+kept [class] legacy::T
+created legacy::T

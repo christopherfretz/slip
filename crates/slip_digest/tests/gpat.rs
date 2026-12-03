@@ -290,6 +290,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                     read_only: ReadOnly::EVERY_FILE,
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: Detail::All,
                     names: true,
                     rule_use: false,
@@ -319,6 +320,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                 read_only,
                 existing: &existing_keys,
                 existing_local: &[],
+                existing_openings: &[],
                 detail: Detail::All,
                 names: true,
                 rule_use: !spec.rules.is_empty(),
@@ -355,6 +357,8 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             names: Vec::new(),
             rule_use: Vec::new(),
             kept: Vec::new(),
+            named: Vec::new(),
+            named_more: [0; 3],
             name_strings: Vec::new(),
             namespace_parts: Vec::new(),
             namespace_openings: Vec::new(),
@@ -365,6 +369,8 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             existing_use: slip_model::ExistingUse::default(),
             skipped_group_opener: None,
             cmdline_skipped_groups: Vec::new(),
+            predefine_skipped_includes: 0,
+            cmdline_once_guard_skips: 0,
             relaxed: Vec::new(),
             relax_missing: Vec::new(),
             relax_scope: None,
@@ -417,6 +423,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             read_only,
             existing: &[],
             existing_local: &[],
+            existing_openings: &[],
             detail: Detail::All,
             names: true,
             rule_use: false,
@@ -542,7 +549,7 @@ fn fold_results(
         instances: vec![],
         unresolved_reasons: vec![],
         insertions: slip_model::editset::SetInsertions::default(),
-        pins: vec![],
+        pins: Vec::new(),
     };
     let set_id = content_id(&set.to_bytes()).expect("set id");
     let overlay = Overlay {
@@ -627,6 +634,8 @@ fn fold_results(
                 rules: rules_id,
                 uses: res.post_out.rule_use.clone(),
                 kept: vec![],
+                named: Vec::new(),
+                named_more: [0; 3],
             }),
             spellings: None,
             names: Some(Names { units: vec![], notes: vec![] }),
@@ -2201,8 +2210,9 @@ struct NTask { struct promise_type {
 }; };
 ";
 
-/// The cause of a pattern's `co_await` / `co_yield` without a set
-/// (`spec/digest.md` §8.1; `docs/requests/kiln-workarounds.md` row 1).
+/// The cause a pattern's `co_await` / `co_yield` without a set had while
+/// ledger row 1's gate stood (removed by WP-218 fix round 1); no output
+/// may name it.
 const COAWAIT_NO_SET: slip_digest::Cause =
     slip_digest::Cause::Unsupported("kiln/coawait-no-oper-set");
 
@@ -2225,21 +2235,22 @@ fn wc1_order_pair(body: &str, arg: &str) -> PairResult {
 }
 
 /// PR #61 re-check c, WC1 (`docs/requests/kiln-workarounds.md` row 1).
-/// Kiln WP-3717 records no `operator co_await` set for a pattern's
-/// `co_await e` or `co_yield e` whose operand cannot overload, but the
-/// operator's argument is `promise.await_transform(e)` or
+/// At `fba458ceb` Kiln WP-3717 recorded no `operator co_await` set for a
+/// pattern's `co_await e` or `co_yield e` whose operand cannot overload,
+/// but the operator's argument is `promise.await_transform(e)` or
 /// `promise.yield_value(e)`, here an `Aw`. clang++-19 compiles each pre to
 /// a program selecting `::operator co_await(const Aw&)` and each post to one
 /// selecting `lib::operator co_await(Aw&&)` (`docs/requests/repros/coawait-poi.cpp`
-/// is the standalone Kiln repro). Without the set, the pattern's digest is
-/// the same on both sides and Kiln's instantiation looks the operator up
-/// again at the point of instantiation, so both sides were "equal". Slip
-/// makes such a pattern indeterminate (`kiln/coawait-no-oper-set`): each of
-/// the five shapes has an `Indeterminate` finding on the pattern, never no
-/// finding. The controls, whose operand is `T`, keep their set and stay
-/// `Changed`.
+/// is the standalone Kiln repro). Slip made such a pattern indeterminate
+/// (`kiln/coawait-no-oper-set`). From the Kiln pin `76435783a` (WP-218),
+/// Kiln WP-3805 records the definition-context set for non-overloadable
+/// operands, so each of the five shapes is `Changed` (its set differs by
+/// declaration order, as clang's selection does) and neither side names
+/// the cause; WP-218 fix round 1 removed the gate and row 1 (the twelve
+/// shapes of `equal/_/wp218-row1-coawait-shapes` are equal without it). The
+/// controls, whose operand is `T`, keep their set and stay `Changed`.
 #[test]
-fn wc1_coawait_and_coyield_without_a_set_are_indeterminate() {
+fn wc1_coawait_and_coyield_have_a_set_and_change() {
     let shapes: [(&str, &str, &str); 5] = [
         (
             "await-ptr-dependent-promise",
@@ -2272,16 +2283,19 @@ fn wc1_coawait_and_coyield_without_a_set_are_indeterminate() {
         let keys = keys_named(&res, "lib::aw(");
         assert!(!keys.is_empty(), "{tag}: no pattern key");
         assert!(
-            res.findings().iter().any(|f| f.kind == FindingKind::Indeterminate
-                && f.key.is_some_and(|k| keys.contains(&k))),
-            "{tag}: the pattern MUST be indeterminate (Kiln records no `operator co_await` set), \
-             never equal: {:?}",
+            changed_named(&res, "lib::aw("),
+            "{tag}: Kiln records the set (WP-3805): the pattern MUST be Changed: {:?}",
+            res.findings()
+        );
+        assert!(
+            !res.has_finding(FindingKind::Indeterminate),
+            "{tag}: a pattern with a set MUST NOT be refused: {:?}",
             res.findings()
         );
         for (side, out) in [("pre", &res.pre_out), ("post", &res.post_out)] {
             assert!(
-                out.causes.iter().any(|(k, c)| keys.contains(k) && *c == COAWAIT_NO_SET),
-                "{tag}: {side}'s pattern MUST name `kiln/coawait-no-oper-set`: {:?}",
+                !out.causes.iter().any(|(_, c)| *c == COAWAIT_NO_SET),
+                "{tag}: {side} names no `kiln/coawait-no-oper-set`: {:?}",
                 out.causes
             );
         }
@@ -2470,21 +2484,27 @@ fn wd1_fold_arrow_star_without_a_set_is_indeterminate() {
             "lib::f(",
         ),
     ];
+    // Kiln WP-3842 (pin 7445c40de): binary `->*` folds now record their
+    // definition-context `operator->*` set even when neither written operand
+    // can overload, so all 7 cases become `Changed` with no indeterminate
+    // `kiln/fold-arrow-star-no-oper-set` refusal (ledger row 2 trigger met;
+    // row 2's guard stays until its follow-up deletion WP).
     for (tag, body, op, call, name) in refused {
         let res = wd1_order_pair(body, op, call);
-        let keys = keys_named(&res, name);
-        assert!(!keys.is_empty(), "{tag}: no pattern key");
         assert!(
-            res.findings().iter().any(|f| f.kind == FindingKind::Indeterminate
-                && f.key.is_some_and(|k| keys.contains(&k))),
-            "{tag}: the pattern MUST be indeterminate (Kiln records no `operator->*` set for the \
-             fold), never equal: {:?}",
+            changed_named(&res, name),
+            "{tag}: Kiln WP-3842 records the `operator->*` set: the pattern MUST be Changed: {:?}",
+            res.findings()
+        );
+        assert!(
+            !res.has_finding(FindingKind::Indeterminate),
+            "{tag}: with Kiln WP-3842's set recorded, the pattern MUST NOT be indeterminate: {:?}",
             res.findings()
         );
         for (side, out) in [("pre", &res.pre_out), ("post", &res.post_out)] {
             assert!(
-                out.causes.iter().any(|(k, c)| keys.contains(k) && *c == FOLD_ARROW_STAR_NO_SET),
-                "{tag}: {side}'s pattern MUST name `kiln/fold-arrow-star-no-oper-set`: {:?}",
+                !out.causes.iter().any(|(_, c)| *c == FOLD_ARROW_STAR_NO_SET),
+                "{tag}: {side} unexpectedly raised `kiln/fold-arrow-star-no-oper-set`: {:?}",
                 out.causes
             );
         }
@@ -3709,6 +3729,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
                             read_only: ReadOnly::NO_FILE,
                             existing: &[],
                             existing_local: &[],
+                            existing_openings: &[],
                             detail: Detail::All,
                             names: false,
                             rule_use: true,
@@ -3729,6 +3750,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
                             read_only: ReadOnly::NO_FILE,
                             existing: &[],
                             existing_local: &[],
+                            existing_openings: &[],
                             detail: Detail::All,
                             names: false,
                             rule_use: false,
@@ -7792,8 +7814,10 @@ fn fr4_arrow_star_fold_without_a_set_never_equal_in_any_context() {
         }
     }
     assert!(bad.is_empty(), "wrong equal (clang differs): {bad:?}");
-    // Only the rebuilt member template keeps the pattern's set (`Changed`).
-    assert_eq!(unrefused, ["rebuilt-member-template"]);
+    // Kiln WP-3842 (pin 7445c40de): every context now records the `operator->*`
+    // set, so all 20 cases report `Changed` without `kiln/fold-arrow-star-no-oper-set`.
+    let all_tags: Vec<&str> = FR4_CASES.iter().map(|(t, ..)| *t).collect();
+    assert_eq!(unrefused, all_tags);
 }
 
 /// PR #61 re-check e (SF-E2): an `->*` fold whose operands can overload but where no
@@ -7817,4 +7841,94 @@ fn fr4_arrow_star_fold_with_an_empty_recorded_set_is_determinate() {
     assert_eq!(res.post_errors, 0);
     assert_eq!(noset, 0, "an empty recorded set was refused");
     assert!(!ind);
+}
+
+/// WP-230: `gpat` asks `ns_refs::enclosing_namespace` (via Kiln's
+/// `Ast::redecl_context` and `Ast::primary_context`) for a namespace's parent.
+/// When a moved namespace `inner` sits inside `extern "C"` inside `legacy`
+/// (relocated to `acme`), `enclosing_namespace(inner)` must step through the
+/// `LinkageSpec` to `legacy`/`acme` so an unqualified candidate `f` gained in
+/// `acme::inner` at a main-file pattern site is classified as `SCOPED_RULE`
+/// rather than `SCOPED_UNRELATED`. Kills replacing `redecl_context` with bare
+/// `ctx()` in `ns_refs::enclosing_namespace` (for `gpat`'s caller).
+#[test]
+fn wp230_gpat_enclosing_namespace_through_extern_c() {
+    let pre = "namespace adl { struct Tag {}; int f(Tag) { return 2; } }\n\
+               namespace legacy {\n\
+                 extern \"C\" {\n\
+                   namespace inner {\n\
+                     extern \"C++\" {\n\
+                       template <class T> int call(T t) { return f(t); }\n\
+                       inline int f(int) { return 1; }\n\
+                     }\n\
+                   }\n\
+                 }\n\
+               }\n\
+               int use() { return legacy::inner::call(adl::Tag{}); }\n";
+    let post = "namespace adl { struct Tag {}; int f(Tag) { return 2; } }\n\
+                namespace acme {\n\
+                  extern \"C\" {\n\
+                    namespace inner {\n\
+                      extern \"C++\" {\n\
+                        inline int f(int) { return 1; }\n\
+                        template <class T> int call(T t) { return f(t); }\n\
+                      }\n\
+                    }\n\
+                  }\n\
+                }\n\
+                int use() { return acme::inner::call(adl::Tag{}); }\n";
+    let res = run_pair(&PairSpec {
+        pre_files: &[("main.cpp", pre)],
+        post_files: &[("main.cpp", post)],
+        rules: vec![ns_rule("acme", "legacy")],
+        ..PairSpec::base()
+    });
+    assert_eq!(res.post_errors, 0);
+    assert!(res.ns_used, "expected namespace rule to be used");
+    assert!(res.findings().is_empty(), "expected equal, got: {:?}", res.findings());
+}
+
+/// WP-230 closing MF (kills mutant `M9`: dropping `ast.primary_context` in
+/// `gpat::semantic_enclosing_namespace`): a C-linkage function redeclared
+/// across two reopenings of the same namespace (`namespace legacy { extern "C"
+/// int f(); } namespace legacy { extern "C" int f() { return 1; } }`) is NOT
+/// split across namespaces (`c_linkage_split` stays `false`), so losing it at
+/// a moved main-file pattern site classifies it as `SCOPED_RULE` and accepts
+/// via the main-file exemption rather than refusing as `SCOPED_UNRELATED`.
+#[test]
+fn wp230_gpat_c_linkage_reopened_same_namespace_not_split() {
+    let pre = "namespace adl { struct Tag {}; inline int f(Tag) { return 2; } }\n\
+               namespace legacy { extern \"C\" int f(); }\n\
+               namespace legacy { extern \"C\" int f() { return 1; } }\n\
+               namespace legacy { template <class T> int call(T t) { return f(t); } }\n\
+               int use() { return legacy::call(adl::Tag{}); }\n";
+    let post = "namespace adl { struct Tag {}; inline int f(Tag) { return 2; } }\n\
+                namespace acme { template <class T> int call(T t) { return f(t); } }\n\
+                namespace acme { extern \"C\" int f(); }\n\
+                namespace acme { extern \"C\" int f() { return 1; } }\n\
+                int use() { return acme::call(adl::Tag{}); }\n";
+    let res = run_pair(&PairSpec {
+        pre_files: &[("main.cpp", pre)],
+        post_files: &[("main.cpp", post)],
+        rules: vec![ns_rule("acme", "legacy")],
+        ..PairSpec::base()
+    });
+    assert_eq!(res.post_errors, 0);
+    assert!(res.ns_used, "expected namespace rule to be used");
+    let key = fr2_key(&res, "::call(");
+    let (pre_only, _) = fr2_diff(&res, key);
+    assert!(
+        pre_only.iter().any(|&(c, _)| c == SCOPED_RULE),
+        "expected f in reopened same namespace to be SCOPED_RULE (not split): {pre_only:?}"
+    );
+    assert!(
+        !pre_only.iter().any(|&(c, _)| c == SCOPED_UNRELATED),
+        "reopened same namespace must not trigger c_linkage_split (M9): {pre_only:?}"
+    );
+    assert!(res.findings().is_empty(), "expected equal, got: {:?}", res.findings());
+    assert!(
+        res.accepted().iter().any(|a| a.key == key),
+        "expected call to be accepted via main-file exemption: {:?}",
+        res.accepted()
+    );
 }

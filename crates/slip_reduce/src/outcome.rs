@@ -8,7 +8,7 @@ use slip_model::edits::{InsertStance, MacroSite, Reason, Stance, TokenRange};
 use slip_model::editset::Cause;
 
 use crate::records::{
-    ClaimVal, ISite, KPiece, Sample, Site, insert_variant, least_macro, union, variant,
+    ClaimVal, ISite, KPiece, PinVal, Sample, Site, insert_variant, least_macro, union, variant,
 };
 
 /// What the table makes of a site.
@@ -27,7 +27,7 @@ pub(crate) enum Outcome {
         reason: Reason,
         macro_site: Option<MacroSite>,
         sample: Sample,
-        pins: Option<Vec<Digest>>,
+        pins: Option<PinVal>,
     },
     /// Every claim was dropped (§5.2: a `refuse` all of whose subjects are
     /// unselected).
@@ -69,6 +69,17 @@ fn exact(
         }
     }
     out
+}
+
+/// The pin set of a `contested` rejection of the one `replace` (or `insert`)
+/// `val` (WP-193 FR4, OPEN-1; `spec/migrate.md` §8.3): its subjects, every one
+/// selected (a claim some of whose subjects are not is `mixed_set` or a keep),
+/// when every shard that made it carries a pin vocabulary. Staying them takes
+/// them out of the next round's claims, so the site no longer contests. Empty
+/// (`pin none`) when the claim has no subject; absent without a vocabulary, so
+/// the edit sets of every other transform keep their bytes.
+fn contested_pins(val: &ClaimVal) -> Option<PinVal> {
+    val.vocab.then(|| (val.subjects.clone(), Vec::new()))
 }
 
 /// The table, with §5.2's treatment first. When several rows reject, the
@@ -175,12 +186,13 @@ pub(crate) fn site(
         if keep.is_empty() {
             Outcome::Live { pieces, val }
         } else {
+            let pins = contested_pins(&val);
             Outcome::Rejected {
                 cause: Cause::Contested,
                 reason: Reason::None,
                 macro_site: val.macro_site,
                 sample: count(&keep),
-                pins: None,
+                pins,
             }
         }
     } else if !keep.is_empty() {
@@ -215,7 +227,7 @@ pub(crate) enum InsertOutcome {
         reason: Reason,
         macro_site: Option<MacroSite>,
         sample: Sample,
-        pins: Option<Vec<Digest>>,
+        pins: Option<PinVal>,
     },
     Nothing,
 }
@@ -337,12 +349,13 @@ pub(crate) fn insert_site(
         if keep.is_empty() {
             InsertOutcome::Live { token, pieces, val }
         } else {
+            let pins = contested_pins(&val);
             InsertOutcome::Rejected {
                 cause: Cause::Contested,
                 reason: Reason::None,
                 macro_site: val.macro_site,
                 sample: count(&keep),
-                pins: None,
+                pins,
             }
         }
     } else if !keep.is_empty() {

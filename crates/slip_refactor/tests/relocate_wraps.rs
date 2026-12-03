@@ -26,7 +26,7 @@ use slip_model::keys::RuleTable;
 use slip_model::migrate::{BASIS_EXT_NS_WRAP_META, MigrateRule, Policy, consult_root_ext_key};
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Digest, FileRef, Phase, Shard};
-use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, fold};
+use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold};
 use slip_reduce::{Options as ReduceOptions, Shards, reduce};
 use slip_refactor::relocate::{
     BlobSink, ChainOpening, EmptyBlocks, FileCondMap, NameComponent, OpeningWriter,
@@ -485,8 +485,9 @@ fn wrap_routine_run() {
 #[test]
 fn wrap_owned_macro_block_full_wrap() {
     // 09 §9.3 row 1 (`s13`): owned `#define BEGIN_NS namespace legacy {` with a mixed block.
-    // Macro body is renamed to `acme` (`tiers::T2`), and the stayer gets a FULL wrap at
-    // tier 0 in the expanding file (M4 omissions disabled because `{` is in the macro).
+    // WP-193 K3 (I-b, cause `kiln/token-uses`): renaming through an owned macro body is
+    // refused at the fold (`macro_body`) until Kiln records every token use (193-G2);
+    // since the block itself is refused and Mixed, H-F also records `stay_not_honoured`.
     let res = run_inline_case(
         "wrap-owned-macro-s13",
         rule(),
@@ -498,24 +499,20 @@ fn wrap_owned_macro_block_full_wrap() {
                 "#include \"ns.h\"\nBEGIN_NS\nint s() { return 1; }\nint m() { return 2; }\nEND_NS\n",
             ),
         ],
-        &[
-            ("ns.h", "#pragma once\n#define BEGIN_NS namespace acme {\n#define END_NS }\n"),
-            (
-                "a.cpp",
-                "#include \"ns.h\"\nBEGIN_NS\n} namespace legacy {\nint s() { return 1; }\n} namespace acme {\nint m() { return 2; }\nEND_NS\n",
-            ),
-        ],
-        "verified",
         &[],
+        "refused",
+        &[
+            "refuse(macro_body) a.cpp:2:1 pin legacy::m()",
+            "refuse(stay_not_honoured) a.cpp:2:1 pin legacy::m()",
+        ],
         None,
     )
     .unwrap();
     assert!(res.passed, "{}", res.summary());
     let set = res.edit_set.as_ref().unwrap();
-    assert_eq!(set.state, SetState::Accepted);
-    assert_eq!(set.edits.len(), 1);
-    assert_eq!(set.insertions.edits.len(), 2, "must emit BOTH halves (no M4 omission)");
-    assert_post_compiles_cxx20("wrap-owned-macro-s13-cxx20", &res.actual_post);
+    assert_eq!(set.state, SetState::Refused);
+    assert!(set.edits.is_empty(), "RA: refused root emits no replace");
+    assert!(set.insertions.edits.is_empty(), "RA: refused root emits no wrap");
 }
 
 // ---------------------------------------------------------------------------
@@ -815,7 +812,8 @@ fn adv_m3_m4_combined_comments_directives_chains_and_multi_to() {
     assert!(r_v6.passed, "{}", r_v6.summary());
     assert_post_compiles_cxx20("adv-v6-cxx20", &r_v6.actual_post);
 
-    // V7: Multi-component `--to acme::v2` mixed block wrap!
+    // V7: Multi-component `--to acme::v2` is refused at the fold by WP-193 K1 (`to_tail`)
+    //     until Kiln records each opening's header (`kiln/opening-header`).
     let r_v7 = run_inline_case(
         "adv-v7-multi-component-to",
         MigrateRule::parse("legacy", "acme::v2").unwrap(),
@@ -830,25 +828,17 @@ fn adv_m3_m4_combined_comments_directives_chains_and_multi_to() {
                 "}\n",
             ),
         )],
-        &[(
-            "a.cpp",
-            concat!(
-                "namespace acme::v2 {\n",
-                "int m1() { return 1; }\n",
-                "} namespace legacy {\n",
-                "int s() { return 2; }\n",
-                "} namespace acme::v2 {\n",
-                "int m2() { return 3; }\n",
-                "}\n",
-            ),
-        )],
-        "verified",
+        &[],
+        "refused",
         &[],
         None,
     )
     .unwrap();
-    assert!(r_v7.passed, "{}", r_v7.summary());
-    assert_post_compiles_cxx20("adv-v7-cxx20", &r_v7.actual_post);
+    assert!(
+        r_v7.fold_error.as_deref().is_some_and(|e| e.contains("to_tail")),
+        "expected K1 to_tail fold error, got: {}",
+        r_v7.summary()
+    );
 }
 
 #[test]
@@ -933,7 +923,7 @@ fn adv_header_copies_attributes_inline_and_macros() {
     let r_v10 = run_inline_case(
         "adv-v10-nested-form-inline",
         rule(),
-        "stay legacy::v1::s()\n",
+        "stay legacy::v1::s\n",
         &[(
             "a.cpp",
             concat!(
@@ -1269,29 +1259,13 @@ fn adv_macro_members_crossing_and_owned_macro_blocks() {
                 "#include \"ns.h\"\nBEGIN_NS\nnamespace inner {\nint s() { return 2; }\n}\nEND_NS\n",
             ),
         ],
-        &[
-            ("ns.h", "#pragma once\n#define BEGIN_NS namespace acme {\n#define END_NS }\n"),
-            (
-                "b.cpp",
-                concat!(
-                    "#include \"ns.h\"\n",
-                    "BEGIN_NS\n",
-                    "namespace inner {\n",
-                    "} } namespace legacy { namespace inner {\n",
-                    "int s() { return 2; }\n",
-                    "} } namespace acme { namespace inner {\n",
-                    "}\n",
-                    "END_NS\n",
-                ),
-            ),
-        ],
-        "verified",
         &[],
+        "refused",
+        &["refuse(macro_body) a.cpp:2:1 pin legacy::m()"],
         None,
     )
     .unwrap();
     assert!(r_v16.passed, "{}", r_v16.summary());
-    assert_post_compiles_cxx20("adv-v16-cxx20", &r_v16.actual_post);
 
     // V17: Owned-macro `BEGIN_NS` where EVERY expansion is AllStayers -> votes `keep`,
     //      no wraps, `ns.h` untouched!
@@ -1341,9 +1315,9 @@ fn adv_macro_members_crossing_and_owned_macro_blocks() {
         ],
         &[],
         "refused",
-        // WP-194 FR1 (ruling 3): the refusal pins the movers that make the macro
-        // rename (from the basis), so pinning them cures it.
-        &["refuse(conditional_split) b.cpp:4:1 pin legacy::m()"],
+        // WP-193 K3 (I-b, `kiln/token-uses`): owned-macro `BEGIN_NS` refuses `macro_body`
+        // at the fold before `conditional_split`.
+        &["refuse(macro_body) a.cpp:2:1 pin legacy::m()"],
         None,
     )
     .unwrap();
@@ -1462,7 +1436,7 @@ fn adv_inline_refusals_cross_observer_and_variants() {
         ],
         &[],
         "refused",
-        &["refuse(inline_mismatch) b.cpp:2:1 pin legacy::v1::m()"],
+        &["refuse(inline_mismatch) b.cpp:2:1 pin legacy::m()"],
         None,
     )
     .unwrap();
@@ -1499,7 +1473,7 @@ fn adv_inline_refusals_cross_observer_and_variants() {
         ],
         &[],
         "refused",
-        &["refuse(inline_mismatch) a.cpp:2:1 pin legacy::v1::m()"],
+        &["refuse(inline_mismatch) a.cpp:2:1 pin legacy::m()"],
         None,
     )
     .unwrap();
@@ -1523,7 +1497,7 @@ fn adv_inline_refusals_cross_observer_and_variants() {
         ],
         &[],
         "refused",
-        &["refuse(inline_mismatch) a.cpp:3:1 pin legacy::v1::m()"],
+        &["refuse(inline_mismatch) a.cpp:3:1 pin legacy::m()"],
         None,
     )
     .unwrap();
@@ -1533,7 +1507,7 @@ fn adv_inline_refusals_cross_observer_and_variants() {
     let r_v26 = run_inline_case(
         "adv-v26-all-stayers-inline-reopening-ok",
         rule(),
-        "stay legacy::v1::s()\n",
+        "stay legacy::v1::s\n",
         &[
             ("dep/ro.h", "#pragma once\nnamespace legacy { inline namespace v1 { int dep(); } }\n"),
             (
@@ -1729,7 +1703,7 @@ fn adv_atomic_insert_group_and_consulted_kind40() {
     })
     .unwrap();
     r0_shard.facts = Some(publish_facts(&r0_facts.unwrap().unwrap(), &mut store).unwrap());
-    let mut fold_opts = FoldOptions::new(rule());
+    let mut fold_opts = FoldOptions::new(rule(), ownership.clone(), Wraps::Wired);
     fold_opts.policy = Policy::parse("stay legacy::s()\n").unwrap();
     let fold_out =
         fold(&VecShards(vec![(obs.id, r0_shard.to_bytes())]), &store, &files, &mut fold_opts)

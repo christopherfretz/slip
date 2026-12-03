@@ -6,8 +6,8 @@ use std::collections::HashMap;
 
 use crate::kiln::lex::{Interner, Symbol};
 use crate::kiln::pp::{
-    CondIx, CondKind, CondOutcome, DefEnd, DefSource, IncContext, IncKind, IncOutcome, PpRecord,
-    RecordFlags, StackKind,
+    Builtin, CondIx, CondKind, CondOutcome, DefEnd, DefIx, DefSource, Definition, IncContext,
+    IncIx, IncKind, IncOutcome, PpRecord, Provenance, ReadKind, RecordFlags,
 };
 use crate::kiln::source::{FileId, Loc, SourceManager};
 
@@ -122,18 +122,79 @@ pub enum PpEventKind {
     /// `cmdline` is true iff the undef came from `-U` / `PpOptions::undefines`
     /// (`DefSource::CommandLine`; WP-180 limit (iii)).
     Undef { name: u32, ended: Option<u32>, cmdline: bool },
-    /// A `push_macro` of `name`.
-    Push { name: u32 },
-    /// A `pop_macro` of `name`: `matched` is false when nothing was pushed
-    /// (nothing changed); else definition `restored` became current
-    /// (`None`: the name became undefined).
-    Pop { name: u32, restored: Option<u32>, matched: bool },
+    /// A `push_macro` or `pop_macro` of `name`, matched or not, by
+    /// `#pragma` or `_Pragma` (Kiln's `PpRecord::stack_events()`). The walk
+    /// reads only the name (design 180r3 G1: the name is *evented*); it
+    /// holds no model of the macro stack.
+    Stack { name: u32 },
+    /// A `#pragma once` or `_Pragma("once")` that took effect (Kiln's
+    /// `PpRecord::onces()`, placed at its `#`, or at the expansion location
+    /// of the `_Pragma`), marking the file of its instance once. The walk
+    /// reads the influence there (WP-247, ledger row 89: a `#pragma once`
+    /// under an influenced group marks its file as an influenced entry
+    /// does).
+    Once,
+    /// Inclusion row `row` (an index below [`PpStream::incs`]), at its place
+    /// in its instance, whether or not it entered a file (P1c fix round,
+    /// WA-1: the walk reads the influence there; an entered instance with
+    /// no directive of its own has no [`PpEventKind::Enter`]). Emitted
+    /// before the row's own `Enter`.
+    Inc { row: u32 },
     /// An instance ([`PpCtx::Row`] or [`PpCtx::Image`]) begins: the
     /// directives that follow, to the matching [`PpEventKind::Leave`], are
     /// its own (or those of instances it enters).
     Enter,
     /// The instance entered by the matching [`PpEventKind::Enter`] ends.
     Leave,
+}
+
+/// One inclusion directive as the walk reads it (design 180r3 G3, G4):
+/// nothing about its position in the order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PpInc {
+    /// The instance holding the directive.
+    pub ctx: PpCtx,
+    /// The file holding the directive (as [`PpEvent::file`]).
+    pub at: Option<FileId>,
+    /// The file it names (`None`: no file).
+    pub file: Option<FileId>,
+    /// G3: an `#include`, `#include_next`, `#import` or header-unit import
+    /// (not `#embed`) whose operand was macro-expanded (its row has a read,
+    /// `PpRecord::reads(IncIx)`) or which is `IncOutcome::Malformed`.
+    pub computed: bool,
+    /// What the directive did with its file.
+    pub outcome: PpIncOutcome,
+    /// Kiln's `Inclusion::provenance` has `Provenance::CMDLINE`: the row is
+    /// governed by a command-line `-D`/`-U` or a forced include, directly
+    /// or through a conditional, a macro in its operand, or (for a guard or
+    /// once skip) the definition or `#pragma once` that decided the skip
+    /// (WP-3963/3971). WP-247 fix round 1 counts such guard and once skips
+    /// (`spec/verify.md` §2.1 limit (iii)).
+    pub cmdline: bool,
+}
+
+/// [`PpInc::outcome`]: the part of Kiln's `IncOutcome` the walk reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PpIncOutcome {
+    /// The file was entered (`IncOutcome::Entered`).
+    Entered,
+    /// G4: skipped by its include guard (`IncOutcome::SkippedGuard`), with
+    /// the guard macro's name (an index below [`PpStream::names`]) from
+    /// `SkippedGuard { def }` (`None`: Kiln gave no definition).
+    SkippedGuard(Option<u32>),
+    /// G4, P1c fix round (WA-1): not entered because of `#pragma once` or
+    /// an earlier `#import` of the file (`IncOutcome::SkippedOnce`).
+    SkippedOnce,
+    /// Anything else (not found, malformed, `#embed`, ...).
+    Other,
+}
+
+impl PpIncOutcome {
+    /// Whether G4 reads the row (a guard or once/import skip).
+    #[must_use]
+    pub fn is_skip(self) -> bool {
+        matches!(self, Self::SkippedGuard(_) | Self::SkippedOnce)
+    }
 }
 
 /// One directive of [`PpStream`].
@@ -157,6 +218,13 @@ pub struct PpRead {
     pub name: u32,
     /// The definition bound when it was read.
     pub def: Option<u32>,
+    /// An expansion of the builtin `__COUNTER__`, `__LINE__`, `__FILE__`,
+    /// `__FILE_NAME__`, `__BASE_FILE__` or `__INCLUDE_LEVEL__`
+    /// (`ReadKind::Expanded` of Kiln's builtin definition, never a
+    /// spelling): its value is state that only the dependency's build may
+    /// hold differently (design 180r3 G2; the three file names from the P1c
+    /// fix round, WA-2).
+    pub state: bool,
 }
 
 /// One macro definition of a name some condition reads.
@@ -172,13 +240,18 @@ pub struct PpDef {
     /// Whether this definition came from the command line (`-D` /
     /// `PpOptions::defines`, `DefSource::CommandLine`; WP-180 limit (iii)).
     pub cmdline: bool,
+    /// Whether this definition is a compiler predefine (the predefines text
+    /// of `<built-in>`, `DefSource::Predefined`; limit (iii), WP-216 round 3).
+    pub predefined: bool,
 }
 
 /// The translation unit's conditional directives and the `#define`,
 /// `#undef`, `push_macro` and `pop_macro` of every macro name a condition
-/// reads, with the instances they lie in, in preprocessing order (WP-180
-/// fix round 3: the ownership walk reads it once with one conditional
-/// stack, `spec/verify.md` §2.1 rule (2)).
+/// reads or a guard skip names, and every `#pragma once` that took effect
+/// (WP-247), with the instances they lie in, in preprocessing order
+/// (WP-180 fix round 3: the ownership walk reads it
+/// once with one conditional stack, `spec/verify.md` §2.1 rule (2)), and
+/// what the walk reads of each inclusion directive (design 180r3).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PpStream {
     /// The directives, in translation-unit preprocessing order.
@@ -187,7 +260,11 @@ pub struct PpStream {
     pub reads: Vec<PpRead>,
     /// The definitions of every name read, by compact index.
     pub defs: Vec<PpDef>,
-    /// The number of distinct names read by any condition.
+    /// One per inclusion row ([`Inclusions::rows`], same index): what
+    /// rule (2)'s (g) and (h) read of it (design 180r3 G3, G4).
+    pub incs: Vec<PpInc>,
+    /// The number of distinct names tracked: those read by any condition
+    /// and the guard macros of the inclusions skipped by their guard.
     pub names: u32,
     /// The spelling of each name in `0..names` (WP-180 limit (iii), for
     /// per-site notes naming the command-line macros read).
@@ -197,6 +274,9 @@ pub struct PpStream {
     /// Whether any definition or undef in the stream came from the command
     /// line (`DefSource::CommandLine`; WP-180 limit (iii) fast path).
     pub has_cmdline: bool,
+    /// Whether any definition in the stream is a compiler predefine
+    /// (`DefSource::Predefined`; limit (iii), WP-216 round 3).
+    pub has_predefined: bool,
     /// Some instance holding a directive could not be placed in the order
     /// (its inclusion or import location was not found): its directives
     /// follow everything else, and the walk fails closed.
@@ -250,6 +330,10 @@ pub struct Inclusions {
     /// The conditionals and the macro events of every name they read, in
     /// preprocessing order (WP-180 fix round 3).
     pub stream: PpStream,
+    /// The lines of every recorded conditional directive, by file
+    /// (`PpRecord::conds`, `Conditional::directive`): what
+    /// `crate::ranges` refuses a range on (WP-216).
+    pub cond_lines: crate::ranges::CondLines,
 }
 
 /// Where a recorded `#define` was written (`Inclusions::from_record`).
@@ -299,17 +383,15 @@ impl Inclusions {
         let (main_skipped_conds, imported_skipped_conds, unplaced_skipped_inc) =
             skipped_conds(record, sm, &mut rows, &def_origin);
 
-        let stream = build_stream(record, sm, main_file, &rows, &names, name_strs, &def_origin);
-        let gaps = record.gaps();
+        let tracked = Tracked { names: &names, name_strs, state: state_builtins(interner) };
+        let stream = build_stream(record, sm, main_file, &rows, tracked, &def_origin);
         // WP-180's `macro_walk` needs macro definitions, `#undef`s, push/pop
         // events, and condition reads, which `PpRecordScope::Structure` omits
         // (Kiln #976 / WP-3729): fail closed (`incomplete`) if a record was
         // recorded in narrower scope, or if any skipped inclusion lacked an
         // enclosing `CondIx`.
-        let incomplete = gaps.contains(RecordFlags::TRUNCATED)
-            || gaps.contains(RecordFlags::LOC_SPACE_EXHAUSTED)
-            || !record.scope().is_full()
-            || unplaced_skipped_inc;
+        let incomplete =
+            record_incomplete(record.gaps(), record.scope().is_full(), unplaced_skipped_inc);
         Inclusions {
             main_file,
             main_skipped_conds,
@@ -317,24 +399,73 @@ impl Inclusions {
             rows,
             incomplete,
             stream,
+            cond_lines: crate::ranges::CondLines::of_record(record, sm),
         }
     }
 }
 
-/// Every macro name some condition reads, with a dense index and its spelling.
+/// Every macro name some condition reads, then the guard macro of every
+/// inclusion skipped by its guard (design 180r3 G4), with a dense index and
+/// its spelling.
 fn read_names(record: &PpRecord, interner: &Interner) -> (HashMap<Symbol, u32>, Vec<Box<str>>) {
     let mut names: HashMap<Symbol, u32> = HashMap::new();
     let mut name_strs: Vec<Box<str>> = Vec::new();
+    let mut add = |name: Symbol| {
+        if !names.contains_key(&name) {
+            let next = names.len() as u32;
+            names.insert(name, next);
+            name_strs.push(interner.as_str(name).into());
+        }
+    };
     for c in 0..record.conds().len() {
         for r in record.reads(CondIx::from_index(c)) {
-            if !names.contains_key(&r.name) {
-                let next = names.len() as u32;
-                names.insert(r.name, next);
-                name_strs.push(interner.as_str(r.name).into());
-            }
+            add(r.name);
+        }
+    }
+    for inc in record.incs() {
+        if let IncOutcome::SkippedGuard { def: Some(d) } = inc.outcome {
+            add(record.def(d).def.name());
         }
     }
     (names, name_strs)
+}
+
+/// Kiln's builtins whose value an event of the translation unit can
+/// change (design 180r3 G2; P1c fix round, WA-2): `__COUNTER__` (every
+/// expansion), `__LINE__`, `__FILE__` and `__FILE_NAME__` (`#line`),
+/// `__BASE_FILE__` (the main file's presumed name at the inclusion: a
+/// `#line` in the main file renames it; clang 19 `v2_base_file`),
+/// `__INCLUDE_LEVEL__` (the inclusion depth). Not `__TIMESTAMP__` (the
+/// current file's modification time), `__DATE__` or `__TIME__` (the
+/// build's clock): no directive sets them.
+const STATE_BUILTINS: [Builtin; STATE_N] = [
+    Builtin::Counter,
+    Builtin::Line,
+    Builtin::File,
+    Builtin::FileName,
+    Builtin::BaseFile,
+    Builtin::IncludeLevel,
+];
+const STATE_N: usize = 6;
+
+/// The names of [`STATE_BUILTINS`] (`None`: never interned).
+type StateNames = [Option<Symbol>; STATE_N];
+
+/// The names Kiln's builtin table gives [`STATE_BUILTINS`]; `None` for one
+/// the interner never saw (no definition of it can then exist). Slip maps
+/// `Builtin::ALL` to names because `MacroDef::builtin` is not public
+/// (`docs/requests/kiln-workarounds.md`, Kiln WP-3977).
+fn state_builtins(interner: &Interner) -> StateNames {
+    STATE_BUILTINS.map(|want| {
+        Builtin::ALL.iter().find(|&&(_, b)| b == want).and_then(|&(s, _)| interner.get(s))
+    })
+}
+
+/// Whether definition `def` is one of Kiln's state builtins: a builtin
+/// definition (`DefSource::Builtin`) of a name `state` holds, never a
+/// spelling read from the source.
+fn is_state_def(def: &Definition, state: &StateNames) -> bool {
+    def.source == DefSource::Builtin && state.contains(&Some(def.def.name()))
 }
 
 /// Records where each `#define` of a name some condition reads occurred,
@@ -384,6 +515,8 @@ enum Item {
     Def(u32),
     Undef(u32),
     Stack(u32),
+    /// A `#pragma once` of `PpRecord::onces()` (WP-247).
+    Once,
     /// An inclusion row: its own instance follows here.
     Row(u32),
     /// An import built from a module image: the image follows here.
@@ -433,6 +566,15 @@ impl Slots {
             _ => PpCtx::Unknown,
         }
     }
+
+    /// The slot an item enters: an inclusion row's or an image's.
+    fn child(&self, item: Item) -> Option<usize> {
+        match item {
+            Item::Row(i) => Some(2 + i as usize),
+            Item::Image(j) => Some(2 + self.rows + j as usize),
+            _ => None,
+        }
+    }
 }
 
 /// One row per `#include` / `import` of `record`, in record order.
@@ -471,10 +613,26 @@ fn inclusion_rows(record: &PpRecord) -> Vec<InclusionRow> {
 /// nested conditional) contains a skipped inclusion directive, in O(N) total.
 /// Returns `(cond_has_skipped_inc, unplaced_skipped_inc)`.
 fn skipped_inc_cond_flags(record: &PpRecord) -> (Vec<bool>, bool) {
-    let mut flags = vec![false; record.conds().len()];
+    cond_flags_of(
+        record.conds().len(),
+        record.skipped_inclusions().iter().map(crate::kiln::pp::SkippedInclusion::cond),
+        |c| record.enclosing(c),
+    )
+}
+
+/// [`skipped_inc_cond_flags`] over `conds` conditionals, the innermost
+/// conditional of each skipped inclusion (`innermost`) and Kiln's
+/// `enclosing`: a test seam (WP-216 round 3, N-1), as Kiln leaves a skipped
+/// inclusion unplaced only on truncation, which no fixture reaches.
+fn cond_flags_of(
+    conds: usize,
+    innermost: impl IntoIterator<Item = Option<CondIx>>,
+    enclosing: impl Fn(CondIx) -> Option<CondIx>,
+) -> (Vec<bool>, bool) {
+    let mut flags = vec![false; conds];
     let mut unplaced = false;
-    for si in record.skipped_inclusions() {
-        let Some(mut cur) = si.cond() else {
+    for cond in innermost {
+        let Some(mut cur) = cond else {
             unplaced = true;
             continue;
         };
@@ -483,13 +641,26 @@ fn skipped_inc_cond_flags(record: &PpRecord) -> (Vec<bool>, bool) {
                 break;
             }
             *slot = true;
-            let Some(parent) = record.enclosing(cur) else {
+            let Some(parent) = enclosing(cur) else {
                 break;
             };
             cur = parent;
         }
     }
     (flags, unplaced)
+}
+
+/// Whether the record cannot be trusted whole (`Inclusions::incomplete`):
+/// truncated or out of location space (`gaps`), recorded in narrower
+/// scope than `Full` (WP-180's `macro_walk` needs macro definitions,
+/// `#undef`s, push/pop events and condition reads, which
+/// `PpRecordScope::Structure` omits: Kiln #976 / WP-3729), or holding a
+/// skipped inclusion placed in no conditional (`unplaced_skipped_inc`).
+fn record_incomplete(gaps: RecordFlags, full_scope: bool, unplaced_skipped_inc: bool) -> bool {
+    gaps.contains(RecordFlags::TRUNCATED)
+        || gaps.contains(RecordFlags::LOC_SPACE_EXHAUSTED)
+        || !full_scope
+        || unplaced_skipped_inc
 }
 
 /// Collects every skipped conditional directive (`NotTaken` / `NotEvaluated`)
@@ -608,6 +779,7 @@ fn compact_defs(
                 file: def_origin.get(i).copied().flatten().map(DefOrigin::file),
                 prev: None,
                 cmdline: def.source == DefSource::CommandLine,
+                predefined: def.source == DefSource::Predefined,
             });
         }
     }
@@ -628,7 +800,8 @@ fn compact_defs(
 fn compact_reads(
     record: &PpRecord,
     names: &HashMap<Symbol, u32>,
-    compact: &dyn Fn(Option<crate::kiln::pp::DefIx>) -> Option<u32>,
+    compact: &dyn Fn(Option<DefIx>) -> Option<u32>,
+    state: &StateNames,
 ) -> (Vec<PpRead>, Vec<u32>) {
     let mut reads: Vec<PpRead> = Vec::new();
     let mut read_lo: Vec<u32> = Vec::with_capacity(record.conds().len() + 1);
@@ -636,7 +809,9 @@ fn compact_reads(
         read_lo.push(reads.len() as u32);
         for r in record.reads(CondIx::from_index(c)) {
             let Some(&name) = names.get(&r.name) else { continue };
-            reads.push(PpRead { name, def: compact(r.def()) });
+            let state = matches!(r.kind(), ReadKind::Expanded(_))
+                && r.def().is_some_and(|d| is_state_def(record.def(d), state));
+            reads.push(PpRead { name, def: compact(r.def()), state });
         }
     }
     read_lo.push(reads.len() as u32);
@@ -680,6 +855,9 @@ fn place_items(
             place(&mut per, ev.at, Item::Stack(i as u32));
         }
     }
+    for &at in record.onces() {
+        place(&mut per, at, Item::Once);
+    }
     for (i, row) in rows.iter().enumerate() {
         place(&mut per, row.hash, Item::Row(i as u32));
     }
@@ -692,16 +870,24 @@ fn place_items(
     per
 }
 
+/// The names [`build_stream`] tracks, and Kiln's state builtins.
+struct Tracked<'a> {
+    names: &'a HashMap<Symbol, u32>,
+    name_strs: Vec<Box<str>>,
+    state: StateNames,
+}
+
+/// What [`event_kind`] reads besides the record.
+struct EventCtx<'a> {
+    names: &'a HashMap<Symbol, u32>,
+    def_map: &'a [u32],
+    read_lo: &'a [u32],
+}
+
 /// The stream event of a placed directive (`None` for an instance marker).
-fn event_kind(
-    record: &PpRecord,
-    names: &HashMap<Symbol, u32>,
-    def_map: &[u32],
-    read_lo: &[u32],
-    item: Item,
-) -> Option<PpEventKind> {
-    let compact = |d: Option<crate::kiln::pp::DefIx>| -> Option<u32> {
-        d.and_then(|d| def_map.get(d.index()).copied()).filter(|&x| x != NO_DEF)
+fn event_kind(record: &PpRecord, cx: &EventCtx<'_>, item: Item) -> Option<PpEventKind> {
+    let compact = |d: Option<DefIx>| -> Option<u32> {
+        d.and_then(|d| cx.def_map.get(d.index()).copied()).filter(|&x| x != NO_DEF)
     };
     let kind = match item {
         Item::Cond(i) => {
@@ -710,61 +896,58 @@ fn event_kind(
                 cond: i,
                 kind: cond.kind(),
                 outcome: cond.outcome(),
-                reads_lo: read_lo[i as usize],
-                reads_hi: read_lo[i as usize + 1],
+                reads_lo: cx.read_lo[i as usize],
+                reads_hi: cx.read_lo[i as usize + 1],
             }
         }
-        Item::Def(i) => PpEventKind::Define { def: def_map[i as usize] },
+        Item::Def(i) => PpEventKind::Define { def: cx.def_map[i as usize] },
         Item::Undef(i) => {
             let u = &record.undefs()[i as usize];
             PpEventKind::Undef {
-                name: names[&u.name],
+                name: cx.names[&u.name],
                 ended: compact(u.ended),
                 cmdline: u.source == DefSource::CommandLine,
             }
         }
         Item::Stack(i) => {
-            let ev = &record.stack_events()[i as usize];
-            let name = names[&ev.name];
-            match ev.kind() {
-                StackKind::Push => PpEventKind::Push { name },
-                StackKind::Pop => {
-                    PpEventKind::Pop { name, restored: compact(ev.def()), matched: true }
-                }
-                StackKind::PopUnmatched => {
-                    PpEventKind::Pop { name, restored: None, matched: false }
-                }
-            }
+            PpEventKind::Stack { name: cx.names[&record.stack_events()[i as usize].name] }
         }
+        Item::Once => PpEventKind::Once,
         Item::Row(_) | Item::Image(_) => return None,
     };
     Some(kind)
 }
 
 /// Builds [`PpStream`]: every conditional, every `#define`, `#undef`,
-/// `push_macro` and `pop_macro` of a name some condition reads, placed in
+/// `push_macro` and `pop_macro` of a name some condition reads, and every
+/// `#pragma once` that took effect (`PpRecord::onces()`), placed in
 /// translation-unit order by a depth-first walk of the instances (each
 /// instance's directives sorted by location, an instance entered at its
 /// inclusion row, an image at its import).
+#[allow(
+    clippy::too_many_lines,
+    reason = "one pass building the stream; WP-216's `has_predefined` takes it one past the limit"
+)]
 fn build_stream(
     record: &PpRecord,
     sm: &SourceManager,
     main_file: Option<FileId>,
     rows: &[InclusionRow],
-    names: &HashMap<Symbol, u32>,
-    name_strs: Vec<Box<str>>,
+    tracked: Tracked<'_>,
     def_origin: &[Option<DefOrigin>],
 ) -> PpStream {
     const NONE: u32 = NO_DEF;
+    let Tracked { names, name_strs, state } = tracked;
     let (def_map, defs) = compact_defs(record, names, def_origin);
-    let compact = |d: Option<crate::kiln::pp::DefIx>| -> Option<u32> {
+    let compact = |d: Option<DefIx>| -> Option<u32> {
         d.and_then(|d| def_map.get(d.index()).copied()).filter(|&x| x != NONE)
     };
 
-    let (reads, read_lo) = compact_reads(record, names, &compact);
+    let (reads, read_lo) = compact_reads(record, names, &compact, &state);
 
     let slots = Slots { rows: rows.len(), images: record.images().len() };
     let per = place_items(record, sm, rows, names, &def_map, slots);
+    let cx = EventCtx { names, def_map: &def_map, read_lo: &read_lo };
 
     let file_of = |slot: usize, at: u32| -> Option<FileId> {
         match slots.ctx(slot) {
@@ -787,7 +970,7 @@ fn build_stream(
         if let Item::Cond(i) = item {
             max_cond = max_cond.max(i + 1);
         }
-        let Some(kind) = event_kind(record, names, &def_map, &read_lo, item) else { return };
+        let Some(kind) = event_kind(record, &cx, item) else { return };
         events.push(PpEvent { ctx, file, kind });
     };
 
@@ -814,12 +997,14 @@ fn build_stream(
                 continue;
             };
             top.1 += 1;
-            let child = match item {
-                Item::Row(i) => Some(2 + i as usize),
-                Item::Image(j) => Some(2 + slots.rows + j as usize),
-                _ => None,
-            };
-            match child {
+            if let Item::Row(row) = item {
+                events.push(PpEvent {
+                    ctx: slots.ctx(slot),
+                    file: file_of(slot, at),
+                    kind: PpEventKind::Inc { row },
+                });
+            }
+            match slots.child(item) {
                 Some(ch) if !visited[ch] && !per[ch].is_empty() => {
                     visited[ch] = true;
                     events.push(PpEvent {
@@ -845,30 +1030,88 @@ fn build_stream(
             walk(&mut events, slot, &mut visited);
         }
     }
-    let has_cmdline = defs.iter().any(|d| d.cmdline)
-        || events.iter().any(|e| matches!(e.kind, PpEventKind::Undef { cmdline: true, .. }));
+    let has_cmdline = has_cmdline(&defs, &events);
+    let incs = inc_facts(record, sm, names, slots, &file_of);
+    let has_predefined = defs.iter().any(|d| d.predefined);
     PpStream {
         events,
         reads,
         defs,
+        incs,
         names: names.len() as u32,
         name_strs,
         conds: max_cond,
         has_cmdline,
+        has_predefined,
         unordered,
     }
+}
+
+/// What the walk reads of each inclusion row (design 180r3 G3, G4), by row
+/// index: where the directive lies, the file it names, whether its operand
+/// was computed, and its guard. Nothing about its place in the order.
+fn inc_facts(
+    record: &PpRecord,
+    sm: &SourceManager,
+    names: &HashMap<Symbol, u32>,
+    slots: Slots,
+    file_of: &dyn Fn(usize, u32) -> Option<FileId>,
+) -> Vec<PpInc> {
+    record
+        .incs()
+        .iter()
+        .enumerate()
+        .map(|(i, inc)| {
+            let at = sm.expansion_loc(inc.hash);
+            let (slot, raw) = if at.is_valid() {
+                (slots.of(record.inclusion_of(sm, at)), at.to_raw())
+            } else {
+                (slots.unknown(), NO_DEF)
+            };
+            let computed = inc.kind != IncKind::Embed
+                && (inc.outcome == IncOutcome::Malformed
+                    || !record.reads(IncIx::from_index(i)).is_empty());
+            let outcome = match inc.outcome {
+                IncOutcome::Entered { .. } => PpIncOutcome::Entered,
+                IncOutcome::SkippedGuard { def } => PpIncOutcome::SkippedGuard(
+                    def.and_then(|d| names.get(&record.def(d).def.name()).copied()),
+                ),
+                IncOutcome::SkippedOnce => PpIncOutcome::SkippedOnce,
+                _ => PpIncOutcome::Other,
+            };
+            PpInc {
+                ctx: slots.ctx(slot),
+                at: file_of(slot, raw),
+                file: inc.file,
+                computed,
+                outcome,
+                cmdline: inc.provenance.contains(Provenance::CMDLINE),
+            }
+        })
+        .collect()
+}
+
+/// Whether a command-line `-D` is among `defs`, or a `-U` ended a
+/// definition (WP-180 limit (iii), `f11`).
+fn has_cmdline(defs: &[PpDef], events: &[PpEvent]) -> bool {
+    defs.iter().any(|d| d.cmdline)
+        || events
+            .iter()
+            .any(|e| matches!(e.kind, PpEventKind::Undef { cmdline: true, ended: Some(_), .. }))
 }
 
 /// Whether the directives of slot `slot`, not reached by the walk of the
 /// instances, make the stream unordered: those of an instance always; those
 /// of the unknown slot (`unknown`) when one is a `push_macro`, `pop_macro`
 /// or `#undef` (WP-180 fix round 4, SF-D5), an event that changes which
-/// definition a later condition reads, so that it cannot be put after
-/// everything else. The unknown slot's conditionals and definitions keep
+/// definition a later condition reads, or a `#pragma once` (WP-247), which
+/// changes whether a later inclusion enters its file, so that it cannot be
+/// put after everything else. The unknown slot's conditionals and definitions keep
 /// their place at the end: a conditional reads the definitions it read,
 /// and a definition that no event ends is one the stream already has.
 fn rest_unordered(slot: usize, items: &[(u32, u32, Item)], unknown: usize) -> bool {
-    slot != unknown || items.iter().any(|&(_, _, i)| matches!(i, Item::Stack(_) | Item::Undef(_)))
+    slot != unknown
+        || items.iter().any(|&(_, _, i)| matches!(i, Item::Stack(_) | Item::Undef(_) | Item::Once))
 }
 
 /// Whether a `#define`, `#undef`, `push_macro` or `pop_macro` of a name
@@ -925,11 +1168,39 @@ fn any_within(points: &[u32], lo: u32, hi: u32) -> bool {
 }
 
 #[cfg(test)]
+mod wp216_tests {
+    use super::{CondIx, RecordFlags, cond_flags_of, record_incomplete};
+
+    /// WP-216 round 3, N-1 (mutant M11): a skipped inclusion Kiln placed in
+    /// no conditional makes the record incomplete (the ownership walk then
+    /// taints `<order>` with `owned/incomplete-inclusions`), and a placed
+    /// one marks its conditional and every enclosing one.
+    #[test]
+    fn wp216_an_unplaced_skipped_inclusion_makes_the_record_incomplete() {
+        let c = CondIx::from_index;
+        // Conditional 2 is nested in 0; 1 stands alone.
+        let enclosing = |x: CondIx| (x == c(2)).then(|| c(0));
+        let (flags, unplaced) = cond_flags_of(3, [Some(c(2))], enclosing);
+        assert_eq!((flags, unplaced), (vec![true, false, true], false));
+        let (flags, unplaced) = cond_flags_of(3, [None, Some(c(1))], enclosing);
+        assert_eq!((flags, unplaced), (vec![false, true, false], true));
+
+        let clean = RecordFlags::empty();
+        assert!(!record_incomplete(clean, true, false));
+        assert!(record_incomplete(clean, true, true), "an unplaced skipped inclusion");
+        assert!(record_incomplete(clean, false, false), "a Structure-scope record");
+        assert!(record_incomplete(RecordFlags::TRUNCATED, true, false));
+        assert!(record_incomplete(RecordFlags::LOC_SPACE_EXHAUSTED, true, false));
+    }
+}
+
+#[cfg(test)]
 mod fr4_tests {
     use super::{Item, any_within, rest_unordered};
 
     /// SF-D5 (WP-180 fix round 4): the unknown slot's `push_macro`,
-    /// `pop_macro` and `#undef` make the stream unordered; its
+    /// `pop_macro`, `#undef` and (WP-247) `#pragma once` make the stream
+    /// unordered; its
     /// conditionals, definitions and instance markers do not; an instance
     /// not reached always does. Whether the unknown slot is ever filled by
     /// a real translation unit is not known (no source of the suites
@@ -944,7 +1215,12 @@ mod fr4_tests {
             assert!(!rest_unordered(unknown, &at(quiet), unknown), "{quiet:?}");
             assert!(rest_unordered(3, &at(quiet), unknown), "an instance: {quiet:?}");
         }
-        for loud in [&[Item::Stack(0)][..], &[Item::Undef(0)], &[Item::Cond(0), Item::Stack(1)]] {
+        for loud in [
+            &[Item::Stack(0)][..],
+            &[Item::Undef(0)],
+            &[Item::Cond(0), Item::Stack(1)],
+            &[Item::Once],
+        ] {
             assert!(rest_unordered(unknown, &at(loud), unknown), "{loud:?}");
         }
     }

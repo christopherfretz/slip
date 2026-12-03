@@ -41,8 +41,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, NamespaceData};
+use slip_kiln::kiln::ast::{Ast, DeclId};
 use slip_kiln::kiln::source::FileId;
 use slip_model::Digest;
 use slip_model::agreement::Surplus;
@@ -67,6 +67,15 @@ const NO_VIEW_KEY: Cause = Cause::Unaccounted("ref/namespace-view");
 
 /// The bound on the namespaces a route through using-directives visits.
 const ROUTE_LIMIT: usize = 4096;
+
+/// The primary declaration of the namespace entity `d` is a member of,
+/// through transparent contexts (`LinkageSpec`, `Export`) via Kiln's
+/// `Ast::semantic_parent` and `Ast::primary_context`; `None` for the global
+/// namespace or any non-namespace scope (WP-230).
+pub(crate) fn enclosing_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let c = ast.semantic_parent(d)?;
+    (ast.decls.get(c).kind() == DeclKind::Namespace).then(|| ast.primary_context(c))
+}
 
 /// What the walk keeps for this module: the table, made on first need,
 /// and two counters.
@@ -210,7 +219,8 @@ struct Table {
 }
 
 impl Table {
-    /// `ns` and its inline namespace set, transitively ([namespace.def]).
+    /// `ns` and its inline namespace set, transitively ([namespace.def];
+    /// ledger row 57).
     fn inline_set(&self, ns: DeclId) -> Vec<DeclId> {
         let mut out = vec![ns];
         let mut i = 0;
@@ -230,7 +240,8 @@ impl Table {
     /// Whether qualified lookup in `t` follows using-directives to
     /// namespace `c` ([namespace.qual]/2): `c` is in the inline set of `t`
     /// or of a namespace nominated, transitively, by the directives of
-    /// one visited. `None`: the bound was reached.
+    /// one visited. `None`: the bound was reached. The route is Slip's, not
+    /// the one Kiln's lookup took (ledger row 57).
     fn reaches(&self, t: DeclId, c: DeclId) -> Option<bool> {
         let mut seen: Vec<DeclId> = Vec::new();
         let mut stack = vec![t];
@@ -526,26 +537,28 @@ impl Walk<'_> {
     }
 
     /// The namespace entity `d` is a member of, through transparent
-    /// contexts (a linkage specification, an export); `None` for the
-    /// global namespace or any other scope.
-    fn enclosing_namespace(&self, d: DeclId) -> Option<DeclId> {
-        let ast = self.ast;
-        let mut c = ast.decls.get(d).ctx();
-        for _ in 0..ROUTE_LIMIT {
-            let x = c?;
-            match info(ast.decls.get(x).kind()).role {
-                Role::Transparent => c = ast.decls.get(x).ctx(),
-                Role::Entity(KeyKind::Namespace) => return Some(self.entity(x)),
-                Role::Root
-                | Role::Entity(_)
-                | Role::Content(_)
-                | Role::Nothing
-                | Role::Local
-                | Role::InParent
-                | Role::Unsupported(_) => return None,
-            }
+    /// contexts (`LinkageSpec`, `Export`) via Kiln's `Ast::redecl_context`
+    /// and `Ast::primary_context`; `None` for the global namespace or any
+    /// other scope.
+    pub(crate) fn enclosing_namespace(&self, d: DeclId) -> Option<DeclId> {
+        enclosing_namespace(self.ast, d)
+    }
+
+    /// §3.4 C-linkage membership view for declaration `d` in its semantic
+    /// enclosing namespace `n`: mapped iff `d` lies in an owned file and `n`
+    /// is not listed whole, with any probe-abort cause from `listed_res(n)`
+    /// (merging `probe_causes` when not listed).
+    pub(crate) fn c_linkage_ns_view(&mut self, d: DeclId, n: DeclId) -> (bool, Option<Cause>) {
+        if !self.in_owned_file(d) {
+            return (false, None);
         }
-        None
+        let (n_listed, n_cause) = self.listed_res(n);
+        if n_listed {
+            (false, None)
+        } else {
+            let cause = n_cause.or_else(|| self.existing_state.probe_causes.get(&n).copied());
+            (true, cause)
+        }
     }
 
     /// R2: namespace `target` named whole by `d` (a using-directive at
@@ -679,26 +692,17 @@ impl Walk<'_> {
         self.buffer_of(self.sm.expansion_loc(loc))
     }
 
-    /// The enclosing namespace of using-directive `d`, through
-    /// transparent contexts; `None` if it is not at namespace scope.
+    /// The enclosing namespace of using-directive `d`, through transparent
+    /// contexts via Kiln's `Ast::semantic_parent` and `Ast::primary_context`;
+    /// `None` if it is not at namespace scope.
     fn directive_scope(&self, d: DeclId) -> Option<NsScope> {
         let ast = self.ast;
-        let mut c = ast.decls.get(d).ctx();
-        for _ in 0..ROUTE_LIMIT {
-            let Some(x) = c else { return Some(NsScope::Global) };
-            match info(ast.decls.get(x).kind()).role {
-                Role::Root => return Some(NsScope::Global),
-                Role::Transparent => c = ast.decls.get(x).ctx(),
-                Role::Entity(KeyKind::Namespace) => return Some(NsScope::In(self.entity(x))),
-                Role::Entity(_)
-                | Role::Content(_)
-                | Role::Nothing
-                | Role::Local
-                | Role::InParent
-                | Role::Unsupported(_) => return None,
-            }
+        let Some(x) = ast.semantic_parent(d) else { return Some(NsScope::Global) };
+        match ast.decls.get(x).kind() {
+            DeclKind::TranslationUnit => Some(NsScope::Global),
+            DeclKind::Namespace => Some(NsScope::In(ast.primary_context(x))),
+            _ => None,
         }
-        None
     }
 
     /// Builds `ns_table` eagerly at depth 0 (WP-144 N1) when namespace rules
@@ -729,7 +733,13 @@ impl Walk<'_> {
         let mut dirs: HashMap<DeclId, Vec<(DeclId, bool, Option<Cause>)>> = HashMap::new();
         let mut seen: HashSet<DeclId> = HashSet::new();
         let ids: Vec<DeclId> = ast.decls.ids().collect();
-        // Pass 1: namespaces (`owned`, `listed`, from chains alone).
+        let mut openings_of: HashMap<DeclId, Vec<DeclId>> = HashMap::new();
+        for &d in &ids {
+            if ast.decls.get(d).kind() == DeclKind::Namespace {
+                openings_of.entry(self.entity(d)).or_default().push(d);
+            }
+        }
+        // Pass 1: namespaces (`owned`, `listed`, `existing_openings`, from chains alone).
         for &d in &ids {
             if ast.decls.get(d).kind() != DeclKind::Namespace {
                 continue;
@@ -740,6 +750,14 @@ impl Walk<'_> {
             }
             let owned = self.owned(e);
             let (listed, listed_cause) = self.listed_res(e);
+            let (has_opening, opening_cause) = if listed {
+                (false, None)
+            } else {
+                let ops = openings_of.get(&e).map_or(&[][..], Vec::as_slice);
+                self.has_existing_opening_res(e, ops)
+            };
+            let stays = listed || has_opening;
+            let stays_cause = if stays { None } else { listed_cause.or(opening_cause) };
             let chain = self.chain(e);
             let mut inline = false;
             if chain.len() <= REDECL_LIMIT {
@@ -752,22 +770,24 @@ impl Walk<'_> {
             let parent = self.directive_scope(e).and_then(NsScope::ns);
             // WP-144 amendment 4: a listed namespace holds in the
             // dependency view even when empty, as a read-only opening does.
+            // WP-223: an owned opening listed in `Declared.existing_openings`
+            // sets `stays` and `member[0]` (presence-only) without setting `listed`.
             info_of.insert(
                 e,
                 NsInfo {
                     owned,
                     listed,
                     listed_cause,
-                    stays: listed,
-                    stays_cause: if listed { None } else { listed_cause },
+                    stays,
+                    stays_cause,
                     inline,
                     parent,
-                    member: [listed, false],
+                    member: [stays, false],
                     clean_member_mapped: false,
                     holds: [false; 2],
                     owned_opening: false,
                     clean_holds_mapped: false,
-                    holds0_cause: if listed { None } else { listed_cause },
+                    holds0_cause: stays_cause,
                     holds1_cause: None,
                     probe_cause: None,
                 },
@@ -838,14 +858,11 @@ impl Walk<'_> {
             // [namespace.udir]). Counted there, per declaration, in the
             // ownership of the declaration's file (or unmapped if the
             // namespace is listed whole, WP-144 limit 5).
-            if info(kind).c_linkage && self.in_c_linkage(e) {
+            if self.keyed_c_linkage(e) {
                 if let Some(n) = self.enclosing_namespace(d)
                     && info_of.contains_key(&n)
                 {
-                    let in_owned = self.in_owned_file(d);
-                    let (n_listed, n_cause) =
-                        if in_owned { self.listed_res(n) } else { (false, None) };
-                    let b = in_owned && !n_listed;
+                    let (b, n_cause) = self.c_linkage_ns_view(d, n);
                     if let Some(i) = info_of.get_mut(&n) {
                         i.member[usize::from(b)] = true;
                         if b {
@@ -1481,10 +1498,7 @@ pub(crate) fn found_of(w: &Walk<'_>, e: slip_kiln::kiln::ast::ExprId) -> Option<
 }
 
 /// [`found_of`] on an AST (for `spelling.rs`).
-pub(crate) fn found_list(
-    ast: &slip_kiln::kiln::ast::Ast,
-    e: slip_kiln::kiln::ast::ExprId,
-) -> Option<Vec<DeclId>> {
+pub(crate) fn found_list(ast: &Ast, e: slip_kiln::kiln::ast::ExprId) -> Option<Vec<DeclId>> {
     use slip_kiln::kiln::ast::ListId;
     use slip_kiln::kiln::ast::expr::ExprKind;
     let n = ast.exprs.get(e);

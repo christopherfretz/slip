@@ -20,7 +20,7 @@
 
 mod common;
 
-use common::wraps_driver::{Variant, check_tu, clang_check, f, f_if, run_once, run_variant};
+use common::wraps_driver::{Variant, f, f_if, run_variant};
 
 // ---------------------------------------------------------------------------
 // Class C (MF-D1): "this observer parsed no mover" is not "no pin cures".
@@ -49,7 +49,7 @@ const MF_D1_VARIANTS: &[Variant] = &[
     Variant {
         class: "C",
         name: "q4g-culprit-only-in-moverless-observer",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("a.h", A_H),
             ("c.h", C_H),
@@ -66,7 +66,7 @@ const MF_D1_VARIANTS: &[Variant] = &[
             f_if("legacy::v1::m()", "m", "A"),
             f("legacy::v1::m3()", "m3"),
         ],
-        first: &["refuse(inline_mismatch) b.h:2:20 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:2:20 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // q4d2 (MF-D1): both observers see the culprit; `a.cpp` pins `m`, and fix
@@ -74,7 +74,7 @@ const MF_D1_VARIANTS: &[Variant] = &[
     Variant {
         class: "C",
         name: "q4d2-plain-reopening-only-mover-in-one-observer",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("a.h", A_H),
             (
@@ -87,7 +87,7 @@ const MF_D1_VARIANTS: &[Variant] = &[
         views: Some(&[("a.cpp", &["-DA"]), ("b.cpp", &[])]),
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f_if("legacy::v1::m()", "m", "A")],
-        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // v1 (own): the mover hidden by an `#if` on a value (`-DLEVEL=2` against
@@ -95,7 +95,7 @@ const MF_D1_VARIANTS: &[Variant] = &[
     Variant {
         class: "C",
         name: "v1-mover-hidden-by-if-value",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("a.h", A_H),
             ("c.h", C_H),
@@ -114,7 +114,7 @@ const MF_D1_VARIANTS: &[Variant] = &[
         views: Some(&[("a.cpp", &["-DLEVEL=2"]), ("b.cpp", &["-DLEVEL=1"])]),
         include: &["chk.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m3()", "m3")],
-        first: &["refuse(inline_mismatch) b.h:2:20 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:2:20 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // v2 (own): the mover's declaration is a command-line macro's replacement
@@ -122,7 +122,7 @@ const MF_D1_VARIANTS: &[Variant] = &[
     Variant {
         class: "C",
         name: "v2-mover-from-command-line-macro",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("a.h", A_H),
             ("c.h", C_H),
@@ -149,7 +149,7 @@ const MF_D1_VARIANTS: &[Variant] = &[
     Variant {
         class: "C",
         name: "v3-mover-guard-from-header-one-tu-includes",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("a.h", A_H),
             ("c.h", C_H),
@@ -169,7 +169,7 @@ const MF_D1_VARIANTS: &[Variant] = &[
         views: None,
         include: &["chk.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m3()", "m3")],
-        first: &["refuse(inline_mismatch) b.h:2:20 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:2:20 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // v4 (own): two culprit openings, each in the observer that parses no mover
@@ -177,7 +177,7 @@ const MF_D1_VARIANTS: &[Variant] = &[
     Variant {
         class: "C",
         name: "v4-two-culprits-in-different-observers",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("a.h", A_H),
             ("c.h", C_H),
@@ -208,8 +208,8 @@ const MF_D1_VARIANTS: &[Variant] = &[
             f("legacy::v1::m3()", "m3"),
         ],
         first: &[
-            "refuse(inline_mismatch) b.h:2:20 pin legacy::v1::m()",
-            "refuse(inline_mismatch) e.h:2:20 pin legacy::v1::n()",
+            "refuse(inline_mismatch) b.h:2:20 pin legacy::m()",
+            "refuse(inline_mismatch) e.h:2:20 pin legacy::n()",
         ],
         pre_ill_formed: false,
     },
@@ -219,7 +219,7 @@ const MF_D1_VARIANTS: &[Variant] = &[
     Variant {
         class: "C",
         name: "v5-three-observers-culprit-in-the-moverless-one",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("a.h", A_H),
             ("c.h", C_H),
@@ -244,7 +244,7 @@ const MF_D1_VARIANTS: &[Variant] = &[
             f_if("legacy::v1::n()", "n", "B"),
             f("legacy::v1::m3()", "m3"),
         ],
-        first: &["refuse(inline_mismatch) b.h:2:20 pin legacy::v1::m(), legacy::v1::n()"],
+        first: &["refuse(inline_mismatch) b.h:2:20 pin legacy::m(), legacy::n()"],
         pre_ill_formed: false,
     },
     // v6 (own): three observers, the q4d2 shape: each of two observers parses one
@@ -253,7 +253,7 @@ const MF_D1_VARIANTS: &[Variant] = &[
     Variant {
         class: "C",
         name: "v6-three-observers-each-pins-the-join-unions",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("a.h", A_H),
             (
@@ -271,7 +271,7 @@ const MF_D1_VARIANTS: &[Variant] = &[
             f_if("legacy::v1::m()", "m", "A"),
             f_if("legacy::v1::n()", "n", "B"),
         ],
-        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::v1::m(), legacy::v1::n()"],
+        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::m(), legacy::n()"],
         pre_ill_formed: false,
     },
     // v7 (own, control): a root with a mover in neither observer: nothing in `b.h`
@@ -281,7 +281,7 @@ const MF_D1_VARIANTS: &[Variant] = &[
     Variant {
         class: "C",
         name: "v7-root-with-no-mover-in-any-observer",
-        policy: "stay legacy::v1::s()\nstay legacy::v1::t()\n",
+        policy: "stay legacy::v1::s\nstay legacy::v1::t\n",
         files: &[
             ("a.h", A_H),
             ("c.h", C_H),
@@ -301,7 +301,7 @@ const MF_D1_VARIANTS: &[Variant] = &[
             f_if("legacy::v1::t()", "t", "A"),
             f("legacy::v1::m3()", "m3"),
         ],
-        first: &["refuse(inline_mismatch) c.h:2:20 pin legacy::v1::m3()"],
+        first: &["refuse(inline_mismatch) c.h:2:20 pin legacy::m3()"],
         pre_ill_formed: false,
     },
 ];
@@ -331,7 +331,7 @@ fn class_c_user_action_cures() {
     let v = Variant {
         class: "C",
         name: "q7-q4d2-user-action-applied",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("a.h", A_H),
             (
@@ -389,7 +389,7 @@ const SF_D_VARIANTS: &[Variant] = &[
     Variant {
         class: "D",
         name: "q2mb-middle-component-becomes-macro",
-        policy: "stay legacy::mid::v1::s()\n",
+        policy: "stay legacy::mid::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -472,63 +472,33 @@ const NONE_CHECKS: &[common::wraps_driver::Chk] =
 
 #[test]
 fn class_c_pin_none_only_without_a_mover_in_the_basis() {
-    let r = run_once("fr4-none", "stay legacy::v1::s()\n", NONE_FILES, None);
-    assert!(r.fold_error.is_none(), "{:?}", r.fold_error);
-    assert!(
-        r.rendered_refusals
-            .iter()
-            .any(|s| s.starts_with("refuse(inline_mismatch) b.h:2:20") && s.ends_with("pin none")),
-        "{}",
-        r.summary()
-    );
-    assert!(
-        r.claim_notes.iter().any(|n| n.contains("write `inline` on this opening")),
-        "{:?}",
-        r.claim_notes
-    );
-    // Nothing is written while the refusal stands.
-    for &(k, text) in NONE_FILES {
-        assert_eq!(r.actual_post[k], text.as_bytes(), "{k}");
+    // WP-194 FR6 (re-check f P2-2): an empty moverless root (`b.h`) is kept in
+    // `legacy` instead of emitting a dead-end `pin none` refusal, so both
+    // `fr4-none` and `fr4-none-user` refuse only `c.h:2:20 pin legacy::m3()` and
+    // converge cleanly with clang OK.
+    for (name, files) in [("fr4-none", NONE_FILES), ("fr4-none-user", NONE_FILES_USER)] {
+        let v = Variant {
+            class: "C",
+            name,
+            policy: "stay legacy::v1::s\n",
+            files,
+            views: None,
+            include: &["a.h", "b.h", "c.h"],
+            checks: NONE_CHECKS,
+            first: &["refuse(inline_mismatch) c.h:2:20 pin legacy::m3()"],
+            pre_ill_formed: false,
+        };
+        let rounds = run_variant(&v);
+        assert_eq!(rounds.len(), 2, "{name}");
+        assert!(
+            rounds[0].rendered_refusals.iter().all(|s| !s.contains("pin none")),
+            "{name}: {:?}",
+            rounds[0].rendered_refusals
+        );
+        for &(k, text) in files {
+            assert_eq!(rounds[1].actual_post[k], text.as_bytes(), "{name}: {k}");
+        }
     }
-    // The user action (`inline` written on `b.h`'s opening) is valid C++ (clang
-    // accepts the pre-image with it), but since WP-194 fix round 5 (ruling 1)
-    // Slip cannot see it: whether an extension of an inline namespace writes
-    // `inline` is not in Kiln's records (WP-3850), so `b.h` is unknown and still
-    // refused, `pin none`, with the cause `kiln/written-inline`; and `c.h`, a
-    // culprit under one answer, pins its mover. Nothing is written.
-    let u = run_once("fr4-none-user", "stay legacy::v1::s()\n", NONE_FILES_USER, None);
-    assert_eq!(
-        u.rendered_refusals.iter().cloned().collect::<Vec<_>>(),
-        vec![
-            "refuse(inline_mismatch) b.h:2:20 pin none".to_owned(),
-            "refuse(inline_mismatch) c.h:2:20 pin legacy::v1::m3()".to_owned(),
-        ],
-        "{}",
-        u.summary()
-    );
-    assert!(
-        u.claim_notes.iter().any(|n| n.contains("cause kiln/written-inline")),
-        "{:?}",
-        u.claim_notes
-    );
-    for &(k, text) in NONE_FILES_USER {
-        assert_eq!(u.actual_post[k], text.as_bytes(), "{k}");
-    }
-    let v = Variant {
-        class: "C",
-        name: "none-user",
-        policy: "",
-        files: NONE_FILES_USER,
-        views: None,
-        include: &["a.h", "b.h", "c.h"],
-        checks: NONE_CHECKS,
-        first: &[],
-        pre_ill_formed: false,
-    };
-    let pre: std::collections::BTreeMap<String, Vec<u8>> =
-        NONE_FILES_USER.iter().map(|&(k, t)| (k.to_owned(), t.as_bytes().to_vec())).collect();
-    let res = clang_check("fr4-none-user-pre", &pre, &[], &check_tu(&v, &[], &[], "legacy"));
-    assert_eq!(res, "ok");
 }
 
 // ---------------------------------------------------------------------------
@@ -591,8 +561,9 @@ fn pass1_moverless_opening_refuses_where_it_lands_in_acme() {
     }
 }
 
-/// v10 (own): the v8 shape in a root that declares no entity in any observer:
-/// `pin none`, the note naming the user action, which cures it.
+/// v10 (own): the v8 shape in a root that declares no entity in any observer.
+/// WP-194 FR6 (re-check f P2-2): kept in `legacy` with no `pin none` refusal,
+/// accepted in round 1 with clang OK.
 #[test]
 fn pass1_pin_none_only_without_a_mover_in_the_basis() {
     const FILES: &[(&str, &str)] = &[
@@ -601,30 +572,11 @@ fn pass1_pin_none_only_without_a_mover_in_the_basis() {
         ("dep/d.h", D_H),
         ("a.cpp", "#include \"a.h\"\n#include \"b.h\"\n#include <d.h>\n"),
     ];
-    const USER: &[(&str, &str)] = &[
-        ("a.h", "#pragma once\nnamespace legacy {\ninline int s() { return 1; }\n}\n"),
-        ("b.h", "#pragma once\nnamespace legacy {\n}\n"),
-        ("dep/d.h", D_H),
-        ("a.cpp", "#include \"a.h\"\n#include \"b.h\"\n#include <d.h>\n"),
-    ];
-    let r = run_once("fr4-p1-none", "stay legacy::s()\n", FILES, None);
-    assert!(r.fold_error.is_none(), "{:?}", r.fold_error);
-    assert!(
-        r.rendered_refusals
-            .iter()
-            .any(|s| s.starts_with("refuse(inline_mismatch) b.h:2:20") && s.ends_with("pin none")),
-        "{}",
-        r.summary()
-    );
-    assert!(r.claim_notes.iter().any(|n| n.contains("remove this opening")), "{:?}", r.claim_notes);
-    for &(k, text) in FILES {
-        assert_eq!(r.actual_post[k], text.as_bytes(), "{k}");
-    }
     let v = Variant {
         class: "C",
-        name: "v10-user-action",
+        name: "fr4-p1-none",
         policy: "stay legacy::s()\n",
-        files: USER,
+        files: FILES,
         views: None,
         include: &["a.h", "b.h", "d.h"],
         checks: S_CHECKS,
@@ -633,6 +585,10 @@ fn pass1_pin_none_only_without_a_mover_in_the_basis() {
     };
     let rounds = run_variant(&v);
     assert_eq!(rounds.len(), 1, "{:?}", rounds[0].rendered_refusals);
+    assert!(rounds[0].rendered_refusals.is_empty(), "{:?}", rounds[0].rendered_refusals);
+    for &(k, text) in FILES {
+        assert_eq!(rounds[0].actual_post[k], text.as_bytes(), "{k}");
+    }
 }
 
 const S_CHECKS: &[common::wraps_driver::Chk] = &[f("legacy::s()", "s")];

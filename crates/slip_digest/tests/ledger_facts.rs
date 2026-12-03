@@ -225,15 +225,19 @@ fn a1_directive_in_a_namespace() {
     make_held_by(&f, "Namespace acme");
 }
 
-/// A2: a friend specialisation's `noexcept` (late-parsed) is held by the
-/// class granting friendship; its declarator's name by the friend.
+/// A2: a friend specialisation's `noexcept` (late-parsed) and its
+/// declarator's name are held by the friend. From the Kiln pin `76435783a`
+/// (WP-218): Kiln WP-3784 makes the `Friend` declaration own the
+/// late-parsed exception specification of a friend
+/// (`act_on_friend_exception_spec`); at `fba458ceb` the class granting
+/// friendship held it.
 #[test]
 fn a2_c14_friend_specialization_noexcept() {
     let f = cxx20(
         "template <class T> void ftn(T) noexcept(true) {}\n\
          struct FN { friend void ftn<>(int) noexcept(sizeof(make(x)) == 4); };\n",
     );
-    make_held_by(&f, "CXXRecord FN");
+    make_held_by(&f, "Friend FN::(unnamed)");
     f.held("Elaborated", "FunctionTemplate ftn", &["Friend FN::(unnamed)"]);
 }
 
@@ -572,4 +576,59 @@ fn declarator_group() {
 fn default_argument() {
     let f = cxx20("void da(int a = make(x));\nint ua() { da(); return 0; }\n");
     make_held_by(&f, "ParmVar a");
+}
+
+/// Kiln WP-4018 (WP-238 / FD-1): a qualified friend with a non-enclosing
+/// namespace qualifier leaves its prototype `ParmVar` ownerless with
+/// `ctx = qualifier namespace` (`acme`), so the parameter type's `written_ref`
+/// (`C`) is held by `ParmVar` under `acme` instead of `legacy::C` (or the
+/// `Friend` declaration). This pins today's Kiln behavior loudly so the Kiln
+/// pin move that fixes WP-4018 flips it immediately.
+#[test]
+fn wp238_kiln_wp4018_friend_prototype_parmvar_holder() {
+    let src = "\
+namespace acme { template <class U> constexpr int g(U u) { return u.p; } }
+namespace legacy {
+struct C { friend constexpr int ::acme::g<>(C); private: int p = 1; };
+}
+";
+    let files = [("main.cpp", src)];
+    let snippet = slip_kiln::snippet::Snippet {
+        files: &files,
+        main: "main.cpp",
+        include: &[""],
+        std: "c++20",
+    };
+    let extra = slip_kiln::snippet::Extra::default();
+    let (holder_ctx, errors) = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+        let ast = p.ast;
+        let refs = &ast.written_refs;
+        let row = refs
+            .iter()
+            .find(|(_, r)| {
+                r.role == slip_kiln::kiln::ast::written_refs::RefRole::Type
+                    && r.entity.is_some_and(|e| slip_digest::display_name(ast, e) == "legacy::C")
+            })
+            .expect("Type written_ref for legacy::C in friend parameter list");
+        let holder = row.1.enclosing.expect("ParmVar holder for parameter type C");
+        assert_eq!(
+            ast.decls.get(holder).kind(),
+            slip_kiln::kiln::ast::decl::DeclKind::ParmVar,
+            "expected ParmVar holder, got {:?}",
+            ast.decls.get(holder).kind()
+        );
+        let ctx = ast.decls.get(holder).ctx().expect("ParmVar has a ctx");
+        (
+            format!("{:?} {}", ast.decls.get(ctx).kind(), slip_digest::display_name(ast, ctx)),
+            p.errors,
+        )
+    })
+    .expect("parse");
+    assert_eq!(errors, 0, "unexpected parse errors");
+    assert_eq!(
+        holder_ctx, "Namespace acme",
+        "Kiln WP-4018 fixed! Prototype ParmVar ctx is no longer the qualifier namespace `acme` \
+         (update WP-4018 pins: wp232_requalified_dependent_friend_right, \
+         c2v_friend_spec_owned_stay_class, wp232b_friend_split, wp232r_var_friend_fn_stays)"
+    );
 }

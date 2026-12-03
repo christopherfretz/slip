@@ -4225,6 +4225,7 @@ pub(crate) mod cold_expr_data {
         ("union_field", Decision::In),
         ("cast_written-unresolved-construct", Decision::In),
         ("cast_written-cast", Decision::In),
+        ("dtor_written_type", Decision::Out),
         ("compound_literal_written", Decision::Out),
         ("offsetof_pattern-type", Decision::In),
         ("offsetof_pattern-components", Decision::In),
@@ -4828,6 +4829,7 @@ pub(crate) mod template_tables {
         ("specs", Decision::Out),
         ("member_specs", Decision::Out),
         ("explicit_inst_qualifiers", Decision::Unsupported),
+        ("explicit_inst_types", Decision::Unsupported),
         ("spec_written_args", Decision::Unsupported),
         ("explicit_member_insts", Decision::Out),
         ("end_of_tu_defs", Decision::Demand),
@@ -5928,6 +5930,7 @@ pub(crate) mod ast {
         ("inst", Decision::Out),
         ("decl_extents", Decision::Out),
         ("clause_extents", Decision::Out),
+        ("eval_rejected", Decision::Out),
         ("split_greaters", Decision::Out),
     ];
 }
@@ -5943,6 +5946,8 @@ pub(crate) mod decl_extents {
         ("more", Decision::Out),
         ("modules", Decision::Out),
         ("attrs", Decision::Out),
+        ("ns_heads", Decision::Out),
+        ("imported_ranges", Decision::Out),
     ];
 }
 
@@ -6201,6 +6206,52 @@ pub(crate) mod decl_end {
     }
 }
 
+/// `kiln_ast::decl_extents::NamespaceHead`.
+pub(crate) mod namespace_head {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("namespace_kw", Decision::Out),
+        ("inline_kw", Decision::Out),
+        ("rbrace", Decision::Out),
+        ("flags", Decision::Out),
+    ];
+}
+
+/// `kiln_ast::decl_extents::FileRange`.
+pub(crate) mod file_range {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("file", Decision::Out),
+        ("start", Decision::Out),
+        ("end", Decision::Out),
+    ];
+}
+
+/// `kiln_ast::decl_extents::FileRangeError`.
+pub(crate) mod file_range_error {
+    use super::{Decision, Row, kiln};
+
+    pub(crate) const NO_EXTENT: Row = Row { tag: 1, decision: Decision::Out };
+    pub(crate) const SPANS_FILES: Row = Row { tag: 2, decision: Decision::Out };
+    pub(crate) const MACRO_SPANS_FILES: Row = Row { tag: 3, decision: Decision::Out };
+    pub(crate) const SYNTHETIC: Row = Row { tag: 4, decision: Decision::Out };
+    pub(crate) const IMPORTED: Row = Row { tag: 5, decision: Decision::Out };
+    pub(crate) const STALE_FILE: Row = Row { tag: 6, decision: Decision::Out };
+
+    pub(crate) fn row(v: &kiln::ast::decl_extents::FileRangeError) -> Row {
+        match v {
+            kiln::ast::decl_extents::FileRangeError::NoExtent => NO_EXTENT,
+            kiln::ast::decl_extents::FileRangeError::SpansFiles => SPANS_FILES,
+            kiln::ast::decl_extents::FileRangeError::MacroSpansFiles => MACRO_SPANS_FILES,
+            kiln::ast::decl_extents::FileRangeError::Synthetic => SYNTHETIC,
+            kiln::ast::decl_extents::FileRangeError::Imported => IMPORTED,
+            kiln::ast::decl_extents::FileRangeError::StaleFile => STALE_FILE,
+        }
+    }
+}
+
 /// `kiln_source::loc::Span`.
 pub(crate) mod span {
     use super::Decision;
@@ -6208,6 +6259,16 @@ pub(crate) mod span {
     pub(crate) const ROWS: &[(&str, Decision)] = &[
         ("lo", Decision::Out),
         ("hi", Decision::Out),
+    ];
+}
+
+/// `kiln_ast::ast::EvalRejected`.
+pub(crate) mod eval_rejected {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("decls", Decision::Out),
+        ("exprs", Decision::Out),
     ];
 }
 
@@ -6253,6 +6314,15 @@ pub(crate) mod symbol {
 
 /// `kiln_source::loc::Loc`.
 pub(crate) mod loc {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("0", Decision::Out),
+    ];
+}
+
+/// `kiln_source::loc::FileId`.
+pub(crate) mod file_id {
     use super::Decision;
 
     pub(crate) const ROWS: &[(&str, Decision)] = &[
@@ -6463,9 +6533,9 @@ pin!(kiln::ast::expr::ArrayTraitExtra, 0xe03b_651d_742e_8ada);
 pin!(kiln::ast::expr::SrcLocRole, 0xa177_b0c9_ef6c_de38);
 pin!(kiln::ast::expr::StringMaker, 0xf35e_ebfd_45c9_39ec);
 pin!(kiln::ast::expr::UseImmediate, 0x09a1_7e71_61c2_3487);
-pin!(kiln::ast::expr::ColdExprData, 0x58c3_b3d3_85f4_6587);
+pin!(kiln::ast::expr::ColdExprData, 0xd8f4_0a9f_bbf1_65d6);
 pin!(kiln::ast::expr::OverloadedMember, 0xa94f_e1b6_63fc_3207);
-pin!(kiln::ast::expr::ExprArena, 0x62a9_c6d6_7a9b_6ca2);
+pin!(kiln::ast::expr::ExprArena, 0xf6f3_3ff8_445c_6da4);
 pin!(kiln::ast::consts::ValueKind, 0x2233_5045_68a4_f599);
 pin!(kiln::ast::consts::FloatKind, 0x80a3_def2_2ff1_8578);
 pin!(kiln::ast::consts::NullKind, 0x4647_d412_c4c3_0e95);
@@ -6498,7 +6568,7 @@ pin!(kiln::ast::templates::PatternMemInits, 0x9109_4dbc_66d4_1ea1);
 pin!(kiln::ast::templates::PatternMemInit, 0x1b61_211b_67b0_801a);
 pin!(kiln::ast::templates::PatternMemInitId, 0xbd56_399c_f331_030a);
 pin!(kiln::ast::templates::PatternMemInitArgs, 0x11bb_4c01_2680_8138);
-pin!(kiln::ast::templates::TemplateTables, 0x73ed_e640_6ab3_3530);
+pin!(kiln::ast::templates::TemplateTables, 0xd3c3_60fe_dba8_12c2);
 pin!(kiln::ast::oper_lookup::OperLookups, 0x7b56_8e97_8da4_f6a5);
 pin!(kiln::ast::oper_lookup::OperCandidate, 0xcfff_4640_d5ab_9f00);
 pin!(kiln::ast::oper_lookup::OperSetId, 0xc73f_728a_3838_2b76);
@@ -6547,8 +6617,8 @@ pin!(kiln::ast::modules::UnitKind, 0x543e_2228_e73a_14b9);
 pin!(kiln::ast::reflect::Reflectee, 0xa074_c3ec_bac7_39a6);
 pin!(kiln::ast::reflect::DmsDesc, 0x85e8_b3e6_0c93_3925);
 pin!(kiln::ast::reflect::ReflectionTable, 0x7320_84d8_1d3e_3d36);
-pin!(kiln::ast::ast::Ast, 0x4eb1_1960_069d_dca9);
-pin!(kiln::ast::decl_extents::DeclExtents, 0x9d55_6258_ac68_9006);
+pin!(kiln::ast::ast::Ast, 0x15df_375d_fd9a_6af8);
+pin!(kiln::ast::decl_extents::DeclExtents, 0x87ee_ca39_3a9c_50e6);
 pin!(kiln::ast::decl_extents::DeclExtent, 0xcb1f_faf8_1d30_8082);
 pin!(kiln::ast::clause_extents::ClauseExtents, 0x18d9_450b_3d42_c89b);
 pin!(kiln::ast::clause_extents::MemInitItemExtent, 0x3627_54a7_fa1a_6461);
@@ -6567,9 +6637,14 @@ pin!(kiln::ast::decl_extents::ModuleDeclExtent, 0xe965_1c4f_4509_7ce4);
 pin!(kiln::ast::decl_extents::ModuleDeclKind, 0x7fad_1304_a005_79ab);
 pin!(kiln::ast::decl_extents::WrittenAttr, 0x3b99_540b_c48a_d9da);
 pin!(kiln::ast::decl_extents::DeclEnd, 0xd3f2_e57d_aab9_884e);
+pin!(kiln::ast::decl_extents::NamespaceHead, 0xea5f_aa11_bd24_ebe5);
+pin!(kiln::ast::decl_extents::FileRange, 0xa305_def2_0dc7_0e9b);
+pin!(kiln::ast::decl_extents::FileRangeError, 0x6c0b_5718_9fc7_f6ed);
 pin!(kiln::source::Span, 0x3474_f055_95cd_f75d);
+pin!(kiln::ast::ast::EvalRejected, 0xf9b9_ed8c_e0ef_835b);
 pin!(kiln::ast::ast::InstantiationMeter, 0x79aa_0dfb_af94_4859);
 pin!(kiln::ast::lists::IdLists, 0x9e85_ad5f_6628_d67b);
 pin!(kiln::source::symbol::Interner, 0x413b_1751_5ad0_413e);
 pin!(kiln::source::symbol::Symbol, 0xda52_d65a_7e33_d549);
 pin!(kiln::source::Loc, 0xdec8_909b_38fe_5afd);
+pin!(kiln::source::FileId, 0x1b1d_ae33_b5d4_d57a);

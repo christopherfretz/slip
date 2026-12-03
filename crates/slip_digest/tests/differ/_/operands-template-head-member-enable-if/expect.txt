@@ -1,0 +1,2 @@
+# Kiln WP-3919/WP-3920 (`310ab1089`, pin `ad39b2f43`) now records the per-specialisation `SpecRef` row for this 2-level member template-head non-type parameter.
+derived-changed M2<int>::g<n::S, 0>(n::S)::<operands>

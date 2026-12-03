@@ -99,7 +99,17 @@ pub fn check_tu(v: &Variant, flags: &[&str], stays: &[&str], moved_ns: &str) -> 
         {
             continue;
         }
-        let ns = if stays.contains(&c.display) { "legacy" } else { moved_ns };
+        let disp_no_parens = c.display.split('(').next().unwrap_or(c.display);
+        let disp_elided = c.display.replace("::v1::", "::");
+        let disp_elided_no_parens = disp_elided.split('(').next().unwrap_or(&disp_elided);
+        let is_stay = stays.iter().any(|&s| {
+            let s_no_parens = s.split('(').next().unwrap_or(s);
+            s == c.display
+                || s == disp_elided
+                || s_no_parens == disp_no_parens
+                || s_no_parens == disp_elided_no_parens
+        });
+        let ns = if is_stay { "legacy" } else { moved_ns };
         if c.ty {
             writeln!(s, "  (void)sizeof({ns}::{});", c.rel).unwrap();
         } else {

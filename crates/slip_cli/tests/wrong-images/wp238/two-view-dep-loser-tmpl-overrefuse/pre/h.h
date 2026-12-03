@@ -1,0 +1,6 @@
+#pragma once
+#include "dep/d.h"
+namespace legacy {
+template <class U> constexpr int g(U u) { if constexpr (requires { u.p; }) return 1; else return 3; }
+template <class T> struct C { friend constexpr int g<>(C); private: int p = 1; };
+}

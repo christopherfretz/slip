@@ -40,7 +40,7 @@ const D_VARIANTS: &[Variant] = &[
     Variant {
         class: "D",
         name: "d1-ident-becomes-macro-nested-form",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -58,7 +58,7 @@ const D_VARIANTS: &[Variant] = &[
     Variant {
         class: "D",
         name: "d1b-ident-becomes-macro-nested-opening",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -77,7 +77,7 @@ const D_VARIANTS: &[Variant] = &[
     Variant {
         class: "D",
         name: "d2-arg-token-becomes-macro",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -129,7 +129,8 @@ const D_VARIANTS: &[Variant] = &[
         views: None,
         include: &["a.h"],
         checks: PLAIN,
-        first: &["refuse(directive) a.h:2:1 pin legacy::m(), legacy::m2()"],
+        // WP-193 FR4 `to_ambiguous` catches `#define acme zz` at the fold before `directive`.
+        first: &["refuse(to_ambiguous) a.h:2:1 pin legacy::m(), legacy::m2()"],
         pre_ill_formed: false,
     },
     // d10 (own): the kept root name becomes a macro before the trailing copy point.
@@ -193,7 +194,7 @@ const D_VARIANTS: &[Variant] = &[
     Variant {
         class: "D",
         name: "d13-redefinition-after-copy-point-accepted",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -212,7 +213,7 @@ const D_VARIANTS: &[Variant] = &[
     Variant {
         class: "D",
         name: "d14-unrelated-define-control",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -378,7 +379,7 @@ const A_VARIANTS: &[Variant] = &[
     Variant {
         class: "A",
         name: "f1-directive-line-ends-in-inline",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -393,14 +394,14 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) b.h:5:1 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:5:1 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // f1b (own): the same through a skipped group holding `inline`.
     Variant {
         class: "A",
         name: "f1b-skipped-group-holds-inline",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -415,14 +416,14 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) b.h:7:1 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:7:1 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // f1c (WA-C2): pass 1, the first opening read-only and inline.
     Variant {
         class: "A",
         name: "f1c-readonly-first-directive-inline",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "dep/ro.h",
@@ -437,7 +438,7 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) b.h:5:1 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:5:1 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // f7 (WA-C2, C4): the first opening writes `inline` through a macro in the
@@ -447,7 +448,7 @@ const A_VARIANTS: &[Variant] = &[
     Variant {
         class: "A",
         name: "f7-nested-form-macro-inline",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -462,7 +463,7 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) a.h:3:1 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) a.h:3:1 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // f6 (own): `namespace legacy::inline v1` first and staying, a plain
@@ -470,7 +471,7 @@ const A_VARIANTS: &[Variant] = &[
     Variant {
         class: "A",
         name: "f6-nested-form-inline-stays",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -485,7 +486,7 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) b.h:3:1 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:3:1 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // f8 (own): a reopening whose `namespace` a macro writes: not a whitelisted
@@ -493,7 +494,7 @@ const A_VARIANTS: &[Variant] = &[
     Variant {
         class: "A",
         name: "f8-macro-writes-namespace-keyword",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -508,14 +509,14 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) b.h:5:1 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:5:1 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // f9 (own): `inline` in a comment right before a plain reopening.
     Variant {
         class: "A",
         name: "f9-inline-in-comment",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -530,7 +531,7 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) b.h:3:33 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:3:33 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // f10 (own, over-refusal): a reopening that writes `inline` through a macro is
@@ -538,7 +539,7 @@ const A_VARIANTS: &[Variant] = &[
     Variant {
         class: "A",
         name: "f10-macro-writes-inline-on-reopening",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -553,7 +554,7 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) b.h:5:1 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:5:1 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // f11 (own): pass 1 (read-only inline first opening) with a nested-form owned
@@ -561,7 +562,7 @@ const A_VARIANTS: &[Variant] = &[
     Variant {
         class: "A",
         name: "f11-readonly-first-nested-form-reopening",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "dep/ro.h",
@@ -576,7 +577,7 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) b.h:3:1 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:3:1 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // f12 (own): a reopening that is not a whitelisted form (an attribute) lands
@@ -584,7 +585,7 @@ const A_VARIANTS: &[Variant] = &[
     Variant {
         class: "A",
         name: "f12-attribute-reopening-unclear",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -599,7 +600,7 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // f14 (HA1, WP-193 re-check h): `#define inline` (empty), then a nested-form
@@ -609,7 +610,7 @@ const A_VARIANTS: &[Variant] = &[
     Variant {
         class: "A",
         name: "f14-ha1-empty-inline-macro-nested-form",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -624,14 +625,14 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) b.h:4:1 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:4:1 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // f15 (HA1, own): the same with the first declaration read-only (pass 1).
     Variant {
         class: "A",
         name: "f15-ha1-readonly-first",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "dep/ro.h",
@@ -646,7 +647,7 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) b.h:4:1 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:4:1 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // f17 (HA1, own): `inline` empty from the command line (`-Dinline=`); the first
@@ -656,7 +657,7 @@ const A_VARIANTS: &[Variant] = &[
     Variant {
         class: "A",
         name: "f17-ha1-command-line-inline-macro",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -671,7 +672,7 @@ const A_VARIANTS: &[Variant] = &[
         views: Some(&[("a.cpp", &["-Dinline="])]),
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) b.h:3:1 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:3:1 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // f16 (own, read-only first, pass 1): a reopening outside the whitelisted forms
@@ -679,7 +680,7 @@ const A_VARIANTS: &[Variant] = &[
     Variant {
         class: "A",
         name: "f16-readonly-first-attribute-reopening",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "dep/ro.h",
@@ -694,7 +695,7 @@ const A_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:3:20 pin legacy::m()"],
         pre_ill_formed: false,
     },
 ];
@@ -720,7 +721,7 @@ const C_VARIANTS: &[Variant] = &[
     Variant {
         class: "C",
         name: "h1-hidden-group-plain-reopening-nothing-moves",
-        policy: "stay legacy::v1::s()\nstay legacy::v1::t()\n",
+        policy: "stay legacy::v1::s\nstay legacy::v1::t\n",
         files: &[
             ("a.h", H_A),
             (
@@ -739,7 +740,7 @@ const C_VARIANTS: &[Variant] = &[
     Variant {
         class: "C",
         name: "h2-hidden-group-plain-reopening-cure",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("a.h", H_A),
             (
@@ -751,14 +752,14 @@ const C_VARIANTS: &[Variant] = &[
         views: None,
         include: &["b.h"],
         checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
-        first: &["refuse(inline_mismatch) b.h:7:1 pin legacy::v1::m()"],
+        first: &["refuse(inline_mismatch) b.h:7:1 pin legacy::m()"],
         pre_ill_formed: false,
     },
     // h3 (MF-C1): a root mover, a plain reopening holding a stayer, a hidden group.
     Variant {
         class: "C",
         name: "h3-hidden-group-root-mover-plain-reopening-stayer",
-        policy: "stay legacy::v1::s()\nstay legacy::v1::t()\n",
+        policy: "stay legacy::v1::s\nstay legacy::v1::t\n",
         files: &[
             ("a.h", H_A),
             (
@@ -778,7 +779,7 @@ const C_VARIANTS: &[Variant] = &[
     Variant {
         class: "C",
         name: "h4-hidden-group-plain-nothing-moves",
-        policy: "stay legacy::v1::t()\n",
+        policy: "stay legacy::v1::t\n",
         files: &[
             (
                 "b.h",
@@ -836,7 +837,7 @@ const C_VARIANTS: &[Variant] = &[
     Variant {
         class: "C",
         name: "k6-hidden-inline-opening-nothing-moves",
-        policy: "stay legacy::v1::t()\n",
+        policy: "stay legacy::v1::t\n",
         files: &[
             (
                 "h.h",
@@ -902,7 +903,7 @@ fn mf_c1_no_inconsistent_basis_when_nothing_moves() {
         ),
         ("a.cpp", "#include \"b.h\"\n"),
     ];
-    let r = run_once("fr3-mf-c1", "stay legacy::v1::s()\nstay legacy::v1::t()\n", files, None);
+    let r = run_once("fr3-mf-c1", "stay legacy::v1::s\nstay legacy::v1::t\n", files, None);
     assert!(r.fold_error.is_none(), "{:?}", r.fold_error);
     assert!(r.rendered_refusals.is_empty(), "{}", r.summary());
     for &(k, text) in files {

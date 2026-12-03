@@ -836,11 +836,14 @@ fn ty(w: &mut Walk<'_>, s: &mut Stream, q: QualType, own_fn: Option<DeclId>) {
             // Kiln interns the node with the first spelling's operand.
             no_spelling(w, s, here, "spelling/bit-int");
         }
-        TypeView::BitInt { signed: _, width: _ } => {
+        TypeView::BitInt { signed: _, width: _, width_expr } => match width_expr {
+            // The width as written (Kiln WP-3784), as a constant array's
+            // bound.
+            Some(e) => written_expr(w, s, e, here),
             // An instantiation-dependent width Kiln computed: the written
             // expression is not held.
-            unreachable_operand(w, s, q, "spelling/bit-int-width");
-        }
+            None => unreachable_operand(w, s, q, "spelling/bit-int-width"),
+        },
         TypeView::Pointer(x)
         | TypeView::LValueRef(x)
         | TypeView::RValueRef(x)
@@ -849,13 +852,20 @@ fn ty(w: &mut Walk<'_>, s: &mut Stream, q: QualType, own_fn: Option<DeclId>) {
         | TypeView::Atomic(x)
         | TypeView::ExtQual { base: x, word: _ }
         | TypeView::PackExpansion { pattern: x, num_expansions: _ }
-        | TypeView::Vector { elem: x, count: _, kind: _ }
         | TypeView::SubstTemplateTypeParm {
             replacement: x,
             associated: _,
             index: _,
             pack_index: _,
         } => ty(w, s, x, None),
+        TypeView::Vector { elem, count: _, kind: _, size_expr } => {
+            ty(w, s, elem, None);
+            // The size or count attribute argument as written (Kiln
+            // WP-3784), as a constant array's bound.
+            if let Some(e) = size_expr {
+                written_expr(w, s, e, here);
+            }
+        }
         TypeView::QualifiedArray { quals: _, base } => ty(w, s, QualType::unqual(base), None),
         TypeView::Paren(x) => ty(w, s, x, own_fn),
         TypeView::Attributed { kind: _, modified, equivalent: _ } => ty(w, s, modified, own_fn),
@@ -1441,16 +1451,25 @@ pub(crate) const FRIEND_NAME: Cause = Cause::Unaccounted("spelling/friend-name")
 ///   - When the friend is **unresolved** (`FriendFormFlags::DEPENDENT`, or a
 ///     function type target whose specialisation/member is matched per
 ///     specialisation), `FriendTarget` alone does not hold the friend's
-///     meaning (its dependent qualifier, template arguments, template heads,
-///     trailing requires-clause, or candidate/found templates): the row's
-///     semantic parts are written into `s` (using `write_written_nns` and
-///     `write_args`, which also record own-spelling facts).
+///     meaning (its qualifier, template arguments, template heads, trailing
+///     requires-clause, or candidate/found templates): the row's semantic parts
+///     are written into `s` by referent (FD-1, design 232r §2.3 & §6.4; WP-238
+///     FR1 V1). For `FriendFormKind::Specialization` rows (always a non-empty
+///     `found`), only the type components of `qualifier` are written (whether a
+///     qualifier is written, its namespace components, and `GLOBAL` are
+///     spelling). For every other `FriendFormKind` (e.g. dependent `Function`
+///     or function-template rows), clang binds each specialisation by qualified
+///     lookup in that namespace, so the canonical `qualifier` is written.
 ///   - When the friend is **resolved** (`FriendTarget::Decl` and not
 ///     `DEPENDENT`), `FriendTarget` holds the entity, and the row's written
 ///     `qualifier` and `args` are read into the unit's own-spelling list (or
 ///     raise the mark off unit level), so requalification or writing vs
 ///     deducing non-dependent arguments does not change the digest while any
-///     instantiation-dependent operand or found set is captured. `EVERY_SPEC`
+///     instantiation-dependent operand or found set is captured. Per design
+///     232r §2.3 (WP-238 FR1 N1), `found` is not written on the resolved path:
+///     deduction has already selected the winning `FriendTarget::Decl`, so any
+///     arrival that changes the winner changes the target, while a losing
+///     candidate has no effect. `EVERY_SPEC`
 ///     without `DEPENDENT` is unexpected and emits
 ///     `Unaccounted("FriendFormFlags/every-spec-resolved")`. For a resolved
 ///     friend **class template** (`FriendFormKind::Class`, whose
@@ -1473,13 +1492,12 @@ pub(crate) const FRIEND_NAME: Cause = Cause::Unaccounted("spelling/friend-name")
 ///     function or function template (`FriendFormKind::Function`), the
 ///     target's key already carries its heads and requires, so nothing extra
 ///     is written (keeping requalification of `template<class T> friend int
-///     peek(const T &);` to `legacy::peek` equal, pitfall N25), EXCEPT when
-///     its qualifier names a namespace whose `lookup_local` for the friend's
-///     name contains any `VIA_INLINE` entry ([`resolved_friend_has_inline_ns`]):
-///     because Kiln K-b prefers a direct declaration over an earlier
-///     inline-namespace one where `clang++-19` picks the first-declared
-///     inline-namespace entity (`[dcl.meaning]`, WP-211 follow-up WB1), those
-///     rows fail closed through `write_unresolved_friend_form`.
+///     peek(const T &);` to `legacy::peek` equal, pitfall N25). A qualified
+///     friend into a namespace with an inline namespace binds the entity
+///     `clang++-19` binds from Kiln 1.4.0 on (Kiln WP-3799, WP-3806, WP-3825:
+///     the first-declared one, `[dcl.meaning]`), so its target is the fact
+///     and no guard is needed (WP-218 retired ledger row 7, WB1's
+///     `resolved_friend_has_inline_ns`).
 pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: FriendTarget) {
     let ast = w.ast;
     let view = match ast.friend_form(d) {
@@ -1536,11 +1554,7 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
         || matches!(target, FriendTarget::Type { ty, .. } if ast.types.is_function(ty));
     let head_list: Vec<TemplateParamListId> =
         ast.lists.iter::<TemplateParamListId>(heads).collect();
-    let take_resolved = if unresolved {
-        resolved_friend_fn_template(w, d, target, form)
-    } else {
-        !resolved_friend_has_inline_ns(ast, form)
-    };
+    let take_resolved = !unresolved || resolved_friend_fn_template(w, d, target, form);
     if take_resolved {
         if flags.contains(FriendFormFlags::EVERY_SPEC) {
             s.indeterminate(Cause::Unaccounted("FriendFormFlags/every-spec-resolved"));
@@ -1561,33 +1575,6 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
         return;
     }
     write_unresolved_friend_form(w, s, form, &head_list);
-}
-
-/// Whether a resolved (`!DEPENDENT`) qualified `Function` friend-form row
-/// names a namespace whose local lookup for the friend's name contains any
-/// `VIA_INLINE` entry (WP-211 follow-up, WB1).
-///
-/// When both an inline namespace of `ns` and `ns` directly declare matching
-/// functions or function templates (e.g. `inline namespace I { ... peek }`
-/// followed by direct `N::peek`, or non-template `g` / `operator+`),
-/// `clang++-19` resolves qualified `N::peek` by first-declared order
-/// (`[dcl.meaning]`, befriending `N::I::peek`) while unqualified `peek`
-/// redeclares direct `N::peek`. Kiln K-b picks the direct declaration on
-/// both spellings, so `FriendTarget::Decl` agrees even though the two sides
-/// befriend different entities. Failing closed through
-/// [`write_unresolved_friend_form`] mirrors the dependent branch
-/// ([`resolved_friend_fn_template`]): unqualified vs qualified differs,
-/// while two qualified spellings (`N::peek` vs `::N::peek`) still write
-/// identical canonical bytes and remain equal.
-fn resolved_friend_has_inline_ns(ast: &Ast, form: FriendForm) -> bool {
-    if form.kind != FriendFormKind::Function {
-        return false;
-    }
-    let Some(qual) = form.qualifier else { return false };
-    let Some(ns) = pure_namespace_nns(ast, qual) else { return false };
-    ast.lookup_local(ns, form.name)
-        .iter_with_flags()
-        .any(|(_, lf)| lf.contains(LookupFlags::VIA_INLINE))
 }
 
 /// Whether a `DEPENDENT` `Function` friend-form row inside a class template
@@ -1611,9 +1598,10 @@ fn resolved_friend_has_inline_ns(ast: &Ast, form: FriendForm) -> bool {
 ///   class's.
 /// - The qualified spelling `N::peek` searches `N` and every element of its
 ///   inline namespace set, and must not settle on a declaration a
-///   using-declaration introduces ([dcl.meaning]/1). Kiln's choice among
-///   several does not follow clang's (Kiln K-b: clang befriends the inline
-///   namespace's `I::peek` where Kiln names the direct one). So every entry of
+///   using-declaration introduces ([dcl.meaning]/1). Where several match,
+///   the qualified spelling binds the first declared, possibly the inline
+///   namespace's `I::peek` (as Kiln does from 1.4.0, WP-3799/WP-3806), which
+///   the unqualified spelling never names. So every entry of
 ///   `lookup_local(N, name)` other than the friend's own target must be a
 ///   direct, visible declaration of a namespace-scope `FunctionTemplate` of
 ///   `N`: an inline-namespace member (`VIA_INLINE`), a hidden friend first
@@ -1766,6 +1754,21 @@ fn fn_template_relative_sig(w: &mut Walk<'_>, t: DeclId) -> Option<Vec<u8>> {
     s.cause().is_none().then(|| s.as_bytes().to_vec())
 }
 
+/// Whether nested-name-specifier `n` carries any type, dependent-identifier, or
+/// splice component (anything beyond namespace, namespace-alias, and `::`).
+///
+/// `TypeContext::canonical_nns` strips namespace and `::` prefixes from
+/// `Nns::Namespace` / `Nns::NamespaceAlias` and from `Nns::Type`, so checking
+/// the canonical component decides this in O(1): only a pure namespace or
+/// global qualifier canonicalizes to `Nns::Global`, `Nns::Namespace`, or
+/// `Nns::NamespaceAlias` (FD-1, design 232r §2.3 & §6.4).
+pub(crate) fn nns_has_type_component(ast: &Ast, n: NnsId) -> bool {
+    !matches!(
+        ast.types.nns_view(ast.types.canonical_nns(n)),
+        Nns::Global | Nns::Namespace { .. } | Nns::NamespaceAlias { .. }
+    )
+}
+
 fn write_unresolved_friend_form(
     w: &mut Walk<'_>,
     s: &mut Stream,
@@ -1792,8 +1795,23 @@ fn write_unresolved_friend_form(
             .bit(flags.contains(FriendFormFlags::EVERY_SPEC))
             .bit(flags.contains(FriendFormFlags::DEPENDENT)),
     );
-    s.opt(qualifier.is_some());
-    if let Some(qual) = qualifier {
+    // FD-1 (design 232r §2.3, §6.4; WP-238 FR1 V1 & N2): for `Specialization`
+    // rows (always a non-empty `found`), drop pure-namespace/`::` qualifiers —
+    // whether a qualifier is written, its namespace components, and `GLOBAL`
+    // are spelling, and a pure-namespace NNS carries no own-spelling facts so
+    // no fallback walk is needed. For every other `FriendFormKind` (e.g.
+    // dependent `Function` and function-template rows), clang binds each
+    // specialisation by qualified lookup in that namespace, so the canonical
+    // qualifier is the referent and must be written. `write_written_nns`
+    // canonicalizes away leading namespace/`::` prefixes of a type qualifier
+    // while recording any written type's own-spelling facts.
+    let qual = if kind == FriendFormKind::Specialization {
+        qualifier.filter(|&q| nns_has_type_component(w.ast, q))
+    } else {
+        qualifier
+    };
+    s.opt(qual.is_some());
+    if let Some(qual) = qual {
         w.write_written_nns(s, qual);
     }
     s.opt(args.is_some());

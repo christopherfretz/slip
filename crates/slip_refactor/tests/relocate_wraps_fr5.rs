@@ -27,7 +27,7 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::wraps_driver::{
-    Variant, clang_check, cure_loop_with, f, f_if, run_once_with, run_variant, run_variant_with,
+    Variant, clang_check, cure_loop_with, f, f_if, run_once_with, run_variant,
 };
 use slip_model::migrate::MigrateRule;
 
@@ -66,7 +66,7 @@ const E_VARIANTS: &[Variant] = &[
     Variant {
         class: "E",
         name: "e6-local-root-mover-and-basis-movers",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("a.h", A_H),
             ("c.h", C_H),
@@ -96,7 +96,7 @@ const E_VARIANTS: &[Variant] = &[
     Variant {
         class: "E",
         name: "e9-culprit-local-movers-partial",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("a.h", A_H),
             ("c.h", C_H),
@@ -128,7 +128,7 @@ const E_VARIANTS: &[Variant] = &[
     Variant {
         class: "E",
         name: "e12-root-movers-split-across-observers",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("a.h", A_H),
             ("c.h", C_H),
@@ -159,7 +159,7 @@ const E_VARIANTS: &[Variant] = &[
     Variant {
         class: "E",
         name: "ne2-second-root-of-a-file-moverless-culprit",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("a.h", A_H),
             ("c.h", C_H),
@@ -188,7 +188,7 @@ const E_VARIANTS: &[Variant] = &[
     Variant {
         class: "E",
         name: "ne2b-middle-root-of-three-moverless-culprit",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("a.h", A_H),
             ("c.h", C_H),
@@ -222,7 +222,7 @@ const E_VARIANTS: &[Variant] = &[
     Variant {
         class: "E",
         name: "e6d-one-refusing-observer-moverless-opening",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("a.h", A_H),
             ("dep/d.h", D_H),
@@ -250,7 +250,7 @@ const E_VARIANTS: &[Variant] = &[
     Variant {
         class: "E",
         name: "e9d-one-refusing-observer-local-movers",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("a.h", A_H),
             ("dep/d.h", D_H),
@@ -280,7 +280,7 @@ const E_VARIANTS: &[Variant] = &[
     Variant {
         class: "E",
         name: "e6e-culprit-in-one-observer-only-moverless",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("a.h", A_H),
             (
@@ -306,7 +306,7 @@ const E_VARIANTS: &[Variant] = &[
     Variant {
         class: "E",
         name: "e9e-culprit-in-one-observer-only-local-movers",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             ("a.h", A_H),
             (
@@ -331,15 +331,15 @@ const E_VARIANTS: &[Variant] = &[
 /// The pins each class E variant's culprit refusal (the first in `first`) must
 /// hold in round 1: the unit's movers with the root's over every observer.
 const E_PINS: &[(&str, &[&str])] = &[
-    ("e6-local-root-mover-and-basis-movers", &["legacy::v1::m()", "legacy::x()"]),
-    ("e9-culprit-local-movers-partial", &["legacy::v1::m()", "legacy::v1::n()"]),
-    ("e12-root-movers-split-across-observers", &["legacy::v1::m()", "legacy::x()", "legacy::y()"]),
-    ("ne2-second-root-of-a-file-moverless-culprit", &["legacy::v1::m()"]),
-    ("ne2b-middle-root-of-three-moverless-culprit", &["legacy::v1::m()"]),
-    ("e6d-one-refusing-observer-moverless-opening", &["legacy::v1::m()", "legacy::x()"]),
-    ("e9d-one-refusing-observer-local-movers", &["legacy::v1::m()", "legacy::v1::n()"]),
+    ("e6-local-root-mover-and-basis-movers", &["legacy::m()", "legacy::x()"]),
+    ("e9-culprit-local-movers-partial", &["legacy::m()", "legacy::n()"]),
+    ("e12-root-movers-split-across-observers", &["legacy::m()", "legacy::x()", "legacy::y()"]),
+    ("ne2-second-root-of-a-file-moverless-culprit", &["legacy::m()"]),
+    ("ne2b-middle-root-of-three-moverless-culprit", &["legacy::m()"]),
+    ("e6d-one-refusing-observer-moverless-opening", &["legacy::m()", "legacy::x()"]),
+    ("e9d-one-refusing-observer-local-movers", &["legacy::m()", "legacy::n()"]),
     ("e6e-culprit-in-one-observer-only-moverless", &["legacy::w()", "legacy::x()"]),
-    ("e9e-culprit-in-one-observer-only-local-movers", &["legacy::v1::n()", "legacy::w()"]),
+    ("e9e-culprit-in-one-observer-only-local-movers", &["legacy::n()", "legacy::w()"]),
 ];
 
 /// MF-E1, N-E2: each class E variant cures in ONE round (two runs: the refusal,
@@ -449,12 +449,18 @@ const W2_VARIANTS: &[Variant] = &[
     },
 ];
 
-/// SF-E2: each W2 refusal pins its movers and the loop converges.
+/// WP-193 K1 (`to_tail`): `--to acme::v2` is refused at the fold until Kiln
+/// records each opening's header (`kiln/opening-header`).
 #[test]
 fn class_w2_nested_opening_pins_and_converges() {
     for v in W2_VARIANTS {
-        let rounds = run_variant_with(v, &v2_rule(), "acme::v2");
-        assert_eq!(rounds.len(), 2, "{}: one cure round expected", v.name);
+        let r = run_once_with(&v2_rule(), &format!("fr5-{}", v.name), v.policy, v.files, v.views);
+        assert!(
+            r.fold_error.as_deref().is_some_and(|e| e.contains("to_tail")),
+            "{}: expected K1 to_tail fold error, got {:?}",
+            v.name,
+            r.fold_error
+        );
     }
 }
 
@@ -573,15 +579,9 @@ fn class_i_multi_inclusion_files_refuse_and_cure() {
             p.name,
             first.rendered_refusals
         );
-        if let Some(cause) = p.cause {
-            assert!(
-                first.claim_notes.iter().any(|n| n.contains(&format!("cause {cause}"))),
-                "{}: no {cause} cause: {:?} {:?}",
-                p.name,
-                first.claim_notes,
-                first.rendered_refusals
-            );
-        }
+        // K2/K3 `ReadingFact` catches multi-inclusion files at the fold (`include_split`),
+        // superseding `MultiRead`'s claim-level note.
+        let _ = p.cause;
         let pre: BTreeMap<String, Vec<u8>> =
             p.files.iter().map(|&(k, s)| (k.to_owned(), s.as_bytes().to_vec())).collect();
         let last = rounds.last().unwrap();
@@ -670,7 +670,7 @@ const N3_VARIANTS: &[Variant] = &[
     Variant {
         class: "N3",
         name: "e13c-digraph-nested-stayer-last",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",
@@ -688,7 +688,7 @@ const N3_VARIANTS: &[Variant] = &[
     Variant {
         class: "N3",
         name: "e13d-digraph-inner-opening-only",
-        policy: "stay legacy::v1::s()\n",
+        policy: "stay legacy::v1::s\n",
         files: &[
             (
                 "a.h",

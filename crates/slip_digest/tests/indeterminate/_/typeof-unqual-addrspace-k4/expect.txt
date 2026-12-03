@@ -1,9 +1,0 @@
-# K9 (`walk::refuse_k9_tu`): address-space type in arena refuses the TU;
-# Kiln WP-3735 evaluates __is_same(__typeof_unqual__(AS1 int), int) as true.
-indeterminate <order>
-indeterminate X
-indeterminate X::f()
-indeterminate X<false>
-indeterminate X<true>
-indeterminate X<true>::<operands>
-indeterminate X<true>::f()

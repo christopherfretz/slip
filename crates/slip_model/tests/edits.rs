@@ -1158,6 +1158,7 @@ fn edits_unlisted_values() {
         (143, 0, 5),  // piece tag (3 is identifier, 4 is dependent)
         (187, 0, 12), // reason (12 unlisted; 13 is `rebuilt`, 14 is `captured_at_instance`, 15 is `unsupported_role`, 16 is `outcome_only`)
         (187, 0, 17), // reason, the first after `outcome_only`
+        (187, 0, 30), // reason 30 (`content_key_split`) is retired (WP-232, design 232r §5.5)
         (189, 0, 2),  // macro opt tag
         (196, 0, 2),  // report place opt tag
         (197, 0, 3),  // severity
@@ -1244,11 +1245,15 @@ fn edits_reason_values() {
         (Reason::IncludeSplit, 24, "include_split"),
         (Reason::NestedOpening, 25, "nested_opening"),
         (Reason::UnkeyedUnit, 26, "unkeyed_unit"),
+        (Reason::InlineMismatch, 27, "inline_mismatch"),
+        (Reason::ToAmbiguous, 28, "to_ambiguous"),
+        (Reason::InlineUnknown, 29, "inline_unknown"),
+        // WP-252: 30 is reserved (`content_key_split`), so `stay_not_honoured` is 31.
+        (Reason::StayNotHonoured, 31, "stay_not_honoured"),
         (Reason::MixedExpansion, 32, "mixed_expansion"),
         (Reason::MixedDeclaration, 33, "mixed_declaration"),
         (Reason::ConditionalSplit, 34, "conditional_split"),
         (Reason::InlineReopening, 35, "inline_reopening"),
-        (Reason::InlineMismatch, 36, "inline_mismatch"),
         (Reason::LinkageBlock, 37, "linkage_block"),
     ];
     for (reason, n, name) in all {

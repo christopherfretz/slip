@@ -7,15 +7,18 @@
 //! read after the walk has produced its `Output` (`walk::run_with`), and
 //! the one function called after it that computes anything is
 //! `Walk::compute_key`, whose discriminator streams are its own and are
-//! hashed into no unit. A `Key` computed again is checked against the
-//! unit's `KeyId`: a record is never guessed.
+//! hashed into no unit, and `Keys::designator`'s (`224r` §5), which reads
+//! Kiln's records of the entity and its namespaces and hashes nothing. A
+//! `Key` computed again is checked against the unit's `KeyId`: a record is
+//! never guessed.
 
 use std::collections::{BTreeSet, HashSet};
 
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_model::Digest;
-use slip_model::declared::ExistingLocal;
+use slip_model::declared::{ExistingLocal, ExistingOpening};
+use slip_model::designator::Designator;
 use slip_model::digests::GroupClass;
 use slip_model::keys::{Key, KeyKind, Name, Parent, RuleTable};
 
@@ -45,6 +48,29 @@ pub struct Record {
     /// Empty when not local, or when a declaration is in no file (or has an
     /// empty subject path).
     pub files: Vec<Vec<u8>>,
+    /// Whether the unit is **TU-local** for its unit id (`spec/model.md`
+    /// §3.1, design 224r §2): not a part unit, and its entity
+    /// [`crate::query::is_tu_local`] (internal linkage or in an unnamed
+    /// namespace; a using-declaration in an unnamed namespace is). Every
+    /// other unit's unit id is `id`.
+    pub tu_local: bool,
+    /// The unit's **unit id** (`spec/model.md` §3.1), from
+    /// `query::unit_id_of`, the one function the fold's unit keys take
+    /// theirs from (review of P-b, finding 1): `id`, or for a TU-local unit
+    /// `local_unit_key(id, unit_file)`. `None` for a TU-local unit whose
+    /// first declaration is in no file: nothing names it.
+    pub unit_id: Option<Digest>,
+    /// For a TU-local unit, the file its unit id hashes: the subject path
+    /// of the expansion file of its first declaration in the translation
+    /// unit (Kiln's declaration order). A header-declared `static` defined
+    /// in two `.cpp` files has the header's, in both.
+    pub unit_file: Option<Vec<u8>>,
+    /// The unit's entity's designator (`224r` §1.1, §5), from
+    /// `Keys::designator`, the function the fold's `OwnershipEntry` takes
+    /// it from: what a policy name target and `slip units --name` bind by.
+    /// `None` for a unit with none (§1.2: a class member, a closure, a
+    /// content-keyed unit, a namespace, …).
+    pub designator: Option<Designator>,
 }
 
 /// One record per unit that `digest(input, …)` has under `rules`, sorted by
@@ -65,12 +91,14 @@ pub fn records(
     read_only: crate::ReadOnly<'_>,
     existing: &[Digest],
     existing_local: &[ExistingLocal],
+    existing_openings: &[ExistingOpening],
 ) -> Result<Vec<Record>, String> {
     let options = Options {
         rules,
         read_only,
         existing,
         existing_local,
+        existing_openings,
         detail: Detail::None,
         names: true,
         rule_use: false,
@@ -121,6 +149,7 @@ pub fn facts(input: &Input<'_>, read_only: crate::ReadOnly<'_>) -> Facts {
         read_only,
         existing: &[],
         existing_local: &[],
+        existing_openings: &[],
         detail: Detail::None,
         names: false,
         rule_use: false,
@@ -138,7 +167,10 @@ pub fn facts(input: &Input<'_>, read_only: crate::ReadOnly<'_>) -> Facts {
                     out.c_linkage_rebuilt.insert(u.key);
                 }
             }
+            // A friend function or function template (a friend class
+            // template keyed in its class, WP-218, declares no function).
             if w.friend_class(e).is_some()
+                && w.ast.decls.get(e).kind() != DeclKind::ClassTemplate
                 && !crate::units::instantiated_outside_class(w, e)
                 && !defines(w, e)
             {
@@ -181,18 +213,24 @@ fn defines(w: &Walk<'_>, e: DeclId) -> bool {
 ///    buffer that is no file: read-only under every ownership) is not
 ///    checked in the owned view. Under a table that holds a refused rule
 ///    only part 1 runs.
+#[allow(
+    clippy::too_many_lines,
+    reason = "oracle walk, reverse replay, counterfactuals, and view checks"
+)]
 pub fn key_agreement(
     input: &Input<'_>,
     rules: &RuleTable,
     read_only: crate::ReadOnly<'_>,
     existing: &[Digest],
     existing_local: &[ExistingLocal],
+    existing_openings: &[ExistingOpening],
 ) -> Result<usize, String> {
     let options = Options {
         rules,
         read_only,
         existing,
         existing_local,
+        existing_openings,
         detail: Detail::None,
         names: false,
         rule_use: false,
@@ -233,7 +271,7 @@ pub fn key_agreement(
         (memo, all_keys, views)
     });
     let name = |e: DeclId| crate::names::entity_name(input.ast, e, KeyKind::Class);
-    let mut w = fresh(input, read_only, rules, existing, existing_local);
+    let mut w = fresh(input, read_only, rules, existing, existing_local, existing_openings);
     for &(e, r) in memo.iter().rev() {
         let again = w.key(e);
         if again != r {
@@ -249,11 +287,21 @@ pub fn key_agreement(
         return Ok(memo.len());
     }
     let empty = RuleTable::empty();
-    let mut all = fresh(input, crate::ReadOnly::NO_FILE, rules, &[], &[]);
-    let mut none = fresh(input, crate::ReadOnly::EVERY_FILE, &empty, &[], &[]);
-    let has_existing = !rules.is_empty() && (!existing.is_empty() || !existing_local.is_empty());
+    let mut all = fresh(input, crate::ReadOnly::NO_FILE, rules, &[], &[], &[]);
+    let mut none = fresh(input, crate::ReadOnly::EVERY_FILE, &empty, &[], &[], &[]);
+    let has_existing = !rules.is_empty()
+        && (!existing.is_empty() || !existing_local.is_empty() || !existing_openings.is_empty());
     let has_aborts = if has_existing {
-        check_counterfactuals(input, rules, read_only, existing, existing_local, &all_keys, &views)?
+        check_counterfactuals(
+            input,
+            rules,
+            read_only,
+            existing,
+            existing_local,
+            existing_openings,
+            &all_keys,
+            &views,
+        )?
     } else {
         false
     };
@@ -304,6 +352,7 @@ fn check_counterfactuals(
     read_only: crate::ReadOnly<'_>,
     existing: &[Digest],
     existing_local: &[ExistingLocal],
+    existing_openings: &[ExistingOpening],
     memo: &[(DeclId, KeyRes)],
     views: &[(DeclId, bool, bool, KeyRes)],
 ) -> Result<bool, String> {
@@ -315,6 +364,7 @@ fn check_counterfactuals(
             rules,
             existing,
             existing_local,
+            existing_openings,
             (default, flipped),
         );
         let keys: Vec<KeyRes> = memo.iter().map(|&(e, _)| cf.key(e)).collect();
@@ -408,11 +458,13 @@ fn fresh<'a>(
     table: &'a RuleTable,
     existing: &'a [Digest],
     existing_local: &'a [ExistingLocal],
+    existing_openings: &'a [ExistingOpening],
 ) -> Walk<'a> {
     let mut w = Walk::new(input, table);
     w.read_only = ro;
     w.existing = existing;
     w.existing_local = existing_local;
+    w.existing_openings = existing_openings;
     crate::units::collect(&mut w);
     crate::local::number_all(&mut w);
     w.ensure_ns_table();
@@ -427,12 +479,14 @@ fn fresh_with_override<'a>(
     table: &'a RuleTable,
     existing: &'a [Digest],
     existing_local: &'a [ExistingLocal],
+    existing_openings: &'a [ExistingOpening],
     probe_override: (bool, HashSet<DeclId>),
 ) -> Walk<'a> {
     let mut w = Walk::new(input, table);
     w.read_only = ro;
     w.existing = existing;
     w.existing_local = existing_local;
+    w.existing_openings = existing_openings;
     w.existing_state.probe_override = Some(probe_override);
     crate::units::collect(&mut w);
     crate::local::number_all(&mut w);
@@ -440,8 +494,69 @@ fn fresh_with_override<'a>(
     w
 }
 
+/// A written unit's designator, whether it is TU-local, its unit id and the file
+/// that id hashes (`Record::designator`, `Record::tu_local`, `Record::unit_id`,
+/// `Record::unit_file`). A part unit (a resolved, `default_argument` or operand
+/// unit, `demand::part_key`) is no entity of its entity's name, and a derived
+/// unit (`spec/digest.md` §2.2: an implicit instantiation, an implicit special
+/// member, a builtin; no declaration written in source) is no declaration of it:
+/// neither has a designator (`224r` §1.2), as the fold has no ownership entry for
+/// either, so that `slip units --name` lists exactly what the fold binds (§5); and
+/// a part unit is never TU-local, as its unit id is its key's. Every other unit's
+/// unit id is `query::unit_id_of`'s, the fold's.
+fn designation(w: &mut Walk<'_>, ns_segs: &mut crate::query::NsSegs, u: &Written) -> Designation {
+    let part = u.default_argument().is_some() || u.resolved().is_some() || u.operands.is_some();
+    let designator = match u.entity {
+        Some(e) if !part && u.class != GroupClass::Derived => {
+            crate::query::Keys::designator_in(w, ns_segs, e)
+        }
+        _ => None,
+    };
+    let (unit_id, unit_file) = match u.entity {
+        Some(e) if !part => match crate::query::unit_id_of(w, e, u.key) {
+            Some((id, file)) => (Some(id), file),
+            None => (None, None),
+        },
+        _ => (Some(u.key), None),
+    };
+    let tu_local = !part && u.entity.is_some_and(|e| crate::query::is_tu_local(w.ast, w.entity(e)));
+    Designation { designator, tu_local, unit_id, unit_file }
+}
+
+/// What [`designation`] gives.
+struct Designation {
+    designator: Option<Designator>,
+    tu_local: bool,
+    unit_id: Option<Digest>,
+    unit_file: Option<Vec<u8>>,
+}
+
+/// `Record::local` and `Record::files` of `u`: whether its entity is not
+/// program-wide, and then the files of its redeclaration chain (none when
+/// a declaration is in no file or the chain is too long).
+fn local_files(w: &mut Walk<'_>, u: &Written) -> (bool, Vec<Vec<u8>>) {
+    match u.entity {
+        Some(e) if u.kind != KeyKind::Namespace && !w.is_program_wide(e, u.kind) => {
+            let chain = w.chain(e);
+            let mut files = BTreeSet::new();
+            if !chain.is_empty() && chain.len() <= crate::units::REDECL_LIMIT {
+                for decl in chain {
+                    let Some(path) = w.decl_file(decl) else {
+                        files.clear();
+                        break;
+                    };
+                    files.insert(path);
+                }
+            }
+            (true, files.into_iter().collect())
+        }
+        _ => (false, Vec::new()),
+    }
+}
+
 fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec<Record>, String> {
     let mut out = Vec::with_capacity(written.len());
+    let mut ns_segs = crate::query::NsSegs::new();
     for u in written {
         let name = name_of(w, u, output)?;
         let key = match u.entity {
@@ -483,23 +598,9 @@ fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec
                 ));
             }
         }
-        let (local, files) = match u.entity {
-            Some(e) if u.kind != KeyKind::Namespace && !w.is_program_wide(e, u.kind) => {
-                let chain = w.chain(e);
-                let mut files = BTreeSet::new();
-                if !chain.is_empty() && chain.len() <= crate::units::REDECL_LIMIT {
-                    for decl in chain {
-                        let Some(path) = w.decl_file(decl) else {
-                            files.clear();
-                            break;
-                        };
-                        files.insert(path);
-                    }
-                }
-                (true, files.into_iter().collect())
-            }
-            _ => (false, Vec::new()),
-        };
+        let (local, files) = local_files(w, u);
+        let Designation { designator, tu_local, unit_id, unit_file } =
+            designation(w, &mut ns_segs, u);
         out.push(Record {
             id: u.key,
             key,
@@ -509,19 +610,41 @@ fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec
             indeterminate: u.cause().is_some(),
             local,
             files,
+            tu_local,
+            unit_id,
+            unit_file,
+            designator,
         });
     }
     out.sort_by(|a, b| {
-        (a.id, &a.name, a.class, a.kind, a.indeterminate, a.local, &a.files, &a.key).cmp(&(
-            b.id,
-            &b.name,
-            b.class,
-            b.kind,
-            b.indeterminate,
-            b.local,
-            &b.files,
-            &b.key,
-        ))
+        (
+            a.id,
+            &a.name,
+            a.class,
+            a.kind,
+            a.indeterminate,
+            a.local,
+            &a.files,
+            a.tu_local,
+            a.unit_id,
+            &a.unit_file,
+            &a.key,
+            &a.designator,
+        )
+            .cmp(&(
+                b.id,
+                &b.name,
+                b.class,
+                b.kind,
+                b.indeterminate,
+                b.local,
+                &b.files,
+                b.tu_local,
+                b.unit_id,
+                &b.unit_file,
+                &b.key,
+                &b.designator,
+            ))
     });
     out.dedup();
     Ok(out)
@@ -657,6 +780,8 @@ mod tests {
             names,
             rule_use: Vec::new(),
             kept: Vec::new(),
+            named: Vec::new(),
+            named_more: [0; 3],
             name_strings: Vec::new(),
             namespace_parts: Vec::new(),
             namespace_openings: Vec::new(),
@@ -674,6 +799,8 @@ mod tests {
             owned_causes: Vec::new(),
             ownership_pending: None,
             cmdline_skipped_groups: Vec::new(),
+            predefine_skipped_includes: 0,
+            cmdline_once_guard_skips: 0,
         }
     }
 
@@ -755,7 +882,11 @@ mod tests {
                     owned_causes: Vec::new(),
                     ownership_pending: None,
                     cmdline_skipped_groups: Vec::new(),
+                    predefine_skipped_includes: 0,
+                    cmdline_once_guard_skips: 0,
                     kept: Vec::new(),
+                    named: Vec::new(),
+                    named_more: [0; 3],
                     name_strings: Vec::new(),
                     namespace_parts: Vec::new(),
                     namespace_openings: Vec::new(),
@@ -827,13 +958,19 @@ mod tests {
                 subject_path: &path,
                 inclusions: Some(p.inclusions()),
             };
-            let plain =
-                super::records(&input, &RuleTable::empty(), crate::ReadOnly::EVERY_FILE, &[], &[])
-                    .unwrap();
+            let plain = super::records(
+                &input,
+                &RuleTable::empty(),
+                crate::ReadOnly::EVERY_FILE,
+                &[],
+                &[],
+                &[],
+            )
+            .unwrap();
             let other_y = plain.iter().find(|r| r.name == "other::y()").expect("other::y()").id;
             let existing = [other_y];
             // Normal walk passes `key_agreement` (including counterfactuals).
-            super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[])
+            super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[], &[])
                 .expect("real walk passes counterfactual oracle");
 
             // Collect `memo` and `views`, strip the cause from `acme`'s key,
@@ -843,6 +980,7 @@ mod tests {
                 read_only: crate::ReadOnly::NO_FILE,
                 existing: &existing,
                 existing_local: &[],
+                existing_openings: &[],
                 detail: crate::Detail::None,
                 names: false,
                 rule_use: false,
@@ -864,6 +1002,7 @@ mod tests {
                 crate::ReadOnly::NO_FILE,
                 &existing,
                 &[],
+                &[],
                 &memo,
                 &views,
             )
@@ -881,6 +1020,7 @@ mod tests {
                 &rules,
                 crate::ReadOnly::NO_FILE,
                 &existing,
+                &[],
                 &[],
                 &memo,
                 &views,
@@ -927,9 +1067,15 @@ mod tests {
                 subject_path: &path,
                 inclusions: Some(p.inclusions()),
             };
-            let plain =
-                super::records(&input, &RuleTable::empty(), crate::ReadOnly::EVERY_FILE, &[], &[])
-                    .unwrap();
+            let plain = super::records(
+                &input,
+                &RuleTable::empty(),
+                crate::ReadOnly::EVERY_FILE,
+                &[],
+                &[],
+                &[],
+            )
+            .unwrap();
             let other_y = plain.iter().find(|r| r.name == "other::y()").expect("other::y()").id;
             let existing = [other_y];
             for default in [false, true] {
@@ -961,6 +1107,7 @@ mod tests {
     // `resolve_probe_abort` (closure class's parent is `f`), passes
     // `key_agreement`, and catches a stripped cause on `acme`.
     #[test]
+    #[allow(clippy::too_many_lines, reason = "sets up real key cycle and verifies oracle checks")]
     fn counterfactual_oracle_real_key_cycle() {
         use slip_model::keys::Rule;
 
@@ -996,12 +1143,18 @@ mod tests {
                 subject_path: &path,
                 inclusions: Some(p.inclusions()),
             };
-            let plain =
-                super::records(&input, &RuleTable::empty(), crate::ReadOnly::EVERY_FILE, &[], &[])
-                    .unwrap();
+            let plain = super::records(
+                &input,
+                &RuleTable::empty(),
+                crate::ReadOnly::EVERY_FILE,
+                &[],
+                &[],
+                &[],
+            )
+            .unwrap();
             let other_y = plain.iter().find(|r| r.name == "other::y()").expect("other::y()").id;
             let existing = [other_y];
-            super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[])
+            super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[], &[])
                 .expect("real KEY_CYCLE walk passes key_agreement");
 
             let opts = crate::Options {
@@ -1009,6 +1162,7 @@ mod tests {
                 read_only: crate::ReadOnly::NO_FILE,
                 existing: &existing,
                 existing_local: &[],
+                existing_openings: &[],
                 detail: crate::Detail::None,
                 names: false,
                 rule_use: false,
@@ -1036,6 +1190,7 @@ mod tests {
                     crate::ReadOnly::NO_FILE,
                     &existing,
                     &[],
+                    &[],
                     &memo,
                     &views,
                 )
@@ -1053,6 +1208,7 @@ mod tests {
                 &rules,
                 crate::ReadOnly::NO_FILE,
                 &existing,
+                &[],
                 &[],
                 &memo,
                 &views,
@@ -1096,6 +1252,7 @@ mod tests {
             read_only: crate::ReadOnly::NO_FILE,
             existing,
             existing_local,
+            existing_openings: &[],
             detail: crate::Detail::None,
             names: false,
             rule_use: false,
@@ -1183,6 +1340,7 @@ mod tests {
                     crate::ReadOnly::EVERY_FILE,
                     &[],
                     &[],
+                    &[],
                 )
                 .unwrap();
                 let other_keep =
@@ -1197,6 +1355,7 @@ mod tests {
                     crate::ReadOnly::NO_FILE,
                     &rules,
                     &existing,
+                    &[],
                     &[],
                     (false, HashSet::new()),
                 );
@@ -1219,18 +1378,20 @@ mod tests {
                         crate::ReadOnly::NO_FILE,
                         &existing,
                         &[],
+                        &[],
                         &memo,
                         &views,
                     )
                     .expect("real walk passes")
                 );
-                super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[])
+                super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[], &[])
                     .expect("full key_agreement passes");
                 let err = super::check_counterfactuals(
                     &input,
                     &rules,
                     crate::ReadOnly::NO_FILE,
                     &existing,
+                    &[],
                     &[],
                     &strip_cause(&memo, t18),
                     &views,
@@ -1395,13 +1556,14 @@ mod tests {
                     crate::ReadOnly::EVERY_FILE,
                     &[],
                     &[],
+                    &[],
                 )
                 .unwrap();
                 let other_y = plain.iter().find(|r| r.name == "other::y()").expect("other::y()").id;
                 let existing = [other_y];
 
                 // Full `key_agreement` (forward vs reverse + counterfactual oracle) passes.
-                super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[])
+                super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[], &[])
                     .expect("deep nesting passes key_agreement");
 
                 // Collect every namespace entity in AST order.
@@ -1417,7 +1579,7 @@ mod tests {
 
                 let eval_order = |order: &[DeclId]| -> Vec<(DeclId, KeyRes, KeyRes, KeyRes)> {
                     let mut w =
-                        super::fresh(&input, crate::ReadOnly::NO_FILE, &rules, &existing, &[]);
+                        super::fresh(&input, crate::ReadOnly::NO_FILE, &rules, &existing, &[], &[]);
                     let mut out: Vec<_> = order
                         .iter()
                         .map(|&n| (n, w.key(n), w.view_key(n, false), w.view_key(n, true)))
@@ -1910,6 +2072,7 @@ mod tests {
                         crate::ReadOnly::NO_FILE,
                         &existing,
                         &dummy_local,
+                        &[],
                         &memo,
                         v,
                     )
@@ -1942,13 +2105,27 @@ mod tests {
                     .ids()
                     .filter(|&d| input.ast.decls.get(d).kind() == DeclKind::Namespace)
                     .collect();
-                let mut warm = super::fresh(&input, crate::ReadOnly::NO_FILE, &rules, &existing, &dummy_local);
+                let mut warm = super::fresh(
+                    &input,
+                    crate::ReadOnly::NO_FILE,
+                    &rules,
+                    &existing,
+                    &dummy_local,
+                    &[],
+                );
                 let mut differ = 0;
                 let mut first = String::new();
                 let mut kinds = (0, 0);
                 for &n in &ns {
                     let w = warm.view_key(n, false);
-                    let mut c = super::fresh(&input, crate::ReadOnly::NO_FILE, &rules, &existing, &dummy_local);
+                    let mut c = super::fresh(
+                        &input,
+                        crate::ReadOnly::NO_FILE,
+                        &rules,
+                        &existing,
+                        &dummy_local,
+                        &[],
+                    );
                     let cold = c.view_key(n, false);
                     if matches!(cold, KeyRes::None(_)) { kinds.0 += 1; } else { kinds.1 += 1; }
                     if format!("{w:?}") != format!("{cold:?}") {

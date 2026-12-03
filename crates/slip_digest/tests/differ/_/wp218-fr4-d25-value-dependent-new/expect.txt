@@ -1,0 +1,6 @@
+# WP-218 fix round 4, SF-1 (re-check d D25, ledger row 81); live in WP-233
+# after Kiln WP-3880 (pin 7445c40de) deduces value-dependent `new H2(N)` at
+# the definition (changing `f`'s resolved call as well as `use`).
+added pick(H2<int> *)
+changed template <int> auto f()
+changed use

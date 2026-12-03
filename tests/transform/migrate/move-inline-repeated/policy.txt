@@ -1,1 +1,1 @@
-stay legacy::v1::s()
+stay legacy::v1::s

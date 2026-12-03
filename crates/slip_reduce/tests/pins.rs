@@ -2,11 +2,13 @@
 
 mod common;
 
+use slip_model::edits::TokenRange;
 use slip_model::edits::{
     Claim, Edits, InsertClaim, InsertStance, Piece, PinEntry, PinSite, Place, Reason, Role,
     SCHEME as EDITS_SCHEME, Side, Stance, Subject, tiers,
 };
 use slip_model::editset::{Cause, InsertSite, SetState};
+use slip_model::migrate::Consulted;
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Digest, EditSet, FileRef, Outcome, Phase, Shard, Status};
 use slip_reduce::{Options, Shards, reduce};
@@ -124,6 +126,16 @@ fn make_shard(
     (obs, bytes)
 }
 
+/// [`make_shard`] with section 41 (`consulted`), a namespace migration's: the
+/// shard carries a pin vocabulary (WP-193 FR4, OPEN-1).
+fn with_consulted((obs, bytes): (Digest, Vec<u8>)) -> (Digest, Vec<u8>) {
+    let mut shard = Shard::from_bytes(&bytes).unwrap();
+    shard.consulted = Some(Consulted { basis: d(0x77), keys: Vec::new() });
+    let bytes = shard.to_bytes();
+    assert_eq!(Shard::from_bytes(&bytes).unwrap(), shard);
+    (obs, bytes)
+}
+
 struct VecShards(Vec<(Digest, Vec<u8>)>);
 
 impl Shards for VecShards {
@@ -139,6 +151,7 @@ impl Shards for VecShards {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn reduce_unions_pin_sets_across_observers_and_preserves_pin_none() {
     let (req, req_id) = request();
     let f = file(b"/src/a.h", 100, 0x11);
@@ -172,23 +185,33 @@ fn reduce_unions_pin_sets_across_observers_and_preserves_pin_none() {
             notes: Vec::new(),
         }],
         Some(vec![
-            PinEntry { site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }), pins: vec![k1] },
-            PinEntry { site: PinSite::Range(Place { file: 0, lo: 30, hi: 40 }), pins: Vec::new() },
+            PinEntry {
+                site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
+                pins: vec![k1],
+                reasons: vec![Reason::MacroBody],
+            },
+            PinEntry {
+                site: PinSite::Range(Place { file: 0, lo: 30, hi: 40 }),
+                pins: Vec::new(),
+                reasons: vec![Reason::Crossing],
+            },
             PinEntry {
                 site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
                 pins: vec![k3],
+                reasons: vec![Reason::Directive],
             },
         ]),
     );
 
-    // Observer 2 refuses [10, 20) pinning {k2}, votes Replace on [30, 40) (overridden by obs 1's refuse).
+    // Observer 2 refuses [10, 20) pinning {k2} for another reason (N-B2: both reasons
+    // survive), votes Replace on [30, 40) (overridden by obs 1's refuse).
     let s2 = make_shard(
         d(0x02),
         req_id,
         vec![f],
         vec![seed(k2, "legacy::b()")],
         vec![
-            refuse(0, 10, 20, Reason::MacroBody, vec![k2]),
+            refuse(0, 10, 20, Reason::IncludeSplit, vec![k2]),
             Claim {
                 file: 0,
                 lo: 30,
@@ -207,6 +230,7 @@ fn reduce_unions_pin_sets_across_observers_and_preserves_pin_none() {
         Some(vec![PinEntry {
             site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
             pins: vec![k2],
+            reasons: vec![Reason::IncludeSplit],
         }]),
     );
 
@@ -223,11 +247,17 @@ fn reduce_unions_pin_sets_across_observers_and_preserves_pin_none() {
             PinEntry {
                 site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
                 pins: vec![k1, k2],
+                reasons: vec![Reason::MacroBody, Reason::IncludeSplit],
             },
-            PinEntry { site: PinSite::Range(Place { file: 0, lo: 30, hi: 40 }), pins: Vec::new() },
+            PinEntry {
+                site: PinSite::Range(Place { file: 0, lo: 30, hi: 40 }),
+                pins: Vec::new(),
+                reasons: vec![Reason::Crossing]
+            },
             PinEntry {
                 site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
                 pins: vec![k3],
+                reasons: vec![Reason::Directive],
             },
         ]
     );
@@ -268,6 +298,7 @@ fn reduce_omits_edts_section_3_when_no_shard_has_pins() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn reduce_pin_none_absorbs_nonempty_in_both_observer_orders() {
     // SF4 (`spec/migrate.md` §8.3): an empty pin set (`pin none`) means incurable
     // and absorbs any non-empty pin set at the same site (`Some([]) ∪ Some(x) = Some([])`),
@@ -300,10 +331,15 @@ fn reduce_pin_none_absorbs_nonempty_in_both_observer_orders() {
             notes: Vec::new(),
         }],
         Some(vec![
-            PinEntry { site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }), pins: Vec::new() },
+            PinEntry {
+                site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
+                pins: Vec::new(),
+                reasons: vec![Reason::NestedOpening],
+            },
             PinEntry {
                 site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
                 pins: vec![k2],
+                reasons: vec![Reason::Directive],
             },
         ]),
     );
@@ -331,10 +367,15 @@ fn reduce_pin_none_absorbs_nonempty_in_both_observer_orders() {
             notes: Vec::new(),
         }],
         Some(vec![
-            PinEntry { site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }), pins: vec![k1] },
+            PinEntry {
+                site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
+                pins: vec![k1],
+                reasons: vec![Reason::MacroBody],
+            },
             PinEntry {
                 site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
                 pins: Vec::new(),
+                reasons: vec![Reason::Directive],
             },
         ]),
     );
@@ -354,10 +395,15 @@ fn reduce_pin_none_absorbs_nonempty_in_both_observer_orders() {
         reduce(&req, req_id, d(0x99), 1, &VecShards(vec![s2, s1]), &Options::new(dir_rev)).unwrap();
 
     let expected = vec![
-        PinEntry { site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }), pins: Vec::new() },
+        PinEntry {
+            site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
+            pins: Vec::new(),
+            reasons: vec![Reason::MacroBody, Reason::NestedOpening],
+        },
         PinEntry {
             site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
             pins: Vec::new(),
+            reasons: vec![Reason::Directive],
         },
     ];
     assert_eq!(fwd.edits.pins, expected);
@@ -434,10 +480,12 @@ fn reduce_drops_unselected_subject_refusals_and_their_pin_entries() {
             PinEntry {
                 site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
                 pins: vec![k_unsel],
+                reasons: vec![Reason::MacroBody],
             },
             PinEntry {
                 site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
                 pins: vec![k_unsel],
+                reasons: vec![Reason::Directive],
             },
         ]),
     );
@@ -468,10 +516,15 @@ fn reduce_drops_unselected_subject_refusals_and_their_pin_entries() {
         ],
         Vec::new(),
         Some(vec![
-            PinEntry { site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }), pins: vec![k_sel] },
+            PinEntry {
+                site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
+                pins: vec![k_sel],
+                reasons: vec![Reason::MacroBody],
+            },
             PinEntry {
                 site: PinSite::Range(Place { file: 0, lo: 30, hi: 40 }),
                 pins: vec![k_unsel],
+                reasons: vec![Reason::Crossing],
             },
         ]),
     );
@@ -485,8 +538,155 @@ fn reduce_drops_unselected_subject_refusals_and_their_pin_entries() {
         vec![PinEntry {
             site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
             pins: vec![k_sel],
+            reasons: vec![Reason::MacroBody],
         }]
     );
     assert!(res2.edits.pins_of(PinSite::Range(Place { file: 0, lo: 30, hi: 40 })).is_none());
     assert_eq!(EditSet::from_bytes(&res2.edits.to_bytes()).unwrap(), res2.edits);
+}
+
+fn stance(lo: u64, hi: u64, stance: Stance, subjects: Vec<Digest>) -> Claim {
+    let pieces = if stance == Stance::Replace {
+        vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]
+    } else {
+        Vec::new()
+    };
+    Claim {
+        file: 0,
+        lo,
+        hi,
+        stance,
+        pieces,
+        subjects,
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: Vec::new(),
+    }
+}
+
+fn insertion(stance: InsertStance, subjects: Vec<Digest>) -> InsertClaim {
+    let insert = stance == InsertStance::Insert;
+    InsertClaim {
+        file: 0,
+        at: 50,
+        side: Side::Before,
+        rank: 0,
+        stance,
+        token: insert.then_some(TokenRange { lo: 50, hi: 54 }),
+        pieces: if insert {
+            vec![Piece::Literal(b"} namespace legacy {".to_vec())]
+        } else {
+            Vec::new()
+        },
+        subjects,
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: Vec::new(),
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn reduce_a_contested_claim_pins_its_subjects_only_under_a_pin_vocabulary() {
+    // WP-193 FR4, OPEN-1 (`spec/migrate.md` §8.3): observer 1 keeps [30, 40) and the
+    // insertion site @50; observers 2 and 3 replace [30, 40) with one text (subjects
+    // {k2} and {k1}), and observer 2 inserts @50 (subjects {k3}). Under a pin
+    // vocabulary (section 41) each `contested` refusal pins the union of the
+    // subjects of the claim it rejects, with no reason; without one, no pin entry,
+    // and the edit set is what it was before fix round 4.
+    let (req, req_id) = request();
+    let f = file(b"/src/a.h", 100, 0x11);
+    let (k1, k2, k3) = (d(0x10), d(0x20), d(0x30));
+    let shards = |vocab: bool| {
+        let s1 = make_shard(
+            d(0x01),
+            req_id,
+            vec![f.clone()],
+            Vec::new(),
+            vec![stance(30, 40, Stance::Keep, Vec::new())],
+            vec![insertion(InsertStance::Keep, Vec::new())],
+            None,
+        );
+        let s2 = make_shard(
+            d(0x02),
+            req_id,
+            vec![f.clone()],
+            vec![seed(k2, "legacy::b()"), seed(k3, "legacy::c()")],
+            vec![stance(30, 40, Stance::Replace, vec![k2])],
+            vec![insertion(InsertStance::Insert, vec![k3])],
+            None,
+        );
+        let s3 = make_shard(
+            d(0x03),
+            req_id,
+            vec![f.clone()],
+            vec![seed(k1, "legacy::a()")],
+            vec![stance(30, 40, Stance::Replace, vec![k1])],
+            Vec::new(),
+            None,
+        );
+        let all = [s1, s2, s3];
+        if vocab { all.map(with_consulted).to_vec() } else { all.to_vec() }
+    };
+
+    let dir = common::scratch("pins_contested_vocab");
+    let set = reduce(&req, req_id, d(0x99), 1, &VecShards(shards(true)), &Options::new(dir))
+        .unwrap()
+        .edits;
+    assert_eq!(set.state, SetState::Refused);
+    assert!(set.refusals.iter().any(|r| r.cause == Cause::Contested && r.lo == 30));
+    assert!(set.insertions.refusals.iter().any(|r| r.cause == Cause::Contested && r.at == 50));
+    assert_eq!(
+        set.pins,
+        vec![
+            PinEntry {
+                site: PinSite::Range(Place { file: 0, lo: 30, hi: 40 }),
+                pins: vec![k1, k2],
+                reasons: Vec::new(),
+            },
+            PinEntry {
+                site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
+                pins: vec![k3],
+                reasons: Vec::new(),
+            },
+        ]
+    );
+    assert_eq!(EditSet::from_bytes(&set.to_bytes()).unwrap(), set);
+    // Observer-order independence.
+    let mut rev = shards(true);
+    rev.reverse();
+    let dir = common::scratch("pins_contested_vocab_rev");
+    let set_rev = reduce(&req, req_id, d(0x99), 1, &VecShards(rev), &Options::new(dir)).unwrap();
+    assert_eq!(set_rev.edits.pins, set.pins);
+
+    // No vocabulary: the same refusals, no section 3.
+    let dir = common::scratch("pins_contested_plain");
+    let plain = reduce(&req, req_id, d(0x99), 1, &VecShards(shards(false)), &Options::new(dir))
+        .unwrap()
+        .edits;
+    assert_eq!(plain.refusals, set.refusals);
+    assert_eq!(plain.insertions.refusals, set.insertions.refusals);
+    assert!(plain.pins.is_empty());
+    let bytes = plain.to_bytes();
+    let reader =
+        slip_model::container::Reader::open(&bytes, EditSet::KIND, EditSet::VERSION).unwrap();
+    assert!(reader.section(3).is_none());
+
+    // A shard without the vocabulary among them: the claims it made pin nothing.
+    let mut mixed = shards(true);
+    mixed[2] = shards(false).remove(2);
+    let dir = common::scratch("pins_contested_mixed_vocab");
+    let m = reduce(&req, req_id, d(0x99), 1, &VecShards(mixed), &Options::new(dir)).unwrap().edits;
+    assert_eq!(
+        m.pins,
+        vec![PinEntry {
+            site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
+            pins: vec![k3],
+            reasons: Vec::new(),
+        }]
+    );
 }

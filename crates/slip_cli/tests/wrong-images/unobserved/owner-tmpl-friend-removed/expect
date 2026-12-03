@@ -1,0 +1,5 @@
+declare ok
+states mismatch
+finding changed legacy::A
+finding removed legacy::A::friend legacy::s(legacy::A<type-parameter-0-0>)
+finding added template <class> int acme::s(legacy::A<type-parameter-0-0>)

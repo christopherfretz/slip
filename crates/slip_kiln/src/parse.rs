@@ -91,6 +91,9 @@ pub struct Tokens<'u> {
     lex: LexOptions,
     split_greaters: &'u FxHashSet<Loc>,
     starts: &'u TokenStarts,
+    /// The unit's recorded conditional directive lines, when its
+    /// preprocessing record was kept ([`Unit::inclusions`]; WP-216).
+    conds: Option<&'u crate::ranges::CondLines>,
 }
 
 impl std::fmt::Debug for Tokens<'_> {
@@ -108,6 +111,13 @@ impl<'u> Tokens<'u> {
     /// The unit's identifier interner.
     pub fn interner(&self) -> &'u Interner {
         self.interner
+    }
+
+    /// The unit's recorded conditional directive lines
+    /// (`crate::ranges::CondLines`), when its preprocessing record was
+    /// kept; `None` otherwise.
+    pub fn cond_lines(&self) -> Option<&'u crate::ranges::CondLines> {
+        self.conds
     }
 
     /// The unit's lexer options.
@@ -447,6 +457,7 @@ impl<'r> Unit<'r> {
             lex: self.lex,
             split_greaters: &self.ast.split_greaters,
             starts: &self.token_starts,
+            conds: self.inclusions.map(|i| &i.cond_lines),
         }
     }
 
@@ -946,7 +957,7 @@ fn collect_inputs(
         std::collections::BTreeSet::new();
     for file in sm.file_ids() {
         let bytes = match sm.file_origin(file) {
-            FileOrigin::Virtual => continue,
+            FileOrigin::Virtual | FileOrigin::Identified => continue,
             FileOrigin::Disk | FileOrigin::Overlay => sm.original_bytes(file).ok_or_else(|| {
                 format!("buffer {} has no bytes although read from disk", sm.file_name(file))
             })?,
@@ -1265,7 +1276,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &113u32.to_le_bytes(), "expected current image format 113");
+        assert_eq!(&img.bytes[..4], &125u32.to_le_bytes(), "expected current image format 125");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1274,13 +1285,14 @@ mod tests {
             super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
         };
 
-        // Current format (113) imports cleanly.
+        // Current format (125, Kiln ad39b2f43; WP-237: WP-3866 [122], WP-3961 [123], WP-3957 [124], WP-3919 [125]) imports cleanly.
         let good = parse_with_pcm(&pcm);
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // Old pin's format (106) is refused as unsupported, never read.
-        img.bytes[..4].copy_from_slice(&106u32.to_le_bytes());
+        // The previous pin's format (121, `7445c40de`) is refused as
+        // unsupported, never read.
+        img.bytes[..4].copy_from_slice(&121u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);

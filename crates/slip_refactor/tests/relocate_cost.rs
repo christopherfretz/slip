@@ -25,7 +25,7 @@ use slip_model::migrate::{BasisPartLoader, MigrateRule, Policy};
 use slip_model::transform::Ownership;
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase};
 use slip_reduce::Shards;
-use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, fold};
+use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold};
 use slip_refactor::relocate::{
     BlobSink, ChainOpening, FileCondMap, OpeningWriter, digest_options, extract_facts_from_digest,
     plan_unit, publish_facts,
@@ -248,7 +248,7 @@ fn migrate_map_cost_on_lib_support() {
     // The fold.
     let t1 = Instant::now();
     let store = store.into_inner().unwrap();
-    let mut fo = FoldOptions::new(rule.clone());
+    let mut fo = FoldOptions::new(rule.clone(), own.clone(), Wraps::Wired);
     fo.policy = Policy::parse("").unwrap();
     let out =
         fold(&Table { items }, &store, &Disk, &mut fo).unwrap_or_else(|e| panic!("fold: {e}"));

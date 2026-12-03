@@ -1851,6 +1851,42 @@ exemption is now exactly the bytes the edit owns.
    which is not in the hole); an implicit conversion that appeared at a
    hole's edge (it is on the parent's side); a name after an unwrapped
    declaration that now finds it.
+   **The holed digest is half of it** (WP-185 fix round 5, WE-E2,
+   ruling (a)). The tree hashes a written type by its canonical form,
+   so a name inside an unevaluated operand of a written type
+   (`decltype(make(1))`, `W<sizeof(make(1))>`) is in no node; what it
+   resolves to is in the flat walk's operand unit, a derived unit keyed
+   under the entity, as are the entity's other resolved and
+   `default_argument` units. So an entity that holds a site is aligned
+   only when, besides the equal holed digests, **its flat derived units
+   are equal and determinate on both sides, and its own flat unit is
+   determinate** (`spec/digest.md` §15.6). An entity tree's side leaves
+   out the `definition` unit and its derived units, which belong to the
+   definition tree's side; every other derived unit is compared whole,
+   so an edit that changes one (inside a default argument, a `noexcept`
+   operand, a constant's initialiser) is not aligned, fail-closed.
+   Verify decides through the one entry point `tree::edit_verdict`,
+   which takes each side's `FlatSide` (made only by `FlatUnits` from a
+   walk of the same image) with its tree or spine, so the flat half
+   cannot be left out. **Nor can it be paired wrongly** (WP-185 fix
+   round 6, SF-F1): a tree and a `FlatSide` each record their owner
+   (the entity's key), their kind (entity or definition tree) and their
+   image (`image_id`, a digest of the translation unit's file paths and
+   bytes). The verdict refuses, by name (`Mispaired`), when the two
+   sides' flat sides are of different units, when a side's flat side is
+   of another kind, owner or image than its tree or spine, and when a
+   definition side is given on one side only or is not its entity's
+   definition. **The definition** is compared either through its own
+   tree (a site there: both sides give the definition tree's side) or,
+   when only the entity tree holds a site, flat: its own digests and
+   its derived units must be equal (N-F5). **On the spine path** the pre
+   side's `FlatSide` comes from a flat walk of the pre-image, which
+   verify re-parses for every observer it checks; map stores no
+   `FlatSide` (no encoding yet), so a caller that holds only the spine
+   cannot call the verdict. The spine is content-addressed and holds no
+   image, so the caller states the pre-image's `image_id` beside the
+   two roots, and a post-image flat side on the pre side is refused;
+   the spine's owner and kind are bound by its `a_root`.
 4. **Locals.** A local's key is the place of its declaring name. Both
    sides use places mapped through the edit set (a declaration carried
    by a copy maps from its source to its landing), so a reference
@@ -2090,8 +2126,13 @@ sites by location, so locations must be authenticated separately
 part, its **extent relative to the entity's first byte** (offset and
 length in the file's bytes; for a node from a macro expansion, the
 extent of the written invocation or argument that spells it, and a
-flag), whether it is **written or implicit**, and the Merkle root of
-its children's authentication hashes. Both roots are stored by the
+flag), whether it is **written or implicit** (plus its expression
+hole metadata, if an expression), and the Merkle root of its
+children's authentication hashes — where every authentication leaf
+and internal Merkle node commits the corresponding child/subtree's
+**tree-digest summary** (`Hash` or `SL_2(F_p)` matrix) alongside
+its authentication hash, bounding box, `any_unknown` flag, and child
+count (`spec/digest.md` §15.3). Both roots are stored by the
 trusted base's code for every entity **of a file in which the shard
 made a structural claim** (64 bytes per entity; files without claims
 store nothing new).
@@ -2115,12 +2156,15 @@ tree.
 
 *What the trusted base checks about a spine before using it*:
 
-1. **It is this entity's, extents included.** The spine with no hole
-   recomputes to a tree-digest root and an authentication root; both
+1. **It is this entity's, extents and pruned `t`-summaries included.**
+   The spine with no hole recomputes to a tree-digest root and an
+   authentication root (with every pruned block's `t`-summary committed
+   into the authentication Merkle nodes, `spec/digest.md` §15.3); both
    must equal the stored ones, which trusted code wrote beside the
-   entity digest the pre-image comparison already rests on. A spine
-   made for another tree, or with an altered extent, fails here and
-   the unit is `unaligned`.
+   entity digest the pre-image comparison already rests on, and any
+   indeterminate tree or inconsistent `FullTree` cache is rejected. A
+   spine made for another tree, with an altered extent, or with malleable
+   pruned `SL_2` blocks fails here and the unit is `unaligned`.
 2. **The hole is found, not claimed, and the spine goes deep enough.**
    From the plan's byte edit the trusted base walks the spine down:
    at each node, if exactly one child's extent covers the edit's

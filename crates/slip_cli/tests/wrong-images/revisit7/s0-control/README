@@ -1,0 +1,7 @@
+CONTROL (not a wrong image): the move is right and verify must accept it.
+
+Wrong image from revisit §7 (WP-220): a namespace-scope nothing (control: the same move with no unit that names acme::v2; must verify) compared as a unit; text identical, meaning changed, post compiles
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: compiles.
+slip (WP-220 run): declare dropped nothing; verify `verified`, observers ['verified'].

@@ -17,8 +17,8 @@ use crate::Shards;
 use crate::groups::Ties;
 use crate::meter::{Held, Meter};
 use crate::records::{
-    ClaimVal, Entry, FailVal, IEntry, ISite, KPiece, Key, NOTES_MAX, RefusalK, Sample, Site, Val,
-    identity, insert_identity, insert_variant, variant,
+    ClaimVal, Entry, FailVal, IEntry, ISite, KPiece, Key, NOTES_MAX, PinVal, RefusalK, Sample,
+    Site, Val, identity, insert_identity, insert_variant, variant,
 };
 use crate::runs::BasisEntry;
 use crate::subjects::SubjectJoin;
@@ -249,9 +249,12 @@ fn put(records: &mut BTreeMap<Key, Val>, key: Key, val: Val) -> Result<(), Strin
 }
 
 /// Looks up a pin set in a shard's sorted section 46 (`pins`).
-fn lookup_pins(pins: Option<&[PinEntry]>, site: PinSite) -> Option<Vec<Digest>> {
+fn lookup_pins(pins: Option<&[PinEntry]>, site: PinSite) -> Option<PinVal> {
     let entries = pins?;
-    entries.binary_search_by_key(&site, |e| e.site).ok().map(|i| entries[i].pins.clone())
+    entries
+        .binary_search_by_key(&site, |e| e.site)
+        .ok()
+        .map(|i| (entries[i].pins.clone(), entries[i].reasons.clone()))
 }
 
 /// Folds an `ok` shard, checked by [`read`], into a run.
@@ -265,6 +268,9 @@ pub(crate) fn fold(
 ) -> Result<(), String> {
     let Some(edits) = &shard.edits else { return Ok(()) };
     let shard_pins = shard.pins.as_deref();
+    // WP-193 FR4 (OPEN-1): a namespace migration's shard (section 41) carries a
+    // pin vocabulary: its subjects are unit keys a `stay` names.
+    let vocab = shard.consulted.is_some();
     joined.stats.ok += 1;
     for c in &shard.counters {
         add_counter(&mut joined.counters, &c.name, c.value);
@@ -334,6 +340,7 @@ pub(crate) fn fold(
                 sample: Sample::one(index),
                 single: if alone { Sample::one(index) } else { Sample::default() },
                 pins,
+                vocab,
             });
             put(records, key, val)?;
         }
@@ -400,6 +407,7 @@ pub(crate) fn fold(
                 sample: Sample::one(index),
                 single: if alone { Sample::one(index) } else { Sample::default() },
                 pins,
+                vocab,
             });
             put(records, key, val)?;
         }

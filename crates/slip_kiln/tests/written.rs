@@ -1700,9 +1700,12 @@ template <> struct Q<int> {};
         kept("; class K;\nstruct U", "K");
         named("friend class K", "K");
         kept("template <> struct Q<int>;", "Q");
+        // Kiln WP-3874 (pin 7445c40de): explicit specialization definitions now
+        // create their own redeclaration `DeclId` with their own `loc` rather
+        // than reusing the forward declaration's `DeclId`.
         assert_eq!(
             decl_loc("template <> struct Q<int> {}", "Q"),
-            at(src, "template <> struct Q<int>;", "Q").0
+            at(src, "template <> struct Q<int> {}", "Q").0
         );
     });
 }
@@ -1725,7 +1728,21 @@ fn s8_4_written_changes_nothing_the_digest_reads() {
     assert_eq!(off_shard.outcome.status, Status::Ok, "{:?}", off_shard.outcome);
     let (off, on) = (off.unwrap(), on.unwrap());
     assert!(!off.2 && on.2);
-    assert_eq!((off.0, off.1), (on.0, on.1), "declaration and type arenas");
+    // Since Kiln WP-3919 (`cd968f107`), `Substituter::redecl_written_types`
+    // quietly substitutes out-of-line/other redeclaration types solely to
+    // record per-specialization written-reference rows when `written_refs` is
+    // on, interning those temporary types in `ast.types` without creating any
+    // declaration (`off.0 == on.0`) or changing the shard or digest
+    // (`crates/slip_digest/tests/written_on_off.rs`). Pin the exact delta so
+    // any future growth or reduction is caught at the pin move (WP-237 FR1 F4).
+    assert_eq!(off.0, on.0, "declaration arena");
+    assert_eq!(
+        on.1.checked_sub(off.1),
+        Some(30),
+        "type arena delta (WP-3919 redecl_written_types; off={} on={})",
+        off.1,
+        on.1,
+    );
     assert!(off.0 > 10_000, "the standard headers were parsed: {}", off.0);
     assert_eq!(on_shard.to_bytes(), off_shard.to_bytes());
     let _ = std::fs::remove_dir_all(&dir);
@@ -2201,4 +2218,263 @@ Agg use_agg() { return make<Agg>(1, 2); }
             );
         }
     });
+}
+
+/// WP-220 fix round 4 (design 220r2 §1, §7; the brief's ruling 6): the Kiln property the
+/// later C-linkage package needs, pinned at this Kiln pin. Two `extern "C"` declarations
+/// of one function in two namespaces declare one entity ([dcl.link]/6: "Two declarations
+/// for a function with C language linkage with the same function name ... that appear
+/// in different namespace scopes refer to the same function"): Kiln joins them in one
+/// redeclaration chain, and each declaration keeps its own semantic context (`a`, `b`:
+/// the namespace the walk would climb per declaration). The written references
+/// `a::f` and `b::f` both name that entity.
+#[test]
+fn c_linkage_function_in_two_namespaces_is_one_chain() {
+    let src = "\
+namespace a { extern \"C\" int f(double); }
+namespace b { extern \"C\" int f(double); }
+int u() { return a::f(1.5) + b::f(2.5); }
+";
+    with_unit("c-linkage-two-ns", src, |u| {
+        let ast = u.ast();
+        let da = decl_at(u, at(src, "namespace a { extern \"C\" int f", "f").0);
+        let db = decl_at(u, at(src, "namespace b { extern \"C\" int f", "f").0);
+        assert_ne!(da, db, "two declarations");
+        assert_eq!(ast.first(da), ast.first(db), "one entity");
+        let chain: Vec<DeclId> = ast.redecls_of(da).collect();
+        assert!(chain.contains(&da) && chain.contains(&db), "one chain: {chain:?}");
+        assert_eq!(chain.len(), 2, "{chain:?}");
+        // Each declaration's semantic context: its own namespace (through the
+        // linkage specification).
+        let ns = |d: DeclId| {
+            let mut c = ast.decls.get(d).ctx();
+            while let Some(x) = c {
+                if ast.decls.get(x).kind() == DeclKind::Namespace {
+                    return Some(x);
+                }
+                c = ast.decls.get(x).ctx();
+            }
+            None
+        };
+        let (na, nb) = (ns(da).expect("a"), ns(db).expect("b"));
+        assert_ne!(ast.first(na), ast.first(nb), "the two namespaces differ");
+        assert_eq!(decl_at(u, at(src, "namespace a {", "a").0), na);
+        assert_eq!(decl_at(u, at(src, "namespace b {", "b").0), nb);
+        // Both qualified uses name the one entity.
+        let fa = refs_of(u, Role::Expr)
+            .into_iter()
+            .filter(|(r, _)| [at(src, "a::f(1.5", "f"), at(src, "b::f(2.5", "f")].contains(r))
+            .map(|(_, d)| ast.first(d))
+            .collect::<Vec<_>>();
+        assert_eq!(fa, [ast.first(da), ast.first(da)], "both uses");
+    });
+}
+
+/// Review 220e Q4 / N2 (ruling 6's variants): whether two declarations of `f` are one
+/// redeclaration chain. clang 19 `nm` is the proof: one symbol `U f` where they are one
+/// C-linkage function, `_ZN1b1fEd` for the block-scope declaration with no linkage
+/// specification (C++ linkage, a member of `b`, [dcl.link]/7 does not apply).
+fn assert_one_chain(name: &str, src: &str, first: &str, second: &str, same: bool) {
+    let (s, first, second) = (src.to_owned(), first.to_owned(), second.to_owned());
+    with_unit(name, src, move |u| {
+        let ast = u.ast();
+        let da = decl_at(u, at(&s, &first, "f").0);
+        let db = decl_at(u, at(&s, &second, "f").0);
+        assert_ne!(da, db, "two declarations");
+        let chain: Vec<DeclId> = ast.redecls_of(da).collect();
+        assert_eq!(ast.first(da) == ast.first(db), same, "{first} / {second}: chain {chain:?}");
+    });
+}
+
+/// Review 220e Q4: the parameter names differ (`x`, `y`): still one function (clang 19:
+/// `U f`). A block-scope `extern` with no linkage specification is another entity,
+/// `b::f` (clang 19: `_ZN1b1fEd`).
+#[test]
+fn c_linkage_chain_variants() {
+    assert_one_chain(
+        "c-linkage-names",
+        "namespace a { extern \"C\" int f(double x); }\nnamespace b { extern \"C\" int f(double y); }\nint u() { return a::f(1.5) + b::f(2.5); }\n",
+        "namespace a { extern \"C\" int f",
+        "namespace b { extern \"C\" int f",
+        true,
+    );
+    assert_one_chain(
+        "c-linkage-block-cxx",
+        "namespace a { extern \"C\" int f(double); }\nnamespace b { inline int g() { extern int f(double); return f(1.0); } }\nint u() { return a::f(1.5) + b::g(); }\n",
+        "namespace a { extern \"C\" int f",
+        "{ extern int f",
+        false,
+    );
+}
+
+/// Review 220e N2 (fixed by Kiln WP-3923, pin 7445c40de): a block-scope
+/// `extern int f(double);` lexically inside `extern "C" {}` has C language linkage
+/// ([dcl.link]/7: a linkage specification applies to the block-scope declaration within
+/// it) and chains with `a::f` (clang 19 `nm`: one symbol, `U f`).
+#[test]
+fn c_linkage_block_scope_extern_in_a_linkage_specification_is_one_chain() {
+    assert_one_chain(
+        "c-linkage-block",
+        "namespace a { extern \"C\" int f(double); }\nextern \"C\" { namespace b { inline int g() { extern int f(double); return f(1.0); } } }\nint u() { return a::f(1.5) + b::g(); }\n",
+        "namespace a { extern \"C\" int f",
+        "{ extern int f",
+        true,
+    );
+}
+
+/// Helper for WP-233 FR1 row 74 (`Kiln WP-3996`): returns `(file_name, implicit, linkage)`
+/// of `ast.first(d)` for every explicit-specialization declaration in `a.cpp` matching
+/// `kind` and `name`.
+fn explicit_spec_first_info(
+    h_src: &str,
+    a_src: &str,
+    kind: DeclKind,
+    name: &str,
+) -> Vec<(String, bool, slip_kiln::kiln::ast::linkage::Linkage)> {
+    use slip_kiln::kiln::ast::decl::DeclFlags;
+    use slip_kiln::kiln::ast::templates::SpecKind;
+    let files = [("h.h", h_src), ("a.cpp", a_src)];
+    let snippet =
+        slip_kiln::snippet::Snippet { files: &files, main: "a.cpp", include: &[""], std: "c++20" };
+    slip_kiln::snippet::parse(&snippet, |p| {
+        assert_eq!(p.errors, 0, "parse errors: {}", p.diagnostics);
+        let ast = p.ast;
+        let sm = p.sm;
+        let mut out = Vec::new();
+        for d in ast.decls.ids() {
+            let node = ast.decls.get(d);
+            if node.kind() != kind {
+                continue;
+            }
+            let Some((_, si)) = ast.spec_info(d) else { continue };
+            if si.kind != SpecKind::ExplicitSpecialization {
+                continue;
+            }
+            let sym_ok = match ast.names.view(node.name()) {
+                DeclNameView::Identifier(sym) => ast.symbols().as_str(sym) == name,
+                _ => false,
+            };
+            if !sym_ok {
+                continue;
+            }
+            // Only the written specialization in `a.cpp`.
+            let d_file = sm
+                .offset_of(sm.expansion_loc(node.loc()))
+                .map(|(f, _)| sm.file_name(f).to_owned())
+                .unwrap_or_default();
+            if !d_file.ends_with("a.cpp") {
+                continue;
+            }
+            let first = ast.first(d);
+            let f_node = ast.decls.get(first);
+            let first_file = sm
+                .offset_of(sm.expansion_loc(f_node.loc()))
+                .map(|(f, _)| sm.file_name(f).to_owned())
+                .unwrap_or_default();
+            out.push((first_file, f_node.has(DeclFlags::IMPLICIT), ast.linkage(d)));
+        }
+        if out.is_empty() {
+            let mut dump = Vec::new();
+            for d in ast.decls.ids() {
+                if let Some((_, si)) = ast.spec_info(d) {
+                    let n = ast.decls.get(d);
+                    let df = sm
+                        .offset_of(sm.expansion_loc(n.loc()))
+                        .map(|(f, _)| sm.file_name(f).to_owned())
+                        .unwrap_or_default();
+                    dump.push(format!(
+                        "{d:?} kind={:?} spec={:?} name={:?} file={df}",
+                        n.kind(),
+                        si.kind,
+                        ast.names.view(n.name())
+                    ));
+                }
+            }
+            panic!("no match for kind={kind:?} name={name}; specs={dump:?}");
+        }
+        out
+    })
+    .expect("snippet parses")
+}
+
+/// PR #83 FR1 item 1 (ledger row 74, Kiln WP-3996): an explicit function template
+/// specialization written in `a.cpp` (for both a TU-local `(anonymous namespace)::X`
+/// argument and a public `struct Y` argument) must have `ast.first(spec)` in `a.cpp`
+/// (its written declaration as chain head, or any synthesized earlier decl marked
+/// `IMPLICIT`). At Kiln `7445c40de`, `ast.first(spec)` is a synthesized non-`IMPLICIT`
+/// `FunctionDecl` at the primary template's location in `h.h`.
+#[test]
+#[ignore = "Kiln WP-3996: explicit function specialization ast.first is a synthesized non-IMPLICIT decl at primary template loc (h.h instead of a.cpp)"]
+fn wp233_row74_explicit_fn_spec_first_decl_is_in_written_file() {
+    let h = "namespace legacy { template <class T> int f(T) { return 0; } }\n";
+    for (tag, a) in [
+        (
+            "fn_spec_tu_local",
+            "#include \"h.h\"\nnamespace { struct X {}; }\ntemplate <> int legacy::f<X>(X) { return 10; }\nint ca() { return legacy::f(X{}); }\n",
+        ),
+        (
+            "fn_spec_public",
+            "#include \"h.h\"\nstruct Y {};\ntemplate <> int legacy::f<Y>(Y) { return 10; }\nint ca() { return legacy::f(Y{}); }\n",
+        ),
+    ] {
+        let info = explicit_spec_first_info(h, a, DeclKind::Function, "f");
+        assert_eq!(info.len(), 1, "{tag}: expected 1 written explicit spec in a.cpp: {info:?}");
+        let (ref first_file, first_implicit, _) = info[0];
+        assert!(
+            first_file.ends_with("a.cpp") || first_implicit,
+            "{tag}: expected ast.first(spec) in a.cpp (or IMPLICIT), got {info:?}"
+        );
+    }
+}
+
+/// PR #83 FR1 item 1 variant controls (ledger row 74, Kiln WP-3899 vs WP-3996):
+/// - Class template explicit specialization (`legacy::C<X>`) and variable template
+///   explicit specialization (`legacy::v<X>`) on a TU-local type already have
+///   `ast.first(spec)` in `a.cpp` and `Linkage::Internal` at `7445c40de` (WP-3899).
+/// - Function template explicit specializations (`legacy::f<X>` and `legacy::f<Y>`)
+///   have the right linkage (`Internal` for `X`, `External` for `Y`; WP-3899) while
+///   `ast.first(spec)` currently sits non-`IMPLICIT` at `h.h` (Kiln WP-3996; flips
+///   when WP-3996 lands, at which point un-ignore
+///   `wp233_row74_explicit_fn_spec_first_decl_is_in_written_file`).
+#[test]
+fn wp233_row74_explicit_spec_first_decl_controls() {
+    use slip_kiln::kiln::ast::linkage::Linkage;
+    let h = "namespace legacy {\n\
+             template <class T> int f(T) { return 0; }\n\
+             template <class T> struct C {};\n\
+             template <class T> int v = 0;\n\
+             }\n";
+    let a_cls = "#include \"h.h\"\nnamespace { struct X {}; }\n\
+                 template <> struct legacy::C<X> { int v; };\n\
+                 int ca() { return legacy::C<X>{}.v; }\n";
+    let cls_info = explicit_spec_first_info(h, a_cls, DeclKind::CXXRecord, "C");
+    assert_eq!(cls_info.len(), 1, "class_spec: {cls_info:?}");
+    assert!(cls_info[0].0.ends_with("a.cpp"), "class_spec first in a.cpp: {cls_info:?}");
+    assert_eq!(cls_info[0].2, Linkage::Internal, "class_spec linkage (WP-3899): {cls_info:?}");
+
+    let a_var = "#include \"h.h\"\nnamespace { struct X {}; }\n\
+                 template <> int legacy::v<X> = 10;\n\
+                 int ca() { return legacy::v<X>; }\n";
+    let var_info = explicit_spec_first_info(h, a_var, DeclKind::Var, "v");
+    assert_eq!(var_info.len(), 1, "var_spec: {var_info:?}");
+    assert!(var_info[0].0.ends_with("a.cpp"), "var_spec first in a.cpp: {var_info:?}");
+    assert_eq!(var_info[0].2, Linkage::Internal, "var_spec linkage (WP-3899): {var_info:?}");
+
+    // Pin the WP-3996 behavior on function template explicit specializations (TU-local
+    // and public) so WP-3996's landing flips this pin immediately.
+    let a_fn_local = "#include \"h.h\"\nnamespace { struct X {}; }\n\
+                      template <> int legacy::f<X>(X) { return 10; }\n\
+                      int ca() { return legacy::f(X{}); }\n";
+    let fn_local = explicit_spec_first_info(h, a_fn_local, DeclKind::Function, "f");
+    assert_eq!(fn_local.len(), 1, "fn_spec_local: {fn_local:?}");
+    assert!(fn_local[0].0.ends_with("h.h") && !fn_local[0].1, "WP-3996 pin: {fn_local:?}");
+    assert_eq!(fn_local[0].2, Linkage::Internal, "fn_spec_local linkage (WP-3899): {fn_local:?}");
+
+    let a_fn_pub = "#include \"h.h\"\nstruct Y {};\n\
+                    template <> int legacy::f<Y>(Y) { return 10; }\n\
+                    int ca() { return legacy::f(Y{}); }\n";
+    let fn_pub = explicit_spec_first_info(h, a_fn_pub, DeclKind::Function, "f");
+    assert_eq!(fn_pub.len(), 1, "fn_spec_pub: {fn_pub:?}");
+    assert!(fn_pub[0].0.ends_with("h.h") && !fn_pub[0].1, "WP-3996 pin (public): {fn_pub:?}");
+    assert_eq!(fn_pub[0].2, Linkage::External, "fn_spec_pub linkage: {fn_pub:?}");
 }

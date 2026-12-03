@@ -608,6 +608,20 @@ pub(crate) fn unmarked_invalid(ast: &Ast) -> u64 {
     n
 }
 
+/// True when the AST holds an erroneous expression: one whose dependence
+/// carries `ExprDeps::ERROR`, or a `RecoveryExpr` (`spec/digest.md` §10).
+/// With [`unmarked_invalid`], this is what makes a TU an error TU for trees
+/// (§15.1): every flat `Cause::Error` comes from an invalid declaration, an
+/// erroneous expression or a type that holds an error, and Kiln forms the
+/// last only under one of the first two.
+pub(crate) fn holds_error_expr(ast: &Ast) -> bool {
+    use slip_kiln::kiln::ast::expr::{ExprDeps, ExprKind};
+    (1..=ast.exprs.len()).any(|i| {
+        let n = ast.exprs.get(slip_kiln::kiln::ast::ExprId::new(i as u32));
+        n.deps().contains(ExprDeps::ERROR) || n.kind() == ExprKind::RecoveryExpr
+    })
+}
+
 /// [`unit_class`] before the rule for entities without a location.
 fn class_of(w: &Walk<'_>, e: DeclId) -> Option<UnitClass> {
     let ast = w.ast;
@@ -1077,8 +1091,9 @@ pub(crate) fn defining_decl(w: &Walk<'_>, e: DeclId) -> Option<DeclId> {
 
 /// Whether the variable declaration `d` is a definition ([basic.def]/2),
 /// as Kiln's `Sema::is_var_definition` decides it
-/// (`kiln_sema/src/decl.rs:7582`): not a non-inline static data member
-/// declared in its class, not a block-scope `extern`, not an explicit
+/// (`kiln_sema/src/decl.rs:7825`, crate-private; ledger row 56): not a
+/// non-inline static data member declared in its class, not a
+/// block-scope `extern`, not an explicit
 /// specialisation of a static data member without an initialiser
 /// ([temp.expl.spec]/14, `Ast::is_member_spec_declaration`), and either
 /// initialised or not `extern` (a braceless linkage specification makes
@@ -1750,6 +1765,7 @@ impl Walk<'_> {
             Some(_) | None => (e, false),
         };
         if ast.decls.redecl(start).is_none() {
+            self.count_work(1);
             return SmallDecls::one(e);
         }
         let mut out = SmallDecls::new();
@@ -1772,6 +1788,7 @@ impl Walk<'_> {
         if out.is_empty() {
             out.push(e);
         }
+        self.count_work(out.len() as u64);
         out
     }
 
@@ -2184,6 +2201,7 @@ mod tests {
                     read_only: crate::ReadOnly::NO_FILE,
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: crate::Detail::All,
                     names: true,
                     rule_use: false,
@@ -2323,6 +2341,7 @@ mod tests {
                                 read_only: crate::ReadOnly::NO_FILE,
                                 existing: &[],
                                 existing_local: &[],
+                                existing_openings: &[],
                                 detail: crate::Detail::All,
                                 names: true,
                                 rule_use: false,
@@ -2724,6 +2743,7 @@ CB<lib::X> cb;
                                 read_only: crate::ReadOnly::NO_FILE,
                                 existing: &[],
                                 existing_local: &[],
+                                existing_openings: &[],
                                 detail: crate::Detail::All,
                                 names: true,
                                 rule_use: false,
@@ -3091,6 +3111,7 @@ CB<lib::X> cb;
                                         read_only: crate::ReadOnly::NO_FILE,
                                         existing: &[],
                                         existing_local: &[],
+                                        existing_openings: &[],
                                         detail: crate::Detail::All,
                                         names: true,
                                         rule_use: false,

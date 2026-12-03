@@ -1,0 +1,14 @@
+## 2. stay set
+S1 dependency: 1
+S2 declared_only: 1
+S3 policy: 1
+S4 adl: pending M4-R2
+S5 collision: pending WP-196
+S6 pin: 0
+S7 primary: 1
+list S2:
+  legacy::never_def()
+list S4: pending M4-R2
+list S5: pending WP-196
+list S7:
+  legacy::Box

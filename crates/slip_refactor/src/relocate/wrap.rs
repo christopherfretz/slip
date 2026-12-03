@@ -32,7 +32,7 @@ use slip_kiln::kiln::pp::{CondIx, CondKind, CondOutcome, DefSource, IncContext, 
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::openings::{WRITTEN_INLINE_QUERY, WrittenInline, written_inline};
 use slip_kiln::ranges;
-use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
+use slip_kiln::sites::{Located, Sites};
 use slip_model::edits::{
     GroupMember, InsertClaim, InsertStance, KeyId, MacroSite, Piece, Place, Reason, Side,
     TokenRange, tiers,
@@ -46,17 +46,18 @@ use slip_model::transform::Ownership;
 use slip_model::{Digest, FileRef};
 
 use super::blocks::{
-    MigrateClaimBuilder, collect_block_movers, invocation_macro_site, invocation_range,
-    opening_anchor, opening_file_span, opening_forbids_multi_component_tail, opening_start,
-    owned_macro_body_token, rule_new_tail,
+    MigrateClaimBuilder, PendingRootRename, build_root_segments, collect_block_movers,
+    invocation_macro_site, invocation_range, is_empty_root_in_unit, opening_anchor,
+    opening_file_span, opening_start, owned_macro_body_token, rule_new_tail,
 };
 use super::opening::{
     HeaderTok, OpeningWriter, header_bytes_plain, header_has_directive, name_copy_range,
     opening_writer, owned_macro_header,
 };
+use super::requalify::Side as WorldSide;
 use super::{
-    FileCache, FriendTies, MultiRead, NsCache, friend_ties, is_synthetic_or_invalid,
-    namespace_scope_unit, unit_key,
+    FileCache, FriendTies, NsCache, friend_ties, is_synthetic_or_invalid, namespace_scope_unit,
+    unit_key,
 };
 
 /// M4 insertion rank for a wrap's closing half (after the stayer run, closing
@@ -1136,6 +1137,26 @@ pub fn plan_wrap(
         }
     }
 
+    // Placement admissibility at each insertion point (Design 195-Ka §2.4, §6;
+    // WP-194 FR6). Blocked on moving the workspace Kiln pin to `>= 572883569`;
+    // `check_placement_admissible` is wired directly here with zero emulation.
+    for (levels, at, tok) in [(lead_levels, lead_at, lead_tok), (trail_levels, trail_at, trail_tok)]
+    {
+        if levels > 0
+            && let Some((reason, cause)) = check_placement_admissible(unit, file, at)
+        {
+            return Ok(WrapPlan::Refuse {
+                file,
+                lo: tok.lo,
+                hi: tok.hi,
+                reason,
+                tiers: tiers::T0,
+                macro_site: None,
+                cause: Some(cause),
+            });
+        }
+    }
+
     let mut subjects = target.subjects.clone();
     subjects.sort();
     subjects.dedup();
@@ -1180,6 +1201,20 @@ pub fn plan_wrap(
     };
 
     Ok(WrapPlan::Wrap { leading, trailing, m4_keeps_root_header: lead_levels == 0 })
+}
+
+/// Hook for Kiln's `placement_admissible` query (Design 195-Ka §2.4, §6; WP-194 FR6).
+///
+/// Blocked on moving the workspace Kiln pin to `>= 572883569` (currently pinned at
+/// `ad39b2f43`, which predates `placement_admissible`). Do NOT emulate this query in
+/// Slip; call Kiln's `placement_admissible` directly here once the pin move lands.
+#[inline]
+fn check_placement_admissible(
+    _unit: &Unit<'_>,
+    _file: FileId,
+    _at: u64,
+) -> Option<(Reason, &'static str)> {
+    None
 }
 
 /// Entry point for `08` §4.9 `reopen(member, namespace_name)`: builds the opening
@@ -1364,7 +1399,8 @@ struct OpeningRec {
 }
 
 /// One claim `plan_wraps` has decided for a root opening's block, held until
-/// every opening under that root is planned (WP-194 fix round 1, ruling 3).
+/// every opening under that root is planned (WP-194 fix round 1, ruling 3;
+/// WP-194 FR6 RA).
 enum Staged {
     /// A `refuse` claim pinning `pins` (never empty), each with its display.
     Refuse {
@@ -1378,8 +1414,15 @@ enum Staged {
         /// A `kiln/...` cause written as the claim's note.
         cause: Option<&'static str>,
     },
-    /// A planned wrap and the displays of the stayers it serves.
-    Wrap { leading: Option<WrapHalf>, trailing: Option<WrapHalf>, subjects: Vec<(Digest, String)> },
+    /// A planned wrap, the displays of the stayers it serves, and the `[seg_lo, seg_hi)`
+    /// byte range in the root opening's body that the wrap places on `Side::S`.
+    Wrap {
+        leading: Option<WrapHalf>,
+        trailing: Option<WrapHalf>,
+        subjects: Vec<(Digest, String)>,
+        seg_lo: u64,
+        seg_hi: u64,
+    },
 }
 
 /// The staged claims of one root opening's block.
@@ -1388,6 +1431,9 @@ struct RootStage {
     ops: Vec<Staged>,
     /// Runs planned (wrapped or refused) in the block.
     runs: u64,
+    /// `true` iff any refusal (pass 2a, 2b, or 2c, including skipped-group
+    /// member basis refusals) fired in this root's subtree.
+    has_refusal: bool,
 }
 
 /// Plans all M4-M1b stayer wraps, member-level §5.3 refusals (`mixed_expansion`,
@@ -1396,10 +1442,9 @@ struct RootStage {
 /// (`inline_reopening`, `inline_mismatch`) for `unit` under `basis`, appending
 /// to `builder`.
 ///
-/// Whether a root is renamed and kept whole is the basis's decision alone (WP-194
-/// fix round 2, ruling 3): a refusal in a block with no mover in this unit pins
-/// the root's movers over every observer (per-file extension kind 41), or the
-/// renaming macro's (root extension kind 40).
+/// For atomic root-rename/wrap commit (RA) and one-writer
+/// [`MigrateClaimBuilder::segments`], call [`super::blocks::plan_blocks_and_wraps`]
+/// or [`super::blocks::plan_unit`].
 ///
 /// # Errors
 ///
@@ -1407,7 +1452,7 @@ struct RootStage {
 /// a basis part fails to load, a claim references an unknown file, or a refusal
 /// would pin nothing although the basis says the block is mixed (an
 /// inconsistent basis).
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)]
 pub fn plan_wraps<L: BasisPartLoader>(
     unit: &Unit<'_>,
     rule: &MigrateRule,
@@ -1416,6 +1461,52 @@ pub fn plan_wraps<L: BasisPartLoader>(
     basis: &mut BasisLookup<'_, L>,
     files: &dyn Fn(FileId) -> Option<FileRef>,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    builder: &mut MigrateClaimBuilder,
+) -> Result<(), String> {
+    plan_wraps_inner(unit, rule, ownership, keys, basis, files, subject_path, None, builder)
+}
+
+/// Coordinated M4-M1b wrap writer paired with `plan_blocks_inner` inside
+/// [`super::blocks::plan_blocks_and_wraps`]: enforces Rename-Atomic (RA) and
+/// records [`super::blocks::RootSegments`] directly from the emitted wraps.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn plan_wraps_with_pending<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    keys: &mut Keys<'_>,
+    basis: &mut BasisLookup<'_, L>,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    pending_roots: &mut BTreeMap<DeclId, PendingRootRename>,
+    builder: &mut MigrateClaimBuilder,
+) -> Result<(), String> {
+    plan_wraps_inner(
+        unit,
+        rule,
+        ownership,
+        keys,
+        basis,
+        files,
+        subject_path,
+        Some(pending_roots),
+        builder,
+    )
+}
+
+/// Staged wrap tuple held until RA commits a root opening atomically.
+type StagedWrap = (Option<WrapHalf>, Option<WrapHalf>, Vec<(Digest, String)>, u64, u64);
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn plan_wraps_inner<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    keys: &mut Keys<'_>,
+    basis: &mut BasisLookup<'_, L>,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    mut pending_roots: Option<&mut BTreeMap<DeclId, PendingRootRename>>,
     builder: &mut MigrateClaimBuilder,
 ) -> Result<(), String> {
     rule.validate().map_err(|e| format!("invalid migrate rule: {e}"))?;
@@ -1460,7 +1551,6 @@ pub fn plan_wraps<L: BasisPartLoader>(
     let mut inline_checked_anchors: BTreeSet<(FileId, u64, Reason)> = BTreeSet::new();
     // Every opening under `rule.from`, by namespace (`ast.first`), for 1c.
     let mut openings_of: BTreeMap<DeclId, Vec<DeclId>> = BTreeMap::new();
-    let multi_read = MultiRead::of(unit);
 
     for d in ast.decls.ids() {
         if ast.decls.get(d).kind() != DeclKind::Namespace || is_synthetic_or_invalid(ast, d) {
@@ -1482,9 +1572,12 @@ pub fn plan_wraps<L: BasisPartLoader>(
         };
         let close_offset = opening_file_span(sm, ext.full).map(|(_, _, hi)| hi);
 
-        // 1a. Inline checks (`09` §5.3: `inline_reopening` and `inline_mismatch`).
+        // 1a. Inline checks (`09` §5.3: `inline_reopening` and `inline_mismatch`) for
+        // nested openings (`!rel_path.is_empty()`). Root openings (`rel_path.is_empty()`)
+        // are checked by `plan_blocks` (K1 `inline_unknown`, WB1 `inline_mismatch`) and
+        // the fold's K3 reading guard (`include_split`).
         if let Some(canon) = ns_cache.canonical_path(ast, d)
-            && canon.len() >= rule.from.len()
+            && canon.len() > rule.from.len()
         {
             let rel_path = &canon[rule.from.len()..];
             let first = ast.first(d);
@@ -1520,26 +1613,40 @@ pub fn plan_wraps<L: BasisPartLoader>(
                 // whose movers another observer parses), pinning its root's movers,
                 // over every observer when this unit parses none; never skipped on
                 // this unit's parse alone.
-                let mut movers =
-                    collect_block_movers(ast, sm, d, keys, &mut file_cache, &ties, basis)?;
-                let mut lands_acme = !movers.is_empty();
-                if movers.is_empty() {
-                    let land =
-                        opening_landing(ast, sm, rule, d, &mut ns_cache, &mut file_cache, basis)?;
-                    if land.acme {
-                        lands_acme = true;
+                // Re-check f P2-1 (`FIXP1`): even when this unit has local movers,
+                // take the union with `basis_root_movers` so multi-observer inline
+                // refusals cure in ONE round (matching `moverless_opening_pins` & 1c).
+                let land =
+                    opening_landing(ast, sm, rule, d, &mut ns_cache, &mut file_cache, basis)?;
+                if land.acme {
+                    let mut movers = collect_block_movers(
+                        ast,
+                        sm,
+                        d,
+                        keys,
+                        &mut file_cache,
+                        &mut ns_cache,
+                        rule,
+                        &ties,
+                        basis,
+                    )?;
+                    if movers.is_empty() {
                         movers = moverless_opening_pins(
                             ast,
                             sm,
                             &land,
                             keys,
                             &mut file_cache,
+                            &mut ns_cache,
+                            rule,
                             &ties,
                             basis,
                         )?;
+                    } else if let Some((path, off)) = land.root_at.as_ref() {
+                        for k in basis_root_movers(basis, path, *off)? {
+                            movers.entry(k).or_insert_with(|| format!("{k}"));
+                        }
                     }
-                }
-                if lands_acme {
                     for (&k, disp) in &movers {
                         builder.ensure_subject(k, disp.clone());
                     }
@@ -1548,6 +1655,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
                         opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
                     let dest_disagrees = (from_is_inline && dest_has_non_inline)
                         || (!from_is_inline && dest_has_inline);
+                    let mut emitted = false;
                     for (on, reason) in [
                         (is_mismatch, Reason::InlineMismatch),
                         (is_reopening, Reason::InlineReopening),
@@ -1592,6 +1700,14 @@ pub fn plan_wraps<L: BasisPartLoader>(
                             builder.note_last_claim(unknown_inline_note(q));
                         }
                         refused += 1;
+                        emitted = true;
+                    }
+                    if emitted
+                        && let Some(root_decl) = land.root
+                        && let Some(pr) = pending_roots.as_deref_mut()
+                        && let Some(p) = pr.get_mut(&root_decl)
+                    {
+                        p.refused = true;
                     }
                 }
             }
@@ -1620,23 +1736,14 @@ pub fn plan_wraps<L: BasisPartLoader>(
             .and_then(|(df, dlo, dhi)| file_cache.path(df).map(|p| (p.to_vec(), dlo, dhi)));
         // A root some token of which a macro outside the owned files writes is not
         // renamed: `plan_blocks` refuses it `macro_body` (WP-194 fix round 1, ruling 1).
-        // Nor is one in a file this unit reads more than once, or written by a macro
-        // defined in one: `plan_blocks` refuses it `include_split` (fix round 5,
-        // ruling 2).
-        let root_can_rename = if !is_root
-            || writer == OpeningWriter::OtherMacro
-            || multi_read.contains(open_file)
-            || owned_def_at.is_some_and(|(df, _, _)| multi_read.contains(df))
-            || (new_tail.len() > 1
-                && opening_forbids_multi_component_tail(ast, sm, d, ext.body, open_file, s_open))
-        {
+        // Under WP-193 K3 I-b, a macro-body-named opening is also refused `macro_body`.
+        let root_can_rename = if !is_root || writer == OpeningWriter::OtherMacro {
             false
         } else {
-            match sites.name_token(ext.name, old_ident) {
-                Located::At { tier: tiers::T0, macro_site: None, .. } => true,
-                Located::Refused { reason: SiteReason::MacroBody, .. } => owned_macro_def.is_some(),
-                _ => false,
-            }
+            matches!(
+                sites.name_token(ext.name, old_ident),
+                Located::At { tier: tiers::T0, macro_site: None, .. }
+            )
         };
 
         let key = (open_file, s_open);
@@ -1704,6 +1811,11 @@ pub fn plan_wraps<L: BasisPartLoader>(
         if !entity_inline {
             continue;
         }
+        // Root inline namespaces are already checked by `plan_blocks` (K1 `inline_unknown`),
+        // so pass 1c checks only nested inline namespaces under `rule.from`.
+        if openings.first().is_some_and(|&d| ns_cache.path_with_anon(ast, d) == rule.from) {
+            continue;
+        }
         let mut base: Vec<bool> = Vec::with_capacity(openings.len());
         let mut unknown: Vec<usize> = Vec::new();
         for (i, &d) in openings.iter().enumerate() {
@@ -1743,7 +1855,17 @@ pub fn plan_wraps<L: BasisPartLoader>(
             // (MF-E1): the cure is global, so the pins are always this unit's movers
             // with the root's movers over every observer (kind 41), never one
             // observer's alone.
-            let mut movers = collect_block_movers(ast, sm, d, keys, &mut file_cache, &ties, basis)?;
+            let mut movers = collect_block_movers(
+                ast,
+                sm,
+                d,
+                keys,
+                &mut file_cache,
+                &mut ns_cache,
+                rule,
+                &ties,
+                basis,
+            )?;
             if movers.is_empty() {
                 movers = moverless_opening_pins(
                     ast,
@@ -1751,6 +1873,8 @@ pub fn plan_wraps<L: BasisPartLoader>(
                     &lands[i],
                     keys,
                     &mut file_cache,
+                    &mut ns_cache,
+                    rule,
                     &ties,
                     basis,
                 )?;
@@ -1758,6 +1882,12 @@ pub fn plan_wraps<L: BasisPartLoader>(
                 for k in basis_root_movers(basis, path, *off)? {
                     movers.entry(k).or_insert_with(|| format!("{k}"));
                 }
+            }
+            if let Some(root_decl) = lands[i].root
+                && let Some(pr) = pending_roots.as_deref_mut()
+                && let Some(p) = pr.get_mut(&root_decl)
+            {
+                p.refused = true;
             }
             if movers.is_empty() {
                 // The basis lists no mover of the root over every observer, so no
@@ -1800,11 +1930,6 @@ pub fn plan_wraps<L: BasisPartLoader>(
         }
     }
 
-    if openings_by_key.is_empty() {
-        record_m1b_counters(builder, 0, 0, 0, 0, refused);
-        return Ok(());
-    }
-
     // Group openings by `FileId` (already ascending by `open_offset`).
     let mut by_file: BTreeMap<FileId, Vec<OpeningRec>> = BTreeMap::new();
     for ((fid, _), rec) in openings_by_key {
@@ -1814,6 +1939,10 @@ pub fn plan_wraps<L: BasisPartLoader>(
     // Pre-bucket `#include` spans per owned file so we can identify include runs
     // and include-split member refusals in O(log I).
     let include_spans_by_file = bucket_include_spans(unit, &by_file);
+
+    // Staged wrap/refusal claims keyed by root opening `DeclId`, committed
+    // atomically with `pending_roots` (RA) after Pass 2 finishes.
+    let mut stages_by_root: BTreeMap<DeclId, RootStage> = BTreeMap::new();
 
     // Pass 2: per file, build enclosing chains and plan wraps / member refusals.
     for (file, recs) in by_file {
@@ -1843,9 +1972,6 @@ pub fn plan_wraps<L: BasisPartLoader>(
             decisions.push(dec);
         }
 
-        // Claims staged per root opening (index into `recs`), written below.
-        let mut stages: BTreeMap<usize, RootStage> = BTreeMap::new();
-
         for i in 0..n {
             let rec = &recs[i];
             let Some(decision) = &decisions[i] else {
@@ -1872,15 +1998,24 @@ pub fn plan_wraps<L: BasisPartLoader>(
             chain_indices.reverse();
             let root_idx = chain_indices[0];
             let root_rec = &recs[root_idx];
+            let Some(root_decl) = root_rec.chain_op.root_name_decl else {
+                continue;
+            };
             let root_decision = decisions[root_idx].as_ref();
 
-            // If the root opening cannot be renamed (read-only macro / crossing / W2)
-            // or has a block-level refusal, `plan_blocks` did not rename it; do not
-            // emit wraps inside an unrenamed root opening.
-            if !root_rec.root_can_rename
-                || root_decision.is_some_and(|rd| {
-                    rd.refusals.iter().any(|r| r.lo == root_rec.chain_op.open_offset)
-                })
+            // When coordinated with `plan_blocks` (`pending_roots.is_some()`), ONLY plan
+            // wraps/member-refusals inside roots that `plan_blocks` staged for rename
+            // (or M4-first keep). Standalone `plan_wraps` falls back to `root_can_rename`.
+            let root_is_pending = match pending_roots.as_deref() {
+                Some(pr) => pr.contains_key(&root_decl),
+                None => {
+                    root_rec.root_can_rename
+                        && !root_decision.is_some_and(|rd| {
+                            rd.refusals.iter().any(|r| r.lo == root_rec.chain_op.open_offset)
+                        })
+                }
+            };
+            if !root_is_pending
                 || decision.refusals.iter().any(|r| r.lo == rec.chain_op.open_offset)
             {
                 continue;
@@ -1898,19 +2033,38 @@ pub fn plan_wraps<L: BasisPartLoader>(
                     .is_some_and(|(df, dlo, dhi)| meta_basis.is_renaming_macro(df, *dlo, *dhi));
 
             if decision.disposition != BlockDisposition::Mixed && !whole_wrap_for_renaming_macro {
+                // SF-B2 (`spec/migrate.md` §9): a member-level basis refusal inside a
+                // non-Mixed block under a renamed root has no wrap path to plan it ->
+                // fail closed rather than silently dropping it.
+                if let Some(rf) =
+                    decision.refusals.iter().find(|r| r.lo != rec.chain_op.open_offset)
+                    && !builder.waive()
+                {
+                    return Err(super::blocks::unplanned_refusal(sm, file, &rec.file_path, rf));
+                }
                 continue;
             }
 
             let cond_map = cond_map_cache.get_or_insert_with(|| FileCondMap::build(unit, file));
             let text = sm.text(file);
-            let stage = stages.entry(root_idx).or_default();
+            let stage = stages_by_root.entry(root_decl).or_default();
 
             // 2a. Stage member-level basis refusals (`rf.lo > open_offset`, i.e., inside body).
+            // Under RA, ANY member-level basis refusal in the root's subtree (even one
+            // inside a conditional group skipped by this observer) marks the root refused
+            // so neither its rename nor any wrap in its subtree is emitted.
             let mut member_refused_spans: BTreeSet<(u64, u64)> = BTreeSet::new();
             for rf in &decision.refusals {
-                if rf.lo == rec.chain_op.open_offset || rf.pins.is_empty() {
+                if rf.lo == rec.chain_op.open_offset {
                     continue;
                 }
+                if rf.pins.is_empty() {
+                    if !builder.waive() {
+                        return Err(super::blocks::unplanned_refusal(sm, file, &rec.file_path, rf));
+                    }
+                    continue;
+                }
+                stage.has_refusal = true;
                 if cond_map.is_skipped(rf.lo, rf.hi) {
                     continue;
                 }
@@ -2027,6 +2181,8 @@ pub fn plan_wraps<L: BasisPartLoader>(
                                 fallback_movers,
                                 keys,
                                 &mut file_cache,
+                                &mut ns_cache,
+                                rule,
                                 &ties,
                                 basis,
                             )?;
@@ -2039,6 +2195,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
                         let (rf, rlo, rhi, rtier, rmacro) =
                             member_macro_refusal_anchor(unit, dm.full_span, file);
                         let reason = classify_member_macro_refusal(sm, dm.full_span);
+                        stage.has_refusal = true;
                         stage.ops.push(Staged::Refuse {
                             file: rf,
                             lo: rlo,
@@ -2106,7 +2263,15 @@ pub fn plan_wraps<L: BasisPartLoader>(
                     cond_map,
                 )? {
                     WrapPlan::Wrap { leading, trailing, .. } => {
-                        stage.ops.push(Staged::Wrap { leading, trailing, subjects });
+                        let seg_lo = leading.as_ref().map_or(root_rec.chain_op.body_lo, |h| h.at);
+                        let seg_hi = trailing.as_ref().map_or(root_rec.chain_op.body_hi, |h| h.at);
+                        stage.ops.push(Staged::Wrap {
+                            leading,
+                            trailing,
+                            subjects,
+                            seg_lo,
+                            seg_hi,
+                        });
                     }
                     WrapPlan::Refuse {
                         file: rf,
@@ -2128,6 +2293,8 @@ pub fn plan_wraps<L: BasisPartLoader>(
                                 fallback_movers,
                                 keys,
                                 &mut file_cache,
+                                &mut ns_cache,
+                                rule,
                                 &ties,
                                 basis,
                             )?;
@@ -2137,6 +2304,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
                         if pins.is_empty() {
                             return Err(no_pins_error(rec, lo));
                         }
+                        stage.has_refusal = true;
                         stage.ops.push(Staged::Refuse {
                             file: rf,
                             lo,
@@ -2151,60 +2319,162 @@ pub fn plan_wraps<L: BasisPartLoader>(
                 }
             }
         }
+    }
 
-        // Write each root's staged claims; a root kept whole writes only its
-        // refusals that pin something (none of its wraps).
-        for stage in stages.into_values() {
-            runs_planned += stage.runs;
-            for op in stage.ops {
-                match op {
-                    Staged::Refuse { file: rf, lo, hi, reason, pins, tier, macro_site, cause } => {
-                        let keys_of: Vec<Digest> = pins.iter().map(|(k, _)| *k).collect();
-                        for (k, disp) in pins {
-                            builder.ensure_subject(k, disp);
-                        }
-                        builder.push_refuse(
-                            rf,
-                            lo,
-                            hi,
-                            reason,
-                            keys_of.clone(),
-                            keys_of,
-                            tier,
-                            macro_site,
-                            files,
-                        )?;
-                        if let Some(q) = cause {
-                            builder.note_last_claim(opening_header_tokens_note(q));
-                        }
-                        refused += 1;
+    // RA atomic commit (Design 195-Ka §2.5, §6; WP-194 FR6):
+    // 1. Propagate any Pass 2 refusal into `pending_roots`, and emit every staged refusal.
+    // 2. For each root in `pending_roots`:
+    //    - If `pending.refused`: emit NO root rename, NO wraps, and NO `RootSegments`.
+    //    - Else: commit the root rename (or M4-first keep), ALL staged wraps for that root,
+    //      and the ONE writer's `RootSegments` computed directly from those emitted wraps.
+    let mut m1a_renamed = 0u64;
+    let mut m1a_kept = 0u64;
+    let mut wraps_by_root: BTreeMap<DeclId, Vec<StagedWrap>> = BTreeMap::new();
+
+    for (root_decl, stage) in stages_by_root {
+        runs_planned += stage.runs;
+        if stage.has_refusal
+            && let Some(pr) = pending_roots.as_deref_mut()
+            && let Some(p) = pr.get_mut(&root_decl)
+        {
+            p.refused = true;
+        }
+        let root_refused = stage.has_refusal
+            || pending_roots
+                .as_deref()
+                .and_then(|pr| pr.get(&root_decl))
+                .is_some_and(|p| p.refused);
+        for op in stage.ops {
+            match op {
+                Staged::Refuse { file: rf, lo, hi, reason, pins, tier, macro_site, cause } => {
+                    let keys_of: Vec<Digest> = pins.iter().map(|(k, _)| *k).collect();
+                    for (k, disp) in pins {
+                        builder.ensure_subject(k, disp);
                     }
-                    Staged::Wrap { leading, trailing, subjects } => {
-                        for (k, disp) in subjects {
-                            builder.ensure_subject(k, disp);
-                        }
-                        let mut group_members: Vec<GroupMember> = Vec::with_capacity(2);
-                        for half in [leading, trailing] {
-                            if let Some(h) = half {
-                                let idx = builder.push_insertion(
-                                    h.file,
-                                    h.into_insert_claim(),
-                                    None,
-                                    files,
-                                )?;
-                                group_members.push(GroupMember::Insert(idx));
-                                insertions_emitted += 1;
-                            } else {
-                                m4_omissions += 1;
-                            }
-                        }
-                        if !group_members.is_empty() {
-                            wraps_emitted += 1;
-                        }
-                        if group_members.len() == 2 {
-                            builder.push_insert_group(group_members);
+                    builder.push_refuse(
+                        rf,
+                        lo,
+                        hi,
+                        reason,
+                        keys_of.clone(),
+                        keys_of,
+                        tier,
+                        macro_site,
+                        files,
+                    )?;
+                    if let Some(q) = cause {
+                        builder.note_last_claim(opening_header_tokens_note(q));
+                    }
+                    refused += 1;
+                }
+                Staged::Wrap { leading, trailing, subjects, seg_lo, seg_hi } => {
+                    if !root_refused {
+                        wraps_by_root
+                            .entry(root_decl)
+                            .or_default()
+                            .push((leading, trailing, subjects, seg_lo, seg_hi));
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(pr) = pending_roots {
+        for (&root_decl, pending) in pr.iter() {
+            if pending.refused {
+                // RA: root rename, all subtree wraps, and segments are withheld together.
+                continue;
+            }
+            if pending.m4_keeps_root {
+                builder.push_keep(
+                    pending.name_file,
+                    pending.name_lo,
+                    pending.name_hi,
+                    tiers::T0,
+                    None,
+                    files,
+                )?;
+                m1a_kept += 1;
+            } else {
+                builder.push_replace(
+                    pending.name_file,
+                    pending.name_lo,
+                    pending.name_hi,
+                    pending.replacement_pieces.clone(),
+                    pending.mover_keys.clone(),
+                    tiers::T0,
+                    None,
+                    files,
+                )?;
+                m1a_renamed += 1;
+            }
+            let mut s_intervals: Vec<(u64, u64)> = Vec::new();
+            if let Some(wraps) = wraps_by_root.remove(&root_decl) {
+                for (leading, trailing, subjects, seg_lo, seg_hi) in wraps {
+                    for (k, disp) in subjects {
+                        builder.ensure_subject(k, disp);
+                    }
+                    let mut group_members: Vec<GroupMember> = Vec::with_capacity(2);
+                    for half in [leading, trailing] {
+                        if let Some(h) = half {
+                            let idx = builder.push_insertion(
+                                h.file,
+                                h.into_insert_claim(),
+                                None,
+                                files,
+                            )?;
+                            group_members.push(GroupMember::Insert(idx));
+                            insertions_emitted += 1;
+                        } else {
+                            m4_omissions += 1;
                         }
                     }
+                    if !group_members.is_empty() {
+                        wraps_emitted += 1;
+                    }
+                    if group_members.len() == 2 {
+                        builder.push_insert_group(group_members);
+                    }
+                    s_intervals.push((seg_lo, seg_hi));
+                }
+            }
+            let default_side = if pending.m4_keeps_root { WorldSide::S } else { WorldSide::M };
+            builder.set_root_segments(
+                root_decl,
+                build_root_segments(
+                    pending.open_file,
+                    pending.body_lo,
+                    pending.body_hi,
+                    &s_intervals,
+                    default_side,
+                ),
+            );
+        }
+        builder.add_counter("m4.m1a.renamed", m1a_renamed);
+        builder.add_counter("m4.m1a.kept", m1a_kept);
+    } else {
+        // Standalone `plan_wraps` (no `pending_roots`): commit non-refused wraps directly.
+        for wraps in wraps_by_root.into_values() {
+            for (leading, trailing, subjects, _, _) in wraps {
+                for (k, disp) in subjects {
+                    builder.ensure_subject(k, disp);
+                }
+                let mut group_members: Vec<GroupMember> = Vec::with_capacity(2);
+                for half in [leading, trailing] {
+                    if let Some(h) = half {
+                        let idx =
+                            builder.push_insertion(h.file, h.into_insert_claim(), None, files)?;
+                        group_members.push(GroupMember::Insert(idx));
+                        insertions_emitted += 1;
+                    } else {
+                        m4_omissions += 1;
+                    }
+                }
+                if !group_members.is_empty() {
+                    wraps_emitted += 1;
+                }
+                if group_members.len() == 2 {
+                    builder.push_insert_group(group_members);
                 }
             }
         }
@@ -2286,8 +2556,12 @@ fn opening_landing<L: BasisPartLoader>(
     let Some((rf, ro)) = opening_start(sm, rext.full) else { return Ok(stays) };
     let Some(rpath) = file_cache.path(rf).map(<[u8]>::to_vec) else { return Ok(stays) };
     let Some(rd) = basis.block_decision(&rpath, ro)? else { return Ok(stays) };
-    let renamed =
-        rd.disposition != BlockDisposition::AllStayers && !rd.refusals.iter().any(|r| r.lo == ro);
+    let empty_moverless = rd.disposition == BlockDisposition::AllMovers
+        && is_empty_root_in_unit(ast, root)
+        && basis_root_movers(basis, &rpath, ro)?.is_empty();
+    let renamed = !empty_moverless
+        && rd.disposition != BlockDisposition::AllStayers
+        && !rd.refusals.iter().any(|r| r.lo == ro);
     let root_at = Some((rpath, ro));
     if !renamed {
         return Ok(Landing { acme: false, legacy: true, root: Some(root), root_at });
@@ -2388,11 +2662,14 @@ fn moverless_opening_pins<L: BasisPartLoader>(
     land: &Landing,
     keys: &mut Keys<'_>,
     file_cache: &mut FileCache<'_>,
+    ns_cache: &mut NsCache<'_>,
+    rule: &MigrateRule,
     ties: &FriendTies,
     basis: &mut BasisLookup<'_, L>,
 ) -> Result<BTreeMap<Digest, String>, String> {
     let Some(root) = land.root else { return Ok(BTreeMap::new()) };
-    let mut movers = collect_block_movers(ast, sm, root, keys, file_cache, ties, basis)?;
+    let mut movers =
+        collect_block_movers(ast, sm, root, keys, file_cache, ns_cache, rule, ties, basis)?;
     if let Some((path, off)) = land.root_at.as_ref() {
         for k in basis_root_movers(basis, path, *off)? {
             movers.entry(k).or_insert_with(|| format!("{k}"));
@@ -2620,7 +2897,7 @@ fn next_line_after_directive(bytes: &[u8], after_last_tok: u64) -> Option<u64> {
     None
 }
 
-fn opening_body_bounds(
+pub(super) fn opening_body_bounds(
     sm: &SourceManager,
     file: FileId,
     body: Span,
@@ -2987,12 +3264,17 @@ fn block_refusal_pins<L: BasisPartLoader>(
     fallback_movers: &[Digest],
     keys: &mut Keys<'_>,
     file_cache: &mut FileCache<'_>,
+    ns_cache: &mut NsCache<'_>,
+    rule: &MigrateRule,
     ties: &FriendTies,
     basis: &mut BasisLookup<'_, L>,
 ) -> Result<Vec<(Digest, String)>, String> {
-    let mut movers = collect_block_movers(ast, sm, block_decl, keys, file_cache, ties, basis)?;
+    let mut movers =
+        collect_block_movers(ast, sm, block_decl, keys, file_cache, ns_cache, rule, ties, basis)?;
     if movers.is_empty() && block_decl != root_decl {
-        movers = collect_block_movers(ast, sm, root_decl, keys, file_cache, ties, basis)?;
+        movers = collect_block_movers(
+            ast, sm, root_decl, keys, file_cache, ns_cache, rule, ties, basis,
+        )?;
     }
     if movers.is_empty() {
         return Ok(fallback_movers.iter().map(|&k| (k, format!("{k}"))).collect());

@@ -1,0 +1,20 @@
+ns1 order=-DDEP_FIRST g=acme::g    d=legacy::D  : ok
+ns1 order=-DDEP_FIRST g=acme::g    d=acme::D    : ill-formed
+ns1 order=-DDEP_FIRST g=legacy::g  d=legacy::D  : ill-formed
+ns1 order=-DDEP_FIRST g=legacy::g  d=acme::D    : ill-formed
+ns1 order=own_first   g=acme::g    d=legacy::D  : ok
+ns1 order=own_first   g=acme::g    d=acme::D    : ill-formed
+ns1 order=own_first   g=legacy::g  d=legacy::D  : ill-formed
+ns1 order=own_first   g=legacy::g  d=acme::D    : ill-formed
+ns2 respelled at the alias anchor : ok
+ns2 kept                          : ill-formed
+mb1 naive                    : ill-formed
+mb1 -DBODY_EDITED            : ok
+mb1 -DFOUND_STAYS            : ok
+mb1 -DFOUND_AND_HOLDER_STAY  : ill-formed
+mb2 body kept   : ill-formed
+mb2 body edited : ill-formed
+mb3 stringized use: body kept exit 0; body edited exit 1 (both compile; the value changes)
+h1 -DWHOLE  : ill-formed
+h1 -DWRAP   : ok
+h1 refused  : ok

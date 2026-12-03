@@ -63,7 +63,7 @@ use slip_kiln::kiln::ast::expr::{
     ExprDeps, ExprFlags, ExprKind as K, GenericControl, TypeidOperand,
 };
 use slip_kiln::kiln::ast::friend_form::{FriendFormAnswer, FriendFormKind};
-use slip_kiln::kiln::ast::templates::{Requirement, SpecKind};
+use slip_kiln::kiln::ast::templates::Requirement;
 use slip_kiln::kiln::ast::types::{ArgView, ExcSpec, ExprOperand};
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId, WrittenRefs};
 use slip_kiln::kiln::ast::{
@@ -1039,6 +1039,8 @@ fn friend_form(w: &mut Walk<'_>, d: DeclId, out: &mut Vec<Op>) {
             }
             if v.kind() != FriendFormKind::Class
                 && let Some(q) = v.qualifier()
+                && (v.kind() != FriendFormKind::Specialization
+                    || crate::own_spelling::nns_has_type_component(ast, q))
             {
                 scan_nns(w, q, out, 0);
             }
@@ -1076,15 +1078,11 @@ fn friend_form(w: &mut Walk<'_>, d: DeclId, out: &mut Vec<Op>) {
     }
 }
 
-/// Whether `d` is a function, variable or member that an explicit
-/// instantiation of its own names (not one its class's covers).
+/// Whether `d` is a function, variable or member that a written explicit
+/// instantiation of its own names (not one its enclosing class's covers;
+/// Kiln `Ast::explicit_inst_qualifiers`, WP-3721).
 fn own_explicit_instantiation(w: &Walk<'_>, d: DeclId) -> bool {
-    let ast = w.ast;
-    matches!(
-        ast.governing_explicit_inst(d),
-        Some((x, SpecKind::ExplicitInstantiationDeclaration | SpecKind::ExplicitInstantiationDefinition))
-            if x == ast.first(d)
-    )
+    w.ast.explicit_inst_qualifiers(d).next().is_some()
 }
 
 /// The base specifiers of class definition `d`.
@@ -1804,8 +1802,10 @@ fn holder_rows(w: &mut Walk<'_>, e: ExprId, ef: u8, sink: &mut Vec<Op>, depth: u
         K::ArrayTypeTraitExpr => scan(w, x.array_trait_type(e), sink, depth),
         K::CXXNewExpr => {
             // A `new` of a constrained placeholder (`new C<…> auto(1)`)
-            // has the deduced type: Kiln keeps no mark of it (L4's trigger
-            // T4, [`decide`]).
+            // has the deduced type; the type as written Kiln keeps only
+            // when it holds expressions (`cast_written`, Kiln WP-3784),
+            // which is not read, as a variable's `written_decl_type`: its
+            // names are L4's trigger T4's ([`decide`]; WP-218).
             w.unit.operands.news = true;
             scan(w, x.new_extra(e).allocated_ty, sink, depth);
         }
@@ -3171,6 +3171,7 @@ mod tests {
                                 read_only: crate::ReadOnly::NO_FILE,
                                 existing: &[],
                                 existing_local: &[],
+                                existing_openings: &[],
                                 detail: crate::Detail::All,
                                 names: true,
                                 rule_use: false,
@@ -3225,6 +3226,7 @@ G<n::R> gr;
     /// and retained bytes per TU on a fixed multi-shape C++20 input (templates,
     /// alias operands, `decltype`/`noexcept`, macros, and a large function).
     #[test]
+    #[allow(clippy::too_many_lines, reason = "byte-bound assertions across operand structures")]
     fn wp210_operand_structures_stay_within_byte_bound() {
         use std::fmt::Write as _;
 
@@ -3279,6 +3281,7 @@ G<n::R> gr;
                                 read_only: crate::ReadOnly::NO_FILE,
                                 existing: &[],
                                 existing_local: &[],
+                                existing_openings: &[],
                                 detail: crate::Detail::None,
                                 names: false,
                                 rule_use: false,
@@ -3366,6 +3369,7 @@ G<n::R> gr;
                                 read_only: crate::ReadOnly::NO_FILE,
                                 existing: &[],
                                 existing_local: &[],
+                                existing_openings: &[],
                                 detail: crate::Detail::None,
                                 names: false,
                                 rule_use: false,
@@ -3587,6 +3591,7 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
                                 read_only: crate::ReadOnly::NO_FILE,
                                 existing: &[],
                                 existing_local: &[],
+                                existing_openings: &[],
                                 detail: crate::Detail::All,
                                 names: false,
                                 rule_use: false,
@@ -3691,6 +3696,7 @@ int use(n::S *p, decltype(sizeof(n::R)) k) noexcept(sizeof(G<n::S>) > 0);
                                 read_only: crate::ReadOnly::NO_FILE,
                                 existing: &[],
                                 existing_local: &[],
+                                existing_openings: &[],
                                 detail: crate::Detail::All,
                                 names: true,
                                 rule_use: false,

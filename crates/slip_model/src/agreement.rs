@@ -1,5 +1,5 @@
 //! The records of agreement between observers (`spec/verify.md` §9.1):
-//! sections 23, `surplus` (WP-143), 24, `binding`, 29, `rule_use`, 33,
+//! sections 23, `surplus` (WP-143), 24, `binding`, 48, `rule_use`, 33,
 //! `rebuilt_use` (WP-118), and 34, `existing_use` (WP-144), of a verify shard.
 //! Work package WP-060.
 //!
@@ -27,17 +27,115 @@ pub struct Use {
     pub kept_via: u64,
 }
 
-/// Section 25, `rule_use` (`spec/verify.md` §9.1).
+/// What one walk saw of one key of `Declared.kept` (`spec/verify.md`
+/// §9.2, WP-220 fix round 2): the entities whose mapped key it is, by the
+/// first state that holds of each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct KeptUse {
+    /// The key's index in `Declared.kept`.
+    pub index: u64,
+    /// Entities that have the key as their own, unmapped key, of a kind
+    /// that can stay (`fit`: not a namespace, parent a namespace or the
+    /// root).
+    pub held: u64,
+    /// Fit entities a rule reached: their own key, or a level of their
+    /// namespace chain, was matched by a rule (they are counted in that
+    /// rule's `kept_via`).
+    pub via: u64,
+    /// Entities of a kind a `kept` line cannot name: a namespace, or one
+    /// whose key's parent is not a namespace or the root.
+    pub unfit: u64,
+}
+
+/// Section 48, `rule_use` (`spec/verify.md` §9.1).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RuleUse {
     /// The `rules_id` of the table the walk had.
     pub rules: Digest,
     /// Sorted by `rule`, no two equal; only rules with a count not 0.
     pub uses: Vec<Use>,
-    /// The keys of `Declared.kept` some entity of the walk has, as indices
-    /// into that list, strictly ascending (`spec/verify.md` §9.2: a kept
-    /// key no observer has is reported).
-    pub kept: Vec<u64>,
+    /// The keys of `Declared.kept` some entity of the walk has, strictly
+    /// ascending by `index`, none with all three counts 0
+    /// (`spec/verify.md` §9.2: every kept key is held by some observer,
+    /// never reached through a rule, never of an unfit kind).
+    pub kept: Vec<KeptUse>,
+    /// The entities the counts stand for (WP-220 fix round 2): per
+    /// [`How`], the first [`RuleUse::NAMED_MAX`] by `(how, rule, key,
+    /// keyed, name)`, ascending (one row per entity: two of one key and
+    /// name are two rows).
+    pub named: Vec<Named>,
+    /// Per [`How`] (indexed by [`How::index`]), how many more there were
+    /// than `named` lists; not 0 only when `named` lists
+    /// [`RuleUse::NAMED_MAX`] of that how.
+    pub named_more: [u64; 3],
+}
+
+impl RuleUse {
+    /// The most entities `named` lists of one [`How`].
+    pub const NAMED_MAX: usize = 64;
+    /// The most bytes of a [`Named::name`] (as a finding's name is clipped,
+    /// `spec/verify.md` §9.6).
+    pub const NAME_MAX: usize = 4096;
+
+    /// The entities `named` lists of `how`.
+    pub fn named_of(&self, how: How) -> impl Iterator<Item = &Named> {
+        self.named.iter().filter(move |n| n.how == how)
+    }
+}
+
+/// What a named entity counts for (`spec/verify.md` §9.1, WP-220 fix
+/// round 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum How {
+    /// Counted in rule `rule`'s `direct`: left where the rule says the
+    /// owned entities left.
+    Direct,
+    /// Counted in rule `rule`'s `kept_via`: a kept key's entity a rule
+    /// reached.
+    KeptVia,
+    /// Counted in the `unfit` of the kept key of index `rule`.
+    KeptUnfit,
+}
+
+impl How {
+    /// Every value, in code order.
+    pub const ALL: [How; 3] = [How::Direct, How::KeptVia, How::KeptUnfit];
+
+    /// The word of the JSON form and the report (`direct`, `kept_via`,
+    /// `kept_unfit`).
+    pub fn word(self) -> &'static str {
+        match self {
+            How::Direct => "direct",
+            How::KeptVia => "kept_via",
+            How::KeptUnfit => "kept_unfit",
+        }
+    }
+
+    /// Its index in [`RuleUse::named_more`].
+    pub fn index(self) -> usize {
+        match self {
+            How::Direct => 0,
+            How::KeptVia => 1,
+            How::KeptUnfit => 2,
+        }
+    }
+}
+
+/// One entity a count of `rule_use` stands for (WP-220 fix round 2).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Named {
+    pub how: How,
+    /// The rule's index in `Declared.rules` (`direct`, `kept_via`), or the
+    /// kept key's index in `Declared.kept` (`kept_unfit`).
+    pub rule: u64,
+    /// The entity's mapped key.
+    pub key: Digest,
+    /// Its key was formed with no cause (`false`: a fallback or
+    /// indeterminate key, which names no entity a line could name).
+    pub keyed: bool,
+    /// The entity as a person would write it, at most
+    /// [`RuleUse::NAME_MAX`] bytes.
+    pub name: String,
 }
 
 /// Section 24, `binding` (`spec/verify.md` §9.1): what a verify shard was

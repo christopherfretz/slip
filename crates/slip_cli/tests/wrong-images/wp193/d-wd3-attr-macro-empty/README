@@ -1,0 +1,7 @@
+Wrong image from review-193/d WD3 (probe d3-attr-empty; cxx/attr_pre.cpp, attr_post.cpp)
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: a.cpp:6:11: error: attributes cannot be specified on a nested namespace definition.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['mismatch']; added `acme`.
+
+WP-220 fix round 1 (review-220 V4/V5): the rule now carries `created acme`. Without it verify also rejects the RIGHT image (`added acme`), so the old expectation (`finding added acme`) did not separate the right image from this one. With it, verify ACCEPTS this wrong image: Kiln accepts the post-image (`slip parse`: 0 diagnoses), clang rejects it. Ignored until Kiln diagnoses it; the control `<this>-right` (the right image, accepted) shows the rule separates them.

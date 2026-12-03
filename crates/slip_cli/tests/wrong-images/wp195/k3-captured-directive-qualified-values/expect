@@ -1,0 +1,4 @@
+declare ok
+states mismatch
+finding changed acme::g()
+finding derived_changed zz_check_0::<value>

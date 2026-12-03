@@ -1,0 +1,2 @@
+relocate a::a::legacy => a::a :: acme
+kept a::a::legacy::f()
