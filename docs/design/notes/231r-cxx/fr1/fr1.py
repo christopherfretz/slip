@@ -12,7 +12,7 @@ src = open(WT + '/crates/slip_digest/tests/common/head231r_cases.rs').read()
 mx_cd = re.search(r'const MX_CD: &str =\s*"((?:[^"\\]|\\.)*)"', src).group(1)
 def unesc(s): return s.encode().decode('unicode_escape')
 mx_cd = unesc(mx_cd)
-pat = re.compile(r'(Case \{[^C]*?\.\.)?Case::new\("([^"]+)", "([^"]+)", (\w+)(?:\(\w+\))?, "((?:[^"\\]|\\.)*)"\)')
+pat = re.compile(r'(Case \{[^C]*?\.\.)?Case::new\(\s*"([^"]+)",\s*"([^"]+)",\s*(\w+)(?:\(\w+\))?,\s*"((?:[^"\\]|\\.)*)",?\s*\)')
 write = '--write' in sys.argv
 def to_vt(b):
     return re.sub(r'void_t<([^<>]*)>', lambda m: 'VT(' + m.group(1) + ')', b)

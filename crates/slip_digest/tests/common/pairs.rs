@@ -143,7 +143,12 @@ fn held_indeterminate(
 pub fn differ(dir: &Path) -> Result<Vec<String>, String> {
     let expect = expect(dir)?;
     let exact = exact_derived(dir)?;
-    if expect.iter().all(|e| matches!(e, Expect::Indeterminate(_) | Expect::IndeterminateA(_) | Expect::IndeterminateB(_))) {
+    if expect.iter().all(|e| {
+        matches!(
+            e,
+            Expect::Indeterminate(_) | Expect::IndeterminateA(_) | Expect::IndeterminateB(_)
+        )
+    }) {
         return Err(if exact {
             "a differ test needs at least one line in expect.txt besides `exact derived` and `indeterminate`".into()
         } else {
@@ -193,7 +198,12 @@ pub fn judge_differ(
     }
     let want: BTreeSet<Expect> = expect
         .iter()
-        .filter(|e| !matches!(e, Expect::Indeterminate(_) | Expect::IndeterminateA(_) | Expect::IndeterminateB(_)))
+        .filter(|e| {
+            !matches!(
+                e,
+                Expect::Indeterminate(_) | Expect::IndeterminateA(_) | Expect::IndeterminateB(_)
+            )
+        })
         .cloned()
         .collect();
     if got != want {

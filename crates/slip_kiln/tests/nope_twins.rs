@@ -17,8 +17,8 @@
 mod cases;
 
 use cases::{
-    ALIAS_CONTROLS, ALIAS_CTAD, ALIAS_CTAD_SITES, Case, FRAMES, HEAD, K7, K7_CONTROLS,
-    K7_PARTIAL, MISSES, Nope, PARTIAL,
+    ALIAS_CONTROLS, ALIAS_CTAD, ALIAS_CTAD_SITES, Case, FRAMES, HEAD, K7, K7_CONTROLS, K7_PARTIAL,
+    MISSES, Nope, PARTIAL,
 };
 use slip_kiln::snippet::{Extra, Snippet, parse_with};
 
@@ -124,6 +124,9 @@ fn k7_position_sweep() {
         }
         n += 1;
     }
-    assert!(wrong.is_empty(), "the sweep changed (update k7-results.txt and the pins):\n{wrong:#?}");
+    assert!(
+        wrong.is_empty(),
+        "the sweep changed (update k7-results.txt and the pins):\n{wrong:#?}"
+    );
     assert_eq!((n, diverging), (48, 12), "positions and divergences (Kiln WP-4191)");
 }

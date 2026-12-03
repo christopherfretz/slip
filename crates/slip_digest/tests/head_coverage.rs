@@ -41,8 +41,7 @@ const K7_ROW: &str = "ledger row 100 (K7, Kiln WP-4191)";
 /// pin move that brings Kiln WP-4210.
 const K7_PARTIAL_ROW: &str = "ledger row 100 (K7 in partial heads, Kiln WP-4210)";
 /// The named limit of `spec/digest.md` §2.4 that item 5 pins.
-const PARTIAL_LIMIT: &str =
-    "limit partial-match-outcome-only (closed by WP-153 stage a, WP-267)";
+const PARTIAL_LIMIT: &str = "limit partial-match-outcome-only (closed by WP-153 stage a, WP-267)";
 
 /// The named limit of `spec/digest.md` §2.4 that item 6 pins.
 const SET_LIMIT: &str = "limit spec-rows-set-semantics (closed by Kiln KR-F, WP-3550)";
@@ -188,7 +187,11 @@ fn g1_guide_implies_placeholder() {
         .chain(FRAMES);
     for c in all {
         let (_, f) = head231r::digest_side(c, false, &RuleTable::empty());
-        assert!(!f.alias_guide || f.alias_placeholder, "{}: an alias guide, no placeholder", c.name);
+        assert!(
+            !f.alias_guide || f.alias_placeholder,
+            "{}: an alias guide, no placeholder",
+            c.name
+        );
     }
 }
 
@@ -303,11 +306,7 @@ fn lset_swap_pin_verifies_until_alias_keys() {
     let pre = side(SWAP_PRE, &RuleTable::empty());
     let post = side(SWAP_POST, &rules);
     let p = compare(&pre, &post, head231r::Facts::default());
-    assert_eq!(
-        p.verdict,
-        VerdictKind::Verified,
-        "{SET_LIMIT} changed: flip this pin: {p:#?}"
-    );
+    assert_eq!(p.verdict, VerdictKind::Verified, "{SET_LIMIT} changed: flip this pin: {p:#?}");
 }
 
 // ---------------------------------------------------------------------

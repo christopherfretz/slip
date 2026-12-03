@@ -14,7 +14,7 @@ use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use slip_model::Digest;
 use slip_model::digests::Group;
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
-use slip_model::verdict::{FindingKind, VerdictKind};
+use slip_model::verdict::VerdictKind;
 use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
 use crate::cases::{Case, HEAD};
@@ -41,7 +41,6 @@ pub struct Facts {
 #[derive(Debug)]
 pub struct Pair {
     pub verdict: VerdictKind,
-    pub findings: Vec<(FindingKind, String)>,
     pub pre_causes: Vec<(String, Cause)>,
     pub post_causes: Vec<(String, Cause)>,
     pub facts: Facts,
@@ -233,12 +232,5 @@ pub fn compare(pre: &Output, post: &Output, facts: Facts) -> Pair {
     let cmp = compare_groups(&pg, &qg, &Exemptions::default()).expect("comparable digests");
     let zero = Digest([0; 32]);
     let v = verdict(cmp, zero, zero, 64);
-    let names: BTreeMap<Digest, &str> =
-        pre.names.iter().chain(post.names.iter()).map(|(k, n)| (*k, n.as_str())).collect();
-    let findings = v
-        .findings
-        .iter()
-        .map(|f| (f.kind, f.key.and_then(|k| names.get(&k).copied()).unwrap_or("?").to_owned()))
-        .collect();
-    Pair { verdict: v.kind, findings, pre_causes: causes(pre), post_causes: causes(post), facts }
+    Pair { verdict: v.kind, pre_causes: causes(pre), post_causes: causes(post), facts }
 }

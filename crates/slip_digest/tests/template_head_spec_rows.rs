@@ -1307,7 +1307,10 @@ GA2 g2 = {1, lib::A{}};
     );
     assert_eq!(res_user.verdict_kind, VerdictKind::Mismatch, "row78 user: {res_user:?}");
     assert!(
-        res_user.pre_causes.iter().any(|(n, c)| n == "<order>::<operands>" && *c == ALIAS_CTAD_CAUSE),
+        res_user
+            .pre_causes
+            .iter()
+            .any(|(n, c)| n == "<order>::<operands>" && *c == ALIAS_CTAD_CAUSE),
         "row78 user must fail closed at <order> with {ALIAS_CTAD_CAUSE}: {res_user:?}"
     );
 
@@ -1342,7 +1345,10 @@ GA3 g3 = {1, lib::A{}};
     );
     assert_eq!(res_ctor.verdict_kind, VerdictKind::Mismatch, "row78 ctor: {res_ctor:?}");
     assert!(
-        res_ctor.pre_causes.iter().any(|(n, c)| n == "<order>::<operands>" && *c == ALIAS_CTAD_CAUSE),
+        res_ctor
+            .pre_causes
+            .iter()
+            .any(|(n, c)| n == "<order>::<operands>" && *c == ALIAS_CTAD_CAUSE),
         "row78 ctor must fail closed at <order> with {ALIAS_CTAD_CAUSE}: {res_ctor:?}"
     );
 
