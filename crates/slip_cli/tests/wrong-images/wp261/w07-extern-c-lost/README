@@ -1,0 +1,2 @@
+Design 261 w07 (V2): the moved opening leaves its extern "C" block.
+clang++-19: mine -> _ZN4acme4mineEi.

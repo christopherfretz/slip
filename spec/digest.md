@@ -1229,18 +1229,35 @@ A4; fixtures `tests/rules/views/untouched-*`). The unit in the other view
 is written only when its key differs from the namespace's own key, so
 that a table that maps nothing adds none (and the dedup below is not
 relied on). It has the namespace's **one digest**, the digest of its own
-unit (every opening: the `inline` bit and the attributes of the whole
-chain), and the own unit's cause. The digest is not per view: a fact that
-one view's openings hold (an `inline` written only by the dependency, a
-`[[deprecated]]` added by an owned opening) changes what the other view's
-members mean (`spec/landed/digest/WP-140.md`, why option A, a digest per
-view, was rejected; fixtures `tests/rules/views/inline-reopened-plain`,
-`deprecated-owned-opening`, `deprecated-dependency-opening`,
+unit, and the own unit's cause. That digest holds the facts of the
+namespace over every opening, and no fact of one opening's declarations
+(WP-261, `docs/design/notes/261-view-attributes.md`): the `inline` bit
+(set if any opening says `inline`) and the namespace's attributes by
+class (`spec/digest-kinds.md` §10.1, "A namespace"): `visibility` and
+`type_visibility` are not written, since they apply to the declarations
+of their own opening and each such declaration's unit writes the pair
+it takes (row `enclosing`, `spec/digest-kinds.md` §1.7); `deprecated`
+and `unavailable` are a set over the openings; every other attribute is
+written per opening, marked by whether that opening is the namespace's
+first (an `abi_tag` is read on the first opening only). The digest is not
+per view: a fact that one view's openings hold (an `inline` written only
+by the dependency, a `[[deprecated]]` added by an owned opening) changes
+what the other view's members mean (`spec/landed/digest/WP-140.md`, why
+option A, a digest per view, was rejected; fixtures
+`tests/rules/views/inline-reopened-plain`, `deprecated-owned-opening`,
+`deprecated-dependency-opening`,
 `existing/shared-detail-deprecated-opening`,
-`existing/shared-detail-inline-opening`). Its cost: an attribute that
-applies only to the declarations of its own opening (`visibility`)
-changes both views' units, and fails closed
-(`views/visibility-owned-opening`). So a move into a namespace that a
+`existing/shared-detail-inline-opening`). So a `visibility` on a
+dependency's opening, on the moved opening, or on both, kept as it was
+for each declaration, leaves the views' units equal
+(`views/visibility-readonly-opening`, `visibility-both-openings`,
+`visibility-owned-opening`), and a declaration whose opening's
+visibility changes is changed itself (`views/visibility-swapped-openings`).
+Stated limits (all fail closed): a `deprecated` on one side of a split
+only is a difference; an attribute of the third class on a dependency's
+opening rejects a split unless the moved part's openings carry the same
+groups; a tag written on a reopening (which clang ignores) still has to
+match by position. So a move into a namespace that a
 dependency also opens or that already holds existing owned code compares
 the mapped view's unit with the pre-image's namespace (`verify.md` §2.1).
 A view unit is **named** by the name its key denotes and the namespace it
@@ -1306,7 +1323,8 @@ compiler-implicit (such as `AArch64`'s implicit `std` around
 which are derived on demand in §2.2). Even when a directive nominates an
 implicitly-defined `std` or a rule targets `std` (affecting only owned
 entities), an all-implicit namespace holds no owned entities and is never
-split, so any reference to it is plain on both sides; once a written
+split, so any reference to it is plain in any image where it is
+all-implicit; once a written
 opening extends it, it is no longer all-implicit and remains in `E(k)`
 (WP-251). The reference is **whole for `k`** if every
 namespace of `E(k)` is named: by this alias; or, for a using-directive,
@@ -3079,6 +3097,15 @@ qualifier; a resolved row reads `qualifier` and `args` into own-spelling and
 does not write `found` (design 232r §2.3: target selection already happened);
 and `operands::friend_form` gates pure-namespace qualifier skipping to
 `Specialization` rows. `scheme` stays `3` for the same reason.
+
+WP-261 (`docs/design/notes/261-view-attributes.md`) writes a namespace's
+attributes by class (`spec/digest-kinds.md` §10.1, "A namespace"), so
+every namespace unit's bytes change (the empty form included), and it
+closes a wrong equal: an `abi_tag` moved from a reopening of an inline
+namespace to its first opening changes mangling and compared equal
+(`wrong-images/wp261/w03-abi-tag-first`). By the rule above that would
+move the number if a baseline of scheme 3 were recorded; none is
+(`bench/baselines` dates from WP-050), so WP-261 shares `scheme = 3`.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.

@@ -3655,6 +3655,8 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
     // units hold site-9 names and operand groups, so a change that alters
     // both sides of every pair alike (M4: a scratch stream not cleared)
     // fails here. A change of the digest format updates them on purpose.
+    // WP-261: a namespace's `attrs` by class (`spec/digest-kinds.md` §10.1
+    // "A namespace"); both sources hold namespaces.
     #[test]
     fn operand_unit_digests_are_pinned() {
         use std::fmt::Write as _;
@@ -3663,8 +3665,8 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
             (
                 "macro shapes",
                 names_source(3),
-                "b528b9699f52b35949ab1f2610b3c8bcf176b309cae06f9972228022b1ca51e2",
-                "35ff504d49f46211f8d18dd94202dbc3b6ac6f157b144a31894a401f39b21ec9",
+                "062ca7e7d8c4ad8ffc6b607e8560aa5a7331eb9818a14fe2f2fbc7b0fcd7dea2",
+                "b19c14c913547823cf26db438322f34b5e507dc3bb21ca5526e24f0dda3ca70c",
             ),
             (
                 "friend specialisation rows",
@@ -3679,8 +3681,8 @@ int use(n::S *p, decltype(sizeof(n::R)) k) noexcept(sizeof(G<n::S>) > 0);
                 .to_owned(),
                 // WP-241 (Kiln WP-4018): the friend's `G *` rows are T5's, no
                 // longer `unjoined` (see the test above).
-                "d067284a4219fb068bd70bd1b4ae01dabfb3b6693a50a465cd5c603b48e1b620",
-                "ff4ec3172ef7d59077ad816fc17a55cafa683eebf9155c858c1ad8fc17640f91",
+                "cba78f6468fcff85f57b0b5d8d2ebec9540b7b3f809b34f40e9b8075e9008af2",
+                "05244d1f79d5fb9c79eec541af0fec079ffbfc1f6c9d265d7c54a63a9af9c165",
             ),
         ];
         let mut got = String::new();
