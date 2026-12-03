@@ -33,6 +33,7 @@ version = "1.4.0"
 dependencies = [
  "hashbrown",
  "kiln_diag",
+ "kiln_lex",
  "kiln_snap",
  "kiln_source",
 ]

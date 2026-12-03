@@ -1,4 +1,2 @@
-# pending
-# needs: kiln
-# Kiln stores no member path in a pointer constant: reported to Kiln (WP-028 review).
+# WP-260 (WP-241 re-check b N): stale `# pending` dropped; passes cleanly.
 changed x
