@@ -2000,16 +2000,127 @@ fn s6_killed() {
 
 // F6 of the review: each invocation has a timeout (600 s, or `timeout:`);
 // at its end the process group is killed and the test is KILLED, also
-// when a grandchild holds the output open. The `elapsed` bounds are hang
-// backstops only (WP-235's rule, at least 60 s): beside each, the outcome
-// is the check (a run that waited for the fake's or the grandchild's
-// `sleep` would not be KILLED).
+// when a grandchild holds the output open. Every potentially blocking call
+// runs under [`within_backstop`] (`rx.recv_timeout`, WP-263 SF-1) so a
+// hang backstop fires *while* the call is blocked rather than only after
+// it returns.
+
+/// Result of running a blocking call on a worker thread with a real hang
+/// backstop (`rx.recv_timeout`, WP-263 SF-1).
+enum Backstop<T> {
+    Done(T),
+    Hung { handle: std::thread::JoinHandle<()>, rx: std::sync::mpsc::Receiver<T> },
+}
+
+fn run_with_backstop<T: Send + 'static>(
+    backstop: std::time::Duration,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Backstop<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        let out = f();
+        let _ = tx.send(out);
+    });
+    match rx.recv_timeout(backstop) {
+        Ok(val) => {
+            let _ = handle.join();
+            Backstop::Done(val)
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Backstop::Hung { handle, rx },
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => match handle.join() {
+            Ok(()) => panic!("backstop worker exited without sending a value"),
+            Err(payload) => std::panic::resume_unwind(payload),
+        },
+    }
+}
+
+fn within_backstop<T: Send + 'static>(
+    backstop: std::time::Duration,
+    msg: &str,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    match run_with_backstop(backstop, f) {
+        Backstop::Done(v) => v,
+        Backstop::Hung { .. } => panic!("{msg}"),
+    }
+}
+
+fn proc_state(pid: &str) -> Option<char> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    stat.rsplit_once(") ")?.1.chars().next()
+}
+
+fn proc_is_dead(pid: &str) -> bool {
+    proc_state(pid).is_none_or(|c| matches!(c, 'Z' | 'X' | 'x'))
+}
+
+fn wait_proc_dead(pid: &str, label: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+    let mut ended = proc_is_dead(pid);
+    while !ended && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        ended = proc_is_dead(pid);
+    }
+    assert!(ended, "{label} {pid} still runs (state: {:?})", proc_state(pid));
+}
+
+fn force_kill_group(pgid: &str) {
+    let _ = Command::new(xtask::transform::run::kill_program())
+        .args(["-KILL", "--", &format!("-{pgid}")])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+/// RAII cleanup so a stopped or surviving process group is always killed on
+/// unwind (e.g. when a backstop fires or an assertion fails).
+struct GroupCleanup {
+    pgid_file: PathBuf,
+    pid_file: Option<PathBuf>,
+}
+
+impl Drop for GroupCleanup {
+    fn drop(&mut self) {
+        if let Ok(pg) = std::fs::read_to_string(&self.pgid_file) {
+            let pg = pg.trim();
+            if !pg.is_empty() {
+                force_kill_group(pg);
+            }
+        }
+        if let Some(pf) = &self.pid_file
+            && let Ok(pid) = std::fs::read_to_string(pf)
+        {
+            let pid = pid.trim();
+            if !pid.is_empty() {
+                let _ = Command::new(xtask::transform::run::kill_program())
+                    .args(["-KILL", pid])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum FakeState {
+    /// Fake has already ended (`Z`/`X`/gone) while grandchild holds stdout open.
+    Ended,
+    /// Both fake and grandchild are live when the group kill fires (WP-263 N-1).
+    Alive,
+}
+
 #[test]
 fn s6_timeout() {
     let txt = format!("{TEST_TXT}timeout: 1\nxfail: known\n");
     let (c, _) = standard("sleeps", &txt, |_| "== rename *\nout plan x\nsleep 120\n".into());
-    let start = std::time::Instant::now();
-    match c.run() {
+    match within_backstop(
+        std::time::Duration::from_mins(1),
+        "s6_timeout hung (60s backstop)",
+        move || c.run(),
+    ) {
         Outcome::Killed(m) => assert!(
             m.starts_with("`slip rename --from a::f --to g")
                 && m.ends_with("did not end within 1 s; its process group was killed"),
@@ -2017,7 +2128,6 @@ fn s6_timeout() {
         ),
         o => panic!("{o:?}"),
     }
-    assert!(start.elapsed() < std::time::Duration::from_mins(1), "s6_timeout hung (60s backstop)");
     // The fake ends at once; its grandchild keeps standard output open.
     // KILLED whether or not the deadline came before the fake reached
     // `spawn-sleep`; that the group kill takes the grandchild is shown
@@ -2025,12 +2135,15 @@ fn s6_timeout() {
     let (c, _) = standard("grandchild", &txt, |_| {
         "== rename *\nout plan x\nspawn-sleep 120 pid.txt\nexit 0\n".into()
     });
-    let start = std::time::Instant::now();
-    assert!(matches!(c.run(), Outcome::Killed(m) if m.ends_with("its process group was killed")));
-    assert!(
-        start.elapsed() < std::time::Duration::from_mins(1),
-        "s6_timeout grandchild hung (60s backstop)"
+    let (c, outcome) = within_backstop(
+        std::time::Duration::from_mins(1),
+        "s6_timeout grandchild hung (60s backstop)",
+        move || {
+            let o = c.run();
+            (c, o)
+        },
     );
+    assert!(matches!(outcome, Outcome::Killed(m) if m.ends_with("its process group was killed")));
     // WP-262: the kill at the deadline takes the whole group, including a
     // grandchild that holds standard output open after the fake ended. The
     // verdict must not depend on how fast the fake reaches `spawn-sleep`
@@ -2042,38 +2155,64 @@ fn s6_timeout() {
     {
         let script =
             format!("== rename *\nout plan x\n{before}spawn-sleep 300 pid.txt\n{after}exit 0\n");
-        held_group_kill(&c, k, &script);
+        held_group_kill(&c, k, &script, FakeState::Ended);
     }
     // The default.
     assert_eq!(standard("default-timeout", TEST_TXT, |g| g).0.test().timeout, 600);
 }
 
+// WP-263 N-1: held variants that kill the process group while BOTH the fake
+// and the grandchild are live (`sleep 300` after `spawn-sleep`, longer than
+// every backstop here, with and without a 2 s pre-delay before `spawn-sleep`).
+// Verifies that `run_bounded_with` kills and reaps the live fake AND kills
+// its live grandchild in the same process group.
+#[test]
+fn s6_timeout_held_live_fake_and_grandchild() {
+    let txt = format!("{TEST_TXT}timeout: 1\nxfail: known\n");
+    let (c, _) = standard("live-both", &txt, |g| g);
+    for (k, before) in ["", "sleep 2\n"].iter().enumerate() {
+        let script = format!(
+            "== rename *\nout plan x\n{before}spawn-sleep 300 pid.txt\nsleep 300\nexit 0\n"
+        );
+        held_group_kill(&c, k, &script, FakeState::Alive);
+    }
+}
+
 /// Runs the fake with `script` under [`run_bounded_with`] (1 s), its kill
 /// program a wrapper of the real one that waits (a hang backstop of 60 s)
-/// until the fake has written its grandchild's pid to `pid.txt` and ended
-/// while the grandchild runs; then asserts that the group was killed with
-/// the grandchild in it. The grandchild sleeps 300 s, longer than every
-/// backstop here, so one the kill missed is seen running.
-fn held_group_kill(c: &Case, k: usize, script: &str) {
+/// until `pid.txt` is written, the grandchild runs, and the fake is in
+/// `fake_state` ([`FakeState::Ended`] or [`FakeState::Alive`]); then asserts
+/// that both the fake and the grandchild are dead. The grandchild (and live
+/// fake) sleeps 300 s, longer than every backstop here, so one the kill
+/// missed is seen running.
+fn held_group_kill(c: &Case, k: usize, script: &str, fake_state: FakeState) {
     let dir = c.root.join(format!("held-{k}"));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("fake.txt"), script).unwrap();
-    let pid_file = dir.join("pid.txt");
+    let grandchild_file = dir.join("pid.txt");
+    let group_file = dir.join("pgid.txt");
     let held = dir.join("held");
+    let _cleanup =
+        GroupCleanup { pgid_file: group_file.clone(), pid_file: Some(grandchild_file.clone()) };
     let kill = c.root.join(format!("bin/held-kill-{k}"));
     std::fs::create_dir_all(kill.parent().unwrap()).unwrap();
+    let fake_cond = match fake_state {
+        FakeState::Ended => r#"dead "$pg""#,
+        FakeState::Alive => r#"! dead "$pg""#,
+    };
     std::fs::write(
         &kill,
         format!(
             "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n\
              dead() {{ case \"$(cat /proc/$1/stat 2>/dev/null)\" in\n\
              ''|*') Z '*|*') X '*|*') x '*) return 0;; esac; return 1; }}\n\
-             pg=${{3#-}}\ni=0\n\
+             pg=${{3#-}}\nprintf '%s' \"$pg\" > '{pg}'\ni=0\n\
              while [ $i -lt 6000 ]; do\n\
-             if [ -s '{p}' ] && dead \"$pg\" && ! dead \"$(cat '{p}')\"; then : > '{h}'; break; fi\n\
+             if [ -s '{p}' ] && {fake_cond} && ! dead \"$(cat '{p}')\"; then : > '{h}'; break; fi\n\
              i=$((i+1)); sleep 0.01\n\
              done\nexec '{kill}' \"$@\"\n",
-            p = pid_file.display(),
+            pg = group_file.display(),
+            p = grandchild_file.display(),
             h = held.display(),
             kill = xtask::transform::run::kill_program(),
         ),
@@ -2083,31 +2222,125 @@ fn held_group_kill(c: &Case, k: usize, script: &str) {
     common::wait_executable(&kill);
     let mut cmd = Command::new(FAKE);
     cmd.args(["rename", "--store"]).arg(dir.join("store")).current_dir(&dir);
-    let start = std::time::Instant::now();
-    let got = run_bounded_with(cmd, std::time::Duration::from_secs(1), &kill);
+    let kill_for_thread = kill.clone();
+    let got = within_backstop(
+        std::time::Duration::from_mins(2),
+        &format!("{k}: held run hung (120s backstop)"),
+        move || run_bounded_with(cmd, std::time::Duration::from_secs(1), &kill_for_thread),
+    );
     assert!(matches!(got, Err(Bounded::TimedOut { group: true })), "{k}: {got:?}");
     assert!(
-        start.elapsed() < std::time::Duration::from_mins(2),
-        "{k}: held run hung (120s backstop)"
+        held.exists(),
+        "{k}: the kill was not held for the expected fake and live grandchild state"
     );
-    assert!(held.exists(), "{k}: the kill was not held for an ended fake and a live grandchild");
-    let pid = std::fs::read_to_string(&pid_file).unwrap();
-    // The grandchild was in the group: it is gone, or a zombie no one has
-    // reaped yet (`Z`), or one being reaped (`X`: the kernel's dead state,
-    // seen between a zombie and no entry at all). The answer that ends the
-    // wait is the one asserted: a second look could meet `X` after `Z`.
-    let gone = || {
-        std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |s| {
-            s.rsplit_once(") ").is_some_and(|(_, r)| r.starts_with(['Z', 'X', 'x']))
-        })
+    let leader = std::fs::read_to_string(&group_file).unwrap();
+    let grandchild = std::fs::read_to_string(&grandchild_file).unwrap();
+    wait_proc_dead(leader.trim(), &format!("{k}: the fake"));
+    wait_proc_dead(grandchild.trim(), &format!("{k}: the grandchild"));
+}
+
+// WP-263 SF-1: when the kill program sends `-STOP` instead of `-KILL` and
+// exits 0, `run_bounded_with` blocks forever in `child.wait()`. The thread
+// hang backstop MUST fire while the call is blocked (not hang), and the
+// stopped process group is reaped cleanly afterwards.
+#[test]
+fn s6_timeout_backstop_fires_when_kill_stops_instead_of_killing() {
+    let f = Fixture::empty("transform-stop-kill");
+    let make_stop_kill = |name: &str, pgid_file: &Path| {
+        let p = f.path(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(
+            &p,
+            format!(
+                "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n\
+                 pg=${{3#-}}\n\
+                 '{kill}' -STOP -- \"-$pg\"\n\
+                 printf '%s' \"$pg\" > '{pg}'\n\
+                 exit 0\n",
+                kill = xtask::transform::run::kill_program(),
+                pg = pgid_file.display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        common::wait_executable(&p);
+        p
+    };
+
+    // Part 1: verify `run_with_backstop` returns `Hung` while `run_bounded_with`
+    // is blocked on the stopped group, then kill the stopped group and verify
+    // `run_bounded_with` unblocks cleanly.
+    let pgid_file = f.path("stopped1.pid");
+    let _cleanup1 = GroupCleanup { pgid_file: pgid_file.clone(), pid_file: None };
+    let stop_kill = make_stop_kill("bin/stop-kill-1", &pgid_file);
+    let (handle, rx) = match run_with_backstop(std::time::Duration::from_secs(1), move || {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("300");
+        run_bounded_with(cmd, std::time::Duration::from_millis(200), &stop_kill)
+    }) {
+        Backstop::Done(got) => panic!("expected hang backstop to fire on -STOP kill, got {got:?}"),
+        Backstop::Hung { handle, rx } => (handle, rx),
     };
     let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
-    let mut ended = gone();
-    while !ended && std::time::Instant::now() < deadline {
+    let pg = loop {
+        if let Ok(s) = std::fs::read_to_string(&pgid_file) {
+            let s = s.trim().to_owned();
+            if !s.is_empty() && proc_state(&s) == Some('T') {
+                break s;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "hung waiting for -STOP kill program to stop the child"
+        );
         std::thread::sleep(std::time::Duration::from_millis(10));
-        ended = gone();
+    };
+    assert!(
+        matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)),
+        "run_bounded_with returned while process group {pg} was still stopped"
+    );
+    force_kill_group(&pg);
+    let got = rx
+        .recv_timeout(std::time::Duration::from_mins(1))
+        .expect("run_bounded_with hung even after SIGKILL to stopped group");
+    let _ = handle.join();
+    assert!(matches!(got, Err(Bounded::TimedOut { group: true })), "{got:?}");
+    wait_proc_dead(&pg, "stopped group leader");
+
+    // Part 2: verify `within_backstop` (the exact helper used by `s6_timeout`)
+    // fails cleanly by panicking instead of hanging.
+    let pgid_file2 = f.path("stopped2.pid");
+    let _cleanup2 = GroupCleanup { pgid_file: pgid_file2.clone(), pid_file: None };
+    let stop_kill2 = make_stop_kill("bin/stop-kill-2", &pgid_file2);
+    let panicked = std::panic::catch_unwind(move || {
+        within_backstop(std::time::Duration::from_secs(1), "stop-kill backstop fired", move || {
+            let mut cmd = Command::new("sleep");
+            cmd.arg("300");
+            run_bounded_with(cmd, std::time::Duration::from_millis(200), &stop_kill2)
+        })
+    });
+    let payload = panicked.expect_err("within_backstop must fail on -STOP kill, not succeed");
+    let msg = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .unwrap_or("");
+    assert!(msg.contains("stop-kill backstop fired"), "unexpected panic message: {msg}");
+    // Wait briefly for `pgid_file2` before `GroupCleanup::drop` so cleanup
+    // always finds and kills the stopped group even under heavy load.
+    let deadline2 = std::time::Instant::now() + std::time::Duration::from_mins(1);
+    while std::fs::read_to_string(&pgid_file2).is_ok_and(|s| s.trim().is_empty())
+        || !pgid_file2.exists()
+    {
+        assert!(
+            std::time::Instant::now() < deadline2,
+            "hung waiting for stop-kill-2 to record pgid"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert!(ended, "{k}: the grandchild {pid} still runs");
+    let pg2 = std::fs::read_to_string(&pgid_file2).unwrap();
+    force_kill_group(pg2.trim());
+    wait_proc_dead(pg2.trim(), "stopped group leader 2");
 }
 
 // 4(a) of the second review: with no `kill` program (or one that fails),
@@ -2116,24 +2349,26 @@ fn held_group_kill(c: &Case, k: usize, script: &str) {
 #[test]
 fn s6_timeout_without_a_kill_program() {
     for kill in ["/nonexistent/kill", "/bin/false"] {
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let mut cmd = Command::new("sleep");
-            cmd.arg("120");
-            let _ = tx.send(run_bounded_with(
-                cmd,
-                std::time::Duration::from_millis(200),
-                Path::new(kill),
-            ));
-        });
-        let got = rx
-            .recv_timeout(std::time::Duration::from_mins(1))
-            .expect("run_bounded_with hung (60s backstop)");
+        let got = within_backstop(
+            std::time::Duration::from_mins(1),
+            "run_bounded_with hung (60s backstop)",
+            move || {
+                let mut cmd = Command::new("sleep");
+                cmd.arg("120");
+                run_bounded_with(cmd, std::time::Duration::from_millis(200), Path::new(kill))
+            },
+        );
         assert!(matches!(got, Err(Bounded::TimedOut { group: false })), "{kill}: {got:?}");
     }
-    let mut cmd = Command::new("sleep");
-    cmd.arg("120");
-    let got = run_bounded_with(cmd, std::time::Duration::from_millis(200), Path::new("/bin/kill"));
+    let got = within_backstop(
+        std::time::Duration::from_mins(1),
+        "run_bounded_with (/bin/kill) hung (60s backstop)",
+        || {
+            let mut cmd = Command::new("sleep");
+            cmd.arg("120");
+            run_bounded_with(cmd, std::time::Duration::from_millis(200), Path::new("/bin/kill"))
+        },
+    );
     assert!(matches!(got, Err(Bounded::TimedOut { group: true })), "{got:?}");
 }
 

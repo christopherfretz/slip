@@ -435,9 +435,11 @@ fn wp206_concurrency_formula_and_variants() {
     }
 }
 
-/// Shared explicit per-job FIFO barrier harness (WP-229 / WP-235): guarantees
-/// exact concurrent overlap up to `expected_cap` and exposes any scheduler
-/// exceeding `expected_cap`, with zero wall-clock overlap sleeps.
+/// Shared explicit per-job FIFO barrier harness (WP-229 / WP-235 / WP-263):
+/// guarantees exact concurrent overlap up to `expected_cap` and exposes any
+/// scheduler exceeding `expected_cap`, with zero wall-clock overlap sleeps.
+/// When `stagger_step_ms` is non-zero, job `i` sleeps `(i % 4) * stagger_step_ms`
+/// milliseconds before signalling `active/` (WP-263 item 4 permanent repro).
 #[allow(clippy::too_many_lines, reason = "explicit FIFO barrier watcher and RAII release guard")]
 fn run_gated_concurrency(
     f: &Fixture,
@@ -446,6 +448,7 @@ fn run_gated_concurrency(
     expected_cap: usize,
     pool: &Pool,
     max_parallel: usize,
+    stagger_step_ms: u64,
 ) -> (RunSummary, usize, usize) {
     use std::collections::BTreeSet;
 
@@ -468,6 +471,8 @@ fn run_gated_concurrency(
         &format!(
             "set -eu\n\
              id=\"$1\"\n\
+             delay=\"${{2:-}}\"\n\
+             if [ -n \"$delay\" ]; then sleep \"$delay\"; fi\n\
              mark=\"{active}/$id\"\n\
              : > \"$mark\"\n\
              read -r _ < \"{release}/$id\"\n\
@@ -486,7 +491,13 @@ fn run_gated_concurrency(
         .enumerate()
         .map(|(i, id)| {
             let mut s = spec_for(&format!("{tag}{i}"), probe.clone());
-            s.args = vec![OsString::from(id)];
+            s.args = if stagger_step_ms > 0 {
+                let ms = u64::try_from(i % 4).unwrap() * stagger_step_ms;
+                let delay = format!("{}.{:03}", ms / 1000, ms % 1000);
+                vec![OsString::from(id), OsString::from(delay)]
+            } else {
+                vec![OsString::from(id)]
+            };
             s
         })
         .collect();
@@ -550,8 +561,9 @@ fn run_gated_concurrency(
                 std::thread::sleep(Duration::from_millis(5));
             }
             assert!(
-                !unreleased_active.is_empty(),
-                "hung waiting for any gated job to become active (released={:?})",
+                unreleased_active.len() >= want,
+                "hung waiting for {want} concurrent gated jobs (saw {}, released={:?}; 60s backstop)",
+                unreleased_active.len(),
                 guard.released
             );
             // While `want == expected_cap` jobs are held and more are queued,
@@ -612,7 +624,7 @@ fn wp206_mf1_fifo_16_and_0_tokens_respect_n() {
     assert_eq!(cap, 4);
     let ids16: Vec<String> = (0..12).map(|i| format!("p{i}")).collect();
     let (summary, probe_peak, watcher_peak) =
-        run_gated_concurrency(&f, "tok16", &ids16, 4, &pool, cap);
+        run_gated_concurrency(&f, "tok16", &ids16, 4, &pool, cap, 0);
     assert!(summary.ok);
     assert_eq!(summary.binaries_run, 12);
     assert_eq!(jobserver::status(&fifo).unwrap(), 16, "all 16 tokens returned");
@@ -629,10 +641,49 @@ fn wp206_mf1_fifo_16_and_0_tokens_respect_n() {
         test_runner::resolve_pool(Some(&format!("--jobserver-auth=fifo:{}", fifo0.display())), 4);
     let ids0: Vec<String> = (0..3).map(|i| format!("z{i}")).collect();
     let (s0, probe_peak0, watcher_peak0) =
-        run_gated_concurrency(&f, "tok0", &ids0, 1, &pool0, cap0);
+        run_gated_concurrency(&f, "tok0", &ids0, 1, &pool0, cap0, 0);
     assert!(s0.ok);
     assert_eq!(s0.binaries_run, 3);
     assert_eq!(probe_peak0.max(watcher_peak0), 1, "0-token FIFO must run sequentially");
+    assert_eq!(jobserver::status(&fifo0).unwrap(), 0);
+}
+
+/// WP-263 item 4 permanent repro: staggering each probe's start by
+/// `0.3 s * (index % 4)` broke the old `sleep 0.15` overlap check, whereas
+/// explicit per-job FIFO barriers still deterministically observe `max_seen == 4`
+/// for 16 tokens (`N=4`) and `1` for 0 tokens.
+#[test]
+fn wp206_mf1_fifo_16_staggered_starts_still_respect_n() {
+    let f = Fixture::new("mf1-16tok-stagger");
+    let (fifo, _hold) = mkfifo(&f, "js16.fifo", 16);
+    let (pool, cap) =
+        test_runner::resolve_pool(Some(&format!("--jobserver-auth=fifo:{}", fifo.display())), 4);
+    assert_eq!(cap, 4);
+    let ids16: Vec<String> = (0..8).map(|i| format!("sp{i}")).collect();
+    let (summary, probe_peak, watcher_peak) =
+        run_gated_concurrency(&f, "stag16", &ids16, 4, &pool, cap, 300);
+    assert!(summary.ok);
+    assert_eq!(summary.binaries_run, 8);
+    assert_eq!(jobserver::status(&fifo).unwrap(), 16, "all 16 tokens returned");
+    let max_seen = probe_peak.max(watcher_peak);
+    assert!(
+        max_seen <= 4,
+        "staggered 16-token FIFO with N=4 must never exceed 4 concurrent binaries, saw {max_seen}"
+    );
+    assert_eq!(
+        max_seen, 4,
+        "staggered 16-token FIFO must still reach 4-way overlap, saw {max_seen}"
+    );
+
+    let (fifo0, _hold0) = mkfifo(&f, "js0.fifo", 0);
+    let (pool0, cap0) =
+        test_runner::resolve_pool(Some(&format!("--jobserver-auth=fifo:{}", fifo0.display())), 4);
+    let ids0: Vec<String> = (0..3).map(|i| format!("sz{i}")).collect();
+    let (s0, probe_peak0, watcher_peak0) =
+        run_gated_concurrency(&f, "stag0", &ids0, 1, &pool0, cap0, 300);
+    assert!(s0.ok);
+    assert_eq!(s0.binaries_run, 3);
+    assert_eq!(probe_peak0.max(watcher_peak0), 1, "staggered 0-token FIFO must run sequentially");
     assert_eq!(jobserver::status(&fifo0).unwrap(), 0);
 }
 
@@ -725,9 +776,9 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
         while guard.released.len() < total {
             let remaining = total - guard.released.len();
             let want = expected_cap.min(remaining);
-            // Wait up to 10s for `want` concurrent binaries to enter `active/`.
-            // If a sequential mutant caps concurrency at 1, this times out and
-            // releases the single active job so `peak_observed == 1` fails cleanly.
+            // Wait up to 60s for `want` concurrent binaries to enter `active/`.
+            // If a sequential mutant caps concurrency at 1, this fails after one
+            // 60s backstop and `GateReleaseGuard` releases the remaining FIFOs.
             let fill_deadline = Instant::now() + Duration::from_mins(1);
             let mut unreleased_active: Vec<String>;
             loop {
@@ -741,8 +792,9 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
                 std::thread::sleep(Duration::from_millis(5));
             }
             assert!(
-                !unreleased_active.is_empty(),
-                "timed out waiting for any gated job to become active (released={:?})",
+                unreleased_active.len() >= want,
+                "hung waiting for {want} concurrent gated jobs (saw {}, released={:?}; 60s backstop)",
+                unreleased_active.len(),
                 guard.released
             );
             // While `want == expected_cap` jobs are held and more are queued,
@@ -769,7 +821,7 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
                 peak_observed = peak_observed.max(active_ids().len());
                 assert!(
                     Instant::now() < exit_deadline,
-                    "timed out waiting for released job {victim} to clear active mark"
+                    "hung waiting for released job {victim} to clear active mark (60s backstop)"
                 );
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -934,9 +986,32 @@ fn wp206_signal_probe_entry() {
 fn pid_alive_with_marker(pid: u32, marker: &str) -> bool {
     let proc_dir = PathBuf::from(format!("/proc/{pid}"));
     let state = std::fs::read_to_string(proc_dir.join("stat")).unwrap_or_default();
-    let zombie = state.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('Z'));
+    let dead = state
+        .rsplit_once(')')
+        .is_some_and(|(_, rest)| rest.trim_start().starts_with(['Z', 'X', 'x']));
     let cmdline = std::fs::read(proc_dir.join("cmdline")).unwrap_or_default();
-    !zombie && String::from_utf8_lossy(&cmdline).contains(marker)
+    !dead && String::from_utf8_lossy(&cmdline).contains(marker)
+}
+
+/// Waits for `child` to exit within `backstop`, killing and reaping it before
+/// panicking if it hangs (WP-263 SF-1 sweep).
+fn wait_child_bounded(
+    child: &mut std::process::Child,
+    backstop: Duration,
+    msg: &str,
+) -> std::process::ExitStatus {
+    let deadline = Instant::now() + backstop;
+    loop {
+        if let Some(st) = child.try_wait().unwrap() {
+            return st;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{msg}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[allow(
@@ -1049,7 +1124,11 @@ fn run_signal_case(tag: &str, sig: i32, use_fifo: bool, mode: &str) {
         Command::new("kill").args([format!("-{sig}"), child.id().to_string()]).status().unwrap();
     assert!(kill_ok.success());
 
-    let status = child.wait().unwrap();
+    let status = wait_child_bounded(
+        &mut child,
+        Duration::from_mins(1),
+        &format!("{tag}: probe hung after signal {sig} (60s backstop)"),
+    );
     assert_eq!(
         status.signal(),
         Some(sig),
@@ -1498,69 +1577,74 @@ fn wp206_file_output_no_pipe_stall_large_output_and_heartbeat() {
     let scratch = f.path("scratch");
     std::fs::create_dir_all(&scratch).unwrap();
 
-    // 1. Orphaned grandchild holding stdout/stderr must NOT delay completion.
-    // The grandchild blocks on `orphan.gate` while holding inherited stdout/stderr;
-    // the parent waits until the grandchild records its PID and exits 0.
-    // `run_binaries_with_options` MUST return while the grandchild is STILL ALIVE.
-    let orphan_gate = f.path("orphan.gate");
-    let orphan_pid_file = f.path("orphan.pid");
-    let st = Command::new("mkfifo").arg(&orphan_gate).status().unwrap();
-    assert!(st.success(), "mkfifo orphan.gate");
-    let mut orphan_guard = OrphanCleanup {
-        gate: orphan_gate.clone(),
-        pid_file: orphan_pid_file.clone(),
-        released: false,
-    };
-    let orphan_marker = format!("sf4-orphan-{}", std::process::id());
-    let orphan = script(
-        &f,
-        "bin/orphan",
-        &format!(
-            "sh -c 'echo $$ > \"{pid}\"; read -r _ < \"{gate}\"' \"{marker}\" &\n\
-             while [ ! -s \"{pid}\" ]; do :; done\n\
-             echo parent-done\n\
-             exit 0\n",
-            pid = orphan_pid_file.display(),
-            gate = orphan_gate.display(),
-            marker = orphan_marker,
-        ),
-    );
-    let scratch_for_thread = scratch.clone();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut out = Vec::new();
-        let mut opts = RunOptions::new(1, None);
-        opts.scratch_base = Some(&scratch_for_thread);
-        let s = test_runner::run_binaries_with_options(
-            vec![spec_for("orphan", orphan)],
-            &Pool::none(),
-            &opts,
-            &mut out,
+    let run_orphan_case = |tag: &str, before_parent_done: &str| {
+        let orphan_gate = f.path(&format!("orphan-{tag}.gate"));
+        let orphan_pid_file = f.path(&format!("orphan-{tag}.pid"));
+        let st = Command::new("mkfifo").arg(&orphan_gate).status().unwrap();
+        assert!(st.success(), "mkfifo orphan-{tag}.gate");
+        let mut orphan_guard = OrphanCleanup {
+            gate: orphan_gate.clone(),
+            pid_file: orphan_pid_file.clone(),
+            released: false,
+        };
+        let orphan_marker = format!("sf4-orphan-{tag}-{}", std::process::id());
+        let orphan = script(
+            &f,
+            &format!("bin/orphan-{tag}"),
+            &format!(
+                "sh -c 'echo $$ > \"{pid}\"; read -r _ < \"{gate}\"' \"{marker}\" &\n\
+                 while [ ! -s \"{pid}\" ]; do :; done\n\
+                 {before_parent_done}echo parent-done\n\
+                 exit 0\n",
+                pid = orphan_pid_file.display(),
+                gate = orphan_gate.display(),
+                marker = orphan_marker,
+            ),
         );
-        let _ = tx.send((s, out));
-    });
-    let (s, out) = rx
-        .recv_timeout(Duration::from_mins(1))
-        .expect("runner hung waiting for orphaned grandchild holding stdout/stderr (60s backstop)");
-    let text = String::from_utf8(out).unwrap();
-    assert!(s.ok, "{text}");
-    assert!(text.contains("parent-done"), "{text}");
-    // Structural proof: the grandchild is STILL alive and blocked on `orphan_gate`
-    // after `run_binaries_with_options` already returned!
-    let gpid: u32 = std::fs::read_to_string(&orphan_pid_file).unwrap().trim().parse().unwrap();
-    assert!(
-        pid_alive_with_marker(gpid, &orphan_marker),
-        "orphaned grandchild {gpid} should still be alive and blocked on gate when runner returned"
-    );
-    orphan_guard.release();
-    let g_deadline = Instant::now() + Duration::from_mins(1);
-    while pid_alive_with_marker(gpid, &orphan_marker) {
-        assert!(Instant::now() < g_deadline, "released orphan grandchild {gpid} hung");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+        let scratch_for_thread = scratch.clone();
+        let name = format!("orphan-{tag}");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            let mut opts = RunOptions::new(1, None);
+            opts.scratch_base = Some(&scratch_for_thread);
+            let s = test_runner::run_binaries_with_options(
+                vec![spec_for(&name, orphan)],
+                &Pool::none(),
+                &opts,
+                &mut out,
+            );
+            let _ = tx.send((s, out));
+        });
+        let (s, out) = rx.recv_timeout(Duration::from_mins(1)).unwrap_or_else(|e| {
+            panic!(
+                "runner hung waiting for orphaned grandchild ({tag}) holding stdout/stderr (60s backstop): {e}"
+            )
+        });
+        let text = String::from_utf8(out).unwrap();
+        assert!(s.ok, "{tag}: {text}");
+        assert!(text.contains("parent-done"), "{tag}: {text}");
+        // Structural proof (zero wall-clock verdict): the grandchild is STILL
+        // alive (not Z/X/x) and blocked on `orphan_gate` after
+        // `run_binaries_with_options` already returned.
+        let gpid: u32 = std::fs::read_to_string(&orphan_pid_file).unwrap().trim().parse().unwrap();
+        assert!(
+            pid_alive_with_marker(gpid, &orphan_marker),
+            "{tag}: orphaned grandchild {gpid} should still be alive and blocked on gate when runner returned"
+        );
+        orphan_guard.release();
+        let g_deadline = Instant::now() + Duration::from_mins(1);
+        while pid_alive_with_marker(gpid, &orphan_marker) {
+            assert!(Instant::now() < g_deadline, "{tag}: released orphan grandchild {gpid} hung");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
 
-    let mut opts = RunOptions::new(1, None);
-    opts.scratch_base = Some(&scratch);
+    // 1. Orphaned grandchild holding stdout/stderr must NOT delay completion:
+    // both an immediate parent and a slow parent (`sleep 4`, WP-263 item 3
+    // repro exceeding the old 3 s clock verdict) must pass structurally.
+    run_orphan_case("fast", "");
+    run_orphan_case("slow-parent", "sleep 4\n");
 
     // 2. Large (> 256 KiB each on stdout and stderr) output never deadlocks.
     let big = script(
@@ -1568,13 +1652,23 @@ fn wp206_file_output_no_pipe_stall_large_output_and_heartbeat() {
         "bin/big",
         "python3 -c 'import sys; sys.stdout.write(\"A\" * 262144 + \"\\nOUT_END\\n\"); sys.stderr.write(\"B\" * 262144 + \"\\nERR_END\\n\")'\n",
     );
-    let mut out_big = Vec::new();
-    let s_big = test_runner::run_binaries_with_options(
-        vec![spec_for("big", big)],
-        &Pool::none(),
-        &opts,
-        &mut out_big,
-    );
+    let scratch_big = scratch.clone();
+    let (tx_big, rx_big) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out_big = Vec::new();
+        let mut opts_big = RunOptions::new(1, None);
+        opts_big.scratch_base = Some(&scratch_big);
+        let s_big = test_runner::run_binaries_with_options(
+            vec![spec_for("big", big)],
+            &Pool::none(),
+            &opts_big,
+            &mut out_big,
+        );
+        let _ = tx_big.send((s_big, out_big));
+    });
+    let (s_big, out_big) = rx_big
+        .recv_timeout(Duration::from_mins(1))
+        .expect("large output sub-test hung (possible pipe deadlock, 60s backstop)");
     let text_big = String::from_utf8(out_big).unwrap();
     assert!(s_big.ok);
     assert!(text_big.contains("OUT_END") && text_big.contains("ERR_END"));
@@ -2190,7 +2284,11 @@ fn run_f1_race_case(tag: &str, mode: &str, sig: i32, trigger: &dyn Fn(&Path) -> 
     let ok =
         Command::new("kill").args([format!("-{sig}"), child.id().to_string()]).status().unwrap();
     assert!(ok.success(), "{tag}: kill -{sig} failed");
-    let st = child.wait().unwrap();
+    let st = wait_child_bounded(
+        &mut child,
+        Duration::from_mins(1),
+        &format!("{tag}: F1 probe hung after signal {sig} (60s backstop)"),
+    );
     assert_eq!(st.signal(), Some(sig), "{tag}: expected signal {sig}, got {st:?}");
     let left = f1_list_entries(&scratch);
     assert!(left.is_empty(), "{tag}: scratch left behind after signal {sig}: {left:?}");
