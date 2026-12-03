@@ -1,0 +1,11 @@
+head.h:2:26-2:30  base  'Base' -> Base@head.h:1:8 in=n::S@head.h:2:22
+3:35-3:36  type  'U' -> U@3:19 in=(anonymous)@3:36
+3:54-3:55  nns  'T' -> T@2:17 in=(anonymous)@3:62
+3:57-3:58  type  'X' -> (dependent) q=3:54 in=(anonymous)@3:62
+3:57-3:58  type  'X' -> n::S::X@head.h:4:10 spec=O2<n::S>::I<int>@3:29
+3:38-3:44  template  'void_t' -> void_t@head.h:9:27 in=(anonymous)@3:62
+5:4-5:5  nns  'n' -> n@head.h:2:11 in=i@5:13 routes=ord(::->n@head.h:2:11)
+5:7-5:8  type  'S' -> n::S@head.h:2:22 q=5:4 in=i@5:13 routes=qual(n@head.h:2:11->n::S@head.h:2:22)
+5:1-5:3  nns  'O2' -> O2@2:27 in=i@5:13
+5:11-5:12  template  'I' -> O2<n::S>::I@3:29 q=5:1 in=i@5:13
+token-less  3:64  builtin-conversion -> (builtin) in=(anonymous)@3:62 how=builtin

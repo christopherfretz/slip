@@ -1,0 +1,10 @@
+spec-miss  3:40 spec=G<n::S>@3:27
+head.h:2:26-2:30  base  'Base' -> Base@head.h:1:8 in=n::S@head.h:2:22
+3:66-3:67  nns  'T' -> T@3:17 in=G::G<T>@3:81 exp=3:47
+3:69-3:70  type  'X' -> (dependent) q=3:66 in=G::G<T>@3:81 exp=3:47
+3:50-3:56  template  'void_t' -> void_t@head.h:9:27 in=G::G<T>@3:81 exp=3:47
+3:83-3:84  type  'T' -> T@3:17 in=(anonymous)@3:84
+4:1-4:2  template  'G' -> G@3:27 in=g@4:3
+4:5-4:6  nns  'n' -> n@head.h:2:11 in=g@4:3 routes=ord(::->n@head.h:2:11)
+4:8-4:9  type  'S' -> n::S@head.h:2:22 q=4:5 in=g@4:3 routes=qual(n@head.h:2:11->n::S@head.h:2:22)
+token-less  3:78  builtin-conversion -> (builtin) in=G::G<T>@3:81 how=builtin
