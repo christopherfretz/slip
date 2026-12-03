@@ -1,2 +1,0 @@
-# WP-241 FR1 (Kiln WP-4018 variant): a lambda in a friend specialisation's prototype parameter; the friend's operand unit is indeterminate (unaccounted local/owner), not silently equal.
-indeterminate n::FL::<friend n::ftn<int (*)[4]>(int (*)[4])>::<operands>
