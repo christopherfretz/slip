@@ -1,0 +1,65 @@
+# probes (zz_review-256r1-probes.sh)
+S1: cargo test exit 101 | gate exit 1 ci: FAILED (test) | test t ... FAILED
+S2: cargo test exit 0 | gate exit 0 ci: ok | 
+S3: cargo test exit 0 | gate exit 0 ci: ok | 
+S4: cargo test exit 0 | gate exit 1 ci: FAILED (test) | error: no library targets found in packages: p, xtask
+R7: cargo test exit 0 | gate exit 0 ci: ok | 
+VPA: cargo test exit 0 | gate exit 1 ci: FAILED (test) | test readme ... FAILED
+VPB: cargo test exit 0 | gate exit 1 ci: FAILED (test) | error: no library targets found in packages: p, xtask
+exit=0
+S4: cargo test exit 0 | gate exit 0 ci: ok | 
+VPB: cargo test exit 0 | gate exit 0 ci: ok | 
+# residue (7) (zz_review-256r1-r7.sh) + 6 gate runs on an unchanged tree: FAILED ok FAILED ok ok FAILED
+clean build -j 1:
+  art ['custom-build'] build-script-build - features=['extra'] ['build/p-95362f58d81ba396/build-script-build'] fresh=False
+  art ['custom-build'] build-script-build - features=[] ['build/p-67a8446b8908e73c/build-script-build'] fresh=False
+  bse slip-helper/zz-review-256r1/p/R7/t1/debug [['PFEAT', 'false']]
+  bse slip-helper/zz-review-256r1/p/R7/t1/debug [['PFEAT', 'true']]
+  art ['lib'] p - features=['extra'] ['deps/libp-f64277306c7da29a.rlib', 'deps/libp-f64277306c7da29a.rmeta'] fresh=False
+  art ['lib'] p - features=[] ['deps/libp-209af0c757a17a88.rlib', 'deps/libp-209af0c757a17a88.rmeta'] fresh=False
+  art ['lib'] p test features=[] ['deps/p-dae66e9a44b06537'] fresh=False
+  gate on the same target: ci: ok test pfeat ... ok test out_dir ... ok 
+clean build -j 2:
+  art ['custom-build'] build-script-build - features=['extra'] ['build/p-95362f58d81ba396/build-script-build'] fresh=False
+  art ['custom-build'] build-script-build - features=[] ['build/p-67a8446b8908e73c/build-script-build'] fresh=False
+  bse slip-helper/zz-review-256r1/p/R7/t2/debug [['PFEAT', 'false']]
+  bse slip-helper/zz-review-256r1/p/R7/t2/debug [['PFEAT', 'true']]
+  art ['lib'] p - features=[] ['deps/libp-209af0c757a17a88.rlib', 'deps/libp-209af0c757a17a88.rmeta'] fresh=False
+  art ['lib'] p - features=['extra'] ['deps/libp-f64277306c7da29a.rlib', 'deps/libp-f64277306c7da29a.rmeta'] fresh=False
+  art ['lib'] p test features=[] ['deps/p-dae66e9a44b06537'] fresh=False
+  gate on the same target: ci: ok test out_dir ... ok test pfeat ... ok 
+clean build -j 3:
+  art ['custom-build'] build-script-build - features=[] ['build/p-67a8446b8908e73c/build-script-build'] fresh=False
+  art ['custom-build'] build-script-build - features=['extra'] ['build/p-95362f58d81ba396/build-script-build'] fresh=False
+  bse slip-helper/zz-review-256r1/p/R7/t3/debug [['PFEAT', 'false']]
+  bse slip-helper/zz-review-256r1/p/R7/t3/debug [['PFEAT', 'true']]
+  art ['lib'] p - features=['extra'] ['deps/libp-f64277306c7da29a.rlib', 'deps/libp-f64277306c7da29a.rmeta'] fresh=False
+  art ['lib'] p - features=[] ['deps/libp-209af0c757a17a88.rlib', 'deps/libp-209af0c757a17a88.rmeta'] fresh=False
+  art ['lib'] p test features=[] ['deps/p-dae66e9a44b06537'] fresh=False
+  gate on the same target: ci: ok test out_dir ... ok test pfeat ... ok 
+clean build -j 4:
+  art ['custom-build'] build-script-build - features=['extra'] ['build/p-95362f58d81ba396/build-script-build'] fresh=False
+  art ['custom-build'] build-script-build - features=[] ['build/p-67a8446b8908e73c/build-script-build'] fresh=False
+  bse slip-helper/zz-review-256r1/p/R7/t4/debug [['PFEAT', 'true']]
+  bse slip-helper/zz-review-256r1/p/R7/t4/debug [['PFEAT', 'false']]
+  art ['lib'] p - features=[] ['deps/libp-209af0c757a17a88.rlib', 'deps/libp-209af0c757a17a88.rmeta'] fresh=False
+  art ['lib'] p - features=['extra'] ['deps/libp-f64277306c7da29a.rlib', 'deps/libp-f64277306c7da29a.rmeta'] fresh=False
+  art ['lib'] p test features=[] ['deps/p-dae66e9a44b06537'] fresh=False
+  gate on the same target: ci: ok test out_dir ... ok test pfeat ... ok 
+unit graph (nightly gate via RUSTC_BOOTSTRAP):
+  exit 0 
+  unit 0 test p features=[] deps=[4]
+  unit 1 build p features=[] deps=[4]
+  unit 2 build p features=['extra'] deps=[5]
+  unit 3 doctest p features=[] deps=[1, 4]
+  unit 4 run-custom-build build-script-build features=[] deps=[6]
+  unit 5 run-custom-build build-script-build features=['extra'] deps=[7]
+  unit 6 build build-script-build features=[] deps=[]
+  unit 7 build build-script-build features=['extra'] deps=[]
+exit=0
+# mutants
+MS1 xtask/src/test_runner.rs a3f6151c6a16588e -> d2d881016268155e exit=101 killed_by=[wp256_parser_refuses_a_second_bin_artifact_of_one_package,wp256_slip_from_cargo_messages_refuses_two_slips_of_one_package]
+MA xtask/src/test_runner.rs a3f6151c6a16588e -> 3e1fd9a3c16c9666 exit=101 killed_by=[wp256_parser_refuses_a_second_bin_artifact_of_one_package,wp256_slip_from_cargo_messages_takes_the_reported_executable]
+MK xtask/src/test_runner.rs a3f6151c6a16588e -> 79a4e55b4e93e1c7 exit=101 killed_by=[wp256_parser_refuses_a_second_bin_artifact_of_one_package,wp256_slip_from_cargo_messages_takes_the_reported_executable]
+MO xtask/src/test_runner.rs a3f6151c6a16588e -> 8eac66561eeacc73 exit=101 killed_by=[wp256_residue_two_build_script_runs_of_one_package_collapse]
+# cargo test -p xtask unfiltered: runner set exit=0 345 ok; runner unset exit=0 345 ok
