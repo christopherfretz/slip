@@ -1,0 +1,2 @@
+Design 261 w10: as w09 with type_visibility("hidden"). clang++-19: C's vtable and RTTI,
+TC's and lam's type visibility change.

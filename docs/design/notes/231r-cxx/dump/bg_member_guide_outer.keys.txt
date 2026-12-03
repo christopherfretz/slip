@@ -1,0 +1,16 @@
+head.h:2:26-2:30  base  'Base' -> Base@head.h:1:8 in=n::S@head.h:2:22
+3:35-3:36  type  'U' -> U@3:19 in=(anonymous)@3:36
+4:24-4:25  type  'U' -> U@4:19 in=(anonymous)@4:25
+4:43-4:44  nns  'T' -> T@2:17 in=(anonymous)@4:50
+4:46-4:47  type  'X' -> (dependent) q=4:43 in=(anonymous)@4:50
+4:46-4:47  type  'X' -> n::S::X@head.h:4:10 spec=O<n::S>::<deduction guide for I><int>@4:22
+4:46-4:47  type  'X' -> n::S::X@head.h:4:10 spec=O<n::S>@2:27
+4:27-4:33  template  'void_t' -> void_t@head.h:9:27 in=(anonymous)@4:50
+4:57-4:58  type  'U' -> U@4:19 in=O::<deduction guide for I>@4:22
+4:55-4:56  template  'I' -> O::I@3:29 in=O::<deduction guide for I>@4:22
+4:22-4:23  template  'I' -> O::I@3:29 in=O::<deduction guide for I>@4:22
+6:3-6:4  nns  'n' -> n@head.h:2:11 in=i@6:12 routes=ord(::->n@head.h:2:11)
+6:6-6:7  type  'S' -> n::S@head.h:2:22 q=6:3 in=i@6:12 routes=qual(n@head.h:2:11->n::S@head.h:2:22)
+6:1-6:2  nns  'O' -> O@2:27 in=i@6:12
+6:10-6:11  template  'I' -> O<n::S>::I@3:29 q=6:1 in=i@6:12
+token-less  6:17  builtin-conversion -> (builtin) in=i@6:12 how=builtin

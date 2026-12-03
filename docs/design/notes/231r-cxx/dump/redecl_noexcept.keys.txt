@@ -1,0 +1,14 @@
+head.h:2:26-2:30  base  'Base' -> Base@head.h:1:8 in=n::S@head.h:2:22
+2:27-2:28  type  'T' -> T@2:17 in=(anonymous)@2:28
+2:62-2:63  nns  'T' -> T@2:17 in=rn@2:24
+2:65-2:66  type  'X' -> (dependent) q=2:62 in=rn@2:24
+2:46-2:52  template  'void_t' -> void_t@head.h:9:27 in=rn@2:24
+3:27-3:28  type  'T' -> T@3:17 in=(anonymous)@3:28
+3:62-3:63  nns  'T' -> T@3:17 in=rn@3:24
+3:65-3:66  type  'X' -> (dependent) q=3:62 in=rn@3:24
+3:46-3:52  template  'void_t' -> void_t@head.h:9:27 in=rn@3:24
+4:9-4:11  expr  'rn' -> rn<n::S>@3:24 found=rn@3:24 in=u@4:5 how=both adl-ns=n@head.h:2:11,:: adl-cls=n::S@head.h:2:22,Base@head.h:1:8 adl-bring=n@head.h:2:11<-n::S@head.h:2:22;::<-Base@head.h:1:8 routes=ord(::->rn@3:24),adl-ns(::->rn@3:24)
+4:12-4:13  nns  'n' -> n@head.h:2:11 in=u@4:5 routes=ord(::->n@head.h:2:11)
+4:15-4:16  type  'S' -> n::S@head.h:2:22 q=4:12 in=u@4:5 routes=qual(n@head.h:2:11->n::S@head.h:2:22)
+token-less  2:73  builtin-conversion -> (builtin) in=rn@2:24 how=builtin
+token-less  3:73  builtin-conversion -> (builtin) in=rn@3:24 how=builtin

@@ -1,0 +1,13 @@
+head.h:2:26-2:30  base  'Base' -> Base@head.h:1:8 in=n::S@head.h:2:22
+4:31-4:32  type  'T' -> T@4:17 in=PS3@4:27
+4:53-4:54  nns  'T' -> T@4:17 in=PS3@4:27 exp=4:41
+4:56-4:57  type  'X' -> (dependent) q=4:53 in=PS3@4:27 exp=4:41
+4:34-4:40  template  'void_t' -> void_t@head.h:9:27 in=PS3@4:27
+4:80-4:81  nns  'T' -> T@4:17 in=PS3@4:27 exp=4:68
+4:83-4:84  type  'X' -> (dependent) q=4:80 in=PS3@4:27 exp=4:68
+4:61-4:67  template  'void_t' -> void_t@head.h:9:27 in=PS3@4:27
+4:27-4:30  spec-target  'PS3' -> PS3@3:55 in=PS3@4:27
+5:13-5:14  nns  'n' -> n@head.h:2:11 in=u@5:5 routes=ord(::->n@head.h:2:11)
+5:16-5:17  type  'S' -> n::S@head.h:2:22 q=5:13 in=u@5:5 routes=qual(n@head.h:2:11->n::S@head.h:2:22)
+5:9-5:12  nns  'PS3' -> PS3@3:55 in=u@5:5
+5:20-5:21  expr  'v' -> PS3<n::S>::v@4:111 q=5:9 in=u@5:5

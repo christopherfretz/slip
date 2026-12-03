@@ -1,0 +1,2 @@
+Control of w05 (design 261 t05): the moved opening keeps [[deprecated("old")]].
+clang++-19: one warning on each side. Rejected before WP-261 (availability written per opening).

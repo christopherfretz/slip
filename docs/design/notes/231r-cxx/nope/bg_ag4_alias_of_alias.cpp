@@ -1,0 +1,5 @@
+#include "../head.h"
+template <class T> struct G3 { G3(T) {} };
+template <class T, class = void_t<typename T::Nope>> using GA3 = G3<T>;
+template <class T> using GA4 = GA3<T>;
+GA4 ga{n::S{}};
