@@ -78,14 +78,16 @@ pub enum KeyKind {
     TemplateParamObject = 31,
     UsingShadow = 32,
     UnresolvedIfExists = 33,
-    /// The operand unit of a unit (`spec/digest.md` §2.4, WP-156). 34 is
-    /// reserved (the substitution unit of `docs/wp/WP-153.md`).
+    /// The substitution unit of a key of Kiln's substitution table
+    /// (`spec/digest.md` §2.5, WP-153 stage a, WP-267).
+    Substitution = 34,
+    /// The operand unit of a unit (`spec/digest.md` §2.4, WP-156).
     Operands = 35,
 }
 
 /// Every `KeyKind` with its number and its name in digest-kinds §3.1, in
 /// number order.
-pub(crate) const KEY_KINDS: [(KeyKind, u64, &str); 34] = [
+pub(crate) const KEY_KINDS: [(KeyKind, u64, &str); 35] = [
     (KeyKind::Namespace, 1, "namespace"),
     (KeyKind::Class, 2, "class"),
     (KeyKind::Enumeration, 3, "enumeration"),
@@ -119,15 +121,16 @@ pub(crate) const KEY_KINDS: [(KeyKind, u64, &str); 34] = [
     (KeyKind::TemplateParamObject, 31, "template_param_object"),
     (KeyKind::UsingShadow, 32, "using_shadow"),
     (KeyKind::UnresolvedIfExists, 33, "unresolved_if_exists"),
+    (KeyKind::Substitution, 34, "substitution"),
     (KeyKind::Operands, 35, "operands"),
 ];
 
 impl KeyKind {
     /// Every value, in number order.
-    pub const ALL: [KeyKind; 34] = {
-        let mut all = [KeyKind::Namespace; 34];
+    pub const ALL: [KeyKind; 35] = {
+        let mut all = [KeyKind::Namespace; 35];
         let mut i = 0;
-        while i < 34 {
+        while i < 35 {
             all[i] = KEY_KINDS[i].0;
             i += 1;
         }
@@ -139,8 +142,7 @@ impl KeyKind {
         self as u64
     }
 
-    /// The kind with number `code`, if the table lists it (34 is
-    /// reserved and unlisted).
+    /// The kind with number `code`, if the table lists it.
     pub fn from_code(code: u64) -> Option<KeyKind> {
         KEY_KINDS.iter().find(|t| t.1 == code).map(|t| t.0)
     }
@@ -242,14 +244,16 @@ pub enum Name {
     Order,
     /// 15: the parameter's index (a default argument unit).
     Parameter(u64),
-    /// 17: the operand unit (`spec/digest.md` §2.4, WP-156). 16 is
-    /// reserved (the substitution unit of `docs/wp/WP-153.md`).
+    /// 16: a substitution unit (`spec/digest.md` §2.5, WP-267): `k`, the
+    /// substitution's kind (1 a partial specialisation's match, 7 a
+    /// sentinel; `spec/landed/digest/WP-153.md` §3.3).
+    Substitution(u64),
+    /// 17: the operand unit (`spec/digest.md` §2.4, WP-156).
     Operands,
 }
 
 /// The name of each `Name` form in digest-kinds §3.2, by number − 1.
-/// 16 is reserved, so `operands` (17) is the last entry.
-pub(crate) const NAME_FORMS: [&str; 16] = [
+pub(crate) const NAME_FORMS: [&str; 17] = [
     "identifier",
     "operator",
     "constructor",
@@ -265,6 +269,7 @@ pub(crate) const NAME_FORMS: [&str; 16] = [
     "property",
     "order",
     "parameter",
+    "substitution",
     "operands",
 ];
 
@@ -280,8 +285,8 @@ pub const RULE_ON_SPECIALISATION: &str =
 /// and a named one (`spec/verify.md` §2.1).
 pub const RULE_UNNAMED_NAMESPACE: &str =
     "a rule may not rename the unnamed namespace to a named one or a named one to it";
-/// The `what` of a rule of kind `resolved` or `default_argument`
-/// (`spec/verify.md` §2.1).
+/// The `what` of a rule of kind `resolved`, `default_argument`,
+/// `substitution` or `operands` (`spec/verify.md` §2.1).
 pub const RULE_ON_PART: &str =
     "a rule may not match a resolved or default argument unit: its key follows its owner's";
 /// The `what` of a rule whose matched key is the key it produces
@@ -307,14 +312,14 @@ impl Name {
             Name::Property(_) => 13,
             Name::Order => 14,
             Name::Parameter(_) => 15,
+            Name::Substitution(_) => 16,
             Name::Operands => 17,
         }
     }
 
     /// The name of its form in digest-kinds §3.2 (`literal_operator`), as in JSON.
     pub fn form(&self) -> &'static str {
-        // 16 is reserved: `operands` (17) is entry 16.
-        NAME_FORMS[self.code().min(16) as usize - 1]
+        NAME_FORMS[self.code() as usize - 1]
     }
 
     /// The rules a reader checks of a name in memory: an `operator` number
@@ -354,7 +359,8 @@ impl Name {
                 | Name::Local(n)
                 | Name::UnnamedOrdinal(n)
                 | Name::Property(n)
-                | Name::Parameter(n) => {
+                | Name::Parameter(n)
+                | Name::Substitution(n) => {
                     e.uv(*n);
                 }
                 Name::UnnamedBy(inner) => {
@@ -408,6 +414,7 @@ impl Name {
                 13 => Name::Property(d.uv()?),
                 14 => Name::Order,
                 15 => Name::Parameter(d.uv()?),
+                16 => Name::Substitution(d.uv()?),
                 17 => Name::Operands,
                 _ => return Err(malformed(at, "unlisted Name value")),
             };
@@ -593,7 +600,13 @@ impl Rule {
         if matches!(self.kind, KeyKind::Specialisation | KeyKind::PartialSpecialisation) {
             return Some(RULE_ON_SPECIALISATION);
         }
-        if matches!(self.kind, KeyKind::Resolved | KeyKind::DefaultArgument | KeyKind::Operands) {
+        if matches!(
+            self.kind,
+            KeyKind::Resolved
+                | KeyKind::DefaultArgument
+                | KeyKind::Substitution
+                | KeyKind::Operands
+        ) {
             return Some(RULE_ON_PART);
         }
         if self.kind == KeyKind::Namespace
@@ -841,14 +854,13 @@ mod tests {
     fn key_kind_table_is_in_number_order() {
         for (i, (kind, code, name)) in KEY_KINDS.iter().enumerate() {
             assert_eq!(kind.code(), *code);
-            // 34 is reserved (WP-156): `operands` is 35.
-            assert_eq!(*code, if i == 33 { 35 } else { i as u64 + 1 });
+            assert_eq!(*code, i as u64 + 1);
             assert_eq!(KeyKind::ALL[i], *kind);
             assert_eq!(kind.name(), *name);
             assert_eq!(KeyKind::from_code(*code), Some(*kind));
         }
         assert_eq!(KeyKind::from_code(0), None);
-        assert_eq!(KeyKind::from_code(34), None);
+        assert_eq!(KeyKind::from_code(34), Some(KeyKind::Substitution));
         assert_eq!(KeyKind::from_code(36), None);
         assert_eq!(KeyKind::from_code(u64::MAX), None);
     }
@@ -869,6 +881,7 @@ mod tests {
             (rule(KeyKind::Namespace, Name::Anonymous, id("detail")), RULE_UNNAMED_NAMESPACE),
             (rule(KeyKind::DefaultArgument, Name::Parameter(0), Name::Parameter(0)), RULE_ON_PART),
             (rule(KeyKind::Resolved, Name::Property(1), Name::Property(1)), RULE_ON_PART),
+            (rule(KeyKind::Substitution, Name::Substitution(1), Name::Substitution(1)), RULE_ON_PART),
             // WP-111 review, F1: a rule that changes nothing.
             (rule(KeyKind::Namespace, Name::Anonymous, Name::Anonymous), RULE_IDENTITY),
             (rule(KeyKind::Class, id("Impl"), id("Impl")), RULE_IDENTITY),

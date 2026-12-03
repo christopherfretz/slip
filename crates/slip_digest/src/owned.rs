@@ -566,7 +566,13 @@ impl Walk<'_> {
     pub(crate) fn is_program_wide(&self, e: DeclId, kind: KeyKind) -> bool {
         if kind == KeyKind::Namespace
             || crate::units::repeatable(kind)
-            || matches!(kind, KeyKind::Resolved | KeyKind::DefaultArgument | KeyKind::Operands)
+            || matches!(
+                kind,
+                KeyKind::Resolved
+                    | KeyKind::DefaultArgument
+                    | KeyKind::Substitution
+                    | KeyKind::Operands
+            )
         {
             return false;
         }

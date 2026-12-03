@@ -852,6 +852,11 @@ fn fe_options(
     // (Kiln #976 / WP-3729). Request `-fkiln-pp-record=full` explicitly.
     fe.pp_record_scope = kiln_pp::PpRecordScope::Full;
     fe.written_refs = options.written || options.written_refs;
+    // The substitution keys and roots (Kiln spec/ast.md §18.14, WP-3540)
+    // ride on every written-reference table Slip asks for (WP-267): the
+    // digest writes a unit per committed partial-match key from them
+    // (`spec/digest.md` §2.3).
+    fe.written_ref_keys = fe.written_refs;
     fe.decl_extents = options.written;
     fe.record_lookups = options.lookups;
     fe.working_directory = Some(working_directory);

@@ -1470,6 +1470,8 @@ fn front_end(
     let target = lang.sema_target()?;
     let mut popts = lang.parse_options();
     popts.written_refs = tables;
+    // The substitution keys with the table, as `parse.rs` asks (WP-267).
+    popts.written_ref_keys = tables;
     popts.decl_extents = tables;
     let limits = lang.args.constexpr.limits();
     let features = lang.features()?;

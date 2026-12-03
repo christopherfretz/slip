@@ -269,9 +269,10 @@ fn write_part(
         templated_stream: owner.templated_stream || stream_generic,
         operands: None,
         part: Some(Box::new(crate::units::WrittenPart {
-            owner: owner.key,
+            owner: Some(owner.key),
             resolved,
             default_argument,
+            substitution: None,
         })),
         cold: Written::make_cold(cause, relaxed),
     };

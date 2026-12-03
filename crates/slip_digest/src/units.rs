@@ -245,12 +245,13 @@ pub(crate) fn empty_file() -> Arc<[u8]> {
     Arc::from([])
 }
 
-/// Part metadata of a derived part or operand unit (boxed on [`Written`] so
-/// non-part units pay 8 bytes instead of 64; WP-210).
+/// Part metadata of a derived part, operand or substitution unit (boxed on
+/// [`Written`] so non-part units pay 8 bytes instead of 64; WP-210).
 #[derive(Clone, Debug)]
 pub(crate) struct WrittenPart {
-    /// The key of the unit this part is keyed under.
-    pub owner: Digest,
+    /// The key of the unit this part is keyed under (`None`: a
+    /// substitution unit keyed under the root, `subst.rs`).
+    pub owner: Option<Digest>,
     /// For a resolved unit, its property (`demand.rs`); its `entity` is
     /// the owner's.
     pub resolved: Option<crate::demand::Resolved>,
@@ -258,6 +259,8 @@ pub(crate) struct WrittenPart {
     /// resolved unit of one, the parameter's index (0 for a field); its
     /// `entity` is the function's or field's.
     pub default_argument: Option<u64>,
+    /// For a substitution unit (`subst.rs`, WP-267), what it is.
+    pub substitution: Option<crate::subst::SubstPart>,
 }
 
 /// Cold metadata of a [`Written`] unit (indeterminate cause, view `denotes`,
@@ -338,7 +341,13 @@ impl Written {
 
     #[inline]
     pub(crate) fn owner(&self) -> Option<Digest> {
-        self.part.as_deref().map(|p| p.owner)
+        self.part.as_deref().and_then(|p| p.owner)
+    }
+
+    /// For a substitution unit (`subst.rs`), what it is.
+    #[inline]
+    pub(crate) fn substitution(&self) -> Option<&crate::subst::SubstPart> {
+        self.part.as_deref().and_then(|p| p.substitution.as_ref())
     }
 
     #[inline]
@@ -1698,9 +1707,12 @@ pub(crate) fn multi_runs(written: &[Written]) -> Vec<Vec<usize>> {
 }
 
 /// A unit keyed under another unit's key (digest-kinds §11.1, §11.4,
-/// §11.11).
+/// §11.11; a substitution unit, `spec/digest.md` §2.5).
 fn is_part(kind: KeyKind) -> bool {
-    matches!(kind, KeyKind::Resolved | KeyKind::DefaultArgument | KeyKind::Operands)
+    matches!(
+        kind,
+        KeyKind::Resolved | KeyKind::DefaultArgument | KeyKind::Substitution | KeyKind::Operands
+    )
 }
 
 fn collides(written: &[Written], run: &[usize]) -> bool {

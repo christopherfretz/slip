@@ -237,7 +237,6 @@ fn s6_unknown_flag_refused() {
         // Kiln WP-3650; `-fkiln-clause-extents`, `-fkiln-dump-stmt-extents`,
         // `-fkiln-pp-record=structure`, Kiln pin fba458ceb / WP-3702, WP-3703,
         // WP-3729): refused at the old pin, accepted now.
-        (&["clang++", "-fkiln-written-ref-keys", "a.cpp"][..], "-fkiln-written-ref-keys"),
         (&["clang++", "-fkiln-static-init-facts", "a.cpp"][..], "-fkiln-static-init-facts"),
         (&["clang++", "-fkiln-clause-extents", "a.cpp"][..], "-fkiln-clause-extents"),
         (&["clang++", "-fkiln-dump-stmt-extents", "a.cpp"][..], "-fkiln-dump-stmt-extents"),
@@ -394,6 +393,10 @@ fn s6_2_rejection_3_front_end_refusals() {
         &["clang++", "-S", "a.cpp"],
         &["clang++", "--precompile", "a.cppm"],
         &["clang++", "-fmodule-header", "a.h"],
+        // The substitution keys (WP-3540): Slip turns them on with every
+        // written-reference table it asks for (WP-267), so the flag
+        // changes nothing and is no longer refused.
+        &["clang++", "-fkiln-written-ref-keys", "a.cpp"],
     ] {
         assert_eq!(check(argv), Ok(Language::Cxx), "{argv:?}");
     }
