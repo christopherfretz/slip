@@ -122,6 +122,7 @@ struct Seen {
     /// openings it refuses (WP-253 item 6).
     refused: bool,
     refused_roots: Vec<RefusedRoot>,
+    refused_nested: Vec<RefusedRoot>,
     /// The survey's error, when it failed (every other field is then empty).
     survey_error: Option<String>,
     /// `World::build` on the plan plus one insertion claim (F2).
@@ -243,6 +244,7 @@ fn failed_survey(e: String) -> Seen {
         body_sites: Vec::new(),
         refused: false,
         refused_roots: Vec::new(),
+        refused_nested: Vec::new(),
         survey_error: Some(e),
         insertion_build: Ok(()),
         macro_roots: Vec::new(),
@@ -348,6 +350,7 @@ fn observe(
         body_sites: survey.body_sites.clone(),
         refused: survey.refused,
         refused_roots: survey.refused_roots.clone(),
+        refused_nested: survey.refused_nested.clone(),
         survey_error: None,
         insertion_build,
         macro_roots,
@@ -612,7 +615,7 @@ fn tally(seen: &[Seen]) -> ContestTally {
     for s in seen {
         t.add(&s.sites);
         t.add_body(&s.body_sites);
-        t.add_round(s.refused, &s.refused_roots);
+        t.add_round(s.refused, &s.refused_roots, &s.refused_nested);
     }
     t
 }
@@ -2857,6 +2860,105 @@ fn unwired(name: &str, files: &[(&str, &str)], mains: &[&str]) -> Vec<Seen> {
         plants: &[],
         wraps: Wraps::Unwired,
     })
+}
+
+/// WP-253 ruling 3 (§11.3 `found_refused`): a found declaration under a refused
+/// NESTED opening is `found_refused`, as one under a refused root is. `inner.h`
+/// (`namespace sub`) is read inside `r.h`'s root in `a.cpp` and `b.cpp` and at
+/// file scope in `c.cpp`: one text nested two ways, so the plan refuses the
+/// nested opening (`include_split`) while `r.h`'s root is renamed. `W` is
+/// forward-declared there and defined in `m.h`'s renamed root; `u.h`'s
+/// `legacy::sub::W` finds the forward declaration in `a.cpp` (r.h first) and the
+/// definition in `b.cpp`. π is the root's (§11.2), `M` on both sides, so both
+/// observers spell and the site is not contested: a refused nested opening inside
+/// a renamed root cannot make a contest whose other side is `M`, and one whose
+/// other side is `S` needs a stayer in the nested opening, which refuses the root
+/// (`rq_refused_nested_stayer_refuses_root`). The label and the flag are the
+/// observable: `refused_nested` 1, `refused_roots` 0, `found_refused` in `a.cpp`
+/// only.
+#[test]
+fn rq_found_refused_nested_opening() {
+    let files = [
+        ("inner.h", "namespace sub {\nclass W;\nclass K {};\n}\n"),
+        ("r.h", "#pragma once\nnamespace legacy {\nclass R {};\n#include \"inner.h\"\n}\n"),
+        ("m.h", "#pragma once\nnamespace legacy {\nnamespace sub {\nclass W {};\n}\n}\n"),
+        ("u.h", "#pragma once\nvoid use(legacy::sub::W &w);\n"),
+        (
+            "a.cpp",
+            "#include \"r.h\"\n#include \"m.h\"\n#include \"u.h\"\nvoid use(legacy::sub::W &) {}\n",
+        ),
+        ("b.cpp", "#include \"m.h\"\n#include \"r.h\"\n#include \"u.h\"\nlegacy::R rr;\n"),
+        ("c.cpp", "#include \"inner.h\"\nsub::K kk;\n"),
+    ];
+    let seen = many("rq-refused-nested", &files, None, "", &["a.cpp", "b.cpp", "c.cpp"]);
+    let d = dumps(&seen);
+    let at = |s: &Seen| -> (String, bool) {
+        let v: Vec<_> = s.sites.iter().filter(|x| x.path.ends_with(b"/u.h")).collect();
+        assert_eq!(v.len(), 1, "{d}");
+        (v[0].proposal.clone(), v[0].found_refused)
+    };
+    assert_eq!(at(&seen[0]), ("spell_m legacy::sub".to_owned(), true), "{d}");
+    assert_eq!(at(&seen[1]), ("spell_m legacy::sub".to_owned(), false), "{d}");
+    for s in &seen[..2] {
+        assert!(s.refused, "{d}");
+        assert_eq!(s.counters["m4.rq.round.refused_nested"], 1, "{d}");
+        assert_eq!(s.counters["m4.rq.round.refused_roots"], 0, "{d}");
+        assert_eq!(s.refused_nested.len(), 1, "{d}");
+        assert!(s.refused_nested[0].path.ends_with(b"/inner.h"), "{d}");
+    }
+    assert!(!seen[2].refused, "{d}");
+    let t = tally(&seen);
+    let c: BTreeMap<String, u64> = t.counters().into_iter().map(|c| (c.name, c.value)).collect();
+    for (k, v) in [
+        ("m4.rq.contested", 0),
+        ("m4.rq.contested_refused", 0),
+        ("m4.rq.contested_side", 0),
+        ("m4.rq.round.refused_tus", 2),
+        ("m4.rq.round.refused_nested", 1),
+        ("m4.rq.round.refused_roots", 0),
+    ] {
+        assert_eq!(c[k], v, "{k}: {c:?}\n{d}");
+    }
+}
+
+/// WP-253 ruling 3, the other side: an entity that stays (`only`, declared only)
+/// declared in the nested opening of the shape above and in a kept root. The
+/// stayer in the refused nested opening is not covered, so rule H-F refuses
+/// `r.h`'s root `stay_not_honoured`; the plan then plans no nested refusal
+/// inside it (SF-B2). The round's refusal is the root's, not the nested
+/// opening's: `refused_roots` 1, `refused_nested` 0, and the shared site keeps in
+/// both observers (no contest).
+#[test]
+fn rq_refused_nested_stayer_refuses_root() {
+    let files = [
+        ("inner.h", "namespace sub {\nvoid only();\nclass K {};\n}\n"),
+        ("r.h", "#pragma once\nnamespace legacy {\nclass R {};\n#include \"inner.h\"\n}\n"),
+        ("k.h", "#pragma once\nnamespace legacy {\nnamespace sub {\nvoid only();\n}\n}\n"),
+        ("u.h", "#pragma once\ninline void g() { legacy::sub::only(); }\n"),
+        ("a.cpp", "#include \"r.h\"\n#include \"k.h\"\n#include \"u.h\"\n"),
+        ("b.cpp", "#include \"k.h\"\n#include \"r.h\"\n#include \"u.h\"\nlegacy::R rr;\n"),
+        ("c.cpp", "#include \"inner.h\"\nsub::K kk;\n"),
+    ];
+    let seen = many("rq-refused-nested-stayer", &files, None, "", &["a.cpp", "b.cpp", "c.cpp"]);
+    let d = dumps(&seen);
+    for s in &seen[..2] {
+        assert!(s.refused, "{d}");
+        assert_eq!(s.counters["m4.rq.round.refused_roots"], 1, "{d}");
+        assert_eq!(s.counters["m4.rq.round.refused_nested"], 0, "{d}");
+        assert!(s.refused_roots[0].path.ends_with(b"/r.h"), "{d}");
+        let v: Vec<_> = s.sites.iter().filter(|x| x.path.ends_with(b"/u.h")).collect();
+        assert_eq!(v.len(), 1, "{d}");
+        assert_eq!(v[0].proposal, "keep", "{d}");
+    }
+    let t = tally(&seen);
+    let c: BTreeMap<String, u64> = t.counters().into_iter().map(|c| (c.name, c.value)).collect();
+    for (k, v) in [
+        ("m4.rq.contested", 0),
+        ("m4.rq.round.refused_nested", 0),
+        ("m4.rq.round.refused_roots", 1),
+    ] {
+        assert_eq!(c[k], v, "{k}: {c:?}\n{d}");
+    }
 }
 
 /// WP-253 item 6, inv-A1 `repro/r` (§11.3 `contested_refused`; design 195-Ka

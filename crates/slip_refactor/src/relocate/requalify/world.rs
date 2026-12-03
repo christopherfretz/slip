@@ -66,8 +66,8 @@ enum Planned {
     Other,
 }
 
-/// A root opening the plan refuses at its anchor (WP-253, §11.3): its file's
-/// canonical path and the opening's offset there.
+/// An opening the plan refuses at its anchor (WP-253, §11.3), a root or a nested
+/// one: its file's canonical path and the opening's offset there.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RefusedRoot {
     /// The canonical path of the file the opening starts in.
@@ -99,9 +99,9 @@ pub struct World<'u> {
     /// Every root opening (a `Namespace` declaration whose path is `rule.from`) of
     /// the unit, with what the plan claims at its name token.
     roots: HashMap<DeclId, Planned>,
-    /// The owned root openings at whose anchor the plan writes a `refuse` (WP-253):
-    /// their blocks are not applied this round, so π read there (`S`) is not the
-    /// round's answer.
+    /// The openings under the root (root openings and nested ones) at whose anchor
+    /// the plan writes a `refuse` (WP-253): their blocks are not applied this
+    /// round, so π read in them is not the round's answer. π itself is unchanged.
     refused: HashSet<DeclId>,
     /// Memo of [`World::side`].
     memo: HashMap<DeclId, Side>,
@@ -146,13 +146,16 @@ impl<'u> World<'u> {
         let refuse_sites: HashSet<(FileId, u64, u64)> = builder.refuse_sites().collect();
         let mut refused = HashSet::new();
         for d in ast.decls.ids() {
-            if ast.decls.get(d).kind() != DeclKind::Namespace
-                || ns_cache.path_with_anon(ast, d) != rule.from
-            {
+            if ast.decls.get(d).kind() != DeclKind::Namespace {
+                continue;
+            }
+            let path = ns_cache.path_with_anon(ast, d);
+            if !path.starts_with(&rule.from) {
                 continue;
             }
             // The plan's own anchor for a refusal at this opening (`opening_anchor`,
-            // the one `plan_blocks` writes a block refusal at).
+            // the one `plan_blocks` writes a block refusal at, a root's or a nested
+            // opening's alike).
             if !refuse_sites.is_empty()
                 && let Some(ext) = ast.decl_extents.get(d)
                 && let Some((open_file, open_offset)) = opening_start(unit.sm(), ext.full)
@@ -163,6 +166,10 @@ impl<'u> World<'u> {
                 if refuse_sites.contains(&(file, lo, hi)) {
                     refused.insert(d);
                 }
+            }
+            // A nested opening: refused or not, π is its root's.
+            if path.len() != rule.from.len() {
+                continue;
             }
             let mut renamed_at = None;
             let planned = match ast.decl_extents.get(d) {
@@ -204,29 +211,50 @@ impl<'u> World<'u> {
         Ok(World { ast, roots, refused, memo: HashMap::new() })
     }
 
-    /// The root openings the plan refuses (WP-253: `m4.rq.round.refused_roots`),
-    /// sorted, each once.
-    pub(in crate::relocate) fn refused_roots(
+    /// The openings the plan refuses (WP-253): the root openings
+    /// (`m4.rq.round.refused_roots`) and the nested ones
+    /// (`m4.rq.round.refused_nested`), each sorted, each once.
+    pub(in crate::relocate) fn refused_openings(
         &self,
         unit: &Unit<'_>,
         file_cache: &mut FileCache<'_>,
-    ) -> Vec<RefusedRoot> {
-        let mut out = Vec::new();
+    ) -> (Vec<RefusedRoot>, Vec<RefusedRoot>) {
+        let mut roots = Vec::new();
+        let mut nested = Vec::new();
         for &d in &self.refused {
             let Some(ext) = self.ast.decl_extents.get(d) else { continue };
             let Some((file, offset)) = opening_start(unit.sm(), ext.full) else { continue };
             let Some(path) = file_cache.path(file) else { continue };
-            out.push(RefusedRoot { path: path.to_vec(), offset });
+            let r = RefusedRoot { path: path.to_vec(), offset };
+            if self.roots.contains_key(&d) { roots.push(r) } else { nested.push(r) }
         }
-        out.sort_unstable();
-        out.dedup();
-        out
+        for v in [&mut roots, &mut nested] {
+            v.sort_unstable();
+            v.dedup();
+        }
+        (roots, nested)
     }
 
-    /// Whether `d` lies in a root opening the plan refuses (WP-253, §11.3
-    /// `contested_refused`): the root opening [`World::side`] reads `d`'s π from.
+    /// Whether `d` lies under an opening the plan refuses (WP-253, §11.3
+    /// `contested_refused`, coordinator's ruling 3): any opening on the lexical
+    /// chain from the one that holds `d` up to its root, the root included.
     pub(in crate::relocate) fn in_refused(&self, d: DeclId) -> bool {
-        !self.refused.is_empty() && self.root_of(d).is_some_and(|r| self.refused.contains(&r))
+        if self.refused.is_empty() {
+            return false;
+        }
+        let ast = self.ast;
+        let mut cur = self.opening_of(d);
+        for _ in 0..MAX_CTX {
+            let Some(x) = cur else { return false };
+            if self.refused.contains(&x) {
+                return true;
+            }
+            if self.roots.contains_key(&x) || ast.decls.get(x).kind() != DeclKind::Namespace {
+                return false;
+            }
+            cur = ast.decls.lexical_ctx(x);
+        }
+        false
     }
 
     /// π of the root opening `d` (`None` if `d` is no root opening).
@@ -257,28 +285,8 @@ impl<'u> World<'u> {
     /// opening that holds `d` (`d` itself for an opening), or `None` (`Out`).
     fn root_of(&self, d: DeclId) -> Option<DeclId> {
         let ast = self.ast;
-        // The opening that holds `d` lexically (`d` itself for an opening).
-        let mut opening = None;
-        if ast.decls.get(d).kind() == DeclKind::Namespace {
-            opening = Some(d);
-        } else {
-            let mut cur = d;
-            for _ in 0..MAX_CTX {
-                let lex = ast.decls.lexical_ctx(cur)?;
-                match ast.decls.get(lex).kind() {
-                    DeclKind::Namespace => {
-                        opening = Some(lex);
-                        break;
-                    }
-                    DeclKind::TranslationUnit => return None,
-                    // A linkage or `export` block, a class (a member, a friend's
-                    // carrier), a function (a local), an enumeration: go on up.
-                    _ => cur = lex,
-                }
-            }
-        }
-        // The root opening on the opening's lexical chain.
-        let mut cur = opening;
+        // The root opening on the lexical chain of the opening that holds `d`.
+        let mut cur = self.opening_of(d);
         for _ in 0..MAX_CTX {
             let x = cur?;
             if self.roots.contains_key(&x) {
@@ -288,6 +296,28 @@ impl<'u> World<'u> {
                 return None;
             }
             cur = ast.decls.lexical_ctx(x);
+        }
+        None
+    }
+
+    /// The opening that holds `d` lexically (`d` itself for an opening), past
+    /// linkage and `export` blocks, classes, functions and enumerations; `None` when
+    /// the chain reaches the translation unit first.
+    fn opening_of(&self, d: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
+        if ast.decls.get(d).kind() == DeclKind::Namespace {
+            return Some(d);
+        }
+        let mut cur = d;
+        for _ in 0..MAX_CTX {
+            let lex = ast.decls.lexical_ctx(cur)?;
+            match ast.decls.get(lex).kind() {
+                DeclKind::Namespace => return Some(lex),
+                DeclKind::TranslationUnit => return None,
+                // A linkage or `export` block, a class (a member, a friend's
+                // carrier), a function (a local), an enumeration: go on up.
+                _ => cur = lex,
+            }
         }
         None
     }

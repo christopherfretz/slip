@@ -2750,8 +2750,10 @@ H: the census counts it (`m4.rq.h_violation`) and the checked entry point
 fails. A root opening the plan refuses (a `refuse` claim at its anchor) holds
 neither claim: π reads it `S` and H is not checked there, so on a round with
 refusals `h_violation` is 0 exactly where the refused opening's units would
-break it. The census labels such rounds (`m4.rq.round.*`) and counts a
-contest that reads π there as `contested_refused` (§11.3, WP-253 item 6).
+break it. A refused nested opening inside a renamed root changes no π: its
+members keep the root's `M` (WP-253 ruling 3). The census labels such rounds
+(`m4.rq.round.*`) and counts a contest whose found declaration lies under any
+refused opening, root or nested, as `contested_refused` (§11.3, WP-253 item 6).
 
 **Entry points.** `requalify::survey_unit` (the census) runs `plan_blocks` and
 then §11.2–§11.3, and counts H without enforcing it. A basis refusal
@@ -2900,12 +2902,22 @@ two observers compare (outcome, side, namespace path), never a `DeclId`
 (`rq_contest_compares_path_and_side`). A contested site is in at most one kind, the
 first that matches:
 
-1. `contested_refused`: some observer's found declaration lies in a root
+1. `contested_refused`: some observer's found declaration lies under an
    opening that observer's plan refuses (a `refuse` claim at the opening's
-   anchor). π there is `S` and H is not checked there (§11.2), so the
-   contest is the refused round's, not a requalification question
+   anchor), a root or a nested one: any opening on the lexical chain from the
+   one that holds the declaration up to its root (`found_refused`, WP-253
+   ruling 3). At a refused root π is `S` and H is not checked (§11.2); at a
+   refused nested opening π is unchanged (its root's). Either way the contest
+   is the refused round's, not a requalification question
    (`rq_contested_refused_round_redeclaration`: one entity, with a
    redeclaration in a refused mixed root and one in a root of all movers).
+   In the shapes probed (WP-253 ruling 3 handback), a refused nested opening
+   inside a renamed root makes no contest of its own: a redeclaration in a
+   renamed root is `M` as its own is, and one in a kept root is a stayer,
+   whose declaration in the nested opening is uncovered and refuses the root
+   (rule H-F). The flag is observable on the
+   site (`rq_found_refused_nested_opening`,
+   `rq_refused_nested_stayer_refuses_root`).
 2. `contested_h`: some observer's found declaration breaks H.
 3. `contested_side`: one entity (by its key) is found on two sides, over
    every observer (the C-linkage shape of 195-K §4.4;
@@ -2917,9 +2929,10 @@ Every contested site is in exactly one kind or in none, so `contested ≥
 contested_refused + contested_h + contested_side + contested_split`. The
 census's A2 invariant (195-Ka §6.2, WP-253 item 6) is `contested −
 contested_h − contested_split − contested_refused = 0`: no contest is left
-but these three kinds (so `contested_side` is 0 too). A refused root is a root opening only: a refusal at a nested
-opening is not one (WP-253 handback). A census output names its round:
-`m4.rq.round.refused_tus` and `m4.rq.round.refused_roots`.
+but these three kinds (so `contested_side` is 0 too). A census output names
+its round: `m4.rq.round.refused_tus`, `m4.rq.round.refused_roots` and
+`m4.rq.round.refused_nested` (a refused root is a root opening; a refused
+nested opening is counted apart).
 
 **Macro-body sites** (195-Ka §4): an anchor row of a class X name whose
 components, from the leader through the anchor, are each written in a
@@ -2951,12 +2964,13 @@ from the census entry points, a shard does not carry them yet):
 | `m4.rq.sites` | Anchors of class D and N names with a claim site (tier 0, owned; RQ-14) |
 | `m4.rq.names_namespace` | Rows whose recorded declaration (`found`, else `entity`) is a namespace; a namespace alias is not one |
 | `m4.rq.round.refused_tus` | 1 when the unit's plan holds a `refuse` claim, else 0; across observers (`ContestTally`), the observers whose plan does |
+| `m4.rq.round.refused_nested` | Nested openings (under `--from`, not roots) at whose anchor the unit's plan refuses; across observers, distinct by (file, offset) |
 | `m4.rq.round.refused_roots` | Root openings at whose anchor the unit's plan refuses; across observers, distinct by (file, offset) |
 | `m4.rq.unplanned_waived` | `survey_unit` only: unplanned basis refusals left unclaimed (§11.2) |
 | `m4.rq.shared_sites` | Across observers: claim sites two or more observers propose at |
 | `m4.rq.contested` | Across observers: shared sites where their P0 proposals differ |
 | `m4.rq.contested_h` | Across observers: contested sites where some observer's found declaration breaks H (its π is not its unit's σ), and that are not `contested_refused`. It does not establish that the contest comes from the break: an observer that agrees with another may be the one that finds the H-breaking declaration |
-| `m4.rq.contested_refused` | Across observers: contested sites where some observer's found declaration lies in a root opening its plan refuses (RQ-14 contests, kind 1) |
+| `m4.rq.contested_refused` | Across observers: contested sites where some observer's found declaration lies under an opening (root or nested) its plan refuses (RQ-14 contests, kind 1) |
 | `m4.rq.contested_side` | Across observers: contested sites of none of the kinds above where one entity is found on two sides |
 | `m4.rq.contested_split` | Across observers: contested sites of none of the kinds above whose found declarations are on two sides |
 | `m4.rq.x.body_sites` | Across observers: distinct owned macro-body sites whose P0 is `Spell` (195-Ka §4) |

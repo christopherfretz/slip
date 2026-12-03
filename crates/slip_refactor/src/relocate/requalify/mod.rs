@@ -49,6 +49,8 @@ pub struct Survey {
     pub refused: bool,
     /// The root openings the plan refuses (WP-253, `m4.rq.round.refused_roots`).
     pub refused_roots: Vec<RefusedRoot>,
+    /// The nested openings the plan refuses (WP-253, `m4.rq.round.refused_nested`).
+    pub refused_nested: Vec<RefusedRoot>,
     /// `m4.rq.*`, sorted by name.
     pub counters: Vec<Counter>,
 }
@@ -167,7 +169,7 @@ pub fn survey<L: BasisPartLoader>(
         sites.push(SiteProposal { path, lo, hi, proposal, found_breaks_h, found, found_refused });
     }
     let refused = builder.refuse_sites().next().is_some();
-    let refused_roots = world.refused_roots(unit, &mut file_cache);
+    let (refused_roots, refused_nested) = world.refused_openings(unit, &mut file_cache);
     let body_sites = body_sites(
         unit,
         ownership,
@@ -197,22 +199,13 @@ pub fn survey<L: BasisPartLoader>(
     // Spells whose view is undefined (WP-248 FR3, F2): WP-249 refuses or holds them.
     let view_split = rows.iter().filter(|row| row.proposal == Proposal::ViewSplit).count();
     c.insert("m4.rq.view_split".to_owned(), view_split as u64);
-    // Rows whose found declaration is a namespace (RQ-14: each is a `Prefix`).
-    let names_namespace = rows
-        .iter()
-        .filter(|row| {
-            let r = ast.written_refs.get(row.id);
-            r.found.or(r.entity).is_some_and(|d| {
-                ast.decls.get(d).kind() == slip_kiln::kiln::ast::decl::DeclKind::Namespace
-            })
-        })
-        .count();
-    c.insert("m4.rq.names_namespace".to_owned(), names_namespace as u64);
+    c.insert("m4.rq.names_namespace".to_owned(), names_namespace(ast, &rows));
     // The round this unit measured (WP-253; design 195-Ka §3.3): with a refusal in
     // the plan, H is not checked at the refused openings and π there is not the
     // round's answer.
     c.insert("m4.rq.round.refused_tus".to_owned(), u64::from(refused));
     c.insert("m4.rq.round.refused_roots".to_owned(), refused_roots.len() as u64);
+    c.insert("m4.rq.round.refused_nested".to_owned(), refused_nested.len() as u64);
     let counters = c.into_iter().map(|(name, value)| Counter { name, value }).collect();
     Ok(Survey {
         rows,
@@ -222,8 +215,23 @@ pub fn survey<L: BasisPartLoader>(
         body_sites,
         refused,
         refused_roots,
+        refused_nested,
         counters,
     })
+}
+
+/// Rows whose recorded declaration (`found`, else `entity`) is a namespace
+/// (RQ-14: each is a `Prefix`); a namespace alias is not one
+/// (`m4.rq.names_namespace`).
+fn names_namespace(ast: &slip_kiln::kiln::ast::Ast, rows: &[Row]) -> u64 {
+    rows.iter()
+        .filter(|row| {
+            let r = ast.written_refs.get(row.id);
+            r.found.or(r.entity).is_some_and(|d| {
+                ast.decls.get(d).kind() == slip_kiln::kiln::ast::decl::DeclKind::Namespace
+            })
+        })
+        .count() as u64
 }
 
 /// A site's proposal in its observer-independent text form (§11.3): `keep`,
@@ -428,16 +436,16 @@ pub fn census_unit<L: BasisPartLoader>(
 ///
 /// A contested site is in at most one of four kinds, first match (§11.3,
 /// design 195-Ka §3.3, WP-253 item 6): `contested_refused` (some observer's found
-/// declaration lies in an opening its plan refuses: π there is not the round's
-/// answer); `contested_h` (some observer's found declaration breaks H);
+/// declaration lies under an opening its plan refuses, a root or a nested one: π
+/// there is not the round's answer); `contested_h` (some observer's found declaration breaks H);
 /// `contested_side` (one entity, by its key, is found on two sides: the C-linkage
 /// shape); `contested_split` (the found declarations, over every observer, are on
 /// two sides: observers see different overload sets). It also counts the
 /// distinct owned macro-body sites whose P0 is `Spell` and their pin closure
 /// ([`ContestTally::add_body`]), and labels the round with its refusals
 /// ([`ContestTally::add_round`]): `m4.rq.round.refused_tus` (observers whose plan
-/// refuses something) and `m4.rq.round.refused_roots` (distinct refused root
-/// openings).
+/// refuses something), `m4.rq.round.refused_roots` (distinct refused root
+/// openings) and `m4.rq.round.refused_nested` (distinct refused nested openings).
 ///
 /// K1 writes no claims, so reduce has nothing of this to compare; the tally sits
 /// with the census tool until package K5 designs the wire form (design §2.9).
@@ -456,6 +464,8 @@ pub struct ContestTally {
     refused_tus: u64,
     /// Distinct refused root openings: (path, offset).
     refused_roots: HashSet<(u32, u64)>,
+    /// Distinct refused nested openings: (path, offset).
+    refused_nested: HashSet<(u32, u64)>,
 }
 
 /// One site of a [`ContestTally`].
@@ -572,13 +582,18 @@ impl ContestTally {
     }
 
     /// Adds one observer's round label: whether its plan refuses something, and
-    /// the root openings it refuses.
-    pub fn add_round(&mut self, refused: bool, roots: &[RefusedRoot]) {
+    /// the root and nested openings it refuses.
+    pub fn add_round(&mut self, refused: bool, roots: &[RefusedRoot], nested: &[RefusedRoot]) {
         self.refused_tus += u64::from(refused);
         for r in roots {
             let n = self.paths.len() as u32;
             let p = *self.paths.entry(r.path.clone()).or_insert(n);
             self.refused_roots.insert((p, r.offset));
+        }
+        for r in nested {
+            let n = self.paths.len() as u32;
+            let p = *self.paths.entry(r.path.clone()).or_insert(n);
+            self.refused_nested.insert((p, r.offset));
         }
     }
 
@@ -587,7 +602,7 @@ impl ContestTally {
     pub fn add_survey(&mut self, s: &Survey) {
         self.add(&s.sites);
         self.add_body(&s.body_sites);
-        self.add_round(s.refused, &s.refused_roots);
+        self.add_round(s.refused, &s.refused_roots, &s.refused_nested);
     }
 
     /// Sites two or more observers proposed at.
@@ -651,7 +666,8 @@ impl ContestTally {
 
     /// `m4.rq.contested`, `m4.rq.contested_h`, `m4.rq.contested_refused`,
     /// `m4.rq.contested_side`, `m4.rq.contested_split`,
-    /// `m4.rq.round.refused_roots`, `m4.rq.round.refused_tus`,
+    /// `m4.rq.round.refused_nested`, `m4.rq.round.refused_roots`,
+    /// `m4.rq.round.refused_tus`,
     /// `m4.rq.shared_sites`, `m4.rq.x.body_pins` and `m4.rq.x.body_sites`, sorted
     /// by name.
     pub fn counters(&self) -> Vec<Counter> {
@@ -661,6 +677,10 @@ impl ContestTally {
             Counter { name: "m4.rq.contested_refused".to_owned(), value: self.contested_refused() },
             Counter { name: "m4.rq.contested_side".to_owned(), value: self.contested_side() },
             Counter { name: "m4.rq.contested_split".to_owned(), value: self.contested_split() },
+            Counter {
+                name: "m4.rq.round.refused_nested".to_owned(),
+                value: self.refused_nested.len() as u64,
+            },
             Counter {
                 name: "m4.rq.round.refused_roots".to_owned(),
                 value: self.refused_roots.len() as u64,
@@ -829,18 +849,20 @@ mod tests {
     }
 
     /// `m4.rq.round.refused_tus` counts observers whose plan refuses something;
-    /// `m4.rq.round.refused_roots` the distinct refused root openings (WP-253
-    /// item 6).
+    /// `m4.rq.round.refused_roots` the distinct refused root openings and
+    /// `m4.rq.round.refused_nested` the distinct refused nested ones (WP-253 item
+    /// 6, coordinator's ruling 3).
     #[test]
     fn rq_tally_round_labels() {
         let root = |path: &[u8], offset: u64| RefusedRoot { path: path.to_vec(), offset };
         let mut t = ContestTally::default();
-        t.add_round(true, &[root(b"/s.h", 0), root(b"/t.h", 4)]);
-        t.add_round(true, &[root(b"/s.h", 0)]);
-        t.add_round(false, &[]);
+        t.add_round(true, &[root(b"/s.h", 0), root(b"/t.h", 4)], &[root(b"/s.h", 20)]);
+        t.add_round(true, &[root(b"/s.h", 0)], &[root(b"/s.h", 20), root(b"/u.h", 9)]);
+        t.add_round(false, &[], &[]);
         let c: Vec<(String, u64)> = t.counters().into_iter().map(|c| (c.name, c.value)).collect();
         assert!(c.contains(&("m4.rq.round.refused_tus".to_owned(), 2)), "{c:?}");
         assert!(c.contains(&("m4.rq.round.refused_roots".to_owned(), 2)), "{c:?}");
+        assert!(c.contains(&("m4.rq.round.refused_nested".to_owned(), 2)), "{c:?}");
         assert!(c.windows(2).all(|w| w[0].0 < w[1].0), "sorted: {c:?}");
     }
 
