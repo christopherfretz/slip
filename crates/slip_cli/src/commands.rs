@@ -21,8 +21,8 @@ use slip_exec::pool::{self, JobExtra, Options, PoolError, Summary, WorkerCommand
 use slip_exec::process::ProcSampler;
 use slip_exec::signals;
 use slip_exec::store::{Access, Store, StoreError};
-use slip_kiln::KilnCheck;
-use slip_model::{Digest, End, Observer, Phase, Plan, Reason, Status, formats};
+use slip_kiln::{HostToolchain, KilnCheck};
+use slip_model::{Digest, End, Observer, Phase, Plan, Reason, Status, formats, json};
 
 use crate::args::{self, Db, Invocation, ParseArgs, PlanArgs, PlanSource, RunArgs};
 use crate::status;
@@ -55,6 +55,7 @@ pub fn dispatch(invocation: Invocation, out: &mut dyn Write, err: &mut dyn Write
         Invocation::Parse(a) => parse(&a, out, err),
         Invocation::Dump { file } => dump(&file, out),
         Invocation::Resource { write } => write_resource(&write),
+        Invocation::Toolchain { json } => print_toolchain(json, out),
         Invocation::Verify(a) => return crate::verify_cmd::main(&a, out, err),
         Invocation::Declare(a) => return crate::declare::main(&a, out, err),
         Invocation::Units(a) => return crate::units::main(&a, out, err),
@@ -589,4 +590,65 @@ fn dump(file: &Path, out: &mut dyn Write) -> Result<u8> {
 fn write_resource(dir: &Path) -> Result<u8> {
     slip_script::resource::write_to(dir).map_err(|e| Failure::Input(e.to_string()))?;
     Ok(status::OK)
+}
+
+/// `slip toolchain [--json]` (§8.15, WP-257): prints Kiln's resolved host
+/// toolchain (`kiln_driver::toolchain::Toolchain`).
+fn print_toolchain(as_json: bool, out: &mut dyn Write) -> Result<u8> {
+    let tc = slip_kiln::host_toolchain();
+    if as_json {
+        let value = toolchain_to_json(&tc);
+        let text = json::write_compact(&value)
+            .map_err(|e| Failure::Input(format!("toolchain json: {e}")))?;
+        let _ = writeln!(out, "{text}");
+    } else {
+        let _ = writeln!(out, "target {}", tc.target);
+        let _ = writeln!(out, "llvm_dir {}", tc.llvm_dir.as_deref().unwrap_or("missing"));
+        match tc.llvm_major {
+            Some(m) => {
+                let _ = writeln!(out, "llvm_major {m}");
+            }
+            None => {
+                let _ = writeln!(out, "llvm_major missing");
+            }
+        }
+        let _ = writeln!(
+            out,
+            "libcxx_include_base {}",
+            tc.libcxx_include_base.as_deref().unwrap_or("missing")
+        );
+        let _ = writeln!(out, "gcc {}", tc.gcc.as_ref().map_or("missing", |g| g.path.as_str()));
+        let _ = writeln!(out, "resource_dir {}", tc.resource_dir);
+    }
+    Ok(status::OK)
+}
+
+fn toolchain_to_json(tc: &HostToolchain) -> json::Value {
+    let opt_str = |v: Option<&str>| match v {
+        Some(s) => json::Value::Str(s.to_owned()),
+        None => json::Value::Null,
+    };
+    let gcc = match &tc.gcc {
+        Some(g) => json::Value::Object(vec![
+            ("path".to_owned(), json::Value::Str(g.path.clone())),
+            ("triple".to_owned(), json::Value::Str(g.triple.clone())),
+            ("version".to_owned(), json::Value::Str(g.version.clone())),
+        ]),
+        None => json::Value::Null,
+    };
+    let libstdcxx_dirs = json::Value::Array(
+        tc.libstdcxx_include_dirs.iter().cloned().map(json::Value::Str).collect(),
+    );
+    json::Value::Object(vec![
+        ("target".to_owned(), json::Value::Str(tc.target.clone())),
+        ("llvm_dir".to_owned(), opt_str(tc.llvm_dir.as_deref())),
+        (
+            "llvm_major".to_owned(),
+            tc.llvm_major.map_or(json::Value::Null, |m| json::Value::Int(i128::from(m))),
+        ),
+        ("libcxx_include_base".to_owned(), opt_str(tc.libcxx_include_base.as_deref())),
+        ("gcc".to_owned(), gcc),
+        ("libstdcxx_include_dirs".to_owned(), libstdcxx_dirs),
+        ("resource_dir".to_owned(), json::Value::Str(tc.resource_dir.clone())),
+    ])
 }

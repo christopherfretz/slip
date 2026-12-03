@@ -13,7 +13,7 @@
 //! to the inherited stdout and stderr):
 //!
 //! ```text
-//! host: rustc=…; clang++-19=…; clang++-19.path=…; clang-19=…; clang-19.path=…; libc++=…; libstdc++=…; kiln=…[; host_root=…]
+//! host: rustc=…; clang++-19=…; clang++-19.path=…; clang-19=…; clang-19.path=…; kiln=…[; kiln.llvm_dir=…; kiln.llvm_major=…; kiln.libcxx=…; kiln.gcc=…; kiln.resource_dir=…]
 //! [ci: note: not in the gate environment: <names>]
 //! ==> <name>
 //! <name>: ok (<seconds>s)                                          seconds with one decimal
@@ -138,10 +138,6 @@ pub const REQUIRE_ALL: &str = "SLIP_REQUIRE_ALL";
 /// newline-separated), equivalent to repeating `--require-no-skips <reason>`.
 pub const REQUIRE_NO_SKIPS_ENV: &str = "SLIP_CI_REQUIRE_NO_SKIPS";
 
-/// Environment variable overriding the root prefix for host filesystem probes
-/// (default `/`), for testing preflight against a fake root.
-pub const HOST_ROOT_ENV: &str = "SLIP_CI_HOST_ROOT";
-
 /// A parsed command line.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Options {
@@ -213,7 +209,6 @@ pub const GATE_ENV_EXACT: &[&str] = &[
     "PATH",
     "RUSTC",
     "SLIP_KILN_PIN",
-    "SLIP_CI_HOST_ROOT",
     // Process basics
     "HOME",
     "USER",
@@ -290,7 +285,7 @@ pub fn is_cargo_runtime_env_var(name: &OsStr) -> bool {
 /// its tests from ambient process state (environment variables, cgroup limits,
 /// `CARGO_TARGET_*_RUNNER`, `MAKEFLAGS`, `SLIP_TEST_ROOT`, `HOME`/`CARGO_HOME`,
 /// and host toolchain roots).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct StepEnv {
     /// `SLIP_BLESS` value, if set.
     pub bless: Option<OsString>,
@@ -320,32 +315,8 @@ pub struct StepEnv {
     /// that were excluded from `gate_env` (reported on the informational
     /// `ci: note: not in the gate environment:` line).
     pub dropped_slip_kiln_vars: Vec<String>,
-    /// Root prefix for host filesystem probes (`/usr/lib/llvm-19/...`,
-    /// `/usr/include/c++/...`), defaulting to `/`.
-    pub host_root: PathBuf,
     /// Skip reason substrings forbidden via [`REQUIRE_NO_SKIPS_ENV`].
     pub require_no_skips: Vec<String>,
-}
-
-impl Default for StepEnv {
-    fn default() -> Self {
-        Self {
-            bless: None,
-            ci_jobs: None,
-            est_rss_kb: None,
-            rss_cap_kb: None,
-            cgroup_memory_max: None,
-            available_cores: 0,
-            makeflags: None,
-            test_root: None,
-            cargo_target_dir: None,
-            cargo_home: None,
-            gate_env: Vec::new(),
-            dropped_slip_kiln_vars: Vec::new(),
-            host_root: PathBuf::from("/"),
-            require_no_skips: Vec::new(),
-        }
-    }
 }
 
 /// Parses [`REQUIRE_NO_SKIPS_ENV`] (`;`- or newline-separated reason substrings).
@@ -393,9 +364,6 @@ impl StepEnv {
             lookup_os("CARGO_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| {
                 lookup_os("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".cargo"))
             });
-        let host_root = lookup_os(HOST_ROOT_ENV)
-            .filter(|v| !v.is_empty())
-            .map_or_else(|| PathBuf::from("/"), PathBuf::from);
         let require_no_skips =
             parse_require_no_skips_env(lookup_str(REQUIRE_NO_SKIPS_ENV).as_deref());
 
@@ -414,7 +382,6 @@ impl StepEnv {
             cargo_home,
             gate_env,
             dropped_slip_kiln_vars: dropped.into_iter().collect(),
-            host_root,
             require_no_skips,
         }
     }
@@ -459,8 +426,41 @@ impl StepEnv {
     }
 }
 
+/// GCC installation reported by `slip toolchain --json` (`kiln_driver::toolchain::GccInstall`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KilnGccInstall {
+    pub path: PathBuf,
+    pub triple: String,
+    pub version: String,
+}
+
+/// Host toolchain selection reported by `slip toolchain --json`
+/// (`kiln_driver::toolchain::Toolchain`, WP-257).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KilnToolchain {
+    pub target: String,
+    pub llvm_dir: Option<PathBuf>,
+    pub llvm_major: Option<u32>,
+    pub libcxx_include_base: Option<PathBuf>,
+    pub gcc: Option<KilnGccInstall>,
+    pub libstdcxx_include_dirs: Vec<PathBuf>,
+    pub resource_dir: PathBuf,
+}
+
+/// Outcome of querying Kiln's host toolchain via `slip toolchain --json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum KilnToolchainProbe {
+    /// The gate steps did not require Kiln's toolchain (e.g. `--quick` or `--step lint`).
+    #[default]
+    NotQueried,
+    /// `slip toolchain --json` succeeded and parsed cleanly.
+    Ok(KilnToolchain),
+    /// `slip toolchain --json` failed to run, exited non-zero, or emitted malformed JSON.
+    Failed(String),
+}
+
 /// Host toolchain and repository identity reported at the top of every `ci`
-/// log and verified by the `preflight` step (WP-240, WP-246 FR2).
+/// log and verified by the `preflight` step (WP-240, WP-246 FR2, WP-257).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HostInfo {
     pub rustc: Option<String>,
@@ -475,11 +475,15 @@ pub struct HostInfo {
     /// Resolved absolute path of `clang-19` on `PATH` (parent canonicalized,
     /// file name kept; `resolve_clang_path`), recorded as `clang-19.path=`.
     pub clang_19_path: Option<PathBuf>,
-    pub libcxx_19: Option<String>,
-    pub libstdcxx: Option<String>,
+    /// Oracle `clang++-19`'s own libc++ include directory (queried from
+    /// `clang++-19 -stdlib=libc++ -E -x c++ - -v` vs `-nostdinc++`),
+    /// canonicalized when present on disk.
+    pub oracle_libcxx: Option<PathBuf>,
+    /// Oracle `clang++-19`'s `Selected GCC installation:` path, if reported.
+    pub oracle_gcc: Option<PathBuf>,
     pub kiln_pin: Option<String>,
-    /// Non-default `SLIP_CI_HOST_ROOT` (present when `env.host_root != "/"`).
-    pub host_root: Option<PathBuf>,
+    /// Kiln's own host toolchain selection (`slip toolchain --json`).
+    pub kiln_toolchain: KilnToolchainProbe,
 }
 
 impl HostInfo {
@@ -492,28 +496,47 @@ impl HostInfo {
     }
 }
 
-/// Probes the host's toolchain versions (`rustc`, `clang++-19`, `clang-19`, `libc++`,
-/// `libstdc++`), resolved clang paths, and pinned `kiln` commit using only
-/// `root` and `env` (every probe subprocess runs with `env.gate_env` via
+/// Probes the host's toolchain versions (`rustc`, `clang++-19`, `clang-19`),
+/// resolved clang paths, and pinned `kiln` commit without invoking `cargo`
+/// (every probe subprocess runs with `env.gate_env` via
 /// [`test_runner::command_with_env`]).
 pub fn probe_host(root: &Path, env: &StepEnv) -> HostInfo {
+    probe_host_inner(root, None, env)
+}
+
+/// Probes the host's toolchain versions, resolved clang paths, `clang++-19`
+/// oracle include/GCC selection, pinned `kiln` commit, and Kiln's own host
+/// toolchain via `slip toolchain --json` through `cargo`, all in `env.gate_env`
+/// (WP-257).
+pub fn probe_host_with_cargo(root: &Path, cargo: &OsStr, env: &StepEnv) -> HostInfo {
+    probe_host_inner(root, Some(cargo), env)
+}
+
+fn probe_host_inner(root: &Path, cargo: Option<&OsStr>, env: &StepEnv) -> HostInfo {
     let rustc = probe_rustc(env.lookup_env("RUSTC").as_deref(), env);
     let (clang_pp_19_path, clang_pp_19) = probe_on_path_with_resolved("clang++-19", root, env);
     let (clang_19_path, clang_19) = probe_on_path_with_resolved("clang-19", root, env);
-    let libcxx_19 = probe_libcxx_19(&env.host_root);
-    let libstdcxx = probe_libstdcxx(&env.host_root);
     let kiln_pin = probe_kiln_pin(root, env.lookup_env("SLIP_KILN_PIN").as_deref(), env);
-    let host_root = (env.host_root != Path::new("/")).then(|| env.host_root.clone());
+    let (oracle_libcxx, oracle_gcc, kiln_toolchain) = match cargo {
+        Some(cargo) => {
+            let (olib, ogcc) = clang_pp_19_path
+                .as_deref()
+                .map_or((None, None), |p| probe_clang_oracle_toolchain(p, env));
+            let ktc = probe_kiln_toolchain(cargo, root, env);
+            (olib, ogcc, ktc)
+        }
+        None => (None, None, KilnToolchainProbe::NotQueried),
+    };
     HostInfo {
         rustc,
         clang_pp_19,
         clang_pp_19_path,
         clang_19,
         clang_19_path,
-        libcxx_19,
-        libstdcxx,
+        oracle_libcxx,
+        oracle_gcc,
         kiln_pin,
-        host_root,
+        kiln_toolchain,
     }
 }
 
@@ -536,7 +559,7 @@ fn format_host_os(v: &OsStr) -> String {
 }
 
 /// Formats the `host: …` banner line printed at the start of every `ci` run
-/// (`spec/harness.md` §2, Design 246r §3).
+/// (`spec/harness.md` §2, Design 246r §3, WP-257).
 pub fn format_host_line(info: &HostInfo) -> String {
     let opt_str = |v: Option<&str>, fallback: &str| format_host_str(v.unwrap_or(fallback));
     let opt_path = |v: Option<&Path>, fallback: &str| match v {
@@ -544,20 +567,35 @@ pub fn format_host_line(info: &HostInfo) -> String {
         None => format_host_str(fallback),
     };
     let mut line = format!(
-        "host: rustc={}; clang++-19={}; clang++-19.path={}; clang-19={}; clang-19.path={}; \
-         libc++={}; libstdc++={}; kiln={}",
+        "host: rustc={}; clang++-19={}; clang++-19.path={}; clang-19={}; clang-19.path={}; kiln={}",
         opt_str(info.rustc.as_deref(), "missing"),
         opt_str(info.clang_pp_19.as_deref(), "missing"),
         opt_path(info.clang_pp_19_path.as_deref(), "missing"),
         opt_str(info.clang_19.as_deref(), "missing"),
         opt_path(info.clang_19_path.as_deref(), "missing"),
-        opt_str(info.libcxx_19.as_deref(), "missing"),
-        opt_str(info.libstdcxx.as_deref(), "missing"),
         opt_str(info.kiln_pin.as_deref(), "unknown"),
     );
-    if let Some(root) = &info.host_root {
-        use std::fmt::Write as _;
-        let _ = write!(line, "; host_root={}", format_host_os(root.as_os_str()));
+    match &info.kiln_toolchain {
+        KilnToolchainProbe::NotQueried => {}
+        KilnToolchainProbe::Ok(tc) => {
+            use std::fmt::Write as _;
+            let major = tc.llvm_major.map(|m| m.to_string());
+            let _ = write!(
+                line,
+                "; kiln.llvm_dir={}; kiln.llvm_major={}; kiln.libcxx={}; kiln.gcc={}; kiln.resource_dir={}",
+                opt_path(tc.llvm_dir.as_deref(), "none"),
+                opt_str(major.as_deref(), "none"),
+                opt_path(tc.libcxx_include_base.as_deref(), "none"),
+                opt_path(tc.gcc.as_ref().map(|g| g.path.as_path()), "none"),
+                format_host_os(tc.resource_dir.as_os_str()),
+            );
+        }
+        KilnToolchainProbe::Failed(_) => {
+            line.push_str(
+                "; kiln.llvm_dir=missing; kiln.llvm_major=missing; kiln.libcxx=missing; \
+                 kiln.gcc=missing; kiln.resource_dir=missing",
+            );
+        }
     }
     line
 }
@@ -675,8 +713,25 @@ fn parse_debug_quoted(s: &str) -> Result<(String, &str), String> {
     Err("unterminated quoted host value".into())
 }
 
-/// Checks every gate prerequisite (WP-240) and returns one actionable failure
-/// message per missing prerequisite, naming the apt package(s) to install.
+/// The LLVM major version required of both the clang oracle (`clang++-19`) and
+/// Kiln's selected LLVM installation (`docs/wp/WP-257.md`).
+pub const EXPECTED_ORACLE_LLVM_MAJOR: u32 = 19;
+
+fn canonical_or_owned(p: &Path) -> PathBuf {
+    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// Parses the major version from a clang `--version` first line (e.g.
+/// `Debian clang version 19.1.7 (3+b1)` -> `Some(19)`).
+pub fn parse_clang_major(version_line: &str) -> Option<u32> {
+    let idx = version_line.find("clang version ")?;
+    let rest = &version_line[idx + "clang version ".len()..];
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    if digits.is_empty() { None } else { digits.parse().ok() }
+}
+
+/// Checks every gate prerequisite (WP-240, WP-257) and returns one actionable
+/// failure message per missing or mismatched prerequisite.
 pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
     let path_env = env.lookup_env("PATH");
     let mut missing = Vec::new();
@@ -697,22 +752,39 @@ pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
         );
     }
 
-    if info.libcxx_19.is_none() {
-        missing.push(
-            "preflight: missing libc++ 19 headers (/usr/lib/llvm-19/include/c++/v1/ranges); \
-             install apt packages: libc++-19-dev libc++abi-19-dev \
-             (or run scripts/provision.sh --full)"
-                .to_owned(),
-        );
+    let oracle_major = info
+        .clang_pp_19
+        .as_deref()
+        .and_then(parse_clang_major)
+        .unwrap_or(EXPECTED_ORACLE_LLVM_MAJOR);
+    if let Some(ver) = info.clang_pp_19.as_deref()
+        && let Some(parsed) = parse_clang_major(ver)
+        && parsed != EXPECTED_ORACLE_LLVM_MAJOR
+    {
+        let clang_path = info
+            .clang_pp_19_path
+            .as_deref()
+            .map_or_else(|| "clang++-19".to_owned(), |p| p.display().to_string());
+        missing.push(format!(
+            "preflight: `clang++-19` oracle at {clang_path} reports LLVM major {parsed}, \
+             expected {EXPECTED_ORACLE_LLVM_MAJOR}"
+        ));
     }
 
-    if info.libstdcxx.is_none() {
-        missing.push(
-            "preflight: missing libstdc++ C++ standard library headers \
-             (/usr/include/c++/<version>/cstddef); install apt packages: build-essential \
-             libstdc++-dev (or run scripts/provision.sh --full)"
-                .to_owned(),
-        );
+    match &info.kiln_toolchain {
+        KilnToolchainProbe::NotQueried => {
+            missing.push(
+                "preflight: Kiln toolchain was not queried via `slip toolchain --json`".to_owned(),
+            );
+        }
+        KilnToolchainProbe::Failed(err) => {
+            missing.push(format!(
+                "preflight: failed to query Kiln toolchain via `slip toolchain --json`: {err}"
+            ));
+        }
+        KilnToolchainProbe::Ok(tc) => {
+            check_preflight_kiln_toolchain(info, tc, oracle_major, &mut missing);
+        }
     }
 
     if find_on_path("patch", path_env.as_deref()).is_none() {
@@ -753,6 +825,120 @@ pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
     }
 
     missing
+}
+
+fn check_preflight_kiln_toolchain(
+    info: &HostInfo,
+    tc: &KilnToolchain,
+    oracle_major: u32,
+    missing: &mut Vec<String>,
+) {
+    let clang_desc = info
+        .clang_pp_19_path
+        .as_deref()
+        .map_or_else(|| "clang++-19".to_owned(), |p| p.display().to_string());
+
+    // 1. When Kiln selected an LLVM installation (which requires `opt`, `llc`
+    //    and `clang++` in `bin/`), its major must match the clang oracle (19).
+    //    Hosts provisioned with only `clang-19`, `libc++-19-dev` and `lld-19`
+    //    (without `llvm-19`'s `opt`/`llc`) leave `llvm_dir` as `None` and
+    //    resolve libc++ via `/usr/include/c++/v1`, which step 2 still verifies
+    //    against the `clang++-19` oracle.
+    if let (Some(dir), Some(major)) = (&tc.llvm_dir, tc.llvm_major)
+        && major != oracle_major
+    {
+        missing.push(format!(
+            "preflight: Kiln selected LLVM {major} ({}) while the clang oracle \
+             ({clang_desc}) is LLVM {oracle_major}; Slip and the oracle must parse \
+             against the same LLVM toolchain",
+            dir.display()
+        ));
+    }
+
+    // 2. Kiln's libc++ include base must exist, contain `<ranges>`, and match
+    //    the clang oracle's own libc++ include base.
+    match &tc.libcxx_include_base {
+        None => {
+            missing.push(
+                "preflight: Kiln found no libc++ headers; install apt packages: \
+                 libc++-19-dev libc++abi-19-dev (or run scripts/provision.sh --full)"
+                    .to_owned(),
+            );
+        }
+        Some(kiln_libcxx) => {
+            if info.clang_pp_19.is_some() {
+                match &info.oracle_libcxx {
+                    None => {
+                        missing.push(format!(
+                            "preflight: clang oracle ({clang_desc}) found no libc++ headers \
+                             while Kiln selected {}; install apt packages: libc++-19-dev \
+                             libc++abi-19-dev (or run scripts/provision.sh --full)",
+                            kiln_libcxx.display()
+                        ));
+                    }
+                    Some(oracle_libcxx) => {
+                        let k_canon = canonical_or_owned(kiln_libcxx);
+                        let o_canon = canonical_or_owned(oracle_libcxx);
+                        if k_canon != o_canon {
+                            missing.push(format!(
+                                "preflight: Kiln libc++ include base ({}) differs from the clang \
+                                 oracle ({clang_desc}) libc++ include base ({}); Slip and the \
+                                 oracle must parse against the same library",
+                                k_canon.display(),
+                                o_canon.display()
+                            ));
+                        }
+                    }
+                }
+            }
+            if !kiln_libcxx.join("ranges").is_file() {
+                missing.push(format!(
+                    "preflight: Kiln libc++ include base ({}) is missing <ranges>; install apt \
+                     packages: libc++-19-dev libc++abi-19-dev (or run scripts/provision.sh --full)",
+                    kiln_libcxx.display()
+                ));
+            }
+        }
+    }
+
+    // 3. Kiln's GCC installation & libstdc++ headers must exist and agree with
+    //    the clang oracle's selected GCC installation when reported.
+    match &tc.gcc {
+        None => {
+            missing.push(
+                "preflight: Kiln found no GCC installation for libstdc++; install apt packages: \
+                 build-essential libstdc++-dev (or run scripts/provision.sh --full)"
+                    .to_owned(),
+            );
+        }
+        Some(kiln_gcc) => {
+            if tc.libstdcxx_include_dirs.is_empty() {
+                missing.push(format!(
+                    "preflight: Kiln GCC installation ({}) has no libstdc++ C++ standard library \
+                     headers; install apt packages: build-essential libstdc++-dev \
+                     (or run scripts/provision.sh --full)",
+                    kiln_gcc.path.display()
+                ));
+            } else if let Some(oracle_gcc) = &info.oracle_gcc {
+                let k_canon = canonical_or_owned(&kiln_gcc.path);
+                let o_canon = canonical_or_owned(oracle_gcc);
+                if k_canon != o_canon {
+                    missing.push(format!(
+                        "preflight: Kiln GCC installation ({}) differs from the clang oracle \
+                         ({clang_desc}) GCC installation ({}); Slip and the oracle must parse \
+                         against the same libstdc++",
+                        k_canon.display(),
+                        o_canon.display()
+                    ));
+                }
+            }
+        }
+    }
+
+    // 4. Kiln's resource directory must be non-empty.
+    if tc.resource_dir.as_os_str().is_empty() {
+        missing.push("preflight: Kiln reported an empty resource directory".to_owned());
+    }
 }
 
 fn find_on_path(name: &str, path_env: Option<&OsStr>) -> Option<PathBuf> {
@@ -804,83 +990,242 @@ fn probe_on_path_with_resolved(
     if version.is_some() { (Some(resolved), version) } else { (None, None) }
 }
 
-fn probe_libcxx_19(host_root: &Path) -> Option<String> {
-    let inc = host_root.join("usr/lib/llvm-19/include/c++/v1");
-    if !inc.join("ranges").is_file() {
-        return None;
-    }
-    for rel in ["__config", "__configuration/abi.h", "version"] {
-        if let Ok(text) = std::fs::read_to_string(inc.join(rel))
-            && let Some(ver) = parse_libcpp_version(&text)
-        {
-            return Some(ver);
-        }
-    }
-    Some("present".to_owned())
-}
-
-fn parse_libcpp_version(text: &str) -> Option<String> {
-    for line in text.lines() {
+/// Parses the `#include <...> search starts here:` directory list from clang
+/// `-E -x c++ - -v` stderr output.
+fn parse_clang_search_list(stderr: &str) -> Option<Vec<String>> {
+    let mut in_list = false;
+    let mut dirs = Vec::new();
+    for line in stderr.lines() {
         let trimmed = line.trim();
-        let Some(after_hash) = trimmed.strip_prefix('#') else {
-            continue;
-        };
-        let after_hash = after_hash.trim_start();
-        let Some(after_define) = after_hash.strip_prefix("define") else {
-            continue;
-        };
-        if !after_define.starts_with(char::is_whitespace) {
+        if trimmed == "#include <...> search starts here:" {
+            in_list = true;
             continue;
         }
-        let mut parts = after_define.split_whitespace();
-        if parts.next() != Some("_LIBCPP_VERSION") {
-            continue;
-        }
-        let Some(num_str) = parts.next() else {
-            continue;
-        };
-        let digits: String = num_str.chars().take_while(char::is_ascii_digit).collect();
-        let Ok(v) = digits.parse::<u32>() else {
-            continue;
-        };
-        if digits.len() >= 6 {
-            let major = v / 10_000;
-            let minor = (v / 100) % 100;
-            let patch = v % 100;
-            return Some(format!("{major}.{minor}.{patch}"));
-        }
-        if !digits.is_empty() {
-            return Some(digits);
+        if in_list {
+            if trimmed == "End of search list." {
+                return Some(dirs);
+            }
+            if !trimmed.is_empty() {
+                let dir = trimmed.strip_suffix(" (framework directory)").unwrap_or(trimmed);
+                dirs.push(dir.to_owned());
+            }
         }
     }
     None
 }
 
-fn probe_libstdcxx(host_root: &Path) -> Option<String> {
-    let mut best: Option<(Vec<u32>, String)> = None;
-    for rel in ["usr/include/c++", "usr/local/include/c++"] {
-        let dir = host_root.join(rel);
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let Some(s) = name.to_str() else {
-                continue;
-            };
-            if !s.starts_with(|c: char| c.is_ascii_digit()) {
-                continue;
-            }
-            if !entry.path().join("cstddef").is_file() {
-                continue;
-            }
-            let key: Vec<u32> = s.split('.').map(|p| p.parse::<u32>().unwrap_or(0)).collect();
-            if best.as_ref().is_none_or(|(bk, _)| key > *bk) {
-                best = Some((key, s.to_owned()));
+/// Parses `Selected GCC installation: <path>` from clang `-v` stderr output.
+fn parse_clang_selected_gcc(stderr: &str) -> Option<PathBuf> {
+    for line in stderr.lines() {
+        if let Some(rest) = line.trim().strip_prefix("Selected GCC installation:") {
+            let path = rest.trim();
+            if !path.is_empty() {
+                return Some(canonical_or_owned(Path::new(path)));
             }
         }
     }
-    best.map(|(_, ver)| ver)
+    None
+}
+
+/// Queries the `clang++-19` oracle directly in `env.gate_env` for its own
+/// libc++ include base (by diffing `-stdlib=libc++` against `-nostdinc++`) and
+/// its selected GCC installation (`Selected GCC installation:`).
+fn probe_clang_oracle_toolchain(
+    clang_pp_19: &Path,
+    env: &StepEnv,
+) -> (Option<PathBuf>, Option<PathBuf>) {
+    let run_v = |extra_args: &[&str]| -> Option<String> {
+        let mut cmd = test_runner::command_with_env(clang_pp_19, &env.gate_env);
+        cmd.args(extra_args).args(["-E", "-x", "c++", "-", "-v"]).stdin(Stdio::null());
+        let out = cmd.output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        Some(String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let Some(libcxx_stderr) = run_v(&["-stdlib=libc++"]) else {
+        return (None, None);
+    };
+    let oracle_gcc = parse_clang_selected_gcc(&libcxx_stderr);
+    let Some(nostdincxx_stderr) = run_v(&["-nostdinc++"]) else {
+        return (None, oracle_gcc);
+    };
+    let (Some(with_libcxx), Some(without_cxx)) =
+        (parse_clang_search_list(&libcxx_stderr), parse_clang_search_list(&nostdincxx_stderr))
+    else {
+        return (None, oracle_gcc);
+    };
+    let oracle_libcxx =
+        if with_libcxx.len() > without_cxx.len() && with_libcxx.ends_with(&without_cxx) {
+            let prefix_len = with_libcxx.len() - without_cxx.len();
+            with_libcxx[..prefix_len].last().map(|d| canonical_or_owned(Path::new(d)))
+        } else {
+            None
+        };
+    (oracle_libcxx, oracle_gcc)
+}
+
+/// Parses the JSON output of `slip toolchain --json`, failing closed on any
+/// malformed JSON, missing field, wrong type, or inconsistent `llvm_dir` /
+/// `llvm_major` pair (WP-257).
+pub fn parse_kiln_toolchain_json(bytes: &[u8]) -> Result<KilnToolchain, String> {
+    use slip_model::json::{self, Value};
+    let val = json::parse(bytes).map_err(|e| format!("invalid JSON: {e}"))?;
+    if val.as_object().is_none() {
+        return Err("expected a JSON object".into());
+    }
+    let req_str = |obj: &Value, key: &str| -> Result<String, String> {
+        let Some(v) = obj.get(key) else {
+            return Err(format!("missing required field `{key}`"));
+        };
+        let Some(s) = v.as_str() else {
+            return Err(format!("field `{key}` must be a string"));
+        };
+        if s.is_empty() {
+            return Err(format!("field `{key}` must not be empty"));
+        }
+        Ok(s.to_owned())
+    };
+    let opt_path = |obj: &Value, key: &str| -> Result<Option<PathBuf>, String> {
+        let Some(v) = obj.get(key) else {
+            return Err(format!("missing required field `{key}`"));
+        };
+        match v {
+            Value::Null => Ok(None),
+            Value::Str(s) if !s.is_empty() => Ok(Some(PathBuf::from(s))),
+            Value::Str(_) => Err(format!("field `{key}` must be null or a non-empty string")),
+            _ => Err(format!("field `{key}` must be null or a string")),
+        }
+    };
+    let target = req_str(&val, "target")?;
+    let llvm_dir = opt_path(&val, "llvm_dir")?;
+    let llvm_major = match val.get("llvm_major") {
+        None => return Err("missing required field `llvm_major`".into()),
+        Some(Value::Null) => None,
+        Some(v) => {
+            let Some(n) = v.as_u64().and_then(|n| u32::try_from(n).ok()) else {
+                return Err("field `llvm_major` must be null or an unsigned 32-bit integer".into());
+            };
+            Some(n)
+        }
+    };
+    if llvm_dir.is_some() != llvm_major.is_some() {
+        return Err("fields `llvm_dir` and `llvm_major` must both be null or both be set".into());
+    }
+    let libcxx_include_base = opt_path(&val, "libcxx_include_base")?;
+    let gcc = match val.get("gcc") {
+        None => return Err("missing required field `gcc`".into()),
+        Some(Value::Null) => None,
+        Some(obj @ Value::Object(_)) => Some(KilnGccInstall {
+            path: PathBuf::from(req_str(obj, "path")?),
+            triple: req_str(obj, "triple")?,
+            version: req_str(obj, "version")?,
+        }),
+        Some(_) => return Err("field `gcc` must be null or an object".into()),
+    };
+    let Some(stdcxx_val) = val.get("libstdcxx_include_dirs") else {
+        return Err("missing required field `libstdcxx_include_dirs`".into());
+    };
+    let Some(stdcxx_arr) = stdcxx_val.as_array() else {
+        return Err("field `libstdcxx_include_dirs` must be an array".into());
+    };
+    let mut libstdcxx_include_dirs = Vec::with_capacity(stdcxx_arr.len());
+    for item in stdcxx_arr {
+        let Some(s) = item.as_str().filter(|s| !s.is_empty()) else {
+            return Err("each entry in `libstdcxx_include_dirs` must be a non-empty string".into());
+        };
+        libstdcxx_include_dirs.push(PathBuf::from(s));
+    }
+    let resource_dir = PathBuf::from(req_str(&val, "resource_dir")?);
+    Ok(KilnToolchain {
+        target,
+        llvm_dir,
+        llvm_major,
+        libcxx_include_base,
+        gcc,
+        libstdcxx_include_dirs,
+        resource_dir,
+    })
+}
+
+/// Runs `<cargo> run --quiet --package slip_cli --bin slip -- toolchain --json`
+/// in `env.gate_env` and parses Kiln's resolved host toolchain (WP-257).
+fn probe_kiln_toolchain(cargo: &OsStr, root: &Path, env: &StepEnv) -> KilnToolchainProbe {
+    let args =
+        ["run", "--quiet", "--package", "slip_cli", "--bin", "slip", "--", "toolchain", "--json"];
+    let cmd = cargo_command(cargo, root, &args, env);
+    let io = Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::piped() };
+    let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
+        Ok(c) => c,
+        Err(e) => {
+            return KilnToolchainProbe::Failed(format!(
+                "cannot run `{} {}`: {e}",
+                cargo.to_string_lossy(),
+                args.join(" ")
+            ));
+        }
+    };
+    let mut out_pipe = child.take_stdout();
+    let mut err_pipe = child.take_stderr();
+    let (out_res, err_res) = std::thread::scope(|s| {
+        let h_out = s.spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(ref mut r) = out_pipe {
+                r.read_to_end(&mut buf)?;
+            }
+            Ok::<Vec<u8>, std::io::Error>(buf)
+        });
+        let h_err = s.spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(ref mut r) = err_pipe {
+                r.read_to_end(&mut buf)?;
+            }
+            Ok::<Vec<u8>, std::io::Error>(buf)
+        });
+        (
+            h_out
+                .join()
+                .unwrap_or_else(|_| Err(std::io::Error::other("stdout reader thread panicked"))),
+            h_err
+                .join()
+                .unwrap_or_else(|_| Err(std::io::Error::other("stderr reader thread panicked"))),
+        )
+    });
+    let status = match child.wait() {
+        Ok(s) => s,
+        Err(e) => {
+            return KilnToolchainProbe::Failed(format!(
+                "cannot wait for `{} {}`: {e}",
+                cargo.to_string_lossy(),
+                args.join(" ")
+            ));
+        }
+    };
+    let stdout = match out_res {
+        Ok(b) => b,
+        Err(e) => {
+            return KilnToolchainProbe::Failed(format!(
+                "error reading stdout from `{} {}`: {e}",
+                cargo.to_string_lossy(),
+                args.join(" ")
+            ));
+        }
+    };
+    let stderr_bytes = err_res.unwrap_or_default();
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes);
+        let detail =
+            if stderr.trim().is_empty() { String::new() } else { format!(": {}", stderr.trim()) };
+        return KilnToolchainProbe::Failed(format!(
+            "`{} {}` failed ({status}){detail}",
+            cargo.to_string_lossy(),
+            args.join(" ")
+        ));
+    }
+    match parse_kiln_toolchain_json(&stdout) {
+        Ok(tc) => KilnToolchainProbe::Ok(tc),
+        Err(e) => KilnToolchainProbe::Failed(format!("malformed toolchain JSON: {e}")),
+    }
 }
 
 fn short_hex_pin(raw: &str) -> Option<String> {
@@ -998,7 +1343,13 @@ pub fn run(
         let _ = out.flush();
         return false;
     }
-    let host_info = probe_host(root, env);
+    let needs_kiln_toolchain =
+        opts.steps.iter().any(|&s| matches!(s, "preflight" | "kiln" | "transform"));
+    let host_info = if needs_kiln_toolchain {
+        probe_host_with_cargo(root, cargo, env)
+    } else {
+        probe_host(root, env)
+    };
     let host_line = format_host_line(&host_info);
     let _ = writeln!(out, "{host_line}");
     if !env.dropped_slip_kiln_vars.is_empty() {
@@ -1010,7 +1361,7 @@ pub fn run(
     }
     let _ = out.flush();
 
-    let needs_cargo_probe = opts.steps.iter().any(|&s| !matches!(s, "preflight" | "lint"));
+    let needs_cargo_probe = opts.steps.iter().any(|&s| s != "lint");
     if needs_cargo_probe && !probe_cargo_env(cargo, root, env, out) {
         let _ = writeln!(out, "ci: FAILED (cargo-env)");
         let _ = out.flush();

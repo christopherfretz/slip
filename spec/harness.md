@@ -95,14 +95,21 @@ nothing runs.
   (even empty; `spec/landed/api/WP-090.md`). Otherwise its first line
   names the host's toolchain and the pinned Kiln commit, as fields
   separated by `; `, in this order:
-  `host: rustc=<ver>; clang++-19=<ver>; clang++-19.path=<path>; clang-19=<ver>; clang-19.path=<path>; libc++=<ver>; libstdc++=<ver>; kiln=<pin>`
-  followed by `; host_root=<path>` when `SLIP_CI_HOST_ROOT` is not `/`.
+  `host: rustc=<ver>; clang++-19=<ver>; clang++-19.path=<path>; clang-19=<ver>; clang-19.path=<path>; kiln=<pin>`
+  followed, whenever a selected step queries or runs Kiln (`preflight`,
+  `kiln` or `transform`), by the toolchain Kiln selected for the host
+  (queried via `cargo run --quiet --package slip_cli --bin slip -- toolchain --json`
+  in the gate environment, `spec/exec.md` §8.15):
+  `; kiln.llvm_dir=<path>; kiln.llvm_major=<major>; kiln.libcxx=<path>; kiln.gcc=<path>; kiln.resource_dir=<path>`.
   `<ver>` is the first line of `--version`; `<path>` is the first
   executable of that name on `PATH`, with its directory made canonical
-  and its file name kept. An absent tool is `missing` in both fields.
-  A value is written bare unless it is empty, has a `;`, `"`, `\` or
-  control character, or starts or ends with a space; then it is written
-  as a Rust debug string. `ci::parse_host_line` reads the line back.
+  and its file name kept. An absent tool or failed Kiln toolchain query
+  is `missing`; an unset optional field in a successful `slip toolchain --json`
+  response (for example `kiln.llvm_dir=none; kiln.llvm_major=none` on a
+  host without `opt`/`llc`) is `none`. A value is written bare unless it
+  is empty, has a `;`, `"`, `\` or control character, or starts or ends
+  with a space; then it is written as a Rust debug string.
+  `ci::parse_host_line` reads the line back.
 - When the caller's environment holds `SLIP_*` or `KILN_*` variables
   that are not part of the gate environment (below), the next line is
   `ci: note: not in the gate environment: <names>`, sorted.
@@ -131,15 +138,21 @@ nothing runs.
   `ci: cargo adds <NAME> to what it runs (an [env] entry of a cargo configuration file); the gate runs only in its own environment: remove the entry`
   for each, then `ci: FAILED (cargo-env)`, and no step runs.
 - `preflight` checks every gate prerequisite before `lint` on full runs:
-  `clang++-19` and `clang-19` on `PATH`, libc++ 19 headers
-  (`/usr/lib/llvm-19/include/c++/v1/ranges`), libstdc++ C++ standard library
-  headers (`/usr/include/c++/<version>/cstddef`), and `patch`, `df`, `git`,
-  `python3`, `cmake`, and `make` on `PATH`. Each missing prerequisite fails
-  the step with an actionable message naming the apt package(s) to install
-  (`clang-19`, `libc++-19-dev`, `libc++abi-19-dev`, `lld-19`,
-  `build-essential`, `patch`, `coreutils`, `git`, `python3`, `cmake`, `make`,
-  `scripts/provision.sh --full`). `SLIP_CI_HOST_ROOT` overrides the root
-  prefix (`/`) for testing.
+  `clang++-19` and `clang-19` on `PATH`, Kiln's own host toolchain
+  reported by `slip toolchain --json` in the gate environment (whenever
+  Kiln selected an LLVM installation, its major must match the
+  `clang++-19` oracle's major 19; its libc++ include base must exist,
+  contain `<ranges>`, and match `clang++-19`'s own libc++ include base
+  queried from `clang++-19 -stdlib=libc++ -E -x c++ - -v` vs
+  `-nostdinc++`; its GCC installation and libstdc++ headers must exist
+  and match `clang++-19`'s `Selected GCC installation:` when reported;
+  its resource directory must be non-empty; a failing or malformed
+  `slip toolchain --json` query fails closed), and `patch`, `df`, `git`, `python3`, `cmake`, and
+  `make` on `PATH`. Each missing or mismatched prerequisite fails the
+  step with an actionable message naming both selections on a mismatch
+  or the apt package(s) to install (`clang-19`, `libc++-19-dev`,
+  `libc++abi-19-dev`, `lld-19`, `build-essential`, `patch`, `coreutils`,
+  `git`, `python3`, `cmake`, `make`, `scripts/provision.sh --full`).
 - `lint` runs in-process over the repository root and prints its
   violations (§3), or `lint: <error>` when the files cannot be listed.
 - `fmt`, `clippy` and `test` run the commands of the table without `-p`,
@@ -177,7 +190,7 @@ runs, whatever the caller exports and whatever value it has.
 
 | Group | Variables |
 |---|---|
-| recorded on the `host:` line | `PATH`, `RUSTC`, `SLIP_KILN_PIN`, `SLIP_CI_HOST_ROOT` |
+| recorded on the `host:` line | `PATH`, `RUSTC`, `SLIP_KILN_PIN` |
 | process basics | `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `TERM`, `NO_COLOR` |
 | cargo and rustup | `CARGO`, every `CARGO_*`, every `RUSTUP_*`, `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, `RUSTDOC`, `RUSTFLAGS`, `RUSTDOCFLAGS`, `RUST_BACKTRACE` |
 | scheduling and limits | `MAKEFLAGS`, `SLIP_JOBSERVER_FIFO`, `KILN_JOBSERVER_FIFO`, `SLIP_JOBS`, `SLIP_CI_JOBS`, `SLIP_CI_EST_RSS_KB`, `SLIP_TEST_RSS_CAP_KB`, `RUST_TEST_THREADS` |
@@ -223,14 +236,7 @@ places the build elsewhere (`build.target-dir`,
 `CARGO_BUILD_TARGET_DIR`, `build.target` / `CARGO_BUILD_TARGET`) can
 leave `transform` running a stale binary at the derived path
 (`docs/wp/WP-256.md`, pinned by
-`wp246_residue_transform_slip_path_is_derived`). (6) The `host:` line's
-`libc++=` and `libstdc++=` fields come from fixed-path probes of
-`/usr/lib/llvm-19/include/c++/v1` and `/usr/include/c++/<version>`
-rather than Kiln's own toolchain selection (`llvm-config` on `PATH` and
-`/usr/lib/llvm-22` before `/usr/lib/llvm-19`), so `slip` can parse
-against a different libc++ than both the `host:` line and the
-`clang++-19` oracle (`docs/wp/WP-257.md`, pinned by
-`wp246_residue_host_libcxx_is_probed`).
+`wp246_residue_transform_slip_path_is_derived`).
 
 A cargo that cannot be started fails the step with
 ``cannot run `<cargo> <args>`: <error>``.
@@ -819,10 +825,12 @@ if the first is rejected, with
 `<step>: ERROR the clang oracle cannot run: <compiler> rejected …`;
 no test is judged either way. In the gate, `SLIP_CLANG` is not part of
 the gate environment and `xtask transform` is started directly (§2), so
-the compiler is the `clang++-19` on `PATH`; `ci` fails the `transform`
-and `clang-lint` steps unless each printed exactly one `clang:` line
-whose path and version are the `host:` line's `clang++-19.path` and
-`clang++-19`. If there is no compiler the oracle is skipped, the runner
+the compiler is the `clang++-19` on `PATH`; `preflight` verifies that
+Kiln's selected LLVM major, libc++ include base, and GCC installation
+(`slip toolchain --json`) agree with that `clang++-19` oracle (§2), and
+`ci` fails the `transform` and `clang-lint` steps unless each printed
+exactly one `clang:` line whose path and version are the `host:` line's
+`clang++-19.path` and `clang++-19`. If there is no compiler the oracle is skipped, the runner
 counts it (`clang oracle skipped: <n>`), and `cargo xtask ci` fails
 unless it was given `--no-clang`.
 

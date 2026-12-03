@@ -101,6 +101,46 @@ fn json_escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+fn repo_root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("workspace root")
+}
+
+/// Queries the real `slip toolchain --json` once in the host's clean gate env
+/// so `FakeEnv` tests can serve a matching toolchain JSON without hardcoding
+/// host architecture or paths.
+fn host_slip_toolchain_json() -> &'static str {
+    static CACHED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CACHED.get_or_init(|| {
+        let env = ci::StepEnv::from_process();
+        let cargo = env.cargo();
+        let mut cmd = test_runner::command_with_env(&cargo, &env.gate_env);
+        // Set a portable resource dir so writing this fixture file into a
+        // non-git fake workspace never trips the `local-paths` lint.
+        cmd.env("KILN_RESOURCE_DIR", "/opt/fake-kiln/resource")
+            .args([
+                "run",
+                "--quiet",
+                "--package",
+                "slip_cli",
+                "--bin",
+                "slip",
+                "--",
+                "toolchain",
+                "--json",
+            ])
+            .current_dir(repo_root());
+        let out = cmd.output().expect("run real slip toolchain --json");
+        assert!(
+            out.status.success(),
+            "real slip toolchain --json failed ({}):\nstdout: {}\nstderr: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).expect("UTF-8 slip toolchain JSON")
+    })
+}
+
 struct FakeEnv {
     f: Fixture,
     cargo: PathBuf,
@@ -109,6 +149,7 @@ struct FakeEnv {
     meta: PathBuf,
     test_json: PathBuf,
     kiln_json: PathBuf,
+    toolchain_json: PathBuf,
     target_dir: PathBuf,
     markers: PathBuf,
     cargo_home: PathBuf,
@@ -213,6 +254,8 @@ impl FakeEnv {
         f.write("meta.json", &meta_text);
         f.write("test.jsonl", &(test_lines.join("\n") + "\n"));
         f.write("kiln.jsonl", &(kiln_lines.join("\n") + "\n"));
+        let toolchain_json = target_dir.join("toolchain.json");
+        std::fs::write(&toolchain_json, host_slip_toolchain_json()).unwrap();
 
         let meta = f.path("meta.json");
         let test_json = f.path("test.jsonl");
@@ -225,6 +268,7 @@ impl FakeEnv {
             meta,
             test_json,
             kiln_json,
+            toolchain_json,
             target_dir,
             markers,
             cargo_home,
@@ -280,6 +324,7 @@ impl FakeEnv {
             "bin/wrap",
             &format!(
                 "real_xtask={}\n\
+                 slip_toolchain_json={}\n\
                  exec={}\n\
                  env.FAKE_CARGO_LOG={}\n\
                  env.FAKE_CARGO_FAIL={fail}\n\
@@ -287,6 +332,7 @@ impl FakeEnv {
                  env.FAKE_CARGO_TEST_JSON={}\n\
                  env.FAKE_CARGO_KILN_JSON={}\n",
                 env!("CARGO_BIN_EXE_xtask"),
+                self.toolchain_json.display(),
                 self.cargo.display(),
                 self.log.display(),
                 self.meta.display(),
@@ -1062,24 +1108,67 @@ fn wp220_not_in_gate_drops_relocate_render_only() {
 struct FakeHost {
     f: Fixture,
     bin_dir: PathBuf,
-    host_root: PathBuf,
+    llvm_dir: PathBuf,
+    libcxx_dir: PathBuf,
+    gcc_dir: PathBuf,
+    libstdcxx_dir: PathBuf,
+    resource_dir: PathBuf,
+    toolchain_json: PathBuf,
+    fake_cargo: PathBuf,
 }
 
 impl FakeHost {
     fn complete(tag: &str) -> Self {
         let f = Fixture::new(tag);
         let bin_dir = f.path("fake_bin");
-        let host_root = f.path("fake_root");
+        let llvm_dir = f.path("fake_llvm_19");
+        let libcxx_dir = llvm_dir.join("include/c++/v1");
+        let gcc_dir = f.path("fake_gcc/aarch64-linux-gnu/14");
+        let libstdcxx_dir = f.path("fake_include/c++/14");
+        let resource_dir = f.path("fake_resource");
         std::fs::create_dir_all(&bin_dir).unwrap();
-        std::fs::create_dir_all(&host_root).unwrap();
+        std::fs::create_dir_all(&libcxx_dir).unwrap();
+        std::fs::create_dir_all(&gcc_dir).unwrap();
+        std::fs::create_dir_all(&libstdcxx_dir).unwrap();
+        std::fs::create_dir_all(&resource_dir).unwrap();
+        std::fs::write(libcxx_dir.join("ranges"), "// ranges\n").unwrap();
+        std::fs::write(libstdcxx_dir.join("cstddef"), "// cstddef\n").unwrap();
+
+        let llvm_dir = llvm_dir.canonicalize().unwrap();
+        let libcxx_dir = libcxx_dir.canonicalize().unwrap();
+        let gcc_dir = gcc_dir.canonicalize().unwrap();
+        let libstdcxx_dir = libstdcxx_dir.canonicalize().unwrap();
+        let resource_dir = resource_dir.canonicalize().unwrap();
 
         let stub = |rel: &str, out: &str| {
             let _ = write_script(&f, rel, &format!("echo '{out}'\nexit 0\n"));
         };
         stub("fake_bin/rustc", "rustc 1.95.0 (fake12345 2026-04-14)");
         // Distinct outputs, so the `host:` line shows each field comes from
-        // its own probe (WP-240 N-F).
-        stub("fake_bin/clang++-19", "Debian clang version 19.1.7 (fake clang++-19)");
+        // its own probe (WP-240 N-F). Also answers `-stdlib=libc++` and
+        // `-nostdinc++` `-E -x c++ - -v` probes for WP-257.
+        let _ = write_script(
+            &f,
+            "fake_bin/clang++-19",
+            &format!(
+                "if [ \"$1\" = --version ]; then\n\
+                   echo 'Debian clang version 19.1.7 (fake clang++-19)'\n\
+                   exit 0\n\
+                 fi\n\
+                 if [ \"$1\" = -stdlib=libc++ ]; then\n\
+                   printf 'Selected GCC installation: %s\\n' '{}' >&2\n\
+                   printf '#include <...> search starts here:\\n %s\\n /usr/include\\nEnd of search list.\\n' '{}' >&2\n\
+                   exit 0\n\
+                 fi\n\
+                 if [ \"$1\" = -nostdinc++ ]; then\n\
+                   printf '#include <...> search starts here:\\n /usr/include\\nEnd of search list.\\n' >&2\n\
+                   exit 0\n\
+                 fi\n\
+                 exit 0\n",
+                gcc_dir.display(),
+                libcxx_dir.display(),
+            ),
+        );
         stub("fake_bin/clang-19", "Debian clang version 19.1.7 (fake clang-19)");
         stub("fake_bin/patch", "GNU patch 2.7.6");
         stub("fake_bin/df", "df (GNU coreutils) 9.4");
@@ -1088,27 +1177,55 @@ impl FakeHost {
         stub("fake_bin/cmake", "cmake version 3.31.6");
         stub("fake_bin/make", "GNU Make 4.4.1");
 
-        f.write("fake_root/usr/lib/llvm-19/include/c++/v1/ranges", "// ranges\n");
-        f.write(
-            "fake_root/usr/lib/llvm-19/include/c++/v1/__config",
-            "#  define _LIBCPP_VERSION 190107\n",
-        );
-        f.write("fake_root/usr/include/c++/14/cstddef", "// cstddef\n");
         f.write("kiln/.git/HEAD", "7445c40de03c917f23084128f8ce0601d7d8dfc2\n");
 
-        Self { f, bin_dir, host_root }
+        let tc_json_text = format!(
+            r#"{{"target":"aarch64-unknown-linux-gnu","llvm_dir":"{}","llvm_major":19,"libcxx_include_base":"{}","gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}"}}"#,
+            json_escape(&llvm_dir.to_string_lossy()),
+            json_escape(&libcxx_dir.to_string_lossy()),
+            json_escape(&gcc_dir.to_string_lossy()),
+            json_escape(&libstdcxx_dir.to_string_lossy()),
+            json_escape(&resource_dir.to_string_lossy()),
+        );
+        f.write("toolchain.json", &tc_json_text);
+        let toolchain_json = f.path("toolchain.json");
+        let fake_cargo = write_fake_cargo(
+            &f,
+            "fake_cargo",
+            &format!(
+                "real_xtask={}\nslip_toolchain_json={}\n",
+                env!("CARGO_BIN_EXE_xtask"),
+                toolchain_json.display(),
+            ),
+        );
+
+        Self {
+            f,
+            bin_dir,
+            llvm_dir,
+            libcxx_dir,
+            gcc_dir,
+            libstdcxx_dir,
+            resource_dir,
+            toolchain_json,
+            fake_cargo,
+        }
+    }
+
+    fn write_toolchain_json(&self, json: &str) {
+        std::fs::write(&self.toolchain_json, json).unwrap();
     }
 
     fn step_env(&self) -> ci::StepEnv {
         let mut env = ci::StepEnv::isolated(Some(self.bin_dir.as_os_str().to_os_string()));
-        env.host_root.clone_from(&self.host_root);
         env.test_root = Some(self.f.root().to_path_buf());
         env
     }
 }
 
-/// WP-240: complete fake host passes `preflight` and prints every required
-/// toolchain version plus the Kiln pin on the first `host:` line.
+/// WP-240 / WP-257: complete fake host passes `preflight` and prints every
+/// required toolchain version, Kiln's resolved toolchain fields, and the Kiln
+/// pin on the first `host:` line.
 #[test]
 fn wp240_host_line_and_complete_preflight_pass() {
     let host = FakeHost::complete("wp240-complete");
@@ -1118,7 +1235,7 @@ fn wp240_host_line_and_complete_preflight_pass() {
     assert!(ci::run(
         &opts,
         host.f.root(),
-        "/nonexistent/cargo".as_ref(),
+        host.fake_cargo.as_os_str(),
         Path::new("/nonexistent/xtask"),
         &step_env,
         &mut out,
@@ -1132,10 +1249,18 @@ fn wp240_host_line_and_complete_preflight_pass() {
          clang++-19.path={}; \
          clang-19=Debian clang version 19.1.7 (fake clang-19); \
          clang-19.path={}; \
-         libc++=19.1.7; libstdc++=14; kiln=7445c40de; host_root={}",
+         kiln=7445c40de; \
+         kiln.llvm_dir={}; \
+         kiln.llvm_major=19; \
+         kiln.libcxx={}; \
+         kiln.gcc={}; \
+         kiln.resource_dir={}",
         bin_canon.join("clang++-19").display(),
         bin_canon.join("clang-19").display(),
-        host.host_root.display()
+        host.llvm_dir.display(),
+        host.libcxx_dir.display(),
+        host.gcc_dir.display(),
+        host.resource_dir.display(),
     );
     assert_eq!(first, expected, "unexpected host line:\n{text}");
     assert!(text.contains("==> preflight\n"), "{text}");
@@ -1143,56 +1268,78 @@ fn wp240_host_line_and_complete_preflight_pass() {
     assert!(text.contains("skips: none\nci: ok\n"), "{text}");
 }
 
-/// WP-240: removing EACH gate prerequisite one by one makes `preflight` fail
-/// with an actionable message naming that prerequisite and the apt package(s)
-/// to install, stopping the gate before `lint`.
+/// WP-240 / WP-257: removing EACH gate prerequisite one by one makes
+/// `preflight` fail with an actionable message naming that prerequisite and
+/// the apt package(s) to install, stopping the gate before `lint`.
 #[test]
 fn wp240_preflight_fails_for_each_missing_prerequisite() {
-    let cases: &[(&str, &str, &[&str])] = &[
+    enum DropItem {
+        File(&'static str),
+        NoLibcxx,
+        NoGcc,
+    }
+    let cases: &[(&str, DropItem, &[&str])] = &[
         (
             "no-clang",
-            "fake_bin/clang++-19",
+            DropItem::File("fake_bin/clang++-19"),
             &["`clang++-19`", "clang-19", "lld-19", "scripts/provision.sh --full"],
         ),
         (
             "no-clang-c",
-            "fake_bin/clang-19",
+            DropItem::File("fake_bin/clang-19"),
             &["`clang-19`", "clang-19", "lld-19", "scripts/provision.sh --full"],
         ),
         (
             "no-libcxx",
-            "fake_root/usr/lib/llvm-19/include/c++/v1/ranges",
-            &[
-                "libc++ 19 headers",
-                "libc++-19-dev",
-                "libc++abi-19-dev",
-                "scripts/provision.sh --full",
-            ],
+            DropItem::NoLibcxx,
+            &["libc++", "libc++-19-dev", "libc++abi-19-dev", "scripts/provision.sh --full"],
         ),
         (
             "no-libstdcxx",
-            "fake_root/usr/include/c++/14/cstddef",
+            DropItem::NoGcc,
             &["libstdc++", "build-essential", "scripts/provision.sh --full"],
         ),
-        ("no-patch", "fake_bin/patch", &["`patch`", "patch", "scripts/provision.sh --full"]),
-        ("no-df", "fake_bin/df", &["`df`", "coreutils"]),
-        ("no-git", "fake_bin/git", &["`git`", "git"]),
-        ("no-python3", "fake_bin/python3", &["`python3`", "python3"]),
-        ("no-cmake", "fake_bin/cmake", &["`cmake`", "cmake", "scripts/provision.sh --full"]),
+        (
+            "no-patch",
+            DropItem::File("fake_bin/patch"),
+            &["`patch`", "patch", "scripts/provision.sh --full"],
+        ),
+        ("no-df", DropItem::File("fake_bin/df"), &["`df`", "coreutils"]),
+        ("no-git", DropItem::File("fake_bin/git"), &["`git`", "git"]),
+        ("no-python3", DropItem::File("fake_bin/python3"), &["`python3`", "python3"]),
+        (
+            "no-cmake",
+            DropItem::File("fake_bin/cmake"),
+            &["`cmake`", "cmake", "scripts/provision.sh --full"],
+        ),
         (
             "no-make",
-            "fake_bin/make",
+            DropItem::File("fake_bin/make"),
             &["`make`", "make", "build-essential", "scripts/provision.sh --full"],
         ),
     ];
 
-    for &(tag, remove_rel, needles) in cases {
+    for (tag, drop_item, needles) in cases {
         let host = FakeHost::complete(&format!("wp240-{tag}"));
-        std::fs::remove_file(host.f.path(remove_rel)).unwrap();
-        // Add a libc++ v1 dir under /usr/include/c++/v1 so `no-libstdcxx` also
-        // proves a non-numeric `v1` dir never fools the libstdc++ probe.
-        if tag == "no-libstdcxx" {
-            host.f.write("fake_root/usr/include/c++/v1/cstddef", "// libc++ v1\n");
+        match drop_item {
+            DropItem::File(rel) => std::fs::remove_file(host.f.path(rel)).unwrap(),
+            DropItem::NoLibcxx => {
+                host.write_toolchain_json(&format!(
+                    r#"{{"target":"aarch64-unknown-linux-gnu","llvm_dir":"{}","llvm_major":19,"libcxx_include_base":null,"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}"}}"#,
+                    json_escape(&host.llvm_dir.to_string_lossy()),
+                    json_escape(&host.gcc_dir.to_string_lossy()),
+                    json_escape(&host.libstdcxx_dir.to_string_lossy()),
+                    json_escape(&host.resource_dir.to_string_lossy()),
+                ));
+            }
+            DropItem::NoGcc => {
+                host.write_toolchain_json(&format!(
+                    r#"{{"target":"aarch64-unknown-linux-gnu","llvm_dir":"{}","llvm_major":19,"libcxx_include_base":"{}","gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"{}"}}"#,
+                    json_escape(&host.llvm_dir.to_string_lossy()),
+                    json_escape(&host.libcxx_dir.to_string_lossy()),
+                    json_escape(&host.resource_dir.to_string_lossy()),
+                ));
+            }
         }
         let step_env = host.step_env();
         let opts =
@@ -1201,7 +1348,7 @@ fn wp240_preflight_fails_for_each_missing_prerequisite() {
         let ok = ci::run(
             &opts,
             host.f.root(),
-            "/nonexistent/cargo".as_ref(),
+            host.fake_cargo.as_os_str(),
             Path::new("/nonexistent/xtask"),
             &step_env,
             &mut out,
@@ -1211,7 +1358,7 @@ fn wp240_preflight_fails_for_each_missing_prerequisite() {
         assert!(text.contains("preflight: FAILED\n"), "{tag}:\n{text}");
         assert!(text.contains("ci: FAILED (preflight)\n"), "{tag}:\n{text}");
         assert!(!text.contains("==> lint"), "{tag}: must stop before lint:\n{text}");
-        for needle in needles {
+        for needle in *needles {
             assert!(text.contains(needle), "{tag}: missing `{needle}` in:\n{text}");
         }
     }
@@ -1232,7 +1379,7 @@ fn wp240_preflight_requires_clang_pp_19_on_path() {
         "echo 'Debian clang version 19.1.7 (c-only)'\nexit 0\n",
     );
     let env1 = host1.step_env();
-    let info1 = ci::probe_host(host1.f.root(), &env1);
+    let info1 = ci::probe_host_with_cargo(host1.f.root(), host1.fake_cargo.as_os_str(), &env1);
     assert_eq!(info1.clang_pp_19, None, "clang-19 alone must not satisfy clang++-19 probe");
     assert_eq!(info1.clang_19.as_deref(), Some("Debian clang version 19.1.7 (c-only)"));
     let line1 = ci::format_host_line(&info1);
@@ -1253,23 +1400,23 @@ fn wp240_preflight_requires_clang_pp_19_on_path() {
         "clang-19 is present on PATH so only clang++-19 should be reported: {failures1:?}"
     );
 
-    // p2: `clang++-19` and `clang-19` only in <host_root>/usr/lib/llvm-19/bin
-    // (NOT on PATH) -> MUST fail preflight for both.
+    // p2: `clang++-19` and `clang-19` only in fake_llvm_19/bin (NOT on PATH)
+    // -> MUST fail preflight for both.
     let host2 = FakeHost::complete("wp240-sf1-p2");
     std::fs::remove_file(host2.f.path("fake_bin/clang++-19")).unwrap();
     std::fs::remove_file(host2.f.path("fake_bin/clang-19")).unwrap();
     let _ = write_script(
         &host2.f,
-        "fake_root/usr/lib/llvm-19/bin/clang++-19",
+        "fake_llvm_19/bin/clang++-19",
         "echo 'Debian clang version 19.1.7 (llvm-bin)'\nexit 0\n",
     );
     let _ = write_script(
         &host2.f,
-        "fake_root/usr/lib/llvm-19/bin/clang-19",
+        "fake_llvm_19/bin/clang-19",
         "echo 'Debian clang version 19.1.7 (llvm-bin)'\nexit 0\n",
     );
     let env2 = host2.step_env();
-    let info2 = ci::probe_host(host2.f.root(), &env2);
+    let info2 = ci::probe_host_with_cargo(host2.f.root(), host2.fake_cargo.as_os_str(), &env2);
     assert_eq!(info2.clang_pp_19, None, "/usr/lib/llvm-19/bin fallback must not pass preflight");
     assert_eq!(info2.clang_19, None, "/usr/lib/llvm-19/bin fallback must not pass preflight");
     let failures2 = ci::check_preflight(&info2, &env2);
@@ -1280,16 +1427,16 @@ fn wp240_preflight_requires_clang_pp_19_on_path() {
     );
 }
 
-/// WP-240 variants: failing clang stubs rejected, highest `libstdc++` version
-/// chosen, worktree `kiln/.git` `gitdir:` + `packed-refs` + `SLIP_KILN_PIN`
-/// override, and all 10 missing prerequisites reported together.
+/// WP-240 / WP-257 variants: failing clang stubs rejected, worktree `kiln/.git`
+/// `gitdir:` + `packed-refs` + `SLIP_KILN_PIN` override, and all missing
+/// prerequisites reported together.
 #[test]
 fn wp240_preflight_and_host_line_variants() {
     // 1a. Broken clang++-19 (non-zero `--version`) fails preflight.
     let host3 = FakeHost::complete("wp240-bad-clang");
     let _ = write_script(&host3.f, "fake_bin/clang++-19", "exit 1\n");
     let step_env3 = host3.step_env();
-    let info3 = ci::probe_host(host3.f.root(), &step_env3);
+    let info3 = ci::probe_host_with_cargo(host3.f.root(), host3.fake_cargo.as_os_str(), &step_env3);
     assert_eq!(info3.clang_pp_19, None);
     assert!(info3.clang_19.is_some());
     assert!(
@@ -1301,7 +1448,8 @@ fn wp240_preflight_and_host_line_variants() {
     let host3b = FakeHost::complete("wp240-bad-clang-c");
     let _ = write_script(&host3b.f, "fake_bin/clang-19", "exit 1\n");
     let step_env3b = host3b.step_env();
-    let info3b = ci::probe_host(host3b.f.root(), &step_env3b);
+    let info3b =
+        ci::probe_host_with_cargo(host3b.f.root(), host3b.fake_cargo.as_os_str(), &step_env3b);
     assert!(info3b.clang_pp_19.is_some());
     assert_eq!(info3b.clang_19, None);
     // N-F: the host line agrees with preflight's `clang-19` failure.
@@ -1320,15 +1468,7 @@ fn wp240_preflight_and_host_line_variants() {
         "failing clang-19 stub must fail preflight"
     );
 
-    // 2. Highest libstdc++ version selected (14 > 12), directory without `cstddef` ignored.
-    let host4 = FakeHost::complete("wp240-libstdcxx-multi");
-    host4.f.write("fake_root/usr/include/c++/12/cstddef", "// 12\n");
-    std::fs::create_dir_all(host4.f.path("fake_root/usr/include/c++/99")).unwrap();
-    let step_env4 = host4.step_env();
-    let info4 = ci::probe_host(host4.f.root(), &step_env4);
-    assert_eq!(info4.libstdcxx.as_deref(), Some("14"));
-
-    // 3. Worktree-style `kiln/.git` file pointing at a gitdir with `packed-refs`,
+    // 2. Worktree-style `kiln/.git` file pointing at a gitdir with `packed-refs`,
     //    plus `SLIP_KILN_PIN` env override.
     let host5 = FakeHost::complete("wp240-kiln-gitdir");
     std::fs::remove_dir_all(host5.f.path("kiln/.git")).unwrap();
@@ -1343,15 +1483,15 @@ fn wp240_preflight_and_host_line_variants() {
     step_env5.set_gate_var("SLIP_KILN_PIN", "0123456789abcdef");
     assert_eq!(ci::probe_host(host5.f.root(), &step_env5).kiln_pin.as_deref(), Some("012345678"));
 
-    // 4. Multiple missing prerequisites are ALL reported in one preflight pass.
+    // 3. Multiple missing prerequisites are ALL reported in one preflight pass.
     let host6 = FakeHost::complete("wp240-multi-missing");
     let empty_bin = host6.f.path("empty_bin");
-    let empty_root = host6.f.path("empty_root");
     std::fs::create_dir_all(&empty_bin).unwrap();
-    std::fs::create_dir_all(&empty_root).unwrap();
-    let mut step_env6 = ci::StepEnv::isolated(Some(empty_bin.into_os_string()));
-    step_env6.host_root = empty_root;
-    let info6 = ci::probe_host(host6.f.root(), &step_env6);
+    host6.write_toolchain_json(
+        r#"{"target":"aarch64-unknown-linux-gnu","llvm_dir":null,"llvm_major":null,"libcxx_include_base":null,"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"/res"}"#,
+    );
+    let step_env6 = ci::StepEnv::isolated(Some(empty_bin.into_os_string()));
+    let info6 = ci::probe_host_with_cargo(host6.f.root(), host6.fake_cargo.as_os_str(), &step_env6);
     let failures = ci::check_preflight(&info6, &step_env6);
     assert_eq!(failures.len(), 10, "all 10 prerequisites missing: {failures:#?}");
     let line = ci::format_host_line(&info6);
@@ -1359,8 +1499,9 @@ fn wp240_preflight_and_host_line_variants() {
         line.contains("rustc=missing")
             && line.contains("; clang++-19=missing; clang++-19.path=missing;")
             && line.contains("; clang-19=missing; clang-19.path=missing;")
-            && line.contains("libc++=missing")
-            && line.contains("libstdc++=missing"),
+            && line.contains(
+                "; kiln.llvm_dir=none; kiln.llvm_major=none; kiln.libcxx=none; kiln.gcc=none;"
+            ),
         "{line}"
     );
 }
@@ -1372,10 +1513,7 @@ fn wp240_quick_does_not_run_preflight() {
     let env = FakeEnv::new("wp240-quick", &[("alpha", "echo alpha-ok")]);
     let wrap = env.wrapped("");
     let xtask = env.fake_xtask("");
-    let empty_root = env.f.path("empty_root");
-    std::fs::create_dir_all(&empty_root).unwrap();
     let mut step_env = env.step_env();
-    step_env.host_root = empty_root;
     // Strip clang/patch/df from PATH while keeping rustc absent too — `--quick`
     // must still skip preflight completely.
     step_env.gate_env = vec![(OsString::from("PATH"), env.f.path("empty_bin").into_os_string())];
@@ -1392,18 +1530,18 @@ fn wp240_quick_does_not_run_preflight() {
     assert!(text.contains("ci: ok\n"), "{text}");
 }
 
-/// WP-240 CLI binary test: `SLIP_CI_HOST_ROOT` overrides the host root in the
-/// compiled `xtask` binary so `--step preflight` fails when libc++ is absent
-/// and passes when present.
+/// WP-240 / WP-257 CLI binary test: `--step preflight` in the compiled `xtask`
+/// binary queries Kiln's toolchain via `CARGO` and passes when Kiln's libc++
+/// matches `clang++-19`, and fails when libc++ is missing.
 #[test]
-fn wp240_cli_preflight_respects_host_root_env() {
+fn wp240_cli_preflight_queries_kiln_toolchain() {
     let host = FakeHost::complete("wp240-cli-preflight");
     let env = FakeEnv::new("wp240-cli-preflight-ci", &[("alpha", "echo ok")]);
 
     let ok_out = env
         .xtask_cmd(&["--step", "preflight"], "")
+        .env("CARGO", &host.fake_cargo)
         .env("PATH", &host.bin_dir)
-        .env(ci::HOST_ROOT_ENV, &host.host_root)
         .output()
         .unwrap();
     let ok_stdout = String::from_utf8(ok_out.stdout).unwrap();
@@ -1411,11 +1549,11 @@ fn wp240_cli_preflight_respects_host_root_env() {
     assert!(ok_stdout.starts_with("host: "), "{ok_stdout}");
     assert!(ok_stdout.contains("preflight: ok ("), "{ok_stdout}");
 
-    std::fs::remove_file(host.f.path("fake_root/usr/lib/llvm-19/include/c++/v1/ranges")).unwrap();
+    std::fs::remove_file(host.libcxx_dir.join("ranges")).unwrap();
     let bad_out = env
         .xtask_cmd(&["--step", "preflight"], "")
+        .env("CARGO", &host.fake_cargo)
         .env("PATH", &host.bin_dir)
-        .env(ci::HOST_ROOT_ENV, &host.host_root)
         .output()
         .unwrap();
     let bad_stdout = String::from_utf8(bad_out.stdout).unwrap();
@@ -2327,15 +2465,35 @@ fn wp246_only_the_gate_environment_reaches_children() {
     let dumps = env.f.path("env_dumps");
     std::fs::create_dir_all(&dumps).unwrap();
     let fake_bin = env.f.path("fake_bin");
-    let fake_root = env.f.path("fake_root");
+    let fake_llvm = env.f.path("fake_llvm_19");
+    let fake_libcxx = fake_llvm.join("include/c++/v1");
+    let fake_gcc = env.f.path("fake_gcc/aarch64-linux-gnu/14");
+    let fake_libstdcxx = env.f.path("fake_include/c++/14");
+    let fake_res = env.f.path("fake_resource");
     std::fs::create_dir_all(&fake_bin).unwrap();
-    std::fs::create_dir_all(&fake_root).unwrap();
-    env.f.write("fake_root/usr/lib/llvm-19/include/c++/v1/ranges", "// ranges\n");
+    std::fs::create_dir_all(&fake_libcxx).unwrap();
+    std::fs::create_dir_all(&fake_gcc).unwrap();
+    std::fs::create_dir_all(&fake_libstdcxx).unwrap();
+    std::fs::create_dir_all(&fake_res).unwrap();
+    std::fs::write(fake_libcxx.join("ranges"), "// ranges\n").unwrap();
+    std::fs::write(fake_libstdcxx.join("cstddef"), "// cstddef\n").unwrap();
+    let fake_llvm = fake_llvm.canonicalize().unwrap();
+    let fake_libcxx = fake_libcxx.canonicalize().unwrap();
+    let fake_gcc = fake_gcc.canonicalize().unwrap();
+    let fake_libstdcxx = fake_libstdcxx.canonicalize().unwrap();
+    let fake_res = fake_res.canonicalize().unwrap();
     env.f.write(
-        "fake_root/usr/lib/llvm-19/include/c++/v1/__config",
-        "#define _LIBCPP_VERSION 190107\n",
+        "fake_toolchain.json",
+        &format!(
+            r#"{{"target":"aarch64-unknown-linux-gnu","llvm_dir":"{}","llvm_major":19,"libcxx_include_base":"{}","gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}"}}"#,
+            json_escape(&fake_llvm.to_string_lossy()),
+            json_escape(&fake_libcxx.to_string_lossy()),
+            json_escape(&fake_gcc.to_string_lossy()),
+            json_escape(&fake_libstdcxx.to_string_lossy()),
+            json_escape(&fake_res.to_string_lossy()),
+        ),
     );
-    env.f.write("fake_root/usr/include/c++/14/cstddef", "// cstddef\n");
+    let fake_tc_json = env.f.path("fake_toolchain.json");
     // No `kiln/.git` directory so `probe_kiln_pin` MUST invoke `git` on PATH!
 
     // Fake `rustc`, `clang++-19`, `clang-19`, `git`, test binaries, and `cargo`:
@@ -2362,18 +2520,33 @@ fn wp246_only_the_gate_environment_reaches_children() {
     let clangpp_sh = write_script(
         &env.f,
         "fake_bin/clang++-19.sh",
-        "if [ \"$1\" = --version ]; then\n  echo 'Debian clang version 19.1.7 (fake-pp)'\n  exit 0\nfi\n\
-         prev=; mf=; f=\n\
-         for a in \"$@\"; do [ \"$prev\" = -c ] && f=$a; [ \"$prev\" = -MF ] && mf=$a; prev=$a; done\n\
-         if [ -n \"$f\" ] && grep -q '\"not an int\"' \"$f\" 2>/dev/null; then exit 1; fi\n\
-         [ -n \"$mf\" ] && printf 'dep: %s\\n' \"$f\" > \"$mf\"\n\
-         exit 0\n",
+        &format!(
+            "if [ \"$1\" = --version ]; then\n  echo 'Debian clang version 19.1.7 (fake-pp)'\n  exit 0\nfi\n\
+             if [ \"$1\" = -stdlib=libc++ ]; then\n\
+               printf 'Selected GCC installation: %s\\n' '{}' >&2\n\
+               printf '#include <...> search starts here:\\n %s\\n /usr/include\\nEnd of search list.\\n' '{}' >&2\n\
+               exit 0\n\
+             fi\n\
+             if [ \"$1\" = -nostdinc++ ]; then\n\
+               printf '#include <...> search starts here:\\n /usr/include\\nEnd of search list.\\n' >&2\n\
+               exit 0\n\
+             fi\n\
+             prev=; mf=; f=\n\
+             for a in \"$@\"; do [ \"$prev\" = -c ] && f=$a; [ \"$prev\" = -MF ] && mf=$a; prev=$a; done\n\
+             if [ -n \"$f\" ] && grep -q '\"not an int\"' \"$f\" 2>/dev/null; then exit 1; fi\n\
+             [ -n \"$mf\" ] && printf 'dep: %s\\n' \"$f\" > \"$mf\"\n\
+             exit 0\n",
+            fake_gcc.display(),
+            fake_libcxx.display(),
+        ),
     );
     let _ = write_fake_cargo(
         &env.f,
         "fake_bin/clang++-19",
         &format!(
             "dump_env_by_arg1={d}|--version|probe-clangpp-ver.env\n\
+             dump_env_by_arg1={d}|-stdlib=libc++|probe-clangpp-libcxx.env\n\
+             dump_env_by_arg1={d}|-nostdinc++|probe-clangpp-nostdincxx.env\n\
              dump_env_default={d}|xtask-clangpp-compile.env\n\
              exec={}\n",
             clangpp_sh.display(),
@@ -2456,9 +2629,13 @@ fn wp246_only_the_gate_environment_reaches_children() {
         "bin/cargo-dump-all",
         &format!(
             "real_xtask={}\n\
+             slip_toolchain_json={}\n\
+             dump_env_slip_toolchain={}/probe-slip-toolchain.env\n\
              dump_env_cargo_dir={}\n\
              exec={}\n",
             env!("CARGO_BIN_EXE_xtask"),
+            fake_tc_json.display(),
+            dumps.display(),
             dumps.display(),
             fake_cargo_sh.display(),
         ),
@@ -2502,6 +2679,7 @@ fn wp246_only_the_gate_environment_reaches_children() {
         ("LANG", "fr_FR.UTF-8"),
         ("LC_ALL", "fr_FR.UTF-8"),
         ("SLIP_CORPUS_DIR", "/opt/corpus"),
+        ("SLIP_CI_HOST_ROOT", "/opt/fake-root"),
     ];
 
     // Listed variables with caller values that MUST pass through unchanged.
@@ -2539,7 +2717,6 @@ fn wp246_only_the_gate_environment_reaches_children() {
     .env("CARGO_HOME", &env.cargo_home)
     .env("CARGO_TARGET_DIR", &env.target_dir)
     .env("SLIP_TEST_ROOT", env.f.root())
-    .env(ci::HOST_ROOT_ENV, &fake_root)
     .env_remove("SLIP_BLESS")
     .env_remove("SLIP_CI_JOBS")
     .env_remove("SLIP_CI_EST_RSS_KB")
@@ -2580,8 +2757,11 @@ fn wp246_only_the_gate_environment_reaches_children() {
         "probe-rustc-ver.env",
         "probe-rustc-vV.env",
         "probe-clangpp-ver.env",
+        "probe-clangpp-libcxx.env",
+        "probe-clangpp-nostdincxx.env",
         "probe-clangc-ver.env",
         "probe-git.env",
+        "probe-slip-toolchain.env",
         "cargo-fmt---all.env",
         "cargo-clippy---all-targets.env",
         "cargo-test---no-run.env",
@@ -3336,10 +3516,22 @@ fn wp246_host_line_values_are_quoted_and_parse_back() {
         clang_pp_19_path: Some(PathBuf::from("/usr/bin/clang++-19")),
         clang_19: Some("Debian clang version 19.1.7 (3+b1)".into()),
         clang_19_path: Some(PathBuf::from("/usr/bin/clang-19")),
-        libcxx_19: Some("19.1.7".into()),
-        libstdcxx: Some("14".into()),
+        oracle_libcxx: Some(PathBuf::from("/usr/lib/llvm-19/include/c++/v1")),
+        oracle_gcc: Some(PathBuf::from("/usr/lib/gcc/aarch64-linux-gnu/14")),
         kiln_pin: Some("ad39b2f43".into()),
-        host_root: None,
+        kiln_toolchain: ci::KilnToolchainProbe::Ok(ci::KilnToolchain {
+            target: "aarch64-unknown-linux-gnu".into(),
+            llvm_dir: Some(PathBuf::from("/usr/lib/llvm-19")),
+            llvm_major: Some(19),
+            libcxx_include_base: Some(PathBuf::from("/usr/lib/llvm-19/include/c++/v1")),
+            gcc: Some(ci::KilnGccInstall {
+                path: PathBuf::from("/usr/lib/gcc/aarch64-linux-gnu/14"),
+                triple: "aarch64-linux-gnu".into(),
+                version: "14".into(),
+            }),
+            libstdcxx_include_dirs: vec![PathBuf::from("/usr/include/c++/14")],
+            resource_dir: PathBuf::from("/opt/kiln/resource"),
+        }),
     };
 
     let cases: Vec<(&str, OsString, String, bool)> = vec![
@@ -3352,16 +3544,18 @@ fn wp246_host_line_values_are_quoted_and_parse_back() {
         ("tab-control", OsString::from("/a\tb"), "/a\tb".into(), true),
         ("single-quote-and-semi", OsString::from("/a'b; c"), "/a'b; c".into(), true),
         ("non-utf8", OsString::from_vec(b"/a/\xff/b".to_vec()), "/a/\u{fffd}/b".into(), true),
-        ("plain-bare", OsString::from("/opt/sysroot"), "/opt/sysroot".into(), false),
+        ("plain-bare", OsString::from("/opt/kiln/resource"), "/opt/kiln/resource".into(), false),
     ];
 
-    for (tag, raw_root, expected_val, must_quote) in cases {
+    for (tag, raw_res, expected_val, must_quote) in cases {
         let mut info = base_info.clone();
-        info.host_root = Some(PathBuf::from(&raw_root));
+        if let ci::KilnToolchainProbe::Ok(ref mut tc) = info.kiln_toolchain {
+            tc.resource_dir = PathBuf::from(&raw_res);
+        }
         let line = ci::format_host_line(&info);
         assert_eq!(line.lines().count(), 1, "{tag}: host line must stay a single line: {line:?}");
         assert!(!line.contains('\n') && !line.contains('\r'), "{tag}: raw newline in {line:?}");
-        let tail = line.rsplit_once("; host_root=").expect("host_root field").1;
+        let tail = line.rsplit_once("; kiln.resource_dir=").expect("kiln.resource_dir field").1;
         assert_eq!(
             tail.starts_with('"') && tail.ends_with('"'),
             must_quote,
@@ -3369,11 +3563,25 @@ fn wp246_host_line_values_are_quoted_and_parse_back() {
         );
         let parsed = ci::parse_host_line(&line)
             .unwrap_or_else(|e| panic!("{tag}: parse_host_line failed on `{line}`: {e}"));
-        assert_eq!(parsed.len(), 9, "{tag}: expected 9 fields, got {parsed:?}");
-        assert_eq!(parsed[8], ("host_root".to_owned(), expected_val), "{tag}: round-trip mismatch");
+        assert_eq!(parsed.len(), 11, "{tag}: expected 11 fields, got {parsed:?}");
+        assert_eq!(
+            parsed[10],
+            ("kiln.resource_dir".to_owned(), expected_val),
+            "{tag}: round-trip mismatch"
+        );
         assert_eq!(parsed[0], ("rustc".to_owned(), base_info.rustc.clone().unwrap()));
         assert_eq!(parsed[2], ("clang++-19.path".to_owned(), "/usr/bin/clang++-19".to_owned()));
         assert_eq!(parsed[4], ("clang-19.path".to_owned(), "/usr/bin/clang-19".to_owned()));
+        assert_eq!(parsed[6], ("kiln.llvm_dir".to_owned(), "/usr/lib/llvm-19".to_owned()));
+        assert_eq!(parsed[7], ("kiln.llvm_major".to_owned(), "19".to_owned()));
+        assert_eq!(
+            parsed[8],
+            ("kiln.libcxx".to_owned(), "/usr/lib/llvm-19/include/c++/v1".to_owned())
+        );
+        assert_eq!(
+            parsed[9],
+            ("kiln.gcc".to_owned(), "/usr/lib/gcc/aarch64-linux-gnu/14".to_owned())
+        );
     }
 
     // Also verify malformed host lines are rejected.
@@ -3442,38 +3650,40 @@ fn wp246_f1_verdict_and_narrowing_vars_never_reach_test_binaries() {
     }
 }
 
-/// WP-246 FR2 follow-ups (Design 246r §4, kills M-E5g):
-/// - `host:` line records `host_root=<path>` when `SLIP_CI_HOST_ROOT` != `/`
-///   and omits `host_root=` for default `/`.
+/// WP-246 FR2 follow-ups & WP-257 (kills M-E5g):
+/// - `SLIP_CI_HOST_ROOT` is no longer in the gate environment (stripped and
+///   noted in `ci: note: not in the gate environment:`), and `host_root=` is
+///   never emitted on `host:`.
 /// - Exported `CPATH`, `CPLUS_INCLUDE_PATH`, `C_INCLUDE_PATH` (non-empty and
 ///   empty `""`) are NOT on the `host:` line and reach NO child (cargo or test
 ///   binaries).
 #[test]
-fn wp246_host_line_records_non_default_host_root_and_no_include_env() {
+fn wp246_host_line_omits_host_root_and_no_include_env() {
     let f = Fixture::empty("wp246-host-line");
 
-    // 1. Default `/` -> omits `host_root=`.
+    // 1. Clean host line omits `host_root=` and include env vars.
     let clean_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
     let clean_line = ci::format_host_line(&ci::probe_host(f.root(), &clean_env));
     for absent in ["host_root=", "CPATH=", "CPLUS_INCLUDE_PATH=", "C_INCLUDE_PATH="] {
         assert!(!clean_line.contains(absent), "clean host line must omit {absent}: {clean_line}");
     }
 
-    // 2. Explicit `host_root = "/"` omits `host_root=`; non-`/` includes it.
-    let mut slash_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
-    slash_env.host_root = PathBuf::from("/");
-    let slash_line = ci::format_host_line(&ci::probe_host(f.root(), &slash_env));
-    assert!(!slash_line.contains("host_root="), "{slash_line}");
-
-    let mut custom_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
-    custom_env.host_root = PathBuf::from("/fake/sysroot");
-    let custom_line = ci::format_host_line(&ci::probe_host(f.root(), &custom_env));
-    assert!(custom_line.ends_with("; host_root=/fake/sysroot"), "{custom_line}");
+    // 2. Exported `SLIP_CI_HOST_ROOT` is dropped from gate_env and noted.
+    let host_root_env = ci::StepEnv::from_vars(
+        [(OsString::from("SLIP_CI_HOST_ROOT"), OsString::from("/fake/sysroot"))],
+        None,
+        4,
+    );
+    assert!(
+        host_root_env.dropped_slip_kiln_vars.contains(&"SLIP_CI_HOST_ROOT".to_owned()),
+        "SLIP_CI_HOST_ROOT must be dropped from gate env: {:?}",
+        host_root_env.dropped_slip_kiln_vars
+    );
 
     // 3. Exported `CPATH`, `CPLUS_INCLUDE_PATH`, `C_INCLUDE_PATH` (non-empty
     //    AND empty) are absent from `host:` AND reach NO cargo command or test binary.
     let check_no_inc = "\
-        for v in CPATH CPLUS_INCLUDE_PATH C_INCLUDE_PATH; do\n\
+        for v in CPATH CPLUS_INCLUDE_PATH C_INCLUDE_PATH SLIP_CI_HOST_ROOT; do\n\
           eval \"set=\\${$v+x}\"\n\
           if [ -n \"$set\" ]; then echo \"LEAKED $v\" >&2; exit 50; fi\n\
         done\n";
@@ -3491,11 +3701,10 @@ fn wp246_host_line_records_non_default_host_root_and_no_include_env() {
                 test = env.test_json.display(),
             ),
         );
-        let host = FakeHost::complete(&format!("wp246-no-inc-host-{tag}"));
         let out = env
             .xtask_cmd(&["--step", "test"], "")
             .env("CARGO", &cargo)
-            .env(ci::HOST_ROOT_ENV, &host.host_root)
+            .env("SLIP_CI_HOST_ROOT", "/fake/sysroot")
             .env("CPATH", val)
             .env("CPLUS_INCLUDE_PATH", val)
             .env("C_INCLUDE_PATH", val)
@@ -3504,13 +3713,13 @@ fn wp246_host_line_records_non_default_host_root_and_no_include_env() {
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert_eq!(out.status.code(), Some(0), "{tag}: include var leaked:\n{stdout}");
         let first = stdout.lines().next().unwrap_or("");
-        assert!(
-            first.ends_with(&format!("; host_root={}", host.host_root.display())),
-            "{tag}: expected host_root tail:\n{first}"
-        );
-        for absent in ["CPATH=", "CPLUS_INCLUDE_PATH=", "C_INCLUDE_PATH="] {
+        for absent in ["host_root=", "CPATH=", "CPLUS_INCLUDE_PATH=", "C_INCLUDE_PATH="] {
             assert!(!first.contains(absent), "{tag}: host line must not record {absent}:\n{first}");
         }
+        assert!(
+            stdout.contains("ci: note: not in the gate environment: SLIP_CI_HOST_ROOT\n"),
+            "{tag}: expected SLIP_CI_HOST_ROOT note:\n{stdout}"
+        );
     }
 }
 
@@ -4300,38 +4509,479 @@ fn wp246_fr3_sf1_rustup_path_prepend_allowance() {
     assert!(!bad_stdout.contains("==> "), "{bad_stdout}");
 }
 
-/// WP-246 FR3 residue pin for H4 (`docs/wp/WP-257.md`, `spec/harness.md` §2 (6)):
-/// pins today's fixed-path probe behaviour: even when an `llvm-config` for a
-/// different LLVM prefix (22.1.0, with libc++ 22.1.0) stands first on `PATH`
-/// (which Kiln's toolchain selection picks ahead of `/usr/lib/llvm-19`),
-/// `ci::probe_host` still reads `/usr/lib/llvm-19/include/c++/v1` under
-/// `host_root` and prints `libc++=19.1.7`. WP-257 flips this pin.
-#[test]
-fn wp246_residue_host_libcxx_is_probed() {
-    let host = FakeHost::complete("wp246-residue-libcxx");
-    let fake_llvm22 = host.f.path("llvm-22");
-    std::fs::create_dir_all(fake_llvm22.join("bin")).unwrap();
-    std::fs::create_dir_all(fake_llvm22.join("include/c++/v1")).unwrap();
-    std::fs::write(fake_llvm22.join("include/c++/v1/ranges"), "// ranges 22\n").unwrap();
-    std::fs::write(fake_llvm22.join("include/c++/v1/__config"), "#define _LIBCPP_VERSION 220100\n")
+/// Builds a real-host `StepEnv` from the current process (preserving `CARGO`,
+/// `CARGO_HOME`, `CARGO_TARGET_DIR`, `RUSTUP_HOME`, `CARGO_TARGET_*_RUNNER`,
+/// `PATH`, etc. so tests pass both plain and under `scripts/env.sh`) with
+/// `SLIP_BLESS` and `SLIP_CI_REQUIRE_NO_SKIPS` cleared.
+fn real_host_step_env() -> ci::StepEnv {
+    let mut env = ci::StepEnv::from_process();
+    env.bless = None;
+    env.require_no_skips.clear();
+    env
+}
+
+/// Builds a fake LLVM `<major>` prefix inside `f` matching the exact shape of
+/// `origin/review-probes/246c:xtask/tests/zz_review-246c-libcxx.sh` (`bin/{opt,
+/// llc,clang++,llvm-config}`, `lib/clang/<major>`, `include/c++/v1/ranges`).
+fn make_fake_llvm_prefix(f: &Fixture, rel: &str, major: u32, version: &str) -> PathBuf {
+    let prefix = f.path(rel);
+    std::fs::create_dir_all(prefix.join("bin")).unwrap();
+    std::fs::create_dir_all(prefix.join(format!("lib/clang/{major}"))).unwrap();
+    std::fs::create_dir_all(prefix.join("include/c++/v1")).unwrap();
+    std::fs::write(prefix.join("include/c++/v1/ranges"), format!("// fake ranges {major}\n"))
         .unwrap();
+    let prefix = prefix.canonicalize().unwrap();
+    for tool in ["opt", "llc", "clang++"] {
+        let _ = write_script(f, &format!("{rel}/bin/{tool}"), "exit 0\n");
+    }
     let _ = write_script(
-        &host.f,
-        "llvm-22/bin/llvm-config",
+        f,
+        &format!("{rel}/bin/llvm-config"),
         &format!(
-            "case \"$1\" in --version) echo 22.1.0;; --prefix) echo '{}';; *) exit 0;; esac\n",
-            fake_llvm22.display()
+            "case \"$1\" in --version) echo {version};; --prefix) echo '{}';; *) exit 0;; esac\n",
+            prefix.display()
         ),
     );
-    let combined_path =
-        std::env::join_paths([fake_llvm22.join("bin"), host.bin_dir.clone()]).unwrap();
-    let mut step_env = host.step_env();
+    prefix
+}
+
+/// Flipped WP-246 FR3 H4 pin (`docs/wp/WP-257.md`, kills M1 & M2):
+/// with a fake LLVM 22 prefix (matching `zz_review-246c-libcxx.sh`) first on
+/// `PATH`, `ci::run --step preflight` queries the real `slip toolchain --json`,
+/// records Kiln's LLVM 22 selection on the `host:` line, and FAILS preflight
+/// naming BOTH Kiln's LLVM 22 selection and the `clang++-19` oracle's LLVM 19
+/// selection (and both libc++ include bases).
+#[test]
+fn wp246_residue_host_libcxx_is_probed() {
+    let f = Fixture::empty("wp257-fake-llvm22");
+    let fake_llvm22 = make_fake_llvm_prefix(&f, "llvm-22", 22, "22.1.0");
+    let fake_libcxx = fake_llvm22.join("include/c++/v1");
+
+    let mut step_env = real_host_step_env();
+    let sys_path = std::env::var_os("PATH").unwrap_or_default();
+    let combined_path = std::env::join_paths(
+        std::iter::once(fake_llvm22.join("bin")).chain(std::env::split_paths(&sys_path)),
+    )
+    .unwrap();
     step_env.set_gate_var("PATH", combined_path);
 
-    let info = ci::probe_host(host.f.root(), &step_env);
-    // Residue pin: `probe_host` ignores `llvm-config` (22.1.0) on PATH and
-    // probes `<host_root>/usr/lib/llvm-19/include/c++/v1` instead.
-    assert_eq!(info.libcxx_19.as_deref(), Some("19.1.7"));
-    let line = ci::format_host_line(&info);
-    assert!(line.contains("libc++=19.1.7"), "expected fixed-path probe on host line: {line}");
+    let cargo = step_env.cargo();
+    let opts = Options { steps: vec!["preflight"], keep_going: false, ..Options::default() };
+    let mut out = Vec::new();
+    let ok = ci::run(
+        &opts,
+        repo_root(),
+        &cargo,
+        Path::new(env!("CARGO_BIN_EXE_xtask")),
+        &step_env,
+        &mut out,
+    );
+    let text = String::from_utf8(out).unwrap();
+    assert!(!ok, "fake LLVM 22 prefix on PATH MUST fail preflight:\n{text}");
+    assert!(text.contains("preflight: FAILED\n"), "{text}");
+    assert!(text.contains("ci: FAILED (preflight)\n"), "{text}");
+
+    // `host:` line records Kiln's actual LLVM 22 selection, NOT a fixed `/usr/lib/llvm-19` path.
+    let first = text.lines().next().unwrap_or("");
+    let parsed: BTreeMap<String, String> =
+        ci::parse_host_line(first).expect("parse host line").into_iter().collect();
+    assert_eq!(
+        parsed.get("kiln.llvm_dir").map(String::as_str),
+        Some(fake_llvm22.to_str().unwrap()),
+        "{first}"
+    );
+    assert_eq!(parsed.get("kiln.llvm_major").map(String::as_str), Some("22"), "{first}");
+    assert_eq!(
+        parsed.get("kiln.libcxx").map(String::as_str),
+        Some(fake_libcxx.to_str().unwrap()),
+        "{first}"
+    );
+
+    // Failure names BOTH Kiln's LLVM 22 selection AND the clang++-19 oracle's LLVM 19 selection.
+    assert!(
+        text.contains("LLVM 22")
+            && text.contains(&fake_llvm22.display().to_string())
+            && text.contains("LLVM 19")
+            && text.contains("clang++-19"),
+        "preflight must name both LLVM selections:\n{text}"
+    );
+    assert!(
+        text.contains(&fake_libcxx.display().to_string()),
+        "preflight must name Kiln's libc++ include base:\n{text}"
+    );
+
+    // Pure major-only variant (kills M2 even when libc++ include base matches):
+    // FakeHost where `libcxx_include_base` and `gcc` match the oracle, ONLY
+    // `llvm_major` is 22 instead of 19 -> preflight MUST STILL FAIL!
+    let host_m2 = FakeHost::complete("wp257-major-only-mismatch");
+    let fake_llvm22_dir = host_m2.f.path("fake_llvm_22");
+    std::fs::create_dir_all(&fake_llvm22_dir).unwrap();
+    let fake_llvm22_dir = fake_llvm22_dir.canonicalize().unwrap();
+    host_m2.write_toolchain_json(&format!(
+        r#"{{"target":"aarch64-unknown-linux-gnu","llvm_dir":"{}","llvm_major":22,"libcxx_include_base":"{}","gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}"}}"#,
+        json_escape(&fake_llvm22_dir.to_string_lossy()),
+        json_escape(&host_m2.libcxx_dir.to_string_lossy()),
+        json_escape(&host_m2.gcc_dir.to_string_lossy()),
+        json_escape(&host_m2.libstdcxx_dir.to_string_lossy()),
+        json_escape(&host_m2.resource_dir.to_string_lossy()),
+    ));
+    let env_m2 = host_m2.step_env();
+    let info_m2 =
+        ci::probe_host_with_cargo(host_m2.f.root(), host_m2.fake_cargo.as_os_str(), &env_m2);
+    let failures_m2 = ci::check_preflight(&info_m2, &env_m2);
+    assert!(
+        failures_m2.iter().any(|m| {
+            m.contains("LLVM 22")
+                && m.contains(&fake_llvm22_dir.display().to_string())
+                && m.contains("LLVM 19")
+        }),
+        "major-only mismatch must fail preflight naming both LLVM selections: {failures_m2:?}"
+    );
+}
+
+/// WP-257: with no fake prefix, `ci::run --step preflight` passes and every
+/// `kiln.*` field parsed from the `host:` line equals what `slip toolchain --json`
+/// prints verbatim in the same gate environment.
+#[test]
+fn wp257_host_line_matches_slip_toolchain_verbatim() {
+    let step_env = real_host_step_env();
+    let cargo = step_env.cargo();
+    let opts = Options { steps: vec!["preflight"], keep_going: false, ..Options::default() };
+    let mut out = Vec::new();
+    let ok = ci::run(
+        &opts,
+        repo_root(),
+        &cargo,
+        Path::new(env!("CARGO_BIN_EXE_xtask")),
+        &step_env,
+        &mut out,
+    );
+    let text = String::from_utf8(out).unwrap();
+    assert!(ok, "clean host preflight must pass:\n{text}");
+    assert!(text.contains("preflight: ok ("), "{text}");
+    assert!(text.contains("ci: ok\n"), "{text}");
+
+    let first = text.lines().next().unwrap_or("");
+    let parsed: BTreeMap<String, String> =
+        ci::parse_host_line(first).expect("parse host line").into_iter().collect();
+
+    // Run `slip toolchain --json` directly in the same gate env and compare verbatim.
+    let direct_out = test_runner::command_with_env(&cargo, &step_env.gate_env)
+        .args([
+            "run",
+            "--quiet",
+            "--package",
+            "slip_cli",
+            "--bin",
+            "slip",
+            "--",
+            "toolchain",
+            "--json",
+        ])
+        .current_dir(repo_root())
+        .output()
+        .expect("run slip toolchain --json");
+    assert!(direct_out.status.success(), "{direct_out:?}");
+    let tc = ci::parse_kiln_toolchain_json(&direct_out.stdout).expect("parse direct JSON");
+
+    assert_eq!(
+        parsed.get("kiln.llvm_dir").map(String::as_str),
+        Some(tc.llvm_dir.as_deref().and_then(Path::to_str).unwrap_or("none"))
+    );
+    let expected_major = tc.llvm_major.map_or_else(|| "none".to_owned(), |m| m.to_string());
+    assert_eq!(parsed.get("kiln.llvm_major").map(String::as_str), Some(expected_major.as_str()));
+    assert_eq!(
+        parsed.get("kiln.libcxx").map(String::as_str),
+        Some(tc.libcxx_include_base.as_deref().and_then(Path::to_str).unwrap_or("none"))
+    );
+    assert_eq!(
+        parsed.get("kiln.gcc").map(String::as_str),
+        Some(tc.gcc.as_ref().and_then(|g| g.path.to_str()).unwrap_or("none"))
+    );
+    assert_eq!(parsed.get("kiln.resource_dir").map(String::as_str), tc.resource_dir.to_str());
+}
+
+/// WP-257 variant (same major 19, DIFFERENT libc++ include base; kills M3):
+/// a fake LLVM 19 prefix first on `PATH` with its own `include/c++/v1` gives
+/// `llvm_major = 19` (matching `clang++-19`), yet preflight MUST STILL FAIL
+/// because Kiln's libc++ include base differs from `clang++-19`'s own libc++
+/// include base, naming BOTH bases.
+#[test]
+fn wp257_fake_llvm19_different_libcxx_base_fails_preflight() {
+    let f = Fixture::empty("wp257-fake-llvm19-libcxx");
+    let fake_llvm19 = make_fake_llvm_prefix(&f, "llvm-19-alt", 19, "19.1.7");
+    let fake_libcxx = fake_llvm19.join("include/c++/v1");
+
+    let mut step_env = real_host_step_env();
+    let sys_path = std::env::var_os("PATH").unwrap_or_default();
+    let combined_path = std::env::join_paths(
+        std::iter::once(fake_llvm19.join("bin")).chain(std::env::split_paths(&sys_path)),
+    )
+    .unwrap();
+    step_env.set_gate_var("PATH", combined_path);
+
+    let cargo = step_env.cargo();
+    let opts = Options { steps: vec!["preflight"], keep_going: false, ..Options::default() };
+    let mut out = Vec::new();
+    let ok = ci::run(
+        &opts,
+        repo_root(),
+        &cargo,
+        Path::new(env!("CARGO_BIN_EXE_xtask")),
+        &step_env,
+        &mut out,
+    );
+    let text = String::from_utf8(out).unwrap();
+    assert!(!ok, "different libc++ include base under major 19 MUST fail preflight:\n{text}");
+    assert!(text.contains("preflight: FAILED\n"), "{text}");
+
+    let first = text.lines().next().unwrap_or("");
+    let parsed: BTreeMap<String, String> =
+        ci::parse_host_line(first).expect("parse host line").into_iter().collect();
+    assert_eq!(parsed.get("kiln.llvm_major").map(String::as_str), Some("19"), "{first}");
+    assert_eq!(
+        parsed.get("kiln.libcxx").map(String::as_str),
+        Some(fake_libcxx.to_str().unwrap()),
+        "{first}"
+    );
+
+    // Must NOT complain about LLVM major mismatch (both are 19), MUST name both libc++ bases.
+    assert!(!text.contains("differs from") || text.contains("libc++ include base"), "{text}");
+    assert!(
+        text.contains("Kiln libc++ include base")
+            && text.contains(&fake_libcxx.display().to_string())
+            && text.contains("oracle")
+            && text.contains("/include/c++/v1"),
+        "preflight must name both libc++ include bases:\n{text}"
+    );
+}
+
+/// WP-257 variant (`KILN_RESOURCE_DIR`):
+/// - When exported in the caller's environment, `StepEnv::from_vars` strips it
+///   (noting it in `ci: note:`), so it does NOT alter `kiln.resource_dir` on
+///   the `host:` line.
+/// - When passed directly to `slip toolchain --json`, it IS reflected verbatim
+///   in `resource_dir` (never silently ignored).
+#[test]
+fn wp257_kiln_resource_dir_stripped_in_gate_but_reflected_directly() {
+    let f = Fixture::empty("wp257-res-dir");
+    let custom_res = f.path("custom-kiln-res");
+    std::fs::create_dir_all(&custom_res).unwrap();
+    let custom_res = custom_res.canonicalize().unwrap();
+
+    // 1. Caller exports `KILN_RESOURCE_DIR` -> gate strips it & notes it.
+    let mut caller_vars: Vec<(OsString, OsString)> = std::env::vars_os()
+        .filter(|(k, _)| {
+            k != std::ffi::OsStr::new("SLIP_BLESS")
+                && k != std::ffi::OsStr::new("SLIP_CI_REQUIRE_NO_SKIPS")
+                && k != std::ffi::OsStr::new("KILN_RESOURCE_DIR")
+        })
+        .collect();
+    caller_vars.push((OsString::from("KILN_RESOURCE_DIR"), custom_res.as_os_str().to_os_string()));
+    let gate_env = ci::StepEnv::from_vars(caller_vars, None, 4);
+    assert!(
+        gate_env.dropped_slip_kiln_vars.contains(&"KILN_RESOURCE_DIR".to_owned()),
+        "KILN_RESOURCE_DIR must be dropped: {:?}",
+        gate_env.dropped_slip_kiln_vars
+    );
+
+    let cargo = gate_env.cargo();
+    let opts = Options { steps: vec!["preflight"], keep_going: false, ..Options::default() };
+    let mut out = Vec::new();
+    let ok = ci::run(
+        &opts,
+        repo_root(),
+        &cargo,
+        Path::new(env!("CARGO_BIN_EXE_xtask")),
+        &gate_env,
+        &mut out,
+    );
+    let text = String::from_utf8(out).unwrap();
+    assert!(ok, "gate preflight with caller KILN_RESOURCE_DIR must still pass:\n{text}");
+    assert!(
+        text.contains("ci: note: not in the gate environment:")
+            && text.contains("KILN_RESOURCE_DIR"),
+        "{text}"
+    );
+    let first = text.lines().next().unwrap_or("");
+    let parsed: BTreeMap<String, String> =
+        ci::parse_host_line(first).expect("parse host line").into_iter().collect();
+    assert_ne!(
+        parsed.get("kiln.resource_dir").map(String::as_str),
+        Some(custom_res.to_str().unwrap()),
+        "caller KILN_RESOURCE_DIR must not leak into gate's kiln.resource_dir: {first}"
+    );
+
+    // 2. Passed directly to `slip toolchain --json` -> reflected verbatim.
+    let direct = test_runner::command_with_env(&cargo, &gate_env.gate_env)
+        .env("KILN_RESOURCE_DIR", &custom_res)
+        .args([
+            "run",
+            "--quiet",
+            "--package",
+            "slip_cli",
+            "--bin",
+            "slip",
+            "--",
+            "toolchain",
+            "--json",
+        ])
+        .current_dir(repo_root())
+        .output()
+        .expect("run slip toolchain --json with KILN_RESOURCE_DIR");
+    assert!(direct.status.success(), "{direct:?}");
+    let tc = ci::parse_kiln_toolchain_json(&direct.stdout).expect("parse JSON");
+    assert_eq!(tc.resource_dir, custom_res);
+}
+
+/// WP-257 variant (GCC / libstdc++):
+/// - `KILN_DEFAULT_GCC` exported in caller env is stripped by gate env and noted.
+/// - Missing `gcc`, empty `libstdcxx_include_dirs`, or GCC mismatch between
+///   Kiln and `clang++-19` all fail preflight (never silent `ok`).
+#[test]
+fn wp257_gcc_and_libstdcxx_variants() {
+    // 1. Caller-exported `KILN_DEFAULT_GCC` is stripped and noted.
+    let env_gcc = ci::StepEnv::from_vars(
+        [(OsString::from("KILN_DEFAULT_GCC"), OsString::from("/opt/gcc-16/bin/g++"))],
+        None,
+        4,
+    );
+    assert!(env_gcc.dropped_slip_kiln_vars.contains(&"KILN_DEFAULT_GCC".to_owned()));
+
+    // 2. GCC present, but `libstdcxx_include_dirs` is empty -> preflight fails.
+    let host_empty_stdcxx = FakeHost::complete("wp257-empty-libstdcxx");
+    host_empty_stdcxx.write_toolchain_json(&format!(
+        r#"{{"target":"aarch64-unknown-linux-gnu","llvm_dir":"{}","llvm_major":19,"libcxx_include_base":"{}","gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":[],"resource_dir":"{}"}}"#,
+        json_escape(&host_empty_stdcxx.llvm_dir.to_string_lossy()),
+        json_escape(&host_empty_stdcxx.libcxx_dir.to_string_lossy()),
+        json_escape(&host_empty_stdcxx.gcc_dir.to_string_lossy()),
+        json_escape(&host_empty_stdcxx.resource_dir.to_string_lossy()),
+    ));
+    let env1 = host_empty_stdcxx.step_env();
+    let info1 = ci::probe_host_with_cargo(
+        host_empty_stdcxx.f.root(),
+        host_empty_stdcxx.fake_cargo.as_os_str(),
+        &env1,
+    );
+    let f1 = ci::check_preflight(&info1, &env1);
+    assert!(
+        f1.iter().any(|m| m.contains("no libstdc++")),
+        "empty libstdcxx_include_dirs must fail preflight: {f1:?}"
+    );
+
+    // 3. Kiln selects a DIFFERENT GCC installation than `clang++-19` -> preflight fails naming both.
+    let host_mismatch = FakeHost::complete("wp257-gcc-mismatch");
+    let other_gcc = host_mismatch.f.path("fake_gcc/aarch64-linux-gnu/13");
+    std::fs::create_dir_all(&other_gcc).unwrap();
+    let other_gcc = other_gcc.canonicalize().unwrap();
+    host_mismatch.write_toolchain_json(&format!(
+        r#"{{"target":"aarch64-unknown-linux-gnu","llvm_dir":"{}","llvm_major":19,"libcxx_include_base":"{}","gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"13"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}"}}"#,
+        json_escape(&host_mismatch.llvm_dir.to_string_lossy()),
+        json_escape(&host_mismatch.libcxx_dir.to_string_lossy()),
+        json_escape(&other_gcc.to_string_lossy()),
+        json_escape(&host_mismatch.libstdcxx_dir.to_string_lossy()),
+        json_escape(&host_mismatch.resource_dir.to_string_lossy()),
+    ));
+    let env2 = host_mismatch.step_env();
+    let info2 = ci::probe_host_with_cargo(
+        host_mismatch.f.root(),
+        host_mismatch.fake_cargo.as_os_str(),
+        &env2,
+    );
+    let f2 = ci::check_preflight(&info2, &env2);
+    assert!(
+        f2.iter().any(|m| {
+            m.contains("Kiln GCC installation")
+                && m.contains(&other_gcc.display().to_string())
+                && m.contains(&host_mismatch.gcc_dir.display().to_string())
+        }),
+        "GCC installation mismatch must fail preflight naming both: {f2:?}"
+    );
+}
+
+/// WP-257 fail-closed test (kills M4): `slip toolchain --json` non-zero exit,
+/// invalid JSON, non-object JSON, missing required fields, inconsistent
+/// `llvm_dir`/`llvm_major`, empty `resource_dir`, or `NotQueried` all fail
+/// preflight closed.
+#[test]
+fn wp257_slip_toolchain_failures_fail_closed() {
+    // 1. Direct JSON parser rejects every malformed shape.
+    for (tag, bad_json) in [
+        ("empty", ""),
+        ("invalid-json", "{bad"),
+        ("array", "[]"),
+        (
+            "missing-libcxx",
+            r#"{"target":"x86_64-unknown-linux-gnu","llvm_dir":"/usr/lib/llvm-19","llvm_major":19,"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"/res"}"#,
+        ),
+        (
+            "missing-resource-dir",
+            r#"{"target":"x86_64-unknown-linux-gnu","llvm_dir":"/usr/lib/llvm-19","llvm_major":19,"libcxx_include_base":null,"gcc":null,"libstdcxx_include_dirs":[]}"#,
+        ),
+        (
+            "empty-resource-dir",
+            r#"{"target":"x86_64-unknown-linux-gnu","llvm_dir":"/usr/lib/llvm-19","llvm_major":19,"libcxx_include_base":null,"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":""}"#,
+        ),
+        (
+            "dir-without-major",
+            r#"{"target":"x86_64-unknown-linux-gnu","llvm_dir":"/usr/lib/llvm-19","llvm_major":null,"libcxx_include_base":null,"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"/res"}"#,
+        ),
+        (
+            "major-without-dir",
+            r#"{"target":"x86_64-unknown-linux-gnu","llvm_dir":null,"llvm_major":19,"libcxx_include_base":null,"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"/res"}"#,
+        ),
+    ] {
+        assert!(
+            ci::parse_kiln_toolchain_json(bad_json.as_bytes()).is_err(),
+            "{tag}: malformed JSON must fail closed"
+        );
+    }
+
+    // 2. Non-zero exit from `slip toolchain --json` fails preflight closed.
+    let host_exit = FakeHost::complete("wp257-tc-exit1");
+    let bad_cargo = write_fake_cargo(
+        &host_exit.f,
+        "bad_cargo_exit",
+        &format!("real_xtask={}\nslip_toolchain_exit=1\n", env!("CARGO_BIN_EXE_xtask")),
+    );
+    let env_exit = host_exit.step_env();
+    let opts = Options { steps: vec!["preflight"], keep_going: false, ..Options::default() };
+    let mut out_exit = Vec::new();
+    let ok_exit = ci::run(
+        &opts,
+        host_exit.f.root(),
+        bad_cargo.as_os_str(),
+        Path::new("/nonexistent/xtask"),
+        &env_exit,
+        &mut out_exit,
+    );
+    let text_exit = String::from_utf8(out_exit).unwrap();
+    assert!(!ok_exit, "non-zero slip toolchain exit must fail preflight:\n{text_exit}");
+    assert!(text_exit.contains("failed to query Kiln toolchain"), "{text_exit}");
+    assert!(text_exit.contains("kiln.llvm_dir=missing"), "{text_exit}");
+
+    // 3. Malformed stdout from `slip toolchain --json` fails preflight closed.
+    let host_bad = FakeHost::complete("wp257-tc-badjson");
+    host_bad.write_toolchain_json("not json at all\n");
+    let env_bad = host_bad.step_env();
+    let mut out_bad = Vec::new();
+    let ok_bad = ci::run(
+        &opts,
+        host_bad.f.root(),
+        host_bad.fake_cargo.as_os_str(),
+        Path::new("/nonexistent/xtask"),
+        &env_bad,
+        &mut out_bad,
+    );
+    let text_bad = String::from_utf8(out_bad).unwrap();
+    assert!(!ok_bad, "malformed slip toolchain JSON must fail preflight:\n{text_bad}");
+    assert!(text_bad.contains("malformed toolchain JSON"), "{text_bad}");
+
+    // 4. `NotQueried` passed directly to `check_preflight` fails closed.
+    let info_not_queried = ci::probe_host(host_bad.f.root(), &env_bad);
+    let failures_nq = ci::check_preflight(&info_not_queried, &env_bad);
+    assert!(
+        failures_nq.iter().any(|m| m.contains("was not queried")),
+        "NotQueried must fail preflight closed: {failures_nq:?}"
+    );
 }

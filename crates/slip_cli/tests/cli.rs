@@ -848,3 +848,106 @@ fn model_s8_5_parse_diagnosed_shard_has_no_digests() {
     let names: Vec<&str> = s.counters.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["inputs.bytes", "inputs.files", "pp.tokens"]);
 }
+
+// WP-257 (`spec/exec.md` §8.15): `slip toolchain [--json]` reports Kiln's own
+// resolved host toolchain, reflecting `KILN_RESOURCE_DIR` and `PATH` LLVM
+// selection (`llvm-config` for LLVM 22 ahead of `/usr/lib/llvm-19`).
+#[test]
+fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let base = std::env::var_os("SLIP_TEST_ROOT")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(std::env::temp_dir);
+    let root = base.join(format!("slip-cli-wp257-tc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = std::fs::canonicalize(&root).unwrap();
+    let _guard = Cleanup(root.clone());
+
+    // 1. Default invocation: `--json` and text agree on every field.
+    let mut cmd_json = Command::new(SLIP);
+    cmd_json.args(["toolchain", "--json"]).current_dir(&root);
+    let out_json = run_bounded(cmd_json);
+    assert_eq!(out_json.code(), Some(0), "{out_json:?}");
+    let val = json::parse(out_json.stdout.as_bytes()).expect("valid JSON");
+    let target = val.get("target").and_then(json::Value::as_str).expect("target");
+    let res_dir = val.get("resource_dir").and_then(json::Value::as_str).expect("resource_dir");
+    assert!(!target.is_empty());
+    assert!(!res_dir.is_empty());
+
+    let mut cmd_text = Command::new(SLIP);
+    cmd_text.args(["toolchain"]).current_dir(&root);
+    let out_text = run_bounded(cmd_text);
+    assert_eq!(out_text.code(), Some(0), "{out_text:?}");
+    assert_eq!(out_text.value("target"), Some(target));
+    assert_eq!(out_text.value("resource_dir"), Some(res_dir));
+
+    // 2. Direct `KILN_RESOURCE_DIR` + fake LLVM 22 prefix first on `PATH` are
+    //    reflected verbatim by `slip toolchain --json`.
+    let fake_llvm22 = root.join("llvm-22");
+    std::fs::create_dir_all(fake_llvm22.join("bin")).unwrap();
+    std::fs::create_dir_all(fake_llvm22.join("lib/clang/22")).unwrap();
+    std::fs::create_dir_all(fake_llvm22.join("include/c++/v1")).unwrap();
+    for tool in ["opt", "llc", "clang++"] {
+        let p = fake_llvm22.join("bin").join(tool);
+        std::fs::write(&p, "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\nexit 0\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(slip_exec::process::wait_executable(&p).unwrap().success());
+    }
+    let llvm_cfg = fake_llvm22.join("bin/llvm-config");
+    std::fs::write(
+        &llvm_cfg,
+        format!(
+            "#!/bin/sh\n\
+             [ \"$1\" = --probe ] && exit 0\n\
+             case \"$1\" in --version) echo 22.1.0;; --prefix) echo '{}';; *) exit 0;; esac\n",
+            fake_llvm22.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&llvm_cfg, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(slip_exec::process::wait_executable(&llvm_cfg).unwrap().success());
+
+    let custom_res = root.join("custom-resource");
+    std::fs::create_dir_all(&custom_res).unwrap();
+
+    let mut path_entries = vec![fake_llvm22.join("bin")];
+    if let Some(existing) = std::env::var_os("PATH") {
+        path_entries.extend(std::env::split_paths(&existing));
+    }
+    let path_val = std::env::join_paths(path_entries).unwrap();
+
+    let mut cmd_fake = Command::new(SLIP);
+    cmd_fake
+        .args(["toolchain", "--json"])
+        .current_dir(&root)
+        .env("PATH", &path_val)
+        .env("KILN_RESOURCE_DIR", &custom_res)
+        .env_remove("KILN_LLVM_DIR");
+    let out_fake = run_bounded(cmd_fake);
+    assert_eq!(out_fake.code(), Some(0), "{out_fake:?}");
+    let val_fake = json::parse(out_fake.stdout.as_bytes()).expect("valid JSON");
+    assert_eq!(
+        val_fake.get("llvm_dir").and_then(json::Value::as_str),
+        Some(fake_llvm22.to_str().unwrap())
+    );
+    assert_eq!(val_fake.get("llvm_major").and_then(json::Value::as_u64), Some(22));
+    assert_eq!(
+        val_fake.get("libcxx_include_base").and_then(json::Value::as_str),
+        Some(fake_llvm22.join("include/c++/v1").to_str().unwrap())
+    );
+    assert_eq!(
+        val_fake.get("resource_dir").and_then(json::Value::as_str),
+        Some(custom_res.to_str().unwrap())
+    );
+}

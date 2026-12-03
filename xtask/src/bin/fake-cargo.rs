@@ -10,6 +10,10 @@
 //!   (through any `CARGO_TARGET_*_RUNNER` env var if set, just like real cargo).
 //! - `ci_env_exit=<code>`: exit `ci-env` with `<code>` (after optional `ci_env_stdout`).
 //! - `ci_env_stdout=<escaped>`: emit exact bytes (`\0`, `\n`, `\\` unescaped) for `ci-env`.
+//! - `slip_toolchain_json=<path>`: emit file contents for `slip toolchain --json`.
+//! - `slip_toolchain_stdout=<escaped>`: emit exact bytes for `slip toolchain --json`.
+//! - `slip_toolchain_exit=<code>`: exit `slip toolchain --json` with `<code>`.
+//! - `dump_env_slip_toolchain=<path>`: write NUL-terminated env for `slip toolchain --json`.
 //! - `dump_env=<path>`: write this process's own NUL-terminated env to `<path>`
 //!   before running `exec`.
 //! - `dump_env_cargo_dir=<dir>`: write `<dir>/<cargo-tag>.env` (for non-`ci-env`
@@ -151,6 +155,10 @@ struct Config {
     ci_env_exit: Option<u8>,
     ci_env_stdout: Option<String>,
     ci_env_print_own_env: bool,
+    slip_toolchain_json: Option<PathBuf>,
+    slip_toolchain_stdout: Option<String>,
+    slip_toolchain_exit: Option<u8>,
+    dump_env_slip_toolchain: Option<PathBuf>,
     dump_env: Option<PathBuf>,
     dump_env_cargo_dir: Option<PathBuf>,
     dump_env_by_arg1: Vec<(PathBuf, String, String)>,
@@ -172,6 +180,10 @@ impl Config {
                 "ci_env_exit" => cfg.ci_env_exit = v.parse().ok(),
                 "ci_env_stdout" => cfg.ci_env_stdout = Some(v.to_owned()),
                 "ci_env_print_own_env" => cfg.ci_env_print_own_env = v == "1",
+                "slip_toolchain_json" => cfg.slip_toolchain_json = Some(PathBuf::from(v)),
+                "slip_toolchain_stdout" => cfg.slip_toolchain_stdout = Some(v.to_owned()),
+                "slip_toolchain_exit" => cfg.slip_toolchain_exit = v.parse().ok(),
+                "dump_env_slip_toolchain" => cfg.dump_env_slip_toolchain = Some(PathBuf::from(v)),
                 "dump_env" => cfg.dump_env = Some(PathBuf::from(v)),
                 "dump_env_cargo_dir" => cfg.dump_env_cargo_dir = Some(PathBuf::from(v)),
                 "dump_env_by_arg1" => {
@@ -282,6 +294,57 @@ fn main() -> ExitCode {
             cfg.ci_env_stdout.as_deref(),
             cfg.ci_env_print_own_env,
         );
+    }
+
+    let is_slip_toolchain = str_args.len() == 9
+        && str_args[0] == "run"
+        && str_args[1] == "--quiet"
+        && str_args[2] == "--package"
+        && str_args[3] == "slip_cli"
+        && str_args[4] == "--bin"
+        && str_args[5] == "slip"
+        && str_args[6] == "--"
+        && str_args[7] == "toolchain"
+        && str_args[8] == "--json";
+    if is_slip_toolchain {
+        if let Some(ref p) = cfg.dump_env_slip_toolchain
+            && let Err(e) = dump_env_to(p)
+        {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+        if let Some(ref raw) = cfg.slip_toolchain_stdout {
+            let bytes = unescape_bytes(raw);
+            let stdout = std::io::stdout();
+            let mut handle = stdout.lock();
+            if handle.write_all(&bytes).is_err() || handle.flush().is_err() {
+                return ExitCode::from(1);
+            }
+            return ExitCode::from(cfg.slip_toolchain_exit.unwrap_or(0));
+        }
+        if let Some(ref json_path) = cfg.slip_toolchain_json {
+            let bytes = match std::fs::read(json_path) {
+                Ok(b) => b,
+                Err(e) => {
+                    eprintln!(
+                        "fake-cargo: cannot read slip_toolchain_json {}: {e}",
+                        json_path.display()
+                    );
+                    return ExitCode::from(1);
+                }
+            };
+            let stdout = std::io::stdout();
+            let mut handle = stdout.lock();
+            if handle.write_all(&bytes).is_err() || handle.flush().is_err() {
+                return ExitCode::from(1);
+            }
+            return ExitCode::from(cfg.slip_toolchain_exit.unwrap_or(0));
+        }
+        if let Some(code) = cfg.slip_toolchain_exit {
+            return ExitCode::from(code);
+        }
+        eprintln!("fake-cargo: slip toolchain --json not configured");
+        return ExitCode::from(1);
     }
 
     if let Err(e) = maybe_dump_envs(&cfg, &str_args) {
