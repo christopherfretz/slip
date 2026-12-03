@@ -1689,7 +1689,12 @@ kept unit (`using_directive_unkept`, keyed `legacy::(unnamed)`); and a
 using-shadows are not kept either, since the fold's pin for a shadow,
 `stay legacy::<enumerator>`, binds no entity today (review 220e N1;
 `stay_set_holds_a_kept_using_enum_and_its_shadows`, ignored until the
-binder takes it). A writer of a
+binder takes it); and a two-view migration that moves a class template
+carrying an unresolved `FriendFormKind::Specialization` row while a staying
+old-root dependency retains a losing candidate (e.g. a `requires false`
+overload), where `verify` over-refuses because the unresolved row compares
+`found` by referent (`spec/digest.md` §2.4, WP-238 re-check b SF2;
+`wp238_fr1_two_view_dep_loser_tmpl_overrefuse`). A writer of a
 declared file writes one `stayer @<id>` line per unit id of the
 two lists (`spec/model.md` §3.1: a `kept` key as it is, a `local_kept`
 entry's `local_unit_key(key, file)`), verbatim, and decides nothing about a key (`spec/verify.md` §2.3,

@@ -838,7 +838,54 @@ wrong_images! {
     revisit7_s7_dep_static_assert => "revisit7/s7-dep-static-assert";
     revisit7_s8_dep_using_directive => "revisit7/s8-dep-using-directive";
     revisit7_s9_dep_alias => "revisit7/s9-dep-alias";
-    #[ignore = "verify gap (WP-232 requalified_dependent_friend): clang++-19 requires ::acme::fsp<> when legacy::FS stays and fsp moves, but slip_digest writes FriendForm.qualifier in addition to FriendForm.{entity,found}"]
+    // WP-238 (FD-1) retired the `FriendForm.qualifier` mismatch on this right image:
+    // only `derived_changed acme::<operands>` remains due to Kiln WP-4018 ("a qualified
+    // friend with a non-enclosing namespace qualifier leaves the prototype ParmVar
+    // ownerless"). Live pin asserts today's fail-closed outcome and flips loudly when
+    // Kiln WP-4018 lands.
     wp232_requalified_dependent_friend_right => "wp232/requalified-dependent-friend-right";
     wp232_requalified_dependent_friend_captured_by_global => "wp232/requalified-dependent-friend-captured-by-global";
+    wp238_a1_friend_spec_captured_by_dest => "wp238/a1-friend-spec-captured-by-dest";
+    wp238_a1_friend_spec_captured_by_dest_right => "wp238/a1-friend-spec-captured-by-dest-right";
+    wp238_a2_friend_spec_more_constrained_arrival => "wp238/a2-friend-spec-more-constrained-arrival";
+    wp238_a2_friend_spec_losing_arrival => "wp238/a2-friend-spec-losing-arrival";
+    wp238_a2_friend_spec_losing_arrival_tmpl => "wp238/a2-friend-spec-losing-arrival-tmpl";
+    wp238_a6_friend_type_captured_by_dest => "wp238/a6-friend-type-captured-by-dest";
+    wp238_a6_friend_type_captured_by_dest_right => "wp238/a6-friend-type-captured-by-dest-right";
+    wp238_friend_class_tmpl_using_decl_moved => "wp238/friend-class-tmpl-using-decl-moved";
+    wp238_friend_class_tmpl_using_dir_moved => "wp238/friend-class-tmpl-using-dir-moved";
+    wp238_friend_class_tmpl_inline_ns_split => "wp238/friend-class-tmpl-inline-ns-split";
+    wp238_friend_class_tmpl_inline_ns_split_right => "wp238/friend-class-tmpl-inline-ns-split-right";
+    wp238_friend_spec_split_no_param_ref_right => "wp238/friend-spec-split-no-param-ref-right";
+    wp238_fr1_fn_dep_other_ns_wrong => "wp238/fn-dep-other-ns-wrong";
+    wp238_fr1_fn_dep_other_ns_right => "wp238/fn-dep-other-ns-right";
+    wp238_fr1_fn_dep_other_ns_inst_wrong => "wp238/fn-dep-other-ns-inst-wrong";
+    wp238_fr1_two_view_dep_loser_right => "wp238/two-view-dep-loser-right";
+    wp238_fr1_two_view_dep_loser_tmpl_overrefuse => "wp238/two-view-dep-loser-tmpl-overrefuse";
+    wp238_close_two_view_fn_dep_split => "wp238/two-view-fn-dep-split";
+    wp238_close_two_view_fn_dep_split_keep => "wp238/two-view-fn-dep-split-keep";
+    wp238_close_two_view_fn_dep_split_inst => "wp238/two-view-fn-dep-split-inst";
+    wp238_close_fn_dep_all_move_right => "wp238/fn-dep-all-move-right";
+    wp238_close_a2_same_sig_no_call => "wp238/a2-same-sig-no-call";
+}
+
+/// WP-238 (FD-1): `wp232/requalified-dependent-friend-right` must have ONLY
+/// `derived_changed acme::<operands>` (Kiln WP-4018) and ZERO `legacy::FS` or
+/// `<friend ...>` findings (pinning both FD-1's referent fix and Kiln WP-4018).
+#[test]
+fn wp238_requalified_dependent_friend_right_only_kiln_wp4018_operands() {
+    let rel = "wp232/requalified-dependent-friend-right";
+    let work = common::work_root().join("verify-wrong-images").join("wp238-wp4018-exact");
+    let _ = std::fs::remove_dir_all(&work);
+    let r = run(rel, &work);
+    assert!(
+        !r.accepted(),
+        "Kiln WP-4018 fixed! Flip wp232/requalified-dependent-friend-right to accept: {r:?}"
+    );
+    assert_eq!(
+        r.findings,
+        vec![("derived_changed".to_owned(), "acme::<operands>".to_owned())],
+        "expected only Kiln WP-4018's `derived_changed acme::<operands>` (no friend-form findings): {r:?}"
+    );
+    let _ = std::fs::remove_dir_all(&work);
 }

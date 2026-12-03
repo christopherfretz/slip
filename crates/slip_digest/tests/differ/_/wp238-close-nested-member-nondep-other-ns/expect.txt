@@ -1,0 +1,3 @@
+changed legacy::C
+added legacy::C::<friend other::Outer<int>::In::f(int)>
+removed legacy::C::<friend acme::Outer<int>::In::f(int)>
