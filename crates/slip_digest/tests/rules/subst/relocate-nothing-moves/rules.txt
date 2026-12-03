@@ -1,0 +1,5 @@
+# WP-267 (WP-153 §8 `subst-relocate-nothing-moves`): a partial match of a
+# class and of a variable template, the argument type and the functions its
+# match binds (a static member, an operator found by ADL) all moved: the
+# keys of the substitution units and their content map.
+relocate acme => :: legacy

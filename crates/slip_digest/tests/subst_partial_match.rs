@@ -594,3 +594,32 @@ fn local_argument_has_unit() {
     assert_eq!(counter(&pre, "digest.substitution.local"), 0, "the partial is not local");
     assert_eq!(unit_names(&pre).len(), 1, "{:?}", unit_names(&pre));
 }
+
+/// A substitution unit one image only has is no finding (WP-153 §3.9):
+/// an ambiguous probe commits a key per matched partial on the side that
+/// probes, and the pairs `differ/_/subst-failed-class-partial-ambiguity*`
+/// (moved from `equal` by WP-267) still verify.
+#[test]
+fn one_sided_units_verify() {
+    let head = "namespace a {\n\
+        struct S {};\n\
+        template <class T, class U> struct X {};\n\
+        template <class T> struct X<T, S> { using t = int; };\n\
+        template <class U> struct X<S, U> { using t = int; };\n\
+        template <class T> auto probe(T) -> typename X<T, S>::t;\n\
+        }\n\
+        int probe(...);\n";
+    for tail in [
+        "",
+        "template <> struct a::X<a::S, a::S> { using t = int; };\na::X<a::S, a::S>::t after = 0;\n",
+    ] {
+        let side = |call: &str| format!("{head}int u() {{ return {call}(a::S{{}}); }}\n{tail}");
+        let empty = RuleTable::empty();
+        let (pre, _) = digest_cpp(&side("probe"), &empty, &[]);
+        let (post, _) = digest_cpp(&side("::probe"), &empty, &[]);
+        assert_eq!(unit_names(&pre).len(), 2, "{:?}", unit_names(&pre));
+        assert!(unit_names(&post).is_empty(), "{:?}", unit_names(&post));
+        let pair = compare(&pre, &post);
+        assert_eq!(pair.kind, VerdictKind::Verified, "{tail}: {:?}", pair.findings);
+    }
+}

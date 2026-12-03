@@ -881,7 +881,10 @@ mod tests {
             (rule(KeyKind::Namespace, Name::Anonymous, id("detail")), RULE_UNNAMED_NAMESPACE),
             (rule(KeyKind::DefaultArgument, Name::Parameter(0), Name::Parameter(0)), RULE_ON_PART),
             (rule(KeyKind::Resolved, Name::Property(1), Name::Property(1)), RULE_ON_PART),
-            (rule(KeyKind::Substitution, Name::Substitution(1), Name::Substitution(1)), RULE_ON_PART),
+            (
+                rule(KeyKind::Substitution, Name::Substitution(1), Name::Substitution(1)),
+                RULE_ON_PART,
+            ),
             // WP-111 review, F1: a rule that changes nothing.
             (rule(KeyKind::Namespace, Name::Anonymous, Name::Anonymous), RULE_IDENTITY),
             (rule(KeyKind::Class, id("Impl"), id("Impl")), RULE_IDENTITY),

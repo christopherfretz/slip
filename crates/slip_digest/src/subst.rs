@@ -38,7 +38,7 @@
 //! stages b to e are refusals, not silence). A key of a local `D` is
 //! counted and left out (§6.4).
 
-use slip_kiln::kiln::ast::types::ArgView;
+use slip_kiln::kiln::ast::types::{ArgView, TemplateArg};
 use slip_kiln::kiln::ast::written_refs::{
     RootTag, SubstKeyId, SubstKind, SubstOutcome, Unrecorded,
 };
@@ -153,7 +153,7 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
     let refs = &w.ast.written_refs;
     // §6.2: an image without the table or its keys.
     if !refs.subst_keys_on() {
-        written.push(sentinel(w, OFF, "off", Subject::None, empty_file()));
+        written.push(sentinel(w, OFF, "off", &Subject::None, empty_file()));
         return;
     }
     // §6.1: the gaps Kiln reports.
@@ -167,15 +167,15 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
                 for f in ids {
                     let path = w.cached_file_path(f);
                     let subject = Subject::Bytes(path.to_vec());
-                    written.push(sentinel(w, PREFIX_KEYS, "prefix-keys", subject, path));
+                    written.push(sentinel(w, PREFIX_KEYS, "prefix-keys", &subject, path));
                 }
             }
             Unrecorded::ModuleKeys { module: _, files } => {
                 keyed_gap = true;
-                for &f in files.iter() {
+                for &f in files {
                     let path = w.cached_file_path(f);
                     let subject = Subject::Bytes(path.to_vec());
-                    written.push(sentinel(w, MODULE_KEYS, "module-keys", subject, path));
+                    written.push(sentinel(w, MODULE_KEYS, "module-keys", &subject, path));
                 }
             }
             Unrecorded::ModuleKeysLeftOut { module, .. } => {
@@ -185,7 +185,7 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
                     w,
                     MODULE_KEYS_LEFT_OUT,
                     "module-keys-left-out",
-                    subject,
+                    &subject,
                     empty_file(),
                 ));
             }
@@ -193,7 +193,7 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
         }
     }
     if !gaps.is_empty() && !keyed_gap {
-        written.push(sentinel(w, INCOMPLETE, "incomplete", Subject::None, empty_file()));
+        written.push(sentinel(w, INCOMPLETE, "incomplete", &Subject::None, empty_file()));
     }
     let keys: Vec<(SubstKeyId, SubstKind, DeclId)> =
         w.ast.written_refs.subst_keys().map(|(id, k)| (id, k.kind, k.template)).collect();
@@ -218,7 +218,7 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
     for (i, &any) in unread.iter().enumerate() {
         if any {
             let subject = Subject::Uv(i as u64);
-            written.push(sentinel(w, KIND, "kind", subject, empty_file()));
+            written.push(sentinel(w, KIND, "kind", &subject, empty_file()));
         }
     }
 }
@@ -237,12 +237,12 @@ fn sentinel(
     w: &mut Walk<'_>,
     cause: Cause,
     word: &str,
-    subject: Subject,
+    subject: &Subject,
     file: std::sync::Arc<[u8]>,
 ) -> Written {
     let mut ds = Stream::new();
     ds.bytes(word.as_bytes());
-    let what = match &subject {
+    let what = match subject {
         Subject::None => word.to_owned(),
         Subject::Bytes(b) => {
             ds.bytes(b);
@@ -329,20 +329,20 @@ fn partial_match(w: &mut Walk<'_>, id: SubstKeyId) -> Written {
     let templated = w.unit.has_templated_stream;
     let finished = s.finish(UNIT_TAG);
     w.restore_unit(saved);
-    let h = w.hashed(finished);
-    let k = Key {
+    let hashed = w.hashed(finished);
+    let unit_key = Key {
         kind: KeyKind::Substitution,
         parent,
         name: Name::Substitution(PARTIAL_MATCH),
         disc: Some(disc.digest),
     };
-    let k = w.map_rule(k);
-    let key_id = w.key_id(&k);
+    let unit_key = w.map_rule(unit_key);
+    let key_id = w.key_id(&unit_key);
     // The unit inherits what is wrong with its key (§3.3): `D`'s key, or
     // a key the arguments name.
-    let mut cause = h.cause;
-    for c in [key_cause, disc.cause].into_iter().flatten() {
-        cause = Some(merge(cause, c));
+    let mut cause = hashed.cause;
+    for more in [key_cause, disc.cause].into_iter().flatten() {
+        cause = Some(merge(cause, more));
     }
     w.subst_counts.units[slot_of(key.kind)] += 1;
     if !bound {
@@ -357,7 +357,7 @@ fn partial_match(w: &mut Walk<'_>, id: SubstKeyId) -> Written {
         read: Some(d),
         key: key_id,
         kind: KeyKind::Substitution,
-        digest: h.digest,
+        digest: hashed.digest,
         class: GroupClass::Derived,
         file: crate::units::origin_file(w, d),
         collided: false,
@@ -430,7 +430,7 @@ pub(crate) fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId) -> bool {
 
 /// `list<Root>` of the elements of argument list `l` as built.
 fn roots(w: &mut Walk<'_>, s: &mut Stream, l: ArgListId, depth: u32) {
-    let views: Vec<ArgView> = w.ast.types.args(l).iter().map(|a| a.view()).collect();
+    let views: Vec<ArgView> = w.ast.types.args(l).iter().map(TemplateArg::view).collect();
     s.count(views.len());
     for v in views {
         root(w, s, v, depth);

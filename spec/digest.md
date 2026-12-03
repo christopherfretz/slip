@@ -351,7 +351,7 @@ shapes, and the outcome that is compared today:
 | a default template argument at a use that takes it | the argument, in the specialisation's key |
 | an alias template's pattern at `A<X>` | the type the alias names |
 | a requires-clause, a type-constraint or a concept-id at a satisfaction check | the stored result; the candidate chosen |
-| a partial specialisation matched (`void_t<decltype(swap(…))>`), also one that matched and was not chosen | the pattern the specialisation was made from |
+| a partial specialisation matched (`void_t<decltype(swap(…))>`), also one that matched and was not chosen | closed by the substitution unit of each committed match (§2.5, WP-267) |
 | a signature substituted during deduction (`-> decltype(T::s())`, a parameter type), also of a candidate that lost | the specialisation's type |
 | a `noexcept` or `explicit` operand substituted at instantiation | the stored value |
 | the type of a non-type template parameter, substituted with the arguments before it | the converted argument |
@@ -460,6 +460,21 @@ made from a partial specialisation) is true of every specialisation of
 a standard container (`spec/landed/digest/WP-153.md` §12). The design
 that removes the limit is `spec/landed/digest/WP-153.md`; what it needs
 of Kiln is `docs/requests/KR9-substitution-bindings.md`.
+
+**The first stage is in (WP-267).** A partial specialisation's match is
+no longer seen by its outcome only: each match Kiln commits has a
+substitution unit, the walk of what the match built (§2.5). The other
+shapes of the table stay this limit until their stage lands; Kiln at
+the pin commits keys of no other kind, and a key of a kind the walk does
+not read fails closed (§2.5). One limit is the table's own and stays
+(WP-153 S9): **a key's root is that of the first run.** Kiln
+substitutes a key once and answers every later use from its cache, so
+the unit holds what the first match bound. A compiler that matched
+again at a later use, after a declaration was added to an associated
+namespace, could bind the second use otherwise; the unit cannot see
+that. It is the compatibility level of `docs/wp/WP-155.md`: a program
+whose matches of one partial with the same arguments bind differently
+at two points is ill-formed, no diagnostic required.
 
 **A former limit (closed at Kiln `fd3b10ed0` by WP-3686, WP-191): a friend
 definition not instantiated** (found by the review of WP-158, its finding F1).
@@ -915,6 +930,81 @@ refused (`verify.md` §4 step 3's named limit).
 
 The counters are in §12; the key in `digest-kinds.md` §3.1 and §3.2;
 the sites as a class in `digest-kinds.md` §11.11.
+
+### 2.5 Substitution units
+
+The first table stage of `spec/landed/digest/WP-153.md` (§10 stage a,
+Form R of §2 and §3; WP-267). Slip parses with Kiln's substitution keys
+on (`-fkiln-written-ref-keys`, Kiln `spec/ast.md` §18.14) whenever it
+asks for the written-reference table; a key adds no `specs()` row
+(Kiln §18.14.8), so nothing else the digest reads changes.
+
+**The unit.** One derived unit per committed key of kind `PartialMatch`
+(a partial specialisation's arguments matched against a
+specialisation's): kind `substitution`, parent the unit of the key's
+template (the partial specialisation `D`, its first declaration), name
+`substitution(1)`, `disc` the key's canonical arguments written as a
+specialisation's (`digest-kinds.md` §3.3). Its file is `D`'s. It
+inherits `D`'s key cause and the discriminator's cause, and goes with
+its owner when keys collide (`units::mark_part_collisions`). Its name in
+a report is `bindings in the match of D for <args>`.
+
+**The stream is the walk of the key's root, never of its rows.** The
+rows of a key say nothing about their own completeness (design 231r
+§3.2: a type written twice commits the key with no row and no miss);
+the root is what the substitution built.
+
+```text
+stream := k: uv 1, form: uv 1 (the root), outcome: uv, deduced: list<ArgView>,
+          slots: list<Slot>
+Slot   := 0 not reached | 1 failed | 2 list<Root>
+Root   := 1 expression: the expression as a child (§6), operands
+        | 2 type: the type's digest, operands
+        | 3 template: ArgView
+        | 4 value: ArgView
+        | 5 pack: list<Root>
+operands := count, then each entry as an operand unit writes it (§2.4)
+```
+
+A slot is one written argument of the partial specialisation; Kiln's
+`Args` slot holds a list (a pack expansion's elements, possibly none),
+so a reached slot is a list of roots. A type root writes the type's
+digest and then the operands its holders carry (§2.4's walk, which
+stops at a substituted parameter, at a typedef or alias's underlying
+type and at a deduced type), so the written arguments of an alias
+specialisation in a slot (`void_t<typename T::X>`) are read: the
+binding of `T::X` is in the unit even though the slot's canonical type
+is `void`.
+
+**What fails closed.** A sentinel is a derived unit, kind
+`substitution`, parent the root, name `substitution(7)`, indeterminate:
+
+| When | Cause (`Unaccounted`) | One per |
+|---|---|---|
+| the image has no keys | `substitution/off` | image |
+| `Unrecorded::PrefixKeys` | `substitution/prefix-keys` | file |
+| `Unrecorded::ModuleKeys` | `substitution/module-keys` | file |
+| `Unrecorded::ModuleKeysLeftOut` | `substitution/module-keys-left-out` | module |
+| `subst_keys_complete()` false and none of the three | `substitution/incomplete` | image |
+| a key of a kind this stage does not read (`Satisfaction`, `DefaultArg`, `Alias`, or one Kiln adds) | `substitution/kind` | kind |
+
+Inside a unit, a root slot of a tag the walk does not know
+(`substitution/root-tag`) or an argument a root cannot hold
+(`substitution/root-argument`) makes the unit indeterminate. A key whose
+`D` is local has no parent and is counted, not written
+(`digest.substitution.local`, WP-153 §6.4); no partial specialisation
+can be local, so a `PartialMatch` key never is. A key whose `D` has no
+key otherwise is written under the root with cause
+`substitution/parent`.
+
+**Comparing.** As any derived unit: on both sides, unequal is a
+`derived_changed` finding of the substitution unit. On one side only it
+is no finding of its own (WP-153 §3.9): the match that one image made
+and the other did not changes the outcome, which a unit both images
+have holds. A failed match commits no key and has no unit (WP-153
+§3.10, design 231r row 9).
+
+The counters are in §12.
 
 ## 3. Keys
 
@@ -2697,7 +2787,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  3; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  4; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -3107,6 +3197,12 @@ namespace to its first opening changes mangling and compared equal
 move the number if a baseline of scheme 3 were recorded; none is
 (`bench/baselines` dates from WP-050), so WP-261 shares `scheme = 3`.
 
+WP-267 moves `scheme` to **4**: the first table stage of
+`spec/landed/digest/WP-153.md` always takes a new number (its ruling
+§13.1 item 1), and every digest of scheme 4 is made with Kiln's
+substitution keys on (§2.5). A digest of scheme 3 has no substitution
+unit and must not meet one of scheme 4.
+
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
 
@@ -3290,6 +3386,12 @@ comparison of unit sets (`verify.md`).
 | `digest.bytes` | bytes of unit, type and key streams hashed |
 | `digest.indeterminate.<cause>` | indeterminate keys whose first cause is of this kind: `error`, `unsupported`, `unaccounted`, `collision`, `undeclared_local`, `visibility_by_use`, and `pending` while the walk has areas not yet written. Present only when not 0 |
 | `digest.indeterminate.pending.<area>` | of the `pending` ones, by area. Goes with `Cause::Pending` |
+| `digest.substitution.keys`, `.keys.<kind>` | keys read from Kiln's substitution table (§2.5), by kind (`partial_match`, `satisfaction`, `default_arg`, `alias`, `unknown`). Present only when not 0, as each `digest.substitution` counter |
+| `digest.substitution.units`, `.units.<kind>` | substitution units written |
+| `digest.substitution.unread.<kind>` | keys of a kind the walk does not read (each kind also writes one `substitution/kind` sentinel) |
+| `digest.substitution.empty` | substitution units whose root bound nothing |
+| `digest.substitution.local` | keys of a local template, not written (WP-153 §6.4) |
+| `digest.substitution.sentinels` | sentinel units (§2.5 "What fails closed") |
 | `digest.operands.units` | operand units (§2.4, WP-156). Present only when not 0, as each `digest.operands` counter |
 | `digest.operands.site.<n>` | written operands of site `n` (1, 2, 4, 6, 8; §2.4), nested ones included; site 9, the written names no stream walked (§2.4 site 9) |
 | `digest.operands.unreferenced` | operands of sites 1, 2, 4 and 6 not written because their walk wrote no reference (§2.4 "What is written") |
