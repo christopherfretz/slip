@@ -36,12 +36,13 @@ pub(crate) fn child(w: &mut Walk<'_>, s: &mut Stream, st: StmtId) {
         s.uv(0).indeterminate(TOO_DEEP);
         return;
     }
-    let mut stack = WorkStack::new(st);
-    while let Some(cur) = stack.pop() {
-        if let Some(tail) = node(w, s, cur) {
-            stack.push(tail);
-        }
-        w.bump_stmt_steps(stack.take_visits());
+    // One step per statement of the tail chain, counted as it is walked
+    // (WP-235 MF-1): the count a metered one-element stack gave, without
+    // its allocation per call (FR2 N-5).
+    let mut next = Some(st);
+    while let Some(cur) = next {
+        w.bump_stmt_steps(1);
+        next = node(w, s, cur);
     }
     w.leave_node();
 }

@@ -4,13 +4,11 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::ops::Index;
 
 use crate::kiln::lex::{Interner, Symbol};
 use crate::kiln::pp::{
-    Builtin, CondIx, CondKind, CondOutcome, Conditional, DefEnd, DefIx, DefSource, Definition,
-    ImageUnit, IncContext, IncIx, IncKind, IncOutcome, Inclusion, PpRecord, Provenance, Read,
-    ReadKind, ReadOwner, RecordFlags, SkippedInclusion, StackEvent, Undef,
+    Builtin, CondIx, CondKind, CondOutcome, DefEnd, DefIx, DefSource, Definition, IncContext,
+    IncIx, IncKind, IncOutcome, PpRecord, Provenance, ReadKind, RecordFlags, SkippedInclusion,
 };
 use crate::kiln::source::{FileId, Loc, SourceManager};
 
@@ -366,185 +364,202 @@ impl DefOrigin {
     }
 }
 
-/// Metered slice view over a [`PpRecord`] slice: every element visited by
-/// iteration or indexed access increments `steps` inside the loop (WP-235
-/// MF-2: counters never add output `.len()` in bulk, and any rescan over
-/// `record.undefs()`, `record.defs()`, `record.reads()`, etc. is counted).
-#[derive(Clone, Copy)]
-struct MeteredSlice<'a, T> {
-    slice: &'a [T],
-    steps: &'a Cell<u64>,
+/// The metered views of a [`PpRecord`] (WP-235 MF-2, FR2 FU-3): a private
+/// module, so the record and slices they wrap are out of reach of the rest of
+/// this file, which reads the record only through them (`cargo xtask lint`,
+/// `metered`: no `.inner.` outside this module).
+mod metered {
+    use std::cell::Cell;
+    use std::ops::Index;
+
+    use crate::kiln::pp::{
+        CondIx, Conditional, DefIx, Definition, ImageUnit, IncContext, Inclusion, PpRecord, Read,
+        ReadOwner, SkippedInclusion, StackEvent, Undef,
+    };
+    use crate::kiln::source::{Loc, SourceManager};
+
+    /// Metered slice view over a [`PpRecord`] slice: every element visited by
+    /// iteration or indexed access increments `steps` inside the loop (WP-235
+    /// MF-2: counters never add output `.len()` in bulk, and any rescan over
+    /// `record.undefs()`, `record.defs()`, `record.reads()`, etc. is counted).
+    #[derive(Clone, Copy)]
+    pub(super) struct MeteredSlice<'a, T> {
+        slice: &'a [T],
+        steps: &'a Cell<u64>,
+    }
+
+    impl<'a, T> MeteredSlice<'a, T> {
+        #[inline]
+        fn bump(&self, n: u64) {
+            self.steps.set(self.steps.get().saturating_add(n));
+        }
+
+        #[inline]
+        pub(super) fn len(&self) -> usize {
+            self.slice.len()
+        }
+
+        #[inline]
+        pub(super) fn is_empty(&self) -> bool {
+            self.slice.is_empty()
+        }
+
+        #[inline]
+        pub(super) fn get(&self, index: usize) -> Option<&'a T> {
+            self.bump(1);
+            self.slice.get(index)
+        }
+
+        #[inline]
+        pub(super) fn iter(&self) -> MeteredIter<'a, T> {
+            MeteredIter { inner: self.slice.iter(), steps: self.steps }
+        }
+    }
+
+    impl<T> Index<usize> for MeteredSlice<'_, T> {
+        type Output = T;
+
+        #[inline]
+        fn index(&self, index: usize) -> &Self::Output {
+            self.bump(1);
+            &self.slice[index]
+        }
+    }
+
+    /// Iterator returned by [`MeteredSlice::iter`]: implements only `next` so
+    /// every combinator (`.filter`, `.any`, `.count`, `for` loops) meters each
+    /// visited element.
+    pub(super) struct MeteredIter<'a, T> {
+        inner: std::slice::Iter<'a, T>,
+        steps: &'a Cell<u64>,
+    }
+
+    impl<'a, T> Iterator for MeteredIter<'a, T> {
+        type Item = &'a T;
+
+        #[inline]
+        fn next(&mut self) -> Option<Self::Item> {
+            let item = self.inner.next()?;
+            self.steps.set(self.steps.get().saturating_add(1));
+            Some(item)
+        }
+    }
+
+    impl<'a, T> IntoIterator for MeteredSlice<'a, T> {
+        type Item = &'a T;
+        type IntoIter = MeteredIter<'a, T>;
+
+        #[inline]
+        fn into_iter(self) -> Self::IntoIter {
+            self.iter()
+        }
+    }
+
+    impl<'a, T> IntoIterator for &MeteredSlice<'a, T> {
+        type Item = &'a T;
+        type IntoIter = MeteredIter<'a, T>;
+
+        #[inline]
+        fn into_iter(self) -> Self::IntoIter {
+            self.iter()
+        }
+    }
+
+    /// Metered view over `&PpRecord` used throughout `Inclusions::from_record_counted`.
+    #[derive(Clone, Copy)]
+    pub(super) struct MeteredRecord<'a> {
+        inner: &'a PpRecord,
+        steps: &'a Cell<u64>,
+    }
+
+    impl<'a> MeteredRecord<'a> {
+        #[inline]
+        pub(super) fn new(inner: &'a PpRecord, steps: &'a Cell<u64>) -> Self {
+            Self { inner, steps }
+        }
+
+        #[inline]
+        pub(super) fn bump(&self, n: u64) {
+            self.steps.set(self.steps.get().saturating_add(n));
+        }
+
+        #[inline]
+        fn slice<T>(&self, slice: &'a [T]) -> MeteredSlice<'a, T> {
+            MeteredSlice { slice, steps: self.steps }
+        }
+
+        #[inline]
+        pub(super) fn incs(&self) -> MeteredSlice<'a, Inclusion> {
+            self.slice(self.inner.incs())
+        }
+
+        #[inline]
+        pub(super) fn conds(&self) -> MeteredSlice<'a, Conditional> {
+            self.slice(self.inner.conds())
+        }
+
+        #[inline]
+        pub(super) fn defs(&self) -> MeteredSlice<'a, Definition> {
+            self.slice(self.inner.defs())
+        }
+
+        #[inline]
+        pub(super) fn undefs(&self) -> MeteredSlice<'a, Undef> {
+            self.slice(self.inner.undefs())
+        }
+
+        #[inline]
+        pub(super) fn stack_events(&self) -> MeteredSlice<'a, StackEvent> {
+            self.slice(self.inner.stack_events())
+        }
+
+        #[inline]
+        pub(super) fn onces(&self) -> MeteredSlice<'a, Loc> {
+            self.slice(self.inner.onces())
+        }
+
+        #[inline]
+        pub(super) fn images(&self) -> MeteredSlice<'a, ImageUnit> {
+            self.slice(self.inner.images())
+        }
+
+        #[inline]
+        pub(super) fn skipped_inclusions(&self) -> MeteredSlice<'a, SkippedInclusion> {
+            self.slice(self.inner.skipped_inclusions())
+        }
+
+        #[inline]
+        pub(super) fn reads(&self, owner: impl Into<ReadOwner>) -> MeteredSlice<'a, Read> {
+            self.slice(self.inner.reads(owner))
+        }
+
+        #[inline]
+        pub(super) fn def(&self, d: DefIx) -> &'a Definition {
+            self.bump(1);
+            self.inner.def(d)
+        }
+
+        #[inline]
+        pub(super) fn cond(&self, c: CondIx) -> &'a Conditional {
+            self.bump(1);
+            self.inner.cond(c)
+        }
+
+        #[inline]
+        pub(super) fn inclusion_of(&self, sm: &SourceManager, loc: Loc) -> IncContext {
+            self.bump(1);
+            self.inner.inclusion_of(sm, loc)
+        }
+
+        #[inline]
+        pub(super) fn enclosing(&self, c: CondIx) -> Option<CondIx> {
+            self.bump(1);
+            self.inner.enclosing(c)
+        }
+    }
 }
 
-impl<'a, T> MeteredSlice<'a, T> {
-    #[inline]
-    fn bump(&self, n: u64) {
-        self.steps.set(self.steps.get().saturating_add(n));
-    }
-
-    #[inline]
-    fn len(&self) -> usize {
-        self.slice.len()
-    }
-
-    #[inline]
-    fn is_empty(&self) -> bool {
-        self.slice.is_empty()
-    }
-
-    #[inline]
-    fn get(&self, index: usize) -> Option<&'a T> {
-        self.bump(1);
-        self.slice.get(index)
-    }
-
-    #[inline]
-    fn iter(&self) -> MeteredIter<'a, T> {
-        MeteredIter { inner: self.slice.iter(), steps: self.steps }
-    }
-}
-
-impl<T> Index<usize> for MeteredSlice<'_, T> {
-    type Output = T;
-
-    #[inline]
-    fn index(&self, index: usize) -> &Self::Output {
-        self.bump(1);
-        &self.slice[index]
-    }
-}
-
-/// Iterator returned by [`MeteredSlice::iter`]: implements only `next` so
-/// every combinator (`.filter`, `.any`, `.count`, `for` loops) meters each
-/// visited element.
-struct MeteredIter<'a, T> {
-    inner: std::slice::Iter<'a, T>,
-    steps: &'a Cell<u64>,
-}
-
-impl<'a, T> Iterator for MeteredIter<'a, T> {
-    type Item = &'a T;
-
-    #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        let item = self.inner.next()?;
-        self.steps.set(self.steps.get().saturating_add(1));
-        Some(item)
-    }
-}
-
-impl<'a, T> IntoIterator for MeteredSlice<'a, T> {
-    type Item = &'a T;
-    type IntoIter = MeteredIter<'a, T>;
-
-    #[inline]
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
-    }
-}
-
-impl<'a, T> IntoIterator for &MeteredSlice<'a, T> {
-    type Item = &'a T;
-    type IntoIter = MeteredIter<'a, T>;
-
-    #[inline]
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
-    }
-}
-
-/// Metered view over `&PpRecord` used throughout `Inclusions::from_record_counted`.
-#[derive(Clone, Copy)]
-struct MeteredRecord<'a> {
-    inner: &'a PpRecord,
-    steps: &'a Cell<u64>,
-}
-
-impl<'a> MeteredRecord<'a> {
-    #[inline]
-    fn new(inner: &'a PpRecord, steps: &'a Cell<u64>) -> Self {
-        Self { inner, steps }
-    }
-
-    #[inline]
-    fn bump(&self, n: u64) {
-        self.steps.set(self.steps.get().saturating_add(n));
-    }
-
-    #[inline]
-    fn slice<T>(&self, slice: &'a [T]) -> MeteredSlice<'a, T> {
-        MeteredSlice { slice, steps: self.steps }
-    }
-
-    #[inline]
-    fn incs(&self) -> MeteredSlice<'a, Inclusion> {
-        self.slice(self.inner.incs())
-    }
-
-    #[inline]
-    fn conds(&self) -> MeteredSlice<'a, Conditional> {
-        self.slice(self.inner.conds())
-    }
-
-    #[inline]
-    fn defs(&self) -> MeteredSlice<'a, Definition> {
-        self.slice(self.inner.defs())
-    }
-
-    #[inline]
-    fn undefs(&self) -> MeteredSlice<'a, Undef> {
-        self.slice(self.inner.undefs())
-    }
-
-    #[inline]
-    fn stack_events(&self) -> MeteredSlice<'a, StackEvent> {
-        self.slice(self.inner.stack_events())
-    }
-
-    #[inline]
-    fn onces(&self) -> MeteredSlice<'a, Loc> {
-        self.slice(self.inner.onces())
-    }
-
-    #[inline]
-    fn images(&self) -> MeteredSlice<'a, ImageUnit> {
-        self.slice(self.inner.images())
-    }
-
-    #[inline]
-    fn skipped_inclusions(&self) -> MeteredSlice<'a, SkippedInclusion> {
-        self.slice(self.inner.skipped_inclusions())
-    }
-
-    #[inline]
-    fn reads(&self, owner: impl Into<ReadOwner>) -> MeteredSlice<'a, Read> {
-        self.slice(self.inner.reads(owner))
-    }
-
-    #[inline]
-    fn def(&self, d: DefIx) -> &'a Definition {
-        self.bump(1);
-        self.inner.def(d)
-    }
-
-    #[inline]
-    fn cond(&self, c: CondIx) -> &'a Conditional {
-        self.bump(1);
-        self.inner.cond(c)
-    }
-
-    #[inline]
-    fn inclusion_of(&self, sm: &SourceManager, loc: Loc) -> IncContext {
-        self.bump(1);
-        self.inner.inclusion_of(sm, loc)
-    }
-
-    #[inline]
-    fn enclosing(&self, c: CondIx) -> Option<CondIx> {
-        self.bump(1);
-        self.inner.enclosing(c)
-    }
-}
+use metered::MeteredRecord;
 
 impl Inclusions {
     /// Extracts the inclusion rows, per-instance skipped-group metadata and

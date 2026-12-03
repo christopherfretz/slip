@@ -112,6 +112,62 @@ impl AsRef<[DeclId]> for SmallDecls {
     }
 }
 
+/// `Walk::chain`'s list while the chain is read (WP-235 FR2 MF-2): a private
+/// module, so the list under construction is out of reach of `chain`'s loop
+/// but through its metered methods.
+mod chain_list {
+    use slip_kiln::kiln::ast::DeclId;
+
+    use super::SmallDecls;
+    use crate::walk::{WorkIter, metered_iter};
+
+    /// The list `Walk::chain` builds. Every element [`ChainList::iter`] visits
+    /// is counted, so a rescan of the list inside `chain`'s loop (say a
+    /// `contains` check per redeclaration) shows up in `chain_steps` instead of
+    /// hiding: `chain` adds [`ChainList::take_visits`] to its counters.
+    ///
+    /// **Never give it `as_slice`, `Deref`, `Index`, `AsRef` or `Borrow`**, nor
+    /// any other way to borrow the elements but `iter` (`cargo xtask lint`,
+    /// `metered`). [`ChainList::finish`] ends the metering with the loop.
+    pub(crate) struct ChainList {
+        items: SmallDecls,
+        visits: std::cell::Cell<u64>,
+    }
+
+    impl ChainList {
+        #[inline]
+        pub(crate) fn new() -> Self {
+            Self { items: SmallDecls::new(), visits: std::cell::Cell::new(0) }
+        }
+
+        #[inline]
+        pub(crate) fn push(&mut self, d: DeclId) {
+            self.items.push(d);
+        }
+
+        #[inline]
+        pub(crate) fn len(&self) -> usize {
+            self.items.len()
+        }
+
+        #[cfg_attr(not(test), expect(dead_code, reason = "chain's loop reads no element"))]
+        #[inline]
+        pub(crate) fn iter(&self) -> WorkIter<'_, DeclId> {
+            metered_iter(&self.items, &self.visits)
+        }
+
+        #[inline]
+        pub(crate) fn take_visits(&self) -> u64 {
+            self.visits.replace(0)
+        }
+
+        #[inline]
+        pub(crate) fn finish(self) -> SmallDecls {
+            self.items
+        }
+    }
+}
+
 pub(crate) enum SmallDeclsIter {
     Inline { data: [DeclId; 4], pos: u8, len: u8 },
     Heap(std::vec::IntoIter<DeclId>),
@@ -1771,21 +1827,22 @@ impl Walk<'_> {
             self.bump_chain_steps(1);
             return SmallDecls::one(e);
         }
-        let mut out = SmallDecls::new();
+        #[cfg(not(test))]
+        let limit = REDECL_LIMIT;
+        // A test lowers the limit to reach the break (WP-235 FR2 MF-2).
+        #[cfg(test)]
+        let limit = tests::CHAIN_LIMIT.with(std::cell::Cell::get).unwrap_or(REDECL_LIMIT);
+        let mut out = chain_list::ChainList::new();
         let mut iterated = false;
         for d in ast.redecls_of(start) {
             iterated = true;
             self.count_work(1);
             self.bump_chain_steps(1);
+            // A plain rescan, which counts nothing itself: only the metering
+            // of `out` can see it (WP-235 FR2 MF-2).
             #[cfg(test)]
             if tests::CHAIN_RESCAN.with(std::cell::Cell::get) {
-                for &prev in &out {
-                    self.count_work(1);
-                    self.bump_chain_steps(1);
-                    if prev == d {
-                        break;
-                    }
-                }
+                std::hint::black_box(out.iter().any(|&prev| prev == d));
             }
             let d = if template {
                 match ast.described_template(d) {
@@ -1797,11 +1854,15 @@ impl Walk<'_> {
             };
             // Past the limit the list ends with one more element, which
             // `decl_node` makes `Unaccounted("redecls/limit")`.
-            if out.len() > REDECL_LIMIT {
+            if out.len() > limit {
                 break;
             }
             out.push(d);
         }
+        let visits = out.take_visits();
+        self.count_work(visits);
+        self.bump_chain_steps(visits);
+        let mut out = out.finish();
         if out.is_empty() {
             if !iterated {
                 self.count_work(1);
@@ -1951,43 +2012,62 @@ mod tests {
         /// rather than bulk `out.len()`.
         pub(super) static CHAIN_RESCAN: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
+        /// Test-only seam for WP-235 FR2 MF-2: `Walk::chain`'s limit in place
+        /// of `REDECL_LIMIT`, so a test reaches its break.
+        pub(super) static CHAIN_LIMIT: std::cell::Cell<Option<usize>> =
+            const { std::cell::Cell::new(None) };
     }
 
-    /// WP-235 MF-2 permanent regression test: `Walk::chain` counts inside its
-    /// redeclaration loop (never bulk `out.len()`), so an inner quadratic scan
-    /// over `out` blows up `chain_steps` instead of hiding behind `out.len()`.
+    /// WP-235 MF-2 / FR2 MF-2 permanent regression test: `Walk::chain` counts
+    /// each redeclaration its loop visits, not the length of what it returns,
+    /// and its list under construction is metered.
+    ///
+    /// At the limit the loop reads one redeclaration more than it keeps: with
+    /// a limit of `L` it pushes `L + 1` and breaks on the `L + 2`-th. So a
+    /// count of `out.len()` after the loop (mutant Y3) gives `L + 1`, not
+    /// `L + 2`. (The other path where the two differ, a template's pattern
+    /// redeclaration that describes no template, is not reached: Kiln links
+    /// every redeclaration of a pattern to its template, on every shape
+    /// probed.)
+    ///
+    /// The `CHAIN_RESCAN` seam adds a plain scan of the list per
+    /// redeclaration, counting nothing itself: only the list's metering sees
+    /// it. Its exact cost is the loop's iterations plus the list's length at
+    /// each (no declaration equals an earlier one), so a list that is not
+    /// metered fails it.
     #[test]
     fn wp235_mf2_chain_counts_inside_loop() {
-        let measure = |n: usize, rescan: bool| -> u64 {
-            struct Reset;
-            impl Drop for Reset {
-                fn drop(&mut self) {
-                    CHAIN_RESCAN.with(|c| c.set(false));
-                }
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                CHAIN_RESCAN.with(|c| c.set(false));
+                CHAIN_LIMIT.with(|c| c.set(None));
             }
-            let src = format!("{}int x = 1;\n", "extern int x;\n".repeat(n));
+        }
+        let measure = |n: usize, rescan: bool, limit: Option<usize>| -> (usize, u64) {
+            let src = format!("{}int x = 1;\n", "extern int x;\n".repeat(n - 1));
             with_walk(&src, |w| {
                 let x = w.entity(named(w, "x", DeclKind::Var)[0]);
                 w.digest_work.reset();
-                CHAIN_RESCAN.with(|c| c.set(rescan));
                 let _guard = Reset;
+                CHAIN_RESCAN.with(|c| c.set(rescan));
+                CHAIN_LIMIT.with(|c| c.set(limit));
                 let chain = w.chain(x);
-                assert_eq!(chain.len(), n + 1);
-                w.digest_work.snapshot().chain_steps
+                (chain.len(), w.digest_work.snapshot().chain_steps)
             })
         };
+        // The sum 0 + 1 + ... + (k - 1).
+        let tri = |k: u64| k * k.saturating_sub(1) / 2;
 
-        let clean_small = measure(50, false);
-        let clean_large = measure(500, false);
-        assert_eq!(clean_small, 51);
-        assert_eq!(clean_large, 501);
-
-        let quad_small = measure(50, true);
-        let quad_large = measure(500, true);
-        assert!(
-            quad_large > quad_small * 20,
-            "inner rescan in chain() must exceed 20x linear ratio: {quad_small} -> {quad_large}"
-        );
+        // No break: the loop's count is the list's length.
+        assert_eq!(measure(50, false, None), (50, 50));
+        assert_eq!(measure(500, false, None), (500, 500));
+        // The break at a limit of 10: 12 redeclarations read, 11 kept.
+        assert_eq!(measure(50, false, Some(10)), (11, 12), "chain_steps counts the loop");
+        // Rescans: the list's lengths are 0..=n-1 (and 11 again at the break).
+        assert_eq!(measure(50, true, None), (50, 50 + tri(50)), "the chain list is metered");
+        assert_eq!(measure(500, true, None), (500, 500 + tri(500)), "the chain list is metered");
+        assert_eq!(measure(50, true, Some(10)), (11, 12 + tri(11) + 11));
     }
 
     /// Counts one candidate `canonical_decl` keys, or (`read`) reads.

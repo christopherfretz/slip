@@ -716,121 +716,146 @@ impl DigestWorkCells {
     }
 }
 
-/// Metered work stack / vector (WP-235 MF-1): counts every `pop` and every
-/// element visited by `.iter()` (including `.iter().any(...)`, `.find(...)`,
-/// `for x in &stack`) so any per-item rescan over the stack is observed by
-/// the walk's deterministic work counters.
-#[derive(Debug)]
-pub(crate) struct WorkStack<T> {
-    buf: Vec<T>,
-    visits: std::cell::Cell<u64>,
+/// The metered views of the walk (WP-235 MF-1, FR2 FU-3): a private module, so
+/// their fields are out of reach of the rest of the crate, which can only read
+/// through the metered methods.
+mod metered {
+    /// Metered work stack / vector (WP-235 MF-1): counts every `pop` and every
+    /// element visited by `.iter()` (including `.iter().any(...)`, `.find(...)`,
+    /// `for x in &stack`) so any per-item rescan over the stack is observed by
+    /// the walk's deterministic work counters.
+    ///
+    /// **Never give it `as_slice`, `Deref`, `Index`, `AsRef` or `Borrow`**, nor any
+    /// other way to borrow the elements but [`WorkStack::iter`] (WP-235 FR2
+    /// FU-3): each one is a loop the counters cannot see, so a quadratic rescan
+    /// through it passes every cost guard. Its fields are private to this
+    /// module, and `cargo xtask lint` (`metered`) refuses such an impl or method.
+    /// [`WorkStack::into_vec`] ends the metering: it is for a list whose walk is
+    /// over (the numbering's final tables).
+    #[derive(Debug)]
+    pub(crate) struct WorkStack<T> {
+        buf: Vec<T>,
+        visits: std::cell::Cell<u64>,
+    }
+
+    impl<T> Default for WorkStack<T> {
+        fn default() -> Self {
+            Self::empty()
+        }
+    }
+
+    impl<T> WorkStack<T> {
+        #[inline]
+        pub(crate) fn empty() -> Self {
+            Self { buf: Vec::new(), visits: std::cell::Cell::new(0) }
+        }
+
+        #[inline]
+        pub(crate) fn with_capacity(cap: usize) -> Self {
+            Self { buf: Vec::with_capacity(cap), visits: std::cell::Cell::new(0) }
+        }
+
+        #[inline]
+        pub(crate) fn new(first: T) -> Self {
+            Self { buf: vec![first], visits: std::cell::Cell::new(0) }
+        }
+
+        #[inline]
+        pub(crate) fn push(&mut self, item: T) {
+            self.buf.push(item);
+        }
+
+        #[inline]
+        pub(crate) fn pop(&mut self) -> Option<T> {
+            let item = self.buf.pop()?;
+            self.visits.set(self.visits.get().saturating_add(1));
+            Some(item)
+        }
+
+        #[inline]
+        pub(crate) fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
+            self.buf.extend(iter);
+        }
+
+        #[inline]
+        pub(crate) fn clear(&mut self) {
+            self.buf.clear();
+            self.visits.set(0);
+        }
+
+        #[inline]
+        pub(crate) fn len(&self) -> usize {
+            self.buf.len()
+        }
+
+        #[cfg(test)]
+        #[inline]
+        pub(crate) fn is_empty(&self) -> bool {
+            self.buf.is_empty()
+        }
+
+        #[inline]
+        pub(crate) fn capacity(&self) -> usize {
+            self.buf.capacity()
+        }
+
+        #[inline]
+        pub(crate) fn iter(&self) -> WorkIter<'_, T> {
+            WorkIter { inner: self.buf.iter(), visits: &self.visits }
+        }
+
+        #[inline]
+        pub(crate) fn take_visits(&self) -> u64 {
+            self.visits.replace(0)
+        }
+
+        #[inline]
+        pub(crate) fn into_vec(self) -> Vec<T> {
+            self.buf
+        }
+    }
+
+    /// Metered iterator returned by [`WorkStack::iter`]: implements only `next` so
+    /// every iterator combinator (`.any`, `.find`, `.count`, `for` loops) counts
+    /// every visited element.
+    pub(crate) struct WorkIter<'a, T> {
+        inner: std::slice::Iter<'a, T>,
+        visits: &'a std::cell::Cell<u64>,
+    }
+
+    impl<'a, T> Iterator for WorkIter<'a, T> {
+        type Item = &'a T;
+
+        #[inline]
+        fn next(&mut self) -> Option<Self::Item> {
+            let item = self.inner.next()?;
+            self.visits.set(self.visits.get().saturating_add(1));
+            Some(item)
+        }
+    }
+
+    impl<'a, T> IntoIterator for &'a WorkStack<T> {
+        type Item = &'a T;
+        type IntoIter = WorkIter<'a, T>;
+
+        #[inline]
+        fn into_iter(self) -> Self::IntoIter {
+            self.iter()
+        }
+    }
+
+    /// A metered iterator over `slice` that adds each element it visits to
+    /// `visits`, for a metered list kept elsewhere (`units.rs`'s chain list).
+    #[inline]
+    pub(crate) fn metered_iter<'a, T>(
+        slice: &'a [T],
+        visits: &'a std::cell::Cell<u64>,
+    ) -> WorkIter<'a, T> {
+        WorkIter { inner: slice.iter(), visits }
+    }
 }
 
-impl<T> Default for WorkStack<T> {
-    fn default() -> Self {
-        Self::empty()
-    }
-}
-
-impl<T> WorkStack<T> {
-    #[inline]
-    pub(crate) fn empty() -> Self {
-        Self { buf: Vec::new(), visits: std::cell::Cell::new(0) }
-    }
-
-    #[inline]
-    pub(crate) fn with_capacity(cap: usize) -> Self {
-        Self { buf: Vec::with_capacity(cap), visits: std::cell::Cell::new(0) }
-    }
-
-    #[inline]
-    pub(crate) fn new(first: T) -> Self {
-        Self { buf: vec![first], visits: std::cell::Cell::new(0) }
-    }
-
-    #[inline]
-    pub(crate) fn push(&mut self, item: T) {
-        self.buf.push(item);
-    }
-
-    #[inline]
-    pub(crate) fn pop(&mut self) -> Option<T> {
-        let item = self.buf.pop()?;
-        self.visits.set(self.visits.get().saturating_add(1));
-        Some(item)
-    }
-
-    #[inline]
-    pub(crate) fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
-        self.buf.extend(iter);
-    }
-
-    #[inline]
-    pub(crate) fn clear(&mut self) {
-        self.buf.clear();
-        self.visits.set(0);
-    }
-
-    #[inline]
-    pub(crate) fn len(&self) -> usize {
-        self.buf.len()
-    }
-
-    #[cfg(test)]
-    #[inline]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.buf.is_empty()
-    }
-
-    #[inline]
-    pub(crate) fn capacity(&self) -> usize {
-        self.buf.capacity()
-    }
-
-    #[inline]
-    pub(crate) fn iter(&self) -> WorkIter<'_, T> {
-        WorkIter { inner: self.buf.iter(), visits: &self.visits }
-    }
-
-    #[inline]
-    pub(crate) fn take_visits(&self) -> u64 {
-        self.visits.replace(0)
-    }
-
-    #[inline]
-    pub(crate) fn into_vec(self) -> Vec<T> {
-        self.buf
-    }
-}
-
-/// Metered iterator returned by [`WorkStack::iter`]: implements only `next` so
-/// every iterator combinator (`.any`, `.find`, `.count`, `for` loops) counts
-/// every visited element.
-pub(crate) struct WorkIter<'a, T> {
-    inner: std::slice::Iter<'a, T>,
-    visits: &'a std::cell::Cell<u64>,
-}
-
-impl<'a, T> Iterator for WorkIter<'a, T> {
-    type Item = &'a T;
-
-    #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        let item = self.inner.next()?;
-        self.visits.set(self.visits.get().saturating_add(1));
-        Some(item)
-    }
-}
-
-impl<'a, T> IntoIterator for &'a WorkStack<T> {
-    type Item = &'a T;
-    type IntoIter = WorkIter<'a, T>;
-
-    #[inline]
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
-    }
-}
+pub(crate) use metered::{WorkIter, WorkStack, metered_iter};
 
 /// Exact per-subsystem work counters recorded during a digest walk
 /// (test and diagnostic use only, WP-235).

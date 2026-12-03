@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use common::migrate_driver::{
     CaseResult, cases_assigned_to_merged, cases_for_package, migrate_fixtures_dir, parse_index,
-    run_case, run_inline_case,
+    run_case, run_case_burning, run_inline_case,
 };
 use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
@@ -787,9 +787,12 @@ struct DriverTotals {
 ///    and `verify_basis`), round-1 observers verified by `verify_basis`,
 ///    reduced EDTS bytes, and applied overlay files.
 /// 2. Thread-self on-CPU backstop (`/proc/thread-self/stat` summed across the
-///    driver's own coordinator + worker threads, never `/proc/self/stat`):
-///    `< 1_000` ticks (10 s CPU at 100 Hz; baseline ~4–15 ticks isolated ->
-///    > 65× margin, immune to both host preemption and sibling test threads).
+///    driver's own coordinator and worker threads and the Kiln front-end
+///    thread each parse calls back on, never `/proc/self/stat`): `< 1_000`
+///    ticks (10 s CPU at 100 Hz; 4 ticks measured over the 18 parses, so a
+///    250x margin, immune to both host preemption and sibling test threads).
+///    [`driver_cpu_backstop_counts_the_front_end_thread`] shows it sees the
+///    front-end thread (WP-235 FR2 MF-1).
 fn assert_driver_cost_budget(t: &DriverTotals) {
     eprintln!(
         "driver over M4-M1a cases: thread_cpu_ticks={:?}, parse_runs={}, extract_work={}, \
@@ -966,6 +969,28 @@ fn driver_runs_assigned_cases() {
             eprintln!("  - {c} (assigned to {pkgs:?})");
         }
     }
+}
+
+/// WP-235 FR2 MF-1 (re-check b's `zz_review-235b_thread` probe, inverted): the
+/// driver's CPU backstop sees the thread Kiln parses and calls back on. Kiln's
+/// `run_front_end` runs the parse and the callback (digest, extract, plan) on
+/// its own `kiln-front-end` thread, which exits before the worker reads its
+/// ticks; a backstop summing only the coordinator and the workers read about 2
+/// ticks whatever the parse cost. Here every callback burns `BURN` ticks of its
+/// own thread's CPU time, so the driver's total is at least `BURN` per parse,
+/// by construction and whatever the host's load (CPU time, not wall clock).
+#[test]
+fn driver_cpu_backstop_counts_the_front_end_thread() {
+    const BURN: u64 = 25;
+    let res = run_case_burning(&migrate_fixtures_dir().join("move-block-renamed"), BURN).unwrap();
+    assert!(res.parse_runs >= 2, "round 0 and round 1 both parse: {}", res.parse_runs);
+    let ticks = res.thread_cpu_ticks.expect("/proc/thread-self/stat is readable");
+    assert!(
+        ticks >= BURN * res.parse_runs,
+        "thread_cpu_ticks {ticks} misses the CPU burnt inside the parse callbacks \
+         ({BURN} ticks x {} parses): the front-end thread is not counted",
+        res.parse_runs
+    );
 }
 
 // ---------------------------------------------------------------------------

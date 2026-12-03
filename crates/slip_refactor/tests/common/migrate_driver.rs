@@ -170,6 +170,47 @@ fn thread_cpu_ticks() -> Option<u64> {
     Some(utime.saturating_add(stime))
 }
 
+/// The on-CPU ticks of the thread `parse_observer_with` ran its callback on,
+/// read at the end of the callback (WP-235 FR2 MF-1). Kiln's `run_front_end`
+/// parses and calls back on its own `kiln-front-end` thread
+/// (`FrontEndOptions::own_thread`, true by default): a new thread per run,
+/// which exits before the worker that called `parse_observer_with` reads its
+/// own ticks. So its whole total at the end of the callback is the parse's and
+/// the callback's CPU (digest, extract, plan), and no delta is needed. When the
+/// callback runs on the worker itself, the worker's own delta holds it: 0 here.
+fn front_end_ticks(worker: std::thread::ThreadId) -> Option<u64> {
+    if std::thread::current().id() == worker { Some(0) } else { thread_cpu_ticks() }
+}
+
+/// Splits [`front_end_ticks`] off the result of a `parse_observer_with` whose
+/// callback returns `(out, ticks)`. A parse that never called back gives 0:
+/// no reading of its front-end thread exists.
+#[allow(clippy::type_complexity, reason = "the shape `parse_observer_with` returns")]
+fn split_front_end_ticks<S, R, E>(
+    res: Result<(S, Option<(R, Option<u64>)>), E>,
+) -> (Option<u64>, Result<(S, Option<R>), E>) {
+    match res {
+        Ok((shard, Some((out, fe)))) => (fe, Ok((shard, Some(out)))),
+        Ok((shard, None)) => (Some(0), Ok((shard, None))),
+        Err(e) => (Some(0), Err(e)),
+    }
+}
+
+/// Burns `ticks` of this thread's on-CPU time; the seam of
+/// [`run_case_burning`]. It ends on CPU time spent, never on wall-clock time.
+fn burn_cpu(ticks: u64) {
+    if ticks == 0 {
+        return;
+    }
+    let Some(t0) = thread_cpu_ticks() else { return };
+    let mut x: u64 = 1;
+    while thread_cpu_ticks().is_some_and(|t| t < t0.saturating_add(ticks)) {
+        for i in 0..100_000u64 {
+            x = std::hint::black_box(x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(i));
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CaseResult {
     pub case: String,
@@ -184,8 +225,10 @@ pub struct CaseResult {
     pub rendered_refusals: BTreeSet<String>,
     pub expected_refusals: BTreeSet<String>,
     pub elapsed: Duration,
-    /// Per-thread on-CPU ticks summed across the coordinator thread and the
-    /// case's own spawned worker threads (`/proc/thread-self/stat`; WP-235 MF-3).
+    /// Per-thread on-CPU ticks summed across the coordinator thread, the
+    /// case's own spawned worker threads and the Kiln front-end thread each
+    /// parse runs its callback on (`/proc/thread-self/stat`; WP-235 MF-3, FR2
+    /// MF-1).
     pub thread_cpu_ticks: Option<u64>,
     /// Load-independent work counter summed across round-0 and round-1
     /// `extract_facts_from_digest` calls (WP-229).
@@ -233,17 +276,24 @@ impl CaseResult {
 
 /// Runs a `tests/transform/migrate/<case>` directory through the in-process driver.
 pub fn run_case(case_dir: &Path) -> Result<CaseResult, String> {
-    run_case_with(case_dir, false)
+    run_case_with(case_dir, false, 0)
+}
+
+/// [`run_case`] with `ticks` of on-CPU time burnt at the end of every
+/// `parse_observer_with` callback, on the thread Kiln runs it on (WP-235 FR2
+/// MF-1): the test that [`CaseResult::thread_cpu_ticks`] sees that thread.
+pub fn run_case_burning(case_dir: &Path, ticks: u64) -> Result<CaseResult, String> {
+    run_case_with(case_dir, false, ticks)
 }
 
 /// [`run_case`] with `stay <from>::*` appended to the case's policy: every unit
 /// under `--from` stays (WP-193 FR4, WD4: whether some stay set cures a refusal
 /// rendered `pin none`).
 pub fn run_case_staying_everything(case_dir: &Path) -> Result<CaseResult, String> {
-    run_case_with(case_dir, true)
+    run_case_with(case_dir, true, 0)
 }
 
-fn run_case_with(case_dir: &Path, stay_everything: bool) -> Result<CaseResult, String> {
+fn run_case_with(case_dir: &Path, stay_everything: bool, burn: u64) -> Result<CaseResult, String> {
     let t0 = Instant::now();
     let case_name = case_dir
         .file_name()
@@ -319,6 +369,7 @@ fn run_case_with(case_dir: &Path, stay_everything: bool) -> Result<CaseResult, S
         &expected_refusals,
         cdb_raw.as_deref(),
         t0,
+        burn,
     )
 }
 
@@ -421,10 +472,11 @@ pub fn run_inline_case_wraps(
             &exp_ref,
             Some(&cdb_json),
             t0,
+            0,
         );
     }
 
-    run_pipeline(name, &cfg, &policy, &pre_map, &expected_post, &exp_ref, None, t0)
+    run_pipeline(name, &cfg, &policy, &pre_map, &expected_post, &exp_ref, None, t0, 0)
 }
 
 // ---------------------------------------------------------------------------
@@ -510,6 +562,7 @@ fn run_pipeline(
     expected_refusals: &BTreeSet<String>,
     cdb_raw: Option<&str>,
     t0: Instant,
+    burn: u64,
 ) -> Result<CaseResult, String> {
     let file_pairs: Vec<(&str, &[u8])> =
         pre_files.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
@@ -569,39 +622,45 @@ fn run_pipeline(
             .stack_size(slip_digest::STACK_SIZE)
             .spawn(move || {
                 let wt0 = thread_cpu_ticks();
+                let worker = std::thread::current().id();
                 let mut opts = ParseOptions::default();
                 opts.pp_record = true;
                 opts.written = true;
                 let res = slip_kiln::parse_observer_with(&obs_c, Phase::Map, 0, opts, |unit| {
-                    let subject_path = |f: FileId| -> Vec<u8> {
-                        unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
-                    };
-                    let key_rule = rule_c.to_key_rule();
-                    let rules =
-                        RuleTable::new(vec![key_rule]).map_err(|e| format!("rule table: {e}"))?;
-                    let ro =
-                        slip_digest::ReadOnlyFiles::new(Some(&own_c), unit.sm(), &subject_path);
-                    let input = slip_digest::Input {
-                        ast: unit.ast(),
-                        sm: unit.sm(),
-                        subject_path: &subject_path,
-                        inclusions: unit.inclusions(),
-                    };
-                    let opts = digest_options(&rules, &ro);
-                    let digest_out = slip_digest::digest(&input, &opts);
-                    let obs_facts = extract_facts_from_digest(
-                        unit,
-                        &digest_out,
-                        &rule_c,
-                        &own_c,
-                        &subject_path,
-                    )?;
-                    let decl_positions =
-                        collect_first_decl_positions(unit, &subject_path, &root_pref);
-                    Ok::<_, String>((obs_facts, decl_positions))
+                    let out = (|| {
+                        let subject_path = |f: FileId| -> Vec<u8> {
+                            unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
+                        };
+                        let key_rule = rule_c.to_key_rule();
+                        let rules = RuleTable::new(vec![key_rule])
+                            .map_err(|e| format!("rule table: {e}"))?;
+                        let ro =
+                            slip_digest::ReadOnlyFiles::new(Some(&own_c), unit.sm(), &subject_path);
+                        let input = slip_digest::Input {
+                            ast: unit.ast(),
+                            sm: unit.sm(),
+                            subject_path: &subject_path,
+                            inclusions: unit.inclusions(),
+                        };
+                        let opts = digest_options(&rules, &ro);
+                        let digest_out = slip_digest::digest(&input, &opts);
+                        let obs_facts = extract_facts_from_digest(
+                            unit,
+                            &digest_out,
+                            &rule_c,
+                            &own_c,
+                            &subject_path,
+                        )?;
+                        let decl_positions =
+                            collect_first_decl_positions(unit, &subject_path, &root_pref);
+                        Ok::<_, String>((obs_facts, decl_positions))
+                    })();
+                    burn_cpu(burn);
+                    (out, front_end_ticks(worker))
                 });
+                let (fe, res) = split_front_end_ticks(res);
                 let dt = wt0.zip(thread_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
-                (dt, res)
+                (dt.zip(fe).map(|(a, b)| a.saturating_add(b)), res)
             })
             .map_err(|e| format!("spawn round 0: {e}"))?
             .join()
@@ -762,49 +821,55 @@ fn run_pipeline(
             .stack_size(slip_digest::STACK_SIZE)
             .spawn(move || {
                 let wt0 = thread_cpu_ticks();
+                let worker = std::thread::current().id();
                 let mut opts = ParseOptions::default();
                 opts.pp_record = true;
                 opts.written = true;
                 let res = slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
-                    let subject_path = |f: FileId| -> Vec<u8> {
-                        unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
-                    };
-                    let key_rule = rule_c.to_key_rule();
-                    let rules =
-                        RuleTable::new(vec![key_rule]).map_err(|e| format!("rule table: {e}"))?;
-                    let ro =
-                        slip_digest::ReadOnlyFiles::new(Some(&own_c), unit.sm(), &subject_path);
-                    let input = slip_digest::Input {
-                        ast: unit.ast(),
-                        sm: unit.sm(),
-                        subject_path: &subject_path,
-                        inclusions: unit.inclusions(),
-                    };
-                    let opts = digest_options(&rules, &ro);
-                    let digest_out = slip_digest::digest(&input, &opts);
-                    let obs_facts = extract_facts_from_digest(
-                        unit,
-                        &digest_out,
-                        &rule_c,
-                        &own_c,
-                        &subject_path,
-                    )?;
-                    let sites = Sites::new(unit, &own_c);
-                    let files_fn = |f: FileId| -> Option<FileRef> { sites.file_ref(f) };
-                    let plan = plan_unit(
-                        unit,
-                        &rule_c,
-                        &own_c,
-                        request_id,
-                        &basis_root,
-                        &parts_map,
-                        &files_fn,
-                        &subject_path,
-                    )?;
-                    Ok::<_, String>((obs_facts, plan))
+                    let out = (|| {
+                        let subject_path = |f: FileId| -> Vec<u8> {
+                            unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
+                        };
+                        let key_rule = rule_c.to_key_rule();
+                        let rules = RuleTable::new(vec![key_rule])
+                            .map_err(|e| format!("rule table: {e}"))?;
+                        let ro =
+                            slip_digest::ReadOnlyFiles::new(Some(&own_c), unit.sm(), &subject_path);
+                        let input = slip_digest::Input {
+                            ast: unit.ast(),
+                            sm: unit.sm(),
+                            subject_path: &subject_path,
+                            inclusions: unit.inclusions(),
+                        };
+                        let opts = digest_options(&rules, &ro);
+                        let digest_out = slip_digest::digest(&input, &opts);
+                        let obs_facts = extract_facts_from_digest(
+                            unit,
+                            &digest_out,
+                            &rule_c,
+                            &own_c,
+                            &subject_path,
+                        )?;
+                        let sites = Sites::new(unit, &own_c);
+                        let files_fn = |f: FileId| -> Option<FileRef> { sites.file_ref(f) };
+                        let plan = plan_unit(
+                            unit,
+                            &rule_c,
+                            &own_c,
+                            request_id,
+                            &basis_root,
+                            &parts_map,
+                            &files_fn,
+                            &subject_path,
+                        )?;
+                        Ok::<_, String>((obs_facts, plan))
+                    })();
+                    burn_cpu(burn);
+                    (out, front_end_ticks(worker))
                 });
+                let (fe, res) = split_front_end_ticks(res);
                 let dt = wt0.zip(thread_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
-                (dt, res)
+                (dt.zip(fe).map(|(a, b)| a.saturating_add(b)), res)
             })
             .map_err(|e| format!("spawn round 1: {e}"))?
             .join()
