@@ -246,6 +246,14 @@ fn cold_rows(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, chain: &[DeclId]) {
         decl_qualifier: _,
         // `out` (§5.7, Kiln WP-3732): token locations of `FriendForm::specs`.
         friend_spec_locs: _,
+        // `out` (§5.7, Kiln WP-4003): how a friend's name was
+        // looked up and what it bound; the friend declaration's chain and
+        // target are the facts (parity with the old pin).
+        friend_bindings: _,
+        // `out` (§5.7, Kiln WP-4003): the using-declarations along a
+        // dependent friend template-id's candidates, parallel to
+        // `FriendForm::found` (parity with the old pin).
+        friend_spec_using_candidates: _,
     } = &ast.decls.cold;
     let e = w.entity(d);
     // begin_loc: out.

@@ -1,0 +1,34 @@
+p2_pre ok
+p2_post_keep REJECTED
+p2_post_reroot ok
+p4_pre ok
+p4_post_keep REJECTED
+p4_post_reroot REJECTED
+p4_post_direct ok
+p5_pre ok
+p5_post_keep ok
+p5_post_reroot REJECTED
+p6_pre ok
+p6_post_keep REJECTED
+p6_post_reroot ok
+p7_pre ok
+p7_post ok
+p8_pre ok
+p8_post_keep REJECTED
+p8_post_direct ok
+p9_pre ok
+p9_post_keep REJECTED
+p9_post_direct ok
+p11_pre ok
+p11_post_reroot ok
+p12_pre ok
+p12_post_keep REJECTED
+p12_post_direct ok
+p10 [] SPELL=acme::f ok
+p10 [] SPELL=acme::v1::f ok
+p10 [-DUSE_V2] SPELL=acme::f ok
+p10 [-DUSE_V2] SPELL=acme::v1::f REJECTED
+p13 [] SPELL=acme::f ok
+p13 [] SPELL=legacy::f REJECTED
+p13 [-DUSE_V2] SPELL=acme::f REJECTED
+p13 [-DUSE_V2] SPELL=legacy::f ok
