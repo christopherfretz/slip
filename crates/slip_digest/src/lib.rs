@@ -493,6 +493,14 @@ pub struct Output {
     /// skipped `#include` would find. 0 under the empty table; recorded as
     /// counter `verify.ownership.predefine_skipped_includes`.
     pub predefine_skipped_includes: u64,
+    /// Guard and once skips (`SkippedGuard`, `SkippedOnce`) of read-only
+    /// files whose Kiln `Inclusion::provenance` has `CMDLINE` (a `-D`, `-U`
+    /// or forced include decided the skip), other than the row rule (2)
+    /// refused with (`spec/verify.md` §2.1 limit (iii); WP-247 fix round
+    /// 1). Counted, not refused: another build's flags may enter the file.
+    /// 0 under the empty table; recorded as counter
+    /// `verify.ownership.cmdline_once_guard_skips`.
+    pub cmdline_once_guard_skips: u64,
 }
 
 /// One read-only skipped conditional group hidden by a command-line `-D` or
