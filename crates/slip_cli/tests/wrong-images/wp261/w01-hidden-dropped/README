@@ -1,0 +1,4 @@
+Design 261 w01 (docs/design/notes/261-view-attributes.md §2.3): the owned opening's
+visibility("hidden") is dropped on the move. clang++-19 -std=c++20: both compile; mine, S::v and
+S's vtable and RTTI go HIDDEN -> DEFAULT. Rejected by the members' row `enclosing`, not by the
+namespace's unit (no finding on legacy).

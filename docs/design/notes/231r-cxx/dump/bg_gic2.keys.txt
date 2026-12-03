@@ -1,0 +1,12 @@
+spec-miss  2:77 spec=<deduction guide for D>@2:81
+head.h:2:26-2:30  base  'Base' -> Base@head.h:1:8 in=n::S@head.h:2:22
+2:74-2:75  nns  'U' -> U@2:47 in=D::D<T>@2:81
+2:77-2:78  type  'X' -> (dependent) q=2:74 in=D::D<T>@2:81
+2:58-2:64  template  'void_t' -> void_t@head.h:9:27 in=D::D<T>@2:81
+2:83-2:84  type  'T' -> T@2:17 in=(anonymous)@2:84
+2:86-2:87  type  'U' -> U@2:47 in=(anonymous)@2:87
+2:99-2:100  nns  'n' -> n@head.h:2:11 in=(anonymous)@2:103 routes=ord(::->n@head.h:2:11)
+2:102-2:103  type  'S' -> n::S@head.h:2:22 q=2:99 in=(anonymous)@2:103 routes=qual(n@head.h:2:11->n::S@head.h:2:22)
+3:1-3:2  template  'D' -> D@2:27 in=d@3:3
+3:8-3:9  nns  'n' -> n@head.h:2:11 in=d@3:3 routes=ord(::->n@head.h:2:11)
+3:11-3:12  type  'S' -> n::S@head.h:2:22 q=3:8 in=d@3:3 routes=qual(n@head.h:2:11->n::S@head.h:2:22)
