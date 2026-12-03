@@ -4123,3 +4123,193 @@ fn wp261_n2_q01w_cross_tu_wrong_post_rejected() {
     assert_verdict(&out, &report, "verified");
     assert!(groups(&report).is_empty(), "{out:?}");
 }
+
+/// WP-268 N-1 (review-probes/261 `p11-r5-type-visibility`): the read-only opening carries
+/// `__type_visibility__("default")` (libc++'s `namespace _LIBCPP_TYPE_VISIBILITY_DEFAULT std`
+/// shape), the owned opening nothing. Must verify; killed by mutant M6 (`TYPE_VISIBILITY`
+/// dropped from `OPENING_SCOPED`).
+#[test]
+fn wp261_r5_type_visibility_readonly_opening() {
+    let dep =
+        "namespace legacy __attribute__((__type_visibility__(\"default\"))) { int abs2(int); }\n";
+    let pre = "#include \"d.h\"\nnamespace legacy { int mine(); }\nusing namespace legacy;\n\
+               int u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
+                using namespace acme;\nint u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-p11-r5-tv", pre, post, Some(dep));
+}
+
+/// WP-268 N-1 (review-probes/261 `p12-tv-owned-kept`): `type_visibility("default")` on the
+/// moved owned opening, kept on the move, with a plain read-only opening. Must verify; killed
+/// by mutant M6 (`TYPE_VISIBILITY` dropped from `OPENING_SCOPED`).
+#[test]
+fn wp261_type_visibility_kept_on_move() {
+    let dep = "namespace legacy { int abs2(int); }\n";
+    let pre = "#include \"d.h\"\nnamespace legacy __attribute__((type_visibility(\"default\"))) \
+               { int mine(); }\nusing namespace legacy;\nint u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme __attribute__((type_visibility(\"default\"))) \
+                { int mine(); }\nusing namespace legacy;\nusing namespace acme;\n\
+                int u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-p12-tv-kept", pre, post, Some(dep));
+}
+
+/// WP-268 N-2 (review-probes/261 `p4-deprecated-reordered`, clang proof `cxx/e2.cpp`):
+/// namespace deprecation is digested as a set over openings, while clang++-19 warns from the
+/// latest opening before each use (0 warnings in pre, 1 in post). Plain compilation verifies
+/// (diagnostics only); see [`wp268_p4_deprecated_reordered_werror_not_parsed`] for the
+/// `-Werror=deprecated-declarations` fail-closed half of the pair.
+#[test]
+fn wp268_p4_deprecated_reordered_plain_verifies() {
+    let pre = "namespace [[deprecated(\"old\")]] legacy { int a() { return 1; } }\n\
+               namespace legacy { int b() { return 2; } }\n\
+               int u() { return legacy::b(); }\n";
+    let post = "namespace acme { int a() { return 1; } }\n\
+                namespace [[deprecated(\"old\")]] acme { int b() { return 2; } }\n\
+                int u() { return acme::b(); }\n";
+    wp261_verifies("wp268-p4-plain", pre, post, None);
+}
+
+/// WP-268 N-2 (review-probes/261 `p4-deprecated-reordered` with
+/// `-Werror=deprecated-declarations`): when the deprecation warning is promoted to an error,
+/// Kiln rejects the post-image and verify fails closed as `not_parsed`.
+#[test]
+fn wp268_p4_deprecated_reordered_werror_not_parsed() {
+    let pre = "namespace [[deprecated(\"old\")]] legacy { int a() { return 1; } }\n\
+               namespace legacy { int b() { return 2; } }\n\
+               int u() { return legacy::b(); }\n";
+    let post = "namespace acme { int a() { return 1; } }\n\
+                namespace [[deprecated(\"old\")]] acme { int b() { return 2; } }\n\
+                int u() { return acme::b(); }\n";
+    let (out, report) = wp261_run(
+        "wp268-p4-werror",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "-Werror=deprecated-declarations")],
+        "relocate legacy => :: acme",
+        None,
+    );
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(states(&report), [0, 0, 0, 1, 0, 0, 0], "{out:?}");
+    assert!(out.stderr.contains("slip: not_parsed: "), "{out:?}");
+}
+
+/// WP-268 N-2 (review-probes/261 `p5-unavailable-reordered`): `__attribute__((unavailable))`
+/// moved from the first opening to the second (latest before the use). Both clang++-19 and
+/// Kiln reject the post-image, so verify fails closed as `not_parsed`.
+#[test]
+fn wp268_p5_unavailable_reordered_not_parsed() {
+    let pre = "namespace legacy __attribute__((unavailable(\"old\"))) { int a() { return 1; } }\n\
+               namespace legacy { int b() { return 2; } }\n\
+               int u() { return legacy::b(); }\n";
+    let post = "namespace acme { int a() { return 1; } }\n\
+                namespace acme __attribute__((unavailable(\"old\"))) { int b() { return 2; } }\n\
+                int u() { return acme::b(); }\n";
+    let (out, report) = wp261_one("wp268-p5-unavail", pre, post, None);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(states(&report), [0, 0, 0, 1, 0, 0, 0], "{out:?}");
+    assert!(out.stderr.contains("slip: not_parsed: "), "{out:?}");
+}
+
+/// WP-268 variant probe: `p11` shape with `visibility("hidden")` on the read-only opening,
+/// owned opening plain. Must verify; killed by mutant M1.
+#[test]
+fn wp268_r5_readonly_opening_visibility_hidden() {
+    let dep = "namespace legacy __attribute__((visibility(\"hidden\"))) { int abs2(int); }\n";
+    let pre = "#include \"d.h\"\nnamespace legacy { int mine(); }\nusing namespace legacy;\n\
+               int u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
+                using namespace acme;\nint u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-v-p11-vis-hidden", pre, post, Some(dep));
+}
+
+/// WP-268 variant probe: `p11` shape with `type_visibility("hidden")` on the read-only
+/// opening, owned opening plain. Must verify; killed by mutant M6.
+#[test]
+fn wp268_r5_readonly_opening_type_visibility_hidden() {
+    let dep = "namespace legacy __attribute__((type_visibility(\"hidden\"))) { int abs2(int); }\n";
+    let pre = "#include \"d.h\"\nnamespace legacy { int mine(); }\nusing namespace legacy;\n\
+               int u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
+                using namespace acme;\nint u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-v-p11-tv-hidden", pre, post, Some(dep));
+}
+
+/// WP-268 variant probe: `p12` shape with `visibility("hidden")` kept on the moved opening
+/// and a plain read-only opening. Must verify; killed by mutant M1.
+#[test]
+fn wp268_visibility_hidden_kept_on_move_plain_dep() {
+    let dep = "namespace legacy { int abs2(int); }\n";
+    let pre = "#include \"d.h\"\nnamespace legacy __attribute__((visibility(\"hidden\"))) \
+               { int mine() { return 1; } }\nusing namespace legacy;\n\
+               int u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme __attribute__((visibility(\"hidden\"))) \
+                { int mine() { return 1; } }\nusing namespace legacy;\nusing namespace acme;\n\
+                int u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-v-p12-vis-hidden", pre, post, Some(dep));
+}
+
+/// WP-268 variant probe: `p12` shape with `type_visibility("hidden")` kept on the moved
+/// opening and a plain read-only opening. Must verify; killed by mutant M6.
+#[test]
+fn wp268_type_visibility_hidden_kept_on_move() {
+    let dep = "namespace legacy { int abs2(int); }\n";
+    let pre = "#include \"d.h\"\nnamespace legacy __attribute__((type_visibility(\"hidden\"))) \
+               { int mine(); }\nusing namespace legacy;\nint u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme __attribute__((type_visibility(\"hidden\"))) \
+                { int mine(); }\nusing namespace legacy;\nusing namespace acme;\n\
+                int u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-v-p12-tv-hidden", pre, post, Some(dep));
+}
+
+/// WP-268 variant probe: `p11` shape with `type_visibility("default")` expanded through a
+/// libc++-style macro on the read-only opening. Must verify; killed by mutant M6.
+#[test]
+fn wp268_r5_type_visibility_via_macro() {
+    let dep = "#define LIBCPP_TYPE_VIS __attribute__((__type_visibility__(\"default\")))\n\
+               namespace LIBCPP_TYPE_VIS legacy { int abs2(int); }\n";
+    let pre = "#include \"d.h\"\nnamespace legacy { int mine(); }\nusing namespace legacy;\n\
+               int u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
+                using namespace acme;\nint u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-v-p11-tv-macro", pre, post, Some(dep));
+}
+
+/// WP-268 variant probe: `p12` shape with `type_visibility("default")` expanded through a
+/// macro on the moved opening, kept on the move. Must verify; killed by mutant M6.
+#[test]
+fn wp268_type_visibility_kept_on_move_via_macro() {
+    let dep = "namespace legacy { int abs2(int); }\n";
+    let pre = "#include \"d.h\"\n\
+               #define TYPE_VIS __attribute__((type_visibility(\"default\")))\n\
+               namespace TYPE_VIS legacy { int mine(); }\nusing namespace legacy;\n\
+               int u() { return mine() + abs2(1); }\n";
+    let post = "#include \"d.h\"\n\
+                #define TYPE_VIS __attribute__((type_visibility(\"default\")))\n\
+                namespace TYPE_VIS acme { int mine(); }\nusing namespace legacy;\n\
+                using namespace acme;\nint u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-v-p12-tv-macro", pre, post, Some(dep));
+}
+
+/// WP-268 variant probe: `p11` (read-only opening) and `p12` (moved opening kept) shapes with
+/// `visibility("hidden")` expanded through a macro. Both must verify; killed by mutant M1.
+#[test]
+fn wp268_visibility_hidden_via_macro() {
+    let dep_p11 = "#define VIS_HIDDEN __attribute__((visibility(\"hidden\")))\n\
+                   namespace VIS_HIDDEN legacy { int abs2(int); }\n";
+    let pre_p11 = "#include \"d.h\"\nnamespace legacy { int mine(); }\nusing namespace legacy;\n\
+                   int u() { return mine() + abs2(1); }\n";
+    let post_p11 = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
+                    using namespace acme;\nint u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-v-p11-vis-hidden-macro", pre_p11, post_p11, Some(dep_p11));
+
+    let dep_p12 = "namespace legacy { int abs2(int); }\n";
+    let pre_p12 = "#include \"d.h\"\n\
+                   #define VIS_HIDDEN __attribute__((visibility(\"hidden\")))\n\
+                   namespace VIS_HIDDEN legacy { int mine() { return 1; } }\n\
+                   using namespace legacy;\nint u() { return mine() + abs2(1); }\n";
+    let post_p12 = "#include \"d.h\"\n\
+                    #define VIS_HIDDEN __attribute__((visibility(\"hidden\")))\n\
+                    namespace VIS_HIDDEN acme { int mine() { return 1; } }\n\
+                    using namespace legacy;\nusing namespace acme;\n\
+                    int u() { return mine() + abs2(1); }\n";
+    wp261_verifies("wp268-v-p12-vis-hidden-macro", pre_p12, post_p12, Some(dep_p12));
+}
