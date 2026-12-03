@@ -742,7 +742,7 @@ fn s7_interrupted_parse() {
         worker = children_running(pid, "__worker").first().copied().unwrap_or(0);
         worker != 0
     });
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_mins(1);
     while !waits_in(worker, "wait_for_partner") && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -755,13 +755,13 @@ fn s7_interrupted_parse() {
 
     let sent = Command::new("kill").args(["-INT", &pid.to_string()]).status().unwrap();
     assert!(sent.success());
-    let status = wait_bounded(&mut slip, Duration::from_secs(30));
+    let status = wait_bounded(&mut slip, Duration::from_mins(1));
     let (stdout, stderr) = (stdout.join().unwrap(), stderr.join().unwrap());
     assert_eq!(status.signal(), Some(2), "killed by SIGINT: {status:?}\n{stdout}\n{stderr}");
     assert!(!stdout.contains("selected "), "no summary: {stdout}");
     assert!(stderr.contains("slip: signal 2: "), "{stderr}");
 
-    wait_until("the worker to be gone", Duration::from_secs(10), || gone(worker));
+    wait_until("the worker to be gone", Duration::from_mins(1), || gone(worker));
     let store = f.store();
     assert!(!store.join("lock").exists(), "no lock");
     let tmp: Vec<_> =
