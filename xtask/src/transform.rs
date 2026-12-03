@@ -258,8 +258,11 @@ pub fn parse_clang_oracle(line: &str) -> Option<(&str, &str)> {
     Some((path, version))
 }
 
-/// The cargo target directory: `$CARGO_TARGET_DIR` (relative to `root`)
-/// if set and not empty, else `<root>/target`.
+/// The default base of the work directories: `$CARGO_TARGET_DIR`
+/// (relative to `root`) if set and not empty, else `<root>/target`. It
+/// names where scratch goes, never where cargo put an executable: the
+/// `slip` the runner builds is the one cargo reports ([`slip_from_cargo_messages`],
+/// `spec/landed/harness/WP-256.md`).
 pub fn target_dir(root: &Path) -> PathBuf {
     match std::env::var_os("CARGO_TARGET_DIR").filter(|d| !d.is_empty()) {
         Some(d) => root.join(d),
@@ -271,8 +274,7 @@ pub fn target_dir(root: &Path) -> PathBuf {
 /// `<test_root>/transform/<checkout>` when `test_root` (the value of
 /// `$SLIP_TEST_ROOT`) is given and not empty, `<checkout>` the last
 /// component of `root`; else `<target>/transform` ([`target_dir`]). A
-/// `test_root` that is not absolute is an error. The `slip` the runner
-/// builds stays the target directory's.
+/// `test_root` that is not absolute is an error.
 pub fn work_base(root: &Path, test_root: Option<&OsStr>) -> Result<PathBuf, String> {
     let Some(test_root) = test_root.filter(|v| !v.is_empty()) else {
         return Ok(target_dir(root).join("transform"));
@@ -705,16 +707,46 @@ fn one(
     (report, made.then_some(work))
 }
 
-/// `cargo build -p slip_cli` under the jobserver; the path of `slip`.
+/// The arguments of the build of `slip` (`spec/landed/harness/WP-256.md`).
+pub const BUILD_SLIP_ARGS: [&str; 4] =
+    ["build", "-p", "slip_cli", "--message-format=json-render-diagnostics"];
+
+/// The `slip` executable cargo reports in `stream`, the standard output of
+/// `cargo` [`BUILD_SLIP_ARGS`] (`spec/landed/harness/WP-256.md`): the
+/// `executable` of the one `compiler-artifact` message for a `bin` target
+/// named `slip`. The path is cargo's, never derived from the target
+/// directory. A malformed stream, a failed build, no such artifact or more
+/// than one is an error.
+pub fn slip_from_cargo_messages(stream: &str) -> Result<PathBuf, String> {
+    let parsed = crate::test_runner::parse_cargo_messages(stream)?;
+    let mut slips =
+        parsed.bin_exes.iter().filter(|((_, name), _)| name == "slip").map(|(_, exe)| exe);
+    match (slips.next(), slips.next()) {
+        (Some(exe), None) => Ok(exe.clone()),
+        (None, _) => Err("`cargo build -p slip_cli` reported no `slip` executable".into()),
+        (Some(_), Some(_)) => {
+            Err("`cargo build -p slip_cli` reported more than one `slip` executable".into())
+        }
+    }
+}
+
+/// `cargo build -p slip_cli` under the jobserver; the path of `slip` as
+/// cargo reports it ([`slip_from_cargo_messages`]), wherever the cargo
+/// configuration put the build.
 fn build_slip(root: &Path) -> Result<PathBuf, String> {
     let cargo = crate::ci::cargo();
-    let status = std::process::Command::new(&cargo)
-        .args(["build", "-p", "slip_cli"])
+    let shown = || format!("{} {}", cargo.to_string_lossy(), BUILD_SLIP_ARGS.join(" "));
+    let out = std::process::Command::new(&cargo)
+        .args(BUILD_SLIP_ARGS)
         .current_dir(root)
-        .status()
-        .map_err(|e| format!("cannot run `{} build -p slip_cli`: {e}", cargo.to_string_lossy()))?;
-    if !status.success() {
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .map_err(|e| format!("cannot run `{}`: {e}", shown()))?;
+    if !out.status.success() {
         return Err("`cargo build -p slip_cli` failed".into());
     }
-    Ok(target_dir(root).join("debug").join("slip"))
+    let stream = String::from_utf8(out.stdout)
+        .map_err(|_| format!("`{}`: standard output is not UTF-8", shown()))?;
+    slip_from_cargo_messages(&stream)
 }

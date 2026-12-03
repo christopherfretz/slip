@@ -40,8 +40,9 @@
 //! the first step that runs cargo, `ci` runs
 //! `cargo run --quiet --package xtask -- ci-env` in the gate environment with
 //! `CARGO_TARGET_<TRIPLE>_RUNNER` overridden for that one command to a
-//! pass-through executable (`/usr/bin/env --`) so no configured target runner
-//! alters the environment, and fails with `ci: FAILED (cargo-env)` if the
+//! pass-through that parses no arguments (this `xtask`, `ci-env-exec`:
+//! [`ci_env_passthrough_runner`], [`crate::ci_env_exec`]) so no configured target runner alters the
+//! environment, and fails with `ci: FAILED (cargo-env)` if the
 //! probe exits non-zero, produces malformed/empty output, or cargo injects any
 //! variable outside [`CARGO_ENV_EXEMPT_EXACT`] / [`CARGO_ENV_EXEMPT_PREFIXES`]
 //! (with `PATH` allowing only rustup's leading `$CARGO_HOME/bin` or
@@ -317,7 +318,13 @@ pub struct StepEnv {
     pub dropped_slip_kiln_vars: Vec<String>,
     /// Skip reason substrings forbidden via [`REQUIRE_NO_SKIPS_ENV`].
     pub require_no_skips: Vec<String>,
+    /// The `xtask` executable whose `ci-env-exec` command is the entry
+    /// probe's target runner ([`ci_env_passthrough_runner`]); `ci`'s own
+    /// executable in [`main`], `None` in tests that drive [`run`] with a
+    /// fake `xtask`.
+    pub probe_runner: Option<PathBuf>,
 }
+
 
 /// Parses [`REQUIRE_NO_SKIPS_ENV`] (`;`- or newline-separated reason substrings).
 pub fn parse_require_no_skips_env(raw: Option<&str>) -> Vec<String> {
@@ -383,6 +390,7 @@ impl StepEnv {
             gate_env,
             dropped_slip_kiln_vars: dropped.into_iter().collect(),
             require_no_skips,
+            probe_runner: None,
         }
     }
 
@@ -1789,6 +1797,13 @@ fn run_step(
     }
 }
 
+/// Prints `error: <e>` and fails the step.
+fn step_error(out: &mut dyn Write, e: &str) -> StepOutcome {
+    let _ = writeln!(out, "error: {e}");
+    let _ = out.flush();
+    StepOutcome::failed()
+}
+
 /// Builds the test binaries with `cargo test --no-run --message-format=json-render-diagnostics`,
 /// verifies them against `cargo metadata`, runs the collected executables
 /// concurrently, writes `<target>/slip-ci-times.json`, and runs doc tests via
@@ -1810,20 +1825,12 @@ fn run_test_step(
 
     let parsed = match test_runner::parse_cargo_messages(&json_stdout) {
         Ok(p) => p,
-        Err(e) => {
-            let _ = writeln!(out, "error: {e}");
-            let _ = out.flush();
-            return StepOutcome::failed();
-        }
+        Err(e) => return step_error(out, &e),
     };
 
     let meta = match query_metadata(cargo, root, env) {
         Ok(m) => m,
-        Err(e) => {
-            let _ = writeln!(out, "error: {e}");
-            let _ = out.flush();
-            return StepOutcome::failed();
-        }
+        Err(e) => return step_error(out, &e),
     };
 
     let target_dir = meta
@@ -1833,7 +1840,10 @@ fn run_test_step(
         .unwrap_or_else(|| root.join("target"));
     let times_path = target_dir.join(test_runner::TIMES_FILE);
 
-    let mut specs = test_runner::build_specs(&parsed, &meta, cargo, root);
+    let mut specs = match test_runner::build_specs(&parsed, &meta, cargo, root) {
+        Ok(s) => s,
+        Err(e) => return step_error(out, &e),
+    };
     for spec in &mut specs {
         spec.args.push(OsString::from("--show-output"));
         spec.env.push((OsString::from(REQUIRE_ALL), OsString::from("1")));
@@ -2160,11 +2170,30 @@ pub fn find_cargo_env_injections(
     injected
 }
 
-/// Pass-through executable that cannot alter the child environment, used to
-/// override `CARGO_TARGET_<TRIPLE>_RUNNER` for the `ci-env` probe command only
-/// so configured target runners (such as bash wrappers) neither add `PWD`/
-/// `SHLVL` nor strip `[env]` injections (`spec/harness.md` §2, WP-246 FR3 H1).
-fn ci_env_passthrough_runner(path_env: Option<&OsStr>) -> OsString {
+/// The hidden command that is the entry probe's target runner
+/// (`spec/harness.md` §2, WP-256 N-a).
+pub const CI_ENV_EXEC: &str = "ci-env-exec";
+
+/// The target runner of the `ci-env` entry probe, as the value of
+/// `CARGO_TARGET_<TRIPLE>_RUNNER` (cargo splits it at whitespace): a
+/// pass-through that neither alters the environment nor parses the
+/// arguments cargo gives it, so configured target runners (such as bash
+/// wrappers) neither add `PWD`/`SHLVL` nor strip `[env]` injections
+/// (WP-246 FR3 H1).
+///
+/// It is `<xtask> ci-env-exec` ([`crate::ci_env_exec::main`]) when `xtask` is given and its
+/// path is UTF-8 without whitespace. `env` is not used then because it reads
+/// every leading `NAME=VALUE` operand as an assignment, so a target directory
+/// holding `=` turned the probed binary's path into one (WP-256 N-a). Without
+/// a usable `xtask` it is `/usr/bin/env --` (or `/bin/env`, or `env` on
+/// `PATH`), which works unless that path holds `=`.
+pub fn ci_env_passthrough_runner(xtask: Option<&Path>, path_env: Option<&OsStr>) -> OsString {
+    if let Some(s) = xtask.and_then(Path::to_str)
+        && !s.is_empty()
+        && !s.chars().any(char::is_whitespace)
+    {
+        return OsString::from(format!("{s} {CI_ENV_EXEC}"));
+    }
     for candidate in ["/usr/bin/env", "/bin/env"] {
         if test_runner::is_executable_file(Path::new(candidate)) {
             return OsString::from(format!("{candidate} --"));
@@ -2183,7 +2212,8 @@ fn ci_env_passthrough_runner(path_env: Option<&OsStr>) -> OsString {
 /// `CARGO_TARGET_<TRIPLE>_RUNNER` (and any existing `CARGO_TARGET_*_RUNNER`)
 /// overridden to [`ci_env_passthrough_runner`] for that single command.
 fn ci_env_probe_env(env: &StepEnv) -> Vec<(OsString, OsString)> {
-    let passthrough = ci_env_passthrough_runner(env.lookup_env("PATH").as_deref());
+    let passthrough =
+        ci_env_passthrough_runner(env.probe_runner.as_deref(), env.lookup_env("PATH").as_deref());
     let mut probe_env: Vec<(OsString, OsString)> = env
         .gate_env
         .iter()
@@ -2570,9 +2600,10 @@ pub fn main(root: &Path, args: &[String]) -> ExitCode {
             return signals::finish(ExitCode::from(2));
         }
     };
-    let env = StepEnv::from_process();
+    let mut env = StepEnv::from_process();
     let cargo = env.cargo();
     let xtask = std::env::current_exe().unwrap_or_default();
+    env.probe_runner = Some(xtask.clone()).filter(|x| !x.as_os_str().is_empty());
     let mut stdout = std::io::stdout();
     let code = if run(&opts, root, &cargo, &xtask, &env, &mut stdout) {
         ExitCode::SUCCESS
