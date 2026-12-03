@@ -1,0 +1,3 @@
+changed S
+added S::<friend h(type-parameter-0-0)>
+removed S::<friend h(type-parameter-0-0)>

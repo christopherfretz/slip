@@ -633,6 +633,34 @@ that holds its holder (for a declarator group's shared entry, each
 declaration's); one the translation unit holds, or a declaration no
 unit holds (a parameter of a function type), belongs to `<order>`.
 
+**A friend-form row** (WP-238, FD-1, design 232r §2.3 & §6.4). A resolved
+friend-form row (`FriendTarget::Decl`, not `DEPENDENT`) has already selected
+its target entity: it reads its written `qualifier` and template `args` into
+the unit's own-spelling list (and does not write `found` — any arrival that
+changes the winner changes the target, while a losing candidate has no effect),
+and for `FriendFormKind::Class` writes its own heads in key form. An unresolved
+or per-specialisation friend-form row is written by what it names: its kind,
+`EVERY_SPEC`, `DEPENDENT`, its `entity` and sorted `found` set by referent, its
+template `args` as written, its own heads, its trailing requires-clause, and
+its qualifier — dropping a pure-namespace or `::` qualifier (leaving only type,
+dependent-identifier, or splice components) **for `FriendFormKind::Specialization`
+rows only** (which always carry a non-empty `found` set, so `friend int g<>(C);`
+and `friend int ::n::g<>(C);` are equal exactly when they find the same
+templates and name the same one). For every other `FriendFormKind` (such as
+dependent `Function` and function-template rows), clang binds each
+specialisation by qualified lookup in the named namespace, so the canonical
+qualifier is the referent and is written. `operands::friend_form` scans the
+qualifier's type components only for `Specialization` rows and scans the
+qualifier for all other non-`Class` rows. **Known over-refusal (two-view
+unresolved `Specialization` loser, WP-238 re-check b SF2):** an unresolved
+`Specialization` row inside a class template compares its `found` set by
+referent, so a two-view migration where a staying old-root dependency retains
+a losing candidate (e.g. a `requires false` overload) still rejects the
+template even though the candidate never wins
+(`verify_wrong_images::wp238_fr1_two_view_dep_loser_tmpl_overrefuse`; resolved
+non-template friends do not write `found` and verify,
+`wp238_fr1_two_view_dep_loser_right`).
+
 **A friend class template's own head** (WP-126 fix round 3, WP-211). An entry
 written in the template-head of a friend that names a class template of
 no class is the friend's unit's, on both spellings of the friend. An
@@ -3036,6 +3064,16 @@ unnamed-namespace `extern "C"`, friend-in-`extern "C"`-class, block-scope
 `__attribute__((internal_linkage))` declarations to match clang 19's linkage.
 `scheme` stays `3` for the same reason: no scheme-3 baseline has ever been
 recorded since WP-050, so no recorded pre-image can collide across the change.
+
+WP-238 (FD-1, design 232r §2.3 & §6.4) writes a friend-form row by referent
+(`own_spelling::friend_name` and `write_unresolved_friend_form`): an unresolved
+`FriendFormKind::Specialization` row writes only the type components of its
+qualifier (not whether a qualifier is written, its namespace components, or
+`GLOBAL`), while every other unresolved `FriendFormKind` writes its canonical
+qualifier; a resolved row reads `qualifier` and `args` into own-spelling and
+does not write `found` (design 232r §2.3: target selection already happened);
+and `operands::friend_form` gates pure-namespace qualifier skipping to
+`Specialization` rows. `scheme` stays `3` for the same reason.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.

@@ -1,0 +1,4 @@
+review-238b Q2c (two-view): legacy is two-view; a dependency keeps legacy::h(long), another
+dependency already uses the new root (acme::h(long)), and the owned legacy::h(double) moves.
+Pre: S<long> befriends the dependency's legacy::h(long), S<double> the owned h(double).
+Post ::acme::h(T): S<long> befriends acme::h(long) instead. No right image exists.

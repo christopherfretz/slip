@@ -1,0 +1,3 @@
+changed legacy::S
+added legacy::S::<friend acme::h(type-parameter-0-0)>
+removed legacy::S::<friend legacy::h(type-parameter-0-0)>
