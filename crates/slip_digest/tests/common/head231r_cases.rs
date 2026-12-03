@@ -177,7 +177,8 @@ pub const ALIAS_CTAD: &[Case<'static>] = &[
 /// §10 item 3's site variants (the round's own, `fr1/`): alias CTAD at
 /// each placeholder site. Not Verified; `<order>` carries
 /// `kiln/alias-ctad-deducibility`. `g1_uninstantiated` is the one site
-/// with no synthesized guide (the pattern deduces nothing).
+/// with no synthesized guide (the pattern deduces nothing). The
+/// `g1_macro_*` sites (re-check c MF1) make the placeholder in a macro.
 pub const ALIAS_CTAD_SITES: &[Case<'static>] = &[
     Case::new(
         "g1_new",
@@ -254,6 +255,21 @@ pub const ALIAS_CTAD_SITES: &[Case<'static>] = &[
             "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\nGA3 g{n::S{}};\n",
         )
     },
+    // WP-231 re-check c MF1: the placeholder made by a macro, the whole
+    // declaration (a16) or the alias's name (a17). They kill mutant MW
+    // (G1 only on a placeholder written outside a macro).
+    Case::new(
+        "g1_macro_whole",
+        "fr1/g1_macro_whole.cpp",
+        KilnAccepts(KR_C),
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\n#define MK(A) A g{n::S{}};\nMK(GA3)\n",
+    ),
+    Case::new(
+        "g1_macro_name",
+        "fr1/g1_macro_name.cpp",
+        KilnAccepts(KR_C),
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\n#define GA GA3\nGA g{n::S{}};\n",
+    ),
     Case::new(
         "g1_uninstantiated",
         "fr1/g1_uninstantiated.cpp",
