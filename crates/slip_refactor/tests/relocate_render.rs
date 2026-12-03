@@ -11857,3 +11857,7 @@ fn own_g_rebuilt_root_kitchen_sink_verify() {
     assert!(r.stays("legacy::kf()"), "{}", r.summary());
     assert!(!r.stays("legacy::mv()"), "{}", r.summary());
 }
+
+/// Review-254c probes (local, not for merge).
+#[path = "zz_review254c/prev.rs"]
+mod zz_review254c_prev;
