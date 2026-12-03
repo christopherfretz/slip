@@ -1,0 +1,2 @@
+Control of w04 (design 261 t04): the moved part's first opening carries the tag.
+clang++-19: _ZN6legacy2v14mineEv -> _ZN4acme2v14mineEv.

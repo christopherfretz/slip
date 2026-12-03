@@ -1,0 +1,2 @@
+Design 261 w05: the moved opening loses [[deprecated("old")]] which the dependency's
+opening has too. clang++-19: one -Wdeprecated-declarations warning fewer (1 -> 0).

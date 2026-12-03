@@ -1,0 +1,2 @@
+Design 261 w06 (V1): the moved part of an inline namespace is reopened plain.
+clang++-19: u() binds mine(long) instead of v1::mine(int) (_ZN6legacy2v14mineEi -> _ZN4acme4mineEl).

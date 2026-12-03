@@ -1,0 +1,18 @@
+finding changed legacy::C
+finding changed legacy::E
+finding changed legacy::TC
+finding changed legacy::TC<char>
+finding changed legacy::def()
+finding changed legacy::evar
+finding changed legacy::ft<long>(long)
+finding changed legacy::ivar
+finding changed legacy::lam
+finding changed legacy::plain()
+finding changed legacy::und()
+finding changed legacy::uses()
+finding changed legacy::var
+finding changed template <class> type-parameter-0-0 legacy::ft(type-parameter-0-0)
+finding derived_changed legacy::TC<int>
+finding derived_changed legacy::ft<int>(int)
+no finding changed legacy
+findings 16
