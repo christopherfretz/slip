@@ -47,6 +47,8 @@ nttp_type_var                    c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-
 nttp_type_member_tmpl            c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
 nttp_type_concept                c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
 noexcept_fn                      c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+k7_partial_class                 c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
+k7_partial_var                   c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=KilnAccepts
 dc_nttp_default_raw              c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
 redecl_fn_head_raw               c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
 ne5                              c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects

@@ -17,8 +17,8 @@
 mod cases;
 
 use cases::{
-    ALIAS_CONTROLS, ALIAS_CTAD, ALIAS_CTAD_SITES, Case, FRAMES, HEAD, K7, K7_CONTROLS, MISSES,
-    Nope, PARTIAL,
+    ALIAS_CONTROLS, ALIAS_CTAD, ALIAS_CTAD_SITES, Case, FRAMES, HEAD, K7, K7_CONTROLS,
+    K7_PARTIAL, MISSES, Nope, PARTIAL,
 };
 use slip_kiln::snippet::{Extra, Snippet, parse_with};
 
@@ -41,7 +41,8 @@ fn twin(c: &Case<'_>) -> (u32, String) {
 
 /// Every fixture's twin: Kiln rejects where clang does, except the
 /// divergences each case names (`KilnAccepts`: Kiln WP-4189 for alias
-/// CTAD, WP-4191 for K7).
+/// CTAD, WP-4191 for K7, WP-4210 for K7 in a partial specialisation's
+/// head).
 #[test]
 fn every_fixture_twin_matches_clang_or_names_its_request() {
     let all = MISSES
@@ -51,6 +52,7 @@ fn every_fixture_twin_matches_clang_or_names_its_request() {
         .chain(ALIAS_CONTROLS)
         .chain(K7)
         .chain(K7_CONTROLS)
+        .chain(K7_PARTIAL)
         .chain(PARTIAL)
         .chain(FRAMES);
     let mut wrong = Vec::new();
@@ -82,6 +84,7 @@ fn every_fixture_parses() {
         .chain(ALIAS_CONTROLS)
         .chain(K7)
         .chain(K7_CONTROLS)
+        .chain(K7_PARTIAL)
         .chain(PARTIAL)
         .chain(FRAMES);
     for c in all {

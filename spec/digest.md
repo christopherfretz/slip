@@ -845,10 +845,13 @@ cases not covered are named limits:
   `head_coverage::lset_swap_pin_verifies_until_alias_keys`.
 - An instantiation-dependent construct that is not dependent (CWG 1558:
   `void_t<typename T::X>` as a non-type parameter's type, in a
-  `noexcept` operand, in a constructor template's `explicit`) is never
+  `noexcept` operand, in a constructor template's `explicit`, in a
+  partial specialisation's head) is never
   substituted by Kiln, so no row and no miss exists for it, and an image
-  that changes what it names verifies (ledger row 100, Kiln WP-4191).
-  Pinned by `head_coverage::k7_pins_verify_until_kiln_wp4191`.
+  that changes what it names verifies (ledger row 100, Kiln WP-4191;
+  partial heads WP-4210). Pinned by
+  `head_coverage::k7_pins_verify_until_kiln_wp4191` and
+  `k7_partial_pins_verify_until_kiln_wp4210`.
 
 **Trust boundary.** These records prove that every substitution Kiln
 performed is compared. They do not prove that Kiln performed every

@@ -60,6 +60,11 @@ pub const KR_C: &str = "Kiln WP-4189 (KR-C): alias-CTAD deducibility never subst
 /// Kiln WP-4191 (design 231r KR-D, K7): CWG 1558 shapes not substituted.
 pub const KR_D: &str = "Kiln WP-4191 (KR-D, K7): instantiation-dependent non-dependent construct";
 
+/// Kiln WP-4210: a partial specialisation's NTTP of type
+/// `void_t<typename T::Nope> *` does not fail its match (K7 in partial
+/// heads, which WP-4191 does not cover).
+pub const KR_4210: &str = "Kiln WP-4210: K7 in a partial specialisation's head";
+
 use Nope::{Accepts, KilnAccepts, Rejects};
 
 const MX_CD: &str =
@@ -147,6 +152,17 @@ pub const K7: &[Case<'static>] = &[
     Case::new("nttp_type_member_tmpl", "fr1/nttp_type_member_tmpl.cpp", KilnAccepts(KR_D), "struct H { template <class T, void_t<typename T::X> *P = nullptr> int g(T) { return 0; } };\nint u = H{}.g(n::S{});\n"),
     Case::new("nttp_type_concept", "fr1/nttp_type_concept.cpp", KilnAccepts(KR_D), "template <class T, void_t<typename T::X> *P = nullptr> concept C = true;\nstatic_assert(C<n::S>);\n"),
     Case::new("noexcept_fn", "fr1/noexcept_fn.cpp", KilnAccepts(KR_D), "template <class T> int f(T) noexcept(sizeof(void_t<typename T::X> *) > 0) { return 0; }\nint u = f(n::S{});\n"),
+];
+
+/// §10 item 4, the coordinator's addition (Kiln WP-4210): K7 in a
+/// partial specialisation's head, a class and a variable template. The
+/// partial matches in both images and binds `T::X`; Kiln never
+/// substitutes the NTTP's type. Expected-wrong pins (ledger row 100). The
+/// Nope twin: clang selects the primary (no `v`; the assertion fails),
+/// Kiln the partial.
+pub const K7_PARTIAL: &[Case<'static>] = &[
+    Case::new("k7_partial_class", "fr1/k7_partial_class.cpp", KilnAccepts(KR_4210), "template <class T, class Q, void *P> struct W {};\ntemplate <class T, void_t<typename T::X> *P> struct W<T, int, P> { static constexpr int v = 1; };\nint u = W<n::S, int, nullptr>::v;\n"),
+    Case::new("k7_partial_var", "fr1/k7_partial_var.cpp", KilnAccepts(KR_4210), "template <class T, class Q, void *P> constexpr int vw = 0;\ntemplate <class T, void_t<typename T::X> *P> constexpr int vw<T, int, P> = 1;\nstatic_assert(vw<n::S, int, nullptr> == 1);\n"),
 ];
 
 /// §10 item 4's raw-spelling controls: Mismatch by row.

@@ -27,7 +27,7 @@ mod head231r;
 
 use cases::{
     ALIAS_CONTROLS, ALIAS_CTAD as ALIAS_CTAD_CASES, ALIAS_CTAD_SITES, Case, FRAMES, K7,
-    K7_CONTROLS, MISSES, PARTIAL, SWAP_H, SWAP_POST, SWAP_PRE, written_times,
+    K7_CONTROLS, K7_PARTIAL, MISSES, PARTIAL, SWAP_H, SWAP_POST, SWAP_PRE, written_times,
 };
 use head231r::{ALIAS_CTAD, ORDER_OPERANDS, Pair, SPEC_MISS, compare, order_traced, pair, run};
 use slip_digest::digest;
@@ -37,6 +37,9 @@ use slip_model::verdict::VerdictKind;
 /// Ledger row of K7 (`docs/requests/kiln-workarounds.md`), removed by the
 /// pin move that brings Kiln WP-4191 (KR-D).
 const K7_ROW: &str = "ledger row 100 (K7, Kiln WP-4191)";
+/// The same row for K7 in a partial specialisation's head, removed by the
+/// pin move that brings Kiln WP-4210.
+const K7_PARTIAL_ROW: &str = "ledger row 100 (K7 in partial heads, Kiln WP-4210)";
 /// The named limit of `spec/digest.md` §2.4 that item 5 pins.
 const PARTIAL_LIMIT: &str =
     "limit partial-match-outcome-only (closed by WP-153 stage a, WP-267)";
@@ -180,6 +183,7 @@ fn g1_guide_implies_placeholder() {
         .chain(ALIAS_CONTROLS)
         .chain(K7)
         .chain(K7_CONTROLS)
+        .chain(K7_PARTIAL)
         .chain(PARTIAL)
         .chain(FRAMES);
     for c in all {
@@ -202,6 +206,25 @@ fn k7_pins_verify_until_kiln_wp4191() {
             (p.verdict, p.facts.x_rows, p.facts.misses),
             (VerdictKind::Verified, 0, 0),
             "{}: {K7_ROW} changed: flip this pin: {p:#?}",
+            c.name
+        );
+    }
+}
+
+/// The coordinator's addition to item 4: K7 in a partial
+/// specialisation's head (a class and a variable template). Kiln never
+/// substitutes the NTTP's type, so the partial matches whatever `T::X`
+/// names and nothing records it: the wrong image verifies. When Kiln
+/// WP-4210 lands, this fails: flip each to "not Verified" (the twins flip
+/// in `slip_kiln --test nope_twins`) and drop WP-4210 from the row.
+#[test]
+fn k7_partial_pins_verify_until_kiln_wp4210() {
+    for c in K7_PARTIAL {
+        let p = pair(c);
+        assert_eq!(
+            (p.verdict, p.facts.x_rows, p.facts.misses),
+            (VerdictKind::Verified, 0, 0),
+            "{}: {K7_PARTIAL_ROW} changed: flip this pin: {p:#?}",
             c.name
         );
     }
@@ -338,7 +361,7 @@ fn c4_written_several_times() {
     assert!(wrong.is_empty(), "a wrong image verifies: {wrong:#?}");
     assert!(tried >= 100, "the generator met the fixtures: {tried}");
     let mut wrong = Vec::new();
-    for c in K7.iter().chain(PARTIAL) {
+    for c in K7.iter().chain(K7_PARTIAL).chain(PARTIAL) {
         for (n, mx) in [(2, false), (3, false), (2, true), (3, true)] {
             let Some(body) = written_times(c.body, n, mx) else { continue };
             let p = pair(&Case { body: &body, ..*c });
