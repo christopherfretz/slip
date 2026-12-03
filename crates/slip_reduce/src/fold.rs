@@ -170,6 +170,22 @@ pub trait FoldRule {
 // ---------------------------------------------------------------------------
 // Options, errors and output
 
+/// Whether the plan writes wraps around stayer runs (design 195-Ka §2.2, rule H-F).
+///
+/// There is no default: every caller says which. Production passes [`Wraps::Unwired`]
+/// until WP-194 (K6a) emits wraps in the map, which then passes [`Wraps::Wired`]. Rule
+/// H-F is the same in both; the mode only says whether a stayer run counts as covering
+/// its stayers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wraps {
+    /// No wrap is written: no stayer of a renamed root is covered, so every `Mixed` root
+    /// refuses `stay_not_honoured`.
+    Unwired,
+    /// The map wraps every stayer run of the basis: a stayer inside a run of its own
+    /// opening, which is not refused, is covered.
+    Wired,
+}
+
 /// Inputs to [`fold`].
 pub struct FoldOptions {
     /// The migration rule (`--from`, `--to`).
@@ -187,6 +203,9 @@ pub struct FoldOptions {
     /// the fold fails `MissingReading` (`spec/migrate.md` §4.3). A missing reading
     /// would otherwise read as "did not read the file".
     pub ownership: Ownership,
+    /// Whether stayer runs are wrapped (rule H-F, `spec/migrate.md` §4.4; WP-252). No
+    /// default: production passes [`Wraps::Unwired`].
+    pub wraps: Wraps,
 }
 
 impl fmt::Debug for FoldOptions {
@@ -199,14 +218,15 @@ impl fmt::Debug for FoldOptions {
             .field("rules", &names)
             .field("max_fixed_point_steps", &self.max_fixed_point_steps)
             .field("ownership", &self.ownership)
+            .field("wraps", &self.wraps)
             .finish()
     }
 }
 
 impl FoldOptions {
-    /// Creates options for the run's `rule` and `ownership`, with no policy, no
-    /// pins and the default built-in rules ([`S4Adl`]).
-    pub fn new(rule: MigrateRule, ownership: Ownership) -> Self {
+    /// Creates options for the run's `rule`, `ownership` and `wraps` mode, with no
+    /// policy, no pins and the default built-in rules ([`S4Adl`]).
+    pub fn new(rule: MigrateRule, ownership: Ownership, wraps: Wraps) -> Self {
         FoldOptions {
             rule,
             policy: Policy::empty(),
@@ -214,6 +234,7 @@ impl FoldOptions {
             rules: vec![Box::new(S4Adl::new())],
             max_fixed_point_steps: DEFAULT_MAX_FIXED_POINT_STEPS,
             ownership,
+            wraps,
         }
     }
 }
@@ -556,8 +577,11 @@ pub struct FoldOutput {
     /// them (SF-1).
     pub provisional_collisions: Vec<ContentKeyCollision>,
     /// WP-193 K2: `m4.fold.unaccounted` (blocks some reading lexes and records no
-    /// opening at, or whose readings disagree on the name token) and
-    /// `m4.fold.opaque_reading` (blocks in a file with an opaque reading).
+    /// opening at, or whose readings disagree on the name token),
+    /// `m4.fold.opaque_reading` (blocks in a file with an opaque reading) and
+    /// `m4.fold.macro_name`; WP-252: `m4.fold.stay_not_honoured` (root openings refused
+    /// by rule H-F) and `m4.fold.mixed_roots` (root openings whose disposition is
+    /// `Mixed`; under `Wraps::Unwired` the two are equal).
     pub counters: Vec<Counter>,
 }
 
@@ -666,35 +690,11 @@ struct BlockAcc {
     unkeyed: BTreeSet<UnkeyedUnit>,
     /// WP-232: keyed unnamed/content-keyed units written at member level, across observers.
     unnamed: BTreeSet<UnnamedUnit>,
-    /// Some reading flags a skipped group at member level without its span (a
-    /// `skipped_group` barrier), so no other reading can be shown to have read it.
-    unspanned_skip: bool,
     /// Distinct `(namespace_path, in_included_root)` views observed across all blobs (WA2).
     views: BTreeSet<(Vec<Vec<u8>>, bool)>,
     /// SF-F1 (FR6): readings disagree on the bounds of the opening at this offset (a
     /// close brace at different places by configuration); the bounds are their union.
     bounds_conflict: bool,
-}
-
-impl BlockAcc {
-    /// A skipped group at member level that no reading read (§4.4; WP-193 FR4,
-    /// OPEN-2): one reading's `skipped_group` barrier within which no reading has a
-    /// member unit, keyed or not, or a group flagged without its span. A unit of
-    /// another reading inside the span means that reading took the group and read
-    /// its text (its own skipped groups inside are barriers of their own, checked
-    /// the same way), so no configuration the run does not see can hide a mover
-    /// there (`09` §5.2).
-    fn has_unread_skipped_group(&self) -> bool {
-        let read = |lo: u64, hi: u64| {
-            self.members.iter().any(|m| lo <= m.lo && m.hi <= hi)
-                || self.unkeyed.iter().any(|u| lo <= u.lo && u.hi <= hi)
-        };
-        self.unspanned_skip
-            || self
-                .barriers
-                .iter()
-                .any(|b| b.kind == BarrierKind::SkippedGroup && !read(b.lo, b.hi))
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1298,7 +1298,6 @@ fn fold_from_summary(
                             barriers: BTreeSet::new(),
                             unkeyed: BTreeSet::new(),
                             unnamed: BTreeSet::new(),
-                            unspanned_skip: false,
                             views: BTreeSet::new(),
                             bounds_conflict: false,
                         });
@@ -1317,9 +1316,6 @@ fn fold_from_summary(
                         for m in &op.members {
                             all_member_units.insert(m.key);
                         }
-                        // OPEN-2 (WP-193 FR4): a skipped group without its span.
-                        acc.unspanned_skip |= op.has_skipped_group
-                            && !op.barriers.iter().any(|b| b.kind == BarrierKind::SkippedGroup);
                         acc.members.extend(op.members);
                         acc.barriers.extend(op.barriers);
                         acc.unkeyed.extend(op.unkeyed);
@@ -1808,6 +1804,8 @@ fn fold_from_summary(
     let mut unaccounted_blocks: u64 = 0;
     let mut opaque_blocks: u64 = 0;
     let mut macro_name_blocks: u64 = 0;
+    let mut stay_not_honoured_roots: u64 = 0;
+    let mut mixed_roots: u64 = 0;
     for file in &touched_files {
         let mut pending_openings: Vec<PendingOpening<'_>> = Vec::new();
         if let Some(blocks) = blocks_by_file.get(file) {
@@ -1837,11 +1835,10 @@ fn fold_from_summary(
                 direct_movers.push(mv);
             }
 
-            // B1: count stayers, movers and skipped groups across nested openings in the same
-            // file by offset containment (`parent.body_lo <= child.open_offset && child.close_offset <= parent.body_hi`).
+            // B1: count stayers and movers across nested openings in the same file by offset
+            // containment (`parent.body_lo <= child.open_offset && child.close_offset <= parent.body_hi`).
             let mut total_stayers = vec![0usize; n];
             let mut total_movers = vec![0usize; n];
-            let mut total_skipped = vec![false; n];
             let mut subtree_movers: Vec<BTreeSet<Digest>> = vec![BTreeSet::new(); n];
             let mut nested_spans: Vec<Vec<(u64, u64)>> = vec![Vec::new(); n];
             let mut enclosing: Vec<Option<usize>> = vec![None; n];
@@ -1850,7 +1847,6 @@ fn fold_from_summary(
                 let (oi, ai) = ordered[i];
                 total_stayers[i] = direct_stayers[i].len();
                 total_movers[i] = direct_movers[i].len();
-                total_skipped[i] = ai.has_unread_skipped_group();
                 subtree_movers[i].extend(direct_movers[i].iter().map(|m| m.key));
                 for j in (i + 1)..n {
                     let (oj, aj) = ordered[j];
@@ -1860,7 +1856,6 @@ fn fold_from_summary(
                     if ai.body_lo <= oj && aj.close_offset <= ai.body_hi {
                         total_stayers[i] += direct_stayers[j].len();
                         total_movers[i] += direct_movers[j].len();
-                        total_skipped[i] |= aj.has_unread_skipped_group();
                         subtree_movers[i].extend(direct_movers[j].iter().map(|m| m.key));
                         nested_spans[i].push((oj, aj.close_offset));
                         // Since `ordered` is ascending by `open_offset`, later `i` is a tighter
@@ -1873,11 +1868,15 @@ fn fold_from_summary(
 
             // Compute base dispositions, then propagate Mixed down to nested openings that hold
             // stayers (so their direct stayers are wrapped at the innermost level up to the root).
+            // D-skip (design 195-Ka §2.3, 195r §2.2; WP-252): from parsed members only. A
+            // skipped group no reading read decides nothing: it goes where the bytes around
+            // it go (an all-stayer block is kept, skipped group or not), and the survey
+            // reports it `uncovered`.
             let mut dispositions: Vec<BlockDisposition> = Vec::with_capacity(n);
             for i in 0..n {
                 let mut disp = if total_stayers[i] == 0 {
                     BlockDisposition::AllMovers
-                } else if total_movers[i] == 0 && !total_skipped[i] {
+                } else if total_movers[i] == 0 {
                     BlockDisposition::AllStayers
                 } else {
                     BlockDisposition::Mixed
@@ -2351,37 +2350,93 @@ fn fold_from_summary(
                 }
             }
 
-            for i in 0..n {
-                let (open_offset, acc) = ordered[i];
-                let disposition = dispositions[i];
-
-                let runs = if disposition == BlockDisposition::Mixed && !block_refused[i] {
+            // The stayer runs a `Wired` plan would wrap (`09` §5.1 M3). Under `Unwired` no
+            // run is written, so none is computed: rule H-F below refuses every root that
+            // would need one.
+            let mut runs_all: Vec<Vec<StayerRun>> = vec![Vec::new(); n];
+            if options.wraps == Wraps::Wired {
+                for i in 0..n {
+                    if dispositions[i] != BlockDisposition::Mixed || block_refused[i] {
+                        continue;
+                    }
                     let refused_spans = &refused_spans_all[i];
-                    let wrappable_stayers: Vec<&MemberUnit> = if refused_spans.is_empty() {
-                        direct_stayers[i].clone()
-                    } else {
-                        direct_stayers[i]
-                            .iter()
-                            .copied()
-                            .filter(|m| !refused_spans.contains(&(m.lo, m.hi)))
-                            .collect()
-                    };
-                    compute_stayer_runs(
+                    let wrappable_stayers: Vec<&MemberUnit> = direct_stayers[i]
+                        .iter()
+                        .copied()
+                        .filter(|m| !refused_spans.contains(&(m.lo, m.hi)))
+                        .collect();
+                    runs_all[i] = compute_stayer_runs(
                         &wrappable_stayers,
                         &direct_movers[i],
-                        &acc.barriers,
+                        &ordered[i].1.barriers,
                         &include_spans_all[i],
                         &nested_spans[i],
                         file_bytes.as_deref().expect("loaded for mixed block"),
-                    )
-                } else {
-                    Vec::new()
-                };
+                    );
+                }
+            }
+
+            // Rule H-F (design 195-Ka §2.2, `spec/migrate.md` §4.4; WP-252), after every
+            // other root refusal: a root opening the plan would rename (`AllMovers` or
+            // `Mixed`: not kept) must leave every stayer of its subtree in place. A direct
+            // stayer of any opening `b` of the subtree (the members fact merged over every
+            // observer and reading) is covered only when wraps are wired, `b` is not
+            // refused, and a run of `b` itself holds its extent. One that is not refuses
+            // the root `stay_not_honoured` at its extent, pinning its subtree movers across
+            // every view (never empty: after D-skip a root with a stayer and no mover is
+            // `AllStayers`), and no block of the subtree keeps a run. It is recorded beside
+            // any other refusal of the root: a site refused for two reasons says both.
+            // Every stayer of a root that is not kept thus gets a run or a refusal.
+            let mut subtrees: Vec<Vec<usize>> = vec![Vec::new(); n];
+            for b in 0..n {
+                subtrees[root_of[b]].push(b);
+            }
+            for (r, subtree) in subtrees.iter().enumerate() {
+                if root_of[r] != r || dispositions[r] == BlockDisposition::AllStayers {
+                    continue;
+                }
+                let uncovered = subtree.iter().any(|&b| {
+                    direct_stayers[b].iter().any(|m| {
+                        !(options.wraps == Wraps::Wired
+                            && !block_refused[b]
+                            && runs_all[b].iter().any(|run| run.lo <= m.lo && m.hi <= run.hi))
+                    })
+                });
+                if !uncovered {
+                    continue;
+                }
+                if subtree_movers[r].is_empty() {
+                    // Unreachable after D-skip (a stayer and no mover is `AllStayers`), kept
+                    // as the empty-pin rule's answer: nothing in the root's text changes.
+                    for &b in subtree {
+                        dispositions[b] = BlockDisposition::AllStayers;
+                        block_refused[b] = true;
+                        runs_all[b].clear();
+                    }
+                    continue;
+                }
+                let (root_open, root_acc) = ordered[r];
+                refusal_maps[r]
+                    .entry((root_open, root_acc.close_offset, BlockRefusalKind::StayNotHonoured))
+                    .or_default()
+                    .extend(subtree_movers[r].iter().copied());
+                for &b in subtree {
+                    block_refused[b] = true;
+                    runs_all[b].clear();
+                }
+                stay_not_honoured_roots += 1;
+            }
+            mixed_roots += (0..n)
+                .filter(|&r| root_of[r] == r && dispositions[r] == BlockDisposition::Mixed)
+                .count() as u64;
+
+            for (i, runs) in runs_all.into_iter().enumerate() {
+                let (open_offset, acc) = ordered[i];
                 pending_openings.push(PendingOpening {
                     open_offset,
                     acc,
                     root: root_of[i],
-                    disposition,
+                    disposition: dispositions[i],
                     block_refused: block_refused[i],
                     runs,
                     refusal_map: std::mem::take(&mut refusal_maps[i]),
@@ -2575,6 +2630,11 @@ fn fold_from_summary(
             Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },
             Counter { name: "m4.fold.opaque_reading".to_owned(), value: opaque_blocks },
             Counter { name: "m4.fold.macro_name".to_owned(), value: macro_name_blocks },
+            Counter {
+                name: "m4.fold.stay_not_honoured".to_owned(),
+                value: stay_not_honoured_roots,
+            },
+            Counter { name: "m4.fold.mixed_roots".to_owned(), value: mixed_roots },
         ],
     })
 }

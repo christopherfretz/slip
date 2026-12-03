@@ -13,7 +13,7 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use common::migrate_driver::{CaseResult, run_inline_case};
+use common::migrate_driver::{CaseResult, run_inline_case, run_inline_case_wraps};
 use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::sites::Sites;
@@ -26,7 +26,7 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Phase};
 use slip_reduce::Shards;
-use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, fold};
+use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold};
 use slip_refactor::relocate::{BlobSink, MigratePlan, extract_facts, plan_unit, publish_facts};
 
 fn rule() -> MigrateRule {
@@ -112,7 +112,8 @@ fn pins_of(lines: &BTreeSet<String>) -> (bool, Vec<String>) {
     (none, names)
 }
 
-/// Runs the case to the end of the `--on-refusal pin` loop.
+/// Runs the case to the end of the `--on-refusal pin` loop, folding `Unwired` as
+/// production does.
 fn pin_loop(
     name: &str,
     r: &MigrateRule,
@@ -120,13 +121,36 @@ fn pin_loop(
     files: &[(&str, &str)],
     obs: Obs<'_>,
 ) -> Loop {
+    pin_loop_wraps(name, r, base_policy, files, obs, Wraps::Unwired)
+}
+
+/// [`pin_loop`] folding under `wraps`. Under `Wired` the map still writes no wrap
+/// (WP-194, K6a), so such a loop pins the fold's answer and the map's refusal
+/// paths, never an image.
+fn pin_loop_wraps(
+    name: &str,
+    r: &MigrateRule,
+    base_policy: &str,
+    files: &[(&str, &str)],
+    obs: Obs<'_>,
+    wraps: Wraps,
+) -> Loop {
     let mut policy = base_policy.to_owned();
     let mut stays: BTreeSet<String> = BTreeSet::new();
     let mut refusals = Vec::new();
     for round in 1..=6 {
         let tag = format!("{name}-r{round}");
-        let res = match run_inline_case(&tag, r.clone(), &policy, files, &[], "verified", &[], obs)
-        {
+        let res = match run_inline_case_wraps(
+            &tag,
+            r.clone(),
+            &policy,
+            files,
+            &[],
+            "verified",
+            &[],
+            obs,
+            wraps,
+        ) {
             Ok(res) => res,
             Err(e) => {
                 return Loop {
@@ -600,16 +624,21 @@ fn assert_unplanned(name: &str, lp: &Loop, site: &str, kind: &str) {
 fn sf_b2_member_level_include_split_fails_closed() {
     // A member-level `#include` inside the root: the fold refuses `include_split` at
     // the include; renaming the root would move `s`, which the user asked to keep.
+    // Until WP-252 the root was renamed and the member-level refusal failed the run
+    // closed (`unplanned_refusal` at a.cpp:2:1). From WP-252 (H-F, `Unwired`) the
+    // root refuses `stay_not_honoured` beside it, pinning its subtree movers, and the
+    // pinned run keeps every file (name kept: `docs/wp/WP-193.md` R4a cites it).
     let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
     let a = "namespace legacy {\n#include \"inc.h\"\ninline int k() { return 2; }\n}\n";
-    let lp = pin_loop(
+    let files = [("inc.h", inc), ("a.cpp", a)];
+    let lp = pin_loop("sf-b2-member", &rule(), "stay legacy::s()\n", &files, None);
+    assert_refused_then_kept(
         "sf-b2-member",
-        &rule(),
-        "stay legacy::s()\n",
-        &[("inc.h", inc), ("a.cpp", a)],
+        &lp,
+        &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::k(), legacy::m()"],
+        &files,
         None,
     );
-    assert_unplanned("sf-b2-member", &lp, "a.cpp:2:1", "include_split");
 }
 
 #[test]
@@ -621,9 +650,32 @@ fn sf_b2_nested_opening_read_under_two_views_fails_closed() {
     let b = "namespace legacy {\nnamespace w {\n#include \"sub.h\"\n}\n}\nint ub() { return legacy::w::sub::f(); }\n";
     let files = [("sub.h", sub), ("a.cpp", a), ("b.cpp", b)];
     let lp = pin_loop("sf-b2-nested", &rule(), "stay legacy::sub::s()\n", &files, None);
-    // What fails closed is the member-level `#include` of the two-view header inside
-    // a.cpp's renamed root; the nested opening's own refusal is planned at its anchor.
-    assert_unplanned("sf-b2-nested", &lp, "a.cpp:2:1", "include_split");
+    // Until WP-252 what failed closed was the member-level `#include` of the two-view
+    // header inside a.cpp's renamed root (a.cpp:2:1). From WP-252 a.cpp's root holds
+    // the stayer and refuses `stay_not_honoured` (planned); b.cpp's root has no stayer
+    // (`legacy::w::sub::s()` is not asked to stay), is renamed, and the member-level
+    // refusal of `s`'s two readings inside it (sub.h:3:1) fails the run closed. So an
+    // unplanned refusal is still reachable under `Unwired` when a multi-view header's
+    // nested opening sits in another observer's renamed root (WP-252 handback).
+    assert_unplanned("sf-b2-nested", &lp, "sub.h:3:1", "include_split");
+
+    // The cure (review 252 probe p16): stay `s` in both views. Each root then holds a
+    // stayer and refuses `stay_not_honoured` pinning its own view's `f`; the pinned run
+    // keeps every file, and a dependency naming `legacy::sub::s()` still compiles.
+    let u = dep_use("legacy::sub::s()");
+    let a = "namespace legacy {\n#include \"sub.h\"\n}\n#include \"dep/u.h\"\n\
+             int ua() { return legacy::sub::f() + use_dep(); }\n";
+    let files = [("sub.h", sub), ("dep/u.h", u.as_str()), ("a.cpp", a), ("b.cpp", b)];
+    h_f_case(
+        "sf-b2-nested-cure",
+        "stay legacy::sub::s()\nstay legacy::w::sub::s()\n",
+        &files,
+        &[
+            "refuse(stay_not_honoured) a.cpp:1:1 pin legacy::sub::f()",
+            "refuse(stay_not_honoured) b.cpp:1:1 pin legacy::w::sub::f()",
+        ],
+        None,
+    );
 }
 
 #[test]
@@ -717,6 +769,17 @@ fn plan_observer_with(
     plan_observer_rules(tag, r, r, files, which, patch)
 }
 
+/// [`plan_observer_with`] folding under `wraps`.
+fn plan_observer_wraps(
+    tag: &str,
+    r: &MigrateRule,
+    files: &[(&str, &str)],
+    which: &str,
+    wraps: Wraps,
+) -> Result<MigratePlan, String> {
+    plan_observer_full(tag, r, r, files, which, wraps, |_| {})
+}
+
 /// [`plan_observer_with`] mapping and folding under `r` and planning under
 /// `r_plan` (a plan run whose rule the fold would have refused).
 fn plan_observer_rules(
@@ -725,6 +788,19 @@ fn plan_observer_rules(
     r_plan: &MigrateRule,
     files: &[(&str, &str)],
     which: &str,
+    patch: impl FnOnce(&mut FileBasisPart),
+) -> Result<MigratePlan, String> {
+    plan_observer_full(tag, r, r_plan, files, which, Wraps::Unwired, patch)
+}
+
+/// [`plan_observer_rules`] folding under `wraps`.
+fn plan_observer_full(
+    tag: &str,
+    r: &MigrateRule,
+    r_plan: &MigrateRule,
+    files: &[(&str, &str)],
+    which: &str,
+    wraps: Wraps,
     patch: impl FnOnce(&mut FileBasisPart),
 ) -> Result<MigratePlan, String> {
     let pairs: Vec<(&str, &[u8])> = files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
@@ -780,7 +856,7 @@ fn plan_observer_rules(
             .map(|&(k, v)| (format!("{root_str}/{k}").into_bytes(), v.as_bytes().to_vec()))
             .collect(),
     );
-    let mut opts = FoldOptions::new(r.clone(), ownership.clone());
+    let mut opts = FoldOptions::new(r.clone(), ownership.clone(), wraps);
     opts.policy = Policy::parse("").unwrap();
     let out = fold(&shards, &store, &files, &mut opts).unwrap();
 
@@ -1107,10 +1183,11 @@ fn probe(name: &str, r: &MigrateRule, policy: &str, files: &[(&str, &str)], obs:
     lp
 }
 
-/// The note on every probe whose block is mixed: WP-193 writes the rename half
-/// of M3 only, so the stayer is inside the renamed block until WP-194's wraps
-/// (`docs/wp/WP-193.md` M3; `move-mixed-block-header-renamed`).
-const MIXED: &str = "mixed block: rename half only, the stayer's wrap is WP-194's";
+/// The note on every probe whose block is mixed: until WP-252 such a block was
+/// renamed whole (the rename half of M3), moving its stayer; from WP-252 (rule
+/// H-F, production `Unwired`) it refuses `stay_not_honoured` pinning its subtree
+/// movers, and the pinned run keeps it (`docs/wp/WP-252.md`).
+const MIXED: &str = "mixed block: H-F refuses until WP-194's wraps";
 
 fn assert_fold_refused(name: &str, lp: &Loop, what: &str) {
     assert!(
@@ -1121,10 +1198,13 @@ fn assert_fold_refused(name: &str, lp: &Loop, what: &str) {
     assert_eq!(lp.rounds, 1, "{name}");
 }
 
-fn assert_renamed_mixed(name: &str, lp: &Loop, file: &str, renamed: &str) {
-    assert_eq!(lp.end, End::Converged, "{name}: {MIXED}: {:?}", lp.refusals);
-    assert_eq!(lp.rounds, 1, "{name}");
-    assert!(post(lp, file).contains(renamed), "{name}: {MIXED}: {}", post(lp, file));
+/// WP-252 H-F: round 1 refuses `stay_not_honoured` once at `site` pinning `pins`,
+/// round 2 keeps `file` as written (`pre`). The pre-WP-252 image renamed the block
+/// whole and moved the stayer the policy names.
+fn assert_h_f_kept(name: &str, lp: &Loop, site_pins: &str, file: &str, pre: &str) {
+    let r1 = BTreeSet::from([format!("refuse(stay_not_honoured) {site_pins}")]);
+    assert_eq!((&lp.end, lp.rounds, &lp.refusals[0]), (&End::Converged, 2, &r1), "{name}: {MIXED}");
+    assert_eq!(post(lp, file), pre, "{name}: {MIXED}");
 }
 
 #[test]
@@ -1134,7 +1214,7 @@ fn probe_stay_on_a_member_of_an_included_header_s_own_opening() {
     let inc = "#pragma once\nnamespace legacy {\ninline int s() { return 0; }\ninline int m() { return 1; }\n}\n";
     let a = "#include \"inc.h\"\nnamespace legacy {\ninline int k() { return 2; }\n}\n";
     let lp = probe("p-inc", &rule(), "stay legacy::s()\n", &[("inc.h", inc), ("a.cpp", a)], None);
-    assert_renamed_mixed("p-inc", &lp, "inc.h", "namespace acme {\ninline int s()");
+    assert_h_f_kept("p-inc", &lp, "inc.h:2:1 pin legacy::m()", "inc.h", inc);
     assert!(post(&lp, "a.cpp").contains("namespace acme {\ninline int k()"));
 }
 
@@ -1142,18 +1222,18 @@ fn probe_stay_on_a_member_of_an_included_header_s_own_opening() {
 fn probe_stay_on_a_member_of_a_nested_namespace() {
     let a = "namespace legacy {\nnamespace sub {\ninline int s() { return 0; }\ninline int f() { return 1; }\n}\ninline int k() { return 2; }\n}\n";
     let lp = probe("p-nested", &rule(), "stay legacy::sub::s()\n", &[("a.cpp", a)], None);
-    assert_renamed_mixed("p-nested", &lp, "a.cpp", "namespace acme {\nnamespace sub {");
+    assert_h_f_kept("p-nested", &lp, "a.cpp:1:1 pin legacy::sub::f(), legacy::k()", "a.cpp", a);
     // The nested namespace's only member stays: `sub` is all stayers, the root mixed.
     let a = "namespace legacy {\nnamespace sub {\ninline int s() { return 0; }\n}\ninline int k() { return 2; }\n}\n";
     let lp = probe("p-nested-only", &rule(), "stay legacy::sub::s()\n", &[("a.cpp", a)], None);
-    assert_renamed_mixed("p-nested-only", &lp, "a.cpp", "namespace acme {\nnamespace sub {");
+    assert_h_f_kept("p-nested-only", &lp, "a.cpp:1:1 pin legacy::k()", "a.cpp", a);
 }
 
 #[test]
 fn probe_stay_on_a_macro_made_declaration() {
     let a = "#define DECL(n, v) inline int n() { return v; }\nnamespace legacy {\nDECL(s, 0)\ninline int k() { return 2; }\n}\n";
     let lp = probe("p-macro", &rule(), "stay legacy::s()\n", &[("a.cpp", a)], None);
-    assert_renamed_mixed("p-macro", &lp, "a.cpp", "namespace acme {\nDECL(s, 0)");
+    assert_h_f_kept("p-macro", &lp, "a.cpp:2:1 pin legacy::k()", "a.cpp", a);
     // Every member stays: the block is kept.
     let a = "#define DECL(n, v) inline int n() { return v; }\nnamespace legacy {\nDECL(s, 0)\n}\n";
     let lp = probe("p-macro-all", &rule(), "stay legacy::s()\n", &[("a.cpp", a)], None);
@@ -1176,11 +1256,11 @@ fn probe_stay_on_a_macro_made_declaration() {
 fn probe_stay_on_a_friend_and_on_an_enumerator() {
     let a = "namespace legacy {\nstruct C { friend int g(C); };\ninline int g(C) { return 1; }\ninline int k() { return g(C{}); }\n}\n";
     let lp = probe("p-friend", &rule(), "stay legacy::g(legacy::C)\n", &[("a.cpp", a)], None);
-    assert_renamed_mixed("p-friend", &lp, "a.cpp", "namespace acme {\nstruct C");
+    assert_h_f_kept("p-friend", &lp, "a.cpp:1:1 pin legacy::k()", "a.cpp", a);
     // An enumerator is not a unit; its enumeration is.
     let a = "namespace legacy {\nenum E { e0, e1 };\ninline int k() { return 2; }\n}\n";
     let lp = probe("p-enum", &rule(), "stay legacy::E\n", &[("a.cpp", a)], None);
-    assert_renamed_mixed("p-enum", &lp, "a.cpp", "namespace acme {\nenum E");
+    assert_h_f_kept("p-enum", &lp, "a.cpp:1:1 pin legacy::k()", "a.cpp", a);
 }
 
 #[test]
@@ -1188,7 +1268,7 @@ fn probe_observers_disagree_on_whether_a_member_exists() {
     let obs: &[(&str, &[&str])] = &[("a.cpp", &["-DX"]), ("a.cpp", &[])];
     let a = "namespace legacy {\n#ifdef X\ninline int s() { return 0; }\n#endif\ninline int k() { return 2; }\n}\n";
     let lp = probe("p-exists", &rule(), "stay legacy::s()\n", &[("a.cpp", a)], Some(obs));
-    assert_renamed_mixed("p-exists", &lp, "a.cpp", "namespace acme {\n#ifdef X");
+    assert_h_f_kept("p-exists", &lp, "a.cpp:1:1 pin legacy::k()", "a.cpp", a);
     // The member only one observer sees is its block's only member: the other observer
     // sees a skipped group, but the first reads it, so the group is not unread and the
     // block is all stayers, kept (`spec/migrate.md` §4.4; fix round 4, OPEN-2: before,
@@ -1291,12 +1371,21 @@ fn sf_b2_nested_opening_s_own_refusal_is_planned_at_its_anchor() {
 #[test]
 fn sf_b2_member_level_refusal_inside_a_nested_opening_fails_closed() {
     // The member-level `#include` is inside `legacy::sub`, a nested opening of the
-    // renamed root: its `include_split` is WP-194's, and the run fails closed.
+    // root. Until WP-252 the root was renamed and the nested `include_split` failed
+    // the run closed (a.cpp:3:1). From WP-252 (H-F) the root refuses
+    // `stay_not_honoured` pinning its subtree movers, and the pinned run keeps every
+    // file (name kept: `docs/wp/WP-193.md` R4b cites it).
     let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
     let a = "namespace legacy {\nnamespace sub {\n#include \"inc.h\"\n}\ninline int k() { return 2; }\n}\n";
     let files = [("inc.h", inc), ("a.cpp", a)];
     let lp = probe("sf-b2-nested-member", &rule(), "stay legacy::sub::s()\n", &files, None);
-    assert_unplanned("sf-b2-nested-member", &lp, "a.cpp:3:1", "include_split");
+    assert_refused_then_kept(
+        "sf-b2-nested-member",
+        &lp,
+        &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::k(), legacy::sub::m()"],
+        &files,
+        None,
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -2517,15 +2606,26 @@ fn sf_d1_an_alias_holder_in_another_header_converges() {
     let a = "#pragma once\n#include \"x.h\"\nnamespace legacy {\nnamespace L = ::legacy;\nstruct P { int v = 1; };\n}\n";
     let c = "#include \"a.h\"\nnamespace legacy {\nint caller() { return L::rf(0); }\nint other() { return P{}.v; }\n}\n";
     let files = [("x.h", x.as_str()), ("a.h", a), ("c.cpp", c)];
-    // The run converges once both stay; their blocks are mixed and renamed whole
-    // ({MIXED}, N-D2), so the image is checked by compiling it.
+    // Once both stay, their blocks are mixed. Until WP-252 they were renamed whole
+    // (N-D2), moving `L` and `caller` to `acme`; from WP-252 (H-F) round 2 refuses
+    // `stay_not_honoured` at each, pinning `P` and `other`, and round 3 keeps every
+    // file.
     let lp = pin_loop("sf-d1-alias-other-header", &rule(), "", &files, None);
     assert_eq!(
         lp.refusals[0],
         BTreeSet::from(["refuse(unkeyed_unit) x.h:2:1 pin legacy::L, legacy::caller()".to_owned()])
     );
-    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 2), "{MIXED}: {:?}", lp.refusals);
-    assert_eq!(lp.policy, "stay legacy::L\nstay legacy::caller()\n");
+    assert_eq!(
+        lp.refusals[1],
+        BTreeSet::from([
+            "refuse(stay_not_honoured) a.h:3:1 pin legacy::P".to_owned(),
+            "refuse(stay_not_honoured) c.cpp:2:1 pin legacy::other()".to_owned(),
+        ])
+    );
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 3), "{MIXED}: {:?}", lp.refusals);
+    for (f, text) in &files {
+        assert_eq!(post(&lp, f), *text, "{f}");
+    }
     image_compiles("sf-d1-alias-other-header", &lp, None);
 }
 
@@ -2735,15 +2835,16 @@ fn open1_every_contested_pin_parses_back_as_a_stay_the_resolver_accepts() {
 
 #[test]
 fn open2_a_group_no_reading_read_still_makes_the_block_mixed() {
-    // Every unit stays; the `#elif defined(Y)` group is read by no reading, so it may
-    // hold a mover (`09` §5.2): the block is `Mixed` and WP-193 renames it whole
-    // (N-D2). With a reading of it, every group was read: nothing is edited.
+    // Every unit stays; the `#elif defined(Y)` group is read by no reading. Until
+    // WP-252 that made the block `Mixed` (`09` §5.2) and it was renamed whole (N-D2),
+    // moving every stayer. From WP-252 (D-skip) dispositions come from parsed
+    // members only: the block is all stayers and kept (name kept: `docs/wp/WP-193.md`
+    // cites it). With a reading of it, every group was read: nothing is edited.
     let a = "namespace legacy {\n#ifdef X\ninline int f() { return 1; }\n#elif defined(Y)\ninline int g() { return 2; }\n#else\ninline int h() { return 3; }\n#endif\n}\n";
     let files = [("a.cpp", a)];
     let two: [(&str, &[&str]); 2] = [("a.cpp", &["-DX"]), ("a.cpp", &[])];
     let lp = pin_loop("open2-unread", &rule(), "stay legacy::*\n", &files, Some(&two));
-    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 1), "{MIXED}: {:?}", lp.refusals);
-    assert!(post(&lp, "a.cpp").starts_with("namespace acme {"), "{MIXED}");
+    assert_eq!((&lp.end, lp.rounds, post(&lp, "a.cpp")), (&End::Converged, 1, a.to_owned()));
     image_compiles("open2-unread", &lp, Some(&two));
     let three: [(&str, &[&str]); 3] = [("a.cpp", &["-DX"]), ("a.cpp", &["-DY"]), ("a.cpp", &[])];
     let lp = pin_loop("open2-read", &rule(), "stay legacy::*\n", &files, Some(&three));
@@ -3261,7 +3362,9 @@ fn carried_to_wp_194_sf_e2_and_n_e1_record_today_s_behaviour() {
     );
     assert_eq!((&lp.end, lp.rounds, post(&lp, "a.cpp")), (&End::Converged, 1, a.to_owned()));
     // Control (`e2-linkage-control`): the same group outside the linkage block is
-    // unread, so the block is `Mixed` and renamed whole (N-D2, WP-194).
+    // unread. Before WP-252 that made the block `Mixed` and it was renamed whole,
+    // moving the stayed `s` (N-D2). WP-252 D-skip: dispositions come from parsed
+    // members, so the block is all stayers and kept.
     let a = "namespace legacy {\ninline int s() { return 0; }\n#ifdef NEVER\ninline int hidden() { return 1; }\n#endif\n}\n";
     let lp = pin_loop(
         "sf-e2-linkage-control",
@@ -3271,7 +3374,7 @@ fn carried_to_wp_194_sf_e2_and_n_e1_record_today_s_behaviour() {
         Some(&o[0]),
     );
     assert_eq!((&lp.end, lp.rounds), (&End::Converged, 1));
-    assert_eq!(post(&lp, "a.cpp"), a.replace("namespace legacy {", "namespace acme {"));
+    assert_eq!(post(&lp, "a.cpp"), a);
     // N-E1 (`e1-decl-elsewhere`): OPEN-1's pin stays `f`, whose declaration in `h.h`
     // sits in a `Mixed` block that is renamed whole (N-D2).
     let h = "#pragma once\nnamespace legacy {\nint f();\ninline int g2() { return 2; }\n}\n";
@@ -3281,10 +3384,14 @@ fn carried_to_wp_194_sf_e2_and_n_e1_record_today_s_behaviour() {
         let lp = pin_loop(&format!("n-e1-decl-elsewhere-{i}"), &rule(), "", &files, Some(oo));
         // (WP-193 package K3: `include_split` at the root, was `contested` at 6:11.)
         let r1 = BTreeSet::from(["refuse(include_split) a.cpp:6:1 pin legacy::f()".to_owned()]);
-        assert_eq!((&lp.end, lp.rounds, &lp.refusals[0]), (&End::Converged, 2, &r1), "{i}");
+        assert_eq!(&lp.refusals[0], &r1, "{i}");
         assert_eq!(post(&lp, "a.cpp"), a, "{i}");
-        // The deviation: the stayed `f` is declared in `acme` and defined in `legacy`.
-        assert_eq!(post(&lp, "h.h"), h.replace("namespace legacy {", "namespace acme {"), "{i}");
+        // Before WP-252 the stayed `f` was declared in `acme` and defined in `legacy`
+        // (`h.h`'s `Mixed` block renamed whole). WP-252 H-F: that block refuses
+        // `stay_not_honoured` pinning `g2`, and `h.h` is kept.
+        let r2 = BTreeSet::from(["refuse(stay_not_honoured) h.h:2:1 pin legacy::g2()".to_owned()]);
+        assert_eq!((&lp.end, lp.rounds, &lp.refusals[1]), (&End::Converged, 3, &r2), "{i}");
+        assert_eq!(post(&lp, "h.h"), h, "{i}");
     }
 }
 
@@ -5274,7 +5381,11 @@ fn k2_r2_a_macro_written_opening_defined_in_a_file_read_twice() {
     let refused = ["refuse(macro_body) a.cpp:3:1 pin legacy::g(), legacy::h()"];
     assert_refused_then_kept("k2-r2", &lp, &refused, &files, None);
     let lp = pin_loop("k2-r2-mixed", &rule(), "stay legacy::h()\n", &files, None);
-    let refused = ["refuse(macro_body) a.cpp:3:1 pin legacy::g()"];
+    // WP-252 H-F: the `Mixed` root also refuses `stay_not_honoured`, same pins.
+    let refused = [
+        "refuse(macro_body) a.cpp:3:1 pin legacy::g()",
+        "refuse(stay_not_honoured) a.cpp:3:1 pin legacy::g()",
+    ];
     assert_refused_then_kept("k2-r2-mixed", &lp, &refused, &files, None);
 }
 
@@ -5745,10 +5856,11 @@ const L7_M: &str = "#pragma once\n#include \"p.h\"\n#define IS_SEQ(TYPE) namespa
 /// Re-check l finding 1 (P1, `l7-d3`), carried to WP-194 (`docs/wp/WP-194.md`
 /// "Carried from WP-193's closing round"). Round 1 refuses the macro-written
 /// block and pins its specialisation; the primary stays with it (`S7Primary`),
-/// but it sits in a `Mixed` block of `p.h`, which WP-193 renames whole (N-D2),
-/// so the primary moves to `acme` and the image does not compile. `slip verify`
-/// rejects it. WP-194's split of `Mixed` blocks keeps the primary in `legacy`
-/// and flips this test to a verified image.
+/// but it sits in a `Mixed` block of `p.h`. Before WP-252 that block was renamed
+/// whole (N-D2), so the primary moved to `acme` and the image did not compile
+/// (clang: no template named `SequenceElementTraits`). WP-252 H-F: round 2 refuses
+/// `stay_not_honoured` at `p.h`'s root pinning `Hex8`, and round 3 keeps every
+/// file; the image compiles and `slip verify` accepts it.
 #[test]
 fn carried_to_wp_194_l7_d3_a_mixed_primary_moves_away_from_its_pinned_macro_specialisation() {
     let a = "#include \"m.h\"\nIS_SEQ(int)\n";
@@ -5759,29 +5871,20 @@ fn carried_to_wp_194_l7_d3_a_mixed_primary_moves_away_from_its_pinned_macro_spec
         format!("refuse(include_split) a.cpp:2:1 pin {pin}"),
         format!("refuse(macro_body) a.cpp:2:1 pin {pin}"),
     ]);
+    let r2 =
+        BTreeSet::from(["refuse(stay_not_honoured) p.h:2:1 pin legacy::yaml::Hex8".to_owned()]);
     assert_eq!(
-        (&lp.end, lp.rounds, &lp.refusals[0]),
-        (&End::Converged, 2, &r1),
+        (&lp.end, lp.rounds, &lp.refusals[0], &lp.refusals[1]),
+        (&End::Converged, 3, &r1, &r2),
         "{:?}",
         lp.refusals
     );
-    assert_eq!(lp.policy, format!("stay {pin}\n"));
-    // The deviation: the `Mixed` root is renamed whole and its stayer moves.
-    assert_eq!(post(&lp, "p.h"), L7_P_MIXED.replace("namespace legacy {", "namespace acme {"));
+    assert_eq!(lp.policy, format!("stay {pin}\nstay legacy::yaml::Hex8\n"));
+    assert_eq!(post(&lp, "p.h"), L7_P_MIXED);
     assert_eq!(post(&lp, "m.h"), L7_M);
     assert_eq!(post(&lp, "a.cpp"), a);
     let image = &lp.last.as_ref().unwrap().actual_post;
-    let err = compile("l7-d3", image, None).unwrap_err();
-    assert!(err.contains("no template named 'SequenceElementTraits'"), "{err}");
-    match verify_wa_k1("l7-d3", &files, image, "") {
-        common::verify_cli_part2::Outcome::Rejected(_) => {}
-        common::verify_cli_part2::Outcome::Skipped(why) => {
-            eprintln!("l7-d3: verify skipped: {why}");
-        }
-        common::verify_cli_part2::Outcome::Verified => {
-            panic!("l7-d3: verify accepts the wrong image")
-        }
-    }
+    compile("l7-d3", image, None).unwrap();
 }
 
 /// Re-check l's Q3 control (`zz_m_q3_primary_follows_pinned_macro_spec`, `d2`):
@@ -6326,6 +6429,514 @@ fn known_limit_wp243_map_refusal_round_reads_collision() {
 }
 
 // ---------------------------------------------------------------------------
+// WP-252 (design 195-Ka §2.2, rule H-F; §11 A1). Production folds `Unwired`: no
+// stayer is covered, so a root that is not kept and holds a stayer anywhere in its
+// subtree refuses `stay_not_honoured`, pinning its subtree movers across every view;
+// one round stays them and the root is kept. Each case has a dependency (`dep/u.h`,
+// never rewritten) that names the stayer by its old path, so an image that moved the
+// stayer would not compile. The bug class (`docs/wp/WP-252.md` scope 4): a stayer under
+// a root that is not kept, with neither a run nor a refusal.
+
+/// `#pragma once` header defining `use_dep()` as `e`.
+fn dep_use(e: &str) -> String {
+    format!("#pragma once\ninline int use_dep() {{ return {e}; }}\n")
+}
+
+/// Runs the loop, then asserts round 1 is exactly `refused` and round 2 keeps every
+/// file as written, and the image compiles.
+fn h_f_case(name: &str, policy: &str, files: &[(&str, &str)], refused: &[&str], obs: Obs<'_>) {
+    let lp = pin_loop(name, &rule(), policy, files, obs);
+    assert_refused_then_kept(name, &lp, refused, files, obs);
+}
+
+#[test]
+fn h_f_mixed_root_unwired_refuses_stay_not_honoured() {
+    // inv-111 `zz_h1` (`ErrorHandling.h:19`): `K` stays (its `g` is declared only), `use`
+    // moves. Before WP-252 the root was renamed whole: `main_use` names `legacy::K`, which
+    // the image no longer declared, and clang rejected it.
+    let a = "namespace legacy {\nclass K { public: int g(); };\ninline int use(K &k) { return k.g(); }\n}\n\
+             int main_use(legacy::K &k) { return legacy::use(k); }\n";
+    let files = [("a.cpp", a)];
+    let lp = pin_loop("h-f-zz-h1", &rule(), "", &files, None);
+    assert_refused_then_kept(
+        "h-f-zz-h1",
+        &lp,
+        &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::use(legacy::K &)"],
+        &files,
+        None,
+    );
+    assert_verified(
+        "h-f-zz-h1",
+        verify_wa_k1(
+            "h-f-zz-h1",
+            &files,
+            &lp.last.as_ref().unwrap().actual_post,
+            "kept legacy::K\nkept legacy::use(legacy::K &)\n",
+        ),
+    );
+}
+
+#[test]
+fn h_f_pins_are_subtree_movers_of_every_view() {
+    // `ma()` is read only under `-DA`: the refusal pins it too (the members fact merged
+    // over every observer), so one refused round cures, in either observer order.
+    let a = "#include \"dep/u.h\"\nnamespace legacy {\ninline int s() { return 0; }\n#ifdef A\n\
+             inline int ma() { return 1; }\n#endif\ninline int m() { return 2; }\n}\n";
+    let files = [("dep/u.h", "#pragma once\n"), ("a.cpp", a)];
+    for (i, obs) in both_orders(&["-DA"], &[]).iter().enumerate() {
+        h_f_case(
+            &format!("h-f-views-{i}"),
+            "stay legacy::s()\n",
+            &files,
+            // (Pins in key order.)
+            &["refuse(stay_not_honoured) a.cpp:2:1 pin legacy::ma(), legacy::m()"],
+            Some(obs),
+        );
+    }
+}
+
+#[test]
+fn h_f_nested_opening_stayer() {
+    let u = dep_use("legacy::sub::s()");
+    let a = "namespace legacy {\nnamespace sub {\ninline int s() { return 0; }\n}\n\
+             inline int k() { return 2; }\n}\n#include \"dep/u.h\"\nint ua() { return legacy::k() + use_dep(); }\n";
+    h_f_case(
+        "h-f-nested",
+        "stay legacy::sub::s()\n",
+        &[("dep/u.h", &u), ("a.cpp", a)],
+        &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::k()"],
+        None,
+    );
+    // The nested opening is a header's own opening, `#include`d at member level: its
+    // members are the includer's root's, so the root (in `a.cpp`) refuses.
+    let sub = "namespace sub {\ninline int f() { return 1; }\ninline int s() { return 2; }\n}\n";
+    let a = "namespace legacy {\n#include \"sub.h\"\n}\n#include \"dep/u.h\"\n\
+             int ua() { return legacy::sub::f() + use_dep(); }\n";
+    h_f_case(
+        "h-f-nested-header",
+        "stay legacy::sub::s()\n",
+        &[("sub.h", sub), ("dep/u.h", &u), ("a.cpp", a)],
+        &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::sub::f()"],
+        None,
+    );
+    // Two levels down, the header holding the middle opening.
+    let u = dep_use("legacy::mid::in::s()");
+    let sub = "namespace mid {\nnamespace in {\ninline int s() { return 2; }\n}\ninline int f() { return 1; }\n}\n";
+    let a = "namespace legacy {\n#include \"sub.h\"\n}\n#include \"dep/u.h\"\n\
+             int ua() { return legacy::mid::f() + use_dep(); }\n";
+    h_f_case(
+        "h-f-nested-header-2",
+        "stay legacy::mid::in::s()\n",
+        &[("sub.h", sub), ("dep/u.h", &u), ("a.cpp", a)],
+        &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::mid::f()"],
+        None,
+    );
+    // A member-level `#include` of a header with no opening, inside a nested opening.
+    let u = dep_use("legacy::sub::s()");
+    let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
+    let a = "namespace legacy {\nnamespace sub {\n#include \"inc.h\"\n}\ninline int k() { return 2; }\n}\n\
+             #include \"dep/u.h\"\nint ua() { return legacy::k() + use_dep(); }\n";
+    h_f_case(
+        "h-f-nested-include",
+        "stay legacy::sub::s()\n",
+        &[("inc.h", inc), ("dep/u.h", &u), ("a.cpp", a)],
+        &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::k(), legacy::sub::m()"],
+        None,
+    );
+}
+
+/// Variant probes of WP-252's bug class across files: the stayer is all a
+/// member-level `#include` (or a header's own opening) brings into the root, or the
+/// mover sits in an unnamed namespace, or the stayer's header is a separate root.
+#[test]
+fn h_f_stayer_reached_through_another_file() {
+    let u = dep_use("legacy::s()");
+    let tail = "#include \"dep/u.h\"\nint ua() { return use_dep(); }\n";
+    // y1: a member-level `#include` of a header with no opening, every unit staying.
+    let a = format!(
+        "namespace legacy {{\n#include \"inc.h\"\ninline int k() {{ return 2; }}\n}}\n{tail}"
+    );
+    h_f_case(
+        "h-f-y1",
+        "stay legacy::s()\n",
+        &[("inc.h", "inline int s() { return 0; }\n"), ("dep/u.h", &u), ("a.cpp", &a)],
+        &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::k()"],
+        None,
+    );
+    // y2: the same with the header's own all-stayer opening.
+    let us = dep_use("legacy::sub::s()");
+    let a = format!(
+        "namespace legacy {{\n#include \"sub.h\"\ninline int k() {{ return 2; }}\n}}\n{tail}"
+    );
+    h_f_case(
+        "h-f-y2",
+        "stay legacy::sub::s()\n",
+        &[
+            ("sub.h", "namespace sub {\ninline int s() { return 0; }\n}\n"),
+            ("dep/u.h", &us),
+            ("a.cpp", &a),
+        ],
+        &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::k()"],
+        None,
+    );
+    // y3 (control): the included stayer is the root's only unit: kept, no refusal.
+    let a = format!("namespace legacy {{\n#include \"inc.h\"\n}}\n{tail}");
+    let files = [
+        ("inc.h", "inline int s() { return 0; }\n"),
+        ("dep/u.h", u.as_str()),
+        ("a.cpp", a.as_str()),
+    ];
+    let lp = pin_loop("h-f-y3", &rule(), "stay legacy::s()\n", &files, None);
+    assert_eq!((&lp.end, lp.rounds, post(&lp, "a.cpp")), (&End::Converged, 1, a.clone()));
+    // y4 (control): the stayer's header is a root of its own (kept); `a.cpp`'s root is
+    // all movers and renamed.
+    let sub =
+        "#pragma once\nnamespace legacy {\nnamespace sub {\ninline int s() { return 0; }\n}\n}\n";
+    let a = format!(
+        "#include \"sub.h\"\nnamespace legacy {{\ninline int k() {{ return 2; }}\n}}\n{tail}"
+    );
+    let files = [("sub.h", sub), ("dep/u.h", us.as_str()), ("a.cpp", a.as_str())];
+    let lp = pin_loop("h-f-y4", &rule(), "stay legacy::sub::s()\n", &files, None);
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 1), "{:?}", lp.refusals);
+    assert_eq!(post(&lp, "sub.h"), sub);
+    assert_eq!(post(&lp, "a.cpp"), a.replace("namespace legacy {", "namespace acme {"));
+    image_compiles("h-f-y4", &lp, None);
+    // y5: an out-of-line member of a staying class whose definition is another
+    // header's root.
+    let h = "#pragma once\nnamespace legacy {\nstruct S { int f() const; };\n}\n";
+    let a = format!(
+        "#include \"h.h\"\nnamespace legacy {{\nint S::f() const {{ return 1; }}\ninline int k() {{ return 2; }}\n}}\n{tail}"
+    );
+    h_f_case(
+        "h-f-y5",
+        "stay legacy::S\n",
+        &[("h.h", h), ("dep/u.h", &dep_use("legacy::S{}.f()")), ("a.cpp", &a)],
+        &["refuse(stay_not_honoured) a.cpp:2:1 pin legacy::k()"],
+        None,
+    );
+    // y6: the only mover is in an unnamed namespace, beside an empty inline one.
+    let a = format!(
+        "namespace legacy {{\ninline namespace v1 {{\n}}\ninline int s() {{ return 0; }}\nnamespace {{\n\
+         inline int k() {{ return 2; }}\n}}\n}}\n{tail}"
+    );
+    h_f_case(
+        "h-f-y6",
+        "stay legacy::s()\n",
+        &[("dep/u.h", &u), ("a.cpp", &a)],
+        &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::(anonymous namespace)::k()"],
+        None,
+    );
+}
+
+#[test]
+fn h_f_linkage_block_stayer() {
+    let u = dep_use("legacy::s()");
+    let a = "namespace legacy {\nextern \"C++\" {\ninline int s() { return 0; }\n}\ninline int k() { return 2; }\n}\n\
+             #include \"dep/u.h\"\nint ua() { return legacy::k() + use_dep(); }\n";
+    h_f_case(
+        "h-f-linkage",
+        "stay legacy::s()\n",
+        &[("dep/u.h", &u), ("a.cpp", a)],
+        &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::k()"],
+        None,
+    );
+    // A linkage block in a nested opening.
+    let u = dep_use("legacy::sub::s()");
+    let a = "namespace legacy {\nnamespace sub {\nextern \"C++\" {\ninline int s() { return 0; }\n}\n}\n\
+             inline int k() { return 2; }\n}\n#include \"dep/u.h\"\nint ua() { return legacy::k() + use_dep(); }\n";
+    h_f_case(
+        "h-f-linkage-nested",
+        "stay legacy::sub::s()\n",
+        &[("dep/u.h", &u), ("a.cpp", a)],
+        &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::k()"],
+        None,
+    );
+}
+
+#[test]
+fn h_f_out_of_line_member_of_stayer() {
+    // Review 195-e `w-e1`: `S` stays; its member is defined out of line in a second
+    // opening beside a mover.
+    let u = dep_use("legacy::S{}.f()");
+    let a = "namespace legacy { struct S { constexpr int f() const; }; }\n\
+             namespace legacy { constexpr int S::f() const { return 1; } constexpr int m = 0; }\n\
+             #include \"dep/u.h\"\nconstexpr int u() { return legacy::S{}.f() + legacy::m; }\nstatic_assert(u() == 1);\n";
+    h_f_case(
+        "h-f-ool",
+        "stay legacy::S\n",
+        &[("dep/u.h", &u), ("a.cpp", a)],
+        &["refuse(stay_not_honoured) a.cpp:2:1 pin legacy::m"],
+        None,
+    );
+}
+
+#[test]
+fn h_f_friend_first_function() {
+    // Review 195-e `w-e4`: `g` is first declared as a friend, then defined in a second
+    // opening beside a mover.
+    let u = dep_use("legacy::g(1)");
+    let a = "namespace legacy { struct S { friend constexpr int g(int); }; }\n\
+             namespace legacy { constexpr int g(int x) { return x; } constexpr int m = 0; }\n\
+             #include \"dep/u.h\"\nconstexpr int u() { return legacy::g(1) + legacy::m; }\nstatic_assert(u() == 1);\n";
+    h_f_case(
+        "h-f-friend",
+        "stay legacy::g(int)\n",
+        &[("dep/u.h", &u), ("a.cpp", a)],
+        &["refuse(stay_not_honoured) a.cpp:2:1 pin legacy::m"],
+        None,
+    );
+}
+
+#[test]
+fn h_f_forward_declaration_of_stayer() {
+    // The `MD5.h` shape: a dependency's class template forward-declared in an owned
+    // opening beside a mover (S1, no policy).
+    let dep = "#pragma once\nnamespace legacy {\ntemplate <unsigned N> class SmallString { public: int n() { return N; } };\n}\n";
+    let a = "#include \"dep/ss.h\"\nnamespace legacy {\ntemplate <unsigned N> class SmallString;\n\
+             inline int md5(SmallString<32> &s) { return s.n(); }\n}\n\
+             int ua(legacy::SmallString<32> &s) { return legacy::md5(s); }\n";
+    h_f_case(
+        "h-f-fwd-template",
+        "",
+        &[("dep/ss.h", dep), ("a.cpp", a)],
+        &["refuse(stay_not_honoured) a.cpp:2:1 pin legacy::md5(legacy::SmallString<32> &)"],
+        None,
+    );
+    // A plain class.
+    let dep = "#pragma once\nnamespace legacy {\nclass K { public: int g() { return 1; } };\n}\n";
+    let a = "#include \"dep/k.h\"\nnamespace legacy {\nclass K;\ninline int k(K &x) { return x.g(); }\n}\n\
+             int ua(legacy::K &x) { return legacy::k(x); }\n";
+    h_f_case(
+        "h-f-fwd-class",
+        "",
+        &[("dep/k.h", dep), ("a.cpp", a)],
+        &["refuse(stay_not_honoured) a.cpp:2:1 pin legacy::k(legacy::K &)"],
+        None,
+    );
+}
+
+#[test]
+fn h_f_s7_guide_tied_to_staying_primary() {
+    // The deduction guide stays with its primary (S7) and is written in a second
+    // opening beside a mover.
+    let u = dep_use("sizeof(legacy::P(1))");
+    let a = "namespace legacy {\ntemplate <class T> struct P { P(T) {} };\n}\n\
+             namespace legacy {\ntemplate <class T> P(T) -> P<T>;\ninline int k() { return 1; }\n}\n\
+             #include \"dep/u.h\"\nint ua() { return legacy::k() + use_dep(); }\n";
+    h_f_case(
+        "h-f-guide",
+        "stay legacy::P\n",
+        &[("dep/u.h", &u), ("a.cpp", a)],
+        &["refuse(stay_not_honoured) a.cpp:4:1 pin legacy::k()"],
+        None,
+    );
+}
+
+#[test]
+fn h_f_closure_holder() {
+    // Review 193-d `d6-closure-holder`: `rf`'s requires-clause lambda has no key, and
+    // the closure holder `mk` stays with `caller` (no policy); `mk` shares `v.h`'s
+    // opening with the mover `K`. Before WP-252 that opening was renamed whole, moving
+    // the stayer `mk`. From WP-252 it refuses `stay_not_honoured` pinning `K`.
+    let rf = "template <class T> requires ([] { return true; }()) int rf(T) { return 3; }\n";
+    let x = format!("#pragma once\nnamespace legacy {{\n{rf}}}\n");
+    let v = "#pragma once\n#include \"x.h\"\nnamespace legacy {\ninline auto mk = [] { return 0; };\nstruct K { int v; };\n}\n";
+    let c = "#include \"v.h\"\nnamespace legacy {\nint caller() { return rf(mk); }\n}\n";
+    let files = [("x.h", x.as_str()), ("v.h", v), ("c.cpp", c)];
+    let lp = pin_loop("h-f-closure", &rule(), "", &files, None);
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 2), "{:?}", lp.refusals);
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from(["refuse(stay_not_honoured) v.h:3:1 pin legacy::K".to_owned()]),
+        "{:?}",
+        lp.refusals
+    );
+    // `v.h` and `x.h` are kept. `caller` moves (its root has no stayer); its unqualified
+    // use of the kept `mk` is the requalification stage's (WP-248/K2), which this
+    // driver does not run, so the image is not compiled here.
+    assert_eq!((post(&lp, "x.h"), post(&lp, "v.h")), (x.clone(), v.to_owned()));
+    assert_eq!(post(&lp, "c.cpp"), c.replace("namespace legacy {", "namespace acme {"));
+}
+
+/// Review 252 probes p1 and p1b: a nested opening written by a macro inside the root.
+/// Whole (`SUB` writes `namespace sub { ... }`), its stayer makes the root refuse
+/// `stay_not_honoured`; as braces (`BEGIN_SUB` ... `END_SUB`), the root's opening is
+/// refused `macro_body` too, the site saying both. One round keeps it either way.
+#[test]
+fn h_f_macro_written_nested_opening() {
+    let u = dep_use("legacy::sub::s()");
+    let tail = "#include \"dep/u.h\"\nint ua() { return use_dep(); }\n";
+    let a = format!(
+        "#define SUB namespace sub {{ inline int s() {{ return 0; }} }}\n\
+         namespace legacy {{\nSUB\ninline int k() {{ return 2; }}\n}}\n{tail}"
+    );
+    h_f_case(
+        "h-f-macro-nested",
+        "stay legacy::sub::s()\n",
+        &[("dep/u.h", &u), ("a.cpp", &a)],
+        &["refuse(stay_not_honoured) a.cpp:2:1 pin legacy::k()"],
+        None,
+    );
+    let a = format!(
+        "#define BEGIN_SUB namespace sub {{\n#define END_SUB }}\n\
+         namespace legacy {{\nBEGIN_SUB\ninline int s() {{ return 0; }}\nEND_SUB\ninline int k() {{ return 2; }}\n}}\n{tail}"
+    );
+    h_f_case(
+        "h-f-macro-nested-braces",
+        "stay legacy::sub::s()\n",
+        &[("dep/u.h", &u), ("a.cpp", &a)],
+        &[
+            "refuse(macro_body) a.cpp:3:1 pin legacy::k()",
+            "refuse(stay_not_honoured) a.cpp:3:1 pin legacy::k()",
+        ],
+        None,
+    );
+}
+
+/// Review 252 probe p10b: the stayer sits in an `export { }` block inside the root, in
+/// a module interface unit. The block is a member level like a linkage block: the root
+/// refuses `stay_not_honoured` pinning `k`, and the pinned run keeps it.
+#[test]
+fn h_f_export_block_stayer() {
+    let a = "export module m;\nnamespace legacy {\nexport {\ninline int s() { return 0; }\n}\ninline int k() { return 2; }\n}\n";
+    h_f_case(
+        "h-f-export-block",
+        "stay legacy::s()\n",
+        &[("a.cpp", a)],
+        &["refuse(stay_not_honoured) a.cpp:2:1 pin legacy::k()"],
+        None,
+    );
+}
+
+/// Review 252 probe p14 (195-Ka §2.2, D-skip): the root's only mover is in a group only
+/// one observer reads. Its stayer refuses the root, pinning that mover (the members
+/// fact merged over every observer), in either observer order; one round cures. With
+/// only the observer that skips the group, the root has no parsed mover: D-skip makes
+/// it `AllStayers` and it is kept, in one round.
+#[test]
+fn h_f_every_mover_in_a_group_one_observer_reads() {
+    let u = dep_use("legacy::s()");
+    let a = "namespace legacy {\ninline int s() { return 0; }\n#ifdef A\ninline int m() { return 1; }\n#endif\n}\n\
+             #include \"dep/u.h\"\nint ua() { return use_dep(); }\n";
+    let files = [("dep/u.h", u.as_str()), ("a.cpp", a)];
+    for (i, obs) in both_orders(&["-DA"], &[]).iter().enumerate() {
+        h_f_case(
+            &format!("h-f-group-{i}"),
+            "stay legacy::s()\n",
+            &files,
+            &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::m()"],
+            Some(obs),
+        );
+    }
+    let obs: [(&str, &[&str]); 1] = [("a.cpp", &[])];
+    let lp = pin_loop("h-f-group-none", &rule(), "stay legacy::s()\n", &files, Some(&obs));
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 1), "{:?}", lp.refusals);
+    assert_eq!(post(&lp, "a.cpp"), a);
+    image_compiles("h-f-group-none", &lp, Some(&obs));
+}
+
+/// Review 195-e P2-1, `n-e13` and `n-e14` (design 195r S2; 195-Ka §11 A1): a block
+/// with no parsed mover, `Mixed` only through an unread skipped group, was renamed
+/// and refused `pin none`. D-skip keeps it; n-e14's mover in a separate block moves.
+#[test]
+fn n_e13_n_e14_an_all_stayer_block_with_an_unread_group_is_kept() {
+    let h = "#pragma once\nnamespace legacy {\nconstexpr int y = 1;\n#ifdef NEVER_DEFINED\nint z;\n#endif\n}\n";
+    let a = "#include \"h.h\"\nint ua() { return legacy::y; }\n";
+    let files = [("h.h", h), ("a.cpp", a)];
+    let lp = pin_loop("n-e13", &rule(), "stay legacy::y\n", &files, None);
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 1), "{:?}", lp.refusals);
+    assert_eq!((post(&lp, "h.h"), post(&lp, "a.cpp")), (h.to_owned(), a.to_owned()));
+    image_compiles("n-e13", &lp, None);
+    let h2 = format!("{h}namespace legacy {{\nconstexpr int m = 0;\n}}\n");
+    // (`m` is not used outside its root: this driver plans blocks, it does not
+    // requalify uses.)
+    let a = "#include \"h.h\"\nint ua() { return legacy::y; }\n";
+    let files = [("h.h", h2.as_str()), ("a.cpp", a)];
+    let lp = pin_loop("n-e14", &rule(), "stay legacy::y\n", &files, None);
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 1), "{:?}", lp.refusals);
+    assert_eq!(
+        post(&lp, "h.h"),
+        format!("{h}namespace acme {{\nconstexpr int m = 0;\n}}\n"),
+        "n-e14: the all-stayer block is kept, the mover's block renamed"
+    );
+    image_compiles("n-e14", &lp, None);
+}
+
+/// Review 195-e P2-2, `n-e8`: a mover written only inside `extern "C++" {}` beside a
+/// stayer. It was refused `pin none`; H-F pins it from the members fact and cures.
+#[test]
+fn n_e8_a_mover_inside_a_linkage_block_is_pinned() {
+    let a = "namespace legacy { constexpr int y = 1; extern \"C++\" { constexpr int m = 0; } }\n\
+             int ua() { return legacy::y + legacy::m; }\n";
+    h_f_case(
+        "n-e8",
+        "stay legacy::y\n",
+        &[("a.cpp", a)],
+        &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::m"],
+        None,
+    );
+}
+
+#[test]
+fn d_skip_all_stayers_with_unread_group_is_kept() {
+    // inv-111 `zz_h2` (`ABIBreak.cpp:12`): the parsed member is a dependency's (S1); the
+    // other alternative is a group no reading read. Before WP-252 the group made the
+    // block `Mixed` and it was renamed (clang accepted the wrong image).
+    let dep = "#pragma once\nnamespace legacy {\nextern int Off;\n}\n";
+    let a =
+        "#include \"dep/abi.h\"\nnamespace legacy {\n#if 0\nint On;\n#else\nint Off;\n#endif\n}\n";
+    let files = [("dep/abi.h", dep), ("a.cpp", a)];
+    let lp = pin_loop("d-skip-zz-h2", &rule(), "", &files, None);
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 1), "{:?}", lp.refusals);
+    assert_eq!(post(&lp, "a.cpp"), a);
+    image_compiles("d-skip-zz-h2", &lp, None);
+}
+
+#[test]
+fn d_skip_mixed_keeps_mixed() {
+    // A parsed mover beside the stayer: `Mixed` whatever the skipped group, so H-F refuses.
+    let dep = "#pragma once\nnamespace legacy {\nextern int Off;\n}\n";
+    let a = "#include \"dep/abi.h\"\nnamespace legacy {\n#if 0\nint On;\n#else\nint Off;\n#endif\n\
+             inline int m() { return 1; }\n}\n";
+    h_f_case(
+        "d-skip-mixed",
+        "",
+        &[("dep/abi.h", dep), ("a.cpp", a)],
+        &["refuse(stay_not_honoured) a.cpp:2:1 pin legacy::m()"],
+        None,
+    );
+}
+
+#[test]
+fn d_skip_all_movers_unchanged() {
+    // No stayer: the block moves whole, skipped group and all.
+    // (No use outside the root: this driver plans blocks, it does not requalify uses.)
+    let a = "namespace legacy {\n#if 0\nint On;\n#else\nint Off;\n#endif\n}\n";
+    let files = [("a.cpp", a)];
+    let lp = pin_loop("d-skip-movers", &rule(), "", &files, None);
+    assert_converged("d-skip-movers", &lp, None);
+    assert_eq!(lp.rounds, 1);
+    assert!(
+        post(&lp, "a.cpp").starts_with("namespace acme {\n#if 0\nint On;\n"),
+        "{}",
+        post(&lp, "a.cpp")
+    );
+}
+
+#[test]
+fn d_skip_nested_opening() {
+    // The nested opening's only text is a group no reading read; the root's only parsed
+    // member stays: the root is kept, nested opening and all.
+    let dep = "#pragma once\nnamespace legacy {\nextern int Off;\n}\n";
+    let a = "#include \"dep/abi.h\"\nnamespace legacy {\nint Off;\nnamespace a {\n#if 0\nint x;\n#endif\n}\n}\n";
+    let files = [("dep/abi.h", dep), ("a.cpp", a)];
+    let lp = pin_loop("d-skip-nested", &rule(), "", &files, None);
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 1), "{:?}", lp.refusals);
+    assert_eq!(post(&lp, "a.cpp"), a);
+    image_compiles("d-skip-nested", &lp, None);
+}
+
+// ---------------------------------------------------------------------------
 // WP-250 (inv-111 D1): nested-refusal check climbs lexical opening, not first
 // declaration (`docs/wp/WP-250.md`).
 
@@ -6333,44 +6944,138 @@ fn pre_image(files: &[(&str, &str)]) -> BTreeMap<String, Vec<u8>> {
     files.iter().map(|&(p, t)| (p.to_owned(), t.as_bytes().to_vec())).collect()
 }
 
+// WP-252 integration round (merge of WP-250). WP-250's shapes put the stayer
+// inside the member-level refusal (`include_split` of `#include "inc.h"`, or
+// `macro_body` of `PAIR`) under the renamed second opening of the root. From WP-252
+// rule H-F refuses that root `stay_not_honoured` first, in BOTH wraps modes: under
+// `Unwired` no stayer is covered, and under `Wired` a stayer inside a refused member
+// span has no run (WP-252 deviation 2; the K6a ruling of review 252 finding 1). The
+// root is kept, so the nested-opening loop of `plan_blocks` never runs there. Each
+// such test therefore pins the H-F answer in both modes, with a dependency naming the
+// stayer and clang 19's proof that renaming the root whole is wrong.
+//
+// The path WP-250 fixed (`lexical_ctx`, not `ctx()`, at `blocks.rs` `plan_blocks`'s
+// nested loop and in `nested_opening_decision`) stays reachable when the renamed root
+// holds no stayer: a two-view header's nested opening whose member is a stayer only in
+// the other observer's view (the shape of `sf_b2_nested_opening_read_under_two_views_
+// fails_closed`). `wp250_two_view_*` pin it in both modes; they kill WP-250's mutants
+// M1a and M1b, and `wp250_nested_opening_decision_reopened_cpp17_nested_component`'s
+// counters kill M2.
+
+const BOTH_WRAPS: [Wraps; 2] = [Wraps::Unwired, Wraps::Wired];
+
+/// `files` with `dep/u.h` (never rewritten) naming the stayer `stayer` by its old
+/// path, `#include`d at the end of `tu`, so an image that moved it does not compile.
+fn with_dep_naming<'a>(
+    files: &[(&'a str, &'a str)],
+    tu: &str,
+    stayer: &str,
+) -> Vec<(&'a str, String)> {
+    let mut out: Vec<(&'a str, String)> = files
+        .iter()
+        .map(|&(p, t)| {
+            let t = if p == tu {
+                format!("{t}#include \"dep/u.h\"\nint ua() {{ return use_dep(); }}\n")
+            } else {
+                t.to_owned()
+            };
+            (p, t)
+        })
+        .collect();
+    out.push(("dep/u.h", dep_use(stayer)));
+    out
+}
+
+fn as_refs<'a>(files: &'a [(&'a str, String)]) -> Vec<(&'a str, &'a str)> {
+    files.iter().map(|(p, t)| (*p, t.as_str())).collect()
+}
+
+/// A WP-250 shape whose renamed root holds the stayer, under rule H-F: the
+/// pre-image compiles; renaming the root opening at `tu`'s line `root_line` whole
+/// is rejected by clang (the dependency names the stayer by its old path); and in
+/// both wraps modes round 1 refuses exactly `refused`, round 2 converges with every
+/// file as written, and that image compiles.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one WP-250 shape, its stayer and its expected refusal"
+)]
+fn wp250_h_f_kept(
+    name: &str,
+    r: &MigrateRule,
+    policy: &str,
+    files: &[(&str, &str)],
+    tu: &str,
+    stayer: &str,
+    root_line: usize,
+    refused: &[&str],
+) {
+    let owned = with_dep_naming(files, tu, stayer);
+    let files = as_refs(&owned);
+    let pre = pre_image(&files);
+    compile(&format!("{name}-pre"), &pre, None).unwrap();
+    // The whole rename the root would get without H-F (the old map's M3 half).
+    let mut naive = pre.clone();
+    let text = String::from_utf8(naive[tu].clone()).unwrap();
+    let from = MigrateRule::format_path(&r.from);
+    let to = MigrateRule::format_path(&r.to);
+    let (old_leaf, new_leaf) = (from.rsplit("::").next().unwrap(), to.rsplit("::").next().unwrap());
+    let renamed: Vec<String> = text
+        .split_inclusive('\n')
+        .enumerate()
+        .map(|(i, l)| {
+            if i + 1 == root_line {
+                l.replacen(&format!("namespace {old_leaf}"), &format!("namespace {new_leaf}"), 1)
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect();
+    assert_ne!(renamed.concat(), text, "{name}: line {root_line} opens no `{old_leaf}`");
+    naive.insert(tu.to_owned(), renamed.concat().into_bytes());
+    assert!(
+        compile(&format!("{name}-naive"), &naive, None).is_err(),
+        "{name}: renaming the root whole must not compile"
+    );
+    for wraps in BOTH_WRAPS {
+        let tag = format!("{name}-{wraps:?}");
+        let lp = pin_loop_wraps(&tag, r, policy, &files, None, wraps);
+        assert_refused_then_kept(&tag, &lp, refused, &files, None);
+    }
+}
+
 /// WP-250 repro: `sub` is first declared in the first opening of `legacy` (kept:
-/// every unit stays); the second opening of `legacy` (renamed) reopens `sub` with
-/// a member-level `#include "inc.h"` that declares a stayer and a mover. Climbing
-/// `lexical_ctx` reaches the renamed second opening and fails closed with
-/// `unplanned_refusal` at `a.cpp:7:1` (never dropping the refusal and moving the
-/// stayed `legacy::sub::s()` into `acme::sub`). Also checks the one-opening control.
+/// every unit stays); the second opening of `legacy` reopens `sub` with a
+/// member-level `#include "inc.h"` that declares a stayer and a mover. Until WP-252
+/// the second opening was renamed and its member-level refusal failed the run closed
+/// (`unplanned_refusal` at `a.cpp:7:1`). From WP-252 the root holds the stayer and
+/// refuses `stay_not_honoured` (both modes) pinning its movers; the pinned run keeps
+/// it. Also the one-opening control (until WP-252 `unplanned_refusal` at `a.cpp:3:1`).
 #[test]
 fn wp250_nested_member_refusal_in_a_reopened_nested_namespace() {
     let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
     let a = "namespace legacy {\ninline int k() { return 0; }\nnamespace sub { inline int t() { return 3; } }\n}\nnamespace legacy {\nnamespace sub {\n#include \"inc.h\"\n}\ninline int m2() { return 2; }\n}\n";
-    let files = [("inc.h", inc), ("a.cpp", a)];
-    compile("wp250-repro-pre", &pre_image(&files), None).unwrap();
-    let lp = pin_loop(
+    wp250_h_f_kept(
         "wp250-repro",
         &rule(),
         "stay legacy::k()\nstay legacy::sub::t()\nstay legacy::sub::s()\n",
-        &files,
-        None,
-    );
-    assert!(
-        matches!(&lp.end, End::PlanError(e) if e.contains("unplanned_refusal")
-            && e.contains("a.cpp:7:1:")
-            && e.contains("refuse(include_split)")),
-        "expected unplanned_refusal at a.cpp:7:1, got {:?}",
-        lp.end
+        &[("inc.h", inc), ("a.cpp", a)],
+        "a.cpp",
+        "legacy::sub::s()",
+        5,
+        &["refuse(stay_not_honoured) a.cpp:5:1 pin legacy::m2(), legacy::sub::m()"],
     );
 
-    // One-opening control: unchanged behaviour (`unplanned_refusal` at `a.cpp:3:1`).
+    // One-opening control.
     let a_ctrl = "namespace legacy {\nnamespace sub {\n#include \"inc.h\"\n}\ninline int m2() { return 2; }\n}\n";
-    let files_ctrl = [("inc.h", inc), ("a.cpp", a_ctrl)];
-    compile("wp250-ctrl-pre", &pre_image(&files_ctrl), None).unwrap();
-    let lp_ctrl = pin_loop("wp250-ctrl", &rule(), "stay legacy::sub::s()\n", &files_ctrl, None);
-    assert!(
-        matches!(&lp_ctrl.end, End::PlanError(e) if e.contains("unplanned_refusal")
-            && e.contains("a.cpp:3:1:")
-            && e.contains("refuse(include_split)")),
-        "expected control unplanned_refusal at a.cpp:3:1, got {:?}",
-        lp_ctrl.end
+    wp250_h_f_kept(
+        "wp250-ctrl",
+        &rule(),
+        "stay legacy::sub::s()\n",
+        &[("inc.h", inc), ("a.cpp", a_ctrl)],
+        "a.cpp",
+        "legacy::sub::s()",
+        1,
+        &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::m2(), legacy::sub::m()"],
     );
 }
 
@@ -6433,6 +7138,15 @@ fn wp250_reopened_nested_first_opening_renamed_later_kept() {
 /// `lexical_ctx(b)` finds `a` in `h.h` (same opening start) and skips inner component
 /// `b`; checking semantic `ctx()` finds the first `a` in `a.cpp` (different file) and
 /// erroneously emits a duplicate `refuse` claim (`m4.m1a.refused == 2`, `votes == 2`).
+/// Round 1 has no stayer, so the root is renamed and the counters hold in both wraps
+/// modes (they kill WP-250's mutant M2).
+///
+/// WP-252: round 1 pins `x()`, which `h.h`'s opening inside the second root then
+/// holds. Under `Unwired` (production) that root refuses `stay_not_honoured` in round
+/// 2 pinning `m()`, and round 3 keeps every file (WP-250's 2 rounds became 3). Under
+/// `Wired` the stayer lies in a run, so round 2 renames the root and the loop ends in
+/// 2 rounds as WP-250 pinned; the map writes no wrap until K6a, so that image is not
+/// asserted.
 #[test]
 fn wp250_nested_opening_decision_reopened_cpp17_nested_component() {
     let h = "namespace a::b {\ninline int x() { return 0; }\n}\n";
@@ -6442,200 +7156,244 @@ fn wp250_nested_opening_decision_reopened_cpp17_nested_component() {
     let files = [("h.h", h), ("a.cpp", a)];
     compile("wp250-site2-pre", &pre_image(&files), None).unwrap();
 
-    let plan = plan_observer_with("wp250-site2-plan", &rule(), &files, "a.cpp", |_| {}).unwrap();
-    let refused_count =
-        plan.counters.iter().find(|c| c.name == "m4.m1a.refused").map_or(0, |c| c.value);
-    assert_eq!(
-        refused_count, 1,
-        "inner component `b` of `namespace a::b` must not emit a second refusal: {:?}",
-        plan.counters
-    );
-    let refuse_claims: Vec<_> = plan
-        .edits
-        .claims
-        .iter()
-        .filter(|c| c.stance == slip_model::edits::Stance::Refuse)
-        .collect();
-    assert_eq!(refuse_claims.len(), 1, "{refuse_claims:?}");
-    assert_eq!(
-        refuse_claims[0].votes, 1,
-        "refuse claim must have exactly 1 vote (not 2 from inner component `b`): {refuse_claims:?}"
-    );
+    for wraps in BOTH_WRAPS {
+        let tag = format!("wp250-site2-plan-{wraps:?}");
+        let plan = plan_observer_wraps(&tag, &rule(), &files, "a.cpp", wraps).unwrap();
+        let refused_count =
+            plan.counters.iter().find(|c| c.name == "m4.m1a.refused").map_or(0, |c| c.value);
+        assert_eq!(
+            refused_count, 1,
+            "{tag}: inner component `b` of `namespace a::b` must not emit a second refusal: {:?}",
+            plan.counters
+        );
+        let refuse_claims: Vec<_> = plan
+            .edits
+            .claims
+            .iter()
+            .filter(|c| c.stance == slip_model::edits::Stance::Refuse)
+            .collect();
+        assert_eq!(refuse_claims.len(), 1, "{tag}: {refuse_claims:?}");
+        assert_eq!(
+            refuse_claims[0].votes, 1,
+            "{tag}: refuse claim must have exactly 1 vote (not 2 from inner component `b`): \
+             {refuse_claims:?}"
+        );
+    }
 
+    let r1 = BTreeSet::from(["refuse(include_split) h.h:1:1 pin legacy::a::b::x()".to_owned()]);
     let lp = pin_loop("wp250-site2-loop", &rule(), "", &files, None);
-    assert_converged("wp250-site2-loop", &lp, None);
-    assert_eq!(lp.rounds, 2, "{:?}", lp.refusals);
+    let r2 = BTreeSet::from(["refuse(stay_not_honoured) a.cpp:5:1 pin legacy::m()".to_owned()]);
+    assert_eq!(
+        (&lp.end, lp.rounds, &lp.refusals[..]),
+        (&End::Converged, 3, &[r1.clone(), r2, BTreeSet::new()][..]),
+        "wp250-site2-loop"
+    );
+    // The first opening (`t` moves) is renamed; the second (`x` pinned) is kept.
+    assert_eq!(post(&lp, "h.h"), h);
+    assert_eq!(post(&lp, "a.cpp"), a.replacen("namespace legacy {", "namespace acme {", 1));
+    image_compiles("wp250-site2-loop", &lp, None);
+
+    let lp = pin_loop_wraps("wp250-site2-wired", &rule(), "", &files, None, Wraps::Wired);
+    assert_eq!(
+        (&lp.end, lp.rounds, &lp.refusals[..]),
+        (&End::Converged, 2, &[r1, BTreeSet::new()][..]),
+        "wp250-site2-wired"
+    );
 }
 
 /// WP-250 adversarial variant 1: 3-level nested reopened namespace (`legacy::a::b`),
 /// testing the inner step `cur = ast.decls.lexical_ctx(x)` (not just the first step).
+/// Until WP-252: `unplanned_refusal` at `a.cpp:8:1`. From WP-252: H-F at the root.
 #[test]
 fn wp250_variant_three_level_nested_reopened() {
     let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
     let a = "namespace legacy {\ninline int k() { return 0; }\nnamespace a { namespace b { inline int t() { return 3; } } }\n}\n\
              namespace legacy {\nnamespace a {\nnamespace b {\n#include \"inc.h\"\n}\n}\ninline int m2() { return 2; }\n}\n";
-    let files = [("inc.h", inc), ("a.cpp", a)];
-    compile("wp250-v1-pre", &pre_image(&files), None).unwrap();
-    let lp = pin_loop(
+    wp250_h_f_kept(
         "wp250-v1",
         &rule(),
         "stay legacy::k()\nstay legacy::a::b::t()\nstay legacy::a::b::s()\n",
-        &files,
-        None,
-    );
-    assert!(
-        matches!(&lp.end, End::PlanError(e) if e.contains("unplanned_refusal")
-            && e.contains("a.cpp:8:1:")
-            && e.contains("refuse(include_split)")),
-        "expected unplanned_refusal at a.cpp:8:1, got {:?}",
-        lp.end
+        &[("inc.h", inc), ("a.cpp", a)],
+        "a.cpp",
+        "legacy::a::b::s()",
+        5,
+        &["refuse(stay_not_honoured) a.cpp:5:1 pin legacy::m2(), legacy::a::b::m()"],
     );
 }
 
 /// WP-250 adversarial variant 2: `inline namespace sub` reopened across two root
-/// openings (first kept, second renamed with `#include "inc.h"`).
+/// openings (first kept, second renamed with `#include "inc.h"`). Until WP-252:
+/// `unplanned_refusal` at `a.cpp:7:1`. From WP-252: H-F at the root.
 #[test]
 fn wp250_variant_inline_nested_reopened() {
     let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
     let a = "namespace legacy {\ninline int k() { return 0; }\ninline namespace sub { inline int t() { return 3; } }\n}\n\
              namespace legacy {\ninline namespace sub {\n#include \"inc.h\"\n}\ninline int m2() { return 2; }\n}\n";
-    let files = [("inc.h", inc), ("a.cpp", a)];
-    compile("wp250-v2-pre", &pre_image(&files), None).unwrap();
-    let lp = pin_loop(
+    wp250_h_f_kept(
         "wp250-v2",
         &rule(),
         "stay legacy::k()\nstay legacy::t()\nstay legacy::s()\n",
-        &files,
-        None,
-    );
-    assert!(
-        matches!(&lp.end, End::PlanError(e) if e.contains("unplanned_refusal")
-            && e.contains("a.cpp:7:1:")
-            && e.contains("refuse(include_split)")),
-        "expected unplanned_refusal at a.cpp:7:1, got {:?}",
-        lp.end
+        &[("inc.h", inc), ("a.cpp", a)],
+        "a.cpp",
+        "legacy::s()",
+        5,
+        &["refuse(stay_not_honoured) a.cpp:5:1 pin legacy::m2(), legacy::m()"],
     );
 }
 
 /// WP-250 adversarial variant 3: C++17 nested-namespace definitions
 /// (`namespace legacy::sub { ... }` and `namespace legacy { namespace a::b { ... } }`)
-/// reopened after a kept first opening.
+/// reopened after a kept first opening. Until WP-252: `unplanned_refusal` at
+/// `a.cpp:6:1` (form A) and `a.cpp:7:1` (form B). From WP-252: H-F at the root.
 #[test]
 fn wp250_variant_cpp17_nested_namespace_reopened() {
     let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
     // Form A: `namespace legacy::sub { #include "inc.h" }`
     let a1 = "namespace legacy {\ninline int k() { return 0; }\nnamespace sub { inline int t() { return 3; } }\n}\n\
               namespace legacy::sub {\n#include \"inc.h\"\n}\n";
-    let files1 = [("inc.h", inc), ("a.cpp", a1)];
-    compile("wp250-v3a-pre", &pre_image(&files1), None).unwrap();
-    let lp1 = pin_loop(
+    wp250_h_f_kept(
         "wp250-v3a",
         &rule(),
         "stay legacy::k()\nstay legacy::sub::t()\nstay legacy::sub::s()\n",
-        &files1,
-        None,
-    );
-    assert!(
-        matches!(&lp1.end, End::PlanError(e) if e.contains("unplanned_refusal")
-            && e.contains("a.cpp:6:1:")
-            && e.contains("refuse(include_split)")),
-        "expected unplanned_refusal at a.cpp:6:1, got {:?}",
-        lp1.end
+        &[("inc.h", inc), ("a.cpp", a1)],
+        "a.cpp",
+        "legacy::sub::s()",
+        5,
+        &["refuse(stay_not_honoured) a.cpp:5:1 pin legacy::sub::m()"],
     );
 
     // Form B: `namespace legacy { namespace a::b { #include "inc.h" } ... }`
     let a2 = "namespace legacy {\ninline int k() { return 0; }\nnamespace a::b { inline int t() { return 3; } }\n}\n\
               namespace legacy {\nnamespace a::b {\n#include \"inc.h\"\n}\ninline int m2() { return 2; }\n}\n";
-    let files2 = [("inc.h", inc), ("a.cpp", a2)];
-    compile("wp250-v3b-pre", &pre_image(&files2), None).unwrap();
-    let lp2 = pin_loop(
+    wp250_h_f_kept(
         "wp250-v3b",
         &rule(),
         "stay legacy::k()\nstay legacy::a::b::t()\nstay legacy::a::b::s()\n",
-        &files2,
-        None,
-    );
-    assert!(
-        matches!(&lp2.end, End::PlanError(e) if e.contains("unplanned_refusal")
-            && e.contains("a.cpp:7:1:")
-            && e.contains("refuse(include_split)")),
-        "expected unplanned_refusal at a.cpp:7:1, got {:?}",
-        lp2.end
+        &[("inc.h", inc), ("a.cpp", a2)],
+        "a.cpp",
+        "legacy::a::b::s()",
+        5,
+        &["refuse(stay_not_honoured) a.cpp:5:1 pin legacy::m2(), legacy::a::b::m()"],
     );
 }
 
 /// WP-250 adversarial variant 4: macro-written member refusal (`macro_body`) inside
-/// a reopened nested namespace under a renamed second opening of `legacy`.
+/// a reopened nested namespace under the second opening of `legacy`. Until WP-252:
+/// `unplanned_refusal` (`macro_body`) at `a.cpp:8:1`. From WP-252: H-F at the root.
 #[test]
 fn wp250_variant_macro_member_refusal_in_reopened_nested() {
     let a = "#define PAIR inline int s() { return 0; } inline int m() { return 1; }\n\
              namespace legacy {\ninline int k() { return 0; }\nnamespace sub { inline int t() { return 3; } }\n}\n\
              namespace legacy {\nnamespace sub {\nPAIR\n}\ninline int m2() { return 2; }\n}\n";
-    let files = [("a.cpp", a)];
-    compile("wp250-v4-pre", &pre_image(&files), None).unwrap();
-    let lp = pin_loop(
+    wp250_h_f_kept(
         "wp250-v4",
         &rule(),
         "stay legacy::k()\nstay legacy::sub::t()\nstay legacy::sub::s()\n",
-        &files,
-        None,
-    );
-    assert!(
-        matches!(&lp.end, End::PlanError(e) if e.contains("unplanned_refusal")
-            && e.contains("a.cpp:8:1:")
-            && e.contains("refuse(macro_body)")),
-        "expected unplanned_refusal(macro_body) at a.cpp:8:1, got {:?}",
-        lp.end
+        &[("a.cpp", a)],
+        "a.cpp",
+        "legacy::sub::s()",
+        6,
+        &["refuse(stay_not_honoured) a.cpp:6:1 pin legacy::sub::m(), legacy::m2()"],
     );
 }
 
 /// WP-250 adversarial variant 5: first declaration of `legacy` and `legacy::sub` in
-/// header `first.h` (kept), reopened in `a.cpp` (renamed) with `#include "inc.h"`.
+/// header `first.h` (kept), reopened in `a.cpp` with `#include "inc.h"`. Until
+/// WP-252: `unplanned_refusal` at `a.cpp:4:1`. From WP-252: H-F at the root.
 #[test]
 fn wp250_variant_cross_header_first_decl_reopened_in_tu() {
     let first = "#pragma once\nnamespace legacy {\ninline int k() { return 0; }\nnamespace sub { inline int t() { return 3; } }\n}\n";
     let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
     let a = "#include \"first.h\"\nnamespace legacy {\nnamespace sub {\n#include \"inc.h\"\n}\ninline int m2() { return 2; }\n}\n";
-    let files = [("first.h", first), ("inc.h", inc), ("a.cpp", a)];
-    compile("wp250-v5-pre", &pre_image(&files), None).unwrap();
-    let lp = pin_loop(
+    wp250_h_f_kept(
         "wp250-v5",
         &rule(),
         "stay legacy::k()\nstay legacy::sub::t()\nstay legacy::sub::s()\n",
-        &files,
-        None,
-    );
-    assert!(
-        matches!(&lp.end, End::PlanError(e) if e.contains("unplanned_refusal")
-            && e.contains("a.cpp:4:1:")
-            && e.contains("refuse(include_split)")),
-        "expected unplanned_refusal at a.cpp:4:1, got {:?}",
-        lp.end
+        &[("first.h", first), ("inc.h", inc), ("a.cpp", a)],
+        "a.cpp",
+        "legacy::sub::s()",
+        2,
+        &["refuse(stay_not_honoured) a.cpp:2:1 pin legacy::m2(), legacy::sub::m()"],
     );
 }
 
 /// WP-250 adversarial variant 6: multi-component `--from legacy::mid --to legacy::newmid`
 /// with nested `sub` reopened across two `mid` openings (first kept, second renamed).
+/// Until WP-252: `unplanned_refusal` at `a.cpp:8:1`. From WP-252: H-F at the root.
 #[test]
 fn wp250_variant_multi_component_from_reopened_nested() {
     let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
     let a = "namespace legacy {\nnamespace mid {\ninline int k() { return 0; }\nnamespace sub { inline int t() { return 3; } }\n}\n\
              namespace mid {\nnamespace sub {\n#include \"inc.h\"\n}\ninline int m2() { return 2; }\n}\n}\n";
-    let files = [("inc.h", inc), ("a.cpp", a)];
-    compile("wp250-v6-pre", &pre_image(&files), None).unwrap();
     let r = MigrateRule::parse("legacy::mid", "legacy::newmid").unwrap();
-    let lp = pin_loop(
+    wp250_h_f_kept(
         "wp250-v6",
         &r,
         "stay legacy::mid::k()\nstay legacy::mid::sub::t()\nstay legacy::mid::sub::s()\n",
-        &files,
-        None,
+        &[("inc.h", inc), ("a.cpp", a)],
+        "a.cpp",
+        "legacy::mid::sub::s()",
+        6,
+        &["refuse(stay_not_honoured) a.cpp:6:1 pin legacy::mid::m2(), legacy::mid::sub::m()"],
     );
-    assert!(
-        matches!(&lp.end, End::PlanError(e) if e.contains("unplanned_refusal")
-            && e.contains("a.cpp:8:1:")
-            && e.contains("refuse(include_split)")),
-        "expected unplanned_refusal at a.cpp:8:1, got {:?}",
-        lp.end
-    );
+}
+
+/// WP-252 integration round: WP-250's path with a renamed root that holds no stayer,
+/// so rule H-F does not keep it. `sub.h`'s opening is `legacy::w::sub` in `a.cpp`
+/// (its `s` asked to stay, so `a.cpp`'s root refuses `stay_not_honoured`) and
+/// `legacy::sub` in `b.cpp`, where it sits in the SECOND opening of `legacy`; the first
+/// (kept: `k` and `sub::t` stay) declares `legacy` and `sub` first. The member `s`
+/// (`sub.h:3:1`) is read two ways, so the fold refuses it `include_split` at member
+/// level. `b.cpp`'s second root is renamed, and climbing `lexical_ctx` from `sub.h`'s
+/// opening reaches it: the run fails closed (`unplanned_refusal` at `sub.h:3:1`) in
+/// both wraps modes. Climbing `ctx()` (WP-250's mutant M1a) reaches the kept first
+/// opening and drops the refusal. With `k` and `t` movers too, both of `b.cpp`'s
+/// openings are renamed and the control fails closed whichever way it climbs.
+#[test]
+fn wp250_two_view_member_refusal_in_a_reopened_nested_namespace() {
+    let sub = "namespace sub {\ninline int f() { return 1; }\ninline int s() { return 2; }\n}\n";
+    let a = "namespace legacy {\nnamespace w {\n#include \"sub.h\"\n}\n}\n";
+    let b = "namespace legacy {\ninline int k() { return 0; }\nnamespace sub { inline int t() { return 3; } }\n}\n\
+             namespace legacy {\n#include \"sub.h\"\ninline int m2() { return 2; }\n}\n";
+    let files = [("sub.h", sub), ("a.cpp", a), ("b.cpp", b)];
+    compile("wp250-tv-pre", &pre_image(&files), None).unwrap();
+    for (tag, policy) in [
+        ("wp250-tv", "stay legacy::k()\nstay legacy::sub::t()\nstay legacy::w::sub::s()\n"),
+        ("wp250-tv-ctrl", "stay legacy::w::sub::s()\n"),
+    ] {
+        for wraps in BOTH_WRAPS {
+            let tag = format!("{tag}-{wraps:?}");
+            let lp = pin_loop_wraps(&tag, &rule(), policy, &files, None, wraps);
+            assert_unplanned(&tag, &lp, "sub.h:3:1", "include_split");
+            assert_eq!(lp.rounds, 1, "{tag}");
+        }
+    }
+}
+
+/// [`wp250_two_view_member_refusal_in_a_reopened_nested_namespace`] one level deeper:
+/// `sub.h`'s opening sits in `b.cpp`'s reopened `legacy::a`, itself in the second
+/// opening of `legacy`. The climb's first step reaches the second `a` opening, and
+/// only its inner step (`cur = lexical_ctx(x)`) reaches the renamed root: `ctx()`
+/// there (WP-250's mutant M1b) reaches the kept first opening and drops the refusal.
+#[test]
+fn wp250_two_view_three_level_member_refusal_in_a_reopened_nested_namespace() {
+    let sub = "namespace sub {\ninline int f() { return 1; }\ninline int s() { return 2; }\n}\n";
+    let a = "namespace legacy {\nnamespace w {\nnamespace a {\n#include \"sub.h\"\n}\n}\n}\n";
+    let b = "namespace legacy {\ninline int k() { return 0; }\nnamespace a { inline int t() { return 3; } }\n}\n\
+             namespace legacy {\nnamespace a {\n#include \"sub.h\"\n}\ninline int m2() { return 2; }\n}\n";
+    let files = [("sub.h", sub), ("a.cpp", a), ("b.cpp", b)];
+    compile("wp250-tv3-pre", &pre_image(&files), None).unwrap();
+    for wraps in BOTH_WRAPS {
+        let tag = format!("wp250-tv3-{wraps:?}");
+        let lp = pin_loop_wraps(
+            &tag,
+            &rule(),
+            "stay legacy::k()\nstay legacy::a::t()\nstay legacy::w::a::sub::s()\n",
+            &files,
+            None,
+            wraps,
+        );
+        assert_unplanned(&tag, &lp, "sub.h:3:1", "include_split");
+        assert_eq!(lp.rounds, 1, "{tag}");
+    }
 }

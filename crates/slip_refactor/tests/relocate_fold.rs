@@ -12,16 +12,18 @@ use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
 use slip_model::migrate::{
-    BarrierKind, BlockDisposition, BlockRefusalKind, DefinedFact, FACT_KIND_DEFINED,
-    FACT_KIND_MACRO_NAMES, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FACT_KIND_READING,
-    FACT_KIND_UNCOVERED, FACT_KIND_USED_DECLARED_ONLY, FactBlob, LocalResident, MacroNamesFact,
-    MembersFact, MigrateRule, OwnershipFact, Policy, ReadingFact, RoleGap, StayReason,
-    UncoveredCause, UncoveredFact, UnnamedUnit, UsedDeclaredOnlyFact, local_unit_key,
+    BarrierKind, BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, DefinedFact,
+    FACT_KIND_DEFINED, FACT_KIND_MACRO_NAMES, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP,
+    FACT_KIND_READING, FACT_KIND_UNCOVERED, FACT_KIND_USED_DECLARED_ONLY, FactBlob, LocalResident,
+    MacroNamesFact, MembersFact, MigrateRule, OwnershipFact, Policy, ReadingFact, RoleGap,
+    StayReason, UncoveredCause, UncoveredFact, UnnamedUnit, UsedDeclaredOnlyFact, local_unit_key,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Shard};
 use slip_reduce::Shards;
-use slip_reduce::fold::{FoldError, FoldOptions, FoldOutput, PolicyTargetForm, check_ties, fold};
+use slip_reduce::fold::{
+    FoldError, FoldOptions, FoldOutput, PolicyTargetForm, Wraps, check_ties, fold,
+};
 use slip_refactor::relocate::{
     BlobSink, ObserverFacts, digest_options, extract_facts, extract_facts_from_digest,
     publish_facts,
@@ -199,7 +201,7 @@ impl Fixture {
     /// Fold options for this fixture: the rule and the ownership its map ran
     /// with (WP-193 K3: completeness is not optional).
     fn opts(&self) -> FoldOptions {
-        FoldOptions::new(rule(), self.ownership.clone())
+        FoldOptions::new(rule(), self.ownership.clone(), Wraps::Wired)
     }
 
     fn path(&self, rel: &str) -> Vec<u8> {
@@ -405,8 +407,12 @@ fn fold_members_disposition_mixed() {
 // ---------------------------------------------------------------------------
 // 5. `fold-members-all-stayers-with-skipped-group-is-mixed`
 
+/// D-skip (design 195-Ka §2.3, WP-252): dispositions come from parsed members only. Every
+/// parsed member stays, so the block is `AllStayers` and kept, skipped group or not; the
+/// unread group goes where the bytes around it go. Before WP-252 (09 §5.2 as first
+/// written) the group made it `Mixed` with one run: renamed around a wrapped `Dep`.
 #[test]
-fn fold_members_all_stayers_with_skipped_group_is_mixed() {
+fn fold_members_all_stayers_with_skipped_group_is_kept() {
     let fx = Fixture::build(
         "fold_mem_skipped",
         &[
@@ -438,17 +444,17 @@ fn fold_members_all_stayers_with_skipped_group_is_mixed() {
     let out = fx.fold_default();
     let part = out.file_parts.get(&h_path).expect("file basis part for h.h");
     assert_eq!(part.blocks.len(), 1);
-    // Every visible member is a stayer, yet because a skipped group lies at
-    // member level, disposition MUST be Mixed (not AllStayers) per 09 §5.2!
-    assert_eq!(part.blocks[0].disposition, BlockDisposition::Mixed);
-    assert_eq!(part.blocks[0].runs.len(), 1);
+    assert_eq!(part.blocks[0].disposition, BlockDisposition::AllStayers);
+    assert!(part.blocks[0].runs.is_empty());
+    assert!(part.blocks[0].refusals.is_empty());
 }
 
 // 5b. A skipped group another reading read (WP-193 FR4, OPEN-2)
 //
-// `09` §5.2's skipped group is text no reading read: it may hold a mover. A group
-// one reading skips and another takes (a unit of the other inside its span) was
-// read, and does not make the block `Mixed`.
+// `09` §5.2's skipped group is text no reading read: it may hold a mover. Before WP-252 a
+// group no reading read made an all-stayer block `Mixed`, and one another reading read did
+// not. D-skip (design 195-Ka §2.3) retires that: every shape below, read or not, is
+// `AllStayers` (the `Mixed` rows of WP-193 FR4 flipped).
 
 /// The disposition of `h.h`'s one root block, every unit staying.
 fn all_stay_disposition(name: &str, h: &str, observers: &[(&str, &[&str])]) -> BlockDisposition {
@@ -488,13 +494,13 @@ fn fold_members_a_skipped_group_another_reading_read_is_not_unread() {
             BlockDisposition::AllStayers,
         ),
         // One reading alone leaves a group unread.
-        ("fold_skip_two_one", two, vec![("a.cpp", x)], BlockDisposition::Mixed),
+        ("fold_skip_two_one", two, vec![("a.cpp", x)], BlockDisposition::AllStayers),
         // `#elif defined(Y)` is read by no reading.
         (
             "fold_skip_three_two",
             three,
             vec![("a.cpp", x), ("b.cpp", none)],
-            BlockDisposition::Mixed,
+            BlockDisposition::AllStayers,
         ),
         (
             "fold_skip_three_all",
@@ -508,7 +514,7 @@ fn fold_members_a_skipped_group_another_reading_read_is_not_unread() {
             "fold_skip_nested_unread",
             nested,
             vec![("a.cpp", x), ("b.cpp", none)],
-            BlockDisposition::Mixed,
+            BlockDisposition::AllStayers,
         ),
         (
             "fold_skip_nested_read",
@@ -521,7 +527,7 @@ fn fold_members_a_skipped_group_another_reading_read_is_not_unread() {
             "fold_skip_empty_group",
             empty_group,
             vec![("a.cpp", none), ("b.cpp", x)],
-            BlockDisposition::Mixed,
+            BlockDisposition::AllStayers,
         ),
     ] {
         assert_eq!(all_stay_disposition(name, h, &obs), want, "{name}");
@@ -2681,9 +2687,10 @@ fn fold_w1_n2_member_level_includes() {
     let fp_mix = out_mix.file_parts.get(&fx_mix.path("a.cpp")).unwrap();
     assert_eq!(fp_mix.blocks[0].disposition, BlockDisposition::Mixed);
     assert!(fp_mix.blocks[0].runs.is_empty());
-    assert_eq!(fp_mix.blocks[0].refusals.len(), 1);
-    assert_eq!(fp_mix.blocks[0].refusals[0].kind, BlockRefusalKind::IncludeSplit);
-    assert_eq!(fp_mix.blocks[0].refusals[0].pins, vec![k_inc_mover]);
+    let rf = beside_hf(&fp_mix.blocks[0], &[k_inc_mover]);
+    assert_eq!(rf.len(), 1);
+    assert_eq!(rf[0].kind, BlockRefusalKind::IncludeSplit);
+    assert_eq!(rf[0].pins, vec![k_inc_mover]);
 
     // 6. N2: owned included file with a Mixed nested block whose root opening is in the includer.
     let fx_n2 = Fixture::build(
@@ -2700,13 +2707,18 @@ fn fold_w1_n2_member_level_includes() {
     let fp_n2_in = out_n2.file_parts.get(&fx_n2.path("inner.h")).unwrap();
     assert_eq!(fp_n2_in.blocks[0].disposition, BlockDisposition::Mixed);
     assert!(fp_n2_in.blocks[0].runs.is_empty());
-    assert_eq!(fp_n2_in.blocks[0].refusals.len(), 1);
-    assert_eq!(fp_n2_in.blocks[0].refusals[0].kind, BlockRefusalKind::IncludeSplit);
-    assert_eq!(fp_n2_in.blocks[0].refusals[0].pins, vec![k_mover]);
+    // WP-252 H-F: the stayer `sfn` is in a refused block, so no run covers it.
+    let rf = beside_hf(&fp_n2_in.blocks[0], &[k_mover]);
+    assert_eq!(rf.len(), 1);
+    assert_eq!(rf[0].kind, BlockRefusalKind::IncludeSplit);
+    assert_eq!(rf[0].pins, vec![k_mover]);
     let fp_n2_h = out_n2.file_parts.get(&fx_n2.path("h.h")).unwrap();
-    assert_eq!(fp_n2_h.blocks[0].refusals.len(), 1);
-    assert_eq!(fp_n2_h.blocks[0].refusals[0].kind, BlockRefusalKind::IncludeSplit);
-    assert_eq!(fp_n2_h.blocks[0].refusals[0].pins, vec![k_mover]);
+    // And the includer's root, whose members (through the member-level `#include`)
+    // hold the same stayer.
+    let rf = beside_hf(&fp_n2_h.blocks[0], &[k_mover]);
+    assert_eq!(rf.len(), 1);
+    assert_eq!(rf[0].kind, BlockRefusalKind::IncludeSplit);
+    assert_eq!(rf[0].pins, vec![k_mover]);
 }
 
 /// W2 & N3: nested opening written wholly by a macro invocation (wrapped if all-stayers,
@@ -2759,9 +2771,10 @@ fn fold_w2_n3_macro_openings_and_braces() {
     let fp_mix = out_mix.file_parts.get(&fx_mix.path("a.cpp")).unwrap();
     assert_eq!(fp_mix.blocks[0].disposition, BlockDisposition::Mixed);
     assert!(fp_mix.blocks[0].runs.is_empty());
-    assert_eq!(fp_mix.blocks[0].refusals.len(), 1);
-    assert_eq!(fp_mix.blocks[0].refusals[0].kind, BlockRefusalKind::MacroBody);
-    assert_eq!(fp_mix.blocks[0].refusals[0].pins, vec![k_mover]);
+    let rf = beside_hf(&fp_mix.blocks[0], &[k_mover]);
+    assert_eq!(rf.len(), 1);
+    assert_eq!(rf[0].kind, BlockRefusalKind::MacroBody);
+    assert_eq!(rf[0].pins, vec![k_mover]);
 
     // 3. N3 & MF-A: macro-written braces (`OPEN_A` / `CLOSE_A` with `body_lo == open_offset`)
     // on a nested block must refuse `macro_body` on the ROOT opening with non-empty root
@@ -2789,18 +2802,21 @@ fn fold_w2_n3_macro_openings_and_braces() {
     let fp_n3 = out_n3.file_parts.get(&fx_n3.path("h.h")).unwrap();
     assert_eq!(fp_n3.blocks.len(), 2);
     assert_eq!(fp_n3.blocks[1].body_lo, fp_n3.blocks[1].open_offset);
-    assert_eq!(fp_n3.blocks[0].refusals.len(), 1);
-    assert_eq!(fp_n3.blocks[0].refusals[0].lo, fp_n3.blocks[0].open_offset);
-    assert_eq!(fp_n3.blocks[0].refusals[0].hi, fp_n3.blocks[0].close_offset);
-    assert_eq!(fp_n3.blocks[0].refusals[0].kind, BlockRefusalKind::MacroBody);
-    assert_eq!(fp_n3.blocks[0].refusals[0].pins, vec![k_mine_n3]);
+    // WP-252 H-F: the stayer `sfn` sits in the refused macro span, so the root also
+    // refuses `stay_not_honoured`, with the same pins.
+    let rf = beside_hf(&fp_n3.blocks[0], &[k_mine_n3]);
+    assert_eq!(rf.len(), 1);
+    assert_eq!(rf[0].lo, fp_n3.blocks[0].open_offset);
+    assert_eq!(rf[0].hi, fp_n3.blocks[0].close_offset);
+    assert_eq!(rf[0].kind, BlockRefusalKind::MacroBody);
+    assert_eq!(rf[0].pins, vec![k_mine_n3]);
     assert!(fp_n3.blocks[0].runs.is_empty());
     assert!(fp_n3.blocks[1].refusals.is_empty());
     assert!(fp_n3.blocks[1].runs.is_empty());
 
     // Round 2: applying the refusal pins converges to AllStayers with zero refusals.
     let mut opts_n3_r2 = fx_n3.opts();
-    opts_n3_r2.pins = fp_n3.blocks[0].refusals[0].pins.clone();
+    opts_n3_r2.pins = rf[0].pins.clone();
     let out_n3_r2 = fx_n3.fold_with(&mut opts_n3_r2).unwrap();
     let fp_n3_r2 = out_n3_r2.file_parts.get(&fx_n3.path("h.h")).unwrap();
     assert_eq!(fp_n3_r2.blocks[0].disposition, BlockDisposition::AllStayers);
@@ -2905,9 +2921,15 @@ fn fold_n3_owned_macro_braces_refuse_macro_body() {
     let out_m = fx_m.fold_with(&mut opts).unwrap();
     let fp_m = out_m.file_parts.get(&fx_m.path("a.cpp")).unwrap();
     let r: Vec<_> = fp_m.blocks[0].refusals.iter().map(|r| (r.kind, r.pins.clone())).collect();
+    // WP-252: `s()` stays inside the refused macro-written root, so rule H-F refuses it
+    // `stay_not_honoured` too, with the same pins.
+    let m1 = fx_m.key_named("legacy::m1()");
     assert_eq!(
         r,
-        vec![(BlockRefusalKind::MacroBody, vec![fx_m.key_named("legacy::m1()")])],
+        vec![
+            (BlockRefusalKind::MacroBody, vec![m1]),
+            (BlockRefusalKind::StayNotHonoured, vec![m1]),
+        ],
         "{fp_m:?}"
     );
 }
@@ -3214,10 +3236,13 @@ fn fold_s4_cxx_kills_o2_o3_o5_o6_o7() {
         BlockDisposition::Mixed,
         "O2 C++: outer must be Mixed"
     );
+    // D-skip (WP-252): `a`'s only text is a skipped group no reading read, which decides
+    // no disposition; `sfn` stays and nothing parsed moves, so the root is kept (was:
+    // `Mixed` through the nested group).
     assert_eq!(
         out_o237.file_parts.get(&fx_o237.path("o3.h")).unwrap().blocks[0].disposition,
-        BlockDisposition::Mixed,
-        "O3 C++: outer must be Mixed"
+        BlockDisposition::AllStayers,
+        "O3 C++: outer is kept (D-skip)"
     );
     assert_eq!(
         out_o237.file_parts.get(&fx_o237.path("o7.h")).unwrap().blocks[0].disposition,
@@ -3885,9 +3910,10 @@ fn fold_adversarial_w1_variants() {
     let k_inc_m = fx_v1f.key_named("legacy::IncM");
     let fp_v1f = out_v1f.file_parts.get(&fx_v1f.path("h.h")).unwrap();
     assert_eq!(fp_v1f.blocks[0].disposition, BlockDisposition::Mixed);
-    assert_eq!(fp_v1f.blocks[0].refusals.len(), 1);
-    assert_eq!(fp_v1f.blocks[0].refusals[0].kind, BlockRefusalKind::IncludeSplit);
-    assert_eq!(fp_v1f.blocks[0].refusals[0].pins, vec![k_inc_m]);
+    let rf = beside_hf(&fp_v1f.blocks[0], &[k_inc_m]);
+    assert_eq!(rf.len(), 1);
+    assert_eq!(rf[0].kind, BlockRefusalKind::IncludeSplit);
+    assert_eq!(rf[0].pins, vec![k_inc_m]);
 
     // V1g: read-only `#include` inside a nested namespace opening.
     let fx_v1g = Fixture::build(
@@ -4007,9 +4033,10 @@ fn fold_adversarial_w2_variants() {
     let fp_v2d = out_v2d.file_parts.get(&fx_v2d.path("a.cpp")).unwrap();
     assert_eq!(fp_v2d.blocks[0].disposition, BlockDisposition::Mixed);
     assert!(fp_v2d.blocks[0].runs.is_empty());
-    assert_eq!(fp_v2d.blocks[0].refusals.len(), 1);
-    assert_eq!(fp_v2d.blocks[0].refusals[0].kind, BlockRefusalKind::MacroBody);
-    assert_eq!(fp_v2d.blocks[0].refusals[0].pins, vec![k_mv]);
+    let rf = beside_hf(&fp_v2d.blocks[0], &[k_mv]);
+    assert_eq!(rf.len(), 1);
+    assert_eq!(rf[0].kind, BlockRefusalKind::MacroBody);
+    assert_eq!(rf[0].pins, vec![k_mv]);
 
     // V2e: read-only macro expanding nested namespace with dependency entity inside owned `legacy`.
     let fx_v2e = Fixture::build(
@@ -4892,9 +4919,10 @@ fn fold_fr3_wa2_mfb_sfa_multi_observer_shapes() {
     let k_mv = fx_wa2_mm.key_named("legacy::sub::Mv");
     let fp_xmm = out_wa2_mm.file_parts.get(&fx_wa2_mm.path("x.h")).unwrap();
     assert_eq!(fp_xmm.blocks[0].disposition, BlockDisposition::Mixed);
-    assert_eq!(fp_xmm.blocks[0].refusals.len(), 1);
-    assert_eq!(fp_xmm.blocks[0].refusals[0].kind, BlockRefusalKind::IncludeSplit);
-    assert_eq!(fp_xmm.blocks[0].refusals[0].pins, vec![k_mv]);
+    let rf = beside_hf(&fp_xmm.blocks[0], &[k_mv]);
+    assert_eq!(rf.len(), 1);
+    assert_eq!(rf[0].kind, BlockRefusalKind::IncludeSplit);
+    assert_eq!(rf[0].pins, vec![k_mv]);
 
     // 4. MF-B: read-only `dep/dep.h` static helper NEVER pins owned `b.cpp` static helper.
     let fx_mfb_dep = Fixture::build(
@@ -5004,9 +5032,11 @@ fn fold_fr3_wa2_mfb_sfa_multi_observer_shapes() {
     let out_mfa_inc = fx_mfa_inc.fold_default();
     let k_mine_inc = fx_mfa_inc.key_named("legacy::Mine");
     let fp_mfa_inc = out_mfa_inc.file_parts.get(&fx_mfa_inc.path("h.h")).unwrap();
-    assert_eq!(fp_mfa_inc.blocks[0].refusals.len(), 1);
-    assert_eq!(fp_mfa_inc.blocks[0].refusals[0].kind, BlockRefusalKind::MacroBody);
-    assert_eq!(fp_mfa_inc.blocks[0].refusals[0].pins, vec![k_mine_inc]);
+    // WP-252 H-F: `sfn` stays inside the refused macro span: `stay_not_honoured` beside.
+    let rf = beside_hf(&fp_mfa_inc.blocks[0], &[k_mine_inc]);
+    assert_eq!(rf.len(), 1);
+    assert_eq!(rf[0].kind, BlockRefusalKind::MacroBody);
+    assert_eq!(rf[0].pins, vec![k_mine_inc]);
     assert!(fp_mfa_inc.blocks[1].refusals.is_empty());
 
     // 8. SF-A: error inside `#include`d `dep/bad.h` reports shard's main input (`z.cpp` / `a.cpp`),
@@ -6746,4 +6776,20 @@ fn wp237_fr1_forced_include_undef_and_include_barriers_seen() {
         "forced_ui.h opening 1 missing BarrierKind::Include for #include: {:?}",
         mem_fact.openings[1].barriers
     );
+}
+
+/// WP-252 (design 195-Ka §2.2, rule H-F): this suite folds `Wired`. A stayer in a refused
+/// member span (`include_split`, `macro_body`) or in a refused block has no run, so its
+/// root `b` also refuses `stay_not_honoured` at its own extent, pinning `hf_pins` (its
+/// subtree movers across every view), beside what it refused before. Asserts that and
+/// returns the other refusals, in order.
+#[track_caller]
+fn beside_hf(b: &BlockDecision, hf_pins: &[Digest]) -> Vec<BlockRefusal> {
+    let (hf, other): (Vec<BlockRefusal>, Vec<BlockRefusal>) =
+        b.refusals.iter().cloned().partition(|r| r.kind == BlockRefusalKind::StayNotHonoured);
+    assert_eq!(hf.len(), 1, "one stay_not_honoured: {:?}", b.refusals);
+    assert_eq!((hf[0].lo, hf[0].hi), (b.open_offset, b.close_offset), "{:?}", b.refusals);
+    assert_eq!(hf[0].pins, hf_pins, "{:?}", b.refusals);
+    assert!(b.runs.is_empty(), "a refused root has no runs: {:?}", b.runs);
+    other
 }
