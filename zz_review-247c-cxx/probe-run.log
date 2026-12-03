@@ -1,0 +1,451 @@
+   Compiling kiln_snap_derive v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/kiln/crates/kiln_snap_derive)
+   Compiling hashbrown v0.15.5
+   Compiling kiln_diag v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/kiln/crates/kiln_diag)
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/crates/slip_model)
+   Compiling kiln_driver v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/kiln/crates/kiln_driver)
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/crates/slip_kiln)
+   Compiling slip_spelling v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/crates/slip_spelling)
+   Compiling kiln_snap v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/kiln/crates/kiln_snap)
+   Compiling kiln_source v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/kiln/crates/kiln_source)
+   Compiling kiln_lex v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/kiln/crates/kiln_lex)
+   Compiling kiln_llvm v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/kiln/crates/kiln_llvm)
+   Compiling slip_cdb v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/crates/slip_cdb)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/crates/slip_verify)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/crates/slip_reduce)
+   Compiling kiln_ast v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/kiln/crates/kiln_ast)
+   Compiling kiln_pp v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/kiln/crates/kiln_pp)
+   Compiling kiln_abi v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/kiln/crates/kiln_abi)
+   Compiling kiln_oven v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/kiln/crates/kiln_oven)
+   Compiling kiln_sema v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/kiln/crates/kiln_sema)
+   Compiling kiln_codegen v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/kiln/crates/kiln_codegen)
+   Compiling kiln_parse v1.4.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/kiln/crates/kiln_parse)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-247c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 1m 35s
+     Running tests/zz_review-247c.rs (/build/slip-helper/target-review-247c/debug/deps/zz_review_247c-f7d6689fb1ee23ee)
+
+running 1 test
+PROBE m2a_def_chain_once                       refused=false opener=None cmdline_once_guard=1 cmdline_sites=0 causes=[]
+PROBE m2b_expand_chain_once                    refused=false opener=None cmdline_once_guard=1 cmdline_sites=0 causes=[]
+PROBE m2c_expand_chain_guard                   refused=false opener=None cmdline_once_guard=1 cmdline_sites=0 causes=[]
+PROBE m2d_fnlike_chain_once                    refused=false opener=None cmdline_once_guard=1 cmdline_sites=0 causes=[]
+PROBE m2e_def_chain_guard_value                refused=false opener=None cmdline_once_guard=1 cmdline_sites=1 causes=[]
+PROBE n1_include_next_guard                    refused=false opener=None cmdline_once_guard=1 cmdline_sites=0 causes=[]
+PROBE n2_include_next_once                     refused=false opener=None cmdline_once_guard=1 cmdline_sites=0 causes=[]
+PROBE n3_include_next_under_cmd_group          refused=false opener=Some(("g.h", 3)) cmdline_once_guard=1 cmdline_sites=1 causes=["Unsupported(\"kiln/skipped-include-rows\")"]
+PROBE f1_forced_ro_undef_guard                 refused=false opener=None cmdline_once_guard=0 cmdline_sites=0 causes=[]
+PROBE f2_forced_own_undef_guard                refused=false opener=None cmdline_once_guard=0 cmdline_sites=0 causes=[]
+PROBE f3_forced_undef_predefine_once           refused=false opener=None cmdline_once_guard=1 cmdline_sites=0 causes=[]
+PROBE f4_forced_undef_of_cmd_def_guard         refused=false opener=None cmdline_once_guard=1 cmdline_sites=0 causes=[]
+PROBE f5_pch_transitive_guard                  refused=false opener=None cmdline_once_guard=1 cmdline_sites=0 causes=[]
+PROBE f6_forced_own_undef_guard_def            refused=true opener=Some(("dep.h", 2)) cmdline_once_guard=0 cmdline_sites=0 causes=["Unsupported(\"ownership/skipped-group-reads-owned-macro\")"]
+PROBE f7_forced_undef_guard_reentered_then_skipped refused=false opener=None cmdline_once_guard=1 cmdline_sites=0 causes=[]
+PROBE t1_include_under_cmd_group_guard         refused=false opener=None cmdline_once_guard=1 cmdline_sites=0 causes=[]
+PROBE t2_import_under_cmd_group                refused=false opener=None cmdline_once_guard=1 cmdline_sites=0 causes=[]
+PROBE t3_include_under_cmd_group_once          refused=false opener=None cmdline_once_guard=1 cmdline_sites=0 causes=[]
+PROBE l1_absence_once                          refused=false opener=None cmdline_once_guard=1 cmdline_sites=1 causes=[]
+PROBE l2_absence_guard                         refused=false opener=None cmdline_once_guard=1 cmdline_sites=1 causes=[]
+PROBE d1_once_owned_or_cmd                     refused=true opener=Some(("dep.h", 2)) cmdline_once_guard=0 cmdline_sites=0 causes=["Unsupported(\"ownership/skipped-group-reads-owned-macro\")"]
+PROBE d2_guard_owned_and_cmd                   refused=true opener=Some(("dep.h", 2)) cmdline_once_guard=0 cmdline_sites=0 causes=["Unsupported(\"ownership/skipped-group-reads-owned-macro\")"]
+PROBE d3_owned_skip_of_cmd_once                refused=true opener=Some(("w.h", 1)) cmdline_once_guard=0 cmdline_sites=0 causes=["Unsupported(\"ownership/skipped-group-reads-owned-macro\")"]
+DUMP m2a_def_chain_once
+unordered=false
+  inc 0: ctx=Main at=Some(0) file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Main at=Some(0) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=SkippedOnce
+  Once event ctx=Row(1) file=Some(3)
+  Once event ctx=Row(3) file=Some(5)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record once at dep/o.h:2 macro=false cond_at=Some("dep/o.h:1") cond_prov=Some(Provenance(1))
+  record inc at zz247c-m2a_def_chain_once/main.cpp:1 file=Some(2) outcome=Entered { base: Loc(21818) } prov=Provenance(0) source=File
+  record inc at zz247c-m2a_def_chain_once/main.cpp:2 file=Some(3) outcome=Entered { base: Loc(21890) } prov=Provenance(0) source=File
+  record inc at zz247c-m2a_def_chain_once/main.cpp:3 file=Some(4) outcome=Entered { base: Loc(22035) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:7 file=Some(5) outcome=Entered { base: Loc(22244) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:8 file=Some(5) outcome=SkippedOnce prov=Provenance(1) source=File
+
+DUMP m2b_expand_chain_once
+unordered=false
+  inc 0: ctx=Main at=Some(0) file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Main at=Some(0) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=SkippedOnce
+  Once event ctx=Row(1) file=Some(3)
+  Once event ctx=Row(3) file=Some(5)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record once at dep/o.h:2 macro=false cond_at=Some("dep/o.h:1") cond_prov=Some(Provenance(1))
+  record inc at zz247c-m2b_expand_chain_once/main.cpp:1 file=Some(2) outcome=Entered { base: Loc(21818) } prov=Provenance(0) source=File
+  record inc at zz247c-m2b_expand_chain_once/main.cpp:2 file=Some(3) outcome=Entered { base: Loc(21890) } prov=Provenance(0) source=File
+  record inc at zz247c-m2b_expand_chain_once/main.cpp:3 file=Some(4) outcome=Entered { base: Loc(22006) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:3 file=Some(5) outcome=Entered { base: Loc(22181) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:4 file=Some(5) outcome=SkippedOnce prov=Provenance(1) source=File
+
+DUMP m2c_expand_chain_guard
+unordered=false
+  inc 0: ctx=Main at=Some(0) file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Main at=Some(0) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=SkippedGuard(Some(0))
+  Once event ctx=Row(1) file=Some(3)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record inc at zz247c-m2c_expand_chain_guard/main.cpp:1 file=Some(2) outcome=Entered { base: Loc(21818) } prov=Provenance(0) source=File
+  record inc at zz247c-m2c_expand_chain_guard/main.cpp:2 file=Some(3) outcome=Entered { base: Loc(21890) } prov=Provenance(0) source=File
+  record inc at zz247c-m2c_expand_chain_guard/main.cpp:3 file=Some(4) outcome=Entered { base: Loc(22006) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:3 file=Some(5) outcome=Entered { base: Loc(22199) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:4 file=Some(5) outcome=SkippedGuard { def: Some(DefIx(608)) } prov=Provenance(1) source=File
+
+DUMP m2d_fnlike_chain_once
+unordered=false
+  inc 0: ctx=Main at=Some(0) file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Main at=Some(0) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=SkippedOnce
+  Once event ctx=Row(1) file=Some(3)
+  Once event ctx=Row(3) file=Some(5)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record once at dep/o.h:2 macro=false cond_at=Some("dep/o.h:1") cond_prov=Some(Provenance(1))
+  record inc at zz247c-m2d_fnlike_chain_once/main.cpp:1 file=Some(2) outcome=Entered { base: Loc(21818) } prov=Provenance(0) source=File
+  record inc at zz247c-m2d_fnlike_chain_once/main.cpp:2 file=Some(3) outcome=Entered { base: Loc(21890) } prov=Provenance(0) source=File
+  record inc at zz247c-m2d_fnlike_chain_once/main.cpp:3 file=Some(4) outcome=Entered { base: Loc(22022) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:3 file=Some(5) outcome=Entered { base: Loc(22209) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:4 file=Some(5) outcome=SkippedOnce prov=Provenance(1) source=File
+
+DUMP m2e_def_chain_guard_value
+unordered=false
+  inc 0: ctx=Main at=Some(0) file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Main at=Some(0) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=SkippedGuard(Some(1))
+  Once event ctx=Row(1) file=Some(3)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record inc at zz247c-m2e_def_chain_guard_value/main.cpp:1 file=Some(2) outcome=Entered { base: Loc(21818) } prov=Provenance(0) source=File
+  record inc at zz247c-m2e_def_chain_guard_value/main.cpp:2 file=Some(3) outcome=Entered { base: Loc(21890) } prov=Provenance(0) source=File
+  record inc at zz247c-m2e_def_chain_guard_value/main.cpp:3 file=Some(4) outcome=Entered { base: Loc(22041) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:7 file=Some(5) outcome=Entered { base: Loc(22269) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:8 file=Some(5) outcome=SkippedGuard { def: Some(DefIx(608)) } prov=Provenance(1) source=File
+
+DUMP n1_include_next_guard
+unordered=false
+  inc 0: ctx=Main at=Some(0) file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Main at=Some(0) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Row(3) at=Some(5) file=Some(6) computed=false outcome=Entered
+  inc 5: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=Entered
+  inc 6: ctx=Row(5) at=Some(5) file=Some(6) computed=false outcome=SkippedGuard(Some(0))
+  Once event ctx=Row(1) file=Some(3)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record inc at zz247c-n1_include_next_guard/main.cpp:1 file=Some(2) outcome=Entered { base: Loc(21818) } prov=Provenance(0) source=File
+  record inc at zz247c-n1_include_next_guard/main.cpp:2 file=Some(3) outcome=Entered { base: Loc(21890) } prov=Provenance(0) source=File
+  record inc at zz247c-n1_include_next_guard/main.cpp:3 file=Some(4) outcome=Entered { base: Loc(21975) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:1 file=Some(5) outcome=Entered { base: Loc(22027) } prov=Provenance(0) source=File
+  record inc at a/g.h:1 file=Some(6) outcome=Entered { base: Loc(22190) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:2 file=Some(5) outcome=Entered { base: Loc(22332) } prov=Provenance(0) source=File
+  record inc at a/g.h:1 file=Some(6) outcome=SkippedGuard { def: Some(DefIx(606)) } prov=Provenance(1) source=File
+
+DUMP n2_include_next_once
+unordered=false
+  inc 0: ctx=Main at=Some(0) file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Main at=Some(0) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Row(3) at=Some(5) file=Some(6) computed=false outcome=Entered
+  inc 5: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=Entered
+  inc 6: ctx=Row(5) at=Some(5) file=Some(6) computed=false outcome=SkippedOnce
+  Once event ctx=Row(1) file=Some(3)
+  Once event ctx=Row(4) file=Some(6)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record once at b/o.h:2 macro=false cond_at=Some("b/o.h:1") cond_prov=Some(Provenance(1))
+  record inc at zz247c-n2_include_next_once/main.cpp:1 file=Some(2) outcome=Entered { base: Loc(21821) } prov=Provenance(0) source=File
+  record inc at zz247c-n2_include_next_once/main.cpp:2 file=Some(3) outcome=Entered { base: Loc(21893) } prov=Provenance(0) source=File
+  record inc at zz247c-n2_include_next_once/main.cpp:3 file=Some(4) outcome=Entered { base: Loc(21978) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:1 file=Some(5) outcome=Entered { base: Loc(22030) } prov=Provenance(0) source=File
+  record inc at a/o.h:1 file=Some(6) outcome=Entered { base: Loc(22178) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:2 file=Some(5) outcome=Entered { base: Loc(22305) } prov=Provenance(0) source=File
+  record inc at a/o.h:1 file=Some(6) outcome=SkippedOnce prov=Provenance(1) source=File
+
+DUMP n3_include_next_under_cmd_group
+unordered=false
+  inc 0: ctx=Main at=Some(0) file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Main at=Some(0) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Row(3) at=Some(5) file=Some(6) computed=false outcome=Entered
+  inc 5: ctx=Row(3) at=Some(5) file=Some(6) computed=false outcome=SkippedGuard(Some(1))
+  Once event ctx=Row(1) file=Some(3)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record inc at zz247c-n3_include_next_under_cmd_group/main.cpp:1 file=Some(2) outcome=Entered { base: Loc(21818) } prov=Provenance(0) source=File
+  record inc at zz247c-n3_include_next_under_cmd_group/main.cpp:2 file=Some(3) outcome=Entered { base: Loc(21890) } prov=Provenance(0) source=File
+  record inc at zz247c-n3_include_next_under_cmd_group/main.cpp:3 file=Some(4) outcome=Entered { base: Loc(21975) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:2 file=Some(5) outcome=Entered { base: Loc(22094) } prov=Provenance(0) source=File
+  record inc at a/g.h:3 file=Some(6) outcome=Entered { base: Loc(22283) } prov=Provenance(1) source=File
+  record inc at a/g.h:6 file=Some(6) outcome=SkippedGuard { def: Some(DefIx(607)) } prov=Provenance(1) source=File
+
+DUMP f1_forced_ro_undef_guard
+unordered=false
+  inc 0: ctx=Builtin at=None file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Row(0) at=Some(2) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Main at=Some(0) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Main at=Some(0) file=Some(6) computed=false outcome=Entered
+  inc 5: ctx=Row(4) at=Some(6) file=Some(3) computed=false outcome=Entered
+  inc 6: ctx=Row(5) at=Some(3) file=Some(5) computed=false outcome=SkippedOnce
+  Once event ctx=Row(3) file=Some(5)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record inc at /:609 file=Some(2) outcome=Entered { base: Loc(21832) } prov=Provenance(1) source=CommandLine
+  record inc at dep/pch.h:1 file=Some(3) outcome=Entered { base: Loc(21972) } prov=Provenance(1) source=ForcedInclude
+  record inc at zz247c-f1_forced_ro_undef_guard/main.cpp:1 file=Some(4) outcome=Entered { base: Loc(22103) } prov=Provenance(0) source=File
+  record inc at zz247c-f1_forced_ro_undef_guard/main.cpp:2 file=Some(5) outcome=Entered { base: Loc(22175) } prov=Provenance(0) source=File
+  record inc at zz247c-f1_forced_ro_undef_guard/main.cpp:3 file=Some(6) outcome=Entered { base: Loc(22245) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:1 file=Some(3) outcome=Entered { base: Loc(22261) } prov=Provenance(0) source=File
+  record inc at dep/g.h:4 file=Some(5) outcome=SkippedOnce prov=Provenance(1) source=File
+
+DUMP f2_forced_own_undef_guard
+unordered=false
+  inc 0: ctx=Builtin at=None file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Row(0) at=Some(2) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Main at=Some(0) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Main at=Some(0) file=Some(6) computed=false outcome=Entered
+  inc 5: ctx=Row(4) at=Some(6) file=Some(3) computed=false outcome=Entered
+  inc 6: ctx=Row(5) at=Some(3) file=Some(5) computed=false outcome=SkippedOnce
+  Once event ctx=Row(3) file=Some(5)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record inc at /:609 file=Some(2) outcome=Entered { base: Loc(21839) } prov=Provenance(1) source=CommandLine
+  record inc at own/pch.h:1 file=Some(3) outcome=Entered { base: Loc(21986) } prov=Provenance(1) source=ForcedInclude
+  record inc at zz247c-f2_forced_own_undef_guard/main.cpp:1 file=Some(4) outcome=Entered { base: Loc(22117) } prov=Provenance(0) source=File
+  record inc at zz247c-f2_forced_own_undef_guard/main.cpp:2 file=Some(5) outcome=Entered { base: Loc(22189) } prov=Provenance(0) source=File
+  record inc at zz247c-f2_forced_own_undef_guard/main.cpp:3 file=Some(6) outcome=Entered { base: Loc(22259) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:1 file=Some(3) outcome=Entered { base: Loc(22275) } prov=Provenance(0) source=File
+  record inc at dep/g.h:4 file=Some(5) outcome=SkippedOnce prov=Provenance(1) source=File
+
+DUMP f3_forced_undef_predefine_once
+unordered=false
+  inc 0: ctx=Builtin at=None file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Main at=Some(0) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Main at=Some(0) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Row(3) at=Some(5) file=Some(6) computed=false outcome=Entered
+  inc 5: ctx=Row(3) at=Some(5) file=Some(6) computed=false outcome=SkippedOnce
+  Once event ctx=Row(2) file=Some(4)
+  Once event ctx=Row(4) file=Some(6)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record once at dep/o.h:2 macro=false cond_at=Some("dep/o.h:1") cond_prov=Some(Provenance(1))
+  record inc at /:609 file=Some(2) outcome=Entered { base: Loc(21827) } prov=Provenance(1) source=CommandLine
+  record inc at zz247c-f3_forced_undef_predefine_once/main.cpp:1 file=Some(3) outcome=Entered { base: Loc(21869) } prov=Provenance(0) source=File
+  record inc at zz247c-f3_forced_undef_predefine_once/main.cpp:2 file=Some(4) outcome=Entered { base: Loc(21941) } prov=Provenance(0) source=File
+  record inc at zz247c-f3_forced_undef_predefine_once/main.cpp:3 file=Some(5) outcome=Entered { base: Loc(22026) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:1 file=Some(6) outcome=Entered { base: Loc(22189) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:2 file=Some(6) outcome=SkippedOnce prov=Provenance(1) source=File
+
+DUMP f4_forced_undef_of_cmd_def_guard
+unordered=false
+  inc 0: ctx=Builtin at=None file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Main at=Some(0) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Main at=Some(0) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Row(3) at=Some(5) file=Some(6) computed=false outcome=Entered
+  inc 5: ctx=Row(3) at=Some(5) file=Some(6) computed=false outcome=SkippedGuard(Some(0))
+  Once event ctx=Row(2) file=Some(4)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record inc at /:610 file=Some(2) outcome=Entered { base: Loc(21833) } prov=Provenance(1) source=CommandLine
+  record inc at zz247c-f4_forced_undef_of_cmd_def_guard/main.cpp:1 file=Some(3) outcome=Entered { base: Loc(21865) } prov=Provenance(0) source=File
+  record inc at zz247c-f4_forced_undef_of_cmd_def_guard/main.cpp:2 file=Some(4) outcome=Entered { base: Loc(21937) } prov=Provenance(0) source=File
+  record inc at zz247c-f4_forced_undef_of_cmd_def_guard/main.cpp:3 file=Some(5) outcome=Entered { base: Loc(22022) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:1 file=Some(6) outcome=Entered { base: Loc(22193) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:2 file=Some(6) outcome=SkippedGuard { def: Some(DefIx(606)) } prov=Provenance(1) source=File
+
+DUMP f5_pch_transitive_guard
+unordered=false
+  inc 0: ctx=Builtin at=None file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Row(0) at=Some(2) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Main at=Some(0) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Main at=Some(0) file=Some(6) computed=false outcome=Entered
+  inc 5: ctx=Row(4) at=Some(6) file=Some(3) computed=false outcome=SkippedGuard(Some(0))
+  Once event ctx=Row(3) file=Some(5)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record inc at /:609 file=Some(2) outcome=Entered { base: Loc(21821) } prov=Provenance(1) source=CommandLine
+  record inc at dep/pch.h:1 file=Some(3) outcome=Entered { base: Loc(21935) } prov=Provenance(1) source=ForcedInclude
+  record inc at zz247c-f5_pch_transitive_guard/main.cpp:1 file=Some(4) outcome=Entered { base: Loc(22051) } prov=Provenance(0) source=File
+  record inc at zz247c-f5_pch_transitive_guard/main.cpp:2 file=Some(5) outcome=Entered { base: Loc(22123) } prov=Provenance(0) source=File
+  record inc at zz247c-f5_pch_transitive_guard/main.cpp:3 file=Some(6) outcome=Entered { base: Loc(22208) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:2 file=Some(3) outcome=SkippedGuard { def: Some(DefIx(604)) } prov=Provenance(1) source=File
+
+DUMP f6_forced_own_undef_guard_def
+unordered=false
+  inc 0: ctx=Builtin at=None file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Main at=Some(0) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Main at=Some(0) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Row(3) at=Some(5) file=Some(6) computed=false outcome=Entered
+  inc 5: ctx=Row(3) at=Some(5) file=Some(6) computed=false outcome=SkippedGuard(Some(0))
+  Once event ctx=Row(2) file=Some(4)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record inc at /:610 file=Some(2) outcome=Entered { base: Loc(21833) } prov=Provenance(1) source=CommandLine
+  record inc at zz247c-f6_forced_own_undef_guard_def/main.cpp:1 file=Some(3) outcome=Entered { base: Loc(21865) } prov=Provenance(0) source=File
+  record inc at zz247c-f6_forced_own_undef_guard_def/main.cpp:2 file=Some(4) outcome=Entered { base: Loc(21937) } prov=Provenance(0) source=File
+  record inc at zz247c-f6_forced_own_undef_guard_def/main.cpp:3 file=Some(5) outcome=Entered { base: Loc(22022) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:1 file=Some(6) outcome=Entered { base: Loc(22193) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:2 file=Some(6) outcome=SkippedGuard { def: Some(DefIx(606)) } prov=Provenance(1) source=File
+
+DUMP f7_forced_undef_guard_reentered_then_skipped
+unordered=false
+  inc 0: ctx=Builtin at=None file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Row(0) at=Some(2) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Main at=Some(0) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Main at=Some(0) file=Some(6) computed=false outcome=Entered
+  inc 5: ctx=Row(4) at=Some(6) file=Some(3) computed=false outcome=Entered
+  inc 6: ctx=Row(5) at=Some(3) file=Some(5) computed=false outcome=SkippedOnce
+  inc 7: ctx=Row(4) at=Some(6) file=Some(3) computed=false outcome=SkippedGuard(Some(0))
+  Once event ctx=Row(3) file=Some(5)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record inc at /:609 file=Some(2) outcome=Entered { base: Loc(21832) } prov=Provenance(1) source=CommandLine
+  record inc at dep/pch.h:1 file=Some(3) outcome=Entered { base: Loc(21957) } prov=Provenance(1) source=ForcedInclude
+  record inc at zz247c-f7_forced_undef_guard_reentered_then_skipped/main.cpp:1 file=Some(4) outcome=Entered { base: Loc(22073) } prov=Provenance(0) source=File
+  record inc at zz247c-f7_forced_undef_guard_reentered_then_skipped/main.cpp:2 file=Some(5) outcome=Entered { base: Loc(22145) } prov=Provenance(0) source=File
+  record inc at zz247c-f7_forced_undef_guard_reentered_then_skipped/main.cpp:3 file=Some(6) outcome=Entered { base: Loc(22245) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:2 file=Some(3) outcome=Entered { base: Loc(22291) } prov=Provenance(0) source=File
+  record inc at dep/g.h:4 file=Some(5) outcome=SkippedOnce prov=Provenance(1) source=File
+  record inc at dep/dep.h:3 file=Some(3) outcome=SkippedGuard { def: Some(DefIx(607)) } prov=Provenance(1) source=File
+
+DUMP t1_include_under_cmd_group_guard
+unordered=false
+  inc 0: ctx=Main at=Some(0) file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Main at=Some(0) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=SkippedGuard(Some(1))
+  Once event ctx=Row(1) file=Some(3)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record inc at zz247c-t1_include_under_cmd_group_guard/main.cpp:1 file=Some(2) outcome=Entered { base: Loc(21818) } prov=Provenance(0) source=File
+  record inc at zz247c-t1_include_under_cmd_group_guard/main.cpp:2 file=Some(3) outcome=Entered { base: Loc(21890) } prov=Provenance(0) source=File
+  record inc at zz247c-t1_include_under_cmd_group_guard/main.cpp:3 file=Some(4) outcome=Entered { base: Loc(22010) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:2 file=Some(5) outcome=Entered { base: Loc(22174) } prov=Provenance(1) source=File
+  record inc at dep/dep.h:5 file=Some(5) outcome=SkippedGuard { def: Some(DefIx(606)) } prov=Provenance(1) source=File
+
+DUMP t2_import_under_cmd_group
+unordered=false
+  inc 0: ctx=Main at=Some(0) file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Main at=Some(0) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=SkippedOnce
+  Once event ctx=Row(1) file=Some(3)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record inc at zz247c-t2_import_under_cmd_group/main.cpp:1 file=Some(2) outcome=Entered { base: Loc(21818) } prov=Provenance(0) source=File
+  record inc at zz247c-t2_import_under_cmd_group/main.cpp:2 file=Some(3) outcome=Entered { base: Loc(21890) } prov=Provenance(0) source=File
+  record inc at zz247c-t2_import_under_cmd_group/main.cpp:3 file=Some(4) outcome=Entered { base: Loc(22036) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:3 file=Some(5) outcome=Entered { base: Loc(22195) } prov=Provenance(1) source=File
+  record inc at dep/dep.h:7 file=Some(5) outcome=SkippedOnce prov=Provenance(1) source=File
+
+DUMP t3_include_under_cmd_group_once
+unordered=false
+  inc 0: ctx=Main at=Some(0) file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Main at=Some(0) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=SkippedOnce
+  Once event ctx=Row(1) file=Some(3)
+  Once event ctx=Row(3) file=Some(5)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record once at dep/o.h:1 macro=false cond_at=None cond_prov=None
+  record inc at zz247c-t3_include_under_cmd_group_once/main.cpp:1 file=Some(2) outcome=Entered { base: Loc(21818) } prov=Provenance(0) source=File
+  record inc at zz247c-t3_include_under_cmd_group_once/main.cpp:2 file=Some(3) outcome=Entered { base: Loc(21890) } prov=Provenance(0) source=File
+  record inc at zz247c-t3_include_under_cmd_group_once/main.cpp:3 file=Some(4) outcome=Entered { base: Loc(22010) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:2 file=Some(5) outcome=Entered { base: Loc(22156) } prov=Provenance(1) source=File
+  record inc at dep/dep.h:5 file=Some(5) outcome=SkippedOnce prov=Provenance(1) source=File
+
+DUMP l1_absence_once
+unordered=false
+  inc 0: ctx=Main at=Some(0) file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Main at=Some(0) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=SkippedOnce
+  Once event ctx=Row(1) file=Some(3)
+  Once event ctx=Row(3) file=Some(5)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record once at dep/o.h:2 macro=false cond_at=Some("dep/o.h:1") cond_prov=Some(Provenance(1))
+  record inc at zz247c-l1_absence_once/main.cpp:1 file=Some(2) outcome=Entered { base: Loc(21819) } prov=Provenance(0) source=File
+  record inc at zz247c-l1_absence_once/main.cpp:2 file=Some(3) outcome=Entered { base: Loc(21891) } prov=Provenance(0) source=File
+  record inc at zz247c-l1_absence_once/main.cpp:3 file=Some(4) outcome=Entered { base: Loc(22009) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:4 file=Some(5) outcome=Entered { base: Loc(22192) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:5 file=Some(5) outcome=SkippedOnce prov=Provenance(1) source=File
+
+DUMP l2_absence_guard
+unordered=false
+  inc 0: ctx=Main at=Some(0) file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Main at=Some(0) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=SkippedGuard(Some(0))
+  Once event ctx=Row(1) file=Some(3)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record inc at zz247c-l2_absence_guard/main.cpp:1 file=Some(2) outcome=Entered { base: Loc(21819) } prov=Provenance(0) source=File
+  record inc at zz247c-l2_absence_guard/main.cpp:2 file=Some(3) outcome=Entered { base: Loc(21891) } prov=Provenance(0) source=File
+  record inc at zz247c-l2_absence_guard/main.cpp:3 file=Some(4) outcome=Entered { base: Loc(21976) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:1 file=Some(5) outcome=Entered { base: Loc(22179) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:2 file=Some(5) outcome=SkippedGuard { def: Some(DefIx(606)) } prov=Provenance(1) source=File
+
+DUMP d1_once_owned_or_cmd
+unordered=false
+  inc 0: ctx=Main at=Some(0) file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Main at=Some(0) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=SkippedOnce
+  Once event ctx=Row(1) file=Some(3)
+  Once event ctx=Row(3) file=Some(5)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record once at dep/o.h:2 macro=false cond_at=Some("dep/o.h:1") cond_prov=Some(Provenance(1))
+  record inc at zz247c-d1_once_owned_or_cmd/main.cpp:1 file=Some(2) outcome=Entered { base: Loc(21820) } prov=Provenance(0) source=File
+  record inc at zz247c-d1_once_owned_or_cmd/main.cpp:2 file=Some(3) outcome=Entered { base: Loc(21891) } prov=Provenance(0) source=File
+  record inc at zz247c-d1_once_owned_or_cmd/main.cpp:3 file=Some(4) outcome=Entered { base: Loc(21976) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:1 file=Some(5) outcome=Entered { base: Loc(22140) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:2 file=Some(5) outcome=SkippedOnce prov=Provenance(1) source=File
+
+DUMP d2_guard_owned_and_cmd
+unordered=false
+  inc 0: ctx=Main at=Some(0) file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Main at=Some(0) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=SkippedGuard(Some(0))
+  Once event ctx=Row(1) file=Some(3)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record inc at zz247c-d2_guard_owned_and_cmd/main.cpp:1 file=Some(2) outcome=Entered { base: Loc(21817) } prov=Provenance(0) source=File
+  record inc at zz247c-d2_guard_owned_and_cmd/main.cpp:2 file=Some(3) outcome=Entered { base: Loc(21888) } prov=Provenance(0) source=File
+  record inc at zz247c-d2_guard_owned_and_cmd/main.cpp:3 file=Some(4) outcome=Entered { base: Loc(21973) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:1 file=Some(5) outcome=Entered { base: Loc(22152) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:2 file=Some(5) outcome=SkippedGuard { def: Some(DefIx(606)) } prov=Provenance(1) source=File
+
+DUMP d3_owned_skip_of_cmd_once
+unordered=false
+  inc 0: ctx=Main at=Some(0) file=Some(2) computed=false outcome=Entered
+  inc 1: ctx=Main at=Some(0) file=Some(3) computed=false outcome=Entered
+  inc 2: ctx=Main at=Some(0) file=Some(4) computed=false outcome=Entered
+  inc 3: ctx=Row(2) at=Some(4) file=Some(5) computed=false outcome=Entered
+  inc 4: ctx=Main at=Some(0) file=Some(6) computed=false outcome=Entered
+  inc 5: ctx=Row(4) at=Some(6) file=Some(5) computed=false outcome=SkippedOnce
+  Once event ctx=Row(1) file=Some(3)
+  Once event ctx=Row(3) file=Some(5)
+  record once at own/own.h:1 macro=false cond_at=None cond_prov=None
+  record once at dep/o.h:2 macro=false cond_at=Some("dep/o.h:1") cond_prov=Some(Provenance(1))
+  record inc at zz247c-d3_owned_skip_of_cmd_once/main.cpp:1 file=Some(2) outcome=Entered { base: Loc(21839) } prov=Provenance(0) source=File
+  record inc at zz247c-d3_owned_skip_of_cmd_once/main.cpp:2 file=Some(3) outcome=Entered { base: Loc(21910) } prov=Provenance(0) source=File
+  record inc at zz247c-d3_owned_skip_of_cmd_once/main.cpp:3 file=Some(4) outcome=Entered { base: Loc(22006) } prov=Provenance(0) source=File
+  record inc at dep/dep.h:2 file=Some(5) outcome=Entered { base: Loc(22172) } prov=Provenance(0) source=File
+  record inc at zz247c-d3_owned_skip_of_cmd_once/main.cpp:4 file=Some(6) outcome=Entered { base: Loc(22319) } prov=Provenance(0) source=File
+  record inc at own/w.h:1 file=Some(5) outcome=SkippedOnce prov=Provenance(1) source=File
+
+test zz_review247c_probes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.89s
+
+EXIT 0

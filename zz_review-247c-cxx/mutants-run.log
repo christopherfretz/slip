@@ -1,0 +1,28 @@
+RoGateGuard: macro_walk.rs sha256 before 02094d2a12df31fd mutated 0c5bdd1c63b78e51
+RoGateGuard: FAILED ['wp247_once_and_guard_skip_controls', 'wp247_once_and_guard_skip_variants_refused', 'wp247_r1_review_probes', 'wp247_row89_once_skip_owned_ctx_or_influenced_pragma_refused'] | ['test result: FAILED. 101 passed; 4 failed; 1 ignored; 0 measured; 0 filtered out; finished in 20.78s']
+RoGateGuard: restored sha256 02094d2a12df31fd (== before: True)
+IgnoreCmdlineProv: inclusions.rs sha256 before 8bc9c6245685f5b5 mutated d65f8344c12b4375
+IgnoreCmdlineProv: FAILED ['wp247_r1_cmdline_once_guard_skips_counted'] | ['test result: FAILED. 104 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 19.11s']
+IgnoreCmdlineProv: restored sha256 8bc9c6245685f5b5 (== before: True)
+CountOpener: owned.rs sha256 before 30b304e0c8f5397b mutated b5235a898537fbd1
+CountOpener: FAILED ['wp247_r1_cmdline_once_guard_skips_counted'] | ['test result: FAILED. 104 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 18.13s']
+CountOpener: restored sha256 30b304e0c8f5397b (== before: True)
+CountOnlyRoCtx: owned.rs sha256 before 30b304e0c8f5397b mutated 5b1fc1f7da82fd10
+CountOnlyRoCtx: FAILED [] | ['test result: ok. 105 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 18.36s']
+CountOnlyRoCtx: restored sha256 30b304e0c8f5397b (== before: True)
+CountAnyProv: inclusions.rs sha256 before 8bc9c6245685f5b5 mutated 8f434f3e20c98aa2
+CountAnyProv: FAILED [] | ['test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 60 filtered out; finished in 0.00s']
+CountAnyProv: restored sha256 8bc9c6245685f5b5 (== before: True)
+CountOnlyOnce: owned.rs sha256 before 30b304e0c8f5397b mutated 14d2c4abd02d6b00
+CountOnlyOnce: FAILED ['wp247_r1_cmdline_once_guard_skips_counted'] | ['test result: FAILED. 104 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 18.30s']
+CountOnlyOnce: restored sha256 30b304e0c8f5397b (== before: True)
+NoFoldVerifyCli: run.rs sha256 before ca524018fe1527fa mutated 32b447cf0f6d51c9
+NoFoldVerifyCli: FAILED ['wp247_r1_cmdline_once_skip_counted_not_pending'] | ['test result: FAILED. 58 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.67s']
+NoFoldVerifyCli: restored sha256 ca524018fe1527fa (== before: True)
+EXIT 0
+CountAnyProv: inclusions.rs sha256 before 8bc9c6245685f5b5 mutated 8f434f3e20c98aa2
+CountAnyProv: FAILED ['known_limit_wp247_r1_predefine_decided_once_not_counted'] | ['test result: FAILED. 104 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 18.48s']
+CountAnyProv: restored sha256 8bc9c6245685f5b5 (== before: True)
+CountOnlyRoCtxZz: owned.rs sha256 before 30b304e0c8f5397b mutated 5b1fc1f7da82fd10
+CountOnlyRoCtxZz: FAILED ['zz_review247c_owned_ctx_counted'] | ['test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.02s']
+CountOnlyRoCtxZz: restored sha256 30b304e0c8f5397b (== before: True)
