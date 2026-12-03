@@ -155,6 +155,7 @@ fn sample_shard() -> Shard {
         pins: Some(pins),
         cmdline_skipped: None,
         read_only_cuts: None,
+        made_by: None,
     }
 }
 

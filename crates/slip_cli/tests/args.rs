@@ -975,7 +975,26 @@ fn wp192_migrate_survey_options() {
             assert_eq!(a.rebuilt.len(), 1);
             assert_eq!(a.format, SurveyFormat::Json);
             assert_eq!(a.run.jobs, Some(2));
+            assert!(!a.unlisted_readonly);
         }
+        other => panic!("unexpected parse result: {other:?}"),
+    }
+
+    // WP-254 (OWN-G2): `--unlisted-readonly` opt-in flag.
+    match parse(&[
+        "migrate",
+        "survey",
+        "--db",
+        "c.json",
+        "--owned",
+        "src",
+        "--from",
+        "legacy",
+        "--to",
+        "acme",
+        "--unlisted-readonly",
+    ]) {
+        Ok(Invocation::MigrateSurvey(a)) => assert!(a.unlisted_readonly),
         other => panic!("unexpected parse result: {other:?}"),
     }
 

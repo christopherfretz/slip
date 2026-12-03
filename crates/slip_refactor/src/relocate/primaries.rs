@@ -85,7 +85,7 @@ pub(super) fn collect(
         }
 
         let Some(dep_key) = unit_key(ast, sm, keys, file_cache, dep_ent) else { continue };
-        let Some((file, _)) = file_cache.loc_file(sm, ast.decls.get(d).loc()) else {
+        let Some((file, _)) = file_cache.expansion_file(sm, ast.decls.get(d).loc()) else {
             continue;
         };
 

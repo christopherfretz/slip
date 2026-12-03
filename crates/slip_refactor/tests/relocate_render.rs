@@ -34,7 +34,7 @@ use slip_model::migrate::{
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, Shard};
 use slip_reduce::Shards;
-use slip_reduce::fold::{FoldError, FoldOptions, FoldOutput, Wraps, fold};
+use slip_reduce::fold::{Derived, FoldError, FoldOptions, FoldOutput, Wraps, fold};
 use slip_refactor::relocate::{BlobSink, ObserverFacts, extract_facts, publish_facts};
 
 fn rule() -> MigrateRule {
@@ -199,10 +199,15 @@ impl Fixture {
             sources.iter().map(|(p, s, _)| (p.as_str(), s.as_bytes())).collect();
         let tree = Tree::new(&common::work_root(), name, &owned_files).expect("create tree");
         let root_str = tree.root().to_string_lossy().into_owned();
+        let rebuilt = if tree.root().join("gen").is_dir() {
+            vec![format!("{root_str}/gen").into_bytes()]
+        } else {
+            Vec::new()
+        };
         let ownership = Ownership {
             owned: vec![root_str.as_bytes().to_vec()],
             readonly: vec![format!("{root_str}/dep").into_bytes()],
-            rebuilt: Vec::new(),
+            rebuilt,
         };
         let mut files_map = BTreeMap::new();
         for (rel, src, _) in &sources {
@@ -687,7 +692,8 @@ fn converge_fx(tag: &str, fx: Fixture, policy: &str) -> Done {
     let mut rounds = Vec::new();
     let mut last = None;
     for _ in 0..4 {
-        let mut opts = FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Wraps::Wired);
+        let mut opts =
+            FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Wraps::Wired, Derived::Unwired);
         opts.policy = Policy::parse(policy).unwrap();
         opts.pins.clone_from(&pins);
         let out = fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts)
@@ -755,6 +761,17 @@ fn converge_fx(tag: &str, fx: Fixture, policy: &str) -> Done {
 }
 
 fn check_images(tag: &str, done: &Done, obs: &[(&str, &[&str])], policy: &str) {
+    let posts = check_compiles(tag, done, obs);
+    if !verify_target() {
+        return;
+    }
+    check_verifies(tag, done, obs, policy, &posts);
+}
+
+/// The clang half of [`check_images`]: renders the pre and post images under the
+/// fixture's `zz_pre` / `zz_post` and has clang accept both, with no `slip verify`.
+/// Returns each post image as `--- <rel>` and its text, for a failure's message.
+fn check_compiles(tag: &str, done: &Done, obs: &[(&str, &[&str])]) -> Vec<String> {
     let root = done.fx.tree.root();
     let (pre_dir, post_dir) = (root.join("zz_pre"), root.join("zz_post"));
     let mut posts = Vec::new();
@@ -778,9 +795,14 @@ fn check_images(tag: &str, done: &Done, obs: &[(&str, &[&str])], policy: &str) {
             done.summary()
         );
     }
-    if !verify_target() {
-        return;
-    }
+    posts
+}
+
+/// The `slip verify` half of [`check_images`] (verify target only), over the images
+/// [`check_compiles`] wrote.
+fn check_verifies(tag: &str, done: &Done, obs: &[(&str, &[&str])], policy: &str, posts: &[String]) {
+    let root = done.fx.tree.root();
+    let (pre_dir, post_dir) = (root.join("zz_pre"), root.join("zz_post"));
     // WP-220 part 2: the converged image must verify (else a pinned class).
     // The rule, and a `kept` line per key of the plan's `kept` lists (`09` §4: the stay
     // set less the entities that are a dependency's in every observer), and per `stay`
@@ -2747,7 +2769,7 @@ fn fold_error(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy
         Ok(fx) => fx,
         Err(e) => return format!("extract: {e}"),
     };
-    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Wired);
+    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Wired, Derived::Unwired);
     opts.policy = Policy::parse(policy).unwrap();
     match fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts) {
         Ok(out) => panic!(
@@ -9650,7 +9672,8 @@ fn fold_rounds_std(
     let mut pins: Vec<Digest> = Vec::new();
     let mut rounds = Vec::new();
     for _ in 0..4 {
-        let mut opts = FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Wraps::Wired);
+        let mut opts =
+            FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Wraps::Wired, Derived::Unwired);
         opts.policy = Policy::parse(policy).unwrap();
         opts.pins.clone_from(&pins);
         match fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts) {
@@ -11731,3 +11754,106 @@ mod pb224_review_cases;
 /// WP-234 (Design 227r P1): lookup holds extracted from Kiln's lookup-route records.
 #[path = "wp234_holds/cases.rs"]
 mod wp234_holds;
+
+/// WP-254 fix round 2 (design 254r): the binding rule and the one derivation of `kept`.
+#[path = "wp254_own_g/cases.rs"]
+mod wp254_own_g;
+
+/// WP-254 FR1 (MF2 / M9): a qualified TU-scope definition written directly in a `--rebuilt`
+/// file (no enclosing `--from` opening: the binding is the qualifier tokens, design 254r
+/// B-qual, `Bindings::qualifier_tokens`) stays as `S1gGenerated` and verifies cleanly under
+/// `clang++-19` + `slip verify`.
+#[test]
+fn own_g_rebuilt_qualified_definition_at_tu_scope_stays_s1g() {
+    let files = [
+        ("api.h", "#pragma once\nnamespace legacy { int q(); int other(); }\n"),
+        ("gen/q.inc", "int legacy::q() { return 1; }\n"),
+        (
+            "a.cpp",
+            "#include \"api.h\"\n#include \"gen/q.inc\"\n\
+             namespace legacy { int other() { return 2; } }\n\
+             int main() { return $(legacy::q|legacy::q)() + $(legacy::other|legacy::other)(); }\n",
+        ),
+    ];
+    let r = run("own_g_qualdef", &files, &one("a.cpp"), "");
+    assert_eq!(r.reasons("legacy::q()"), vec![StayReason::S1gGenerated], "{}", r.summary());
+    assert!(!r.stays("legacy::other()"), "{}", r.summary());
+}
+
+/// WP-254 FR1 (SF1): `using ::other::o;` (`Using` + `UsingShadow`), `using namespace ::other;`
+/// (`UsingDirective`), and `static_assert(...)` (`StaticAssert`) inside a `--rebuilt` root
+/// opening all share `Keys::keepable_unit_key` with verify R7.3 and verify cleanly under
+/// `clang++-19` + `slip verify`.
+#[test]
+fn own_g_rebuilt_root_using_decl_directive_static_assert_verify() {
+    let files = [
+        ("dep/other.h", "#pragma once\nnamespace other { inline int o() { return 0; } }\n"),
+        (
+            "gen/k.h",
+            "#pragma once\n#include \"dep/other.h\"\n\
+             namespace legacy {\n\
+             using ::other::o;\n\
+             using namespace ::other;\n\
+             static_assert(sizeof(int) > 0);\n\
+             }\n",
+        ),
+        (
+            "a.cpp",
+            "#include \"gen/k.h\"\n\
+             namespace legacy { int mv() { return 5; } }\n\
+             int main() { return $(legacy::mv|legacy::mv)(); }\n",
+        ),
+    ];
+    let r = run("own_g_sf1_udir_sa", &files, &one("a.cpp"), "");
+    assert!(!r.stays("legacy::mv()"), "{}", r.summary());
+    assert!(
+        r.out.stay_set.kept.len() >= 4,
+        "Using, UsingShadow, UsingDirective, and StaticAssert must all be exported in kept: {}",
+        r.summary()
+    );
+}
+
+/// WP-254 FR1 (SF1): all 17 constructs inside a `--rebuilt` root opening (`gen/sink.h`) stay
+/// as `S1g`, leave `legacy::mv` free to move, and verify cleanly under `clang++-19` +
+/// `slip verify` with zero `left` and zero `kept unfit`.
+#[test]
+fn own_g_rebuilt_root_kitchen_sink_verify() {
+    let files = [
+        ("dep/other.h", "#pragma once\nnamespace other { inline int o() { return 0; } }\n"),
+        (
+            "gen/sink.h",
+            "#pragma once\n#include \"dep/other.h\"\n\
+             namespace legacy {\n\
+             int kf();\n\
+             struct KS { int m(); friend int kfriend(KS) { return 0; } };\n\
+             template <class T> struct KT;\n\
+             template <class T> int ktf(T) { return 0; }\n\
+             template <class T> constexpr int kv = 1;\n\
+             template <class T> concept KC = true;\n\
+             enum class KE { a };\n\
+             typedef int KTd;\n\
+             using KU = int;\n\
+             namespace kalias = ::other;\n\
+             using ::other::o;\n\
+             using namespace ::other;\n\
+             inline namespace kin { inline int kinf() { return 0; } }\n\
+             namespace { inline int kanon() { return 0; } }\n\
+             extern \"C++\" { int kcpp(); }\n\
+             static_assert(sizeof(int) > 0);\n\
+             template <> int ktf<char>(char);\n\
+             template <class T> KT(T) -> KT<T>;\n\
+             }\n",
+        ),
+        (
+            "a.cpp",
+            "#include \"gen/sink.h\"\n\
+             namespace legacy { int kf() { return 1; } template <class T> struct KT { KT(T) {} T t; };\n\
+             int KS::m() { return 2; } int kcpp() { return 3; } template <> int ktf<char>(char) { return 4; }\n\
+             int mv() { return 5; } }\n\
+             int main() { return $(legacy::kf|legacy::kf)() + $(legacy::mv|legacy::mv)(); }\n",
+        ),
+    ];
+    let r = run("own_g_sf1_sink", &files, &one("a.cpp"), "");
+    assert!(r.stays("legacy::kf()"), "{}", r.summary());
+    assert!(!r.stays("legacy::mv()"), "{}", r.summary());
+}

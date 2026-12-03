@@ -120,6 +120,7 @@ fn make_shard(
         pins,
         cmdline_skipped: None,
         read_only_cuts: None,
+        made_by: None,
     };
     let bytes = shard.to_bytes();
     assert_eq!(Shard::from_bytes(&bytes).unwrap(), shard);

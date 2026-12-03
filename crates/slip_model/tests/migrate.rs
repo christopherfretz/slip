@@ -68,6 +68,7 @@ fn base_map_shard() -> Shard {
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
+        made_by: None,
     }
 }
 
@@ -197,6 +198,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
                 key: d(1),
                 kind: KeyKind::Class,
                 dependency: false,
+                rebuilt_opening: false,
                 is_unit: true,
                 unit: None,
                 designator: Some(Designator {
@@ -213,6 +215,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
                 key: d(2),
                 kind: KeyKind::Function,
                 dependency: true,
+                rebuilt_opening: false,
                 is_unit: true,
                 unit: None,
                 designator: Some(Designator {
@@ -230,6 +233,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
                 key: d(3),
                 kind: KeyKind::Variable,
                 dependency: false,
+                rebuilt_opening: false,
                 is_unit: false,
                 unit: Some(d(1)),
                 designator: None,
@@ -242,6 +246,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             key: d(7),
             kind: KeyKind::Function,
             dependency: false,
+            rebuilt_opening: false,
             is_unit: true,
             unit: None,
             designator: Some(Designator {
@@ -425,7 +430,7 @@ fn fact_blob_and_payload_reader_guards() {
         assert!(!f.entities[0].designator_known, "neither bit 3 nor bit 4 => old blob");
         assert_eq!(f.to_bytes(), e.as_bytes(), "flags byte {byte} round-trips");
     }
-    for byte in [5u8, 24, 30, 32] {
+    for byte in [5u8, 24, 30, 33, 64] {
         let mut e = Encoder::new();
         e.count(1).digest(&d(1)).uv(KeyKind::Class.code()).u8(byte).digest(&d(9));
         e.str("a").count(0).count(0);
@@ -440,6 +445,7 @@ fn fact_blob_and_payload_reader_guards() {
             key: d(1),
             kind: KeyKind::Class,
             dependency: false,
+            rebuilt_opening: false,
             is_unit: true,
             unit: Some(d(2)),
             designator: None,
@@ -1692,6 +1698,7 @@ fn ownership_entry_designator_wire_round_trip_and_guards() {
                 key: d(1),
                 kind: KeyKind::Class,
                 dependency: false,
+                rebuilt_opening: false,
                 is_unit: true,
                 unit: None,
                 designator: Some(d_declared.clone()),
@@ -1703,6 +1710,7 @@ fn ownership_entry_designator_wire_round_trip_and_guards() {
                 key: d(2),
                 kind: KeyKind::Function,
                 dependency: true,
+                rebuilt_opening: false,
                 is_unit: true,
                 unit: None,
                 designator: Some(d_block.clone()),
@@ -1714,6 +1722,7 @@ fn ownership_entry_designator_wire_round_trip_and_guards() {
                 key: d(3),
                 kind: KeyKind::Function,
                 dependency: false,
+                rebuilt_opening: false,
                 is_unit: false,
                 unit: Some(d(1)),
                 designator: None,
@@ -1726,6 +1735,7 @@ fn ownership_entry_designator_wire_round_trip_and_guards() {
             key: d(4),
             kind: KeyKind::Function,
             dependency: false,
+            rebuilt_opening: false,
             is_unit: true,
             unit: None,
             designator: Some(d_friend.clone()),
@@ -1759,6 +1769,7 @@ fn ownership_entry_designator_wire_round_trip_and_guards() {
             key: d(1),
             kind: KeyKind::Class,
             dependency: false,
+            rebuilt_opening: false,
             is_unit: true,
             unit: None,
             designator: Some(d_declared.clone()),
@@ -2465,4 +2476,88 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
     let mut same = u_bytes.clone();
     same[at..at + k77.as_bytes().len()].copy_from_slice(k77.as_bytes());
     assert_eq!(MembersFact::from_bytes(&same).unwrap_err().kind, ErrorKind::Malformed);
+}
+
+#[test]
+fn own_g_ownership_rebuilt_opening_wire_and_s1g_reason() {
+    let desig = Designator {
+        scope: vec![ScopeSeg::named(b"legacy".to_vec(), false)],
+        name: Name::Identifier(b"DisableABI".to_vec()),
+        spelling: b"DisableABI".to_vec(),
+        how: DesignatorHow::Declared,
+    };
+    let fact = OwnershipFact {
+        entities: vec![OwnershipEntry {
+            key: d(1),
+            kind: KeyKind::Variable,
+            dependency: false,
+            rebuilt_opening: true,
+            is_unit: true,
+            unit: None,
+            designator: Some(desig),
+            designator_known: true,
+            name: "legacy::DisableABI".to_owned(),
+            namespace_path: vec![b"legacy".to_vec()],
+        }],
+        local: vec![OwnershipEntry {
+            key: d(2),
+            kind: KeyKind::Function,
+            dependency: false,
+            rebuilt_opening: true,
+            is_unit: true,
+            unit: None,
+            designator: None,
+            designator_known: true,
+            name: "legacy::local_gen()".to_owned(),
+            namespace_path: vec![b"legacy".to_vec()],
+        }],
+    };
+    fact.validate().unwrap();
+    let bytes = fact.to_bytes();
+    assert_eq!(OwnershipFact::from_bytes(&bytes).unwrap(), fact);
+
+    // `dependency && rebuilt_opening` is invalid both in-memory and on the wire (flags = 33).
+    let mut bad = fact.clone();
+    bad.entities[0].dependency = true;
+    assert!(bad.validate().is_err());
+
+    let mut e = Encoder::new();
+    e.count(1).digest(&d(1)).uv(KeyKind::Class.code()).u8(33).str("legacy::Bad").count(0).count(0);
+    assert_eq!(OwnershipFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+
+    // Bit 6 (64) is reserved and rejected.
+    let mut e64 = Encoder::new();
+    e64.count(1)
+        .digest(&d(1))
+        .uv(KeyKind::Class.code())
+        .u8(64)
+        .str("legacy::Bad")
+        .count(0)
+        .count(0);
+    assert_eq!(OwnershipFact::from_bytes(e64.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+
+    // Old blob (bit 5 = 0) decodes `rebuilt_opening: false`.
+    let mut old = Encoder::new();
+    old.count(1)
+        .digest(&d(1))
+        .uv(KeyKind::Class.code())
+        .u8(16)
+        .str("legacy::Old")
+        .count(0)
+        .count(0);
+    let decoded = OwnershipFact::from_bytes(old.as_bytes()).unwrap();
+    assert!(!decoded.entities[0].rebuilt_opening);
+
+    // StayReason::S1gGenerated = 8 round-trips in StaySetPart; 9 is rejected.
+    assert_eq!(StayReason::S1gGenerated.code(), 8);
+    assert_eq!(StayReason::from_code(8), Some(StayReason::S1gGenerated));
+    assert_eq!(StayReason::from_code(9), None);
+    let stay = StaySetPart {
+        entries: vec![StayEntry { key: d(1), reasons: vec![StayReason::S1gGenerated] }],
+        kept: vec![d(1)],
+        local_kept: Vec::new(),
+    };
+    stay.validate().unwrap();
+    let sbytes = stay.to_bytes();
+    assert_eq!(StaySetPart::from_bytes(&sbytes).unwrap(), stay);
 }

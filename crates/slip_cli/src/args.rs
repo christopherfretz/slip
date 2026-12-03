@@ -60,6 +60,7 @@ usage: slip plan  --db [<name>=]<compile_commands.json>...  [--store <dir>] [-j 
        slip migrate survey (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
                   --from <namespace> --to <namespace>
                   --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
+                  [--unlisted-readonly]
                   [--policy <file>] [--format text|json] [--relative-to <dir>]
                   [the store, selection, memory, timeout and worker options of parse]
        slip dump  <file>
@@ -434,6 +435,9 @@ pub struct MigrateSurveyArgs {
     pub owned: Vec<PathBuf>,
     pub readonly: Vec<PathBuf>,
     pub rebuilt: Vec<PathBuf>,
+    /// OWN-G2: restore the old read-only default for unlisted files that declare
+    /// an entity under `--from` (instead of failing with an input error).
+    pub unlisted_readonly: bool,
     pub policy: Option<PathBuf>,
     pub format: SurveyFormat,
     pub relative_to: Option<PathBuf>,
@@ -539,6 +543,7 @@ const FLAGS: &[&str] = &[
     "--strict-names",
     "--strict-strings",
     "--members-only",
+    "--unlisted-readonly",
 ];
 
 /// The options of the commands of a transform that take no value (§8):
@@ -1343,14 +1348,14 @@ fn parse_migrate_survey(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--owned",
         "--readonly",
         "--rebuilt",
+        "--unlisted-readonly",
         "--policy",
         "--format",
         "--relative-to",
     ];
-    let values = options_only_with(
+    let values = options_only(
         args,
         &with_run_options(&own),
-        &[],
         &["--db", "--only", "--owned", "--readonly", "--rebuilt"],
     )?;
     let source = plan_or_db(&values, "migrate survey")?;
@@ -1368,6 +1373,7 @@ fn parse_migrate_survey(args: &[OsString]) -> Result<Invocation, UsageError> {
     }
     let readonly: Vec<PathBuf> = values.all("--readonly").map(PathBuf::from).collect();
     let rebuilt: Vec<PathBuf> = values.all("--rebuilt").map(PathBuf::from).collect();
+    let unlisted_readonly = values.flag("--unlisted-readonly");
     let policy = values.one("--policy").map(PathBuf::from);
     let format = match values.one("--format") {
         None => SurveyFormat::Text,
@@ -1385,6 +1391,7 @@ fn parse_migrate_survey(args: &[OsString]) -> Result<Invocation, UsageError> {
         owned,
         readonly,
         rebuilt,
+        unlisted_readonly,
         policy,
         format,
         relative_to,
