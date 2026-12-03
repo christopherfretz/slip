@@ -5878,3 +5878,86 @@ fn wp256_slip_from_cargo_messages_refuses_two_slips_of_one_package() {
         Ok(PathBuf::from("/t/x86_64-unknown-linux-gnu/debug/slip"))
     );
 }
+
+// Review of WP-263 (zz probes, not for merge).
+
+/// A kill program that stops the group instead of killing it and records
+/// the group id in `pgid_file`.
+fn zz_review263_stop_kill(f: &Fixture, name: &str, pgid_file: &Path) -> PathBuf {
+    let p = f.path(name);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(
+        &p,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\npg=${{3#-}}\n\
+             '{kill}' -STOP -- \"-$pg\"\nprintf '%s' \"$pg\" > '{pg}'\nexit 0\n",
+            kill = xtask::transform::run::kill_program(),
+            pg = pgid_file.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&p);
+    p
+}
+
+/// Probe R2: `GroupCleanup` alone (no explicit `force_kill_group`) must kill
+/// a stopped group when the scope unwinds from a fired backstop. Every
+/// existing test kills the group itself on its own path, so a no-op `Drop`
+/// survives them.
+#[test]
+fn zz_review263_group_cleanup_kills_on_unwind() {
+    let f = Fixture::empty("zz-review263-cleanup");
+    let pgid_file = f.path("stopped.pid");
+    let kill = zz_review263_stop_kill(&f, "bin/stop-kill", &pgid_file);
+    let pf = pgid_file.clone();
+    let unwound = std::panic::catch_unwind(move || {
+        let _cleanup = GroupCleanup { pgid_file: pf.clone(), pid_file: None };
+        let hung = run_with_backstop(std::time::Duration::from_secs(1), move || {
+            let mut cmd = Command::new("sleep");
+            cmd.arg("300");
+            run_bounded_with(cmd, std::time::Duration::from_millis(200), &kill)
+        });
+        assert!(matches!(hung, Backstop::Hung { .. }), "the -STOP kill must hang the call");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+        loop {
+            let s = std::fs::read_to_string(&pf).unwrap_or_default();
+            if !s.trim().is_empty() && proc_state(s.trim()) == Some('T') {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the group never stopped");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the backstop fired");
+    });
+    assert!(unwound.is_err());
+    let pg = std::fs::read_to_string(&pgid_file).unwrap();
+    wait_proc_dead(pg.trim(), "GroupCleanup left the stopped group leader");
+}
+
+/// Probe R1: `run_with_backstop` must return `Hung` while the call is still
+/// blocked. The call here can only finish after the probe releases it, so a
+/// correct helper returns `Hung` (no clock in the verdict); a helper that
+/// joins its worker before the timeout returns `Done` only when the
+/// independent 60 s watchdog releases the call, and fails instead of hanging.
+#[test]
+fn zz_review263_backstop_fires_before_the_call_returns() {
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let watchdog_tx = release_tx.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_mins(1));
+        let _ = watchdog_tx.send(());
+    });
+    let got = run_with_backstop(std::time::Duration::from_millis(100), move || {
+        let _ = release_rx.recv();
+        "released"
+    });
+    let _ = release_tx.send(());
+    match got {
+        Backstop::Hung { handle, rx } => {
+            assert_eq!(rx.recv_timeout(std::time::Duration::from_mins(1)), Ok("released"));
+            handle.join().unwrap();
+        }
+        Backstop::Done(v) => panic!("the backstop did not fire while the call blocked: {v}"),
+    }
+}
