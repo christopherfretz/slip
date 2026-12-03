@@ -19,7 +19,7 @@ use slip_model::migrate::{BasisLookup, BasisPartLoader, BasisRoot, MigrateRule};
 use slip_model::transform::Ownership;
 use slip_model::{Counter, FileRef};
 
-use rows::Classifier;
+use rows::{Classifier, RowsError};
 pub use rows::{Proposal, Row, RowClass, Site, Unclassified};
 pub use world::{HViolation, Side, World};
 
@@ -80,14 +80,19 @@ pub fn survey<L: BasisPartLoader>(
     let h_violations = world.h_violations(unit, keys, basis, &mut file_cache)?;
     let mut ns_cache = NsCache::new(rule);
     let classifier = Classifier::new(unit, rule);
-    let rows = classifier.rows(&mut world, &mut file_cache, &mut ns_cache).map_err(|u| {
-        format!(
-            "unclassified row (RQ-2): role `{}` at {} (row {:?})",
-            u.role.spelling(),
-            u.at,
-            u.id
-        )
-    })?;
+    let rows =
+        classifier.rows(&mut world, &mut file_cache, &mut ns_cache).map_err(|e| match e {
+            RowsError::Unclassified(u) => format!(
+                "unclassified row (RQ-2): role `{}` at {} (row {:?})",
+                u.role.spelling(),
+                u.at,
+                u.id
+            ),
+            RowsError::NoHolder { id, at } => format!(
+                "requalify: row {id:?} at {at} has no holder (Kiln spec/ast.md §18.2); its \
+             side_text is undefined (§11.3)"
+            ),
+        })?;
     let token_less = unit.ast().written_refs.token_less_selections().count() as u64;
 
     // σ of every unit that breaks H: a found declaration breaks H when its unit is
@@ -332,5 +337,49 @@ impl ContestTally {
             Counter { name: "m4.rq.contested_h".to_owned(), value: self.contested_h() },
             Counter { name: "m4.rq.shared_sites".to_owned(), value: self.shared() },
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! [`ContestTally`]'s rules (§11.3 counters) on hand-built sites.
+
+    use super::{ContestTally, SiteProposal};
+
+    fn site(lo: u32, proposal: &str, found_breaks_h: bool) -> SiteProposal {
+        SiteProposal {
+            path: b"/h.h".to_vec(),
+            lo,
+            hi: lo + 1,
+            proposal: proposal.to_owned(),
+            found_breaks_h,
+        }
+    }
+
+    fn counts(observers: &[&[SiteProposal]]) -> (u64, u64, u64) {
+        let mut t = ContestTally::default();
+        for o in observers {
+            t.add(o);
+        }
+        (t.shared(), t.contested(), t.contested_h())
+    }
+
+    /// One observer with two proposals at one site counts once at it, and is a
+    /// contest there as soon as the site is shared, in every observer order; a site
+    /// only one observer proposes at is never shared or contested (WP-248 FR4).
+    #[test]
+    fn rq_tally_one_observer_two_proposals() {
+        let two = [site(0, "keep", false), site(0, "spell_m legacy", false)];
+        let one = [site(0, "keep", false)];
+        assert_eq!(counts(&[&two]), (0, 0, 0));
+        assert_eq!(counts(&[&two, &one]), (1, 1, 0));
+        assert_eq!(counts(&[&one, &two]), (1, 1, 0));
+        let again = [site(0, "keep", false), site(0, "keep", false)];
+        assert_eq!(counts(&[&again, &one]), (1, 0, 0));
+        // `contested_h` needs some observer's H break at a contested shared site.
+        let broken = [site(0, "spell_m legacy", true)];
+        assert_eq!(counts(&[&one, &broken]), (1, 1, 1));
+        assert_eq!(counts(&[&broken, &one]), (1, 1, 1));
+        assert_eq!(counts(&[&broken, &broken]), (1, 0, 0));
     }
 }

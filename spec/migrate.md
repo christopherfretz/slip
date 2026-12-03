@@ -2694,7 +2694,7 @@ work with `unclassified row (RQ-2): role <role> at <file>+<offset>`.
 
 | Class | Matches | Kiln facts read |
 |---|---|---|
-| L local | the row's `found` (else `entity`) is a template parameter, a function parameter, a structured binding or a label, or its semantic context, past linkage specifications, `export` blocks and unscoped enumerations, is neither a namespace nor the translation unit (a block, class or scoped enumeration scope); a row that found nothing and whose role is `member`, `designator` or `label` | `found`/`entity`, the declaration's kind and context |
+| L local | the row's `found` (else `entity`) is a template parameter, a function parameter or a label, or its semantic context (a structured binding's included: one at namespace scope is a member of the namespace and not local, `rq_row_class_l_transparent_contexts`), past linkage specifications, `export` blocks and unscoped enumerations, is neither a namespace nor the translation unit (a block, class or scoped enumeration scope); a row with no `found` or `entity` of its own (a dependent row) whose found declarations (§11.1, the sources P0 reads) include one that is local by the same test (a dependent `legacy::C::sm(t)` whose definition set is `C::sm(int)`, `C::sm(long)`: lookup stops in the one scope it finds the name in, so the set is that scope's; `rq_row_class_l_dependent_class_member_set`); a row that found nothing and whose role is `member`, `designator` or `label` | `found`/`entity`, else the found declarations; the declaration's kind and context (Kiln `is_transparent`) |
 | X read-only / uneditable | the whole written name has no tier-0 file range in an owned file: either end is a macro location, Kiln marks the range inexact (`REF_INEXACT`), the range is refused, it is a macro argument's, or its file is not owned | file class; the tier of the tokens (R8, R12) |
 | O operators, literal suffixes | role `operator` or `ud-suffix` (token-less selections are class O too, and are not rows) | `RefRole` |
 | A ADL | `how == Adl`; a dependent row whose definition's found set allows ADL; a row with a `SpecRef` whose `how == Adl` | `how`, found set flags, specialisation rows |
@@ -2706,10 +2706,18 @@ A `designator` or `label` row that is not class L fits no class.
 
 Class A's third source adds nothing to its second on a parsed unit: Kiln
 §18.12.4 states, for a specialisation's row `r` of an entry with found set `S`,
-"`r.how == Adl` implies `S` has `ADL`", and a `SpecRef` is recorded only for a
-`DEPENDENT` entry or a member qualifier's component (§18.9.1), whose lookup is
-not argument-dependent. It is kept as the record Kiln gives and pinned on
-hand-built rows (`rq_class_a_sources`). Keyed substitution rows (`SubstRef`,
+"`r.how == Adl` implies `S` has `ADL`" (the whole sentence: "For a row `r` of
+an entry with set `S`, in a specialization without errors: `r.how == Adl`
+implies `S` has `ADL` and `r` is not from `S`"; a unit with errors fails its
+parse, `ObserverErrors`, before any survey); a `SpecRef` is recorded only for
+a `DEPENDENT` entry or a member qualifier's component (§18.9.1), whose lookup
+is not argument-dependent; and every dependent call whose lookup may be
+argument-dependent has a set, flagged `ADL` (§18.12.2: an unqualified
+dependent call, "`ADL`: argument-dependent lookup at each instantiation adds to
+it"; the same with nothing visible, "empty: lookup ran and found nothing" and
+"`ADL`: only argument-dependent lookup can resolve it"; a dependent operator,
+"`ADL`"), so the second source already holds for any entry the third could. It
+is kept as the record Kiln gives and pinned on hand-built rows (`rq_class_a_sources`). Keyed substitution rows (`SubstRef`,
 §18.14) are not a source: they are recorded only under
 `ParseOptions::written_ref_keys` ("opt-in under the table"), which Slip never
 sets, and `slip_kiln` refuses `-fkiln-written-ref-keys` in a compilation
@@ -2721,23 +2729,42 @@ command.
   they differ; none if the row has none.
 - `side_text(r)`: `S` if the leader is `::`, or names a namespace whose path is
   a prefix of `--from` or `--from` itself (`::legacy::…`, `legacy::…`,
-  `outer::legacy::…`); else π of the row's holder (`Out` if it has none: Kiln
-  §18.2 gives `enclosing` "`None` only when the table was filled without a TU",
-  so no parsed row reaches that arm; `rq_holder_side_none_is_out` pins it on a
-  hand-built row).
+  `outer::legacy::…`); else π of the row's holder. A row with no holder has no
+  `side_text`, and when P0 needs it the census fails closed (`requalify: row
+  … has no holder`), never reading a side: Kiln §18.2 gives `enclosing`
+  "`None` only when the table was filled without a TU", so no parsed row
+  reaches that arm (`rq_holder_side_none_fails_closed` pins it on hand-built
+  rows). Only the leader decides: a leader after `decltype(…)::` is the row
+  itself; a namespace alias of the root, or a namespace below it (`a::f` with
+  `a` = `legacy::a`), is not the root's text, and the holder decides
+  (`rq_side_text_leader_rules`).
 - `view(r)`: the namespace holding a found declaration semantically is Kiln's
   `Ast::enclosing_namespace` (the innermost enclosing namespace's first
-  declaration, so every opening of one namespace is one view). The view of a
-  row is defined only when one namespace holds every found declaration. Kiln
-  does not specify the order of a found set ("clients treat them as a set",
-  §18.12.3), so no rule may read a "first" one.
+  declaration, so every opening of one namespace is one view). A found
+  declaration that is a namespace is its own view (`legacy::a` in `using
+  namespace legacy::a;` and in `legacy::a::C` spells toward `legacy::a`;
+  `rq_spell_view_namespace_row`); superseded by 195-Ka §3.1 (WP-253):
+  namespace rows become `Prefix`. The view of a row is defined only when one
+  namespace holds every found declaration, and is read after every found
+  declaration's view: Kiln does not specify the order of a found set ("clients
+  treat them as a set", §18.12.3), so no rule may read a "first" one
+  (`rq_spell_view_order_independent`).
 - The outcome: `None` without found declarations; `Split` if `side_found` is
-  `Split`; `Keep` if `side_found` is `Out` or equals `side_text`; otherwise
-  `Spell(side_found, view)` when the view is defined, and `ViewSplit` when it
-  is not (two found declarations held by different namespaces: a closed set
-  spanning `legacy::a` and `legacy::b`, where a spell toward either would drop
-  the other's candidates; `rq_spell_view_split_across_namespaces`). `ViewSplit`
-  proposes nothing; K2 (WP-249) refuses or holds such a row.
+  `Split`; `Keep` if `side_found` is `Out` or equals `side_text`; otherwise,
+  over every found declaration's view: `None` when any found declaration is
+  held by no namespace (the global namespace has no view to spell toward),
+  whatever the other views are and whatever their order; else
+  `Spell(side_found, view)` when one namespace holds them all, and `ViewSplit`
+  when two differ (a closed set spanning `legacy::a` and `legacy::b`, where a
+  spell toward either would drop the other's candidates;
+  `rq_spell_view_split_across_namespaces`). `ViewSplit` proposes nothing; K2
+  (WP-249) refuses or holds such a row. Kiln's contracts do not make the
+  `None` arm unreachable: π is lexical and the view semantic, so a declaration
+  written inside a root opening but held by the global namespace (a friend
+  redeclaration `friend int ::gf();`) has a side `M` or `S` and no view.
+  Review-248 d found no parsed row that reaches it (each such shape also finds
+  an `Out` declaration and is `Split` first); the arm is pinned on hand-built
+  views.
 
 P0 keys on the found declaration's placement (RQ-3, RQ-4): an `extern "C"`
 function declared in the old root by a read-only dependency and called

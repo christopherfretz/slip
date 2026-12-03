@@ -95,6 +95,8 @@ struct RowView {
     /// Kiln's facts P0 reads: dependence, route state and found declarations,
     /// the definition's found set, `found` and `entity`.
     facts: String,
+    /// Whether the row has a claim site (§11.3: class D and N rows only).
+    site: bool,
 }
 
 /// One declaration's π as a test sees it.
@@ -264,6 +266,10 @@ fn observe(
         decls.push(DeclView { name: slip_digest::display_name(ast, d), line, side: world.side(d) });
     }
 
+    // Every row of Kiln's table, once each, in `WrittenRefId` order (§11.1, RQ-2).
+    let ids: Vec<WrittenRefId> = survey.rows.iter().map(|row| row.id).collect();
+    let table: Vec<WrittenRefId> = unit.ast().written_refs.iter().map(|(id, _)| id).collect();
+    assert_eq!(ids, table, "rows are the table's, in WrittenRefId order");
     let rows = survey
         .rows
         .iter()
@@ -290,6 +296,7 @@ fn observe(
                     }
                 },
                 facts: facts(unit, row.id),
+                site: row.site.is_some(),
             }
         })
         .collect();
@@ -1024,6 +1031,10 @@ fn rq_survey_waives_unplanned_refusal_census_does_not() {
     .unwrap();
     assert_eq!(s.counters.get("m4.rq.unplanned_waived"), Some(&1), "{:?}", s.counters);
     assert_eq!(s.side("legacy::f()", 2), Side::S, "an unclaimed block is not applied");
+    // H is not checked at an unclaimed opening (§11.2: only where the plan holds a
+    // `replace` or a `keep`), though σ moves `f` and `g` and π keeps them (FR4).
+    assert!(s.h_violations.is_empty(), "{:?}", s.h_violations);
+    assert_eq!(s.counters["m4.rq.h_violation"], 0);
     let d = dump(&s);
     assert_eq!(s.row(5, "legacy::f").proposal, Proposal::Keep, "{d}");
     let err = s.census.unwrap_err();
@@ -1916,4 +1927,244 @@ fn rq_spell_view_using_shadow_is_its_own() {
     let r = s.row(4, "legacy::a::f");
     assert_eq!(r.class, RowClass::N, "{d}");
     assert_eq!(r.proposal_text, "spell_m legacy::a", "{d}");
+}
+
+// ---------------------------------------------------------------------------
+// WP-248 FR4: rules whose answer depends on an order or a source no test pinned.
+
+/// FR4 F1: class L reads the found declarations (§11.3, the sources P0 reads)
+/// when the row has no record of its own. A dependent `legacy::C::sm(t)` has no
+/// `found` or `entity`; its definition set is `C::sm(int)`, `C::sm(long)`, class
+/// members, so it is L as the non-dependent `legacy::C::sm(1)` is (review-248 d:
+/// as class N it got the view `legacy`, and clang 19 rejects `::legacy::sm(t)`,
+/// `cxx/member_dep.cpp`). Variants: an unqualified dependent call in a member
+/// function template finding the class's overloads is L; a dependent call whose
+/// set holds namespace members only stays N.
+#[test]
+fn rq_row_class_l_dependent_class_member_set() {
+    let s = case(
+        "rq-l-dep-member-set",
+        &[(
+            "a.cpp",
+            "namespace legacy { struct C { static int sm(int) { return 1; } static int sm(long) { return 2; } template <class T> int w(T t) { return sm(t); } }; inline int f(int) { return 3; } inline int f(long) { return 4; } }\nint nd() { return legacy::C::sm(1); }\ntemplate <class T> int w(T t) { return legacy::C::sm(t); }\nint u() { return w(1) + legacy::C{}.w(1); }\ntemplate <class T> int v(T t) { return legacy::f(t); }\nint x = v(1);\n",
+        )],
+        "legacy",
+        &[],
+    );
+    let d = dump(&s);
+    let nd = s.row(2, "legacy::C::sm");
+    assert!(nd.facts.starts_with("dep=false"), "{d}");
+    assert_eq!(nd.class, RowClass::L, "{d}");
+    let dep = s.row(3, "legacy::C::sm");
+    assert!(dep.facts.starts_with("dep=true") && dep.facts.contains("found=- entity=-"), "{d}");
+    assert!(dep.facts.contains("C::sm(int)") && dep.facts.contains("C::sm(long)"), "{d}");
+    assert_eq!(dep.class, RowClass::L, "{d}");
+    let inner = s.row(1, "sm");
+    assert!(inner.facts.starts_with("dep=true"), "{d}");
+    assert_eq!(inner.class, RowClass::L, "{d}");
+    let ns = s.row(5, "legacy::f");
+    assert!(ns.facts.starts_with("dep=true") && ns.facts.contains("found=- entity=-"), "{d}");
+    assert_eq!(ns.class, RowClass::N, "{d}");
+}
+
+/// FR4 F3: a row whose found declaration is a namespace has that namespace as its
+/// view (Kiln's `enclosing_namespace` of a namespace is itself), while a row
+/// finding a class has the class's holding namespace. Today's answer, pinned until
+/// 195-Ka §3.1 (WP-253) makes rows before the anchor `Prefix`, with no view.
+#[test]
+fn rq_spell_view_namespace_row() {
+    let s = case(
+        "rq-view-ns-row",
+        &[(
+            "a.cpp",
+            "namespace legacy::a { struct C { static int sm(int) { return 1; } }; }\nusing namespace legacy::a;\nint u() { return legacy::a::C::sm(1); }\n",
+        )],
+        "legacy",
+        &[],
+    );
+    let d = dump(&s);
+    for (line, text) in [(2, "legacy::a"), (3, "legacy::a"), (3, "legacy::a::C")] {
+        let r = s.row(line, text);
+        assert_eq!(r.proposal_text, "spell_m legacy::a", "line {line} `{text}`: {d}");
+        assert_eq!(r.view, "legacy::a", "line {line} `{text}`: {d}");
+    }
+    // The rows naming a namespace are counted (§11.3 OPEN F4): `legacy` and
+    // `legacy::a` of the directive and of the call.
+    assert_eq!(s.counters["m4.rq.names_namespace"], 4, "{d}");
+}
+
+/// FR4 sweep: class L's context walk passes through Kiln's transparent contexts
+/// (`Ast::is_transparent`: linkage specifications, unscoped enumerations), so an
+/// unscoped enumerator or an `extern "C++"` function of a namespace is not local;
+/// an unscoped enumerator of a class is. A structured binding is local by its
+/// context, not its kind: one in a block is L, one at namespace scope is a
+/// member of the namespace ([dcl.struct.bind]: the names are introduced in the
+/// declaration's scope), so `legacy::pa` is N (it was L by kind before FR4).
+#[test]
+fn rq_row_class_l_transparent_contexts() {
+    let s = case(
+        "rq-l-transparent",
+        &[(
+            "a.cpp",
+            "namespace legacy { enum U { u }; extern \"C++\" { inline int lf() { return 1; } } struct C { enum { cu }; }; struct P { int a, b; }; auto [pa, pb] = P{}; }\nint g() { auto [x, y] = legacy::P{}; return legacy::u + legacy::lf() + legacy::C::cu + x + y + legacy::pa; }\n",
+        )],
+        "legacy",
+        &[],
+    );
+    let d = dump(&s);
+    assert_eq!(s.row(2, "legacy::u").class, RowClass::N, "{d}");
+    assert_eq!(s.row(2, "legacy::lf").class, RowClass::N, "{d}");
+    assert_eq!(s.row(2, "legacy::C::cu").class, RowClass::L, "{d}");
+    assert_eq!(s.row(2, "x").class, RowClass::L, "{d}");
+    let pa = s.row(2, "legacy::pa");
+    assert_eq!(pa.class, RowClass::N, "{d}");
+    assert_eq!(pa.proposal_text, "spell_m legacy", "{d}");
+}
+
+/// FR4 sweep: class X reads Kiln's `REF_INEXACT` (§11.3; Kiln §18.2.1): an
+/// operator-function-id with a directive between its tokens is not one run of
+/// text, so its range is its first token only, and the row is X although that
+/// token is plain owned text.
+#[test]
+fn rq_row_class_x_inexact() {
+    let s = case(
+        "rq-x-inexact",
+        &[(
+            "a.cpp",
+            "namespace legacy { struct V {}; inline bool operator==(V, V) { return true; } }\nbool b = legacy::operator\n#define Q 1\n==(legacy::V{}, legacy::V{});\n",
+        )],
+        "legacy",
+        &[],
+    );
+    let d = dump(&s);
+    let r: Vec<&RowView> = s.rows.iter().filter(|r| r.line == 2 && r.role == "expr").collect();
+    assert_eq!(r.len(), 1, "{d}");
+    assert_eq!(r[0].class, RowClass::X, "{d}");
+    assert!(!r[0].site, "{d}");
+}
+
+/// FR4 sweep: `side_text`'s leader rules (§11.3). From inside a moving opening
+/// (holder `M`), with the found declaration `M`:
+/// - a leader after `decltype(…)::` (a specifier link) is the row itself, so the
+///   holder decides: `keep`;
+/// - a leader naming a namespace below the root (`a::f`, path `legacy::a`, not a
+///   prefix of `--from`) is not the root's text: the holder decides, `keep`;
+/// - a leader naming a namespace alias of the root (`L::f`) is not a namespace
+///   row: the holder decides, `keep` (195-Ka §3.1 makes the alias an anchor);
+/// - control: `legacy::f` starts at the root's name, `S`: `spell_m legacy`.
+#[test]
+fn rq_side_text_leader_rules() {
+    let s = case(
+        "rq-leader-rules",
+        &[(
+            "a.cpp",
+            "namespace legacy { enum E { A }; namespace a { inline int f() { return 1; } } inline int f() { return 2; } }\nnamespace L = legacy;\nnamespace legacy { inline int g() { return decltype(E())::A + a::f() + L::f() + legacy::f(); } }\n",
+        )],
+        "legacy",
+        &[],
+    );
+    let d = dump(&s);
+    assert_eq!(s.side("legacy::g()", 3), Side::M, "{d}");
+    for text in ["decltype(E())::A", "a::f", "L::f"] {
+        let r = s.row(3, text);
+        assert_eq!(r.class, RowClass::N, "`{text}`: {d}");
+        assert_eq!(r.proposal_text, "keep", "`{text}`: {d}");
+    }
+    assert_eq!(s.row(3, "legacy::f").proposal_text, "spell_m legacy", "{d}");
+}
+
+/// FR4 sweep: an `elaborated` row's T/D split reads Kiln's holder (§11.3, Kiln
+/// §18.3): a friend class template declarator (`template <class T> friend struct
+/// F;`) is D, as `friend struct F;` is; a redeclaring `struct S;` is T.
+#[test]
+fn rq_row_class_friend_template_tag() {
+    let s = case(
+        "rq-friend-template-tag",
+        &[(
+            "a.cpp",
+            "namespace legacy { template <class T> struct F; struct G; struct H { template <class T> friend struct F; friend struct G; }; struct G; }\n",
+        )],
+        "legacy",
+        &[],
+    );
+    let d = dump(&s);
+    let at = |text: &str| -> Vec<RowClass> {
+        s.rows
+            .iter()
+            .filter(|r| r.line == 1 && r.text == text && r.role == "elaborated")
+            .map(|r| r.class)
+            .collect()
+    };
+    let f = at("F");
+    assert!(!f.is_empty() && f.iter().all(|&c| c == RowClass::D), "{d}");
+    let g = at("G");
+    assert!(g.contains(&RowClass::D) && g.contains(&RowClass::T), "{d}");
+}
+
+/// FR4 sweep: only class D and N rows have a claim site (§11.3, `m4.rq.sites`);
+/// L, O, A and T rows in plain owned text have none.
+#[test]
+fn rq_sites_only_d_and_n() {
+    let s = case(
+        "rq-sites-dn",
+        &[(
+            "a.cpp",
+            "namespace legacy { struct V {}; inline V operator+(V, V) { return {}; } inline int h(V) { return 0; } struct S {}; struct S; }\nint g(int p) { legacy::V v = legacy::V{} + legacy::V{}; return h(v) + p; }\nnamespace other { using legacy::S; }\n",
+        )],
+        "legacy",
+        &[],
+    );
+    let d = dump(&s);
+    let mut seen = std::collections::BTreeSet::new();
+    for r in &s.rows {
+        if r.class != RowClass::X {
+            seen.insert(r.class);
+        }
+        let want = matches!(r.class, RowClass::D | RowClass::N);
+        assert_eq!(r.site, want, "{r:?}\n{d}");
+    }
+    for c in [RowClass::L, RowClass::O, RowClass::A, RowClass::T, RowClass::D, RowClass::N] {
+        assert!(seen.contains(&c), "no {c:?} row\n{d}");
+    }
+    let sites = s.rows.iter().filter(|r| r.site).count() as u64;
+    assert_eq!(s.counters["m4.rq.sites"], sites, "{d}");
+    assert_eq!(s.sites.len() as u64, sites, "{d}");
+}
+
+/// FR4 sweep: a root opening is a namespace whose path, unnamed components
+/// included, is `--from` (§11.1): `legacy` inside an unnamed namespace is not
+/// one, so its members are `Out`.
+#[test]
+fn rq_world_root_path_with_unnamed() {
+    let s = case(
+        "rq-root-anon",
+        &[(
+            "a.cpp",
+            "namespace { namespace legacy { inline int f() { return 1; } } }\nnamespace legacy { inline int f() { return 2; } }\n",
+        )],
+        "legacy",
+        &[],
+    );
+    let d = dump(&s);
+    assert_eq!(s.side("(anonymous namespace)::legacy::f()", 1), Side::Out, "{d}");
+    assert_eq!(s.side("legacy::f()", 2), Side::M, "{d}");
+}
+
+/// FR4 sweep: Kiln's token-less selections are counted, not rows (§11.1): a
+/// range-for over a class with member `begin`/`end` selects them with no written
+/// name.
+#[test]
+fn rq_token_less_counted() {
+    let s = case(
+        "rq-token-less",
+        &[(
+            "a.cpp",
+            "namespace legacy { struct R { int* begin() { return nullptr; } int* end() { return nullptr; } }; }\nint g() { int n = 0; for (int i : legacy::R{}) n += i; return n; }\n",
+        )],
+        "legacy",
+        &[],
+    );
+    let d = dump(&s);
+    assert!(s.counters["m4.rq.token_less"] >= 2, "{:?}\n{d}", s.counters);
+    assert!(!s.rows.iter().any(|r| r.text == "begin" || r.text == "end"), "{d}");
 }

@@ -174,18 +174,22 @@ impl<'u, 'c> Classifier<'u, 'c> {
     ///
     /// # Errors
     ///
-    /// The first row that fits no class (RQ-2).
+    /// The first row that fits no class (RQ-2), or whose P0 needs a holder it
+    /// does not have ([`NoHolder`]).
     pub(in crate::relocate) fn rows(
         &self,
         world: &mut World<'_>,
         file_cache: &mut FileCache<'_>,
         ns_cache: &mut NsCache<'_>,
-    ) -> Result<Vec<Row>, Unclassified> {
+    ) -> Result<Vec<Row>, RowsError> {
         let wr = &self.ast.written_refs;
         let mut out = Vec::with_capacity(wr.len());
         for (id, r) in wr.iter() {
-            let (class, site) = self.classify(id, r, file_cache)?;
-            let proposal = self.propose(id, r, world, ns_cache);
+            let (class, site) =
+                self.classify(id, r, file_cache).map_err(RowsError::Unclassified)?;
+            let proposal = self
+                .propose(id, r, world, ns_cache)
+                .map_err(|NoHolder| RowsError::NoHolder { id, at: self.describe(r) })?;
             out.push(Row { id, class, proposal, at: self.at(r), site });
         }
         Ok(out)
@@ -216,13 +220,18 @@ impl<'u, 'c> Classifier<'u, 'c> {
     ) -> Result<(RowClass, Option<Site>), Unclassified> {
         let ast = self.ast;
         let wr = &ast.written_refs;
-        // L: what the row found (else denotes) is bound in a local scope. Roles that
-        // only ever name a member of a class, a designated member or a label are
-        // found in such a scope whether or not this row resolved.
-        let found = r.found.or(r.entity);
-        let local = match found {
+        // L: what the row found (else denotes) is bound in a local scope. A row with
+        // no record of its own (a dependent row) reads its found declarations
+        // (`found_decls`, the sources P0 reads): it is L when one of them is bound
+        // in a local scope (WP-248 FR4, F1). Roles that only ever name a member of a
+        // class, a designated member or a label are found in such a scope whether
+        // or not this row resolved.
+        let local = match r.found.or(r.entity) {
             Some(d) => is_local(ast, d),
-            None => matches!(r.role, RefRole::Member | RefRole::Designator | RefRole::Label),
+            None => match found_decls(wr, id, r) {
+                Some(set) => set.iter().any(|&d| is_local(ast, d)),
+                None => matches!(r.role, RefRole::Member | RefRole::Designator | RefRole::Label),
+            },
         };
         if local {
             return Ok((RowClass::L, None));
@@ -299,52 +308,44 @@ impl<'u, 'c> Classifier<'u, 'c> {
     }
 
     /// P0 (`spec/migrate.md` §11.3; design §2.5).
+    ///
+    /// # Errors
+    ///
+    /// [`NoHolder`] when the outcome needs `side_text` and the row has no holder.
     fn propose(
         &self,
         id: WrittenRefId,
         r: &WrittenRef,
         world: &mut World<'_>,
         ns_cache: &mut NsCache<'_>,
-    ) -> Proposal {
-        let Some(found) = self.found(id, r) else { return Proposal::None };
-        // side_found: the common π of the found declarations, or Split.
-        let mut side_found = None;
-        for &d in &found {
-            let s = world.side(d);
-            match side_found {
-                None => side_found = Some(s),
-                Some(t) if t == s => {}
-                Some(_) => return Proposal::Split,
-            }
-        }
-        let Some(side_found) = side_found else { return Proposal::None };
-        if side_found == Side::Out {
-            return Proposal::Keep;
-        }
-        let side_text = self.side_text(id, r, world, ns_cache);
-        if side_found == side_text {
-            return Proposal::Keep;
-        }
-        spell_toward(side_found, found.iter().map(|&d| holding_namespace(self.ast, d)))
+    ) -> Result<Proposal, NoHolder> {
+        let Some(found) = self.found(id, r) else { return Ok(Proposal::None) };
+        let sides: Vec<Side> = found.iter().map(|&d| world.side(d)).collect();
+        p0(
+            &sides,
+            || self.side_text(id, r, world, ns_cache),
+            found.iter().map(|&d| holding_namespace(self.ast, d)),
+        )
     }
 
     /// `side_text`: `S` when the written name starts at the root's own name or
     /// above it (`::…`, `legacy::…`, `outer::legacy::…`), else π of the
-    /// declaration that holds the row.
+    /// declaration that holds the row; `None` when that is asked of a row with no
+    /// holder ([`holder_side`]).
     fn side_text(
         &self,
         id: WrittenRefId,
         r: &WrittenRef,
         world: &mut World<'_>,
         ns_cache: &mut NsCache<'_>,
-    ) -> Side {
+    ) -> Option<Side> {
         let ast = self.ast;
         let wr = &ast.written_refs;
         let mut leader = id;
         for _ in 0..MAX_CHAIN {
             match wr.get(leader).qualifier.link() {
                 QualLink::Entry(q) => leader = q,
-                QualLink::Global => return Side::S,
+                QualLink::Global => return Some(Side::S),
                 QualLink::None | QualLink::Specifier => break,
             }
         }
@@ -354,40 +355,87 @@ impl<'u, 'c> Classifier<'u, 'c> {
         {
             let path = ns_cache.path_with_anon(ast, d);
             if self.rule.from.starts_with(&path) {
-                return Side::S;
+                return Some(Side::S);
             }
         }
         holder_side(r, |h| world.side(h))
     }
 }
 
-/// π of the declaration that holds a row (§11.3 `side_text`), `Out` if it has
-/// none. Kiln gives every row of a parsed unit a holder (`spec/ast.md` §18.2:
-/// `enclosing` is "`None` only when the table was filled without a TU"), so the
-/// `Out` arm is pinned on a hand-built row.
-fn holder_side(r: &WrittenRef, mut side: impl FnMut(DeclId) -> Side) -> Side {
-    match r.enclosing {
-        Some(h) => side(h),
-        None => Side::Out,
+/// A row whose P0 needs `side_text` has no holder (`spec/migrate.md` §11.3): the
+/// census fails closed (WP-248 FR4, N2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::relocate) struct NoHolder;
+
+/// Why [`Classifier::rows`] stops.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::relocate) enum RowsError {
+    /// A row that fits no class (RQ-2).
+    Unclassified(Unclassified),
+    /// A row whose P0 needs `side_text` has no holder ([`NoHolder`]).
+    NoHolder {
+        /// Kiln's id of the row.
+        id: WrittenRefId,
+        /// Where it is, for a person.
+        at: String,
+    },
+}
+
+/// P0's outcome (§11.3) from the π of each found declaration (`sides`),
+/// `side_text` (asked only when the outcome depends on it) and the namespace
+/// holding each found declaration (`views`). Every input is read as a set: no
+/// order of the found declarations changes the answer.
+///
+/// # Errors
+///
+/// [`NoHolder`] when `side_text` is asked and has no answer.
+fn p0(
+    sides: &[Side],
+    side_text: impl FnOnce() -> Option<Side>,
+    views: impl IntoIterator<Item = Option<DeclId>>,
+) -> Result<Proposal, NoHolder> {
+    // side_found: the common π of the found declarations, or Split.
+    let Some(&side_found) = sides.first() else { return Ok(Proposal::None) };
+    if sides.iter().any(|&s| s != side_found) {
+        return Ok(Proposal::Split);
     }
+    if side_found == Side::Out {
+        return Ok(Proposal::Keep);
+    }
+    if side_text().ok_or(NoHolder)? == side_found {
+        return Ok(Proposal::Keep);
+    }
+    Ok(spell_toward(side_found, views))
+}
+
+/// π of the declaration that holds a row (§11.3 `side_text`). Kiln gives every
+/// row of a parsed unit a holder (`spec/ast.md` §18.2: `enclosing` is "`None` only
+/// when the table was filled without a TU"); a row without one has no
+/// `side_text`, and P0 fails closed rather than guess a side (WP-248 FR4, N2).
+fn holder_side(r: &WrittenRef, mut side: impl FnMut(DeclId) -> Side) -> Option<Side> {
+    r.enclosing.map(&mut side)
 }
 
 /// The spell P0 proposes toward `side` (§11.3) given the namespace that holds
-/// each found declaration: `Spell` when one namespace holds them all,
-/// `ViewSplit` when two differ (the view is undefined; no order of the found
-/// declarations picks one), `None` when one is held by no namespace. Order-
-/// independent by construction.
+/// each found declaration. Every view is read before deciding, so the answer is
+/// a function of the set of views: `None` when any found declaration is held by
+/// no namespace (the view is undefined there); otherwise `Spell` when one
+/// namespace holds them all, and `ViewSplit` when two differ (no order of the
+/// found declarations picks one).
 fn spell_toward(side: Side, views: impl IntoIterator<Item = Option<DeclId>>) -> Proposal {
     let mut view = None;
+    let mut unheld = false;
+    let mut split = false;
     for v in views {
-        let Some(v) = v else { return Proposal::None };
-        match view {
-            None => view = Some(v),
-            Some(w) if w == v => {}
-            Some(_) => return Proposal::ViewSplit,
+        match (v, view) {
+            (None, _) => unheld = true,
+            (Some(v), None) => view = Some(v),
+            (Some(v), Some(w)) => split |= v != w,
         }
     }
     match view {
+        _ if unheld => Proposal::None,
+        _ if split => Proposal::ViewSplit,
         Some(view) => Proposal::Spell { side, view },
         None => Proposal::None,
     }
@@ -419,8 +467,8 @@ fn is_adl(
         || spec_adl.contains(&id)
 }
 
-/// True if `d` is bound in a local scope (§11.3 L): a template parameter, or a
-/// declaration whose semantic context, past linkage and `export` blocks and
+/// True if `d` is bound in a local scope (§11.3 L): a template or function
+/// parameter or a label, or a declaration whose semantic context, past linkage and `export` blocks and
 /// unscoped enumerations, is neither a namespace nor the translation unit.
 fn is_local(ast: &Ast, d: DeclId) -> bool {
     match ast.decls.get(d).kind() {
@@ -429,7 +477,6 @@ fn is_local(ast: &Ast, d: DeclId) -> bool {
         | DeclKind::TemplateTemplateParm
         | DeclKind::ParmVar
         | DeclKind::ImplicitParam
-        | DeclKind::Binding
         | DeclKind::Label => return true,
         _ => {}
     }
@@ -514,7 +561,9 @@ mod tests {
     use slip_kiln::kiln::source::{Loc, Span};
 
     use super::super::world::Side;
-    use super::{Proposal, found_decls, holder_side, is_adl, spec_adl_entries, spell_toward};
+    use super::{
+        NoHolder, Proposal, found_decls, holder_side, is_adl, p0, spec_adl_entries, spell_toward,
+    };
 
     const ROUTED: DeclId = DeclId::new(10);
     const DEFINED: DeclId = DeclId::new(20);
@@ -655,11 +704,12 @@ mod tests {
         assert!(!adl(REF_DEPENDENT, NoLookup, Some(0), Some(Unqualified)));
     }
 
-    /// `side_text`'s holder rule: π of the holder, `Out` without one. Kiln gives
+    /// `side_text`'s holder rule: π of the holder; without one, no side. Kiln gives
     /// every row of a parsed unit a holder (§18.2), so only a hand-built row
-    /// reaches the `Out` arm (WP-248 FR3, F1: N6).
+    /// reaches that arm, and P0 fails closed there whenever it needs `side_text`,
+    /// rather than read a silent `Out` (WP-248 FR3 N6; FR4 N2).
     #[test]
-    fn rq_holder_side_none_is_out() {
+    fn rq_holder_side_none_fails_closed() {
         let mut r = WrittenRef {
             range: Span::new(Loc::INVALID, Loc::INVALID),
             entity: None,
@@ -670,10 +720,81 @@ mod tests {
             flags: 0,
             how: RefLookup::Unqualified,
         };
-        assert_eq!(holder_side(&r, |_| Side::S), Side::Out);
-        assert_eq!(holder_side(&r, |_| Side::M), Side::Out);
+        assert_eq!(holder_side(&r, |_| Side::S), None);
+        assert_eq!(holder_side(&r, |_| Side::Out), None);
+        const V: DeclId = DeclId::new(70);
+        // P0 needs `side_text` when the found side is `M` or `S`: it fails.
+        for side in [Side::M, Side::S] {
+            assert_eq!(p0(&[side], || holder_side(&r, |_| Side::Out), [Some(V)]), Err(NoHolder));
+        }
+        // It does not when the found side is `Out` or split: no side is guessed.
+        assert_eq!(p0(&[Side::Out], || holder_side(&r, |_| Side::S), [None]), Ok(Proposal::Keep));
+        assert_eq!(
+            p0(&[Side::M, Side::S], || holder_side(&r, |_| Side::S), [Some(V), Some(V)]),
+            Ok(Proposal::Split)
+        );
         r.enclosing = Some(DEFINED);
-        assert_eq!(holder_side(&r, |h| if h == DEFINED { Side::M } else { Side::S }), Side::M);
+        assert_eq!(
+            holder_side(&r, |h| if h == DEFINED { Side::M } else { Side::S }),
+            Some(Side::M)
+        );
+        assert_eq!(
+            p0(&[Side::S], || holder_side(&r, |_| Side::M), [Some(V)]),
+            Ok(Proposal::Spell { side: Side::S, view: V })
+        );
+    }
+
+    /// P0's outcome (§11.3) reads its found declarations as a set: `Split` for two
+    /// sides in either order (`Out` included), `Keep` when the found side is `Out`
+    /// or equals `side_text`, and `side_text` is asked only when the outcome
+    /// depends on it (WP-248 FR4, the bug class).
+    #[test]
+    fn rq_p0_found_sides_are_a_set() {
+        const V: DeclId = DeclId::new(70);
+        let never = || -> Option<Side> { panic!("side_text is not asked") };
+        for sides in [
+            &[Side::M, Side::S][..],
+            &[Side::S, Side::M],
+            &[Side::Out, Side::M],
+            &[Side::M, Side::Out],
+            &[Side::S, Side::Out],
+            &[Side::M, Side::M, Side::S],
+            &[Side::S, Side::M, Side::M],
+            &[Side::Out, Side::Out, Side::S],
+        ] {
+            assert_eq!(p0(sides, never, [Some(V); 3]), Ok(Proposal::Split), "{sides:?}");
+        }
+        assert_eq!(p0(&[], never, []), Ok(Proposal::None));
+        assert_eq!(p0(&[Side::Out, Side::Out], never, [None, None]), Ok(Proposal::Keep));
+        assert_eq!(p0(&[Side::M, Side::M], || Some(Side::M), [Some(V)]), Ok(Proposal::Keep));
+        assert_eq!(
+            p0(&[Side::M, Side::M], || Some(Side::Out), [Some(V), Some(V)]),
+            Ok(Proposal::Spell { side: Side::M, view: V })
+        );
+    }
+
+    /// The spell's view reads every view before deciding (§11.3, WP-248 FR4 F2):
+    /// one declaration held by no namespace gives `None` whatever the order,
+    /// also beside two different namespaces (review-248 d's three orders).
+    #[test]
+    fn rq_spell_view_order_independent() {
+        const A: DeclId = DeclId::new(50);
+        const B: DeclId = DeclId::new(60);
+        for order in [
+            [Some(A), Some(B), None],
+            [None, Some(A), Some(B)],
+            [Some(A), None, Some(B)],
+            [Some(B), Some(A), None],
+            [None, None, Some(A)],
+            [Some(A), Some(A), None],
+        ] {
+            assert_eq!(spell_toward(Side::M, order), Proposal::None, "{order:?}");
+        }
+        for order in
+            [[Some(A), Some(B), Some(B)], [Some(B), Some(A), Some(B)], [Some(B), Some(B), Some(A)]]
+        {
+            assert_eq!(spell_toward(Side::S, order), Proposal::ViewSplit, "{order:?}");
+        }
     }
 
     /// The spell's view (§11.3, WP-248 FR3 F2): defined only when one namespace
