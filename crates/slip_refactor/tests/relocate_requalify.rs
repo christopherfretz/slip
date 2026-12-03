@@ -2168,3 +2168,24 @@ fn rq_token_less_counted() {
     assert!(s.counters["m4.rq.token_less"] >= 2, "{:?}\n{d}", s.counters);
     assert!(!s.rows.iter().any(|r| r.text == "begin" || r.text == "end"), "{d}");
 }
+
+/// FR4 sweep: class L by kind (§11.3) covers every template parameter, whose
+/// semantic context is the template's own (a namespace), so the context walk
+/// alone would not make it local: a non-type and a template template parameter
+/// are L, as a type parameter is (`rq_row_class_local`).
+#[test]
+fn rq_row_class_l_template_parameter_kinds() {
+    let s = case(
+        "rq-l-template-parms",
+        &[(
+            "a.cpp",
+            "namespace legacy { template <class T> struct B {}; template <int N, template <class> class TT> inline int k() { return N + int(sizeof(TT<int>)); } inline int u() { return k<1, B>(); } }\n",
+        )],
+        "legacy",
+        &[],
+    );
+    let d = dump(&s);
+    assert_eq!(s.row(1, "N").class, RowClass::L, "{d}");
+    let tt: Vec<&RowView> = s.rows.iter().filter(|r| r.text == "TT").collect();
+    assert!(!tt.is_empty() && tt.iter().all(|r| r.class == RowClass::L), "{d}");
+}
