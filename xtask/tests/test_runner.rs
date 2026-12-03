@@ -2582,3 +2582,206 @@ fn wp258_ruling_b_scanner_escaped_keys_bom_hex_include_and_build_target() {
     let ok = test_runner::resolve_runner(&root, Some(&home), &env_with_target).unwrap();
     assert_eq!(ok, Some(vec![w1.into_os_string()]));
 }
+
+// ---------------------------------------------------------------------------
+// Review-258 probes (independent review of WP-258; not for merge).
+// ---------------------------------------------------------------------------
+
+/// Shapes cargo 1.95 honours as a target runner: the scanner must never say
+/// `Ok(None)` (a wrong `ok`).
+#[test]
+fn zz_review258_scanner_never_misses_a_runner() {
+    for s in [
+        "\"\\u0074arget\".x.runner = \"r\"\n",
+        "[ target . \"aarch64-unknown-linux-gnu\" ] # c\nrunner = [\n \"a\", # c\n \"b\",\n]\n",
+        "target = {\n  x = { runner = \"r\" },\n}\n",
+        "[target]\nx = { runner = [\"a\", \"b\"] }\n",
+        "[target.x]\nrunner\t=\t'r'\n",
+        "[target.\"cfg(all())\"]\r\nrunner = \"r\"\r\n",
+        "[target.'cfg(unix)'.runner]\n",
+        "[target]\n\"cfg(unix)\".\"runner\" = 'r'\n",
+        "\u{feff}[target.x]\nrunner = \"r\"\n",
+        "[build]\njobs = 2\n[target.x]\nrunner = \"\"\"r\"\"\"\n",
+        "target.x.runner = '''r'''\n",
+    ] {
+        let got = test_runner::config_has_target_runner(s);
+        eprintln!("{s:?} -> {got:?}");
+        assert_ne!(got, Ok(None), "missed runner: {s:?}");
+    }
+}
+
+/// Valid TOML cargo 1.95 accepts and that holds no runner: the scanner should
+/// say `Ok(None)`. An `Err` is a wrong FAIL (spec §2 names "cannot be parsed
+/// as TOML", not "valid TOML the scanner rejects").
+#[test]
+fn zz_review258_scanner_wrong_fail_on_valid_toml() {
+    let mut wrong = Vec::new();
+    for s in [
+        "[build]\njobs = 1_000\n",
+        "a = 1979-05-27T07:32:00Z\n",
+        "a = 1979-05-27 07:32:00Z\n",
+        "a = 07:32:00\n",
+        "a = 07:32\n",
+        "a = 1979-05-27T07:32\n",
+        "a = 0x1F\n",
+        "a = 1e10\n",
+        "a = -0.0\n",
+        "a = [ ]\n",
+        "a.b = { }\n",
+        "a = { b = 1, }\n",
+        "a = { b = 1,\n c = 2 }\n",
+        "\u{feff}[build]\njobs = 1\n",
+        "[profile.dev]\nopt-level = 's'\n",
+        "a = \"\\x41\"\n",
+        "[[a.b]]\nc = 1\n",
+        "a = \"tab\there\"\n",
+        "include = [\"extra.toml\"]\n",
+        "include = [{ path = \"extra.toml\", optional = true }]\n",
+    ] {
+        let got = test_runner::config_has_target_runner(s);
+        eprintln!("{s:?} -> {got:?}");
+        if got != Ok(None) {
+            wrong.push(format!("{s:?} -> {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "valid TOML refused:\n{}", wrong.join("\n"));
+}
+
+/// R258-1 (unit form): `include` names a file cargo reads; the gate does not
+/// read it, so a runner there is missed (`Ok(None)`).
+#[test]
+fn zz_review258_resolve_runner_follows_include() {
+    let f = Fixture::new("zz-r258-incl-unit");
+    let root = f.root().canonicalize().unwrap();
+    f.write(".cargo/config.toml", "include = [\"extra.toml\"]\n");
+    f.write(".cargo/extra.toml", "[target.'cfg(all())']\nrunner = \"/bin/true\"\n");
+    let env = vec![
+        (OsString::from("PATH"), std::env::var_os("PATH").unwrap()),
+        (OsString::from("RUSTUP_HOME"), std::env::var_os("RUSTUP_HOME").unwrap_or_default()),
+        (OsString::from("RUSTUP_TOOLCHAIN"), std::env::var_os("RUSTUP_TOOLCHAIN").unwrap_or_default()),
+    ];
+    let home = root.join("empty-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let got = test_runner::resolve_runner(&root, Some(&home), &env);
+    assert!(got.is_err(), "cargo reads .cargo/extra.toml via include; got {got:?}");
+}
+
+/// R258-4 (named residue, unit form): `[build] target` in a config file
+/// selects another triple; the host triple's exported runner is used and the
+/// config's runner for the build target is never looked at.
+#[test]
+fn zz_review258_resolve_runner_build_target_in_config() {
+    let f = Fixture::new("zz-r258-buildtarget");
+    let root = f.root().canonicalize().unwrap();
+    f.write(
+        ".cargo/config.toml",
+        "[build]\ntarget = \"x86_64-unknown-linux-musl\"\n\
+         [target.x86_64-unknown-linux-musl]\nrunner = \"/bin/false\"\n",
+    );
+    let mut env: Vec<(OsString, OsString)> = ["PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN"]
+        .iter()
+        .filter_map(|k| std::env::var_os(k).map(|v| (OsString::from(k), v)))
+        .collect();
+    let triple = test_runner::target_triple_with_env(&env).unwrap();
+    let var = format!("CARGO_TARGET_{}_RUNNER", triple.to_uppercase().replace(['-', '.'], "_"));
+    env.push((OsString::from(var), OsString::from("/bin/true")));
+    let home = root.join("empty-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let got = test_runner::resolve_runner(&root, Some(&home), &env);
+    eprintln!("{got:?}");
+    assert!(got.is_err(), "cargo would build for musl and run /bin/false; gate: {got:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Review-258b probes (re-check of WP-258 FR1; not for merge).
+// ---------------------------------------------------------------------------
+
+fn zz_review258b_specs(
+    caps: Vec<test_runner::CapturedInvocation>,
+    orig: Option<&OsStr>,
+) -> Result<Vec<test_runner::BinarySpec>, String> {
+    let fixture = include_str!("fixtures/cargo_test_no_run.jsonl");
+    let parsed = test_runner::parse_cargo_messages(fixture).unwrap();
+    let (meta, _) = fixture_workspace_meta();
+    test_runner::build_captured_specs(
+        &parsed,
+        caps,
+        &meta,
+        Path::new("/workspace/slip"),
+        "SLIP_CI_CAPTURE_DIR",
+        "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER",
+        orig,
+    )
+}
+
+fn zz_review258b_caps() -> Vec<test_runner::CapturedInvocation> {
+    let fixture = include_str!("fixtures/cargo_test_no_run.jsonl");
+    synthetic_captures_for(&test_runner::parse_cargo_messages(fixture).unwrap())
+}
+
+/// Cargo ran one binary twice (one capture more than artifacts): refused.
+#[test]
+fn zz_review258b_extra_capture_is_refused() {
+    let mut caps = zz_review258b_caps();
+    caps.push(caps[0].clone());
+    let got = zz_review258b_specs(caps, None);
+    assert!(got.is_err(), "a binary cargo ran twice must fail closed: {got:?}");
+}
+
+/// An artifact with no capture while the counts agree (a stranger capture
+/// stands in for it): refused, never run with a guessed env.
+#[test]
+fn zz_review258b_unmatched_artifact_is_refused() {
+    let mut caps = zz_review258b_caps();
+    let last = caps.len() - 1;
+    caps[last].executable = PathBuf::from("/elsewhere/not-an-artifact");
+    let got = zz_review258b_specs(caps, None);
+    assert!(got.is_err(), "an uncaptured artifact must fail closed: {got:?}");
+}
+
+/// The user's runner variable is restored verbatim into each binary's env
+/// (cargo leaves it in the test's environment), and the capture plumbing is
+/// gone; with no original runner, the variable is absent.
+#[test]
+fn zz_review258b_runner_var_restored() {
+    let var = OsStr::new("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER");
+    let specs = zz_review258b_specs(zz_review258b_caps(), Some(OsStr::new("/r/run --flag"))).unwrap();
+    for s in &specs {
+        let vals: Vec<_> = s.env.iter().filter(|(k, _)| k == var).map(|(_, v)| v.clone()).collect();
+        assert_eq!(vals, vec![OsString::from("/r/run --flag")], "{}", s.name);
+        assert!(!s.env.iter().any(|(k, _)| k == "SLIP_CI_CAPTURE_DIR"), "{}", s.name);
+        assert!(s.replace_env, "{}", s.name);
+    }
+    let specs = zz_review258b_specs(zz_review258b_caps(), None).unwrap();
+    for s in &specs {
+        assert!(!s.env.iter().any(|(k, _)| k == var), "{}", s.name);
+    }
+}
+
+/// The capture runner fails (nonzero) when it cannot record, so cargo's
+/// `--no-fail-fast` run fails and the step with it.
+#[test]
+fn zz_review258b_capture_runner_fails_when_it_cannot_record() {
+    let f = Fixture::new("zz-r258b-capfail");
+    let root = f.root().canonicalize().unwrap();
+    let blocker = root.join("not-a-dir");
+    std::fs::write(&blocker, "").unwrap();
+    for dir in [blocker.clone(), root.join("missing/sub"), PathBuf::new()] {
+        let st = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .arg("ci-capture-test")
+            .arg("/bin/true")
+            .env("SLIP_CI_CAPTURE_DIR", &dir)
+            .status()
+            .unwrap();
+        assert!(!st.success(), "capture into {} must fail", dir.display());
+    }
+}
+
+/// FU: cargo 1.95 splits a `CARGO_TARGET_<T>_RUNNER` value with
+/// `str::split_whitespace` (Unicode White_Space): `"run\u{a0}--x"` runs `run`
+/// with `--x` (checked with real cargo). The gate splits ASCII whitespace only.
+#[test]
+fn zz_review258b_runner_split_matches_cargo() {
+    let got = test_runner::parse_runner("/r/run\u{a0}--x").unwrap();
+    assert_eq!(got, vec![OsString::from("/r/run"), OsString::from("--x")]);
+}

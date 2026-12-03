@@ -6089,3 +6089,439 @@ fn wp258_build_target_bom_hex_and_home_unset_ruling_b() {
     assert!(s_no_home.contains("ci: FAILED (runner)"), "{s_no_home}");
     assert!(s_no_home.contains("CARGO_HOME"), "{s_no_home}");
 }
+
+// ---------------------------------------------------------------------------
+// Review-258 probes (independent review of WP-258; not for merge).
+// ---------------------------------------------------------------------------
+
+/// Writes the review probe workspace: `xtask` shim plus members.
+fn zz_review258_workspace(repo: &Path, members: &[(&str, &[(&str, &str)])], config: &str) {
+    let repo_write = |rel: &str, text: &str| {
+        let p = repo.join(rel);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&p, text).unwrap();
+    };
+    let names: Vec<String> = members.iter().map(|(n, _)| format!("\"{n}\"")).collect();
+    repo_write(
+        "Cargo.toml",
+        &format!(
+            "[workspace]\nmembers = [\"xtask\", {0}]\ndefault-members = [{0}]\nresolver = \"2\"\n",
+            names.join(", ")
+        ),
+    );
+    repo_write(
+        ".cargo/config.toml",
+        &format!("{config}[alias]\nxtask = \"run --quiet --package xtask --\"\n"),
+    );
+    repo_write(
+        "xtask/Cargo.toml",
+        "[package]\nname = \"xtask\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    let real_xtask = env!("CARGO_BIN_EXE_xtask").replace('\\', "\\\\").replace('"', "\\\"");
+    repo_write(
+        "xtask/src/main.rs",
+        &format!(
+            "fn main() {{\n\
+                 let status = std::process::Command::new(\"{real_xtask}\")\n\
+                     .args(std::env::args_os().skip(1))\n\
+                     .status()\n\
+                     .expect(\"spawn real xtask\");\n\
+                 std::process::exit(status.code().unwrap_or(1));\n\
+             }}\n"
+        ),
+    );
+    for (name, files) in members {
+        for (rel, text) in *files {
+            repo_write(&format!("{name}/{rel}"), text);
+        }
+    }
+}
+
+/// Plain `cargo test` (real cargo) in `repo` with the same scratch settings
+/// as [`wp256_real_cargo_ci`], every caller runner removed.
+fn zz_review258_cargo_test(repo: &Path, cargo_home: &Path, target_dir: &Path) -> std::process::Output {
+    let real_cargo = ci::cargo();
+    let mut cmd = Command::new(&real_cargo);
+    cmd.arg("test")
+        .current_dir(repo)
+        .env("CARGO_HOME", cargo_home)
+        .env("CARGO_TARGET_DIR", target_dir)
+        .env_remove("CARGO_BUILD_TARGET")
+        .env_remove("CARGO_BUILD_TARGET_DIR")
+        .env_remove("MAKEFLAGS")
+        .env_remove("LD_LIBRARY_PATH");
+    for (k, _) in std::env::vars_os() {
+        if let Some(ks) = k.to_str()
+            && (ks.starts_with("CARGO_TARGET_") && ks.ends_with("_RUNNER")
+                || ks.starts_with("CARGO_BIN_EXE_"))
+        {
+            cmd.env_remove(&k);
+        }
+    }
+    cmd.output().unwrap()
+}
+
+/// R258-1 (wrong `ok`): stable cargo 1.95 honours `include = [...]` in a
+/// configuration file; a runner in the included file is run by `cargo test`.
+/// The gate's scanner reads only files named `config{,.toml}` and does not
+/// follow `include`, so it reports `ci: ok` with no runner.
+#[test]
+fn zz_review258_include_runner_is_refused() {
+    let f = Fixture::empty("zz-r258-include");
+    let outer = f.root().canonicalize().unwrap();
+    let repo = outer.join("repo");
+    let target_dir = outer.join("target");
+    let cargo_home = outer.join("cargo_home");
+    std::fs::create_dir_all(&cargo_home).unwrap();
+    let marker_log = outer.join("marker.log");
+    let marker = outer.join("marker.sh");
+    std::fs::write(
+        &marker,
+        format!("#!/bin/sh\necho \"$1\" >> {}\nexec \"$@\"\n", marker_log.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&marker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let triple = host_target_triple();
+    zz_review258_workspace(
+        &repo,
+        &[("tiny", &[
+            ("Cargo.toml", "[package]\nname = \"tiny\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+            ("src/lib.rs", "#[test]\nfn ok() {}\n"),
+        ])],
+        "include = [\"extra.toml\"]\n",
+    );
+    std::fs::write(
+        repo.join(".cargo/extra.toml"),
+        format!("[target.{triple}]\nrunner = \"{}\"\n", marker.display()),
+    )
+    .unwrap();
+
+    // Cargo honours the included runner.
+    let ct = zz_review258_cargo_test(&repo, &cargo_home, &target_dir);
+    assert!(ct.status.success(), "{}", String::from_utf8_lossy(&ct.stderr));
+    let ran = std::fs::read_to_string(&marker_log).unwrap_or_default();
+    assert!(!ran.is_empty(), "cargo must run the included runner");
+    std::fs::remove_file(&marker_log).unwrap();
+
+    let out = wp256_real_cargo_ci(&repo, &cargo_home, &target_dir, &outer, &["test"], true);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("ci: FAILED (runner)"),
+        "cargo runs {} (included config), the gate must not say ok:\n{stdout}",
+        marker.display()
+    );
+}
+
+/// R258-2 (wrong `ok`): a build script's `rustc-link-search` outside the
+/// target directory. Cargo leaves it out of the test's library path
+/// (`filter_dynamic_search_path`), so `cargo test` fails with exit 127; the
+/// gate prepends every `linked_paths` entry and passes.
+#[test]
+fn zz_review258_link_search_outside_target_dir_not_on_library_path() {
+    let f = Fixture::empty("zz-r258-outside");
+    let outer = f.root().canonicalize().unwrap();
+    let repo = outer.join("repo");
+    let target_dir = outer.join("target");
+    let cargo_home = outer.join("cargo_home");
+    let libdir = outer.join("outside-lib");
+    std::fs::create_dir_all(&cargo_home).unwrap();
+    std::fs::create_dir_all(&libdir).unwrap();
+    std::fs::write(libdir.join("pl.c"), "int pl_val(void) { return 42; }\n").unwrap();
+    assert!(
+        Command::new("cc")
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(libdir.join("libpl.so"))
+            .arg(libdir.join("pl.c"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let build_rs = format!(
+        "fn main() {{\n\
+             println!(\"cargo:rustc-link-search=native={}\");\n\
+             println!(\"cargo:rustc-link-lib=dylib=pl\");\n\
+         }}\n",
+        libdir.display()
+    );
+    zz_review258_workspace(
+        &repo,
+        &[("p", &[
+            ("Cargo.toml", "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+            ("build.rs", &build_rs),
+            (
+                "src/lib.rs",
+                "unsafe extern \"C\" { fn pl_val() -> i32; }\n\
+                 #[test]\nfn links() { assert_eq!(unsafe { pl_val() }, 42); }\n",
+            ),
+        ])],
+        "",
+    );
+    let ct = zz_review258_cargo_test(&repo, &cargo_home, &target_dir);
+    assert!(!ct.status.success(), "cargo test must fail (library outside target dir)");
+
+    let out = wp256_real_cargo_ci(&repo, &cargo_home, &target_dir, &outer, &["test"], true);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !stdout.contains("ci: ok"),
+        "cargo test fails; the gate must not pass:\n{stdout}"
+    );
+}
+
+/// R258-3 (VPA variants): every `CARGO*`/`OUT_DIR`/library-path/build-script
+/// variable a test binary sees under `cargo test` and under the gate.
+/// Prints both and asserts equality on the cargo-set names.
+#[test]
+fn zz_review258_test_env_matches_cargo() {
+    let f = Fixture::empty("zz-r258-env");
+    let outer = f.root().canonicalize().unwrap();
+    let repo = outer.join("repo");
+    let target_dir = outer.join("target");
+    let cargo_home = outer.join("cargo_home");
+    std::fs::create_dir_all(&cargo_home).unwrap();
+    let dump = outer.join("dump.txt");
+    let lib_rs = format!(
+        "#[test]\nfn dump() {{\n\
+             let mut v: Vec<(String, String)> = std::env::vars().filter(|(k, _)| k.starts_with(\"CARGO\") || k.contains(\"LIBRARY_PATH\") || k == \"OUT_DIR\" || k.starts_with(\"FROM_BUILD\")).collect();\n\
+             v.sort();\n\
+             let s: String = v.iter().map(|(k, x)| format!(\"{{k}}={{x}}\\n\")).collect();\n\
+             let s = format!(\"{{s}}_CWD={{}}\\n_CT_PKG_NAME={{}}\\n\", std::env::current_dir().unwrap().display(), env!(\"CARGO_PKG_NAME\"));\n\
+             std::fs::write(format!(\"{}-{{}}.txt\", env!(\"CARGO_CRATE_NAME\")), s).unwrap();\n\
+         }}\n",
+        dump.display()
+    );
+    zz_review258_workspace(
+        &repo,
+        &[("p", &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"p\"\nversion = \"1.2.3-beta.1+b7\"\nedition = \"2024\"\n\
+                 authors = [\"A <a@x>\", \"B\"]\ndescription = \"line1\\nline2\"\n\
+                 homepage = \"https://h\"\nrepository = \"https://r\"\nlicense = \"MIT\"\n\
+                 rust-version = \"1.85\"\nkeywords = [\"k\"]\nlinks = \"zzl\"\n",
+            ),
+            ("README.md", "auto-detected readme\n"),
+            (
+                "build.rs",
+                "fn main() {\n\
+                     println!(\"cargo:rustc-env=FROM_BUILD=1\");\n\
+                     println!(\"cargo:rustc-env=CARGO_PKG_NAME=overridden\");\n\
+                 }\n",
+            ),
+            ("src/lib.rs", &lib_rs),
+            ("src/main.rs", "fn main() {}\n"),
+            ("tests/it.rs", &lib_rs),
+        ])],
+        "",
+    );
+    let ct = zz_review258_cargo_test(&repo, &cargo_home, &target_dir);
+    assert!(ct.status.success(), "{}", String::from_utf8_lossy(&ct.stderr));
+    let read = |crate_name: &str| {
+        let p = PathBuf::from(format!("{}-{crate_name}.txt", dump.display()));
+        let s = std::fs::read_to_string(&p).unwrap_or_default();
+        let _ = std::fs::remove_file(&p);
+        s.lines().map(|l| format!("{crate_name}:{l}\n")).collect::<String>()
+    };
+    let cargo_dump = read("p") + &read("it");
+    let out = wp256_real_cargo_ci(&repo, &cargo_home, &target_dir, &outer, &["test"], true);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let gate_dump = read("p") + &read("it");
+    eprintln!("=== cargo test\n{cargo_dump}=== gate\n{gate_dump}=== gate stdout\n{stdout}");
+    let parse = |s: &str| -> BTreeMap<String, String> {
+        s.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.into(), v.into())).collect()
+    };
+    let (c, g) = (parse(&cargo_dump), parse(&gate_dump));
+    // Names the gate's environment legitimately does not carry from the caller.
+    let ignore = ["CARGO_HOME", "CARGO_MAKEFLAGS", "CARGO_TARGET_DIR", "CARGO_INCREMENTAL",
+        "CARGO_BUILD_PIPELINING", "CARGO_PROFILE_DEV_DEBUG"];
+    let mut diffs = Vec::new();
+    for k in c.keys().chain(g.keys()).collect::<std::collections::BTreeSet<_>>() {
+        let name = k.split_once(':').map_or(k.as_str(), |(_, n)| n);
+        if ignore.contains(&name) || k.ends_with("_RUNNER") {
+            continue;
+        }
+        if c.get(k) != g.get(k) {
+            diffs.push(format!("{k}: cargo={:?} gate={:?}", c.get(k), g.get(k)));
+        }
+    }
+    assert!(diffs.is_empty(), "env differs from cargo's:\n{}", diffs.join("\n"));
+}
+
+// ---------------------------------------------------------------------------
+// Review-258b probes (re-check of WP-258 FR1; not for merge).
+// ---------------------------------------------------------------------------
+
+type ZzDump = BTreeMap<String, (Vec<String>, String, BTreeMap<String, String>)>;
+
+fn zz_review258b_read_dumps(dir: &Path) -> ZzDump {
+    let mut out = ZzDump::new();
+    let Ok(rd) = std::fs::read_dir(dir) else { return out };
+    for e in rd {
+        let txt = std::fs::read_to_string(e.unwrap().path()).unwrap();
+        let (a, rest) = txt.split_once("\nCWD\n").unwrap();
+        let (cwd, env) = rest.split_once("\nENV\n").unwrap();
+        let argv: Vec<String> = a.lines().skip(1).map(str::to_owned).collect();
+        let env: BTreeMap<String, String> = env
+            .split('\0')
+            .filter_map(|l| l.split_once('='))
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        let exe = argv[0].clone();
+        assert!(!out.contains_key(&exe), "{exe} ran twice");
+        out.insert(exe, (argv, cwd.trim_end().to_owned(), env));
+    }
+    out
+}
+
+/// Q2: the `(argv, cwd, env)` each test binary gets under the gate equals
+/// what `cargo test` gives it, through a printing runner exported as the
+/// user's runner. Deltas allowed: `--show-output`, `SLIP_REQUIRE_ALL=1`.
+#[test]
+fn zz_review258b_capture_matches_cargo_test() {
+    let f = Fixture::empty("zz-r258b-cap");
+    let outer = f.root().canonicalize().unwrap();
+    let repo = outer.join("repo");
+    let target_dir = outer.join("target");
+    let troot = outer.join("troot");
+    std::fs::create_dir_all(&troot).unwrap();
+    let triple = host_target_triple();
+    let runner_var = format!("CARGO_TARGET_{}_RUNNER", triple.to_uppercase().replace(['-', '.'], "_"));
+    let dump = outer.join("dump.sh");
+    std::fs::write(
+        &dump,
+        format!(
+            "#!/bin/sh\nd={o}/$(cat {o}/mode); mkdir -p \"$d\"\nf=\"$d/$(basename \"$1\").$$\"\n\
+             {{ echo ARGV; for a in \"$@\"; do printf '%s\\n' \"$a\"; done; echo CWD; pwd -P; echo ENV; env -0; }} > \"$f\"\n\
+             exec \"$@\"\n",
+            o = outer.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&dump, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let lib = "#[test]\nfn t() {}\n";
+    let main = "fn main() {}\n";
+    let mut members: Vec<(&str, Vec<(&str, &str)>)> = vec![
+        ("p", vec![
+            (
+                "Cargo.toml",
+                "[package]\nname = \"p\"\nversion = \"1.2.3-beta.1+b7\"\nedition = \"2024\"\nlinks = \"zzl\"\n\
+                 [[test]]\nname = \"nh\"\npath = \"tests/nh.rs\"\nharness = false\n\
+                 [[bin]]\nname = \"pb\"\npath = \"src/main.rs\"\nharness = false\n",
+            ),
+            (
+                "build.rs",
+                "fn main() {\n let out = std::env::var(\"OUT_DIR\").unwrap();\n\
+                 println!(\"cargo:rustc-env=FROM_BUILD=1\");\n\
+                 println!(\"cargo:rustc-env=CARGO_PKG_NAME=overridden\");\n\
+                 println!(\"cargo:rustc-link-search=native={out}\");\n\
+                 println!(\"cargo:rustc-link-search=native=/nonexistent-outside\");\n}\n",
+            ),
+            ("src/lib.rs", lib),
+            ("src/main.rs", main),
+            ("tests/nh.rs", main),
+            ("tests/it.rs", lib),
+        ]),
+        ("q", vec![
+            ("Cargo.toml", "[package]\nname = \"q\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+            ("src/lib.rs", lib),
+            ("tests/it.rs", lib),
+        ]),
+    ];
+    let manifests: Vec<String> = KILN_CRATES
+        .iter()
+        .map(|c| format!("[package]\nname = \"{c}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"))
+        .collect();
+    for (i, c) in KILN_CRATES.iter().enumerate() {
+        let mut files = vec![("Cargo.toml", manifests[i].as_str()), ("src/lib.rs", lib)];
+        if i == 0 || i + 1 == KILN_CRATES.len() {
+            files.push(("tests/it.rs", lib)); // `it` in two packages
+        }
+        members.push((c, files));
+    }
+    let member_refs: Vec<(&str, &[(&str, &str)])> =
+        members.iter().map(|(n, v)| (*n, v.as_slice())).collect();
+    // Config runners for the triple and a cfg: the exported variable wins.
+    zz_review258_workspace(
+        &repo,
+        &member_refs,
+        &format!("[target.{triple}]\nrunner = \"/bin/false\"\n[target.'cfg(all())']\nrunner = \"/bin/false\"\n"),
+    );
+    // Only p and q are default members.
+    let ws = std::fs::read_to_string(repo.join("Cargo.toml")).unwrap();
+    let ws = ws.replace(
+        &ws[ws.find("default-members").unwrap()..ws.find("resolver").unwrap()],
+        "default-members = [\"p\", \"q\"]\n",
+    );
+    std::fs::write(repo.join("Cargo.toml"), ws).unwrap();
+
+    let real_cargo = ci::cargo();
+    let base = |cmd: &mut Command, extra: &[(&str, &str)], runner: &str| {
+        cmd.current_dir(&repo).env_clear();
+        for k in ["PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "MAKEFLAGS"] {
+            if let Some(v) = std::env::var_os(k) {
+                cmd.env(k, v);
+            }
+        }
+        cmd.env("CARGO", &real_cargo)
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .env("SLIP_TEST_ROOT", &troot)
+            .env(&runner_var, runner);
+        for (k, v) in extra {
+            cmd.env(k, v);
+        }
+    };
+    let pkgs: Vec<&str> = KILN_CRATES.iter().flat_map(|c| ["-p", *c]).collect();
+    let sh_runner = format!("/bin/sh {}", dump.display());
+    let cases: Vec<(&str, &str, Vec<&str>, Vec<(&str, &str)>, String)> = vec![
+        ("default", "test", vec![], vec![], dump.display().to_string()),
+        ("args-runner", "test", vec![], vec![], sh_runner.clone()),
+        ("build-target", "test", vec![], vec![("CARGO_BUILD_TARGET", triple.as_str())], dump.display().to_string()),
+        ("p-select", "kiln", pkgs.clone(), vec![], dump.display().to_string()),
+    ];
+    let mut diffs = Vec::new();
+    for (tag, step, cargo_args, extra, runner) in &cases {
+        std::fs::write(outer.join("mode"), format!("cargo-{tag}")).unwrap();
+        let mut c = Command::new(&real_cargo);
+        c.arg("test").args(cargo_args);
+        base(&mut c, extra, runner);
+        let o = c.output().unwrap();
+        assert!(o.status.success(), "{tag}: {}", String::from_utf8_lossy(&o.stderr));
+        std::fs::write(outer.join("mode"), format!("gate-{tag}")).unwrap();
+        let mut g = Command::new(&real_cargo);
+        g.args(["xtask", "ci", "--step", step]);
+        base(&mut g, extra, runner);
+        let o = g.output().unwrap();
+        let stdout = String::from_utf8_lossy(&o.stdout);
+        assert!(stdout.contains("ci: ok\n"), "{tag}: {stdout}");
+        let c = zz_review258b_read_dumps(&outer.join(format!("cargo-{tag}")));
+        let mut g = zz_review258b_read_dumps(&outer.join(format!("gate-{tag}")));
+        g.retain(|exe, _| !exe.ends_with("/xtask")); // the outer `cargo xtask` itself
+        assert!(!c.is_empty(), "{tag}: cargo ran nothing under the runner");
+        let ck: Vec<_> = c.keys().collect();
+        let gk: Vec<_> = g.keys().collect();
+        if ck != gk {
+            diffs.push(format!("{tag}: binaries cargo={ck:?} gate={gk:?}"));
+            continue;
+        }
+        for (exe, (ca, cc, ce)) in &c {
+            let (ga, gc, ge) = &g[exe];
+            let ga: Vec<String> = ga.iter().filter(|a| *a != "--show-output").cloned().collect();
+            if *ca != ga {
+                diffs.push(format!("{tag} {exe}: argv cargo={ca:?} gate={ga:?}"));
+            }
+            if cc != gc {
+                diffs.push(format!("{tag} {exe}: cwd cargo={cc} gate={gc}"));
+            }
+            for k in ce.keys().chain(ge.keys()).collect::<std::collections::BTreeSet<_>>() {
+                if k == "SLIP_REQUIRE_ALL" {
+                    continue;
+                }
+                if ce.get(k) != ge.get(k) {
+                    diffs.push(format!("{tag} {exe}: {k} cargo={:?} gate={:?}", ce.get(k), ge.get(k)));
+                }
+            }
+        }
+    }
+    assert!(diffs.is_empty(), "gate differs from cargo test:\n{}", diffs.join("\n"));
+}
