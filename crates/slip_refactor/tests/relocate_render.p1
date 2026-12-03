@@ -17,7 +17,6 @@ adl_hold_v10 namespace_reference_under_rule | finding added 1 <using_directive l
 adl_hold_v15 namespace_reference_under_rule | finding added 1 <using_directive legacy (the part the rule moves)> | finding removed 1 <using_directive legacy> | observers mismatch=1 | verdict not_verified
 c1v_local_class_none I_class | finding indeterminate 1 legacy::lf() | observers mismatch=1 indeterminate_only=1 | verdict not_verified
 c1v_local_class_stay_a I_class | finding indeterminate 1 legacy::lf() | observers mismatch=1 indeterminate_only=1 | verdict not_verified
-c2v_friend_spec_owned_stay_class kiln_wp4018_friend_parmvar_ctx | finding derived_changed 1 acme::<operands> | observers mismatch=1 | verdict not_verified
 fr10_kl_alone I_requires | finding derived_indeterminate 1 legacy::rf<int>(int) | finding derived_indeterminate 1 legacy::rf<int>(int)::<definition> | finding indeterminate 1 main() | finding indeterminate 1 template <class> requires (...()) int legacy::rf(type-parameter-0-0) | observers mismatch=1 indeterminate_only=1 | stale 0 m.cpp left - legacy::rf | verdict not_verified
 fr10_kl_direct_none I_requires | finding derived_indeterminate 1 legacy::rf<int>(int) | finding derived_indeterminate 1 legacy::rf<int>(int)::<definition> | finding indeterminate 1 main() | finding indeterminate 1 template <class> requires (...()) int legacy::rf(type-parameter-0-0) | observers mismatch=1 indeterminate_only=1 | stale 0 m.cpp left - legacy::rf | verdict not_verified
 fr10_kl_direct_stay_k I_requires | finding derived_indeterminate 1 legacy::rf<int>(int) | finding derived_indeterminate 1 legacy::rf<int>(int)::<definition> | finding indeterminate 1 main() | finding indeterminate 1 template <class> requires (...()) int legacy::rf(type-parameter-0-0) | observers mismatch=1 indeterminate_only=1 | stale 0 m.cpp left - legacy::rf | verdict not_verified
@@ -477,14 +476,8 @@ wp228_nested_stay_inner_star stay_target_wildcard | observers verified=1 | unbou
 wp228_ns_alias_stay_inner_star stay_target_wildcard | observers verified=1 | unbound no_unit legacy::inner::*
 wp228_stay_inner_star stay_target_wildcard | observers verified=1 | unbound no_unit legacy::inner::*
 wp228_using_type_stay_inner_star stay_target_wildcard | observers verified=1 | unbound no_unit legacy::inner::*
-wp232_km2_coll_direct_asm kiln_km2_asm_extent | observers verified=1 | stale 0 m.cpp left 9c5ac82dd97f42e1 legacy::(unnamed) | verdict not_verified
-wp232_km2_direct_asm kiln_km2_asm_extent | observers verified=1 | stale 0 m.cpp left 9c5ac82dd97f42e1 legacy::(unnamed) | verdict not_verified
-wp232_km2_nested_asm kiln_km2_asm_extent | observers verified=1 | stale 0 m.cpp left 54943f510a03e3e2 legacy::in::(unnamed) | verdict not_verified
-wp232b_friend_split kiln_wp4018_friend_parmvar_ctx | finding derived_changed 1 acme::<operands> | finding derived_changed 1 legacy::C::<operands> | observers mismatch=1 | verdict not_verified
 wp232r_friend_q_arrival s5_arrival | finding added 1 acme::C::<friend acme::g<acme::C>(acme::C)> | finding changed 1 legacy::C | finding changed 1 use() | finding removed 1 legacy::C::<friend legacy::g<legacy::C>(legacy::C)> | observers mismatch=1 | verdict not_verified
 wp232r_friend_unq_arrival s5_arrival | finding added 1 acme::C::<friend acme::g<acme::C>(acme::C)> | finding changed 1 legacy::C | finding changed 1 use() | finding removed 1 legacy::C::<friend legacy::g<legacy::C>(legacy::C)> | observers mismatch=1 | verdict not_verified
-wp232r_kiln_wp4009_friend_udir kiln_wp4009_friend_class_through_directive | finding added 1 acme::C::<friend acme::impl::Y> | finding changed 1 legacy::C | finding derived_changed 1 legacy::impl::Y::peek<legacy::C>(legacy::C)::<definition> | finding removed 1 legacy::C::<friend legacy::Y> | finding removed 1 legacy::Y | observers mismatch=1 | verdict not_verified
 wp232r_tu_sa_two_files tu_local_one_key | observers verified=1 | stale 0 m.cpp moved d2df3a339d9e6015 acme::(anonymous namespace)::(unnamed) | verdict not_verified
 wp232r_tu_udir_two_files tu_local_one_key | observers verified=1 | stale 0 m.cpp moved dd62020b8b25a0e7 acme::(anonymous namespace)::(unnamed) | verdict not_verified
 wp232r_tu_udir_two_tus tu_local_one_key | observers verified=3 | stale 0 b.cpp moved dd62020b8b25a0e7 acme::(anonymous namespace)::(unnamed) | verdict not_verified
-wp232r_var_friend_fn_stays kiln_wp4018_friend_parmvar_ctx | finding derived_changed 1 legacy::<operands> | finding derived_changed 1 legacy::C::<operands> | observers mismatch=1 | verdict not_verified

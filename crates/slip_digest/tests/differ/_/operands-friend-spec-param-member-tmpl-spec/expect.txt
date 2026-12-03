@@ -1,0 +1,5 @@
+# WP-241 FR1 (review-241, Kiln WP-4018 variant): a friend member-template specialisation owns its prototype `ParmVar`; T5 writes the entry in the friend's unit.
+exact derived
+removed n::X
+removed n::X::a
+derived-changed n::FM::<friend m::O::mt<int (*)[4]>(int (*)[4])>::<operands>

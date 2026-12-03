@@ -1,0 +1,5 @@
+# WP-241 (Kiln WP-4018 variant of operands-unread-t5-parameter): in a class template, the pattern's friend owns the prototype `ParmVar`; T5 writes the entry in the pattern friend's unit.
+exact derived
+removed n::X
+removed n::X::a
+derived-changed n::FT::<friend void (int (*)[4])>::<operands>

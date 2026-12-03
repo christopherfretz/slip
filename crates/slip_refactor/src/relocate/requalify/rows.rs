@@ -583,6 +583,8 @@ mod tests {
             qualifier: RefQualifier::NONE,
             role: RefRole::Expr,
             flags,
+            // Kiln WP-3933 (`would-be-dep`, #1090): none in these rows.
+            extra_flags: 0,
             how: RefLookup::Unqualified,
         };
         let id = wr.push(r).expect("push written ref");
@@ -654,6 +656,8 @@ mod tests {
             qualifier: RefQualifier::NONE,
             role: RefRole::Expr,
             flags,
+            // Kiln WP-3933 (`would-be-dep`, #1090): none in these rows.
+            extra_flags: 0,
             how,
         };
         let id = wr.push(r).expect("push written ref");
@@ -719,6 +723,8 @@ mod tests {
             qualifier: RefQualifier::NONE,
             role: RefRole::Expr,
             flags: 0,
+            // Kiln WP-3933 (`would-be-dep`, #1090): none in these rows.
+            extra_flags: 0,
             how: RefLookup::Unqualified,
         };
         assert_eq!(holder_side(&r, |_| Side::S), None);

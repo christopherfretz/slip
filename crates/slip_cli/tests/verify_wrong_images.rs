@@ -838,11 +838,10 @@ wrong_images! {
     revisit7_s7_dep_static_assert => "revisit7/s7-dep-static-assert";
     revisit7_s8_dep_using_directive => "revisit7/s8-dep-using-directive";
     revisit7_s9_dep_alias => "revisit7/s9-dep-alias";
-    // WP-238 (FD-1) retired the `FriendForm.qualifier` mismatch on this right image:
-    // only `derived_changed acme::<operands>` remains due to Kiln WP-4018 ("a qualified
-    // friend with a non-enclosing namespace qualifier leaves the prototype ParmVar
-    // ownerless"). Live pin asserts today's fail-closed outcome and flips loudly when
-    // Kiln WP-4018 lands.
+    // WP-238 (FD-1) retired the `FriendForm.qualifier` mismatch on this right image, and
+    // WP-241's pin (Kiln WP-4018, #1079: the friend owns the prototype `ParmVar` of a
+    // qualified friend with a non-enclosing namespace qualifier) retired the remaining
+    // `derived_changed acme::<operands>`: it is accepted.
     wp232_requalified_dependent_friend_right => "wp232/requalified-dependent-friend-right";
     wp232_requalified_dependent_friend_captured_by_global => "wp232/requalified-dependent-friend-captured-by-global";
     wp238_a1_friend_spec_captured_by_dest => "wp238/a1-friend-spec-captured-by-dest";
@@ -869,23 +868,17 @@ wrong_images! {
     wp238_close_a2_same_sig_no_call => "wp238/a2-same-sig-no-call";
 }
 
-/// WP-238 (FD-1): `wp232/requalified-dependent-friend-right` must have ONLY
-/// `derived_changed acme::<operands>` (Kiln WP-4018) and ZERO `legacy::FS` or
-/// `<friend ...>` findings (pinning both FD-1's referent fix and Kiln WP-4018).
+/// WP-238 (FD-1) and WP-241 (Kiln WP-4018, #1079, pin `647e2d61f`):
+/// `wp232/requalified-dependent-friend-right` is accepted with ZERO findings: no
+/// `legacy::FS` or `<friend ...>` finding (FD-1's referent fix) and no
+/// `derived_changed acme::<operands>` (the friend owns its prototype `ParmVar`).
 #[test]
-fn wp238_requalified_dependent_friend_right_only_kiln_wp4018_operands() {
+fn wp241_requalified_dependent_friend_right_accepted_since_kiln_wp4018() {
     let rel = "wp232/requalified-dependent-friend-right";
     let work = common::work_root().join("verify-wrong-images").join("wp238-wp4018-exact");
     let _ = std::fs::remove_dir_all(&work);
     let r = run(rel, &work);
-    assert!(
-        !r.accepted(),
-        "Kiln WP-4018 fixed! Flip wp232/requalified-dependent-friend-right to accept: {r:?}"
-    );
-    assert_eq!(
-        r.findings,
-        vec![("derived_changed".to_owned(), "acme::<operands>".to_owned())],
-        "expected only Kiln WP-4018's `derived_changed acme::<operands>` (no friend-form findings): {r:?}"
-    );
+    assert!(r.accepted(), "the right image is accepted since Kiln WP-4018: {r:?}");
+    assert!(r.findings.is_empty(), "no finding since Kiln WP-4018 and FD-1: {r:?}");
     let _ = std::fs::remove_dir_all(&work);
 }
