@@ -101,6 +101,9 @@ pub struct MigrateClaimBuilder {
     insertions: Vec<RawInsertClaim>,
     pins: BTreeMap<RawPinSite, (BTreeSet<Digest>, BTreeSet<Reason>)>,
     counters: BTreeMap<String, u64>,
+    /// WP-248 census only: `Some(n)` when basis refusals this package does not plan
+    /// leave their block unclaimed instead of failing the run (n of them so far).
+    unplanned_waived: Option<u64>,
 }
 
 impl MigrateClaimBuilder {
@@ -113,6 +116,35 @@ impl MigrateClaimBuilder {
             insertions: Vec::new(),
             pins: BTreeMap::new(),
             counters: BTreeMap::new(),
+            unplanned_waived: None,
+        }
+    }
+
+    /// For the requalification census only (WP-248, `spec/migrate.md` §11.2): a
+    /// basis refusal `plan_blocks` does not plan (`unplanned_refusal`, SF-B2) leaves
+    /// its block, or its nested opening, without a claim instead of failing the run,
+    /// and is counted ([`Self::unplanned_waived`]). A block left so is not applied
+    /// this round, so π reads it as `S`. No product path sets this: it is public,
+    /// and hidden, only because the requalification tests read π through it.
+    #[doc(hidden)]
+    pub fn waive_unplanned(&mut self) {
+        self.unplanned_waived = Some(0);
+    }
+
+    /// How many unplanned basis refusals [`Self::waive_unplanned`] let pass; `None`
+    /// when not waived.
+    pub fn unplanned_waived(&self) -> Option<u64> {
+        self.unplanned_waived
+    }
+
+    /// Counts one waived refusal; `false` when refusals are not waived.
+    fn waive(&mut self) -> bool {
+        match self.unplanned_waived.as_mut() {
+            Some(n) => {
+                *n += 1;
+                true
+            }
+            None => false,
         }
     }
 
@@ -248,6 +280,29 @@ impl MigrateClaimBuilder {
         }
         self.insertions.push(RawInsertClaim { file, claim });
         Ok(())
+    }
+
+    /// The stances of the claims recorded so far at exactly `(file, lo, hi)`, in
+    /// the order they were recorded (WP-248: the requalification world reads π from
+    /// the plan's claims, `spec/migrate.md` §11.2).
+    pub fn stances_at(&self, file: FileId, lo: u64, hi: u64) -> Vec<Stance> {
+        self.claims
+            .iter()
+            .filter(|c| c.file == file && c.lo == lo && c.hi == hi)
+            .map(|c| c.stance)
+            .collect()
+    }
+
+    /// The sites `(file, lo, hi)` of every `replace` claim recorded so far, in the
+    /// order they were recorded (WP-248: the requalification world checks that each
+    /// one renames a root opening it can place, `spec/migrate.md` §11.2).
+    pub fn replace_sites(&self) -> impl Iterator<Item = (FileId, u64, u64)> + '_ {
+        self.claims.iter().filter(|c| c.stance == Stance::Replace).map(|c| (c.file, c.lo, c.hi))
+    }
+
+    /// Whether any insertion claim (a wrap, WP-194) has been recorded.
+    pub fn has_insertions(&self) -> bool {
+        !self.insertions.is_empty()
     }
 
     /// Increments a shard counter by `delta`.
@@ -538,6 +593,9 @@ pub fn plan_blocks<L: BasisPartLoader>(
         // — see `member_refusals` below. A refusal of a block that needs no rename
         // (every unit stays) is not one this package can read: fail closed too.
         if !needs_rename && let Some(rf) = decision.refusals.first() {
+            if builder.waive() {
+                continue;
+            }
             return Err(unplanned_refusal(sm, open_file, &file_path, rf));
         }
         let member_refusal = decision.refusals.iter().find(|r| r.lo != open_offset);
@@ -658,6 +716,9 @@ pub fn plan_blocks<L: BasisPartLoader>(
             Located::At { file: name_file, lo, hi, tier: tiers::T0, macro_site: None } => {
                 if needs_rename && !keep_only {
                     if let Some(rf) = member_refusal {
+                        if builder.waive() {
+                            continue;
+                        }
                         return Err(unplanned_refusal(sm, open_file, &file_path, rf));
                     }
                     renamed_roots.insert(d);
@@ -812,6 +873,9 @@ pub fn plan_blocks<L: BasisPartLoader>(
             continue;
         };
         if let Some(rf) = decision.refusals.iter().find(|r| r.lo != n_offset) {
+            if builder.waive() {
+                continue;
+            }
             return Err(unplanned_refusal(sm, n_file, &n_path, rf));
         }
         if decision.refusals.is_empty() {
