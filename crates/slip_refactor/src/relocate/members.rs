@@ -2375,7 +2375,7 @@ fn anon_union_object_units(
         match keyed {
             Ok(u) => units.push(u),
             Err(why) => {
-                unkeyed.push((obj, format!("an anonymous union's object with no key: {why}")))
+                unkeyed.push((obj, format!("an anonymous union's object with no key: {why}")));
             }
         }
     }
@@ -2399,14 +2399,14 @@ fn unnamed_content_unit(
         DeclKind::StaticAssert | DeclKind::FileScopeAsm | DeclKind::ConstevalBlock => 0,
         _ => return Ok(None),
     };
-    let Some(ku) = keys.keepable_unit_key(unit_ent).map_err(content_unkeyed)? else {
+    let Some(ku) = keys.keepable_unit_key(unit_ent).map_err(|e| content_unkeyed(&e))? else {
         return Ok(None);
     };
     Ok(Some((unnamed_key(ku.id, ku.local_file, directive), ku.kind)))
 }
 
 /// Why a content-keyed unit has no key (`Keys::keepable_unit_key`'s `Err`).
-fn content_unkeyed(e: NoUnitId) -> String {
+fn content_unkeyed(e: &NoUnitId) -> String {
     format!("a content-keyed unit with no key: {e:?}")
 }
 
@@ -2451,7 +2451,7 @@ fn using_enum_content_unit(
     keys: &mut Keys<'_>,
     unit_ent: DeclId,
 ) -> Result<Option<(UnnamedKey, KeyKind)>, String> {
-    let Some(ku) = keys.keepable_unit_key(unit_ent).map_err(content_unkeyed)? else {
+    let Some(ku) = keys.keepable_unit_key(unit_ent).map_err(|e| content_unkeyed(&e))? else {
         return Ok(None);
     };
     Ok(Some((unnamed_key(ku.id, ku.local_file, 0), ku.kind)))

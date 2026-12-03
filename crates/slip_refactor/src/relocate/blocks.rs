@@ -1311,10 +1311,8 @@ fn rebuilt_roots_h<L: BasisPartLoader>(
         if !owned_keys.owned(u.entity) {
             continue;
         }
-        let mut disp = slip_digest::display_name(ast, u.entity);
-        if disp.is_empty() {
-            disp = "an unnamed unit".to_owned();
-        }
+        let disp = slip_digest::display_name(ast, u.entity);
+        let disp = if disp.is_empty() { "an unnamed unit".to_owned() } else { disp };
         roots
             .entry(u.root)
             .or_insert_with(|| HRoot {
