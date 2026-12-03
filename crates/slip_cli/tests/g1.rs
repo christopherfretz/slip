@@ -309,6 +309,7 @@ fn map_shard(
         ownership_pending: None,
         cmdline_skipped: None,
         read_only_cuts: None,
+        made_by: None,
     };
     shard.validate().unwrap();
     shard

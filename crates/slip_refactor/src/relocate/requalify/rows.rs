@@ -756,7 +756,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         if state == RouteState::Complete && !set.is_empty() {
             // A using-declarator introduces every declaration its lookup found
             // ([namespace.udecl]/1), so its row reads every route: Kiln marks
-            // one route selected there today (ledger row 96,
+            // one route selected there today (ledger row 107,
             // `docs/requests/kiln-workarounds.md`; deleted when Kiln WP-4236 is
             // on the pin; `rq_shadow_split_declarator_overload_bound_by_call_not_keep`).
             let selected: Vec<&Route> = if anchor && r.role != RefRole::UsingDecl {

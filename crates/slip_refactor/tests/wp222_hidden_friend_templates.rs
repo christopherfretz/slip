@@ -35,7 +35,7 @@ use slip_model::migrate::{
 };
 use slip_model::transform::Ownership;
 use slip_reduce::Shards;
-use slip_reduce::fold::{FoldOptions, FoldOutput, Wraps, fold};
+use slip_reduce::fold::{Derived, FoldOptions, FoldOutput, Wraps, fold};
 use slip_refactor::relocate::{
     BlobSink, ObserverFacts, digest_options, extract_facts_from_digest, publish_facts,
 };
@@ -309,7 +309,7 @@ fn run_fold_case(
     // `Wired`: this harness renders the M3 stayer-run wraps from the fold's runs
     // (`render_from_fold`), so it reads the fold as a renderer with wraps does
     // (WP-252: under `Unwired` every `Mixed` root refuses and keeps no runs).
-    let mut opts = FoldOptions::new(rule, ownership, Wraps::Wired);
+    let mut opts = FoldOptions::new(rule, ownership, Wraps::Wired, Derived::Unwired);
     opts.policy = policy;
     let fold_out = fold(&VecShards(shard_items), &store.0, &files_map, &mut opts)
         .unwrap_or_else(|e| panic!("{name}: fold failed: {e}"));
@@ -1553,10 +1553,12 @@ fn wp222_n2_made_post_none_past_depth_limit_resolves_by_entity() {
     let (a, b) = (entries(&with_post), entries(&without_post));
     assert_eq!(a, b, "post: None must not change the ownership facts");
     for n in &made_names {
-        let expect_dep = n == "legacy::opens_fn()";
+        let expect_rebuilt_opening = n == "legacy::opens_fn()";
         assert!(
-            b.iter().any(|e| &e.name == n && e.dependency == expect_dep),
-            "made entry {n} not recorded with dependency={expect_dep}: {b:#?}"
+            b.iter().any(|e| &e.name == n
+                && !e.dependency
+                && e.rebuilt_opening == expect_rebuilt_opening),
+            "made entry {n} not recorded with dependency=false, rebuilt_opening={expect_rebuilt_opening}: {b:#?}"
         );
     }
 }
@@ -1809,22 +1811,33 @@ int run() {
 
     let (frag_file, frag_fn) = find_one("legacy::frag_fn()");
     assert!(frag_file.ends_with("/gen/frag.inc"), "frag_fn in rebuilt fragment: {frag_file}");
-    assert!(!frag_fn.dependency, "rebuilt fragment entry must stay owned: {frag_fn:?}");
+    assert!(
+        !frag_fn.dependency && !frag_fn.rebuilt_opening,
+        "rebuilt fragment entry must stay owned and not S1g: {frag_fn:?}"
+    );
 
     let (fq_file, frag_q) = find_one("legacy::FragQ");
     assert!(fq_file.ends_with("/gen/frag.inc"), "FragQ in rebuilt fragment: {fq_file}");
-    assert!(!frag_q.dependency, "rebuilt fragment template must stay owned: {frag_q:?}");
+    assert!(
+        !frag_q.dependency && !frag_q.rebuilt_opening,
+        "rebuilt fragment template must stay owned and not S1g: {frag_q:?}"
+    );
 
     let frag_friends: Vec<_> = rows.iter().filter(|(_, e)| e.name == "legacy::frag_f").collect();
     assert_eq!(frag_friends.len(), 3, "pattern + 2 instantiations: {frag_friends:#?}");
     assert!(
-        frag_friends.iter().all(|(f, e)| f.ends_with("/gen/frag.inc") && !e.dependency),
-        "rebuilt fragment hidden friend templates must stay owned: {frag_friends:#?}"
+        frag_friends
+            .iter()
+            .all(|(f, e)| f.ends_with("/gen/frag.inc") && !e.dependency && !e.rebuilt_opening),
+        "rebuilt fragment hidden friend templates must stay owned and not S1g: {frag_friends:#?}"
     );
 
     let (opens_file, opens_fn) = find_one("legacy::opens_fn()");
     assert!(opens_file.ends_with("/gen/opens.inc"), "opens_fn in rebuilt opens_root: {opens_file}");
-    assert!(opens_fn.dependency, "rebuilt opens_root entry must be dependency: {opens_fn:?}");
+    assert!(
+        !opens_fn.dependency && opens_fn.rebuilt_opening,
+        "rebuilt opens_root entry must be owned + rebuilt_opening (S1g, not S1): {opens_fn:?}"
+    );
 }
 
 /// WP-192 merge bug-class variant ("a merge drops one side's per-entity flag"):
@@ -1892,18 +1905,21 @@ int use_all() {
         let (file, entry) = find_one(name);
         assert!(
             file.contains("/gen/"),
-            "{name} must be filed in a FileClass::Rebuilt file so rebuilt_outside_owned is exercised: {file}"
+            "{name} must be filed in a FileClass::Rebuilt file: {file}"
         );
+        // OWN-G3: any unit with a declaration in a rebuilt root opening carries
+        // `rebuilt_opening == true` (held as S1g under `Derived::Unwired`, not S1),
+        // even when another declaration sits inside an owned `--from` opening.
         assert!(
-            !entry.dependency,
-            "{name} has a declaration inside an owned --from opening so per-entity OR must set dependency == false: {entry:?}"
+            !entry.dependency && entry.rebuilt_opening,
+            "{name} has a declaration in a rebuilt root opening so per-entity OR must set rebuilt_opening == true (and dependency == false): {entry:?}"
         );
     }
 
     let (pure_file, pure_entry) = find_one("legacy::pure_opens_only()");
     assert!(pure_file.ends_with("/gen/opens_second.inc"), "pure_opens_only in gen: {pure_file}");
     assert!(
-        pure_entry.dependency,
-        "pure_opens_only has no declaration in an owned opening so dependency must be true: {pure_entry:?}"
+        !pure_entry.dependency && pure_entry.rebuilt_opening,
+        "pure_opens_only in rebuilt root opening must be owned + rebuilt_opening (S1g): {pure_entry:?}"
     );
 }

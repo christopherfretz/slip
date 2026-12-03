@@ -23,7 +23,7 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Phase};
 use slip_reduce::Shards;
-use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold};
+use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
 use slip_refactor::relocate::blocks::{MigrateClaimBuilder, plan_blocks};
 use slip_refactor::relocate::requalify::{
     BodySite, Cause, ContestTally, Proposal, RefusedRoot, RowClass, Side, World, census_unit,
@@ -548,7 +548,7 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
             .map(|&(k, v)| (format!("{root}/{k}").into_bytes(), v.as_bytes().to_vec()))
             .collect(),
     );
-    let mut opts = FoldOptions::new(rule_from(&from), ownership.clone(), c.wraps);
+    let mut opts = FoldOptions::new(rule_from(&from), ownership.clone(), c.wraps, Derived::Unwired);
     opts.policy = policy;
     let folded = fold(&TestShards(r0), &store, &mem_files, &mut opts).unwrap();
     let mut root_part = folded.basis.clone();
@@ -4942,7 +4942,7 @@ fn rq_step_inline_alias_twin_in_staying_opening_direct() {
 /// `a::f(int)` staying and the owned `a::f(long)` moving. The declarator's
 /// overloads are on two sides: `split`; `f(1)` through its shadow is not
 /// carried: `unseen (shadow_dead)` (clang 19: pre 1, `keep` 2 silently).
-/// The declarator reads every route (coordinator ruling, ledger row 96).
+/// The declarator reads every route (coordinator ruling, ledger row 107).
 #[test]
 fn rq_shadow_split_declarator_not_keep() {
     let dep =
@@ -4954,7 +4954,7 @@ fn rq_shadow_split_declarator_not_keep() {
     assert_eq!(got(&s, 2, "f"), "unseen (shadow_dead)", "{d}");
 }
 
-/// Ledger row 96 (Kiln WP-4236, K-l; coordinator ruling on FR3's stop): `s1`
+/// Ledger row 107 (Kiln WP-4236, K-l; coordinator ruling on FR3's stop): `s1`
 /// with the call `f(1L)`, which binds the moving `a::f(long)`. Kiln marks only
 /// the route to `f(int)` selected on the using-declarator's row; read as an
 /// anchor's selected routes, P0 spelled the declarator `spell_s legacy::a` and
@@ -4988,7 +4988,7 @@ fn rq_shadow_split_declarator_sides_swapped() {
     assert_eq!(got(&s, 2, "f"), "unseen (shadow_dead)", "{d}");
 }
 
-/// Ledger row 96, a function template set (`.build/impl-253/fr3/cxx/v1_*`): the
+/// Ledger row 107, a function template set (`.build/impl-253/fr3/cxx/v1_*`): the
 /// read-only template `a::f<T>` stays, the owned `a::f(long)` moves; `f(1L)`
 /// binds the non-template (pre 2; the declarator spelled toward the template's
 /// side and `f` kept: 1, silently). `split`, `unseen (shadow_dead)`. The
@@ -5012,7 +5012,7 @@ fn rq_shadow_split_declarator_template_set() {
     assert_eq!(s.counters["m4.rq.unseen.shadow_dead"], 0, "{d}");
 }
 
-/// Ledger row 96's class-scope side (`.build/impl-253/fr3/cxx/v2_*`): `using
+/// Ledger row 107's class-scope side (`.build/impl-253/fr3/cxx/v2_*`): `using
 /// B::f;` in a moving class `D`, `B` the read-only `legacy::B`. The class-scope
 /// declarator and `d.f(1)` are class L (§4: not walked; the declarator is held
 /// by `D`), so the role test does not reach them; `B` (base and qualifier) is
