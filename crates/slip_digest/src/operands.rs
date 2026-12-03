@@ -3181,7 +3181,12 @@ mod tests {
             templated_stream: false,
             operands: (kind == KeyKind::Operands).then_some(KeyKind::Class),
             part: owner.map(|o| {
-                Box::new(WrittenPart { owner: d(o), resolved: None, default_argument: None })
+                Box::new(WrittenPart {
+                    owner: Some(d(o)),
+                    resolved: None,
+                    default_argument: None,
+                    substitution: None,
+                })
             }),
             cold: Written::make_cold(cause, None),
         }

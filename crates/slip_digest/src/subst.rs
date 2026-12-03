@@ -39,7 +39,9 @@
 //! counted and left out (§6.4).
 
 use slip_kiln::kiln::ast::types::ArgView;
-use slip_kiln::kiln::ast::written_refs::{RootTag, SubstKeyId, SubstKind, SubstOutcome, Unrecorded};
+use slip_kiln::kiln::ast::written_refs::{
+    RootTag, SubstKeyId, SubstKind, SubstOutcome, Unrecorded,
+};
 use slip_kiln::kiln::ast::{ArgListId, DeclId};
 use slip_model::Digest;
 use slip_model::digests::GroupClass;
@@ -161,8 +163,7 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
         match g {
             Unrecorded::PrefixKeys { files } => {
                 keyed_gap = true;
-                let ids: Vec<_> =
-                    w.sm.file_ids().filter(|f| f.index() < *files as usize).collect();
+                let ids: Vec<_> = w.sm.file_ids().filter(|f| f.index() < *files as usize).collect();
                 for f in ids {
                     let path = w.cached_file_path(f);
                     let subject = Subject::Bytes(path.to_vec());

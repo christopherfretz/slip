@@ -505,7 +505,10 @@ fn fresh_with_override<'a>(
 /// a part unit is never TU-local, as its unit id is its key's. Every other unit's
 /// unit id is `query::unit_id_of`'s, the fold's.
 fn designation(w: &mut Walk<'_>, ns_segs: &mut crate::query::NsSegs, u: &Written) -> Designation {
-    let part = u.default_argument().is_some() || u.resolved().is_some() || u.operands.is_some();
+    let part = u.default_argument().is_some()
+        || u.resolved().is_some()
+        || u.operands.is_some()
+        || u.substitution().is_some();
     let designator = match u.entity {
         Some(e) if !part && u.class != GroupClass::Derived => {
             crate::query::Keys::designator_in(w, ns_segs, e)
@@ -560,6 +563,11 @@ fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec
     for u in written {
         let name = name_of(w, u, output)?;
         let key = match u.entity {
+            // A sentinel substitution unit (`subst.rs`): keyed under the
+            // root.
+            None if u.substitution().is_some() => {
+                u.substitution().map(|part| crate::subst::key_of(w, None, part))
+            }
             // The order unit: the key `units::order_unit` builds, mapped;
             // its operand unit (`operands::order`) is keyed under it.
             None => {
