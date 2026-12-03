@@ -1,0 +1,8 @@
+changed acme::h(int)
+changed legacy::S<int>
+changed other::h(int)
+changed legacy::S
+added legacy::S::<friend other::h(type-parameter-0-0)>
+added legacy::S<int>::<friend other::h(int)>
+removed legacy::S::<friend acme::h(type-parameter-0-0)>
+removed legacy::S<int>::<friend acme::h(int)>

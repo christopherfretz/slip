@@ -831,11 +831,21 @@ fn basis_root_and_parts_round_trip_and_guards() {
     assert_eq!(BlockRefusalKind::ToAmbiguous.code(), 5);
     assert_eq!(BlockRefusalKind::ToAmbiguous.name(), "to_ambiguous");
     // WP-232 (design 232r §5.5): 6 (`content_key_split`, fix rounds 1 and 2) is reserved
-    // and malformed, as is the unlisted 7.
+    // and malformed, as is the unlisted 8. WP-252: 7 is `stay_not_honoured` (rule H-F).
     assert_eq!(BlockRefusalKind::from_code(6), None);
-    assert_eq!(BlockRefusalKind::from_code(7), None);
+    assert_eq!(BlockRefusalKind::from_code(7), Some(BlockRefusalKind::StayNotHonoured));
+    assert_eq!(BlockRefusalKind::StayNotHonoured.code(), 7);
+    assert_eq!(BlockRefusalKind::StayNotHonoured.name(), "stay_not_honoured");
+    assert_eq!(BlockRefusalKind::from_code(8), None);
     let at = bytes.windows(3).position(|w| w == [50, 121, 5]).expect("the refusal's lo, hi, kind");
-    for code in [6, 7] {
+    {
+        let mut snh = bytes.clone();
+        snh[at + 2] = 7;
+        let back = FileBasisPart::from_bytes(&snh).unwrap();
+        assert_eq!(back.blocks[1].refusals[0].kind, BlockRefusalKind::StayNotHonoured);
+        assert_eq!(back.to_bytes(), snh);
+    }
+    for code in [6, 8] {
         let mut unknown = bytes.clone();
         unknown[at + 2] = code;
         assert_eq!(FileBasisPart::from_bytes(&unknown).unwrap_err().kind, ErrorKind::Malformed);

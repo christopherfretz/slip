@@ -1,0 +1,4 @@
+Design 232r proof a6 (wrong image): tagless `friend X;` kept unqualified when legacy
+relocates to acme, while dependency declares acme::inner::X.
+clang++-19 -std=c++20: pre exits 1; post_keep exits 3 (captured by acme::inner::X).
+slip verify must reject.

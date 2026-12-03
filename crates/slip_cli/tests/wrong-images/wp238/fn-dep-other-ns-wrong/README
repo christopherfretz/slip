@@ -1,0 +1,1 @@
+review-238 V1: wrong image. The friend names the dependency's ::legacy::h; the post names ::acme::h (clang 19: S<long> befriends legacy::h(long) vs acme::h(long)).

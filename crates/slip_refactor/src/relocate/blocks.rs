@@ -814,8 +814,10 @@ pub fn plan_blocks<L: BasisPartLoader>(
     // pins, the claim every observer that reads the opening as a root writes too. One
     // inside it (member level) fails the run closed (`unplanned_refusal`). Inside a
     // root that is refused or kept, nothing moves this round and the refusal waits.
+    // WP-250: climb `lexical_ctx` (the holding opening), not semantic `ctx()` (which
+    // points to the parent namespace's first declaration for a reopened nested namespace).
     for n in nested_openings {
-        let mut cur = ast.decls.get(n).ctx();
+        let mut cur = ast.decls.lexical_ctx(n);
         let mut root = None;
         for _ in 0..256 {
             let Some(x) = cur else { break };
@@ -825,7 +827,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
                 root = Some(x);
                 break;
             }
-            cur = ast.decls.get(x).ctx();
+            cur = ast.decls.lexical_ctx(x);
         }
         if !root.is_some_and(|r| renamed_roots.contains(&r)) {
             continue;
@@ -984,7 +986,9 @@ fn nested_opening_decision<L: BasisPartLoader>(
 ) -> Result<Option<(DeclExtent, FileId, u64, Vec<u8>, BlockDecision)>, String> {
     let Some(ext) = ast.decl_extents.get(d) else { return Ok(None) };
     let Some((file, offset)) = opening_start(sm, ext.full) else { return Ok(None) };
-    if let Some(parent) = ast.decls.get(d).ctx()
+    // WP-250: check `lexical_ctx` (the immediately enclosing opening that shares this
+    // nested-namespace header), not semantic `ctx()` (the parent's first declaration).
+    if let Some(parent) = ast.decls.lexical_ctx(d)
         && ast.decls.get(parent).kind() == DeclKind::Namespace
         && let Some(pext) = ast.decl_extents.get(parent)
         && opening_start(sm, pext.full) == Some((file, offset))
@@ -1006,6 +1010,7 @@ fn block_refusal_reason(kind: BlockRefusalKind) -> Reason {
         BlockRefusalKind::UnkeyedUnit => Reason::UnkeyedUnit,
         BlockRefusalKind::NestedOpening => Reason::NestedOpening,
         BlockRefusalKind::ToAmbiguous => Reason::ToAmbiguous,
+        BlockRefusalKind::StayNotHonoured => Reason::StayNotHonoured,
     }
 }
 

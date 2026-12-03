@@ -34,7 +34,7 @@ use slip_model::migrate::{
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, Shard};
 use slip_reduce::Shards;
-use slip_reduce::fold::{Derived, FoldError, FoldOptions, FoldOutput, fold};
+use slip_reduce::fold::{Derived, FoldError, FoldOptions, FoldOutput, Wraps, fold};
 use slip_refactor::relocate::{BlobSink, ObserverFacts, extract_facts, publish_facts};
 
 fn rule() -> MigrateRule {
@@ -687,7 +687,8 @@ fn converge_fx(tag: &str, fx: Fixture, policy: &str) -> Done {
     let mut rounds = Vec::new();
     let mut last = None;
     for _ in 0..4 {
-        let mut opts = FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Derived::Unwired);
+        let mut opts =
+            FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Wraps::Wired, Derived::Unwired);
         opts.policy = Policy::parse(policy).unwrap();
         opts.pins.clone_from(&pins);
         let out = fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts)
@@ -1050,33 +1051,25 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // fix round 4's Part B: the extract keeps each shadow with its using-declaration,
         // design 220r2 §4. Of its 13 pins, 11 verify; `wp221_f1_inline_stay_S` is
         // `stay_target_no_unit` and `wp221_llvm_bitmask_stay_fpclasstest` `I_std_operands`.)
-        // WP-232: `c2v_friend_spec_owned_stay_class` (`legacy::FS` stays while `legacy::fsp`
-        // moves to `acme::fsp`). clang 19 requires `friend constexpr int ::acme::fsp<>(FS);`
-        // once `FS` stays and `fsp` moves (it rejects the unqualified form); `nm` confirms
-        // `_ZN6legacy2FSIiEC2Ev` / `_ZN6legacy3fspINS_2FSIiEEEEiT_` ->
-        // `_ZN6legacy2FSIiEC2Ev` / `_ZN4acme3fspIN6legacy2FSIiEEEEiT_`.
-        // The digest (`slip_digest::own_spelling::write_unresolved_friend_form` &
-        // `slip_digest::operands::friend_form`) writes a dependent friend function template
-        // specialization by its written qualifier, not by the template it names (which Kiln
-        // already records on `FriendForm.{entity,found}`), so the required requalification
-        // changes the `Friend` unit's key and `legacy::FS` (plus `acme::<operands>`).
-        // Package FD-1 (design 232r §2.3) writes the befriended template by referent.
-        // WP-232 fix round 2 (class A, "Slip decides lookup from how a record is stored")
-        // deleted fix round 1's friend keep: every marked friend is requalified, so
-        // `c2v_friend_spec_owned_none` and `wp232_friend_both_move` return here, with
-        // review 232b's `wp232b_friend_tmpl_cap` (`friend_spec_in_class_template_captured`).
-        "requalified_dependent_friend" => {
-            (P1, "P1: verify gap: dependent friend spec written by qualifier, not referent")
-        }
-        // The non-dependent form of the same gap (review 232b N, `friend_spec_split`): a
-        // requalified friend specialization `friend int ::acme::g<>(C);` is right (clang 19
-        // `static_assert`s pass), and verify sees `derived_changed … <operands>` because
-        // the digest scans the friend's written qualifier (`operands::friend_form`). FD-1.
-        // `wp232r_var_friend_fn_stays` also has `unbound no_unit legacy::g` (a function
-        // template stay target, `stay_target_unnamed`'s cause).
-        "requalified_friend_spelling" => {
-            (P1, "P1: verify gap: friend spec's qualifier digested as written, not referent")
-        }
+        // (`requalified_dependent_friend` (4 pins) and `requalified_friend_spelling` (2 pins)
+        // were retired by WP-238 / FD-1, design 232r §2.3 & §6.4: friend-form rows now write
+        // by referent rather than qualifier spelling. The 3 same-namespace images
+        // (`c2v_friend_spec_owned_none`, `wp232_friend_both_move`, `wp232b_friend_tmpl_cap`)
+        // now verify, each checked with clang 19 + `nm`. The 3 cross-namespace split images
+        // (`c2v_friend_spec_owned_stay_class`, `wp232b_friend_split`,
+        // `wp232r_var_friend_fn_stays`) narrow to `kiln_wp4018_friend_parmvar_ctx` below.)
+        //
+        // WP-238 / Kiln WP-4018: a qualified friend with a non-enclosing namespace qualifier
+        // (`friend constexpr int ::acme::fsp<>(FS);` in `legacy::FS`, or `::acme::g<>(C)` in
+        // `legacy::C`, or `::legacy::g<>(C)` in `acme::C`) leaves its prototype `ParmVar`
+        // ownerless with `ctx = qualifier namespace`, moving the parameter type's
+        // `written_ref` into `<qualifier>::<operands>` (`derived_changed`). Fails closed;
+        // removed when Kiln WP-4018 lands at the pin (also pinned directly on Kiln's AST by
+        // `slip_digest --test ledger_facts wp238_kiln_wp4018_friend_prototype_parmvar_holder`).
+        "kiln_wp4018_friend_parmvar_ctx" => (
+            K,
+            "K: Kiln WP-4018: qualified friend leaves prototype ParmVar ctx = qualifier namespace",
+        ),
         // (`friend_requalified` (2 pins) and `render_edits_readonly` (2 pins) were retired
         // by WP-232: the reference render edits owned files only. `c2v_friend_spec_readonly`
         // and `wp220_r1` verify; the friend images are `requalified_dependent_friend`.)
@@ -1393,8 +1386,11 @@ fn render_mf1_one_text_two_readings_across_observers() {
         "",
     );
     assert!(r.refused(0, "h.h", IS), "{}", r.summary());
-    assert!(!r.stays("legacy::Mine"), "{}", r.summary());
-    assert_eq!(r.dispositions("h.h"), [BlockDisposition::Mixed], "{}", r.summary());
+    // WP-252 H-F (`hf_kept_whole`, carried): `helper` stays inside the refused span, so
+    // the root refuses `stay_not_honoured` too and `Mine` stays with it (was: moved).
+    assert!(hf_kept_whole(&r, "h.h"), "{}", r.summary());
+    assert!(r.stays("legacy::Mine"), "{}", r.summary());
+    assert_eq!(r.dispositions("h.h"), [BlockDisposition::AllStayers], "{}", r.summary());
 }
 
 // ===================================================================================
@@ -2770,7 +2766,7 @@ fn fold_error(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy
         Ok(fx) => fx,
         Err(e) => return format!("extract: {e}"),
     };
-    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Derived::Unwired);
+    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Wired, Derived::Unwired);
     opts.policy = Policy::parse(policy).unwrap();
     match fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts) {
         Ok(out) => panic!(
@@ -3650,7 +3646,8 @@ fn render_sfg1_linkage_blocks_in_the_root() {
         // (policy, Y and Q stay, B stays, Z stays)
         for (pn, pol, yq, b, z) in [
             ("movers", "", false, false, false),
-            ("stay_inside", "stay legacy::Q\n", true, false, false),
+            // WP-252 H-F (`hf_kept_whole`, carried): the root is kept whole (was: B and Z moved).
+            ("stay_inside", "stay legacy::Q\n", true, true, true),
             ("stay_outside", "stay legacy::Z\n", false, false, true),
             ("stay_before", "stay legacy::B\n", false, true, false),
         ] {
@@ -3670,7 +3667,9 @@ fn render_sfg1_linkage_blocks_in_the_root() {
         );
         let tag = format!("sfg1_braced_{lk}_s2_inside");
         let r = run(&tag, &[("x.h", &x), ("a.cpp", &a)], &one("a.cpp"), "");
-        assert!(r.stays("legacy::Y") && !r.stays("legacy::Z"), "{tag}: {}", r.summary());
+        // WP-252 H-F (`hf_kept_whole`, carried): the root is kept whole (was: Z moved).
+        assert!(r.stays("legacy::Y") && r.stays("legacy::Z"), "{tag}: {}", r.summary());
+        assert!(hf_kept_whole(&r, "x.h"), "{tag}: {}", r.summary());
 
         let x = format!(
             "namespace legacy {{\nstruct B {{ int v; }};\n{open}namespace v2 {{\nstruct Y {{ int v; }};\n}}\n}}\n\
@@ -3914,6 +3913,17 @@ fn key_either(r: &Done, name: &str) -> Digest {
 
 fn stays_either(r: &Done, name: &str) -> bool {
     r.out.stay_set.contains(&key_either(r, name))
+}
+
+/// WP-252 (design 195-Ka §2.2, rule H-F), **carried over-stay**: this harness renders
+/// runs, so it folds `Wired`. A stayer that lies in a refused member span (`macro_body`,
+/// `include_split`) has no run in that round, so its root refuses `stay_not_honoured`
+/// beside that refusal and pins every mover of its subtree: the cured image keeps the
+/// whole root in `legacy`. Before WP-252 the root was renamed around a wrapped stayer and
+/// its other members moved; that image compiled, so these are over-stays carried for K6a
+/// (WP-194), not fixes. True when round `0` of `rel` holds that refusal.
+fn hf_kept_whole(r: &Done, rel: &str) -> bool {
+    r.refused(0, rel, BlockRefusalKind::StayNotHonoured)
 }
 
 /// The re-check's three-observer tree: `g` and `h2` (in `g.cpp`) declare `x` and `h` at
@@ -7365,7 +7375,9 @@ fn render_wp221_argument_spelled_spans() {
                 &["legacy::A", "legacy::B"],
             );
             if pn == "stay_legacy_A" {
-                assert!(!stays_either(r, "legacy::K"), "{pn}: K over-stays\n{}", r.summary());
+                // WP-252 H-F (`hf_kept_whole`, carried): K stays with the root (was: moved).
+                assert!(hf_kept_whole(r, "x.h"), "{pn}:\n{}", r.summary());
+                assert!(stays_either(r, "legacy::K"), "{pn}:\n{}", r.summary());
             }
         },
     );
@@ -7408,8 +7420,10 @@ fn render_wp221_macro_written_using_directive_keeps_its_namespace() {
                     assert!(r.refused(0, "x.h", BlockRefusalKind::MacroBody), "{pn}:\n{s}");
                     assert!(stays_either(r, "legacy::A"), "{pn}:\n{s}");
                     assert!(stays_either(r, "legacy::inner::I"), "{pn}:\n{s}");
-                    assert!(!stays_either(r, "legacy::J"), "{pn}: J over-stays\n{s}");
-                    assert!(!stays_either(r, "legacy::K"), "{pn}: K over-stays\n{s}");
+                    // WP-252 H-F (`hf_kept_whole`, carried): J and K stay (was: moved).
+                    assert!(hf_kept_whole(r, "x.h"), "{pn}:\n{s}");
+                    assert!(stays_either(r, "legacy::J"), "{pn}:\n{s}");
+                    assert!(stays_either(r, "legacy::K"), "{pn}:\n{s}");
                 }
                 _ => {
                     assert!(!r.refused_any(0, "x.h"), "{pn}:\n{s}");
@@ -7495,8 +7509,11 @@ fn render_wp228_macro_using_declaration_of_type() {
         let coupled = matches!(pn, "stay_A" | "stay_I" | "stay_inner_star");
         assert_eq!(stays_either(&r, "legacy::A"), coupled, "{pn}:\n{sum}");
         assert_eq!(stays_either(&r, "legacy::inner::I"), coupled, "{pn}:\n{sum}");
-        assert_eq!(stays_either(&r, "legacy::J"), pn == "stay_J", "{pn}:\n{sum}");
-        assert_eq!(stays_either(&r, "legacy::K"), pn == "stay_K", "{pn}:\n{sum}");
+        // WP-252 H-F (`hf_kept_whole`, carried): a coupled stay keeps the root whole, so
+        // J and K stay too (was: moved).
+        assert_eq!(hf_kept_whole(&r, "x.h"), coupled, "{pn}:\n{sum}");
+        assert_eq!(stays_either(&r, "legacy::J"), pn == "stay_J" || coupled, "{pn}:\n{sum}");
+        assert_eq!(stays_either(&r, "legacy::K"), pn == "stay_K" || coupled, "{pn}:\n{sum}");
     }
 
     // Control: external `using ::ext::T;` ties nothing outside the macro span.
@@ -7513,8 +7530,12 @@ fn render_wp228_macro_using_declaration_of_type() {
         "stay legacy::A\n",
     );
     assert!(stays_either(&r, "legacy::A"), "{}", r.summary());
-    assert!(!stays_either(&r, "legacy::J"), "{}", r.summary());
-    assert!(!stays_either(&r, "legacy::K"), "{}", r.summary());
+    // WP-252 H-F (`hf_kept_whole`, carried): `A` sits in a refused macro span, so the
+    // root is kept whole and J and K stay too (was: moved), but only by the refusal's
+    // pin: the external using ties neither.
+    assert!(hf_kept_whole(&r, "x.h"), "{}", r.summary());
+    assert_eq!(r.reasons("legacy::J"), [StayReason::S6Pin], "{}", r.summary());
+    assert_eq!(r.reasons("legacy::K"), [StayReason::S6Pin], "{}", r.summary());
 
     // Control: globally qualified `using ::legacy::inner::I;` (tier 2) does NOT tie `inner::I`.
     let x_glob = "namespace legacy {\nnamespace inner { struct I { int i; }; }\n\
@@ -7529,8 +7550,12 @@ fn render_wp228_macro_using_declaration_of_type() {
         "stay legacy::A\n",
     );
     assert!(stays_either(&r, "legacy::A"), "{}", r.summary());
-    assert!(
-        !stays_either(&r, "legacy::inner::I"),
+    // WP-252 H-F (`hf_kept_whole`, carried): the root is kept whole, so `inner::I` stays
+    // too (was: moved), but only by the refusal's pin, never tied to `A`.
+    assert!(hf_kept_whole(&r, "x.h"), "{}", r.summary());
+    assert_eq!(
+        r.reasons("legacy::inner::I"),
+        [StayReason::S6Pin],
         "global using over-pinned inner::I:\n{}",
         r.summary()
     );
@@ -7564,8 +7589,11 @@ fn render_wp228_macro_namespace_alias() {
         let coupled = matches!(pn, "stay_A" | "stay_I" | "stay_inner_star");
         assert_eq!(stays_either(&r, "legacy::A"), coupled, "{pn}:\n{sum}");
         assert_eq!(stays_either(&r, "legacy::inner::I"), coupled, "{pn}:\n{sum}");
-        assert_eq!(stays_either(&r, "legacy::J"), pn == "stay_J", "{pn}:\n{sum}");
-        assert_eq!(stays_either(&r, "legacy::K"), pn == "stay_K", "{pn}:\n{sum}");
+        // WP-252 H-F (`hf_kept_whole`, carried): a coupled stay keeps the root whole, so
+        // J and K stay too (was: moved).
+        assert_eq!(hf_kept_whole(&r, "x.h"), coupled, "{pn}:\n{sum}");
+        assert_eq!(stays_either(&r, "legacy::J"), pn == "stay_J" || coupled, "{pn}:\n{sum}");
+        assert_eq!(stays_either(&r, "legacy::K"), pn == "stay_K" || coupled, "{pn}:\n{sum}");
     }
 
     // Control: external `namespace alias = ::ext;`.
@@ -7582,8 +7610,12 @@ fn render_wp228_macro_namespace_alias() {
         "stay legacy::A\n",
     );
     assert!(stays_either(&r, "legacy::A"), "{}", r.summary());
-    assert!(!stays_either(&r, "legacy::J"), "{}", r.summary());
-    assert!(!stays_either(&r, "legacy::K"), "{}", r.summary());
+    // WP-252 H-F (`hf_kept_whole`, carried): `A` sits in a refused macro span, so the
+    // root is kept whole and J and K stay too (was: moved), but only by the refusal's
+    // pin: the external using ties neither.
+    assert!(hf_kept_whole(&r, "x.h"), "{}", r.summary());
+    assert_eq!(r.reasons("legacy::J"), [StayReason::S6Pin], "{}", r.summary());
+    assert_eq!(r.reasons("legacy::K"), [StayReason::S6Pin], "{}", r.summary());
 }
 
 /// WP-228 variant 3: two using-directives in one macro (`using namespace inner1;
@@ -7610,8 +7642,15 @@ fn render_wp228_two_directives_in_one_macro() {
             assert_eq!(stays_either(r, "legacy::A"), coupled, "{pn}:\n{s}");
             assert_eq!(stays_either(r, "legacy::inner1::I1"), coupled, "{pn}:\n{s}");
             assert_eq!(stays_either(r, "legacy::inner2::I2"), coupled, "{pn}:\n{s}");
-            assert_eq!(stays_either(r, "legacy::J"), pn == "stay_legacy_J", "{pn}:\n{s}");
-            assert_eq!(stays_either(r, "legacy::K"), pn == "stay_legacy_K", "{pn}:\n{s}");
+            // WP-252 H-F (`hf_kept_whole`, carried): J and K stay when coupled (was: moved).
+            assert_eq!(hf_kept_whole(r, "x.h"), coupled, "{pn}:\n{s}");
+            let j = pn == "stay_legacy_J" || coupled;
+            assert_eq!(stays_either(r, "legacy::J"), j, "{pn}:\n{s}");
+            assert_eq!(
+                stays_either(r, "legacy::K"),
+                pn == "stay_legacy_K" || coupled,
+                "{pn}:\n{s}"
+            );
         },
     );
 }
@@ -7677,12 +7716,11 @@ fn render_wp228_nested_namespace() {
         let coupled = matches!(pn, "stay_A" | "stay_D" | "stay_deep_star" | "stay_inner_star");
         assert_eq!(stays_either(&r, "legacy::A"), coupled, "{pn}:\n{sum}");
         assert_eq!(stays_either(&r, "legacy::inner::deep::D"), coupled, "{pn}:\n{sum}");
-        // `inner::S` is outside `inner::deep`: staying `A` does not pin `S`, and staying `S` does not pin `A`.
-        assert_eq!(
-            stays_either(&r, "legacy::inner::S"),
-            matches!(pn, "stay_S" | "stay_inner_star"),
-            "{pn}:\n{sum}"
-        );
+        // `inner::S` is outside `inner::deep`: staying `S` does not pin `A`. Staying `A`
+        // pins no `S` through the tie, but under WP-252 H-F (`hf_kept_whole`, carried) a
+        // coupled stay keeps the root whole and `S` stays with it (was: moved).
+        assert_eq!(hf_kept_whole(&r, "x.h"), coupled, "{pn}:\n{sum}");
+        assert_eq!(stays_either(&r, "legacy::inner::S"), pn == "stay_S" || coupled, "{pn}:\n{sum}");
     }
 }
 
@@ -7706,8 +7744,10 @@ fn render_wp228_stay_inner_wildcard() {
     assert!(r.refused(0, "x.h", BlockRefusalKind::MacroBody), "{s}");
     assert!(stays_either(&r, "legacy::A"), "{s}");
     assert!(stays_either(&r, "legacy::inner::I"), "{s}");
-    assert!(!stays_either(&r, "legacy::J"), "J over-stays:\n{s}");
-    assert!(!stays_either(&r, "legacy::K"), "K over-stays:\n{s}");
+    // WP-252 H-F (`hf_kept_whole`, carried): J and K stay with the root (was: moved).
+    assert!(hf_kept_whole(&r, "x.h"), "{s}");
+    assert!(stays_either(&r, "legacy::J"), "{s}");
+    assert!(stays_either(&r, "legacy::K"), "{s}");
 }
 
 /// WP-228 extra variants:
@@ -7758,7 +7798,14 @@ fn render_wp228_extra_variants() {
                 al_keys.iter().all(|k| m_keys.contains(k)),
                 "{pn}: alias `al` not tied to M(A): {spans:?}\n{s}"
             );
-            assert_eq!(stays_either(r, "legacy::K"), pn == "stay_legacy_K", "{pn}:\n{s}");
+            // WP-252 H-F (`hf_kept_whole`, carried): a coupled stay keeps K (was: moved).
+            let coupled = matches!(pn, "stay_legacy_A" | "stay_legacy_inner_I");
+            assert_eq!(hf_kept_whole(r, "x.h"), coupled, "{pn}:\n{s}");
+            assert_eq!(
+                stays_either(r, "legacy::K"),
+                pn == "stay_legacy_K" || coupled,
+                "{pn}:\n{s}"
+            );
         },
     );
 
@@ -7814,13 +7861,15 @@ fn render_wp228_extra_variants() {
             "stay legacy::A\n",
         );
         let s = r.summary();
-        assert_eq!(r.rounds.len(), 3, "{s}");
+        // WP-252 H-F (`hf_kept_whole`, carried): round 1 also refuses
+        // `stay_not_honoured`, pinning every mover (`B`, `I`, `K`), so round 2 is clean
+        // and K stays (was: three rounds, K moved).
+        assert_eq!(r.rounds.len(), 2, "{s}");
         assert!(r.refused(0, "x.h", BlockRefusalKind::MacroBody), "{s}");
-        assert!(r.refused(1, "x.h", BlockRefusalKind::MacroBody), "{s}");
-        for n in ["legacy::A", "legacy::B", "legacy::inner::I"] {
+        assert!(hf_kept_whole(&r, "x.h"), "{s}");
+        for n in ["legacy::A", "legacy::B", "legacy::inner::I", "legacy::K"] {
             assert!(stays_either(&r, n), "{n}:\n{s}");
         }
-        assert!(!stays_either(&r, "legacy::K"), "{s}");
     }
 
     // 5. Empty `namespace inner {}` and `inner` populated only after `M(A);`: fail closed.
@@ -7875,7 +7924,13 @@ fn render_wp228_directive_nominates_parent_of_members() {
             let coupled = matches!(pn, "stay_legacy_A" | "stay_legacy_inner_deep_D");
             assert_eq!(stays_either(r, "legacy::A"), coupled, "{pn}:\n{s}");
             assert_eq!(stays_either(r, "legacy::inner::deep::D"), coupled, "{pn}:\n{s}");
-            assert_eq!(stays_either(r, "legacy::K"), pn == "stay_legacy_K", "{pn}:\n{s}");
+            // WP-252 H-F (`hf_kept_whole`, carried): a coupled stay keeps K (was: moved).
+            assert_eq!(hf_kept_whole(r, "x.h"), coupled, "{pn}:\n{s}");
+            assert_eq!(
+                stays_either(r, "legacy::K"),
+                pn == "stay_legacy_K" || coupled,
+                "{pn}:\n{s}"
+            );
         },
     );
 }
@@ -7904,7 +7959,14 @@ fn render_wp228_parent_of_members_variants() {
         |pn, r| {
             let s = r.summary();
             one_text(pn, r, "M(A);", &["legacy::A", "legacy::inner::mid::leaf::L"]);
-            assert_eq!(stays_either(r, "legacy::K"), pn == "stay_legacy_K", "{pn}:\n{s}");
+            // WP-252 H-F (`hf_kept_whole`, carried): a coupled stay keeps K (was: moved).
+            let coupled = pn != "none" && pn != "stay_legacy_K";
+            assert_eq!(hf_kept_whole(r, "x.h"), coupled, "{pn}:\n{s}");
+            assert_eq!(
+                stays_either(r, "legacy::K"),
+                pn == "stay_legacy_K" || coupled,
+                "{pn}:\n{s}"
+            );
         },
     );
 
@@ -7922,7 +7984,14 @@ fn render_wp228_parent_of_members_variants() {
         |pn, r| {
             let s = r.summary();
             one_text(pn, r, "M(A);", &["legacy::A", "legacy::inner::deep::D"]);
-            assert_eq!(stays_either(r, "legacy::K"), pn == "stay_legacy_K", "{pn}:\n{s}");
+            // WP-252 H-F (`hf_kept_whole`, carried): a coupled stay keeps K (was: moved).
+            let coupled = pn != "none" && pn != "stay_legacy_K";
+            assert_eq!(hf_kept_whole(r, "x.h"), coupled, "{pn}:\n{s}");
+            assert_eq!(
+                stays_either(r, "legacy::K"),
+                pn == "stay_legacy_K" || coupled,
+                "{pn}:\n{s}"
+            );
         },
     );
 
@@ -7940,7 +8009,14 @@ fn render_wp228_parent_of_members_variants() {
         |pn, r| {
             let s = r.summary();
             one_text(pn, r, "M(A);", &["legacy::A", "legacy::inner::D"]);
-            assert_eq!(stays_either(r, "legacy::K"), pn == "stay_legacy_K", "{pn}:\n{s}");
+            // WP-252 H-F (`hf_kept_whole`, carried): a coupled stay keeps K (was: moved).
+            let coupled = pn != "none" && pn != "stay_legacy_K";
+            assert_eq!(hf_kept_whole(r, "x.h"), coupled, "{pn}:\n{s}");
+            assert_eq!(
+                stays_either(r, "legacy::K"),
+                pn == "stay_legacy_K" || coupled,
+                "{pn}:\n{s}"
+            );
         },
     );
 
@@ -7993,7 +8069,9 @@ fn render_wp228_global_qualifier_distinction() {
         let coupled = matches!(pn, "stay_A" | "stay_I");
         assert_eq!(stays_either(&r, "legacy::A"), coupled, "{pn}:\n{sum}");
         assert_eq!(stays_either(&r, "legacy::inner::I"), coupled, "{pn}:\n{sum}");
-        assert_eq!(stays_either(&r, "legacy::K"), pn == "stay_K", "{pn}:\n{sum}");
+        // WP-252 H-F (`hf_kept_whole`, carried): a coupled stay keeps K (was: moved).
+        assert_eq!(hf_kept_whole(&r, "x.h"), coupled, "{pn}:\n{sum}");
+        assert_eq!(stays_either(&r, "legacy::K"), pn == "stay_K" || coupled, "{pn}:\n{sum}");
     }
 
     // 1b. Unmarked `using namespace ::legacy::inner;` under `stay legacy::A` and `stay legacy::inner::I`:
@@ -8109,7 +8187,9 @@ fn render_wp228_directive_through_alias_chain() {
             let coupled = matches!(pn, "stay_A" | "stay_D");
             assert_eq!(stays_either(&r, "legacy::A"), coupled, "{tag}:\n{sum}");
             assert_eq!(stays_either(&r, "legacy::inner::deep::D"), coupled, "{tag}:\n{sum}");
-            assert_eq!(stays_either(&r, "legacy::K"), pn == "stay_K", "{tag}:\n{sum}");
+            // WP-252 H-F (`hf_kept_whole`, carried): a coupled stay keeps K (was: moved).
+            assert_eq!(hf_kept_whole(&r, "x.h"), coupled, "{tag}:\n{sum}");
+            assert_eq!(stays_either(&r, "legacy::K"), pn == "stay_K" || coupled, "{tag}:\n{sum}");
         }
     }
 }
@@ -8855,9 +8935,12 @@ fn kept_with_k(cases: &[(&str, &str, usize, bool)]) {
 /// `inner::deep`, found through an earlier non-macro `using namespace hub;`. Under
 /// `none` and `stay_K` every image compiles and verifies cleanly. Under `stay_A` and
 /// `stay_D`, U1 pairing is deleted (no heuristic guessing which directive a name was
-/// found through), so `using namespace hub;` moves to `acme` and the post-image is
-/// pinned rejected (`clang++-19` rejects post; `slip verify` reports `not_parsed=1`)
-/// until **Kiln WP-3961(b)** lands directive chains.
+/// found through), so before WP-252 `using namespace hub;` moved to `acme` and the
+/// post-image was pinned rejected (`clang++-19`: `use of undeclared identifier 'inner'`;
+/// `slip verify`: `not_parsed=1`). **WP-252 (rule H-F) fixes that image:** `A` stays in
+/// the refused `macro_body` span with no run, so the root refuses `stay_not_honoured`,
+/// pins every mover, and the cured image keeps `legacy` whole; it compiles and verifies.
+/// The `stay_A`/`stay_D` rows record that (the shape returns to DU-1 under K6a).
 #[test]
 fn render_wp228_n3_directive_found_via_using_directive() {
     let x = "#pragma once\nnamespace legacy {\n\
@@ -8871,29 +8954,20 @@ fn render_wp228_n3_directive_found_via_using_directive() {
              int use() { return $(legacy::A){1}.v + $(legacy::hub::inner::deep::D){2}.d \
              + $(legacy::hub::H){3}.h + $(legacy::K){4}.k; }\n";
     let files = [("x.h", x), ("m.cpp", m)];
-    for (sfx, pol, a_stays, d_stays, k_stays, blocked) in [
-        ("none", "", false, false, false, false),
-        ("stay_A", "stay legacy::A\n", true, true, false, true),
-        ("stay_D", "stay legacy::hub::inner::deep::D\n", true, true, false, true),
-        ("stay_K", "stay legacy::K\n", false, false, true, false),
+    // (suffix, policy, A, D, K, H, kept whole by H-F)
+    for (sfx, pol, a_stays, d_stays, k_stays, h_stays, whole) in [
+        ("none", "", false, false, false, false, false),
+        ("stay_A", "stay legacy::A\n", true, true, true, true, true),
+        ("stay_D", "stay legacy::hub::inner::deep::D\n", true, true, true, true, true),
+        ("stay_K", "stay legacy::K\n", false, false, true, false, false),
     ] {
         let tag = format!("wp228_n3_{sfx}");
-        let r = if blocked {
-            // Blocked on Kiln WP-3961(b) (directive chains per written reference).
-            run_n3_rejected(
-                &tag,
-                &files,
-                &one("m.cpp"),
-                pol,
-                "use of undeclared identifier 'inner'",
-            )
-        } else {
-            run(&tag, &files, &one("m.cpp"), pol)
-        };
+        let r = run(&tag, &files, &one("m.cpp"), pol);
+        assert_eq!(hf_kept_whole(&r, "x.h"), whole, "{tag}: {}", r.summary());
         assert_eq!(r.stays("legacy::A"), a_stays, "{tag}: {}", r.summary());
         assert_eq!(r.stays("legacy::hub::inner::deep::D"), d_stays, "{tag}: {}", r.summary());
         assert_eq!(r.stays("legacy::K"), k_stays, "{tag}: {}", r.summary());
-        assert!(!r.stays("legacy::hub::H"), "{tag}: H moves: {}", r.summary());
+        assert_eq!(r.stays("legacy::hub::H"), h_stays, "{tag}: {}", r.summary());
     }
 }
 
@@ -8921,7 +8995,10 @@ fn render_wp232_staying_macro_udir_and_anon_union_verify() {
     assert!(r.stays("legacy::A"), "{}", r.summary());
     assert!(r.stays("legacy::inner::I"), "{}", r.summary());
     assert!(r.stays("legacy::au"), "{}", r.summary());
-    assert!(!r.stays("legacy::moved_fn()"), "{}", r.summary());
+    // WP-252 H-F (`hf_kept_whole`, carried): `A` stays in the refused `macro_body` span,
+    // so the root is kept whole and `moved_fn` stays with it (was: moved).
+    assert!(hf_kept_whole(&r, "x.h"), "{}", r.summary());
+    assert!(r.stays("legacy::moved_fn()"), "{}", r.summary());
     // Both unnamed units are exported, each where its identity says (design 232r §3.1):
     // the macro-written using-directive (program-wide) to `StaySetPart.kept` by key, the
     // `static` anonymous union's object (TU-local) to `local_kept` as `(key, x.h)` and
@@ -9424,7 +9501,7 @@ fn render_wp232_r1_unqual_inline_hiding_and_adl() {
 /// WP-232 FR1 (R2 — Bug class 1; blocked on **Kiln WP-3961(b)** — directive chains per
 /// written reference). Port of review probe `zz232_u1_enclosing_block`: the using-directive
 /// `using namespace hub;` lies in an enclosing block outside `namespace sub`. Pinned
-/// rejected until **Kiln WP-3961(b)** lands.
+/// rejected until WP-252, whose rule H-F keeps the root whole (the image compiles).
 #[test]
 fn render_wp232_u1_enclosing_block() {
     let x = "#pragma once\nnamespace legacy {\n\
@@ -9437,21 +9514,23 @@ fn render_wp232_u1_enclosing_block() {
     let m = "#include \"x.h\"\n\
              int use() { return $(legacy::sub::A){1}.v + $(legacy::hub::inner::D){2}.d \
              + $(legacy::sub::K){4}.k; }\n";
-    let r = run_n3_rejected(
+    // WP-252 H-F (`hf_kept_whole`): the root is kept whole and the image compiles (was:
+    // pinned rejected, `expected namespace name`).
+    let r = run(
         "wp232_u1_enclosing_block",
         &[("x.h", x), ("m.cpp", m)],
         &one("m.cpp"),
         "stay legacy::sub::A\n",
-        "expected namespace name",
     );
+    assert!(hf_kept_whole(&r, "x.h"), "{}", r.summary());
     assert!(r.stays("legacy::sub::A") && r.stays("legacy::hub::inner::D"), "{}", r.summary());
-    assert!(!r.stays("legacy::sub::K"), "{}", r.summary());
+    assert!(r.stays("legacy::sub::K"), "{}", r.summary());
 }
 
 /// WP-232 FR1 (R2 — Bug class 1; blocked on **Kiln WP-3961(b)** — directive chains per
 /// written reference). Port of review probe `zz232_u1_transitive`: `inner` is found
 /// transitively through `using namespace hub2;` whose namespace nominates `hub`. Pinned
-/// rejected until **Kiln WP-3961(b)** lands (kills the "U1 pairing reinstated" mutant).
+/// rejected until WP-252, whose rule H-F keeps the root whole (the image compiles).
 #[test]
 fn render_wp232_u1_transitive() {
     let x = "#pragma once\nnamespace legacy {\n\
@@ -9464,21 +9543,19 @@ fn render_wp232_u1_transitive() {
     let m = "#include \"x.h\"\n\
              int use() { return $(legacy::A){1}.v + $(legacy::hub::inner::D){2}.d \
              + $(legacy::K){4}.k; }\n";
-    let r = run_n3_rejected(
-        "wp232_u1_transitive",
-        &[("x.h", x), ("m.cpp", m)],
-        &one("m.cpp"),
-        "stay legacy::A\n",
-        "expected namespace name",
-    );
+    // WP-252 H-F (`hf_kept_whole`): the root is kept whole and the image compiles (was:
+    // pinned rejected, `expected namespace name`).
+    let r =
+        run("wp232_u1_transitive", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), "stay legacy::A\n");
+    assert!(hf_kept_whole(&r, "x.h"), "{}", r.summary());
     assert!(r.stays("legacy::A") && r.stays("legacy::hub::inner::D"), "{}", r.summary());
-    assert!(!r.stays("legacy::K"), "{}", r.summary());
+    assert!(r.stays("legacy::K"), "{}", r.summary());
 }
 
 /// WP-232 FR1 (R2 — Bug class 1; blocked on **Kiln WP-3961(b)** — directive chains per
 /// written reference). Port of review probe `zz232_u1_two_directives`: two preceding
-/// directives (`hub1` and `hub2`) before `M(A)`. Pinned rejected until **Kiln WP-3961(b)**
-/// lands (kills the "U1 pairing reinstated" mutant).
+/// directives (`hub1` and `hub2`) before `M(A)`. Pinned rejected until WP-252, whose rule
+/// H-F keeps the root whole (the image compiles).
 #[test]
 fn render_wp232_u1_two_directives() {
     let x = "#pragma once\nnamespace legacy {\n\
@@ -9492,15 +9569,17 @@ fn render_wp232_u1_two_directives() {
     let m = "#include \"x.h\"\n\
              int use() { return $(legacy::A){1}.v + $(legacy::hub2::inner2::D2){2}.d \
              + $(legacy::hub1::inner1::D1){3}.d + $(legacy::K){4}.k; }\n";
-    let r = run_n3_rejected(
+    // WP-252 H-F (`hf_kept_whole`): the root is kept whole and the image compiles (was:
+    // pinned rejected, `expected namespace name`).
+    let r = run(
         "wp232_u1_two_directives",
         &[("x.h", x), ("m.cpp", m)],
         &one("m.cpp"),
         "stay legacy::A\n",
-        "expected namespace name",
     );
+    assert!(hf_kept_whole(&r, "x.h"), "{}", r.summary());
     assert!(r.stays("legacy::A") && r.stays("legacy::hub2::inner2::D2"), "{}", r.summary());
-    assert!(!r.stays("legacy::K"), "{}", r.summary());
+    assert!(r.stays("legacy::K"), "{}", r.summary());
 }
 
 /// Helper: collect every `unnamed` key recorded in `MembersFact` across all extracted blobs.
@@ -9590,7 +9669,8 @@ fn fold_rounds_std(
     let mut pins: Vec<Digest> = Vec::new();
     let mut rounds = Vec::new();
     for _ in 0..4 {
-        let mut opts = FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Derived::Unwired);
+        let mut opts =
+            FoldOptions::new(fx.rule.clone(), fx.ownership.clone(), Wraps::Wired, Derived::Unwired);
         opts.policy = Policy::parse(policy).unwrap();
         opts.pins.clone_from(&pins);
         match fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts) {
@@ -11295,7 +11375,9 @@ fn render_wp243_true_collision_after_refusal_errors() {
     assert_eq!(
         rounds,
         [
-            Round::Refused(vec![BlockRefusalKind::MacroBody]),
+            // WP-252: the staying `P` lies in the refused span, so rule H-F refuses
+            // its root too (its pins are the span's mover `Q`: same cure).
+            Round::Refused(vec![BlockRefusalKind::StayNotHonoured, BlockRefusalKind::MacroBody]),
             Round::Split(
                 ("x.h".to_owned(), nth_offset(x, "SM }", 0)),
                 ("x.h".to_owned(), nth_offset(x, "static_assert(", 1)),
@@ -11322,7 +11404,9 @@ fn render_wp243_true_collision_beside_refusal_errors_in_next_round() {
     assert_eq!(
         rounds,
         [
-            Round::Refused(vec![BlockRefusalKind::MacroBody]),
+            // WP-252: the staying `P` lies in the refused span, so rule H-F refuses
+            // its root too (its pins are the span's mover `Q`: same cure).
+            Round::Refused(vec![BlockRefusalKind::StayNotHonoured, BlockRefusalKind::MacroBody]),
             Round::Split(("x.h".to_owned(), at(0)), ("x.h".to_owned(), at(1))),
         ]
     );
@@ -11440,7 +11524,14 @@ fn render_wp243_both_copies_in_refused_block_true_collision() {
     assert_eq!(
         rounds,
         [
-            Round::Refused(vec![IS, IS]),
+            // WP-252: the staying `P` lies in each refused span, so rule H-F refuses
+            // each root too (its pins are the span's mover `Q`: same cure).
+            Round::Refused(vec![
+                IS,
+                BlockRefusalKind::StayNotHonoured,
+                BlockRefusalKind::StayNotHonoured,
+                IS,
+            ]),
             Round::Split(
                 ("pq.inc".to_owned(), nth_offset(inc, "static_assert(", 0)),
                 ("x.h".to_owned(), nth_offset(x, "static_assert(", 0)),
@@ -11497,7 +11588,9 @@ fn render_wp243_two_tus_true_collision_one_refuses() {
     assert_eq!(
         rounds,
         [
-            Round::Refused(vec![BlockRefusalKind::MacroBody]),
+            // WP-252: the staying `P` lies in the refused span, so rule H-F refuses
+            // its root too (its pins are the span's mover `Q`: same cure).
+            Round::Refused(vec![BlockRefusalKind::StayNotHonoured, BlockRefusalKind::MacroBody]),
             Round::Split(
                 ("x.h".to_owned(), nth_offset(x, "static_assert(", 0)),
                 ("y.h".to_owned(), nth_offset(y, "static_assert(", 0)),

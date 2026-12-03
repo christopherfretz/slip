@@ -1,0 +1,5 @@
+changed N::C
+added N::<using_directive N::sub2>
+added N::C::<friend N::sub2::X>
+removed N::<using_directive N::sub1>
+removed N::C::<friend N::sub1::X>

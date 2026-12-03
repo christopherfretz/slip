@@ -24,7 +24,9 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Phase};
 use slip_reduce::Shards;
-use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, fold, observers_to_remap};
+use slip_reduce::fold::{
+    BlobStore, Derived, FileSource, FoldOptions, Wraps, fold, observers_to_remap,
+};
 use slip_refactor::relocate::{BlobSink, extract_facts, plan_unit, publish_facts};
 
 fn rule() -> MigrateRule {
@@ -291,7 +293,7 @@ fn move_two_observers_one_claim() {
         &TestShards(r0),
         &store,
         &mem_files,
-        &mut FoldOptions::new(rule(), ownership.clone(), Derived::Unwired),
+        &mut FoldOptions::new(rule(), ownership.clone(), Wraps::Unwired, Derived::Unwired),
     )
     .unwrap();
 
@@ -346,12 +348,12 @@ fn move_two_observers_one_claim() {
 
 #[test]
 fn move_mixed_block_header_renamed() {
-    // SF5: M3's rename half renames a mixed block's header `namespace legacy {` ->
-    // `namespace acme {`, while the stayer's wrap belongs to WP-194 (M4-M1b).
-    // This test is explicitly `xfail` waiting on WP-194: `expected_post` is the true
-    // wrapped C++20 post-image (so an unwrapped post-image placing a stayer in `acme`
-    // is NEVER asserted as "verified"), while still asserting M4-M1a's own half
-    // (kills mutation N1: "The header of a mixed block left unrenamed").
+    // SF5 until WP-252: M3's rename half renamed a mixed block's header to `acme` with the
+    // stayer unwrapped (the stayer's wrap belongs to WP-194), a post-image placing
+    // `legacy::stayer()` in `acme`; this test pinned it `xfail`. From WP-252 (design 195-Ka
+    // §2.2, rule H-F) production folds `Unwired`, where no stayer is covered: the `Mixed`
+    // root refuses `stay_not_honoured` at its extent, pinning its subtree movers, and the
+    // map renames nothing. The rename half is reachable again only under `Wired` (K6a).
     let res = run_inline_case(
         "mixed-header-renamed",
         rule(),
@@ -360,26 +362,38 @@ fn move_mixed_block_header_renamed() {
             "a.cpp",
             "namespace legacy {\nint stayer() { return 1; }\nint mover() { return 2; }\n}\n",
         )],
-        &[(
-            "a.cpp",
-            "namespace legacy {\nint stayer() { return 1; }\n}\nnamespace acme {\nint mover() { return 2; }\n}\n",
-        )],
-        "verified",
         &[],
+        "refused",
+        &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::mover()"],
         None,
     )
     .unwrap();
-    // Waiting (xfail) on WP-194 wraps: full post-image must not yet pass!
-    assert!(!res.passed, "expected xfail waiting on WP-194 wraps, but passed unexpectedly");
+    assert!(res.passed, "{}", res.summary());
     let set = res.edit_set.as_ref().unwrap();
-    assert_eq!(set.edits.len(), 1);
-    assert_eq!(set.edits[0].pieces, vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]);
-    let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
-    assert!(actual_a.starts_with("namespace acme {\n"), "mixed header must be renamed: {actual_a}");
-    // Claim's subject must be strictly the mover (never the stayer!).
-    assert_eq!(set.edits[0].subjects.len(), 1);
-    assert_eq!(set.subjects.len(), 1);
-    assert_eq!(set.subjects[0].display, "legacy::mover()");
+    assert_eq!(set.state, SetState::Refused);
+    let site_refusals: Vec<_> =
+        set.refusals.iter().filter(|r| r.cause == Cause::SiteRefused).collect();
+    assert_eq!(site_refusals.len(), 1, "{:?}", set.refusals);
+    assert_eq!(site_refusals[0].reason, Reason::StayNotHonoured);
+    assert_eq!(set.pins.len(), 1);
+    assert_eq!(set.pins[0].reasons, vec![Reason::StayNotHonoured]);
+    assert!(
+        set.edits
+            .iter()
+            .all(|e| e.pieces.iter().all(
+                |p| !matches!(p, Piece::Identifier { text, .. } if text.as_slice() == b"acme")
+            )),
+        "a refused root is never renamed: {:?}",
+        set.edits
+    );
+    // Pins are the movers only, never the stayer (kills N5).
+    assert_eq!(set.pins.len(), 1);
+    let pin_names: BTreeSet<&str> = set.pins[0]
+        .pins
+        .iter()
+        .map(|k| set.subjects.iter().find(|s| s.id == *k).unwrap().display.as_str())
+        .collect();
+    assert_eq!(pin_names, BTreeSet::from(["legacy::mover()"]));
 }
 
 #[test]
@@ -532,7 +546,12 @@ fn move_readonly_macro_block_name_pins_movers() {
         ],
         &[],
         "refused",
-        &["refuse(macro_body) a.cpp:2:1 pin legacy::m1(), legacy::m2()"],
+        // WP-252 (rule H-F, `Unwired`): the `Mixed` root also refuses `stay_not_honoured`,
+        // with the same pins (its subtree movers).
+        &[
+            "refuse(macro_body) a.cpp:2:1 pin legacy::m1(), legacy::m2()",
+            "refuse(stay_not_honoured) a.cpp:2:1 pin legacy::m1(), legacy::m2()",
+        ],
         None,
     )
     .unwrap();
@@ -541,9 +560,11 @@ fn move_readonly_macro_block_name_pins_movers() {
     assert_eq!(set.state, SetState::Refused);
     let site_refusals: Vec<_> =
         set.refusals.iter().filter(|r| r.cause == Cause::SiteRefused).collect();
+    // One refusal per site (the first reason); the site's pin entry says both (WP-252).
     assert_eq!(site_refusals.len(), 1);
     assert_eq!(site_refusals[0].reason, Reason::MacroBody);
     assert_eq!(set.pins.len(), 1);
+    assert_eq!(set.pins[0].reasons, vec![Reason::MacroBody, Reason::StayNotHonoured]);
     assert_eq!(set.pins[0].pins.len(), 2, "must pin exactly the 2 movers, never the stayer");
     let pin_names: BTreeSet<&str> = set.pins[0]
         .pins
@@ -573,7 +594,11 @@ fn move_crossing_block_name_refused_and_pins_movers() {
         // outside `opening_inline`'s whitelist); package K1 refused `crossing` again.
         // From package K3 the fold refuses first, `macro_body` (`kiln/token-uses`):
         // the name is a macro argument or the braces an owned macro's, same pins.
-        &["refuse(macro_body) a.cpp:2:1 pin legacy::sub::mover()"],
+        // WP-252 (rule H-F, `Unwired`): beside it, `stay_not_honoured`, same pins.
+        &[
+            "refuse(macro_body) a.cpp:2:1 pin legacy::sub::mover()",
+            "refuse(stay_not_honoured) a.cpp:2:1 pin legacy::sub::mover()",
+        ],
         None,
     )
     .unwrap();
@@ -685,7 +710,7 @@ fn move_basis_lookups_recorded_as_consulted() {
     let mem_files = TestFiles(BTreeMap::from([(abs_a.clone(), src.as_bytes().to_vec())]));
 
     let policy_s = Policy::parse("stay legacy::s()").unwrap();
-    let mut opts0 = FoldOptions::new(rule(), ownership.clone(), Derived::Unwired);
+    let mut opts0 = FoldOptions::new(rule(), ownership.clone(), Wraps::Unwired, Derived::Unwired);
     opts0.policy = policy_s.clone();
     let basis0 = fold(&r0_shards, &store, &mem_files, &mut opts0).unwrap();
 
@@ -731,7 +756,7 @@ fn move_basis_lookups_recorded_as_consulted() {
     );
 
     // Pinning `m` changes basis0 -> basis1; `observers_to_remap` MUST schedule `obs` for remapping!
-    let mut opts1 = FoldOptions::new(rule(), ownership.clone(), Derived::Unwired);
+    let mut opts1 = FoldOptions::new(rule(), ownership.clone(), Wraps::Unwired, Derived::Unwired);
     opts1.policy = policy_s;
     opts1.pins = vec![key_m];
     let basis1 = fold(&r0_shards, &store, &mem_files, &mut opts1).unwrap();
@@ -1268,7 +1293,12 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
         &[("dep/n.h", dep_n), ("h.h", h_p18), ("a.cpp", "#include \"h.h\"\n")],
         &[],
         "refused",
-        &["refuse(macro_body) h.h:3:1 pin legacy::m()"],
+        // WP-252 (rule H-F, `Unwired`): the `Mixed` root also refuses `stay_not_honoured`,
+        // pinning its subtree movers across both views (the same `m()`).
+        &[
+            "refuse(macro_body) h.h:3:1 pin legacy::m()",
+            "refuse(stay_not_honoured) h.h:3:1 pin legacy::m()",
+        ],
         Some(obs_p18),
     )
     .unwrap();
@@ -1440,7 +1470,12 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
         &[("dep/n.h", dep_n), ("h.h", h_c2), ("a.cpp", "#include \"h.h\"\n")],
         &[],
         "refused",
-        &["refuse(macro_body) h.h:3:1 pin legacy::m2()"],
+        // WP-252 H-F: `m1` stays, `m2` moves (across the views): the `Mixed` root also
+        // refuses `stay_not_honoured`, same pins.
+        &[
+            "refuse(macro_body) h.h:3:1 pin legacy::m2()",
+            "refuse(stay_not_honoured) h.h:3:1 pin legacy::m2()",
+        ],
         Some(obs_p18),
     )
     .unwrap();

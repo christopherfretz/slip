@@ -3677,9 +3677,11 @@ impl PinsPart {
 pub enum BlockDisposition {
     /// M1: no stayer in any observer -> rename the opening in place.
     AllMovers = 1,
-    /// M2: every member stays in every observer and no skipped group -> untouched.
+    /// M2: every parsed member stays in every observer -> untouched. A skipped
+    /// group decides no disposition (WP-252 D-skip, design 195-Ka §2.3).
     AllStayers = 2,
-    /// M3: mixed (or all stayers with a member-level skipped group) -> rename and wrap runs.
+    /// M3: parsed stayers and movers -> rename and wrap runs (with wraps `Wired`), or
+    /// the root refuses `stay_not_honoured` (rule H-F; always with `Unwired`).
     Mixed = 3,
 }
 
@@ -3740,6 +3742,13 @@ pub enum BlockRefusalKind {
     ToAmbiguous = 5,
     // 6 is reserved (`content_key_split`, WP-232 fix rounds 1 and 2): a content-key
     // collision is a fold error now (design 232r §5.5), never a refusal. Not reused.
+    /// Rule H-F (design 195-Ka §2.2, WP-252): a root opening the plan would rename
+    /// holds, in its subtree, a stayer that no stayer run covers (with wraps
+    /// `Unwired`, every stayer: every `Mixed` root). Recorded at the root's extent,
+    /// pinning the root's subtree movers across every view; no block of the subtree
+    /// has runs. Staying the pins makes the root `AllStayers`
+    /// (`spec/migrate.md` §4.4, `stay_not_honoured`).
+    StayNotHonoured = 7,
 }
 
 impl BlockRefusalKind {
@@ -3754,6 +3763,7 @@ impl BlockRefusalKind {
             3 => Some(BlockRefusalKind::UnkeyedUnit),
             4 => Some(BlockRefusalKind::NestedOpening),
             5 => Some(BlockRefusalKind::ToAmbiguous),
+            7 => Some(BlockRefusalKind::StayNotHonoured),
             _ => None,
         }
     }
@@ -3765,6 +3775,7 @@ impl BlockRefusalKind {
             BlockRefusalKind::UnkeyedUnit => "unkeyed_unit",
             BlockRefusalKind::NestedOpening => "nested_opening",
             BlockRefusalKind::ToAmbiguous => "to_ambiguous",
+            BlockRefusalKind::StayNotHonoured => "stay_not_honoured",
         }
     }
 }
@@ -3791,6 +3802,8 @@ pub struct BlockDecision {
     pub close_offset: u64,
     pub disposition: BlockDisposition,
     /// Empty for `AllMovers` and `AllStayers`; maximal stayer runs for `Mixed`.
+    /// Empty too for every block under a root refused `stay_not_honoured`, which is
+    /// every `Mixed` root when the fold runs with wraps `Unwired` (WP-252).
     pub runs: Vec<StayerRun>,
     /// Block-level and member-level refusals (`include_split`, `macro_body`),
     /// strictly ascending by `(lo, hi, kind)`.

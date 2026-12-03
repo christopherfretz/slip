@@ -34,7 +34,7 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, Shard};
 use slip_reduce::Shards;
-use slip_reduce::fold::{Derived, FoldContext, FoldOptions, FoldRule, fold};
+use slip_reduce::fold::{Derived, FoldContext, FoldOptions, FoldRule, Wraps, fold};
 use slip_reduce::survey::{SurveyCollector, SurveyHandle, build_report, collect_census};
 use slip_refactor::relocate::{ObserverFacts, extract_facts, publish_facts};
 
@@ -522,7 +522,8 @@ fn raw_fact_invariance_all_13_survey_kinds() {
     // Fold with 3 genuinely different policies -> 3 distinct stay sets over identical raw facts.
     let fold_with = |fx: &SurveyFixture, pol: &str| {
         let h = SurveyHandle::new();
-        let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Derived::Unwired);
+        let mut opts =
+            FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired, Derived::Unwired);
         opts.policy = Policy::parse(pol).unwrap();
         opts.rules.push(Box::new(SurveyCollector::new(h)));
         fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap().stay_set.entries
@@ -684,7 +685,7 @@ int g() {
     assert_eq!(census.max_directive_table_passes, 1);
 
     let handle = SurveyHandle::new();
-    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Derived::Unwired);
+    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired, Derived::Unwired);
     opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
     let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap();
     let snap = handle.take().unwrap();
@@ -1970,7 +1971,8 @@ fn survey_section_9_lists_unknown_operator_rows() {
 
         let census = collect_census(&fx.shards, None).unwrap();
         let handle = SurveyHandle::new();
-        let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Derived::Unwired);
+        let mut opts =
+            FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired, Derived::Unwired);
         opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
         let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap();
         let snap = handle.take().unwrap();
@@ -2084,7 +2086,7 @@ fn survey_section_9_s4_adl_plus_other_reason_not_listed() {
     let mask_key = key_of_entity(&fx, 0, "a.cpp", "legacy::PinnedMask");
     let census = collect_census(&fx.shards, None).unwrap();
     let handle = SurveyHandle::new();
-    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Derived::Unwired);
+    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired, Derived::Unwired);
     opts.rules.push(Box::new(AlsoStay(mask_key, StayReason::S5Collision)));
     opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
     let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap();
@@ -2120,7 +2122,7 @@ fn survey_section_9_mover_and_s4_adl_only_distinguished() {
     let fx = SurveyFixture::build("wp234-r3-mover-vs-held", files, &[("a.cpp", &[])], false);
     let census = collect_census(&fx.shards, None).unwrap();
     let handle = SurveyHandle::new();
-    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Derived::Unwired);
+    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired, Derived::Unwired);
     opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
     let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap();
     let snap = handle.take().unwrap();
@@ -2659,7 +2661,8 @@ fn survey_reports_provisional_collision_behind_round0_refusal() {
             SurveyFixture::build(&format!("review243-sf2-{tag}"), files, &[("m.cpp", &[])], false);
         let census = collect_census(&fx.shards, None).unwrap();
         let handle = SurveyHandle::new();
-        let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Derived::Unwired);
+        let mut opts =
+            FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired, Derived::Unwired);
         opts.policy = Policy::parse("stay legacy::S\nstay legacy::P\n").unwrap();
         opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
         let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts)
@@ -2671,7 +2674,16 @@ fn survey_reports_provisional_collision_behind_round0_refusal() {
             .flat_map(|b| &b.refusals)
             .map(|r| r.kind)
             .collect();
-        assert_eq!(kinds, [slip_model::migrate::BlockRefusalKind::MacroBody], "{tag}: round 0");
+        // WP-252 H-F: the `Mixed` macro-written root (`P` stays, `Q` moves) also
+        // refuses `stay_not_honoured` at its extent, before the invocation.
+        assert_eq!(
+            kinds,
+            [
+                slip_model::migrate::BlockRefusalKind::StayNotHonoured,
+                slip_model::migrate::BlockRefusalKind::MacroBody
+            ],
+            "{tag}: round 0"
+        );
         let snap = handle.take().unwrap();
         let root = fx.tree.root().to_string_lossy().into_owned();
         let report = build_report(&out, &snap, census, &[], Some(root.as_bytes()));
@@ -2730,7 +2742,7 @@ fn survey_provisional_collision_note_names_first_five() {
     let fx = SurveyFixture::build("review243-sf2-bound", files, &[("m.cpp", &[])], false);
     let census = collect_census(&fx.shards, None).unwrap();
     let handle = SurveyHandle::new();
-    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Derived::Unwired);
+    let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired, Derived::Unwired);
     opts.policy = Policy::parse("stay legacy::S\nstay legacy::P\n").unwrap();
     opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
     let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap();

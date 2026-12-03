@@ -27,7 +27,7 @@ use slip_model::hash::content_digest;
 use slip_model::migrate::{MigrateRule, Policy};
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
-use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, fold};
+use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
 use slip_reduce::survey::{SurveyCollector, SurveyHandle, build_report, collect_census};
 
 use crate::args::{MigrateSurveyArgs, PlanSource, SurveyFormat};
@@ -116,7 +116,8 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
 
     // Fold raw facts (`1..=6`, `16..=28`, `32`, `33`) into `basis.0`.
     let handle = SurveyHandle::new();
-    let mut fold_opts = FoldOptions::new(rule.clone(), ownership.clone(), Derived::Unwired);
+    let mut fold_opts =
+        FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Unwired, Derived::Unwired);
     fold_opts.unlisted_readonly = a.unlisted_readonly;
     fold_opts.policy = policy;
     fold_opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));

@@ -182,6 +182,12 @@ pub enum Reason {
     InlineUnknown = 29,
     // 30 is reserved (`content_key_split`, WP-232 fix rounds 1 and 2): a content-key
     // collision is a fold error now (design 232r §5.5). Not reused.
+    /// A root opening the plan would rename holds a stayer that no stayer run
+    /// covers, so the rename would move what must stay (rule H-F, design 195-Ka
+    /// §2.2; `migrate.md` §4.4). The fold's `BlockRefusalKind::StayNotHonoured`,
+    /// pinning the root's subtree movers. Added by WP-252 (31: design 195-Ka
+    /// named 30, which is reserved).
+    StayNotHonoured = 31,
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.
