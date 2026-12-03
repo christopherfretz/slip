@@ -5,21 +5,24 @@
 //! that matches in the order L, X, O, A, T, D, N; the role match has no default
 //! arm, and a row that fits no class is an error that stops the work.
 //!
-//! **RQ-3** (replaced by design 253r §2.6). P0 reads placements (π); the
-//! declarations on Kiln's recorded route of each walked component (the found
-//! declaration, a using-shadow, a namespace alias; a using-directive only as
-//! Kiln's `using_directive` link, which on today's pin makes the component
-//! `unseen`); and the written form of an alias's target. It computes no lookup
-//! set, decides for no declaration off the recorded route whether it is visible
-//! or hides another, and reads no overload.
+//! **RQ-3** (replaced by design 253r §2.6; RQ-19, 253r2 §2.3). P0 reads
+//! placements (π); the declarations on the routes Kiln records whole for each
+//! walked component (a route set's found declaration and `qual_steps`, or the
+//! first-path record's directives; a using-shadow, a namespace alias); and the
+//! written form of an alias's or directive's target. Kiln's `using_directive`
+//! link is the innermost directive only: it cross-checks the first-path record
+//! (guards G1, G2), never a path. P0 computes no lookup set, decides for no
+//! declaration off a recorded route whether it is visible or hides another,
+//! and reads no overload.
 //!
 //! **RQ-4.** A side is taken from the found declaration, not from its entity.
 //!
 //! **RQ-14** (design 195-Ka §3.1, amended by 253r §2.6). A written name is one
 //! qualifier chain of Kiln's rows (leader to terminal, `qualifier` entry links),
 //! and its anchor is the first component, from the leader, whose found
-//! declarations are neither all namespaces nor all namespace aliases (an alias
-//! is a step, not an anchor). A row before the anchor proposes nothing
+//! declarations are not all namespaces or namespace aliases (an alias is a
+//! step, not an anchor; since Kiln K-g one lookup may retain a namespace and an
+//! alias of it, one step with two routes). A row before the anchor proposes nothing
 //! (`Proposal::Prefix`): a namespace has openings on both sides, so it is never
 //! asked for a side. A row after the anchor is found in the anchor's scope and
 //! proposes nothing either (`Proposal::Tail`). Only the anchor has a claim site.
@@ -2317,6 +2320,67 @@ mod tests {
         for (link, holder) in [(S, S), (M, M), (Out, M), (Out, S)] {
             let o = oe(&[vec![vec![Udir(link), Enter(Out), Need(Out)]]], h(holder));
             assert_eq!((o.proposal, o.died_at_directive), (Proposal::Keep, None));
+        }
+    }
+
+    /// Design 253r2 §2.2, §2.3 (mutant M11's walk half): every route of the
+    /// anchor must hold; one route that dies at its directive kills the walk
+    /// whichever order the routes come in (the parsed shape has no fold
+    /// basis: `rq_walk_every_selected_route_is_read`).
+    #[test]
+    fn rq_walk_anchor_every_route_must_hold() {
+        use Event::{Enter, Need, Udir};
+        use Side::{M, Out, S};
+        let holds = vec![Udir(S), Enter(Out), Need(Out)];
+        let dies = vec![Udir(M), Enter(Out), Need(Out)];
+        for routes in [vec![holds.clone(), dies.clone()], vec![dies, holds]] {
+            let o = oe(&[routes], Start::Holder(Some(S)));
+            assert_eq!(o.proposal, Proposal::Spell { side: Out, view: DeclId::new(70) });
+        }
+    }
+
+    /// Design 253r proofs `p8`, `p9` (hand-built: no fold basis lets the
+    /// holder and the directive part, the S4 hold ties them; parsed,
+    /// `rq_route_unqualified_udir_held_caller_keeps`): unqualified `f(1)`
+    /// found outside the root through one directive under the root. `p8`: the
+    /// holder moves, the directive stays; `p9`: the mirror. Each walk dies at
+    /// the directive: the direct spelling `spell_out x`.
+    #[test]
+    fn rq_route_unqualified_udir_stays_holder_moves() {
+        use Event::{Enter, Need, Udir};
+        use Side::{M, Out, S};
+        let o = oe(&[vec![vec![Udir(S), Enter(Out), Need(Out)]]], Start::Holder(Some(M)));
+        assert_eq!(o.proposal, Proposal::Spell { side: Out, view: DeclId::new(70) });
+        assert_eq!((o.unseen, o.died_at_directive), (None, Some(0)));
+    }
+
+    /// See `rq_route_unqualified_udir_stays_holder_moves` (`p9`).
+    #[test]
+    fn rq_route_unqualified_udir_moves_holder_stays() {
+        use Event::{Enter, Need, Udir};
+        use Side::{M, Out, S};
+        let o = oe(&[vec![vec![Udir(M), Enter(Out), Need(Out)]]], Start::Holder(Some(S)));
+        assert_eq!(o.proposal, Proposal::Spell { side: Out, view: DeclId::new(70) });
+        assert_eq!((o.unseen, o.died_at_directive), (None, Some(0)));
+    }
+
+    /// Design 253r §6, 253r2 §2.3 (W8): a component whose route set Kiln marks
+    /// incomplete is `unseen` (`route_incomplete`), never `keep`, wherever it
+    /// stands in the name and whatever the rest of the walk would say.
+    #[test]
+    fn rq_route_incomplete_is_unseen() {
+        use Event::{Need, Root, Unseen};
+        use Side::{M, S};
+        assert_eq!(route_set_unseen(true, false), Some(Cause::RouteIncomplete));
+        let gap = vec![vec![Unseen(Cause::RouteIncomplete)]];
+        for comps in [
+            vec![gap.clone()],
+            vec![vec![vec![Root]], gap.clone()],
+            vec![gap.clone(), vec![vec![Need(S)]]],
+        ] {
+            let o = oe(&comps, Start::Holder(Some(M)));
+            assert_eq!(o.proposal, Proposal::Unseen, "{comps:?}");
+            assert_eq!(o.unseen, Some(Cause::RouteIncomplete), "{comps:?}");
         }
     }
 
