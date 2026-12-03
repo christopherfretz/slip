@@ -114,7 +114,7 @@ pub(super) fn collect(
         let kind = node.kind();
 
         // Track scopes enclosing declarations in owned files (just `(FileId, ctx)` — zero alloc!).
-        if let Some((fid, class)) = file_cache.loc_class(sm, node.loc()) {
+        if let Some((fid, class)) = file_cache.expansion_class(sm, node.loc()) {
             if class == FileClass::Owned {
                 owned_decl_ctxs.push((fid, node.ctx()));
             } else if class == FileClass::Rebuilt
@@ -145,7 +145,7 @@ pub(super) fn collect(
             }
             if let Some(ctx) = immediate_namespace(ast, node.ctx()) {
                 let parent_primary = ast.primary_context(ctx);
-                if let Some((file, _)) = file_cache.loc_file(sm, node.loc()) {
+                if let Some((file, _)) = file_cache.expansion_file(sm, node.loc()) {
                     udir_edges.entry(parent_primary).or_default().push((target_primary, file));
                 }
             }
@@ -188,7 +188,7 @@ pub(super) fn collect(
                 | DeclKind::Export
         ) && !matches!(ast.templ_link(d).get(), Some((TemplLinkKind::Pattern, _)))
             && ns_cache.under_from(ast, d)
-            && let Some((file, _)) = file_cache.loc_file(sm, node.loc())
+            && let Some((file, _)) = file_cache.expansion_file(sm, node.loc())
         {
             let is_hidden_friend = node.misc().friend() == FriendKind::Undeclared
                 && ast.decls.lexical_ctx(d).is_some_and(|c| ast.decls.record(c).is_some());
@@ -253,7 +253,7 @@ pub(super) fn collect(
                     .unwrap_or_else(|| ns_cache.path_with_anon(ast, child_p));
                 if !to_path.is_empty()
                     && to_path != from_path
-                    && let Some((file, _)) = file_cache.loc_file(sm, ast.decls.get(child).loc())
+                    && let Some((file, _)) = file_cache.expansion_file(sm, ast.decls.get(child).loc())
                 {
                     names_by_file
                         .entry(file)
@@ -301,7 +301,7 @@ pub(super) fn collect(
                 continue;
             }
             let Some(ident) = decl_ident_bytes(ast, d) else { continue };
-            let Some((file, _)) = file_cache.loc_file(sm, node.loc()) else { continue };
+            let Some((file, _)) = file_cache.expansion_file(sm, node.loc()) else { continue };
             let ns_path = ns_cache
                 .canonical_path(ast, parent_primary)
                 .unwrap_or_else(|| ns_cache.path_with_anon(ast, parent_primary));
@@ -325,7 +325,7 @@ pub(super) fn collect(
     // - `ReadOnlyRefsFact` (Deliverable 2: read-only file references to keys under `--from`),
     // - `GeneratedFact` (rebuilt file references to keys under `--from` & root qualifiers).
     for r in all_refs {
-        let Some((fid, class)) = file_cache.loc_class(sm, r.name.lo) else { continue };
+        let Some((fid, class)) = file_cache.expansion_class(sm, r.name.lo) else { continue };
 
         // Deliverable 2: ReadOnlyRefsFact (raw keys under `--from` referenced by a read-only file).
         if class == FileClass::ReadOnly {
@@ -442,7 +442,7 @@ pub(super) fn collect(
         if dep.entity.is_some() || matches!(dep.role, Role::Operator | Role::UdSuffix) {
             continue;
         }
-        let Some((fid, class)) = file_cache.loc_class(sm, dep.range.lo) else { continue };
+        let Some((fid, class)) = file_cache.expansion_class(sm, dep.range.lo) else { continue };
         if class == FileClass::ReadOnly {
             continue;
         }
@@ -474,7 +474,7 @@ pub(super) fn collect(
         if e.entity.is_some() {
             continue;
         }
-        let Some((fid, class)) = file_cache.loc_class(sm, e.range.lo) else { continue };
+        let Some((fid, class)) = file_cache.expansion_class(sm, e.range.lo) else { continue };
         if class == FileClass::Rebuilt {
             if let Holder::Unit(ref_unit) = unit_holding(ast, keys, &mut params, raw_ent)
                 && ns_cache.under_from(ast, ref_unit)

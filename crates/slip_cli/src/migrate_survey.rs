@@ -97,6 +97,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
         tool_slip: tool.slip.clone(),
         tool_kiln: tool.kiln.clone(),
         fact_epoch: FACT_EXTRACTOR_EPOCH,
+        tool_digest: running_tool_digest(),
     };
 
     let can_reuse = can_reuse_round0(&store, &plan_id, &selected, &rule, &meta);
@@ -235,6 +236,20 @@ fn selected_indices(plan: &Plan, run: &crate::args::RunArgs, err: &mut dyn Write
 // ---------------------------------------------------------------------------
 // Round-0 shard reuse across policy-only changes
 
+/// The content digest of the running `slip` executable (design 254r §4, class D): the
+/// durable cache key of round 0's `FactBlob`s. A `FactBlob` depends on nearly the whole
+/// binary (Kiln, `slip_kiln`, `slip_digest`, `slip_model`, `slip_refactor`), so the key is
+/// the binary, not a source list. `None` when the binary cannot be read (replaced or
+/// deleted while running): then nothing is reused.
+fn running_tool_digest() -> Option<Digest> {
+    let exe = std::env::current_exe().ok()?;
+    let bytes = fs::read(exe).ok()?;
+    Some(content_digest(&bytes))
+}
+
+/// The record of a round-0 map in `<store>/survey.<plan>.meta`. `tool_digest` is the
+/// cache key (§4 of design 254r); `slip=`, `kiln=` and `fact_epoch=` stay for the reader
+/// of the file, and every field is required to reuse.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SurveyMeta {
     plan_id: Digest,
@@ -244,11 +259,14 @@ struct SurveyMeta {
     tool_slip: String,
     tool_kiln: String,
     fact_epoch: u32,
+    /// [`running_tool_digest`]; written only when known, and a meta without it never
+    /// matches (no reuse).
+    tool_digest: Option<Digest>,
 }
 
 impl SurveyMeta {
     fn encode(&self) -> String {
-        format!(
+        let mut text = format!(
             "plan={}\nfiles={}\nfrom={}\nto={}\nslip={}\nkiln={}\nfact_epoch={}\n",
             self.plan_id,
             self.files_id,
@@ -257,7 +275,11 @@ impl SurveyMeta {
             self.tool_slip,
             self.tool_kiln,
             self.fact_epoch
-        )
+        );
+        if let Some(d) = &self.tool_digest {
+            text.push_str(&format!("tool_digest={d}\n"));
+        }
+        text
     }
 
     fn decode(text: &str) -> Option<Self> {
@@ -274,6 +296,10 @@ impl SurveyMeta {
             tool_slip: (*map.get("slip")?).to_owned(),
             tool_kiln: (*map.get("kiln")?).to_owned(),
             fact_epoch: map.get("fact_epoch")?.parse::<u32>().ok()?,
+            tool_digest: match map.get("tool_digest") {
+                Some(hex) => Some(Digest::from_hex(hex)?),
+                None => None,
+            },
         })
     }
 
@@ -294,6 +320,11 @@ fn can_reuse_round0(
     rule: &MigrateRule,
     expected: &SurveyMeta,
 ) -> bool {
+    // Design 254r §4: no binary digest, no reuse (and a recorded meta without one never
+    // equals an expected meta with one).
+    if expected.tool_digest.is_none() {
+        return false;
+    }
     let meta_path = store.root().join(SurveyMeta::file_name(plan_id));
     let Ok(meta_text) = fs::read_to_string(&meta_path) else {
         return false;
@@ -496,5 +527,71 @@ fn walk_owned_dir(
                 out.insert(bytes.to_vec());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn meta(tool_digest: Option<Digest>) -> SurveyMeta {
+        SurveyMeta {
+            plan_id: content_digest(b"plan"),
+            files_id: content_digest(b"files"),
+            from: "legacy".to_owned(),
+            to: "modern".to_owned(),
+            tool_slip: "0.0.0".to_owned(),
+            tool_kiln: "kiln".to_owned(),
+            fact_epoch: FACT_EXTRACTOR_EPOCH,
+            tool_digest,
+        }
+    }
+
+    /// Design 254r §7.4: `SurveyMeta` round-trips `tool_digest`, writes the line, and a
+    /// meta without it decodes to `None`, which never equals a meta with one.
+    #[test]
+    fn survey_meta_round_trips_tool_digest() {
+        let m = meta(Some(content_digest(b"slip binary")));
+        let text = m.encode();
+        assert!(text.contains(&format!("tool_digest={}\n", content_digest(b"slip binary"))));
+        assert_eq!(SurveyMeta::decode(&text), Some(m.clone()));
+        let without = meta(None);
+        assert!(!without.encode().contains("tool_digest"));
+        assert_eq!(SurveyMeta::decode(&without.encode()), Some(without.clone()));
+        assert_ne!(without, m);
+        // A malformed digest is no meta (no reuse).
+        assert_eq!(SurveyMeta::decode(&format!("{}tool_digest=zz\n", without.encode())), None);
+    }
+
+    /// Design 254r §4: the running binary has a digest here, and it is stable.
+    #[test]
+    fn running_tool_digest_is_the_binary() {
+        let d = running_tool_digest().expect("the test binary is readable");
+        let exe = fs::read(std::env::current_exe().unwrap()).unwrap();
+        assert_eq!(d, content_digest(&exe));
+    }
+
+    /// Design 254r §4 (unreadable binary): an expected meta without a digest reuses
+    /// nothing, even against an identical recorded meta.
+    #[test]
+    fn survey_reuse_needs_a_tool_digest() {
+        let root = std::env::var_os("SLIP_TEST_ROOT").map_or_else(
+            || PathBuf::from(env!("CARGO_TARGET_DIR")).join("test-root"),
+            PathBuf::from,
+        );
+        let dir = root.join(format!("wp254-survey-meta-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir, Access::Exclusive).unwrap();
+        let m = meta(None);
+        write_survey_meta(&store, &m).unwrap();
+        let rule = MigrateRule::parse("legacy", "modern").unwrap();
+        assert!(!can_reuse_round0(&store, &m.plan_id, &[], &rule, &m));
+        // Control: with a digest on both sides and no observers, the meta alone decides.
+        let m = meta(Some(content_digest(b"slip binary")));
+        write_survey_meta(&store, &m).unwrap();
+        assert!(can_reuse_round0(&store, &m.plan_id, &[], &rule, &m));
+        drop(store);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

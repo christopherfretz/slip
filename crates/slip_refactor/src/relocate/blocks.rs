@@ -498,6 +498,9 @@ pub fn plan_blocks<L: BasisPartLoader>(
         .then(|| ReadOnlyFiles::new(Some(ownership), sm, subject_path));
     let rebuilt_input = slip_digest::Input { ast, sm, subject_path, inclusions: unit.inclusions() };
     let mut rebuilt_keys: Option<Keys<'_>> = None;
+    // Design 254r §1.2 (P2): whether a root opening's binding (its name tokens) can be
+    // rewritten is read from their spelling, never from the opening's expansion file.
+    let mut bindings = super::ownership::Bindings::new(unit.pp_record());
 
     for d in ast.decls.ids() {
         if ast.decls.get(d).kind() != DeclKind::Namespace || is_synthetic_or_invalid(ast, d) {
@@ -524,13 +527,19 @@ pub fn plan_blocks<L: BasisPartLoader>(
         let Some((open_file, open_offset)) = opening_start(sm, ext.full) else {
             continue;
         };
+        // OWN-G3 / H-M (`docs/design/notes/195ka-h-at-fold-names-macros.md` §2.4, §5;
+        // design 254r §1.2, §1.4): a root opening whose name token is spelled in a
+        // rebuilt file (a file token there, or a token of a macro defined there, wherever
+        // it is expanded) is a rebuilt root: Slip does not edit it (its placement side is
+        // S), so any owned member unit inside it that the stay set marks as moving
+        // (σ = M) violates H and fails the map closed. An opening written in a rebuilt
+        // file whose name token is not (a name from an owned macro, say) is not edited
+        // either: the same check holds it.
+        let binding = bindings.of_opening(ast, sm, d, &mut ns_cache, &mut file_cache);
+        let rebuilt_root = binding == super::ownership::Binding::Rebuilt;
         match file_cache.class(open_file) {
-            FileClass::Owned => {}
-            FileClass::Rebuilt => {
-                // OWN-G3 / H-M (`docs/design/notes/195ka-h-at-fold-names-macros.md` §2.4, §5):
-                // a rebuilt root opening is not edited by Slip (its placement side is S), so
-                // any owned member unit inside it that the stay set marks as moving (σ = M)
-                // violates H and fails the map closed.
+            FileClass::Owned if !rebuilt_root => {}
+            FileClass::Owned | FileClass::Rebuilt => {
                 let Some(file_path) = file_cache.path(open_file).map(<[u8]>::to_vec) else {
                     continue;
                 };

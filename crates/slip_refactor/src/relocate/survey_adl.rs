@@ -105,7 +105,7 @@ fn collect_signatures(
         if !is_hidden_friend && !is_namespace_member(ast, d) {
             continue;
         }
-        let Some((file, class)) = file_cache.loc_file(sm, node.loc()) else { continue };
+        let Some((file, class)) = file_cache.expansion_file(sm, node.loc()) else { continue };
         if class == FileClass::ReadOnly {
             continue;
         }
@@ -279,7 +279,7 @@ fn collect_adl_refs_and_ops(
                 r.adl.as_ref().is_some_and(|set| assoc_set_touches_from(ast, set, ns_cache));
             let missing_adl_non_ro = r.adl.is_none()
                 && file_cache
-                    .loc_class(sm, r.name.lo)
+                    .expansion_class(sm, r.name.lo)
                     .is_some_and(|(_, c)| c != FileClass::ReadOnly);
             if callee_under_from || shadow_under_from || kiln_adl_touches || missing_adl_non_ro {
                 candidate_locs.insert(r.name.lo);
@@ -297,7 +297,7 @@ fn collect_adl_refs_and_ops(
         if !callee_under_from && !assoc_under_from {
             continue;
         }
-        let Some((file, _)) = file_cache.loc_file(sm, r.name.lo) else { continue };
+        let Some((file, _)) = file_cache.expansion_file(sm, r.name.lo) else { continue };
         let (assoc_entities, assoc_namespaces, _) = match &r.adl {
             Some(set) => encode_assoc_set(ast, sm, set, rule, keys, params, ns_cache, file_cache),
             None => (Vec::new(), Vec::new(), false),
@@ -449,7 +449,7 @@ fn record_operator_use(
     if !callee_under_from && !shadow_under_from && !assoc_touches {
         return;
     }
-    let Some((file, _)) = file_cache.loc_file(sm, r.name.lo) else { return };
+    let Some((file, _)) = file_cache.expansion_file(sm, r.name.lo) else { return };
     let Some(callee_ent) = unit_holding_decl(ast, keys, params, decl) else { return };
     let Some(callee_key) = unit_key(ast, sm, keys, file_cache, callee_ent) else { return };
     let mut callee_name = slip_digest::display_name(ast, callee_ent);
@@ -578,11 +578,11 @@ fn collect_adl_specs(
         });
         let missing_op_adl = is_op_role
             && kset_opt.is_none()
-            && file_cache.loc_class(sm, e.range.lo).is_some_and(|(_, c)| c != FileClass::ReadOnly);
+            && file_cache.expansion_class(sm, e.range.lo).is_some_and(|(_, c)| c != FileClass::ReadOnly);
         if !callee_under_from && !assoc_under_from && !missing_op_adl {
             continue;
         }
-        let Some((file, _)) = file_cache.loc_file(sm, e.range.lo) else { continue };
+        let Some((file, _)) = file_cache.expansion_file(sm, e.range.lo) else { continue };
         let Some(callee_ent) = unit_holding_decl(ast, keys, params, raw_callee) else { continue };
         let Some(callee_key) = unit_key(ast, sm, keys, file_cache, callee_ent) else {
             continue;

@@ -760,85 +760,91 @@ fn own_g_longest_entry_readonly_inside_rebuilt() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// WP-254 FR1 (WA1): a `survey-store` written at an older `fact_epoch` (or without
-/// `fact_epoch`, as before WP-254, where bit 5 `rebuilt_opening` is clear and a rebuilt
-/// root opening was mis-recorded as `dependency = true`) MUST NOT be reused by
-/// `can_reuse_round0`; running `slip migrate survey` must re-map and report `S1g == 2`,
-/// `S1 == 0`.
-#[test]
-#[allow(clippy::too_many_lines, reason = "end-to-end WA1 stale-store poison and remap test")]
-fn own_g_survey_store_from_older_fact_epoch_is_remapped() {
-    let root = test_root("own-g-wa1-epoch");
-    let src = root.join("src");
-    let build = root.join("build");
-    let store_dir = root.join("survey-store");
-    fs::create_dir_all(&src).unwrap();
-    fs::create_dir_all(&build).unwrap();
+/// A seeded `survey-store` for the round-0 reuse tests (WP-254 FR1 WA1, design 254r
+/// §7.4): one rebuilt header with two `legacy` entities (S1g on a fresh map), the
+/// arguments, the store, its `survey.<plan>.meta` and the meta the seed run wrote.
+struct SeededStore {
+    root: PathBuf,
+    args: Vec<OsString>,
+    store_dir: PathBuf,
+    meta_path: PathBuf,
+    orig_meta: String,
+}
 
-    fs::write(
-        build.join("abi-breaking.h"),
-        "namespace legacy {\n\
-         extern int DisableABIBreakingChecks;\n\
-         __attribute__((visibility(\"hidden\"))) inline int *VerifyDisableABIBreakingChecks = &DisableABIBreakingChecks;\n\
-         }\n",
-    )
-    .unwrap();
-    fs::write(
-        src.join("ABIBreak.cpp"),
-        "#include \"build/abi-breaking.h\"\n\
-         namespace legacy { int DisableABIBreakingChecks = 0; }\n",
-    )
-    .unwrap();
-    let db = write_cdb(&root, &["src/ABIBreak.cpp"]);
-    let args: Vec<OsString> = vec![
-        "migrate".into(),
-        "survey".into(),
-        "--db".into(),
-        db.into(),
-        "--from".into(),
-        "legacy".into(),
-        "--to".into(),
-        "acme".into(),
-        "--owned".into(),
-        src.into(),
-        "--rebuilt".into(),
-        build.into(),
-        "--store".into(),
-        store_dir.clone().into(),
-        "--format".into(),
-        "json".into(),
-    ];
+impl SeededStore {
+    fn new(tag: &str) -> SeededStore {
+        let root = test_root(tag);
+        let src = root.join("src");
+        let build = root.join("build");
+        let store_dir = root.join("survey-store");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&build).unwrap();
 
-    // Seed the store with a current run so we have real round-0 shard + blob files on disk.
-    let (code0, out0, err0) = run_slip(&args);
-    assert_eq!(code0, 0, "seed run failed:\n{err0}\n{out0}");
+        fs::write(
+            build.join("abi-breaking.h"),
+            "namespace legacy {\n\
+             extern int DisableABIBreakingChecks;\n\
+             __attribute__((visibility(\"hidden\"))) inline int *VerifyDisableABIBreakingChecks = &DisableABIBreakingChecks;\n\
+             }\n",
+        )
+        .unwrap();
+        fs::write(
+            src.join("ABIBreak.cpp"),
+            "#include \"build/abi-breaking.h\"\n\
+             namespace legacy { int DisableABIBreakingChecks = 0; }\n",
+        )
+        .unwrap();
+        let db = write_cdb(&root, &["src/ABIBreak.cpp"]);
+        let args: Vec<OsString> = vec![
+            "migrate".into(),
+            "survey".into(),
+            "--db".into(),
+            db.into(),
+            "--from".into(),
+            "legacy".into(),
+            "--to".into(),
+            "acme".into(),
+            "--owned".into(),
+            src.into(),
+            "--rebuilt".into(),
+            build.into(),
+            "--store".into(),
+            store_dir.clone().into(),
+            "--format".into(),
+            "json".into(),
+        ];
 
-    // Locate `survey.<plan>.meta` and every round-0 FactBlob; rewrite every OwnershipFact
-    // blob to simulate a pre-WP-254 extractor (bit 5 `rebuilt_opening` cleared, bit 0
-    // `dependency` set on `abi-breaking.h`'s entries), re-point the shard's `facts.blobs`
-    // to the stale blob digests, and downgrade `survey.<plan>.meta` to omit `fact_epoch`
-    // (and then also test an explicit older `fact_epoch=1`).
-    let meta_path = fs::read_dir(&store_dir)
-        .unwrap()
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .find(|p| {
-            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("survey."))
-                && p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("meta"))
-        })
-        .expect("survey.<plan>.meta");
-    let orig_meta = fs::read_to_string(&meta_path).unwrap();
-    assert!(
-        orig_meta.contains(&format!("fact_epoch={}", slip_model::migrate::FACT_EXTRACTOR_EPOCH)),
-        "expected current fact_epoch in survey meta:\n{orig_meta}"
-    );
+        // Seed the store with a current run so we have real round-0 shard + blob files on
+        // disk.
+        let (code0, out0, err0) = run_slip(&args);
+        assert_eq!(code0, 0, "seed run failed:\n{err0}\n{out0}");
+        let meta_path = fs::read_dir(&store_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .find(|p| {
+                p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("survey."))
+                    && p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("meta"))
+            })
+            .expect("survey.<plan>.meta");
+        let orig_meta = fs::read_to_string(&meta_path).unwrap();
+        assert!(
+            orig_meta
+                .contains(&format!("fact_epoch={}", slip_model::migrate::FACT_EXTRACTOR_EPOCH)),
+            "expected current fact_epoch in survey meta:\n{orig_meta}"
+        );
+        SeededStore { root, args, store_dir, meta_path, orig_meta }
+    }
 
-    // Helper that corrupts stored OwnershipFact blobs in `store_dir` to have bit 5 = 0 and
-    // bit 0 = 1 (pre-WP-254 extractor output), updates the round-0 shard to reference those
-    // stale blobs, and writes `meta_text` into `survey.<plan>.meta`.
-    let poison_store_with_meta = |meta_text: &str| {
-        let store = Store::open(&store_dir, Access::Exclusive).expect("open store");
-        let plan_hex = orig_meta.lines().find_map(|l| l.strip_prefix("plan=")).expect("plan= line");
+    /// Corrupts the stored OwnershipFact blobs to have bit 5 = 0 and bit 0 = 1 (a
+    /// pre-WP-254 extractor's output: the rebuilt root's entities read as dependencies),
+    /// points the round-0 shards at those stale blobs, and writes `meta_text` into
+    /// `survey.<plan>.meta`. A run that reuses round 0 then reports `S1 == 2`; one that
+    /// re-maps reports `S1g == 2`.
+    fn poison_with_meta(&self, meta_text: &str) {
+        let store = Store::open(&self.store_dir, Access::Exclusive).expect("open store");
+        let plan_hex =
+            self.orig_meta.lines().find_map(|l| l.strip_prefix("plan=")).expect("plan= line");
         let plan_id = slip_model::Digest::from_hex(plan_hex).expect("plan digest");
         let plan_bytes = store.read_plan(&plan_id).unwrap().expect("plan bytes");
         let plan = Plan::from_bytes(&plan_bytes).expect("decode plan");
@@ -882,48 +888,83 @@ fn own_g_survey_store_from_older_fact_epoch_is_remapped() {
             let spath = store.shard_path(&plan_id, Phase::Map, 0, &obs.id);
             fs::write(spath, shard.to_bytes()).expect("overwrite shard");
         }
-        fs::write(&meta_path, meta_text).expect("write stale meta");
-    };
-
-    // Case 1: pre-WP-254 meta file with NO `fact_epoch=` line at all.
-    let mut no_epoch_meta = String::new();
-    for line in orig_meta.lines().filter(|l| !l.starts_with("fact_epoch=")) {
-        no_epoch_meta.push_str(line);
-        no_epoch_meta.push('\n');
+        fs::write(&self.meta_path, meta_text).expect("write stale meta");
     }
-    poison_store_with_meta(&no_epoch_meta);
-    let (c1, o1, e1) = run_slip(&args);
-    assert_eq!(c1, 0, "stderr:\n{e1}");
-    let v1 = json::parse(o1.as_bytes()).expect("valid JSON");
-    assert_eq!(
-        v1.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
-        Some(0),
-        "missing fact_epoch must trigger re-map, not reuse stale S1 blob:\n{o1}"
-    );
-    assert_eq!(
-        v1.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
-        Some(2),
-        "missing fact_epoch must trigger re-map and report S1g == 2:\n{o1}"
-    );
 
+    /// Re-runs the survey; returns `(S1, S1g)` from its JSON report.
+    fn rerun(&self) -> (u64, u64) {
+        let (c, o, e) = run_slip(&self.args);
+        assert_eq!(c, 0, "stderr:\n{e}");
+        let v = json::parse(o.as_bytes()).expect("valid JSON");
+        let n = |k: &str| {
+            v.get("stay_set").and_then(|s| s.get(k)).and_then(json::Value::as_u64).unwrap()
+        };
+        (n("s1_dependency"), n("s1g_generated"))
+    }
+
+    /// `orig_meta` with the `key=` line replaced by `line` (or dropped when `None`).
+    fn meta_with(&self, key: &str, line: Option<&str>) -> String {
+        let mut text = String::new();
+        let mut seen = false;
+        for l in self.orig_meta.lines() {
+            if l.starts_with(&format!("{key}=")) {
+                seen = true;
+                if let Some(r) = line {
+                    text.push_str(r);
+                    text.push('\n');
+                }
+            } else {
+                text.push_str(l);
+                text.push('\n');
+            }
+        }
+        assert!(seen, "no {key}= line in the seed meta:\n{}", self.orig_meta);
+        text
+    }
+}
+
+impl Drop for SeededStore {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// WP-254 FR1 (WA1): a `survey-store` written at an older `fact_epoch` (or without
+/// `fact_epoch`, as before WP-254, where bit 5 `rebuilt_opening` is clear and a rebuilt
+/// root opening was mis-recorded as `dependency = true`) MUST NOT be reused by
+/// `can_reuse_round0`; running `slip migrate survey` must re-map and report `S1g == 2`,
+/// `S1 == 0`.
+#[test]
+fn own_g_survey_store_from_older_fact_epoch_is_remapped() {
+    let st = SeededStore::new("own-g-wa1-epoch");
+    // Case 1: pre-WP-254 meta file with NO `fact_epoch=` line at all.
+    st.poison_with_meta(&st.meta_with("fact_epoch", None));
+    assert_eq!(st.rerun(), (0, 2), "missing fact_epoch must trigger re-map, not reuse");
     // Case 2: explicit older `fact_epoch=1`.
-    let old_epoch_meta = orig_meta.replace(
-        &format!("fact_epoch={}", slip_model::migrate::FACT_EXTRACTOR_EPOCH),
-        "fact_epoch=1",
-    );
-    poison_store_with_meta(&old_epoch_meta);
-    let (c2, o2, e2) = run_slip(&args);
-    assert_eq!(c2, 0, "stderr:\n{e2}");
-    let v2 = json::parse(o2.as_bytes()).expect("valid JSON");
-    assert_eq!(
-        v2.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
-        Some(0),
-        "older fact_epoch=1 must trigger re-map, not reuse stale S1 blob:\n{o2}"
-    );
-    assert_eq!(
-        v2.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
-        Some(2),
-        "older fact_epoch=1 must trigger re-map and report S1g == 2:\n{o2}"
-    );
-    let _ = fs::remove_dir_all(&root);
+    st.poison_with_meta(&st.meta_with("fact_epoch", Some("fact_epoch=1")));
+    assert_eq!(st.rerun(), (0, 2), "older fact_epoch=1 must trigger re-map, not reuse");
+}
+
+/// Design 254r §4, §7.4 (class D): the round-0 cache key is the running binary's content
+/// digest. The positive control first: the poisoned store under its own meta is reused
+/// (`S1 == 2`, so the poison reaches the report). Then a meta naming another binary's
+/// digest re-maps (`S1g == 2`), as a rebuilt binary with an unchanged `fact_epoch` must.
+#[test]
+fn survey_store_reuse_rejects_other_tool_digest() {
+    let st = SeededStore::new("own-g-tool-digest-other");
+    assert!(st.orig_meta.contains("tool_digest="), "{}", st.orig_meta);
+    st.poison_with_meta(&st.orig_meta);
+    assert_eq!(st.rerun(), (2, 0), "control: the same binary reuses round 0");
+    let other = format!("tool_digest={}", slip_model::hash::content_digest(b"another slip"));
+    st.poison_with_meta(&st.meta_with("tool_digest", Some(&other)));
+    assert_eq!(st.rerun(), (0, 2), "another binary's digest must re-map, not reuse");
+}
+
+/// Design 254r §4, §7.4 (class D): a meta without `tool_digest` (written before it
+/// existed) is never reused.
+#[test]
+fn survey_store_reuse_rejects_missing_tool_digest() {
+    let st = SeededStore::new("own-g-tool-digest-missing");
+    st.poison_with_meta(&st.meta_with("tool_digest", None));
+    assert_eq!(st.rerun(), (0, 2), "a meta without tool_digest must re-map, not reuse");
 }

@@ -7454,13 +7454,16 @@ fn own_g_rebuilt_qualified_definition_at_tu_scope_stays_s1g() {
     assert_eq!(out.counters.iter().find(|c| c.name == "m4.fold.generated_held").unwrap().value, 1);
 }
 
-/// WP-254 FR1 (N2): a non-unit entry recorded in `OwnershipFact` (`is_unit == false`,
-/// `unit == Some(enclosing_unit)`) inside a `--rebuilt` root opening — here a member
-/// template explicit specialisation `KS<int>::mt<int>` — must NOT be seeded into
-/// `stay_set` or exported into `StaySetPart.kept` / `local_kept`; only its enclosing
-/// namespace-scope unit (`KS<int>`) is held by `S1g` and exported.
+/// WP-254 FR1 (N2), re-decided by design 254r §3.2 (class C, F3): a non-unit entry
+/// recorded in `OwnershipFact` (`is_unit == false`, `unit == Some(enclosing_unit)`)
+/// inside a `--rebuilt` root opening (here a member template explicit specialisation
+/// `KS<int>::mt<int>`) follows its enclosing unit (`KS<int>`, held by `S1g`) by SF-I2's
+/// `S7Primary`, and is exported into `StaySetPart.kept` exactly as an owned stayer's
+/// non-unit key is: the fold decides nothing about a key; what a non-unit key means is
+/// `cover()`'s answer and verify's (`spec/migrate.md` §2.2 bit 5). Kills M15 (a unit-ness
+/// gate in the kept export).
 #[test]
-fn own_g_non_unit_member_in_rebuilt_root_not_exported_to_kept() {
+fn own_g_non_unit_member_in_rebuilt_root_exported_as_owned() {
     let fx = Fixture::build_with_ownership(
         "own_g_n2_non_unit",
         &[
@@ -7494,9 +7497,83 @@ fn own_g_non_unit_member_in_rebuilt_root_not_exported_to_kept() {
         "non-unit member specialisation KS<int>::mt<int> follows KS<int> via SF-I2 S7Primary (never S1g directly)"
     );
     assert!(
-        !out.stay_set.kept.contains(&k_mt),
-        "non-unit member specialisation KS<int>::mt<int> must NOT be exported to StaySetPart.kept"
+        out.stay_set.kept.contains(&k_mt),
+        "a stayer's non-unit key is exported as on the owned path (254r §3.2)"
     );
+
+    // The owned twin: the same text in an owned header whose `KS<int>` is pinned exports
+    // the non-unit key the same way.
+    let fx = Fixture::build_with_ownership(
+        "own_g_n2_non_unit_owned",
+        &[
+            (
+                "src/ks.h",
+                "#pragma once\nnamespace legacy {\n\
+                 template <class T> struct KS { template <class U> int mt(U); };\n\
+                 template <> struct KS<int> { template <class U> int mt(U); };\n\
+                 template <> inline int KS<int>::mt<int>(int) { return 2; }\n\
+                 }\n",
+            ),
+            (
+                "src/a.cpp",
+                "#include \"src/ks.h\"\nnamespace legacy { int mv() { return 1; } }\n\
+                 int main() { return legacy::KS<int>{}.mt(0) + legacy::mv(); }\n",
+            ),
+        ],
+        &[("src/a.cpp", &[])],
+        &["src"],
+        &[],
+        &[],
+    );
+    let k_ks = fx.key_named("legacy::KS");
+    let k_ks_spec = fx.key_named("legacy::KS<int>");
+    let k_mt = fx.key_named("legacy::KS<int>::mt<int>(int)");
+    let mut opts = fx.opts();
+    opts.policy = Policy::parse(&format!("stay @{k_ks}\nstay @{k_ks_spec}\n")).unwrap();
+    let out = fx.fold_with(&mut opts).expect("fold");
+    assert!(out.stay_set.kept.contains(&k_ks_spec), "owned twin: KS<int> pinned and kept");
+    assert!(out.stay_set.kept.contains(&k_mt), "owned twin: the non-unit key is exported");
+}
+
+/// Design 254r §7.1 (class A; round 2 WA-A, `254r-cxx/c01`): the whole qualified
+/// definition `int legacy::q() {…}` is spelled in a rebuilt macro body and expanded in
+/// owned code. Its binding tokens (the qualifier) are spelled in the rebuilt file, so
+/// `q` is `S1gGenerated` and in `kept`; `mv` moves; the plan of the observer passes H.
+/// Under `Derived::Wired` nothing is held. Kills M16 (the binding read at the expansion
+/// location, which is owned). The render (`api.h` split, `gen/m.h` byte-identical) and
+/// the verify verdict are `relocate_render`'s
+/// `own_g_rebuilt_macro_spelled_qualified_definition_stays_s1g_render`.
+#[test]
+fn own_g_rebuilt_macro_spelled_qualified_definition_stays_s1g() {
+    let fx = Fixture::build_with_ownership(
+        "own_g_c01",
+        &[
+            ("api.h", "#pragma once\nnamespace legacy { int q(); int mv(); }\n"),
+            ("gen/m.h", "#pragma once\n#define DEF_Q int legacy::q() { return 1; }\n"),
+            (
+                "a.cpp",
+                "#include \"api.h\"\n#include \"gen/m.h\"\nDEF_Q\n\
+                 namespace legacy { int mv() { return 2; } }\n\
+                 int main() { return legacy::q() + legacy::mv(); }\n",
+            ),
+        ],
+        &[("a.cpp", &[])],
+        &["."],
+        &[],
+        &["gen"],
+    );
+    let out = fx.fold_default();
+    let k_q = fx.key_named("legacy::q()");
+    let k_mv = fx.key_named("legacy::mv()");
+    assert_eq!(own_g_reasons(&out, &k_q), Some(&[StayReason::S1gGenerated][..]));
+    assert!(out.stay_set.kept.contains(&k_q), "legacy::q() must be exported in kept");
+    assert_eq!(own_g_reasons(&out, &k_mv), None, "legacy::mv() must move");
+    assert_eq!(out.counters.iter().find(|c| c.name == "m4.fold.generated_held").unwrap().value, 1);
+    fx.plan_observer("a.cpp", &[], &out.basis, &out.parts_bytes).expect("plan passes H");
+
+    let mut wired = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired, Derived::Wired);
+    let out = fx.fold_with(&mut wired).expect("fold under Derived::Wired");
+    assert_eq!(own_g_reasons(&out, &k_q), None, "Wired releases legacy::q()");
 }
 
 /// WP-254 FR1 (N4): a declaration under `--from` in an unlisted file that cannot be keyed

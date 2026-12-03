@@ -1831,9 +1831,8 @@ fn fold_from_summary(
             entities.get(key).or_else(|| local_pair.and_then(|lp| local_entities.get(lp)));
         let dep_in_every_observer =
             entity_info.is_some_and(|info| info.ever_dependency && !info.ever_owned);
-        // N2: restrict the `held_in_rebuilt_opening` bypass to real namespace-scope units
-        // (`info.ever_unit`) so non-unit class members are never exported to `kept` /
-        // `local_kept`.
+        // N2: the `held_in_rebuilt_opening` bypass of WA3 is for real namespace-scope
+        // units (`info.ever_unit`, `is_held_rebuilt_unit`).
         let held_in_rebuilt_opening = is_held_rebuilt_unit(key);
         if !dep_in_every_observer {
             // WA3: an owned stay-set key that no `MembersFact` records as a unit is a
@@ -1848,14 +1847,13 @@ fn fold_from_summary(
                     name: entity_info.map(|info| info.name.clone()),
                 });
             }
-            let non_unit_in_rebuilt =
-                entity_info.is_some_and(|info| info.ever_rebuilt_opening && !info.ever_unit);
-            if !non_unit_in_rebuilt {
-                if let Some((raw_key, file)) = local_pair {
-                    local_kept_set.insert(LocalResident { key: *raw_key, file: file.clone() });
-                } else {
-                    kept_set.insert(*key);
-                }
+            // Design 254r §3.2 (class C): the claimant decides nothing about a key. Every
+            // owned stayer is exported, a rebuilt root's as an owned block's; what a
+            // non-unit key means is `cover()`'s answer and verify's (verify §9.2).
+            if let Some((raw_key, file)) = local_pair {
+                local_kept_set.insert(LocalResident { key: *raw_key, file: file.clone() });
+            } else {
+                kept_set.insert(*key);
             }
         }
         entries_map.insert(*key, reasons_list);

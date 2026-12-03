@@ -11739,6 +11739,10 @@ mod pb224_review_cases;
 #[path = "wp234_holds/cases.rs"]
 mod wp234_holds;
 
+/// WP-254 fix round 2 (design 254r): the binding rule and the one derivation of `kept`.
+#[path = "wp254_own_g/cases.rs"]
+mod wp254_own_g;
+
 /// WP-254 FR1 (MF2 / M9): a qualified TU-scope definition written directly in a `--rebuilt`
 /// file (no enclosing `--from` opening, exercising the `!saw_from_opening` arm of
 /// `in_rebuilt_from_opening`) stays as `S1gGenerated` and verifies cleanly under

@@ -34,7 +34,7 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::TypeNames;
-use slip_kiln::kiln::pp::{Conditional, IncOutcome};
+use slip_kiln::kiln::pp::{Conditional, IncOutcome, MadeKind, Origin, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::hash::content_digest;
@@ -333,7 +333,7 @@ fn collect_survey_rows(
     });
     let all_refs = slip_kiln::written::all_written_refs_where(unit, |id, e| {
         let Some(referent) = e.entity else { return false };
-        if file_cache.loc_class(sm, e.range.lo).is_some_and(|(_, c)| c != FileClass::ReadOnly) {
+        if file_cache.expansion_class(sm, e.range.lo).is_some_and(|(_, c)| c != FileClass::ReadOnly) {
             return true;
         }
         if ns_cache.under_from(ast, referent) {
@@ -612,6 +612,19 @@ impl<'a> NsCache<'a> {
         info.under_from && info.path_with_anon.len() == from_len
     }
 
+    /// Whether namespace `ns` names a namespace on the `--from` chain: `rule.from` or one
+    /// of its enclosing namespaces (design 254r §1.2, B-qual).
+    pub(super) fn on_from_chain(&mut self, ast: &Ast, ns: DeclId) -> bool {
+        if ast.decls.get(ns).kind() != DeclKind::Namespace {
+            return false;
+        }
+        let rule = self.rule;
+        let info = self.info_of_ns(ast, ns);
+        !info.path_with_anon.is_empty()
+            && info.canonical_path.is_some()
+            && rule.from.starts_with(&info.path_with_anon)
+    }
+
     /// O(1) amortised check: whether `d` lies under `rule.to` (including inside
     /// an anonymous namespace beneath `rule.to`, for local residents).
     pub(super) fn under_to(&mut self, ast: &Ast, d: DeclId) -> bool {
@@ -632,6 +645,25 @@ impl<'a> NsCache<'a> {
         let Some(ns) = self.nearest_ns(ast, d) else { return Vec::new() };
         self.info_of_ns(ast, ns).path_with_anon.clone()
     }
+}
+
+/// How a token reached the text: written in a file (tier 0), a macro argument (tier 1),
+/// a macro replacement-list token (tier 2), or made by `##` in a definition (tier 3)
+/// (design 254r §1.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SpellTier {
+    File,
+    Arg,
+    Body,
+    Made,
+}
+
+/// [`FileCache::spelled_class`]: the list class of the file a token was written in and
+/// how, or `Outside` when no listed file wrote it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Spelled {
+    In(FileClass, SpellTier),
+    Outside,
 }
 
 /// Memoises subject path, [`FileClass`] and whether an ownership entry covers it per [`FileId`] (MF2).
@@ -689,7 +721,7 @@ impl<'a> FileCache<'a> {
 
     /// [`FileId`] and [`FileClass`] of `loc` (expansion location) without
     /// cloning the file path.
-    pub(super) fn loc_class(
+    pub(super) fn expansion_class(
         &mut self,
         sm: &SourceManager,
         loc: Loc,
@@ -704,8 +736,66 @@ impl<'a> FileCache<'a> {
         Some((file, *class))
     }
 
+    /// Where the token at `loc` was **written** (design 254r §1.2, P2: can its text be
+    /// rewritten), never where a macro holding it was used (that is
+    /// [`FileCache::expansion_class`], P1). Composes two Kiln records only:
+    /// `SourceManager::spelling_loc` for a token somebody wrote (a file token, a
+    /// replacement-list token, a macro-argument token, through any depth), and
+    /// `PpRecord::origin` → `Origin::Made { exp, kind: Paste }` → the pasting
+    /// definition's `#define` for a token made by `##`. A macro has no class of its own:
+    /// it is the class of the file its `#define` is spelled in, however that file was
+    /// reached (`-include` too). Everything else (another kind of made token, an
+    /// imported or unknown location, a builtin, predefined, command-line or restored
+    /// definition, a location in no listed file path) is [`Spelled::Outside`].
+    pub(super) fn spelled_class(
+        &mut self,
+        sm: &SourceManager,
+        pp: Option<&PpRecord>,
+        loc: Loc,
+    ) -> Spelled {
+        if !loc.is_valid() {
+            return Spelled::Outside;
+        }
+        if !loc.is_macro() {
+            return self.spelled_at(sm, loc, SpellTier::File);
+        }
+        let Some(pp) = pp else { return Spelled::Outside };
+        match pp.origin(sm, loc) {
+            Origin::File(at) => self.spelled_at(sm, at, SpellTier::File),
+            Origin::Body { exp, .. } => {
+                if !pp.def(pp.exp(exp).def).source.is_file() {
+                    return Spelled::Outside;
+                }
+                self.spelled_at(sm, sm.spelling_loc(loc), SpellTier::Body)
+            }
+            Origin::Arg { .. } => self.spelled_at(sm, sm.spelling_loc(loc), SpellTier::Arg),
+            Origin::Made { exp: Some(e), kind: MadeKind::Paste, .. } => {
+                let def = pp.def(pp.exp(e).def);
+                if !def.source.is_file() {
+                    return Spelled::Outside;
+                }
+                self.spelled_at(sm, def.hash, SpellTier::Made)
+            }
+            Origin::Made { .. } | Origin::Imported { .. } | Origin::Unknown => Spelled::Outside,
+        }
+    }
+
+    /// [`Spelled`] of the file location `at` (the list class of its file by its own
+    /// path), or `Outside` when it is a macro location or in no file path.
+    fn spelled_at(&mut self, sm: &SourceManager, at: Loc, tier: SpellTier) -> Spelled {
+        if !at.is_valid() || at.is_macro() {
+            return Spelled::Outside;
+        }
+        let Some((file, _)) = sm.offset_of(at) else { return Spelled::Outside };
+        let (path_opt, class, _) = self.get(file);
+        if path_opt.is_none() {
+            return Spelled::Outside;
+        }
+        Spelled::In(*class, tier)
+    }
+
     /// Canonical file path and [`FileClass`] of `loc` (expansion location).
-    pub(super) fn loc_file(
+    pub(super) fn expansion_file(
         &mut self,
         sm: &SourceManager,
         loc: Loc,
@@ -878,7 +968,7 @@ fn friend_tie(
     if fk == ck {
         return;
     }
-    let Some((file, _)) = file_cache.loc_file(sm, loc) else { return };
+    let Some((file, _)) = file_cache.expansion_file(sm, loc) else { return };
     out.by_class.entry(ck).or_default().insert(fk);
     out.links.insert((fk, ck, file));
     out.endpoints.entry(fk).or_insert(friend_ent);
@@ -1025,7 +1115,7 @@ pub(super) fn block_scope_ties(
         if tk == wk {
             continue;
         }
-        let Some((file, _)) = file_cache.loc_file(sm, node.loc()) else {
+        let Some((file, _)) = file_cache.expansion_file(sm, node.loc()) else {
             return Err(fail("the declaration is in no file"));
         };
         out.by_class.entry(wk).or_default().insert(tk);
