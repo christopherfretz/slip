@@ -1531,3 +1531,69 @@ fn s7_sigint_while_the_pool_runs() {
 fn s7_sigterm_while_the_pool_runs() {
     interrupted_run(SIGTERM);
 }
+
+// ---------------------------------------------------------------------------
+// Review probes of WP-266 (not for merge)
+
+/// The worker dies inside the sample, after the reads: the second look at
+/// the image must reject the sample, reaped (`reap`) or still a zombie.
+fn zz_review266_exit_between_reads(reap: bool) {
+    let worker = fake_worker(1);
+    let mut child = Command::new(&worker.program)
+        .args(&worker.args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let mut first = [0u8; 1];
+    child.stdout.as_mut().unwrap().read_exact(&mut first).expect("Ready");
+    assert!(worker_image(pid).is_some());
+    let mut probe = Probe(Some(child));
+    let sampler = FakeSampler::new(Mode::Constant(MIB));
+    sampler.between_reads(move |pid| {
+        let mut c = probe.0.take().unwrap();
+        c.kill().unwrap();
+        let start = Instant::now();
+        if reap {
+            c.wait().unwrap();
+            assert!(!PathBuf::from(format!("/proc/{pid}")).exists());
+        } else {
+            while !fs::read_to_string(format!("/proc/{pid}/stat"))
+                .unwrap()
+                .rsplit_once(')')
+                .unwrap()
+                .1
+                .trim_start()
+                .starts_with('Z')
+            {
+                assert!(start.elapsed() < DEADLINE, "never a zombie");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(worker_image(pid).is_none(), "a zombie is not the image");
+            probe.0 = Some(c);
+        }
+    });
+    sampler.sample(pid);
+    assert_eq!(sampler.pids(), 0, "reads of a process that died mid-sample were recorded");
+}
+
+#[test]
+fn zz_review266_reaped_between_reads() {
+    zz_review266_exit_between_reads(true);
+}
+
+#[test]
+fn zz_review266_zombie_between_reads() {
+    zz_review266_exit_between_reads(false);
+}
+
+/// The env check of `s6_address_space_cap_and_env_remove` is vacuous on an
+/// empty `environ`: splitting an empty slice yields one empty piece.
+#[test]
+fn zz_review266_empty_environ_split_is_not_empty() {
+    let environ: Vec<u8> = Vec::new();
+    let vars: Vec<&[u8]> = environ.split(|&b| b == 0).collect();
+    assert!(!vars.is_empty());
+}
