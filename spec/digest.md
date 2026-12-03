@@ -797,8 +797,9 @@ alias templates, and default template arguments), deduction-guide and
 constructor `explicit(expr)` specifiers, and deduced placeholder
 type-constraints (`C<typename T::X> auto v`, deduced return types, variable
 templates, dependent template names `T::template Z<int>`). WP-231 retires
-the old unrowed-entry heuristics (`kiln/placeholder-constraint-spec-rows`
-and `kiln/template-head-spec-rows`) and reads Kiln's records directly
+the old unrowed-entry heuristics (WP-156's placeholder-constraint and
+template-head guards, whose causes the `retired-causes` lint keeps out of
+this spec) and reads Kiln's records directly
 (design 231r, `docs/design/notes/231r-head-coverage.md`).
 
 **Coverage of substituted head entities.** The entities a template head
@@ -819,7 +820,10 @@ written-reference records, frame by frame:
    The test is a deduced placeholder type naming an alias template, so
    it fires in C++17 too when the code uses alias CTAD (Kiln accepts it
    there as an extension, as clang does), and in a pattern never
-   instantiated.
+   instantiated. Deduction through inherited constructors (C++23
+   P2582) is not alias CTAD: Kiln names those guides for the derived
+   class, so it is covered by items 1 and 2 (rows and misses), not by
+   this guard.
 4. *A failed substitution* has no row. It contributes only its outcome,
    which is an operand of the unit that observed it (the chosen
    overload, partial specialisation or specialisation).
