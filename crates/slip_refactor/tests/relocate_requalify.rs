@@ -3978,8 +3978,10 @@ fn rq_step_from_staying_holder_keeps() {
 /// two name different views; `keep` is wrong (clang 19). With Kiln K-g
 /// (WP-4163) both are routes of one step (253r2 §2.2; RQ-14 counts a namespace
 /// and its alias as one step): the namespace leaves `M`, the alias (rooted
-/// target) `S`: they disagree, the walk is dead, and the moving `gm` is spelled
-/// directly, `spell_m legacy::a` (mutant X1 on a parsed unit).
+/// target) `S`: they disagree. Design 253r3 §6 (RQ-26): a step whose alive
+/// routes disagree is `unseen` (`step_disagree`), never the direct spelling
+/// (FR2's `spell_m legacy::a` was right here, but the same spelling is
+/// ill-formed at `h1`; mutants X1, X2 on a parsed unit).
 #[test]
 fn rq_step_two_declarations_not_keep() {
     let files = [(
@@ -3993,7 +3995,7 @@ fn rq_step_two_declarations_not_keep() {
     assert!(a.facts.contains("\"legacy::P::a@"), "{d}");
     assert_eq!(a.proposal, Proposal::Prefix, "{d}");
     let r = s.row(6, "a::gm");
-    assert_eq!(r.proposal_text, "spell_m legacy::a", "{d}");
+    assert_eq!((r.proposal_text.as_str(), r.unseen), ("unseen", Some("step_disagree")), "{d}");
 }
 
 /// Design 253r2 §3, the bug class "a fact derived from a walk that is not alive
@@ -4268,7 +4270,10 @@ fn rq_walk_every_selected_route_is_read() {
 /// K-g, the disagreement (`spell_m legacy::a`, `spell_s legacy::a`); but `L`
 /// is a qualified lookup in `Q` through written directives, exposure (b) of
 /// §2.3/§2.4, which K-g does not touch: from the moving `h` the step is
-/// `unseen` (`step_paths`). (The parsed disagreement, mutant X1, is
+/// `unseen` (`step_paths`). Design 253r3 §9 lists this test as flipping to
+/// `step_disagree`; by its own §6 table rule 1 (an unseen route) matches before
+/// rule 2 (disagreement), so the exposure's `step_paths` stands, as FR2 found.
+/// (The parsed disagreement, mutants X1 and X2, is
 /// `rq_step_two_declarations_not_keep`.)
 #[test]
 fn rq_walk_route_agreement_two_aliases() {

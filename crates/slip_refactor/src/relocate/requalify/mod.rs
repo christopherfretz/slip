@@ -336,8 +336,13 @@ fn claim_sites(
                 let e = namespace_scope_unit(ast, keys, d);
                 h_units.get(&e).is_some_and(|&sigma| world.side(d) != sigma)
             });
-        let mut found: Vec<(Option<Digest>, Side)> =
-            found_decls.iter().map(|&d| (keys.key_id(d).ok(), world.side(d))).collect();
+        // The found sides are θ (design 253r3 §5, RQ-25): a header declaration in
+        // one observer and a file-scope definition of it in another are one side.
+        // θ past its bound (the row is `unseen`, `placement`) falls back to π.
+        let mut found: Vec<(Option<Digest>, Side)> = found_decls
+            .iter()
+            .map(|&d| (keys.key_id(d).ok(), world.found_side(d).unwrap_or_else(|| world.side(d))))
+            .collect();
         found.sort_unstable();
         found.dedup();
         let found_refused = found_decls.iter().any(|&d| world.in_refused(d));

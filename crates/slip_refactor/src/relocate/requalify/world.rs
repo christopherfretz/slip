@@ -7,6 +7,14 @@
 //! declaration takes the side of the namespace-scope declaration that holds it
 //! lexically (a member of a class, a local, a hidden friend: its carrier).
 //!
+//! **RQ-25** (design 253r3 §5). π is lexical; lookup finds a name in the views
+//! of its namespace where its entity is introduced. The side of a *found*
+//! declaration is θ ([`World::found_side`]): its π when it is written in an
+//! opening of its own namespace, else the θ of the declaration it redeclares
+//! (Kiln `Ast::prev`), else its π. θ composes π with three facts Kiln records
+//! for every declaration (`lexical_ctx`, `prev`, `enclosing_namespace`); it
+//! runs no lookup.
+//!
 //! **RQ-1.** π is read from the plan's claims (a `replace` at the root opening's
 //! name token), never from the stay set. The stay set gives σ; H (placement
 //! honesty) is σ = π for every member of every owned root opening the plan
@@ -105,6 +113,8 @@ pub struct World<'u> {
     refused: HashSet<DeclId>,
     /// Memo of [`World::side`].
     memo: HashMap<DeclId, Side>,
+    /// Memo of [`World::found_side`].
+    found_memo: HashMap<DeclId, Option<Side>>,
 }
 
 impl std::fmt::Debug for World<'_> {
@@ -208,7 +218,7 @@ impl<'u> World<'u> {
                 unit.sm().file_name(file)
             ));
         }
-        Ok(World { ast, roots, refused, memo: HashMap::new() })
+        Ok(World { ast, roots, refused, memo: HashMap::new(), found_memo: HashMap::new() })
     }
 
     /// The openings the plan refuses (WP-253): the root openings
@@ -276,6 +286,50 @@ impl<'u> World<'u> {
         }
         let s = self.compute_side(d);
         self.memo.insert(d, s);
+        s
+    }
+
+    /// θ of found declaration `d` (design 253r3 §5.2, RQ-25): the side lookup
+    /// finds its entity on. A namespace, a namespace alias, a using-directive or
+    /// a using-shadow is never redeclared outside its namespace: its π. Any
+    /// other declaration: [`found_side_chain`] over [`in_own_opening`], Kiln's
+    /// `Ast::prev` and π. `None` when the chain passes its bound (the component
+    /// is `unseen`, `placement`). Memoised.
+    pub fn found_side(&mut self, d: DeclId) -> Option<Side> {
+        if let Some(&s) = self.found_memo.get(&d) {
+            return s;
+        }
+        let ast = self.ast;
+        let s = match ast.decls.get(d).kind() {
+            DeclKind::Namespace
+            | DeclKind::NamespaceAlias
+            | DeclKind::UsingDirective
+            | DeclKind::UsingShadow
+            | DeclKind::ConstructorUsingShadow => Some(self.side(d)),
+            _ => {
+                let this = &*self;
+                found_side_chain(
+                    d,
+                    |x| {
+                        in_own_opening(
+                            x,
+                            |y| ast.decls.lexical_ctx(y),
+                            |y| ast.is_transparent(y),
+                            |y| {
+                                matches!(
+                                    ast.decls.get(y).kind(),
+                                    DeclKind::Namespace | DeclKind::TranslationUnit
+                                )
+                            },
+                            |y| ast.enclosing_namespace(y),
+                        )
+                    },
+                    |x| ast.prev(x),
+                    |x| this.compute_side(x),
+                )
+            }
+        };
+        self.found_memo.insert(d, s);
         s
     }
 
@@ -390,4 +444,53 @@ impl<'u> World<'u> {
         }
         Ok(out)
     }
+}
+
+/// θ's chain rule (design 253r3 §5.2) over three hand-buildable facts: when `d`
+/// is written in an opening of its own namespace (`in_context`), its π;
+/// else, when it redeclares an earlier declaration (`prev`), θ of that one;
+/// else its π. `None` past [`MAX_CTX`] links.
+pub(super) fn found_side_chain(
+    d: DeclId,
+    mut in_context: impl FnMut(DeclId) -> bool,
+    mut prev: impl FnMut(DeclId) -> Option<DeclId>,
+    mut pi: impl FnMut(DeclId) -> Side,
+) -> Option<Side> {
+    let mut cur = d;
+    for _ in 0..MAX_CTX {
+        if in_context(cur) {
+            return Some(pi(cur));
+        }
+        match prev(cur) {
+            Some(p) => cur = p,
+            None => return Some(pi(cur)),
+        }
+    }
+    None
+}
+
+/// Whether `d` is written in an opening of its own namespace (design 253r3
+/// §5.2, `in_context`): the first lexical context of `d` that is not
+/// transparent (`transparent`: a linkage specification, an `export` block, an
+/// unscoped enumeration) is a namespace opening or the translation unit
+/// (`opening`) whose namespace is `d`'s (`enclosing_namespace` of both: the
+/// primary context, so a reopened namespace's opening counts; comparing the
+/// contexts themselves would not).
+pub(super) fn in_own_opening(
+    d: DeclId,
+    lexical_ctx: impl Fn(DeclId) -> Option<DeclId>,
+    transparent: impl Fn(DeclId) -> bool,
+    opening: impl Fn(DeclId) -> bool,
+    enclosing_namespace: impl Fn(DeclId) -> DeclId,
+) -> bool {
+    let mut l = lexical_ctx(d);
+    for _ in 0..MAX_CTX {
+        let Some(x) = l else { return false };
+        if transparent(x) {
+            l = lexical_ctx(x);
+            continue;
+        }
+        return opening(x) && enclosing_namespace(x) == enclosing_namespace(d);
+    }
+    false
 }
