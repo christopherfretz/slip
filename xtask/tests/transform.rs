@@ -2000,7 +2000,10 @@ fn s6_killed() {
 
 // F6 of the review: each invocation has a timeout (600 s, or `timeout:`);
 // at its end the process group is killed and the test is KILLED, also
-// when a grandchild holds the output open.
+// when a grandchild holds the output open. The `elapsed` bounds are hang
+// backstops only (WP-235's rule, at least 60 s): beside each, the outcome
+// is the check (a run that waited for the fake's or the grandchild's
+// `sleep` would not be KILLED).
 #[test]
 fn s6_timeout() {
     let txt = format!("{TEST_TXT}timeout: 1\nxfail: known\n");
@@ -2014,15 +2017,75 @@ fn s6_timeout() {
         ),
         o => panic!("{o:?}"),
     }
-    assert!(start.elapsed() < std::time::Duration::from_secs(20));
+    assert!(start.elapsed() < std::time::Duration::from_mins(1), "hung");
     // The fake ends at once; its grandchild keeps standard output open.
+    // KILLED whether or not the deadline came before the fake reached
+    // `spawn-sleep`; that the group kill takes the grandchild is shown
+    // below, with the kill held until the grandchild runs.
     let (c, _) = standard("grandchild", &txt, |_| {
         "== rename *\nout plan x\nspawn-sleep 30 pid.txt\nexit 0\n".into()
     });
     let start = std::time::Instant::now();
     assert!(matches!(c.run(), Outcome::Killed(m) if m.ends_with("its process group was killed")));
-    assert!(start.elapsed() < std::time::Duration::from_secs(20));
-    let pid = std::fs::read_to_string(c.tree().join("pid.txt")).unwrap();
+    assert!(start.elapsed() < std::time::Duration::from_mins(1), "hung");
+    // WP-262: the kill at the deadline takes the whole group, including a
+    // grandchild that holds standard output open after the fake ended. The
+    // verdict must not depend on how fast the fake reaches `spawn-sleep`
+    // (under load the deadline came first, and there was no `pid.txt`), so
+    // the kill program the run is given holds the kill until the fake has
+    // written the grandchild's pid and ended. A fake slow before or after
+    // `spawn-sleep` (2 s, past the 1 s timeout) shows it.
+    for (k, (before, after)) in [("", ""), ("sleep 2\n", ""), ("", "sleep 2\n")].iter().enumerate()
+    {
+        let script =
+            format!("== rename *\nout plan x\n{before}spawn-sleep 300 pid.txt\n{after}exit 0\n");
+        held_group_kill(&c, k, &script);
+    }
+    // The default.
+    assert_eq!(standard("default-timeout", TEST_TXT, |g| g).0.test().timeout, 600);
+}
+
+/// Runs the fake with `script` under [`run_bounded_with`] (1 s), its kill
+/// program a wrapper of the real one that waits (a hang backstop of 60 s)
+/// until the fake has written its grandchild's pid to `pid.txt` and ended
+/// while the grandchild runs; then asserts that the group was killed with
+/// the grandchild in it. The grandchild sleeps 300 s, longer than every
+/// backstop here, so one the kill missed is seen running.
+fn held_group_kill(c: &Case, k: usize, script: &str) {
+    let dir = c.root.join(format!("held-{k}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("fake.txt"), script).unwrap();
+    let pid_file = dir.join("pid.txt");
+    let held = dir.join("held");
+    let kill = c.root.join(format!("bin/held-kill-{k}"));
+    std::fs::create_dir_all(kill.parent().unwrap()).unwrap();
+    std::fs::write(
+        &kill,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n\
+             dead() {{ case \"$(cat /proc/$1/stat 2>/dev/null)\" in\n\
+             ''|*') Z '*|*') X '*|*') x '*) return 0;; esac; return 1; }}\n\
+             pg=${{3#-}}\ni=0\n\
+             while [ $i -lt 6000 ]; do\n\
+             if [ -s '{p}' ] && dead \"$pg\" && ! dead \"$(cat '{p}')\"; then : > '{h}'; break; fi\n\
+             i=$((i+1)); sleep 0.01\n\
+             done\nexec '{kill}' \"$@\"\n",
+            p = pid_file.display(),
+            h = held.display(),
+            kill = xtask::transform::run::kill_program(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&kill, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&kill);
+    let mut cmd = Command::new(FAKE);
+    cmd.args(["rename", "--store"]).arg(dir.join("store")).current_dir(&dir);
+    let start = std::time::Instant::now();
+    let got = run_bounded_with(cmd, std::time::Duration::from_secs(1), &kill);
+    assert!(matches!(got, Err(Bounded::TimedOut { group: true })), "{k}: {got:?}");
+    assert!(start.elapsed() < std::time::Duration::from_mins(2), "{k}: hung");
+    assert!(held.exists(), "{k}: the kill was not held for an ended fake and a live grandchild");
+    let pid = std::fs::read_to_string(&pid_file).unwrap();
     // The grandchild was in the group: it is gone, or a zombie no one has
     // reaped yet (`Z`), or one being reaped (`X`: the kernel's dead state,
     // seen between a zombie and no entry at all). The answer that ends the
@@ -2032,15 +2095,13 @@ fn s6_timeout() {
             s.rsplit_once(") ").is_some_and(|(_, r)| r.starts_with(['Z', 'X', 'x']))
         })
     };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
     let mut ended = gone();
     while !ended && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(10));
         ended = gone();
     }
-    assert!(ended, "the grandchild {pid} still runs");
-    // The default.
-    assert_eq!(standard("default-timeout", TEST_TXT, |g| g).0.test().timeout, 600);
+    assert!(ended, "{k}: the grandchild {pid} still runs");
 }
 
 // 4(a) of the second review: with no `kill` program (or one that fails),
@@ -2059,7 +2120,7 @@ fn s6_timeout_without_a_kill_program() {
                 Path::new(kill),
             ));
         });
-        let got = rx.recv_timeout(std::time::Duration::from_secs(20)).expect("the wait ended");
+        let got = rx.recv_timeout(std::time::Duration::from_mins(1)).expect("the wait hung");
         assert!(matches!(got, Err(Bounded::TimedOut { group: false })), "{kill}: {got:?}");
     }
     let mut cmd = Command::new("sleep");
