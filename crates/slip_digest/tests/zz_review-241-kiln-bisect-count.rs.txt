@@ -1,0 +1,31 @@
+use std::sync::Arc;
+use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+use kiln_parse::{ConstexprLimits, ParseOptions, parse_tu};
+use kiln_sema::target::{Arch, Target};
+use kiln_source::SourceManager;
+use kiln_source::symbol::Interner;
+
+#[test]
+fn zz_count() {
+    let src = std::fs::read_to_string(std::env::var("ZZ_FILE").unwrap()).unwrap()
+        .replace("#include \"side.h\"", "");
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src).expect("loc");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = ParseOptions::default();
+    opts.std = kiln_lex::Std::Cxx20;
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    let ex = &tu.ast.exprs;
+    let mut n = 0;
+    for i in 1..=ex.len() as u32 {
+        let Some(id) = kiln_ast::ids::ExprId::try_new(i) else { continue };
+        let node = ex.get(id);
+        if format!("{:?}", node.kind()) != std::env::var("ZZ_KIND").unwrap() { continue; }
+        if let Some(lc) = sm.line_col(sm.spelling_loc(node.loc())) {
+            if lc.line == std::env::var("ZZ_LINE").unwrap().parse::<u32>().unwrap() && lc.col == std::env::var("ZZ_COL").unwrap().parse::<u32>().unwrap() { n += 1; }
+        }
+    }
+    println!("ZZCOUNT {n}");
+}

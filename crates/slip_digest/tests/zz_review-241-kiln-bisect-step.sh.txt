@@ -1,0 +1,12 @@
+#!/bin/bash
+set -e
+c=$1
+cd /build/slip-helper/zz-review-241/kiln-bisect
+git checkout -q --detach "$c"
+cp /build/slip-helper/zz-review-241/bisect/zz_count.rs crates/kiln_parse/tests/zz_count.rs
+export CARGO_TARGET_DIR=/build/slip-helper/target-review-241-kiln
+source /Volumes/AgentWork/slip-helper/scripts/env.sh
+out=$(cargo test -p kiln_parse --test zz_count -- --nocapture 2>&1)
+rm -f crates/kiln_parse/tests/zz_count.rs
+echo "$out" | grep -E "ZZCOUNT|error\[|error:" | head -5
+echo "commit $c"

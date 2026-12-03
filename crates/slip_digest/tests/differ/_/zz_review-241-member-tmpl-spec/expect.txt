@@ -1,0 +1,4 @@
+exact derived
+removed n::X
+removed n::X::a
+derived-changed n::FM::<friend m::O::mt<int (*)[4]>(int (*)[4])>::<operands>

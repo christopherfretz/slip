@@ -1,0 +1,4 @@
+exact derived
+removed n::X
+removed n::X::a
+derived-changed n::FP::<friend void (int (*)[4], type-parameter-0-0...)>::<operands>

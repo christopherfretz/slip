@@ -1,0 +1,5 @@
+exact derived
+removed n::X
+removed n::X::a
+derived-changed n::FU::<friend n::f2<void (*)(int (*)[4]), int (*)[4]>(void (*)(int (*)[4]), int (*)[4])>::<operands>
+derived-changed n::FU::<operands>

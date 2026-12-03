@@ -3743,4 +3743,6 @@ int use(n::S *p, decltype(sizeof(n::R)) k) noexcept(sizeof(G<n::S>) > 0);
         )
         .expect("parse");
     }
+    #[path = "zz_review-241.rs"]
+    mod zz_review_241;
 }
