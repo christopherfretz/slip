@@ -1,0 +1,451 @@
+//! The row classes and the proposer's outcome P0 (`spec/migrate.md` §11.3;
+//! design 195-K §2.3, §2.5; WP-248).
+//!
+//! **RQ-2.** Every written-reference row is in exactly one class, by the first
+//! that matches in the order L, X, O, A, T, D, N; the role match has no default
+//! arm, and a row that fits no class is an error that stops the work.
+//!
+//! **RQ-3.** P0 reads placements (π) and Kiln's `found` only: the found
+//! declarations of the row's routes, else the declaration the row records; the
+//! qualifier chain's leader; the holder (`enclosing`). It never reads a scope, a
+//! directive, a hiding relation or an overload.
+//!
+//! **RQ-4.** A side is taken from the found declaration, not from its entity.
+
+use std::collections::HashSet;
+
+use slip_kiln::Tokens;
+use slip_kiln::Unit;
+use slip_kiln::kiln::ast::Ast;
+use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind};
+use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::written_refs::{
+    QualLink, REF_DEPENDENT, REF_INEXACT, RefLookup, RefRole, RouteState, WrittenRef, WrittenRefId,
+};
+use slip_kiln::kiln::source::{FileId, Span};
+use slip_kiln::ranges::{self, Tier};
+use slip_model::migrate::MigrateRule;
+use slip_model::transform::FileClass;
+
+use super::super::{FileCache, NsCache};
+use super::world::{Side, World};
+
+/// A written name's file and byte range.
+pub type Site = (FileId, u32, u32);
+
+/// Bound on every walk up a context or qualifier chain.
+const MAX_CHAIN: usize = 1024;
+
+/// The class of a row (`spec/migrate.md` §11.3), in first-match order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RowClass {
+    /// Local: found in a block, parameter, class, template-parameter or
+    /// enumeration scope.
+    L,
+    /// Read-only or uneditable: in a file the request does not own, or a written
+    /// name that is not plain file text (a macro, an inexact range).
+    X,
+    /// Operators and literal suffixes.
+    O,
+    /// Found by argument-dependent lookup, or a dependent row that may be.
+    A,
+    /// A declaring tag: an elaborated-type-specifier that declares.
+    T,
+    /// A declarative name: directive and alias targets, using-declarators,
+    /// friend declarators, qualified declarator-ids, base specifiers,
+    /// specialisation targets.
+    D,
+    /// A named reference: everything else.
+    N,
+}
+
+impl RowClass {
+    /// Every class, in first-match order.
+    pub const ALL: [RowClass; 7] =
+        [RowClass::L, RowClass::X, RowClass::O, RowClass::A, RowClass::T, RowClass::D, RowClass::N];
+
+    /// The lower-case name used in counters and reports.
+    pub fn name(self) -> &'static str {
+        match self {
+            RowClass::L => "l",
+            RowClass::X => "x",
+            RowClass::O => "o",
+            RowClass::A => "a",
+            RowClass::T => "t",
+            RowClass::D => "d",
+            RowClass::N => "n",
+        }
+    }
+}
+
+/// What P0 proposes for a row (`spec/migrate.md` §11.3, design §2.5). Computed and
+/// counted; K1 writes nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Proposal {
+    /// `side_found ∈ {Out, side_text}`: the written name stays as it is.
+    Keep,
+    /// Respell toward the namespace view holding the found declarations: the
+    /// side (`M` or `S`) and that namespace (a `Namespace` declaration).
+    Spell {
+        /// The side of the found declarations.
+        side: Side,
+        /// The namespace that holds them.
+        view: DeclId,
+    },
+    /// The found declarations are on more than one side: nothing is proposed.
+    Split,
+    /// Nothing found (an unresolved or dependent row with no found set, routes
+    /// Kiln marks incomplete): nothing is proposed.
+    None,
+}
+
+impl Proposal {
+    /// The lower-case name used in counters.
+    pub fn name(self) -> &'static str {
+        match self {
+            Proposal::Keep => "keep",
+            Proposal::Spell { side: Side::M, .. } => "spell_m",
+            Proposal::Spell { side: Side::S, .. } => "spell_s",
+            Proposal::Spell { side: Side::Out, .. } => "spell_out",
+            Proposal::Split => "split",
+            Proposal::None => "none",
+        }
+    }
+}
+
+/// One classified row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    /// Kiln's id of the row.
+    pub id: WrittenRefId,
+    /// Its class.
+    pub class: RowClass,
+    /// P0's outcome.
+    pub proposal: Proposal,
+    /// The file the written name is in (its expansion file for a macro), and
+    /// its byte offset there; `None` for a row in no file.
+    pub at: Option<(FileId, u32)>,
+    /// The whole written name's file range at tier 0 in an owned file, when it
+    /// has one (the site a claim would be written at).
+    pub site: Option<Site>,
+}
+
+/// A row that fits no class (RQ-2): the work stops.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unclassified {
+    /// Kiln's id of the row.
+    pub id: WrittenRefId,
+    /// Its role.
+    pub role: RefRole,
+    /// Where it is, for a person.
+    pub at: String,
+}
+
+/// Classifies rows and computes P0 for one unit.
+pub(in crate::relocate) struct Classifier<'u, 'c> {
+    unit: &'u Unit<'u>,
+    ast: &'u Ast,
+    rule: &'c MigrateRule,
+    tokens: Tokens<'u>,
+    /// Pattern entries with a `SpecRef` or `SubstRef` whose lookup was
+    /// argument-dependent (built once).
+    dep_adl: HashSet<WrittenRefId>,
+}
+
+impl<'u, 'c> Classifier<'u, 'c> {
+    /// A classifier for `unit` under `rule`.
+    pub(in crate::relocate) fn new(
+        unit: &'u Unit<'u>,
+        rule: &'c MigrateRule,
+    ) -> Classifier<'u, 'c> {
+        let ast = unit.ast();
+        let wr = &ast.written_refs;
+        let mut dep_adl = HashSet::new();
+        for (_, s) in wr.specs() {
+            if s.how == RefLookup::Adl {
+                dep_adl.insert(s.entry);
+            }
+        }
+        for (k, _) in wr.subst_keys() {
+            for s in wr.subst_rows(k) {
+                if s.how == RefLookup::Adl {
+                    dep_adl.insert(s.entry);
+                }
+            }
+        }
+        Classifier { unit, ast, rule, tokens: unit.tokens(), dep_adl }
+    }
+
+    /// Every row of the unit, in `WrittenRefId` order, classified and proposed.
+    ///
+    /// # Errors
+    ///
+    /// The first row that fits no class (RQ-2).
+    pub(in crate::relocate) fn rows(
+        &self,
+        world: &mut World<'_>,
+        file_cache: &mut FileCache<'_>,
+        ns_cache: &mut NsCache<'_>,
+    ) -> Result<Vec<Row>, Unclassified> {
+        let wr = &self.ast.written_refs;
+        let mut out = Vec::with_capacity(wr.len());
+        for (id, r) in wr.iter() {
+            let (class, site) = self.classify(id, r, file_cache)?;
+            let proposal = self.propose(id, r, world, ns_cache);
+            out.push(Row { id, class, proposal, at: self.at(r), site });
+        }
+        Ok(out)
+    }
+
+    /// The file and offset of the expansion location of the row's start.
+    fn at(&self, r: &WrittenRef) -> Option<(FileId, u32)> {
+        let sm = self.unit.sm();
+        let lo = if r.range.lo.is_macro() { sm.expansion_loc(r.range.lo) } else { r.range.lo };
+        sm.offset_of(lo)
+    }
+
+    fn describe(&self, r: &WrittenRef) -> String {
+        let sm = self.unit.sm();
+        match self.at(r) {
+            Some((file, off)) => format!("{}+{off}", sm.file_name(file)),
+            None => "<no file>".to_owned(),
+        }
+    }
+
+    /// The first class of §11.3 the row is in, and its claim site (class D and N
+    /// rows only).
+    fn classify(
+        &self,
+        id: WrittenRefId,
+        r: &WrittenRef,
+        file_cache: &mut FileCache<'_>,
+    ) -> Result<(RowClass, Option<Site>), Unclassified> {
+        let ast = self.ast;
+        let wr = &ast.written_refs;
+        // L: what the row found (else denotes) is bound in a local scope. Roles that
+        // only ever name a member of a class, a designated member or a label are
+        // found in such a scope whether or not this row resolved.
+        let found = r.found.or(r.entity);
+        let local = match found {
+            Some(d) => is_local(ast, d),
+            None => matches!(r.role, RefRole::Member | RefRole::Designator | RefRole::Label),
+        };
+        if local {
+            return Ok((RowClass::L, None));
+        }
+        // X: the whole written name (qualifier included) is plain tier-0 text of
+        // an owned file, with an exact range; otherwise read-only or uneditable.
+        let whole = Span::new(wr.qualified_lo(id), r.range.hi);
+        let site = if r.flags & REF_INEXACT != 0 || whole.lo.is_macro() || whole.hi.is_macro() {
+            None
+        } else {
+            match ranges::file_range_or_why_in(&self.tokens, whole) {
+                Ok(fr)
+                    if fr.tier == Tier::File && file_cache.class(fr.file) == FileClass::Owned =>
+                {
+                    Some((fr.file, fr.lo, fr.hi))
+                }
+                Ok(_) | Err(_) => None,
+            }
+        };
+        let Some(site) = site else { return Ok((RowClass::X, None)) };
+        // O, A, T, D, N by Kiln's role and lookup kind; no default arm (RQ-2).
+        if matches!(r.role, RefRole::Operator | RefRole::UdSuffix) {
+            return Ok((RowClass::O, None));
+        }
+        let dependent_adl =
+            r.flags & REF_DEPENDENT != 0 && wr.found_at_definition(id).is_some_and(|f| f.adl());
+        if r.how == RefLookup::Adl || dependent_adl || self.dep_adl.contains(&id) {
+            return Ok((RowClass::A, None));
+        }
+        let class = match r.role {
+            RefRole::Elaborated => {
+                if is_friend_declarator(ast, r) {
+                    RowClass::D
+                } else {
+                    RowClass::T
+                }
+            }
+            RefRole::UsingDecl
+            | RefRole::UsingDirective
+            | RefRole::NamespaceAlias
+            | RefRole::Redecl
+            | RefRole::SpecTarget
+            | RefRole::Base => RowClass::D,
+            RefRole::Expr
+            | RefRole::Member
+            | RefRole::Type
+            | RefRole::Template
+            | RefRole::Nns
+            | RefRole::MemInit
+            | RefRole::Concept => RowClass::N,
+            // Classed O above.
+            RefRole::Operator | RefRole::UdSuffix => RowClass::O,
+            // Classed L above when they found something, or found nothing.
+            RefRole::Designator | RefRole::Label => {
+                return Err(Unclassified { id, role: r.role, at: self.describe(r) });
+            }
+        };
+        match class {
+            RowClass::D | RowClass::N => Ok((class, Some(site))),
+            RowClass::L | RowClass::X | RowClass::O | RowClass::A | RowClass::T => {
+                Ok((class, None))
+            }
+        }
+    }
+
+    /// The found declarations of a row (§11.3): its routes' when Kiln has them
+    /// complete, else the definition's found set of a dependent row, else the
+    /// declaration the row records (a using-shadow counts as itself). `None` when
+    /// nothing is known.
+    fn found(&self, id: WrittenRefId, r: &WrittenRef) -> Option<Vec<DeclId>> {
+        let wr = &self.ast.written_refs;
+        match wr.route_state(id) {
+            RouteState::Complete => {
+                let routes = wr.routes(id);
+                if !routes.is_empty() {
+                    return Some(routes.iter().map(|rt| rt.found).collect());
+                }
+            }
+            RouteState::Incomplete => return None,
+            RouteState::NotInScope => {}
+        }
+        if r.flags & REF_DEPENDENT != 0
+            && let Some(set) = wr.found_at_definition(id)
+            && !set.decls.is_empty()
+        {
+            return Some(set.decls.iter().map(|f| f.found).collect());
+        }
+        r.found.or(r.entity).map(|d| vec![d])
+    }
+
+    /// P0 (`spec/migrate.md` §11.3; design §2.5).
+    fn propose(
+        &self,
+        id: WrittenRefId,
+        r: &WrittenRef,
+        world: &mut World<'_>,
+        ns_cache: &mut NsCache<'_>,
+    ) -> Proposal {
+        let Some(found) = self.found(id, r) else { return Proposal::None };
+        // side_found: the common π of the found declarations, or Split.
+        let mut side_found = None;
+        for &d in &found {
+            let s = world.side(d);
+            match side_found {
+                None => side_found = Some(s),
+                Some(t) if t == s => {}
+                Some(_) => return Proposal::Split,
+            }
+        }
+        let Some(side_found) = side_found else { return Proposal::None };
+        if side_found == Side::Out {
+            return Proposal::Keep;
+        }
+        let side_text = self.side_text(id, r, world, ns_cache);
+        if side_found == side_text {
+            return Proposal::Keep;
+        }
+        match holding_namespace(self.ast, found[0]) {
+            Some(view) => Proposal::Spell { side: side_found, view },
+            None => Proposal::None,
+        }
+    }
+
+    /// `side_text`: `S` when the written name starts at the root's own name or
+    /// above it (`::…`, `legacy::…`, `outer::legacy::…`), else π of the
+    /// declaration that holds the row.
+    fn side_text(
+        &self,
+        id: WrittenRefId,
+        r: &WrittenRef,
+        world: &mut World<'_>,
+        ns_cache: &mut NsCache<'_>,
+    ) -> Side {
+        let ast = self.ast;
+        let wr = &ast.written_refs;
+        let mut leader = id;
+        for _ in 0..MAX_CHAIN {
+            match wr.get(leader).qualifier.link() {
+                QualLink::Entry(q) => leader = q,
+                QualLink::Global => return Side::S,
+                QualLink::None | QualLink::Specifier => break,
+            }
+        }
+        let lr = wr.get(leader);
+        if let Some(d) = lr.found.or(lr.entity)
+            && ast.decls.get(d).kind() == DeclKind::Namespace
+        {
+            let path = ns_cache.path_with_anon(ast, d);
+            if self.rule.from.starts_with(&path) {
+                return Side::S;
+            }
+        }
+        match r.enclosing {
+            Some(h) => world.side(h),
+            None => Side::Out,
+        }
+    }
+}
+
+/// True if `d` is bound in a local scope (§11.3 L): a template parameter, or a
+/// declaration whose semantic context, past linkage and `export` blocks and
+/// unscoped enumerations, is neither a namespace nor the translation unit.
+fn is_local(ast: &Ast, d: DeclId) -> bool {
+    match ast.decls.get(d).kind() {
+        DeclKind::TemplateTypeParm
+        | DeclKind::NonTypeTemplateParm
+        | DeclKind::TemplateTemplateParm
+        | DeclKind::ParmVar
+        | DeclKind::ImplicitParam
+        | DeclKind::Binding
+        | DeclKind::Label => return true,
+        _ => {}
+    }
+    let mut ctx = ast.decls.get(d).ctx();
+    for _ in 0..MAX_CHAIN {
+        let Some(c) = ctx else { return false };
+        if ast.is_transparent(c) {
+            ctx = ast.decls.get(c).ctx();
+            continue;
+        }
+        return !matches!(ast.decls.get(c).kind(), DeclKind::Namespace | DeclKind::TranslationUnit);
+    }
+    false
+}
+
+/// True if an `Elaborated` row that is not local is a friend declarator:
+/// `friend void f();` is held by the friend's own declaration, which Kiln marks a
+/// friend; `friend class F;` is held by the class granting friendship (Kiln
+/// `spec/ast.md` §18.3: "a friend's tag names (held by the class granting
+/// friendship)"), whereas `class X;` is held by the tag it declares, a
+/// declaration of the row's own entity. (A non-friend `class X;` inside a class
+/// declares a member, found in class scope: class L before this is asked.)
+fn is_friend_declarator(ast: &Ast, r: &WrittenRef) -> bool {
+    r.enclosing.is_some_and(|h| {
+        let n = ast.decls.get(h);
+        let held_by_class = matches!(
+            n.kind(),
+            DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+        ) && r.entity.is_none_or(|e| ast.first(e) != ast.first(h));
+        held_by_class
+            || matches!(n.kind(), DeclKind::Friend | DeclKind::FriendTemplate)
+            || n.misc().friend() != FriendKind::None
+    })
+}
+
+/// The namespace that holds `d` semantically (its first `Namespace` context, past
+/// classes, functions and transparent blocks); `d` itself if it is one.
+fn holding_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let mut cur = d;
+    for _ in 0..MAX_CHAIN {
+        match ast.decls.get(cur).kind() {
+            DeclKind::Namespace => return Some(cur),
+            DeclKind::TranslationUnit => return None,
+            _ => cur = ast.decls.get(cur).ctx()?,
+        }
+    }
+    None
+}

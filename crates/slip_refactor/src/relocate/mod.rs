@@ -14,6 +14,7 @@ mod members;
 mod ownership;
 mod primaries;
 mod readings;
+pub mod requalify;
 mod survey_adl;
 mod survey_directives;
 mod survey_names;

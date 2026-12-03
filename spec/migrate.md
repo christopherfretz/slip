@@ -2621,6 +2621,156 @@ The report prints 12 sections in fixed order and headings (`09` §11.1):
 keys above. Both text and JSON outputs are byte-for-byte deterministic across `-j 1`
 and `-j N`.
 
+## 11. Requalification (design 195-K)
+
+The requalification engine (`slip_refactor::relocate::requalify`; design
+`docs/design/notes/195k-requalify-propose-then-judge.md`) decides, for every
+written name of a translation unit, whether a migration leaves it as written or
+respells it, and proposes the respelling that a parse of the edited unit then
+judges. Package K1 (WP-248) specifies §11.1–§11.3 and computes them; it writes
+no claim. K2 adds §11.4–§11.5 and §11.8–§11.11, K3 §11.6–§11.7.
+
+Normative rules of this section:
+
+- **RQ-1** π is read from the plan's claims; a unit with σ ≠ π fails the map.
+- **RQ-2** Every row is in exactly one class of 11.3; there is no default.
+- **RQ-3** P0 reads placements and Kiln's `found` only. It never reads a scope, a directive, a hiding relation or an overload.
+- **RQ-4** A side is taken from the found declaration, not from its entity.
+
+### 11.1 Terms
+
+- **Row.** One entry of Kiln's written-reference table (`WrittenRefs`, Kiln
+  `spec/ast.md` §18): a name as written, with the declaration it denotes
+  (`entity`), what lookup found when that differs (`found`), the declaration
+  that holds it (`enclosing`, Kiln §18.3), the component to its left
+  (`qualifier`), its syntactic role and how lookup found it (`how`). Rows are
+  taken in `WrittenRefId` order. Kiln's token-less selections (§18.15) are not
+  rows; they are counted (`m4.rq.token_less`).
+- **Written name.** A row's text from the start of its qualifier (`::` when
+  written) to the end of its last token (Kiln `qualified_lo` to `range.hi`).
+  An edit of a row covers its whole written name (R12).
+- **Leader.** The first component of a written name: the row reached from a
+  row by following `qualifier` entry links; a `::` link (global) or a
+  decltype/specifier link ends the walk.
+- **Lexical unit, holder.** The declaration that holds a row is its
+  `enclosing`. A declaration's lexical placement is its lexical context chain
+  (Kiln `lexical_ctx`), not its semantic one: an out-of-line member definition
+  is in the opening it is written in, a hidden friend in its carrier class.
+- **Root opening.** A `Namespace` declaration whose path (unnamed components
+  included) is `--from`.
+- **Side.** `M` (under the root, in an opening the plan renames: it moves to
+  `--to`), `S` (under the root otherwise: it stays), `Out` (not under the
+  root). **π** is the side the plan gives a declaration (§11.2); **σ** the side
+  the stay set gives a unit (`StaySetPart`, §5.2).
+- **Found declarations** of a row: the `found` declarations of its lookup
+  routes (Kiln §18.16) when Kiln records them complete; for a dependent row
+  without routes, the `found` members of its definition's found set (§18.12);
+  otherwise the declaration the row records (`found`, else `entity`). A
+  using-shadow counts as itself. Routes Kiln marks incomplete give none.
+- **Namespace view.** The namespace that holds a declaration semantically (its
+  first `Namespace` context), seen from one side: the `M` view of a namespace
+  under the root is spelled under `--to`, the `S` view under `--from`.
+
+### 11.2 The world π and placement honesty H
+
+π is defined for every declaration of the unit:
+
+1. A root opening's side is `M` if the plan holds a `replace` claim at its name
+   token (`plan_blocks`, §9), and it is in no wrap run that a wrap claim is
+   emitted for; otherwise `S`. (No wrap claim is emitted on `main` before
+   WP-194: a mixed block is renamed whole, so all of its members are `M`. A
+   plan that holds an insertion claim fails the census closed until package K6
+   reads wrap runs.)
+2. Any other `Namespace` declaration takes the side of the first root opening
+   on its lexical context chain, and is `Out` if there is none.
+3. Any other declaration takes the side of the first `Namespace` declaration on
+   its lexical context chain, passing through linkage specifications, `export`
+   blocks, classes, functions and enumerations; it is `Out` if the chain reaches
+   the translation unit first (a qualified definition written outside every
+   opening, `int legacy::f() {}` at file scope, is `Out`).
+
+π is read from the plan's claims, never from the stay set (RQ-1).
+
+**H (placement honesty)** holds for a unit when, for every root opening in an
+owned file at which the plan holds a `replace` or a `keep`, every member of the
+opening (recursively through nested openings, linkage specifications and
+`export` blocks; the units of §9 M1), whose unit key exists, has σ(unit) =
+π(member). σ is read through `BasisLookup::is_stay`, which records the
+consulted entry. A unit with σ ≠ π fails the map as a broken basis (RQ-1),
+with the error `h_violation: broken basis (RQ-1): <unit> (π <side>, σ
+<side>), …`. On `main`, where the fold does not yet refuse a mixed block
+(195r §2) and no wrap is emitted, every stayer of a renamed mixed block breaks
+H: the census counts it (`m4.rq.h_violation`) and the checked entry point
+fails.
+
+**Entry points.** `requalify::survey_unit` (the census) runs `plan_blocks` and
+then §11.2–§11.3, and counts H without enforcing it. A basis refusal
+`plan_blocks` does not plan (`unplanned_refusal`, §9 SF-B2; WP-194 consumes them)
+does not fail the census: its block (or nested opening) is left without a claim,
+so π reads it `S` (it is not applied this round), and it is counted
+(`m4.rq.unplanned_waived`). `requalify::census_unit` waives nothing and fails on
+an unplanned refusal as `plan_unit` does, and on a break of H (RQ-1).
+
+### 11.3 Row classes and P0
+
+Every row is in exactly one class, the first of this table it matches (RQ-2).
+The role match is closed: no default arm; a row that fits no class stops the
+work with `unclassified row (RQ-2): role <role> at <file>+<offset>`.
+
+| Class | Matches | Kiln facts read |
+|---|---|---|
+| L local | the row's `found` (else `entity`) is a template parameter, a function parameter, a structured binding or a label, or its semantic context, past linkage specifications, `export` blocks and unscoped enumerations, is neither a namespace nor the translation unit (a block, class or scoped enumeration scope); a row that found nothing and whose role is `member`, `designator` or `label` | `found`/`entity`, the declaration's kind and context |
+| X read-only / uneditable | the whole written name has no tier-0 file range in an owned file: either end is a macro location, Kiln marks the range inexact (`REF_INEXACT`), the range is refused, it is a macro argument's, or its file is not owned | file class; the tier of the tokens (R8, R12) |
+| O operators, literal suffixes | role `operator` or `ud-suffix` (token-less selections are class O too, and are not rows) | `RefRole` |
+| A ADL | `how == Adl`; a dependent row whose definition's found set allows ADL; a row with a `SpecRef` or `SubstRef` whose `how == Adl` | `how`, found set flags, specialisation and substitution rows |
+| T declaring tags | role `elaborated` that is not a friend declarator (`struct S;` naming an existing `S`, an opaque enumeration redeclaration). Kiln's `ElaboratedOutcome` (`Found(E)` where every declaration of `E` is a moved elaborated use) is not readable yet: such a row is role `type` and is classed N (WP-248 handback) | `RefRole`, `enclosing` |
+| D declarative | roles `using-directive`, `ns-alias`, `using-decl`, `redecl` (qualified declarator-ids), `base`, `spec-target`; role `elaborated` held by the class granting friendship (Kiln §18.3) or by a friend declaration | `RefRole`, `enclosing` |
+| N named references | roles `expr`, `member`, `type`, `template`, `nns`, `mem-init`, `concept` | `RefRole` |
+
+A `designator` or `label` row that is not class L fits no class.
+
+**P0**, computed for every row and counted, never written by K1:
+
+- `side_found(r)`: the common π of the row's found declarations; `Split` if
+  they differ; none if the row has none.
+- `side_text(r)`: `S` if the leader is `::`, or names a namespace whose path is
+  a prefix of `--from` or `--from` itself (`::legacy::…`, `legacy::…`,
+  `outer::legacy::…`); else π of the row's holder (`Out` if it has none).
+- The outcome: `None` without found declarations; `Split` if `side_found` is
+  `Split`; `Keep` if `side_found` is `Out` or equals `side_text`; otherwise
+  `Spell(side_found, view)`, the target the namespace view holding the first
+  found declaration.
+
+P0 keys on the found declaration's placement (RQ-3, RQ-4): an `extern "C"`
+function declared in the old root by a read-only dependency and called
+unqualified from moved code is `Spell(S)` (`195k-cxx/c1_pre`); when lookup finds
+a moving owned declaration of the same C entity, `Keep` (`c1b`); a using-shadow
+in a moving opening found through `legacy::x` is `Spell(M)` although its entity
+is `Out`.
+
+A row whose found declaration is a namespace takes the side of the opening
+Kiln records as found; `m4.rq.names_namespace` counts these rows.
+
+**Counters** (`m4.rq.*`, registered here per `spec/model.md` §8; K1 reports them
+from the census entry points, a shard does not carry them yet):
+
+| Counter | Definition |
+|---|---|
+| `m4.rq.rows` | Rows of the unit |
+| `m4.rq.rows.<class>` | Rows of class `l`, `x`, `o`, `a`, `t`, `d`, `n` (all seven always present) |
+| `m4.rq.p0.<class>.<outcome>` | Rows of a class by P0 outcome `keep`, `spell_m`, `spell_s`, `split`, `none` (present when non-zero) |
+| `m4.rq.token_less` | Kiln's token-less selections |
+| `m4.rq.h_violation` | Members breaking H (§11.2) |
+| `m4.rq.sites` | Class D and N rows with a claim site (tier 0, owned) |
+| `m4.rq.names_namespace` | Rows whose found declaration is a namespace |
+| `m4.rq.unplanned_waived` | `survey_unit` only: unplanned basis refusals left unclaimed (§11.2) |
+| `m4.rq.shared_sites` | Across observers: claim sites two or more observers propose at |
+| `m4.rq.contested` | Across observers: shared sites where their P0 proposals differ |
+
+The last two are the census tool's (`ContestTally`), fed one observer at a time
+and independent of their order; K1 writes no claim, so `reduce` has nothing of
+them to compare until package K5 designs a wire form (design §2.9).
+
 ## Tests
 
 - `crates/slip_model/tests/migrate.rs` — reader guards and round trips for
@@ -2668,6 +2818,11 @@ and `-j N`.
   read-only macro body votes/refusals, crossing refusals, two-observer identical
   claims, consulted negative-lookup remapping, and the in-process migration case
   driver (`tests/common/migrate_driver.rs`).
+- `crates/slip_refactor/tests/relocate_requalify.rs` — §11: the world
+  (`rq_world_*`: all movers, an unwired mixed run, linkage blocks, nested
+  openings, out-of-line members and hidden friends, H failing the map), one
+  `rq_row_class_*` per class of §11.3 with P0 outcomes (`c1`, `c1b`, a
+  using-shadow), counters and the shared-header contest tally.
 
 ## Open questions
 
