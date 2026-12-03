@@ -2189,3 +2189,32 @@ fn rq_row_class_l_template_parameter_kinds() {
     let tt: Vec<&RowView> = s.rows.iter().filter(|r| r.text == "TT").collect();
     assert!(!tt.is_empty() && tt.iter().all(|r| r.class == RowClass::L), "{d}");
 }
+
+/// FR4 sweep: H checks the units of a root opening (§11.2, §9 M1), not its
+/// using-directives, `static_assert`s or empty declarations, which have no unit
+/// of their own. A kept opening (its caller held by a read-only dependency's
+/// declaration, as `c1`) holding them breaks no H, and the census accepts it. (A
+/// using-declaration is a unit of its own, so beside a held caller it makes the
+/// opening mixed and renamed whole on `main`; its shadow is skipped.)
+#[test]
+fn rq_world_h_skips_non_units() {
+    let s = one(
+        "rq-h-non-units",
+        &[
+            (
+                "dep/dep.h",
+                "namespace legacy { extern \"C\" int cf(int); }\nnamespace other { inline int x() { return 1; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/dep.h\"\nint cf(long) { return 2; }\nnamespace legacy { int g() { return cf(1); } using namespace other; static_assert(true); ; }\nint main() { return legacy::g(); }\n",
+            ),
+        ],
+        Some("dep"),
+        "",
+    );
+    let d = dump(&s);
+    assert_eq!(s.side("legacy::g()", 3), Side::S, "{d}");
+    assert!(s.h_violations.is_empty(), "{:?}\n{d}", s.h_violations);
+    assert!(s.census.is_ok(), "{:?}\n{d}", s.census);
+}
