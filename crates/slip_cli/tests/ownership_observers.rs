@@ -2655,6 +2655,54 @@ fn wp180_limit_iii_fu_f01_f01b_f13_and_fm6_end_to_end() {
     assert_eq!(listed[0].get("observers").and_then(Value::as_u64), Some(1));
 }
 
+/// WP-247 fix round 1 (review 247 finding 1; `spec/verify.md` §2.1 (iii),
+/// §7.2): a once skip of a read-only file that a command-line `-D`
+/// decided (`o.h`'s `#pragma once` under `#if defined(CMD_ONCE)`, `dep.h`
+/// includes `o.h` twice, `u2.cpp` built `-DCMD_ONCE`; clang 19: one entry
+/// here, two there) is counted in
+/// `verify.ownership.cmdline_once_guard_skips` from Kiln's inclusion-row
+/// provenance, noted in the text report, and is NOT a section 44 cause:
+/// the run is verified in either order. Without the flag nothing is
+/// counted. Mutant `IgnoreCmdlineProv` fails it.
+#[test]
+fn wp247_r1_cmdline_once_skip_counted_not_pending() {
+    const O: &str =
+        "#if defined(CMD_ONCE)\n#pragma once\n#endif\nnamespace depns { void other(int); }\n";
+    const DEP: &str = "#include \"o.h\"\n#include \"o.h\"\n";
+    const U2: &str = "#include \"dep/dep.h\"\nint user2() { depns::other(1); return 2; }\n";
+    const COUNTER: &str = "verify.ownership.cmdline_once_guard_skips";
+    const FLAG: &[(&str, &[&str])] = &[("u0.cpp", &[]), ("u2.cpp", &["-DCMD_ONCE"])];
+    const FLAG_REV: &[(&str, &[&str])] = &[("u2.cpp", &["-DCMD_ONCE"]), ("u0.cpp", &[])];
+    let counter = |ran: &Ran| {
+        ran.json
+            .get("ownership")
+            .and_then(|o| o.get("counters"))
+            .and_then(|c| c.get(COUNTER))
+            .and_then(Value::as_u64)
+    };
+    let shape = |obs: &'static [(&'static str, &'static [&'static str])]| {
+        let base = wp180_fr4_witness("wp247_r1_cmdline_once", DEP, U2, obs);
+        let mut pre = base.pre.to_vec();
+        pre.push(("dep/o.h", O));
+        Shape { pre: Box::leak(pre.into_boxed_slice()), ..base }
+    };
+    for obs in [FLAG, FLAG_REV] {
+        let ran = run(shape(obs));
+        assert_eq!(ran.verdict, RunVerdict::Verified, "\n{}", ran.summary);
+        assert!(ran.json.get("agreement").and_then(|a| a.get("ownership_pending")).is_none());
+        assert_eq!(counter(&ran), Some(1), "{:?}", ran.json);
+        assert!(
+            ran.text.lines().any(|l| l.starts_with(&format!("note: {COUNTER} 1 (guard or once "))),
+            "{}",
+            ran.text
+        );
+    }
+    let ran = run(shape(U0_U2));
+    assert_eq!(ran.verdict, RunVerdict::Verified, "\n{}", ran.summary);
+    assert_eq!(counter(&ran), None, "{:?}", ran.json);
+    assert!(!ran.text.contains(COUNTER), "{}", ran.text);
+}
+
 /// WP-216 round 4 (operator option B; ledger row 86; `spec/verify.md`
 /// §2.1 (iii)): a read-only group skipped by a compiler predefine alone
 /// (`__cplusplus < 201103L`) that holds an `#include` of owned code is

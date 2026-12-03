@@ -20,23 +20,30 @@
 //! - (g) G3: an inclusion directive (not `#embed`) in a read-only context
 //!   whose operand was macro-expanded or which is malformed:
 //!   [`WalkResult::computed_include`]. The operand is not judged.
-//! - (h) G4: an inclusion of a read-only file, in a read-only context,
-//!   skipped by its guard, whose guard macro is **disturbed** (`ever`:
-//!   evented, or ever defined or undefined by an owned or influenced
-//!   directive; never cleared): [`WalkResult::disturbed_guard`]. And (P1c
-//!   fix round, WA-1) an inclusion of a read-only file, in a read-only
-//!   context, skipped by `#pragma once` or an earlier `#import`, when some
-//!   inclusion of the file in the translation unit entered it under
-//!   influence (a presence bit per file, set at the row,
-//!   [`PpEventKind::Inc`]): [`WalkResult::once_skip`].
+//! - (h) G4: an inclusion of a read-only file, in any context (owned
+//!   included, WP-247), skipped by its guard, whose guard macro is
+//!   **disturbed** (`ever`: evented, or ever defined or undefined by an
+//!   owned or influenced directive; never cleared):
+//!   [`WalkResult::disturbed_guard`]. And (P1c fix round, WA-1; WP-247) an
+//!   inclusion of a read-only file, in any context, skipped by
+//!   `#pragma once` or an earlier `#import`, when the file is **marked**:
+//!   some inclusion of it in the translation unit entered it under
+//!   influence (set at the row, [`PpEventKind::Inc`]), or a `#pragma once`
+//!   of it took effect under influence (Kiln's `PpRecord::onces()`,
+//!   [`PpEventKind::Once`]); a presence bit per file:
+//!   [`WalkResult::once_skip`].
 //!
 //! A hit of (d) or (f) is a hit of rule (2) like any other: it refuses a
 //! judged skipped group and makes a taken group in a read-only context
-//! influenced. (g) and (h) are decided without positions.
+//! influenced. (g) and (h) are decided without positions: (h) reads no
+//! context of the skipping directive, since a skip's effect is decided by
+//! the file's state, which read-only text set (ledger row 89, narrowed by
+//! WP-247 to a `_Pragma("once")` Kiln records at its expansion location).
 //!
 //! One pass over [`PpStream`] (the translation unit's conditionals and the
 //! `#define`s, `#undef`s and stack events of every name a condition reads
-//! or a guard skip names, in preprocessing order) with one conditional
+//! or a guard skip names, the inclusion rows and the `#pragma once`s that
+//! took effect, in preprocessing order) with one conditional
 //! stack. Inclusions nest inside groups, so one stack covers the include
 //! chain.
 //!
@@ -109,14 +116,15 @@ pub(crate) struct WalkResult {
     /// Rule (2)(g), G3: the first inclusion row ([`PpStream::incs`]) in a
     /// read-only context whose operand was computed (or is malformed).
     pub computed_include: Option<u32>,
-    /// Rule (2)(h), G4: the first inclusion row of a read-only file in a
-    /// read-only context skipped by its guard, whose guard macro is
-    /// disturbed or not known.
+    /// Rule (2)(h), G4: the first inclusion row of a read-only file, in any
+    /// context, skipped by its guard, whose guard macro is disturbed or not
+    /// known.
     pub disturbed_guard: Option<u32>,
-    /// Rule (2)(h), extended (P1c fix round, WA-1): the first inclusion row
-    /// of a read-only file in a read-only context skipped by `#pragma once`
-    /// or an earlier `#import` (`IncOutcome::SkippedOnce`), when an
-    /// inclusion of that file entered it under influence (or the stream
+    /// Rule (2)(h), extended (P1c fix round, WA-1; WP-247): the first
+    /// inclusion row of a read-only file, in any context, skipped by
+    /// `#pragma once` or an earlier `#import` (`IncOutcome::SkippedOnce`),
+    /// when an inclusion of that file entered it under influence or a
+    /// `#pragma once` of it took effect under influence (or the stream
     /// could not be ordered).
     pub once_skip: Option<u32>,
 }
@@ -232,7 +240,8 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
             n.ever = true;
         }
     }
-    // WA-1: the read-only files some inclusion entered under influence (a
+    // WA-1, WP-247: the marked read-only files, which some inclusion
+    // entered, or whose `#pragma once` took effect, under influence (a
     // presence bit per file; never cleared, never ordered).
     let mut entered_infl: HashSet<FileId> = HashSet::new();
     let mut stack: Vec<Frame> = Vec::new();
@@ -253,6 +262,16 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
                     && inc.outcome == PpIncOutcome::Entered
                     && let Some(f) = inc.file
                     && !(classes.file_nonro)(f)
+                {
+                    entered_infl.insert(f);
+                }
+            }
+            // WP-247 (ledger row 89): a `#pragma once` under influence
+            // marks its file, as an influenced entry does.
+            PpEventKind::Once => {
+                if here
+                    && let Some(f) = ev.file
+                    && !file_nonro
                 {
                     entered_infl.insert(f);
                 }
@@ -361,15 +380,19 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
 
 /// Rule (2)(g) and (h), G3 and G4 of design 180r3: the first inclusion row
 /// in a read-only context whose operand was computed or which is
-/// malformed, and the first in a read-only context that the guard of a
+/// malformed, and the first, in any context, that the guard of a
 /// read-only file skipped while its guard macro is disturbed (`ever`, or
 /// not a name the walk knows). Neither reads a position. A row whose
 /// directive lies where the record saw nothing entered counts as in a
 /// read-only context. When the stream could not be ordered, influence is
 /// not known, so every guard counts as disturbed. Likewise (P1c fix round,
-/// WA-1) the first `#pragma once` or `#import` skip of a read-only file in
-/// a read-only context whose file is in `entered_infl` (an inclusion
-/// entered it under influence), or any such skip of an unordered stream.
+/// WA-1; WP-247) the first `#pragma once` or `#import` skip, in any
+/// context, of a read-only file in `entered_infl` (an inclusion entered
+/// it, or its `#pragma once` took effect, under influence), or any such
+/// skip of an unordered stream. A skip is judged whatever the skipping
+/// directive's context (WP-247, ledger row 89): owned code that includes
+/// a read-only file after read-only text entered it under influence is
+/// skipped here and may enter it in the dependency's build.
 fn inclusion_hits(
     stream: &PpStream,
     classes: &mut Classes<'_>,
@@ -386,13 +409,11 @@ fn inclusion_hits(
         if !inc.computed && !inc.outcome.is_skip() {
             continue;
         }
-        let at_nonro = inc.at.is_some_and(|f| (classes.file_nonro)(f));
-        let ro = inc.ctx == PpCtx::Unknown || ro_ctx(classes, inc.ctx, at_nonro);
-        if !ro {
-            continue;
-        }
         if inc.computed && computed.is_none() {
-            computed = Some(i as u32);
+            let at_nonro = inc.at.is_some_and(|f| (classes.file_nonro)(f));
+            if inc.ctx == PpCtx::Unknown || ro_ctx(classes, inc.ctx, at_nonro) {
+                computed = Some(i as u32);
+            }
         }
         if let PpIncOutcome::SkippedGuard(g) = inc.outcome
             && guard.is_none()
