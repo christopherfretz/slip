@@ -881,9 +881,11 @@ fn policy_stay_name_target_binds_using_declarations() {
     let (o, declared) = dep_stay_image_planned("pb-ud-two-split", pre, keep_f, &["legacy::f"]);
     let r = rejected(o);
     assert!(moved(&r, "acme::g"), "{}\n{declared}", r.text);
-    let whole = "#include \"dep/d.h\"\nnamespace legacy { using dep::f, dep::g; }\n\
-                 namespace acme { int m() { return 2; } }\n\
-                 int u() { return legacy::f(1.5) + legacy::g(1.5) + acme::m(); }\n";
+    // WP-252 H-F (carried over-stay under `Wired`): `f`'s refused span leaves a stayer no
+    // run covers, so the root refuses `stay_not_honoured` and the planner keeps it whole,
+    // `m` with it (was: `m` moved, the declaration kept whole in its own wrap). The
+    // image that keeps the root whole is verified.
+    let whole = pre;
     let (o, declared) = dep_stay_image_planned("pb-ud-two-ok", pre, whole, &["legacy::f"]);
     assert_eq!(o, Outcome::Verified, "{declared}");
     // In an inline namespace, named with and without its segment. clang 19: pre exit 2;
