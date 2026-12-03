@@ -1,0 +1,50 @@
+d01_friend_tu_class                                                    pre                    compiles
+d01_friend_tu_class                                                    post_move              rejected: ./gen/f.h:3:23: error: use of undeclared identifier 'legacy'
+d01_friend_tu_class                                                    post_stay              compiles
+d01_friend_tu_class_template                                           pre                    compiles
+d01_friend_tu_class_template                                           post_move              rejected: ./gen/f.h:3:43: error: use of undeclared identifier 'legacy'
+d01_friend_tu_class_template                                           post_stay              compiles
+d01_friend_other_ns_class                                              pre                    compiles
+d01_friend_other_ns_class                                              post_move              rejected: ./gen/f.h:3:43: error: no member named 'legacy' in the global namespace
+d01_friend_other_ns_class                                              post_stay              compiles
+d02_fn_template_explicit_instantiation_tu_scope                        pre                    compiles
+d02_fn_template_explicit_instantiation_tu_scope                        post_move              rejected: ./gen/inst.inc:1:14: error: use of undeclared identifier 'legacy'
+d02_fn_template_explicit_instantiation_tu_scope                        post_stay              compiles
+d02b_class_template_explicit_instantiation_tu_scope                    pre                    compiles
+d02b_class_template_explicit_instantiation_tu_scope                    post_move              rejected: ./gen/inst.inc:1:17: error: use of undeclared identifier 'legacy'
+d02b_class_template_explicit_instantiation_tu_scope                    post_stay              compiles
+d02c_extern_template_tu_scope                                          pre                    compiles
+d02c_extern_template_tu_scope                                          post_move              rejected: ./gen/inst.inc:1:21: error: use of undeclared identifier 'legacy'
+d02c_extern_template_tu_scope                                          post_stay              compiles
+d03_unqualified_instantiation_in_rebuilt_root                          pre                    compiles
+d03_unqualified_instantiation_in_rebuilt_root                          post_move              rejected: ./gen/inst.h:1:33: error: explicit instantiation of 'kf' does not refer to a function template, variable template, member function, member class, or static data member
+d03_unqualified_instantiation_in_rebuilt_root                          post_stay              compiles
+d08_dependent_friend_member                                            pre                    compiles
+d08_dependent_friend_member                                            post_move              rejected: ./gen/f.h:1:42: error: use of undeclared identifier 'legacy'
+d08_dependent_friend_member                                            post_stay              compiles
+d09_friend_class                                                       pre                    compiles
+d09_friend_class                                                       post_move              rejected: ./gen/f.h:1:26: error: use of undeclared identifier 'legacy'
+d09_friend_class                                                       post_stay              compiles
+d09b_dependent_friend_fn                                               pre                    compiles
+d09b_dependent_friend_fn                                               post_move              rejected: ./gen/f.h:1:42: error: use of undeclared identifier 'legacy'
+d09b_dependent_friend_fn                                               post_stay              compiles
+d04_rebuilt_file_opening_named_by_owned_macro                          pre                    compiles
+d04_rebuilt_file_opening_named_by_owned_macro                          post_move              rejected: clang++-19: error: linker command failed with exit code 1 (use -v to see invocation)
+d04_rebuilt_file_opening_named_by_owned_macro                          post_stay              compiles
+d04_rebuilt_file_opening_named_by_readonly_macro                       pre                    compiles
+d04_rebuilt_file_opening_named_by_readonly_macro                       post_move              rejected: clang++-19: error: linker command failed with exit code 1 (use -v to see invocation)
+d04_rebuilt_file_opening_named_by_readonly_macro                       post_stay              compiles
+d05_keyword_only_opening_plain                                         pre                    compiles
+d05_keyword_only_opening_plain                                         post_move              compiles
+d05_keyword_only_opening_inline                                        pre                    compiles
+d05_keyword_only_opening_inline                                        post_move              compiles
+d06_rebuilt_fragment_qualified_through_from_inside_owned_opening       pre                    compiles
+d06_rebuilt_fragment_qualified_through_from_inside_owned_opening       post_move              rejected: ./gen/frag.inc:1:5: error: use of undeclared identifier 'legacy'
+d06_rebuilt_fragment_qualified_through_from_inside_owned_opening       post_stay              compiles
+d07_alias_qualifier_is_a_reference                                     pre                    compiles
+d07_alias_qualifier_is_a_reference                                     post_alias_retargeted  compiles
+d07_alias_qualifier_is_a_reference                                     post_alias_kept        rejected: ./gen/q.inc:1:5: error: out-of-line definition of 'q' does not match any declaration in namespace 'legacy'; did you mean 'acme::q'?
+d10_unqualified_friend_in_rebuilt_root                                 pre                    compiles
+d10_unqualified_friend_in_rebuilt_root                                 post_move              rejected: a.cpp:2:51: error: 'secret' is a private member of 'legacy::G'
+d10_unqualified_friend_in_rebuilt_root                                 post_stay              compiles
+0 unexpected
