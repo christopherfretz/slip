@@ -3748,6 +3748,19 @@ fn wp180_disk_try_edited(
     edit: impl FnOnce(&mut slip_kiln::inclusions::Inclusions, &slip_kiln::kiln::source::SourceManager)
     + Send,
 ) -> (Option<Output>, slip_model::Digest) {
+    let (_shard, out, order_key) = wp180_disk_shard_edited(root, main_rel, extra_argv, edit);
+    (out, order_key)
+}
+
+/// As [`wp180_disk_try_edited`], with the parse's shard (its outcome says
+/// why a unit failed).
+fn wp180_disk_shard_edited(
+    root: &Path,
+    main_rel: &str,
+    extra_argv: &[&[u8]],
+    edit: impl FnOnce(&mut slip_kiln::inclusions::Inclusions, &slip_kiln::kiln::source::SourceManager)
+    + Send,
+) -> (slip_model::Shard, Option<Output>, slip_model::Digest) {
     use slip_kiln::{ParseOptions, parse_observer_with};
     use slip_model::hash::content_digest;
     use slip_model::keys::{Key, KeyKind, Name, Parent, Rule};
@@ -3796,7 +3809,7 @@ fn wp180_disk_try_edited(
     let mut p_opts = ParseOptions::default();
     p_opts.pp_record = true;
     p_opts.written = true;
-    let (_shard, res) = parse_observer_with(&obs, Phase::Verify, 1, p_opts, |unit| {
+    let (shard, res) = parse_observer_with(&obs, Phase::Verify, 1, p_opts, |unit| {
         let mut inc = unit.inclusions().expect("pp_record enabled").clone();
         edit(&mut inc, unit.sm());
         let subject = |p: &[u8]| p.to_vec();
@@ -3824,7 +3837,7 @@ fn wp180_disk_try_edited(
     .expect("parse");
     let order_key =
         Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
-    (res, order_key)
+    (shard, res, order_key)
 }
 
 /// WP-180 FR2 MF2 (probe D): a header-unit `import "../own/own.h";` inside
@@ -10928,11 +10941,17 @@ fn wp247_guard_if(d: &str) -> String {
 /// `c12` (an owned file's command-line once, skipped from owned code) and
 /// `vk3` (a clean once). `c11` (both builds pass `-DCMD_ONCE`, 0 / 0) is
 /// `vc3` to Slip, which sees one build: counted, as limit (iii) says
-/// ("may"). The row rule (2) refuses with is not counted again (`ve2`: the
+/// ("may"); so is `f7` (re-check 247c N3, clang 1 / 1: a forced `pch.h`
+/// enters `g.h` and `#undef`s `G_H`, `dep.h` includes `g.h` twice, the
+/// second skip carries `CMDLINE`). Skips made from owned code are counted
+/// as any (`k1` once, `k2` guard: `dep.h` enters the file once, owned
+/// `w.h` skips it, `-DCMD_ONCE` / `-DCMD_G`, clang 0 / 1; re-check 247c
+/// MF). The row rule (2) refuses with is not counted again (`ve2`: the
 /// forced `-include dep/o.h` line). Mutants: `IgnoreCmdlineProv` (the skip
 /// rows' `CMDLINE` ignored) fails every counted case; `CountOwnedSkips`
 /// (owned files counted too) fails `c12`; `CountOpener` (the refused row
-/// counted too) fails `ve2`.
+/// counted too) fails `ve2`; `CountOnlyRoCtx` (skips made from read-only
+/// files only) fails `k1`, `k2`.
 #[test]
 fn wp247_r1_cmdline_once_guard_skips_counted() {
     let (hk, hm, twice) = (WP247_HOOK, R180_HOOKS_MAIN, WP247_TWICE);
@@ -10971,6 +10990,35 @@ fn wp247_r1_cmdline_once_guard_skips_counted() {
     let cfg = ("dep/cfg.h", "#define FORCED_ONCE\n");
     let forced: [&[u8]; 2] = [b"-include", b"dep/cfg.h"];
     assert_eq!(count("c8", twice, &[hk, ("dep/o.h", &c8), cfg], &forced), 1, "c8");
+    // Skips made from owned code (`own/w.h`), counted (re-check 247c MF,
+    // `k1`, `k2`; mutant `CountOnlyRoCtx`).
+    let w_o = ("own/w.h", "#include \"../dep/o.h\"\n");
+    let r = r180_whole(
+        "k1",
+        "#include \"o.h\"\n",
+        &[hk, ("dep/o.h", &vc3), w_o],
+        Some(WP247_WMAIN),
+        &[b"-DCMD_ONCE"],
+    );
+    assert!(!r.refused && r.cmdline_skips == 1, "k1: {:?} {}", r.opener, r.cmdline_skips);
+    let k2 = wp247_guard_if("if defined(CMD_G)");
+    let w_g = ("own/w.h", "#include \"../dep/g.h\"\n");
+    let r = r180_whole(
+        "k2",
+        "#include \"g.h\"\n",
+        &[hk, ("dep/g.h", &k2), w_g],
+        Some(WP247_WMAIN),
+        &[b"-DCMD_G"],
+    );
+    assert!(!r.refused && r.cmdline_skips == 1, "k2: {:?} {}", r.opener, r.cmdline_skips);
+    // Over-count beside `c11` (re-check 247c N3, `f7`, clang 1 / 1): forced
+    // `pch.h` enters `g.h` and `#undef`s `G_H`; `dep.h` includes `g.h`
+    // twice. The second is a guard skip whose definition the forced
+    // `#undef` made `CMDLINE`: counted 1 though nothing differs.
+    let pch = ("dep/pch.h", "#include \"g.h\"\n#undef G_H\n");
+    let f7_dep = "#define PASS 2\n#include \"g.h\"\n#include \"g.h\"\n";
+    let forced: [&[u8]; 2] = [b"-include", b"dep/pch.h"];
+    assert_eq!(count("f7", f7_dep, &[hk, ("dep/g.h", WP247_G), pch], &forced), 1, "f7");
     // Not counted.
     let c10 = count("c10", gtwice, &[hk, ("dep/g.h", WP247_G)], &[b"-DUNRELATED"]);
     assert_eq!(c10, 0, "c10: an unrelated -D");
@@ -11128,7 +11176,10 @@ const WP247_G2: &str = "#ifndef G_H\n#define G_H\n#ifdef PASS\n#include \"../own
 /// - `r2d`: the same with the `#undef` under owned `#if OWN_X`;
 /// - `r2c`: `dep.h` includes `g.h`; owned `w.h` undefines `G_H` and
 ///   includes `g.h` (an owned inclusion);
-/// - `r2f`: a taken read-only `#ifdef OWN_X` declaring `dep_f`.
+/// - `r2f`: a taken read-only `#ifdef OWN_X` declaring `dep_f`;
+/// - `f1` (re-check 247c N2): a read-only forced include (`-include
+///   dep/pch.h`) enters `g.h` and `#undef`s `G_H`; `dep.h` includes `g.h`
+///   once (the same direction, made by read-only command-line input).
 ///
 /// Control (0 / 1, outside the variant model): `r2b`, `u.h` empty here and
 /// `#undef G_H` there: V1, the dependency's build has no owned directive.
@@ -11150,6 +11201,16 @@ fn known_limit_wp247_r1_owned_undef_of_read_only_guard() {
     let r2f = "#ifdef OWN_X\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n";
     accepted("r2f", r2f, &[x], hm);
     accepted("r2b", u, &[hk, g2, ("own/u.h", "")], hm);
+    // f1 (re-check 247c N2): a read-only forced include `#undef`s the
+    // guard: `-include dep/pch.h`, `pch.h` includes `g.h` then `#undef
+    // G_H`; `dep.h` includes `g.h` once (re-entered here, skipped there).
+    let gs = "#ifndef G_H\n#define G_H\n#ifdef SECOND\n#include \"../own/own.h\"\n\
+              int dep_f(acme::T*);\n#endif\n#define SECOND\n#endif\n";
+    let pch = ("dep/pch.h", "#include \"g.h\"\n#undef G_H\n");
+    let forced: [&[u8]; 2] = [b"-include", b"dep/pch.h"];
+    let r = r180_whole("f1", "#include \"g.h\"\n", &[hk, ("dep/g.h", gs), pch], Some(hm), &forced);
+    assert!(!r.refused, "f1: refused (V2 varies forced #undef? flip): {:?}", r.opener);
+    assert_eq!(r.cmdline_skips, 0, "f1: no skip");
 }
 
 /// Outside V1, pinned ACCEPTED (review 247 finding 6; `spec/verify.md`
@@ -11193,8 +11254,12 @@ fn known_limit_wp247_r1_imacros_not_modelled() {
         ("main.cpp", R180_HOOKS_MAIN),
     ];
     let root = wp180_fr3_case("wp180r-r3e", &files);
-    let (out, _) = wp180_disk_try(&root, "main.cpp", &[b"-imacros", b"dep/o.h"], |_| {});
-    assert!(out.is_none(), "r3e: -imacros parsed (Slip models it? flip, see the doc)");
+    let (shard, out, _) =
+        wp180_disk_shard_edited(&root, "main.cpp", &[b"-imacros", b"dep/o.h"], |_, _| {});
+    let o = &shard.outcome;
+    assert_eq!(o.status, slip_model::Status::Rejected, "r3e: Slip models -imacros? flip: {o:?}");
+    assert!(o.message.contains("-imacros"), "r3e: the rejection names the flag: {o:?}");
+    assert!(out.is_none(), "r3e: no digest of a rejected unit");
 }
 
 /// Re-check b of the P1c fix round, MF `OnceOwned` (pinned ACCEPTED): an

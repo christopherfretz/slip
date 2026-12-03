@@ -779,8 +779,12 @@ is a **dependency entity** if
   neither counted nor refused,
   `known_limit_wp247_r1_predefine_decided_once_not_counted`). Over-counts:
   a skip whose flag the dependency's build passes too (Slip sees one
-  build), and the skip of a forced include's own line after an earlier
-  entry. A guard macro defined on the command line is counted as skipped
+  build), the skip of a forced include's own line after an earlier
+  entry, and a guard skip whose definition a forced `#undef` made
+  `CMDLINE` though nothing differs (a forced `pch.h` enters `g.h` and
+  `#undef`s `G_H`, `dep.h` includes `g.h` twice: `f7`, clang 1 / 1,
+  counted 1). Skips made from owned code are counted as any (`k1`, `k2`).
+  A guard macro defined on the command line is counted as skipped
   groups: the file is never entered, so no skip row exists, and its
   skipped `#ifndef` groups are (`vc1`,
   `wp247_once_and_guard_skip_controls`); (iv) **a
@@ -788,9 +792,12 @@ is a **dependency entity** if
   wherever it is made**: a read-only header that owned code includes,
   conditionally or not, is taken as the dependency's build includes it
   (e); the same direction covers an owned `#undef` of a read-only guard
-  (`r2a`; under an owned `#if`, `r2d`; before an owned inclusion, `r2c`)
-  and a taken read-only group reading an owned macro (`r2f`): clang 1 /
-  0 each, more read-only text here than there, accepted
+  (`r2a`; under an owned `#if`, `r2d`; before an owned inclusion, `r2c`),
+  a read-only forced include that `#undef`s a read-only guard (`-include
+  dep/pch.h`, which enters `g.h` and then `#undef G_H`, before `dep.h`
+  includes `g.h`: `f1`) and a taken read-only group reading an owned
+  macro (`r2f`): clang 1 / 0 each, more read-only text here than there,
+  accepted
   (`known_limit_wp247_r1_owned_undef_of_read_only_guard`); (v) **header units**: a header unit's locations do not chain back
   to its import site, so an owned header that a read-only header unit
   includes is not tainted by it; every translation unit that imports a
