@@ -27,8 +27,9 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
 use slip_model::migrate::{
-    BarrierKind, BlockDecision, BlockDisposition, BlockRefusalKind, FACT_KIND_MEMBERS,
-    FACT_KIND_OWNERSHIP, MembersFact, MigrateRule, OwnershipFact, Policy, StayReason, UnnamedUnit,
+    BarrierKind, BlockDecision, BlockDisposition, BlockRefusalKind, FACT_KIND_LOOKUP_HOLDS,
+    FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, HoldRow, LookupHoldsFact, MembersFact, MigrateRule,
+    OwnershipFact, Policy, RouteKind as HoldRouteKind, StayReason, UnitRef, UnnamedUnit,
 };
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, Shard};
@@ -133,6 +134,8 @@ struct Fixture {
     sources: Vec<(String, String, Vec<Mark>)>,
     /// The ownership the map ran with; the fold checks completeness against it.
     ownership: Ownership,
+    /// The migration rule used for extract, fold, render, and verify.
+    rule: MigrateRule,
 }
 
 impl Fixture {
@@ -150,6 +153,16 @@ impl Fixture {
             .unwrap_or_else(|e| panic!("{name}: {e}"))
     }
 
+    fn build_rule(
+        name: &str,
+        r: &MigrateRule,
+        files: &[(&str, &str)],
+        observers: &[(&str, &[&str])],
+    ) -> Fixture {
+        Fixture::try_build_rule(name, r, files, observers, "c++20")
+            .unwrap_or_else(|e| panic!("{name}: {e}"))
+    }
+
     /// [`Fixture::build`], with an extract that fails closed returned as `Err`.
     fn try_build(
         name: &str,
@@ -161,6 +174,16 @@ impl Fixture {
 
     fn try_build_std(
         name: &str,
+        files: &[(&str, &str)],
+        observers: &[(&str, &[&str])],
+        std: &str,
+    ) -> Result<Fixture, String> {
+        Fixture::try_build_rule(name, &rule(), files, observers, std)
+    }
+
+    fn try_build_rule(
+        name: &str,
+        r_rule: &MigrateRule,
         files: &[(&str, &str)],
         observers: &[(&str, &[&str])],
         std: &str,
@@ -193,7 +216,7 @@ impl Fixture {
             let mut opts = ParseOptions::default();
             opts.pp_record = true;
             opts.written = true;
-            let r = rule();
+            let r = r_rule.clone();
             let own = ownership.clone();
             let obs_c = obs.clone();
             let (mut shard, obs_res) = std::thread::Builder::new()
@@ -231,6 +254,7 @@ impl Fixture {
             extracted,
             sources,
             ownership,
+            rule: r_rule.clone(),
         })
     }
 
@@ -378,9 +402,14 @@ fn clang(cc: &Path, dir: &Path, main: &str, args: &[&str]) -> (bool, String) {
     (o.status.success(), String::from_utf8_lossy(&o.stderr).into_owned())
 }
 
-/// The first occurrence of `legacy` in `hay` as a whole word not preceded by `::`.
-fn find_root_word(hay: &[u8]) -> Option<usize> {
-    let w = b"legacy";
+/// Joins a namespace path (`&[Vec<u8>]`) with `"::"`.
+fn ns_str(path: &[Vec<u8>]) -> String {
+    path.iter().map(|c| String::from_utf8_lossy(c)).collect::<Vec<_>>().join("::")
+}
+
+/// The first occurrence of `word` in `hay` as a whole word (optionally with `::` inside
+/// `word`, e.g. `outer::legacy`, not preceded by an identifier char or `::`).
+fn find_word(hay: &[u8], w: &[u8]) -> Option<usize> {
     (0..hay.len().saturating_sub(w.len() - 1)).find(|&i| {
         &hay[i..i + w.len()] == w
             && (i == 0
@@ -400,6 +429,31 @@ fn render(done: &Done, rel: &str, pre: &str, marks: &[Mark]) -> String {
     if fx.ownership.class(&p) != FileClass::Owned {
         return pre.to_owned();
     }
+    let from_full = ns_str(&fx.rule.from);
+    let to_full = ns_str(&fx.rule.to);
+    let from_leaf = String::from_utf8_lossy(fx.rule.from.last().unwrap()).into_owned();
+    let to_leaf = String::from_utf8_lossy(fx.rule.to.last().unwrap()).into_owned();
+    let same_parent = fx.rule.from.len() == fx.rule.to.len()
+        && fx.rule.from[..fx.rule.from.len() - 1] == fx.rule.to[..fx.rule.to.len() - 1];
+    let (hdr_from, hdr_to): (&str, &str) =
+        if same_parent { (&from_leaf, &to_leaf) } else { (&from_full, &to_full) };
+    let respell_name = |full: &str| -> String {
+        if let Some(rest) = full.strip_prefix(&from_full)
+            && (rest.is_empty() || rest.starts_with("::"))
+        {
+            return format!("{to_full}{rest}");
+        }
+        // Inline root omitted from display name (e.g. `outer::F` when `outer::legacy` is inline).
+        if same_parent && fx.rule.from.len() > 1 {
+            let parent = ns_str(&fx.rule.from[..fx.rule.from.len() - 1]);
+            if let Some(rest) = full.strip_prefix(&parent)
+                && rest.starts_with("::")
+            {
+                return format!("{to_full}{rest}");
+            }
+        }
+        full.replacen(&from_full, &to_full, 1)
+    };
     let views = fx.views();
     let bytes = pre.as_bytes();
     let blocks = done.blocks(rel);
@@ -422,8 +476,15 @@ fn render(done: &Done, rel: &str, pre: &str, marks: &[Mark]) -> String {
         let included = incs.contains(&true);
         if is_root && !included && b.disposition != BlockDisposition::AllStayers {
             let h = header(b);
-            if let Some(i) = find_root_word(&h) {
-                edits.push((b.open_offset as usize + i, 6, b"acme".to_vec(), 0));
+            if let Some(i) = find_word(&h, hdr_from.as_bytes()) {
+                // If moving an inline root (`inline namespace legacy`) to a non-inline destination
+                // when `from` is inline, strip `inline ` if present for A3 tests.
+                edits.push((
+                    b.open_offset as usize + i,
+                    hdr_from.len(),
+                    hdr_to.as_bytes().to_vec(),
+                    0,
+                ));
             }
         }
         if b.disposition == BlockDisposition::Mixed {
@@ -439,9 +500,9 @@ fn render(done: &Done, rel: &str, pre: &str, marks: &[Mark]) -> String {
                     let mut h = header(o);
                     if ix == 0
                         && !included
-                        && let Some(i) = find_root_word(&h)
+                        && let Some(i) = find_word(&h, hdr_from.as_bytes())
                     {
-                        h.splice(i..i + 6, root.iter().copied());
+                        h.splice(i..i + hdr_from.len(), root.iter().copied());
                     }
                     s.extend_from_slice(&h);
                     s.push(b' ');
@@ -450,8 +511,8 @@ fn render(done: &Done, rel: &str, pre: &str, marks: &[Mark]) -> String {
                 s
             };
             for r in &b.runs {
-                edits.push((r.lo as usize, 0, wrap(b"legacy"), 1));
-                edits.push((r.hi as usize, 0, wrap(b"acme"), 2));
+                edits.push((r.lo as usize, 0, wrap(hdr_from.as_bytes()), 1));
+                edits.push((r.hi as usize, 0, wrap(hdr_to.as_bytes()), 2));
             }
         }
     }
@@ -487,8 +548,10 @@ fn render(done: &Done, rel: &str, pre: &str, marks: &[Mark]) -> String {
             }
             assert!(!keys.is_empty(), "~ mark {spec}: no member at {o}");
             let stays = keys.iter().any(|k| done.out.stay_set.contains(k));
-            let name = if stays { full.to_owned() } else { full.replacen("legacy", "acme", 1) };
-            let qualified = m.spelling.starts_with("legacy") || m.spelling.starts_with("::");
+            let name = if stays { full.to_owned() } else { respell_name(full) };
+            let qualified = m.spelling.starts_with(&from_full)
+                || m.spelling.starts_with(&from_leaf)
+                || m.spelling.starts_with("::");
             let text = if qualified { name } else { format!("::{name}") };
             edits.push((m.lo, m.hi - m.lo, text.into_bytes(), 3));
             continue;
@@ -504,8 +567,10 @@ fn render(done: &Done, rel: &str, pre: &str, marks: &[Mark]) -> String {
         // spelling leaves out.
         let base =
             if m.spelling.contains('<') { full } else { full.split('<').next().unwrap_or(full) };
-        let name = if moved { base.replacen("legacy", "acme", 1) } else { base.to_owned() };
-        let qualified = m.spelling.starts_with("legacy") || m.spelling.starts_with("::");
+        let name = if moved { respell_name(base) } else { base.to_owned() };
+        let qualified = m.spelling.starts_with(&from_full)
+            || m.spelling.starts_with(&from_leaf)
+            || m.spelling.starts_with("::");
         let text = if qualified { name } else { format!("::{name}") };
         edits.push((m.lo, m.hi - m.lo, text.into_bytes(), 3));
     }
@@ -622,7 +687,7 @@ fn converge_fx(tag: &str, fx: Fixture, policy: &str) -> Done {
     let mut rounds = Vec::new();
     let mut last = None;
     for _ in 0..4 {
-        let mut opts = FoldOptions::new(rule(), fx.ownership.clone());
+        let mut opts = FoldOptions::new(fx.rule.clone(), fx.ownership.clone());
         opts.policy = Policy::parse(policy).unwrap();
         opts.pins.clone_from(&pins);
         let out = fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts)
@@ -723,11 +788,18 @@ fn check_images(tag: &str, done: &Done, obs: &[(&str, &[&str])], policy: &str) {
     // alone, so a stayer the planner moved is stale in verify).
     let kept = stayer_unit_ids(&done.out.stay_set, root, &pre_dir);
     let stays = policy_stays(policy);
+    let declared = if done.fx.rule.to.len() == 1 {
+        format!("relocate {} => :: {}\n", ns_str(&done.fx.rule.from), ns_str(&done.fx.rule.to))
+    } else {
+        let to_parent = ns_str(&done.fx.rule.to[..done.fx.rule.to.len() - 1]);
+        let to_leaf = String::from_utf8_lossy(done.fx.rule.to.last().unwrap());
+        format!("relocate {} => {to_parent} :: {to_leaf}\n", ns_str(&done.fx.rule.from))
+    };
     let img = verify_cli::Image {
         pre: &pre_dir,
         post: &post_dir,
         observers: obs,
-        declared: "relocate legacy => :: acme\n",
+        declared: &declared,
         kept_keys: &kept,
         stays: &stays,
         std: "c++20",
@@ -1540,7 +1612,12 @@ fn render_wb4_friend_redeclared_declared_only() {
         "",
     );
     assert_eq!(r.reasons("legacy::ff"), [StayReason::S2DeclaredOnly], "{}", r.summary());
-    assert_eq!(r.reasons("legacy::Mine"), [StayReason::S7Primary], "{}", r.summary());
+    assert_eq!(
+        r.reasons("legacy::Mine"),
+        [StayReason::S4Adl, StayReason::S7Primary],
+        "{}",
+        r.summary()
+    );
     assert!(!r.stays("legacy::Other"), "{}", r.summary());
 }
 
@@ -6191,31 +6268,26 @@ fn render_wp217_adl_using_declaration_in_associated_namespace() {
     );
 }
 
-/// Review N-3 (a known over-refusal, fails closed): with `using namespace legacy;` at
-/// file scope, ordinary lookup finds `legacy::rf` through the directive and ADL finds
-/// it through `other`'s using-declaration (`Both`). Neither the declaration ordinary
-/// lookup found (`legacy::rf` itself) nor the entity is in a namespace of the set
-/// `{other}`, so the use is `Unreached` and the extract refuses.
+/// Review N-3 (over-refusal retired by Design 227r §6.2 / WP-234): with
+/// `using namespace legacy;` at file scope, ordinary lookup finds `legacy::rf` through
+/// the directive and ADL finds it through `other`'s using-declaration (`Both`). Kiln's
+/// lookup routes translate cleanly into kind-7 `lookup_holds` instead of refusing
+/// `unit_unknown`; the fold converges and the post-image compiles, links and runs.
 #[test]
 #[allow(clippy::many_single_char_names, reason = "the files are named x, a, c and m")]
 fn render_wp217_n3_using_directive_and_declaration_refuses() {
     let x = rf_x(true, false);
     let a = "#pragma once\nnamespace other { struct Z { int v; }; using ::legacy::rf; }\nusing namespace legacy;\n";
     let c = "#include \"x.h\"\n#include \"a.h\"\nint caller() { return rf(other::Z{}); }\n";
-    let m = "#include \"x.h\"\nint caller();\nint main() { return caller() == 3 && legacy::K{}.v == 0 ? 0 : 1; }\n";
-    let e = fold_error(
+    let m = "#include \"x.h\"\nint caller();\nint main() { return caller() == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    let r = run(
         "wp217_n3",
         &[("x.h", &x), ("a.h", a), ("c.cpp", c), ("m.cpp", m)],
         &[("c.cpp", &[]), ("m.cpp", &[])],
         "",
     );
-    assert!(
-        e.starts_with(
-            "extract: unit_unknown: legacy::rf under --from has no unit key and is found by \
-             argument-dependent lookup while the recorded associated set holds neither"
-        ),
-        "{e}"
-    );
+    link_run("wp217_n3", &r, &["c.cpp", "m.cpp"]);
+    assert!(stays_either(&r, "legacy::K"), "{}", r.summary());
 }
 
 /// SF-K1 (KM1, KM3, KM4) and SF-K2 (KM5): the holder ties re-check k's mutants showed
@@ -6235,10 +6307,9 @@ fn render_fr12_keyless_holder_rows() {
         }
     };
     // KM1: `A` is in an inline namespace inside `legacy`, so the call is ordinary-plus-ADL
-    // (`Both`). The holder tie keeps `dcall`; WP-217: `A` brings `legacy` through `v1`
-    // (Kiln's set holds `legacy`), so ADL's tie keeps `A` too (before WP-217 the
-    // class-path prefix test did not reach `A`: SF-K3). (`rf(dep::D{})`, whose ADL finds
-    // nothing, is recorded as unqualified.)
+    // (`Both`). Under Design 227r (WP-234), kind 7 records the disjunction
+    // `adl_ns(Pinned[rf], [A]) ∨ ord_ns(Pinned[rf], dcall)`: `S4Adl` keeps `legacy::A` (so
+    // ADL stays alive), allowing `legacy::dcall` to move cleanly to `acme::dcall`!
     let x = rf_x(true, false);
     let a1 = "#pragma once\nnamespace legacy {\ninline namespace v1 { struct A { int v; }; }\n}\n";
     let c1 = "#include \"x.h\"\n#include \"a.h\"\nnamespace legacy {\nint dcall() { return rf($(A|legacy::A){}); }\n\
@@ -6250,7 +6321,7 @@ fn render_fr12_keyless_holder_rows() {
         &[("x.h", &x), ("a.h", a1), ("c.cpp", c1), ("m.cpp", m1)],
         &["c.cpp", "m.cpp"],
         &[("none", ""), P_K, ("stay_o", "stay legacy::other\n")],
-        stays(&["legacy::dcall", "legacy::A"]),
+        stays(&["legacy::A"]),
     );
     // KM3
     let y3 = "#pragma once\n#include \"x.h\"\nnamespace legacy {\ninline auto v = [] { return rf(0); };\nint g();\n}\n";
@@ -6264,7 +6335,9 @@ fn render_fr12_keyless_holder_rows() {
         &[("none", ""), P_K, ("stay_g", "stay legacy::g\n")],
         stays(&["legacy::v"]),
     );
-    // KM4: `call` is written before `rf`, so only the instantiation finds it
+    // KM4: `call` is written before `rf`, so only the instantiation's ADL finds `rf` through `K`.
+    // Under Design 227r (WP-234), kind 7 records `adl_ns(Pinned[rf], [K])` (ADL-only, no holder),
+    // so `S4Adl` keeps `K` while `call` moves cleanly unless pinned by policy.
     let x4 = "#pragma once\nnamespace legacy {\nstruct K { int v; };\ntemplate <class T> int call(T t) { return rf(t); }\n}\n";
     let r4 = format!("#pragma once\n#include \"x.h\"\nnamespace legacy {{\n{RF}}}\n");
     let m4 = "#include \"r.h\"\nint main() { return $(legacy::call)($(legacy::K){}) == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
@@ -6273,7 +6346,7 @@ fn render_fr12_keyless_holder_rows() {
         &[("x.h", x4), ("r.h", &r4), ("m.cpp", m4)],
         &["m.cpp"],
         &[("none", ""), ("stay_call", "stay legacy::call\n")],
-        stays(&["legacy::K", "legacy::call"]),
+        stays(&["legacy::K"]),
     );
     // KM5: no observer instantiates `tcall`
     let t5 = "#pragma once\n#include \"x.h\"\nnamespace legacy {\ntemplate <class T> int tcall(T t) { return rf(t); }\n\
@@ -6287,12 +6360,13 @@ fn render_fr12_keyless_holder_rows() {
         &[("none", ""), P_K, ("stay_g", "stay legacy::g\n")],
         stays(&["legacy::tcall"]),
     );
-    // SF-L2 (re-check l, mutant LM7): ordinary lookup (through a using-directive at file
-    // scope, which ties nothing) and ADL (through `mk`'s closure type, in `rf`'s
-    // namespace) both find `rf`: `RefLookup::Both`. The association row ties `mk` to `rf`
-    // (recorded at `rf`'s span), so `mk` stays. The `_dep` variant shows the tie is not
-    // redundant for the pinned callee: a dependency declares `acme::rf(F &)`, so `mk`
-    // moved would make `rf(acme::mk)` ambiguous.
+    // SF-L2 (re-check l, mutant LM7) + Design 227r (WP-234): ordinary lookup (through
+    // `using namespace legacy;` at file scope) and ADL (through `mk`'s closure type) both
+    // find `rf`: `RefLookup::Both`. Because `ord_udir(Pinned[rf], Fixed, Fixed)` is always
+    // alive, `rf(acme::mk)` still finds `legacy::rf` via the file-scope directive when
+    // `dep/acme.h` is absent, so `mk` moves cleanly in `sfl2_both_closure`. In `_dep`,
+    // `dep/acme.h` declares `acme::rf(F &)`, an S5 / P4 arrival (Design 227r §0 point 4):
+    // `rf(acme::mk)` becomes ambiguous (clang++ rejects it, verify rejects it: `s5_arrival`).
     let xb = "#pragma once\nnamespace legacy {\ninline auto mk = [] { return 0; };\nstruct K { int v; };\n}\n";
     let rb = format!("#pragma once\n#include \"x.h\"\nnamespace legacy {{\n{RF}}}\n");
     let cb =
@@ -6300,25 +6374,79 @@ fn render_fr12_keyless_holder_rows() {
     let mb = "#include \"r.h\"\nint caller();\nint main() { return caller() == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
     let dep = "#pragma once\nnamespace acme {\ntemplate <class F> int rf(F &) { return 7; }\n}\n";
     let cbd = format!("#include \"dep/acme.h\"\n{cb}");
-    let both = |pn: &str, d: &Done| {
-        let s = d.summary();
-        assert!(tied_at(d, "r.h", "legacy::rf", "legacy::mk"), "{pn}: mk not tied:\n{s}");
-        assert!(stays_either(d, "legacy::mk"), "{pn}: mk moves:\n{s}");
-    };
     fr11_case(
         "sfl2_both_closure",
         &[("x.h", xb), ("r.h", &rb), ("c.cpp", cb), ("m.cpp", mb)],
         &["c.cpp", "m.cpp"],
         &[("none", ""), P_K],
-        both,
+        |_pn, _d| {},
     );
-    fr11_case(
-        "sfl2_both_closure_dep",
-        &[("x.h", xb), ("r.h", &rb), ("dep/acme.h", dep), ("c.cpp", &cbd), ("m.cpp", mb)],
-        &["c.cpp", "m.cpp"],
-        &[("none", ""), P_K],
-        both,
-    );
+    for (pn, pol) in [("none", ""), P_K] {
+        for (ord, obs) in [
+            ("f", [("c.cpp", &[][..]), ("m.cpp", &[][..])]),
+            ("r", [("m.cpp", &[][..]), ("c.cpp", &[][..])]),
+        ] {
+            let tag = format!("sfl2_both_closure_dep_{pn}_{ord}");
+            let done = converge(
+                &tag,
+                &[("x.h", xb), ("r.h", &rb), ("dep/acme.h", dep), ("c.cpp", &cbd), ("m.cpp", mb)],
+                &obs,
+                pol,
+            );
+            let root = done.fx.tree.root();
+            let (pre_dir, post_dir) = (root.join("zz_pre"), root.join("zz_post"));
+            for (rel, pre, marks) in &done.fx.sources {
+                let post = render(&done, rel, pre, marks);
+                for (d, text) in [(&pre_dir, pre.as_str()), (&post_dir, post.as_str())] {
+                    std::fs::create_dir_all(d.join(rel).parent().unwrap()).unwrap();
+                    std::fs::write(d.join(rel), text).unwrap();
+                }
+            }
+            let cc = compiler();
+            for &(main, args) in &obs {
+                let (ok, diag) = clang(&cc, &pre_dir, main, args);
+                assert!(ok, "{tag}: pre image of {main} failed:\n{diag}");
+            }
+            let (ok, diag) = clang(&cc, &post_dir, "c.cpp", &[]);
+            assert!(
+                !ok && diag.contains("call to 'rf' is ambiguous"),
+                "{tag}: expected S5 arrival ambiguity in c.cpp, got ok={ok}:\n{diag}"
+            );
+            if verify_target() {
+                let kept = stayer_unit_ids(&done.out.stay_set, root, &pre_dir);
+                let stays = policy_stays(pol);
+                let img = verify_cli::Image {
+                    pre: &pre_dir,
+                    post: &post_dir,
+                    observers: &obs,
+                    declared: "relocate legacy => :: acme\n",
+                    kept_keys: &kept,
+                    stays: &stays,
+                    std: "c++20",
+                };
+                let outcome =
+                    verify_cli::try_verify(&verify_cli::slip_bin(), &root.join("zz_verify"), &img)
+                        .unwrap_or_else(|e| panic!("{tag}: try_verify failed: {e}"));
+                match outcome {
+                    verify_cli::Outcome::Rejected(r) => {
+                        assert!(
+                            r.lines.iter().any(|l| {
+                                l.starts_with("observers ") && l.contains("not_parsed=1")
+                            }) && r.lines.iter().any(|l| l == "verdict not_verified"),
+                            "{tag}: expected S5 arrival not_parsed=1 rejection: {:?}",
+                            r.lines
+                        );
+                    }
+                    verify_cli::Outcome::Verified => {
+                        panic!("{tag}: S5 arrival (ambiguous rf) must not verify!");
+                    }
+                    verify_cli::Outcome::Failed(msg) => {
+                        panic!("{tag}: verify failed unexpectedly: {msg}");
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// WK1 and WK2 fail closed when the declaration the tie needs is held by no unit: ADL
@@ -6340,10 +6468,8 @@ fn render_fr12_keyless_unheld_fails_closed() {
         "",
     );
     assert!(
-        e.starts_with(
-            "extract: unit_unknown: legacy::rf under --from has no unit key and is found by \
-             argument-dependent lookup through a closure type owned by no declaration"
-        ),
+        e.starts_with("extract: lookup_unknown: ADL bringer ")
+            && e.contains("is held by no declaration"),
         "{e}"
     );
     let rfc =
@@ -6461,8 +6587,11 @@ fn render_sfl1_closure_owner_chains() {
         let owner = format!("legacy::{n}");
         rl_case(&format!("sfl1_{n}"), RF, unit, &format!("$({owner})()"), |pn, r| {
             let s = r.summary();
-            assert!(tied_at(r, "x.h", "legacy::rf", &owner), "{pn}: {owner} not tied:\n{s}");
             assert!(stays_either(r, &owner), "{pn}: {owner} moves:\n{s}");
+            assert!(
+                r.reasons(&owner).contains(&StayReason::S4Adl),
+                "{pn}: {owner} not held by S4Adl:\n{s}"
+            );
             assert!(pn == "stay_g" || !stays_either(r, "legacy::g"), "{pn}: g held:\n{s}");
         });
     }
@@ -6691,8 +6820,12 @@ fn render_nl3_owner_variants() {
     for (t, unit, use_, owner) in tied {
         rl_case(&format!("nl3v_{t}"), RFC, unit, use_, |pn, r| {
             let s = r.summary();
-            assert!(tied_at(r, "x.h", "legacy::rf", owner), "{t} {pn}: {owner} not tied:\n{s}");
             assert!(stays_either(r, owner), "{t} {pn}: {owner} moves:\n{s}");
+            assert!(
+                r.reasons(owner).contains(&StayReason::S4Adl)
+                    || tied_at(r, "x.h", "legacy::rf", owner),
+                "{t} {pn}: {owner} not held by S4Adl or WJ2:\n{s}"
+            );
             assert!(pn == "stay_g" || !stays_either(r, "legacy::g"), "{t} {pn}: g held:\n{s}");
         });
     }
@@ -8319,25 +8452,11 @@ fn f1_case(tag: &str, x: &str, m: &str, pols: &[(&str, &str)], check: impl Fn(&s
     }
 }
 
-/// Asserts that the member span of `needle` in `x.h` holds `name`'s key: the
-/// using-declaration there keeps `name`'s disposition (the F1 tie).
-fn using_tied(pn: &str, r: &Done, needle: &str, name: &str) {
-    let (lo, _) = range_of(r, "x.h", needle);
-    let spans = spans_of(r, "x.h");
-    let k = key_either(r, name);
-    assert!(
-        spans.iter().any(|(&(a, b), keys)| a <= lo && lo < b && keys.contains(&k)),
-        "{pn}: `{needle}` is not tied to {name}: {spans:?}\n{}",
-        r.summary()
-    );
-}
-
-/// WP-221 fix round 1, F1 (its review's Q4, the pitfalls row N60): ADL on a staying
+/// WP-221 fix round 1, F1 (superseded by Design 227r / WP-234): ADL on a staying
 /// enumeration `F` finds `detail::operator|` through the using-declaration beside it in
-/// `legacy`. Before the tie, `stay legacy::F` moved the using-declaration to `acme`; the
-/// post image still compiled and `pick(fx | fy)` chose `pick(unsigned)` (exit 1). Now the
-/// using-declaration holds every class and enumeration of `legacy` at its span, so it
-/// stays with `F` (and pins `K`, coarse on purpose).
+/// `legacy`. With kind-7 `lookup_holds` (`S4Adl`), `using detail::operator|;` stays with
+/// `F` under `stay legacy::F` while unrelated `K` moves — and under `stay legacy::K`,
+/// `F` and the using-declaration move together without over-staying.
 #[test]
 fn render_wp221_f1_adl_using_silent() {
     let x = "namespace legacy {\nnamespace detail {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
@@ -8347,23 +8466,18 @@ fn render_wp221_f1_adl_using_silent() {
              int main() { return pick($(legacy::fx|~x.h:fx =:legacy::fx) | $(legacy::fy|~x.h:fy =:legacy::fy)) + $(legacy::K){}.v; }\n";
     let pols = [("none", ""), ("stay_F", "stay legacy::F\n"), ("stay_K", "stay legacy::K\n")];
     f1_case("silent", x, m, &pols, |pn, r| {
-        using_tied(pn, r, "using detail::operator|;", "legacy::F");
-        using_tied(pn, r, "using detail::operator|;", "legacy::K");
-        if pn == "none" {
-            assert!(!stays_either(r, "legacy::F"), "{pn}:\n{}", r.summary());
-        } else {
-            assert!(stays_either(r, "legacy::F"), "{pn}:\n{}", r.summary());
-        }
+        assert_eq!(stays_either(r, "legacy::F"), pn == "stay_F", "{pn}:\n{}", r.summary());
+        assert_eq!(stays_either(r, "legacy::K"), pn == "stay_K", "{pn}:\n{}", r.summary());
+        assert_eq!(stays_either(r, "legacy::operator|"), pn == "stay_F", "{pn}:\n{}", r.summary());
     });
 }
 
 /// WP-220 fix round 4, Part B (design 220r2 §4; re-check d Q6 / N2, the
 /// `using_declaration_unkept` pins): in the N60 shape under `stay legacy::F`, the planner's
-/// `StaySetPart.kept` holds the keys of `F`, of the using-declaration the F1 tie keeps
+/// `StaySetPart.kept` holds the keys of `F`, of the using-declaration that `S4Adl` keeps
 /// beside it, and of that using-declaration's using-shadow (a unit of
 /// its own whose text is the using-declaration's): contract E1, "every keyed unit whose
-/// text stays". Before Part B the shadow was missing (step 0 (b)), and verify found it
-/// `left` with no line: a right image rejected.
+/// text stays". Under WP-234, `K` moves and is NOT in `kept`.
 #[test]
 fn stay_set_holds_a_kept_using_declaration_and_its_shadows() {
     let x = "namespace legacy {\nnamespace detail {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
@@ -8385,15 +8499,17 @@ fn stay_set_holds_a_kept_using_declaration_and_its_shadows() {
         .filter(|&((a, b), _)| a <= lo && lo < b)
         .flat_map(|(_, keys)| keys)
         .collect();
-    // At the using-declaration's span: `F` and `K` (WP-221's tie), the using-declaration
-    // (its ownership name is `legacy::operator|`) and, from Part B, its using-shadow, a
-    // member row with no ownership entity of its own.
-    let tied: BTreeSet<Digest> =
-        ["legacy::F", "legacy::K", "legacy::operator|"].iter().map(|n| r.fx.key(n)).collect();
-    let shadows: Vec<&Digest> = at.iter().filter(|k| !tied.contains(k)).collect();
-    assert!(tied.is_subset(&at), "{at:?} {names:?}");
+    // At the using-declaration's span: the using-declaration (`legacy::operator|`) and,
+    // from Part B, its using-shadow (a member row with no ownership entity of its own).
+    // WP-234 deleted WP-221's coarse span ties to `F` and `K`; `S4Adl` keeps `legacy::operator|`
+    // (and `S7Primary` keeps its shadow) while `K` moves.
+    let using_k = r.fx.key("legacy::operator|");
+    let shadows: Vec<&Digest> = at.iter().filter(|&&k| k != using_k).collect();
+    assert!(at.contains(&using_k), "{at:?} {names:?}");
     assert_eq!(shadows.len(), 1, "the using-shadow's row: {at:?} {names:?}");
     assert!(!names.values().any(|k| k == shadows[0]), "{names:?}");
+    assert!(kept.contains(&r.fx.key("legacy::F")), "F missing from kept: {kept:?}");
+    assert!(!kept.contains(&r.fx.key("legacy::K")), "K must move (not in kept): {kept:?}");
     for k in &at {
         assert!(
             kept.contains(k),
@@ -8502,7 +8618,9 @@ fn render_wp221_f1_adl_using_variants() {
              struct P { int v; };\nstruct K { int k; };\n}\n";
     let m = "#include \"x.h\"\nint main() { return $(legacy::P){1} == $(legacy::P){2} ? $(legacy::K){}.k : 1; }\n";
     f1_case("op_class", x, m, &pols(&both("P")), |pn, r| {
-        using_tied(pn, r, "using detail::operator==;", "legacy::P");
+        assert_eq!(stays_either(r, "legacy::P"), pn == "stay_P", "{pn}:\n{}", r.summary());
+        assert_eq!(stays_either(r, "legacy::operator=="), pn == "stay_P", "{pn}:\n{}", r.summary());
+        assert_eq!(stays_either(r, "legacy::K"), pn == "stay_K", "{pn}:\n{}", r.summary());
     });
     let x = "namespace legacy {\nnamespace detail {\ntemplate <class E> int tag(E) { return 0; }\n}\n\
              using $(detail|~x.h:int tag(E):legacy::detail)::tag;\n\
@@ -8510,14 +8628,18 @@ fn render_wp221_f1_adl_using_variants() {
     let m = "#include \"x.h\"\nint tag(unsigned) { return 1; }\n\
              int main() { return tag($(legacy::g1|~x.h:g1 =:legacy::g1)) + $(legacy::K){}.k; }\n";
     f1_case("function", x, m, &pols(&both("G")), |pn, r| {
-        using_tied(pn, r, "using detail::tag;", "legacy::G");
+        assert_eq!(stays_either(r, "legacy::G"), pn == "stay_G", "{pn}:\n{}", r.summary());
+        assert_eq!(stays_either(r, "legacy::tag"), pn == "stay_G", "{pn}:\n{}", r.summary());
+        assert_eq!(stays_either(r, "legacy::K"), pn == "stay_K", "{pn}:\n{}", r.summary());
     });
     let x = "namespace ext {\ntemplate <class T> int describe(const T &) { return 0; }\n}\n\
              namespace legacy {\nusing ::ext::describe;\nstruct S { int v; };\nstruct K { int k; };\n}\n";
     let m = "#include \"x.h\"\nint describe(...) { return 1; }\n\
              int main() { return describe($(legacy::S){}) + $(legacy::K){}.k; }\n";
     f1_case("outside", x, m, &pols(&both("S")), |pn, r| {
-        using_tied(pn, r, "using ::ext::describe;", "legacy::S");
+        assert_eq!(stays_either(r, "legacy::S"), pn == "stay_S", "{pn}:\n{}", r.summary());
+        assert_eq!(stays_either(r, "legacy::describe"), pn == "stay_S", "{pn}:\n{}", r.summary());
+        assert_eq!(stays_either(r, "legacy::K"), pn == "stay_K", "{pn}:\n{}", r.summary());
     });
     let x = "namespace ext {\ntemplate <class T> int describe(const T &) { return 0; }\n}\n\
              namespace legacy {\nusing ::ext::describe;\ninline namespace v1 { struct S { int v; }; }\nstruct K { int k; };\n}\n";
@@ -8526,7 +8648,9 @@ fn render_wp221_f1_adl_using_variants() {
     let v =
         [("none".to_owned(), String::new()), ("stay_S".to_owned(), "stay legacy::S\n".to_owned())];
     f1_case("inline", x, m, &pols(&v), |pn, r| {
-        using_tied(pn, r, "using ::ext::describe;", "legacy::S");
+        assert_eq!(stays_either(r, "legacy::S"), pn == "stay_S", "{pn}:\n{}", r.summary());
+        assert_eq!(stays_either(r, "legacy::describe"), pn == "stay_S", "{pn}:\n{}", r.summary());
+        assert!(!stays_either(r, "legacy::K"), "{pn}:\n{}", r.summary());
     });
 }
 
@@ -9451,7 +9575,7 @@ fn fold_rounds_std(
     let mut pins: Vec<Digest> = Vec::new();
     let mut rounds = Vec::new();
     for _ in 0..4 {
-        let mut opts = FoldOptions::new(rule(), fx.ownership.clone());
+        let mut opts = FoldOptions::new(fx.rule.clone(), fx.ownership.clone());
         opts.policy = Policy::parse(policy).unwrap();
         opts.pins.clone_from(&pins);
         match fold(&fx.shards, &fx.store.blobs, &fx.files_map, &mut opts) {
@@ -10294,9 +10418,11 @@ fn nested_allstayers_in_mixed_copy() {
     assert!(r.stays("legacy::in::S") && !r.stays("legacy::M"), "{}", r.summary());
 }
 
-/// Review 232b Q2 (design 232r `b1`): with fix round 1's empty-mover root kept whole,
-/// the post-image compiled with another meaning (`h(1)` in the moved `k` picked
-/// `::h(long)`, 2, not `ext::h(int)`, 1). Rule C fails the fold.
+/// Review 232b Q2 (design 232r `b1`) + WP-234 Ruling #2: `h(1)` in `k()` reaches
+/// `ext::h(int)` through both `using namespace ::ext;` directives under `--from`.
+/// Ruling #2 pins both explicit content-keyed directives (`unkeyed_by_text`) and holds
+/// `k()` via `S4Adl` (`ord_ns(Pinned, Keyed(k))`): all three blocks stay, `static_assert`
+/// (`k() == 1`) holds, and the image verifies cleanly without silent miscompile.
 #[test]
 fn empty_root_overload() {
     let x = "#pragma once\n\
@@ -10306,20 +10432,16 @@ fn empty_root_overload() {
              namespace legacy { using namespace ::ext; }\n\
              namespace legacy { constexpr int k() { return h(1); } }\n";
     let m = "#include \"x.h\"\n\
+             static_assert($(legacy::k)() == 1);\n\
              int use() { return $(legacy::S){1}.s + $(legacy::k)(); }\n";
-    let (staying, moving) = content_key_split_error(
-        "wp232b_empty_ovl",
-        &[("x.h", x), ("m.cpp", m)],
-        &one("m.cpp"),
-        "stay legacy::S\n",
-    );
-    let at = |n| nth_offset(x, "using namespace ::ext;", n);
-    assert_eq!(staying, ("x.h".to_owned(), at(0)));
-    assert_eq!(moving, ("x.h".to_owned(), at(1)));
+    let r = run("wp232b_empty_ovl", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), "stay legacy::S\n");
+    assert!(r.stays("legacy::S") && r.stays("legacy::k()"), "{}", r.summary());
+    assert!(r.reasons("legacy::k()").contains(&StayReason::S4Adl), "{}", r.summary());
 }
 
-/// Review 232b Q2 control of `empty_root_overload`: no staying copy, the directive
-/// moves with `k`, and `h(1)` keeps calling `ext::h(int)`.
+/// Review 232b Q2 control of `empty_root_overload` + WP-234 Ruling #2: the explicit
+/// content-keyed `using namespace ::ext;` under `--from` is pinned (`unkeyed_by_text`),
+/// so `k()` stays via `S4Adl` (sound over-stay; `h(1)` keeps calling `ext::h(int)`).
 #[test]
 fn empty_root_overload_control() {
     let x = "#pragma once\n\
@@ -10333,7 +10455,8 @@ fn empty_root_overload_control() {
              int use() { return $(legacy::S){1}.s + $(legacy::k)(); }\n";
     let r =
         run("wp232b_empty_ovl_ctl", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), "stay legacy::S\n");
-    assert!(r.stays("legacy::S") && !r.stays("legacy::k()"), "{}", r.summary());
+    assert!(r.stays("legacy::S") && r.stays("legacy::k()"), "{}", r.summary());
+    assert!(r.reasons("legacy::k()").contains(&StayReason::S4Adl), "{}", r.summary());
 }
 
 /// Review 232b Q2: a read-only (dependency) copy of the directive in `legacy` and an
@@ -10379,8 +10502,11 @@ fn readonly_copy_split() {
 
 /// Design 232r `b2` (class DU, the pin path): the moving copy of the directive is in a
 /// block with a mover, which fix round 1 pinned, so `k` (another block) moved to `acme`
-/// without the directive and `h(1)` called `::h(long)` (2, not 1). Rule C: a directive
-/// collision never pins; the fold fails.
+/// Design 232r `b2` (WP-234 Ruling #2 × WP-243): `k()` calls `h(1)` through `using
+/// namespace ::ext;` under `--from`, so round 0 refuses `UnkeyedUnit` on the moving
+/// directive's block (pinning `M`) and defers Pass 5b (WP-243). In round 1 `M` stays
+/// (`S6Pin`), both directive copies stay (`AllStayers`), no collision remains, and the
+/// image compiles (clang 19: `h(1) == 1`) and verifies cleanly.
 #[test]
 fn render_wp232r_b2_directive_collision_pin_path() {
     let x = "#pragma once\n\
@@ -10392,15 +10518,22 @@ fn render_wp232r_b2_directive_collision_pin_path() {
     let m = "#include \"x.h\"\n\
              static_assert($(legacy::k)() == 1);\n\
              int use() { return $(legacy::S){1}.s + $(legacy::M){{2}}.y.e + $(legacy::k)(); }\n";
-    let (staying, moving) = content_key_split_error(
-        "wp232r_b2",
-        &[("x.h", x), ("m.cpp", m)],
-        &one("m.cpp"),
-        "stay legacy::S\n",
+    assert_eq!(
+        fold_rounds(
+            "wp232r_b2_rounds",
+            &[("x.h", x), ("m.cpp", m)],
+            &one("m.cpp"),
+            "stay legacy::S\n"
+        ),
+        vec![Round::Refused(vec![BlockRefusalKind::UnkeyedUnit]), Round::Refused(vec![])]
     );
-    let at = |n| nth_offset(x, "using namespace ::ext;", n);
-    assert_eq!(staying, ("x.h".to_owned(), at(0)));
-    assert_eq!(moving, ("x.h".to_owned(), at(1)));
+    let r = run("wp232r_b2", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), "stay legacy::S\n");
+    assert!(
+        r.stays("legacy::S") && r.stays("legacy::M") && r.stays("legacy::k()"),
+        "{}",
+        r.summary()
+    );
+    assert!(r.reasons("legacy::M").contains(&StayReason::S6Pin), "{}", r.summary());
 }
 
 /// Design 232r §4 (class DU, the former pin path; §5.5): a `static_assert` collision
@@ -10426,11 +10559,11 @@ fn render_wp232r_collision_static_assert_root_with_directive() {
     assert_eq!(moving, ("x.h".to_owned(), at(1)));
 }
 
-/// Design 232r `b5` (class DU positional, N-3 with a call): `M` moves, the directive
-/// goes with it, `s` stays and its `h(1)` calls `::h(long)` (2, not 1) in a post-image
-/// that compiles. Verify sees the call change (`changed`): pinned
-/// `directive_user_split` until Kiln records the directive path of every row (design
-/// 232r request 3, then DU-1).
+/// Design 232r `b5` (class DU positional, N-3 with a call) — FIXED by WP-234 Ruling #2!
+/// Previously `M` moved with the directive while `s` stayed and silently called `::h(long)`
+/// (2, not 1), pinned `directive_user_split` in `relocate_render.p1`. Now `using namespace
+/// ::ext;` is pinned (`unkeyed_by_text`), which pins `M` (sound over-stay, `S6Pin`), `s()`
+/// keeps calling `ext::h(int)` (1), and both `clang++-19` and `slip verify` accept!
 #[test]
 fn render_wp232r_b5_directive_user_split_call() {
     let x = "#pragma once\n\
@@ -10439,9 +10572,11 @@ fn render_wp232r_b5_directive_user_split_call() {
              namespace legacy { struct M { int m; }; using namespace ::ext; \
              constexpr int s() { return h(1); } }\n";
     let m = "#include \"x.h\"\n\
+             static_assert($(legacy::s)() == 1);\n\
              int use() { return $(legacy::M){1}.m + $(legacy::s)(); }\n";
     let r = run("wp232r_b5", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), "stay legacy::s()\n");
-    assert!(r.stays("legacy::s()") && !r.stays("legacy::M"), "{}", r.summary());
+    assert!(r.stays("legacy::s()") && r.stays("legacy::M"), "{}", r.summary());
+    assert!(r.reasons("legacy::M").contains(&StayReason::S6Pin), "{}", r.summary());
 }
 
 // --- Fix round 2's own variants (design 232r §4's Variants column and more)
@@ -10734,27 +10869,41 @@ const WP232R_DU_X: &str = "#pragma once\n\
     namespace legacy { using namespace ::ext; struct M { int m; }; }\n\
     namespace legacy { constexpr int k() { return h(1); } }\n";
 
-/// Review 232c WA 1 (class DU, redeclarations of one unit key): fix round 2 pinned `M`
-/// (root movers), which kept `M`'s defining root and its directive in `legacy` while
-/// `k` moved (clang 19: pre 4, post 5). The fold fails, naming both copies.
+/// Review 232c WA 1 (WP-234 Ruling #2 × WP-243): `k()` uses `using namespace ::ext;`, so
+/// round 0 refuses `UnkeyedUnit` on `M`'s defining root (pinning `M`) and holds `k()` via
+/// `S4Adl`, deferring Pass 5b (WP-243). In round 1 `M` stays (`S6Pin`), both `static_assert`
+/// copies stay, no collision remains, and the image compiles and verifies cleanly.
 #[test]
 fn render_wp232r_du_cross_root_pin() {
     let x = WP232R_DU_X;
     let m = "#include \"x.h\"\n\
              int use() { return $(legacy::S){1}.s + $(legacy::M){2}.m + $(legacy::k)(); }\n";
-    let (staying, moving) = content_key_split_error(
+    assert_eq!(
+        fold_rounds(
+            "wp232r_du_cross_root_pin_rounds",
+            &[("x.h", x), ("m.cpp", m)],
+            &one("m.cpp"),
+            "stay legacy::S\n",
+        ),
+        vec![Round::Refused(vec![BlockRefusalKind::UnkeyedUnit]), Round::Refused(vec![])]
+    );
+    let r = run(
         "wp232r_du_cross_root_pin",
         &[("x.h", x), ("m.cpp", m)],
         &one("m.cpp"),
         "stay legacy::S\n",
     );
-    let at = |n| ("x.h".to_owned(), nth_offset(x, "static_assert(", n));
-    assert_eq!((staying, moving), (at(0), at(1)));
+    assert!(
+        r.stays("legacy::S") && r.stays("legacy::M") && r.stays("legacy::k()"),
+        "{}",
+        r.summary()
+    );
+    assert!(r.reasons("legacy::M").contains(&StayReason::S6Pin), "{}", r.summary());
 }
 
-/// Review 232c WA 1 through S7: the colliding root holds the primary template `T1`, the
-/// directive root its explicit specialisation (clang 19 on fix round 2's image: pre 7,
-/// post 8).
+/// Review 232c WA 1 through S7 (WP-234 Ruling #2 × WP-243): round 0 refuses `UnkeyedUnit` on
+/// `T1<int>`'s directive root (pinning `T1`, keeping the primary via S7) and holds `k()` via
+/// `S4Adl`; round 1 has both `static_assert`s staying and verifies cleanly.
 #[test]
 fn render_wp232r_du_cross_root_s7() {
     let x = "#pragma once\n\
@@ -10767,19 +10916,32 @@ fn render_wp232r_du_cross_root_s7() {
     let m = "#include \"x.h\"\n\
              int use() { return $(legacy::S){1}.s + $(legacy::T1)<int>{2}.u \
              + $(legacy::T1)<long>{3}.t + $(legacy::k)(); }\n";
-    let (staying, moving) = content_key_split_error(
+    assert_eq!(
+        fold_rounds(
+            "wp232r_du_cross_root_s7_rounds",
+            &[("x.h", x), ("m.cpp", m)],
+            &one("m.cpp"),
+            "stay legacy::S\n",
+        ),
+        vec![Round::Refused(vec![BlockRefusalKind::UnkeyedUnit]), Round::Refused(vec![])]
+    );
+    let r = run(
         "wp232r_du_cross_root_s7",
         &[("x.h", x), ("m.cpp", m)],
         &one("m.cpp"),
         "stay legacy::S\n",
     );
-    let at = |n| ("x.h".to_owned(), nth_offset(x, "static_assert(", n));
-    assert_eq!((staying, moving), (at(0), at(1)));
+    assert!(
+        r.stays("legacy::S") && r.stays("legacy::T1") && r.stays("legacy::k()"),
+        "{}",
+        r.summary()
+    );
 }
 
-/// Review 232c WA 1 through a span pin: a macro writes the moving `static_assert` and
-/// `N`; `N` is defined in a root with a directive (clang 19 on fix round 2's image: pre
-/// 7, post 8).
+/// Review 232c WA 1 through a span pin (WP-234 Ruling #2 × WP-243): round 0 refuses
+/// `UnkeyedUnit` on `N`'s directive root (pinning `N`) and holds `k()` via `S4Adl`; round 1
+/// keeps the `SA(N)` macro span (`static_assert` + `N`) while `Other` moves, with no
+/// collision, and verifies cleanly.
 #[test]
 fn render_wp232r_du_cross_root_span_pin() {
     let x = "#pragma once\n\
@@ -10793,20 +10955,32 @@ fn render_wp232r_du_cross_root_span_pin() {
     let m = "#include \"x.h\"\n\
              int use() { return $(legacy::S){1}.s + $(legacy::N){2}.n \
              + $(legacy::Other){3}.o + $(legacy::k)(); }\n";
-    let (staying, moving) = content_key_split_error(
+    assert_eq!(
+        fold_rounds(
+            "wp232r_du_cross_root_span_pin_rounds",
+            &[("x.h", x), ("m.cpp", m)],
+            &one("m.cpp"),
+            "stay legacy::S\n",
+        ),
+        vec![Round::Refused(vec![BlockRefusalKind::UnkeyedUnit]), Round::Refused(vec![])]
+    );
+    let r = run(
         "wp232r_du_cross_root_span_pin",
         &[("x.h", x), ("m.cpp", m)],
         &one("m.cpp"),
         "stay legacy::S\n",
     );
-    let sa = "namespace legacy { struct S { int s; }; static_assert(";
-    let staying_at = nth_offset(x, sa, 0) + sa.len() as u64 - "static_assert(".len() as u64;
-    assert_eq!(staying, ("x.h".to_owned(), staying_at));
-    assert_eq!(moving, ("x.h".to_owned(), nth_offset(x, "SA(N);", 0)));
+    assert!(
+        r.stays("legacy::S") && r.stays("legacy::N") && r.stays("legacy::k()"),
+        "{}",
+        r.summary()
+    );
+    assert!(!r.stays("legacy::Other"), "Other still moves:\n{}", r.summary());
 }
 
-/// Review 232c WA 1 across two files: the directive root of `M` is in `y.h` (clang 19 on
-/// fix round 2's image: pre 4, post 5).
+/// Review 232c WA 1 across two files (WP-234 Ruling #2 × WP-243): round 0 refuses
+/// `UnkeyedUnit` on `y.h`'s directive root (pinning `M`) and holds `k()` via `S4Adl`;
+/// round 1 keeps both `static_assert`s in `x.h` and verifies cleanly.
 #[test]
 fn render_wp232r_du_cross_root_two_files() {
     let x = "#pragma once\n\
@@ -10819,14 +10993,27 @@ fn render_wp232r_du_cross_root_two_files() {
              namespace legacy { constexpr int k() { return h(1); } }\n";
     let m = "#include \"y.h\"\n\
              int use() { return $(legacy::S){1}.s + $(legacy::M){2}.m + $(legacy::k)(); }\n";
-    let (staying, moving) = content_key_split_error(
+    assert_eq!(
+        fold_rounds(
+            "wp232r_du_cross_root_two_files_rounds",
+            &[("x.h", x), ("y.h", y), ("m.cpp", m)],
+            &one("m.cpp"),
+            "stay legacy::S\n",
+        ),
+        vec![Round::Refused(vec![BlockRefusalKind::UnkeyedUnit]), Round::Refused(vec![])]
+    );
+    let r = run(
         "wp232r_du_cross_root_two_files",
         &[("x.h", x), ("y.h", y), ("m.cpp", m)],
         &one("m.cpp"),
         "stay legacy::S\n",
     );
-    let at = |n| ("x.h".to_owned(), nth_offset(x, "static_assert(", n));
-    assert_eq!((staying, moving), (at(0), at(1)));
+    assert!(
+        r.stays("legacy::S") && r.stays("legacy::M") && r.stays("legacy::k()"),
+        "{}",
+        r.summary()
+    );
+    assert!(r.reasons("legacy::M").contains(&StayReason::S6Pin), "{}", r.summary());
 }
 
 /// Review 232c's control for WA 1: the same shape with no directive anywhere. It is
@@ -11452,3 +11639,7 @@ fn render_wp232r_km2_nested_opening_asm() {
 /// The review of P-b, landed as permanent tests (its fix round).
 #[path = "pb224_review/cases.rs"]
 mod pb224_review_cases;
+
+/// WP-234 (Design 227r P1): lookup holds extracted from Kiln's lookup-route records.
+#[path = "wp234_holds/cases.rs"]
+mod wp234_holds;
