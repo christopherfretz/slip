@@ -522,3 +522,119 @@ fn wp223_m7_existing_opening_sets_holds0_for_surplus_and_ek() {
     })
     .expect("snippet parses");
 }
+
+fn digest_aarch64(dep: &str, main: &str) -> Output {
+    let rules = table();
+    let extra = slip_kiln::snippet::Extra {
+        target: Some("aarch64-unknown-linux-gnu"),
+        ..slip_kiln::snippet::Extra::default()
+    };
+    let files = [("main.cpp", main), ("dep.h", dep)];
+    let snippet = slip_kiln::snippet::Snippet {
+        files: &files,
+        main: "main.cpp",
+        include: &[""],
+        std: "c++20",
+    };
+    slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        let paths: Vec<Vec<u8>> =
+            p.sm.file_ids()
+                .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
+                .collect();
+        let path = |f: FileId| paths.get(f.index()).cloned().unwrap_or_default();
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+        let o = Ownership {
+            owned: vec![ROOT.as_bytes().to_vec()],
+            readonly: vec![format!("{ROOT}/dep.h").into_bytes()],
+            rebuilt: Vec::new(),
+        };
+        let subject = |f| {
+            let p = (input.subject_path)(f);
+            if p.is_empty() { p } else { [format!("{ROOT}/").as_bytes(), &p].concat() }
+        };
+        let ro = ReadOnlyFiles::new(Some(&o), input.sm, &subject);
+        slip_digest::records::key_agreement(&input, &rules, ReadOnly::files(&ro), &[], &[], &[])
+            .expect("aarch64 std passes key_agreement");
+        let options = Options {
+            rules: &rules,
+            read_only: ReadOnly::files(&ro),
+            existing: &[],
+            existing_local: &[],
+            existing_openings: &[],
+            detail: Detail::All,
+            names: true,
+            rule_use: false,
+            reach_net: false,
+            owned_lists: false,
+        };
+        slip_digest::digest(&input, &options)
+    })
+    .unwrap_or_else(|e| panic!("does not parse: {e}"))
+}
+
+/// WP-251: Kiln's `AArch64` `hidden_namespace(tu, "std")` (around `std::__va_list`,
+/// `DeclFlags::IMPLICIT`, unregistered, invisible to lookup) is omitted from
+/// `ns_table` and `E(k)` so it does not falsely split `std` under an unrelated
+/// namespace relocation rule. Runs with an explicit `AArch64` target so it kills
+/// M1 on every host architecture, while real split namespaces (`legacy` / `acme`)
+/// still receive `Ref::part` and `part_name`.
+#[test]
+fn wp251_aarch64_hidden_std_namespace_does_not_split_std() {
+    // 1. Unsplit `std` (read-only header + TU-scope directive + alias + directive inside `acme`):
+    //    no part label and no `NamespacePart` note.
+    let out = digest_aarch64(
+        "namespace std { int abs(int); }\n",
+        "#include \"dep.h\"\n\
+         using namespace std;\n\
+         namespace s = std;\n\
+         namespace acme { using namespace std; int g() { return abs(-1) + s::abs(-2); } }\n",
+    );
+    let dirs = directives(&out);
+    assert_eq!(dirs.len(), 2, "two directives: {dirs:?}");
+    for (name, _) in &dirs {
+        assert!(!name.contains("the part the rule"), "std must not get a part: {name}");
+    }
+    assert!(
+        out.namespace_parts.is_empty(),
+        "std must have no namespace_parts: {:?}",
+        out.namespace_parts
+    );
+
+    // 2. Real split `legacy` beside `std`: `std` stays plain while `legacy` STILL gets `part`.
+    let split = digest_aarch64(
+        "namespace std { int abs(int); }\nnamespace legacy { struct Old {}; }\n",
+        "#include \"dep.h\"\n\
+         using namespace std;\n\
+         using namespace legacy;\n\
+         namespace acme { int g() { return abs(-1); } }\n",
+    );
+    let split_dirs = directives(&split);
+    assert_eq!(split_dirs.len(), 2, "two directives: {split_dirs:?}");
+    assert!(
+        split_dirs.iter().any(|(n, _)| n == "<using_directive std>"),
+        "std stays plain: {split_dirs:?}"
+    );
+    assert!(
+        split_dirs.iter().any(|(n, _)| n == "<using_directive legacy (the part the rule leaves)>"),
+        "split legacy keeps part label: {split_dirs:?}"
+    );
+    assert_eq!(split.namespace_parts.len(), 1, "{:?}", split.namespace_parts);
+    assert_eq!(split.namespace_parts[0].missing[0].0, "acme");
+
+    // 3. `new int` before owned `namespace std`: implicit_std is extended by the written `std`,
+    //    while AArch64's hidden `__va_list` `std` is skipped, so `std` still has no part.
+    let new_before = digest_aarch64(
+        "namespace unrelated { int u(); }\n",
+        "#include \"dep.h\"\n\
+         int *p = new int;\n\
+         namespace std { int f(); }\n\
+         using namespace std;\n\
+         namespace acme { int g() { return f(); } }\n",
+    );
+    let nb_dirs = directives(&new_before);
+    assert_eq!(nb_dirs.len(), 1, "{nb_dirs:?}");
+    assert_eq!(nb_dirs[0].0, "<using_directive std>");
+    assert!(new_before.namespace_parts.is_empty(), "{:?}", new_before.namespace_parts);
+}

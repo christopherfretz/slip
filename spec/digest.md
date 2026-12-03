@@ -1168,8 +1168,10 @@ otherwise its own unit is keyed in the unmapped (dependency) view. It has
 a unit in the **other** view too when that view exists. **A view of a
 namespace exists iff a member of that view exists in it**, where a member
 is (a) an entity whose semantic parent is the namespace, declared by the
-source or made by the compiler (`std::__va_list`, the implicit
-`std::align_val_t`); an entity with C language linkage, which is keyed
+source or made by the compiler inside a written namespace (the implicit
+`std::align_val_t` when `std` is opened in source; a compiler-implicit
+hidden namespace such as `AArch64`'s `std` around `std::__va_list` is
+omitted from `ns_table` and `E(k)` below, WP-251); an entity with C language linkage, which is keyed
 under `c_linkage`, is a member of every namespace one of its declarations
 is in, through linkage specifications, as lookup finds it there (WP-141
 second review F1; mapped iff the declaration is in an owned file and the
@@ -1269,7 +1271,11 @@ exists, by the definition of the paragraph above (the same predicate). An
 owned opening with nothing in it holds nothing (it enters no `E(k)` and
 writes no view unit), yet gives the namespace its mapped view key for
 references (WP-143 F3). `E(k)` is the set of namespaces of the image that
-hold something under `k`. The reference is **whole for `k`** if every
+hold something under `k`, omitting compiler-implicit hidden namespaces
+whose every declaration carries `DeclFlags::IMPLICIT` (Kiln's
+unregistered naming context for `AArch64`'s `std::__va_list`, or an
+unextended implicit `std` for `std::align_val_t`: invisible to lookup,
+never opened in source, and `UnitClass::OnDemand`, WP-251). The reference is **whole for `k`** if every
 namespace of `E(k)` is named: by this alias; or, for a using-directive,
 by the using-directives of the same enclosing namespace **entity** in the
 same file, taken together (never by those of another namespace that has

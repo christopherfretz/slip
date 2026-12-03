@@ -748,14 +748,21 @@ impl Walk<'_> {
             if info_of.contains_key(&e) {
                 continue;
             }
+            let ops = openings_of.get(&e).map_or(&[][..], Vec::as_slice);
+            // WP-251: compiler-implicit hidden namespaces (Kiln's
+            // `hidden_namespace` around AArch64's `std::__va_list`, or an
+            // unextended `implicit_std` for `std::align_val_t`) are naming
+            // contexts for builtins only: unregistered, invisible to lookup,
+            // and `UnitClass::OnDemand` in `units.rs`. Neither a rule nor a
+            // whole-namespace reference can name them, so they must not enter
+            // `info_of` or `E(k)`.
+            if ops.iter().all(|&x| ast.decls.get(x).has(DeclFlags::IMPLICIT)) {
+                continue;
+            }
             let owned = self.owned(e);
             let (listed, listed_cause) = self.listed_res(e);
-            let (has_opening, opening_cause) = if listed {
-                (false, None)
-            } else {
-                let ops = openings_of.get(&e).map_or(&[][..], Vec::as_slice);
-                self.has_existing_opening_res(e, ops)
-            };
+            let (has_opening, opening_cause) =
+                if listed { (false, None) } else { self.has_existing_opening_res(e, ops) };
             let stays = listed || has_opening;
             let stays_cause = if stays { None } else { listed_cause.or(opening_cause) };
             let chain = self.chain(e);
