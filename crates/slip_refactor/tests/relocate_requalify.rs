@@ -26,7 +26,8 @@ use slip_reduce::Shards;
 use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold};
 use slip_refactor::relocate::blocks::{MigrateClaimBuilder, plan_blocks};
 use slip_refactor::relocate::requalify::{
-    BodySite, ContestTally, Proposal, RefusedRoot, RowClass, Side, World, census_unit, survey_unit,
+    BodySite, Cause, ContestTally, Proposal, RefusedRoot, RowClass, Side, World, census_unit,
+    survey_unit,
 };
 use slip_refactor::relocate::{BlobSink, extract_facts, publish_facts};
 
@@ -97,6 +98,8 @@ struct RowView {
     facts: String,
     /// Whether the row has a claim site (§11.3: class D and N rows only).
     site: bool,
+    /// The cause of an `unseen` outcome (253r2 §2.6), by its counter name.
+    unseen: Option<&'static str>,
 }
 
 /// One declaration's π as a test sees it.
@@ -339,6 +342,7 @@ fn observe(
                 },
                 facts: facts(unit, row.id),
                 site: row.site.is_some(),
+                unseen: row.unseen.map(Cause::name),
             }
         })
         .collect();
@@ -654,8 +658,16 @@ fn dump(s: &Seen) -> String {
     for r in &s.rows {
         let _ = writeln!(
             out,
-            "  {}:{} `{}` role={} class={:?} p0={} view={} {}",
-            r.file, r.line, r.text, r.role, r.class, r.proposal_text, r.view, r.facts
+            "  {}:{} `{}` role={} class={:?} p0={}{} view={} {}",
+            r.file,
+            r.line,
+            r.text,
+            r.role,
+            r.class,
+            r.proposal_text,
+            r.unseen.map_or_else(String::new, |c| format!(" ({c})")),
+            r.view,
+            r.facts
         );
     }
     out
@@ -2143,7 +2155,9 @@ fn rq_row_class_x_inexact() {
 /// - a leader after `decltype(…)::` (a specifier link) is the row itself, so the
 ///   holder decides: `keep`;
 /// - a leader naming a namespace below the root (`a::f`, path `legacy::a`, not a
-///   prefix of `--from`) is not the root's text: the holder decides, `keep`;
+///   prefix of `--from`) is not the root's text: the holder decides; from a
+///   moving holder it is an exposed step (design 253r2 §2.4): `unseen`
+///   (`step_multi`) until Kiln K-g, `keep` with it;
 /// - a leader naming a namespace alias of the root (`L::f`, the alias at file
 ///   scope, `Out`) is a step, not the anchor (RQ-14 amended): `L` is `Prefix`,
 ///   the walk enters what `L` denotes as written (`S`: its target passes through
@@ -2163,10 +2177,11 @@ fn rq_side_text_leader_rules() {
     );
     let d = dump(&s);
     assert_eq!(s.side("legacy::g()", 3), Side::M, "{d}");
-    for text in ["decltype(E())::A", "a::f"] {
+    // With K-g: `a::f` is `keep`.
+    for (text, want) in [("decltype(E())::A", "keep"), ("a::f", "unseen")] {
         let r = s.row(3, text);
         assert_eq!(r.class, RowClass::N, "`{text}`: {d}");
-        assert_eq!(r.proposal_text, "keep", "`{text}`: {d}");
+        assert_eq!(r.proposal_text, want, "`{text}`: {d}");
     }
     assert_eq!(s.row(3, "L").proposal, Proposal::Prefix, "{d}");
     let lf = s.row(3, "L::f");
@@ -2414,14 +2429,15 @@ fn rq_name_prefix_rows_have_no_site() {
 /// (review-253 F6), everything moving: `namespace legacy { namespace x { y } namespace
 /// L = x; f }`, `namespace NA = legacy;` and `namespace Q = legacy::L;` at file
 /// scope (`Out`).
-/// - middle, `legacy::L::y()`: the root, then `L` (`M`) denotes its relative
-///   target on `M`: `reroot`;
+/// - middle, `legacy::L::y()`: the root, then `L` (`M`), whose relative target
+///   `x` is an exposed step from `M` (design 253r2 §2.4, §3): `unseen` until
+///   Kiln K-g; with K-g `L` denotes `M` and the name is `reroot`;
 /// - terminal, `namespace Q = legacy::L` (a name with no anchor whose walk has a
-///   `need`): `reroot`, class D;
-/// - leader, `NA::f()`, `Q::y()`, `NA::L::y()`: `NA` and `Q` denote, as written,
-///   targets through the root's name (`S`), so the found member (`M`) is spelled
-///   directly: `spell_m legacy`, `spell_m legacy::x` (253r §6 erratum, WP-253 FR1
-///   ruling 1).
+///   `need`): the same, `unseen` now, `reroot` with K-g, class D;
+/// - leader, `NA::f()`: `NA` denotes, as written, a target through the root's
+///   name (`S`), so the found member (`M`) is spelled directly: `spell_m legacy`
+///   (253r §6 erratum, WP-253 FR1 ruling 1); `Q::y()`, `NA::L::y()` go through
+///   `L`: `unseen` now, `spell_m legacy::x` with K-g.
 ///
 /// The alias rows are `Prefix`; `x` (the target of `L`) is a name with no anchor
 /// and no `need` (`Prefix`, class D). `m4.rq.names_namespace` counts the rows
@@ -2443,20 +2459,19 @@ fn rq_name_anchor_alias() {
         [
             ("prefix", RowClass::N, false),
             ("prefix", RowClass::N, false),
-            ("reroot", RowClass::N, true)
+            // With K-g: `reroot`.
+            ("unseen", RowClass::N, true)
         ],
         "{d}"
     );
     assert_eq!(
         name_rows(&s, 3, &["legacy", "legacy::L"]),
-        [("prefix", RowClass::N, false), ("reroot", RowClass::D, true)],
+        // With K-g: `reroot`.
+        [("prefix", RowClass::N, false), ("unseen", RowClass::D, true)],
         "{d}"
     );
-    for (text, want) in [
-        ("NA::f", "spell_m legacy"),
-        ("Q::y", "spell_m legacy::x"),
-        ("NA::L::y", "spell_m legacy::x"),
-    ] {
+    // With K-g: `Q::y` and `NA::L::y` are `spell_m legacy::x`.
+    for (text, want) in [("NA::f", "spell_m legacy"), ("Q::y", "unseen"), ("NA::L::y", "unseen")] {
         let r = s.row(4, text);
         assert_eq!(
             (r.class, r.proposal_text.as_str(), r.site),
@@ -2512,8 +2527,11 @@ fn rq_name_anchor_nested_namespaces() {
         (5, "legacy::iv", "reroot"),
         (5, "legacy::v1::iv", "reroot"),
         (5, "legacy::c::d::f", "reroot"),
-        (6, "a::ka", "spell_s legacy::a"),
-        (6, "a::ga", "keep"),
+        // `a` from a moving opening is an exposed step (design 253r2 §2.4):
+        // `unseen` (`step_multi`) until Kiln K-g; with K-g `spell_s legacy::a`
+        // and `keep`.
+        (6, "a::ka", "unseen"),
+        (6, "a::ga", "unseen"),
     ] {
         assert_eq!(s.row(line, text).proposal_text, want, "{text}: {d}");
     }
@@ -3208,11 +3226,14 @@ fn rq_alias_split_target_respells_mover() {
     }
 }
 
-/// Design 253r §6 (proof `p11`): an alias in a moving opening with a relative
-/// target denotes π(alias) (`M`): `legacy::L::g()` re-enters the root on `M`,
-/// `L` needs `M`, `g` needs `M`: `reroot` (clang 19 accepts `acme::L::g()`).
-/// Variant: `L2 = ::legacy::a` is rooted, so it denotes `S` as written and the
-/// moving `g` is spelled directly, `spell_m legacy::a`.
+/// Design 253r §6 (proof `p11`), 253r2 §8: an alias in a moving opening with a
+/// relative target, `L = a`: its target `a` is an exposed step from `M` (one
+/// path cannot show that no second declaration of `a` was retained), so
+/// `denotes(L)` is unseen and `legacy::L::g()` is `unseen` (cause `alias_dead`,
+/// the cause §3 gives an unseen target) until Kiln K-g. With K-g `L` denotes
+/// `M`: `L` needs `M`, `g` needs `M`: `reroot` (clang 19 accepts
+/// `acme::L::g()`). Variant: `L2 = ::legacy::a` is rooted, so it denotes `S` as
+/// written and the moving `g` is spelled directly, `spell_m legacy::a`.
 #[test]
 fn rq_alias_in_moving_opening_reroots() {
     let files = [(
@@ -3222,7 +3243,9 @@ fn rq_alias_in_moving_opening_reroots() {
     let s = one("rq-alias-moving", &files, None, "");
     let d = dump(&s);
     assert_eq!(s.row(2, "legacy::L").proposal, Proposal::Prefix, "{d}");
-    assert_eq!(s.row(2, "legacy::L::g").proposal_text, "reroot", "{d}");
+    // With K-g: `reroot`.
+    let g = s.row(2, "legacy::L::g");
+    assert_eq!((g.proposal_text.as_str(), g.unseen), ("unseen", Some("alias_dead")), "{d}");
     assert_eq!(s.row(3, "legacy::L2::g").proposal_text, "spell_m legacy::a", "{d}");
 }
 
@@ -3558,14 +3581,16 @@ fn rq_waived_root_contest_not_refusal_free() {
 /// placement P0 does not read" (design 253r §2.2): a using-shadow in a staying
 /// opening (`keep`; its own using-declarator `reroot`); an alias in a staying
 /// opening with a relative target (`spell_m`: it denotes `S`); a chain of two
-/// aliases (`reroot`); an unqualified name through a directive on the holder's
+/// aliases in a moving opening (`unseen` until Kiln K-g, design 253r2 §3; then
+/// `reroot`); an unqualified name through a directive on the holder's
 /// side (`keep`); a global name whose prefix component was found through a
 /// directive (`unseen`); a block-scope directive (`Out`: the walk goes on); the
 /// implicit directive of an unnamed namespace (transparent: `reroot`); an alias
 /// in the root to a namespace outside it (`reroot`); a leader alias outside the
 /// root (`keep`); an unqualified using-shadow in a staying opening (`keep`); an
-/// alias in a moving opening to a namespace opened on both sides (`spell_s` to
-/// the stayer, `reroot` to the mover). The edits were checked with clang 19.
+/// alias in a moving opening to a namespace opened on both sides (`unseen` until
+/// Kiln K-g; then `spell_s` to the stayer, `reroot` to the mover). The edits
+/// were checked with clang 19.
 #[test]
 fn rq_walk_route_declaration_variants() {
     type Want = (u32, &'static str, &'static str);
@@ -3586,7 +3611,9 @@ fn rq_walk_route_declaration_variants() {
             "v3-alias-chain",
             "namespace legacy { namespace a { inline int g() { return 1; } } namespace L1 = a; namespace L2 = L1; }\nint u() { return legacy::L2::g(); }\n",
             "",
-            &[(2, "legacy::L2::g", "reroot")],
+            // `L1 = a` is an exposed target step from `M` (253r2 §3): `unseen`
+            // until Kiln K-g; with K-g `reroot`.
+            &[(2, "legacy::L2::g", "unseen")],
         ),
         (
             "v5-unqual-udir-same-side",
@@ -3634,7 +3661,9 @@ fn rq_walk_route_declaration_variants() {
             "v18-alias-to-staying-ns-member-moves",
             "namespace legacy { namespace a { inline int ka() { return 0; } } }\nnamespace legacy { namespace a { inline int ga() { return 1; } } namespace L = a; }\nint u() { return legacy::L::ka() + legacy::L::ga(); }\n",
             "stay legacy::a::ka\n",
-            &[(3, "legacy::L::ka", "spell_s legacy::a"), (3, "legacy::L::ga", "reroot")],
+            // `L = a` in a moving opening: `unseen` until Kiln K-g; with K-g
+            // `spell_s legacy::a` and `reroot`.
+            &[(3, "legacy::L::ka", "unseen"), (3, "legacy::L::ga", "unseen")],
         ),
     ];
     let mut bad = Vec::new();
@@ -3675,4 +3704,213 @@ fn rq_unqualified_udir_hold_gap_counted() {
     assert!(inside.facts.ends_with("udir=legacy::det"), "{d}");
     assert_eq!(inside.proposal_text, "keep", "{d}");
     assert_eq!(s.counters["m4.rq.hold_gap_udir"], 1, "{d}");
+}
+
+// ---------------------------------------------------------------------------
+// Fix round 2 (design 253r2), phase A: `denotes`, exposure and contest kinds on
+// parsed units. The reader of §2.3 (route steps, first paths) is phase B's.
+
+/// Design 253r2 §3, §8 (re-check probe `zz-a1`, proof `a1_pre`; mutant M3):
+/// `M2 = legacy::L` at file scope, `L = a` an alias in a moving opening, `a`
+/// opened twice (`ga` stays, `gm` moves). `M2`'s target walk is dead as written
+/// (`L` needs `M` after the root's name sets `S`), so `M2::ga` and `M2::gm` are
+/// `unseen` (`alias_dead`), never `keep` (clang 19 rejects `M2 = acme::L` with
+/// `M2::ga()`). The target `legacy::L` itself is `unseen` until Kiln K-g (`L`'s
+/// own target `a` is an exposed step from `M`); with K-g, `reroot`.
+#[test]
+fn rq_alias_of_moving_alias_not_keep() {
+    let files = [(
+        "a.cpp",
+        "namespace legacy { namespace a { inline int ga() { return 0; } } }\nnamespace legacy { namespace a { inline int gm() { return 1; } } namespace L = a; }\nnamespace M2 = legacy::L;\nint u() { return M2::ga() + M2::gm(); }\n",
+    )];
+    let s = one("rq-a1", &files, None, "stay legacy::a::ga\n");
+    let d = dump(&s);
+    for text in ["M2::ga", "M2::gm"] {
+        let r = s.row(4, text);
+        assert_eq!(
+            (r.proposal_text.as_str(), r.unseen, r.class),
+            ("unseen", Some("alias_dead"), RowClass::N),
+            "{text}: {d}"
+        );
+    }
+    // Now: `unseen`. With K-g: `reroot`.
+    let l = s.row(3, "legacy::L");
+    assert_eq!(l.proposal_text, "unseen", "{d}");
+    assert_eq!(s.counters["m4.rq.unseen.alias_dead"], 3, "{d}");
+}
+
+/// Design 253r2 §3, §8 (re-check probe `zz-a1b`, proof `a1b_*`; mutant M3):
+/// `L2 = ::legacy::L` inside the moving opening, `L` an alias in that opening.
+/// `L2`'s target walk is dead as written (after `::legacy` the view is `S`; `L`
+/// needs `M`), so `legacy::L2::ga` is `unseen` (`alias_dead`), not `reroot`
+/// (clang 19 rejects `acme::L2::ga()` as written).
+#[test]
+fn rq_rooted_alias_through_moving_alias_not_reroot() {
+    let files = [(
+        "a.cpp",
+        "namespace legacy { namespace a { inline int ga() { return 0; } } }\nnamespace legacy { namespace a { inline int gm() { return 1; } } namespace L = a; namespace L2 = ::legacy::L; }\nint u() { return legacy::L2::ga(); }\n",
+    )];
+    let s = one("rq-a1b", &files, None, "stay legacy::a::ga\n");
+    let d = dump(&s);
+    let r = s.row(3, "legacy::L2::ga");
+    assert_eq!((r.proposal_text.as_str(), r.unseen), ("unseen", Some("alias_dead")), "{d}");
+}
+
+/// Design 253r2 §4, §8 (re-check probe `zz_r1_ck`, proof `ck/`; mutant M13): a
+/// shared header's unqualified `f(1)` through file-scope directives to
+/// `legacy::a` and `legacy::b`; unit 1 declares only `legacy::a::f`, unit 2
+/// only `legacy::b::f`. The proposals `spell_m legacy::a` and `spell_m legacy::b`
+/// both demand `{M}`: one contest, `contested_view` (FR1 left it in no kind),
+/// and `contested` is the sum of the six kinds.
+#[test]
+fn rq_contest_same_side_different_view_has_a_kind() {
+    let files = [
+        (
+            "u.h",
+            "#pragma once\nnamespace legacy { namespace a {} namespace b {} }\nusing namespace legacy::a;\nusing namespace legacy::b;\ninline int u() { return f(1); }\n",
+        ),
+        ("fa.h", "#pragma once\nnamespace legacy::a { inline int f(int) { return 1; } }\n"),
+        ("fb.h", "#pragma once\nnamespace legacy::b { inline int f(long) { return 2; } }\n"),
+        ("m1.cpp", "#include \"fa.h\"\n#include \"u.h\"\nint m1() { return u(); }\n"),
+        ("m2.cpp", "#include \"fb.h\"\n#include \"u.h\"\nint m2() { return u(); }\n"),
+    ];
+    let seen = many("rq-ck", &files, None, "", &["m1.cpp", "m2.cpp"]);
+    let d = dumps(&seen);
+    assert_eq!(seen[0].row(5, "f").proposal_text, "spell_m legacy::a", "{d}");
+    assert_eq!(seen[1].row(5, "f").proposal_text, "spell_m legacy::b", "{d}");
+    let t = tally(&seen);
+    let c: BTreeMap<String, u64> = t.counters().into_iter().map(|c| (c.name, c.value)).collect();
+    assert_eq!((c["m4.rq.contested"], c["m4.rq.contested_view"]), (1, 1), "{c:?}\n{d}");
+    let six = [
+        "m4.rq.contested_refused",
+        "m4.rq.contested_h",
+        "m4.rq.contested_unseen",
+        "m4.rq.contested_side",
+        "m4.rq.contested_split",
+        "m4.rq.contested_view",
+    ];
+    assert_eq!(c["m4.rq.contested"], six.iter().map(|k| c[*k]).sum::<u64>(), "{c:?}");
+}
+
+/// Design 253r2 §2.4 (a), §8 (mutant M7): `a::gm()` in a moving opening, `a` a
+/// namespace under the root found by unqualified lookup with no route set, all
+/// moving. Under the relocation `a` has two views and one path cannot show that
+/// no other declaration was retained: `unseen` (`step_multi`) until Kiln K-g;
+/// with K-g, `keep`.
+#[test]
+fn rq_step_exposed_from_moving_holder() {
+    let files = [(
+        "a.cpp",
+        "namespace legacy { namespace a { inline int gm() { return 1; } } inline int h() { return a::gm(); } }\nint u() { return legacy::h(); }\n",
+    )];
+    let s = one("rq-step-m", &files, None, "");
+    let d = dump(&s);
+    let r = s.row(1, "a::gm");
+    // Now: `unseen` (`step_multi`). With K-g: `keep`.
+    assert_eq!((r.proposal_text.as_str(), r.unseen), ("unseen", Some("step_multi")), "{d}");
+    assert_eq!(s.counters["m4.rq.unseen.step_multi"], 1, "{d}");
+}
+
+/// Design 253r2 §2.4, lemma L1, §8 (mutant M8): the same step from a staying
+/// holder is read (`Exposed` is nothing from `S`): `a::ka()` in a staying `h`,
+/// `ka` staying, keeps.
+#[test]
+fn rq_step_from_staying_holder_keeps() {
+    let files = [(
+        "a.cpp",
+        "namespace legacy { namespace a { inline int ka() { return 1; } } inline int h() { return a::ka(); } }\nint u() { return legacy::h(); }\n",
+    )];
+    let s = one("rq-step-s", &files, None, "stay legacy::a::ka\nstay legacy::h\n");
+    let d = dump(&s);
+    let r = s.row(1, "a::ka");
+    assert_eq!((r.proposal_text.as_str(), r.unseen), ("keep", None), "{d}");
+    assert_eq!(s.counters["m4.rq.unseen.step_multi"], 0, "{d}");
+}
+
+/// Design 253r2 §2.4 (a), §8 (proof `t2_pre`; mutant M7): `a` in `a::gm()`,
+/// in a moving opening, is found both as the namespace `legacy::a` and as the
+/// alias `legacy::P::a` through `using namespace P;`. Under the relocation the
+/// two name different views; `keep` is wrong (clang 19). Now `unseen`; with
+/// Kiln K-g, `spell_m legacy::a`.
+#[test]
+fn rq_step_two_declarations_not_keep() {
+    let files = [(
+        "a.cpp",
+        "namespace legacy { namespace a { inline int ka() { return 7; } } }\nnamespace legacy {\nnamespace a { inline int gm() { return 1; } }\nnamespace P { namespace a = ::legacy::a; }\nusing namespace P;\ninline int h() { return a::gm(); }\n}\nint main() { return legacy::h(); }\n",
+    )];
+    let s = one("rq-t2", &files, None, "stay legacy::a::ka\n");
+    let d = dump(&s);
+    let r = s.row(6, "a::gm");
+    // Now: `unseen`. With K-g: `spell_m legacy::a`.
+    assert_eq!(r.proposal_text, "unseen", "{d}");
+    assert_ne!(r.proposal_text, "keep", "{d}");
+}
+
+/// Design 253r2 §3, the bug class "a fact derived from a walk that is not alive
+/// as written" (fix round 2 variant probes): `denotes` of an alias whose target
+/// walk is dead is `unseen` (`alias_dead`) in every position. `L3 =
+/// ::legacy::L` in a staying opening (an alias at `S` naming an alias at `M`);
+/// a block-scope `D = legacy::L` at file scope; `L2 = L1` in a moving opening,
+/// `L1 = ::legacy::a` (the target `L1` is an exposed step from `M`: unseen now,
+/// with Kiln K-g `S`, so `spell_m legacy::a`). Control: `L = ::legacy::a` in a
+/// moving opening denotes `S` as written, so the moving `gm` is spelled
+/// directly (`spell_m legacy::a`), not rerooted.
+#[test]
+fn rq_denotes_dead_target_positions() {
+    let base = "namespace legacy { namespace a { inline int ga() { return 0; } } }\nnamespace legacy { namespace a { inline int gm() { return 1; } } namespace L = a; }\n";
+    let s_names_m = format!(
+        "{base}namespace legacy {{ namespace L3 = ::legacy::L; inline int s() {{ return 0; }} }}\nint u() {{ return legacy::L3::ga(); }}\n"
+    );
+    let block = format!("{base}int u() {{ namespace D = legacy::L; return D::ga(); }}\n");
+    let chain = "namespace legacy { namespace a { inline int gm() { return 1; } } namespace L1 = ::legacy::a; namespace L2 = L1; }\nint u() { return legacy::L2::gm(); }\n";
+    let rooted = "namespace legacy { namespace a { inline int gm() { return 1; } } namespace L = ::legacy::a; }\nint u() { return legacy::L::gm(); }\n";
+    let cases: [(&str, &str, &str, u32, &str, &str); 4] = [
+        (
+            "rq-dead-s-names-m",
+            &s_names_m,
+            "stay legacy::a::ga\nstay legacy::s\n",
+            4,
+            "legacy::L3::ga",
+            "unseen",
+        ),
+        ("rq-dead-block", &block, "stay legacy::a::ga\n", 3, "D::ga", "unseen"),
+        // With K-g: `spell_m legacy::a`.
+        ("rq-dead-chain", chain, "", 2, "legacy::L2::gm", "unseen"),
+        ("rq-dead-rooted-control", rooted, "", 2, "legacy::L::gm", "spell_m legacy::a"),
+    ];
+    for (name, text, policy, line, row, want) in cases {
+        let s = one(name, &[("a.cpp", text)], None, policy);
+        let d = dump(&s);
+        let r = s.row(line, row);
+        let cause = (want == "unseen").then_some("alias_dead");
+        assert_eq!((r.proposal_text.as_str(), r.unseen), (want, cause), "{name}: {d}");
+    }
+}
+
+/// Design 253r2 §3 (mutant M3, "`denotes` returns `S` for a dead target through
+/// the root"): the shapes of `a1` and `a1b` with the inner alias rooted, `L =
+/// ::legacy::a` in a moving opening, so that `L`'s own `denotes` is alive (`S`)
+/// and the outer target walk is dead, not unseen: after the root's name the
+/// view is `S` and `L` needs `M`. `M2 = legacy::L` at file scope and `L2 =
+/// ::legacy::L` inside the moving opening are `unseen` (`alias_dead`) wherever
+/// they are used: P0 does not assume the edit it proposes for `legacy::L`.
+#[test]
+fn rq_denotes_dead_target_through_root_is_unseen() {
+    let base = "namespace legacy { namespace a { inline int ga() { return 0; } } }\nnamespace legacy { namespace a { inline int gm() { return 1; } } namespace L = ::legacy::a; namespace L2 = ::legacy::L; }\n";
+    let text = format!(
+        "{base}namespace M2 = legacy::L;\nint u() {{ return M2::ga() + M2::gm() + legacy::L2::ga(); }}\n"
+    );
+    let s = one("rq-dead-through-root", &[("a.cpp", &text)], None, "stay legacy::a::ga\n");
+    let d = dump(&s);
+    for row in ["M2::ga", "M2::gm", "legacy::L2::ga"] {
+        let r = s.row(4, row);
+        assert_eq!(
+            (r.proposal_text.as_str(), r.unseen),
+            ("unseen", Some("alias_dead")),
+            "{row}: {d}"
+        );
+    }
+    // The target `legacy::L` itself is walked: `reroot` (its `need(M)` holds on
+    // `W(M)`, and `L` denotes `S` as written).
+    assert_eq!(s.row(3, "legacy::L").proposal_text, "reroot", "{d}");
 }

@@ -25,8 +25,8 @@ use slip_model::migrate::{BasisLookup, BasisPartLoader, BasisRoot, MigrateRule};
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Counter, Digest, FileRef};
 
+pub use rows::{Cause, Proposal, Row, RowClass, Site, Unclassified};
 use rows::{Classifier, RowsError, RowsOut};
-pub use rows::{Proposal, Row, RowClass, Site, Unclassified};
 pub use world::{HViolation, RefusedRoot, Side, World};
 
 use super::blocks::{MigrateClaimBuilder, plan_blocks};
@@ -174,10 +174,17 @@ pub fn survey<L: BasisPartLoader>(
     for class in RowClass::ALL {
         c.insert(format!("m4.rq.rows.{}", class.name()), 0);
     }
+    for cause in Cause::ALL {
+        c.insert(format!("m4.rq.unseen.{}", cause.name()), 0);
+    }
     for row in &rows {
         *c.entry(format!("m4.rq.rows.{}", row.class.name())).or_default() += 1;
         *c.entry(format!("m4.rq.p0.{}.{}", row.class.name(), row.proposal.name())).or_default() +=
             1;
+        // Design 253r2 §2.6: `unseen` per cause over class D and N names.
+        if let (RowClass::D | RowClass::N, Some(cause)) = (row.class, row.unseen) {
+            *c.entry(format!("m4.rq.unseen.{}", cause.name())).or_default() += 1;
+        }
     }
     c.insert("m4.rq.token_less".to_owned(), token_less);
     c.insert("m4.rq.h_violation".to_owned(), h_violations.len() as u64);
@@ -186,9 +193,10 @@ pub fn survey<L: BasisPartLoader>(
     let view_split = rows.iter().filter(|row| row.proposal == Proposal::ViewSplit).count();
     c.insert("m4.rq.view_split".to_owned(), view_split as u64);
     c.insert("m4.rq.names_namespace".to_owned(), names_namespace(ast, &rows));
-    // Unqualified names whose using-directive link is on the other side from
-    // their holder (design 253r §4): the fold's holds should tie them; 0 once
-    // WP-245 holds whole paths.
+    // Unqualified names whose walk died at a written directive's `need` or a
+    // `Shift` (design 253r2 §2.6, 253r §4), and, until fix round 2 phase B's
+    // reader, those whose using-directive link is on the other side from their
+    // holder: the fold's holds should tie them; 0 once WP-245 holds whole paths.
     c.insert("m4.rq.hold_gap_udir".to_owned(), hold_gap_udir);
     // The round this unit measured (WP-253; design 195-Ka §3.3): with a refusal in
     // the plan, H is not checked at the refused openings and π there is not the
@@ -521,14 +529,18 @@ pub fn census_unit<L: BasisPartLoader>(
 /// a site is shared when two or more observers propose at it, and contested when
 /// their proposals differ. Fed one observer at a time; order-independent.
 ///
-/// A contested site is in at most one of five kinds, first match (§11.3,
-/// design 195-Ka §3.3, WP-253 item 6, design 253r §3): `contested_refused` (some
-/// observer's found declaration lies under an opening its plan refuses, a root
-/// or a nested one: π there is not the round's answer); `contested_h` (some
-/// observer's found declaration breaks H); `contested_unseen` (some observer's
-/// outcome is `unseen`); `contested_side` (one entity, by its key, is found on
-/// two sides: the C-linkage shape); `contested_split` (the sides the observers'
-/// walks demanded, `Out` included, over every observer, are not one side). It also counts the
+/// A contested site is in exactly one of six kinds, the first that matches
+/// (§11.3, design 195-Ka §3.3, WP-253 item 6, design 253r §3, 253r2 §4):
+/// `contested_refused` (some observer's found declaration lies under an opening
+/// its plan refuses, a root or a nested one: π there is not the round's
+/// answer); `contested_h` (some observer's found declaration breaks H);
+/// `contested_unseen` (some observer's outcome is `unseen`); `contested_side`
+/// (one entity, by its key, is found on two sides: the C-linkage shape);
+/// `contested_split` (the sides the observers' walks demanded, `Out` included,
+/// over every observer, are two or more); `contested_view` (they are at most
+/// one: the observers agree on the side and differ in the namespace or the
+/// route). Kinds 5 and 6 are complements, so `contested` is the sum of the six
+/// kinds, on every round ([`TallySite::kind`]). It also counts the
 /// distinct owned macro-body sites whose P0 is an edit and their pin closure
 /// ([`ContestTally::add_body`]), and labels the round with its refusals
 /// ([`ContestTally::add_round`], [`ContestTally::add_waived`]):
@@ -605,20 +617,54 @@ impl TallySite {
         self.observers >= 2 && self.contested
     }
 
-    /// Contested, and neither `contested_refused` nor `contested_h`.
-    fn is_contested_on_honest_round(&self) -> bool {
-        self.is_contested() && !self.marks.refused && !self.marks.breaks_h
-    }
-
-    /// Contested, and none of `contested_refused`, `contested_h` or
-    /// `contested_unseen`.
-    fn is_contested_and_seen(&self) -> bool {
-        self.is_contested_on_honest_round() && !self.marks.unseen
-    }
-
     /// One entity found here on two sides.
     fn one_entity_two_sides(&self) -> bool {
         self.entity_sides.iter().any(|&(_, s)| s.count_ones() >= 2)
+    }
+
+    /// The kind of a contested site, the first whose predicate holds (design
+    /// 253r2 §4); `None` when the site is not contested. Total by construction:
+    /// the last two predicates are complements.
+    fn kind(&self) -> Option<Kind> {
+        if !self.is_contested() {
+            return None;
+        }
+        Some(contest_kind(self.marks, self.one_entity_two_sides(), self.demanded))
+    }
+}
+
+/// The kind of a contested site (design 253r2 §4), first match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// Some found declaration lies in a refused opening.
+    Refused,
+    /// Some found declaration breaks H.
+    H,
+    /// Some key is `unseen`.
+    Unseen,
+    /// One keyed entity is found on two sides.
+    Side,
+    /// The union of the walks' demanded sides has two or more sides.
+    Split,
+    /// That union has at most one side: same side, different view or route.
+    View,
+}
+
+/// [`TallySite::kind`] of a contested site from its marks, whether one keyed
+/// entity is found on two sides, and the demanded sides' bits.
+fn contest_kind(marks: Marks, one_entity_two_sides: bool, demanded: u8) -> Kind {
+    if marks.refused {
+        Kind::Refused
+    } else if marks.breaks_h {
+        Kind::H
+    } else if marks.unseen {
+        Kind::Unseen
+    } else if one_entity_two_sides {
+        Kind::Side
+    } else if demanded.count_ones() >= 2 {
+        Kind::Split
+    } else {
+        Kind::View
     }
 }
 
@@ -734,39 +780,36 @@ impl ContestTally {
         self.sites.values().filter(|e| e.is_contested()).count() as u64
     }
 
+    fn kind_count(&self, kind: Kind) -> u64 {
+        self.sites.values().filter(|e| e.kind() == Some(kind)).count() as u64
+    }
+
     /// Contested sites where some observer's found declaration lies in an opening
     /// its plan refuses (WP-253 item 6): the contest is the refused round's, not a
     /// requalification question; it is in no other kind.
     pub fn contested_refused(&self) -> u64 {
-        self.sites.values().filter(|e| e.is_contested() && e.marks.refused).count() as u64
+        self.kind_count(Kind::Refused)
     }
 
     /// Contested sites, not `contested_refused`, where some observer's found
     /// declaration breaks H (the contest is a broken basis, not a requalification
     /// question).
     pub fn contested_h(&self) -> u64 {
-        self.sites
-            .values()
-            .filter(|e| e.is_contested() && !e.marks.refused && e.marks.breaks_h)
-            .count() as u64
+        self.kind_count(Kind::H)
     }
 
     /// Contested sites, neither `contested_refused` nor `contested_h`, where some
     /// observer's outcome is `unseen` (design 253r §3): Kiln's record does not
     /// show that observer's route, so its outcome is no answer to compare.
     pub fn contested_unseen(&self) -> u64 {
-        self.sites.values().filter(|e| e.is_contested_on_honest_round() && e.marks.unseen).count()
-            as u64
+        self.kind_count(Kind::Unseen)
     }
 
     /// Contested sites, none of `contested_refused`, `contested_h` or
     /// `contested_unseen`, where one entity is found on two sides (design 195-Ka
     /// §3.3, the C-linkage shape of 195-K §4.4).
     pub fn contested_side(&self) -> u64 {
-        self.sites
-            .values()
-            .filter(|e| e.is_contested_and_seen() && e.one_entity_two_sides())
-            .count() as u64
+        self.kind_count(Kind::Side)
     }
 
     /// Contested sites, none of the kinds above, where the sides the observers'
@@ -775,14 +818,16 @@ impl ContestTally {
     /// different overload sets, or reach the name through hops on different
     /// sides; `Out` against `M` covers the old meaning).
     pub fn contested_split(&self) -> u64 {
-        self.sites
-            .values()
-            .filter(|e| {
-                e.is_contested_and_seen()
-                    && !e.one_entity_two_sides()
-                    && e.demanded.count_ones() >= 2
-            })
-            .count() as u64
+        self.kind_count(Kind::Split)
+    }
+
+    /// Contested sites, none of the kinds above: the demanded sides, over every
+    /// observer, are at most one (design 253r2 §4, lemma V). The observers agree
+    /// on the side and differ in the namespace or the route (`spell_m legacy::a`
+    /// against `spell_m legacy::b`): a true contest, handled downstream as
+    /// `contested_split` is.
+    pub fn contested_view(&self) -> u64 {
+        self.kind_count(Kind::View)
     }
 
     /// Unplanned refusals the observers' census left unclaimed
@@ -803,7 +848,8 @@ impl ContestTally {
 
     /// `m4.rq.contested`, `m4.rq.contested_h`, `m4.rq.contested_refused`,
     /// `m4.rq.contested_side`, `m4.rq.contested_split`,
-    /// `m4.rq.contested_unseen`, `m4.rq.round.refused_nested`,
+    /// `m4.rq.contested_unseen`, `m4.rq.contested_view`,
+    /// `m4.rq.round.refused_nested`,
     /// `m4.rq.round.refused_roots`, `m4.rq.round.refused_tus`,
     /// `m4.rq.round.unplanned_waived`, `m4.rq.shared_sites`,
     /// `m4.rq.x.body_pins` and `m4.rq.x.body_sites`, sorted by name.
@@ -815,6 +861,7 @@ impl ContestTally {
             Counter { name: "m4.rq.contested_side".to_owned(), value: self.contested_side() },
             Counter { name: "m4.rq.contested_split".to_owned(), value: self.contested_split() },
             Counter { name: "m4.rq.contested_unseen".to_owned(), value: self.contested_unseen() },
+            Counter { name: "m4.rq.contested_view".to_owned(), value: self.contested_view() },
             Counter {
                 name: "m4.rq.round.refused_nested".to_owned(),
                 value: self.refused_nested.len() as u64,
@@ -841,7 +888,10 @@ mod tests {
 
     use slip_model::Digest;
 
-    use super::{BodySite, ContestTally, RefusedRoot, Side, SiteProposal, key_segments};
+    use super::{
+        BodySite, ContestTally, Kind, Marks, RefusedRoot, Side, SiteProposal, contest_kind,
+        key_segments, side_bit,
+    };
 
     fn site(lo: u32, proposal: &str, found_breaks_h: bool) -> SiteProposal {
         SiteProposal {
@@ -894,49 +944,55 @@ mod tests {
         s
     }
 
-    fn kinds(observers: &[&[SiteProposal]]) -> (u64, u64, u64, u64) {
+    fn kinds(observers: &[&[SiteProposal]]) -> (u64, u64, u64, u64, u64) {
         let mut t = ContestTally::default();
         for o in observers {
             t.add(o);
         }
-        (t.contested(), t.contested_h(), t.contested_side(), t.contested_split())
+        (
+            t.contested(),
+            t.contested_h(),
+            t.contested_side(),
+            t.contested_split(),
+            t.contested_view(),
+        )
     }
 
-    /// Design 195-Ka §3.3 with 253r §3: a contested site is `contested_h`, else
-    /// `contested_side` (one entity found on two sides, by its key), else
-    /// `contested_split` (the sides the walks demanded, over every observer, are
-    /// two), else none of them (the same side, two namespace paths), in every
-    /// observer order.
+    /// Design 195-Ka §3.3 with 253r §3 and 253r2 §4: a contested site is
+    /// `contested_h`, else `contested_side` (one entity found on two sides, by its
+    /// key), else `contested_split` (the sides the walks demanded, over every
+    /// observer, are two), else `contested_view` (the same side, two namespace
+    /// paths), in every observer order.
     #[test]
     fn rq_tally_contest_kinds() {
         use Side::{M, Out, S};
-        // Two observers' sites, and (contested, contested_h, side, split).
-        type Case<'a> = (&'a [SiteProposal], &'a [SiteProposal], (u64, u64, u64, u64));
+        // Two observers' sites, and (contested, contested_h, side, split, view).
+        type Case<'a> = (&'a [SiteProposal], &'a [SiteProposal], (u64, u64, u64, u64, u64));
         let cases: [Case<'_>; 8] = [
             // The C-linkage shape: one entity, a declaration on each side.
             (
                 &[found_site(0, "spell_s legacy", &[(Some(1), S)])],
                 &[found_site(0, "keep", &[(Some(1), M)])],
-                (1, 0, 1, 0),
+                (1, 0, 1, 0, 0),
             ),
             // Different overload sets on two sides.
             (
                 &[found_site(0, "spell_s legacy", &[(Some(1), S)])],
                 &[found_site(0, "keep", &[(Some(2), M)])],
-                (1, 0, 0, 1),
+                (1, 0, 0, 1, 0),
             ),
             // Entities without a key are never one entity.
             (
                 &[found_site(0, "spell_s legacy", &[(None, S)])],
                 &[found_site(0, "keep", &[(None, M)])],
-                (1, 0, 0, 1),
+                (1, 0, 0, 1, 0),
             ),
             // `Out` counts as a demanded side for contests (WP-253 FR1 ruling
             // 2): `Out` against `M` is `contested_split`.
             (
                 &[found_site(0, "keep", &[(Some(1), Out)])],
                 &[found_site(0, "spell_m legacy", &[(Some(2), M)])],
-                (1, 0, 0, 1),
+                (1, 0, 0, 1, 0),
             ),
             // Two demanded sides through hops, each observer finding its own
             // entity on `M`: the walk's sides, not the found ones, decide
@@ -947,25 +1003,26 @@ mod tests {
                     ..found_site(0, "spell_m legacy", &[(Some(3), M)])
                 }],
                 &[found_site(0, "keep", &[(Some(4), M)])],
-                (1, 0, 0, 1),
+                (1, 0, 0, 1, 0),
             ),
-            // One side, two namespace paths: a contest of no kind.
+            // One side, two namespace paths: `contested_view` (253r2 §4; FR1
+            // left it in no kind).
             (
                 &[found_site(0, "spell_m legacy::a", &[(Some(1), M)])],
                 &[found_site(0, "spell_m legacy::b", &[(Some(2), M)])],
-                (1, 0, 0, 0),
+                (1, 0, 0, 0, 1),
             ),
             // Two sides but one proposal: no contest.
             (
                 &[found_site(0, "keep", &[(Some(1), S)])],
                 &[found_site(0, "keep", &[(Some(1), M)])],
-                (0, 0, 0, 0),
+                (0, 0, 0, 0, 0),
             ),
             // One observer's own two sides, the other agreeing with it on one.
             (
                 &[found_site(0, "split", &[(Some(1), S), (Some(2), M)])],
                 &[found_site(0, "keep", &[(Some(2), M)])],
-                (1, 0, 0, 1),
+                (1, 0, 0, 1, 0),
             ),
         ];
         for (a, b, want) in cases {
@@ -976,8 +1033,8 @@ mod tests {
         let mut broken = found_site(0, "keep", &[(Some(1), M)]);
         broken.found_breaks_h = true;
         let other = [found_site(0, "spell_s legacy", &[(Some(1), S)])];
-        assert_eq!(kinds(&[&other, &[broken.clone()]]), (1, 1, 0, 0));
-        assert_eq!(kinds(&[&[broken.clone()], &other]), (1, 1, 0, 0));
+        assert_eq!(kinds(&[&other, &[broken.clone()]]), (1, 1, 0, 0, 0));
+        assert_eq!(kinds(&[&[broken.clone()], &other]), (1, 1, 0, 0, 0));
         // Refused before everything (WP-253 item 6): a found declaration in a
         // refused opening makes the contest `contested_refused` only, H break or
         // not, in either order; an uncontested site is never counted.
@@ -1049,6 +1106,88 @@ mod tests {
         assert_eq!((t.contested(), t.contested_unseen()), (0, 0));
         let c: Vec<String> = t.counters().into_iter().map(|c| c.name).collect();
         assert!(c.iter().any(|n| n == "m4.rq.contested_unseen"), "{c:?}");
+    }
+
+    /// Design 253r2 §4 (mutant M13): the six kinds are total and disjoint. For
+    /// every combination of marks, entity-on-two-sides and demanded sides, a
+    /// contested site has exactly one kind, the first that matches; through the
+    /// tally `contested` is the sum of the six counters, and a site that is not
+    /// contested is in none.
+    #[test]
+    fn rq_tally_kinds_are_total() {
+        use Side::{M, Out, S};
+        let all = [Kind::Refused, Kind::H, Kind::Unseen, Kind::Side, Kind::Split, Kind::View];
+        for bits in 0u8..8 {
+            let marks =
+                Marks { refused: bits & 1 != 0, breaks_h: bits & 2 != 0, unseen: bits & 4 != 0 };
+            for two in [false, true] {
+                for demanded in 0u8..8 {
+                    let k = contest_kind(marks, two, demanded);
+                    let want = if marks.refused {
+                        Kind::Refused
+                    } else if marks.breaks_h {
+                        Kind::H
+                    } else if marks.unseen {
+                        Kind::Unseen
+                    } else if two {
+                        Kind::Side
+                    } else if demanded.count_ones() >= 2 {
+                        Kind::Split
+                    } else {
+                        Kind::View
+                    };
+                    assert_eq!(k, want, "{marks:?} {two} {demanded:03b}");
+                    assert_eq!(all.iter().filter(|&&x| x == k).count(), 1);
+                }
+            }
+        }
+        // Through the tally: every shape of two observers, in either order.
+        let sides = [M, S, Out];
+        let mut shapes = Vec::new();
+        for (i, &a) in sides.iter().enumerate() {
+            for &b in &sides {
+                for same in [false, true] {
+                    for flag in 0u8..8 {
+                        let mut x = found_site(0, "spell_m legacy::a", &[(Some(1), a)]);
+                        let e = if same { 1 } else { 2 };
+                        let mut y = found_site(
+                            0,
+                            if i == 0 { "keep" } else { "spell_m legacy::b" },
+                            &[(Some(e), b)],
+                        );
+                        x.found_refused = flag & 1 != 0;
+                        y.found_breaks_h = flag & 2 != 0;
+                        if flag & 4 != 0 {
+                            y.proposal = "unseen".to_owned();
+                        }
+                        shapes.push((x, y));
+                    }
+                }
+            }
+        }
+        // And one side, one view each, the same proposal: never contested.
+        shapes
+            .push((found_site(0, "keep", &[(Some(1), M)]), found_site(0, "keep", &[(Some(1), S)])));
+        for (x, y) in &shapes {
+            for order in [[x, y], [y, x]] {
+                let mut t = ContestTally::default();
+                for o in order {
+                    t.add(std::slice::from_ref(o));
+                }
+                let six = [
+                    t.contested_refused(),
+                    t.contested_h(),
+                    t.contested_unseen(),
+                    t.contested_side(),
+                    t.contested_split(),
+                    t.contested_view(),
+                ];
+                assert_eq!(six.iter().sum::<u64>(), t.contested(), "{x:?} {y:?}");
+                assert!(six.iter().all(|&n| n <= 1), "{x:?} {y:?}");
+            }
+        }
+        // The bits are distinct per side, so `demanded` is a set.
+        assert_eq!(side_bit(M) | side_bit(S) | side_bit(Out), 7);
     }
 
     /// RQ-18 (design 253r §3): the key path of a spell drops inline and unnamed

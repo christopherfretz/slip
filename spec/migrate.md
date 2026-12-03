@@ -2662,9 +2662,13 @@ Normative rules of this section:
 - **RQ-4** A side is taken from the found declaration, not from its entity.
 - **RQ-14** (amended, 253r) The anchor is the first component that names neither a namespace nor a namespace alias (§11.1). The claim site is still the anchor's whole written name; the outcome is the name's. A row naming a namespace is never asked for a side.
 - **RQ-15** P0 is the table of §11.3 over the walk W of §11.3. A component's placement is read on every component from the leader through the anchor, not at the anchor alone.
-- **RQ-16** A route that is not complete is `unseen`. `unseen` is never `keep`, never an edit, and is refused by K2.
+- **RQ-16** (amended, 253r2) A route that is not seen whole is `unseen`, with a cause (§11.3 causes): a record Kiln marks incomplete, ambiguous or fail-closed, two Kiln records that disagree, a missing record, a placement that parts from its view, a target that is not alive as written, an exposed step. `unseen` is never `keep`, never an edit, and is refused by K2.
 - **RQ-17** `reroot` changes only the root's own components. `spell` writes the path of the view holding the *found* declaration. No outcome writes the path of a namespace the name was merely looked up in.
 - **RQ-18** Contests compare the bytes an observer would write (§11.3 contests).
+- **RQ-19** (C1, design 253r2 §2.1) P0 reads a route only from a Kiln record that Kiln's spec says is whole and gives a fail-closed state: a route set, or the first-path record. `using_directive(id)` is the innermost link only: evidence that a directive exists, to refuse and to cross-check the two records, never a path.
+- **RQ-20** (C2) P0 walks the image only through declarations that stand in it byte for byte as written: a using-directive or alias is trusted only when its own target name is alive as written (`denotes`, §11.1); a dead or unseen target is `unseen` (`alias_dead`).
+- **RQ-21** (C3) One route is enough for an anchor; a step needs every route when its views can part: reached from `cur = M` and denoting a non-root namespace under the root (an exposed step, §11.1). Without an exhaustive route set there it is `unseen`.
+- **RQ-22** (C4) A directive at `M` that denotes the `S` view moves the scope its nominated names appear in for unqualified lookup ([namespace.udir]/2): such a step is dead for an unqualified component (`Shift`). Qualified lookup is not affected.
 
 ### 11.1 Terms
 
@@ -2699,17 +2703,53 @@ Normative rules of this section:
   declaration: a namespace alias (found as a prefix), a using-directive. The
   implicit directive of an unnamed namespace (Kiln `DeclFlags::IMPLICIT`) is
   transparent: the unnamed namespace has openings on both sides like any
-  other, and its found member decides. Any other step is a declaration with a
-  placement.
-- **`denotes(d)`** for a namespace alias (or, from 253b, a using-directive) `d`
-  whose target is under the root: the side on which the walk of `d`'s own
-  target name ends, as that name will stand in the image. Until WP-245 gives
-  the fold's U1/U3 decisions that is *as written*: `S` when the target name
-  passes through the root's own name, else the side the walk reaches (for a
-  relative target, π(`d`)). `d`'s target name is the name whose rows `d` holds
-  (`enclosing == d`, Kiln §18.3). Memoised; a target with no rows, a cycle, or
-  a target walk that is unseen (or dead without passing through the root's
-  name) is `unseen`.
+  other, and its found member decides. Kiln's first-path record lists it
+  (`udir_path` of `v` in 253r2's `un_pre.cpp` is `[legacy→x, x→(unnamed)]`,
+  the second flagged `IMPLICIT`), and `using_directive(id)` may name it (Kiln
+  K-j, to be documented in Kiln §18.16.4); neither makes it a written
+  directive. Any other step is a declaration with a placement. A component
+  is a **step component** when its found declarations are namespaces or
+  aliases (it is before the anchor, or a name with no anchor's terminal).
+- **Exposed step** (design 253r2 §2.4). A step component whose found
+  declaration denotes a non-root namespace under the root (the namespace, or
+  an alias whose resolved target is one) and whose routes are not an
+  exhaustive set: (a) an unqualified lookup with no route set (cause
+  `step_multi`; Kiln K-g asks for the set), or (b) a `Qualified` set with a
+  written using-directive step on some route (cause `step_paths`; Kiln K-h).
+  Under the relocation such a namespace has two views, and from a moving view
+  two routes to it can come to name different ones (a namespace and its
+  alias, two directive paths, two aliases). From `S` or `Out` they cannot
+  (lemma L1: an alive route from there never reaches `M`), so an exposed step
+  is `unseen` only when the walk reaches it with `cur = M`. A qualified lookup
+  with no written directive step is whole: Kiln's `Qualified` set records one
+  route per retained declaration and does not coalesce a namespace with its
+  alias or two aliases of one namespace (Kiln K-i, confirmed on 253r2's
+  `ag_pre.cpp`; Kiln WP-4163 pins it). The root itself and namespaces outside
+  the root have one view as written and are never exposed.
+- **`denotes(d)`** (design 253r2 §3) for a namespace alias or a written
+  using-directive `d` whose target is under the root: the view the walk of
+  `d`'s own target name `T`, as written, ends in. `T` is the name whose rows `d`
+  holds (`enclosing == d`, Kiln §18.3; role `ns-alias` or `using-directive`).
+
+  ```
+  no rows, a cycle, or a target that is not a namespace      → unseen (alias_dead)
+  w := W(T, S), started at Out if T follows `::`, else at π(d)
+  w is Alive{cur}                                             → cur
+  w is Dead or Unseen                                         → unseen (alias_dead)
+  ```
+
+  There is no "passes through the root" arm: a target through the root's
+  name gives `S` because the root's name sets `cur := S` and the rest of the
+  walk stays alive. A dead target is `unseen` in every position (an alias of
+  a moving alias, `M2 = legacy::L`; a rooted alias through one,
+  `L2 = ::legacy::L`; a relative target whose hop is on the other side; an
+  alias at `Out` or `S` naming an alias at `M`). `denotes` is always computed
+  with `root_side = S`, also inside `W(name, M)`: the alias's bytes do not
+  change because a name using it is rerooted. Exposure applies inside target
+  walks (`namespace L = a;` in a moving opening is an exposed step from `M`:
+  `unseen` until K-g). Until WP-245 makes the fold's U1/U3 decisions
+  readable it is *as written* (A-as-written: the fold does not retarget a
+  directive or alias whose target P0 read as alive). Memoised.
 - **Leader.** The first component of a written name: the row reached from a
   row by following `qualifier` entry links; a `::` link (global) or a
   decltype/specifier link ends the walk.
@@ -2842,22 +2882,32 @@ command.
 never written by K1. It is read once per name, at the row that carries the
 name's outcome: its anchor, or the terminal of a name with no anchor.
 
-**The walk** `W(name, root_side) → Alive(used_root) | Dead | Unseen`, with
-`root_side ∈ {S, M}`, over the components from the leader through the anchor
-(through the terminal for a name with no anchor). State: the view `cur ∈
-{Out, S, M}`.
+**The walk** `W(name, root_side) → Alive(used_root) | Dead | Unseen(cause)`,
+with `root_side ∈ {S, M}`, over the components from the leader through the
+anchor (through the terminal for a name with no anchor). State: the view
+`cur ∈ {Out, S, M}` (design 253r2 §2.2).
 
 ```
 cur := Out if the leader follows `::`, else π(holder)
+static check: any component with an Unseen event (its cause)               → Unseen
 for each component c, leader through anchor:
-    if c's route is not complete                                           → Unseen
-    if Kiln found c through a written using-directive (FR1, below)        → Unseen
-    for each found declaration f of c (each must hold; cur is restored
-                                       between them, and all must leave the same cur, else Dead):
-        f is the root namespace:        cur := root_side;  used_root := true
-        f is any other namespace:       nothing
-        f is a namespace alias:         need(π(f));  cur := Out if its target is outside the root, else denotes(f)
-        otherwise (c is the anchor):    need(π(f))
+    if c is exposed and cur == M                                           → Unseen (its cause)
+    R := c's routes to read:  a step: every route;
+                              an anchor: the selected routes, or every route when none is selected
+    for each route in R (each must hold; cur is restored between routes):
+        for each step:
+            Inline(n), the implicit directive of an unnamed namespace     → nothing
+            Udir(d):  need(π(d))
+                      t := Out if d's nominee is outside the root, else denotes(d)    (unseen → Unseen)
+                      if c's lookup is unqualified, π(d) == M and t == S   → Dead   (Shift, RQ-22)
+                      cur := t
+        f := the route's found declaration
+        f is the root namespace:             cur := root_side;  used_root := true
+        f is a namespace outside the root:   cur := Out
+        f is any other namespace:            nothing
+        f is a namespace alias:              need(π(f));  cur := Out if its target is outside the root, else denotes(f)
+        otherwise (c is the anchor):         need(π(f))
+    a step's routes must all leave the same cur, else Dead; an anchor's are not compared
 need(p):  alive iff p == Out or p == cur;  else Dead
 ```
 
@@ -2865,9 +2915,21 @@ need(p):  alive iff p == Out or p == cur;  else Dead
   from the root's name, the holder, or an alias's `denotes`.
 - `need` is the only test. It reads π of a declaration on the route. It never
   asks what else the view holds.
-- W is a pure function of hand-buildable events (`need`, `enter`, `root`,
-  `unseen`), unit-tested without a parse (`rq_walk_keep_reroot_spell`,
-  `rq_walk_need_out_always_alive`, `rq_walk_two_routes_must_agree`).
+- **Placement and view agree.** A found or step declaration whose π is `Out`
+  while the namespace holding it is under the root, or whose π is `S`/`M`
+  while it is not, makes its component `Unseen` (`placement`): π is lexical
+  and the view semantic, and where they part P0 cannot say which view holds
+  it (`rq_placement_view_mismatch_is_unseen`).
+- A step's routes must agree; an anchor's are not compared (its found
+  declaration is one entity wherever it moves, RQ-21). A step reads every
+  route, never only the selected one: for two aliases of one namespace
+  "selected" would hide the second.
+- W is a pure function of hand-buildable events (`need`, `udir`, `enter`,
+  `root`, `unseen(cause)`, `exposed(cause)`, `shift`), unit-tested without a
+  parse (`rq_walk_keep_reroot_spell`, `rq_walk_need_out_always_alive`,
+  `rq_walk_two_routes_must_agree`, `rq_walk_exposed_only_from_m`,
+  `rq_walk_shift_is_dead`, `rq_walk_namespace_outside_root_sets_out`,
+  `rq_denotes_dead_or_unseen_target_is_unseen`).
 - A row with no holder has no start, and when the walk needs it the census
   fails closed (`requalify: row … has no holder`), never reading a side: Kiln
   §18.2 gives `enclosing` "`None` only when the table was filled without a
@@ -2875,26 +2937,54 @@ need(p):  alive iff p == Out or p == cur;  else Dead
   pins it on hand-built rows). A leader after `decltype(…)::` starts at the
   holder (`rq_side_text_leader_rules`).
 
-**Events on today's Kiln pin (design 253r §7 FR1).** Kiln records no route
-steps for a qualified lookup yet (WP-4142, package 253b), so a component's
-routes are its found declarations alone. Kiln's `using_directive(id)` (Kiln
-§18.7.3, which covers qualified namespace lookup) says that lookup reached
-the component through a written using-directive; then the component is
-`Unseen` when its lookup is qualified or global, and, when it is unqualified,
-when the directive is under the root on a side other than the holder's (a
-**hold gap**, `m4.rq.hold_gap_udir`: the fold's holds should tie them, 0
-once WP-245 holds whole paths). An implicit unnamed-namespace directive is
-not a link. This reads one record and assumes nothing about the path's
-length (`rq_name_anchor_found_through_qualified_using_directive`, both
-shapes of review-253 F1, the second on a prefix component;
-`rq_side_text_global_qualifier`; `rq_unqualified_udir_other_side_is_unseen`
-on a hand-built world: no fold basis makes one today).
+**Reading a component's routes** (design 253r2 §2.3; on the Kiln pin with
+WP-4004 and WP-4142):
+
+```
+routes_of(c):
+  route_state(c) == Incomplete, or route_flags(c) & ROUTES_AMBIGUOUS       → Unseen(route_incomplete)
+  route_state(c) == Complete:
+      each Route → (found, qual_steps(route), route_selected)              Ordinary and Qualified alike
+      a complete empty set → nothing found
+  route_state(c) == NotInScope:
+      c's lookup is in a namespace or global, and c found something        → Unseen(route_missing)   (a Kiln defect)
+      c's leader link is a specifier (decltype, splice) and c is not local → Unseen(specifier)
+      c's lookup is unqualified:                                           the first-path record
+          for each found declaration f (the row's, or each candidate of a dependent row's definition set):
+              status := udir_path_status(c)   (pattern_udir_path_status(c, f) for a candidate)
+              FailClosed                                                   → Unseen(path_fail_closed)
+              Absent:      G1: using_directive(c) names a written directive → Unseen(record_disagree)
+                           route (f, no steps)
+              Complete(p): G2: using_directive(c) names a written directive not in p → Unseen(record_disagree)
+                           route (f, Udir(d) for d in p)
+```
+
+G1 and G2 compare two Kiln records that must agree; a disagreement is
+`unseen` and a Kiln defect to report, never a choice between them
+(`rq_route_record_disagreement_is_unseen`, `rq_route_path_fail_closed_is_unseen`,
+`rq_route_ambiguous_set_is_unseen`, `rq_route_missing_on_qualified_component_is_unseen`).
+A step read from the first-path record, or from a `Qualified` set with a
+written `Udir` step, is exposed when it denotes a non-root namespace under
+the root (§11.1); one read from an `Ordinary` set is not (that set lists every
+distinct route, Kiln §18.16.4 C2).
+
+*Interim, until the pin holds WP-4142 (WP-253 fix round 2 phase A).* Kiln
+records no route steps for a qualified lookup on the branch's pin, so a
+component's routes are its found declarations alone, and the reader above
+is replaced by FR1's: Kiln's `using_directive(id)` (Kiln §18.7.3) says that
+lookup reached the component through a written using-directive; then the
+component is `Unseen` (cause `udir_link`, interim) when its lookup is
+qualified or global, and, when it is unqualified, when the directive is
+under the root on a side other than the holder's (counted as a hold gap). An
+implicit unnamed-namespace directive is not a link. Exposure (a), the
+placement check, `cur := Out` at a namespace outside the root and `denotes`
+apply already. Phase B deletes this paragraph and the `udir_link` cause.
 
 **The outcome**, the first row that matches:
 
 | # | Premise | Outcome |
 |---|---|---|
-| 1 | some walked component is `Unseen` | `unseen` (RQ-16) |
+| 1 | a static `Unseen`; or `W(name, S)` is `Unseen`; or `W(name, S)` is dead, the name passes the root's own name, and `W(name, M)` is `Unseen` | `unseen` (RQ-16), with the cause of the first `Unseen` reached |
 | 2 | the anchor found nothing, or found a namespace among other declarations (a namespace has no side, whatever else is found and in any order: `rq_p0_namespace_has_no_side`) | `none` |
 | 3 | `W(name, S)` is alive | `keep` |
 | 4 | `W(name, M)` is alive and used the root | `reroot`: the root's own components replaced by `--to`; nothing else of the name changes (RQ-17) |
@@ -2908,7 +2998,22 @@ in row 5 it is `none`. A name that is not rooted (its start is π(holder))
 never reaches row 4: `keep` or the direct spelling. `spell_out` is reachable
 (the direct name of a declaration outside the root). `split`, `view_split`
 and `none` propose nothing; K2 (WP-249) refuses or holds them, and refuses
-`unseen` (`route_unseen`).
+`unseen` (`route_unseen`). `unseen` is not replaced by the direct spelling
+even where that spelling would be right: it would write edits that Kiln K-g
+then turns back into `keep`.
+
+**Causes of `unseen`** (design 253r2 §2.6), counted over class D and N names
+as `m4.rq.unseen.<cause>`: `route_incomplete` (a set Kiln marks incomplete or
+ambiguous), `route_missing` (a qualified or global component that found
+something with no route set: a Kiln defect), `path_fail_closed` (Kiln's
+first-path record failed closed), `record_disagree` (guard G1 or G2),
+`specifier` (after `decltype(…)::` or a splice, the anchor not local),
+`placement` (π and view part), `alias_dead` (a `denotes` target not alive as
+written), `step_multi` (exposure (a)), `step_paths` (exposure (b)), and, on
+the interim reader only, `udir_link`. The census stop's 0.5 % bar is read
+per cause; `step_multi` is expected over it on LLVM until K-g is on the pin,
+and that number is K-g's urgency, reported, not tuned. Any other cause over
+the bar, or `contested_unseen` not 0 from another cause, stops the unit.
 
 - `view(r)`: the namespace holding a found declaration semantically is Kiln's
   `Ast::enclosing_namespace` (the innermost enclosing namespace's first
@@ -2930,14 +3035,19 @@ and `none` propose nothing; K2 (WP-249) refuses or holds them, and refuses
   Review-248 d found no parsed row that reaches it (each such shape also finds
   an `Out` declaration and is `split` first); the arm is pinned on hand-built
   views.
-- Aliases (design 253r §2.4, review-253 F6): `namespace NA = legacy::a;` at
-  file scope denotes `S` as written, so `NA::ka()` (a stayer) keeps and
-  `NA::ga()` (a mover) is `spell_m legacy::a`
+- Aliases (design 253r §2.4, review-253 F6, 253r2 §3): `namespace NA =
+  legacy::a;` at file scope denotes `S` as written, so `NA::ka()` (a stayer)
+  keeps and `NA::ga()` (a mover) is `spell_m legacy::a`
   (`rq_alias_split_target_respells_mover`); an alias with a relative target in
-  a moving opening denotes `M`, so `legacy::L::g()` is `reroot`
-  (`rq_alias_in_moving_opening_reroots`); a block-scope alias is a step, and
-  the name is class N at its anchor (`rq_alias_block_scope_tail_mover`); the
-  three positions are pinned by `rq_name_anchor_alias`.
+  a moving opening (`namespace L = a;`) has an exposed target step from `M`,
+  so `legacy::L::g()` is `unseen` until Kiln K-g and `reroot` with it
+  (`rq_alias_in_moving_opening_reroots`); an alias whose target walk is dead
+  as written is `unseen` (`alias_dead`) wherever it is used
+  (`rq_alias_of_moving_alias_not_keep`,
+  `rq_rooted_alias_through_moving_alias_not_reroot`); a block-scope alias is a
+  step, and the name is class N at its anchor
+  (`rq_alias_block_scope_tail_mover`); the three positions are pinned by
+  `rq_name_anchor_alias`.
 - A qualified definition at file scope (`void legacy::C::m() { f(); }`) still
   starts at `Out` and so over-proposes `spell`; the judge corrects it (fixing
   the start side belongs with class D declarator names in K2).
@@ -2991,7 +3101,8 @@ both right (`rq_contest_inline_namespace_unqualified`,
 `rq_contest_inline_namespace_per_unit`,
 `rq_contest_key_elides_inline_and_unnamed`); a real disagreement still is one
 (`rq_contest_inline_namespace_true_split`: `keep` against `reroot`). A
-contested site is in at most one kind, the first that matches:
+contested site is in exactly one kind, the first that matches (design 253r2
+§4):
 
 1. `contested_refused`: some observer's found declaration lies under an
    opening that observer's plan refuses (a `refuse` claim at the opening's
@@ -3024,16 +3135,25 @@ contested site is in at most one kind, the first that matches:
    classification only, `Out` counts as a demanded side, so a contest whose
    observers need `Out` in one unit and `M` in another is `contested_split`
    (the old meaning; `rq_contest_out_vs_m_is_split`).
+6. `contested_view`: that union has at most one side. Then (lemma V) two
+   `spell` keys have the same side and differ in the namespace path, and
+   `split` or `keep` against `reroot` cannot occur (each demands two sides);
+   what remains is observers that agree on the side and reach the name by
+   different routes or views (`spell_m legacy::a` against `spell_m legacy::b`:
+   `rq_contest_same_side_different_view_has_a_kind`). It is a true contest,
+   handled downstream as `contested_split` is.
 
-Every contested site is in exactly one kind or in none, so `contested ≥
-contested_refused + contested_h + contested_unseen + contested_side +
-contested_split`. The census's A2 invariant (195-Ka §6.2, WP-253 item 6,
-253r §3) is `contested − contested_refused − contested_h − contested_unseen −
-contested_split = 0` (so `contested_side` is 0 too), measured on a
-**refusal-free round**: `m4.rq.round.refused_tus` = 0 **and**
-`m4.rq.round.unplanned_waived` = 0. A waived unplanned refusal leaves its
-block unclaimed (π `S`, H unchecked) as a refused root is, while
-`refused_tus` stays 0, so its contests can land in `contested_side`
+Kinds 5 and 6 are complements and the first match is unique, so on every
+round, refused or not, `contested = contested_refused + contested_h +
+contested_unseen + contested_side + contested_split + contested_view`, an
+identity of the tally (`rq_tally_kinds_are_total`, over every combination of
+marks, demanded sides and one entity on two sides). On a **refusal-free
+round** (`m4.rq.round.refused_tus` = 0 **and** `m4.rq.round.unplanned_waived`
+= 0) with no H break, kinds 1 and 2 are 0, so every contest is `unseen`,
+`side`, `split` or `view`; `contested_side` and `contested_view` are expected
+small on LLVM. A waived unplanned refusal leaves its block unclaimed (π `S`,
+H unchecked) as a refused root is, while `refused_tus` stays 0, so its
+contests can land in `contested_side`
 (`rq_waived_root_contest_not_refusal_free`). A census output names its round:
 `m4.rq.round.refused_tus`, `m4.rq.round.refused_roots`,
 `m4.rq.round.refused_nested` (a refused root is a root opening; a refused
@@ -3069,7 +3189,8 @@ from the census entry points, a shard does not carry them yet):
 | `m4.rq.h_violation` | Members breaking H (§11.2) |
 | `m4.rq.sites` | Anchors of class D and N names with a claim site (tier 0, owned; RQ-14) |
 | `m4.rq.names_namespace` | Rows whose recorded declaration (`found`, else `entity`) is a namespace; a namespace alias is not one |
-| `m4.rq.hold_gap_udir` | Unqualified names whose using-directive link (Kiln `using_directive`) is under the root on a side other than their holder's: `unseen`, and a hold the fold should have made (253r §4); expected 0 once WP-245 holds whole paths |
+| `m4.rq.hold_gap_udir` | Unqualified names whose walk `W(name, S)` died at a written directive's `need` or at a `Shift` (253r §4, 253r2 §2.6): the outcome is the direct spelling, not `unseen`, and a hold the fold should have made; expected 0 once WP-245 holds whole paths. On the interim reader also the unqualified names it makes `unseen` (`udir_link`) for a link on a side other than the holder's |
+| `m4.rq.unseen.<cause>` | Class D and N names whose outcome is `unseen`, by cause (`route_incomplete`, `route_missing`, `path_fail_closed`, `record_disagree`, `specifier`, `placement`, `alias_dead`, `step_multi`, `step_paths`, and `udir_link` on the interim reader; all always present) |
 | `m4.rq.round.refused_tus` | 1 when the unit's plan holds a `refuse` claim, else 0; across observers (`ContestTally`), the observers whose plan does |
 | `m4.rq.round.refused_nested` | Nested openings (under `--from`, not roots) at whose anchor the unit's plan refuses; across observers, distinct by (file, offset) |
 | `m4.rq.round.refused_roots` | Root openings at whose anchor the unit's plan refuses; across observers, distinct by (file, offset) |
@@ -3082,6 +3203,7 @@ from the census entry points, a shard does not carry them yet):
 | `m4.rq.contested_unseen` | Across observers: contested sites, neither `contested_refused` nor `contested_h`, where some observer's outcome is `unseen` |
 | `m4.rq.contested_side` | Across observers: contested sites of none of the kinds above where one entity is found on two sides |
 | `m4.rq.contested_split` | Across observers: contested sites of none of the kinds above where the sides the observers' walks demanded (`Out` included) are not one side |
+| `m4.rq.contested_view` | Across observers: contested sites of none of the kinds above (the demanded sides are at most one: same side, different view or route). `contested` is the sum of the six `contested_*` kinds |
 | `m4.rq.x.body_sites` | Across observers: distinct owned macro-body sites whose P0 is `Spell` or `Reroot` (195-Ka §4) |
 | `m4.rq.x.body_pins` | Across observers: distinct units the body sites' refusals would pin |
 
