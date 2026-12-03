@@ -19,6 +19,7 @@ use slip_kiln::kiln::ast::written_refs::{
     RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, WrittenRefs,
 };
 use slip_kiln::kiln::source::{ExpansionKind, FileOrigin, Loc, SourceManager, Span};
+use slip_model::keys::Parent;
 use slip_model::migrate::{
     HoldClass, HoldRoute, HoldRow, LookupHoldsFact, MigrateRule, RouteKind as ModelRouteKind,
     UnitRef,
@@ -452,6 +453,20 @@ fn process_row(
                     resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, route.found)?;
                 let passes_bold = scope_passes_bold_test(ast, ns_cache, rule, scope);
                 if eff_udir.is_none() && f == UnitRef::Fixed && passes_bold {
+                    // MR2: bold test must never pass for a `found` under `--from` without a
+                    // directive (any such declaration maps to `Keyed`/`Pinned`, never `Fixed`).
+                    debug_assert!(
+                        !ns_cache.under_from(
+                            ast,
+                            if is_using_shadow(ast, route.found) {
+                                ast.shadow_using(route.found).unwrap_or(route.found)
+                            } else {
+                                route.found
+                            },
+                        ),
+                        "MR2: bold test passed for a found declaration under --from without a directive: {}",
+                        slip_digest::display_name(ast, route.found),
+                    );
                     // Bold test: scope encloses the holder post-image on both sides -> always alive.
                     return Ok(());
                 }
@@ -680,18 +695,29 @@ fn classify_hold(
     if routes.iter().any(|r| is_using_shadow(ast, r.found)) {
         return Ok(Some(HoldClass::HEnt));
     }
-    let entity_is_keyed = match row.entity {
-        None => false,
-        Some(ent) => {
-            !is_hidden_friend(ast, ent)
-                && matches!(
-                    resolve_decl_unit(ast, sm, keys, ns_cache, file_cache, params, ties, ent),
-                    ResolvedUnit::Ref(UnitRef::Keyed(_))
-                )
-        }
+    let Some(ent) = row.entity else {
+        return Ok(Some(HoldClass::HEnt));
     };
+    let entity_is_keyed = !is_hidden_friend(ast, ent)
+        && matches!(
+            resolve_decl_unit(ast, sm, keys, ns_cache, file_cache, params, ties, ent),
+            ResolvedUnit::Ref(UnitRef::Keyed(_))
+        );
     if !entity_is_keyed {
         return Ok(Some(HoldClass::HEnt));
+    }
+    // WP-234 F8 (Design 227r §2.3): every non-shadow route's `found` must be a declaration of
+    // `entity` itself (or the primary template when `entity` is a specialisation of it). Fail
+    // closed with `lookup_unknown` otherwise rather than handing a mismatched row to the
+    // requalifier.
+    if let Some(bad) = routes.iter().find(|r| !found_matches_entity(ast, keys, r.found, ent)) {
+        return Err(format!(
+            "lookup_unknown: {} has route found={} that is not a declaration of entity {} \
+             (`spec/migrate.md` §2.2, kind 7)",
+            row_label(ast, row),
+            slip_digest::display_name(ast, bad.found),
+            slip_digest::display_name(ast, ent),
+        ));
     }
     match row.how {
         RefLookup::Adl => match row.source {
@@ -733,6 +759,17 @@ fn is_constant(u: UnitRef) -> bool {
 
 fn is_using_shadow(ast: &Ast, d: DeclId) -> bool {
     matches!(ast.decls.get(d).kind(), DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow)
+}
+
+/// True iff non-shadow `found` is a declaration of `ent` (or of the primary template when
+/// `ent` is a template specialisation; Design 227r §2.3, WP-234 F8).
+fn found_matches_entity(ast: &Ast, keys: &Keys<'_>, found: DeclId, ent: DeclId) -> bool {
+    let fe = keys.entity(found);
+    let ee = keys.entity(ent);
+    if fe == ee {
+        return true;
+    }
+    ast.spec_info(ee).is_some_and(|(_, si)| keys.entity(si.template) == fe)
 }
 
 /// True iff every redeclaration of `d` is an undeclared friend (a hidden friend).
@@ -893,6 +930,22 @@ fn resolve_holder(
             if !ns_cache.under_from(ast, w) {
                 return ResolvedUnit::Ref(UnitRef::Fixed);
             }
+            // WP-234 F1 (Design 195-K §4.4, Variant 4b): a `c_linkage`-keyed entity,
+            // using-declaration, or namespace alias under `--from` that is not owned (declared
+            // in a read-only dependency file) has no fold entity in `OwnershipFact` (`made` and
+            // `fixed` omit kinds whose key no namespace rule changes, and `ownership.rs` only
+            // records owned plain units). Treat it as `Pinned` (`σ = S`) so `classify_hold`
+            // (§2.3) classifies the row as `h_ent` and `resolve_found` writes `found = pinned`
+            // (never an unknown `Keyed` id). Narrowed back once the requalification engine
+            // handles `c_linkage` rows.
+            let no_fold_entity_if_unowned =
+                matches!(
+                    ast.decls.get(w).kind(),
+                    DeclKind::Using | DeclKind::UsingEnum | DeclKind::NamespaceAlias
+                ) || keys.key(w).is_ok_and(|k| k.parent == Parent::CLinkage);
+            if no_fold_entity_if_unowned && !keys.owned(w) {
+                return ResolvedUnit::Ref(UnitRef::Pinned);
+            }
             match unit_key_why(ast, sm, keys, file_cache, w) {
                 Ok(key) => ResolvedUnit::Ref(UnitRef::Keyed(key)),
                 Err(Some(cause)) => {
@@ -939,16 +992,19 @@ fn row_label(ast: &Ast, row: &RawRow<'_>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::sync::Arc;
 
     use slip_kiln::kiln::ast::builder::{AstBuilder, DeclHead};
     use slip_kiln::kiln::ast::decl::FnSpec;
     use slip_kiln::kiln::ast::ids::{QualType, TypeId};
     use slip_kiln::kiln::ast::names::DeclName;
-    use slip_kiln::kiln::ast::types::TypeContext;
-    use slip_kiln::kiln::ast::written_refs::{RefQualifier, WrittenRef, WrittenRefId};
+    use slip_kiln::kiln::ast::types::{ExcSpec, FuncInfo, TypeContext};
+    use slip_kiln::kiln::ast::written_refs::{
+        ROUTES_COMPLETE, RefQualifier, WrittenRef, WrittenRefId,
+    };
     use slip_kiln::kiln::source::symbol::Interner;
-    use slip_kiln::kiln::source::{FileId, SourceManager, Span};
+    use slip_kiln::kiln::source::{FileId, Overlay, SourceManager, Span};
     use slip_model::transform::Ownership;
 
     use super::*;
@@ -1063,5 +1119,233 @@ mod tests {
         let err4 = run_hand_built_entry(RefRole::Operator, RefLookup::Unqualified, |_, _, _, _| {})
             .expect_err("rule 4 must fail closed");
         assert!(err4.starts_with("lookup_unknown:"), "rule 4: {err4}");
+    }
+
+    /// WP-234 F8 (Design 227r §2.3): on a non-shadow, editable, keyed-entity row, every
+    /// route's `found` must be a declaration of `entity` itself. A mismatched `found` / `entity`
+    /// MUST fail closed with `lookup_unknown:` instead of being handed to the requalifier.
+    #[test]
+    fn adl_hold_f8_mismatched_found_entity_fails_closed() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("synthetic_f8_main.cpp");
+        let path_bytes = path.as_os_str().as_encoded_bytes().to_vec();
+        let mut ov = Overlay::new();
+        ov.create(&path, Arc::from(b"namespace legacy { void f(); void g(); }\n".as_slice()))
+            .unwrap();
+        let sm = SourceManager::new();
+        sm.set_overlay(Arc::new(ov));
+        let fid = sm.load_regular_file(&path).unwrap();
+        let loc = sm.loc(fid, 0);
+
+        let interner = Arc::new(Interner::new());
+        let leg_sym = interner.intern("legacy");
+        let f_sym = interner.intern("f");
+        let g_sym = interner.intern("g");
+        let mut ast = Ast::new(interner, TypeContext::default());
+        let tu = ast.tu;
+        let fn_ty = ast.types.function(
+            QualType::unqual(TypeId::VOID),
+            &[],
+            FuncInfo::default(),
+            ExcSpec::None,
+        );
+        let legacy_ns = AstBuilder::new(&mut ast).namespace(
+            DeclHead::new(tu, DeclName::ident(leg_sym), loc),
+            false,
+            None,
+        );
+        let f_decl = AstBuilder::new(&mut ast).function(
+            DeclHead::new(legacy_ns, DeclName::ident(f_sym), loc),
+            DeclKind::Function,
+            fn_ty,
+            FnSpec::default(),
+            None,
+        );
+        let g_decl = AstBuilder::new(&mut ast).function(
+            DeclHead::new(legacy_ns, DeclName::ident(g_sym), loc),
+            DeclKind::Function,
+            fn_ty,
+            FnSpec::default(),
+            None,
+        );
+
+        let run_with_found = |found_decl: DeclId| {
+            let mut refs = WrittenRefs::default();
+            refs.set_on(true);
+            let id = refs
+                .push(WrittenRef {
+                    range: Span::new(loc, loc),
+                    entity: Some(f_decl),
+                    found: Some(found_decl),
+                    enclosing: Some(g_decl),
+                    qualifier: RefQualifier::NONE,
+                    role: RefRole::Expr,
+                    flags: 0,
+                    how: RefLookup::Unqualified,
+                })
+                .expect("push written ref");
+            let rs = refs.intern_routes(
+                &[],
+                &[KilnRoute {
+                    kind: KilnRouteKind::Ordinary { scope: legacy_ns, udir: None },
+                    found: found_decl,
+                }],
+                ROUTES_COMPLETE,
+            );
+            refs.set_routes(id, rs);
+
+            let pb = path_bytes.clone();
+            let sp = move |f: FileId| if f == fid { pb.clone() } else { Vec::new() };
+            let ownership = Ownership {
+                owned: vec![path_bytes.clone()],
+                readonly: Vec::new(),
+                rebuilt: Vec::new(),
+            };
+            let ro_files = slip_digest::ReadOnlyFiles::new(Some(&ownership), &sm, &sp);
+            let input =
+                slip_digest::Input { ast: &ast, sm: &sm, subject_path: &sp, inclusions: None };
+            let mut keys = Keys::with_read_only(&input, slip_digest::ReadOnly::files(&ro_files));
+            let migrate_rule = MigrateRule::parse("legacy", "acme").unwrap();
+            let mut ns_cache = NsCache::new(&migrate_rule);
+            let mut file_cache = FileCache::new(&ownership, &sp);
+            let mut ties = FriendTies::default();
+            collect_from_refs(
+                &ast,
+                &sm,
+                &refs,
+                Some(&path_bytes),
+                &migrate_rule,
+                &mut keys,
+                &mut ns_cache,
+                &mut file_cache,
+                &mut ties,
+            )
+        };
+
+        // Control: matching `found == f_decl` is accepted as a requalifier's row (no hold).
+        let ok = run_with_found(f_decl).expect("matching found == entity must succeed");
+        assert!(ok.is_empty(), "requalifier's row should produce no hold: {ok:?}");
+
+        // F8: mismatched `found == g_decl` while `entity == f_decl` MUST fail closed.
+        let err = run_with_found(g_decl).expect_err("mismatched found != entity must fail closed");
+        assert!(
+            err.starts_with("lookup_unknown:") && err.contains("not a declaration of entity"),
+            "F8 must report lookup_unknown for mismatched found/entity: {err}"
+        );
+    }
+
+    /// WP-234 MR2: even when `scope` passes `scope_passes_bold_test` (e.g. rule
+    /// `legacy => legacy::sub`, where `legacy` is a proper prefix of `to`), a `found` under
+    /// `--from` without a directive NEVER resolves to `UnitRef::Fixed`, so the §2.4 bold test
+    /// NEVER drops the row as always-alive.
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "hand-built synthetic AST and SourceManager fixture")]
+    fn adl_hold_mr2_bold_test_never_passes_for_found_under_from() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("synthetic_mr2_main.cpp");
+        let path_bytes = path.as_os_str().as_encoded_bytes().to_vec();
+        let mut ov = Overlay::new();
+        ov.create(&path, Arc::from(b"namespace legacy { void f(); void h(); }\n".as_slice()))
+            .unwrap();
+        let sm = SourceManager::new();
+        sm.set_overlay(Arc::new(ov));
+        let fid = sm.load_regular_file(&path).unwrap();
+        let loc = sm.loc(fid, 0);
+
+        let interner = Arc::new(Interner::new());
+        let leg_sym = interner.intern("legacy");
+        let f_sym = interner.intern("f");
+        let h_sym = interner.intern("h");
+        let mut ast = Ast::new(interner, TypeContext::default());
+        let tu = ast.tu;
+        let fn_ty = ast.types.function(
+            QualType::unqual(TypeId::VOID),
+            &[],
+            FuncInfo::default(),
+            ExcSpec::None,
+        );
+        let legacy_ns = AstBuilder::new(&mut ast).namespace(
+            DeclHead::new(tu, DeclName::ident(leg_sym), loc),
+            false,
+            None,
+        );
+        let f_decl = AstBuilder::new(&mut ast).function(
+            DeclHead::new(legacy_ns, DeclName::ident(f_sym), loc),
+            DeclKind::Function,
+            fn_ty,
+            FnSpec::default(),
+            None,
+        );
+        let h_decl = AstBuilder::new(&mut ast).function(
+            DeclHead::new(legacy_ns, DeclName::ident(h_sym), loc),
+            DeclKind::Function,
+            fn_ty,
+            FnSpec::default(),
+            None,
+        );
+
+        let mut refs = WrittenRefs::default();
+        refs.set_on(true);
+        let id = refs
+            .push(WrittenRef {
+                range: Span::new(loc, loc),
+                entity: Some(f_decl),
+                found: Some(f_decl),
+                enclosing: Some(h_decl),
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Operator,
+                flags: 0,
+                how: RefLookup::Unqualified,
+            })
+            .expect("push written ref");
+        let rs = refs.intern_routes(
+            &[],
+            &[KilnRoute {
+                kind: KilnRouteKind::Ordinary { scope: legacy_ns, udir: None },
+                found: f_decl,
+            }],
+            ROUTES_COMPLETE,
+        );
+        refs.set_routes(id, rs);
+
+        let pb = path_bytes.clone();
+        let sp = move |f: FileId| if f == fid { pb.clone() } else { Vec::new() };
+        let ownership = Ownership {
+            owned: vec![path_bytes.clone()],
+            readonly: Vec::new(),
+            rebuilt: Vec::new(),
+        };
+        let ro_files = slip_digest::ReadOnlyFiles::new(Some(&ownership), &sm, &sp);
+        let input = slip_digest::Input { ast: &ast, sm: &sm, subject_path: &sp, inclusions: None };
+        let mut keys = Keys::with_read_only(&input, slip_digest::ReadOnly::files(&ro_files));
+        let migrate_rule = MigrateRule::parse("legacy", "legacy::sub").unwrap();
+        let mut ns_cache = NsCache::new(&migrate_rule);
+        assert!(
+            scope_passes_bold_test(&ast, &mut ns_cache, &migrate_rule, legacy_ns),
+            "precondition: legacy is a proper prefix of legacy::sub"
+        );
+        let mut file_cache = FileCache::new(&ownership, &sp);
+        let mut ties = FriendTies::default();
+        let facts = collect_from_refs(
+            &ast,
+            &sm,
+            &refs,
+            Some(&path_bytes),
+            &migrate_rule,
+            &mut keys,
+            &mut ns_cache,
+            &mut file_cache,
+            &mut ties,
+        )
+        .expect("MR2 unit test must succeed");
+        let fact = facts.get(&path_bytes[..]).expect("hold row must NOT be dropped by bold test");
+        assert_eq!(fact.rows.len(), 1);
+        assert_eq!(fact.rows[0].class, HoldClass::HOp);
+        assert!(matches!(fact.rows[0].holder, Some(UnitRef::Keyed(_))));
+        assert_eq!(fact.rows[0].routes.len(), 1);
+        assert!(
+            matches!(fact.rows[0].routes[0].found, UnitRef::Keyed(_)),
+            "found under --from must never resolve to Fixed: {:?}",
+            fact.rows[0].routes[0]
+        );
+        assert_eq!(fact.rows[0].routes[0].kind, ModelRouteKind::OrdNs);
     }
 }

@@ -1157,15 +1157,6 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // nothing for an arrival. Verify reports `changed`. Fails closed, a wrong image
         // rejected.
         "s5_arrival" => (P1, "P1: a dependency's overload arrives at a moved call (S5)"),
-        // Design 227r §3 / §6.3 (PERINST boundary): a template pattern whose only
-        // instantiations pick built-ins (`v1b`) or that is never instantiated (`v9`) emits
-        // no lookup hold, so the unused using-declaration moves cleanly (clang 19 exits 0);
-        // `slip_digest` still digests the pattern's definition-context found set and reports
-        // `changed` on the template pattern.
-        "perinst_def_found_set" => (
-            P1,
-            "P1: verify digests definition-context found set on builtin-only/uninstantiated template (Design 227r PERINST)",
-        ),
         _ => panic!("relocate_render.p1: unknown class `{class}`"),
     }
 }

@@ -117,6 +117,74 @@ fn run_full(
     done
 }
 
+/// Runs converge + render + clang++-19 compile/link/run (`link_run`) AND, under
+/// `relocate_render_verify`, asserts directly via `verify_cli::try_verify` that `slip verify`
+/// rejects with the exact expected sorted signature lines (WP-234 F3: removes stale `p1` pins
+/// for `v1b` and `v9` while pinning the exact `changed` status verify produces).
+fn run_full_expect_verify_rejected(
+    tag: &str,
+    files: &[(&str, &str)],
+    obs: &[(&str, &[&str])],
+    mains: &[&str],
+    policy: &str,
+    expected_lines: &[&str],
+) -> Done {
+    let done = converge(tag, files, obs, policy);
+    let root = done.fx.tree.root();
+    let (pre_dir, post_dir) = (root.join("zz_pre"), root.join("zz_post"));
+    let mut posts = Vec::new();
+    for (rel, pre, marks) in &done.fx.sources {
+        let post = render(&done, rel, pre, marks);
+        for (d, text) in [(&pre_dir, pre.as_str()), (&post_dir, post.as_str())] {
+            std::fs::create_dir_all(d.join(rel).parent().unwrap()).unwrap();
+            std::fs::write(d.join(rel), text).unwrap();
+        }
+        posts.push(format!("--- {rel}\n{post}"));
+    }
+    let cc = compiler();
+    for &(main, args) in obs {
+        let (ok, diag) = clang(&cc, &pre_dir, main, args);
+        assert!(ok, "{tag}: pre image of {main} failed to compile:\n{diag}");
+        let (ok, diag) = clang(&cc, &post_dir, main, args);
+        assert!(ok, "{tag}: post image of {main} failed to compile:\n{diag}\n{}", posts.join("\n"));
+    }
+    link_run(tag, &done, mains);
+    if verify_target() {
+        let kept = stayer_unit_ids(&done.out.stay_set, root, &pre_dir);
+        let stays = policy_stays(policy);
+        let img = verify_cli::Image {
+            pre: &pre_dir,
+            post: &post_dir,
+            observers: obs,
+            declared: "relocate legacy => :: acme\n",
+            kept_keys: &kept,
+            stays: &stays,
+            std: "c++20",
+        };
+        let work = root.join("zz_verify");
+        let outcome = verify_cli::try_verify(&verify_cli::slip_bin(), &work, &img)
+            .unwrap_or_else(|e| panic!("{tag}: try_verify failed: {e}"));
+        let mut exp: Vec<String> = expected_lines.iter().map(|s| (*s).to_owned()).collect();
+        exp.sort();
+        match outcome {
+            verify_cli::Outcome::Rejected(r) => {
+                assert_eq!(
+                    r.lines,
+                    exp,
+                    "{tag}: verify rejection signature mismatch\n{}\n{}",
+                    r.text,
+                    done.summary()
+                );
+            }
+            other => panic!(
+                "{tag}: expected verify Rejected({exp:?}), got {other:?}\n{}",
+                done.summary()
+            ),
+        }
+    }
+    done
+}
+
 /// Like [`run_full`], with a custom `from => to` migration rule.
 fn run_full_rule(
     tag: &str,
@@ -814,9 +882,11 @@ fn adl_hold_r22_ownerless_closure() {
 // Part 2: Design 227r `cxx/` variants (v1b … v15, kd1)
 // ===================================================================================
 
-/// `v1b` (PERINST; kills mutant 10): `bits` is only instantiated with `unsigned` (built-in
-/// `&` -> no hold on `bits`). Staying `legacy::bits` MUST NOT hold `using detail::operator&;`
-/// or `F` — both move cleanly to `acme`!
+/// `v1b` (PERINST; kills mutant 10; WP-234 F3): `bits` is only instantiated with `unsigned`
+/// (built-in `&` -> no hold on `bits`). Staying `legacy::bits` MUST NOT hold
+/// `using detail::operator&;` or `F` — both move cleanly to `acme`! Because `slip_digest`
+/// digests the pattern's definition-context found set, `slip verify` reports `changed` on the
+/// template pattern `legacy::bits` (asserted directly here, not in `relocate_render.p1`).
 #[test]
 fn adl_hold_v1b_perinst_builtin_only() {
     let x = "namespace legacy {\nnamespace detail {\ntemplate <class E> constexpr E operator&(E a, E b) { return E(unsigned(a) & unsigned(b)); }\n}\n\
@@ -825,12 +895,17 @@ fn adl_hold_v1b_perinst_builtin_only() {
              template <class T> constexpr T bits(T a, T b) { return a & b; }\n\
              int moved_fn() { return 0; }\n}\n";
     let m = "#include \"x.h\"\nint main() { return ($(legacy::bits)(1u, 3u) == 1u ? 0 : 1) + int(unsigned($(legacy::fx|~x.h:fx =:legacy::fx) & $(legacy::fy|~x.h:fy =:legacy::fy))) - 1 + $(legacy::moved_fn)(); }\n";
-    let r = run_full(
+    let r = run_full_expect_verify_rejected(
         "adl_hold_v1b",
         &[("x.h", x), ("m.cpp", m)],
         &one("m.cpp"),
         &["m.cpp"],
         "stay legacy::bits\n",
+        &[
+            "finding changed 1 template <class> type-parameter-0-0 legacy::bits(type-parameter-0-0, type-parameter-0-0)",
+            "observers mismatch=1",
+            "verdict not_verified",
+        ],
     );
     assert_hold_golden(
         "adl_hold_v1b",
@@ -1099,18 +1174,25 @@ fn adl_hold_v8_hidden_friend_no_row() {
     assert!(stays_either(&r, "legacy::Q") && !stays_either(&r, "legacy::K"), "{}", r.summary());
 }
 
-/// `v9` (PERINST): uninstantiated template produces 0 hold rows.
+/// `v9` (PERINST; WP-234 F3): uninstantiated template produces 0 hold rows; `slip verify`
+/// reports `changed` on the staying template pattern `legacy::never` (asserted directly here,
+/// not in `relocate_render.p1`).
 #[test]
 fn adl_hold_v9_uninstantiated_no_row() {
     let x = "namespace ext { struct E {}; namespace ops { constexpr int operator|(E, E) { return 0; } } }\n\
              namespace legacy {\nusing ::ext::ops::operator|;\ntemplate <class T> int never(T a) { return a | a; }\nstruct K { int v; };\n}\n";
     let m = "#include \"x.h\"\nint main() { return $(legacy::K){}.v; }\n";
-    let r = run_full(
+    let r = run_full_expect_verify_rejected(
         "adl_hold_v9",
         &[("x.h", x), ("m.cpp", m)],
         &one("m.cpp"),
         &["m.cpp"],
         "stay legacy::never\n",
+        &[
+            "finding changed 1 template <class> int legacy::never(type-parameter-0-0)",
+            "observers mismatch=1",
+            "verdict not_verified",
+        ],
     );
     assert_hold_golden("adl_hold_v9", &r, &[]);
     assert!(
@@ -2063,4 +2145,694 @@ fn adl_hold_adv_perinst_three_types_mixed() {
         &["m.cpp"],
         &["acme::gns::operator|(acme::gns::G, acme::gns::G)", "acme::moved_k()"],
     );
+}
+
+// ===================================================================================
+// Part 6: WP-234 Closing Round (F1 + 4 C-linkage variants, F2, F4, promoted review probes)
+// ===================================================================================
+
+/// WP-234 F1 (`adl_hold_c_linkage_entity_in_two_view_root`; Design 195-K §4.4):
+/// A dependency `dep/d.h` declares `namespace legacy { extern "C" inline int cf(int); }`
+/// (unowned `c_linkage` entity: no fold entity names it, and no requalifier currently rewrites
+/// calls to it). Owned `legacy::g` calls `cf(1)`.
+///
+/// Tested in ALL THREE shapes (overloaded global `int cf(long)` returning 2, ambiguous TU
+/// using-directives `a1::cf(long)`/`a2::cf(long)`, and plain undeclared `p14`): in each case
+/// `resolve_holder` treats the unowned `c_linkage` entity as `pinned`, `classify_hold` classifies
+/// the row as `h_ent`, `ord_ns(pinned)` holds `legacy::g` cleanly, `legacy::K` moves, clang 19
+/// pre/post both exit 0, and `slip verify` verifies.
+#[test]
+fn adl_hold_c_linkage_entity_in_two_view_root() {
+    let dep = "#pragma once\n\
+               namespace legacy { extern \"C\" inline int cf(int x) { return x - 1; } }\n";
+
+    // 1. Overloaded variant: global C++ `int cf(long)` returns 2 (silent WA if `g` moved un-requalified).
+    let m_overloaded = "#include \"dep/d.h\"\n\
+                        int cf(long) { return 2; }\n\
+                        namespace legacy { int g() { return cf(1); } struct K { int v; }; }\n\
+                        int main() { return $(legacy::g)() + $(legacy::K){}.v; }\n";
+    let r_ov = run_full(
+        "adl_hold_f1_c_linkage_overloaded",
+        &[("dep/d.h", dep), ("m.cpp", m_overloaded)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "",
+    );
+    assert_hold_golden(
+        "adl_hold_f1_c_linkage_overloaded",
+        &r_ov,
+        &["m.cpp h_ent holder=legacy::g() routes=[ord_ns(pinned)]"],
+    );
+    assert!(stays_either(&r_ov, "legacy::g"), "g must stay:\n{}", r_ov.summary());
+    assert!(!stays_either(&r_ov, "legacy::K"), "K over-stays:\n{}", r_ov.summary());
+
+    // 2. Ambiguous variant: moving `g` without requalification hits ambiguous TU lookup
+    //    between `a1::cf(long)` and `a2::cf(long)`.
+    let m_ambiguous = "#include \"dep/d.h\"\n\
+                       namespace a1 { inline int cf(long) { return 1; } }\n\
+                       namespace a2 { inline int cf(long) { return 2; } }\n\
+                       using namespace a1;\n\
+                       using namespace a2;\n\
+                       namespace legacy { int g() { return cf(1); } struct K { int v; }; }\n\
+                       int main() { return $(legacy::g)() + $(legacy::K){}.v; }\n";
+    let r_amb = run_full(
+        "adl_hold_f1_c_linkage_ambiguous",
+        &[("dep/d.h", dep), ("m.cpp", m_ambiguous)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "",
+    );
+    assert_hold_golden(
+        "adl_hold_f1_c_linkage_ambiguous",
+        &r_amb,
+        &["m.cpp h_ent holder=legacy::g() routes=[ord_ns(pinned)]"],
+    );
+    assert!(stays_either(&r_amb, "legacy::g"), "g must stay:\n{}", r_amb.summary());
+    assert!(!stays_either(&r_amb, "legacy::K"), "K over-stays:\n{}", r_amb.summary());
+
+    // 3. Plain undeclared variant (review probe `p14`): no global `cf` at all.
+    let m_plain = "#include \"dep/d.h\"\n\
+                   namespace legacy { int g() { return cf(1); } struct K { int v; }; }\n\
+                   int main() { return $(legacy::g)() + $(legacy::K){}.v; }\n";
+    let r_plain = run_full(
+        "adl_hold_f1_c_linkage_plain",
+        &[("dep/d.h", dep), ("m.cpp", m_plain)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "",
+    );
+    assert_hold_golden(
+        "adl_hold_f1_c_linkage_plain",
+        &r_plain,
+        &["m.cpp h_ent holder=legacy::g() routes=[ord_ns(pinned)]"],
+    );
+    assert!(stays_either(&r_plain, "legacy::g"), "g must stay:\n{}", r_plain.summary());
+    assert!(!stays_either(&r_plain, "legacy::K"), "K over-stays:\n{}", r_plain.summary());
+}
+
+/// WP-234 F1 Bug-Class Variant 1: `extern "C"` variable in `namespace legacy`.
+/// - 1a (owned): owned `namespace legacy { extern "C" { inline int cv = 0; } }` moves cleanly
+///   with `g` to `acme` (0 kind-7 rows, clang pre == post exit 0, `slip verify` accepts).
+/// - 1b (dependency `dep/d.h` + shadowing `shadow::cv = 2`): variables carry no Kiln lookup
+///   routes (Kiln C1: non-member functions only), so kind 7 emits 0 rows and `cv` has no fold
+///   entity (like `v13` NONCALL / Design 195-K §4.4). Leaving `cv` unqualified after moving `g`
+///   silently exits 2 and `slip verify` rejects; requalifying to `::legacy::cv` exits 0 and
+///   `slip verify` accepts!
+#[test]
+fn adl_hold_f1_var1_extern_c_variable() {
+    // 1a. Owned `extern "C"` variable inside `namespace legacy`: moves cleanly with `g`.
+    let m_owned = "namespace legacy { extern \"C\" { inline int cv = 0; } }\n\
+                   namespace shadow { inline int cv = 2; }\n\
+                   using namespace shadow;\n\
+                   namespace legacy { int g() { return cv; } struct K { int v; }; }\n\
+                   int main() { return $(legacy::g)() + $(legacy::K){}.v; }\n";
+    let r_owned = run_full(
+        "adl_hold_f1_var1a_owned_c_var",
+        &[("m.cpp", m_owned)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "",
+    );
+    assert_hold_golden("adl_hold_f1_var1a_owned_c_var", &r_owned, &[]);
+    assert!(!stays_either(&r_owned, "legacy::g"), "{}", r_owned.summary());
+    assert!(!stays_either(&r_owned, "legacy::K"), "{}", r_owned.summary());
+
+    // 1b. Dependency `dep/d.h` `extern "C"` variable: 0 kind-7 routes (Kiln C1); un-requalified
+    //     post exits 2 and verify rejects; requalified `::legacy::cv` exits 0 and verify accepts.
+    let dep = "#pragma once\n\
+               namespace legacy { extern \"C\" { inline int cv = 0; } }\n";
+    let m_dep = "#include \"dep/d.h\"\n\
+                 namespace shadow { inline int cv = 2; }\n\
+                 using namespace shadow;\n\
+                 namespace legacy { int g() { return cv; } struct K { int v; }; }\n\
+                 int main() { return $(legacy::g)() + $(legacy::K){}.v; }\n";
+    let done = converge(
+        "adl_hold_f1_var1b_dep_c_var",
+        &[("dep/d.h", dep), ("m.cpp", m_dep)],
+        &one("m.cpp"),
+        "",
+    );
+    assert_hold_golden("adl_hold_f1_var1b_dep_c_var", &done, &[]);
+    let root = done.fx.tree.root();
+    let (pre_dir, bad_dir, ok_dir) =
+        (root.join("zz_pre"), root.join("zz_post_bad"), root.join("zz_post_ok"));
+    for (rel, pre, marks) in &done.fx.sources {
+        let post_bad = render(&done, rel, pre, marks);
+        let post_ok = if rel == "m.cpp" {
+            post_bad.replace("return cv;", "return ::legacy::cv;")
+        } else {
+            post_bad.clone()
+        };
+        for (d, text) in
+            [(&pre_dir, pre.as_str()), (&bad_dir, post_bad.as_str()), (&ok_dir, post_ok.as_str())]
+        {
+            std::fs::create_dir_all(d.join(rel).parent().unwrap()).unwrap();
+            std::fs::write(d.join(rel), text).unwrap();
+        }
+    }
+    let cc = compiler();
+    let run_exe = |dir: &Path| -> i32 {
+        let bin = dir.join("p.out");
+        let o = std::process::Command::new(&cc)
+            .args(["-std=c++20", "-O0", "-Wno-everything"])
+            .arg(format!("-I{}", dir.display()))
+            .arg(format!("-I{}/dep", dir.display()))
+            .arg(dir.join("m.cpp"))
+            .arg("-o")
+            .arg(&bin)
+            .output()
+            .expect("compile var1b");
+        assert!(o.status.success(), "compile failed:\n{}", String::from_utf8_lossy(&o.stderr));
+        std::process::Command::new(&bin).status().expect("run var1b").code().unwrap_or(-1)
+    };
+    assert_eq!(run_exe(&pre_dir), 0, "pre must exit 0");
+    assert_eq!(run_exe(&bad_dir), 2, "un-requalified post silently picks shadow::cv == 2");
+    assert_eq!(run_exe(&ok_dir), 0, "requalified ::legacy::cv post must exit 0");
+    if verify_target() {
+        let kept = stayer_unit_ids(&done.out.stay_set, root, &pre_dir);
+        let img_bad = verify_cli::Image {
+            pre: &pre_dir,
+            post: &bad_dir,
+            observers: &one("m.cpp"),
+            declared: "relocate legacy => :: acme\n",
+            kept_keys: &kept,
+            stays: &[],
+            std: "c++20",
+        };
+        let out_bad =
+            verify_cli::try_verify(&verify_cli::slip_bin(), &root.join("zz_vbad"), &img_bad)
+                .expect("verify bad var1b");
+        assert!(
+            matches!(out_bad, verify_cli::Outcome::Rejected(_)),
+            "un-requalified dep extern C var must be rejected by verify, got {out_bad:?}"
+        );
+        let img_ok = verify_cli::Image {
+            pre: &pre_dir,
+            post: &ok_dir,
+            observers: &one("m.cpp"),
+            declared: "relocate legacy => :: acme\n",
+            kept_keys: &kept,
+            stays: &[],
+            std: "c++20",
+        };
+        let out_ok = verify_cli::try_verify(&verify_cli::slip_bin(), &root.join("zz_vok"), &img_ok)
+            .expect("verify ok var1b");
+        assert_eq!(
+            out_ok,
+            verify_cli::Outcome::Verified,
+            "requalified dep extern C var must verify, got {out_ok:?}"
+        );
+    }
+}
+
+/// WP-234 F1 Bug-Class Variant 2: `extern "C++"` block nested inside `extern "C"`, and
+/// `extern "C"` nested inside `extern "C++"`.
+/// - `extern "C" { extern "C++" { inline int cppf(int); } }`: C++ linkage (NOT `c_linkage`),
+///   so `cppf` IS a known fold entity in `fixed` (requalifier's row, `g` moves cleanly).
+/// - `extern "C++" { extern "C" { inline int cf(int); } }`: C linkage (`c_linkage`), unowned
+///   in `dep/d.h` -> `h_ent`, `ord_ns(pinned)`, `g` stays cleanly!
+#[test]
+fn adl_hold_f1_var2_extern_cpp_inside_extern_c() {
+    // 2a. `extern "C" { extern "C++" { ... } }` -> C++ linkage -> requalifier's row.
+    let dep_cpp = "#pragma once\n\
+                   namespace legacy { extern \"C\" { extern \"C++\" { inline int cppf(int x) { return x - 1; } } } }\n";
+    let m_cpp = "#include \"dep/d.h\"\n\
+                 int cppf(long) { return 2; }\n\
+                 namespace legacy { int g() { return $(cppf|legacy::cppf)(1); } struct K { int v; }; }\n\
+                 int main() { return $(legacy::g)() + $(legacy::K){}.v; }\n";
+    let r_cpp = run_full(
+        "adl_hold_f1_var2_cpp_in_c",
+        &[("dep/d.h", dep_cpp), ("m.cpp", m_cpp)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "",
+    );
+    assert_hold_golden("adl_hold_f1_var2_cpp_in_c", &r_cpp, &[]);
+    assert!(
+        !stays_either(&r_cpp, "legacy::g"),
+        "C++ fn inside extern C must not over-stay:\n{}",
+        r_cpp.summary()
+    );
+    assert!(!stays_either(&r_cpp, "legacy::K"), "{}", r_cpp.summary());
+
+    // 2b. `extern "C++" { extern "C" { ... } }` -> C linkage -> held (`h_ent`, `ord_ns(pinned)`).
+    let dep_c = "#pragma once\n\
+                 namespace legacy { extern \"C++\" { extern \"C\" { inline int cf(int x) { return x - 1; } } } }\n";
+    let m_c = "#include \"dep/d.h\"\n\
+               int cf(long) { return 2; }\n\
+               namespace legacy { int g() { return cf(1); } struct K { int v; }; }\n\
+               int main() { return $(legacy::g)() + $(legacy::K){}.v; }\n";
+    let r_c = run_full(
+        "adl_hold_f1_var2_c_in_cpp",
+        &[("dep/d.h", dep_c), ("m.cpp", m_c)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "",
+    );
+    assert_hold_golden(
+        "adl_hold_f1_var2_c_in_cpp",
+        &r_c,
+        &["m.cpp h_ent holder=legacy::g() routes=[ord_ns(pinned)]"],
+    );
+    assert!(stays_either(&r_c, "legacy::g"), "{}", r_c.summary());
+    assert!(!stays_either(&r_c, "legacy::K"), "{}", r_c.summary());
+}
+
+/// WP-234 F1 Bug-Class Variant 3: a C function declared in BOTH the old root
+/// (`namespace legacy { extern "C" ... }`) AND the global namespace (`extern "C" ...`),
+/// tested in both declaration orders (plus `c1b`: declared in dep `legacy` and owned `legacy`).
+#[test]
+fn adl_hold_f1_var3_extern_c_in_root_and_global() {
+    // 3a. Global `extern "C" int cf(int);` FIRST, then `dep/d.h` `namespace legacy { extern "C" inline int cf(int); }`.
+    //     `keys.entity(cf)` is `::cf` (outside `from`) -> `fixed`, bold test passes on TU/global
+    //     or `g` moves cleanly and still finds `::cf(int)`!
+    let dep_a = "#pragma once\n\
+                 extern \"C\" int cf(int x);\n\
+                 namespace legacy { extern \"C\" inline int cf(int x) { return x - 1; } }\n";
+    let m_a = "#include \"dep/d.h\"\n\
+               int cf(long) { return 2; }\n\
+               namespace legacy { int g() { return cf(1); } struct K { int v; }; }\n\
+               int main() { return $(legacy::g)() + $(legacy::K){}.v; }\n";
+    let r_a = run_full(
+        "adl_hold_f1_var3a_global_first",
+        &[("dep/d.h", dep_a), ("m.cpp", m_a)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "",
+    );
+    assert!(!stays_either(&r_a, "legacy::K"), "{}", r_a.summary());
+
+    // 3b. `dep/d.h` `namespace legacy { extern "C" inline int cf(int); }` FIRST, then global
+    //     `extern "C" int cf(int);` declared AFTER `legacy::g`. `keys.entity(cf)` is `legacy::cf`
+    //     (under `from`, unowned `c_linkage`) -> `h_ent`, `ord_ns(pinned)` -> `g` stays cleanly!
+    let dep_b = "#pragma once\n\
+                 namespace legacy { extern \"C\" inline int cf(int x) { return x - 1; } }\n";
+    let m_b = "#include \"dep/d.h\"\n\
+               int cf(long) { return 2; }\n\
+               namespace legacy { int g() { return cf(1); } struct K { int v; }; }\n\
+               extern \"C\" int cf(int x);\n\
+               int main() { return $(legacy::g)() + $(legacy::K){}.v; }\n";
+    let r_b = run_full(
+        "adl_hold_f1_var3b_root_first",
+        &[("dep/d.h", dep_b), ("m.cpp", m_b)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "",
+    );
+    assert_hold_golden(
+        "adl_hold_f1_var3b_root_first",
+        &r_b,
+        &["m.cpp h_ent holder=legacy::g() routes=[ord_ns(pinned)]"],
+    );
+    assert!(stays_either(&r_b, "legacy::g"), "{}", r_b.summary());
+    assert!(!stays_either(&r_b, "legacy::K"), "{}", r_b.summary());
+
+    // 3c. `c1b` shape: `dep/d.h` declares `namespace legacy { extern "C" int cf(int); }` AND
+    //     owned `m.cpp` defines `namespace legacy { extern "C" inline int cf(int) { return 0; } }`.
+    //     Because `dep/d.h` declares `cf`, `!keys.owned(cf)` -> fails closed (`h_ent`, `ord_ns(pinned)`),
+    //     `g` stays cleanly, clang exits 0, `slip verify` verifies.
+    let dep_c = "#pragma once\n\
+                 namespace legacy { extern \"C\" int cf(int x); }\n";
+    let m_c = "#include \"dep/d.h\"\n\
+               namespace legacy { extern \"C\" { inline int cf(int x) { return x - 1; } } }\n\
+               int cf(long) { return 2; }\n\
+               namespace legacy { int g() { return cf(1); } struct K { int v; }; }\n\
+               int main() { return $(legacy::g)() + $(legacy::K){}.v; }\n";
+    let r_c = run_full(
+        "adl_hold_f1_var3c_dep_and_owned",
+        &[("dep/d.h", dep_c), ("m.cpp", m_c)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "",
+    );
+    assert_hold_golden(
+        "adl_hold_f1_var3c_dep_and_owned",
+        &r_c,
+        &["m.cpp h_ent holder=legacy::g() routes=[ord_ns(pinned)]"],
+    );
+    assert!(stays_either(&r_c, "legacy::g"), "{}", r_c.summary());
+    assert!(!stays_either(&r_c, "legacy::K"), "{}", r_c.summary());
+}
+
+/// WP-234 F1 Bug-Class Variant 4: a `using`-declaration of a C function into `legacy`
+/// (`extern "C" int cf(int); namespace legacy { using ::cf; }`), both owned and in a
+/// dependency header `dep/d.h`.
+#[test]
+fn adl_hold_f1_var4_using_decl_of_c_function() {
+    // 4a. Owned `using ::cf;` inside `namespace legacy`: `route.found` is `UsingShadow`, so
+    //     `classify_hold` returns `h_ent` and `resolve_found` uses `UsingDecl` (`legacy::cf`).
+    let x_owned = "extern \"C\" inline int cf(int x) { return x - 1; }\n\
+                   namespace legacy {\n\
+                     using ::cf;\n\
+                     int g() { return cf(1); }\n\
+                     struct K { int v; };\n\
+                   }\n";
+    let m_owned = "#include \"x.h\"\n\
+                   int main() { return $(legacy::g)() + $(legacy::K){}.v; }\n";
+    for (pn, pol) in
+        [("none", ""), ("stay_using", "stay legacy::cf\n"), ("stay_g", "stay legacy::g\n")]
+    {
+        let r = run_full(
+            &format!("adl_hold_f1_var4a_{pn}"),
+            &[("x.h", x_owned), ("m.cpp", m_owned)],
+            &one("m.cpp"),
+            &["m.cpp"],
+            pol,
+        );
+        assert_hold_golden(
+            &format!("adl_hold_f1_var4a_{pn}"),
+            &r,
+            &["x.h h_ent holder=legacy::g() routes=[ord_ns(legacy::cf)]"],
+        );
+        assert_eq!(
+            stays_either(&r, "legacy::g"),
+            stays_either(&r, "legacy::cf"),
+            "{}",
+            r.summary()
+        );
+        assert!(!stays_either(&r, "legacy::K"), "{}", r.summary());
+    }
+
+    // 4b. Dependency `dep/d.h` holds `using other::cf;` inside `namespace legacy`.
+    let dep_u = "#pragma once\n\
+                 namespace other { extern \"C\" inline int cf(int x) { return x - 1; } }\n\
+                 namespace legacy { using other::cf; }\n";
+    let m_u = "#include \"dep/d.h\"\n\
+               int cf(long) { return 2; }\n\
+               namespace legacy { int g() { return cf(1); } struct K { int v; }; }\n\
+               int main() { return $(legacy::g)() + $(legacy::K){}.v; }\n";
+    let r_u = run_full(
+        "adl_hold_f1_var4b_dep_using",
+        &[("dep/d.h", dep_u), ("m.cpp", m_u)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "",
+    );
+    assert_hold_golden(
+        "adl_hold_f1_var4b_dep_using",
+        &r_u,
+        &["m.cpp h_ent holder=legacy::g() routes=[ord_ns(pinned)]"],
+    );
+    assert!(stays_either(&r_u, "legacy::g"), "g must stay with dep using-decl:\n{}", r_u.summary());
+    assert!(!stays_either(&r_u, "legacy::K"), "{}", r_u.summary());
+}
+
+/// WP-234 F2 (`adl_hold_closure_bringer_text_fails_closed`): ADL through a closure type
+/// held by no declaration (`Holder::Text`, a lambda owned by namespace text) fails closed
+/// with `lookup_unknown:` (Design 227r §2.6 rule 6; replaces the stale WJ2 `unit_unknown`
+/// clause removed from `spec/migrate.md`).
+#[test]
+fn adl_hold_closure_bringer_text_fails_closed() {
+    let x = "namespace ext {\n\
+               template <class T> constexpr int operator+(T, int) { return 0; }\n\
+             }\n\
+             namespace legacy {\n\
+               using ::ext::operator+;\n\
+               static_assert(([] {} + 1) == 0);\n\
+               struct K { int v; };\n\
+             }\n";
+    let m = "#include \"x.h\"\nint main() { return legacy::K{}.v; }\n";
+    let err =
+        Fixture::try_build("adl_hold_closure_text", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"))
+            .err()
+            .expect("Holder::Text closure bringer must fail closed with lookup_unknown");
+    assert!(
+        err.starts_with("lookup_unknown:"),
+        "expected lookup_unknown: for Holder::Text closure bringer, got: {err}"
+    );
+}
+
+/// WP-234 F4 (`adl_hold_tu_directive_fixed_found_stays`, review probe `p10`):
+/// A TU-scope `using namespace ext;` (`fixed` directive) nominating a `fixed` function
+/// `ext::helper` called from `legacy::g` hits Design 227r §2.4 Row 6 (`ord_ns(fixed)` with
+/// `holder=legacy::g`), so `g` over-stays today (pinned here; noted in Design 227r §5 P3/P5
+/// because P3's `ord_udir` counter cannot see Row 6).
+#[test]
+fn adl_hold_tu_directive_fixed_found_stays() {
+    let m = "namespace ext { constexpr int helper(int x) { return x - 1; } }\n\
+             using namespace ext;\n\
+             namespace legacy { int g() { return helper(1); } struct K { int v; }; }\n\
+             int main() { return $(legacy::g)() + $(legacy::K){}.v; }\n";
+    let r = run_full("adl_hold_f4_tu_dir", &[("m.cpp", m)], &one("m.cpp"), &["m.cpp"], "");
+    assert_hold_golden(
+        "adl_hold_f4_tu_dir",
+        &r,
+        &["m.cpp h_ent holder=legacy::g() routes=[ord_ns(fixed)]"],
+    );
+    assert!(stays_either(&r, "legacy::g"), "F4 pins Row-6 over-stay of g:\n{}", r.summary());
+    assert!(!stays_either(&r, "legacy::K"), "K must move:\n{}", r.summary());
+}
+
+/// Promoted review probes `p1` (ADL through template argument), `p7`/`p7b` (ADL through
+/// function-pointer / overload-set argument), and `p2` (hidden friend through template arg).
+#[test]
+fn adl_hold_rv_p1_p2_p7_adl_bringer_shapes() {
+    // p1: ADL through a template argument `ext::Box<legacy::Tag>` with global fallback.
+    let p1_x = "#pragma once\n\
+                namespace ext { template <class T> struct Box { int t; }; }\n\
+                inline int f(...) { return 9; }\n\
+                namespace legacy {\n\
+                struct Tag { int v; };\n\
+                inline int f(ext::Box<$(Tag|legacy::Tag)>) { return 0; }\n\
+                struct K { int v; };\n\
+                }\n";
+    let p1_m = "#include \"x.h\"\n\
+                int main() { return f(ext::Box<$(legacy::Tag)>{}) + $(legacy::K){}.v; }\n";
+    for (pn, pol) in
+        [("none", ""), ("stay_f", "stay legacy::f\n"), ("stay_tag", "stay legacy::Tag\n")]
+    {
+        let r = run_full(
+            &format!("adl_hold_rv_p1_{pn}"),
+            &[("x.h", p1_x), ("m.cpp", p1_m)],
+            &one("m.cpp"),
+            &["m.cpp"],
+            pol,
+        );
+        assert_eq!(stays_either(&r, "legacy::Tag"), pn != "none", "{}", r.summary());
+        assert!(!stays_either(&r, "legacy::K"), "{}", r.summary());
+    }
+
+    // p2: hidden friend found only by ADL through a template argument.
+    let p2_x = "#pragma once\n\
+                namespace ext { template <class T> struct Box { int t; }; }\n\
+                inline int hf(...) { return 9; }\n\
+                namespace legacy {\n\
+                struct H { friend int hf(ext::Box<H>) { return 0; } };\n\
+                inline int use() { return hf(ext::Box<$(H|legacy::H)>{}); }\n\
+                struct K { int v; };\n\
+                }\n";
+    let p2_m = "#include \"x.h\"\n\
+                int main() { return hf(ext::Box<$(legacy::H)>{}) + $(legacy::use)() + $(legacy::K){}.v; }\n";
+    for (pn, pol) in
+        [("none", ""), ("stay_h", "stay legacy::H\n"), ("stay_use", "stay legacy::use\n")]
+    {
+        let r = run_full(
+            &format!("adl_hold_rv_p2_{pn}"),
+            &[("x.h", p2_x), ("m.cpp", p2_m)],
+            &one("m.cpp"),
+            &["m.cpp"],
+            pol,
+        );
+        assert_hold_golden(&format!("adl_hold_rv_p2_{pn}"), &r, &[]);
+        assert!(!stays_either(&r, "legacy::K"), "{}", r.summary());
+    }
+
+    // p7 + p7b: ADL through a function-pointer argument and overload-set name argument.
+    let p7_x = "#pragma once\n\
+                namespace legacy {\n\
+                struct T { int v; };\n\
+                inline int cb($(T|legacy::T)) { return 0; }\n\
+                inline int apply(int (*)($(T|legacy::T))) { return 0; }\n\
+                struct K { int v; };\n\
+                }\n\
+                inline int apply(...) { return 9; }\n";
+    let p7_m = "#include \"x.h\"\n\
+                int main() { return apply(&$(legacy::cb)) + apply($(legacy::cb)) + $(legacy::K){}.v; }\n";
+    let overload_only_m = "#include \"x.h\"\n\
+                           int main() { return apply($(legacy::cb)) + $(legacy::K){}.v; }\n";
+    for (sub, m) in [("p7", p7_m), ("p7b", overload_only_m)] {
+        for (pn, pol) in
+            [("none", ""), ("stay_apply", "stay legacy::apply\n"), ("stay_t", "stay legacy::T\n")]
+        {
+            let r = run_full(
+                &format!("adl_hold_rv_{sub}_{pn}"),
+                &[("x.h", p7_x), ("m.cpp", m)],
+                &one("m.cpp"),
+                &["m.cpp"],
+                pol,
+            );
+            assert!(!stays_either(&r, "legacy::K"), "{}", r.summary());
+        }
+    }
+}
+
+/// Promoted review probes `p3` (operator using-decl staying & outer non-prefix root),
+/// `p4` (two-view named call), `p5` (two-view ordinary operator), and `p6` (two-view arrival
+/// rejected by `slip verify`).
+#[test]
+fn adl_hold_rv_p3_p4_p5_p6_two_view_and_using() {
+    // p3: operator via using-decl under `legacy`, and in `outer` under `outer::legacy => acme`.
+    let p3_x = "#pragma once\n\
+                namespace ext { enum E : unsigned { ex = 1, ey = 2 }; namespace ops { constexpr E operator|(E, E) { return E(0); } } }\n\
+                namespace legacy {\n\
+                using ::ext::ops::operator|;\n\
+                struct S { unsigned v = unsigned(ext::ex | ext::ey); };\n\
+                struct K { int v; };\n\
+                }\n";
+    let p3_m = "#include \"x.h\"\n\
+                int main() { return int($(legacy::S){}.v) + $(legacy::K){}.v; }\n";
+    for (pn, pol) in
+        [("none", ""), ("stay_using", "stay legacy::operator|\n"), ("stay_s", "stay legacy::S\n")]
+    {
+        let r = run_full(
+            &format!("adl_hold_rv_p3_{pn}"),
+            &[("x.h", p3_x), ("m.cpp", p3_m)],
+            &one("m.cpp"),
+            &["m.cpp"],
+            pol,
+        );
+        assert_eq!(
+            stays_either(&r, "legacy::S"),
+            stays_either(&r, "legacy::operator|"),
+            "{}",
+            r.summary()
+        );
+        assert!(!stays_either(&r, "legacy::K"), "{}", r.summary());
+    }
+    let p3_outer_x = "#pragma once\n\
+                      namespace ext { enum E : unsigned { ex = 1, ey = 2 }; namespace ops { constexpr E operator|(E, E) { return E(0); } } }\n\
+                      namespace outer { using ::ext::ops::operator|; }\n\
+                      namespace outer::legacy { struct S { unsigned v = unsigned(ext::ex | ext::ey); }; struct K { int v; }; }\n";
+    let p3_outer_m = "#include \"x.h\"\n\
+                      int main() { return int($(outer::legacy::S){}.v) + $(outer::legacy::K){}.v; }\n";
+    let r_outer = run_full_rule(
+        "adl_hold_rv_p3_outer",
+        "outer::legacy",
+        "acme",
+        &[("x.h", p3_outer_x), ("m.cpp", p3_outer_m)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "",
+    );
+    assert!(stays_either(&r_outer, "outer::legacy::S"), "{}", r_outer.summary());
+    assert!(!stays_either(&r_outer, "outer::legacy::K"), "{}", r_outer.summary());
+
+    // p4: two-view named call (requalifier's row -> `g` does not over-stay).
+    let p4_dep = "#pragma once\nnamespace legacy { inline int f(int) { return 1; } }\n";
+    let p4_x = "#pragma once\n\
+                inline int f(long) { return 2; }\n\
+                #include \"dep/old.h\"\n\
+                namespace legacy { inline int g() { return $(f|legacy::f)(1); } struct K { int v; }; }\n";
+    let p4_m = "#include \"x.h\"\n\
+                int main() { return $(legacy::g)() == 1 ? $(legacy::K){}.v : 1; }\n";
+    let r_p4 = run_full(
+        "adl_hold_rv_p4",
+        &[("dep/old.h", p4_dep), ("x.h", p4_x), ("m.cpp", p4_m)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "",
+    );
+    assert!(!stays_either(&r_p4, "legacy::g"), "g over-stays:\n{}", r_p4.summary());
+    assert!(!stays_either(&r_p4, "legacy::K"), "{}", r_p4.summary());
+
+    // p5: two-view ordinary operator -> `g` stays (`h_op`), `K` moves.
+    let p5_dep = "#pragma once\n\
+                  namespace ext { enum E { a = 1 }; }\n\
+                  namespace legacy { constexpr int operator+(ext::E, int) { return 7; } }\n";
+    let p5_x = "#pragma once\n\
+                #include \"dep/old.h\"\n\
+                namespace legacy { inline int g() { return ext::a + 1; } struct K { int v; }; }\n";
+    let p5_m = "#include \"x.h\"\n\
+                int main() { return $(legacy::g)() == 7 ? $(legacy::K){}.v : 1; }\n";
+    let r_p5 = run_full(
+        "adl_hold_rv_p5",
+        &[("dep/old.h", p5_dep), ("x.h", p5_x), ("m.cpp", p5_m)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "",
+    );
+    assert!(stays_either(&r_p5, "legacy::g"), "{}", r_p5.summary());
+    assert!(!stays_either(&r_p5, "legacy::K"), "{}", r_p5.summary());
+
+    // p6: two-view arrival (Design 227r §0.4 P4 open): post image picks arriving `acme::operator|`
+    //     (exits non-zero instead of 0) and `slip verify` rejects the wrong image!
+    let p6_dep = "#pragma once\n\
+                  namespace ext { enum E : unsigned { ex = 1, ey = 2 }; namespace ops { constexpr E operator|(E, E) { return E(0); } } }\n\
+                  namespace acme { using ::ext::ops::operator|; }\n";
+    let p6_x = "#pragma once\n\
+                #include \"dep/acme.h\"\n\
+                namespace legacy { struct S { unsigned v = unsigned(ext::ex | ext::ey) - 3u; }; }\n";
+    let p6_m = "#include \"x.h\"\n\
+                int main() { return int($(legacy::S){}.v); }\n";
+    let done_p6 = converge(
+        "adl_hold_rv_p6",
+        &[("dep/acme.h", p6_dep), ("x.h", p6_x), ("m.cpp", p6_m)],
+        &one("m.cpp"),
+        "",
+    );
+    let root = done_p6.fx.tree.root();
+    let (pre_dir, post_dir) = (root.join("zz_pre"), root.join("zz_post"));
+    for (rel, pre, marks) in &done_p6.fx.sources {
+        let post = render(&done_p6, rel, pre, marks);
+        for (d, text) in [(&pre_dir, pre.as_str()), (&post_dir, post.as_str())] {
+            std::fs::create_dir_all(d.join(rel).parent().unwrap()).unwrap();
+            std::fs::write(d.join(rel), text).unwrap();
+        }
+    }
+    if verify_target() {
+        let kept = stayer_unit_ids(&done_p6.out.stay_set, root, &pre_dir);
+        let img = verify_cli::Image {
+            pre: &pre_dir,
+            post: &post_dir,
+            observers: &one("m.cpp"),
+            declared: "relocate legacy => :: acme\n",
+            kept_keys: &kept,
+            stays: &[],
+            std: "c++20",
+        };
+        let outcome =
+            verify_cli::try_verify(&verify_cli::slip_bin(), &root.join("zz_verify"), &img)
+                .expect("try_verify p6");
+        assert!(
+            matches!(outcome, verify_cli::Outcome::Rejected(_)),
+            "p6 arrival wrong image must be rejected by verify, got {outcome:?}"
+        );
+    }
+}
+
+/// Promoted review probes `p8` (file-scope unnamed-ns helper), `p9` (file-scope `extern "C"`
+/// helper), `p11` (libc `strlen`), and `p13` (owned `extern "C"` inside `legacy`): zero over-stays.
+#[test]
+fn adl_hold_rv_p8_p9_p11_p13_no_overstay() {
+    // p8: file-scope unnamed-namespace helper.
+    let p8_m = "namespace { int helper(int x) { return x - 1; } }\n\
+                namespace legacy { int g() { return helper(1); } struct K { int v; }; }\n\
+                int main() { return $(legacy::g)() + $(legacy::K){}.v; }\n";
+    let r8 = run_full("adl_hold_rv_p8", &[("m.cpp", p8_m)], &one("m.cpp"), &["m.cpp"], "");
+    assert_hold_golden("adl_hold_rv_p8", &r8, &[]);
+    assert!(!stays_either(&r8, "legacy::g"), "g over-stays:\n{}", r8.summary());
+
+    // p9: file-scope `extern "C"` block.
+    let p9_m = "extern \"C\" { int c_helper(int x) { return x - 1; } }\n\
+                namespace legacy { int g() { return c_helper(1); } struct K { int v; }; }\n\
+                int main() { return $(legacy::g)() + $(legacy::K){}.v; }\n";
+    let r9 = run_full("adl_hold_rv_p9", &[("m.cpp", p9_m)], &one("m.cpp"), &["m.cpp"], "");
+    assert_hold_golden("adl_hold_rv_p9", &r9, &[]);
+    assert!(!stays_either(&r9, "legacy::g"), "g over-stays:\n{}", r9.summary());
+
+    // p11: libc `strlen`.
+    let p11_m = "#include <string.h>\n\
+                 namespace legacy { int g() { return int(strlen(\"a\")) - 1; } struct K { int v; }; }\n\
+                 int main() { return $(legacy::g)() + $(legacy::K){}.v; }\n";
+    let r11 = run_full("adl_hold_rv_p11", &[("m.cpp", p11_m)], &one("m.cpp"), &["m.cpp"], "");
+    assert_hold_golden("adl_hold_rv_p11", &r11, &[]);
+    assert!(!stays_either(&r11, "legacy::g"), "g over-stays:\n{}", r11.summary());
+
+    // p13: owned `extern "C"` inside `namespace legacy` — moves cleanly with `g`.
+    let p13_m = "namespace legacy { extern \"C\" int cf(int x) { return x - 1; } }\n\
+                 namespace legacy { int g() { return cf(1); } struct K { int v; }; }\n\
+                 int main() { return $(legacy::g)() + $(legacy::K){}.v; }\n";
+    let r13 = run_full("adl_hold_rv_p13", &[("m.cpp", p13_m)], &one("m.cpp"), &["m.cpp"], "");
+    assert_hold_golden("adl_hold_rv_p13", &r13, &[]);
+    assert!(!stays_either(&r13, "legacy::g"), "g over-stays:\n{}", r13.summary());
 }
