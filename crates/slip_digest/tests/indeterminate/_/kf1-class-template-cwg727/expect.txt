@@ -1,0 +1,6 @@
+# WP-241 (ledger row 79, Kiln WP-3861): the in-class explicit specialization of a
+# constructor template in a class template is a real specialization at the pin; its
+# unit's arguments have no spelling (`spelling/specialisation-arguments`), so the
+# unit is indeterminate and the pair `differ/_/kf1-class-template-cwg727` is pending
+# on it.
+indeterminate W::W<T><short>(short)

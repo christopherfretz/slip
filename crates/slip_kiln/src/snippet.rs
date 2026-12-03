@@ -1279,6 +1279,7 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         fn_names,
         dump_fn_names,
         dump_friend_forms,
+        dump_friend_bindings,
         builtin_literals,
         imacros,
         iprefix,
@@ -1427,6 +1428,9 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         pp_shadow_volatile,
         pp_shadow_havoc,
         pp_shadow_params,
+        // Kiln 9ba2e8364 (batch 10): the friend-binding dump
+        // (`-fkiln-dump-friend-bindings`, WP-4003).
+        dump_friend_bindings,
     );
     // The parts of three option groups that are files or reports; their
     // limits and the sanitizer set are the language's.

@@ -3163,6 +3163,36 @@ target), the row's semantic parts are written into the friend unit's stream.
 | `Conversion` | flag | out | - | read with `FriendForm` |
 | `Class` | flag | out | - | read with `FriendForm` |
 
+### `kiln_ast::friend_form::FriendBinding`
+
+`kind=struct; pin=schema`
+
+How a friend declaration's name was looked up and what it bound (Kiln
+WP-4003, WP-4009, `kiln_ast/src/friend_form.rs:46`, Kiln `spec/ast.md`
+§23.7). What a friend declares is the friend declaration, its target
+(`FriendTarget`) and its redeclaration chain; the binding records how lookup
+reached them, so its rows are `out` (parity with the old pin).
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `rule` | flag | out | - | `FriendBindingRule`: which lookup the friend's name took |
+| `bound` | entity | out | - | the first declaration of the entity bound (a candidate in a dependent pattern); the friend's target and chain are the facts |
+| `via` | entity | out | - | the using-declaration whose shadow lookup went through: how the name was reached (digest §1 rule 2), as `shadow_named` |
+| `introduces` | flag | out | - | whether the friend introduced a new entity in the innermost scope; the friend's chain says the same |
+
+### `kiln_ast::friend_form::FriendBindingRule`
+
+`kind=enum; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `InnermostNamespace` | flag | out | - | read with `FriendBinding` |
+| `Ordinary` | flag | out | - | read with `FriendBinding` |
+| `Qualified` | flag | out | - | read with `FriendBinding` |
+| `EnclosingClass` | flag | out | - | read with `FriendBinding` |
+| `Implicit` | flag | out | - | read with `FriendBinding` |
+| `InnermostNamespaceSubtree` | flag | out | - | read with `FriendBinding` |
+
 ### 5.7 Cold maps and the arena
 
 `ColdMap` is Kiln's sparse side table; each field of `ColdDeclData` is one
@@ -3225,6 +3255,8 @@ map keyed by `DeclId`, and its row says what an entry's value is.
 | `written_decl_type` | written | unsupported | - | the declared type as written (sugar and placeholder included) of a deduced-placeholder variable or deduced-return function when the deduced part contains a written expression (Kiln WP-3640, `kiln_ast/src/decl.rs:1945`): read by `docs/wp/WP-156.md` (not read here; parity with the old pin) |
 | `decl_qualifier` | written | unsupported | - | the nested-name-specifier written on a declaration's declarator-id, tag head, `using enum`, or qualified friend (Kiln WP-3690, WP-3721, `kiln_ast/src/decl.rs:1952`): read by `docs/wp/WP-126.md` and `docs/wp/WP-156.md` (not read here; parity with the old pin) |
 | `friend_spec_locs` | location | out | - | token locations of the decl-specifiers recorded in `FriendForm::specs` (Kiln WP-3732) |
+| `friend_bindings` | entity | out | - | a friend's lookup rule, bound entity and using-declaration `via` (Kiln WP-4003, WP-4009, `kiln_ast/src/decl.rs:1952`); the rows are `FriendBinding`'s |
+| `friend_spec_using_candidates` | entity | out | - | the using-declarations, parallel to `FriendForm::found`, along a dependent friend template-id's candidates (Kiln WP-4003, `kiln_ast/src/decl.rs:1955`): how the candidates were reached, as `shadow_named` |
 
 `lexical_ctx` is written as `ref*sorted`: for each declaration counted,
 a `Ref` to the nearest context that encloses the place it was written

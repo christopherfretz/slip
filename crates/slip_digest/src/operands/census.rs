@@ -123,6 +123,11 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
         "value",
         Computed("token locations of friend decl-specifiers (Kiln WP-3732)"),
     ),
+    (
+        "ColdDeclData.friend_bindings",
+        "value",
+        Computed("a friend's lookup rule, bound entity and `via` (Kiln WP-4003): out, §5.7"),
+    ),
     // The fields of declarations' and expressions' payloads and side
     // records (Kiln's schema descriptors).
     ("kiln_ast::decl::BaseSpec", "ty", Read("bases_of")),
