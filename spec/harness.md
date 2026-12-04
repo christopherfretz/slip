@@ -2770,8 +2770,10 @@ such tests prints which kind each root is, and fails in the same case.
   are the same either way, which is why this is left open.
 - `measured` has no gate. A regression budget (Kiln fails at a stated
   percentage on dedicated hardware) needs a quiet host; ours is shared.
-- Hosted CI (GitHub Actions) for the Slip repository: not set up; the gate
-  runs on the development host for now.
+- Hosted CI (GitHub Actions, §2.1) runs every gate step, but `check` is not
+  yet a required status and the merge gate is still the full local run. On
+  the runner no volume folds case, so the tests that need one skip there
+  (they cannot skip on the development host); covering them in CI is open.
 - `forbid-unsafe` looks for crate roots in the standard places only
   (`src/lib.rs`, `src/main.rs`, `src/bin/`). No member sets a `[lib]` or
   `[[bin]]` `path` elsewhere today; if one must, the lint has to follow it.
