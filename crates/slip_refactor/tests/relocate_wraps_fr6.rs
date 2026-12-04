@@ -1903,21 +1903,21 @@ fn k6a_wraps_x_rebuilt_root_moving_unit_fails_hm() {
     assert!(err_unjudged.contains("h_unjudged"), "expected h_unjudged, got: {err_unjudged}");
 }
 
+struct ApplyMap(BTreeMap<Vec<u8>, Vec<u8>>);
+impl slip_apply::Files for ApplyMap {
+    fn read(&self, path: &[u8]) -> std::io::Result<Vec<u8>> {
+        self.0
+            .get(path)
+            .cloned()
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "missing"))
+    }
+    fn identity(&self, _path: &[u8]) -> std::io::Result<Option<(u64, u64)>> {
+        Ok(None)
+    }
+}
+
 #[test]
 fn k6a_wraps_x_stayer_beside_rebuilt_root() {
-    struct ApplyMap(BTreeMap<Vec<u8>, Vec<u8>>);
-    impl slip_apply::Files for ApplyMap {
-        fn read(&self, path: &[u8]) -> std::io::Result<Vec<u8>> {
-            self.0
-                .get(path)
-                .cloned()
-                .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "missing"))
-        }
-        fn identity(&self, _path: &[u8]) -> std::io::Result<Option<(u64, u64)>> {
-            Ok(None)
-        }
-    }
-
     // Variant A: non-`#include` stayer wrapped cleanly beside a rebuilt root (`--rebuilt gen`),
     // reduced, applied, and compiled with clang++-19!
     let files_a: &[(&str, &str)] = &[
@@ -2037,4 +2037,312 @@ fn k6a_wraps_x_stayer_beside_rebuilt_root() {
     assert!(refuse.notes.iter().any(|n| {
         n.windows(b"placement:inside_directive".len()).any(|w| w == b"placement:inside_directive")
     }));
+}
+
+// ===========================================================================
+// 10. WP-249 H/M-gap shapes (4 shapes): every shape wraps cleanly (or refuses
+//     with pins + RA when wrapping is blocked) — NEVER silently mis-planned
+//     and NEVER an unrecoverable `h_violation` plan error — and compiles,
+//     links, and runs with clang-19.
+// ===========================================================================
+
+/// Reduces `plan`, applies it to `files`, and returns the full post-image map
+/// (unedited files copied verbatim, edited files replaced by their applied post).
+fn reduce_and_apply_single(
+    tag: &str,
+    files: &[(&str, &str)],
+    plan: &MigratePlan,
+    mut r1_shard: slip_model::Shard,
+    fold_out: &slip_reduce::fold::FoldOutput,
+    ownership: Ownership,
+    tree: &Tree,
+) -> BTreeMap<String, String> {
+    let root_str = tree.root().to_string_lossy().into_owned();
+    let request = slip_model::transform::Transform {
+        kind: slip_model::transform::TransformKind::Script,
+        ownership,
+        indivisible: false,
+        rename: None,
+        script: Some(slip_model::transform::Script {
+            id: fold_out.root_digest,
+            file: format!("{root_str}/__m__.cc").into_bytes(),
+            options: Vec::new(),
+            steps: 1,
+            bytes: 1,
+            depth: 1,
+        }),
+    };
+    let req_id = slip_model::formats::content_id(&request.to_bytes()).unwrap();
+    r1_shard.edits = Some(plan.edits.clone());
+    r1_shard.pins.clone_from(&plan.pins);
+    r1_shard.consulted = Some(plan.consulted.clone());
+    r1_shard.counters.clone_from(&plan.counters);
+    let scratch = common::work_root().join(format!("fr6-reduce-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).unwrap();
+    let reduced = slip_reduce::reduce(
+        &request,
+        req_id,
+        content_digest(tag.as_bytes()),
+        1,
+        &MemShards(vec![(r1_shard.observer, r1_shard.to_bytes())]),
+        &slip_reduce::Options::new(scratch),
+    )
+    .unwrap();
+    assert_eq!(reduced.edits.state, SetState::Accepted, "{tag}: expected accepted edit set");
+    let edit_set_id = slip_model::formats::content_id(&reduced.edits.to_bytes()).unwrap();
+    let apply_files = ApplyMap(
+        files
+            .iter()
+            .map(|&(k, v)| (format!("{root_str}/{k}").into_bytes(), v.as_bytes().to_vec()))
+            .collect(),
+    );
+    let built = slip_apply::build(&reduced.edits, edit_set_id, &apply_files).unwrap();
+    let blobs_by_id: BTreeMap<Digest, &[u8]> =
+        built.blobs.iter().map(|(id, b)| (*id, b.as_slice())).collect();
+    let mut out = BTreeMap::new();
+    for &(rel, pre) in files {
+        let key = format!("{root_str}/{rel}").into_bytes();
+        let text = built.overlay.files.iter().find(|f| f.path == key).map_or_else(
+            || pre.to_owned(),
+            |e| String::from_utf8(blobs_by_id[&e.post.content].to_vec()).unwrap(),
+        );
+        out.insert(rel.to_owned(), text);
+    }
+    out
+}
+
+/// Compiles AND links `files` + `driver_cpp` into a real executable with
+/// `clang++-19`, runs it, and asserts it exits with `expected_exit`.
+fn clang_link_and_run(
+    tag: &str,
+    files: &BTreeMap<String, String>,
+    tu: &str,
+    driver_cpp: &str,
+    expected_exit: i32,
+) {
+    let dir = common::work_root().join(format!("fr6-link-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (rel, text) in files {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, text).unwrap();
+    }
+    let driver_path = dir.join("__link_driver.cpp");
+    std::fs::write(&driver_path, driver_cpp).unwrap();
+    let bin_path = dir.join("prog");
+    let mut cmd = std::process::Command::new("clang++-19");
+    cmd.arg("-std=c++20")
+        .arg(format!("-I{}", dir.display()))
+        .arg(dir.join(tu))
+        .arg(&driver_path)
+        .arg("-o")
+        .arg(&bin_path);
+    let comp = cmd.output().expect("spawn clang++-19");
+    assert!(
+        comp.status.success(),
+        "{tag}: clang++-19 compile+link failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&comp.stdout),
+        String::from_utf8_lossy(&comp.stderr)
+    );
+    let run = std::process::Command::new(&bin_path).output().expect("run linked binary");
+    assert_eq!(
+        run.status.code(),
+        Some(expected_exit),
+        "{tag}: linked binary returned {:?}, expected {expected_exit}",
+        run.status.code()
+    );
+}
+
+/// WP-249 H/M-gap Shape 1 (`relocate_fold::own_g_rebuilt_macro_spelled_qualified_definition_stays_s1g`,
+/// c01): `api.h` (`namespace legacy { int q(); int mv(); }`) with rebuilt `gen/m.h`
+/// spelling `int legacy::q() { return 1; }`. Under K6a, `plan_unit` succeeds with
+/// `h_violation == 0`, wraps `api.h` into `legacy { int q(); }` + `acme { int mv(); }`,
+/// leaves `gen/m.h` untouched, and the post-image compiles, links, and runs cleanly.
+#[test]
+fn k6a_hm_gap_shape1_c01_rebuilt_macro_qualified_def_wraps_links_and_runs() {
+    let files: &[(&str, &str)] = &[
+        ("api.h", "#pragma once\nnamespace legacy { int q(); int mv(); }\n"),
+        ("gen/m.h", "#pragma once\n#define DEF_Q int legacy::q() { return 1; }\n"),
+        (
+            "a.cpp",
+            "#include \"api.h\"\n#include \"gen/m.h\"\nDEF_Q\n\
+             namespace legacy { int mv() { return 2; } }\n",
+        ),
+    ];
+    let (plan, r1_shard, fold_out, ownership, tree) = plan_raw_observer_with_rebuilt(
+        "fr6-hm-gap-c01",
+        &rule(),
+        "",
+        files,
+        "a.cpp",
+        Derived::Unwired,
+    )
+    .expect("c01 must plan cleanly without h_violation");
+    assert_eq!(h_violation_counter(&plan), 0);
+    assert_eq!(count_refusals(&plan), 0);
+    let post =
+        reduce_and_apply_single("hm-gap-c01", files, &plan, r1_shard, &fold_out, ownership, &tree);
+    assert_eq!(post["gen/m.h"], files[1].1, "rebuilt file must be byte-identical");
+    let flat_api: String = post["api.h"].chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(
+        flat_api.contains("namespacelegacy{intq();}namespaceacme{intmv();}"),
+        "api.h must wrap q in legacy and move mv to acme:\n{}",
+        post["api.h"]
+    );
+    assert!(post["a.cpp"].contains("namespace acme { int mv()"), "{}", post["a.cpp"]);
+    clang_link_and_run(
+        "hm-gap-c01",
+        &post,
+        "a.cpp",
+        "#include \"api.h\"\nint main() { return legacy::q() + acme::mv(); }\n",
+        3,
+    );
+}
+
+/// WP-249 H/M-gap Shapes 2 & 3 (`wp254_own_g::own_g_rebuilt_file_opening_named_by_{owned,readonly}_macro_stays_s1g`,
+/// d04): `gen/x.h` opens `namespace LNAME { int h2(); }` where `LNAME` is in owned `n.h`
+/// or readonly `dep/n.h`, and `a.cpp` defines both `h2()` (stays `S1g`) and `mv()` (moves).
+/// Pre-K6a mis-planned `a.cpp` to `namespace acme { int h2() ... int mv() ... }` which
+/// compiled and failed to LINK (undefined `legacy::h2()`). Under K6a, `plan_unit` passes
+/// with `h_violation == 0`, wraps `a.cpp` into `legacy { h2 }` + `acme { mv }`, and links
+/// and runs cleanly. Also verifies a macro-written mixed opening refuses with pins + RA
+/// rather than returning an unrecoverable `h_violation` plan error.
+#[test]
+fn k6a_hm_gap_shapes2_and_3_d04_rebuilt_opening_macro_wraps_links_and_runs() {
+    for (tag, mac_file) in [("d04-owned", "n.h"), ("d04-readonly", "dep/n.h")] {
+        let mac_text = "#pragma once\n#define LNAME legacy\n";
+        let gen_text =
+            format!("#pragma once\n#include \"{mac_file}\"\nnamespace LNAME {{ int h2(); }}\n");
+        let a_text = "#include \"gen/x.h\"\nnamespace legacy { int h2() { return 1; } int mv() { return 2; } }\n";
+        let files: Vec<(&str, &str)> =
+            vec![(mac_file, mac_text), ("gen/x.h", &gen_text), ("a.cpp", a_text)];
+        let (plan, r1_shard, fold_out, ownership, tree) = plan_raw_observer_with_rebuilt(
+            &format!("fr6-hm-gap-{tag}"),
+            &rule(),
+            "",
+            &files,
+            "a.cpp",
+            Derived::Unwired,
+        )
+        .unwrap_or_else(|e| panic!("{tag}: plan_unit must succeed without h_violation: {e}"));
+        assert_eq!(h_violation_counter(&plan), 0, "{tag}");
+        assert_eq!(count_refusals(&plan), 0, "{tag}");
+        let post = reduce_and_apply_single(
+            &format!("hm-gap-{tag}"),
+            &files,
+            &plan,
+            r1_shard,
+            &fold_out,
+            ownership,
+            &tree,
+        );
+        assert_eq!(post["gen/x.h"], gen_text, "{tag}: rebuilt gen/x.h must be untouched");
+        assert_eq!(post[mac_file], mac_text, "{tag}: {mac_file} must be untouched");
+        let flat_a: String = post["a.cpp"].chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(
+            flat_a.contains("namespacelegacy{inth2(){return1;}}namespaceacme{intmv(){return2;}}"),
+            "{tag}: a.cpp must wrap h2 in legacy and move mv to acme:\n{}",
+            post["a.cpp"]
+        );
+        // Real compile + LINK + execute check: proves `legacy::h2()` AND `acme::mv()`
+        // both link (pre-K6a failed to link with undefined `legacy::h2()`).
+        clang_link_and_run(
+            &format!("hm-gap-{tag}"),
+            &post,
+            "a.cpp",
+            "#include \"gen/x.h\"\nnamespace acme { int mv(); }\nint main() { return legacy::h2() + acme::mv(); }\n",
+            3,
+        );
+    }
+
+    // Refusal-with-pins variant: when `a.cpp`'s mixed opening is macro-written so
+    // wrapping is blocked, K6a emits a refusal with pins (`macro_body` pinning `mv`)
+    // and RA withholds the root rename — NEVER an unrecoverable `h_violation` error.
+    let files_ref: &[(&str, &str)] = &[
+        ("n.h", "#pragma once\n#define LNAME legacy\n#define OPEN_LEG namespace legacy {\n"),
+        ("gen/x.h", "#pragma once\n#include \"n.h\"\nnamespace LNAME { int h2(); }\n"),
+        (
+            "a.cpp",
+            "#include \"gen/x.h\"\nOPEN_LEG int h2() { return 1; } int mv() { return 2; } }\n",
+        ),
+    ];
+    let (plan_ref, _, _, _, _) = plan_raw_observer_with_rebuilt(
+        "fr6-hm-gap-d04-macro-refuse",
+        &rule(),
+        "",
+        files_ref,
+        "a.cpp",
+        Derived::Unwired,
+    )
+    .expect("macro-written d04 mixed root must refuse with pins, not error h_violation");
+    assert_eq!(h_violation_counter(&plan_ref), 0);
+    assert_eq!(count_replaces(&plan_ref), 0, "RA must withhold rename on refused d04 root");
+    assert!(plan_ref.edits.insertions.is_empty(), "RA must withhold wraps on refused d04 root");
+    assert!(
+        plan_ref.edits.claims.iter().any(|c| c.stance == Stance::Refuse),
+        "expected refusal claim on macro-written d04 root"
+    );
+    assert!(
+        plan_ref.pins.as_deref().is_some_and(|ps| ps.iter().any(|p| !p.pins.is_empty())),
+        "refusal must carry pins so the cure loop converges: {:?}",
+        plan_ref.pins
+    );
+}
+
+/// WP-249 H/M-gap Shape 4 (`relocate_refusals::wp250_nested_opening_decision_reopened_cpp17_nested_component`):
+/// round 1 refuses `include_split` on `h.h` pinning `legacy::a::b::x()` with RA withholding
+/// the second root's rename (so `x` NEVER moves in round 1); round 2 M4-first half-wraps
+/// `#include "h.h"` in `legacy` while moving `t()` and `m()` to `acme`, with zero
+/// `h_violation`, and compiles, links, and runs cleanly.
+#[test]
+fn k6a_hm_gap_shape4_wp250_reopened_cpp17_nested_component_wraps_links_and_runs() {
+    const H: &str = "namespace a::b {\ninline int x() { return 0; }\n}\n";
+    const A: &str = "#include \"h.h\"\n\
+        namespace legacy {\nnamespace a { namespace b { inline int t() { return 1; } } }\n}\n\
+        namespace legacy {\n#include \"h.h\"\ninline int m() { return 2; }\n}\n";
+    const FILES: &[(&str, &str)] = &[("h.h", H), ("a.cpp", A)];
+
+    // Round 1 raw plan check: `include_split` refusal on `h.h` + RA withholds second root's rename.
+    let (r1_plan, _) = plan_raw_observer("fr6-hm-gap-wp250-r1", &rule(), "", FILES, None, "a.cpp")
+        .expect("wp250 shape must plan cleanly without h_violation");
+    assert_eq!(h_violation_counter(&r1_plan), 0);
+    assert_eq!(
+        count_replaces(&r1_plan),
+        1,
+        "only the first root (`t`) may rename in round 1; RA withholds the second root"
+    );
+    assert_eq!(count_refusals(&r1_plan), 1);
+
+    // Full cure loop: converges in 2 rounds, M4-first wraps `#include "h.h"` in `legacy`,
+    // and links + executes cleanly.
+    let (rounds, _) = cure_loop_with(&rule(), "fr6-hm-gap-wp250-loop", "", FILES, None);
+    assert_eq!(rounds.len(), 2);
+    assert_eq!(
+        rounds[0].rendered_refusals,
+        BTreeSet::from(["refuse(include_split) h.h:1:1 pin legacy::a::b::x()".to_owned()])
+    );
+    assert!(rounds[1].rendered_refusals.is_empty());
+    let post_map: BTreeMap<String, String> = rounds[1]
+        .actual_post
+        .iter()
+        .map(|(k, v)| (k.clone(), String::from_utf8(v.clone()).unwrap()))
+        .collect();
+    assert_eq!(post_map["h.h"], H);
+    assert!(
+        post_map["a.cpp"]
+            .contains("namespace legacy {\n#include \"h.h\"\n} namespace acme {\ninline int m()"),
+        "{}",
+        post_map["a.cpp"]
+    );
+    clang_link_and_run(
+        "hm-gap-wp250",
+        &post_map,
+        "a.cpp",
+        "namespace legacy { namespace a { namespace b { int x(); } } }\n\
+         namespace acme { namespace a { namespace b { int t(); } } int m(); }\n\
+         #include \"a.cpp\"\n\
+         int main() { return legacy::a::b::x() + acme::a::b::t() + acme::m(); }\n",
+        3,
+    );
 }

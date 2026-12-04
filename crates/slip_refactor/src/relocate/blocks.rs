@@ -202,6 +202,9 @@ pub struct MigrateClaimBuilder {
     /// Per-root-opening byte segments recorded by the ONE writer
     /// (`plan_blocks_and_wraps` / `plan_blocks`) and read by `World` (WP-194 FR6 / K6a).
     segments: BTreeMap<DeclId, RootSegments>,
+    /// Root openings whose rename was withheld by Rename-Atomic (RA) because of a
+    /// member/wrap/nested refusal inside their subtree (WP-194 FR6 / K6a + WP-253).
+    refused_roots: BTreeSet<DeclId>,
     counters: BTreeMap<String, u64>,
     /// WP-248 census only: `Some(n)` when basis refusals this package does not plan
     /// leave their block unclaimed instead of failing the run (n of them so far).
@@ -219,6 +222,7 @@ impl MigrateClaimBuilder {
             insert_groups: Vec::new(),
             pins: BTreeMap::new(),
             segments: BTreeMap::new(),
+            refused_roots: BTreeSet::new(),
             counters: BTreeMap::new(),
             unplanned_waived: None,
         }
@@ -482,6 +486,14 @@ impl MigrateClaimBuilder {
         self.claims.iter().filter(|c| c.stance == Stance::Replace).map(|c| (c.file, c.lo, c.hi))
     }
 
+    /// The sites `(file, lo, hi)` of every `refuse` claim recorded so far, in the
+    /// order they were recorded (WP-253: the requalification world tells a refused
+    /// opening from a kept one, and the census labels a round with its refusals,
+    /// `spec/migrate.md` §11.3).
+    pub fn refuse_sites(&self) -> impl Iterator<Item = (FileId, u64, u64)> + '_ {
+        self.claims.iter().filter(|c| c.stance == Stance::Refuse).map(|c| (c.file, c.lo, c.hi))
+    }
+
     /// Whether any insertion claim (a wrap, WP-194) has been recorded.
     pub fn has_insertions(&self) -> bool {
         !self.insertions.is_empty()
@@ -506,6 +518,16 @@ impl MigrateClaimBuilder {
     /// The body segments recorded for root opening `root`, if planned.
     pub fn root_segments(&self, root: DeclId) -> Option<&RootSegments> {
         self.segments.get(&root)
+    }
+
+    /// Marks root opening `root` as refused/withheld by Rename-Atomic (RA).
+    pub(in crate::relocate) fn mark_refused_root(&mut self, root: DeclId) {
+        self.refused_roots.insert(root);
+    }
+
+    /// Whether root opening `root` had its rename withheld by Rename-Atomic (RA).
+    pub(in crate::relocate) fn is_refused_root(&self, root: DeclId) -> bool {
+        self.refused_roots.contains(&root)
     }
 
     /// Increments a shard counter by `delta`.
@@ -1667,7 +1689,7 @@ pub(super) fn opening_start(sm: &SourceManager, span: Span) -> Option<(FileId, u
 /// Refusal anchor `(file, lo, hi, tier, macro_site)` for a block-level refusal
 /// at opening `open_loc` (`09` §11.2): outermost macro invocation when expanded
 /// from a macro, otherwise the opening's first token in `open_file`.
-pub(super) fn opening_anchor(
+pub(in crate::relocate) fn opening_anchor(
     unit: &Unit<'_>,
     open_loc: Loc,
     open_file: FileId,
@@ -1688,7 +1710,10 @@ pub(super) fn opening_anchor(
 
 /// File span `(file, open_offset, close_offset)` of a namespace opening's `ext.full`,
 /// matching `members.rs`'s `file_span_offsets`.
-pub(super) fn opening_file_span(sm: &SourceManager, span: Span) -> Option<(FileId, u64, u64)> {
+pub(in crate::relocate) fn opening_file_span(
+    sm: &SourceManager,
+    span: Span,
+) -> Option<(FileId, u64, u64)> {
     if !span.lo.is_valid() || !span.hi.is_valid() {
         return None;
     }

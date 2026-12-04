@@ -2432,6 +2432,7 @@ fn plan_wraps_inner<L: BasisPartLoader>(
         for (&root_decl, pending) in pr.iter() {
             if pending.refused {
                 // RA: root rename, all subtree wraps, and segments are withheld together.
+                builder.mark_refused_root(root_decl);
                 continue;
             }
             if pending.m4_keeps_root {
