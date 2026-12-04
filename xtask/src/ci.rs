@@ -1027,7 +1027,8 @@ pub fn verify_clang_identity(
 /// Kiln's resolved host toolchain (`spec/exec.md` §8.15, Design 257r §3).
 pub fn query_kiln_toolchain(slip: &Path, cwd: &Path) -> Result<KilnToolchain, String> {
     let desc = format!("{} toolchain --json", slip.display());
-    let mut cmd = Command::new(slip);
+    let caller_env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    let mut cmd = test_runner::command_with_env(slip, &caller_env);
     cmd.args(["toolchain", "--json"]).current_dir(cwd).stdin(Stdio::null());
     let (stdout, stderr_bytes, status) = run_cmd_capture(&cmd, &desc)?;
     if !status.success() {
