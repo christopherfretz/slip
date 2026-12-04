@@ -591,3 +591,56 @@ fn zz_review_249_q4_d04_link_verify() {
     let link = exit_of(&post, &["a.cpp"]);
     eprintln!("ZZPROBE {tag}: verify={got:?} post_link_exit={link:?} kept={}", kept.len());
 }
+
+#[test]
+fn zz_review_249_middle_macro() {
+    probe(&[
+        // A middle qualifier component written by an object-like macro.
+        (
+            "zz249_x_middle_macro",
+            &[(
+                "m.cpp",
+                "#define NS a\nnamespace legacy { namespace a { inline int f() { return 1; } } }\nint main() { return legacy::NS::f() - 1; }\n",
+            )],
+            "",
+        ),
+        // The same, config-dependent: another configuration names `b`.
+        (
+            "zz249_x_middle_macro_config",
+            &[(
+                "m.cpp",
+                "#ifdef ALT\n#define NS b\n#else\n#define NS a\n#endif\nnamespace legacy { namespace a { inline int f() { return 1; } } namespace b { inline int f() { return 2; } } }\nint main() { return legacy::NS::f() - 1; }\n",
+            )],
+            "",
+        ),
+        // A middle component from a staying holder: unqualified-leader rung 1 written
+        // through a macro component (Spell, not Reroot).
+        (
+            "zz249_x_middle_macro_spell",
+            &[(
+                "m.cpp",
+                "#define NS a\nnamespace legacy { namespace a { inline int f() { return 1; } } }\nnamespace legacy { inline int g() { return NS::f() - 1; } }\nint main() { return legacy::g(); }\n",
+            )],
+            "stay legacy::g\n",
+        ),
+        // A comment and line break inside the written name.
+        (
+            "zz249_p_comment_inside",
+            &[(
+                "m.cpp",
+                "namespace legacy { namespace a { inline int f() { return 1; } } }\nint main() { return legacy:: /* keep */ a\n  ::f() - 1; }\n",
+            )],
+            "",
+        ),
+        // A digraph-free alternative: the qualifier spelled with a UCN-free alias
+        // component in the middle.
+        (
+            "zz249_p_alias_middle",
+            &[(
+                "m.cpp",
+                "namespace legacy { namespace a { inline int f() { return 1; } } namespace AA = a; }\nint main() { return legacy::AA::f() - 1; }\n",
+            )],
+            "",
+        ),
+    ]);
+}
