@@ -425,7 +425,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 }
             } else {
                 unparsed += 1;
-                let cause = if shard.outcome.message.contains("unplanned_refusal:") {
+                let cause = if shard.outcome.message.starts_with("unplanned_refusal:") {
                     "unplanned_refusal"
                 } else {
                     "map_failed"
