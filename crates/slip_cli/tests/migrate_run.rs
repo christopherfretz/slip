@@ -301,7 +301,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         "round 1 should record stay_not_honoured: {r1:?}"
     );
     assert!(get_u64(&r1, "pins_added").unwrap_or(0) >= 1);
-    assert_eq!(get_str(&r2, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_str(&r2, "stop_reason"), Some("rq_unemitted"));
     assert_eq!(get_u64(&r2, "stay_not_honoured"), Some(0));
 
     // Patch and VFS overlay were written in exact expected formats.
@@ -316,7 +316,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
 
     let summary = json::parse(&fs::read(&summary_path).unwrap()).unwrap();
     assert_eq!(get_u64(&summary, "rounds_run"), Some(2));
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("rq_unemitted"));
     let ov_hex = get_str(&summary, "overlay").expect("accepted overlay digest");
     let ov_id = Digest::from_hex(ov_hex).unwrap();
 
@@ -336,6 +336,18 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert_eq!(get_field(find_unit("refused_tu.cpp"), "edited"), Some(&Value::Bool(false)));
     assert_eq!(get_field(find_unit("clang_rejected_tu.cpp"), "edited"), Some(&Value::Bool(true)));
     assert_eq!(get_field(find_unit("verify_rejected_tu.cpp"), "edited"), Some(&Value::Bool(true)));
+    assert!(
+        strs(find_unit("clang_rejected_tu.cpp"), "final_refusal_reasons")
+            .iter()
+            .any(|reason| reason == "rq_unemitted")
+    );
+    let Some(Value::Array(rq_rounds)) =
+        get_field(find_unit("clang_rejected_tu.cpp"), "round_evidence")
+    else {
+        panic!("missing requalification evidence");
+    };
+    let dropped = get_field(rq_rounds.last().unwrap(), "rq_dropped").unwrap();
+    assert_eq!(get_u64(dropped, "reroot"), Some(1));
 
     let Value::Array(ref_reasons) =
         get_field(find_unit("refused_tu.cpp"), "refusal_reasons").unwrap()
