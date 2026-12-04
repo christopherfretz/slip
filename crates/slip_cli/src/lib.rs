@@ -19,6 +19,7 @@ pub mod locate;
 pub mod migrate_survey;
 pub mod negatives;
 pub mod ownership_fold;
+mod survey_key;
 pub mod transform;
 pub mod units;
 pub mod verify_cmd;

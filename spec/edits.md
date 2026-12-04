@@ -83,18 +83,43 @@ about.
 - A **read-only** file is not edited, and its entities keep their
   names: a binary the run cannot see may hold them.
 - A **rebuilt** file is *not edited by Slip, and compiled from source
-  in every binary that holds its names*: a file the build writes (a
-  precompiled-header file, a unity-build main file, a generator's
-  output). Slip writes nothing there; the build writes it again. For
-  every writer it is read-only: `is_owned` is false, apply refuses it
-  (`not_owned`), the native rename's claim in it is a refusal with
-  the reason `rebuilt` (§4.2), and a script's `replace` there throws
-  `not_editable`. For the rules it counts as an owned file, with one
-  exception (`verify.md` §2.1). It is the user's statement about a
-  path, as the other two lists are: **nothing is detected and nothing
-  is rebuilt by default**, the compilation database's directories
-  included (they may hold fetched or installed dependencies). A run
-  that relied on an entry says so (`verify.md` §9.4).
+  in every binary that holds its names*: a file the build writes from an
+  owned input (a precompiled-header file, a unity-build main file, a
+  `configure_file` / TableGen / generator output). Slip writes nothing
+  there; the build writes it again. For every writer it is read-only:
+  `is_owned` is false, apply refuses it (`not_owned`), the native
+  rename's claim in it is a refusal with the reason `rebuilt` (§4.2),
+  and a script's `replace` there throws `not_editable`. For the rules it
+  counts as an owned file, with one exception (`verify.md` §2.1). A
+  **rebuilt root** is a root `--from` opening whose name token is spelled
+  in a rebuilt file (a file token there, a token of a macro body defined
+  there, or a token pasted by a macro defined there), wherever the opening
+  is expanded, or which lies in a rebuilt file, whatever names it (WP-254
+  FR3, design 254r2 §2.3: one opening class, `migrate.md` §4.3 S1g); its
+  units stay until derived edits exist. So does an entity a declaration
+  names through a rebuilt-spelled `--from` qualifier (`friend int
+  legacy::f(int);`, `template int legacy::kf<int>(int);` in a rebuilt
+  file; `migrate.md` §2.2 bit 5, B-qual). An opening whose name token is an
+  owned file token and that lies in an owned file is no rebuilt root, even
+  around a rebuilt fragment or with its `namespace` keyword from a rebuilt
+  macro (WP-254 FR2, design 254r §1.2). It is
+  the user's statement about a path, as the other two lists are:
+  **nothing is detected and nothing is rebuilt by default**, the
+  compilation database's directories included (they may hold fetched or
+  installed dependencies). Because the longest matching entry wins
+  across all three lists, `--rebuilt <build>` together with
+  `--readonly <build>/_deps` is the normal form for a build tree that
+  holds both generated owned headers and fetched third-party
+  dependencies (WP-254, OWN-G1). A run that relied on an entry says so
+  (`verify.md` §9.4).
+- **Unlisted declaring files in `slip migrate` (WP-254, OWN-G2):** while
+  a file no entry covers defaults to read-only, `slip migrate` refuses a
+  run with an input error naming every file in none of `--owned`,
+  `--readonly`, or `--rebuilt` that declares an entity under `--from`,
+  so the S1 stay set is an explicit statement of the user rather than an
+  accident of an omitted build directory (`migrate.md` §10). Passing
+  `--unlisted-readonly` restores the read-only default and lists such
+  files in the survey report.
 
 `owned` must not be empty. Entries are made real paths when the
 request is built (§10.1); an entry that does not exist is an `Input`

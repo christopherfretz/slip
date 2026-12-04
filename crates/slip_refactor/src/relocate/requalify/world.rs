@@ -7,6 +7,14 @@
 //! declaration takes the side of the namespace-scope declaration that holds it
 //! lexically (a member of a class, a local, a hidden friend: its carrier).
 //!
+//! **RQ-25** (design 253r3 §5). π is lexical; lookup finds a name in the views
+//! of its namespace where its entity is introduced. The side of a *found*
+//! declaration is θ ([`World::found_side`]): its π when it is written in an
+//! opening of its own namespace, else the θ of the declaration it redeclares
+//! (Kiln `Ast::prev`), else its π. θ composes π with three facts Kiln records
+//! for every declaration (`lexical_ctx`, `prev`, `enclosing_namespace`); it
+//! runs no lookup.
+//!
 //! **RQ-1.** π is read from the plan's claims (a `replace` at the root opening's
 //! name token), never from the stay set. The stay set gives σ; H (placement
 //! honesty) is σ = π for every member of every owned root opening the plan
@@ -20,12 +28,13 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::source::FileId;
 use slip_kiln::sites::{Located, Sites};
 use slip_model::edits::{Stance, tiers};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule};
 use slip_model::transform::Ownership;
 
-use super::super::blocks::{MigrateClaimBuilder, opening_start};
+use super::super::blocks::{MigrateClaimBuilder, opening_anchor, opening_file_span, opening_start};
 use super::super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key};
 
 /// Bound on every walk up a context chain.
@@ -65,6 +74,16 @@ enum Planned {
     Other,
 }
 
+/// An opening the plan refuses at its anchor (WP-253, §11.3), a root or a nested
+/// one: its file's canonical path and the opening's offset there.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RefusedRoot {
+    /// The canonical path of the file the opening starts in.
+    pub path: Vec<u8>,
+    /// The offset of the opening's first byte (`opening_start`).
+    pub offset: u64,
+}
+
 /// One break of H: a unit placed by the plan on one side and by the stay set on
 /// the other (`spec/migrate.md` §11.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,8 +107,14 @@ pub struct World<'u> {
     /// Every root opening (a `Namespace` declaration whose path is `rule.from`) of
     /// the unit, with what the plan claims at its name token.
     roots: HashMap<DeclId, Planned>,
+    /// The openings under the root (root openings and nested ones) at whose anchor
+    /// the plan writes a `refuse` (WP-253): their blocks are not applied this
+    /// round, so π read in them is not the round's answer. π itself is unchanged.
+    refused: HashSet<DeclId>,
     /// Memo of [`World::side`].
     memo: HashMap<DeclId, Side>,
+    /// Memo of [`World::found_side`].
+    found_memo: HashMap<DeclId, Option<Side>>,
 }
 
 impl std::fmt::Debug for World<'_> {
@@ -128,10 +153,32 @@ impl<'u> World<'u> {
         let mut ns_cache = NsCache::new(rule);
         let mut roots = HashMap::new();
         let mut placed = HashSet::new();
+        let refuse_sites: HashSet<(FileId, u64, u64)> = builder.refuse_sites().collect();
+        let mut refused = HashSet::new();
         for d in ast.decls.ids() {
-            if ast.decls.get(d).kind() != DeclKind::Namespace
-                || ns_cache.path_with_anon(ast, d) != rule.from
+            if ast.decls.get(d).kind() != DeclKind::Namespace {
+                continue;
+            }
+            let path = ns_cache.path_with_anon(ast, d);
+            if !path.starts_with(&rule.from) {
+                continue;
+            }
+            // The plan's own anchor for a refusal at this opening (`opening_anchor`,
+            // the one `plan_blocks` writes a block refusal at, a root's or a nested
+            // opening's alike).
+            if !refuse_sites.is_empty()
+                && let Some(ext) = ast.decl_extents.get(d)
+                && let Some((open_file, open_offset)) = opening_start(unit.sm(), ext.full)
             {
+                let close = opening_file_span(unit.sm(), ext.full).map(|(_, _, hi)| hi);
+                let (file, lo, hi, _, _) =
+                    opening_anchor(unit, ext.full.lo, open_file, open_offset, close);
+                if refuse_sites.contains(&(file, lo, hi)) {
+                    refused.insert(d);
+                }
+            }
+            // A nested opening: refused or not, π is its root's.
+            if path.len() != rule.from.len() {
                 continue;
             }
             let mut renamed_at = None;
@@ -171,7 +218,55 @@ impl<'u> World<'u> {
                 unit.sm().file_name(file)
             ));
         }
-        Ok(World { ast, roots, memo: HashMap::new() })
+        Ok(World { ast, roots, refused, memo: HashMap::new(), found_memo: HashMap::new() })
+    }
+
+    /// The openings the plan refuses (WP-253): the root openings
+    /// (`m4.rq.round.refused_roots`) and the nested ones
+    /// (`m4.rq.round.refused_nested`), each sorted, each once.
+    pub(in crate::relocate) fn refused_openings(
+        &self,
+        unit: &Unit<'_>,
+        file_cache: &mut FileCache<'_>,
+    ) -> (Vec<RefusedRoot>, Vec<RefusedRoot>) {
+        let mut roots = Vec::new();
+        let mut nested = Vec::new();
+        for &d in &self.refused {
+            let Some(ext) = self.ast.decl_extents.get(d) else { continue };
+            let Some((file, offset)) = opening_start(unit.sm(), ext.full) else { continue };
+            let Some(path) = file_cache.path(file) else { continue };
+            let r = RefusedRoot { path: path.to_vec(), offset };
+            if self.roots.contains_key(&d) { roots.push(r) } else { nested.push(r) }
+        }
+        for v in [&mut roots, &mut nested] {
+            v.sort_unstable();
+            v.dedup();
+        }
+        (roots, nested)
+    }
+
+    /// Whether `d` lies under an opening the plan refuses (WP-253, §11.3
+    /// `contested_refused`, coordinator's ruling 3): any opening on the lexical
+    /// chain from the one that holds `d` up to its root, the root included. The
+    /// chain runs through linkage and `export` blocks between openings, as
+    /// [`World::root_of`] does (WP-253 F2).
+    pub(in crate::relocate) fn in_refused(&self, d: DeclId) -> bool {
+        if self.refused.is_empty() {
+            return false;
+        }
+        let ast = self.ast;
+        let mut cur = self.opening_of(d);
+        for _ in 0..MAX_CTX {
+            let Some(x) = cur else { return false };
+            if self.refused.contains(&x) {
+                return true;
+            }
+            if self.roots.contains_key(&x) || ast.decls.get(x).kind() == DeclKind::TranslationUnit {
+                return false;
+            }
+            cur = ast.decls.lexical_ctx(x);
+        }
+        false
     }
 
     /// π of the root opening `d` (`None` if `d` is no root opening).
@@ -194,41 +289,93 @@ impl<'u> World<'u> {
         s
     }
 
-    fn compute_side(&self, d: DeclId) -> Side {
-        let ast = self.ast;
-        // The opening that holds `d` lexically (`d` itself for an opening).
-        let mut opening = None;
-        if ast.decls.get(d).kind() == DeclKind::Namespace {
-            opening = Some(d);
-        } else {
-            let mut cur = d;
-            for _ in 0..MAX_CTX {
-                let Some(lex) = ast.decls.lexical_ctx(cur) else { return Side::Out };
-                match ast.decls.get(lex).kind() {
-                    DeclKind::Namespace => {
-                        opening = Some(lex);
-                        break;
-                    }
-                    DeclKind::TranslationUnit => return Side::Out,
-                    // A linkage or `export` block, a class (a member, a friend's
-                    // carrier), a function (a local), an enumeration: go on up.
-                    _ => cur = lex,
-                }
-            }
+    /// θ of found declaration `d` (design 253r3 §5.2, RQ-25): the side lookup
+    /// finds its entity on. A namespace, a namespace alias, a using-directive or
+    /// a using-shadow is never redeclared outside its namespace: its π. Any
+    /// other declaration: [`found_side_chain`] over [`in_own_opening`], Kiln's
+    /// `Ast::prev` and π. `None` when the chain passes its bound (the component
+    /// is `unseen`, `placement`). Memoised.
+    pub fn found_side(&mut self, d: DeclId) -> Option<Side> {
+        if let Some(&s) = self.found_memo.get(&d) {
+            return s;
         }
-        // The root opening on the opening's lexical chain.
-        let mut cur = opening;
+        let ast = self.ast;
+        let s = match ast.decls.get(d).kind() {
+            DeclKind::Namespace
+            | DeclKind::NamespaceAlias
+            | DeclKind::UsingDirective
+            | DeclKind::UsingShadow
+            | DeclKind::ConstructorUsingShadow => Some(self.side(d)),
+            _ => {
+                let this = &*self;
+                found_side_chain(
+                    d,
+                    |x| {
+                        in_own_opening(
+                            x,
+                            |y| ast.decls.lexical_ctx(y),
+                            |y| ast.is_transparent(y),
+                            |y| {
+                                matches!(
+                                    ast.decls.get(y).kind(),
+                                    DeclKind::Namespace | DeclKind::TranslationUnit
+                                )
+                            },
+                            |y| ast.enclosing_namespace(y),
+                        )
+                    },
+                    |x| ast.prev(x),
+                    |x| this.compute_side(x),
+                )
+            }
+        };
+        self.found_memo.insert(d, s);
+        s
+    }
+
+    fn compute_side(&self, d: DeclId) -> Side {
+        self.root_of(d).and_then(|r| self.root_side(r)).unwrap_or(Side::Out)
+    }
+
+    /// The root opening whose plan places `d`: the one on the lexical chain of the
+    /// opening that holds `d` (`d` itself for an opening), or `None` (`Out`).
+    fn root_of(&self, d: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
+        // The root opening on the lexical chain of the opening that holds `d`.
+        let mut cur = self.opening_of(d);
         for _ in 0..MAX_CTX {
-            let Some(x) = cur else { return Side::Out };
-            if let Some(s) = self.root_side(x) {
-                return s;
+            let x = cur?;
+            if self.roots.contains_key(&x) {
+                return Some(x);
             }
             if ast.decls.get(x).kind() == DeclKind::TranslationUnit {
-                return Side::Out;
+                return None;
             }
             cur = ast.decls.lexical_ctx(x);
         }
-        Side::Out
+        None
+    }
+
+    /// The opening that holds `d` lexically (`d` itself for an opening), past
+    /// linkage and `export` blocks, classes, functions and enumerations; `None` when
+    /// the chain reaches the translation unit first.
+    fn opening_of(&self, d: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
+        if ast.decls.get(d).kind() == DeclKind::Namespace {
+            return Some(d);
+        }
+        let mut cur = d;
+        for _ in 0..MAX_CTX {
+            let lex = ast.decls.lexical_ctx(cur)?;
+            match ast.decls.get(lex).kind() {
+                DeclKind::Namespace => return Some(lex),
+                DeclKind::TranslationUnit => return None,
+                // A linkage or `export` block, a class (a member, a friend's
+                // carrier), a function (a local), an enumeration: go on up.
+                _ => cur = lex,
+            }
+        }
+        None
     }
 
     /// The breaks of H (`spec/migrate.md` §11.2): for every root opening in an
@@ -297,4 +444,53 @@ impl<'u> World<'u> {
         }
         Ok(out)
     }
+}
+
+/// θ's chain rule (design 253r3 §5.2) over three hand-buildable facts: when `d`
+/// is written in an opening of its own namespace (`in_context`), its π;
+/// else, when it redeclares an earlier declaration (`prev`), θ of that one;
+/// else its π. `None` past [`MAX_CTX`] links.
+pub(super) fn found_side_chain(
+    d: DeclId,
+    mut in_context: impl FnMut(DeclId) -> bool,
+    mut prev: impl FnMut(DeclId) -> Option<DeclId>,
+    mut pi: impl FnMut(DeclId) -> Side,
+) -> Option<Side> {
+    let mut cur = d;
+    for _ in 0..MAX_CTX {
+        if in_context(cur) {
+            return Some(pi(cur));
+        }
+        match prev(cur) {
+            Some(p) => cur = p,
+            None => return Some(pi(cur)),
+        }
+    }
+    None
+}
+
+/// Whether `d` is written in an opening of its own namespace (design 253r3
+/// §5.2, `in_context`): the first lexical context of `d` that is not
+/// transparent (`transparent`: a linkage specification, an `export` block, an
+/// unscoped enumeration) is a namespace opening or the translation unit
+/// (`opening`) whose namespace is `d`'s (`enclosing_namespace` of both: the
+/// primary context, so a reopened namespace's opening counts; comparing the
+/// contexts themselves would not).
+pub(super) fn in_own_opening(
+    d: DeclId,
+    lexical_ctx: impl Fn(DeclId) -> Option<DeclId>,
+    transparent: impl Fn(DeclId) -> bool,
+    opening: impl Fn(DeclId) -> bool,
+    enclosing_namespace: impl Fn(DeclId) -> DeclId,
+) -> bool {
+    let mut l = lexical_ctx(d);
+    for _ in 0..MAX_CTX {
+        let Some(x) = l else { return false };
+        if transparent(x) {
+            l = lexical_ctx(x);
+            continue;
+        }
+        return opening(x) && enclosing_namespace(x) == enclosing_namespace(d);
+    }
+    false
 }

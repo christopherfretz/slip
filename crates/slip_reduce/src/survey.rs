@@ -674,6 +674,7 @@ pub struct ClosureSection {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StaySetSection {
     pub s1_count: u64,
+    pub s1g_count: u64,
     pub s2_count: u64,
     pub s3_count: u64,
     /// `None` => `pending M4-R2`.
@@ -682,6 +683,7 @@ pub struct StaySetSection {
     pub s5_list: Option<Vec<String>>,
     pub s6_count: u64,
     pub s7_count: u64,
+    pub s1g_list: Vec<String>,
     pub s2_list: Vec<String>,
     pub s7_list: Vec<String>,
 }
@@ -858,6 +860,13 @@ pub struct SurveyReport {
     pub collisions_pending: &'static str,
     pub macro_audit: MacroAuditSection,
     pub generated: Vec<GeneratedFileRow>,
+    /// Units held by `StayReason::S1gGenerated` in `--rebuilt` root openings
+    /// until derived edits exist (OWN-G3).
+    pub generated_held: Vec<String>,
+    /// Files covered by none of `--owned`, `--readonly` or `--rebuilt` that
+    /// declared an entity under `--from` (OWN-G2; populated under
+    /// `--unlisted-readonly`).
+    pub unlisted_root_files: Vec<String>,
     pub uncovered: UncoveredSection,
     pub strings_rtti: Vec<StringsRttiRow>,
     pub operator_bridges: OperatorBridgesSection,
@@ -954,10 +963,12 @@ pub fn build_report(
 
     // --- Section 2: stay set ---
     let mut s1_count = 0u64;
+    let mut gen_count = 0u64;
     let mut s2_count = 0u64;
     let mut s3_count = 0u64;
     let mut s6_count = 0u64;
     let mut s7_count = 0u64;
+    let mut gen_list: BTreeSet<String> = BTreeSet::new();
     let mut s2_list: BTreeSet<String> = BTreeSet::new();
     let mut s4_set: BTreeSet<String> = BTreeSet::new();
     let mut s5_set: BTreeSet<String> = BTreeSet::new();
@@ -968,6 +979,10 @@ pub fn build_report(
         for &r in reasons {
             match r {
                 StayReason::S1Dependency => s1_count += 1,
+                StayReason::S1gGenerated => {
+                    gen_count += 1;
+                    gen_list.insert(nm.clone());
+                }
                 StayReason::S2DeclaredOnly => {
                     s2_count += 1;
                     s2_list.insert(nm.clone());
@@ -987,14 +1002,20 @@ pub fn build_report(
             }
         }
     }
+    let gen_list: Vec<String> = gen_list.into_iter().collect();
+    let generated_held = gen_list.clone();
+    let unlisted_root_files: Vec<String> =
+        fold_out.unlisted_root_files.iter().map(|p| rel_path(p, relative_to)).collect();
     let stay_set = StaySetSection {
         s1_count,
+        s1g_count: gen_count,
         s2_count,
         s3_count,
         s4_list: (!s4_set.is_empty()).then(|| s4_set.into_iter().collect()),
         s5_list: (!s5_set.is_empty()).then(|| s5_set.into_iter().collect()),
         s6_count,
         s7_count,
+        s1g_list: gen_list,
         s2_list: s2_list.into_iter().collect(),
         s7_list: s7_list.into_iter().collect(),
     };
@@ -1382,6 +1403,8 @@ pub fn build_report(
         collisions_pending: "pending M4-R1b",
         macro_audit,
         generated,
+        generated_held,
+        unlisted_root_files,
         uncovered,
         strings_rtti,
         operator_bridges,
@@ -1477,6 +1500,7 @@ impl SurveyReport {
         // 2. stay set
         let _ = writeln!(s, "## 2. stay set");
         let _ = writeln!(s, "S1 dependency: {}", self.stay_set.s1_count);
+        let _ = writeln!(s, "S1g generated: {}", self.stay_set.s1g_count);
         let _ = writeln!(s, "S2 declared_only: {}", self.stay_set.s2_count);
         let _ = writeln!(s, "S3 policy: {}", self.stay_set.s3_count);
         match &self.stay_set.s4_list {
@@ -1626,6 +1650,23 @@ impl SurveyReport {
             let _ = writeln!(s, "rebuilt files: {}", self.generated.len());
             for g in &self.generated {
                 let _ = writeln!(s, "  {}: {}", g.file, g.kind.name());
+            }
+        }
+        if !self.generated_held.is_empty() {
+            let _ = writeln!(s, "held until derived edits (S1g): {}", self.generated_held.len());
+            for u in &self.generated_held {
+                let _ = writeln!(s, "  {u}");
+            }
+        }
+        if !self.unlisted_root_files.is_empty() {
+            let _ = writeln!(
+                s,
+                "unlisted files declaring under {}: {}",
+                MigrateRule::format_path(&self.rule.from),
+                self.unlisted_root_files.len()
+            );
+            for f in &self.unlisted_root_files {
+                let _ = writeln!(s, "  {f}");
             }
         }
 
@@ -1799,6 +1840,7 @@ impl SurveyReport {
 
         let stay_val = Value::Object(vec![
             ("s1_dependency".to_owned(), ju64(self.stay_set.s1_count)),
+            ("s1g_generated".to_owned(), ju64(self.stay_set.s1g_count)),
             ("s2_declared_only".to_owned(), ju64(self.stay_set.s2_count)),
             ("s3_policy".to_owned(), ju64(self.stay_set.s3_count)),
             (
@@ -1817,6 +1859,7 @@ impl SurveyReport {
             ),
             ("s6_pin".to_owned(), ju64(self.stay_set.s6_count)),
             ("s7_primary".to_owned(), ju64(self.stay_set.s7_count)),
+            ("s1g_list".to_owned(), str_arr(&self.stay_set.s1g_list)),
             ("s2_list".to_owned(), str_arr(&self.stay_set.s2_list)),
             (
                 "s4_list".to_owned(),
@@ -2120,6 +2163,8 @@ impl SurveyReport {
             ("collisions".to_owned(), collisions_val),
             ("macro_audit".to_owned(), macro_val),
             ("generated".to_owned(), gen_val),
+            ("generated_held".to_owned(), str_arr(&self.generated_held)),
+            ("unlisted_root_files".to_owned(), str_arr(&self.unlisted_root_files)),
             ("uncovered".to_owned(), uncovered_val),
             ("strings_rtti_symbols".to_owned(), strings_val),
             ("operator_bridges".to_owned(), bridges_val),

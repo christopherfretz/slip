@@ -115,6 +115,7 @@ pub fn old_shard(
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
+        made_by: None,
     })
 }
 
