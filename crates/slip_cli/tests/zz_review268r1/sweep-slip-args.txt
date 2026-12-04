@@ -1,0 +1,27 @@
+a01 amdgpu_flat_work_group_size(1,64) :: clang_errors=1 :: verdict verified
+a02 amdgpu_max_num_work_groups(1) :: clang_errors=1 :: verdict verified
+a03 amdgpu_num_sgpr(1) :: clang_errors=1 :: verdict verified
+a04 amdgpu_num_vgpr(1) :: clang_errors=1 :: verdict verified
+a05 amdgpu_waves_per_eu(1) :: clang_errors=1 :: verdict verified
+a06 argument_with_type_tag(mpi,1,2) :: clang_errors=1 :: verdict verified
+a07 blocks(byref) :: clang_errors=0 :: verdict verified
+a08 capability("x") :: clang_errors=1 :: verdict verified
+a09 error("x") :: clang_errors=1 :: verdict verified
+a10 intel_reqd_sub_group_size(8) :: clang_errors=1 :: verdict verified
+a11 ns_error_domain(X) :: clang_errors=1 :: verdict verified
+a12 objc_bridge(X) :: clang_errors=1 :: verdict verified
+a13 objc_bridge_mutable(X) :: clang_errors=1 :: verdict verified
+a14 objc_gc(weak) :: clang_errors=0 :: verdict verified
+a15 objc_ownership(strong) :: clang_errors=1 :: verdict verified
+a16 pointer_with_type_tag(mpi,1,2) :: clang_errors=1 :: verdict verified
+a17 reqd_work_group_size(1,1,1) :: clang_errors=1 :: verdict verified
+a18 shared_capability("x") :: clang_errors=1 :: verdict verified
+a19 swift_async_name("f()") :: clang_errors=1 :: verdict verified
+a20 swift_attr("x") :: clang_errors=0 :: verdict verified
+a21 swift_bridge("x") :: clang_errors=1 :: verdict verified
+a22 swift_name("x") :: clang_errors=0 :: verdict verified
+a23 warning("x") :: clang_errors=1 :: verdict verified
+a24 work_group_size_hint(1,1,1) :: clang_errors=1 :: verdict verified
+a25 availability(android, unavailable) :: clang_errors=0 :: verdict verified
+a26 external_source_symbol(language="Swift") :: clang_errors=0 :: verdict verified
+a27 type_tag_for_datatype(mpi, int) :: clang_errors=1 :: verdict verified

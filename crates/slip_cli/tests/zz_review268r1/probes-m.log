@@ -1,0 +1,52 @@
+[s01-pre-rejected] DECLARE FAILED
+slip: warning: declare: /build/slip-helper/zz-review-268r1/runs/probe-s01-pre-rejected/s/m.cpp: the pre-image is diagnosed
+slip: warning: declare: --owned /build/slip-helper/zz-review-268r1/runs/probe-s01-pre-rejected/s covers no file the selected observers' pre-images read
+slip: reloc.txt:1: no unit: no unit of the pre-images is named `legacy`, and no unit's name contains `legacy`
+[m01-member-avail-unavailable] slip exit=0 verdict verified
+[m02-member-avail-strict-31] slip exit=0 verdict verified
+[m03-member-avail-introduced-31] slip exit=0 verdict verified
+[m04-member-avail-obsoleted-replacement] slip exit=0 verdict verified
+[m05-member-unavailable] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r1/runs/probe-m05-member-unavailable/s/m.cpp: m.cpp:2:24: 'a' is unavailable: x
+   slip: not_parsed: /build/slip-helper/zz-review-268r1/runs/probe-m05-member-unavailable/s/m.cpp: m.cpp:2:24: 'a' is unavailable: x
+[m06-ns-avail-strict-31] slip exit=0 verdict verified
+[m07-ns-avail-introduced-31] slip exit=0 verdict verified
+[m08-ns-avail-pragma] slip exit=0 verdict verified
+[m09-member-abi-tag] slip exit=1 slip: mismatch: /build/slip-helper/zz-review-268r1/runs/probe-m09-member-abi-tag/s/m.cpp: 1 finding(s), 0 indeterminate
+   slip: mismatch: /build/slip-helper/zz-review-268r1/runs/probe-m09-member-abi-tag/s/m.cpp: 1 finding(s), 0 indeterminate
+   changed legacy::a()
+[m10-inline-ns-hidden-dropped] slip exit=1 slip: mismatch: /build/slip-helper/zz-review-268r1/runs/probe-m10-inline-ns-hidden-dropped/s/m.cpp: 1 finding(s), 0 indeterminate
+   slip: mismatch: /build/slip-helper/zz-review-268r1/runs/probe-m10-inline-ns-hidden-dropped/s/m.cpp: 1 finding(s), 0 indeterminate
+   changed legacy::v1::f()
+[m11-inline-ns-hidden-to-outer] slip exit=0 verdict verified
+[m12-inline-ns-protected] slip exit=1 slip: mismatch: /build/slip-helper/zz-review-268r1/runs/probe-m12-inline-ns-protected/s/m.cpp: 1 finding(s), 0 indeterminate
+   slip: mismatch: /build/slip-helper/zz-review-268r1/runs/probe-m12-inline-ns-protected/s/m.cpp: 1 finding(s), 0 indeterminate
+   changed legacy::v1::f()
+[m13-section-dropped] slip exit=1 slip: mismatch: /build/slip-helper/zz-review-268r1/runs/probe-m13-section-dropped/s/m.cpp: 1 finding(s), 0 indeterminate
+   slip: mismatch: /build/slip-helper/zz-review-268r1/runs/probe-m13-section-dropped/s/m.cpp: 1 finding(s), 0 indeterminate
+   changed legacy::v
+[m14-used-dropped] slip exit=1 slip: mismatch: /build/slip-helper/zz-review-268r1/runs/probe-m14-used-dropped/s/m.cpp: 1 finding(s), 0 indeterminate
+   slip: mismatch: /build/slip-helper/zz-review-268r1/runs/probe-m14-used-dropped/s/m.cpp: 1 finding(s), 0 indeterminate
+   changed legacy::h()
+[m15-retain-dropped] slip exit=1 slip: mismatch: /build/slip-helper/zz-review-268r1/runs/probe-m15-retain-dropped/s/m.cpp: 1 finding(s), 0 indeterminate
+   slip: mismatch: /build/slip-helper/zz-review-268r1/runs/probe-m15-retain-dropped/s/m.cpp: 1 finding(s), 0 indeterminate
+   changed legacy::h()
+[m16-weak-dropped] slip exit=1 slip: mismatch: /build/slip-helper/zz-review-268r1/runs/probe-m16-weak-dropped/s/m.cpp: 1 finding(s), 0 indeterminate
+   slip: mismatch: /build/slip-helper/zz-review-268r1/runs/probe-m16-weak-dropped/s/m.cpp: 1 finding(s), 0 indeterminate
+   changed legacy::a()
+[m17-target-dropped] slip exit=1 slip: mismatch: /build/slip-helper/zz-review-268r1/runs/probe-m17-target-dropped/s/m.cpp: 1 finding(s), 0 indeterminate
+   slip: mismatch: /build/slip-helper/zz-review-268r1/runs/probe-m17-target-dropped/s/m.cpp: 1 finding(s), 0 indeterminate
+   changed legacy::a()
+[m18-target-clones-dropped] slip exit=1 slip: mismatch: /build/slip-helper/zz-review-268r1/runs/probe-m18-target-clones-dropped/s/m.cpp: 1 finding(s), 0 indeterminate
+   slip: mismatch: /build/slip-helper/zz-review-268r1/runs/probe-m18-target-clones-dropped/s/m.cpp: 1 finding(s), 0 indeterminate
+   changed legacy::a()
+[m19-ns-weak] slip exit=0 verdict verified
+[m20-ns-section] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r1/runs/probe-m20-ns-section/s/m.cpp: m.cpp:1:31: 'section' attribute only applies to functions, global variables, Objective-C methods, and Objective-C properties
+   slip: not_parsed: /build/slip-helper/zz-review-268r1/runs/probe-m20-ns-section/s/m.cpp: m.cpp:1:31: 'section' attribute only applies to functions, global variables, Objective-C methods, and Objective-C properties
+[m21-ns-used] slip exit=0 verdict verified
+[m22-ns-target] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r1/runs/probe-m22-ns-target/s/m.cpp: m.cpp:1:31: 'target' attribute only applies to functions
+   slip: not_parsed: /build/slip-helper/zz-review-268r1/runs/probe-m22-ns-target/s/m.cpp: m.cpp:1:31: 'target' attribute only applies to functions
+[m23-ns-deprecated-werror-inline] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r1/runs/probe-m23-ns-deprecated-werror-inline/s/m.cpp: m.cpp:2:26: 'v1' is deprecated: x [-Werror,-Wdeprecated-declarations]
+   slip: not_parsed: /build/slip-helper/zz-review-268r1/runs/probe-m23-ns-deprecated-werror-inline/s/m.cpp: m.cpp:2:26: 'v1' is deprecated: x [-Werror,-Wdeprecated-declarations]
+[m24-member-avail-other-platform] slip exit=0 verdict verified
+[m25-class-avail-unavailable] slip exit=0 verdict verified
+[m26-ns-error-gnu-spelling] slip exit=0 verdict verified

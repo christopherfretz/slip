@@ -1,0 +1,59 @@
+amdgpu_flat_work_group_size :: not_parsed m.cpp:1:31: 'amdgpu_flat_work_group_size' attribute requires exactly 2 arguments  
+amdgpu_max_num_work_groups :: not_parsed m.cpp:1:31: 'amdgpu_max_num_work_groups' attribute takes at least 1 argument    sl
+amdgpu_num_sgpr :: not_parsed m.cpp:1:31: 'amdgpu_num_sgpr' attribute takes one argument    slip: not_parsed: /b
+amdgpu_num_vgpr :: not_parsed m.cpp:1:31: 'amdgpu_num_vgpr' attribute takes one argument    slip: not_parsed: /b
+amdgpu_waves_per_eu :: not_parsed m.cpp:1:31: 'amdgpu_waves_per_eu' attribute takes at least 1 argument    slip: not
+argument_with_type_tag :: not_parsed m.cpp:1:31: 'argument_with_type_tag' attribute requires exactly 3 arguments    sli
+availability :: verdict verified
+available_only_in_default_eval_method :: verdict verified
+blocks :: not_parsed m.cpp:1:31: 'blocks' attribute takes one argument    slip: not_parsed: /build/slip
+capability :: not_parsed m.cpp:1:31: 'capability' attribute takes one argument    slip: not_parsed: /build/
+carries_dependency :: verdict verified
+cf_audited_transfer :: verdict verified
+cf_unknown_transfer :: verdict verified
+error :: not_parsed m.cpp:1:31: 'error' attribute takes one argument    slip: not_parsed: /build/slip-
+external_source_symbol :: verdict verified
+intel_reqd_sub_group_size :: not_parsed m.cpp:1:31: 'intel_reqd_sub_group_size' attribute takes one argument    slip: not_
+ns_error_domain :: not_parsed m.cpp:1:31: 'ns_error_domain' attribute takes one argument    slip: not_parsed: /b
+objc_arc_weak_reference_unavailable :: verdict verified
+objc_boxable :: verdict verified
+objc_bridge :: not_parsed m.cpp:1:31: 'objc_bridge' attribute takes one argument    slip: not_parsed: /build
+objc_bridge_mutable :: not_parsed m.cpp:1:31: 'objc_bridge_mutable' attribute takes one argument    slip: not_parsed
+objc_bridge_related :: verdict verified
+objc_class_stub :: verdict verified
+objc_designated_initializer :: verdict verified
+objc_exception :: verdict verified
+objc_gc :: not_parsed m.cpp:1:31: 'objc_gc' attribute takes one argument    slip: not_parsed: /build/sli
+objc_method_family :: verdict verified
+objc_ownership :: not_parsed m.cpp:1:31: 'objc_ownership' attribute takes one argument    slip: not_parsed: /bu
+objc_precise_lifetime :: verdict verified
+objc_protocol_requires_explicit_implementation :: verdict verified
+objc_requires_property_definitions :: verdict verified
+objc_requires_super :: verdict verified
+objc_returns_inner_pointer :: verdict verified
+objc_root_class :: verdict verified
+objc_runtime_name :: verdict verified
+objc_runtime_visible :: verdict verified
+objc_subclassing_restricted :: verdict verified
+opencl_unroll_hint :: verdict verified
+pointer_with_type_tag :: not_parsed m.cpp:1:31: 'pointer_with_type_tag' attribute requires exactly 3 arguments    slip
+preferred_type :: verdict verified
+reinitializes :: verdict verified
+reqd_work_group_size :: not_parsed m.cpp:1:31: 'reqd_work_group_size' attribute requires exactly 3 arguments    slip:
+shared_capability :: not_parsed m.cpp:1:31: 'shared_capability' attribute takes one argument    slip: not_parsed: 
+swift_async_name :: not_parsed m.cpp:1:31: 'swift_async_name' attribute takes one argument    slip: not_parsed: /
+swift_attr :: not_parsed m.cpp:1:31: 'swift_attr' attribute takes one argument    slip: not_parsed: /build/
+swift_bridge :: not_parsed m.cpp:1:31: 'swift_bridge' attribute takes one argument    slip: not_parsed: /buil
+swift_bridged_typedef :: verdict verified
+swift_error :: verdict verified
+swift_name :: not_parsed m.cpp:1:31: 'swift_name' attribute takes one argument    slip: not_parsed: /build/
+swift_newtype :: verdict verified
+swift_objc_members :: verdict verified
+swift_wrapper :: verdict verified
+try_acquire_capability :: verdict verified
+try_acquire_shared_capability :: verdict verified
+type_tag_for_datatype :: verdict verified
+vec_type_hint :: verdict verified
+vecreturn :: verdict verified
+warning :: not_parsed m.cpp:1:31: 'warning' attribute takes one argument    slip: not_parsed: /build/sli
+work_group_size_hint :: not_parsed m.cpp:1:31: 'work_group_size_hint' attribute requires exactly 3 arguments    slip:

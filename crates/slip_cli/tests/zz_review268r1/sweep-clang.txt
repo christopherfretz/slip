@@ -1,0 +1,118 @@
+x86_64-unknown-linux-gnu amdgpu_flat_work_group_size :: error: 'amdgpu_flat_work_group_size' attribute only applies to kernel functions
+x86_64-unknown-linux-gnu amdgpu_max_num_work_groups :: error: 'amdgpu_max_num_work_groups' attribute only applies to kernel functions
+x86_64-unknown-linux-gnu amdgpu_num_sgpr :: error: 'amdgpu_num_sgpr' attribute only applies to kernel functions
+x86_64-unknown-linux-gnu amdgpu_num_vgpr :: error: 'amdgpu_num_vgpr' attribute only applies to kernel functions
+x86_64-unknown-linux-gnu amdgpu_waves_per_eu :: error: 'amdgpu_waves_per_eu' attribute only applies to kernel functions
+x86_64-unknown-linux-gnu argument_with_type_tag :: error: 'argument_with_type_tag' attribute only applies to non-K&R-style functions
+x86_64-unknown-linux-gnu availability :: error: 'availability' attribute takes one argument
+x86_64-unknown-linux-gnu available_only_in_default_eval_method :: error: 'available_only_in_default_eval_method' attribute only applies to typedefs
+x86_64-unknown-linux-gnu blocks :: error: 'blocks' attribute takes one argument
+x86_64-unknown-linux-gnu capability :: error: 'capability' attribute only applies to structs, unions, classes, and typedefs
+x86_64-unknown-linux-gnu carries_dependency :: error: 'carries_dependency' attribute only applies to parameters, Objective-C methods, and
+x86_64-unknown-linux-gnu cf_audited_transfer :: error: 'cf_audited_transfer' attribute only applies to functions
+x86_64-unknown-linux-gnu cf_unknown_transfer :: error: 'cf_unknown_transfer' attribute only applies to functions
+x86_64-unknown-linux-gnu error :: error: 'error' attribute only applies to functions
+x86_64-unknown-linux-gnu external_source_symbol :: error: 'external_source_symbol' attribute takes at least 1 argument
+x86_64-unknown-linux-gnu intel_reqd_sub_group_size :: error: 'intel_reqd_sub_group_size' attribute only applies to functions
+x86_64-unknown-linux-gnu ns_error_domain :: error: 'ns_error_domain' attribute only applies to enums
+x86_64-unknown-linux-gnu objc_arc_weak_reference_unavailable :: error: 'objc_arc_weak_reference_unavailable' attribute only applies to Objective-C interfa
+x86_64-unknown-linux-gnu objc_boxable :: error: 'objc_boxable' attribute only applies to structs, unions, and classes
+x86_64-unknown-linux-gnu objc_bridge :: error: 'objc_bridge' attribute only applies to structs, unions, classes, and typedefs
+x86_64-unknown-linux-gnu objc_bridge_mutable :: error: 'objc_bridge_mutable' attribute only applies to structs, unions, and classes
+x86_64-unknown-linux-gnu objc_bridge_related :: error: 'objc_bridge_related' attribute only applies to structs, unions, and classes
+x86_64-unknown-linux-gnu objc_class_stub :: error: 'objc_class_stub' attribute only applies to Objective-C interfaces
+x86_64-unknown-linux-gnu objc_designated_initializer :: error: 'objc_designated_initializer' attribute only applies to Objective-C methods
+x86_64-unknown-linux-gnu objc_exception :: error: 'objc_exception' attribute only applies to Objective-C interfaces
+x86_64-unknown-linux-gnu objc_gc :: error: 'objc_gc' attribute takes one argument
+x86_64-unknown-linux-gnu objc_method_family :: error: 'objc_method_family' attribute only applies to Objective-C methods
+x86_64-unknown-linux-gnu objc_ownership :: error: 'objc_ownership' attribute takes one argument
+x86_64-unknown-linux-gnu objc_precise_lifetime :: error: 'objc_precise_lifetime' attribute only applies to variables
+x86_64-unknown-linux-gnu objc_protocol_requires_explicit_implementation :: error: 'objc_protocol_requires_explicit_implementation' attribute only applies to Objectiv
+x86_64-unknown-linux-gnu objc_requires_property_definitions :: error: 'objc_requires_property_definitions' attribute only applies to Objective-C interfac
+x86_64-unknown-linux-gnu objc_requires_super :: error: 'objc_requires_super' attribute only applies to Objective-C methods
+x86_64-unknown-linux-gnu objc_returns_inner_pointer :: error: 'objc_returns_inner_pointer' attribute only applies to Objective-C methods and Obje
+x86_64-unknown-linux-gnu objc_root_class :: error: 'objc_root_class' attribute only applies to Objective-C interfaces
+x86_64-unknown-linux-gnu objc_runtime_name :: error: 'objc_runtime_name' attribute only applies to Objective-C interfaces and Objective-
+x86_64-unknown-linux-gnu objc_runtime_visible :: error: 'objc_runtime_visible' attribute only applies to Objective-C interfaces
+x86_64-unknown-linux-gnu objc_subclassing_restricted :: error: 'objc_subclassing_restricted' attribute only applies to Objective-C interfaces
+x86_64-unknown-linux-gnu opencl_unroll_hint :: error: 'opencl_unroll_hint' attribute cannot be applied to a declaration
+x86_64-unknown-linux-gnu pointer_with_type_tag :: error: 'pointer_with_type_tag' attribute only applies to non-K&R-style functions
+x86_64-unknown-linux-gnu preferred_type :: error: 'preferred_type' attribute only applies to bit-field data members
+x86_64-unknown-linux-gnu reinitializes :: error: 'reinitializes' attribute only applies to non-static non-const member functions
+x86_64-unknown-linux-gnu reqd_work_group_size :: error: 'reqd_work_group_size' attribute only applies to functions
+x86_64-unknown-linux-gnu shared_capability :: error: 'shared_capability' attribute only applies to structs, unions, classes, and typedef
+x86_64-unknown-linux-gnu swift_async_name :: error: 'swift_async_name' attribute only applies to Objective-C methods and functions
+x86_64-unknown-linux-gnu swift_attr :: error: 'swift_attr' attribute takes one argument
+x86_64-unknown-linux-gnu swift_bridge :: error: 'swift_bridge' attribute only applies to tag types, typedefs, Objective-C interface
+x86_64-unknown-linux-gnu swift_bridged_typedef :: error: 'swift_bridged_typedef' attribute only applies to typedefs
+x86_64-unknown-linux-gnu swift_error :: error: 'swift_error' attribute only applies to functions and Objective-C methods
+x86_64-unknown-linux-gnu swift_name :: error: 'swift_name' attribute takes one argument
+x86_64-unknown-linux-gnu swift_newtype :: error: 'swift_newtype' attribute only applies to typedefs
+x86_64-unknown-linux-gnu swift_objc_members :: error: 'swift_objc_members' attribute only applies to Objective-C interfaces
+x86_64-unknown-linux-gnu swift_wrapper :: error: 'swift_wrapper' attribute only applies to typedefs
+x86_64-unknown-linux-gnu try_acquire_capability :: error: 'try_acquire_capability' attribute only applies to functions
+x86_64-unknown-linux-gnu try_acquire_shared_capability :: error: 'try_acquire_shared_capability' attribute only applies to functions
+x86_64-unknown-linux-gnu type_tag_for_datatype :: error: 'type_tag_for_datatype' attribute requires parameter 1 to be an identifier
+x86_64-unknown-linux-gnu vec_type_hint :: error: 'vec_type_hint' attribute only applies to functions
+x86_64-unknown-linux-gnu vecreturn :: error: 'vecreturn' attribute only applies to classes
+x86_64-unknown-linux-gnu warning :: error: 'warning' attribute only applies to functions
+x86_64-unknown-linux-gnu work_group_size_hint :: error: 'work_group_size_hint' attribute only applies to functions
+aarch64-linux-android30 amdgpu_flat_work_group_size :: error: 'amdgpu_flat_work_group_size' attribute only applies to kernel functions
+aarch64-linux-android30 amdgpu_max_num_work_groups :: error: 'amdgpu_max_num_work_groups' attribute only applies to kernel functions
+aarch64-linux-android30 amdgpu_num_sgpr :: error: 'amdgpu_num_sgpr' attribute only applies to kernel functions
+aarch64-linux-android30 amdgpu_num_vgpr :: error: 'amdgpu_num_vgpr' attribute only applies to kernel functions
+aarch64-linux-android30 amdgpu_waves_per_eu :: error: 'amdgpu_waves_per_eu' attribute only applies to kernel functions
+aarch64-linux-android30 argument_with_type_tag :: error: 'argument_with_type_tag' attribute only applies to non-K&R-style functions
+aarch64-linux-android30 availability :: error: 'availability' attribute takes one argument
+aarch64-linux-android30 available_only_in_default_eval_method :: error: 'available_only_in_default_eval_method' attribute only applies to typedefs
+aarch64-linux-android30 blocks :: error: 'blocks' attribute takes one argument
+aarch64-linux-android30 capability :: error: 'capability' attribute only applies to structs, unions, classes, and typedefs
+aarch64-linux-android30 carries_dependency :: error: 'carries_dependency' attribute only applies to parameters, Objective-C methods, and
+aarch64-linux-android30 cf_audited_transfer :: error: 'cf_audited_transfer' attribute only applies to functions
+aarch64-linux-android30 cf_unknown_transfer :: error: 'cf_unknown_transfer' attribute only applies to functions
+aarch64-linux-android30 error :: error: 'error' attribute only applies to functions
+aarch64-linux-android30 external_source_symbol :: error: 'external_source_symbol' attribute takes at least 1 argument
+aarch64-linux-android30 intel_reqd_sub_group_size :: error: 'intel_reqd_sub_group_size' attribute only applies to functions
+aarch64-linux-android30 ns_error_domain :: error: 'ns_error_domain' attribute only applies to enums
+aarch64-linux-android30 objc_arc_weak_reference_unavailable :: error: 'objc_arc_weak_reference_unavailable' attribute only applies to Objective-C interfa
+aarch64-linux-android30 objc_boxable :: error: 'objc_boxable' attribute only applies to structs, unions, and classes
+aarch64-linux-android30 objc_bridge :: error: 'objc_bridge' attribute only applies to structs, unions, classes, and typedefs
+aarch64-linux-android30 objc_bridge_mutable :: error: 'objc_bridge_mutable' attribute only applies to structs, unions, and classes
+aarch64-linux-android30 objc_bridge_related :: error: 'objc_bridge_related' attribute only applies to structs, unions, and classes
+aarch64-linux-android30 objc_class_stub :: error: 'objc_class_stub' attribute only applies to Objective-C interfaces
+aarch64-linux-android30 objc_designated_initializer :: error: 'objc_designated_initializer' attribute only applies to Objective-C methods
+aarch64-linux-android30 objc_exception :: error: 'objc_exception' attribute only applies to Objective-C interfaces
+aarch64-linux-android30 objc_gc :: error: 'objc_gc' attribute takes one argument
+aarch64-linux-android30 objc_method_family :: error: 'objc_method_family' attribute only applies to Objective-C methods
+aarch64-linux-android30 objc_ownership :: error: 'objc_ownership' attribute takes one argument
+aarch64-linux-android30 objc_precise_lifetime :: error: 'objc_precise_lifetime' attribute only applies to variables
+aarch64-linux-android30 objc_protocol_requires_explicit_implementation :: error: 'objc_protocol_requires_explicit_implementation' attribute only applies to Objectiv
+aarch64-linux-android30 objc_requires_property_definitions :: error: 'objc_requires_property_definitions' attribute only applies to Objective-C interfac
+aarch64-linux-android30 objc_requires_super :: error: 'objc_requires_super' attribute only applies to Objective-C methods
+aarch64-linux-android30 objc_returns_inner_pointer :: error: 'objc_returns_inner_pointer' attribute only applies to Objective-C methods and Obje
+aarch64-linux-android30 objc_root_class :: error: 'objc_root_class' attribute only applies to Objective-C interfaces
+aarch64-linux-android30 objc_runtime_name :: error: 'objc_runtime_name' attribute only applies to Objective-C interfaces and Objective-
+aarch64-linux-android30 objc_runtime_visible :: error: 'objc_runtime_visible' attribute only applies to Objective-C interfaces
+aarch64-linux-android30 objc_subclassing_restricted :: error: 'objc_subclassing_restricted' attribute only applies to Objective-C interfaces
+aarch64-linux-android30 opencl_unroll_hint :: error: 'opencl_unroll_hint' attribute cannot be applied to a declaration
+aarch64-linux-android30 pointer_with_type_tag :: error: 'pointer_with_type_tag' attribute only applies to non-K&R-style functions
+aarch64-linux-android30 preferred_type :: error: 'preferred_type' attribute only applies to bit-field data members
+aarch64-linux-android30 reinitializes :: error: 'reinitializes' attribute only applies to non-static non-const member functions
+aarch64-linux-android30 reqd_work_group_size :: error: 'reqd_work_group_size' attribute only applies to functions
+aarch64-linux-android30 shared_capability :: error: 'shared_capability' attribute only applies to structs, unions, classes, and typedef
+aarch64-linux-android30 swift_async_name :: error: 'swift_async_name' attribute only applies to Objective-C methods and functions
+aarch64-linux-android30 swift_attr :: error: 'swift_attr' attribute takes one argument
+aarch64-linux-android30 swift_bridge :: error: 'swift_bridge' attribute only applies to tag types, typedefs, Objective-C interface
+aarch64-linux-android30 swift_bridged_typedef :: error: 'swift_bridged_typedef' attribute only applies to typedefs
+aarch64-linux-android30 swift_error :: error: 'swift_error' attribute only applies to functions and Objective-C methods
+aarch64-linux-android30 swift_name :: error: 'swift_name' attribute takes one argument
+aarch64-linux-android30 swift_newtype :: error: 'swift_newtype' attribute only applies to typedefs
+aarch64-linux-android30 swift_objc_members :: error: 'swift_objc_members' attribute only applies to Objective-C interfaces
+aarch64-linux-android30 swift_wrapper :: error: 'swift_wrapper' attribute only applies to typedefs
+aarch64-linux-android30 try_acquire_capability :: error: 'try_acquire_capability' attribute only applies to functions
+aarch64-linux-android30 try_acquire_shared_capability :: error: 'try_acquire_shared_capability' attribute only applies to functions
+aarch64-linux-android30 type_tag_for_datatype :: error: 'type_tag_for_datatype' attribute requires parameter 1 to be an identifier
+aarch64-linux-android30 vec_type_hint :: error: 'vec_type_hint' attribute only applies to functions
+aarch64-linux-android30 vecreturn :: error: 'vecreturn' attribute only applies to classes
+aarch64-linux-android30 warning :: error: 'warning' attribute only applies to functions
+aarch64-linux-android30 work_group_size_hint :: error: 'work_group_size_hint' attribute only applies to functions
