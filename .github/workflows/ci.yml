@@ -19,7 +19,8 @@ concurrency:
 # development host's system (clang 19.1.7, GCC 14, libc++ 19), so a
 # verdict here is the local gate's. The container has a memory limit below
 # the runner's 16 GB so an out-of-memory kill fails a process, not the
-# runner.
+# runner. Each job's timeout is about 3x its length in run 47256850414
+# (spec/harness.md §2.1).
 defaults:
   run: { shell: bash }
 env:
@@ -36,7 +37,7 @@ jobs:
   lint:
     name: lint
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    timeout-minutes: 20
     container: &container
       image: buildpack-deps:trixie-scm
       options: --memory=14g --memory-swap=14g
@@ -51,7 +52,7 @@ jobs:
   test:
     name: test
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
+    timeout-minutes: 15
     container: *container
     steps:
       - uses: actions/checkout@v4
@@ -64,19 +65,19 @@ jobs:
   # The kiln step in N slices (`--shard K/N`, spec/harness.md §2.1). N is
   # the length of this list, THE constant to retune: every job passes
   # K/strategy.job-total, so the list and N cannot disagree and the slices
-  # always cover the whole step. bench/ci-shards.toml balances them: about
-  # 20-25 minutes each, except the slice holding migrate_survey's
-  # survey_store_key_matrix, one test of more than 82 minutes on this
-  # runner (WP-273 item 2 shortens it); the timeout is for that slice.
+  # always cover the whole step. bench/ci-shards.toml balances them. The
+  # longest is the slice of slip_digest's inert test
+  # a_rule_that_matches_nothing_changes_nothing, one test of about 18.5
+  # minutes here; the others take about 18 minutes of work each.
   kiln:
     name: kiln ${{ matrix.shard }}/${{ strategy.job-total }}
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 180
+    timeout-minutes: 70
     container: *container
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
         with: { submodules: true }
@@ -94,7 +95,7 @@ jobs:
   transform:
     name: transform
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
+    timeout-minutes: 20
     container: *container
     steps:
       - uses: actions/checkout@v4
@@ -107,7 +108,7 @@ jobs:
   release:
     name: clang-lint, release
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 45
+    timeout-minutes: 15
     container: *container
     steps:
       - uses: actions/checkout@v4

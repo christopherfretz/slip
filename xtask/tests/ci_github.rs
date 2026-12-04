@@ -94,6 +94,8 @@ fn cost_table_parse_errors() {
         "default = 1\n[split]\n\"a\" = 3\n",
         "default = 1\nother = 2\n",
         "default = 1\n[binaries]\n\"a\"\n",
+        "default = 1\nconcurrency = 0.5\n",
+        "default = 1\nconcurrency = 2\nconcurrency = 3\n",
     ] {
         assert!(CostTable::parse(bad).is_err(), "parsed: {bad:?}");
     }
@@ -158,6 +160,30 @@ fn partition_balances_by_the_table() {
     // Slice 1 starts at 50 (the fixed work): x goes to slice 2, y to 1, z to 2.
     assert_eq!(s[0], vec![Item::Binary("a::test::y".into())]);
     assert_eq!(s[1], vec![Item::Binary("a::test::x".into()), Item::Binary("a::test::z".into())]);
+    assert!((t.concurrency - 1.0).abs() < f64::EPSILON, "the default is a plain sum");
+
+    // A slice running 3 binaries side by side does 3 s of work per second:
+    // the shorts fill the other slice until its wall (load / 3) reaches the
+    // long binary's 90 s, and the rest run beside the long one at no cost
+    // (walls 90 and 86.7). A plain sum evens the loads instead (200 and
+    // 190), leaving the other slice's wall at 63 s.
+    let mut bins = vec![("a::test::long".to_owned(), 90.0)];
+    bins.extend((0..30).map(|i| (format!("a::test::s{i:02}"), 10.0)));
+    let mut body = String::new();
+    for (b, s) in &bins {
+        use std::fmt::Write as _;
+        writeln!(body, "\"{b}\" = {s}").unwrap();
+    }
+    let items: Vec<Item> = bins.iter().map(|(b, _)| Item::Binary(b.clone())).collect();
+    let long = Item::Binary("a::test::long".into());
+    let of = |c: &str| {
+        let t = table(&format!("default = 1\n{c}[binaries]\n{body}"));
+        let s = ci_shard::partition(&items, &t, "kiln", 2);
+        let k = usize::from(!s[0].contains(&long));
+        (s[k].len() - 1, s[1 - k].len())
+    };
+    assert_eq!(of(""), (11, 19));
+    assert_eq!(of("concurrency = 3\n"), (4, 26));
 }
 
 fn list_binaries(step: &str) -> Vec<String> {

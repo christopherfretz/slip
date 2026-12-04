@@ -326,9 +326,12 @@ a selection, never a filter (`xtask/src/ci_shard.rs`):
   benchmarks` line whose count matches, no name twice), or the step fails.
   A split binary that lists no test is one item, whole.
 - The items, keyed `<package>::<kind>::<target>` (and `::<test>`), are
-  placed heaviest first, ties by key, each into the slice with the least
-  load, ties to the lowest; slice 1 starts with the step's `[fixed]`
-  seconds. Every item is in exactly one slice, and the partition depends
+  placed heaviest first, ties by key, each into the slice whose expected
+  wall time with it is least, ties to the least load, then the lowest
+  slice; a slice's expected wall time is its heaviest item or its load
+  divided by the table's `concurrency`, whichever is longer (with
+  `concurrency = 1`, the least load); slice 1 starts with the step's
+  `[fixed]` seconds. Every item is in exactly one slice, and the partition depends
   only on the item list and the table, never on the host or
   `slip-ci-times.json`, so the `N` slices of one run agree.
 - Slice `K` runs its whole binaries unchanged and, per split binary with
@@ -348,7 +351,8 @@ a selection, never a filter (`xtask/src/ci_shard.rs`):
 
 The cost table `bench/ci-shards.toml` gives expected seconds on the CI
 runner: `default = <s>` (a binary it does not name, such as one added
-later), `[fixed]` (`<step> = <s>`: a step's work outside its binaries),
+later), optionally `concurrency = <n>` (at least 1, default 1: seconds of
+binary time a slice runs per second of wall time), `[fixed]` (`<step> = <s>`: a step's work outside its binaries),
 `[binaries]` (`"<key>" = <s>`), `[split]` (`"<key>" = true`) and `[tests]`
 (`"<key>::<test>" = <s>`; the other tests of a split binary share what
 their binary's seconds leave, at least 0.1 s each). Comments start with
@@ -391,8 +395,11 @@ needed job's result is `success`, so a failed, cancelled or skipped job
 fails it. Together the jobs run every step once. They run in Debian 13
 (`buildpack-deps:trixie-scm`) on `ubuntu-24.04-arm`, the development
 host's system, with `CARGO_BUILD_JOBS=4`, `RUST_TEST_THREADS=4`, the
-host's `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=0`, and a
-14 GB container memory limit. No build cache: Slip's only registry
+host's `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=0` (with debug
+info, tests that start `slip` many times ran up to ten times slower on
+the runner: `survey_store_key_matrix` more than 82 minutes, 460 s
+without), and a 14 GB container memory limit. Each job's
+`timeout-minutes` is about three times its measured length. No build cache: Slip's only registry
 dependencies are a few small crates, Kiln is a path dependency inside the
 workspace (which `Swatinem/rust-cache` never caches), and restoring
 workspace builds is unsound (a fresh checkout's modification times), so

@@ -58,6 +58,10 @@ impl std::fmt::Display for Shard {
 pub struct CostTable {
     /// Seconds of a binary the table does not name (a binary added later).
     pub default: f64,
+    /// How many seconds of work a slice does per second of wall time when
+    /// it runs binaries side by side (`concurrency = <n>`, at least 1;
+    /// default 1, a plain sum). [`partition`] uses it.
+    pub concurrency: f64,
     /// `step -> seconds` of the step's work outside its test binaries (the
     /// `kiln` step's clippy, the doc tests), which slice 1 runs.
     pub fixed: BTreeMap<String, f64>,
@@ -81,12 +85,13 @@ impl CostTable {
         Self::parse(&text).map_err(|e| format!("{COST_TABLE}: {e}"))
     }
 
-    /// Parses the table: `default = <seconds>` at top level, then the
+    /// Parses the table: `default = <seconds>` (and optionally
+    /// `concurrency = <n>`, at least 1) at top level, then the
     /// sections `[fixed]`, `[binaries]` and `[tests]` of `"<key>" =
     /// <seconds>` (a bare key in `[fixed]`), and `[split]` of `"<key>" =
     /// true`. Comments start with `#`. Anything else is an error.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let mut t = CostTable { default: -1.0, ..Self::default() };
+        let mut t = CostTable { default: -1.0, concurrency: -1.0, ..Self::default() };
         let mut section = "";
         for (i, raw) in text.lines().enumerate() {
             let line = raw.split_once('#').map_or(raw, |(code, _)| code).trim();
@@ -126,6 +131,14 @@ impl CostTable {
                     t.default = seconds()?;
                     first
                 }
+                "" if key == "concurrency" => {
+                    let first = t.concurrency < 0.0;
+                    t.concurrency = seconds()?;
+                    if t.concurrency < 1.0 {
+                        return Err(at("`concurrency` is at least 1"));
+                    }
+                    first
+                }
                 "" => return Err(at(&format!("unknown key `{key}` before any section"))),
                 "fixed" => t.fixed.insert(key, seconds()?).is_none(),
                 "binaries" => t.binaries.insert(key, seconds()?).is_none(),
@@ -143,6 +156,9 @@ impl CostTable {
         }
         if t.default < 0.0 {
             return Err("no `default = <seconds>`".into());
+        }
+        if t.concurrency < 0.0 {
+            t.concurrency = 1.0;
         }
         Ok(t)
     }
@@ -214,7 +230,11 @@ fn weights(items: &[Item], table: &CostTable) -> Vec<f64> {
 
 /// Splits `items` into `n` slices: slice 1 starts with the step's
 /// `[fixed]` seconds, then each item, heaviest first (ties by item order),
-/// goes to the slice with the least load (ties to the lowest slice). Every
+/// goes to the slice whose expected wall time with it is least (ties to the
+/// least load, then the lowest slice). A slice's expected wall time is its
+/// heaviest item or its load divided by the table's `concurrency`,
+/// whichever is longer, so one long item's slice also takes the short ones
+/// that run beside it; with `concurrency = 1` this is the least load. Every
 /// item lands in exactly one slice; each slice is sorted.
 pub fn partition(items: &[Item], table: &CostTable, step: &str, n: usize) -> Vec<Vec<Item>> {
     let n = n.max(1);
@@ -222,16 +242,22 @@ pub fn partition(items: &[Item], table: &CostTable, step: &str, n: usize) -> Vec
     let mut order: Vec<usize> = (0..items.len()).collect();
     order.sort_by(|&a, &b| w[b].total_cmp(&w[a]).then_with(|| items[a].cmp(&items[b])));
     let mut load = vec![0.0f64; n];
+    let mut top = vec![0.0f64; n];
     load[0] = table.fixed.get(step).copied().unwrap_or(0.0);
+    let wall = |s: usize, load: &[f64], top: &[f64], w: f64| {
+        top[s].max(w).max((load[s] + w) / table.concurrency)
+    };
     let mut slices: Vec<Vec<Item>> = vec![Vec::new(); n];
     for i in order {
         let mut best = 0;
         for s in 1..n {
-            if load[s] < load[best] {
+            let (a, b) = (wall(s, &load, &top, w[i]), wall(best, &load, &top, w[i]));
+            if a.total_cmp(&b).then(load[s].total_cmp(&load[best])).is_lt() {
                 best = s;
             }
         }
         load[best] += w[i];
+        top[best] = top[best].max(w[i]);
         slices[best].push(items[i].clone());
     }
     for s in &mut slices {
