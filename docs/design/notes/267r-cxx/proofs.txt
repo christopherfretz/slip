@@ -1,0 +1,40 @@
+wa2a_ttp_in_typedef_qualifier        pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    wa2a_ttp_in_typedef_qualifier.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X::Z<int>, Base::X::Z<int>)': binds Base::X::Z
+wa2a_ttp_in_alias_argument           pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    wa2a_ttp_in_alias_argument.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X::Z<int>, Base::X::Z<int>)': binds Base::X::Z
+wa2a_ttp_in_expression_root          pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    wa2a_ttp_in_expression_root.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X::Z<int>, Base::X::Z<int>)': binds Base::X::Z
+wa2a_ttp_in_bound                    pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    wa2a_ttp_in_bound.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X::Z<int>, Base::X::Z<int>)': binds Base::X::Z
+wa2b_bound_sizeof_type               pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    wa2b_bound_sizeof_type.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+wa2b_bound_in_type_root              pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    wa2b_bound_in_type_root.cpp:20:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+wa2b_bound_qualifier_argument        pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    wa2b_bound_qualifier_argument.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+wa2b_bound_variable_template         pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    wa2b_bound_variable_template.cpp:20:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+wa2b_bound_value_binding             pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    wa2b_bound_value_binding.cpp:19:16: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
+mf2_second_name_differs              pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    mf2_second_name_differs.cpp:20:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+n8_alias_underlying                  pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    n8_alias_underlying.cpp:20:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+n8_member_typedef_underlying         pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    n8_member_typedef_underlying.cpp:20:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+r_head_nttp_type                     pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    r_head_nttp_type.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+r_head_nttp_type_value               pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    r_head_nttp_type_value.cpp:19:16: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
+r_ttp_default_in_qualifier           pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    r_ttp_default_in_qualifier.cpp:20:16: error: static assertion failed due to requirement '!__is_same(Base::X::Z<int>, Base::X::Z<int>)': binds Base::X::Z
+r_bound_in_function_type             pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    r_bound_in_function_type.cpp:19:16: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
+r_noexcept_operand                   pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    r_noexcept_operand.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+r_designator                         pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    r_designator.cpp:20:16: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
+r_alignof_in_bound                   pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    r_alignof_in_bound.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+r_empty_expansion_not_reached        pre=True post=True -> COMPILES
+20 cases, 0 not proved

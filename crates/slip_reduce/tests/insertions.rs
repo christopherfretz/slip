@@ -158,6 +158,7 @@ fn make_shard(
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
+        made_by: None,
     };
     shard.validate().unwrap();
     (obs, shard.to_bytes())

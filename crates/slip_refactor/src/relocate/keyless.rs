@@ -611,7 +611,9 @@ pub(super) fn macro_using_ties(
         }
         let owned_macro = ast.decl_extents.rows_of(d).any(|ext| {
             (ext.full.lo.is_macro() || ext.full.hi.is_macro())
-                && file_cache.loc_file(sm, ext.full.lo).is_some_and(|(_, c)| c == FileClass::Owned)
+                && file_cache
+                    .expansion_file(sm, ext.full.lo)
+                    .is_some_and(|(_, c)| c == FileClass::Owned)
         });
         if !owned_macro {
             continue;
