@@ -1129,3 +1129,5 @@ fn the_workflow_builds_xtask_with_the_gates_settings() {
         assert_eq!(yml.matches(&format!("{k}:")).count(), 1, "{k} is set more than once");
     }
 }
+
+include!("zz_review275r2_github.rs");
