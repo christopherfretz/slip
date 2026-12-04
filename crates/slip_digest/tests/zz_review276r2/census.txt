@@ -1,0 +1,76 @@
+== EnableIf-FunctionLike.cpp 
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=1 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== EnableIf-FunctionLike.cpp -DB
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=1 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== EnableIf-Nested.cpp 
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=1 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== EnableIf-Nested.cpp -DB
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=1 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== EnableIf-ObjectLike.cpp 
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=1 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== EnableIf-ObjectLike.cpp -DB
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=1 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== EnableIf-PartialQualifier.cpp 
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=1 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== EnableIf-PartialQualifier.cpp -DB
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=1 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== EnableIf-WholeType.cpp 
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=1 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== EnableIf-WholeType.cpp -DB
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=1 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== TwoNttps-FunctionLike.cpp 
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=type:1 reach_short_roles=-
+== TwoNttps-FunctionLike.cpp -DB
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=type:1 reach_short_roles=-
+== TwoNttps-Nested.cpp 
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=type:1 reach_short_roles=-
+== TwoNttps-Nested.cpp -DB
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=type:1 reach_short_roles=-
+== TwoNttps-ObjectLike.cpp 
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=type:1 reach_short_roles=-
+== TwoNttps-ObjectLike.cpp -DB
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=type:1 reach_short_roles=-
+== TwoNttps-PartialQualifier.cpp 
+census kind=partial complete=1 no_account=0 unaccounted=0 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== TwoNttps-PartialQualifier.cpp -DB
+census kind=partial complete=1 no_account=0 unaccounted=0 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== TwoNttps-WholeType.cpp 
+census kind=partial complete=0 no_account=0 unaccounted=4 foreign=0 expanded=0 not_reached=0 misses=2 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=type:2 reach_short_roles=-
+== TwoNttps-WholeType.cpp -DB
+census kind=partial complete=0 no_account=0 unaccounted=4 foreign=0 expanded=0 not_reached=0 misses=2 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=type:2 reach_short_roles=-
+== Class-FunctionLike.cpp 
+census kind=partial complete=1 no_account=0 unaccounted=0 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== Class-FunctionLike.cpp -DB
+census kind=partial complete=1 no_account=0 unaccounted=0 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== Class-Nested.cpp 
+census kind=partial complete=1 no_account=0 unaccounted=0 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== Class-Nested.cpp -DB
+census kind=partial complete=1 no_account=0 unaccounted=0 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== Class-ObjectLike.cpp 
+census kind=partial complete=1 no_account=0 unaccounted=0 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== Class-ObjectLike.cpp -DB
+census kind=partial complete=1 no_account=0 unaccounted=0 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== Class-PartialQualifier.cpp 
+census kind=partial complete=1 no_account=0 unaccounted=0 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== Class-PartialQualifier.cpp -DB
+census kind=partial complete=1 no_account=0 unaccounted=0 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== Class-WholeType.cpp 
+census kind=partial complete=0 no_account=0 unaccounted=2 foreign=0 expanded=0 not_reached=0 misses=1 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=type:1 reach_short_roles=-
+== Class-WholeType.cpp -DB
+census kind=partial complete=0 no_account=0 unaccounted=2 foreign=0 expanded=0 not_reached=0 misses=1 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=type:1 reach_short_roles=-
+== r1_enable_if_mx.cpp 
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=1 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== r1_enable_if_mx.cpp -DB
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=1 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== r1_two_nttps_mx.cpp 
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=type:1 reach_short_roles=-
+== r1_two_nttps_mx.cpp -DB
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=type:1 reach_short_roles=-
+== min_ei.cpp
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=1 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== min_ei_noalias.cpp
+census kind=partial complete=1 no_account=0 unaccounted=0 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== min_two.cpp
+census kind=partial complete=1 no_account=0 unaccounted=0 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
+== min_two_mx.cpp
+census kind=partial complete=0 no_account=0 unaccounted=1 foreign=0 expanded=0 not_reached=0 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=type:1 reach_short_roles=-
