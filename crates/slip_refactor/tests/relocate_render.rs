@@ -919,6 +919,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
     }
     let cc = compiler();
     let mut clang_ok = true;
+    let mut pre_ok = true;
     let mut diags = String::new();
     for (main, args) in &fx.observers {
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -926,7 +927,14 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         if !ok {
             clang_ok = false;
             diags.push_str(&diag);
+            // A pre image clang 19 rejects too (a C++26 form Kiln reads, such as a
+            // `consteval` block) says nothing of the engine: listed, not judged.
+            pre_ok &= clang(&cc, &pre_dir, main, &words).0;
         }
+    }
+    if !pre_ok {
+        oracle_record(tag, &format!("{label}pre image rejected by clang 19: not judged"));
+        return Some(EngineRun { dir, accepted: true, refusals, clang_ok, verified: None });
     }
     let verified = verify_target().then(|| {
         let kept = stayer_unit_ids(&done.out.stay_set, root, &pre_dir);
