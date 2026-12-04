@@ -5707,3 +5707,7 @@ fn rq_k3_anonymous_union_member_has_no_route() {
     assert_eq!((plain.class, plain.proposal_text.as_str()), (RowClass::L, "keep"), "{rows}");
     assert!(s.claims().iter().all(|c| c.text != "legacy::au" && c.text != "au"), "{rows}");
 }
+
+// Review-249 probes (zz, local only).
+#[path = "zz_review-249/requalify.rs"]
+mod zz_review_249;
