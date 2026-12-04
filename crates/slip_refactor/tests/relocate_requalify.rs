@@ -5128,19 +5128,29 @@ fn rq_found_side_definition_in_enclosing_opening() {
 /// 253r3 §5 (proof `p5`): `int f();` at block scope in a moving `g`, with
 /// `legacy::f` staying. **The fold holds this fixture**: the block-scope
 /// redeclaration ties `g` to `legacy::f` (`slip_reduce` fold, the friend-first
-/// and block-scope tie), so `g` stays and everything is `S`: `f` (class L,
-/// found in a local scope) and `legacy::g` keep, which is right (clang 19:
-/// `legacy::f()` 1). The θ rule for a block-scope redeclaration (its `prev`'s
-/// side, `S`, so `need(S)` from a mover dies) is carried by the hand world of
-/// `rows::tests::rq_found_side_chain_rule`.
+/// and block-scope tie), so `g` stays. The redeclaration (class D, recorded
+/// since Kiln WP-4215), local call (class L), and `legacy::g` all keep
+/// (clang 19: `legacy::f()` 1). The θ rule for a block-scope redeclaration
+/// (its `prev`'s side, `S`, so `need(S)` from a mover dies) is carried by the
+/// hand world of `rows::tests::rq_found_side_chain_rule`.
 #[test]
 fn rq_found_side_block_scope_redeclaration() {
     let p5 = "namespace legacy { inline int f() { return 1; } }\nnamespace legacy { inline int g() { int f(); return f(); } }\nint main() { return legacy::g(); }\n";
     let s = one("rq-p5", &[("a.cpp", p5)], None, "stay legacy::f\n");
     let d = dump(&s);
     assert_eq!(got(&s, 3, "legacy::g"), "keep", "the fold holds g with legacy::f: {d}");
-    assert_eq!(got(&s, 2, "f"), "keep", "{d}");
-    assert_eq!(s.row(2, "f").class, RowClass::L, "{d}");
+    let mut rows: Vec<_> = s
+        .rows
+        .iter()
+        .filter(|r| r.line == 2 && r.text == "f")
+        .map(|r| (r.role, r.class, r.proposal_text.as_str(), r.unseen))
+        .collect();
+    rows.sort_unstable_by_key(|r| r.0);
+    assert_eq!(
+        rows,
+        [("expr", RowClass::L, "keep", None), ("redecl", RowClass::D, "keep", None)],
+        "{d}"
+    );
 }
 
 /// 253r3 §5 (proof `p7`): a template and a class defined at file scope as
