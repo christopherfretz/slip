@@ -1248,7 +1248,7 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
 cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
         [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
         [--only <substring>]… [--max-rounds <n>] [-j <n>]
-        [--slip <path>] [--keep]
+        [--slip <path>] [--verify-timeout <seconds>] [--keep]
 cargo xtask corpus migrate-plot <corpus>
 ```
 
@@ -1298,9 +1298,10 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     passes the exact edited observer IDs via the harness-only
     `--harness-selection <file>` (one hex ID per line). Acceptance requires
     the matching report selection and count, a positive state, and no
-    applicable per-observer or run-wide failure. Both subprocesses have a
-    15-minute deadline. For `slip verify`, exit outside 0, 1 or 4, signal,
-    timeout, or failure to read the report fails the run. A readable report
+    applicable per-observer or run-wide failure. `--verify-timeout <seconds>`
+    sets the deadline for each of `slip parse` and `slip verify`, with a
+    default of 900 seconds (15 minutes). For `slip verify`, exit outside 0, 1
+    or 4, signal, timeout, or failure to read the report fails the run. A readable report
     whose contents fail to establish a consistent verdict gives
     `indeterminate:verify_report`.
 - **Mutually exclusive outcomes.** Every selected TU receives **exactly one**
@@ -1309,9 +1310,10 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     completed;
   - `refused`: planning failed, refused, or withheld edits, or a judge
     rejected an image whose plan had a known gap such as an unemitted
-    requalification proposal. An edited unit with a failed or missing final
-    map is `refused:map_incomplete` even when both judges accept. `wrong`
-    still takes precedence;
+    requalification proposal. A unit with a failed or missing final map is
+    `refused:map_incomplete` even when both judges accept. `wrong` still
+    takes precedence. A unit held unedited by a pin that resolved a prior
+    refusal reports that refusal;
   - `verify_rejected`: `clang` accepts and `verify` rejects (with verify's
     cause);
   - `clang_rejected`: `verify` did not accept and `clang` rejects an image
@@ -1328,7 +1330,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   round's complete map passed basis verification. `rq_unemitted` identifies
   a requalification proposal with no claim writer output. `final_map_failed`
   and `final_refusal_reasons` describe the last planning round for an
-  observer. For edited units, refusal attribution uses that round's reasons;
+  observer. The final reasons must appear in the cumulative `refusal_reasons`,
+  with at least one final reason when `final_map_failed` is true. For edited
+  units, refusal attribution uses the last round's reasons;
   earlier reasons remain available in the per-round evidence. The summary
   must include and type every required field, with each selected observer
   appearing exactly once. An OWN-G2 `unlisted_declaring_file` error exits 2

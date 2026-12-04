@@ -20,7 +20,8 @@ commands:
                                                a rename over a corpus, checked (§6.5)
   corpus migrate <corpus> --from <ns> --to <ns> [--owned <path>]… [--readonly <path>]…
          [--rebuilt <path>]… [--only <substring>]… [--max-rounds <n>] [-j <n>]
-         [--slip <path>] [--keep]              end-to-end namespace migration on a corpus (§6.6)
+         [--slip <path>] [--verify-timeout <seconds>] [--keep]
+                                               end-to-end namespace migration on a corpus (§6.6)
   corpus migrate-plot <corpus>                 render migration convergence history (§6.6)
   jobserver status|refill [--fifo <p>] [--jobs <n>]
                                                the jobserver pool (§5); refill only

@@ -56,7 +56,7 @@ usage: cargo xtask corpus list
                [--format text|json] [-j <n>] [--slip <path>]
        cargo xtask corpus migrate <name> --from <ns> --to <ns> [--owned <path>]…
                [--readonly <path>]… [--rebuilt <path>]… [--only <substring>]…
-               [--max-rounds <n>] [-j <n>] [--slip <path>] [--keep]
+               [--max-rounds <n>] [-j <n>] [--slip <path>] [--verify-timeout <seconds>] [--keep]
        cargo xtask corpus migrate-plot <name>";
 
 /// What a missing tool's message tells the user to run.

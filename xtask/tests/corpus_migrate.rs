@@ -522,6 +522,9 @@ case "$cmd" in
     exit 0
     ;;
   parse)
+    if [ -f "$STAGE/parse-delay" ]; then
+      sleep "$(cat "$STAGE/parse-delay")"
+    fi
     store=""
     while [ $# -gt 0 ]; do
       case "$1" in
@@ -532,10 +535,16 @@ case "$cmd" in
     mkdir -p "$store"
     cp -R "$STAGE/store/." "$store/"
     echo "plan {plan_id}"
+    if [ -f "$STAGE/parse-run-record" ]; then
+      echo "run $STAGE/parse-run-record"
+    fi
     exit 0
     ;;
   verify)
     test "${{SLIP_HARNESS:-}}" = 1
+    if [ -f "$STAGE/verify-delay" ]; then
+      sleep "$(cat "$STAGE/verify-delay")"
+    fi
     report=""
     selected=""
     while [ $# -gt 0 ]; do
@@ -1226,6 +1235,7 @@ fn llvm_defaults_and_parse_args_validation() {
     let (corpus, opts) = parse_args(&strs(&["llvm", "--from", "llvm", "--to", "acme"])).unwrap();
     assert_eq!(corpus, "llvm");
     assert_eq!(opts.max_rounds, DEFAULT_MAX_ROUNDS);
+    assert_eq!(opts.verify_timeout.as_secs(), 900);
     assert_eq!(opts.only, ["llvm/lib/Support/"]);
     let (_, explicit) =
         parse_args(&strs(&["llvm", "--from", "llvm", "--to", "acme", "--only", "llvm/lib/IR/"]))
@@ -1242,6 +1252,20 @@ fn llvm_defaults_and_parse_args_validation() {
     assert!(parse_args(&strs(&["llvm", "--from", "llvm", "--to", "llvm"])).is_err());
     assert!(parse_args(&strs(&["llvm", "--from", "a", "--to", "b", "--max-rounds", "0"])).is_err());
     assert!(parse_args(&strs(&["llvm", "--from", "a", "--to", "b", "--write"])).is_err());
+}
+
+#[test]
+fn verify_timeout_argument_requires_a_positive_second_count() {
+    let prefix = strs(&["mini", "--from", "a", "--to", "b", "--verify-timeout"]);
+    let explicit = [prefix.clone(), strs(&["60"])].concat();
+    assert_eq!(parse_args(&explicit).unwrap().1.verify_timeout.as_secs(), 60);
+    assert!(parse_args(&prefix).unwrap_err().contains("needs a value"));
+    for arg in ["0", "-1", "1.5", "4294967296"] {
+        let with_value = [prefix.clone(), strs(&[arg])].concat();
+        assert!(parse_args(&with_value).unwrap_err().contains("positive"), "value {arg}");
+    }
+    let duplicate = [explicit, strs(&["--verify-timeout", "3"])].concat();
+    assert!(parse_args(&duplicate).unwrap_err().contains("given twice"));
 }
 
 #[test]
@@ -1406,6 +1430,27 @@ fn verify_requires_positive_evidence_for_the_edited_set() {
             (UnitOutcome::Indeterminate, Some("verify_report".to_owned())),
             "accepted report {report:?}",
         );
+    }
+}
+
+#[test]
+fn verify_acceptance_ids_must_be_unique_members_of_the_edited_set() {
+    let a = summary_unit("a");
+    let b = summary_unit("b");
+    let edited = [&a, &b];
+    let mut report = verify_report(&["a", "b"], 2, 2, "verified", false, vec![]);
+    let accepted = migrate::parse_verify_verdicts(&report, &edited).unwrap();
+    assert_eq!(
+        accepted,
+        BTreeMap::from([
+            ("a".into(), VerifyVerdict::Accepted),
+            ("b".into(), VerifyVerdict::Accepted)
+        ])
+    );
+    for ids in [["a", "a"], ["a", "unselected"]] {
+        *edit_field(&mut report, "accepting_observers") =
+            Value::Array(ids.map(|id| Value::Str(id.to_owned())).to_vec());
+        assert!(migrate::parse_verify_verdicts(&report, &edited).is_none(), "IDs {ids:?}");
     }
 }
 
@@ -1637,8 +1682,9 @@ fn fold_errors_record_blocked_observers_except_unlisted_files() {
     let Value::Array(units) = edit_field(&mut summary, "units") else { unreachable!() };
     for unit in units {
         *edit_field(unit, "edited") = Value::Bool(false);
-        *edit_field(unit, "refusal_reasons") =
-            Value::Array(vec![Value::Str("to_not_namespace".into())]);
+        let reasons = Value::Array(vec![Value::Str("to_not_namespace".into())]);
+        *edit_field(unit, "refusal_reasons") = reasons.clone();
+        *edit_field(unit, "final_refusal_reasons") = reasons;
     }
     write_json(&path, &summary);
     fs::write(fx.stage.join("migrate-exit"), "1").unwrap();
@@ -1735,6 +1781,46 @@ fn malformed_migration_summary_cannot_default_to_evidence() {
     }
     write_json(&path, &original);
     assert!(run_fixture(&fx, &fx.env()).unwrap());
+}
+
+#[test]
+fn final_map_failure_requires_a_final_reason() {
+    let fx = MigrateFixture::new(false);
+    let path = fx.stage.join("summary.json");
+    let original = read_json(&path);
+    for (file, history) in [("unchanged_tu.cpp", &[][..]), ("ok_tu.cpp", &["map_missing"][..])] {
+        let mut summary = original.clone();
+        let unit = edit_summary_unit(&mut summary, file);
+        *edit_field(unit, "final_map_failed") = Value::Bool(true);
+        *edit_field(unit, "refusal_reasons") =
+            Value::Array(history.iter().map(|reason| Value::Str((*reason).to_owned())).collect());
+        write_json(&path, &summary);
+        assert!(matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg))
+            if msg.contains("`final_map_failed` with empty `final_refusal_reasons`")));
+        assert_error_point(&fx);
+    }
+}
+
+#[test]
+fn final_refusals_must_appear_in_cumulative_reasons() {
+    let fx = MigrateFixture::new(false);
+    let path = fx.stage.join("summary.json");
+    let original = read_json(&path);
+    for (file, map_failed) in [("unchanged_tu.cpp", false), ("ok_tu.cpp", true)] {
+        let mut summary = original.clone();
+        let unit = edit_summary_unit(&mut summary, file);
+        *edit_field(unit, "final_map_failed") = Value::Bool(map_failed);
+        *edit_field(unit, "final_refusal_reasons") =
+            Value::Array(vec![Value::Str("unplanned_refusal".into())]);
+        if map_failed {
+            *edit_field(unit, "refusal_reasons") =
+                Value::Array(vec![Value::Str("stay_not_honoured".into())]);
+        }
+        write_json(&path, &summary);
+        assert!(matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg))
+            if msg.contains("`final_refusal_reasons` outside `refusal_reasons`")));
+        assert_error_point(&fx);
+    }
 }
 
 fn assert_verify_agreement_rejection(reason: &str) {
@@ -1913,6 +1999,73 @@ fn verify_child_has_a_bounded_wait() {
 }
 
 #[test]
+fn verify_timeout_bounds_both_judge_subprocesses() {
+    let fx = MigrateFixture::new(false);
+    let mut args = fixture_args(&fx, "1");
+    args.extend(strs(&["--verify-timeout", "1"]));
+    for phase in ["parse", "verify"] {
+        let delay = fx.stage.join(format!("{phase}-delay"));
+        fs::write(&delay, "3").unwrap();
+        let result = migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new());
+        assert!(
+            matches!(result, Err(Failure::Error(ref msg))
+            if msg.contains(&format!("slip {phase} timed out after 1s"))),
+            "{result:?}"
+        );
+        assert_error_point(&fx);
+        fs::remove_file(delay).unwrap();
+    }
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).unwrap());
+}
+
+#[test]
+fn unedited_final_map_failure_is_refused_as_incomplete() {
+    let evidence = UnitEvidence {
+        edited: false,
+        final_map_failed: true,
+        round0_status: "ok",
+        refusal_reasons: &[],
+        clang: None,
+        verify: None,
+    };
+    assert_eq!(classify_unit(&evidence), (UnitOutcome::Refused, Some("map_incomplete".into())));
+
+    let fx = MigrateFixture::new(false);
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    let file = "unchanged_tu.cpp";
+    let unit = edit_summary_unit(&mut summary, file);
+    let map_reason = Value::Str("map_missing".into());
+    *edit_field(unit, "final_map_failed") = Value::Bool(true);
+    *edit_field(unit, "refusal_reasons") =
+        Value::Array(vec![Value::Str("stay_not_honoured".into()), map_reason.clone()]);
+    *edit_field(unit, "final_refusal_reasons") = Value::Array(vec![map_reason]);
+    write_json(&path, &summary);
+    assert!(run_fixture(&fx, &fx.env()).unwrap());
+    let result = fixture_result(&fx);
+    let row = row_named(&result, "main", file);
+    assert_eq!(get_field(row, "outcome").and_then(Value::as_str), Some("refused"));
+    assert_eq!(get_field(row, "cause").and_then(Value::as_str), Some("map_incomplete"));
+}
+
+#[test]
+fn unedited_pin_preserves_the_resolved_refusal_cause() {
+    let fx = MigrateFixture::new(false);
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    let pinned = edit_summary_unit(&mut summary, "refused_tu.cpp");
+    *edit_field(pinned, "final_refusal_reasons") = Value::Array(Vec::new());
+    write_json(&path, &summary);
+    assert!(run_fixture(&fx, &fx.env()).unwrap());
+    let result = fixture_result(&fx);
+    let held = row_named(&result, "main", "refused_tu.cpp");
+    assert_eq!(get_field(held, "outcome").and_then(Value::as_str), Some("refused"));
+    assert_eq!(get_field(held, "cause").and_then(Value::as_str), Some("stay_not_honoured"));
+    let untouched = row_named(&result, "main", "unchanged_tu.cpp");
+    assert_eq!(get_field(untouched, "outcome").and_then(Value::as_str), Some("unchanged"));
+}
+
+#[test]
 fn edited_final_map_failures_refuse_even_with_two_accepting_judges() {
     for planted_wrong in [false, true] {
         let fx = MigrateFixture::new(planted_wrong);
@@ -2051,6 +2204,13 @@ int main(void) {
         jobs,
     };
     fs::write(fx.stage.join("verify-run-record"), run.to_bytes()).unwrap();
+    let parse_path = fx.stage.join("parse-run-record");
+    let mut parse_run = run.clone();
+    parse_run.run.phase = Phase::Map;
+    parse_run.run.round = 0;
+    parse_run.jobs[0].peak_rss = 80 * MIB;
+    parse_run.run.peak_rss_sum = 94 * MIB;
+    fs::write(&parse_path, parse_run.to_bytes()).unwrap();
     let child = Command::new(env!("CARGO_BIN_EXE_xtask"))
         .args(["corpus", "migrate"])
         .args(fixture_args(&fx, "2"))
@@ -2076,8 +2236,20 @@ int main(void) {
     assert_eq!(peaks("plan"), (24 * MIB, 40 * MIB));
     assert_eq!(peaks("apply"), (0, 0));
     assert_eq!(peaks("coordinator"), (32 * MIB, 32 * MIB));
-    assert_eq!(peaks("verify"), (64 * MIB, 100 * MIB));
+    // The largest individual peak is from parse, and the largest sum is from verify.
+    assert_eq!(peaks("verify"), (80 * MIB, 100 * MIB));
     let (max, sum) = peaks("clang");
     assert!(max >= 16 * MIB, "clang maximum was {max}");
     assert!(sum >= 32 * MIB && sum > max, "clang sum {sum}, maximum {max}");
+
+    // A worker high-water mark can exceed the sampled sum between samples.
+    parse_run.jobs[0].peak_rss = 192 * MIB;
+    parse_run.run.peak_rss_sum = 96 * MIB;
+    fs::write(&parse_path, parse_run.to_bytes()).unwrap();
+    write_toolchain_json(&fx.stage, &fx.clangxx);
+    assert!(run_fixture(&fx, &fx.env()).unwrap());
+    let result = fixture_result(&fx);
+    let verify = get_field(get_field(&result, "phases").unwrap(), "verify").unwrap();
+    assert_eq!(get_u64(verify, "peak_rss_max"), Some(192 * MIB));
+    assert_eq!(get_u64(verify, "peak_rss_sum"), Some(192 * MIB));
 }

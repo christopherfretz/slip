@@ -7,7 +7,8 @@
 //! ```text
 //! cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
 //!         [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
-//!         [--only <substring>]… [--max-rounds <n>] [-j <n>] [--slip <path>] [--keep]
+//!         [--only <substring>]… [--max-rounds <n>] [-j <n>]
+//!         [--slip <path>] [--verify-timeout <seconds>] [--keep]
 //! ```
 //!
 //! Strictly read-only on the corpus source tree (`src/`). Zero string
@@ -43,7 +44,7 @@ pub const USAGE: &str = "\
 usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--only <substring>]… [--max-rounds <n>] [-j <n>]
-               [--slip <path>] [--keep]";
+               [--slip <path>] [--verify-timeout <seconds>] [--keep]";
 
 /// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1).
 pub const DEFAULT_MAX_ROUNDS: u64 = 4;
@@ -58,7 +59,7 @@ pub const LLVM_DEFAULT_READONLY: [&str; 0] = [];
 
 /// Bound on one `clang -fsyntax-only` invocation, matching §6.5 check 4.
 const CLANG_TIMEOUT: Duration = Duration::from_mins(2);
-const VERIFY_TIMEOUT: Duration = Duration::from_mins(15);
+const DEFAULT_VERIFY_TIMEOUT: Duration = Duration::from_mins(15);
 
 /// Maximum top causes recorded in each history JSONL line.
 const TOP_CAUSES_LIMIT: usize = 10;
@@ -75,6 +76,7 @@ pub struct Options {
     pub max_rounds: u64,
     pub jobs: Option<usize>,
     pub slip: Option<PathBuf>,
+    pub verify_timeout: Duration,
     pub keep: bool,
 }
 
@@ -183,6 +185,15 @@ pub struct UnitEvidence<'a> {
 /// Classifies one selected TU into **exactly one** of the seven mutually
 /// exclusive outcomes (`spec/harness.md` §6.6).
 pub fn classify_unit(ev: &UnitEvidence<'_>) -> (UnitOutcome, Option<String>) {
+    if ev.edited
+        && let (Some(ClangVerdict::Rejected { detail }), Some(VerifyVerdict::Accepted)) =
+            (ev.clang, ev.verify)
+    {
+        return (UnitOutcome::Wrong, Some(clang_detail(detail)));
+    }
+    if ev.final_map_failed {
+        return (UnitOutcome::Refused, Some("map_incomplete".to_owned()));
+    }
     if !ev.edited {
         if let Some(reason) = ev.refusal_reasons.first() {
             return (UnitOutcome::Refused, Some(reason.clone()));
@@ -194,10 +205,6 @@ pub fn classify_unit(ev: &UnitEvidence<'_>) -> (UnitOutcome, Option<String>) {
     }
 
     match (ev.clang, ev.verify) {
-        (Some(ClangVerdict::Rejected { detail }), Some(VerifyVerdict::Accepted)) => {
-            (UnitOutcome::Wrong, Some(clang_detail(detail)))
-        }
-        (_, _) if ev.final_map_failed => (UnitOutcome::Refused, Some("map_incomplete".to_owned())),
         (_, None) => (UnitOutcome::Indeterminate, Some("verify_report".to_owned())),
         (Some(ClangVerdict::Accepted), Some(VerifyVerdict::Accepted)) => {
             (UnitOutcome::Verified, None)
@@ -270,6 +277,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut max_rounds: Option<u64> = None;
     let mut jobs: Option<usize> = None;
     let mut slip: Option<PathBuf> = None;
+    let mut verify_timeout: Option<Duration> = None;
     let mut keep = false;
 
     let mut it = rest.iter();
@@ -302,8 +310,18 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
                 jobs = Some(n);
             }
             "--slip" if slip.is_none() => slip = Some(PathBuf::from(value()?)),
+            "--verify-timeout" if verify_timeout.is_none() => {
+                let v = value()?;
+                let n = v
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|n| *n > 0 && v.bytes().all(|b| b.is_ascii_digit()))
+                    .ok_or_else(|| format!("{arg}: `{v}` is not a positive 32-bit second count"))?;
+                verify_timeout = Some(Duration::from_secs(u64::from(n)));
+            }
             "--keep" if !keep => keep = true,
-            "--from" | "--to" | "--max-rounds" | "-j" | "--slip" | "--keep" => {
+            "--from" | "--to" | "--max-rounds" | "-j" | "--slip" | "--verify-timeout"
+            | "--keep" => {
                 return Err(twice());
             }
             other => return Err(format!("unknown argument `{other}`")),
@@ -336,6 +354,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             max_rounds: max_rounds.unwrap_or(DEFAULT_MAX_ROUNDS),
             jobs,
             slip,
+            verify_timeout: verify_timeout.unwrap_or(DEFAULT_VERIFY_TIMEOUT),
             keep,
         },
     ))
@@ -835,7 +854,7 @@ fn execute_run(
         }
         let mut parse_cmd = Command::new(slip);
         parse_cmd.args(&parse_args);
-        let p_out = run_verify_child(parse_cmd, "parse", VERIFY_TIMEOUT)?;
+        let p_out = run_verify_child(parse_cmd, "parse", opts.verify_timeout)?;
         if !matches!(p_out.status.code(), Some(0 | 4)) {
             let stderr = String::from_utf8_lossy(&p_out.stderr);
             return Err(format!("`slip parse` failed ({}): {}", p_out.status, stderr.trim()).into());
@@ -883,7 +902,7 @@ fn execute_run(
         }
         let mut verify_cmd = Command::new(slip);
         verify_cmd.args(&v_args).env("SLIP_HARNESS", "1");
-        let v_out = run_verify_child(verify_cmd, "verify", VERIFY_TIMEOUT)?;
+        let v_out = run_verify_child(verify_cmd, "verify", opts.verify_timeout)?;
         if !matches!(v_out.status.code(), Some(0 | 1 | 4)) {
             let stderr = String::from_utf8_lossy(&v_out.stderr);
             return Err(
@@ -1618,14 +1637,28 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
             "survey_digest_indeterminate",
             "an object of non-negative counts",
         )?;
+        let observer = summary_string(unit, "observer")?.to_owned();
+        let final_map_failed = summary_bool(unit, "final_map_failed")?;
+        let refusal_reasons = summary_strings(unit, "refusal_reasons")?;
+        let final_refusal_reasons = summary_strings(unit, "final_refusal_reasons")?;
+        if final_map_failed && final_refusal_reasons.is_empty() {
+            return Err(format!(
+                "migration summary observer {observer} has `final_map_failed` with empty `final_refusal_reasons`"
+            ));
+        }
+        if final_refusal_reasons.iter().any(|reason| !refusal_reasons.contains(reason)) {
+            return Err(format!(
+                "migration summary observer {observer} has `final_refusal_reasons` outside `refusal_reasons`"
+            ));
+        }
         units.push(SummaryUnit {
-            observer: summary_string(unit, "observer")?.to_owned(),
+            observer,
             main_path: summary_string(unit, "main_path")?.to_owned(),
             round0_status: summary_string(unit, "round0_status")?.to_owned(),
             edited: summary_bool(unit, "edited")?,
-            final_map_failed: summary_bool(unit, "final_map_failed")?,
-            refusal_reasons: summary_strings(unit, "refusal_reasons")?,
-            final_refusal_reasons: summary_strings(unit, "final_refusal_reasons")?,
+            final_map_failed,
+            refusal_reasons,
+            final_refusal_reasons,
             round_evidence: summary_records(unit, "round_evidence")?,
             survey_digest_indeterminate: digest_counts.clone(),
         });
