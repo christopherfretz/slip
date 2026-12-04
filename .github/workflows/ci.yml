@@ -64,16 +64,19 @@ jobs:
   # The kiln step in N slices (`--shard K/N`, spec/harness.md §2.1). N is
   # the length of this list, THE constant to retune: every job passes
   # K/strategy.job-total, so the list and N cannot disagree and the slices
-  # always cover the whole step. bench/ci-shards.toml balances them.
+  # always cover the whole step. bench/ci-shards.toml balances them: about
+  # 20-25 minutes each, except the slice holding migrate_survey's
+  # survey_store_key_matrix, one test of more than 82 minutes on this
+  # runner (WP-273 item 2 shortens it); the timeout is for that slice.
   kiln:
     name: kiln ${{ matrix.shard }}/${{ strategy.job-total }}
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
+    timeout-minutes: 180
     container: *container
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
         with: { submodules: true }

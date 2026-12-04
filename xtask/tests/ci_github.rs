@@ -298,6 +298,25 @@ fn selections_run_each_binary_and_each_test_once() {
     assert!(ci_shard::select_with(specs, Shard { k: 1, n: 2 }, "kiln", &t, &fail).is_err());
 }
 
+/// A slice starts its heaviest binary first (by the table; a part weighs
+/// its tests), so a fresh runner without recorded times does not start a
+/// long binary last.
+#[test]
+fn a_slice_starts_heaviest_first() {
+    let t = table(
+        "default = 1\n[split]\n\"p::test::big\" = true\n[binaries]\n\"p::test::a\" = 5\n\
+         \"p::test::b\" = 50\n\"p::test::c\" = 20\n\"p::test::big\" = 30\n",
+    );
+    let keys = ["p::test::a", "p::test::b", "p::test::big", "p::test::c"];
+    let list = |s: &BinarySpec| -> Result<Vec<String>, String> {
+        Ok(if s.timing_key == "p::test::big" { vec!["x".into(), "y".into()] } else { Vec::new() })
+    };
+    let specs: Vec<BinarySpec> = keys.iter().map(|k| spec(k)).collect();
+    let sel = ci_shard::select_with(specs, Shard { k: 1, n: 1 }, "kiln", &t, &list).unwrap();
+    let order: Vec<&str> = sel.specs.iter().map(|s| s.timing_key.as_str()).collect();
+    assert_eq!(order, vec!["p::test::b", "p::test::big#1/1", "p::test::c", "p::test::a"]);
+}
+
 // --- `.github/workflows/ci.yml` -------------------------------------------
 
 /// The workflow's text and its jobs: each two-space-indented `<id>:` line

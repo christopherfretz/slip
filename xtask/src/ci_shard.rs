@@ -354,6 +354,16 @@ pub fn select_with(
     }
     let all = items(&keys, table, &tests_of);
     let slice = partition(&all, table, step, shard.n).swap_remove(shard.k - 1);
+    // Expected seconds per binary of the slice (a part: its tests'), so the
+    // slice starts its heaviest first, as the step does from recorded times.
+    let mut cost: BTreeMap<&str, f64> = BTreeMap::new();
+    let weight: BTreeMap<&Item, f64> = all.iter().zip(weights(&all, table)).collect();
+    for i in &slice {
+        let b = match i {
+            Item::Binary(b) | Item::Test(b, _) => b.as_str(),
+        };
+        *cost.entry(b).or_default() += weight[i];
+    }
     let whole: BTreeSet<&str> = slice
         .iter()
         .filter_map(|i| match i {
@@ -375,8 +385,9 @@ pub fn select_with(
     )];
     let mut selected = Vec::new();
     for mut spec in specs {
+        let c = cost.get(spec.timing_key.as_str()).copied().unwrap_or(0.0);
         if whole.contains(spec.timing_key.as_str()) {
-            selected.push(spec);
+            selected.push((c, spec));
         } else if let Some(names) = parts.get(spec.timing_key.as_str()) {
             let total = tests_of.get(&spec.timing_key).map_or(0, Vec::len);
             notes.push(format!(
@@ -390,10 +401,11 @@ pub fn select_with(
             spec.args = args;
             spec.display_path = format!("{} [shard {shard}]", spec.display_path);
             spec.timing_key = format!("{}#{shard}", spec.timing_key);
-            selected.push(spec);
+            selected.push((c, spec));
         }
     }
-    Ok(Selection { specs: selected, notes })
+    selected.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.timing_key.cmp(&b.1.timing_key)));
+    Ok(Selection { specs: selected.into_iter().map(|(_, s)| s).collect(), notes })
 }
 
 /// [`select_with`], listing split binaries by running them.
