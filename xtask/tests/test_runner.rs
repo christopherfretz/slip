@@ -3303,3 +3303,6 @@ fn wp256_two_build_script_runs_do_not_depend_on_message_order() {
     assert_eq!(seen(&one), seen(&two));
     assert!(seen(&one).is_err());
 }
+
+#[path = "zz_review263r3/test_runner.rs"]
+mod zz_review263r3;
