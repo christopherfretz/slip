@@ -1692,6 +1692,11 @@ fn malformed_migration_summary_cannot_default_to_evidence() {
         (Some("refused_tu.cpp"), "refusal_reasons", Some(Value::Str("refusal".into()))),
         (Some("clang_rejected_tu.cpp"), "final_refusal_reasons", None),
         (Some("clang_rejected_tu.cpp"), "final_refusal_reasons", Some(Value::Str("gap".into()))),
+        (
+            Some("clang_rejected_tu.cpp"),
+            "final_refusal_reasons",
+            Some(Value::Array(vec![Value::Int(1)])),
+        ),
         (Some("clang_rejected_tu.cpp"), "final_map_failed", Some(Value::Int(1))),
         (Some("clang_rejected_tu.cpp"), "round0_status", None),
         (
@@ -1829,6 +1834,61 @@ fn verify_infrastructure_failure_records_an_error() {
         matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg)) if msg.contains("cannot read slip verify report"))
     );
     assert_error_point(&fx);
+}
+
+#[test]
+fn verify_incomplete_exit_preserves_a_matching_report() {
+    let fx = MigrateFixture::new(false);
+    let path = fx.stage.join("verify-report.json");
+    let original = read_json(&path);
+    let ids: Vec<_> = get_field(&original, "selected_observers")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    let failures = ids
+        .iter()
+        .map(|id| {
+            object(&[
+                ("observer", Value::Str((*id).to_owned())),
+                ("state", Value::Str("unverifiable".to_owned())),
+                ("message", Value::Str("worker evidence incomplete".to_owned())),
+                ("findings", Value::Int(0)),
+                ("indeterminate", Value::Int(0)),
+            ])
+        })
+        .collect();
+    write_json(&path, &verify_report(&ids, 4, 0, "incomplete", false, failures));
+    fs::write(fx.stage.join("verify-exit"), "4").unwrap();
+    assert!(run_fixture(&fx, &fx.env()).unwrap());
+    let result = fixture_result(&fx);
+    let row = row_named(&result, "main", "ok_tu.cpp");
+    assert_eq!(get_field(row, "outcome").and_then(Value::as_str), Some("indeterminate"));
+    assert_eq!(
+        get_field(row, "cause").and_then(Value::as_str),
+        Some("unverifiable:worker evidence incomplete")
+    );
+}
+
+#[test]
+fn an_earlier_kept_report_cannot_certify_a_later_run() {
+    let fx = MigrateFixture::new(false);
+    let mut args = fixture_args(&fx, "1");
+    args.push("--keep".to_owned());
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).unwrap());
+
+    let parent = fx.layout.dir.join("migrate");
+    let kept = fs::read_dir(&parent).unwrap().next().unwrap().unwrap().path();
+    let report = kept.join("verify-report.json");
+    let original = fs::read(&report).unwrap();
+    fs::remove_file(fx.stage.join("verify-report.json")).unwrap();
+    assert!(matches!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()),
+                 Err(Failure::Error(msg)) if msg.contains("cannot read slip verify report")));
+    assert_error_point(&fx);
+    assert_eq!(fs::read_dir(parent).unwrap().count(), 2);
+    assert_eq!(fs::read(report).unwrap(), original);
 }
 
 #[test]

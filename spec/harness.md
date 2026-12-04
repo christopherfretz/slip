@@ -1276,7 +1276,8 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   is read-only, scratch stores and intermediate files are written under
   `$CARGO_TARGET_DIR/tmp/corpus-migrate/<corpus>/` (or
   `target/tmp/corpus-migrate/<corpus>/`) and removed on completion unless
-  `--keep` is passed.
+  `--keep` is passed. Each invocation creates a fresh scratch directory,
+  including when an earlier run's directory was kept.
 - **Judges on the final image.** For each selected TU whose inputs include a
   file changed in the final overlay:
   - **(a) `clang`:** resolves the corpus's `c_compiler` / `cxx_compiler` to

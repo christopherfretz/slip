@@ -1116,9 +1116,23 @@ fn make_work_dir(
     tag: &str,
     env: &Env,
 ) -> Result<(PathBuf, PathBuf), String> {
+    let create = |parent: &Path| -> std::io::Result<PathBuf> {
+        fs::create_dir_all(parent)?;
+        let mut path = parent.join(tag);
+        let mut suffix = 1_u64;
+        loop {
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(path),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    path = parent.join(format!("{tag}-{suffix}"));
+                    suffix += 1;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    };
     let primary_parent = layout.dir.join("migrate");
-    let primary = primary_parent.join(tag);
-    if fs::create_dir_all(&primary).is_ok() {
+    if let Ok(primary) = create(&primary_parent) {
         return Ok((primary, primary_parent));
     }
     let fallback_root = env
@@ -1129,9 +1143,8 @@ fn make_work_dir(
         .join("tmp")
         .join("corpus-migrate")
         .join(corpus);
-    let fallback = fallback_root.join(tag);
-    fs::create_dir_all(&fallback)
-        .map_err(|e| format!("cannot create work dir {}: {e}", fallback.display()))?;
+    let fallback = create(&fallback_root)
+        .map_err(|e| format!("cannot create work dir under {}: {e}", fallback_root.display()))?;
     Ok((fallback, fallback_root))
 }
 
