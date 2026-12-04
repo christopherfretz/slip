@@ -4333,3 +4333,75 @@ fn wp261_n2_q01w_cross_tu_wrong_post_rejected() {
     assert_verdict(&out, &report, "verified");
     assert!(groups(&report).is_empty(), "{out:?}");
 }
+
+// ----- WP-279 (WP-270 SF-1): `dependent_libraries` end to end --------------------
+
+const WP279_PRE: &str = "#include \"d.h\"\nnamespace legacy { int mine(); }\n\
+                         using namespace legacy;\nint u() { return mine() + abs2(1); }\n";
+const WP279_POST: &str = "#include \"d.h\"\nnamespace acme { int mine(); }\n\
+                          using namespace legacy;\nusing namespace acme;\n\
+                          int u() { return mine() + abs2(1); }\n";
+const WP279_DEP: &str = "namespace legacy { int abs2(int); }\n";
+const WP279_LIB: &str = "#pragma comment(lib, \"m\")\n";
+
+/// Every `dependent_libraries` pragma case must end `not_verified` (status 1),
+/// observer state `mismatch`, with an `indeterminate <order>` group and
+/// `dependent_libraries` named on stdout.
+fn wp279_indeterminate_order(out: &Out, report: &Value) {
+    assert_verdict(out, report, "not_verified");
+    assert_eq!(states(report), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
+    let g = groups(report);
+    assert!(g.iter().any(|(k, n)| k == "indeterminate" && n == "<order>"), "{g:?} {out:?}");
+    assert!(out.stdout.contains("dependent_libraries"), "{out:?}");
+}
+
+/// WP-279 SF-1 control: no `#pragma comment(lib, ...)` in either tree verifies.
+#[test]
+fn wp279_dependent_libraries_control_no_pragma_verifies() {
+    wp261_verifies("wp279-ctl", WP279_PRE, WP279_POST, Some(WP279_DEP));
+}
+
+/// WP-279 SF-1: same `#pragma comment(lib, "m")` on both sides is `not_verified`.
+#[test]
+fn wp279_dependent_libraries_same_pragma_owned_not_verified() {
+    let (out, report) = wp261_one(
+        "wp279-same",
+        &format!("{WP279_LIB}{WP279_PRE}"),
+        &format!("{WP279_LIB}{WP279_POST}"),
+        Some(WP279_DEP),
+    );
+    wp279_indeterminate_order(&out, &report);
+}
+
+/// WP-279 SF-1: `#pragma comment(lib, "m")` dropped by the post-image is `not_verified`.
+#[test]
+fn wp279_dependent_libraries_pragma_dropped_not_verified() {
+    let (out, report) =
+        wp261_one("wp279-drop", &format!("{WP279_LIB}{WP279_PRE}"), WP279_POST, Some(WP279_DEP));
+    wp279_indeterminate_order(&out, &report);
+}
+
+/// WP-279 SF-1: `#pragma comment(lib, "m")` added by the post-image is `not_verified`.
+#[test]
+fn wp279_dependent_libraries_pragma_added_not_verified() {
+    let (out, report) =
+        wp261_one("wp279-add", WP279_PRE, &format!("{WP279_LIB}{WP279_POST}"), Some(WP279_DEP));
+    wp279_indeterminate_order(&out, &report);
+}
+
+/// WP-279 SF-1: `#pragma comment(lib, "m")` only in the read-only header is `not_verified`.
+#[test]
+fn wp279_dependent_libraries_pragma_in_readonly_header_not_verified() {
+    let (out, report) =
+        wp261_one("wp279-ro", WP279_PRE, WP279_POST, Some(&format!("{WP279_LIB}{WP279_DEP}")));
+    wp279_indeterminate_order(&out, &report);
+}
+
+/// WP-279 SF-1: library name changed through a macro (`"m"` -> `"pthread"`) is `not_verified`.
+#[test]
+fn wp279_dependent_libraries_pragma_renamed_by_macro_not_verified() {
+    let pre = format!("#define L \"m\"\n#pragma comment(lib, L)\n{WP279_PRE}");
+    let post = format!("#define L \"pthread\"\n#pragma comment(lib, L)\n{WP279_POST}");
+    let (out, report) = wp261_one("wp279-mac", &pre, &post, Some(WP279_DEP));
+    wp279_indeterminate_order(&out, &report);
+}
