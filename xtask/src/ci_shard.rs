@@ -203,7 +203,9 @@ fn weights(items: &[Item], table: &CostTable) -> Vec<f64> {
             Item::Test(b, t) => {
                 table.tests.get(&format!("{b}::{t}")).copied().unwrap_or_else(|| {
                     let (sum, rest) = named[b.as_str()];
-                    ((table.binary(b) - sum) / rest.max(1) as f64).max(0.1)
+                    ((table.binary(b) - sum)
+                        / f64::from(u32::try_from(rest.max(1)).unwrap_or(u32::MAX)))
+                    .max(0.1)
                 })
             }
         })

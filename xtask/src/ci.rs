@@ -1269,6 +1269,60 @@ fn step_error(out: &mut dyn Write, e: &str) -> StepOutcome {
     StepOutcome::failed()
 }
 
+/// The binaries of slice `shard` of a step (spec/harness.md §2.1), after
+/// printing the selection's notes.
+fn slice_of(
+    specs: Vec<test_runner::BinarySpec>,
+    shard: ci_shard::Shard,
+    step_name: &str,
+    root: &Path,
+    runner: Option<&[OsString]>,
+    env: &StepEnv,
+    out: &mut dyn Write,
+) -> Result<Vec<test_runner::BinarySpec>, String> {
+    let table = ci_shard::CostTable::load(root)?;
+    let selection = ci_shard::select(specs, shard, step_name, &table, runner, &env.gate_env)?;
+    for note in &selection.notes {
+        let _ = writeln!(out, "{note}");
+    }
+    Ok(selection.specs)
+}
+
+/// Runs the step's (or slice's) binaries and checks the results against the
+/// expected set: the summary and whether the check passed. An empty slice
+/// runs nothing and passes; a whole step never is empty (the cross-check
+/// refuses 0 binaries).
+fn run_and_count(
+    specs: Vec<test_runner::BinarySpec>,
+    sliced: bool,
+    step_name: &str,
+    (pool, run_opts): (&jobserver::Pool, &test_runner::RunOptions<'_>),
+    expected: &BTreeSet<test_runner::TargetKey>,
+    out: &mut dyn Write,
+) -> (test_runner::RunSummary, bool) {
+    if sliced && specs.is_empty() {
+        let _ = writeln!(out, "{step_name}: note: this slice holds no binary");
+        let summary = test_runner::RunSummary {
+            ok: true,
+            binaries_run: 0,
+            longest: None,
+            results: Vec::new(),
+            failures: Vec::new(),
+            skips: Vec::new(),
+        };
+        return (summary, true);
+    }
+    let summary = test_runner::run_binaries_with_options(specs, pool, run_opts, out);
+    match test_runner::verify_results_match_expected(&summary, expected) {
+        Ok(()) => (summary, true),
+        Err(e) => {
+            let _ = writeln!(out, "error: {e}");
+            let _ = out.flush();
+            (summary, false)
+        }
+    }
+}
+
 /// Builds the test binaries with `cargo test --no-run --message-format=json-render-diagnostics`,
 /// verifies them against `cargo metadata`, runs the collected executables
 /// concurrently, writes `<target>/slip-ci-times.json`, and runs doc tests via
@@ -1346,27 +1400,16 @@ fn run_test_step(
 
     let (pool, max_parallel, limit, runner) = match resolve_step_runtime(root, env) {
         Ok(rt) => rt,
-        Err(e) => {
-            let _ = writeln!(out, "error: {e}");
-            let _ = out.flush();
-            return StepOutcome::failed();
-        }
+        Err(e) => return step_error(out, &e),
     };
 
     // A slice runs its binaries (spec/harness.md §2.1): the cross-check
     // above covered the whole step; the expected set becomes the slice's.
     if let Some(shard) = shard {
-        let selection = ci_shard::CostTable::load(root).and_then(|table| {
-            ci_shard::select(specs, shard, step_name, &table, runner.as_deref(), &env.gate_env)
-        });
-        let selection = match selection {
+        specs = match slice_of(specs, shard, step_name, root, runner.as_deref(), env, out) {
             Ok(s) => s,
             Err(e) => return step_error(out, &e),
         };
-        for note in &selection.notes {
-            let _ = writeln!(out, "{note}");
-        }
-        specs = selection.specs;
         expected_targets.expected = specs.iter().filter_map(|s| s.target_key.clone()).collect();
     }
     let doc_tests = shard.is_none_or(|s| s.k == 1);
@@ -1381,32 +1424,14 @@ fn run_test_step(
     run_opts.scratch_base = Some(&scratch_base);
     run_opts.filter_show_output = true;
     run_opts.base_env = &env.gate_env;
-    // An empty slice runs nothing and passes; a whole step never is empty
-    // (the cross-check refuses 0 binaries).
-    let empty_slice = shard.is_some() && specs.is_empty();
-    let summary = if empty_slice {
-        let _ = writeln!(out, "{step_name}: note: this slice holds no binary");
-        test_runner::RunSummary {
-            ok: true,
-            binaries_run: 0,
-            longest: None,
-            results: Vec::new(),
-            failures: Vec::new(),
-            skips: Vec::new(),
-        }
-    } else {
-        test_runner::run_binaries_with_options(specs, &pool, &run_opts, out)
-    };
-
-    let mut count_ok = true;
-    if !empty_slice
-        && let Err(e) =
-            test_runner::verify_results_match_expected(&summary, &expected_targets.expected)
-    {
-        let _ = writeln!(out, "error: {e}");
-        let _ = out.flush();
-        count_ok = false;
-    }
+    let (summary, count_ok) = run_and_count(
+        specs,
+        shard.is_some(),
+        step_name,
+        (&pool, &run_opts),
+        &expected_targets.expected,
+        out,
+    );
 
     save_step_times(&summary, &target_dir, &times_path);
 
