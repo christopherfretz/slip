@@ -13760,3 +13760,7 @@ fn rq_variants() {
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+
+// Review-249 probes (zz, local only).
+#[path = "zz_review-249/probes.rs"]
+mod zz_review_249;
