@@ -4,12 +4,12 @@
 // non-dependent has no row): side B adds a non-template
 // operator== that ADL prefers in the alias guide's explicit-specifier; the
 // result is the same (false) but clang 19 calls lib::operator==(A, A) on
-// side B and the template's specialization on side A (-ast-dump). Before
-// WP-218 the TU was refused (walk::refuse_k6_tu). Since WP-231 fix round
-// 1 (design 231r G1) a TU that deduces class template arguments through
-// an alias template is indeterminate at `<order>` with
-// `kiln/alias-ctad-deducibility` (`operands::ALIAS_CTAD`) until Kiln
-// WP-4189 records the alias guide's resolutions.
+// side B and the template's specialization on side A (-ast-dump; re-checked
+// with clang++-19 by WP-270). Before WP-218 the TU was refused
+// (walk::refuse_k6_tu). Since WP-4189 Kiln records the resolved lookup on
+// the written alias template (Kiln `spec/ast.md` §18.9.2), so
+// `GA2::<operands>` holds it and differs. While WP-231's G1 stands the TU
+// is also indeterminate at `<order>` (`kiln/alias-ctad-deducibility`).
 namespace lib {
 struct A {};
 template <class T> constexpr int pick(T) { return 1; }

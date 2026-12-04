@@ -1,4 +1,0 @@
-# WP-218 review SF-2 / WP-231 fix round 1 (design 231r G1): ledger row 78's
-# shape. The TU deduces through an alias template (`GA2 g2 = ...`), so
-# `<order>` is indeterminate with `kiln/alias-ctad-deducibility`; see `t.cpp`.
-indeterminate <order>::<operands>

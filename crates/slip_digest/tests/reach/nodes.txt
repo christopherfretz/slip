@@ -93,11 +93,8 @@ instantiation_copy pattern_copy_same_loc differ/_/typeof-unqual-k2-default-targ-
 instantiation_copy pattern_copy_same_loc differ/_/typeof-unqual-k2-default-targ-and-return (B) main.cpp:13:44 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/_/wp218-fr3-new-ctad-wa (A) main.cpp:17:41 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/_/wp218-fr3-new-ctad-wa (B) main.cpp:17:41 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc differ/_/wp218-r78-alias (A) main.cpp:17:61 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/_/wp218-r78-plain (A) main.cpp:12:61 UnresolvedLookupExpr
-instantiation_copy pattern_copy_same_loc equal/_/friend-head-constraint-requires-fn (A) main.cpp:9:47 BinaryOperator
-instantiation_copy pattern_copy_same_loc equal/_/friend-head-constraint-requires-fn (A) main.cpp:9:47 BinaryOperator
-instantiation_copy pattern_copy_same_loc equal/_/friend-head-constraint-requires-fn (B) main.cpp:9:47 BinaryOperator
-instantiation_copy pattern_copy_same_loc equal/_/friend-head-constraint-requires-fn (B) main.cpp:9:47 BinaryOperator
 instantiation_copy pattern_copy_same_loc equal/_/k6-tu-sources-no-site (A) main.cpp:15:42 UnaryOperator
 instantiation_copy pattern_copy_same_loc equal/_/k6-tu-sources-no-site (A) main.cpp:15:43 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc equal/_/k6-tu-sources-no-site (A) main.cpp:15:56 BinaryOperator
@@ -192,7 +189,10 @@ instantiation_copy pattern_copy_same_loc indeterminate/Reflectee/FnParam.0 (A) m
 instantiation_copy pattern_copy_same_loc indeterminate/Reflectee/FnParam.0 (B) meta.h:34:63 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc indeterminate/Reflectee/FnParam.1 (A) meta.h:34:63 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc indeterminate/Reflectee/FnParam.1 (B) meta.h:34:63 UnresolvedLookupExpr
-instantiation_copy pattern_copy_same_loc indeterminate/_/wp218-r78-alias (A) main.cpp:16:61 UnresolvedLookupExpr
+instantiation_copy pattern_copy_same_loc indeterminate/_/friend-head-constraint-requires-fn (A) main.cpp:9:47 BinaryOperator
+instantiation_copy pattern_copy_same_loc indeterminate/_/friend-head-constraint-requires-fn (A) main.cpp:9:47 BinaryOperator
+instantiation_copy pattern_copy_same_loc indeterminate/_/friend-head-constraint-requires-fn (B) main.cpp:9:47 BinaryOperator
+instantiation_copy pattern_copy_same_loc indeterminate/_/friend-head-constraint-requires-fn (B) main.cpp:9:47 BinaryOperator
 instantiation_copy pattern_copy_same_loc rules/owned/n06-good (A) dep.h:4:20 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc rules/owned/n06-good (B) dep.h:4:20 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc rules/wp158/class-tmpl-member-default-lambda (A) main.cpp:3:73 CXXDependentScopeMemberExpr
