@@ -1179,7 +1179,26 @@ fn survey_store_key_matrix() {
                     s.names = None;
                 }),
             }
-            let want = t.cold();
+            // Store-only mutations leave the source tree unchanged, so their
+            // expected report is the initial `cold` report (WP-273). Every
+            // `KeyPart` chooses explicitly (no `_` arm).
+            let want = match part {
+                KeyPart::Tool
+                | KeyPart::Files
+                | KeyPart::From
+                | KeyPart::To
+                | KeyPart::MissingBlob
+                | KeyPart::StatusNotOk
+                | KeyPart::NoMadeBy
+                | KeyPart::NoFacts
+                | KeyPart::NoDigests => {
+                    if matches!(part, KeyPart::Tool) && pos == 0 {
+                        assert_eq!(t.cold(), cold, "cold is deterministic over an unchanged tree");
+                    }
+                    cold.clone()
+                }
+                KeyPart::InputContent | KeyPart::NegativeNowExists => t.cold(),
+            };
             let got = t.report(&store, &[]);
             assert_eq!(got, want, "{case}: the run must equal a cold store's");
             if matches!(part, KeyPart::InputContent | KeyPart::NegativeNowExists) {
