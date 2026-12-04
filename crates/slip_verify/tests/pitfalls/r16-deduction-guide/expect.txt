@@ -14,3 +14,6 @@ bad:  not_parsed
 # while good was xfail: Box(T x) : v(x) {} was indeterminate until WP-214
 # digested a pattern's mem-initializers).
 good-2: verified
+# WP-231 (design 231r G1) marked both good trees xfail (`<order>` indeterminate:
+# caller() deduces through the alias template Alias) until its merge round
+# deleted G1, with Kiln WP-4189's rows on the pin: both verify again.

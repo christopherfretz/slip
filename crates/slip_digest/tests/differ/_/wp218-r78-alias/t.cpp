@@ -6,11 +6,11 @@
 // result is the same (false) but clang 19 calls lib::operator==(A, A) on
 // side B and the template's specialization on side A (-ast-dump; re-checked
 // with clang++-19 by WP-270). Before WP-218 the TU was refused
-// (walk::refuse_k6_tu). Until Kiln WP-4189 side A was indeterminate only
-// through the unrelated cause `kiln/template-head-spec-rows`
-// (`operands::TEMPLATE_HEAD`) on the alias guide's operands. Since WP-4189
-// Kiln records the resolved lookup on the written alias template (Kiln
-// `spec/ast.md` §18.9.2), so `GA2::<operands>` holds it and differs.
+// (walk::refuse_k6_tu). Since WP-4189 Kiln records the resolved lookup on
+// the written alias template (Kiln `spec/ast.md` §18.9.2), so
+// `GA2::<operands>` holds it and differs. WP-231's G1 also made the TU
+// indeterminate at `<order>` until its merge round deleted G1 (and row 78)
+// with Kiln WP-4189's rows on the pin.
 namespace lib {
 struct A {};
 template <class T> constexpr int pick(T) { return 1; }

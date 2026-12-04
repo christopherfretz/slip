@@ -1,0 +1,4 @@
+#include "../head.h"
+template <class T, class = void> struct PG { PG(T) {} };
+template <class T> struct PG<T, VT(typename T::X)> { PG(T) {} int m; };
+PG<n::S> g{n::S{}};
