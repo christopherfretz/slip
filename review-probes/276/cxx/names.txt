@@ -1,0 +1,15 @@
+a_class_x1_mx
+a_var_x1_mx
+b_class_mixed
+b_var_mixed
+c_class_mx_whole
+c2_class_mx_param
+d_member_x1
+d_member_x2_mx
+e_nested_ns_x1
+e_nested_ns_x2_mx
+f_fnptr_x1
+f_fnptr_x2_mx
+g_in_fn_x2_mx
+i_class_x2_mx
+i_class_x2
