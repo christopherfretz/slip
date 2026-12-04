@@ -17,10 +17,9 @@ const WORKERS: usize = 4;
 const FORKERS: usize = 4;
 const ROUNDS: usize = 150;
 
-/// Returns the number of busy exec attempts. Other spawn or output failures
-/// fail at the attempted path.
-fn publish_and_run(path: &Path, marker: &str) -> usize {
-    common::write_executable(path, format!("#!/bin/sh\necho {marker}\n")).unwrap();
+/// Runs a published fixture. Returns 1 for a busy exec attempt, 0 for a run
+/// with the expected output. Other spawn or output failures fail at the path.
+fn run(path: &Path, marker: &str) -> usize {
     match Command::new(path).output() {
         Ok(output) => {
             assert!(output.status.success(), "{}: {output:?}", path.display());
@@ -32,10 +31,32 @@ fn publish_and_run(path: &Path, marker: &str) -> usize {
     }
 }
 
+fn script(marker: &str) -> String {
+    format!("#!/bin/sh\necho {marker}\n")
+}
+
+/// Busy exec attempts per entry point of the publication helper.
+#[derive(Default)]
+struct Busy {
+    write: usize,
+    write_new: usize,
+    copy: usize,
+}
+
 #[test]
 fn wp280_forked_writer_window() {
     let fixture = common::Fixture::empty("wp280-fork");
-    let uid = std::fs::metadata(fixture.root()).unwrap().uid();
+    // The process's own uid: /proc/self is owned by the euid (review 280 r1
+    // N-2: the fixture root may sit on a mount with remapped ownership).
+    let uid = std::fs::metadata("/proc/self").unwrap().uid();
+    // One source per worker for `copy_executable`, published before any fork.
+    let sources: Vec<_> = (0..WORKERS)
+        .map(|worker| {
+            let source = fixture.path(&format!("src/s{worker}"));
+            common::write_executable(&source, script(&format!("copy {worker}"))).unwrap();
+            source
+        })
+        .collect();
     let ready = Barrier::new(FORKERS + 1);
     let stop = AtomicBool::new(false);
 
@@ -69,12 +90,29 @@ fn wp280_forked_writer_window() {
         let workers: Vec<_> = (0..WORKERS)
             .map(|worker| {
                 let fixture = &fixture;
+                let source = &sources[worker];
                 scope.spawn(move || {
-                    let mut busy = 0;
+                    // Every entry point of the helper publishes inside the
+                    // same fork window (review 280 r1 SF-1: the hard-link
+                    // branch and the copy were not exercised).
+                    let mut busy = Busy::default();
                     for round in 0..ROUNDS {
                         let path = fixture.path(&format!("bin/w{worker}/s{round}"));
-                        busy += publish_and_run(&path, &format!("{worker} {round}"));
-                        busy += publish_and_run(&path, &format!("again {worker} {round}"));
+                        let marker = format!("{worker} {round}");
+                        common::write_executable(&path, script(&marker)).unwrap();
+                        busy.write += run(&path, &marker);
+                        let marker = format!("again {worker} {round}");
+                        common::write_executable(&path, script(&marker)).unwrap();
+                        busy.write += run(&path, &marker);
+
+                        let path = fixture.path(&format!("bin/w{worker}/n{round}"));
+                        let marker = format!("new {worker} {round}");
+                        common::write_new_executable(&path, script(&marker)).unwrap();
+                        busy.write_new += run(&path, &marker);
+
+                        let path = fixture.path(&format!("bin/w{worker}/c{round}"));
+                        common::copy_executable(source, &path).unwrap();
+                        busy.copy += run(&path, &format!("copy {worker}"));
                     }
                     busy
                 })
@@ -83,9 +121,24 @@ fn wp280_forked_writer_window() {
         let results: Vec<_> = workers.into_iter().map(thread::ScopedJoinHandle::join).collect();
         stop.store(true, Ordering::Relaxed);
         let forks: usize = forkers.into_iter().map(|thread| thread.join().unwrap()).sum();
-        let busy: usize = results.into_iter().map(Result::unwrap).sum();
+        let mut busy = Busy::default();
+        for result in results {
+            let one = result.unwrap();
+            busy.write += one.write;
+            busy.write_new += one.write_new;
+            busy.copy += one.copy;
+        }
         (forks, busy)
     });
-    eprintln!("{} publishes and execs, {forks} forks, {busy} ETXTBSY", WORKERS * ROUNDS * 2);
-    assert_eq!(busy, 0, "ETXTBSY under concurrent fork");
+    eprintln!(
+        "{} publishes and execs, {forks} forks, ETXTBSY: write_executable {}, \
+         write_new_executable {}, copy_executable {}",
+        WORKERS * ROUNDS * 4,
+        busy.write,
+        busy.write_new,
+        busy.copy
+    );
+    assert_eq!(busy.write, 0, "ETXTBSY under concurrent fork (write_executable)");
+    assert_eq!(busy.write_new, 0, "ETXTBSY under concurrent fork (write_new_executable)");
+    assert_eq!(busy.copy, 0, "ETXTBSY under concurrent fork (copy_executable)");
 }
