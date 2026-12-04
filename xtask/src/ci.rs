@@ -594,7 +594,7 @@ fn probe_host_inner(root: &Path, cargo: Option<&OsStr>, env: &StepEnv) -> HostIn
         });
         (oracle, slip_exe, pin, ktc)
     } else {
-        // Even without cargo (e.g. `--step clang-lint`), observe `clang++-19`
+        // When the caller supplies no cargo, observe `clang++-19`
         // only through `oracles::clang_command` (Design 257r §2 D2).
         let oracle = clang_pp_19_resolved.as_deref().map_or_else(OracleToolchain::default, |p| {
             probe_clang_oracle_toolchain(p, &[Vec::new()], &work_base)
@@ -611,16 +611,10 @@ fn probe_host_inner(root: &Path, cargo: Option<&OsStr>, env: &StepEnv) -> HostIn
             KilnToolchainProbe::NotQueried,
         )
     };
-    let clang_pp_19 = oracle.version;
-    let clang_pp_19_path = if clang_pp_19.is_some() || oracle.probe_error.is_some() {
-        clang_pp_19_resolved
-    } else {
-        None
-    };
     HostInfo {
         rustc,
-        clang_pp_19,
-        clang_pp_19_path,
+        clang_pp_19: oracle.version,
+        clang_pp_19_path: clang_pp_19_resolved,
         clang_19,
         clang_19_path,
         oracle_search: oracle.search,
@@ -1368,7 +1362,8 @@ fn probe_rustc(rustc_env: Option<&OsStr>, env: &StepEnv) -> Option<String> {
 
 fn resolve_on_path(name: &str, root: &Path, env: &StepEnv) -> Option<PathBuf> {
     let path_env = env.lookup_env("PATH");
-    let prog = find_on_path(name, path_env.as_deref())?;
+    let prog =
+        crate::transform::find_executable_on_path(Path::new(name), root, path_env.as_deref())?;
     Some(crate::transform::resolve_clang_path(&prog, root, path_env.as_deref()))
 }
 
@@ -1390,16 +1385,20 @@ fn probe_on_path_with_resolved(
 }
 
 /// Strictly parses clang `-v` stderr's search-list block (Design 257r §4):
-/// requires `#include "..." search starts here:`, `#include <...> search starts here:`,
-/// and `End of search list.` in order, and requires every directory line to begin
-/// with exactly one ASCII space followed by a non-empty path without a
-/// `(framework directory)` suffix. Fails closed (`None`) on any other shape.
+/// The quote, angled and end markers appear in order. Clang omits the angled
+/// marker for an empty angled list. A directory line begins with one ASCII
+/// space and has a non-empty path without a `(framework directory)` suffix.
+/// Ordinary diagnostics outside the block are allowed.
 pub fn parse_clang_v_search_lists(stderr: &str) -> Option<(Vec<PathBuf>, Vec<PathBuf>)> {
     enum State {
         Before,
         InQuote,
         InAngled,
+        Done,
     }
+    const QUOTE: &str = r#"#include "..." search starts here:"#;
+    const ANGLED: &str = "#include <...> search starts here:";
+    const END: &str = "End of search list.";
     let parse_entry = |line: &str| -> Option<PathBuf> {
         let rest = line.strip_prefix(' ')?;
         if rest.is_empty()
@@ -1418,35 +1417,39 @@ pub fn parse_clang_v_search_lists(stderr: &str) -> Option<(Vec<PathBuf>, Vec<Pat
         let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
         match state {
             State::Before => {
-                if line == r#"#include "..." search starts here:"# {
+                if line == QUOTE {
                     state = State::InQuote;
-                } else if line == "#include <...> search starts here:"
-                    || line == "End of search list."
-                {
+                } else if matches!(line, ANGLED | END) {
                     return None;
                 }
             }
             State::InQuote => {
-                if line == "#include <...> search starts here:" {
+                if line == ANGLED {
                     state = State::InAngled;
-                } else if line == "End of search list." {
+                } else if line == END {
                     // Clang omits `#include <...> search starts here:` when the
                     // angled search list is completely empty (e.g. `--sysroot=<empty>
                     // -nobuiltininc`).
-                    return Some((quote, Vec::new()));
+                    state = State::Done;
                 } else {
                     quote.push(parse_entry(line)?);
                 }
             }
             State::InAngled => {
-                if line == "End of search list." {
-                    return Some((quote, angled));
+                if line == END {
+                    state = State::Done;
+                } else {
+                    angled.push(parse_entry(line)?);
                 }
-                angled.push(parse_entry(line)?);
+            }
+            State::Done => {
+                if matches!(line, QUOTE | ANGLED | END) {
+                    return None;
+                }
             }
         }
     }
-    None
+    matches!(state, State::Done).then_some((quote, angled))
 }
 
 /// Parses `Selected GCC installation: <path>` from clang `-v` stderr output.
@@ -1487,50 +1490,34 @@ impl Drop for PreflightScratchGuard {
 /// Captures the version banner and `Selected GCC installation:` from the first
 /// probe's stderr and parses the `#include "..."` and `#include <...>` search
 /// lists from every probe in `probe_flags`. Records the failing probe, its
-/// flags, and its exit status/error in `probe_error` whenever any probe fails
-/// to set up, spawn, or exit 0 (WP-278 SF-1), and fails closed (`search: None`)
-/// when strict `-v` parsing rejects a probe's output.
+/// flags, and its exit status/error in `probe_error` when setup or execution
+/// fails, or a successful probe has missing or malformed data (WP-278 SF-1).
 fn probe_clang_oracle_toolchain(
     clang_pp_19: &Path,
     probe_flags: &[Vec<String>],
     work_base: &Path,
 ) -> OracleToolchain {
-    if probe_flags.is_empty() {
-        return OracleToolchain::default();
-    }
+    let Some(first_flags) = probe_flags.first() else { return OracleToolchain::default() };
+    let probe_name = |flags: &[String]| {
+        format!("`clang++-19` oracle ({}) `-v` probe {flags:?}", clang_pp_19.display())
+    };
     let seq = PREFLIGHT_ORACLE_SEQ.fetch_add(1, Ordering::Relaxed);
     let dir = work_base.join(format!(".preflight-oracle-{}-{seq}", std::process::id()));
     let tmp = dir.join("tmp");
     let _guard = PreflightScratchGuard(dir.clone());
-    if let Err(e) = std::fs::create_dir_all(&tmp) {
-        return OracleToolchain {
-            probe_error: Some(format!(
-                "`clang++-19` oracle ({}) `-v` probe {:?} scratch setup failed ({}): {e}",
-                clang_pp_19.display(),
-                probe_flags[0],
-                tmp.display(),
-            )),
-            ..OracleToolchain::default()
-        };
-    }
     let src = dir.join("empty.cpp");
-    if let Err(e) = std::fs::OpenOptions::new().create_new(true).write(true).open(&src) {
+    let scratch = std::fs::create_dir_all(&tmp).and_then(|()| {
+        std::fs::OpenOptions::new().create_new(true).write(true).open(&src).map(drop)
+    });
+    if let Err(e) = scratch {
         return OracleToolchain {
-            probe_error: Some(format!(
-                "`clang++-19` oracle ({}) `-v` probe {:?} scratch setup failed ({}): {e}",
-                clang_pp_19.display(),
-                probe_flags[0],
-                src.display(),
-            )),
+            probe_error: Some(format!("{} scratch setup failed: {e}", probe_name(first_flags))),
             ..OracleToolchain::default()
         };
     }
 
-    let mut version = None;
-    let mut gcc = None;
+    let mut oracle = OracleToolchain::default();
     let mut reports = Vec::with_capacity(probe_flags.len());
-    let mut search_ok = true;
-
     for (idx, flags) in probe_flags.iter().enumerate() {
         let mut args: Vec<&OsStr> = flags.iter().map(OsStr::new).collect();
         args.extend([OsStr::new("-x"), OsStr::new("c++"), OsStr::new("-v"), src.as_os_str()]);
@@ -1540,56 +1527,50 @@ fn probe_clang_oracle_toolchain(
         let out = match cmd.output() {
             Ok(out) => out,
             Err(e) => {
-                return OracleToolchain {
-                    version,
-                    search: None,
-                    gcc,
-                    probe_error: Some(format!(
-                        "`clang++-19` oracle ({}) `-v` probe {:?} failed to run: {e}",
-                        clang_pp_19.display(),
-                        flags,
-                    )),
-                };
+                oracle.probe_error = Some(format!("{} failed to run: {e}", probe_name(flags)));
+                return oracle;
             }
         };
+        let stderr = String::from_utf8_lossy(&out.stderr);
         if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr);
             let detail = stderr
                 .lines()
                 .map(str::trim)
                 .find(|l| !l.is_empty())
                 .map_or_else(String::new, |l| format!(": {l}"));
-            return OracleToolchain {
-                version,
-                search: None,
-                gcc,
-                probe_error: Some(format!(
-                    "`clang++-19` oracle ({}) `-v` probe {:?} failed ({}){detail}",
-                    clang_pp_19.display(),
-                    flags,
-                    out.status,
-                )),
-            };
+            oracle.probe_error =
+                Some(format!("{} failed ({}){detail}", probe_name(flags), out.status));
+            return oracle;
         }
-        let stderr = String::from_utf8_lossy(&out.stderr);
         if idx == 0 {
-            version = stderr.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned);
-            gcc = parse_clang_selected_gcc(&stderr);
-        }
-        match parse_clang_v_search_lists(&stderr) {
-            Some((quote, angled)) => {
-                reports.push(SearchListReport { flags: flags.clone(), quote, angled });
+            oracle.version = stderr
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .filter(|l| parse_clang_major(l).is_some())
+                .map(str::to_owned);
+            if oracle.version.is_none() {
+                oracle.probe_error = Some(format!(
+                    "{} did not report a clang version ({})",
+                    probe_name(flags),
+                    out.status
+                ));
+                return oracle;
             }
-            None => search_ok = false,
+            oracle.gcc = parse_clang_selected_gcc(&stderr);
         }
+        let Some((quote, angled)) = parse_clang_v_search_lists(&stderr) else {
+            oracle.probe_error = Some(format!(
+                "{} search lists could not be probed or parsed ({})",
+                probe_name(flags),
+                out.status
+            ));
+            return oracle;
+        };
+        reports.push(SearchListReport { flags: flags.clone(), quote, angled });
     }
-
-    OracleToolchain {
-        version,
-        search: if search_ok && reports.len() == probe_flags.len() { Some(reports) } else { None },
-        gcc,
-        probe_error: None,
-    }
+    oracle.search = Some(reports);
+    oracle
 }
 
 fn json_req_str(obj: &slip_model::json::Value, key: &str) -> Result<String, String> {

@@ -2672,7 +2672,7 @@ fn wp257_failing_oracle_probe_is_named_not_missing() {
         assert!(
             joined.contains(&clangxx.display().to_string())
                 && joined.contains("`-v` probe []")
-                && joined.contains('7')
+                && joined.contains("failed (exit status: 7)")
                 && joined.contains("zz: refusing first probe"),
             "preflight must name the probe, its flags `[]`, exit status 7, and detail:\n{joined}"
         );
@@ -2710,7 +2710,7 @@ fn wp257_failing_oracle_probe_is_named_not_missing() {
         assert!(
             joined.contains(&clangxx.display().to_string())
                 && joined.contains("`-v` probe [\"-stdlib=libc++\"]")
-                && joined.contains("42")
+                && joined.contains("failed (exit status: 42)")
                 && joined.contains("zz: libcxx probe died"),
             "preflight must name the failing probe, flags, exit status 42, and detail:\n{joined}"
         );
@@ -2780,19 +2780,80 @@ fn wp257_failing_oracle_probe_is_named_not_missing() {
     }
 }
 
+/// A present oracle that exits successfully must still supply probe evidence.
+#[test]
+fn wp278_names_a_successful_probe_with_missing_evidence() {
+    for (label, script, expected) in [
+        ("empty", "exit 0\n", "did not report a clang version"),
+        (
+            "bad-banner",
+            "echo 'unexpected diagnostic' >&2\nexit 0\n",
+            "did not report a clang version",
+        ),
+        (
+            "no-lists",
+            "echo 'Debian clang version 19.1.7 (fake)' >&2\nexit 0\n",
+            "search lists could not be probed or parsed",
+        ),
+    ] {
+        let host = FakeHost::complete(&format!("wp278-probe-evidence-{label}"));
+        let env = host.step_env();
+        let valid = ci::probe_host_with_cargo(host.f.root(), host.fake_cargo.as_os_str(), &env);
+        assert!(ci::check_preflight(&valid, &env).is_empty());
+        let clang = replace_fixture_script(&host.f, "fake_bin/clang++-19", script);
+        let info = ci::probe_host_with_cargo(host.f.root(), host.fake_cargo.as_os_str(), &env);
+        let failure = ci::check_preflight(&info, &env).join("\n");
+        assert_eq!(info.clang_pp_19_path.as_deref(), Some(clang.as_path()), "{failure}");
+        assert!(
+            failure.contains(&format!("({}) `-v` probe []", clang.display()))
+                && failure.contains("exit status: 0")
+                && failure.contains(expected),
+            "{label}: {failure}"
+        );
+        let marker = host.f.path("started-transform");
+        let xtask =
+            write_script(&host.f, "unexpected-xtask", &format!(": > '{}'\n", marker.display()));
+        let opts = Options { steps: vec!["clang-lint"], ..Options::default() };
+        let mut out = Vec::new();
+        assert!(!ci::run(
+            &opts,
+            host.f.root(),
+            host.fake_cargo.as_os_str(),
+            &xtask,
+            &env,
+            &mut out,
+        ));
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains(expected), "{out}");
+        assert!(!marker.exists(), "oracle verdict child ran with missing evidence");
+    }
+}
+
+/// Standalone oracle steps resolve relative PATH entries from the same
+/// checkout where they start the transform process.
+#[test]
+fn wp278_oracle_path_uses_the_step_working_directory() {
+    let host = FakeHost::complete("wp278-oracle-relative-path");
+    let mut env = host.step_env();
+    let absolute = ci::probe_host_with_cargo(host.f.root(), host.fake_cargo.as_os_str(), &env);
+    env.set_gate_var("PATH", "fake_bin");
+    let relative = ci::probe_host_with_cargo(host.f.root(), host.fake_cargo.as_os_str(), &env);
+    assert_eq!(absolute.clang_pp_19_path.as_deref(), Some(host.clangxx_path.as_path()));
+    assert_eq!(relative.clang_pp_19_path, absolute.clang_pp_19_path);
+    assert_eq!(relative.oracle_search, absolute.oracle_search);
+}
+
 /// WP-278 MF-1 (repro of `zz_review257d_v_output_shapes_fail_closed`, kills
-/// R-TRIM): `parse_clang_v_search_lists` MUST fail closed (`None` / preflight
-/// `"could not be probed or parsed"`) on ALL FIVE rejected shapes:
+/// R-TRIM). The parser and preflight must reject these shapes:
 /// 1. a tab indent (`\t/usr/include`),
 /// 2. a two-space indent (`  /usr/include`),
 /// 3. a `(framework directory)` suffix (` /usr/include (framework directory)`),
 /// 4. a missing `End of search list.` line,
-/// 5. a doubled `#include <...> search starts here:` line.
+/// 5. a doubled `#include <...> search starts here:` line,
+/// 6. a duplicate completed block,
+/// 7. an extra end marker.
 #[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "covers all 5 rejected -v shapes both directly and via FakeHost"
-)]
+#[allow(clippy::too_many_lines, reason = "pins rejected -v shapes directly and via FakeHost")]
 fn wp257_strict_v_parser_fails_closed() {
     // Control: exact single-space entries with all three markers parse cleanly.
     let valid = concat!(
@@ -2802,12 +2863,21 @@ fn wp257_strict_v_parser_fails_closed() {
         " /usr/include/c++/14\n",
         " /usr/include\n",
         "End of search list.\n",
+        "warning: unrelated trailing diagnostic\n",
     );
     let (q, a) = ci::parse_clang_v_search_lists(valid).expect("valid -v block must parse");
     assert!(q.is_empty(), "{q:?}");
     assert_eq!(a, vec![PathBuf::from("/usr/include/c++/14"), PathBuf::from("/usr/include")]);
 
-    let shapes: [(&str, &str); 5] = [
+    assert_eq!(
+        ci::parse_clang_v_search_lists(
+            "#include \"...\" search starts here:\nEnd of search list.\n"
+        ),
+        Some((Vec::new(), Vec::new())),
+        "Clang omits the angled marker when there are no angled directories"
+    );
+
+    let shapes: [(&str, &str); 7] = [
         (
             "tab-indent",
             concat!(
@@ -2853,6 +2923,23 @@ fn wp257_strict_v_parser_fails_closed() {
                 " /usr/include\n",
                 "End of search list.\n",
             ),
+        ),
+        (
+            "repeated-block",
+            concat!(
+                "#include \"...\" search starts here:\n",
+                "#include <...> search starts here:\n",
+                " /usr/include\n",
+                "End of search list.\n",
+                "#include \"...\" search starts here:\n",
+                "#include <...> search starts here:\n",
+                " /alternate/include\n",
+                "End of search list.\n",
+            ),
+        ),
+        (
+            "extra-end-line",
+            "#include \"...\" search starts here:\nEnd of search list.\nEnd of search list.\n",
         ),
     ];
 

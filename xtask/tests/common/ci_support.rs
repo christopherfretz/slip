@@ -28,7 +28,8 @@ pub fn host_clang_oracle_line() -> String {
     CACHED
         .get_or_init(|| {
             let env = ci::StepEnv::isolated(std::env::var_os("PATH"));
-            ci::probe_host(Path::new("/"), &env)
+            let scratch = Fixture::empty("ci-oracle-banner");
+            ci::probe_host(scratch.root(), &env)
                 .clang_oracle_line()
                 .expect("clang++-19 must be on PATH (checked by preflight)")
         })

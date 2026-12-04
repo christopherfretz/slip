@@ -2649,8 +2649,7 @@ fn wp246_only_the_gate_environment_reaches_children() {
     }
 
     // Check every `clang++-19` invocation: preflight's 4 `-v` probes + `clang-lint`
-    // canary & compiles go through `oracles::clang_command` (ONLY `TMPDIR`), while
-    // `clang-lint`'s `--version` query receives `gate_env`.
+    // version query, canary and compiles all go through `oracles::clang_command`.
     let mut clangpp_oracle_runs = 0usize;
     let mut clangpp_version_runs = 0usize;
     for idx in 0.. {
@@ -2667,28 +2666,22 @@ fn wp246_only_the_gate_environment_reaches_children() {
             .filter(|s| !s.is_empty())
             .map(|s| String::from_utf8_lossy(s).into_owned())
             .collect();
-        if argv.as_slice() == ["--version"] {
+        if argv.iter().any(|arg| arg == "--version") {
             clangpp_version_runs += 1;
-            for k in seen.keys() {
-                assert!(ci::is_gate_env_var(k), "clangpp --version leaked {k:?}");
-            }
-            for &(unlisted_k, _) in unlisted {
-                assert!(!seen.contains_key(std::ffi::OsStr::new(unlisted_k)));
-            }
         } else {
             clangpp_oracle_runs += 1;
-            assert_eq!(
-                argv.first().map(String::as_str),
-                Some("--no-default-config"),
-                "clangpp-{idx} must start with --no-default-config: {argv:?}"
-            );
-            assert_eq!(
-                seen.len(),
-                1,
-                "clangpp-{idx} via clang_command must see ONLY TMPDIR, got {seen:?} (argv={argv:?})"
-            );
-            assert!(seen.contains_key(std::ffi::OsStr::new("TMPDIR")));
         }
+        assert_eq!(
+            argv.first().map(String::as_str),
+            Some("--no-default-config"),
+            "clangpp-{idx} must start with --no-default-config: {argv:?}"
+        );
+        assert_eq!(
+            seen.len(),
+            1,
+            "clangpp-{idx} via clang_command must see ONLY TMPDIR, got {seen:?} (argv={argv:?})"
+        );
+        assert!(seen.contains_key(std::ffi::OsStr::new("TMPDIR")));
     }
     assert!(
         clangpp_oracle_runs >= 7,
@@ -2774,7 +2767,8 @@ fn wp246_transform_steps_do_not_run_through_cargo() {
 #[test]
 fn wp246_f0_transform_and_clang_lint_oracle_mismatch_fails_step() {
     let host_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
-    let host_info = ci::probe_host(Path::new("/"), &host_env);
+    let host_scratch = Fixture::empty("ci-oracle-reference");
+    let host_info = ci::probe_host(host_scratch.root(), &host_env);
     let exp_path = host_info.clang_pp_19_path.as_ref().expect("clang++-19 path");
     let exp_ver = host_info.clang_pp_19.as_ref().expect("clang++-19 version");
     let exp_dir = exp_path.parent().expect("clang++-19 parent dir");
@@ -3158,7 +3152,8 @@ fn wp246_f0_cargo_env_force_slip_clang_caught_by_gate() {
 )]
 fn wp246_g3_host_line_names_the_resolved_clang_paths() {
     let host_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
-    let real_info = ci::probe_host(Path::new("/"), &host_env);
+    let host_scratch = Fixture::empty("ci-oracle-residue");
+    let real_info = ci::probe_host(host_scratch.root(), &host_env);
     let real_clangpp = real_info.clang_pp_19_path.as_ref().expect("real clang++-19");
     let real_clangc = real_info.clang_19_path.as_ref().expect("real clang-19");
 

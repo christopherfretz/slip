@@ -2581,7 +2581,7 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
         &clang_ok,
         "#!/bin/sh\n\
          [ \"$1\" = --probe ] && exit 0\n\
-         [ \"$1\" = --version ] && { echo 'fake clang 19'; exit 0; }\n\
+         [ \"$2\" = --version ] && { echo 'fake clang 19'; exit 0; }\n\
          no_crash=; prev=; mf=; f=\n\
          for a in \"$@\"; do\n\
            [ \"$a\" = -fno-crash-diagnostics ] && no_crash=1\n\
@@ -2625,7 +2625,7 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
             &p,
             "#!/bin/sh\n\
              [ \"$1\" = --probe ] && exit 0\n\
-             [ \"$1\" = --version ] && { echo 'fake clang 19'; exit 0; }\n\
+             [ \"$2\" = --version ] && { echo 'fake clang 19'; exit 0; }\n\
              prev=; mf=; f=\n\
              for a in \"$@\"; do\n\
                [ \"$prev\" = -c ] && f=$a\n\
@@ -2697,16 +2697,20 @@ fn s6_4_find_clang() {
     let (a, b) = (f.path("a"), f.path("b"));
     std::fs::create_dir_all(&a).unwrap();
     std::fs::create_dir_all(&b).unwrap();
-    std::fs::write(b.join("clang++"), "").unwrap();
+    let executable = |path: &Path| {
+        std::fs::write(path, "").unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    executable(&b.join("clang++"));
     let path = std::env::join_paths([&a, &b]).unwrap();
     let env = |vars: Vec<(&'static str, std::ffi::OsString)>| {
         move |n: &str| vars.iter().find(|(k, _)| *k == n).map(|(_, v)| v.clone())
     };
     assert_eq!(find_clang(&env(vec![("PATH", path.clone())])), Some(b.join("clang++")));
-    std::fs::write(a.join("clang++-19"), "").unwrap();
+    executable(&a.join("clang++-19"));
     assert_eq!(find_clang(&env(vec![("PATH", path.clone())])), Some(a.join("clang++-19")));
-    std::fs::write(b.join("clang++-19"), "").unwrap();
-    std::fs::remove_file(a.join("clang++-19")).unwrap();
+    executable(&b.join("clang++-19"));
+    std::fs::set_permissions(a.join("clang++-19"), std::fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(find_clang(&env(vec![("PATH", path.clone())])), Some(b.join("clang++-19")));
     assert_eq!(
         find_clang(&env(vec![("PATH", path.clone()), ("SLIP_CLANG", "/x/clang".into())])),
@@ -4004,8 +4008,7 @@ fn s6_4_clang_lint() {
     // End-to-end CLI invocation of `cargo xtask transform --clang-lint --only migrate/ok`.
     let path_env = std::env::var_os("PATH");
     let resolved_clang = xtask::transform::resolve_clang_path(&clang, &root, path_env.as_deref());
-    let clang_ver =
-        xtask::transform::probe_clang_version(&resolved_clang, path_env.as_deref()).unwrap();
+    let clang_ver = xtask::transform::probe_clang_version(&resolved_clang, &root, &root).unwrap();
     let expected_oracle = xtask::transform::format_clang_oracle(&resolved_clang, &clang_ver);
     let (code, out, err) = xtask_env(&root, &["--clang-lint", "--only", "migrate/ok"], &clang_env);
     assert_eq!((code, err.as_str()), (Some(0), ""), "out={out}");
@@ -5161,7 +5164,8 @@ fn wp246_transform_prints_resolved_clang_oracle_line() {
     let path_env = std::env::var_os("PATH");
     let resolved =
         xtask::transform::resolve_clang_path(&clang, Path::new("/"), path_env.as_deref());
-    let ver = xtask::transform::probe_clang_version(&resolved, path_env.as_deref())
+    let cwd = std::env::current_dir().unwrap();
+    let ver = xtask::transform::probe_clang_version(&resolved, &cwd, &std::env::temp_dir())
         .expect("clang --version");
     let expected = xtask::transform::format_clang_oracle(&resolved, &ver);
 
@@ -5260,7 +5264,7 @@ fn wp246_clang_oracle_canary_fails_an_oracle_that_accepts_everything() {
         &accept_all,
         "#!/bin/sh\n\
          [ \"$1\" = --probe ] && exit 0\n\
-         [ \"$1\" = --version ] && { echo 'fake accept-all 19'; exit 0; }\n\
+         [ \"$2\" = --version ] && { echo 'fake accept-all 19'; exit 0; }\n\
          prev=; mf=; f=\n\
          for a in \"$@\"; do [ \"$prev\" = -c ] && f=$a; [ \"$prev\" = -MF ] && mf=$a; prev=$a; done\n\
          [ -n \"$mf\" ] && printf 'dep: %s\\n' \"$f\" > \"$mf\"\n\
@@ -5274,7 +5278,7 @@ fn wp246_clang_oracle_canary_fails_an_oracle_that_accepts_everything() {
         &reject_all,
         "#!/bin/sh\n\
          [ \"$1\" = --probe ] && exit 0\n\
-         [ \"$1\" = --version ] && { echo 'fake reject-all 19'; exit 0; }\n\
+         [ \"$2\" = --version ] && { echo 'fake reject-all 19'; exit 0; }\n\
          exit 1\n",
     )
     .unwrap();
@@ -5287,7 +5291,7 @@ fn wp246_clang_oracle_canary_fails_an_oracle_that_accepts_everything() {
         format!(
             "#!/bin/sh\n\
              [ \"$1\" = --probe ] && exit 0\n\
-             [ \"$1\" = --version ] && exec '{}' --version\n\
+             [ \"$2\" = --version ] && exec '{}' --version\n\
              CCC_OVERRIDE_OPTIONS='# +-E +-Wno-unused-command-line-argument' exec '{}' \"$@\"\n",
             resolved.display(),
             resolved.display(),

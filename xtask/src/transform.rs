@@ -182,16 +182,21 @@ pub fn find_clang(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     if let Some(c) = env("SLIP_CLANG").filter(|c| !c.is_empty()) {
         return Some(PathBuf::from(c));
     }
-    let path = env("PATH")?;
-    for name in ["clang++-19", "clang++"] {
-        for dir in std::env::split_paths(&path) {
-            let p = dir.join(name);
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-    }
-    None
+    let cwd = std::env::current_dir().ok()?;
+    let path_env = env("PATH");
+    ["clang++-19", "clang++"]
+        .into_iter()
+        .find_map(|name| find_executable_on_path(Path::new(name), &cwd, path_env.as_deref()))
+}
+
+pub(crate) fn find_executable_on_path(
+    prog: &Path,
+    cwd: &Path,
+    path_env: Option<&OsStr>,
+) -> Option<PathBuf> {
+    std::env::split_paths(path_env?)
+        .map(|dir| cwd.join(dir).join(prog))
+        .find(|path| crate::test_runner::is_executable_file(path))
 }
 
 /// Resolves `prog` to an absolute path: a bare name (one component) is looked
@@ -202,14 +207,11 @@ pub fn find_clang(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
 /// wrapper script).
 pub fn resolve_clang_path(prog: &Path, cwd: &Path, path_env: Option<&OsStr>) -> PathBuf {
     let candidate = if prog.components().count() == 1 {
-        path_env
-            .and_then(|paths| {
-                std::env::split_paths(paths)
-                    .map(|d| d.join(prog))
-                    .find(|p| crate::test_runner::is_executable_file(p))
-                    .or_else(|| {
-                        std::env::split_paths(paths).map(|d| d.join(prog)).find(|p| p.is_file())
-                    })
+        find_executable_on_path(prog, cwd, path_env)
+            .or_else(|| {
+                std::env::split_paths(path_env?)
+                    .map(|dir| cwd.join(dir).join(prog))
+                    .find(|p| p.is_file())
             })
             .unwrap_or_else(|| prog.to_path_buf())
     } else {
@@ -224,14 +226,10 @@ pub fn resolve_clang_path(prog: &Path, cwd: &Path, path_env: Option<&OsStr>) -> 
     abs
 }
 
-/// Runs `prog --version` and returns the first non-empty trimmed line of
-/// stdout when exit status is 0.
-pub fn probe_clang_version(prog: &Path, path_env: Option<&OsStr>) -> Option<String> {
-    let mut cmd = std::process::Command::new(prog);
-    cmd.arg("--version").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    if let Some(p) = path_env {
-        cmd.env("PATH", p);
-    }
+/// Queries the oracle's version through the same spawn as its verdict runs.
+pub fn probe_clang_version(prog: &Path, cwd: &Path, tmp: &Path) -> Option<String> {
+    let mut cmd = oracles::clang_command(prog, &["--version"], cwd, tmp, None);
+    cmd.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     let out = cmd.output().ok()?;
     if !out.status.success() {
         return None;
@@ -406,7 +404,7 @@ pub fn run_clang_lint(root: &Path, opts: &Options) -> bool {
     let cwd = std::env::current_dir().unwrap_or_else(|_| root.to_path_buf());
     let path_env = std::env::var_os("PATH");
     let clang = resolve_clang_path(&clang, &cwd, path_env.as_deref());
-    let version = probe_clang_version(&clang, path_env.as_deref());
+    let version = probe_clang_version(&clang, &cwd, &base);
     println!("{}", format_clang_oracle(&clang, version.as_deref().unwrap_or("unknown")));
     if let Err(msg) = oracles::check_clang_canary("clang-lint", &clang, &base) {
         println!("{msg}");
@@ -549,7 +547,7 @@ pub fn run_all(root: &Path, opts: &Options) -> bool {
     if let Some(ref c) = clang
         && !selected.is_empty()
     {
-        let version = probe_clang_version(c, path_env.as_deref());
+        let version = probe_clang_version(c, &cwd, &base);
         println!("{}", format_clang_oracle(c, version.as_deref().unwrap_or("unknown")));
         if let Err(msg) = oracles::check_clang_canary("transform", c, &base) {
             println!("{msg}");
