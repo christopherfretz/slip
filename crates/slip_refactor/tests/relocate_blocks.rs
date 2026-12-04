@@ -106,7 +106,13 @@ fn move_block_renamed() {
     // WP-249 the requalifier writes the R3 qualifiers too, so the image is the
     // expected post image exactly.
     assert!(res.passed, "{:?}", res.file_diffs);
-    assert!(set.edits.iter().any(|e| e.pieces == vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]), "{:?}", set.edits);
+    assert!(
+        set.edits
+            .iter()
+            .any(|e| e.pieces == vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]),
+        "{:?}",
+        set.edits
+    );
     let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
     assert!(actual_a.starts_with("namespace acme {\nnamespace sub {\n"));
     assert_matches_except_r3_qualifiers(&res);
@@ -119,7 +125,13 @@ fn move_nested_form() {
     let set = res.edit_set.as_ref().unwrap();
     assert_eq!(set.state, SetState::Accepted);
     assert!(res.passed, "{:?}", res.file_diffs);
-    assert!(set.edits.iter().any(|e| e.pieces == vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]), "{:?}", set.edits);
+    assert!(
+        set.edits
+            .iter()
+            .any(|e| e.pieces == vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]),
+        "{:?}",
+        set.edits
+    );
     let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
     assert!(actual_a.starts_with("namespace acme::a::b {\n"));
     assert_matches_except_r3_qualifiers(&res);

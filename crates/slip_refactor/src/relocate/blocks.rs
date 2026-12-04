@@ -1225,7 +1225,10 @@ fn owned_macro_body_token(
 
 /// Range of the outermost macro invocation's name token for `loc`, when `loc` is
 /// a macro location expanding in a clean real file.
-pub(in crate::relocate) fn invocation_range(unit: &Unit<'_>, loc: Loc) -> Option<(FileId, u64, u64)> {
+pub(in crate::relocate) fn invocation_range(
+    unit: &Unit<'_>,
+    loc: Loc,
+) -> Option<(FileId, u64, u64)> {
     if !loc.is_macro() {
         return None;
     }
@@ -1240,7 +1243,11 @@ pub(in crate::relocate) fn invocation_range(unit: &Unit<'_>, loc: Loc) -> Option
 
 /// Builds a `MacroSite` for `loc`'s outermost invocation iff that invocation
 /// resides in `claim_file`.
-pub(in crate::relocate) fn invocation_macro_site(unit: &Unit<'_>, loc: Loc, claim_file: FileId) -> Option<MacroSite> {
+pub(in crate::relocate) fn invocation_macro_site(
+    unit: &Unit<'_>,
+    loc: Loc,
+    claim_file: FileId,
+) -> Option<MacroSite> {
     let (f, lo, hi) = invocation_range(unit, loc)?;
     if f != claim_file {
         return None;

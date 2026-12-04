@@ -1549,8 +1549,8 @@ fn rebuilt_file_opening_named_by(tag: &str, mac_file: &str, lists: &str) {
     assert!(!r.stays("legacy::mv()"), "{}", r.summary());
     assert_eq!(post(&r, "gen/x.h"), g);
     assert_eq!(post(&r, mac_file), macro_text);
-    let e = plan(&r.fx, "a.cpp", &[], &r.out).unwrap_err();
-    assert_eq!(e, "h_violation: broken basis (RQ-1): legacy::h2() (π m, σ s)", "{tag}");
+    let err = plan(&r.fx, "a.cpp", &[], &r.out).unwrap_err();
+    assert_eq!(err, "h_violation: broken basis (RQ-1): legacy::h2() (π m, σ s)", "{tag}");
     let p = plain(&files);
     let d = pipeline(tag, &as_refs(&p), lists, &["a.cpp"]);
     assert!(d.closed(), "{tag}: {}", d.why());

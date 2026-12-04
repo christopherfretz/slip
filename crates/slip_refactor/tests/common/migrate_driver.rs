@@ -941,8 +941,7 @@ fn run_pipeline(
             let _ = fs::remove_dir_all(&self.0);
         }
     }
-    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let call = ENGINE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let scratch = ScratchGuard(
         work_root().join(format!("drv-reduce-{case_name}-{}-{call}", std::process::id())),
     );
@@ -1458,6 +1457,9 @@ pub struct EngineImage {
     pub counters: BTreeMap<String, u64>,
 }
 
+/// Counts pipeline and [`engine_image`] calls, so each gets its own scratch directory.
+static ENGINE_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Runs round 1 of a migration on `observers` under a converged `basis` (its parts
 /// `parts`), then reduce and apply, over `files` (absolute path to bytes). `tag`
 /// names the scratch directory.
@@ -1465,7 +1467,11 @@ pub struct EngineImage {
 /// # Errors
 ///
 /// A parse, plan, reduce or apply failure, as text.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "one round of a migration end to end, kept in one place for the oracle"
+)]
 pub fn engine_image(
     tag: &str,
     observers: &[Observer],
@@ -1538,8 +1544,7 @@ pub fn engine_image(
         shard.counters = plan.counters;
         shards.push((obs.id, shard.to_bytes(), String::new()));
     }
-    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let call = ENGINE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let scratch = work_root().join(format!("engine-reduce-{tag}-{}-{call}", std::process::id()));
     let _ = fs::remove_dir_all(&scratch);
     fs::create_dir_all(&scratch).map_err(|e| format!("mkdir scratch: {e}"))?;

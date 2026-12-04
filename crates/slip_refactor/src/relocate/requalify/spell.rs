@@ -213,8 +213,7 @@ pub(super) fn spell(
         }
     };
     let rung_n = match (rung, lead && !global) {
-        (Rung::Reroot, _) => 1,
-        (Rung::Written, false) => 1,
+        (Rung::Reroot, _) | (Rung::Written, false) => 1,
         (Rung::Written, true) | (Rung::Full, _) => 3,
     };
     let mut pieces = Vec::with_capacity(path.len() * 2 + 2);
@@ -417,7 +416,9 @@ fn relative(ask: &Ask<'_>, image: &[Vec<u8>]) -> Result<(bool, usize), Reason> {
         .iter()
         .filter_map(|c| c.name.map(|s| ast.symbols().as_str(s).as_bytes().to_vec()))
         .collect();
-    if leader_names.len() > ask.rule.from.len() || ask.rule.from[..leader_names.len()] != leader_names[..] {
+    if leader_names.len() > ask.rule.from.len()
+        || ask.rule.from[..leader_names.len()] != leader_names[..]
+    {
         return Ok((true, 0));
     }
     let base: Vec<Vec<u8>> = leader_names[..leader_names.len() - 1].to_vec();

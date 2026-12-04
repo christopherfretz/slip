@@ -15,7 +15,7 @@ use slip_kiln::kiln::source::{FileId, Loc};
 use slip_kiln::ranges;
 use slip_kiln::sites::{Located, Sites};
 use slip_kiln::tree::Tree;
-use slip_model::edits::{Piece, PinSite, Stance, tiers};
+use slip_model::edits::{Piece, PinSite, Reason, Stance, tiers};
 use slip_model::hash::content_digest;
 use slip_model::migrate::{
     BasisLookup, BlockRefusal, BlockRefusalKind, FileBasisPart, MigrateRule, Policy,
@@ -145,7 +145,7 @@ struct ClaimView {
     file: String,
     text: String,
     stance: Stance,
-    reason: slip_model::edits::Reason,
+    reason: Reason,
     /// The pieces' text, for a replace.
     image: String,
     /// The refusal's pins, by display name (empty: `pin none`).
@@ -179,7 +179,7 @@ struct MacroRoot {
     /// How Kiln's sites locate its name token.
     located: Located,
     /// Every claim of the unit's plan (unwaived): stance and reason.
-    claims: Vec<(Stance, slip_model::edits::Reason)>,
+    claims: Vec<(Stance, Reason)>,
     /// `World::build` once a `replace` is planted where a rename of it would be
     /// written: the token's file range (tier 1), or the token as spelled in the
     /// macro body (tier 2, 193-G2).
@@ -453,8 +453,9 @@ fn claims_of(
             let path = &edits.files[c.file as usize].path;
             let file = String::from_utf8_lossy(path).rsplit('/').next().unwrap_or("").to_owned();
             let bytes = std::fs::read(String::from_utf8_lossy(path).as_ref()).unwrap_or_default();
-            let text = String::from_utf8_lossy(bytes.get(c.lo as usize..c.hi as usize).unwrap_or(b""))
-                .into_owned();
+            let text =
+                String::from_utf8_lossy(bytes.get(c.lo as usize..c.hi as usize).unwrap_or(b""))
+                    .into_owned();
             let image = c
                 .pieces
                 .iter()
@@ -546,7 +547,7 @@ fn insertion_build(
         token: None,
         pieces: Vec::new(),
         subjects: Vec::new(),
-        reason: slip_model::edits::Reason::None,
+        reason: Reason::None,
         tiers: tiers::T0,
         macro_site: None,
         votes: 1,
@@ -1584,7 +1585,7 @@ fn rq_world_macro_opening_fails_closed() {
         // Kiln's sites: a macro argument is a tier-1 file token, a macro body refused.
         assert_eq!(matches!(m.located, Located::At { .. }), tier1, "{name}: {m:?}");
         assert!(
-            m.claims.contains(&(Stance::Refuse, slip_model::edits::Reason::MacroBody)),
+            m.claims.contains(&(Stance::Refuse, Reason::MacroBody)),
             "{name}: the refusal fires first: {m:?}"
         );
         assert!(m.claims.iter().all(|&(st, _)| st != Stance::Replace), "{name}: {m:?}");
@@ -5376,8 +5377,6 @@ fn one_declining(
     .unwrap()
 }
 
-use slip_model::edits::Reason;
-
 /// A refusal claim with `reason` and at least one pin.
 fn assert_refused(s: &Seen, file: &str, text: &str, reason: Reason) {
     let c = s.claim(file, text);
@@ -5404,7 +5403,8 @@ fn rq_a_applied_declined_declarator_refuses_silent_shape() {
     assert_eq!(decl.image, "::acme::a::f", "{decl:?}");
     assert_eq!(s.claim("a.cpp", "f").stance, Stance::Keep);
 
-    let s = one_declining("rq-fu1-c1d", &[("a.cpp", FU1_C1)], None, "stay legacy::g\n", &["3:a::f"]);
+    let s =
+        one_declining("rq-fu1-c1d", &[("a.cpp", FU1_C1)], None, "stay legacy::g\n", &["3:a::f"]);
     assert_refused(&s, "a.cpp", "a::f", Reason::SpellRejected);
     assert_refused(&s, "a.cpp", "f", Reason::ShadowDeclined);
 }
@@ -5420,12 +5420,11 @@ fn rq_a_applied_inline_view_declarator_refuses() {
     let decl = s.claim("a.cpp", "a::f");
     let f = s.claim("a.cpp", "f");
     // Either the declarator's spelling is admitted (and `f` keeps) or both refuse.
-    match decl.stance {
-        Stance::Replace => assert_eq!(f.stance, Stance::Keep, "{f:?}"),
-        _ => {
-            assert_eq!(decl.stance, Stance::Refuse, "{decl:?}\n{}", dump(&s));
-            assert_refused(&s, "a.cpp", "f", Reason::ShadowDeclined);
-        }
+    if decl.stance == Stance::Replace {
+        assert_eq!(f.stance, Stance::Keep, "{f:?}");
+    } else {
+        assert_eq!(decl.stance, Stance::Refuse, "{decl:?}\n{}", dump(&s));
+        assert_refused(&s, "a.cpp", "f", Reason::ShadowDeclined);
     }
 }
 
@@ -5507,7 +5506,10 @@ fn rq_x_macro_body_relative_pins_holder_and_found() {
     if !refuses_at(&s, "a.cpp", "CALL_T") {
         // The fold holds `use` (it names a read-only declaration of the old root):
         // P0 keeps, and the body stays right.
-        assert!(s.claims().iter().all(|c| c.stance != Stance::Replace || c.text != "legacy"), "{d}");
+        assert!(
+            s.claims().iter().all(|c| c.stance != Stance::Replace || c.text != "legacy"),
+            "{d}"
+        );
         return;
     }
     let c = s.claim("a.cpp", "CALL_T");
@@ -5547,7 +5549,11 @@ fn rq_x_two_expansions_disagree() {
     assert_eq!(c.stance, Stance::Refuse, "{c:?}\n{d}");
     assert!(matches!(c.reason, Reason::MacroBody | Reason::Crossing), "{c:?}");
     assert_eq!(s.claims().iter().filter(|c| c.text == "MK").count(), 1, "{:#?}", s.claims());
-    assert!(s.claims().iter().all(|c| c.text == "legacy" || c.stance != Stance::Replace), "{:#?}", s.claims());
+    assert!(
+        s.claims().iter().all(|c| c.text == "legacy" || c.stance != Stance::Replace),
+        "{:#?}",
+        s.claims()
+    );
 }
 
 /// WP-254 review SF2: `gen/req.inc` (rebuilt) names the owned mover `target`
@@ -5559,7 +5565,10 @@ fn rq_x_rebuilt_reference_refuses_rebuilt() {
     let files = [
         ("api.h", "#pragma once\nnamespace legacy { inline int target() { return 1; } }\n"),
         ("gen/req.inc", "inline int call_target() { return legacy::target(); }\n"),
-        ("a.cpp", "#include \"api.h\"\n#include \"gen/req.inc\"\nint main() { return call_target() - 1; }\n"),
+        (
+            "a.cpp",
+            "#include \"api.h\"\n#include \"gen/req.inc\"\nint main() { return call_target() - 1; }\n",
+        ),
     ];
     let s = run(&Case {
         name: "rq-x-rebuilt",
@@ -5581,7 +5590,8 @@ fn rq_x_rebuilt_reference_refuses_rebuilt() {
     assert!(rows.iter().any(|r| r.class == RowClass::X), "{d}");
     let c: Vec<&ClaimView> = s.claims().iter().filter(|c| c.stance == Stance::Refuse).collect();
     assert!(
-        c.iter().any(|c| c.reason == Reason::Rebuilt && c.pins.iter().any(|p| p.contains("target"))),
+        c.iter()
+            .any(|c| c.reason == Reason::Rebuilt && c.pins.iter().any(|p| p.contains("target"))),
         "{c:#?}\n{d}"
     );
 }
@@ -5593,7 +5603,10 @@ fn rq_x_rebuilt_reference_refuses_rebuilt() {
 fn rq_no_row_at_root_token() {
     let s = case(
         "rq-roottok",
-        &[("a.cpp", "namespace legacy::inner {\ninline int f() { return 1; }\n}\nnamespace legacy { inline int g() { return inner::f(); } }\nint u() { return legacy::inner::f() + legacy::g(); }\n")],
+        &[(
+            "a.cpp",
+            "namespace legacy::inner {\ninline int f() { return 1; }\n}\nnamespace legacy { inline int g() { return inner::f(); } }\nint u() { return legacy::inner::f() + legacy::g(); }\n",
+        )],
         "legacy",
         &[],
     );
@@ -5601,7 +5614,10 @@ fn rq_no_row_at_root_token() {
     assert!(s.claims().iter().all(|c| !c.text.contains("inner {")), "{:#?}", s.claims());
     let s = case(
         "rq-roottok2",
-        &[("a.cpp", "namespace outer::legacy {\ninline int f() { return 1; }\n}\nint u() { return outer::legacy::f(); }\n")],
+        &[(
+            "a.cpp",
+            "namespace outer::legacy {\ninline int f() { return 1; }\n}\nint u() { return outer::legacy::f(); }\n",
+        )],
         "outer::legacy",
         &[],
     );
@@ -5654,7 +5670,9 @@ fn rq_r4_inline_component_the_name_passes_keeps() {
         .pop()
         .unwrap()
     };
-    for (name, policy) in [("rq-r4-inline-root", ""), ("rq-r4-inline-root-stay", "stay outer::f()\n")] {
+    for (name, policy) in
+        [("rq-r4-inline-root", ""), ("rq-r4-inline-root-stay", "stay outer::f()\n")]
+    {
         let s = probe(name, policy);
         let c = s.claim("a.cpp", "outer::f");
         assert_eq!(c.stance, Stance::Keep, "{name}: {}{:#?}", dump(&s), s.claims);
@@ -5667,7 +5685,6 @@ fn rq_r4_inline_component_the_name_passes_keeps() {
     assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, "::acme::v1::f"), "{:#?}", s.claims);
 }
 
-
 /// K3 case and Kiln repro (WP-249 oracle, `render_sfh1_*`): a member of a
 /// namespace-scope anonymous union, `legacy::au`, has no route in Kiln's records
 /// (`Incomplete` qualified, `NotInScope` unqualified), so its rows are class L and
@@ -5679,10 +5696,14 @@ fn rq_r4_inline_component_the_name_passes_keeps() {
 fn rq_k3_anonymous_union_member_has_no_route() {
     let a = "namespace legacy {\nstatic union { int au; };\ninline int ua() { return au; }\n}\nint f() { return legacy::au + legacy::ua(); }\n";
     let s = one("rq-k3-anon-union", &[("a.cpp", a)], None, "");
-    let d = dump(&s);
-    let q = s.row(5, "legacy::au");
-    assert_eq!((q.class, q.proposal_text.as_str()), (RowClass::L, "unseen"), "{d}");
-    let u = s.row(3, "au");
-    assert_eq!((u.class, u.proposal_text.as_str()), (RowClass::L, "keep"), "{d}");
-    assert!(s.claims().iter().all(|c| c.text != "legacy::au" && c.text != "au"), "{d}");
+    let rows = dump(&s);
+    let qualified = s.row(5, "legacy::au");
+    assert_eq!(
+        (qualified.class, qualified.proposal_text.as_str()),
+        (RowClass::L, "unseen"),
+        "{rows}"
+    );
+    let plain = s.row(3, "au");
+    assert_eq!((plain.class, plain.proposal_text.as_str()), (RowClass::L, "keep"), "{rows}");
+    assert!(s.claims().iter().all(|c| c.text != "legacy::au" && c.text != "au"), "{rows}");
 }

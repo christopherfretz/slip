@@ -134,7 +134,11 @@ pub fn write_claims<L: BasisPartLoader>(
 /// claim names that is not an input, or a `replace` at no edited row's site
 /// (fail closed).
 #[doc(hidden)]
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "one pass over the rows, one arm per class (spec/migrate.md §11.4)"
+)]
 pub fn write_claims_declining<L: BasisPartLoader>(
     unit: &Unit<'_>,
     rule: &MigrateRule,
@@ -192,7 +196,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     Decision::Nothing => continue,
                     Decision::Keep => Stance::Keep,
                     Decision::Edit(rung) => {
-                        let (side, view) = match row.proposal {
+                        let (view_side, view) = match row.proposal {
                             Proposal::Spell { side, view } => (side, view),
                             // A reroot reads no view.
                             _ => (Side::S, ast.tu),
@@ -208,12 +212,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             qualifiers,
                             holder_moves,
                         };
-                        match spell::spell(&ask, keys, rung, side, view) {
+                        match spell::spell(&ask, keys, rung, view_side, view) {
                             // R4: the name as written already names the view.
                             Ok(None) => Stance::Keep,
-                            Ok(Some(s)) => {
-                                Stance::Replace { pieces: s.pieces, rung: s.rung, unkeyed: s.unkeyed }
-                            }
+                            Ok(Some(s)) => Stance::Replace {
+                                pieces: s.pieces,
+                                rung: s.rung,
+                                unkeyed: s.unkeyed,
+                            },
                             Err(reason) => Stance::Refuse {
                                 reason,
                                 pins: holder_and_found(&classifier, ast, keys, row, false),
@@ -424,7 +430,11 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
 }
 
 /// The namespaces each component before the anchor found, leader first.
-fn qualifier_sets(classifier: &Classifier<'_, '_>, ast: &Ast, anchor: WrittenRefId) -> Vec<Vec<DeclId>> {
+fn qualifier_sets(
+    classifier: &Classifier<'_, '_>,
+    ast: &Ast,
+    anchor: WrittenRefId,
+) -> Vec<Vec<DeclId>> {
     let wr = &ast.written_refs;
     let mut out = Vec::new();
     let mut cur = anchor;
@@ -566,11 +576,16 @@ fn movers<L: BasisPartLoader>(
 }
 
 /// The identifier a component's found declaration is named by, if one.
-fn component_ident(classifier: &Classifier<'_, '_>, ast: &Ast, id: WrittenRefId) -> Option<Vec<u8>> {
+fn component_ident(
+    classifier: &Classifier<'_, '_>,
+    ast: &Ast,
+    id: WrittenRefId,
+) -> Option<Vec<u8>> {
     let r = ast.written_refs.get(id);
-    let d = r.found.or(r.entity).or_else(|| {
-        classifier.found(id, r).and_then(|set| set.first().copied())
-    })?;
+    let d = r
+        .found
+        .or(r.entity)
+        .or_else(|| classifier.found(id, r).and_then(|set| set.first().copied()))?;
     let s = ast.decls.get(d).name().as_ident()?;
     Some(ast.symbols().as_str(s).as_bytes().to_vec())
 }
@@ -744,14 +759,16 @@ fn a_applied(
             if row.through.is_empty() || !row.through.iter().any(|u| declined.contains_key(u)) {
                 continue;
             }
-            if index.get(&row.id).is_some_and(|&i| matches!(claims[i].stance, Stance::Refuse { .. }))
+            if index
+                .get(&row.id)
+                .is_some_and(|&i| matches!(claims[i].stance, Stance::Refuse { .. }))
             {
                 continue;
             }
             // Pins: the units of the declined using-declarations and their
             // declarators' pins, the holder and the found declarations.
             let mut pins = holder_and_found(classifier, ast, keys, row, false);
-            for u in row.through.iter() {
+            for u in &row.through {
                 if let Some(dp) = declined.get(u) {
                     pins.units.insert(0, namespace_scope_unit(ast, keys, *u));
                     pins.units.extend(dp.units.iter().copied());
@@ -760,26 +777,26 @@ fn a_applied(
             }
             let own = pins.clone();
             let stance = Stance::Refuse { reason: Reason::ShadowDeclined, pins };
-            match index.get(&row.id) {
-                Some(&i) => claims[i].stance = stance,
-                None => {
-                    let at = match row.site {
-                        Some((file, lo, hi)) => At {
-                            file,
-                            lo: u64::from(lo),
-                            hi: u64::from(hi),
-                            tier: tiers::T0,
-                            macro_site: None,
-                        },
-                        None => match refusal_at(unit, sites, file_cache, classifier, row.id, main)
-                        {
-                            Some(at) => at,
-                            None => continue,
-                        },
+            if let Some(&i) = index.get(&row.id) {
+                claims[i].stance = stance;
+            } else {
+                let at = if let Some((file, lo, hi)) = row.site {
+                    At {
+                        file,
+                        lo: u64::from(lo),
+                        hi: u64::from(hi),
+                        tier: tiers::T0,
+                        macro_site: None,
+                    }
+                } else {
+                    let Some(at) = refusal_at(unit, sites, file_cache, classifier, row.id, main)
+                    else {
+                        continue;
                     };
-                    index.insert(row.id, claims.len());
-                    claims.push(Claim { anchor: row.id, at, stance, x_arm: false });
-                }
+                    at
+                };
+                index.insert(row.id, claims.len());
+                claims.push(Claim { anchor: row.id, at, stance, x_arm: false });
             }
             if let Some(&u) = declarator_of.get(&row.id)
                 && !declined.contains_key(&u)
