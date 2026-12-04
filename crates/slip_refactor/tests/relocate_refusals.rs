@@ -14,10 +14,10 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 
 use common::migrate_driver::{CaseResult, run_inline_case, run_inline_case_wraps};
-use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::sites::Sites;
 use slip_kiln::tree::Tree;
+use slip_kiln::{ParseOptions, Unit};
 use slip_model::edits::{PinSite, Place, Reason};
 use slip_model::hash::content_digest;
 use slip_model::migrate::{
@@ -28,6 +28,7 @@ use slip_model::transform::Ownership;
 use slip_model::{Digest, Phase};
 use slip_reduce::Shards;
 use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
+use slip_refactor::relocate::requalify::Survey;
 use slip_refactor::relocate::{BlobSink, MigratePlan, extract_facts, plan_unit, publish_facts};
 
 fn rule() -> MigrateRule {
@@ -893,38 +894,7 @@ fn plan_observer_full(
                         slip_refactor::relocate::harness::plan_unit_for_harness(
                             unit, &r_p, &ownership, req_id, &basis, &parts, &sp,
                         )?;
-                    // The owned macro spells a reference from the read-only
-                    // holder to a mover. The survey checks both units for stays.
-                    assert!(
-                        survey.body_sites.iter().any(|site| !site.pins.is_empty()),
-                        "expected the owned macro body to pin a mover: {:?}",
-                        survey.body_sites
-                    );
-                    let ast = unit.ast();
-                    let holder = ast
-                        .decls
-                        .ids()
-                        .find(|&d| slip_digest::display_name(ast, d) == "legacy::keep()")
-                        .expect("the read-only macro holder");
-                    let input = slip_digest::Input {
-                        ast,
-                        sm: unit.sm(),
-                        subject_path: &sp,
-                        inclusions: unit.inclusions(),
-                    };
-                    let holder_id = slip_digest::query::Keys::new(&input).unit_id(holder).unwrap();
-                    assert!(
-                        product
-                            .consulted
-                            .keys
-                            .binary_search(&consult_stay_key(&holder_id))
-                            .is_err()
-                    );
-                    assert_eq!(harness.edits, product.edits);
-                    assert_eq!(harness.pins, product.pins);
-                    assert_eq!(harness.consulted, product.consulted);
-                    assert_eq!(harness.counters, product.counters);
-                    assert!(survey.sites.iter().any(|site| site.proposal == "reroot"));
+                    assert_harness_plan_parity(unit, &sp, &product, &harness, &survey);
                 }
                 Ok(product)
             })
@@ -934,6 +904,37 @@ fn plan_observer_full(
         .unwrap()
         .unwrap();
     plan.expect("the observer parsed a unit")
+}
+
+fn assert_harness_plan_parity(
+    unit: &Unit<'_>,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    product: &MigratePlan,
+    harness: &MigratePlan,
+    survey: &Survey,
+) {
+    // The owned macro spells a reference from the read-only holder to a
+    // mover. The survey checks both units for stays.
+    assert!(
+        survey.body_sites.iter().any(|site| !site.pins.is_empty()),
+        "expected the owned macro body to pin a mover: {:?}",
+        survey.body_sites
+    );
+    let ast = unit.ast();
+    let holder = ast
+        .decls
+        .ids()
+        .find(|&d| slip_digest::display_name(ast, d) == "legacy::keep()")
+        .expect("the read-only macro holder");
+    let input =
+        slip_digest::Input { ast, sm: unit.sm(), subject_path, inclusions: unit.inclusions() };
+    let holder_id = slip_digest::query::Keys::new(&input).unit_id(holder).unwrap();
+    assert!(product.consulted.keys.binary_search(&consult_stay_key(&holder_id)).is_err());
+    assert_eq!(harness.edits, product.edits);
+    assert_eq!(harness.pins, product.pins);
+    assert_eq!(harness.consulted, product.consulted);
+    assert_eq!(harness.counters, product.counters);
+    assert!(survey.sites.iter().any(|site| site.proposal == "reroot"));
 }
 
 /// §6.6, MF-1. The harness adds its survey to the same product plan.
