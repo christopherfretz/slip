@@ -162,7 +162,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
     Ok(status::OK)
 }
 
-/// The largest per-worker peak and the sampled peak combined worker RSS.
+/// The largest per-worker peak and the peak combined worker RSS estimate.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct WorkerPeaks {
     pub(crate) max: u64,
@@ -171,10 +171,9 @@ pub(crate) struct WorkerPeaks {
 
 impl WorkerPeaks {
     pub(crate) fn from_run(run: &RunRecord) -> Self {
-        Self {
-            max: run.jobs.iter().map(|job| job.peak_rss).max().unwrap_or(0),
-            sum: run.run.peak_rss_sum,
-        }
+        let max = run.jobs.iter().map(|job| job.peak_rss).max().unwrap_or(0);
+        // A worker can reach its own peak between samples of the group.
+        Self { max, sum: run.run.peak_rss_sum.max(max) }
     }
 }
 
@@ -429,5 +428,52 @@ fn walk_owned_dir(
                 out.insert(bytes.to_vec());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use slip_model::hash::content_digest;
+    use slip_model::{End, Job, Run};
+
+    use super::*;
+
+    #[test]
+    fn worker_peaks_include_a_peak_between_group_samples() {
+        let mut record = RunRecord {
+            run: Run {
+                tool_slip: String::new(),
+                tool_kiln: String::new(),
+                plan: content_digest(b"plan"),
+                phase: Phase::Map,
+                round: 1,
+                started_unix_ns: 0,
+                wall_ns: 1,
+                cores: 2,
+                workers_max: 2,
+                memory_budget: 0,
+                peak_rss_sum: 80,
+            },
+            jobs: [(b"first".as_slice(), 96), (b"second".as_slice(), 64)]
+                .into_iter()
+                .map(|(name, peak_rss)| Job {
+                    observer: content_digest(name),
+                    attempt: 1,
+                    end: End::Completed,
+                    shard: None,
+                    queued_ns: 0,
+                    wall_ns: 1,
+                    cpu_ns: 1,
+                    peak_rss,
+                    estimate: 0,
+                })
+                .collect(),
+        };
+        let peaks = WorkerPeaks::from_run(&record);
+        assert_eq!((peaks.max, peaks.sum), (96, 96));
+
+        record.run.peak_rss_sum = 128;
+        let peaks = WorkerPeaks::from_run(&record);
+        assert_eq!((peaks.max, peaks.sum), (96, 128));
     }
 }

@@ -720,25 +720,33 @@ fn migration_phase_peaks_match_worker_runs() {
         .unwrap()
     };
     let run_peaks = |run: &RunRecord| {
-        (run.jobs.iter().map(|job| job.peak_rss).max().unwrap(), run.run.peak_rss_sum)
+        let max = run.jobs.iter().map(|job| job.peak_rss).max().unwrap();
+        (max, run.run.peak_rss_sum.max(max))
     };
     let json_peaks = |value: &Value| {
         (get_u64(value, "peak_rss_max").unwrap(), get_u64(value, "peak_rss_sum").unwrap())
     };
     let round0 = run_of(0);
     let survey = run_peaks(&round0);
-    assert!(survey.0 > 0 && survey.1 > 0, "cold survey worker peaks: {survey:?}");
+    assert!(
+        survey.0 > 0 && round0.run.peak_rss_sum > 0,
+        "cold survey workers must be sampled: {:?}",
+        round0.run
+    );
     let phases = get_field(&cold, "phases").unwrap();
     assert_eq!(json_peaks(get_field(phases, "survey").unwrap()), survey);
     let Some(Value::Array(rounds)) = get_field(&cold, "rounds") else { panic!("missing rounds") };
     assert_eq!(rounds.len(), 2, "the inline mismatch pins a mover in round one");
     let mut plan_peaks = (0, 0);
+    let mut sampled_plan_rss = 0;
     for round in rounds {
-        let expected = run_peaks(&run_of(get_u64(round, "round").unwrap()));
+        let run = run_of(get_u64(round, "round").unwrap());
+        let expected = run_peaks(&run);
         assert_eq!(json_peaks(round), expected);
         plan_peaks = (plan_peaks.0.max(expected.0), plan_peaks.1.max(expected.1));
+        sampled_plan_rss = sampled_plan_rss.max(run.run.peak_rss_sum);
     }
-    assert!(plan_peaks.0 > 0 && plan_peaks.1 > 0, "plan worker peaks: {plan_peaks:?}");
+    assert!(plan_peaks.0 > 0 && sampled_plan_rss > 0, "plan workers must be sampled");
     assert_eq!(json_peaks(get_field(phases, "plan").unwrap()), plan_peaks);
     assert_eq!(json_peaks(get_field(phases, "apply").unwrap()), (0, 0));
     let coordinator = get_field(phases, "coordinator").unwrap();
