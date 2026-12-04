@@ -604,6 +604,29 @@ mod tests {
         }
     }
 
+    /// `spec/migrate.md` §10, rule R: reuse requires the inputs section.
+    #[test]
+    fn valid_rejects_missing_inputs_section() {
+        use slip_model::digests::{Digests, SCHEME, tu_digest};
+
+        let t = TestStore::new("valid-inputs");
+        let k = key(Digest([0xa1; 32]));
+        let o = observer(1);
+        let stamp = Some(MadeBy { tool: k.tool, files: k.files });
+        let mut shard = map_shard(o.id, stamp, 0x40);
+        shard.facts.as_mut().unwrap().blobs.clear();
+        shard.digests =
+            Some(Digests { scheme: SCHEME, tu: tu_digest(&[]), groups: vec![], alt: None });
+        shard.names = Some(Default::default());
+
+        let good = t.store.publish_shard(&k.plan, Phase::Map, 0, &o.id, &shard.to_bytes()).unwrap();
+        assert_eq!(valid(&t.store, &k, &o, &mut Memo::default()).unwrap(), (shard.clone(), good));
+
+        shard.inputs = None;
+        t.store.publish_shard(&k.plan, Phase::Map, 0, &o.id, &shard.to_bytes()).unwrap();
+        assert_eq!(valid(&t.store, &k, &o, &mut Memo::default()).unwrap_err(), Stale::NoInputs);
+    }
+
     /// WP-273 FR1 SF-1: `keyed` rejects a shard whose `facts` section is absent
     /// even when `made_by` is present (`made_by::violation` forbids encoding
     /// such a shard on disk, so this pins `Stale::NoFacts` directly without

@@ -1196,7 +1196,8 @@ fn s6_sampler_reads_follow_the_exec() {
         "wrapper cmdline did not name slip-fake-worker: {:?}",
         String::from_utf8_lossy(&cmdline)
     );
-    sampler.sample(pid);
+    let sample = sampler.sample(pid);
+    assert_eq!((sample.rss, sample.hwm), (0, 0), "a wrapper must not report pressure");
     assert_eq!(sampler.pids(), 0, "a sample of the wrapper was recorded");
     assert!(!gate.exists(), "a sample of the wrapper released the gate");
 
@@ -1207,12 +1208,14 @@ fn s6_sampler_reads_follow_the_exec() {
         let mut first = [0u8; 1];
         stdout.read_exact(&mut first).expect("the worker starts and sends Ready");
     });
-    sampler.sample(pid);
+    let sample = sampler.sample(pid);
+    assert_eq!((sample.rss, sample.hwm), (0, 0), "reads made before exec cannot report pressure");
     assert_eq!(sampler.pids(), 0, "reads made before the exec were recorded");
     assert!(!gate.exists(), "the gate was released on reads made before the exec");
 
     // After the exec: the worker's own limits, and the gate.
-    sampler.sample(pid);
+    let sample = sampler.sample(pid);
+    assert_eq!((sample.rss, sample.hwm), (MIB, MIB), "post-exec pressure is reported");
     assert_eq!(sampler.pids(), 1);
     assert!(gate.exists());
     let seen = sampler.seen.lock().unwrap();
@@ -1546,11 +1549,16 @@ fn s7_sigterm_while_the_pool_runs() {
     interrupted_run(SIGTERM);
 }
 
-/// Wraps `fake_worker(1)` in `/bin/sh -c 'sleep 0.3; exec "$0" "$@"'` so
+/// Wraps `fake_worker(1)` in `/bin/sh -c 'sleep 0.3; exec "$@"'` so
 /// the sampler observes the pre-exec shell image under realistic load.
 fn late_exec_worker(inner: WorkerCommand) -> WorkerCommand {
-    let mut args: Vec<OsString> =
-        vec!["-c".into(), "sleep 0.3; exec \"$0\" \"$@\"".into(), inner.program.into()];
+    shell_worker(inner, "sleep 0.3; exec \"$@\"", &[])
+}
+
+fn shell_worker(inner: WorkerCommand, script: &str, paths: &[&Path]) -> WorkerCommand {
+    let mut args: Vec<OsString> = vec!["-c".into(), script.into(), "slip-test-worker".into()];
+    args.extend(paths.iter().map(|p| p.as_os_str().to_owned()));
+    args.push(inner.program.into());
     args.extend(inner.args);
     WorkerCommand { program: PathBuf::from("/bin/sh"), args, env_remove: inner.env_remove }
 }
@@ -1603,37 +1611,79 @@ fn s6_control_late_exec_no_pressure() {
     check_run(&s, &r.store, &obs, 2);
 }
 
-/// WP-273 FR1 MF-1 variant probes: late-`exec` workers under the other
-/// [`FakeSampler`] modes (`ReleaseAfterSamples`, `ReleaseAfterConcurrent`,
-/// `AfterScratchBarrier`, `Constant`).
+/// `spec/exec.md` §6 and §7.1, WP-273 FR2 SF-2: only the second worker
+/// arrives late. Its shell contributes no pressure even while the first
+/// worker is already sampled. Pressure then kills and requeues the second
+/// worker once, after its exec.
 #[test]
-fn s6_late_exec_variant_probes() {
-    // 1. `ReleaseAfterSamples` with `want_worker_exec: true` and high synthetic
-    //    RSS: must not report pressure RSS before `worker` becomes true, so
-    //    both workers reach `exec` and release both gates without hanging.
+fn s6_pressure_with_only_second_late_exec() {
+    let dir = scratch("pressure-second-late-exec");
+    let gate = dir.join("release.gate");
+    let wait_arg = format!("wait:{}", gate.display());
+    let obs = observers(&[&wait_arg, &wait_arg]);
+    let sampler = FakeSampler::new(Mode::ReleaseAfterPressure {
+        rss: 200 * MIB,
+        gate,
+        max_overlap_samples: 60,
+    });
+    let mut opts = options(2, config(300 * MIB, Some(GIB)));
+    opts.observer_timeout = Some(Duration::from_secs(10));
+    let worker = shell_worker(
+        fake_worker(1),
+        r#"if ! mkdir "$1" 2>/dev/null && mkdir "$2" 2>/dev/null; then sleep 0.5; fi
+           shift 2; exec "$@""#,
+        &[&dir.join("first"), &dir.join("second")],
+    );
+    let r = run_bounded(open(&dir), &obs, &worker, &opts, &Pool::none(), &sampler);
+    let s = r.result.unwrap();
+    check_run(&s, &r.store, &obs, 2);
+    let second = records_of(&s.run, &obs[1]);
+    assert_eq!(
+        second.iter().map(|j| (j.attempt, j.end, j.shard.is_some())).collect::<Vec<_>>(),
+        [(1, End::KilledMemory, false), (1, End::Completed, true)]
+    );
+    assert_eq!(s.run.run.peak_rss_sum, 400 * MIB);
+    assert_eq!(s.statuses, [2, 0, 0, 0]);
+}
+
+/// `spec/exec.md` §7.1, WP-273 FR2 MF-2: the first-started wrapper waits
+/// until the other process releases gate 1. Sharing gate 2 ensures neither
+/// observer can finish before its own worker is sampled.
+#[test]
+fn s6_late_exec_observers_share_second_sample_gate() {
     let dir = scratch("late-samples");
     let g1 = dir.join("g1.gate");
     let g2 = dir.join("g2.gate");
-    let obs = observers(&[&format!("wait:{}", g1.display()), &format!("wait:{}", g2.display())]);
+    let wait_arg = format!("wait:{}", g2.display());
+    let obs = observers(&[&wait_arg, &wait_arg]);
     let sampler = FakeSampler::new(Mode::ReleaseAfterSamples {
-        gates: vec![g1, g2],
+        gates: vec![g1.clone(), g2],
         rss: Some(200 * MIB),
         want_worker_exec: true,
     });
-    let opts = options(2, config(300 * MIB, Some(GIB)));
-    let r = run_bounded(
-        open(&dir),
-        &obs,
-        &late_exec_worker(fake_worker(1)),
-        &opts,
-        &Pool::none(),
-        &sampler,
+    let mut opts = options(2, config(300 * MIB, Some(GIB)));
+    opts.sample_interval = Duration::from_millis(250);
+    opts.observer_timeout = Some(Duration::from_secs(10));
+    let worker = shell_worker(
+        fake_worker(1),
+        r#"if mkdir "$1" 2>/dev/null; then while [ ! -e "$2" ]; do sleep 0.01; done; fi
+           shift 2; exec "$@""#,
+        &[&dir.join("first"), &g1],
     );
+    let r = run_bounded(open(&dir), &obs, &worker, &opts, &Pool::none(), &sampler);
     let s = r.result.unwrap();
     check_run(&s, &r.store, &obs, 2);
+    assert_eq!(s.ends[End::KilledTime as usize], 0);
+    assert_eq!(s.statuses, [2, 0, 0, 0]);
     assert!(sampler.pids() >= 2);
+}
 
-    // 2. `ReleaseAfterConcurrent`: uses `ProcSampler` (no synthetic pressure)
+/// WP-273 FR1 MF-1 variant probes: late-`exec` workers under the other
+/// [`FakeSampler`] modes (`ReleaseAfterConcurrent`, `AfterScratchBarrier`,
+/// `Constant`).
+#[test]
+fn s6_late_exec_variant_probes() {
+    // 1. `ReleaseAfterConcurrent`: uses `ProcSampler` (no synthetic pressure)
     //    and releases once two post-exec workers overlap.
     let dir = scratch("late-concurrent");
     let gate = dir.join("conc.gate");
@@ -1652,7 +1702,7 @@ fn s6_late_exec_variant_probes() {
     let s = r.result.unwrap();
     check_run(&s, &r.store, &obs, 2);
 
-    // 3. `AfterScratchBarrier`: gates synthetic pressure RSS on `<tmp>/<pid>.d`
+    // 2. `AfterScratchBarrier`: gates synthetic pressure RSS on `<tmp>/<pid>.d`
     //    (created by the worker after `exec`), so late `exec` completes cleanly.
     let dir = scratch("late-scratch");
     let gate = dir.join("scratch.gate");
@@ -1677,7 +1727,7 @@ fn s6_late_exec_variant_probes() {
     let s = r.result.unwrap();
     check_run(&s, &r.store, &obs, 2);
 
-    // 4. `Constant`: no gate/barrier; killing a late-exec worker on cap fails
+    // 3. `Constant`: no gate/barrier; killing a late-exec worker on cap fails
     //    promptly without hanging.
     let dir = scratch("late-constant");
     let obs = observers(&["sleep:30000"]);
