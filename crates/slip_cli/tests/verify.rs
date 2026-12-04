@@ -3286,6 +3286,187 @@ fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
     assert!(!refused, "<ranges> refused by row 80: {}", out.stdout);
 }
 
+/// WP-231: the WP-220 re-check d (N1) `<type_traits>` repro (`aligned_storage_t`
+/// is unused, so zero rows in `specs_of(entry)` contributes no gap) verifies
+/// cleanly end-to-end through `slip verify`.
+#[test]
+fn wp231_type_traits_repro_verifies() {
+    let f = Fixture::new("wp231-type-traits");
+    f.write(
+        "s/a.cpp",
+        "#include <cstdint>\n\
+         #include <type_traits>\n\
+         namespace legacy { int m() { return 2; } }\n\
+         int u() { return legacy::m(); }\n",
+    );
+    f.write(
+        "post/a.cpp",
+        "#include <cstdint>\n\
+         #include <type_traits>\n\
+         namespace acme { int m() { return 2; } }\n\
+         int u() { return acme::m(); }\n",
+    );
+    let dir = Fixture::text(&f.path("s"));
+    f.write(
+        "cdb.json",
+        &format!(
+            "[{{\"directory\": \"{dir}\", \"file\": \"a.cpp\", \"command\": \"clang++ \
+             -std=c++20 -c a.cpp\"}}]\n"
+        ),
+    );
+    let plan = f.parse();
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut extra = img.clone();
+    extra.extend(["--owned", "s"]);
+    f.write("t.txt", "relocate legacy => :: acme\n");
+    let dec = declare(&f, &plan, "t.txt", &extra);
+    assert_eq!(dec.code(), Some(0), "{dec:?}");
+
+    let mut args = img.clone();
+    args.extend(["--declared", "d.decl"]);
+    let (out, rep) = f.verify_report(&plan, &args);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(rep.get("verdict").and_then(Value::as_str), Some("verified"), "{rep:?}");
+    assert_eq!(
+        rep.get("findings").and_then(|x| x.get("total")).and_then(Value::as_u64),
+        Some(0),
+        "{rep:?}"
+    );
+}
+
+/// WP-231: an unused alias template with a dependent default argument verifies
+/// in both an owned header and a read-only header.
+#[test]
+fn wp231_unused_alias_template_headers() {
+    let hdr = "\
+#pragma once
+template <unsigned long N> struct W {};
+template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
+";
+    for (tag, ro) in [("owned", false), ("readonly", true)] {
+        let f = Fixture::new(&format!("wp231-unused-alias-{tag}"));
+        if ro {
+            f.both("dep/al.h", hdr);
+        } else {
+            f.both("al.h", hdr);
+        }
+        let inc = if ro { "dep/al.h" } else { "al.h" };
+        f.write(
+            "s/a.cpp",
+            &format!(
+                "#include \"{inc}\"\n\
+                 namespace legacy {{ int m() {{ return 2; }} }}\n\
+                 int u() {{ return legacy::m(); }}\n"
+            ),
+        );
+        f.write(
+            "post/a.cpp",
+            &format!(
+                "#include \"{inc}\"\n\
+                 namespace acme {{ int m() {{ return 2; }} }}\n\
+                 int u() {{ return acme::m(); }}\n"
+            ),
+        );
+        let dir = Fixture::text(&f.path("s"));
+        f.write(
+            "cdb.json",
+            &format!(
+                "[{{\"directory\": \"{dir}\", \"file\": \"a.cpp\", \"command\": \"clang++ \
+                 -std=c++20 -c a.cpp\"}}]\n"
+            ),
+        );
+        let plan = f.parse();
+        let mut s = Vec::new();
+        let img = image(&f, &mut s);
+        let mut extra = img.clone();
+        extra.extend(["--owned", "s"]);
+        if ro {
+            extra.extend(["--readonly", "s/dep"]);
+        }
+        f.write("t.txt", "relocate legacy => :: acme\n");
+        let dec = declare(&f, &plan, "t.txt", &extra);
+        assert_eq!(dec.code(), Some(0), "{tag}: {dec:?}");
+
+        let mut args = img.clone();
+        args.extend(["--declared", "d.decl"]);
+        let (out, rep) = f.verify_report(&plan, &args);
+        assert_eq!(out.code(), Some(0), "{tag}: {out:?}");
+        assert_eq!(rep.get("verdict").and_then(Value::as_str), Some("verified"), "{tag}: {rep:?}");
+    }
+}
+
+/// WP-231: an alias template with a dependent default argument used with an
+/// owned type verifies on a good relocation and is rejected determinately
+/// (`derived_changed` on `Al::<operands>`) on a wrong image.
+#[test]
+fn wp231_used_alias_template_good_and_wrong() {
+    let used_hdr = "\
+#pragma once
+struct Base { struct X { int m; }; };
+template <unsigned long N> struct W {};
+template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
+";
+    let run_case = |tag: &str, pre_cpp: &str, post_cpp: &str, rule: &str| {
+        let f = Fixture::new(tag);
+        f.both("al.h", used_hdr);
+        f.write("s/a.cpp", pre_cpp);
+        f.write("post/a.cpp", post_cpp);
+        let dir = Fixture::text(&f.path("s"));
+        f.write(
+            "cdb.json",
+            &format!(
+                "[{{\"directory\": \"{dir}\", \"file\": \"a.cpp\", \"command\": \"clang++ \
+                 -std=c++20 -c a.cpp\"}}]\n"
+            ),
+        );
+        let plan = f.parse();
+        let mut s = Vec::new();
+        let img = image(&f, &mut s);
+        let mut extra = img.clone();
+        extra.extend(["--owned", "s"]);
+        f.write("t.txt", rule);
+        let dec = declare(&f, &plan, "t.txt", &extra);
+        assert_eq!(dec.code(), Some(0), "{tag}: {dec:?}");
+        let mut args = img.clone();
+        args.extend(["--declared", "d.decl"]);
+        f.verify_report(&plan, &args)
+    };
+
+    // Good image
+    let (out, rep) = run_case(
+        "wp231-used-alias-good",
+        "#include \"al.h\"\n\
+         namespace legacy { struct S : Base { struct X { int m; }; }; }\n\
+         Al<legacy::S> a;\n",
+        "#include \"al.h\"\n\
+         namespace acme { struct S : Base { struct X { int m; }; }; }\n\
+         Al<acme::S> a;\n",
+        "relocate legacy => :: acme\n",
+    );
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(rep.get("verdict").and_then(Value::as_str), Some("verified"), "{rep:?}");
+
+    // Wrong image: `legacy::S::X` renamed to `h`, so `Al<legacy::S>` silently binds `Base::X`.
+    let (out, rep) = run_case(
+        "wp231-used-alias-wrong",
+        "#include \"al.h\"\n\
+         namespace legacy { struct S : Base { struct X { int m; }; }; }\n\
+         Al<legacy::S> a;\n",
+        "#include \"al.h\"\n\
+         namespace legacy { struct S : Base { struct h { int m; }; }; }\n\
+         Al<legacy::S> a;\n",
+        "relocate legacy::S::X => legacy::S :: h\n",
+    );
+    assert_eq!(out.code(), Some(1), "wrong alias image must fail: {out:?}");
+    assert_eq!(rep.get("verdict").and_then(Value::as_str), Some("not_verified"), "{rep:?}");
+    assert!(
+        out.stdout.contains("finding derived_changed") && out.stdout.contains("Al::<operands>"),
+        "expected derived_changed on Al::<operands>, got: {}",
+        out.stdout
+    );
+}
+
 // ----- WP-251: unsplit namespace view / AArch64 hidden `std` --------------------
 
 /// Runs `slip parse`, `slip declare --owned s [--readonly dep]`, and
@@ -3940,8 +4121,10 @@ fn wp261_libstdcxx_relocate_std_initializer_list() {
 }
 
 /// WP-261 r2 (design s-r2): the same with `<compare>`. No finding on a namespace: what is
-/// left is exactly libstdc++'s four known indeterminates (`spelling/using-enum`), named,
-/// so that a new one fails. Was `added std` besides them.
+/// left is exactly libstdc++'s known indeterminates (`spelling/using-enum`), named, so
+/// that a new one fails. Was `added std` besides them. WP-231 removed a fourth,
+/// `std::aligned_storage_t::<operands>` (the retired template-head guard on the unused
+/// alias template's dependent default, WP-231's own `<type_traits>` repro).
 #[test]
 fn wp261_libstdcxx_relocate_std_compare() {
     let pre = "#include <compare>\nnamespace std { int mine(); }\nusing namespace std;\n\
@@ -3958,7 +4141,6 @@ fn wp261_libstdcxx_relocate_std_compare() {
     let mut got = groups(&report);
     got.sort();
     let want: Vec<(String, String)> = [
-        ("derived_indeterminate", "std::aligned_storage_t::<operands>"),
         (
             "indeterminate",
             "template <class> auto std::__compare::_Strong_order::_S_fp_bits(type-parameter-0-0)",
