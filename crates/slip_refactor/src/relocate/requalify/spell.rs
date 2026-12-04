@@ -14,11 +14,16 @@
 //!   gives the root's content to `--to`).
 //! - **The respellable allow-list (row 109).** A name is respelled only when its
 //!   anchor's own token is one plain tier-0 identifier of an owned file
-//!   (`Sites::name_token`), it ends the claim site, and (unqualified) starts it;
-//!   every written component before the anchor names a namespace; and no
-//!   component of the view is unnamed, or inline without the row writing it
-//!   (R4, item 8: a refusal decided from Kiln's flags, never a simulation of
-//!   lookup).
+//!   (`anchor_piece` → `Sites::name_token`), it ends the claim site, and
+//!   (unqualified) starts it; every written component before the anchor names
+//!   a namespace; and no component of the view is unnamed, or inline without
+//!   the row writing it (R4, item 8: always a refusal, `inline_view`, decided
+//!   from Kiln's `is_inline` flag; whether a shorter spelling names the same
+//!   set is lookup, Kiln's KR-5, never decided here).
+//! - **No trivia inside the name (ledger row 110).** Kiln records each
+//!   component's token, not the `::` between them nor any comment; until it
+//!   does, a name whose file text between its recorded tokens is anything but
+//!   `::` and blanks is `refuse(comment_in_name)` (a respelling would drop it).
 //!
 //! No byte of the file is read to decide a token: the identifiers come from
 //! Kiln's interner, and the token check is `Sites::name_token`'s.
@@ -30,6 +35,7 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, WrittenRefId};
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, resolve_ns_path};
 use slip_kiln::kiln::source::symbol::Symbol;
+use slip_kiln::ranges::{Tier, token_range_or_why};
 use slip_kiln::sites::{Located, Sites};
 use slip_model::edits::{Piece, Reason, tiers};
 use slip_model::migrate::MigrateRule;
@@ -152,33 +158,31 @@ pub(super) struct Ask<'a> {
     /// The namespace declarations each component before the anchor found
     /// (`Classifier::found`), leader first.
     pub(super) qualifiers: Vec<Vec<DeclId>>,
-    /// The name's holder (Kiln's `enclosing`) moves: its π is `M`.
-    pub(super) holder_moves: bool,
 }
 
 /// The pieces of a `Spell` toward `view` on `side` at `rung` (`Written` or
-/// `Full`), or of a `Reroot` (`Rung::Reroot`, `view` unread); `None` when R4
-/// keeps the name (the spelling would write past an inline component the name
-/// did not write, and neither the view nor the holder moves).
+/// `Full`), or of a `Reroot` (`Rung::Reroot`, `view` unread).
 ///
 /// # Errors
 ///
 /// The reason the name is not respelled: [`Reason::SpellRejected`] (the
 /// allow-list, row 109, or the path derivation, row 108),
-/// [`Reason::UnnamedView`] or [`Reason::InlineView`] (R4).
+/// [`Reason::CommentInName`] (row 110), [`Reason::UnnamedView`] or
+/// [`Reason::InlineView`] (R4).
 pub(super) fn spell(
     ask: &Ask<'_>,
     keys: &mut Keys<'_>,
     rung: Rung,
     side: Side,
     view: DeclId,
-) -> Result<Option<Spelled>, Reason> {
+) -> Result<Spelled, Reason> {
     let ast = ask.unit.ast();
     let (components, global) = chain(ast, ask.anchor)?;
     if components.len() != ask.qualifiers.len() + 1 {
         return Err(Reason::SpellRejected);
     }
     let (anchor_text, key) = anchor_piece(ask, keys)?;
+    only_tokens(ask, &components, global)?;
     let unqualified = components.len() == 1 && !global;
     let (lead, path): (bool, Vec<Vec<u8>>) = match rung {
         Rung::Reroot => reroot(ask, global)?,
@@ -192,21 +196,16 @@ pub(super) fn spell(
             };
             // R4: an inline component the edit writes past is written only where
             // the row wrote it (a component the leader's lookup supplies is not
-            // passed over).
+            // passed over). Any other is `inline_view`, always: whether the
+            // name as written, or a shorter spelling, still names the same set
+            // is lookup (Kiln KR-5), never decided from the sides here (WP-249
+            // FR1, MF-1: the route can move with the root).
             let written: Vec<DeclId> = ask
                 .qualifiers
                 .iter()
                 .filter_map(|set| one_namespace(ast, set).map(|(ns, _)| ns))
                 .collect();
-            let passes = image[dropped..].iter().any(|c| c.inline && !written.contains(&c.ns));
-            if passes {
-                // R4's keep: neither the view (`S`, `Out`) nor the name's holder
-                // (π) moves, so nothing the name depends on is renamed and the
-                // name stays as written; a spelling would only write past an
-                // inline component. Otherwise the spelling refuses.
-                if side != Side::M && !ask.holder_moves {
-                    return Ok(None);
-                }
+            if image[dropped..].iter().any(|c| c.inline && !written.contains(&c.ns)) {
                 return Err(Reason::InlineView);
             }
             (lead, names[dropped..].to_vec())
@@ -229,7 +228,7 @@ pub(super) fn spell(
         Some(key) => Piece::Spelled { key, text: anchor_text },
         None => Piece::Identifier { text: anchor_text, key: None },
     });
-    Ok(Some(Spelled { pieces, rung: rung_n, unkeyed }))
+    Ok(Spelled { pieces, rung: rung_n, unkeyed })
 }
 
 /// The anchor's identifier (its found declaration's name, from Kiln's
@@ -262,6 +261,48 @@ fn anchor_piece(
     }
     let key = r.entity.and_then(|e| keys.key_id(slip_kiln::written::origin(ask.unit, e)).ok());
     Ok((text, key))
+}
+
+/// Row 110 (WP-249 FR1): the claim site holds the name's recorded tokens and,
+/// between them, only `::` and blanks. Kiln records each component's token
+/// (`range`) and a leading `::` (the site's start), but neither the `::`
+/// between components nor any comment or line splice; a respelling replaces
+/// the whole site, so anything else there (`a::/*c*/b`, `a /*c*/ :: b`) would
+/// be dropped. This never decides where a token is: the components' ranges are
+/// Kiln's (`token_range_or_why`), and a gap that is not exactly `::` once
+/// blanks are set aside is refused, whatever it holds.
+fn only_tokens(ask: &Ask<'_>, components: &[WrittenRefId], global: bool) -> Result<(), Reason> {
+    let ast = ask.unit.ast();
+    let (file, lo, hi) = ask.site;
+    let text = ask.unit.sm().text(file).as_bytes();
+    let mut ranges = Vec::with_capacity(components.len());
+    for &c in components {
+        match token_range_or_why(ask.unit, ast.written_refs.get(c).range) {
+            Ok(r) if r.file == file && r.tier == Tier::File && lo <= r.lo && r.hi <= hi => {
+                ranges.push((r.lo, r.hi));
+            }
+            _ => return Err(Reason::SpellRejected),
+        }
+    }
+    let gap_is = |a: u32, b: u32, want: &[u8]| -> bool {
+        let Some(bytes) = text.get(a as usize..b as usize) else { return false };
+        let kept: Vec<u8> =
+            bytes.iter().copied().filter(|c| !c.is_ascii_whitespace()).collect();
+        kept == want
+    };
+    let lead: &[u8] = if global { b"::" } else { b"" };
+    let mut at = lo;
+    for (i, &(clo, chi)) in ranges.iter().enumerate() {
+        let want = if i == 0 { lead } else { b"::" };
+        if clo < at || !gap_is(at, clo, want) {
+            return Err(Reason::CommentInName);
+        }
+        at = chi;
+    }
+    if at != hi {
+        return Err(Reason::SpellRejected);
+    }
+    Ok(())
 }
 
 /// The single namespace a qualifier component's found set names, if one.

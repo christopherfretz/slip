@@ -418,6 +418,106 @@ fn clang(cc: &Path, dir: &Path, main: &str, args: &[&str]) -> (bool, String) {
     (o.status.success(), String::from_utf8_lossy(&o.stderr).into_owned())
 }
 
+/// Links the image in `dir` (WP-249 FR1, SF-3): every observer compiled to an
+/// object (`-c -fPIC`, its own words) into `objs`, then all of them linked as one
+/// shared object (a `main` in a shared object is only a function, so a case needs
+/// none). `strict` adds `-Wl,--no-undefined`: a reference no translation unit
+/// defines (a definition renamed away from its declaration) is an error. Without
+/// it the link still fails on a duplicate definition, and `Ok` carries the
+/// symbols the object leaves undefined (`llvm-nm -u -C`). The objects go under
+/// `objs`, never into the image tree `slip verify` reads.
+fn link_image(
+    cc: &Path,
+    dir: &Path,
+    objs: &Path,
+    observers: &[(String, Vec<String>)],
+    strict: bool,
+) -> Result<BTreeSet<String>, String> {
+    std::fs::create_dir_all(objs).unwrap();
+    let mut files = Vec::with_capacity(observers.len());
+    for (i, (main, args)) in observers.iter().enumerate() {
+        let obj = objs.join(format!("o{i}.o"));
+        let o = std::process::Command::new(cc)
+            .args(["-std=c++20", "-Wno-everything", "-c", "-fPIC"])
+            .args(args)
+            .arg(format!("-I{}", dir.display()))
+            .arg(format!("-I{}/dep", dir.display()))
+            .arg(dir.join(main))
+            .arg("-o")
+            .arg(&obj)
+            .output()
+            .expect("run clang++");
+        if !o.status.success() {
+            return Err(String::from_utf8_lossy(&o.stderr).into_owned());
+        }
+        files.push(obj);
+    }
+    let so = objs.join(if strict { "zz_link.so" } else { "zz_link_u.so" });
+    let mut link = std::process::Command::new(cc);
+    link.arg("-shared");
+    if strict {
+        link.arg("-Wl,--no-undefined");
+    }
+    let o = link.args(&files).arg("-o").arg(&so).output().expect("run clang++");
+    if !o.status.success() {
+        return Err(String::from_utf8_lossy(&o.stderr).into_owned());
+    }
+    let nm = std::process::Command::new("llvm-nm-19")
+        .args(["-u", "-C", "--just-symbol-name"])
+        .arg(&so)
+        .output()
+        .expect("run llvm-nm-19");
+    assert!(nm.status.success(), "llvm-nm-19: {}", String::from_utf8_lossy(&nm.stderr));
+    Ok(String::from_utf8_lossy(&nm.stdout).lines().map(str::to_owned).collect())
+}
+
+/// The link verdict of an image (SF-3): what [`engine_oracle`] counts.
+#[derive(Debug, PartialEq, Eq)]
+enum Link {
+    /// The image links (with `--no-undefined`, or, when its pre image does not
+    /// either, leaving no more symbols undefined than the pre image does).
+    Linked,
+    /// The image does not link where its pre image does, or leaves more symbols
+    /// undefined than the pre image: clang rejects the image.
+    Rejected(String),
+    /// Neither links even allowing undefined symbols (observers that are separate
+    /// programs, each with its own definitions): linking says nothing of the edit,
+    /// and the compile verdict stands.
+    NotJudged,
+}
+
+/// Links the image in `dir` and, when it fails, its pre image in `pre_dir`
+/// ([`link_image`], objects under `root`): first strictly; where the pre image
+/// leaves a symbol undefined (a declaration the case never defines), both again
+/// allowing undefined symbols, the image rejected when it fails or leaves more of
+/// them undefined (a renamed definition leaves its old name undefined; a renamed
+/// declaration that no case defines trades one undefined name for another).
+fn link_verdict(
+    cc: &Path,
+    dir: &Path,
+    pre_dir: &Path,
+    root: &Path,
+    observers: &[(String, Vec<String>)],
+) -> Link {
+    let diag = match link_image(cc, dir, &root.join("zz_elink"), observers, true) {
+        Ok(_) => return Link::Linked,
+        Err(diag) => diag,
+    };
+    if link_image(cc, pre_dir, &root.join("zz_eprelink"), observers, true).is_ok() {
+        return Link::Rejected(diag);
+    }
+    let post = link_image(cc, dir, &root.join("zz_elink"), observers, false);
+    match (link_image(cc, pre_dir, &root.join("zz_eprelink"), observers, false), post) {
+        (Err(_), _) => Link::NotJudged,
+        (Ok(_), Err(diag)) => Link::Rejected(diag),
+        (Ok(pre), Ok(post)) if post.len() > pre.len() => {
+            let new: Vec<&String> = post.difference(&pre).collect();
+            Link::Rejected(format!("undefined reference: more undefined symbols than the pre image: {new:?}"))
+        }
+        (Ok(_), Ok(_)) => Link::Linked,
+    }
+}
+
 /// Joins a namespace path (`&[Vec<u8>]`) with `"::"`.
 fn ns_str(path: &[Vec<u8>]) -> String {
     path.iter().map(|c| String::from_utf8_lossy(c)).collect::<Vec<_>>().join("::")
@@ -936,6 +1036,21 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         oracle_record(tag, &format!("{label}pre image rejected by clang 19: not judged"));
         return Some(EngineRun { dir, accepted: true, refusals, clang_ok, verified: None });
     }
+    // SF-3 (WP-249 FR1): the image is linked too; a link failure is clang rejecting
+    // the image, unless the pre image does not link either (then linking says
+    // nothing of the engine: listed, the compile verdict stands).
+    let mut link = "";
+    if clang_ok {
+        match link_verdict(&cc, &dir, &pre_dir, root, &fx.observers) {
+            Link::Linked => {}
+            Link::Rejected(diag) => {
+                clang_ok = false;
+                diags.push_str(&diag);
+                link = " (link)";
+            }
+            Link::NotJudged => link = " (link not judged: the pre image does not link)",
+        }
+    }
     let verified = verify_target().then(|| {
         let kept = stayer_unit_ids(&done.out.stay_set, root, &pre_dir);
         let stays = policy_stays(policy);
@@ -967,6 +1082,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
     };
     let shape = if edited { "edited" } else { "unchanged" };
     let cl = if clang_ok { "clang accepts" } else { "clang rejects" };
+    let cl = format!("{cl}{link}");
     // A rejected image names clang's first error, and the engine's image of every
     // edited file, so the K3 cases read from the record alone.
     let why = if clang_ok {
@@ -974,7 +1090,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
     } else {
         let first = diags
             .lines()
-            .find(|l| l.contains("error:"))
+            .find(|l| l.contains("error:") || l.contains("undefined reference"))
             .unwrap_or("")
             .replace(&format!("{}/", dir.display()), "");
         let mut edited_text = String::new();
@@ -12476,6 +12592,244 @@ fn rq_ol1_out_of_line_members_move_together() {
     assert_eq!(rq_same_exit("rq_ol1", &done, &["m.cpp"]), Some(0));
 }
 
+/// WP-249 FR1 (review SF-3, main's `d04`): `h2`'s definition renamed into `acme`
+/// beside the mover `mv`, away from its staying declaration in the rebuilt `gen/x.h`
+/// (the image main's pipeline wrote before RQ-1 failed it closed). It compiles, so a
+/// compile-only oracle passed it; it does not link (`undefined reference to
+/// legacy::h2()`), and `slip verify` does not accept it. The plan itself now fails
+/// closed (`wp254_own_g::own_g_rebuilt_file_opening_named_by_*_macro_stays_s1g`,
+/// `h_violation`); the refusal with pins is K6a's (WP-194 FR6).
+#[test]
+fn rq_d04_definition_renamed_from_its_staying_declaration_does_not_link() {
+    let tag = "rq_d04_link";
+    let files: &[(&str, &str)] = &[
+        ("n.h", "#pragma once\n#define LNAME legacy\n"),
+        ("gen/x.h", "#pragma once\n#include \"n.h\"\nnamespace LNAME { int h2(); }\n"),
+        (
+            "a.cpp",
+            "#include \"gen/x.h\"\nnamespace legacy { int h2() { return 1; } int mv() { return 2; } }\nint main() { return legacy::h2() + legacy::mv(); }\n",
+        ),
+    ];
+    let post_a = "#include \"gen/x.h\"\nnamespace acme { int h2() { return 1; } int mv() { return 2; } }\nint main() { return legacy::h2() + acme::mv(); }\n";
+    let done = converge(tag, files, &one("a.cpp"), "");
+    let root = done.fx.tree.root().to_path_buf();
+    let (pre, post) = (root.join("zz_d04pre"), root.join("zz_d04post"));
+    for (rel, text) in files {
+        for (d, t) in [(&pre, *text), (&post, if *rel == "a.cpp" { post_a } else { *text })] {
+            std::fs::create_dir_all(d.join(rel).parent().unwrap()).unwrap();
+            std::fs::write(d.join(rel), t).unwrap();
+        }
+    }
+    let cc = compiler();
+    assert!(clang(&cc, &post, "a.cpp", &[]).0, "{tag}: the image compiles");
+    // The oracle's own verdict (`engine_oracle` counts it as clang rejecting the
+    // image), and the pre image's.
+    let observers = vec![("a.cpp".to_owned(), Vec::new())];
+    assert_eq!(link_verdict(&cc, &pre, &pre, &root.join("zz_d04pre_v"), &observers), Link::Linked);
+    match link_verdict(&cc, &post, &pre, &root.join("zz_d04_v"), &observers) {
+        Link::Rejected(diag) => assert!(diag.contains("legacy::h2()"), "{tag}: {diag}"),
+        other => panic!("{tag}: the oracle's link verdict is {other:?}"),
+    }
+    if !verify_target() {
+        return;
+    }
+    let kept = stayer_unit_ids(&done.out.stay_set, &root, &pre);
+    let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[][..])];
+    let img = verify_cli::Image {
+        pre: &pre,
+        post: &post,
+        observers: &obs,
+        declared: "relocate legacy => :: acme\n",
+        kept_keys: &kept,
+        stays: &[],
+        std: "c++20",
+    };
+    let got = verify_cli::try_verify(&verify_cli::slip_bin(), &root.join("zz_d04verify"), &img);
+    assert!(
+        !matches!(got, Ok(verify_cli::Outcome::Verified)),
+        "{tag}: verify accepts an image that does not link: {got:?}"
+    );
+}
+
+/// WP-249 FR1, MF-1: R4 when the route moves with the root. The review's repros
+/// (`zz249_r4_alias_moves`, `zz249_r4_directive_abs_moves`) kept the written name
+/// while its alias or directive moved: clang accepted the image and the exit status
+/// changed (0 → 1). Now the engine refuses (`inline_view`, pins in
+/// `relocate_requalify`'s `rq_r4_route_moves_refuses_inline_view`); the controls
+/// without `inline` are spelled, exit as the pre image and, in the verify target,
+/// verify.
+#[test]
+fn rq_r4_route_moves_refuses_controls_verify() {
+    let alias = "namespace other { inline namespace v1 { inline int f() { return 1; } } }\nnamespace third { inline int f() { return 2; } }\nnamespace AL = ::third;\nnamespace legacy { namespace AL = ::other; }\nnamespace legacy { inline int g() { return AL::f(); } }\nint main() { return legacy::g() - 1; }\n";
+    let directive = "namespace legacy { namespace p { inline namespace v1 { inline int f() { return 1; } } } }\ninline int f() { return 2; }\nnamespace legacy { using namespace ::legacy::p; }\nnamespace legacy { inline int g() { return f(); } }\nint main() { return legacy::g() - 1; }\n";
+    let noinline = |t: &str| {
+        t.replace("inline namespace v1 { inline int f() { return 1; } }", "inline int f() { return 1; }")
+    };
+    let cases = [
+        ("rq_r4_alias_moves", alias.to_owned(), "stay legacy::g\n", None),
+        ("rq_r4c_alias_moves_noinline", noinline(alias), "stay legacy::g\n", Some("::other::f()")),
+        (
+            "rq_r4_directive_abs_moves",
+            directive.to_owned(),
+            "stay legacy::g\nstay legacy::p::v1::f\n",
+            None,
+        ),
+        (
+            "rq_r4c_directive_abs_moves_noinline",
+            noinline(directive),
+            "stay legacy::g\nstay legacy::p::f\n",
+            Some("return ::legacy::p::f();"),
+        ),
+    ];
+    for (tag, text, policy, spelled) in cases {
+        let done = converge(tag, &[("m.cpp", &text)], &one("m.cpp"), policy);
+        let e = engine(&done);
+        match spelled {
+            None => {
+                assert!(!e.accepted, "{tag}: the engine kept or spelled:\n{}", engine_text(&done, "m.cpp"));
+                assert!(e.refusals.iter().any(|r| r.starts_with("inline_view ")), "{tag}: {:?}", e.refusals);
+            }
+            Some(want) => {
+                assert!(e.accepted && e.clang_ok, "{tag}: {:?}", e.refusals);
+                assert!(engine_text(&done, "m.cpp").contains(want), "{tag}:\n{}", engine_text(&done, "m.cpp"));
+                assert_eq!(rq_same_exit(tag, &done, &["m.cpp"]), Some(0));
+                if verify_target() {
+                    assert_eq!(e.verified, Some(true), "{tag}: verify rejects the control");
+                }
+            }
+        }
+    }
+}
+
+/// WP-249 FR1 variant probes for MF-1's class (R4 decided by side flags while the
+/// route moves): an inline namespace reached through a moving alias, a moving
+/// directive, a moving using-declaration and an ADL route, each with the name's
+/// holder moving (mover) and staying (stayer). None may keep a name whose binding
+/// changes: each is refused, or its image is rejected by clang (listed, never
+/// silent), or it compiles and exits as the pre image (and, in the verify target,
+/// nothing verify accepts differs: `engine_oracle` and `engine_exits` assert that
+/// on every case). One line per case on stderr.
+#[test]
+fn rq_r4_route_variants() {
+    let alias = "namespace other { inline namespace v1 { inline int f() { return 1; } } }\nnamespace third { inline int f() { return 2; } }\nnamespace AL = ::third;\nnamespace legacy { namespace AL = ::other; }\nnamespace legacy { inline int g() { return AL::f(); } }\nint main() { return legacy::g() - 1; }\n";
+    let directive = "namespace legacy { namespace p { inline namespace v1 { inline int f() { return 1; } } } }\ninline int f() { return 2; }\nnamespace legacy { using namespace p; }\nnamespace legacy { inline int g() { return f(); } }\nint main() { return legacy::g() - 1; }\n";
+    let using_out = "namespace other { inline namespace v1 { inline int f(int) { return 1; } } }\ninline int f(long) { return 2; }\nnamespace legacy { using ::other::f; }\nnamespace legacy { inline int g() { return f(1); } }\nint main() { return legacy::g() - 1; }\n";
+    let using_in = "namespace legacy { namespace p { inline namespace v1 { inline int f(int) { return 1; } } } }\ninline int f(long) { return 2; }\nnamespace legacy { using p::f; }\nnamespace legacy { inline int g() { return f(1); } }\nint main() { return legacy::g() - 1; }\n";
+    let adl = "namespace legacy { inline namespace v1 { struct S {}; inline int f(S) { return 1; } } }\ntemplate <class T> int f(T) { return 2; }\nnamespace legacy { inline int g() { S s; return f(s); } }\nint main() { return legacy::g() - 1; }\n";
+    let adl_out = "namespace legacy { inline namespace v1 { struct S {}; inline int f(S) { return 1; } } }\ntemplate <class T> int f(T) { return 2; }\nnamespace z { inline int g() { legacy::S s; return f(s); } }\nint main() { return z::g() - 1; }\n";
+    let cases: &[(&str, &str, &str)] = &[
+        ("rq_r4v_alias_stayer", alias, "stay legacy::g\n"),
+        ("rq_r4v_alias_mover", alias, ""),
+        ("rq_r4v_directive_stayer", directive, "stay legacy::g\nstay legacy::p::v1::f\n"),
+        ("rq_r4v_directive_mover", directive, "stay legacy::p::v1::f\n"),
+        ("rq_r4v_using_out_stayer", using_out, "stay legacy::g\n"),
+        ("rq_r4v_using_out_mover", using_out, ""),
+        ("rq_r4v_using_in_stayer", using_in, "stay legacy::g\nstay legacy::p::v1::f\n"),
+        ("rq_r4v_using_in_mover", using_in, "stay legacy::p::v1::f\n"),
+        ("rq_r4v_adl_stayer", adl, "stay legacy::g\n"),
+        ("rq_r4v_adl_mover", adl, "stay legacy::v1::S\nstay legacy::v1::f\n"),
+        ("rq_r4v_adl_out_moves", adl_out, "stay legacy::v1::f\n"),
+        ("rq_r4v_adl_out_stays", adl_out, "stay legacy::v1::S\n"),
+    ];
+    let mut bad = Vec::new();
+    for &(tag, text, policy) in cases {
+        let done = converge(tag, &[("m.cpp", text)], &one("m.cpp"), policy);
+        let e = engine(&done);
+        let root = done.fx.tree.root();
+        let pre = exit_of(&root.join("zz_epre"), &["m.cpp"]);
+        let post = if e.accepted { exit_of(&e.dir, &["m.cpp"]) } else { None };
+        let got = if e.accepted {
+            format!(
+                "accepted clang_ok={} verified={:?} exit pre={pre:?} post={post:?}",
+                e.clang_ok, e.verified
+            )
+        } else {
+            format!("refused {:?}", e.refusals)
+        };
+        eprintln!("variant {tag}: {got}\n{}", engine_text(&done, "m.cpp"));
+        if e.accepted && e.clang_ok && post != pre {
+            bad.push(format!("{tag}: {got}\n{}", engine_text(&done, "m.cpp")));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// WP-249 FR1 variant probes for SF-3's class (an image that compiles and does not
+/// link): a definition split from its declaration across files, an inline function,
+/// a static data member and an explicit instantiation moved away from their uses.
+/// Each case is converged and planned; `engine_oracle` links every image (a link
+/// failure is clang rejecting it) and asserts verify never accepts one that does not
+/// link. Here: the engine's image is refused, or rejected (a compile or link error,
+/// listed, never silent), or it compiles, links and exits as the pre image. One line
+/// per case on stderr.
+#[test]
+fn rq_link_variants() {
+    let split_def: &[(&str, &str)] = &[
+        ("d.h", "#pragma once\nnamespace legacy { int h(); }\n"),
+        ("d.cpp", "#include \"d.h\"\nnamespace legacy { int h() { return 3; } }\n"),
+        ("m.cpp", "#include \"d.h\"\nint main() { return legacy::h() - 3; }\n"),
+    ];
+    let split_def_stay: &[(&str, &str)] = split_def;
+    let inline_fn: &[(&str, &str)] = &[
+        ("i.h", "#pragma once\nnamespace legacy { inline int k() { return 4; } }\n"),
+        ("u.cpp", "#include \"i.h\"\nint uk() { return legacy::k(); }\n"),
+        ("m.cpp", "#include \"i.h\"\nint uk();\nint main() { return legacy::k() + uk() - 8; }\n"),
+    ];
+    let static_member: &[(&str, &str)] = &[
+        ("s.h", "#pragma once\nnamespace legacy { struct C { static int v; }; }\n"),
+        ("s.cpp", "#include \"s.h\"\nnamespace legacy { int C::v = 5; }\n"),
+        ("m.cpp", "#include \"s.h\"\nint main() { return legacy::C::v - 5; }\n"),
+    ];
+    let explicit_inst: &[(&str, &str)] = &[
+        (
+            "t.h",
+            "#pragma once\nnamespace legacy { template <class T> struct X { int m(); }; extern template struct X<int>; }\n",
+        ),
+        (
+            "t.cpp",
+            "#include \"t.h\"\nnamespace legacy { template <class T> int X<T>::m() { return 6; } template struct X<int>; }\n",
+        ),
+        ("m.cpp", "#include \"t.h\"\nint main() { return legacy::X<int>{}.m() - 6; }\n"),
+    ];
+    let cases: &[(&str, &[(&str, &str)], &[&str], &str)] = &[
+        ("rq_lv_split_definition", split_def, &["m.cpp", "d.cpp"], ""),
+        ("rq_lv_split_definition_def_stays", split_def_stay, &["m.cpp", "d.cpp"], "stay legacy::h\n"),
+        ("rq_lv_inline_function", inline_fn, &["m.cpp", "u.cpp"], ""),
+        ("rq_lv_static_member", static_member, &["m.cpp", "s.cpp"], ""),
+        ("rq_lv_static_member_stays", static_member, &["m.cpp", "s.cpp"], "stay legacy::C\n"),
+        ("rq_lv_explicit_instantiation", explicit_inst, &["m.cpp", "t.cpp"], ""),
+    ];
+    let mut bad = Vec::new();
+    for &(tag, files, mains, policy) in cases {
+        let obs: Vec<(&str, &[&str])> = mains.iter().map(|m| (*m, &[][..])).collect();
+        let done = converge(tag, files, &obs, policy);
+        let Some(e) = done.engine.as_ref() else {
+            eprintln!("variant {tag}: plan error (listed by the oracle)");
+            continue;
+        };
+        let root = done.fx.tree.root();
+        let pre = exit_of(&root.join("zz_epre"), mains);
+        let post = if e.accepted { exit_of(&e.dir, mains) } else { None };
+        let got = if e.accepted {
+            format!(
+                "accepted clang_ok={} verified={:?} exit pre={pre:?} post={post:?}",
+                e.clang_ok, e.verified
+            )
+        } else {
+            format!("refused {:?}", e.refusals)
+        };
+        eprintln!("variant {tag}: {got}");
+        if e.accepted && e.clang_ok && post != pre {
+            let mut img = String::new();
+            for (rel, _) in files {
+                let _ = write!(img, "--- {rel}\n{}", engine_text(&done, rel));
+            }
+            bad.push(format!("{tag}: {got}\n{img}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
 /// What a variant case of [`rq_variants`] must give.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Want {
@@ -12581,9 +12935,12 @@ fn rq_variants() {
             "stay legacy::g\n",
             Want::Refused,
         ),
-        // ViewSplit: the found set spans two namespaces.
+        // Two directives nominate `p` and `q`, both holding an `f`; the call is not
+        // dependent, so Kiln's answer is the selected overload and P0 spells it
+        // (ViewSplit fires only for a dependent set: `relocate_requalify`'s
+        // `rq_view_split_claim_refuses_dependent_set`).
         (
-            "rq_v_view_split",
+            "rq_v_two_directive_views_call_selects_one",
             &[(
                 "m.cpp",
                 "namespace legacy { namespace p { inline int f(int) { return 1; } } namespace q { inline int f(long) { return 2; } } }\nnamespace legacy { using namespace p; using namespace q; inline int g() { return f(1) - 1; } }\nint main() { return legacy::g(); }\n",
@@ -12601,9 +12958,9 @@ fn rq_variants() {
             "",
             Want::Refused,
         ),
-        // ViewSplit with the call choosing `q::f(long)`.
+        // The same with the call choosing `q::f(long)`.
         (
-            "rq_v_view_split_long",
+            "rq_v_two_directive_views_call_selects_one_long",
             &[(
                 "m.cpp",
                 "namespace legacy { namespace p { inline int f(int) { return 1; } } namespace q { inline int f(long) { return 2; } } }\nnamespace legacy { using namespace p; using namespace q; inline int g() { return f(1L) - 2; } }\nint main() { return legacy::g(); }\n",

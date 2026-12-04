@@ -589,6 +589,7 @@ pub(crate) fn reason_of(v: u64) -> Option<Reason> {
         45 => Some(Reason::InlineView),
         46 => Some(Reason::UnnamedView),
         47 => Some(Reason::ShadowDeclined),
+        48 => Some(Reason::CommentInName),
         _ => None,
     })
 }

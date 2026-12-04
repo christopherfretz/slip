@@ -210,9 +210,9 @@ pub enum Reason {
     /// list (interim, until Kiln KR-4/KR-5). Added by WP-249.
     SpellRejected = 44,
     /// The target view's path holds an inline namespace the written name did not
-    /// write, and the view or the name's holder moves (otherwise the name is
-    /// kept): any spelling would write past it (R4, `migrate.md` §11.5). Added
-    /// by WP-249.
+    /// write: any spelling would write past it, and whether a shorter one names
+    /// the same set is lookup (Kiln KR-5), so it is refused (R4, `migrate.md`
+    /// §11.5). Added by WP-249.
     InlineView = 45,
     /// The target view's path holds an unnamed namespace, which no spelling can
     /// write (R4, `migrate.md` §11.4). Added by WP-249.
@@ -220,6 +220,11 @@ pub enum Reason {
     /// The name is trusted through a using-declaration whose own claim this plan
     /// declines (A-applied, RQ-24, `migrate.md` §11.8). Added by WP-249.
     ShadowDeclined = 47,
+    /// The written name's file text holds something other than its tokens, `::`
+    /// and whitespace between them (a comment, a line splice): a respelling of
+    /// the whole name would drop it (`migrate.md` §11.5, interim until Kiln
+    /// records the name's trivia). Added by WP-249 fix round 1.
+    CommentInName = 48,
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.

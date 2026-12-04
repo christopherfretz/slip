@@ -1261,6 +1261,7 @@ fn edits_reason_values() {
         (Reason::InlineView, 45, "inline_view"),
         (Reason::UnnamedView, 46, "unnamed_view"),
         (Reason::ShadowDeclined, 47, "shadow_declined"),
+        (Reason::CommentInName, 48, "comment_in_name"),
     ];
     for (reason, n, name) in all {
         assert_eq!(reason as u64, n, "{name}");

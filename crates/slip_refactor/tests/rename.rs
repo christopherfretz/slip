@@ -699,6 +699,7 @@ fn reason_name(r: Reason) -> &'static str {
         Reason::InlineView => "inline_view",
         Reason::UnnamedView => "unnamed_view",
         Reason::ShadowDeclined => "shadow_declined",
+        Reason::CommentInName => "comment_in_name",
     }
 }
 

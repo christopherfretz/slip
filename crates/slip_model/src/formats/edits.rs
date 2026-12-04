@@ -83,6 +83,7 @@ impl Enumeration for Reason {
         (Reason::InlineView, 45, "inline_view"),
         (Reason::UnnamedView, 46, "unnamed_view"),
         (Reason::ShadowDeclined, 47, "shadow_declined"),
+        (Reason::CommentInName, 48, "comment_in_name"),
     ];
     const UNLISTED: &'static str = "unlisted Reason value";
     const EXPECTED: &'static str = "expected one of \"none\", \"macro_body\", \"pasted\", \
@@ -92,7 +93,7 @@ impl Enumeration for Reason {
          \"nested_opening\", \"unkeyed_unit\", \"inline_mismatch\", \"to_ambiguous\", \
          \"inline_unknown\", \"stay_not_honoured\", \"route_unseen\", \"found_split\", \
          \"view_split\", \"tag_declares\", \"spell_rejected\", \"inline_view\", \
-         \"unnamed_view\", \"shadow_declined\"";
+         \"unnamed_view\", \"shadow_declined\", \"comment_in_name\"";
 }
 
 impl Enumeration for Severity {

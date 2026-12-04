@@ -198,11 +198,12 @@ pub struct Row {
     /// Empty on every other row.
     pub through: Vec<DeclId>,
     /// On the row that carries an `unseen` outcome of cause `shadow_dead` or
-    /// `step_disagree`: every declaration on the routes the walk read (each
-    /// route's found declaration, its written directive steps, and the
-    /// using-declaration of a found using-shadow), sorted, each once: their
-    /// units are the refusal's pins (253r3 §7 item 9, 253r2 §2.6). Empty
-    /// otherwise.
+    /// `step_disagree`, or a `spell` outcome: every declaration on the routes
+    /// the walk read (each route's found declaration, its written directive
+    /// steps, an alias a component found, and the using-declaration of a found
+    /// using-shadow), sorted, each once: their units are the refusal's pins
+    /// (253r3 §7 item 9, 253r2 §2.6; for `spell`, of an `inline_view` refusal,
+    /// WP-249 FR1). Empty otherwise.
     pub route_decls: Vec<DeclId>,
 }
 
@@ -632,7 +633,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
                         route_decls: if matches!(
                             outcome.unseen,
                             Some(Cause::ShadowDead | Cause::StepDisagree)
-                        ) {
+                        ) || matches!(proposal, Proposal::Spell { .. })
+                        {
                             route_decls.clone()
                         } else {
                             Vec::new()

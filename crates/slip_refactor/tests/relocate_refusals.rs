@@ -201,7 +201,19 @@ const UNCURABLE_HERE: &[(&str, &str, &str)] = &[
     // `open3-*`, `sf-e1-unread-sfc1`: a renaming reading with no unit, `contested`
     // `pin none`) now refuse `include_split` at the fold, whose readings disagree on
     // the entity's inline flag, with no mover left to pin: the block keeps.
+    //
+    // WP-249 FR1 (MF-1): a name that reaches a staying entity through an inline
+    // root it does not write refuses `inline_view` until Kiln's KR-5 respell query
+    // (ledger row 108). Its pins are the units of the route's declarations and the
+    // holder; once those stay nothing is left to pin, and staying everything keeps
+    // the name exactly as it is, so the refusal stays: an over-refusal, never a
+    // wrong answer. Every case of this file: `inline_view` is R4's reason only.
+    ("", "refuse(inline_view) ", R4_UNTIL_KR5),
 ];
+
+/// Why an R4 `inline_view` refusal outlives every stay (WP-249 FR1, MF-1).
+const R4_UNTIL_KR5: &str =
+    "R4: an unwritten inline component is refused until Kiln KR-5 answers the respelling (ledger row 108)";
 
 /// WD4's invariant on every round of every case in this file, strict from fix
 /// round 4's OPEN-1: a refusal rendered `pin none` is listed with the reason no
@@ -1799,23 +1811,19 @@ fn sf_c1_an_inline_root_reopened_without_inline_refuses() {
     // (WP-193 package K1: `inline_unknown`, the opening is an extension of an
     // inline entity, whose written inline-ness Kiln does not record; it was
     // `inline_mismatch` from the reader of fix rounds 4 to 9.)
+    // WP-249 FR1 (MF-1): `u`'s `f()` reaches `legacy::f` through the inline root
+    // it does not write, R4 `inline_view` until KR-5: pinned with `f`, then `pin
+    // none` once `f` stays (the R4 keep of the first cut converged here).
     let lp = pin_loop("sf-c1-dep", &rule(), "", &files, None);
-    assert_eq!(
-        lp.refusals[0],
-        BTreeSet::from(["refuse(inline_unknown) a.cpp:2:1 pin legacy::f()".to_owned()])
-    );
-    assert_eq!((&lp.end, lp.rounds, post(&lp, "a.cpp")), (&End::Converged, 2, a.to_owned()));
-    compile_with("sf-c1-dep", &lp.last.as_ref().unwrap().actual_post, None, &[]).unwrap();
+    let unknown = "refuse(inline_unknown) a.cpp:2:1 pin legacy::f()";
+    let r4 = [("a.cpp:5:25", Some("legacy::f()"))];
+    assert_refused_then_r4("sf-c1-dep", &lp, &[unknown], &r4, &files, None);
 
     // Declared inline only through a macro in the dependency.
     let dep = "#pragma once\n#define LEGACY_NS inline namespace legacy {}\nLEGACY_NS\n";
     let files = [("dep/legacy.h", dep), ("a.cpp", a)];
     let lp = pin_loop("sf-c1-dep-macro", &rule(), "", &files, None);
-    assert_eq!(
-        lp.refusals[0],
-        BTreeSet::from(["refuse(inline_unknown) a.cpp:2:1 pin legacy::f()".to_owned()])
-    );
-    assert_eq!((&lp.end, post(&lp, "a.cpp")), (&End::Converged, a.to_owned()));
+    assert_refused_then_r4("sf-c1-dep-macro", &lp, &[unknown], &r4, &files, None);
 
     // h.h's inline opening is kept (all its members stay); a.cpp's plain reopening
     // would be renamed.
@@ -1823,15 +1831,10 @@ fn sf_c1_an_inline_root_reopened_without_inline_refuses() {
     let a = "#include \"h.h\"\nnamespace legacy {\ninline int m() { return 1; }\n}\ninline int u() { return m() + s(); }\n";
     let files = [("h.h", h), ("a.cpp", a)];
     let lp = pin_loop("sf-c1-kept", &rule(), "stay legacy::s()\n", &files, None);
-    assert_eq!(
-        lp.refusals[0],
-        BTreeSet::from(["refuse(inline_unknown) a.cpp:2:1 pin legacy::m()".to_owned()])
-    );
-    assert_eq!(
-        (&lp.end, post(&lp, "a.cpp"), post(&lp, "h.h")),
-        (&End::Converged, a.to_owned(), h.to_owned())
-    );
-    compile_with("sf-c1-kept", &lp.last.as_ref().unwrap().actual_post, None, &[]).unwrap();
+    let unknown = "refuse(inline_unknown) a.cpp:2:1 pin legacy::m()";
+    // `m()` pins `m`; `s()` reaches the staying `s` the same way, nothing to pin.
+    let r4 = [("a.cpp:5:25", Some("legacy::m()")), ("a.cpp:5:31", Some("none"))];
+    assert_refused_then_r4("sf-c1-kept", &lp, &[unknown], &r4, &files, None);
 
     // Control: an inline reopening. Until fix round 9 the written `inline` one
     // renamed and the macro one refused (outside the reader's whitelist). From
@@ -1951,6 +1954,50 @@ fn assert_refused_then_kept(
         "{name}"
     );
     assert_eq!((&lp.end, lp.rounds), (&End::Converged, 2), "{name}: {:?}", lp.refusals);
+    for (f, text) in files {
+        if !f.starts_with("dep/") {
+            assert_eq!(post(lp, f), *text, "{name}: {f}");
+        }
+    }
+    image_compiles(name, lp, obs);
+}
+
+/// WP-249 FR1 (MF-1): a name through the inline root that it does not write
+/// refuses R4 `inline_view` until Kiln's KR-5 respell query (ledger row 108).
+/// Each `r4` entry is a site and its pin in round 1 (`None`: not refused in round
+/// 1, `Some("none")`: `pin none` from the start). Round 1 refuses
+/// `kinds_sites_pins` and those `inline_view`s; the loop ends `pin none`
+/// (`UNCURABLE_HERE`) there when one is `pin none`, else in round 2, once the pins
+/// stay, at every `r4` site alone.
+fn assert_r4_loop(name: &str, lp: &Loop, kinds_sites_pins: &[&str], r4: &[(&str, Option<&str>)]) {
+    let mut first: BTreeSet<String> = kinds_sites_pins.iter().map(|s| (*s).to_owned()).collect();
+    for (site, pin) in r4 {
+        if let Some(pin) = pin {
+            first.insert(format!("refuse(inline_view) {site} pin {pin}"));
+        }
+    }
+    assert_eq!(lp.refusals[0], first, "{name}");
+    if r4.iter().any(|(_, p)| *p == Some("none")) {
+        assert_eq!((&lp.end, lp.rounds), (&End::PinNone, 1), "{name}: {:?}", lp.refusals);
+        return;
+    }
+    let last: BTreeSet<String> =
+        r4.iter().map(|(site, _)| format!("refuse(inline_view) {site} pin none")).collect();
+    assert_eq!((&lp.end, lp.rounds), (&End::PinNone, 2), "{name}: {:?}", lp.refusals);
+    assert_eq!(lp.refusals[1], last, "{name}");
+}
+
+/// [`assert_r4_loop`], then every listed file as written and the image compiling
+/// (the R4 refusal edits nothing).
+fn assert_refused_then_r4(
+    name: &str,
+    lp: &Loop,
+    kinds_sites_pins: &[&str],
+    r4: &[(&str, Option<&str>)],
+    files: &[(&str, &str)],
+    obs: Obs<'_>,
+) {
+    assert_r4_loop(name, lp, kinds_sites_pins, r4);
     for (f, text) in files {
         if !f.starts_with("dep/") {
             assert_eq!(post(lp, f), *text, "{name}: {f}");
@@ -2714,11 +2761,13 @@ fn sf_d2_the_cxx20_inline_form_of_the_root_refuses() {
     let files = [("dep/legacy.h", dep), ("a.cpp", a)];
     let lp =
         pin_loop("sf-d2-c20-inline-root", &rr("outer::legacy", "outer::acme"), "", &files, None);
-    assert_refused_then_kept(
+    assert_refused_then_r4(
         "sf-d2-c20-inline-root",
         &lp,
         // (WP-193 package K1: `inline_unknown`, an extension of an inline entity.)
         &["refuse(inline_unknown) a.cpp:2:1 pin outer::f()"],
+        // WP-249 FR1: `outer::f()` passes the inline root unwritten (R4).
+        &[("a.cpp:5:25", Some("outer::f()"))],
         &files,
         None,
     );
@@ -4146,6 +4195,22 @@ fn assert_unknown_refused(
     assert_refused_then_kept(name, &lp, &[refused.as_str()], files, obs);
 }
 
+/// [`assert_unknown_refused`] where the use of the moved name, at `r4`, reaches it
+/// through the inline root unwritten: R4 `inline_view` beside it, pinning `pin`,
+/// then `pin none` until KR-5 (WP-249 FR1, [`assert_refused_then_r4`]).
+fn assert_unknown_refused_r4(
+    name: &str,
+    r: &MigrateRule,
+    files: &[(&str, &str)],
+    obs: Obs<'_>,
+    (site, pin): (&str, &str),
+    r4: &str,
+) {
+    let lp = pin_loop(name, r, "", files, obs);
+    let refused = format!("refuse(inline_unknown) {site} pin {pin}");
+    assert_refused_then_r4(name, &lp, &[refused.as_str()], &[(r4, Some(pin))], files, obs);
+}
+
 /// Round 1 refuses `inline_mismatch` at `site` pinning `pin`, round 2 keeps the
 /// pre-image, and clang accepts it under every observer.
 fn assert_a1_refused(
@@ -4412,7 +4477,8 @@ fn ha1_a_later_nested_opening_written_plain_by_a_keyword_macro_refuses() {
     );
     let files = [("dep/o.h", DEP_A_INLINE_LEGACY), ("a.cpp", a.as_str())];
     old_image_fails("h1c", &files, None, "namespace a::inline legacy", renamed, STATIC_ASSERT);
-    assert_unknown_refused("h1c", &ra, &files, None, "a.cpp:3:1", "a::g(int)");
+    // WP-249 FR1: `g(0)` reaches `a::g(int)` through the inline root (R4).
+    assert_unknown_refused_r4("h1c", &ra, &files, None, ("a.cpp:3:1", "a::g(int)"), "a.cpp:5:65");
     // `h1h`: an unqualified call with no overload no longer finds `g`.
     let a = format!(
         "#include \"dep/o.h\"\n{NESTED_PLAIN_BY_MACRO} {G_INT}\n#undef inline\nnamespace a {{ static_assert(g(0) == 2); }}\n"
@@ -4420,7 +4486,7 @@ fn ha1_a_later_nested_opening_written_plain_by_a_keyword_macro_refuses() {
     let files = [("dep/o.h", DEP_A_INLINE_LEGACY), ("a.cpp", a.as_str())];
     let undeclared = "use of undeclared identifier 'g'";
     old_image_fails("h1h", &files, None, "namespace a::inline legacy", renamed, undeclared);
-    assert_unknown_refused("h1h", &ra, &files, None, "a.cpp:3:1", "a::g(int)");
+    assert_unknown_refused_r4("h1h", &ra, &files, None, ("a.cpp:3:1", "a::g(int)"), "a.cpp:5:29");
     // `h1f`: the destination, inline, in a dependency included after the block.
     let late = "#pragma once\nnamespace a { inline namespace acme {} }\n";
     let a = format!(
@@ -4437,7 +4503,8 @@ fn ha1_a_later_nested_opening_written_plain_by_a_keyword_macro_refuses() {
     let files = [("a.cpp", a.as_str())];
     let lp = pin_loop("h1g", &ra, "stay a::f()\n", &files, None);
     let refused = "refuse(inline_unknown) a.cpp:3:1 pin a::g(int)";
-    assert_refused_then_kept("h1g", &lp, &[refused], &files, None);
+    let r4 = [("a.cpp:5:65", Some("a::g(int)"))];
+    assert_refused_then_r4("h1g", &lp, &[refused], &r4, &files, None);
 }
 
 #[test]
@@ -4457,7 +4524,8 @@ fn ha1_variants_where_the_macro_is_and_where_the_first_declaration_is() {
         );
         let files = [("dep/o.h", DEP_A_INLINE_LEGACY), (kw_path, kw), ("a.cpp", a.as_str())];
         old_image_fails(t, &files, None, open, renamed, STATIC_ASSERT);
-        assert_unknown_refused(t, &ra, &files, None, "a.cpp:3:1", "a::g(int)");
+        // WP-249 FR1: `g(0)` reaches `a::g(int)` through the inline root (R4).
+        assert_unknown_refused_r4(t, &ra, &files, None, ("a.cpp:3:1", "a::g(int)"), "a.cpp:5:65");
     }
     // The macro on the command line (`-Dinline=`); the dependency guards its own
     // `inline` with `push_macro`/`pop_macro`.
@@ -4466,7 +4534,8 @@ fn ha1_variants_where_the_macro_is_and_where_the_first_declaration_is() {
     let a = format!("#include \"dep/o.h\"\n{open} {G_INT}\n#undef inline\n{USE_A_G_LONG}");
     let files = [("dep/o.h", dep_pp), ("a.cpp", a.as_str())];
     old_image_fails("v-inl-cmdline", &files, Some(o), open, renamed, STATIC_ASSERT);
-    assert_unknown_refused("v-inl-cmdline", &ra, &files, Some(o), "a.cpp:2:1", "a::g(int)");
+    let unknown = ("a.cpp:2:1", "a::g(int)");
+    assert_unknown_refused_r4("v-inl-cmdline", &ra, &files, Some(o), unknown, "a.cpp:4:65");
     // The same with the first declaration owned and kept by `stay`.
     let a = format!(
         "#pragma push_macro(\"inline\")\n#undef inline\nnamespace a {{ inline namespace legacy {{ constexpr int f() {{ return 1; }} }} }}\n#pragma pop_macro(\"inline\")\n{open} {G_INT}\n#undef inline\n{USE_A_G_LONG}"
@@ -4475,7 +4544,8 @@ fn ha1_variants_where_the_macro_is_and_where_the_first_declaration_is() {
     old_image_fails("v-first-stay-cmdline", &files, Some(o), open, renamed, STATIC_ASSERT);
     let lp = pin_loop("v-first-stay-cmdline", &ra, "stay a::f()\n", &files, Some(o));
     let refused = "refuse(inline_unknown) a.cpp:5:1 pin a::g(int)";
-    assert_refused_then_kept("v-first-stay-cmdline", &lp, &[refused], &files, Some(o));
+    let r4 = [("a.cpp:7:65", Some("a::g(int)"))];
+    assert_refused_then_r4("v-first-stay-cmdline", &lp, &[refused], &r4, &files, Some(o));
     // The macro at the innermost component of a three-part opening.
     let dep3 = "#pragma once\nnamespace a::b { inline namespace legacy { constexpr int f() { return 1; } } }\n";
     let a = format!(
@@ -4485,7 +4555,8 @@ fn ha1_variants_where_the_macro_is_and_where_the_first_declaration_is() {
     let (o3, r3) = ("namespace a::b::inline legacy", "namespace a::b::inline acme");
     old_image_fails("v-pos-inner3", &files, None, o3, r3, STATIC_ASSERT);
     let rab = rr("a::b::legacy", "a::b::acme");
-    assert_unknown_refused("v-pos-inner3", &rab, &files, None, "a.cpp:3:1", "a::b::g(int)");
+    let unknown = ("a.cpp:3:1", "a::b::g(int)");
+    assert_unknown_refused_r4("v-pos-inner3", &rab, &files, None, unknown, "a.cpp:5:68");
     // The macro before a middle component: the root `a::b` is the implicit opening
     // `namespace a::inline b` of `namespace a::inline b::legacy`.
     let dep_middle =
@@ -4533,13 +4604,15 @@ fn fr8_every_declaration_s_reading_is_checked_against_the_entity_s_flag() {
     let a = "inline namespace legacy { constexpr int f() { return 1; } }\nnamespace legacy { constexpr int g(int) { return 2; } }\nconstexpr int g(long) { return 1; }\nstatic_assert(g(0) == 2);\n";
     let files = [("a.cpp", a)];
     let lp = pin_loop("fr8-1b-plain-reopen", &r, "", &files, None);
-    assert_refused_then_kept(
+    // WP-249 FR1: `g(0)` reaches `legacy::g(int)` through the inline root (R4).
+    assert_refused_then_r4(
         "fr8-1b-plain-reopen",
         &lp,
         &[
             "refuse(inline_unknown) a.cpp:1:1 pin legacy::f()",
             "refuse(inline_unknown) a.cpp:2:1 pin legacy::g(int)",
         ],
+        &[("a.cpp:4:15", Some("legacy::g(int)"))],
         &files,
         None,
     );
@@ -4548,10 +4621,11 @@ fn fr8_every_declaration_s_reading_is_checked_against_the_entity_s_flag() {
     let a = "#include \"dep/o.h\"\nnamespace legacy { constexpr int g(int) { return 2; } }\nconstexpr int g(long) { return 1; }\nstatic_assert(g(0) == 2);\n";
     let files = [("dep/o.h", dep), ("a.cpp", a)];
     let lp = pin_loop("fr8-1b-plain-reopen-dep", &r, "", &files, None);
-    assert_refused_then_kept(
+    assert_refused_then_r4(
         "fr8-1b-plain-reopen-dep",
         &lp,
         &["refuse(inline_unknown) a.cpp:2:1 pin legacy::g(int)"],
+        &[("a.cpp:4:15", Some("legacy::g(int)"))],
         &files,
         None,
     );
@@ -4582,7 +4656,9 @@ fn fr8_over_refusals_a_word_of_the_run_named_like_a_macro() {
         );
         let files = [("dep/o.h", DEP_A_INLINE_LEGACY), ("a.cpp", a.as_str())];
         let line = 2 + before.lines().count();
-        assert_unknown_refused(t, &ra, &files, None, &format!("a.cpp:{line}:1"), "a::g(int)");
+        let site = format!("a.cpp:{line}:1");
+        // WP-249 FR1: `g(0)` in `a` reaches `a::g(int)` through the inline root (R4).
+        assert_unknown_refused_r4(t, &ra, &files, None, (&site, "a::g(int)"), "a.cpp:5:29");
     }
     // A macro named `namespace` (expanding to itself) in a dependency header: an
     // over-refusal until fix round 9; from WP-193 package K1 the entity is
@@ -4649,7 +4725,7 @@ fn wa_i1_a_run_across_two_inclusions_of_one_header_refuses() {
     old_image_fails("i1f", &files, None, open, renamed, STATIC_ASSERT);
     // WP-193 package K1: the opening extends an inline entity (`inline_unknown`),
     // and `struct a::acme` bears the written component (`to_ambiguous`).
-    assert_i1_refused("i1f", &ra, &files, None);
+    assert_i1_refused("i1f", &ra, &files, None, "a.cpp:7:68");
     // `i1g`: the first declaration owned and kept by `stay`.
     let a = format!(
         "namespace a {{ inline namespace a {{ inline namespace legacy {{ constexpr int f() {{ return 1; }} }} }} }}\n{I1F_FIRST}#include \"b.h\"\n{I1_USE}"
@@ -4657,7 +4733,8 @@ fn wa_i1_a_run_across_two_inclusions_of_one_header_refuses() {
     let files = [("b.h", I1D_B), ("a.cpp", a.as_str())];
     old_image_fails("i1g", &files, None, open, renamed, STATIC_ASSERT);
     let lp = pin_loop("i1g", &ra, "stay a::f()\n", &files, None);
-    assert_refused_then_kept("i1g", &lp, &I1_REFUSED, &files, None);
+    let r4 = [("a.cpp:7:68", Some("a::g(int)"))];
+    assert_refused_then_r4("i1g", &lp, &I1_REFUSED, &r4, &files, None);
     // `i1h`: a plain, non-inline root. The first inclusion's `legacy` is the base
     // class `other::legacy`; the rename edited that text too and changed the base.
     let b = "X\n#define X namespace\nlegacy { constexpr int g() { return 2; } }\n";
@@ -4684,9 +4761,17 @@ const I1_REFUSED: [&str; 3] = [
     "refuse(to_ambiguous) b.h:1:1 pin a::g(int)",
 ];
 
-fn assert_i1_refused(name: &str, r: &MigrateRule, files: &[(&str, &str)], obs: Obs<'_>) {
+/// The use of `g` at `r4` reaches `a::g(int)` through the inline root unwritten:
+/// R4 `inline_view` until KR-5 (WP-249 FR1).
+fn assert_i1_refused(
+    name: &str,
+    r: &MigrateRule,
+    files: &[(&str, &str)],
+    obs: Obs<'_>,
+    r4: &str,
+) {
     let lp = pin_loop(name, r, "", files, obs);
-    assert_refused_then_kept(name, &lp, &I1_REFUSED, files, obs);
+    assert_refused_then_r4(name, &lp, &I1_REFUSED, &[(r4, Some("a::g(int)"))], files, obs);
 }
 
 #[test]
@@ -4703,20 +4788,20 @@ fn wa_i1_variants_three_inclusions_two_observers_and_include_next() {
     let a = format!("#include \"dep/o.h\"\n{I1F_FIRST}{second}#include \"b.h\"\n{I1_USE}");
     let files = [("dep/o.h", I1_DEP), ("b.h", I1D_B), ("a.cpp", a.as_str())];
     old_image_fails("v-three-inclusions", &files, None, open, renamed, STATIC_ASSERT);
-    assert_i1_refused("v-three-inclusions", &ra, &files, None);
+    assert_i1_refused("v-three-inclusions", &ra, &files, None, "a.cpp:12:68");
     // Two observers: one has only the class head, the other the opening across
     // two inclusions.
     let a = I1F_FIRST.to_owned();
     let b = format!("#include \"dep/o.h\"\n{I1F_FIRST}#include \"b.h\"\n{I1_USE}");
     let files = [("dep/o.h", I1_DEP), ("b.h", I1D_B), ("a.cpp", a.as_str()), ("b.cpp", b.as_str())];
     old_image_fails("v-two-observers", &files, None, open, renamed, STATIC_ASSERT);
-    assert_i1_refused("v-two-observers", &ra, &files, None);
+    assert_i1_refused("v-two-observers", &ra, &files, None, "b.cpp:7:68");
     // The second inclusion through `#include_next` (in the main file it acts as
     // `#include`).
     let a = format!("#include \"dep/o.h\"\n{I1F_FIRST}#include_next \"b.h\"\n{I1_USE}");
     let files = [("dep/o.h", I1_DEP), ("b.h", I1D_B), ("a.cpp", a.as_str())];
     old_image_fails("v-include-next", &files, None, open, renamed, STATIC_ASSERT);
-    assert_i1_refused("v-include-next", &ra, &files, None);
+    assert_i1_refused("v-include-next", &ra, &files, None, "a.cpp:7:68");
 }
 
 #[test]
@@ -4731,13 +4816,15 @@ fn wa_i1_d_both_inclusions_opening_at_one_text_refuses_include_split() {
     );
     let files = [("dep/o.h", I1_DEP), ("b.h", I1D_B), ("a.cpp", a.as_str())];
     let lp = pin_loop("i1d", &rr("a::a::legacy", "a::a::acme"), "", &files, None);
-    assert_refused_then_kept(
+    assert_refused_then_r4(
         "i1d",
         &lp,
         &[
             "refuse(include_split) b.h:1:1 pin a::g(int)",
             "refuse(inline_unknown) b.h:1:1 pin a::g(int)",
         ],
+        // WP-249 FR1: `g(0)` reaches `a::g(int)` through the inline root (R4).
+        &[("a.cpp:5:68", Some("a::g(int)"))],
         &files,
         None,
     );
@@ -4770,7 +4857,9 @@ fn wa_j1_a_define_in_macro_arguments_refuses_inline_unknown() {
         "refuse(inline_unknown) a.cpp:3:1 pin a::g(int)",
         "refuse(macro_body) a.cpp:3:1 pin a::g(int)",
     ];
-    assert_refused_then_kept("j1", &lp, &refused, &files, None);
+    // WP-249 FR1: `g(0)` reaches `a::g(int)` through the inline root (R4).
+    let r4 = [("a.cpp:6:68", Some("a::g(int)"))];
+    assert_refused_then_r4("j1", &lp, &refused, &r4, &files, None);
     // `j1c`: the whole invocation in a header.
     let b = "#define F(...) __VA_ARGS__\nF(X a::\n#define X namespace a::inline\nlegacy { constexpr int g(int) { return 2; } })\n";
     let a = format!("#include \"dep/o.h\"\n#include \"b.h\"\n{J_USE}");
@@ -4781,7 +4870,8 @@ fn wa_j1_a_define_in_macro_arguments_refuses_inline_unknown() {
         "refuse(inline_unknown) b.h:2:1 pin a::g(int)",
         "refuse(macro_body) b.h:2:1 pin a::g(int)",
     ];
-    assert_refused_then_kept("j1c", &lp, &refused, &files, None);
+    let r4 = [("a.cpp:3:68", Some("a::g(int)"))];
+    assert_refused_then_r4("j1c", &lp, &refused, &r4, &files, None);
 }
 
 #[test]
@@ -4802,7 +4892,12 @@ fn wa_j5_a_dependency_reopening_spelled_in_macro_arguments_refuses() {
     ] {
         let files = [("dep/m.h", m), ("a.cpp", a)];
         old_image_fails(t, &files, None, open, renamed, STATIC_ASSERT);
-        assert_unknown_refused(t, &r, &files, None, "a.cpp:1:36", "a::f()");
+        // WP-249 FR1: `g(0)` reaches the dependency's `a::a::legacy::g(int)` through
+        // the inline root (R4); nothing on its route moves, so `pin none` at once.
+        let lp = pin_loop(t, &r, "", &files, None);
+        let refused = "refuse(inline_unknown) a.cpp:1:36 pin a::f()";
+        let r4 = [("a.cpp:3:68", Some("none"))];
+        assert_refused_then_r4(t, &lp, &[refused], &r4, &files, None);
     }
 }
 
@@ -6245,7 +6340,9 @@ fn k3_q1_v4_a_nested_name_against_nested_openings_refuses() {
 #[test]
 fn k3_q1_v5_a_macro_written_inline_in_one_reading_refuses() {
     // (tag, files, refusals of round 1)
-    type Case<'a> = (&'a str, Vec<(&'a str, &'a str)>, &'a [&'a str]);
+    // WP-249 FR1: and the R4 `inline_view` sites of `g()` through the inline root,
+    // each with its round-1 pin ([`assert_r4_loop`]).
+    type Case<'a> = (&'a str, Vec<(&'a str, &'a str)>, &'a [&'a str], &'a [(&'a str, Option<&'a str>)]);
     let b = "OPEN legacy { inline int g() { return 2; } }\n";
     let a = "#define OPEN inline namespace\n#include \"b.h\"\nint x = g();\n";
     let c = "#define OPEN namespace\n#include \"b.h\"\nint y = legacy::g();\n";
@@ -6260,14 +6357,28 @@ fn k3_q1_v5_a_macro_written_inline_in_one_reading_refuses() {
         "refuse(include_split) b.h:1:5 pin legacy::g()",
         "refuse(inline_unknown) b.h:1:5 pin legacy::g()",
     ];
+    let g = Some("legacy::g()");
+    let both = [("a.cpp:3:9", g), ("c.cpp:4:9", g)];
     let cases: [Case<'_>; 4] = [
-        ("l1-v5-open-macro", vec![("b.h", b), ("a.cpp", a), ("c.cpp", c)], &[split]),
+        (
+            "l1-v5-open-macro",
+            vec![("b.h", b), ("a.cpp", a), ("c.cpp", c)],
+            &[split],
+            &[("a.cpp:3:9", g)],
+        ),
         (
             "l1-v5b-open-macro-inline-elsewhere",
             vec![("b.h", b), ("a.cpp", a), ("c.cpp", c2)],
             &["refuse(inline_unknown) b.h:1:1 pin legacy::g()"],
+            // `a.cpp`'s refuses from round 2, once `g` stays.
+            &[("a.cpp:3:9", None), ("c.cpp:4:9", g)],
         ),
-        ("l1-v5c-inl-inline-elsewhere", vec![("b.h", b3), ("a.cpp", a3), ("c.cpp", c3)], &inl3),
+        (
+            "l1-v5c-inl-inline-elsewhere",
+            vec![("b.h", b3), ("a.cpp", a3), ("c.cpp", c3)],
+            &inl3,
+            &both,
+        ),
         (
             "l1-v5d-inline-in-dep",
             vec![
@@ -6277,17 +6388,13 @@ fn k3_q1_v5_a_macro_written_inline_in_one_reading_refuses() {
                 ("c.cpp", c4),
             ],
             &inl3,
+            &both,
         ),
     ];
-    for (tag, files, refused) in cases {
+    for (tag, files, refused, r4) in cases {
         let lp = pin_loop(tag, &rule(), "", &files, None);
         // The pre-images reopen an inline namespace non-inline (a warning).
-        assert_eq!(
-            lp.refusals[0],
-            refused.iter().map(|s| (*s).to_owned()).collect::<BTreeSet<_>>(),
-            "{tag}"
-        );
-        assert_eq!((&lp.end, lp.rounds), (&End::Converged, 2), "{tag}: {:?}", lp.refusals);
+        assert_r4_loop(tag, &lp, refused, r4);
         for (f, text) in &files {
             if !f.starts_with("dep/") {
                 assert_eq!(post(&lp, f), *text, "{tag}: {f}");

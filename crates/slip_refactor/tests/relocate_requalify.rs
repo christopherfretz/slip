@@ -5384,6 +5384,14 @@ fn assert_refused(s: &Seen, file: &str, text: &str, reason: Reason) {
     assert!(!c.pins.is_empty(), "a refusal with `pin none`: {c:?}");
 }
 
+/// A refusal claim with `reason` and exactly `pins` (by display name, sorted;
+/// empty: `pin none`).
+fn assert_refused_pins(s: &Seen, file: &str, text: &str, reason: Reason, pins: &[&str]) {
+    let c = s.claim(file, text);
+    assert_eq!((c.stance, c.reason), (Stance::Refuse, reason), "{c:?}\n{}", dump(s));
+    assert_eq!(c.pins, pins, "{text}: {c:?}\n{}", dump(s));
+}
+
 /// The FU-1 `c1` source: a global `a::f` returns 2, the moving `legacy::a::f` 1; a
 /// staying `g` holds `using a::f;` and calls `f(1)` (clang 19: before 1; declarator
 /// spelled 1; declarator not edited 2, silently).
@@ -5405,27 +5413,28 @@ fn rq_a_applied_declined_declarator_refuses_silent_shape() {
 
     let s =
         one_declining("rq-fu1-c1d", &[("a.cpp", FU1_C1)], None, "stay legacy::g\n", &["3:a::f"]);
-    assert_refused(&s, "a.cpp", "a::f", Reason::SpellRejected);
-    assert_refused(&s, "a.cpp", "f", Reason::ShadowDeclined);
+    assert_refused_pins(&s, "a.cpp", "a::f", Reason::SpellRejected, &["legacy::a::f(int)"]);
+    assert_refused_pins(&s, "a.cpp", "f", Reason::ShadowDeclined, &["legacy::a::f(int)"]);
 }
 
 /// The FU-1 `c1` shape declined by a record, not by hand: `legacy::a` sits in an
 /// inline namespace `v1` in the moving code, so the declarator's spelling would
-/// have to write or skip an inline component (R4: `inline_view`). The declarator
-/// refuses and `f` refuses `shadow_declined`.
+/// have to write past an inline component the name did not write (R4:
+/// `inline_view`, always a refusal, WP-249 FR1). The declarator refuses, pinning
+/// the declarations on its route (the moving `legacy::v1::a::f`; the holder
+/// `using a::f` and `g` stay), and `f` refuses `shadow_declined` with the
+/// declarator's pins and its own.
 #[test]
 fn rq_a_applied_inline_view_declarator_refuses() {
     let src = "namespace a { inline int f(int) { return 2; } }\nnamespace legacy { inline namespace v1 { namespace a { inline int f(int) { return 1; } } } }\nnamespace legacy { using a::f; inline int g() { return f(1); } }\nint main() { return legacy::g(); }\n";
     let s = one("rq-fu1-c1i", &[("a.cpp", src)], None, "stay legacy::g\n");
+    let d = dump(&s);
     let decl = s.claim("a.cpp", "a::f");
+    assert_eq!((decl.stance, decl.reason), (Stance::Refuse, Reason::InlineView), "{decl:?}\n{d}");
+    assert_eq!(decl.pins, ["legacy::a", "legacy::a::f(int)"], "{decl:?}\n{d}");
     let f = s.claim("a.cpp", "f");
-    // Either the declarator's spelling is admitted (and `f` keeps) or both refuse.
-    if decl.stance == Stance::Replace {
-        assert_eq!(f.stance, Stance::Keep, "{f:?}");
-    } else {
-        assert_eq!(decl.stance, Stance::Refuse, "{decl:?}\n{}", dump(&s));
-        assert_refused(&s, "a.cpp", "f", Reason::ShadowDeclined);
-    }
+    assert_eq!((f.stance, f.reason), (Stance::Refuse, Reason::ShadowDeclined), "{f:?}\n{d}");
+    assert_eq!(f.pins, ["legacy::a", "legacy::a::f(int)"], "{f:?}\n{d}");
 }
 
 /// The FU-1 `w5` source: a moving `using AL::f;` through the staying root alias
@@ -5445,8 +5454,8 @@ fn rq_a_applied_declined_alias_declarator_refuses() {
     assert_eq!(s.claim("a.cpp", "AL::f").stance, Stance::Replace);
     assert_eq!(s.claim("a.cpp", "f").stance, Stance::Keep);
     let s = one_declining("rq-fu1-w5d", &files, Some("dep"), "", &["2:AL::f"]);
-    assert_refused(&s, "a.cpp", "AL::f", Reason::SpellRejected);
-    assert_refused(&s, "a.cpp", "f", Reason::ShadowDeclined);
+    assert_refused_pins(&s, "a.cpp", "AL::f", Reason::SpellRejected, &["legacy::f"]);
+    assert_refused_pins(&s, "a.cpp", "f", Reason::ShadowDeclined, &["legacy::f", "legacy::g()"]);
 
     let files = [("a.cpp", FU1_W5B)];
     let s = one("rq-fu1-w5b", &files, None, "stay legacy::g\n");
@@ -5454,8 +5463,8 @@ fn rq_a_applied_declined_alias_declarator_refuses() {
     assert_eq!(s.claim("a.cpp", "AM::f").stance, Stance::Replace);
     assert_eq!(s.claim("a.cpp", "f").stance, Stance::Keep);
     let s = one_declining("rq-fu1-w5bd", &files, None, "stay legacy::g\n", &["5:AM::f"]);
-    assert_refused(&s, "a.cpp", "AM::f", Reason::SpellRejected);
-    assert_refused(&s, "a.cpp", "f", Reason::ShadowDeclined);
+    assert_refused_pins(&s, "a.cpp", "AM::f", Reason::SpellRejected, &["legacy::AM"]);
+    assert_refused_pins(&s, "a.cpp", "f", Reason::ShadowDeclined, &["legacy::AM"]);
 }
 
 /// `s3` beside FU-1 (ruling 4): the rerooted declarators are replaced, `T` and `f`
@@ -5642,15 +5651,18 @@ fn rq_row_class_l_block_using_dependent() {
     assert!(s.claims().iter().all(|c| c.text != "swap"), "{:#?}", s.claims());
 }
 
-/// R4's keep (WP-249, `sf-d2`): the root `outer::legacy` is inline through a
-/// read-only dependency (`namespace outer::inline legacy {}`) and `u` names
-/// `outer::f` past it. P0 proposes `spell_s` toward `outer::legacy`; neither the
-/// view nor the holder `u` moves, so the writer keeps it (was
-/// `refuse(inline_view)`, which no stay cured: `pin none` once `f` stays; the
-/// unqualified shapes are `relocate_refusals`' `sf_c1`, `ha1`, `wa_i1`). The
-/// control: an inline component the name wrote is spelled.
+/// R4 through an inline root (WP-249, `sf-d2`): the root `outer::legacy` is
+/// inline through a read-only dependency (`namespace outer::inline legacy {}`)
+/// and `u` names `outer::f` past it. P0 proposes `spell_s` toward
+/// `outer::legacy`, and the spelling would write past the inline root the name
+/// did not write: `refuse(inline_view)`, always (WP-249 FR1, MF-1: the keep that
+/// read the sides is gone; whether `outer::f` still names the same set is lookup,
+/// Kiln KR-5). Pins: the route's declarations and the holder (`u` is outside the
+/// root): the moving `f`, and `pin none` once `f` stays (no convergence until
+/// KR-5; the unqualified shapes are `relocate_refusals`' `sf_c1`, `ha1`,
+/// `wa_i1`). The control: an inline component the name wrote is spelled.
 #[test]
-fn rq_r4_inline_component_the_name_passes_keeps() {
+fn rq_r4_inline_root_the_name_passes_refuses() {
     let dep = "#pragma once\nnamespace outer::inline legacy {}\n";
     let a = "#include \"dep/legacy.h\"\nnamespace outer::legacy {\ninline int f() { return 1; }\n}\ninline int u() { return outer::f(); }\n";
     let probe = |name: &str, policy: &str| {
@@ -5670,12 +5682,12 @@ fn rq_r4_inline_component_the_name_passes_keeps() {
         .pop()
         .unwrap()
     };
-    for (name, policy) in
-        [("rq-r4-inline-root", ""), ("rq-r4-inline-root-stay", "stay outer::f()\n")]
-    {
+    for (name, policy, pins) in [
+        ("rq-r4-inline-root", "", &["outer::f()"][..]),
+        ("rq-r4-inline-root-stay", "stay outer::f()\n", &[][..]),
+    ] {
         let s = probe(name, policy);
-        let c = s.claim("a.cpp", "outer::f");
-        assert_eq!(c.stance, Stance::Keep, "{name}: {}{:#?}", dump(&s), s.claims);
+        assert_refused_pins(&s, "a.cpp", "outer::f", Reason::InlineView, pins);
     }
     // The name writes the inline component: nothing passes it. Its leader `v1` is
     // below the root, so rung 1 writes the absolute form.
@@ -5683,6 +5695,143 @@ fn rq_r4_inline_component_the_name_passes_keeps() {
     let s = one("rq-r4-inline-written", &[("a.cpp", a2)], None, "stay legacy::g\n");
     let c = s.claim("a.cpp", "v1::f");
     assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, "::acme::v1::f"), "{:#?}", s.claims);
+}
+
+/// WP-249 FR1, MF-1 repro A (review `zz249_r4_alias_moves`): `g` stays and writes
+/// `AL::f()` through the alias `legacy::AL = ::other`, which moves with the root;
+/// the found `other::v1::f` is in an inline namespace the name did not write. The
+/// keep this used to give bound `::third::f` once `legacy::AL` moved (clang 19: exit
+/// 0 → 1). Now `refuse(inline_view)`, pinning the route's declarations and the
+/// holder: the moving alias alone. Control (no `inline`): spelled `::other::f`.
+const R4_ALIAS: &str = "namespace other { inline namespace v1 { inline int f() { return 1; } } }\nnamespace third { inline int f() { return 2; } }\nnamespace AL = ::third;\nnamespace legacy { namespace AL = ::other; }\nnamespace legacy { inline int g() { return AL::f(); } }\nint main() { return legacy::g() - 1; }\n";
+
+/// MF-1 repro B (review `zz249_r4_directive_abs_moves`): `g` stays and finds
+/// `legacy::p::v1::f` (staying, inline `v1`) through `using namespace ::legacy::p;`
+/// in an opening that moves. The keep bound the global `f` (exit 0 → 1). Now
+/// `refuse(inline_view)` pinning the directive's unit. Control: `::legacy::p::f`.
+const R4_DIRECTIVE: &str = "namespace legacy { namespace p { inline namespace v1 { inline int f() { return 1; } } } }\ninline int f() { return 2; }\nnamespace legacy { using namespace ::legacy::p; }\nnamespace legacy { inline int g() { return f(); } }\nint main() { return legacy::g() - 1; }\n";
+
+#[test]
+fn rq_r4_route_moves_refuses_inline_view() {
+    let s = one("rq-r4-alias", &[("a.cpp", R4_ALIAS)], None, "stay legacy::g\n");
+    assert_refused_pins(&s, "a.cpp", "AL::f", Reason::InlineView, &["legacy::AL"]);
+    let control = R4_ALIAS.replace("inline namespace v1 { inline int f() { return 1; } }", "inline int f() { return 1; }");
+    let s = one("rq-r4-alias-c", &[("a.cpp", &control)], None, "stay legacy::g\n");
+    let c = s.claim("a.cpp", "AL::f");
+    assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, "::other::f"), "{c:?}\n{}", dump(&s));
+
+    let policy = "stay legacy::g\nstay legacy::p::v1::f\n";
+    let s = one("rq-r4-dir", &[("a.cpp", R4_DIRECTIVE)], None, policy);
+    assert_refused_pins(&s, "a.cpp", "f", Reason::InlineView, &["legacy", "legacy::p"]);
+    let control = R4_DIRECTIVE.replace("inline namespace v1 { inline int f() { return 1; } }", "inline int f() { return 1; }");
+    let s = one("rq-r4-dir-c", &[("a.cpp", &control)], None, "stay legacy::g\nstay legacy::p::f\n");
+    let c = s.claim("a.cpp", "f");
+    assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, "::legacy::p::f"), "{c:?}\n{}", dump(&s));
+}
+
+/// WP-249 FR1, SF-1 (review `zz_review_249_fixed_point_two_steps`): A-applied's
+/// fixed point past its first step. The declarator `a::f` (line 3) is declined; the
+/// declarator `legacy::f` (line 4, in `z`) found `f` through its shadow and refuses
+/// `shadow_declined` (step 1); `z::f` (line 5), found through the second
+/// declarator's shadow, refuses in turn (step 2). Mutant `fp1` (no step 2) fails.
+const FP_CHAIN: &str = "namespace a { inline int f(int) { return 2; } }\nnamespace legacy { namespace a { inline int f(int) { return 1; } } }\nnamespace legacy { using a::f; inline int g() { return f(1); } }\nnamespace z { using legacy::f; }\nint main() { return z::f(1); }\n";
+
+/// The chain declared in the reverse row order: a use through the second
+/// declarator (`z::f` in `u`, line 5) and an unqualified one in `z` (line 6).
+const FP_CHAIN_REV: &str = "namespace a { inline int f(int) { return 2; } }\nnamespace legacy { namespace a { inline int f(int) { return 1; } } }\nnamespace legacy { using a::f; inline int g() { return f(1); } }\nnamespace z { using legacy::f; }\ninline int u() { return z::f(1); }\nnamespace z { inline int w() { return f(1); } }\nint main() { return u() + z::w(); }\n";
+
+#[test]
+fn rq_a_applied_fixed_point_two_steps() {
+    let s =
+        one_declining("rq-fp-chain", &[("a.cpp", FP_CHAIN)], None, "stay legacy::g\n", &["3:a::f"]);
+    assert_refused(&s, "a.cpp", "a::f", Reason::SpellRejected);
+    assert_refused(&s, "a.cpp", "legacy::f", Reason::ShadowDeclined);
+    assert_refused(&s, "a.cpp", "z::f", Reason::ShadowDeclined);
+    let s = one_declining(
+        "rq-fp-chain-rev",
+        &[("a.cpp", FP_CHAIN_REV)],
+        None,
+        "stay legacy::g\n",
+        &["3:a::f"],
+    );
+    assert_refused(&s, "a.cpp", "legacy::f", Reason::ShadowDeclined);
+    assert_refused(&s, "a.cpp", "z::f", Reason::ShadowDeclined);
+    let in_w: Vec<&ClaimView> =
+        s.claims().iter().filter(|c| c.text == "f" && c.stance == Stance::Refuse).collect();
+    assert!(
+        in_w.iter().any(|c| c.reason == Reason::ShadowDeclined && !c.pins.is_empty()),
+        "{:#?}\n{}",
+        s.claims(),
+        dump(&s)
+    );
+}
+
+/// SF-1 (review `zz_review_249_fixed_point_cycle`): a cycle of using-declarations
+/// in staying code (`using a::f;` in `b`, `using b::f;` in `a`), the declarator of
+/// `legacy::p::f` declined: the fixed point terminates, and every claim over
+/// `a::f` and `b::f` refuses `shadow_declined` with pins.
+const FP_CYCLE: &str = "namespace legacy { namespace p { inline int f(int) { return 1; } } }\nnamespace a { inline int f(long) { return 3; } }\nnamespace b { inline int f(char) { return 4; } }\nnamespace a { using legacy::p::f; }\nnamespace b { using a::f; }\nnamespace a { using b::f; }\nint main() { return a::f(1) + b::f(1) - 2; }\n";
+
+#[test]
+fn rq_a_applied_fixed_point_cycle_terminates() {
+    let s = one_declining("rq-fp-cycle", &[("a.cpp", FP_CYCLE)], None, "", &["4:legacy::p::f"]);
+    assert_refused(&s, "a.cpp", "legacy::p::f", Reason::SpellRejected);
+    for text in ["a::f", "b::f"] {
+        let got: Vec<&ClaimView> = s.claims().iter().filter(|c| c.text == text).collect();
+        assert_eq!(got.len(), 2, "{text}: {got:#?}\n{}", dump(&s));
+        assert!(
+            got.iter().all(|c| c.stance == Stance::Refuse
+                && c.reason == Reason::ShadowDeclined
+                && !c.pins.is_empty()),
+            "{text}: {got:#?}"
+        );
+    }
+}
+
+/// WP-249 FR1, SF-2 (review `zz_review_249_view_split_claim`): `ViewSplit` fires
+/// for a dependent set (Kiln's found set of `(f)(x)` in a template holds
+/// `legacy::a::f` and `legacy::b::f`, no one namespace holds both): the claim is
+/// `refuse(view_split)` with pins. A non-dependent call has Kiln's selected
+/// overload instead and is spelled (`relocate_render`'s
+/// `rq_v_two_directive_views_call_selects_one*`). Mutant `vskeep` (`ViewSplit` →
+/// keep) fails here.
+#[test]
+fn rq_view_split_claim_refuses_dependent_set() {
+    let text = "namespace legacy::a { inline int f(int) { return 1; } }\nnamespace legacy::b { inline int f(long) { return 2; } }\nusing namespace legacy::a;\nusing namespace legacy::b;\ntemplate <class T> int w(T x) { return (f)(x); }\nint u() { return w(1); }\n";
+    let s = one("rq-view-split-claim", &[("a.cpp", text)], None, "");
+    assert_refused_pins(&s, "a.cpp", "f", Reason::ViewSplit, &["legacy::a::f(int)", "legacy::b::f(long)"]);
+}
+
+/// WP-249 FR1 (review N): a comment inside a respelled qualified name. Kiln records
+/// each component's token, not the `::` between them nor the comment (ledger row
+/// 110): a name whose text between its tokens is more than `::` and whitespace is
+/// `refuse(comment_in_name)`, never respelled without the comment. Pins: the found
+/// `f` (it moves; the holder `main` is outside the root). Whitespace and a line
+/// break alone are respelled.
+#[test]
+fn rq_comment_in_name_refuses() {
+    let src = |name: &str| {
+        format!(
+            "namespace legacy {{ namespace a {{ inline int f() {{ return 1; }} }} }}\nint main() {{ return {name}() - 1; }}\n"
+        )
+    };
+    for (tag, name) in [
+        ("rq-cin-after", "legacy::/*c*/a::f"),
+        ("rq-cin-before", "legacy /*c*/ :: a::f"),
+        ("rq-cin-line", "legacy:: // c\n a::f"),
+        ("rq-cin-global", "::/*c*/legacy::a::f"),
+    ] {
+        let s = one(tag, &[("a.cpp", &src(name))], None, "");
+        assert_refused_pins(&s, "a.cpp", name, Reason::CommentInName, &["legacy::a::f()"]);
+    }
+    for (tag, name, image) in [
+        ("rq-cin-blank", "legacy :: a::f", "acme::a::f"),
+        ("rq-cin-break", "legacy::\n  a::f", "acme::a::f"),
+    ] {
+        let s = one(tag, &[("a.cpp", &src(name))], None, "");
+        let c = s.claim("a.cpp", name);
+        assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, image), "{tag}: {c:?}\n{}", dump(&s));
+    }
 }
 
 /// K3 case and Kiln repro (WP-249 oracle, `render_sfh1_*`): a member of a

@@ -3510,17 +3510,29 @@ read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
 `resolve_ns_path` (ledger rows 108 and 109):
 
 - an inline namespace on the view's path the name did not write is never
-  written and never written past: when neither the view (`S`, `Out`) nor the
-  name's holder (π) moves, the name is a `keep` (nothing it depends on is
-  renamed); otherwise a spelling that would pass one is
-  `refuse(inline_view)` (Kiln's `is_inline` and the sides, not a lookup);
+  written and never written past: a spelling that would pass one is
+  `refuse(inline_view)`, always, decided from Kiln's `is_inline` alone.
+  Whether the name as written, or a shorter spelling, still names the same
+  set is lookup (195-K §5 KR-5), never decided from the sides: the route the
+  name binds through (an alias, a directive, a using-declaration) can move
+  with the root (WP-249 fix round 1). Until KR-5 the refusal pins every
+  declaration on the name's recorded routes and its holder, as
+  `shadow_dead` (§11.9);
 - a view through an unnamed namespace is `refuse(unnamed_view)`, never a
   dropped component (195-K §2.5 R4);
 - a path `resolve_ns_path` does not resolve to the view (counterfactually for
   a moved view: `--to` and the names below the root) is
   `refuse(spell_rejected)`;
-- each written component's token must be the file token `Sites::name_token`
-  locates at tier 0.
+- the anchor's token must be the file token `Sites::name_token` locates at
+  tier 0 (`anchor_piece`); a middle component written by a macro makes the
+  name class X (§11.4);
+- the claim site must hold only the name's recorded tokens (each
+  component's `range`, and the leading `::`) with `::` and whitespace
+  between them: anything else (a comment, a line splice) is
+  `refuse(comment_in_name)`, since a respelling of the whole site would drop
+  it. Kiln records no trivia of a qualified name, so until it does the gaps
+  between Kiln's token ranges are compared with `::` once whitespace is set
+  aside (ledger row 110); no token boundary is decided by Slip.
 
 No byte of the image is read to decide a spelling (no second reader).
 
@@ -3528,25 +3540,24 @@ No byte of the image is read to decide a spelling (no second reader).
 
 One claim per claim site: refuse over replace over keep, pins unioned; two
 different `replace`s at one site fail the map. A `keep` at a site the block
-plan already claims adds nothing; a `replace` there fails the map. Every
-`replace` must sit at the claim site of a class D or N row whose P0 proposes
-an edit, else the map fails (fail closed). A refusal names its pins as its
-subjects.
+plan already claims adds nothing; a `replace` there fails the map. A
+`replace` is only made at the claim site of a class D or N row whose P0
+proposes an edit (§11.4). A refusal names its pins as its subjects.
 
 ### 11.9 Reasons and pins
 
-Reasons 40 to 47 (`spec/edits.md` §4.2): `route_unseen`, `found_split`,
+Reasons 40 to 48 (`spec/edits.md` §4.2): `route_unseen`, `found_split`,
 `view_split`, `tag_declares`, `spell_rejected`, `inline_view`,
-`unnamed_view`, `shadow_declined`.
+`unnamed_view`, `shadow_declined`, `comment_in_name`.
 
 - **RQ-11** A refusal pins by 11.9 in order; `pin none` is reported with the verdict.
 
 Pins are movers only (a unit inside the root, π not `Out`, the basis does not
 keep), in this order until non-empty: (1) the unit holding the name and the
 units of its found declarations (for a name rooted by its spelling in a macro
-body, the found units only, 195-Ka §4; for `shadow_dead` and
-`step_disagree`, the units of every declaration on the routes read, and the
-holder, 253r2 §2.6); (2) the `post` side of a `Changed` verdict (K3; none
+body, the found units only, 195-Ka §4; for `shadow_dead`, `step_disagree`
+and `inline_view`, the units of every declaration on the routes read, and
+the holder, 253r2 §2.6); (2) the `post` side of a `Changed` verdict (K3; none
 under J0); (3) every mover of the unit declaring a name the written name looked
 up (Kiln's `lookup_names` of each component, from the anchor to the leader;
 name equality, no lookup); (4) `pin none`, counted `m4.rq.pin_none`.
@@ -3566,7 +3577,7 @@ place, so nothing asks `placement_admissible`. The floor check (design
 | `m4.rq.edits.unkeyed` | `replace` claims whose anchor piece carries no key |
 | `m4.rq.refused.<reason>` | Requalifier refusals by reason |
 | `m4.rq.x_refused_p0` | Class X refusals of a P0 edit (195-Ka §4) |
-| `m4.rq.pin_none` | Refusals with no pin (always present; 0 on the suite) |
+| `m4.rq.pin_none` | Refusals with no pin (always present; on the suite only `inline_view` refusals whose route and holder all stay, WP-249 FR1, until KR-5) |
 | `m4.rq.uncertified` | 1 under `Judge::Deferred` |
 
 ## Tests

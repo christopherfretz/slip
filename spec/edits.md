@@ -546,6 +546,7 @@ Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4
         | stay_not_honoured = 31
         | route_unseen = 40 | found_split = 41 | view_split = 42 | tag_declares = 43
         | spell_rejected = 44 | inline_view = 45 | unnamed_view = 46 | shadow_declined = 47
+        | comment_in_name = 48
           30 is reserved (content_key_split, WP-232 fix rounds 1-2), never reused
 
 MacroSite := name_start: uv          offset, in the claim's file, of the name token of the outermost
@@ -617,8 +618,11 @@ elaborated-type-specifier is never qualified), `spell_rejected` (the
 spelling is not admitted, §11.5), `inline_view` and `unnamed_view` (R4: the
 target's path holds an inline namespace the name did not write, or an
 unnamed one) and `shadow_declined` (a name trusted through a
-using-declaration whose own claim the plan declines). 32 to 39 are left to
-WP-194's wraps. Added without a change of shard format version.
+using-declaration whose own claim the plan declines). 48, `comment_in_name`
+(WP-249 fix round 1), refuses a name whose file text holds more than its
+tokens, `::` and whitespace (a comment would be dropped by the respelling).
+32 to 39 are left to WP-194's wraps. Added without a change of shard format
+version.
 
 **Pieces** are those of `api.md` §7.1, and mean what it says:
 

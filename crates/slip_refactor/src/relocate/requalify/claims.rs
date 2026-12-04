@@ -8,8 +8,7 @@
 //!   `None`; `replace` over the whole written name (R12) for `Reroot` and
 //!   `Spell`, in structured pieces ([`super::spell`]: RQ-6); `refuse` for
 //!   `Unseen`, `Split`, `ViewSplit`, and a spelling Kiln's records do not admit
-//!   (a spelling R4 finds unneeded, past an inline component with neither the
-//!   view nor the holder moving, is a `keep`).
+//!   (R4's `inline_view` always refuses, pinning the route: WP-249 FR1).
 //! - **X** (195-Ka §4): a name P0 would edit is refused `macro_body`, `rebuilt`
 //!   or `crossing` at the outermost invocation (`m4.rq.x_refused_p0`); a name
 //!   in a read-only file is the fold's (`h_ro`).
@@ -21,12 +20,13 @@
 //!   fixed point.
 //!
 //! Every refusal pins by §11.9 in order (RQ-11): the units of the holder and of
-//! the found declarations (or, for `shadow_dead` and `step_disagree`, of every
-//! declaration on the routes read; for a rooted X name, the found units only),
+//! the found declarations (or, for `shadow_dead`, `step_disagree` and
+//! `inline_view`, of every declaration on the routes read, and the holder; for
+//! a rooted X name, the found units only),
 //! then the movers declaring a name the written name looked up, then `pin
 //! none`, counted.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
@@ -131,8 +131,8 @@ pub fn write_claims<L: BasisPartLoader>(
 ///
 /// A world that cannot be built, a unit that breaks H (`h_violation`, RQ-1), a
 /// row that fits no class (RQ-2), a basis part that fails to load, a file a
-/// claim names that is not an input, or a `replace` at no edited row's site
-/// (fail closed).
+/// claim names that is not an input, or a `replace` that meets a claim of the
+/// block plan or another `replace` with other text (fail closed).
 #[doc(hidden)]
 #[allow(
     clippy::too_many_arguments,
@@ -202,23 +202,21 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             _ => (Side::S, ast.tu),
                         };
                         let qualifiers = qualifier_sets(&classifier, ast, row.id);
-                        let holder_moves = r.enclosing.is_some_and(|h| world.side(h) == Side::M);
-                        let ask = Ask {
-                            unit,
-                            rule,
-                            sites: &sites,
-                            anchor: row.id,
-                            site,
-                            qualifiers,
-                            holder_moves,
-                        };
+                        let ask =
+                            Ask { unit, rule, sites: &sites, anchor: row.id, site, qualifiers };
                         match spell::spell(&ask, keys, rung, view_side, view) {
-                            // R4: the name as written already names the view.
-                            Ok(None) => Stance::Keep,
-                            Ok(Some(s)) => Stance::Replace {
+                            Ok(s) => Stance::Replace {
                                 pieces: s.pieces,
                                 rung: s.rung,
                                 unkeyed: s.unkeyed,
+                            },
+                            // R4 (WP-249 FR1, MF-1): the route the name binds
+                            // through (an alias, a directive, a using-declaration)
+                            // may move with the root, so the refusal pins every
+                            // declaration on it, and the holder, as `shadow_dead`.
+                            Err(Reason::InlineView) => Stance::Refuse {
+                                reason: Reason::InlineView,
+                                pins: route_pins(ast, keys, row),
                             },
                             Err(reason) => Stance::Refuse {
                                 reason,
@@ -231,15 +229,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             // 253r2 §2.6: every declaration on the routes read, and
                             // the holder.
                             Some(Cause::ShadowDead | Cause::StepDisagree) => {
-                                let mut units: Vec<DeclId> = row
-                                    .route_decls
-                                    .iter()
-                                    .map(|&d| namespace_scope_unit(ast, keys, d))
-                                    .collect();
-                                if let Some(hd) = r.enclosing {
-                                    units.push(namespace_scope_unit(ast, keys, hd));
-                                }
-                                Pins { units, names: row_names(ast, row.id) }
+                                route_pins(ast, keys, row)
                             }
                             _ => holder_and_found(&classifier, ast, keys, row, false),
                         };
@@ -289,25 +279,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
 
     a_applied(unit, &sites, &mut file_cache, &classifier, keys, &rows, &mut claims, main);
 
-    // Fail closed (WP-249 item 8): every `replace` sits at the claim site of a
-    // class D or N row whose P0 is an edit.
-    let edited: HashSet<(FileId, u64, u64)> = rows
-        .iter()
-        .filter(|row| {
-            matches!(row.class, RowClass::D | RowClass::N) && propose::proposes_edit(row.proposal)
-        })
-        .filter_map(|row| row.site.map(|(f, lo, hi)| (f, u64::from(lo), u64::from(hi))))
-        .collect();
-    for c in &claims {
-        if matches!(c.stance, Stance::Replace { .. })
-            && !edited.contains(&(c.at.file, c.at.lo, c.at.hi))
-        {
-            return Err(format!(
-                "requalify: a replace at {:?}+{}..{} is at no edited row's site (fail closed)",
-                c.at.file, c.at.lo, c.at.hi
-            ));
-        }
-    }
+    // WP-249 FR1 (review N, mutant `nospellcheck`): the "every `replace` sits at
+    // an edited row's site" check is gone. It recomputed the guard of the D/N
+    // arm above from the same rows (a `replace` is only ever made there, from a
+    // row whose P0 is `spell` or `reroot`, at that row's site), so it could
+    // never fire. The arm itself is the guarantee, and `Stance::Replace` is
+    // built nowhere else.
 
     // One claim per site: refuse over replace over keep (pins unioned).
     let mut by_site: BTreeMap<(FileId, u64, u64), Claim> = BTreeMap::new();
@@ -480,6 +457,18 @@ fn row_names(ast: &Ast, anchor: WrittenRefId) -> Vec<Symbol> {
 fn anchor_name(ast: &Ast, anchor: WrittenRefId) -> Option<Symbol> {
     let r = ast.written_refs.get(anchor);
     r.found.or(r.entity).and_then(|d| ast.decls.get(d).name().as_ident())
+}
+
+/// §11.9 (1) for `shadow_dead`, `step_disagree` (253r2 §2.6) and
+/// `inline_view` (WP-249 FR1): the units of every declaration on the routes
+/// the walk read ([`Row::route_decls`]) and the holder's.
+fn route_pins(ast: &Ast, keys: &Keys<'_>, row: &Row) -> Pins {
+    let mut units: Vec<DeclId> =
+        row.route_decls.iter().map(|&d| namespace_scope_unit(ast, keys, d)).collect();
+    if let Some(hd) = ast.written_refs.get(row.id).enclosing {
+        units.push(namespace_scope_unit(ast, keys, hd));
+    }
+    Pins { units, names: row_names(ast, row.id) }
 }
 
 /// §11.9 (1): the holder's unit (unless `rooted`: 195-Ka §4, `mb1`) and the
