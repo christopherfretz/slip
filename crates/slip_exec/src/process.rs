@@ -17,7 +17,6 @@
 //! which are specific to Kiln's test runner.
 
 use std::io;
-use std::path::Path;
 use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -693,18 +692,6 @@ pub fn status_retry_etxtbsy(cmd: &mut Command) -> io::Result<ExitStatus> {
 /// [`Command::output`] wrapped in [`retry_etxtbsy`].
 pub fn output_retry_etxtbsy(cmd: &mut Command) -> io::Result<Output> {
     retry_etxtbsy(|| cmd.output())
-}
-
-/// Probes a freshly written executable script with `--probe` via
-/// [`status_retry_etxtbsy`], waiting out any sibling thread's forked child
-/// that transiently inherited the write descriptor before `exec`.
-///
-/// Once one `exec` succeeds (or returns a non-`ETXTBSY` error), no writer can
-/// hold the inode busy again because the creating descriptor is already closed.
-pub fn wait_executable(path: &Path) -> io::Result<ExitStatus> {
-    let mut cmd = Command::new(path);
-    cmd.arg("--probe").stdin(Stdio::null());
-    status_retry_etxtbsy(&mut cmd)
 }
 
 #[cfg(all(test, unix))]

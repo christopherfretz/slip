@@ -417,6 +417,15 @@ invariants of §9);
 *release candidate* adds full corpora, oracles and performance budgets, and
 is specified with M5.
 
+### Known gate flakes
+
+Record a gate flake here on the day it appears in a gate log. Remove its
+entry after a fix with a permanent regression test has merged.
+
+| Test binary and case | Failure class | Work package |
+|---|---|---|
+| `slip_exec` `pool::s6_pressure_requeues_newest` | Observer exceeds its timeout under exec-readiness pressure | WP-273 |
+
 ### 2.1 Slices and CI
 
 `--shard K/N` (`1 <= K <= N`; WP-275) makes the `test` and `kiln` steps
