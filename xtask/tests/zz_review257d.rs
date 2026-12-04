@@ -432,3 +432,27 @@ fn zz_review257d_kiln_llvm_via_llvm_config_on_path() {
         first_fail(&text2)
     );
 }
+
+/// FU (WP-275 fan-out): `ci --step clang-lint` alone runs the oracle with no
+/// identity check. A wrapper (`-DZZ_R257D=1`) first on PATH: the step SHOULD
+/// refuse a non-identified oracle; today it prints `clang-lint: ok`.
+#[test]
+fn zz_review257d_step_clang_lint_alone_skips_identity() {
+    let f = Fixture::empty("r257d-lint-step");
+    let mut env = real_host_step_env();
+    let real = real_clang(&env);
+    write_script(&f, "bin/clang++-19", &format!("exec '{}' -DZZ_R257D=1 \"$@\"\n", real.display()));
+    prepend_path(&mut env, &f.path("bin"));
+    let cargo = env.cargo();
+    let opts = Options { steps: vec!["clang-lint"], keep_going: false, ..Options::default() };
+    let mut out = Vec::new();
+    let ok =
+        ci::run(&opts, repo_root(), &cargo, Path::new(env!("CARGO_BIN_EXE_xtask")), &env, &mut out);
+    let text = String::from_utf8(out).unwrap();
+    eprintln!(
+        "CASE --step clang-lint with wrapper: {} | {}",
+        if ok { "OK" } else { "FAIL" },
+        text.lines().filter(|l| l.starts_with("clang") || l.contains("ci:")).collect::<Vec<_>>().join(" || ")
+    );
+    assert!(!ok, "--step clang-lint passed with a non-identified oracle:\n{text}");
+}
