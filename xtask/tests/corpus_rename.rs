@@ -409,8 +409,11 @@ impl World {
     /// store and writes the lines the stand-in prints; returns the edit
     /// set id.
     fn records(&self, r: &Run1) -> Digest {
+        self.records_with_plan(r, self.plan())
+    }
+
+    fn records_with_plan(&self, r: &Run1, mut plan_obj: Plan) -> Digest {
         let st = Store::open(&self.store(), Access::Exclusive).unwrap();
-        let mut plan_obj = self.plan();
         if !r.extra_argv.is_empty() {
             for o in &mut plan_obj.observers {
                 let last = o.command.argv.pop().unwrap();
@@ -2711,7 +2714,15 @@ fn wp278_fu2_corpus_judge_is_d1_shaped_and_verified() {
         ("toolchain-fail", "tc", "toolchain --json` failed"),
     ] {
         let w = World::new(&format!("wp278-fu2-refuse-{tag}"));
-        w.records(&Run1::of(State::Verified));
+        let mut plan = w.plan();
+        if break_case == "cc" {
+            let observer = &mut plan.observers[0];
+            observer.language = Language::C;
+            observer.command.argv[0] = b"clang".to_vec();
+            observer.command.argv[1] = b"-std=c17".to_vec();
+            observer.id = observer.command.observer_id();
+        }
+        w.records_with_plan(&Run1::of(State::Verified), plan);
         let marker = w.f.path("judge-must-not-run");
         match break_case {
             "cxx" => {
@@ -2765,5 +2776,34 @@ fn wp278_fu2_corpus_judge_is_d1_shaped_and_verified() {
             !w.f.path("fake/clang.log").exists(),
             "{tag}: clang.log must not be written when identity fails"
         );
+    }
+}
+
+/// Identity is required for every driver a plan runs. An unused C driver
+/// cannot change the verdict of a C++-only plan.
+#[test]
+fn wp278_fu2_unused_compiler_does_not_decide_accept() {
+    for (label, install_wrapper) in [("absent", false), ("other-driver", true)] {
+        let w = World::new(&format!("wp278-fu2-unused-cc-{label}"));
+        w.records(&Run1::of(State::Verified));
+        let cc = w.f.path("bin/fakecc");
+        let marker = w.f.path("unused-cc-ran");
+        std::fs::remove_file(&cc).unwrap();
+        if install_wrapper {
+            std::fs::write(
+                &cc,
+                format!(
+                    "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n: > '{}'\nexit 99\n",
+                    marker.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+            common::wait_executable(&cc);
+        }
+        let (result, out) = w.run(&["--accept", "-j", "1"]);
+        assert!(matches!(result, Ok(true)), "{label}: {result:?}\n{out}");
+        assert!(out.contains("check accept: ok (3 commands"), "{out}");
+        assert!(!marker.exists(), "{label}: the unused C driver ran");
     }
 }

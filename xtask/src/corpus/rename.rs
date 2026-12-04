@@ -1902,30 +1902,34 @@ impl Rename<'_> {
         let text = vfs_overlay(&mapped)?;
         std::fs::write(&self.paths.vfs, text)
             .map_err(|e| format!("cannot write {}: {e}", self.paths.vfs.display()))?;
-        let cc = crate::transform::resolve_clang_path(
-            &self.tool(&self.c.c_compiler)?,
-            self.repo,
-            self.env.path.as_deref(),
-        );
-        let cxx = crate::transform::resolve_clang_path(
-            &self.tool(&self.c.cxx_compiler)?,
-            self.repo,
-            self.env.path.as_deref(),
-        );
-        verify_judge_identity(&self.slip, &[&cc, &cxx], self.env.path.as_deref())?;
-        let units: Vec<Unit> = plan
-            .observers
-            .iter()
-            .map(|o| Unit {
+        let mut compilers = BTreeMap::new();
+        let mut units = Vec::with_capacity(plan.observers.len());
+        for o in &plan.observers {
+            let name = if matches!(o.language, Language::C | Language::ObjC) {
+                &self.c.c_compiler
+            } else {
+                &self.c.cxx_compiler
+            };
+            let clang = match compilers.entry(name) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(crate::transform::resolve_clang_path(
+                        &self.tool(name)?,
+                        self.repo,
+                        self.env.path.as_deref(),
+                    ))
+                }
+            };
+            units.push(Unit {
                 main: String::from_utf8_lossy(&o.main.path).into_owned(),
-                clang: if matches!(o.language, Language::C | Language::ObjC) {
-                    cc.clone()
-                } else {
-                    cxx.clone()
-                },
+                clang: clang.clone(),
                 command: o.command.clone(),
-            })
-            .collect();
+            });
+        }
+        let judges: Vec<_> = compilers.values().map(PathBuf::as_path).collect();
+        if !judges.is_empty() {
+            verify_judge_identity(&self.slip, &judges, self.env.path.as_deref())?;
+        }
         let pool = Pool::from_env();
         let jobs = self.opts.jobs.unwrap_or_else(|| pool.jobs()).max(1);
         let pool = pool.with_jobs(jobs);
