@@ -337,6 +337,9 @@ a selection, never a filter (`xtask/src/ci_shard.rs`):
   step's header is preceded by `<step>: shard K/N: <a> of <b> binaries
   whole, parts of <c> split (bench/ci-shards.toml)` and a line per split
   part. The expected set of the after-run check is the slice's binaries.
+  The slice starts them heaviest first by the table (a part weighs its
+  tests; ties by key) instead of by `slip-ci-times.json`, so a fresh
+  runner without recorded times does not start a long binary last.
 - The `kiln` step's clippy and the step's doc tests run in slice 1 only.
 - A slice that holds no binary prints `<step>: note: this slice holds no
   binary` and passes.
