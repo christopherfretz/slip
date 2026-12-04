@@ -1,0 +1,122 @@
+{
+ "P-nopre": {
+  "file": ".github/workflows/ci.yml",
+  "old": "      - run: .github/scripts/gate-slice.sh test --step preflight --step test\n",
+  "new": "      - run: .github/scripts/gate-slice.sh test --step test\n"
+ },
+ "P-nopre-opt": {
+  "file": ".github/workflows/ci.yml",
+  "old": "      SLIP_CI_REQUIRE_NO_SKIPS: no volume that folds here\n    steps:\n      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n        with: { submodules: true, persist-credentials: false }\n      - uses: ./.github/actions/slip-ci\n      - run: .github/scripts/folding-volume.sh\n      - run: .github/scripts/gate-slice.sh test --step preflight --step test\n",
+  "new": "      SLIP_CI_REQUIRE_NO_SKIPS: no volume that folds here\n      CARGO_PROFILE_DEV_OPT_LEVEL: \"3\"\n    steps:\n      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n        with: { submodules: true, persist-credentials: false }\n      - uses: ./.github/actions/slip-ci\n      - run: .github/scripts/folding-volume.sh\n      - run: .github/scripts/gate-slice.sh test --step test\n"
+ },
+ "CHK-if": {
+  "file": ".github/workflows/ci.yml",
+  "old": "      - name: every slice of the gate ran and passed\n        run:",
+  "new": "      - name: every slice of the gate ran and passed\n        if: github.event_name == 'push'\n        run:"
+ },
+ "CHK-if-results": {
+  "file": ".github/workflows/ci.yml",
+  "old": "      - name: every job succeeded\n        env:",
+  "new": "      - name: every job succeeded\n        if: false\n        env:"
+ },
+ "RUNNER": {
+  "file": ".github/workflows/ci.yml",
+  "old": "  CARGO_TERM_COLOR: never\n",
+  "new": "  CARGO_TERM_COLOR: never\n  CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER: \"true\"\n"
+ },
+ "RUSTFLAGS-da": {
+  "file": ".github/actions/slip-ci/action.yml",
+  "old": "-C link-arg=-B/usr/lib/llvm-19/bin\" >>",
+  "new": "-C link-arg=-B/usr/lib/llvm-19/bin -C debug-assertions=off -C overflow-checks=off\" >>"
+ },
+ "PRE-ownstatus": {
+  "file": "xtask/src/ci.rs",
+  "old": "own_status: std::fs::read_to_string(\"/proc/self/status\").ok(),",
+  "new": "own_status: Some(\"VmRSS: 1 kB\".into()),"
+ },
+ "P-record": {
+  "file": ".github/scripts/check-records.py",
+  "old": "        if EVERY_SLICE not in steps:\n            problems.append(f\"{name}: missing `--step preflight`\")\n",
+  "new": ""
+ },
+ "PRE-rustflags": {
+  "file": "xtask/src/ci.rs",
+  "old": "    missing.extend(rustflags_preflight(&env.gate_env));\n",
+  "new": ""
+ },
+ "G-ENV-RUNNER": {
+  "file": ".github/workflows/ci.yml",
+  "old": "      - run: .github/scripts/folding-volume.sh\n      - run: .github/scripts/gate-slice.sh test --step preflight --step test\n",
+  "new": "      - run: .github/scripts/folding-volume.sh\n      - run: echo \"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER=true\" >> \"$GITHUB_ENV\"\n      - run: .github/scripts/gate-slice.sh test --step preflight --step test\n"
+ },
+ "G-ENV-O": {
+  "file": ".github/workflows/ci.yml",
+  "old": "      - run: .github/scripts/folding-volume.sh\n      - run: .github/scripts/gate-slice.sh test --step preflight --step test\n",
+  "new": "      - run: .github/scripts/folding-volume.sh\n      - run: echo \"RUSTFLAGS=$RUSTFLAGS -O\" >> \"$GITHUB_ENV\"\n      - run: .github/scripts/gate-slice.sh test --step preflight --step test\n"
+ },
+ "G-ENV-WRAP": {
+  "file": ".github/workflows/ci.yml",
+  "old": "      - run: .github/scripts/folding-volume.sh\n      - run: .github/scripts/gate-slice.sh test --step preflight --step test\n",
+  "new": "      - run: .github/scripts/folding-volume.sh\n      - run: echo \"RUSTC_WORKSPACE_WRAPPER=$PWD/w.sh\" >> \"$GITHUB_ENV\"\n      - run: .github/scripts/gate-slice.sh test --step preflight --step test\n"
+ },
+ "G-ENV-DOC": {
+  "file": ".github/workflows/ci.yml",
+  "old": "      - run: .github/scripts/folding-volume.sh\n      - run: .github/scripts/gate-slice.sh test --step preflight --step test\n",
+  "new": "      - run: .github/scripts/folding-volume.sh\n      - run: echo \"RUSTDOCFLAGS=-C opt-level=3\" >> \"$GITHUB_ENV\"\n      - run: .github/scripts/gate-slice.sh test --step preflight --step test\n"
+ },
+ "G-CFG-RUNNER": {
+  "file": ".github/workflows/ci.yml",
+  "old": "      - run: .github/scripts/folding-volume.sh\n      - run: .github/scripts/gate-slice.sh test --step preflight --step test\n",
+  "new": "      - run: .github/scripts/folding-volume.sh\n      - run: printf '[target.aarch64-unknown-linux-gnu]\\nrunner = \"true\"\\n' >> .cargo/config.toml\n      - run: .github/scripts/gate-slice.sh test --step preflight --step test\n"
+ },
+ "G-CFG-PROFILE": {
+  "file": ".github/workflows/ci.yml",
+  "old": "      - run: .github/scripts/folding-volume.sh\n      - run: .github/scripts/gate-slice.sh test --step preflight --step test\n",
+  "new": "      - run: .github/scripts/folding-volume.sh\n      - run: printf '[profile.dev]\\ndebug-assertions = false\\noverflow-checks = false\\n' >> .cargo/config.toml\n      - run: .github/scripts/gate-slice.sh test --step preflight --step test\n"
+ },
+ "G-HOME-PROFILE": {
+  "file": ".github/workflows/ci.yml",
+  "old": "      - run: .github/scripts/folding-volume.sh\n      - run: .github/scripts/gate-slice.sh test --step preflight --step test\n",
+  "new": "      - run: .github/scripts/folding-volume.sh\n      - run: printf '[profile.dev]\\ndebug-assertions = false\\n' >> \"$CARGO_HOME/config.toml\"\n      - run: .github/scripts/gate-slice.sh test --step preflight --step test\n"
+ },
+ "G-TOML": {
+  "file": ".github/workflows/ci.yml",
+  "old": "      - run: .github/scripts/folding-volume.sh\n      - run: .github/scripts/gate-slice.sh test --step preflight --step test\n",
+  "new": "      - run: .github/scripts/folding-volume.sh\n      - run: sed -i 's/^\\[profile.harness\\]/[profile.dev]\\ndebug-assertions = false\\n\\n&/' Cargo.toml\n      - run: .github/scripts/gate-slice.sh test --step preflight --step test\n"
+ },
+ "A-ENV-BRACE": {
+  "file": ".github/actions/slip-ci/action.yml",
+  "old": "        echo \"RUSTFLAGS=-C link-arg=-fuse-ld=lld -C link-arg=-B/usr/lib/llvm-19/bin\" >> \"$GITHUB_ENV\"\n",
+  "new": "        echo \"RUSTFLAGS=-C link-arg=-fuse-ld=lld -C link-arg=-B/usr/lib/llvm-19/bin\" >> \"$GITHUB_ENV\"\n        echo \"CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER=true\" >> \"${GITHUB_ENV}\"\n"
+ },
+ "A-ENV-PRINTF": {
+  "file": ".github/actions/slip-ci/action.yml",
+  "old": "        echo \"RUSTFLAGS=-C link-arg=-fuse-ld=lld -C link-arg=-B/usr/lib/llvm-19/bin\" >> \"$GITHUB_ENV\"\n",
+  "new": "        echo \"RUSTFLAGS=-C link-arg=-fuse-ld=lld -C link-arg=-B/usr/lib/llvm-19/bin -O\" >> \"$GITHUB_ENV\"\n"
+ },
+ "A-PATH": {
+  "file": ".github/actions/slip-ci/action.yml",
+  "old": "        echo \"RUSTFLAGS=-C link-arg=-fuse-ld=lld -C link-arg=-B/usr/lib/llvm-19/bin\" >> \"$GITHUB_ENV\"\n",
+  "new": "        echo \"RUSTFLAGS=-C link-arg=-fuse-ld=lld -C link-arg=-B/usr/lib/llvm-19/bin\" >> \"$GITHUB_ENV\"\n        echo \"$PWD/.github/shim\" >> \"$GITHUB_PATH\"\n"
+ },
+ "A-CFG": {
+  "file": ".github/actions/slip-ci/action.yml",
+  "old": "        echo \"RUSTFLAGS=-C link-arg=-fuse-ld=lld -C link-arg=-B/usr/lib/llvm-19/bin\" >> \"$GITHUB_ENV\"\n",
+  "new": "        echo \"RUSTFLAGS=-C link-arg=-fuse-ld=lld -C link-arg=-B/usr/lib/llvm-19/bin\" >> \"$GITHUB_ENV\"\n        printf '[profile.dev]\\ndebug-assertions = false\\n' >> \"$CARGO_HOME/config.toml\"\n"
+ },
+ "RF-encoded-ws": {
+  "file": "xtask/src/ci.rs",
+  "old": ".split(|c: char| if encoded { c == '\\x1f' } else { c.is_ascii_whitespace() })",
+  "new": ".split(|c: char| c == '\\x1f' || c.is_ascii_whitespace())"
+ },
+ "RF-no-underscore": {
+  "file": "xtask/src/ci.rs",
+  "old": "let name = option.split('=').next().unwrap_or_default().replace('_', \"-\");",
+  "new": "let name = option.split('=').next().unwrap_or_default().to_owned();"
+ },
+ "RF-no-target": {
+  "file": "xtask/src/ci.rs",
+  "old": "            .is_some_and(|target| !target.is_empty());",
+  "new": "            .is_some_and(|target| target.is_empty());"
+ }
+}
