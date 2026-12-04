@@ -846,8 +846,19 @@ cases not covered are named limits:
   the match, but what the match binds is read only as the match's
   outcome (`partial-match-outcome-only` above), so an image that changes
   what it names while the same partial matches verifies (ledger row
-  100). Pinned by
-  `head_coverage::k7_partial_pins_verify_until_partial_match_units`.
+  100). `head_coverage::k7_partial_pins_verify_until_partial_match_units`
+  pins `k7_partial_class` and `k7_partial_var`.
+  `head_coverage::k7_partial_macro_variants_verify_until_partial_match_units`
+  pins each with two and three macro-written occurrences, and
+  `head_coverage::c4_written_several_times` also pins the plain repeats.
+  The neighbouring wrong images pinned by
+  `k7_partial_neighbours_verify_until_partial_match_units`
+  are `a_class_x1_mx`, `a_var_x1_mx`, `b_class_mixed`, `b_var_mixed`,
+  `c2_class_mx_param`, `d_member_x1`, `e_nested_ns_x1`, `e_nested_ns_x2_mx`,
+  `f_fnptr_x1`, `f_fnptr_x2_mx`, `g_in_fn_x2_mx`, `j_class_x2_mx_value`,
+  `ours_class_qualifier_mx`, and `ours_nested_var_name_mx`. Its rejection
+  controls are `c_class_mx_whole`, `d_member_x2_mx`, `ours_class_alias_pack_mx`,
+  and `ours_member_var_x2_mx`.
   The other CWG 1558 positions (a non-type parameter's type, a
   `noexcept` operand, a constructor template's `explicit`) are rowed
   since Kiln WP-4191 (`head_coverage::k7_rejected_by_rows_since_kiln_wp4191`).

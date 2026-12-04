@@ -17,6 +17,7 @@ use std::sync::OnceLock;
 
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::snap::{Schema, Snap};
+use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use tables::kiln::Descs;
 use tables::{Doc, check, generate, parse};
 
@@ -130,6 +131,29 @@ fn against_kiln() {
         "digest-kinds.md against Kiln's descriptors (§13 obligation 4)",
         &check::against_kiln(doc(), descs()),
     );
+}
+
+/// WP-4263 stage 1 leaves `anon_window_tags` as `out/bookkeeping` even
+/// when the front end instantiates templates with unnamed local classes.
+#[test]
+fn wp4263_anon_window_tags_are_empty_in_the_front_end() {
+    let source = r"
+        template <int N, class T> int take(T) { return N; }
+        static int local_tags() {
+            struct { int x; } plain{};
+            typedef struct { int x; } Alias;
+            return take<1>(plain) + take<2>(Alias{});
+        }
+        int use_tags() { return local_tags(); }
+    ";
+    let files = [("tags.cpp", source)];
+    let snippet = Snippet { files: &files, main: "tags.cpp", include: &[], std: "c++20" };
+    parse_with_tables(&snippet, &Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        assert!(p.ast.decls.ids().any(|d| p.ast.spec_info(d).is_some()));
+        assert!(p.ast.templates.anon_window_tags_empty(), "review the out/bookkeeping row");
+    })
+    .expect("parse the WP-4263 local tags");
 }
 
 /// The generated file is what the generator gives for the file and the

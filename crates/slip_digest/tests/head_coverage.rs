@@ -332,6 +332,50 @@ fn k7_partial_macro_variants_verify_until_partial_match_units() {
     }
 }
 
+/// Ledger row 100 covers these neighbouring partial-head shapes. WP-267
+/// must reject the wrong images that still verify. The four controls
+/// retain their exact rejection from Kiln's keys-off `SpecMiss`.
+#[test]
+fn k7_partial_neighbours_verify_until_partial_match_units() {
+    macro_rules! fixture {
+        ($name:literal, $verdict:ident, $misses:literal) => {
+            (
+                $name,
+                include_str!(concat!("head_coverage/k7-partial/", $name, ".cpp")),
+                VerdictKind::$verdict,
+                $misses,
+            )
+        };
+    }
+    for (name, body, verdict, misses) in [
+        fixture!("a_class_x1_mx", Verified, 0),
+        fixture!("a_var_x1_mx", Verified, 0),
+        fixture!("b_class_mixed", Verified, 0),
+        fixture!("b_var_mixed", Verified, 0),
+        fixture!("c2_class_mx_param", Verified, 0),
+        fixture!("c_class_mx_whole", Mismatch, 1),
+        fixture!("d_member_x1", Verified, 0),
+        fixture!("d_member_x2_mx", Mismatch, 1),
+        fixture!("e_nested_ns_x1", Verified, 0),
+        fixture!("e_nested_ns_x2_mx", Verified, 0),
+        fixture!("f_fnptr_x1", Verified, 0),
+        fixture!("f_fnptr_x2_mx", Verified, 0),
+        fixture!("g_in_fn_x2_mx", Verified, 0),
+        fixture!("j_class_x2_mx_value", Verified, 0),
+        fixture!("ours_class_alias_pack_mx", Mismatch, 1),
+        fixture!("ours_class_qualifier_mx", Verified, 0),
+        fixture!("ours_member_var_x2_mx", Mismatch, 1),
+        fixture!("ours_nested_var_name_mx", Verified, 0),
+    ] {
+        let p = pair(&Case::new(name, "", cases::Nope::Accepts, body));
+        assert_eq!(
+            (p.verdict, p.facts.x_rows, p.facts.misses),
+            (verdict, 0, misses),
+            "{name}: {PARTIAL_LIMIT}, ledger row 100: {p:#?}"
+        );
+    }
+}
+
 /// The raw spellings of the K7 shapes are substituted: Mismatch by row.
 #[test]
 fn k7_raw_controls_mismatch_by_row() {

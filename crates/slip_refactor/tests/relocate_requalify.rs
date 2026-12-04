@@ -5153,6 +5153,42 @@ fn rq_found_side_block_scope_redeclaration() {
     );
 }
 
+/// Kiln WP-4236 records `using enum` as a declarative `using-decl` row.
+/// Pin the proposals for moving, staying and read-only enum targets.
+#[test]
+fn wp276_using_enum_declarative_rows() {
+    let local = "namespace legacy { enum class Color { r = 1 }; }\n\
+                 namespace legacy { int g() { using enum Color; return (int)r; } }\n\
+                 int main() { return legacy::g(); }\n";
+    let dep = "#pragma once\n\
+               namespace legacy { enum class Color { r = 1 }; enum Plain { p = 2 }; }\n";
+    let main = "#include \"d.h\"\n\
+                namespace legacy { int g() { using enum Color; return (int)r; } }\n\
+                namespace legacy { int k() { using enum legacy::Plain; return p; } }\n\
+                namespace legacy { struct H { using enum Color; }; }\n\
+                int main() { return legacy::g() + legacy::k() + (int)legacy::H::r; }\n";
+    let check = |s: &Seen, line, text, proposal| {
+        let row = s.row(line, text);
+        assert_eq!(
+            (row.role, row.class, row.proposal_text.as_str(), row.unseen),
+            ("using-decl", RowClass::D, proposal, None),
+            "{}",
+            dump(s)
+        );
+    };
+
+    for (tag, policy, proposal) in
+        [("ue-all", "", "keep"), ("ue-stay", "stay legacy::Color\n", "spell_s legacy")]
+    {
+        let s = one(tag, &[("a.cpp", local)], None, policy);
+        check(&s, 2, "Color", proposal);
+    }
+    let s = one("ue-dep", &[("dep/d.h", dep), ("a.cpp", main)], Some("dep"), "");
+    check(&s, 2, "Color", "spell_s legacy");
+    check(&s, 3, "legacy::Plain", "keep");
+    check(&s, 4, "Color", "spell_s legacy");
+}
+
 /// 253r3 §5 (proof `p7`): a template and a class defined at file scope as
 /// `legacy::tf` and `legacy::C`: θ is their declaration's side, `M`, and the
 /// qualified names reroot (clang 19: same value).
