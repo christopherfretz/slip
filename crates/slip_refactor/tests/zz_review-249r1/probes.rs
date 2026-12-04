@@ -241,3 +241,63 @@ fn zz_review_249r1_link_oracle() {
         eprintln!("ZZR1 link_oracle {tag}: {}verdict={v:?} exit pre={e0:?} post={e1:?}", if hole { "FALSE-ACCEPT " } else { "" });
     }
 }
+
+// Second pass: every stayer in its own opening, so the plan reaches the requalifier
+// instead of K6a's `h_violation` (a mixed opening).
+
+const LH2: &str = "#pragma once\nnamespace legacy { inline namespace v1 { int f(); } }\nnamespace legacy { inline namespace v1 { extern int d; } }\nnamespace legacy { inline namespace v1 { template <class T> int t(T); } }\nnamespace legacy { inline namespace v1 { inline int& c() { static int n = 0; return n; } } }\n";
+const LF2_CPP: &str = "#include \"l.h\"\nint legacy::f() { return 3; }\nint legacy::d = 4;\ntemplate <class T> int legacy::t(T) { return 5; }\ntemplate int legacy::t<int>(int);\nint bump() { return ++legacy::c(); }\n";
+const LF2N_CPP: &str = "#include \"l.h\"\nnamespace legacy { int f() { return 3; } }\nnamespace legacy { int d = 4; }\nnamespace legacy { template <class T> int t(T) { return 5; } template int t<int>(int); }\nint bump() { return ++legacy::c(); }\n";
+const LINK2: &[(&str, &str)] = &[("l.h", LH2), ("f.cpp", LF2_CPP), ("m.cpp", LM_CPP)];
+const LINK2N: &[(&str, &str)] = &[("l.h", LH2), ("f.cpp", LF2N_CPP), ("m.cpp", LM_CPP)];
+
+const ROOT2: &str = "inline namespace legacy { inline int f(int) { return 1; } }\ninline namespace legacy { inline int h() { return 3; } }\ninline int f(long) { return 2; }\ninline int u() { return f(1) + h() + legacy::h(); }\nint main() { return u() - 7; }\n";
+
+const WH2: &str = "#pragma once\nnamespace legacy { __attribute__((weak)) int w(); }\nnamespace legacy { inline int has() { return &w ? w() : 9; } }\n";
+const WEAK2: &[(&str, &str)] = &[("w.h", WH2), ("d.cpp", WD_CPP), ("m.cpp", WM_CPP)];
+
+const OVL2: &str = "namespace legacy { inline namespace v1 { inline int f(int) { return 1; } } }\nnamespace legacy { inline int f(double) { return 2; } }\nnamespace legacy { inline int g() { return f(1) * 10 + f(1.0); } }\nint main() { return legacy::g() + legacy::f(1) * 100 + legacy::f(2.0) - 115; }\n";
+
+const ADL2: &str = "namespace legacy { inline namespace v1 { struct S {}; } }\nnamespace legacy { inline namespace v1 { inline int f(S) { return 1; } } }\nnamespace legacy { inline int f(int) { return 3; } }\ntemplate <class T> int f(T) { return 2; }\ninline int u() { legacy::S s; return f(s); }\nnamespace legacy { inline int g() { S s; return f(s) + f(0); } }\nint main() { return u() + legacy::g() - 5; }\n";
+
+const ALIAS2: &str = "namespace legacy { inline namespace v1 { inline int f() { return 1; } } }\nnamespace legacy { inline int k() { return 2; } }\nnamespace V = legacy::v1;\nnamespace L = legacy;\ninline int u() { return V::f() + L::f() + L::k(); }\nint main() { return u() - 4; }\n";
+
+const DIR2: &str = "inline int f(long) { return 9; }\nnamespace legacy { inline namespace v1 { inline int f(int) { return 1; } } }\nnamespace legacy { inline int f(char) { return 5; } }\nusing namespace legacy;\ninline int u() { return f(1) + f('c'); }\nint main() { return u() - 6; }\n";
+
+#[test]
+fn zz_review_249r1_r4_split_openings() {
+    let two: &[&str] = &["m.cpp", "f.cpp"];
+    let wd: &[&str] = &["m.cpp", "d.cpp"];
+    let cases: &[Case] = &[
+        ("zz249r1s_link_all", LINK2, two, ""),
+        ("zz249r1s_link_f_stays", LINK2, two, "stay legacy::v1::f\n"),
+        ("zz249r1s_link_d_stays", LINK2, two, "stay legacy::v1::d\n"),
+        ("zz249r1s_link_t_stays", LINK2, two, "stay legacy::v1::t\n"),
+        ("zz249r1s_link_c_stays", LINK2, two, "stay legacy::v1::c\n"),
+        ("zz249r1s_linkn_all", LINK2N, two, ""),
+        ("zz249r1s_linkn_f_stays", LINK2N, two, "stay legacy::v1::f\n"),
+        ("zz249r1s_linkn_d_stays", LINK2N, two, "stay legacy::v1::d\n"),
+        ("zz249r1s_linkn_t_stays", LINK2N, two, "stay legacy::v1::t\n"),
+        ("zz249r1s_root_f_stays", &[("m.cpp", ROOT2)], M, "stay legacy::f\n"),
+        ("zz249r1s_root_h_stays", &[("m.cpp", ROOT2)], M, "stay legacy::h\n"),
+        ("zz249r1s_weak_all", WEAK2, wd, ""),
+        ("zz249r1s_weak_w_stays", WEAK2, wd, "stay legacy::w\n"),
+        ("zz249r1s_weak_has_stays", WEAK2, wd, "stay legacy::has\n"),
+        ("zz249r1s_ovl_all", &[("m.cpp", OVL2)], M, ""),
+        ("zz249r1s_ovl_inline_stays", &[("m.cpp", OVL2)], M, "stay legacy::v1::f\n"),
+        ("zz249r1s_ovl_outer_stays", &[("m.cpp", OVL2)], M, "stay legacy::f\n"),
+        ("zz249r1s_adl_all", &[("m.cpp", ADL2)], M, ""),
+        ("zz249r1s_adl_s_stays", &[("m.cpp", ADL2)], M, "stay legacy::v1::S\n"),
+        ("zz249r1s_adl_f_stays", &[("m.cpp", ADL2)], M, "stay legacy::v1::f\n"),
+        ("zz249r1s_adl_fint_stays", &[("m.cpp", ADL2)], M, "stay legacy::f\n"),
+        ("zz249r1s_alias_all", &[("m.cpp", ALIAS2)], M, ""),
+        ("zz249r1s_alias_f_stays", &[("m.cpp", ALIAS2)], M, "stay legacy::v1::f\n"),
+        ("zz249r1s_alias_k_stays", &[("m.cpp", ALIAS2)], M, "stay legacy::k\n"),
+        ("zz249r1s_dir_all", &[("m.cpp", DIR2)], M, ""),
+        ("zz249r1s_dir_v1f_stays", &[("m.cpp", DIR2)], M, "stay legacy::v1::f\n"),
+        ("zz249r1s_dir_fchar_stays", &[("m.cpp", DIR2)], M, "stay legacy::f\n"),
+    ];
+    let out = probe(None, cases);
+    let bad: Vec<&String> = out.iter().filter(|l| l.contains("WA!!")).collect();
+    assert!(bad.is_empty(), "{bad:#?}");
+}

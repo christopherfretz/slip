@@ -5887,3 +5887,7 @@ fn rq_k3_anonymous_union_member_has_no_route() {
 // Review-249 probes (zz, local only).
 #[path = "zz_review-249/requalify.rs"]
 mod zz_review_249;
+
+// Review-249 re-check 1 probes (zz, local only).
+#[path = "zz_review-249r1/requalify.rs"]
+mod zz_review_249r1;
