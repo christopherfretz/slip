@@ -108,6 +108,11 @@ case "$cmd" in
     if [ -e "$D/reduce.edits" ]; then echo "edits $(cat "$D/reduce.edits")"; else echo "edits $(cat "$D/edits")"; fi
     echo "state accepted"
     exit 0 ;;
+  toolchain)
+    [ -e "$D/toolchain.fail" ] && { echo "toolchain probe failed" >&2; exit 3; }
+    cxx=$(cat "$D/toolchain.clangxx")
+    printf '{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"llvm_dir":"/opt/fake-llvm","llvm_major":19,"clangxx":"%s","libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"/opt/fake-res","search":[]}\n' "$cxx"
+    exit 0 ;;
 esac
 exit 99
 "#;
@@ -257,6 +262,7 @@ struct Run1 {
     map_outcomes: Vec<(&'static str, Status, &'static str)>,
     excluded: Vec<Excluded>,
     no_map_run: bool,
+    extra_argv: Vec<Vec<u8>>,
 }
 
 impl Run1 {
@@ -269,6 +275,7 @@ impl Run1 {
             map_outcomes: Vec::new(),
             excluded: Vec::new(),
             no_map_run: false,
+            extra_argv: Vec::new(),
         }
     }
 }
@@ -331,19 +338,19 @@ impl World {
         std::fs::write(layout.database(), json::write_pretty(&db).unwrap()).unwrap();
         std::fs::create_dir_all(f.path("fake")).unwrap();
         let dir = f.path("fake").display().to_string();
-        for (name, text) in [
-            ("slip", SLIP),
-            ("fakecc", CLANG),
-            ("fakecxx", CLANG),
-            ("cmake", CMAKE),
-            ("make", MAKE),
-        ] {
+        for (name, text) in [("slip", SLIP), ("fakecxx", CLANG), ("cmake", CMAKE), ("make", MAKE)] {
             let p = f.path(&format!("bin/{name}"));
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(&p, text.replace("@DIR@", &dir)).unwrap();
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
             common::wait_executable(&p);
         }
+        // Mirror real LLVM (`clang-19` and `clang++-19` both symlink to the same
+        // multicall `clang` binary) so `verify_judge_identity` accepts both.
+        std::os::unix::fs::symlink("fakecxx", f.path("bin/fakecc")).unwrap();
+        let fakecxx_real = std::fs::canonicalize(f.path("bin/fakecxx")).unwrap();
+        std::fs::write(f.path("fake/toolchain.clangxx"), fakecxx_real.to_string_lossy().as_bytes())
+            .unwrap();
         std::fs::write(f.path("fake/patch"), PATCH).unwrap();
         World { f, src }
     }
@@ -404,6 +411,14 @@ impl World {
     fn records(&self, r: &Run1) -> Digest {
         let st = Store::open(&self.store(), Access::Exclusive).unwrap();
         let mut plan_obj = self.plan();
+        if !r.extra_argv.is_empty() {
+            for o in &mut plan_obj.observers {
+                let last = o.command.argv.pop().unwrap();
+                o.command.argv.extend(r.extra_argv.iter().cloned());
+                o.command.argv.push(last);
+                o.id = o.command.observer_id();
+            }
+        }
         plan_obj.excluded.clone_from(&r.excluded);
         let plan = st.publish_plan(&plan_obj.to_bytes()).unwrap();
         let refused = r.state == State::Refused;
@@ -858,12 +873,12 @@ fn s6_5_rename_verifies() {
     // The lines of `slip rename` are printed.
     assert!(out.contains("\nstate verified\n"), "{out}");
     // The calls: the pre-flight census (`--version`, `parse`), the corpus
-    // rename with --patch and never --write, `reduce`, and the inverse over
-    // the copy with --write.
+    // rename with --patch and never --write, `reduce`, `toolchain --json`
+    // (FU-2 judge identity check), and the inverse over the copy with --write.
     let log = w.log();
     let calls: Vec<&str> =
         log.lines().filter(|l| !l.starts_with("make ") && !l.starts_with("cmake ")).collect();
-    assert_eq!(calls.len(), 5, "{log}");
+    assert_eq!(calls.len(), 6, "{log}");
     let dir = w.dir().display().to_string();
     assert!(calls[0].starts_with("--version"), "{}", calls[0]);
     assert!(calls[1].starts_with("parse --db "), "{}", calls[1]);
@@ -878,7 +893,8 @@ fn s6_5_rename_verifies() {
     assert!(!first.contains("--write"), "{first}");
     assert!(calls[3].starts_with("reduce --plan "), "{}", calls[3]);
     assert!(calls[3].contains(&format!("--store {dir}/slip-store")), "{}", calls[3]);
-    let back = calls[4];
+    assert_eq!(calls[4], "toolchain --json", "{}", calls[4]);
+    let back = calls[5];
     assert!(back.starts_with("rename --from lib::h --to f --db "), "{back}");
     assert!(back.contains(&format!("{dir}/rename-build/compile_commands.json")), "{back}");
     assert!(back.contains(&format!("--owned {dir}/rename-copy")), "{back}");
@@ -2541,4 +2557,213 @@ fn s6_5_back_checks_database() {
         "{out}"
     );
     assert!(!w.log().contains("--write"), "slip rename --write must not run: {}", w.log());
+}
+
+/// WP-278 FU-2 (kills M-FU2): the corpus `--accept` judge (`clang_run`) MUST
+/// run through `oracles::clang_command` (exact D1 spawn: `env_clear()`,
+/// `TMPDIR` only, `--no-default-config` first, `-fsyntax-only`,
+/// `-fno-crash-diagnostics`) AND verify judge identity against
+/// `slip toolchain --json` (`realpath(judge) == realpath(kiln.clangxx)`),
+/// refusing wrappers, copies, other drivers, or failed toolchain queries.
+#[test]
+fn wp278_fu2_corpus_judge_is_d1_shaped_and_verified() {
+    // (a) Compiled stand-in judge (`fake-cargo`, no shell PWD/SHLVL): verify
+    //     every pre-image and post-image spawn receives ONLY `TMPDIR` (under
+    //     `rename/accept-tmp`) and `--no-default-config` as argv[0].
+    {
+        let w = World::new("wp278-fu2-exact-env");
+        w.records(&Run1::of(State::Verified));
+        let dumps = w.f.path("judge_dumps");
+        std::fs::create_dir_all(&dumps).unwrap();
+        let judge = w.f.path("bin/fakecxx");
+        std::fs::remove_file(&judge).unwrap();
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fake-cargo"), &judge).unwrap();
+        let mut cfg_path = judge.as_os_str().to_os_string();
+        cfg_path.push(".cfg");
+        std::fs::write(
+            PathBuf::from(cfg_path),
+            format!("dump_env_seq={}|judge\n", dumps.display()),
+        )
+        .unwrap();
+        // `slip toolchain --json` reports the compiled stand-in's real path
+        // (mirroring `clang++-19 -> /usr/lib/llvm-19/bin/clang`).
+        let judge_real = std::fs::canonicalize(&judge).unwrap();
+        std::fs::write(w.f.path("fake/toolchain.clangxx"), judge_real.to_string_lossy().as_bytes())
+            .unwrap();
+
+        let (r, out) = w.run(&["--accept", "-j", "1"]);
+        assert!(matches!(r, Ok(true)), "D1 stand-in judge must pass:\n{r:?}\n{out}");
+
+        // 3 observers × 2 images (pre + post) = 6 spawns.
+        let mut count = 0usize;
+        for idx in 0.. {
+            let ep = dumps.join(format!("judge-{idx}.env"));
+            if !ep.is_file() {
+                break;
+            }
+            count += 1;
+            let ap = dumps.join(format!("judge-{idx}.args"));
+            let seen = xtask::ci::parse_nul_env(&std::fs::read(&ep).unwrap()).unwrap();
+            assert_eq!(
+                seen.len(),
+                1,
+                "spawn {idx} must clear env leaving ONLY TMPDIR, got: {seen:?}"
+            );
+            let tmpdir = seen
+                .get(std::ffi::OsStr::new("TMPDIR"))
+                .expect("TMPDIR must be present")
+                .to_string_lossy();
+            assert!(
+                tmpdir.ends_with("/rename/accept-tmp"),
+                "spawn {idx} TMPDIR must point to rename/accept-tmp, got: {tmpdir}"
+            );
+            let raw_args = std::fs::read(&ap).unwrap();
+            let argv: Vec<String> = raw_args
+                .split(|&b| b == 0)
+                .filter(|s| !s.is_empty())
+                .map(|s| String::from_utf8_lossy(s).into_owned())
+                .collect();
+            assert_eq!(
+                argv.first().map(String::as_str),
+                Some("--no-default-config"),
+                "spawn {idx} must pass --no-default-config first: {argv:?}"
+            );
+            assert!(
+                argv.iter().any(|a| a == "-fsyntax-only")
+                    && argv.iter().any(|a| a == "-fno-crash-diagnostics"),
+                "spawn {idx} must pass -fsyntax-only and -fno-crash-diagnostics: {argv:?}"
+            );
+            let has_vfs = argv.iter().any(|a| a == "-ivfsoverlay");
+            assert_eq!(
+                has_vfs,
+                idx % 2 == 1,
+                "spawn {idx}: expected has_vfs={}, got argv={argv:?}",
+                idx % 2 == 1
+            );
+        }
+        assert_eq!(count, 6, "expected 6 judge spawns (3 units × pre/post)");
+    }
+
+    // (b) Real `clang++-19` with `--config-user-dir` holding `clang++.cfg`
+    //     defining `-DZZ_FU2_CFG=1` AND ambient `CPATH`: D1's `--no-default-config`
+    //     and `env_clear()` prevent both config and env from taking effect.
+    {
+        let sys_path = std::env::var_os("PATH").unwrap_or_default();
+        let real_clang = std::env::split_paths(&sys_path)
+            .map(|d| d.join("clang++-19"))
+            .find(|p| p.is_file())
+            .expect("clang++-19 on PATH");
+        let real_clang_canon = std::fs::canonicalize(&real_clang).unwrap();
+
+        let w = World::new("wp278-fu2-real-d1");
+        let cfg_dir = w.f.path("user_cfg");
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        std::fs::write(cfg_dir.join("clang++.cfg"), "-DZZ_FU2_CFG=1\n").unwrap();
+        let cfg_flag = format!("--config-user-dir={}", cfg_dir.display());
+        let src_a = w.src.join("a.cpp");
+        std::fs::write(
+            &src_a,
+            "#ifdef ZZ_FU2_CFG\n#error default config was read\n#endif\nint ok = 0;\n",
+        )
+        .unwrap();
+        // Control: raw `clang++-19` without `--no-default-config` reads `clang++.cfg` and rejects.
+        let ctrl = std::process::Command::new(&real_clang)
+            .args([cfg_flag.as_str(), "-fsyntax-only"])
+            .arg(&src_a)
+            .current_dir(&w.src)
+            .output()
+            .unwrap();
+        assert!(!ctrl.status.success(), "control: plain clang++ must read clang++.cfg");
+
+        // Replace `bin/fakecxx` with a symlink to real `clang++-19` and point
+        // `toolchain.clangxx` at its real binary.
+        let fakecxx = w.f.path("bin/fakecxx");
+        std::fs::remove_file(&fakecxx).unwrap();
+        std::os::unix::fs::symlink(&real_clang, &fakecxx).unwrap();
+        std::fs::write(
+            w.f.path("fake/toolchain.clangxx"),
+            real_clang_canon.to_string_lossy().as_bytes(),
+        )
+        .unwrap();
+
+        // Build the 3-unit plan with `--config-user-dir=<cfg_dir>` on every
+        // command: pre-image `a.cpp` rejects if `ZZ_FU2_CFG` is defined while
+        // post-image (`POST`) does not, so omitting `--no-default-config` makes
+        // pre exit 1 and post exit 0 (failing `--accept`).
+        let mut run = Run1::of(State::Verified);
+        run.extra_argv = vec![cfg_flag.into_bytes()];
+        w.records(&run);
+
+        let (r, out) = w.run(&["--accept", "--skip-census", "-j", "1"]);
+        assert!(
+            matches!(r, Ok(true)),
+            "real clang++-19 through D1 clang_run must ignore clang++.cfg:\n{r:?}\n{out}"
+        );
+        assert!(out.contains("check accept: ok (3 commands; 1 rejected on both"), "{out}");
+    }
+
+    // (c) Identity refusal: wrapper for `cxx_compiler`, wrapper for
+    //     `c_compiler`, and failing `slip toolchain --json` ALL fail `--accept`
+    //     closed without spawning the judge!
+    for (tag, break_case, needle) in [
+        ("cxx-wrapper", "cxx", "is not the clang++ of Kiln's selected LLVM"),
+        ("cc-wrapper", "cc", "is not the clang++ of Kiln's selected LLVM"),
+        ("toolchain-fail", "tc", "toolchain --json` failed"),
+    ] {
+        let w = World::new(&format!("wp278-fu2-refuse-{tag}"));
+        w.records(&Run1::of(State::Verified));
+        let marker = w.f.path("judge-must-not-run");
+        match break_case {
+            "cxx" => {
+                // Point `toolchain.clangxx` at another file so
+                // `realpath(fakecxx) != realpath(toolchain.clangxx)`.
+                let other = w.f.path("bin/other-clang");
+                std::fs::write(
+                    &other,
+                    format!(
+                        "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho ran > '{}'\nexit 0\n",
+                        marker.display()
+                    ),
+                )
+                .unwrap();
+                std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o755)).unwrap();
+                common::wait_executable(&other);
+                std::fs::write(
+                    w.f.path("fake/toolchain.clangxx"),
+                    std::fs::canonicalize(&other).unwrap().to_string_lossy().as_bytes(),
+                )
+                .unwrap();
+            }
+            "cc" => {
+                // Replace `fakecc` symlink with a separate wrapper script.
+                let fakecc = w.f.path("bin/fakecc");
+                std::fs::remove_file(&fakecc).unwrap();
+                std::fs::write(
+                    &fakecc,
+                    format!(
+                        "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho ran > '{}'\nexit 0\n",
+                        marker.display()
+                    ),
+                )
+                .unwrap();
+                std::fs::set_permissions(&fakecc, std::fs::Permissions::from_mode(0o755)).unwrap();
+                common::wait_executable(&fakecc);
+            }
+            "tc" => {
+                std::fs::write(w.f.path("fake/toolchain.fail"), "1").unwrap();
+            }
+            _ => unreachable!(),
+        }
+        let (r, out) = w.run(&["--accept", "-j", "1"]);
+        assert!(matches!(r, Ok(false)), "{tag}: expected Ok(false), got {r:?}\n{out}");
+        assert!(
+            out.contains("check accept: FAIL") && out.contains(needle),
+            "{tag}: expected `{needle}` in:\n{out}"
+        );
+        assert!(!marker.exists(), "{tag}: unidentified judge must never be spawned");
+        assert!(
+            !w.f.path("fake/clang.log").exists(),
+            "{tag}: clang.log must not be written when identity fails"
+        );
+    }
 }

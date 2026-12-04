@@ -1253,19 +1253,71 @@ struct Unit {
     command: slip_model::Command,
 }
 
+/// Queries `slip toolchain --json` and verifies that every corpus judge
+/// compiler resolves to the exact same real file as Kiln's selected `clang++`
+/// (`realpath(judge) == realpath(kiln.clangxx)`), refusing wrappers, copies,
+/// and other drivers (WP-278 FU-2).
+pub fn verify_judge_identity(
+    slip: &Path,
+    judges: &[&Path],
+    path_env: Option<&OsStr>,
+) -> Result<(), String> {
+    let mut cmd = Command::new(slip);
+    cmd.args(["toolchain", "--json"]).stdin(Stdio::null());
+    if let Some(p) = path_env {
+        cmd.env("PATH", p);
+    }
+    let out = cmd
+        .output()
+        .map_err(|e| format!("accept: cannot run `{} toolchain --json`: {e}", slip.display()))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let detail =
+            if stderr.trim().is_empty() { String::new() } else { format!(": {}", stderr.trim()) };
+        return Err(format!(
+            "accept: `{} toolchain --json` failed ({}){detail}",
+            slip.display(),
+            out.status,
+        ));
+    }
+    let tc = crate::ci::parse_kiln_toolchain_json(&out.stdout)
+        .map_err(|e| format!("accept: malformed `slip toolchain --json` output: {e}"))?;
+    let kiln_clangxx = tc.clangxx.as_deref().ok_or_else(|| {
+        "accept: Kiln selected no LLVM installation (no clang++ driver)".to_owned()
+    })?;
+    let kiln_real = std::fs::canonicalize(kiln_clangxx).map_err(|e| {
+        format!(
+            "accept: cannot resolve real path of Kiln's selected clang++ ({}): {e}",
+            kiln_clangxx.display(),
+        )
+    })?;
+    for &judge in judges {
+        let judge_real = std::fs::canonicalize(judge).map_err(|e| {
+            format!("accept: cannot resolve real path of clang judge ({}): {e}", judge.display())
+        })?;
+        if judge_real != kiln_real {
+            return Err(format!(
+                "accept: clang judge ({} -> {}) is not the clang++ of Kiln's selected LLVM \
+                 ({} -> {}); wrappers, copies, and other drivers are refused",
+                judge.display(),
+                judge_real.display(),
+                kiln_clangxx.display(),
+                kiln_real.display(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn clang_run(u: &Unit, vfs: Option<&Path>, tmp: &Path) -> Result<(Exit, String), String> {
-    let mut cmd = Command::new(&u.clang);
-    cmd.args(u.command.argv.iter().skip(1).map(|a| OsStr::from_bytes(a)))
-        .arg("-fsyntax-only")
-        .arg("-fno-crash-diagnostics")
-        .current_dir(OsStr::from_bytes(&u.command.directory));
+    let mut args: Vec<&OsStr> =
+        u.command.argv.iter().skip(1).map(|a| OsStr::from_bytes(a)).collect();
     if let Some(v) = vfs {
-        cmd.arg("-ivfsoverlay").arg(v);
+        args.push(OsStr::new("-ivfsoverlay"));
+        args.push(v.as_os_str());
     }
-    for e in &u.command.env {
-        cmd.env(OsStr::from_bytes(&e.name), OsStr::from_bytes(&e.value));
-    }
-    cmd.env("TMPDIR", tmp);
+    let dir = Path::new(OsStr::from_bytes(&u.command.directory));
+    let cmd = crate::transform::oracles::clang_command(&u.clang, &args, dir, tmp, None);
     match run_bounded(cmd, CLANG_TIMEOUT) {
         Ok(f) => {
             let err = String::from_utf8_lossy(&f.stderr);
@@ -1850,8 +1902,17 @@ impl Rename<'_> {
         let text = vfs_overlay(&mapped)?;
         std::fs::write(&self.paths.vfs, text)
             .map_err(|e| format!("cannot write {}: {e}", self.paths.vfs.display()))?;
-        let cc = self.tool(&self.c.c_compiler)?;
-        let cxx = self.tool(&self.c.cxx_compiler)?;
+        let cc = crate::transform::resolve_clang_path(
+            &self.tool(&self.c.c_compiler)?,
+            self.repo,
+            self.env.path.as_deref(),
+        );
+        let cxx = crate::transform::resolve_clang_path(
+            &self.tool(&self.c.cxx_compiler)?,
+            self.repo,
+            self.env.path.as_deref(),
+        );
+        verify_judge_identity(&self.slip, &[&cc, &cxx], self.env.path.as_deref())?;
         let units: Vec<Unit> = plan
             .observers
             .iter()
