@@ -5651,7 +5651,7 @@ template <class P> int m(P p) { return p->size; }
     });
 }
 
-/// WP-218, ledger row 78 (was 42): a guide's condition that becomes
+/// WP-218, ledger row 78 (was 42; deleted at WP-231's merge round): a guide's condition that becomes
 /// non-dependent while Kiln synthesizes an alias template's guide from it.
 /// Until Kiln WP-4189 it recorded no `SpecRef` row (`written_spec_key()`
 /// was `None` under the `BuildingDeductionGuides` frame) and no main row:
