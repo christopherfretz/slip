@@ -11,7 +11,6 @@ mod common;
 use common::Fixture;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use xtask::ci::{self, KILN_CRATES, Options};
@@ -58,37 +57,19 @@ fn host_target_triple() -> String {
     .expect("host rustc -vV triple")
 }
 
-/// Creates a new executable shell script at `rel` inside `f` using
-/// `OpenOptions::create_new(true)` (Design 257r §0 / §6 item 9): refuses to
-/// overwrite an existing file or follow a symlink, so a test can never open a
-/// symlink to the host compiler for writing.
+/// Creates a new executable shell script at `rel` inside `f` (Design 257r
+/// §0 / §6 item 9). Refuses to replace any existing path or symlink.
 fn write_script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
-    use std::io::Write as _;
     let full = format!("#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n{body}");
     let path = f.path(rel);
-    assert!(
-        std::fs::symlink_metadata(&path).is_err(),
-        "write_script refuses to overwrite existing path or symlink (§0 test hygiene): {}",
-        path.display()
-    );
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).unwrap();
-    }
-    let mut file = std::fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&path)
+    common::write_new_executable(&path, full)
         .unwrap_or_else(|e| panic!("create_new {}: {e}", path.display()));
-    file.write_all(full.as_bytes()).unwrap();
-    drop(file);
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&path);
     path
 }
 
 /// Replaces an existing regular (non-symlink) stub script inside `f` by
 /// asserting it is not a symlink, unlinking it, and creating a fresh script via
-/// `write_script` (`create_new`).
+/// `write_script`.
 fn replace_fixture_script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
     let path = f.path(rel);
     if let Ok(meta) = std::fs::symlink_metadata(&path) {
@@ -205,10 +186,8 @@ impl FakeEnv {
     #[allow(clippy::too_many_lines, reason = "builds complete fake workspace fixture")]
     fn new(tag: &str, test_targets: &[(&str, &str)]) -> Self {
         let f = Fixture::new(tag);
-        f.write("bin/cargo", FAKE);
         let cargo = f.path("bin/cargo");
-        std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
-        common::wait_executable(&cargo);
+        common::write_executable(&cargo, FAKE).unwrap();
         let log = f.path("log");
         let xtask_log = f.path("xtask.log");
         let target_dir = f.path("target");
@@ -4409,7 +4388,7 @@ fn wp246_fr3_h1_target_runner_bypassed_for_cargo_env_probe() {
     // Bash runner exporting PWD/SHLVL (and logging when it wraps a test binary).
     let runner_log = outer.join("bash-runner.log");
     let bash_runner = outer.join("bash-runner.sh");
-    std::fs::write(
+    common::write_executable(
         &bash_runner,
         format!(
             "#!/usr/bin/env bash\n[ \"$1\" = --probe ] && exit 0\necho \"$*\" >> '{}'\nexec \"$@\"\n",
@@ -4417,18 +4396,14 @@ fn wp246_fr3_h1_target_runner_bypassed_for_cargo_env_probe() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&bash_runner, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&bash_runner);
 
     // Hostile bash runner that tries to hide `[env] ZZ_HIDDEN = "1"`.
     let hostile_runner = outer.join("hostile-runner.sh");
-    std::fs::write(
+    common::write_executable(
         &hostile_runner,
         "#!/usr/bin/env bash\n[ \"$1\" = --probe ] && exit 0\nunset ZZ_HIDDEN\nexec \"$@\"\n",
     )
     .unwrap();
-    std::fs::set_permissions(&hostile_runner, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&hostile_runner);
 
     let run_ci = |steps: &[&str], env_runner: Option<&Path>| {
         let mut cmd = Command::new(&real_cargo);
@@ -6512,7 +6487,7 @@ fn wp256_nc_path_cargo_children_see_is_not_recorded() {
         .expect("cc on PATH (rustc's linker)");
     let evil_log = outer.join("evil.log");
     let evil_cc = evil.join("cc");
-    std::fs::write(
+    common::write_executable(
         &evil_cc,
         format!(
             "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"cc $*\" >> '{}'\nexec '{}' \"$@\"\n",
@@ -6521,8 +6496,6 @@ fn wp256_nc_path_cargo_children_see_is_not_recorded() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&evil_cc, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&evil_cc);
     let forced =
         std::env::join_paths(std::iter::once(evil.clone()).chain(std::env::split_paths(&sys_path)))
             .unwrap();
@@ -6576,7 +6549,7 @@ fn wp256_residue_test_runner_diverges_from_cargo() {
 
     let runner = |path: &Path, tag: &str, log: &Path| {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(
+        common::write_executable(
             path,
             format!(
                 "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"{tag} $*\" >> '{}'\nexec \"$@\"\n",
@@ -6584,8 +6557,6 @@ fn wp256_residue_test_runner_diverges_from_cargo() {
             ),
         )
         .unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        common::wait_executable(path);
     };
     // The tags of the runners that ran `tiny`'s test binary, in order.
     let tiny_tags = |log: &Path| -> Vec<String> {
@@ -8241,7 +8212,7 @@ fn wp257_fr3_design_257r_variant_probes() {
         let bin = vf.path("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let real_target = std::fs::canonicalize(&real).unwrap();
-        std::fs::copy(&real_target, bin.join("clang++-19")).unwrap();
+        common::copy_executable(&real_target, &bin.join("clang++-19")).unwrap();
         let mut env = real_host_step_env();
         prepend_gate_path(&mut env, &bin);
         let (ok, text) = run_real_preflight(&env);

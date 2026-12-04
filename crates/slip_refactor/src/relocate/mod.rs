@@ -9,6 +9,8 @@ pub mod blocks;
 mod defined;
 mod destination;
 mod existing;
+#[doc(hidden)]
+pub mod harness;
 mod holds;
 mod keyless;
 mod members;
