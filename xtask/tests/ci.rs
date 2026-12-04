@@ -1772,6 +1772,7 @@ fn wp240_transform_and_clang_lint_skips_feed_summary_and_require_no_skips() {
         steps: vec!["transform", "clang-lint"],
         keep_going: false,
         require_no_skips: Vec::new(),
+        shard: None,
     };
     let mut out = Vec::new();
     let ok = ci::run(&opts, env.f.root(), fake_cargo.as_os_str(), &fake_xtask, &step_env, &mut out);
@@ -1789,6 +1790,7 @@ fn wp240_transform_and_clang_lint_skips_feed_summary_and_require_no_skips() {
         steps: vec!["transform"],
         keep_going: false,
         require_no_skips: vec!["case-insensitive".to_owned()],
+        shard: None,
     };
     let mut out2 = Vec::new();
     let ok2 =
@@ -1925,6 +1927,7 @@ fn wp240_show_output_and_transform_env_contract() {
             steps: vec!["transform", "clang-lint"],
             keep_going: false,
             require_no_skips: Vec::new(),
+            shard: None,
         };
         let mut out_xf = Vec::new();
         let ok = ci::run(
@@ -2017,6 +2020,7 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
         steps: vec!["fmt", "clippy", "test", "kiln", "transform", "clang-lint", "release"],
         keep_going: false,
         require_no_skips: Vec::new(),
+        shard: None,
     };
     let mut out_strip = Vec::new();
     let ok = ci::run(
@@ -2115,6 +2119,7 @@ fn wp246_slip_clang_never_reaches_transform_and_clang_lint() {
             steps: vec!["transform", "clang-lint"],
             keep_going: false,
             require_no_skips: Vec::new(),
+            shard: None,
         };
         let mut out = Vec::new();
         let ok =
@@ -2278,6 +2283,7 @@ fn wp246_tool_overrides_never_reach_any_cargo_command_or_test_binary() {
             steps: vec!["transform", "clang-lint"],
             keep_going: false,
             require_no_skips: Vec::new(),
+            shard: None,
         };
         let mut xout = Vec::new();
         assert!(ci::run(&opts, env.f.root(), cargo.as_os_str(), &fake_xtask, &step_env, &mut xout));
@@ -2662,6 +2668,7 @@ fn wp246_transform_steps_do_not_run_through_cargo() {
         steps: vec!["transform", "clang-lint"],
         keep_going: false,
         require_no_skips: Vec::new(),
+        shard: None,
     };
     let mut out = Vec::new();
     let ok = ci::run(&opts, env.f.root(), fake_cargo.as_os_str(), &fake_xtask, &step_env, &mut out);

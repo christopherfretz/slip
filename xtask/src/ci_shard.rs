@@ -316,6 +316,7 @@ fn list_tests(
 }
 
 /// What slice `shard` of a step runs.
+#[derive(Debug)]
 pub struct Selection {
     /// The binaries to run: whole ones unchanged, a split binary's part
     /// with `--exact <names>` in front of its arguments.
