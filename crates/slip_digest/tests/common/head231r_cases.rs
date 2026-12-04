@@ -55,17 +55,7 @@ impl<'a> Case<'a> {
     }
 }
 
-/// Kiln WP-4189 (design 231r KR-C, K5): alias-CTAD deducibility.
-pub const KR_C: &str = "Kiln WP-4189 (KR-C): alias-CTAD deducibility never substitutes";
-/// Kiln WP-4191 (design 231r KR-D, K7): CWG 1558 shapes not substituted.
-pub const KR_D: &str = "Kiln WP-4191 (KR-D, K7): instantiation-dependent non-dependent construct";
-
-/// Kiln WP-4210: a partial specialisation's NTTP of type
-/// `void_t<typename T::Nope> *` does not fail its match (K7 in partial
-/// heads, which WP-4191 does not cover).
-pub const KR_4210: &str = "Kiln WP-4210: K7 in a partial specialisation's head";
-
-use Nope::{Accepts, KilnAccepts, Rejects};
+use Nope::{Accepts, Rejects};
 
 const MX_CD: &str = "#define MX(a) a\ntemplate <class T> struct CD { MX(void_t<typename T::X>) *a; MX(void_t<typename T::X>) *b; };\n";
 
@@ -128,36 +118,38 @@ pub const MISSES: &[Case<'static>] = &[
 
 /// §10 item 3 (G1, classes C1/C2): class template argument deduction
 /// through an alias template. Not Verified; `<order>` carries
-/// `kiln/alias-ctad-deducibility`.
+/// `kiln/alias-ctad-deducibility`. Since Kiln WP-4189 (pin `d3d1d6964`,
+/// WP-270) Kiln substitutes the deducibility check (each twin is rejected,
+/// as clang rejects it) and records a row for each.
 pub const ALIAS_CTAD: &[Case<'static>] = &[
     Case::new(
         "bg_alias_default",
         "bg_alias_default.cpp",
-        KilnAccepts(KR_C),
+        Rejects,
         "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\nGA3 ga{n::S{}};\n",
     ),
     Case::new(
         "bg_ag1_requires",
         "bg_ag1_requires.cpp",
-        KilnAccepts(KR_C),
+        Rejects,
         "template <class T> struct G3 { G3(T) {} };\ntemplate <class T> requires (sizeof(void_t<typename T::X> *) > 0) using GA3 = G3<T>;\nGA3 ga{n::S{}};\n",
     ),
     Case::new(
         "bg_ag2_nttp_default",
         "bg_ag2_nttp_default.cpp",
-        KilnAccepts(KR_C),
+        Rejects,
         "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, int N = sizeof(void_t<typename T::X> *)> using GA3 = G3<T>;\nGA3 ga{n::S{}};\n",
     ),
     Case::new(
         "bg_ag4_alias_of_alias",
         "bg_ag4_alias_of_alias.cpp",
-        KilnAccepts(KR_C),
+        Rejects,
         "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\ntemplate <class T> using GA4 = GA3<T>;\nGA4 ga{n::S{}};\n",
     ),
     Case::new(
         "bg_ag6_rhs",
         "bg_ag6_rhs.cpp",
-        KilnAccepts(KR_C),
+        Rejects,
         "template <class P1, class P2> struct G4 { G4(P2) {} };\ntemplate <class T> using GA4 = G4<void_t<typename T::X>, T>;\nGA4 g{n::S{}};\n",
     ),
     Case::new(
@@ -179,71 +171,72 @@ pub const ALIAS_CTAD: &[Case<'static>] = &[
 /// `kiln/alias-ctad-deducibility`. `g1_uninstantiated` is the one site
 /// with no synthesized guide (the pattern deduces nothing). The
 /// `g1_macro_*` sites (re-check c MF1) make the placeholder in a macro.
+/// Their twins are rejected since Kiln WP-4189 (pin `d3d1d6964`).
 pub const ALIAS_CTAD_SITES: &[Case<'static>] = &[
     Case::new(
         "g1_new",
         "fr1/g1_new.cpp",
-        KilnAccepts(KR_C),
+        Rejects,
         "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\nG3<n::S> *p = new GA3{n::S{}};\n",
     ),
     Case::new(
         "g1_functional_cast",
         "fr1/g1_functional_cast.cpp",
-        KilnAccepts(KR_C),
+        Rejects,
         "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\nauto c = GA3(n::S{});\n",
     ),
     Case::new(
         "g1_return",
         "fr1/g1_return.cpp",
-        KilnAccepts(KR_C),
+        Rejects,
         "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\nauto r() { return GA3{n::S{}}; }\nauto u = r();\n",
     ),
     Case::new(
         "g1_nttp",
         "fr1/g1_nttp.cpp",
-        KilnAccepts(KR_C),
+        Rejects,
         "template <class T> struct G3 { constexpr G3(T) {} T t; };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\ntemplate <GA3 V> struct W {};\nW<G3<n::S>{n::S{}}> w;\n",
     ),
     Case::new(
         "g1_local",
         "fr1/g1_local.cpp",
-        KilnAccepts(KR_C),
+        Rejects,
         "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\nvoid f() { GA3 g{n::S{}}; }\n",
     ),
     Case::new(
         "g1_namespace",
         "fr1/g1_namespace.cpp",
-        KilnAccepts(KR_C),
+        Rejects,
         "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\nnamespace q { GA3 ga{n::S{}}; }\n",
     ),
     Case::new(
         "g1_static_member",
         "fr1/g1_static_member.cpp",
-        KilnAccepts(KR_C),
+        Rejects,
         "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\nstruct M { static inline GA3 g{n::S{}}; };\n",
     ),
     Case::new(
         "g1_fn_template",
         "fr1/g1_fn_template.cpp",
-        KilnAccepts(KR_C),
+        Rejects,
         "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\ntemplate <class U> void f(U u) { GA3 g{u}; }\ntemplate void f(n::S);\n",
     ),
     Case::new(
         "g1_ttp",
         "fr1/g1_ttp.cpp",
-        KilnAccepts(KR_C),
+        Rejects,
         "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\ntemplate <template <class...> class TT> void f() { TT g{n::S{}}; }\ntemplate void f<GA3>();\n",
     ),
     Case::new(
         "g1_member_alias",
         "fr1/g1_member_alias.cpp",
-        KilnAccepts(KR_C),
+        Rejects,
         "template <class T> struct G3 { G3(T) {} };\ntemplate <class Q> struct H { template <class T, class = void_t<typename T::X>> using GA3 = G3<T>; };\nH<int>::GA3 ga{n::S{}};\n",
     ),
     Case::new(
         "g1_user_guide",
         "fr1/g1_user_guide.cpp",
-        KilnAccepts(KR_C),
+        Rejects,
         "template <class T> struct G3 { G3(T) {} };\nG3(n::S) -> G3<n::S>;\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\nGA3 ga{n::S{}};\n",
     ),
     Case {
@@ -251,7 +244,7 @@ pub const ALIAS_CTAD_SITES: &[Case<'static>] = &[
         ..Case::new(
             "g1_cxx17_extension",
             "fr1/g1_cxx17_extension.cpp",
-            KilnAccepts(KR_C),
+            Rejects,
             "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\nGA3 g{n::S{}};\n",
         )
     },
@@ -261,13 +254,13 @@ pub const ALIAS_CTAD_SITES: &[Case<'static>] = &[
     Case::new(
         "g1_macro_whole",
         "fr1/g1_macro_whole.cpp",
-        KilnAccepts(KR_C),
+        Rejects,
         "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\n#define MK(A) A g{n::S{}};\nMK(GA3)\n",
     ),
     Case::new(
         "g1_macro_name",
         "fr1/g1_macro_name.cpp",
-        KilnAccepts(KR_C),
+        Rejects,
         "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\n#define GA GA3\nGA g{n::S{}};\n",
     ),
     Case::new(
@@ -330,9 +323,10 @@ pub const ALIAS_CONTROLS: &[Case<'static>] = &[
     },
 ];
 
-/// §10 item 4 (K7, class C2): constructs Kiln never substitutes
-/// (instantiation-dependent, not dependent). Expected-wrong pins: today
-/// the wrong image verifies (ledger row 100, Kiln WP-4191). The design's
+/// §10 item 4 (K7, class C2): constructs Kiln did not substitute before
+/// Kiln WP-4191 (instantiation-dependent, not dependent). Expected-wrong
+/// pins to Kiln `89a60edbe`; from `d3d1d6964` (WP-270) Kiln substitutes
+/// them, rejects each twin and records a row: Mismatch by row. The design's
 /// six, then the positions of the `k7sweep.py` sweep where clang rejects
 /// the twin and Kiln accepts it, as the C1 matrix met them
 /// (`noexcept_operand`, `nttp_type_class_explicit`) or the sweep lists
@@ -341,94 +335,95 @@ pub const K7: &[Case<'static>] = &[
     Case::new(
         "dc_nttp_default",
         "dc_nttp_default.cpp",
-        KilnAccepts(KR_D),
+        Rejects,
         "template <class T, void_t<typename T::X> *P = nullptr> struct DN {};\nDN<n::S> x;\n",
     ),
     Case::new(
         "redecl_noexcept",
         "redecl_noexcept.cpp",
-        KilnAccepts(KR_D),
+        Rejects,
         "template <class T> int rn(T) noexcept(sizeof(void_t<typename T::X> *) > 0);\ntemplate <class T> int rn(T) noexcept(sizeof(void_t<typename T::X> *) > 0) { return 0; }\nint u = rn(n::S{});\n",
     ),
     Case::new(
         "redecl_fn_head",
         "redecl_fn_head.cpp",
-        KilnAccepts(KR_D),
+        Rejects,
         "template <class T, void_t<typename T::X> * = nullptr> int rf(T);\ntemplate <class T, void_t<typename T::X> *> int rf(T) { return 0; }\nint u = rf(n::S{});\n",
     ),
     Case::new(
         "nttp_type_alias",
         "k7/nttp_type_alias.cpp",
-        KilnAccepts(KR_D),
+        Rejects,
         "template <class T, void_t<typename T::X> *P = nullptr> using A = T;\nA<n::S> a;\n",
     ),
     Case::new(
         "noexcept_member",
         "k7/noexcept_member.cpp",
-        KilnAccepts(KR_D),
+        Rejects,
         "template <class T> struct W { int m() noexcept(sizeof(void_t<typename T::X> *) > 0) { return 0; } };\nint u = W<n::S>{}.m();\n",
     ),
     Case::new(
         "explicit_ctor_tmpl",
         "k7/explicit_ctor_tmpl.cpp",
-        KilnAccepts(KR_D),
+        Rejects,
         "struct W { template <class T> explicit(sizeof(void_t<typename T::X> *) > 0) W(T) {} };\nW w{n::S{}};\n",
     ),
     Case::new(
         "noexcept_operand",
         "fr1/noexcept_operand.cpp",
-        KilnAccepts(KR_D),
+        Rejects,
         "template <class T> struct O { void f() noexcept(sizeof(void_t<typename T::X> *) > 0) {} };\nbool b = noexcept(O<n::S>{}.f());\n",
     ),
     Case::new(
         "nttp_type_class_explicit",
         "fr1/nttp_type_class_explicit.cpp",
-        KilnAccepts(KR_D),
+        Rejects,
         "template <class T, void_t<typename T::X> *P> struct C {};\nC<n::S, nullptr> c;\n",
     ),
     Case::new(
         "nttp_type_var",
         "fr1/nttp_type_var.cpp",
-        KilnAccepts(KR_D),
+        Rejects,
         "template <class T, void_t<typename T::X> *P = nullptr> int v = 0;\nint u = v<n::S>;\n",
     ),
     Case::new(
         "nttp_type_member_tmpl",
         "fr1/nttp_type_member_tmpl.cpp",
-        KilnAccepts(KR_D),
+        Rejects,
         "struct H { template <class T, void_t<typename T::X> *P = nullptr> int g(T) { return 0; } };\nint u = H{}.g(n::S{});\n",
     ),
     Case::new(
         "nttp_type_concept",
         "fr1/nttp_type_concept.cpp",
-        KilnAccepts(KR_D),
+        Rejects,
         "template <class T, void_t<typename T::X> *P = nullptr> concept C = true;\nstatic_assert(C<n::S>);\n",
     ),
     Case::new(
         "noexcept_fn",
         "fr1/noexcept_fn.cpp",
-        KilnAccepts(KR_D),
+        Rejects,
         "template <class T> int f(T) noexcept(sizeof(void_t<typename T::X> *) > 0) { return 0; }\nint u = f(n::S{});\n",
     ),
 ];
 
 /// §10 item 4, the coordinator's addition (Kiln WP-4210): K7 in a
 /// partial specialisation's head, a class and a variable template. The
-/// partial matches in both images and binds `T::X`; Kiln never
-/// substitutes the NTTP's type. Expected-wrong pins (ledger row 100). The
-/// Nope twin: clang selects the primary (no `v`; the assertion fails),
-/// Kiln the partial.
+/// partial matches in both images and binds `T::X`. Since Kiln WP-4210
+/// (pin `d3d1d6964`) Kiln substitutes the NTTP's type during the match
+/// and, as clang, rejects the Nope twin (it selects the primary: no `v`).
+/// The wrong image still verifies: Slip reads only the match's outcome
+/// (limit `partial-match-outcome-only`, WP-267). Expected-wrong pins.
 pub const K7_PARTIAL: &[Case<'static>] = &[
     Case::new(
         "k7_partial_class",
         "fr1/k7_partial_class.cpp",
-        KilnAccepts(KR_4210),
+        Rejects,
         "template <class T, class Q, void *P> struct W {};\ntemplate <class T, void_t<typename T::X> *P> struct W<T, int, P> { static constexpr int v = 1; };\nint u = W<n::S, int, nullptr>::v;\n",
     ),
     Case::new(
         "k7_partial_var",
         "fr1/k7_partial_var.cpp",
-        KilnAccepts(KR_4210),
+        Rejects,
         "template <class T, class Q, void *P> constexpr int vw = 0;\ntemplate <class T, void_t<typename T::X> *P> constexpr int vw<T, int, P> = 1;\nstatic_assert(vw<n::S, int, nullptr> == 1);\n",
     ),
 ];

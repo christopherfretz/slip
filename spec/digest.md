@@ -814,9 +814,12 @@ written-reference records, frame by frame:
    Every miss is consumed: by the unit its key maps to, as
    `kiln/spec-row-miss`, or else by `<order>` with the same cause. No
    miss is filtered.
-3. *Class template argument deduction through an alias template* is not
-   recorded. A translation unit that performs it is indeterminate at
-   `<order>` with cause `kiln/alias-ctad-deducibility` (ledger row 78).
+3. *Class template argument deduction through an alias template* was
+   not recorded before Kiln WP-4189; from Kiln `d3d1d6964` its
+   deducibility check is substituted and rowed. A translation unit that
+   performs it is still indeterminate at `<order>` with cause
+   `kiln/alias-ctad-deducibility` (ledger row 78) until this guard's
+   removal is ruled (WP-231 merge round).
    The test is a deduced placeholder type naming an alias template, so
    it fires in C++17 too when the code uses alias CTAD (Kiln accepts it
    there as an extension, as clang does), and in a pattern never
@@ -848,19 +851,16 @@ cases not covered are named limits:
   WP-3550). Pinned by
   `head_coverage::lset_swap_pin_verifies_until_alias_keys`.
 - An instantiation-dependent construct that is not dependent (CWG 1558:
-  `void_t<typename T::X>` as a non-type parameter's type, in a
-  `noexcept` operand, in a constructor template's `explicit`, in a
-  partial specialisation's head; and the same positions reached through
-  an alias template whose default argument holds such a construct,
-  `AD<T>` with `class U = void_t<typename T::X>`) is never
-  substituted by Kiln, so no row and no miss exists for it, and an image
-  that changes what it names verifies (ledger row 100, Kiln WP-4191;
-  partial heads WP-4210). Pinned by
-  `head_coverage::k7_pins_verify_until_kiln_wp4191` and
-  `k7_partial_pins_verify_until_kiln_wp4210`. The alias-default form is
-  rowed by Kiln `d3d1d6964` (a row keyed to the alias specialisation);
-  `head_coverage::alias_default_k7_mismatch_by_row` holds it from the
-  pin move that brings that Kiln.
+  `void_t<typename T::X>` as a non-type parameter's type) in a partial
+  specialisation's head: since Kiln WP-4210 Kiln substitutes it during
+  the match, but what the match binds is read only as the match's
+  outcome (`partial-match-outcome-only` above), so an image that changes
+  what it names while the same partial matches verifies (ledger row
+  100). Pinned by
+  `head_coverage::k7_partial_pins_verify_until_partial_match_units`.
+  The other CWG 1558 positions (a non-type parameter's type, a
+  `noexcept` operand, a constructor template's `explicit`) are rowed
+  since Kiln WP-4191 (`head_coverage::k7_rejected_by_rows_since_kiln_wp4191`).
 
 **Trust boundary.** These records prove that every substitution Kiln
 performed is compared. They do not prove that Kiln performed every

@@ -40,9 +40,11 @@ fn twin(c: &Case<'_>) -> (u32, String) {
 }
 
 /// Every fixture's twin: Kiln rejects where clang does, except the
-/// divergences each case names (`KilnAccepts`: Kiln WP-4189 for alias
-/// CTAD, WP-4191 for K7, WP-4210 for K7 in a partial specialisation's
-/// head).
+/// divergences each case names (`KilnAccepts` / `KilnRejects`). Since
+/// Kiln `d3d1d6964` (WP-270's pin) none is left: the alias-CTAD twins
+/// (Kiln WP-4189), the K7 twins (WP-4191) and the K7 partial-head twins
+/// (WP-4210) are all rejected, as clang rejects them (WP-231 merge
+/// round).
 #[test]
 fn every_fixture_twin_matches_clang_or_names_its_request() {
     let all = MISSES
@@ -76,11 +78,9 @@ fn every_fixture_twin_matches_clang_or_names_its_request() {
 
 /// Fix round 3 (re-check d, F1): the twins of [`ALIAS_DEFAULT`] (K7
 /// through an alias template's dependent default; d16, d26, d27, d28,
-/// d31). clang 19 rejects each, and so does Kiln `d3d1d6964`; Kiln
-/// `89a60edbe` (this branch's pin) accepts them. Ignored until WP-270's
-/// pin move, which un-ignores it.
+/// d31). clang 19 rejects each, and so does Kiln from `d3d1d6964`
+/// (WP-270's pin; Kiln `89a60edbe` accepted them).
 #[test]
-#[ignore = "needs Kiln d3d1d6964 (WP-270 pin)"]
 fn alias_default_twins_rejected() {
     let mut wrong = Vec::new();
     for c in ALIAS_DEFAULT {
@@ -88,6 +88,31 @@ fn alias_default_twins_rejected() {
         let (errors, diags) = twin(c);
         if errors == 0 {
             wrong.push(format!("{}: Kiln accepts the twin\n{diags}", c.name));
+        }
+    }
+    assert!(wrong.is_empty(), "Kiln accepts twins clang rejects:\n{wrong:#?}");
+}
+
+/// The twins Kiln accepted at `89a60edbe` and rejects from `d3d1d6964`
+/// (WP-270's pin), each set named by the Kiln WP that closed it (WP-231
+/// merge round): alias CTAD's deducibility check (WP-4189), the CWG 1558
+/// heads (WP-4191) and the partial-head NTTP types (WP-4210). clang 19
+/// rejects each (`fr1/results.txt`). `g1_uninstantiated` deduces nothing;
+/// its twin is accepted by both.
+#[test]
+fn twins_rejected_since_kiln_wp4189_wp4191_wp4210() {
+    let mut wrong = Vec::new();
+    for (wp, set) in [
+        ("Kiln WP-4189", ALIAS_CTAD),
+        ("Kiln WP-4189", ALIAS_CTAD_SITES),
+        ("Kiln WP-4191", K7),
+        ("Kiln WP-4210", K7_PARTIAL),
+    ] {
+        for c in set.iter().filter(|c| c.nope == Nope::Rejects) {
+            let (errors, diags) = twin(c);
+            if errors == 0 {
+                wrong.push(format!("{} ({wp}): Kiln accepts the twin\n{diags}", c.name));
+            }
         }
     }
     assert!(wrong.is_empty(), "Kiln accepts twins clang rejects:\n{wrong:#?}");
@@ -117,10 +142,12 @@ fn every_fixture_parses() {
 }
 
 /// The position sweep (`k7sweep.py`): `void_t<typename T::Nope>` in 48
-/// head positions. Kiln's verdict on each equals `k7-results.txt`'s; the
-/// 12 divergences are Kiln WP-4191 (KR-D: ten positions never
-/// substituted, and `alignas_member`, `base_arg` rejected where clang
-/// accepts).
+/// head positions. Kiln's verdict on each equals `k7-results.txt`'s. At
+/// Kiln `89a60edbe` 12 positions diverged; Kiln WP-4191 (pin `d3d1d6964`)
+/// closed ten (eight never substituted, now rejected; `nttp_type_fn` and
+/// `nttp_type_pack_fn` now accepted, as clang does). The two left,
+/// `alignas_member` and `base_arg`, are Kiln's reading of CWG 1558 (it
+/// rejects what clang accepts, with a note, WP-4191).
 #[test]
 fn k7_position_sweep() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/design/notes/231r-cxx");
@@ -150,5 +177,5 @@ fn k7_position_sweep() {
         wrong.is_empty(),
         "the sweep changed (update k7-results.txt and the pins):\n{wrong:#?}"
     );
-    assert_eq!((n, diverging), (48, 12), "positions and divergences (Kiln WP-4191)");
+    assert_eq!((n, diverging), (48, 2), "positions and divergences (Kiln WP-4191)");
 }

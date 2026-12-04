@@ -10,7 +10,8 @@
 //!   WP-4189.
 //! - Items 4-6: expected-wrong pins. Each asserts today's verdict and names
 //!   its ledger row or limit, so the change that closes it fails here
-//!   loudly and flips the expectation.
+//!   loudly and flips the expectation. Kiln `d3d1d6964` (WP-270's pin)
+//!   closed item 4's K7 pins (Kiln WP-4191): they are rejected tests now.
 //! - Class C1: one fixture per Kiln frame kind; class C4: every fixture's
 //!   probed type written 2 and 3 times, with and without a macro.
 //!
@@ -35,12 +36,6 @@ use slip_digest::digest;
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::verdict::VerdictKind;
 
-/// Ledger row of K7 (`docs/requests/kiln-workarounds.md`), removed by the
-/// pin move that brings Kiln WP-4191 (KR-D).
-const K7_ROW: &str = "ledger row 100 (K7, Kiln WP-4191)";
-/// The same row for K7 in a partial specialisation's head, removed by the
-/// pin move that brings Kiln WP-4210.
-const K7_PARTIAL_ROW: &str = "ledger row 100 (K7 in partial heads, Kiln WP-4210)";
 /// The named limit of `spec/digest.md` §2.4 that item 5 pins.
 const PARTIAL_LIMIT: &str = "limit partial-match-outcome-only (closed by WP-153 stage a, WP-267)";
 
@@ -75,11 +70,12 @@ fn v2_implicit_guide_miss_swept() {
 
 /// MF1 (`r3a_macro_explicit`, mutant R3): the miss of a macro-written
 /// `explicit` is paid by the class's unit or by `<order>`.
+/// Kiln `d3d1d6964` notes two misses here (one at `89a60edbe`).
 #[test]
 fn mf1_r3a_macro_explicit() {
     let c = case(MISSES, "r3a_macro_explicit");
     let p = pair(c);
-    assert_eq!(p.facts.misses, 1, "Kiln notes the miss: {p:#?}");
+    assert!(p.facts.misses >= 1, "Kiln notes the miss: {p:#?}");
     not_verified(&p, c.name);
     assert!(
         p.order_has(SPEC_MISS) || p.pre_has("G<n::S>::<operands>", SPEC_MISS),
@@ -128,14 +124,21 @@ fn miss_keyed_elsewhere_is_paid() {
 // ---------------------------------------------------------------------
 // Item 3: G1 (design 231r §5.1).
 
-/// The seven V1/row-78 shapes: alias CTAD whose deducibility check
-/// substitutes nothing (no row, no miss). `<order>` fails closed with
-/// G1's cause.
+/// The seven V1/row-78 shapes: alias CTAD, whose deducibility check
+/// Kiln substituted without a row or a miss before Kiln WP-4189. From
+/// Kiln `d3d1d6964` (WP-270's pin) each has its row and no miss, and
+/// `<order>` still fails closed with G1's cause while G1 stands (WP-231
+/// merge round: G1's removal is a separate ruling).
 #[test]
 fn g1_alias_ctad_fails_closed() {
     for c in ALIAS_CTAD_CASES {
         let p = pair(c);
-        assert_eq!((p.facts.x_rows, p.facts.misses), (0, 0), "{}: no row, no miss: {p:#?}", c.name);
+        assert_eq!(
+            (p.facts.x_rows, p.facts.misses),
+            (1, 0),
+            "{}: Kiln WP-4189's row, no miss: {p:#?}",
+            c.name
+        );
         not_verified(&p, c.name);
         assert!(p.order_has(ALIAS_CTAD), "{}: <order> carries G1's cause: {p:#?}", c.name);
     }
@@ -157,15 +160,28 @@ fn g1_site_variants() {
 
 /// The controls: explicit template arguments (`ag8`), the non-alias
 /// guide shapes and C++17 without alias CTAD are decided by rows, never
-/// by G1.
+/// by G1. From Kiln `d3d1d6964` three of them (an implicit guide of a
+/// member class template) also carry a miss beside the row, paid by
+/// their own unit.
 #[test]
 fn g1_controls_decided_by_rows() {
+    const WITH_MISS: &[&str] = &["bg_nested_implicit_outer", "ex1", "ex4"];
     for c in ALIAS_CONTROLS {
         let p = pair(c);
         assert!(p.facts.x_rows >= 1, "{}: Kiln records the row: {p:#?}", c.name);
         assert_eq!(p.verdict, VerdictKind::Mismatch, "{}: rejected: {p:#?}", c.name);
         assert!(!p.any(ALIAS_CTAD), "{}: not G1's cause: {p:#?}", c.name);
-        assert!(p.pre_causes.is_empty(), "{}: decided by the row, no cause: {p:#?}", c.name);
+        if WITH_MISS.contains(&c.name) {
+            assert!(p.facts.misses >= 1, "{}: a miss beside the row: {p:#?}", c.name);
+            assert!(
+                !p.pre_causes.is_empty()
+                    && p.pre_causes.iter().all(|(n, k)| *k == SPEC_MISS && n != ORDER_OPERANDS),
+                "{}: the miss is paid by its unit: {p:#?}",
+                c.name
+            );
+        } else {
+            assert!(p.pre_causes.is_empty(), "{}: decided by the row, no cause: {p:#?}", c.name);
+        }
     }
 }
 
@@ -199,36 +215,40 @@ fn g1_guide_implies_placeholder() {
 // ---------------------------------------------------------------------
 // Item 4: K7 pins (design 231r §2.2).
 
-/// Expected-wrong pins: Kiln never substitutes these heads (K7), so the
-/// wrong image verifies today. When Kiln WP-4191 lands, this fails:
-/// flip each to "not Verified" and remove the ledger row in that change.
+/// K7 (CWG 1558 heads): expected-wrong pins to Kiln `89a60edbe`, where
+/// Kiln never substituted these heads and the wrong image verified. Kiln
+/// WP-4191 (pin `d3d1d6964`, WP-270) substitutes them and records the row:
+/// each wrong image is a Mismatch by that row, with no cause.
 #[test]
-fn k7_pins_verify_until_kiln_wp4191() {
+fn k7_rejected_by_rows_since_kiln_wp4191() {
     for c in K7 {
         let p = pair(c);
         assert_eq!(
             (p.verdict, p.facts.x_rows, p.facts.misses),
-            (VerdictKind::Verified, 0, 0),
-            "{}: {K7_ROW} changed: flip this pin: {p:#?}",
+            (VerdictKind::Mismatch, 1, 0),
+            "{}: Kiln WP-4191's row decides it: {p:#?}",
             c.name
         );
+        assert!(p.pre_causes.is_empty(), "{}: decided by the row: {p:#?}", c.name);
     }
 }
 
 /// The coordinator's addition to item 4: K7 in a partial
-/// specialisation's head (a class and a variable template). Kiln never
-/// substitutes the NTTP's type, so the partial matches whatever `T::X`
-/// names and nothing records it: the wrong image verifies. When Kiln
-/// WP-4210 lands, this fails: flip each to "not Verified" (the twins flip
-/// in `slip_kiln --test nope_twins`) and drop WP-4210 from the row.
+/// specialisation's head (a class and a variable template). Since Kiln
+/// WP-4210 (pin `d3d1d6964`) Kiln substitutes the NTTP's type during the
+/// match (the twins are rejected, `slip_kiln --test nope_twins`), but
+/// what the match binds is read only as its outcome, so the wrong image
+/// still verifies: an expected-wrong pin of `partial-match-outcome-only`
+/// (WP-267's partial-match units). When it closes, this fails: flip each
+/// to "not Verified" and delete ledger row 100.
 #[test]
-fn k7_partial_pins_verify_until_kiln_wp4210() {
+fn k7_partial_pins_verify_until_partial_match_units() {
     for c in K7_PARTIAL {
         let p = pair(c);
         assert_eq!(
             (p.verdict, p.facts.x_rows, p.facts.misses),
             (VerdictKind::Verified, 0, 0),
-            "{}: {K7_PARTIAL_ROW} changed: flip this pin: {p:#?}",
+            "{}: {PARTIAL_LIMIT} changed: flip this pin: {p:#?}",
             c.name
         );
     }
@@ -246,13 +266,11 @@ fn k7_raw_controls_mismatch_by_row() {
 }
 
 /// Fix round 3 (re-check d, F1: d16, d26, d27, d28, d31): K7 reached
-/// through an alias template's dependent default. Kiln `d3d1d6964` keys
-/// a row `X -> n::S::X` to `AD<n::S>`, so each wrong image is a Mismatch
-/// by that row. At this branch's pin (`89a60edbe`) Kiln records nothing
-/// and the pair verifies: ignored until WP-270's pin move, which
-/// un-ignores it (`docs/wp/WP-231.md`, "Merge order").
+/// through an alias template's dependent default. Since Kiln `d3d1d6964`
+/// (WP-270's pin; Kiln `89a60edbe` recorded nothing and the pair
+/// verified) Kiln keys a row `X -> n::S::X` to `AD<n::S>`, so each wrong
+/// image is a Mismatch by that row.
 #[test]
-#[ignore = "needs Kiln d3d1d6964 (WP-270 pin)"]
 fn alias_default_k7_mismatch_by_row() {
     for c in ALIAS_DEFAULT {
         let p = pair(c);
@@ -278,11 +296,11 @@ fn alias_default_controls_mismatch_by_row() {
 
 /// Expected-wrong pins: partial-specialisation matching binds `T::X`,
 /// and Slip reads only the outcome. WP-153 stage a's acceptance is that
-/// all six flip to not Verified (`ps_twice` proves it reads the key's
-/// roots, not its rows).
+/// all of them flip to not Verified (`ps_twice` proves it reads the key's
+/// roots, not its rows). `ps_macro` flipped first (below).
 #[test]
 fn v3_partial_match_pins() {
-    for c in PARTIAL {
+    for c in PARTIAL.iter().filter(|c| c.name != "ps_macro") {
         let p = pair(c);
         assert_eq!(
             (p.verdict, p.facts.x_rows, p.facts.misses),
@@ -291,6 +309,23 @@ fn v3_partial_match_pins() {
             c.name
         );
     }
+}
+
+/// `ps_macro` (`void_t<MX(typename T::X)>` in the partial's argument
+/// list): an expected-wrong pin to Kiln `89a60edbe`. Since Kiln WP-4193
+/// (pin `d3d1d6964`: the partial's argument list has its own occurrence
+/// scope, and a macro-made occurrence is a miss) Kiln notes a miss keyed
+/// to the partial, which its unit pays: rejected.
+#[test]
+fn ps_macro_rejected_by_miss_since_kiln_wp4193() {
+    let c = case(PARTIAL, "ps_macro");
+    let p = pair(c);
+    assert_eq!(p.facts.misses, 1, "Kiln notes the miss: {p:#?}");
+    not_verified(&p, c.name);
+    assert!(
+        p.pre_has("PS<type-parameter-0-0, void>::<operands>", SPEC_MISS),
+        "the partial's unit pays the miss: {p:#?}"
+    );
 }
 
 // ---------------------------------------------------------------------
@@ -362,9 +397,13 @@ fn c1_every_frame_kind_decided() {
 
 /// Every fixture that is decided today stays decided when its probed
 /// type is written several times (a repeated type is a guess to Kiln's
-/// written-occurrence scope: a row, or a miss that is paid). The pinned
-/// fixtures stay as pinned: K7 verifies however written, as do the
-/// partial matches (their keyed rows are what goes missing, `tw1`).
+/// written-occurrence scope: a row, or a miss that is paid). Since Kiln
+/// `d3d1d6964` (WP-270's pin) the K7 shapes (Kiln WP-4191) and the
+/// alias-default shapes are decided too. The pinned partial matches
+/// verify exactly when written without a macro (their keyed rows are not
+/// read, `partial-match-outcome-only`); through `MX` Kiln notes a miss
+/// and their unit pays it, as it does for `c2_member_partial` however
+/// written.
 #[test]
 fn c4_written_several_times() {
     let decided = MISSES
@@ -372,7 +411,9 @@ fn c4_written_several_times() {
         .chain(ALIAS_CTAD_CASES)
         .chain(ALIAS_CTAD_SITES)
         .chain(ALIAS_CONTROLS)
+        .chain(K7)
         .chain(K7_CONTROLS)
+        .chain(ALIAS_DEFAULT)
         .chain(FRAMES);
     let mut tried = 0;
     let mut wrong = Vec::new();
@@ -388,17 +429,22 @@ fn c4_written_several_times() {
     }
     assert!(wrong.is_empty(), "a wrong image verifies: {wrong:#?}");
     assert!(tried >= 100, "the generator met the fixtures: {tried}");
-    let mut wrong = Vec::new();
-    for c in K7.iter().chain(K7_PARTIAL).chain(PARTIAL) {
+    let mut verifying = Vec::new();
+    let mut expected = Vec::new();
+    for c in K7_PARTIAL.iter().chain(PARTIAL) {
         for (n, mx) in [(2, false), (3, false), (2, true), (3, true)] {
             let Some(body) = written_times(c.body, n, mx) else { continue };
             let p = pair(&Case { body: &body, ..*c });
-            if p.verdict != VerdictKind::Verified {
-                wrong.push(format!("{} x{n} macro={mx}", c.name));
+            let name = format!("{} x{n} macro={mx}", c.name);
+            if p.verdict == VerdictKind::Verified {
+                verifying.push(name.clone());
+            }
+            if !mx && c.name != "c2_member_partial" {
+                expected.push(name);
             }
         }
     }
-    assert!(wrong.is_empty(), "a pin changed: {wrong:#?}");
+    assert_eq!(verifying, expected, "{PARTIAL_LIMIT}: a pin changed");
 }
 
 /// `<order>`'s operand unit's name, as `Output::names` gives it.
