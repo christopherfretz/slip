@@ -51,6 +51,7 @@
 //! against the `host:` line's `clang++-19.path` and `clang++-19` fields.
 //! With `SLIP_BLESS` set (even empty), no step runs and the gate fails.
 
+use crate::ci_shard;
 use crate::lint;
 use crate::test_runner::{self, WorkspaceMeta};
 use slip_exec::jobserver;
@@ -128,7 +129,8 @@ pub const STEPS: &[Step] = &[
     Step { name: "release", quick: false },
 ];
 
-const USAGE: &str = "usage: cargo xtask ci [--quick] [--step <name>]… [--keep-going] [--require-no-skips <reason>]…\n\
+const USAGE: &str = "usage: cargo xtask ci [--quick] [--step <name>]… [--shard K/N] [--keep-going] [--require-no-skips <reason>]…\n\
+                     \x20      cargo xtask ci --list-binaries test|kiln\n\
                      steps: preflight, lint, fmt, clippy, test, kiln, transform, clang-lint, release";
 
 /// Environment variable asserting that missing gate prerequisites are errors
@@ -148,6 +150,9 @@ pub struct Options {
     pub keep_going: bool,
     /// Skip reason substrings that must not occur during this gate run (WP-240).
     pub require_no_skips: Vec<String>,
+    /// `--shard K/N`: the `test` and `kiln` steps run slice `K` of `N`
+    /// ([`ci_shard`]); `None` (or `1/1`) runs them whole.
+    pub shard: Option<ci_shard::Shard>,
 }
 
 /// Parses the arguments after `ci`; `Err` is the usage error's message.
@@ -156,6 +161,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut keep_going = false;
     let mut named: Vec<&str> = Vec::new();
     let mut require_no_skips: Vec<String> = Vec::new();
+    let mut shard = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -164,6 +170,12 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
             "--step" => {
                 let Some(name) = it.next() else { return Err("`--step` needs a name".into()) };
                 named.push(name);
+            }
+            "--shard" => {
+                let Some(s) = it.next() else { return Err("`--shard` needs K/N".into()) };
+                if shard.replace(ci_shard::Shard::parse(s)?).is_some() {
+                    return Err("`--shard` given twice".into());
+                }
             }
             "--require-no-skips" => {
                 let Some(reason) = it.next() else {
@@ -200,8 +212,12 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         .iter()
         .filter(|s| if named.is_empty() { !quick || s.quick } else { named.contains(&s.name) })
         .map(|s| s.name)
-        .collect();
-    Ok(Options { steps, keep_going, require_no_skips })
+        .collect::<Vec<_>>();
+    if shard.is_some() && !steps.iter().any(|s| matches!(*s, "test" | "kiln")) {
+        return Err("`--shard` slices the `test` and `kiln` steps; neither is selected".into());
+    }
+    let shard = shard.filter(|s| s.n > 1);
+    Ok(Options { steps, keep_going, require_no_skips, shard })
 }
 
 /// Exact environment variable names passed unchanged from the caller into the
@@ -246,6 +262,14 @@ pub const GATE_ENV_EXACT: &[&str] = &[
 /// the gate environment when set (`spec/harness.md` §2, Design 246r §2.1).
 /// Never add `SLIP_` or `KILN_` here.
 pub const GATE_ENV_PREFIXES: &[&str] = &["CARGO_", "RUSTUP_"];
+
+/// Variables the gate sets in its environment when the caller does not
+/// (`spec/harness.md` §2 "Build settings"). Debug info made the heaviest
+/// tests about ten times slower on a hosted runner (WP-275: one test over
+/// 82 minutes against 460 s), and no run reuses incremental state. A
+/// caller's value passes through unchanged (WP-246 R2).
+pub const GATE_BUILD_DEFAULTS: &[(&str, &str)] =
+    &[("CARGO_PROFILE_DEV_DEBUG", "0"), ("CARGO_INCREMENTAL", "0")];
 
 /// Whether `name` is on the gate environment's allow-list.
 pub fn is_gate_env_var(name: &OsStr) -> bool {
@@ -360,6 +384,13 @@ impl StepEnv {
             }
         }
 
+        // The gate's own build settings, unless the caller set them
+        // (spec/harness.md §2: "Build settings"): no debug info and no
+        // incremental state, so a run without scripts/env.sh (a hosted
+        // runner) builds what the development host builds.
+        for (k, v) in GATE_BUILD_DEFAULTS {
+            allowed.entry(OsString::from(k)).or_insert_with(|| OsString::from(v));
+        }
         let gate_env: Vec<(OsString, OsString)> = allowed.into_iter().collect();
         let lookup_os = |name: &str| -> Option<OsString> {
             gate_env.iter().rev().find(|(k, _)| k == OsStr::new(name)).map(|(_, v)| v.clone())
@@ -516,6 +547,10 @@ pub struct HostInfo {
     pub slip_exe: Option<PathBuf>,
     /// Kiln's own host toolchain selection (`slip toolchain --json`).
     pub kiln_toolchain: KilnToolchainProbe,
+    /// This process's `/proc/self/status`, where readable: `preflight`
+    /// requires its `VmRSS` line when the memory cap is on
+    /// ([`rss_cap_preflight`]).
+    pub own_status: Option<String>,
 }
 
 impl HostInfo {
@@ -613,6 +648,7 @@ fn probe_host_inner(root: &Path, cargo: Option<&OsStr>, env: &StepEnv) -> HostIn
         kiln_pin,
         slip_exe,
         kiln_toolchain,
+        own_status: std::fs::read_to_string("/proc/self/status").ok(),
     }
 }
 
@@ -814,6 +850,130 @@ pub fn parse_clang_major(version_line: &str) -> Option<u32> {
     if digits.is_empty() { None } else { digits.parse().ok() }
 }
 
+/// The per-binary memory cap can be measured here: with
+/// `SLIP_TEST_RSS_CAP_KB` above 0, this process's own `/proc/self/status`
+/// (`own_status`) must have a `VmRSS` line, or the cap would read every
+/// binary as 0 bytes and never fire (WP-275 re-check FU). `None` when the
+/// cap is off or measurable.
+pub fn rss_cap_preflight(cap_kb: Option<&str>, own_status: Option<&str>) -> Option<String> {
+    let cap = cap_kb?.trim().parse::<u64>().ok()?;
+    if cap == 0 {
+        return None;
+    }
+    let measurable = own_status.is_some_and(|t| {
+        t.lines().any(|l| l.strip_prefix("VmRSS:").is_some_and(|v| v.trim().ends_with("kB")))
+    });
+    (!measurable).then(|| {
+        format!(
+            "preflight: SLIP_TEST_RSS_CAP_KB={cap} is set, but this host's /proc/self/status has \
+             no VmRSS line, so the cap cannot measure a test binary; unset it or run where /proc \
+             is mounted"
+        )
+    })
+}
+
+/// Cargo profile settings a caller may pass to the gate: they change how
+/// long a build takes or how large it is, not what the tests check.
+pub const CARGO_PROFILE_SPEED_ONLY: &[&str] =
+    &["_DEBUG", "_INCREMENTAL", "_CODEGEN_UNITS", "_SPLIT_DEBUGINFO", "_STRIP"];
+
+/// Refuses the other `CARGO_PROFILE_*` settings in the gate environment
+/// (`gate_env`): an opt-level, debug assertions, overflow checks or a panic
+/// strategy change what the tests check, and the `host:` line does not
+/// record them, so a verdict under one would not be the gate's (WP-275
+/// re-check N). One message per variable, sorted.
+pub fn cargo_profile_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String> {
+    let mut refused: Vec<String> = gate_env
+        .iter()
+        .filter_map(|(k, _)| k.to_str())
+        .filter(|k| k.starts_with("CARGO_PROFILE_"))
+        .filter(|k| !CARGO_PROFILE_SPEED_ONLY.iter().any(|s| k.ends_with(s)))
+        .map(|k| {
+            format!(
+                "preflight: {k} is set: a cargo profile setting that can change what the tests \
+                 check, which the gate does not take from its caller (only {}); unset it",
+                CARGO_PROFILE_SPEED_ONLY
+                    .iter()
+                    .map(|s| format!("CARGO_PROFILE_*{s}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })
+        .collect();
+    refused.sort();
+    refused
+}
+
+/// Reports verdict-changing rustc and rustdoc switches passed through
+/// Cargo's flags environment variables. Linker arguments remain usable.
+fn rustflags_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String> {
+    let mut refused = Vec::new();
+    for (name, value) in gate_env {
+        let Some(name) = name.to_str() else { continue };
+        let encoded = matches!(name, "CARGO_ENCODED_RUSTFLAGS" | "CARGO_ENCODED_RUSTDOCFLAGS");
+        let target = name
+            .strip_prefix("CARGO_TARGET_")
+            .and_then(|name| name.strip_suffix("_RUSTFLAGS"))
+            .is_some_and(|target| !target.is_empty());
+        if !encoded
+            && !target
+            && !matches!(
+                name,
+                "RUSTFLAGS" | "CARGO_BUILD_RUSTFLAGS" | "RUSTDOCFLAGS" | "CARGO_BUILD_RUSTDOCFLAGS"
+            )
+        {
+            continue;
+        }
+
+        let value = value.to_string_lossy();
+        let mut args = value
+            .split(|c: char| if encoded { c == '\x1f' } else { c.is_ascii_whitespace() })
+            .filter(|arg| !arg.is_empty());
+        let mut keys = BTreeSet::new();
+        while let Some(arg) = args.next() {
+            if arg == "--" {
+                break;
+            }
+            // rustc accepts combined valueless short switches, including
+            // `-gO` and `-gCopt-level=3`. Stop at a switch that takes a value.
+            let short = arg
+                .strip_prefix('-')
+                .filter(|arg| !arg.starts_with('-'))
+                .map(|arg| arg.trim_start_matches(['g', 'v', 'V', 'h']));
+            let option = match (arg, short) {
+                (_, Some(short)) if short.starts_with('O') => {
+                    keys.insert("opt-level".to_owned());
+                    continue;
+                }
+                ("--codegen", _) | (_, Some("C")) => args.next(),
+                (_, Some("L" | "l" | "o" | "A" | "W" | "D" | "F" | "Z")) => {
+                    args.next();
+                    None
+                }
+                (arg, short) => arg.strip_prefix("--codegen=").or_else(|| short?.strip_prefix('C')),
+            };
+            if let Some(option) = option {
+                let name = option.split('=').next().unwrap_or_default().replace('_', "-");
+                if matches!(
+                    name.as_str(),
+                    "debug-assertions" | "overflow-checks" | "opt-level" | "panic"
+                ) {
+                    keys.insert(name);
+                }
+            }
+        }
+        if !keys.is_empty() {
+            let keys: Vec<_> = keys.into_iter().collect();
+            refused.push(format!(
+                "preflight: {name} sets codegen options that can change what the tests check: {}; unset them",
+                keys.join(", ")
+            ));
+        }
+    }
+    refused.sort();
+    refused
+}
+
 /// Checks every gate prerequisite (WP-240, WP-257) and returns one actionable
 /// failure message per missing or mismatched prerequisite.
 pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
@@ -821,6 +981,9 @@ pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
     let mut missing = Vec::new();
 
     check_preflight_path_entries(path_env.as_deref(), &mut missing);
+    missing.extend(rss_cap_preflight(env.rss_cap_kb.as_deref(), info.own_status.as_deref()));
+    missing.extend(cargo_profile_preflight(&env.gate_env));
+    missing.extend(rustflags_preflight(&env.gate_env));
 
     if info.clang_pp_19.is_none() {
         missing.push(
@@ -1969,7 +2132,8 @@ pub fn run(
         let _ = writeln!(out, "==> {name}");
         let _ = out.flush();
         let start = Instant::now();
-        let outcome = run_step(name, root, cargo, xtask, env, &host_info, &host_line, out);
+        let outcome =
+            run_step(name, opts.shard, root, cargo, xtask, env, &host_info, &host_line, out);
         all_skips.extend(outcome.skips);
         if outcome.ok {
             let secs = start.elapsed().as_secs_f64();
@@ -2085,6 +2249,7 @@ impl StepOutcome {
 #[allow(clippy::too_many_arguments, reason = "explicit gate step inputs with no ambient env reads")]
 fn run_step(
     name: &str,
+    shard: Option<ci_shard::Shard>,
     root: &Path,
     cargo: &OsStr,
     xtask: &Path,
@@ -2126,13 +2291,14 @@ fn run_step(
             env,
             out,
         )),
-        "test" => run_test_step("test", root, cargo, &[], env, out),
+        "test" => run_test_step("test", shard, root, cargo, &[], env, out),
+        // Sliced, the clippy runs in slice 1 only (spec/harness.md §2.1).
         "kiln" => {
             let clippy = [&["clippy"][..], &kiln_packages, &clippy_tail].concat();
-            if !cargo_ok(cargo, root, &clippy, env, out) {
+            if shard.is_none_or(|s| s.k == 1) && !cargo_ok(cargo, root, &clippy, env, out) {
                 return StepOutcome::failed();
             }
-            run_test_step("kiln", root, cargo, KILN_CRATES, env, out)
+            run_test_step("kiln", shard, root, cargo, KILN_CRATES, env, out)
         }
         // spec/harness.md §2: direct spawn of `<xtask> transform` over the
         // tests of `tests/transform/`, and today's line while there are none.
@@ -2142,11 +2308,14 @@ fn run_step(
                 StepOutcome::plain(true)
             }
             Ok(_) => {
+                let Some(slip) = host_info.slip_exe.as_deref().and_then(Path::to_str) else {
+                    return step_error(out, "transform requires the gate's build of slip");
+                };
                 let (ok, skips) = xtask_ok_collect_skips(
                     "transform",
                     xtask,
                     root,
-                    &["transform"],
+                    &["transform", "--slip", slip],
                     env,
                     host_line,
                     out,
@@ -2188,12 +2357,67 @@ fn step_error(out: &mut dyn Write, e: &str) -> StepOutcome {
     StepOutcome::failed()
 }
 
+/// The binaries of slice `shard` of a step (spec/harness.md §2.1), after
+/// printing the selection's notes.
+fn slice_of(
+    specs: Vec<test_runner::BinarySpec>,
+    shard: ci_shard::Shard,
+    step_name: &str,
+    root: &Path,
+    runner: Option<&[OsString]>,
+    env: &StepEnv,
+    out: &mut dyn Write,
+) -> Result<Vec<test_runner::BinarySpec>, String> {
+    let table = ci_shard::CostTable::load(root)?;
+    let selection = ci_shard::select(specs, shard, step_name, &table, runner, &env.gate_env)?;
+    for note in &selection.notes {
+        let _ = writeln!(out, "{note}");
+    }
+    Ok(selection.specs)
+}
+
+/// Runs the step's (or slice's) binaries and checks the results against the
+/// expected set: the summary and whether the check passed. An empty slice
+/// runs nothing and passes; a whole step never is empty (the cross-check
+/// refuses 0 binaries).
+fn run_and_count(
+    specs: Vec<test_runner::BinarySpec>,
+    sliced: bool,
+    step_name: &str,
+    (pool, run_opts): (&jobserver::Pool, &test_runner::RunOptions<'_>),
+    expected: &BTreeSet<test_runner::TargetKey>,
+    out: &mut dyn Write,
+) -> (test_runner::RunSummary, bool) {
+    if sliced && specs.is_empty() {
+        let _ = writeln!(out, "{step_name}: note: this slice holds no binary");
+        let summary = test_runner::RunSummary {
+            ok: true,
+            binaries_run: 0,
+            longest: None,
+            results: Vec::new(),
+            failures: Vec::new(),
+            skips: Vec::new(),
+        };
+        return (summary, true);
+    }
+    let summary = test_runner::run_binaries_with_options(specs, pool, run_opts, out);
+    match test_runner::verify_results_match_expected(&summary, expected) {
+        Ok(()) => (summary, true),
+        Err(e) => {
+            let _ = writeln!(out, "error: {e}");
+            let _ = out.flush();
+            (summary, false)
+        }
+    }
+}
+
 /// Builds the test binaries with `cargo test --no-run --message-format=json-render-diagnostics`,
 /// verifies them against `cargo metadata`, runs the collected executables
 /// concurrently, writes `<target>/slip-ci-times.json`, and runs doc tests via
 /// `cargo test --doc`.
 fn run_test_step(
     step_name: &str,
+    shard: Option<ci_shard::Shard>,
     root: &Path,
     cargo: &OsStr,
     selected_packages: &[&str],
@@ -2264,12 +2488,19 @@ fn run_test_step(
 
     let (pool, max_parallel, limit, runner) = match resolve_step_runtime(root, env) {
         Ok(rt) => rt,
-        Err(e) => {
-            let _ = writeln!(out, "error: {e}");
-            let _ = out.flush();
-            return StepOutcome::failed();
-        }
+        Err(e) => return step_error(out, &e),
     };
+
+    // A slice runs its binaries (spec/harness.md §2.1): the cross-check
+    // above covered the whole step; the expected set becomes the slice's.
+    if let Some(shard) = shard {
+        specs = match slice_of(specs, shard, step_name, root, runner.as_deref(), env, out) {
+            Ok(s) => s,
+            Err(e) => return step_error(out, &e),
+        };
+        expected_targets.expected = specs.iter().filter_map(|s| s.target_key.clone()).collect();
+    }
+    let doc_tests = shard.is_none_or(|s| s.k == 1);
 
     let header =
         test_runner::format_step_header(step_name, specs.len(), limit, &pool, runner.as_deref());
@@ -2281,20 +2512,23 @@ fn run_test_step(
     run_opts.scratch_base = Some(&scratch_base);
     run_opts.filter_show_output = true;
     run_opts.base_env = &env.gate_env;
-    let summary = test_runner::run_binaries_with_options(specs, &pool, &run_opts, out);
-
-    let mut count_ok = true;
-    if let Err(e) = test_runner::verify_results_match_expected(&summary, &expected_targets.expected)
-    {
-        let _ = writeln!(out, "error: {e}");
-        let _ = out.flush();
-        count_ok = false;
-    }
+    // Validated by `resolve_concurrency` above; 0 is no cap.
+    run_opts.rss_cap_kb = env.rss_cap_kb.as_deref().and_then(|v| v.trim().parse::<u64>().ok());
+    let (summary, count_ok) = run_and_count(
+        specs,
+        shard.is_some(),
+        step_name,
+        (&pool, &run_opts),
+        &expected_targets.expected,
+        out,
+    );
 
     save_step_times(&summary, &target_dir, &times_path);
 
+    // Sliced, the doc tests run in slice 1 only (spec/harness.md §2.1).
     let doc_args = [&["test", "--doc"][..], &pkg_args].concat();
-    let doc_ok = cargo_ok_with_env(cargo, root, &doc_args, env, &[(REQUIRE_ALL, "1")], out);
+    let doc_ok =
+        !doc_tests || cargo_ok_with_env(cargo, root, &doc_args, env, &[(REQUIRE_ALL, "1")], out);
     if !doc_ok {
         let _ = writeln!(out, "error: doc tests failed");
         let _ = out.flush();
@@ -2629,7 +2863,8 @@ fn probe_cargo_env(cargo: &OsStr, root: &Path, env: &StepEnv, out: &mut dyn Writ
     let args = ["run", "--quiet", "--package", "xtask", "--", "ci-env"];
     let probe_env = ci_env_probe_env(env);
     let mut cmd = test_runner::command_with_env(cargo, &probe_env);
-    cmd.args(args).current_dir(root);
+    gate_cargo_args(&mut cmd, &args);
+    cmd.current_dir(root);
     let io = Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::piped() };
     let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
         Ok(c) => c,
@@ -2729,8 +2964,27 @@ fn probe_cargo_env(cargo: &OsStr, root: &Path, env: &StepEnv, out: &mut dyn Writ
 
 fn cargo_command(cargo: &OsStr, root: &Path, args: &[&str], env: &StepEnv) -> Command {
     let mut cmd = test_runner::command_with_env(cargo, &env.gate_env);
-    cmd.args(args).current_dir(root);
+    gate_cargo_args(&mut cmd, args);
+    cmd.current_dir(root);
     cmd
+}
+
+fn gate_cargo_args(cmd: &mut Command, args: &[&str]) {
+    let separator = args.iter().position(|arg| *arg == "--").unwrap_or(args.len());
+    cmd.args(&args[..separator]);
+    if matches!(args.first(), Some(&("build" | "check" | "clippy" | "run" | "test"))) {
+        for profile in ["dev", "test"] {
+            for (key, value) in [
+                ("debug-assertions", "true"),
+                ("overflow-checks", "true"),
+                ("opt-level", "0"),
+                ("panic", "\"unwind\""),
+            ] {
+                cmd.arg("--config").arg(format!("profile.{profile}.{key}={value}"));
+            }
+        }
+    }
+    cmd.args(&args[separator..]);
 }
 
 fn xtask_command(xtask: &Path, root: &Path, args: &[&str], env: &StepEnv) -> Command {
@@ -2975,8 +3229,56 @@ fn cargo_stdout(
 }
 
 /// `cargo xtask ci …`.
+/// `ci --list-binaries <step>`: the keys (`<package>::<kind>::<target>`)
+/// of the binaries the `test` or `kiln` step runs, sorted, from `cargo
+/// metadata` (without [`NOT_IN_GATE`]): what `--shard` partitions.
+pub fn list_binaries(
+    step: &str,
+    root: &Path,
+    cargo: &OsStr,
+    env: &StepEnv,
+) -> Result<Vec<String>, String> {
+    let selected: &[&str] = match step {
+        "test" => &[],
+        "kiln" => KILN_CRATES,
+        _ => return Err(format!("`--list-binaries` takes `test` or `kiln`, not `{step}`")),
+    };
+    let meta = query_metadata(cargo, root, env)?;
+    let expected = test_runner::expected_test_targets(&meta, selected)?.expected;
+    let mut keys: Vec<String> = expected
+        .iter()
+        .filter_map(|k| {
+            let pkg = meta.packages.get(&k.package_id)?.name.as_str();
+            let skipped = NOT_IN_GATE.iter().any(|(p, t)| *p == pkg && *t == k.name);
+            let kind = k.kind.first().map_or("test", String::as_str);
+            (!skipped).then(|| format!("{pkg}::{kind}::{}", k.name))
+        })
+        .collect();
+    keys.sort();
+    Ok(keys)
+}
+
 pub fn main(root: &Path, args: &[String]) -> ExitCode {
     test_runner::install_signal_handlers();
+    if args.first().is_some_and(|a| a == "--list-binaries") {
+        let [_, step] = args else {
+            eprintln!("xtask ci: `--list-binaries` takes one step and nothing else\n{USAGE}");
+            return signals::finish(ExitCode::from(2));
+        };
+        let env = StepEnv::from_process();
+        return match list_binaries(step, root, &env.cargo(), &env) {
+            Ok(keys) => {
+                for k in keys {
+                    println!("{k}");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("xtask ci: {e}");
+                ExitCode::from(1)
+            }
+        };
+    }
     let opts = match parse_args(args) {
         Ok(o) => o,
         Err(e) => {
