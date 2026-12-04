@@ -6905,9 +6905,7 @@ fn wp275_a_split_part_runs_every_name_it_was_given() {
                 // they hold all four names.
                 let given: usize = stdout
                     .lines()
-                    .find_map(|l| {
-                        l.split_once("but was given ")?.1.split_once(' ')?.0.parse().ok()
-                    })
+                    .find_map(|l| l.split_once("but was given ")?.1.split_once(' ')?.0.parse().ok())
                     .unwrap_or_else(|| panic!("{tag} {k}/2:\n{stdout}"));
                 assert!(stdout.contains("name(s) (--exact)"), "{tag} {k}/2:\n{stdout}");
                 given_total += given;
