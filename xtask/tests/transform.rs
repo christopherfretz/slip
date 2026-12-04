@@ -6063,3 +6063,6 @@ fn wp256_slip_from_cargo_messages_refuses_two_slips_of_one_package() {
         Ok(PathBuf::from("/t/x86_64-unknown-linux-gnu/debug/slip"))
     );
 }
+
+#[path = "zz_review-263r1/transform.rs"]
+mod zz_review263r1;
