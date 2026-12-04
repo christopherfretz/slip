@@ -345,6 +345,7 @@ fn verify_shard(post: &Digests, full: &Comparison) -> Shard {
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
+        made_by: None,
     }
 }
 

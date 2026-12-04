@@ -64,7 +64,7 @@ pub(super) fn collect(
         if under_to
             && let Some(canon) = ns_cache.canonical_path(ast, d)
             && canon.len() >= rule.to.len()
-            && let Some((file_path, _)) = file_cache.loc_file(sm, ast.decls.get(d).loc())
+            && let Some((file_path, _)) = file_cache.expansion_file(sm, ast.decls.get(d).loc())
             && is_file_path(&file_path)
         {
             let rel_path = canon[rule.to.len()..].to_vec();
@@ -78,11 +78,11 @@ pub(super) fn collect(
             if is_inline
                 && let Some(canon) = ns_cache.canonical_path(ast, d)
                 && canon.len() >= rule.from.len()
-                && let Some((file_path, _)) = file_cache.loc_file(sm, ast.decls.get(d).loc())
+                && let Some((file_path, _)) = file_cache.expansion_file(sm, ast.decls.get(d).loc())
                 && is_file_path(&file_path)
             {
                 let first_is_readonly = file_cache
-                    .loc_file(sm, ast.decls.get(first).loc())
+                    .expansion_file(sm, ast.decls.get(first).loc())
                     .is_some_and(|(_, cls)| cls == FileClass::ReadOnly);
                 let rel_path = canon[rule.from.len()..].to_vec();
                 let acc = by_file.entry(file_path).or_default();

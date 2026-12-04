@@ -12,7 +12,7 @@
 //! same store with a changed `--policy` reuses round-0 shards when all inputs
 //! and negative inputs are unchanged on disk.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
@@ -23,17 +23,16 @@ use slip_exec::pool::{self, JobExtra, PoolError};
 use slip_exec::process::ProcSampler;
 use slip_exec::signals;
 use slip_exec::store::{Access, Store};
-use slip_model::hash::content_digest;
 use slip_model::migrate::{MigrateRule, Policy};
 use slip_model::transform::{FileClass, Ownership};
-use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
-use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold};
+use slip_model::{Digest, Observer, Phase, Plan};
+use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
 use slip_reduce::survey::{SurveyCollector, SurveyHandle, build_report, collect_census};
 
 use crate::args::{MigrateSurveyArgs, PlanSource, SurveyFormat};
 use crate::commands::{self, Failure, Result};
 use crate::status;
-use crate::transform::store::StoreShards;
+use crate::survey_key::{self, Key, KeyedShards, MapGateError, Memo, Stale};
 
 /// Entry point for `slip migrate survey`.
 pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> {
@@ -89,21 +88,23 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
         store.publish_blob(&files_bytes).map_err(|e| commands::store_failure(store.root(), &e))?;
 
     let tool = commands::tool();
-    let meta = SurveyMeta {
-        plan_id,
-        files_id,
-        from: MigrateRule::format_path(&rule.from),
-        to: MigrateRule::format_path(&rule.to),
-        tool_slip: tool.slip.clone(),
-        tool_kiln: tool.kiln.clone(),
+    // Design 254r2 §1.2 to §1.4 (class D): the key is in every shard, written by its
+    // producer; the meta file of earlier rounds is never read, and is removed.
+    remove_survey_meta(&store, &plan_id)?;
+    let key = Key {
+        plan: plan_id,
+        rule: rule.clone(),
+        files: files_id,
+        tool: survey_key::running_image().ok_or_else(|| {
+            Failure::Input(
+                "migrate survey: cannot read the running slip image (/proc/self/exe), which \
+                 keys round 0"
+                    .to_owned(),
+            )
+        })?,
     };
-
-    let can_reuse = can_reuse_round0(&store, &plan_id, &selected, &rule, &meta);
-    if !can_reuse {
-        run_round0_map(&store, &plan_id, &selected, files_id, &meta, a, err)?;
-    }
-
-    let shards = StoreShards::new(&store, plan_id, &plan, 0, &selected_indices);
+    let expected = round0_shards(&store, &key, &selected, a, err)?;
+    let shards = KeyedShards::new(&store, plan_id, &plan, &selected_indices, expected);
 
     // Collect WP-166 census record and write `<store>/census.json` even if
     // fold subsequently fails on observer errors.
@@ -116,7 +117,9 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
 
     // Fold raw facts (`1..=6`, `16..=28`, `32`, `33`) into `basis.0`.
     let handle = SurveyHandle::new();
-    let mut fold_opts = FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired);
+    let mut fold_opts =
+        FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
+    fold_opts.unlisted_readonly = a.unlisted_readonly;
     fold_opts.policy = policy;
     fold_opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
 
@@ -159,28 +162,66 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
     Ok(status::OK)
 }
 
-/// Runs the round-0 map pool for `slip migrate survey` and writes `survey.meta`
-/// when all observers finish `ok`.
-fn run_round0_map(
+/// The content ids the read gate expects (design 254r2 §1.4): with every selected
+/// observer's stored shard valid under rule R, the ids R accepted (no map); otherwise
+/// the pool maps all selected observers and the ids are this run's own shards.
+fn round0_shards(
     store: &Store,
-    plan_id: &Digest,
+    key: &Key,
     selected: &[Observer],
-    files_id: Digest,
-    meta: &SurveyMeta,
     a: &MigrateSurveyArgs,
     err: &mut dyn Write,
-) -> Result<()> {
+) -> Result<Vec<Option<Digest>>> {
+    let mut memo = Memo::default();
+    let mut expected = Vec::with_capacity(selected.len());
+    let mut stale: Vec<(&Observer, Stale)> = Vec::new();
+    for o in selected {
+        match survey_key::valid(store, key, o, &mut memo) {
+            Ok((_, id)) => expected.push(Some(id)),
+            Err(why) => stale.push((o, why)),
+        }
+    }
+    if stale.is_empty() {
+        return Ok(expected);
+    }
+    // A count of the observers whose stored shard was stale, with the first reason; an
+    // observer with no shard at all is not counted (a cold store says nothing).
+    let present: Vec<&(&Observer, Stale)> =
+        stale.iter().filter(|(_, why)| *why != Stale::Absent).collect();
+    if let Some((o, why)) = present.first() {
+        let _ =
+            write!(err, "slip: migrate survey: {} stale round-0 shard(s), first ", present.len());
+        let _ = err.write_all(&o.main.path);
+        let _ = writeln!(err, ": {why}; round 0 is mapped again");
+    }
+    let summary = run_round0_map(store, key, selected, a, err)?;
+    survey_key::expected_after_map(store, key, selected, &summary.run).map_err(|e| match e {
+        MapGateError::OtherTool { observer } => Failure::Input(format!(
+            "migrate survey: workers ran another slip binary (the shard of observer {observer} \
+             was made by another image)"
+        )),
+    })
+}
+
+/// Runs the round-0 map pool for `slip migrate survey` over all selected observers.
+fn run_round0_map(
+    store: &Store,
+    key: &Key,
+    selected: &[Observer],
+    a: &MigrateSurveyArgs,
+    err: &mut dyn Write,
+) -> Result<pool::Summary> {
     let tokens = commands::token_pool(a.run.jobs);
     let options = commands::pool_options(&a.run, tokens.jobs(), err);
     let mut worker = commands::worker_command(&a.run)?;
     worker.args.push("--survey-from".into());
-    worker.args.push(meta.from.clone().into());
+    worker.args.push(MigrateRule::format_path(&key.rule.from).into());
     worker.args.push("--survey-to".into());
-    worker.args.push(meta.to.clone().into());
-    let extra = JobExtra { transform: None, post: None, files: Some(files_id) };
+    worker.args.push(MigrateRule::format_path(&key.rule.to).into());
+    let extra = JobExtra { transform: None, post: None, files: Some(key.files) };
     let run = pool::run_with(
         store,
-        plan_id,
+        &key.plan,
         selected,
         Phase::Map,
         0,
@@ -199,10 +240,8 @@ fn run_round0_map(
             return Err(Failure::Input(format!("migrate survey: worker refused job: {what}")));
         }
     };
-    if commands::report_not_ok(&summary, selected, err) {
-        write_survey_meta(store, meta)?;
-    }
-    Ok(())
+    commands::report_not_ok(&summary, selected, err);
+    Ok(summary)
 }
 
 /// Selected observer indices of `plan.observers`, ascending.
@@ -230,136 +269,17 @@ fn selected_indices(plan: &Plan, run: &crate::args::RunArgs, err: &mut dyn Write
 }
 
 // ---------------------------------------------------------------------------
-// Round-0 shard reuse across policy-only changes
+// The meta file of fix rounds 1 and 2
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct SurveyMeta {
-    plan_id: Digest,
-    files_id: Digest,
-    from: String,
-    to: String,
-    tool_slip: String,
-    tool_kiln: String,
-}
-
-impl SurveyMeta {
-    fn encode(&self) -> String {
-        format!(
-            "plan={}\nfiles={}\nfrom={}\nto={}\nslip={}\nkiln={}\n",
-            self.plan_id, self.files_id, self.from, self.to, self.tool_slip, self.tool_kiln
-        )
+/// Removes `<store>/survey.<plan>.meta` by its exact path if the store has one (design
+/// 254r2 §1.2): no round-0 key is kept outside the shards, and a meta file is never read.
+fn remove_survey_meta(store: &Store, plan_id: &Digest) -> Result<()> {
+    let path = store.root().join(format!("survey.{plan_id}.meta"));
+    match fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(Failure::Input(format!("{}: {e}", path.display()))),
     }
-
-    fn decode(text: &str) -> Option<Self> {
-        let mut map: BTreeMap<&str, &str> = BTreeMap::new();
-        for line in text.lines() {
-            let (k, v) = line.split_once('=')?;
-            map.insert(k, v);
-        }
-        Some(SurveyMeta {
-            plan_id: Digest::from_hex(map.get("plan")?)?,
-            files_id: Digest::from_hex(map.get("files")?)?,
-            from: (*map.get("from")?).to_owned(),
-            to: (*map.get("to")?).to_owned(),
-            tool_slip: (*map.get("slip")?).to_owned(),
-            tool_kiln: (*map.get("kiln")?).to_owned(),
-        })
-    }
-
-    fn file_name(plan_id: &Digest) -> String {
-        format!("survey.{plan_id}.meta")
-    }
-}
-
-fn write_survey_meta(store: &Store, meta: &SurveyMeta) -> Result<()> {
-    let name = SurveyMeta::file_name(&meta.plan_id);
-    write_store_file_atomic(store, &name, meta.encode().as_bytes())
-}
-
-fn can_reuse_round0(
-    store: &Store,
-    plan_id: &Digest,
-    selected: &[Observer],
-    rule: &MigrateRule,
-    expected: &SurveyMeta,
-) -> bool {
-    let meta_path = store.root().join(SurveyMeta::file_name(plan_id));
-    let Ok(meta_text) = fs::read_to_string(&meta_path) else {
-        return false;
-    };
-    let Some(recorded) = SurveyMeta::decode(&meta_text) else {
-        return false;
-    };
-    if recorded != *expected {
-        return false;
-    }
-
-    // Cache file checks across observers so shared headers are hashed once.
-    let mut input_ok: HashMap<(Vec<u8>, u64, Digest), bool> = HashMap::new();
-    let mut neg_checked: HashMap<Vec<u8>, bool> = HashMap::new();
-    let mut blob_ok: HashSet<Digest> = HashSet::new();
-
-    for obs in selected {
-        let Ok(Some(bytes)) = store.read_shard(plan_id, Phase::Map, 0, &obs.id) else {
-            return false;
-        };
-        let Ok(shard) = Shard::from_bytes(&bytes) else {
-            return false;
-        };
-        if shard.outcome.status != Status::Ok || shard.outcome.errors > 0 {
-            return false;
-        }
-        let Some(facts) = &shard.facts else {
-            return false;
-        };
-        if facts.rule != *rule {
-            return false;
-        }
-        if shard.digests.is_none() {
-            return false;
-        }
-        for blob_id in &facts.blobs {
-            if !blob_ok.contains(blob_id) {
-                if !store.blob_path(blob_id).is_file() {
-                    return false;
-                }
-                blob_ok.insert(*blob_id);
-            }
-        }
-        let Some(inputs) = &shard.inputs else {
-            return false;
-        };
-        for inp in inputs {
-            let key = (inp.path.clone(), inp.size, inp.content);
-            let current = *input_ok.entry(key).or_insert_with(|| {
-                let p = Path::new(OsStr::from_bytes(&inp.path));
-                let Ok(meta) = fs::metadata(p) else {
-                    return false;
-                };
-                if meta.len() != inp.size {
-                    return false;
-                }
-                let Ok(data) = fs::read(p) else {
-                    return false;
-                };
-                content_digest(&data) == inp.content
-            });
-            if !current {
-                return false;
-            }
-        }
-        if let Some(negatives) = &shard.negatives {
-            for neg in negatives {
-                let still_absent = *neg_checked
-                    .entry(neg.clone())
-                    .or_insert_with(|| !crate::negatives::exists(neg));
-                if !still_absent {
-                    return false;
-                }
-            }
-        }
-    }
-    true
 }
 
 // ---------------------------------------------------------------------------

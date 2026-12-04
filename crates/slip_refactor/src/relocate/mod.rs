@@ -46,7 +46,7 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::TypeNames;
-use slip_kiln::kiln::pp::{Conditional, IncOutcome};
+use slip_kiln::kiln::pp::{Conditional, IncOutcome, MadeKind, Origin, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::hash::content_digest;
@@ -132,6 +132,13 @@ pub struct ObserverFacts {
     /// main file instead (ledger row 13). The stay decision is the same; a census reads
     /// how often the scan misses.
     pub used_attributed: u64,
+    /// WP-254 FR1 (N4): declarations under `--from` in unlisted files that could not be
+    /// keyed (counted rather than silently dropped in `ownership::collect`).
+    pub unlisted_unkeyed: u64,
+    /// Design 254r2 §2.2 (`m4.own.bqual_unattributed`): declarative written-ref rows
+    /// whose binding text is rebuilt and that name nothing under `--from` (a diagnosed
+    /// declarator), counted rather than guessed.
+    pub bqual_unattributed: u64,
     /// Exact deterministic work counters recorded during fact extraction (WP-229).
     pub work: ExtractWork,
 }
@@ -178,7 +185,10 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
 /// it, and the unit has no main file to record the use in (WP-217, `defined.rs`), and
 /// `ownership_unkeyed` when a `made` or `fixed` (`FixedAs::M`) entity carried by
 /// `digest_out` has no pre-image key (WP-222 FR1, `ownership.rs`).
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "runs all extract passes over one unit and assembles per-file FactBlobs"
+)]
 pub fn extract_facts_from_digest(
     unit: &Unit<'_>,
     digest_out: &slip_digest::Output,
@@ -204,8 +214,12 @@ pub fn extract_facts_from_digest(
     let mut ns_cache = NsCache::new(rule);
     let mut file_cache = FileCache::new(ownership, subject_path);
 
-    let mut own_rows =
-        ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache)?;
+    let ownership::Collected {
+        rows: mut own_rows,
+        unlisted_unkeyed,
+        rebuilt_bound,
+        bqual_unattributed,
+    } = ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache)?;
     let defined::Collected {
         defined: def_rows,
         used: used_rows,
@@ -238,6 +252,7 @@ pub fn extract_facts_from_digest(
         &mut ns_cache,
         &mut file_cache,
         &ties,
+        &rebuilt_bound,
         &mut own_rows,
     );
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
@@ -295,6 +310,8 @@ pub fn extract_facts_from_digest(
         directive_table_passes,
         used_unconfirmed,
         used_attributed,
+        unlisted_unkeyed,
+        bqual_unattributed,
         work,
     })
 }
@@ -342,7 +359,8 @@ fn collect_survey_rows(
     });
     let all_refs = slip_kiln::written::all_written_refs_where(unit, |id, e| {
         let Some(referent) = e.entity else { return false };
-        if file_cache.loc_class(sm, e.range.lo).is_some_and(|(_, c)| c != FileClass::ReadOnly) {
+        if file_cache.expansion_class(sm, e.range.lo).is_some_and(|(_, c)| c != FileClass::ReadOnly)
+        {
             return true;
         }
         if ns_cache.under_from(ast, referent) {
@@ -613,6 +631,27 @@ impl<'a> NsCache<'a> {
         info.under_from && info.path_with_anon.len() > from_len
     }
 
+    /// O(1) amortised check: whether namespace `ns` has path equal to `rule.from`.
+    pub(super) fn is_from_root(&mut self, ast: &Ast, ns: DeclId) -> bool {
+        let from_len = self.rule.from.len();
+        let Some(n) = self.nearest_ns(ast, ns) else { return false };
+        let info = self.info_of_ns(ast, n);
+        info.under_from && info.path_with_anon.len() == from_len
+    }
+
+    /// Whether namespace `ns` names a namespace on the `--from` chain: `rule.from` or one
+    /// of its enclosing namespaces (design 254r §1.2, B-qual).
+    pub(super) fn on_from_chain(&mut self, ast: &Ast, ns: DeclId) -> bool {
+        if ast.decls.get(ns).kind() != DeclKind::Namespace {
+            return false;
+        }
+        let rule = self.rule;
+        let info = self.info_of_ns(ast, ns);
+        !info.path_with_anon.is_empty()
+            && info.canonical_path.is_some()
+            && rule.from.starts_with(&info.path_with_anon)
+    }
+
     /// O(1) amortised check: whether `d` lies under `rule.to` (including inside
     /// an anonymous namespace beneath `rule.to`, for local residents).
     pub(super) fn under_to(&mut self, ast: &Ast, d: DeclId) -> bool {
@@ -635,11 +674,30 @@ impl<'a> NsCache<'a> {
     }
 }
 
-/// Memoises subject path and [`FileClass`] per [`FileId`] (MF2).
+/// How a token reached the text: written in a file (tier 0), a macro argument (tier 1),
+/// a macro replacement-list token (tier 2), or made by `##` in a definition (tier 3)
+/// (design 254r §1.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SpellTier {
+    File,
+    Arg,
+    Body,
+    Made,
+}
+
+/// [`FileCache::spelled_class`]: the list class of the file a token was written in and
+/// how, or `Outside` when no listed file wrote it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Spelled {
+    In(FileClass, SpellTier),
+    Outside,
+}
+
+/// Memoises subject path, [`FileClass`] and whether an ownership entry covers it per [`FileId`] (MF2).
 pub(super) struct FileCache<'a> {
     pub(super) ownership: &'a Ownership,
     subject_path: &'a dyn Fn(FileId) -> Vec<u8>,
-    entries: HashMap<FileId, (Option<Vec<u8>>, FileClass)>,
+    entries: HashMap<FileId, (Option<Vec<u8>>, FileClass, bool)>,
     steps: u64,
 }
 
@@ -655,15 +713,15 @@ impl<'a> FileCache<'a> {
         self.steps
     }
 
-    fn get(&mut self, file: FileId) -> &(Option<Vec<u8>>, FileClass) {
+    fn get(&mut self, file: FileId) -> &(Option<Vec<u8>>, FileClass, bool) {
         self.steps = self.steps.saturating_add(1);
         self.entries.entry(file).or_insert_with(|| {
             let path = (self.subject_path)(file);
             if is_file_path(&path) {
-                let class = self.ownership.class(&path);
-                (Some(path), class)
+                let (class, idx) = self.ownership.class_of(&path);
+                (Some(path), class, idx.is_some())
             } else {
-                (None, FileClass::ReadOnly)
+                (None, FileClass::ReadOnly, false)
             }
         })
     }
@@ -678,6 +736,11 @@ impl<'a> FileCache<'a> {
         self.get(file).1
     }
 
+    /// Whether `file` is covered by an entry in `owned`, `readonly`, or `rebuilt` (OWN-G2).
+    pub(super) fn is_listed(&mut self, file: FileId) -> bool {
+        self.get(file).2
+    }
+
     /// Whether `file` is owned (`FileClass::Owned`).
     pub(super) fn is_owned(&mut self, file: FileId) -> bool {
         self.class(file) == FileClass::Owned
@@ -685,7 +748,7 @@ impl<'a> FileCache<'a> {
 
     /// [`FileId`] and [`FileClass`] of `loc` (expansion location) without
     /// cloning the file path.
-    pub(super) fn loc_class(
+    pub(super) fn expansion_class(
         &mut self,
         sm: &SourceManager,
         loc: Loc,
@@ -695,13 +758,71 @@ impl<'a> FileCache<'a> {
         }
         let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
         let (file, _) = sm.offset_of(exp)?;
-        let (path_opt, class) = self.get(file);
+        let (path_opt, class, _) = self.get(file);
         path_opt.as_ref()?;
         Some((file, *class))
     }
 
+    /// Where the token at `loc` was **written** (design 254r §1.2, P2: can its text be
+    /// rewritten), never where a macro holding it was used (that is
+    /// [`FileCache::expansion_class`], P1). Composes two Kiln records only:
+    /// `SourceManager::spelling_loc` for a token somebody wrote (a file token, a
+    /// replacement-list token, a macro-argument token, through any depth), and
+    /// `PpRecord::origin` → `Origin::Made { exp, kind: Paste }` → the pasting
+    /// definition's `#define` for a token made by `##`. A macro has no class of its own:
+    /// it is the class of the file its `#define` is spelled in, however that file was
+    /// reached (`-include` too). Everything else (another kind of made token, an
+    /// imported or unknown location, a builtin, predefined, command-line or restored
+    /// definition, a location in no listed file path) is [`Spelled::Outside`].
+    pub(super) fn spelled_class(
+        &mut self,
+        sm: &SourceManager,
+        pp: Option<&PpRecord>,
+        loc: Loc,
+    ) -> Spelled {
+        if !loc.is_valid() {
+            return Spelled::Outside;
+        }
+        if !loc.is_macro() {
+            return self.spelled_at(sm, loc, SpellTier::File);
+        }
+        let Some(pp) = pp else { return Spelled::Outside };
+        match pp.origin(sm, loc) {
+            Origin::File(at) => self.spelled_at(sm, at, SpellTier::File),
+            Origin::Body { exp, .. } => {
+                if !pp.def(pp.exp(exp).def).source.is_file() {
+                    return Spelled::Outside;
+                }
+                self.spelled_at(sm, sm.spelling_loc(loc), SpellTier::Body)
+            }
+            Origin::Arg { .. } => self.spelled_at(sm, sm.spelling_loc(loc), SpellTier::Arg),
+            Origin::Made { exp: Some(e), kind: MadeKind::Paste, .. } => {
+                let def = pp.def(pp.exp(e).def);
+                if !def.source.is_file() {
+                    return Spelled::Outside;
+                }
+                self.spelled_at(sm, def.hash, SpellTier::Made)
+            }
+            Origin::Made { .. } | Origin::Imported { .. } | Origin::Unknown => Spelled::Outside,
+        }
+    }
+
+    /// [`Spelled`] of the file location `at` (the list class of its file by its own
+    /// path), or `Outside` when it is a macro location or in no file path.
+    fn spelled_at(&mut self, sm: &SourceManager, at: Loc, tier: SpellTier) -> Spelled {
+        if !at.is_valid() || at.is_macro() {
+            return Spelled::Outside;
+        }
+        let Some((file, _)) = sm.offset_of(at) else { return Spelled::Outside };
+        let (path_opt, class, _) = self.get(file);
+        if path_opt.is_none() {
+            return Spelled::Outside;
+        }
+        Spelled::In(*class, tier)
+    }
+
     /// Canonical file path and [`FileClass`] of `loc` (expansion location).
-    pub(super) fn loc_file(
+    pub(super) fn expansion_file(
         &mut self,
         sm: &SourceManager,
         loc: Loc,
@@ -711,7 +832,7 @@ impl<'a> FileCache<'a> {
         }
         let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
         let (file, _) = sm.offset_of(exp)?;
-        let (path_opt, class) = self.get(file);
+        let (path_opt, class, _) = self.get(file);
         Some((path_opt.clone()?, *class))
     }
 }
@@ -874,7 +995,7 @@ fn friend_tie(
     if fk == ck {
         return;
     }
-    let Some((file, _)) = file_cache.loc_file(sm, loc) else { return };
+    let Some((file, _)) = file_cache.expansion_file(sm, loc) else { return };
     out.by_class.entry(ck).or_default().insert(fk);
     out.links.insert((fk, ck, file));
     out.endpoints.entry(fk).or_insert(friend_ent);
@@ -1021,7 +1142,7 @@ pub(super) fn block_scope_ties(
         if tk == wk {
             continue;
         }
-        let Some((file, _)) = file_cache.loc_file(sm, node.loc()) else {
+        let Some((file, _)) = file_cache.expansion_file(sm, node.loc()) else {
             return Err(fail("the declaration is in no file"));
         };
         out.by_class.entry(wk).or_default().insert(tk);

@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use slip_digest::query::Keys;
+use slip_digest::query::{Keys, NoUnitId};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, NamespaceData, TemplLinkKind};
@@ -20,6 +20,7 @@ use slip_kiln::kiln::pp::{CondIx, CondOutcome, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::readings::Readings;
 use slip_model::Digest;
+use slip_model::keys::KeyKind;
 use slip_model::migrate::{
     BarrierKind, MemberBarrier, MemberUnit, MembersFact, NamespaceOpening, RoleGap, UnkeyedUnit,
     UnnamedUnit,
@@ -387,28 +388,22 @@ pub(super) fn collect(
                     if let Some((ilo, ihi)) =
                         include_span_in_file(sm, file, body_lo, body_hi, file_incs, m_loc)
                     {
-                        let mut sub_keys = Vec::new();
-                        let mut keyless = Vec::new();
-                        let mut sub_unnamed = Vec::new();
+                        let mut sub = SubtreeUnits::default();
                         collect_subtree_units(
-                            ast,
-                            sm,
-                            keys,
-                            file_cache,
+                            (ast, sm, keys, file_cache),
                             (ties, &cand.file_path),
                             &anon_union_objects,
                             m,
-                            &mut sub_keys,
-                            &mut keyless,
-                            &mut sub_unnamed,
+                            UsingEnumShadows::Omitted,
+                            &mut sub,
                         );
-                        for key in sub_keys {
+                        for (key, _) in sub.keys {
                             st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key });
                         }
-                        for u in sub_unnamed {
+                        for (u, _, _) in sub.unnamed {
                             add_unnamed(st, ilo, ihi, u);
                         }
-                        for (ent, why) in keyless {
+                        for (ent, why) in sub.keyless {
                             st.record_keyless(ast, (ilo, ihi), false, ent, why);
                         }
                     }
@@ -424,30 +419,24 @@ pub(super) fn collect(
                     && mhi <= body_hi
                 {
                     st.member_spans.push((mlo, mhi));
-                    let mut sub_keys = Vec::new();
-                    let mut keyless = Vec::new();
-                    let mut sub_unnamed = Vec::new();
+                    let mut sub = SubtreeUnits::default();
                     collect_subtree_units(
-                        ast,
-                        sm,
-                        keys,
-                        file_cache,
+                        (ast, sm, keys, file_cache),
                         (ties, &cand.file_path),
                         &anon_union_objects,
                         m,
-                        &mut sub_keys,
-                        &mut keyless,
-                        &mut sub_unnamed,
+                        UsingEnumShadows::Omitted,
+                        &mut sub,
                     );
-                    for key in sub_keys {
+                    for (key, _) in sub.keys {
                         st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
                     }
-                    for u in sub_unnamed {
+                    for (u, _, _) in sub.unnamed {
                         add_unnamed(st, mlo, mhi, u);
                     }
                     let is_macro = m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro();
                     st.note_macro_ends(sm, m_ext.full, (mlo, mhi));
-                    for (ent, why) in keyless {
+                    for (ent, why) in sub.keyless {
                         st.record_keyless(ast, (mlo, mhi), is_macro, ent, why);
                     }
                     if is_macro {
@@ -482,27 +471,21 @@ pub(super) fn collect(
                 };
                 let Some((mlo, mhi)) = span else { continue };
                 st.member_spans.push((mlo, mhi));
-                let mut sub_keys = Vec::new();
-                let mut keyless = Vec::new();
-                let mut sub_unnamed = Vec::new();
+                let mut sub = SubtreeUnits::default();
                 collect_subtree_units(
-                    ast,
-                    sm,
-                    keys,
-                    file_cache,
+                    (ast, sm, keys, file_cache),
                     (ties, &cand.file_path),
                     &anon_union_objects,
                     m,
-                    &mut sub_keys,
-                    &mut keyless,
-                    &mut sub_unnamed,
+                    UsingEnumShadows::Omitted,
+                    &mut sub,
                 );
                 let is_macro = m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro();
                 st.note_macro_ends(sm, m_ext.full, (mlo, mhi));
-                for (ent, why) in keyless {
+                for (ent, why) in sub.keyless {
                     st.record_keyless(ast, (mlo, mhi), is_macro, ent, why);
                 }
-                if sub_keys.is_empty() || is_macro {
+                if sub.keys.is_empty() || is_macro {
                     let kind = if is_macro {
                         BarrierKind::MacroExpansion
                     } else {
@@ -510,10 +493,10 @@ pub(super) fn collect(
                     };
                     st.barriers_set.insert(MemberBarrier { lo: mlo, hi: mhi, kind });
                 }
-                for key in sub_keys {
+                for (key, _) in sub.keys {
                     st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
                 }
-                for u in sub_unnamed {
+                for (u, _, _) in sub.unnamed {
                     add_unnamed(st, mlo, mhi, u);
                 }
                 continue;
@@ -533,44 +516,29 @@ pub(super) fn collect(
                     if let Some((ilo, ihi)) =
                         include_span_in_file(sm, file, body_lo, body_hi, file_incs, m_ext.full.lo)
                     {
-                        let unit_ent = namespace_scope_unit(ast, keys, m);
-                        let using_key = match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
+                        let mu = member_units(
+                            (ast, sm, keys, file_cache),
+                            (ties, &cand.file_path),
+                            &anon_union_objects,
+                            m,
+                            mk,
+                            UsingEnumShadows::Omitted,
+                        );
+                        match mu.key {
                             Ok(key) => {
                                 st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key });
-                                for ukey in
-                                    anon_union_object_keys(keys, &anon_union_objects, unit_ent)
-                                {
-                                    add_unnamed(st, ilo, ihi, ukey);
-                                }
-                                Some(key)
                             }
-                            Err(why) => {
-                                st.record_keyless(ast, (ilo, ihi), false, unit_ent, why.clone());
-                                if why.is_none()
-                                    && let Some(ukey) = unnamed_content_key(ast, keys, unit_ent)
-                                {
-                                    add_unnamed(st, ilo, ihi, ukey);
-                                }
-                                None
-                            }
-                        };
+                            Err(why) => st.record_keyless(ast, (ilo, ihi), false, mu.unit, why),
+                        }
+                        for (u, _, _) in mu.unnamed {
+                            add_unnamed(st, ilo, ihi, u);
+                        }
                         // WP-220 fix round 4: its using-shadows, as below.
-                        if let Some(using_key) = writes_shadows(mk, unit_ent == m, using_key) {
-                            let (mut sk, mut sless) = (Vec::new(), Vec::new());
-                            shadow_units(
-                                (ast, sm, keys, file_cache),
-                                ties,
-                                &cand.file_path,
-                                (m, using_key),
-                                &mut sk,
-                                &mut sless,
-                            );
-                            for k in sk {
-                                st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key: k });
-                            }
-                            for (ent, why) in sless {
-                                st.record_keyless(ast, (ilo, ihi), false, ent, why);
-                            }
+                        for (k, _) in mu.shadows {
+                            st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key: k });
+                        }
+                        for (ent, why) in mu.shadow_keyless {
+                            st.record_keyless(ast, (ilo, ihi), false, ent, why);
                         }
                     }
                     continue;
@@ -583,18 +551,22 @@ pub(super) fn collect(
                 st.note_macro_ends(sm, m_ext.full, (mlo, mhi));
 
                 // MF1 / W4 / WA3 / MF-B: key each member by its enclosing namespace-scope unit.
-                let unit_ent = namespace_scope_unit(ast, keys, m);
-                let using_key = match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
+                let mu = member_units(
+                    (ast, sm, keys, file_cache),
+                    (ties, &cand.file_path),
+                    &anon_union_objects,
+                    m,
+                    mk,
+                    UsingEnumShadows::Omitted,
+                );
+                match mu.key {
                     Ok(key) => {
                         st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
-                        for ukey in anon_union_object_keys(keys, &anon_union_objects, unit_ent) {
-                            add_unnamed(st, mlo, mhi, ukey);
-                        }
                         // WP-192 review C1: a redeclaration too (`friend struct MB;` in
                         // `A`, then `struct MB` in a parameter in `A`'s text): the row is
                         // the unit's own declaration whichever declaration came first.
                         if mk == DeclKind::CXXRecord
-                            && unit_ent == keys.entity(m)
+                            && mu.unit == keys.entity(m)
                             && !m_ext.body.lo.is_valid()
                         {
                             st.elaborated.push((mlo, mhi, key));
@@ -606,18 +578,12 @@ pub(super) fn collect(
                                 kind: BarrierKind::MacroExpansion,
                             });
                         }
-                        Some(key)
                     }
-                    Err(why) => {
-                        st.record_keyless(ast, (mlo, mhi), is_macro, unit_ent, why.clone());
-                        if why.is_none()
-                            && let Some(ukey) = unnamed_content_key(ast, keys, unit_ent)
-                        {
-                            add_unnamed(st, mlo, mhi, ukey);
-                        }
-                        None
-                    }
-                };
+                    Err(why) => st.record_keyless(ast, (mlo, mhi), is_macro, mu.unit, why),
+                }
+                for (u, _, _) in mu.unnamed {
+                    add_unnamed(st, mlo, mhi, u);
+                }
                 // WP-220 fix round 4 (design 220r2 §4, contract E1 of
                 // `spec/migrate.md` §5.2): a namespace-scope using-declaration's
                 // using-shadows are units of their own (`slip units`), whose text is the
@@ -626,29 +592,18 @@ pub(super) fn collect(
                 // reaches `kept`. A shadow with a cause (no key the fold could keep) is
                 // unkeyed there: the block is pinned. Closing commit (review 220e N1): a
                 // `using enum`'s too, which has no key of its own (content-keyed).
-                if let Some(using_key) = writes_shadows(mk, unit_ent == m, using_key) {
-                    let (mut sk, mut sless) = (Vec::new(), Vec::new());
-                    shadow_units(
-                        (ast, sm, keys, file_cache),
-                        ties,
-                        &cand.file_path,
-                        (m, using_key),
-                        &mut sk,
-                        &mut sless,
-                    );
-                    if is_macro && !sk.is_empty() {
-                        st.barriers_set.insert(MemberBarrier {
-                            lo: mlo,
-                            hi: mhi,
-                            kind: BarrierKind::MacroExpansion,
-                        });
-                    }
-                    for k in sk {
-                        st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key: k });
-                    }
-                    for (ent, why) in sless {
-                        st.record_keyless(ast, (mlo, mhi), is_macro, ent, why);
-                    }
+                if is_macro && !mu.shadows.is_empty() {
+                    st.barriers_set.insert(MemberBarrier {
+                        lo: mlo,
+                        hi: mhi,
+                        kind: BarrierKind::MacroExpansion,
+                    });
+                }
+                for (k, _) in mu.shadows {
+                    st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key: k });
+                }
+                for (ent, why) in mu.shadow_keyless {
+                    st.record_keyless(ast, (mlo, mhi), is_macro, ent, why);
                 }
             }
         }
@@ -712,51 +667,31 @@ pub(super) fn collect(
                 let unit_ent = namespace_scope_unit(ast, keys, raw_d);
                 if ns_cache.under_from(ast, unit_ent) {
                     if let Some(&(ci, lo, hi)) = foreign_home.get(&f) {
-                        let using_key = match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
+                        let mu = member_units(
+                            (ast, sm, keys, file_cache),
+                            (ties, &candidates[ci].file_path),
+                            &anon_union_objects,
+                            raw_d,
+                            kind,
+                            UsingEnumShadows::Omitted,
+                        );
+                        let st = &mut states[ci];
+                        match mu.key {
                             Ok(key) => {
-                                states[ci].members_set.insert(MemberUnit { lo, hi, key });
-                                for ukey in
-                                    anon_union_object_keys(keys, &anon_union_objects, unit_ent)
-                                {
-                                    add_unnamed(&mut states[ci], lo, hi, ukey);
-                                }
-                                Some(key)
+                                st.members_set.insert(MemberUnit { lo, hi, key });
                             }
-                            Err(why) => {
-                                states[ci].record_keyless(
-                                    ast,
-                                    (lo, hi),
-                                    false,
-                                    unit_ent,
-                                    why.clone(),
-                                );
-                                if why.is_none()
-                                    && let Some(ukey) = unnamed_content_key(ast, keys, unit_ent)
-                                {
-                                    add_unnamed(&mut states[ci], lo, hi, ukey);
-                                }
-                                None
-                            }
-                        };
+                            Err(why) => st.record_keyless(ast, (lo, hi), false, mu.unit, why),
+                        }
+                        for (u, _, _) in mu.unnamed {
+                            add_unnamed(st, lo, hi, u);
+                        }
                         // Closing commit (contract E1): its using-shadows at the same home
                         // span, as on the direct, W1 and subtree paths.
-                        if let Some(using_key) = writes_shadows(kind, unit_ent == raw_d, using_key)
-                        {
-                            let (mut sk, mut sless) = (Vec::new(), Vec::new());
-                            shadow_units(
-                                (ast, sm, keys, file_cache),
-                                ties,
-                                &candidates[ci].file_path,
-                                (raw_d, using_key),
-                                &mut sk,
-                                &mut sless,
-                            );
-                            for k in sk {
-                                states[ci].members_set.insert(MemberUnit { lo, hi, key: k });
-                            }
-                            for (ent, why) in sless {
-                                states[ci].record_keyless(ast, (lo, hi), false, ent, why);
-                            }
+                        for (k, _) in mu.shadows {
+                            st.members_set.insert(MemberUnit { lo, hi, key: k });
+                        }
+                        for (ent, why) in mu.shadow_keyless {
+                            st.record_keyless(ast, (lo, hi), false, ent, why);
                         }
                     } else if keys.owned(unit_ent) {
                         let name = slip_digest::display_name(ast, unit_ent);
@@ -860,16 +795,22 @@ pub(super) fn collect(
                             slip_digest::display_name(ast, p),
                         ));
                     }
+                    let mu = member_units(
+                        (ast, sm, keys, file_cache),
+                        (ties, &candidates[cand_idx].file_path),
+                        &anon_union_objects,
+                        raw_d,
+                        kind,
+                        UsingEnumShadows::Omitted,
+                    );
                     let st = &mut states[cand_idx];
                     st.member_spans.push((mlo, mhi));
                     st.note_macro_ends(sm, ext.full, (mlo, mhi));
-                    match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
+                    // A content key is recorded only at a non-empty span.
+                    let unnamed_here = mu.key.is_ok() || mlo < mhi;
+                    match mu.key {
                         Ok(key) => {
                             st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
-                            for ukey in anon_union_object_keys(keys, &anon_union_objects, unit_ent)
-                            {
-                                add_unnamed(st, mlo, mhi, ukey);
-                            }
                             if is_macro {
                                 st.barriers_set.insert(MemberBarrier {
                                     lo: mlo,
@@ -878,15 +819,25 @@ pub(super) fn collect(
                                 });
                             }
                         }
-                        Err(why) => {
-                            st.record_keyless(ast, (mlo, mhi), is_macro, unit_ent, why.clone());
-                            if why.is_none()
-                                && mlo < mhi
-                                && let Some(ukey) = unnamed_content_key(ast, keys, unit_ent)
-                            {
-                                add_unnamed(st, mlo, mhi, ukey);
-                            }
+                        Err(why) => st.record_keyless(ast, (mlo, mhi), is_macro, mu.unit, why),
+                    }
+                    if unnamed_here {
+                        for (u, _, _) in mu.unnamed {
+                            add_unnamed(st, mlo, mhi, u);
                         }
+                    }
+                    if is_macro && !mu.shadows.is_empty() {
+                        st.barriers_set.insert(MemberBarrier {
+                            lo: mlo,
+                            hi: mhi,
+                            kind: BarrierKind::MacroExpansion,
+                        });
+                    }
+                    for (k, _) in mu.shadows {
+                        st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key: k });
+                    }
+                    for (ent, why) in mu.shadow_keyless {
+                        st.record_keyless(ast, (mlo, mhi), is_macro, ent, why);
                     }
                 }
             }
@@ -896,26 +847,35 @@ pub(super) fn collect(
         if is_explicit_inst && !inc_targets.is_empty() {
             let unit_ent = namespace_scope_unit(ast, keys, raw_d);
             if ns_cache.under_from(ast, unit_ent) {
-                match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
-                    Ok(key) => {
-                        for &(cand_idx, ilo, ihi) in inc_targets.iter() {
-                            states[cand_idx].members_set.insert(MemberUnit {
-                                lo: ilo,
-                                hi: ihi,
-                                key,
-                            });
+                // The shadow tie's file: the first `#include` target's (an explicit
+                // instantiation writes no using-shadow).
+                let path = candidates[inc_targets[0].0].file_path.clone();
+                let mu = member_units(
+                    (ast, sm, keys, file_cache),
+                    (ties, &path),
+                    &anon_union_objects,
+                    raw_d,
+                    kind,
+                    UsingEnumShadows::Omitted,
+                );
+                for &(cand_idx, ilo, ihi) in inc_targets.iter() {
+                    let st = &mut states[cand_idx];
+                    match &mu.key {
+                        Ok(key) => {
+                            st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key: *key });
+                        }
+                        Err(why) => {
+                            st.record_keyless(ast, (ilo, ihi), false, mu.unit, why.clone());
                         }
                     }
-                    Err(why) => {
-                        for &(cand_idx, ilo, ihi) in inc_targets.iter() {
-                            states[cand_idx].record_keyless(
-                                ast,
-                                (ilo, ihi),
-                                false,
-                                unit_ent,
-                                why.clone(),
-                            );
-                        }
+                    for (u, _, _) in &mu.unnamed {
+                        add_unnamed(st, ilo, ihi, u.clone());
+                    }
+                    for &(k, _) in &mu.shadows {
+                        st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key: k });
+                    }
+                    for (ent, why) in &mu.shadow_keyless {
+                        st.record_keyless(ast, (ilo, ihi), false, *ent, why.clone());
                     }
                 }
             }
@@ -1293,7 +1253,7 @@ pub(super) fn collect(
     for (h, entries) in &ties.unkeyed_by_text {
         if !consumed_text.contains(h)
             && file_cache
-                .loc_file(sm, ast.decls.get(*h).loc())
+                .expansion_file(sm, ast.decls.get(*h).loc())
                 .is_some_and(|(_, c)| c == FileClass::Owned)
         {
             let (name, _) = entries.iter().next().cloned().unwrap_or_default();
@@ -1652,7 +1612,7 @@ fn check_complete(
         {
             continue;
         }
-        let Some((path, class)) = file_cache.loc_file(sm, ext.full.lo) else { continue };
+        let Some((path, class)) = file_cache.expansion_file(sm, ext.full.lo) else { continue };
         if class != FileClass::Owned {
             continue;
         }
@@ -2412,58 +2372,211 @@ fn unnamed_key(raw: Digest, scoped: Option<Vec<u8>>, directive: u8) -> UnnamedKe
 }
 
 /// WP-232: raw pre-image `KeyId`s and flags of any anonymous-union unnamed `Var`
-/// object(s) written by `unit_ent`. Keyless objects (`NoKey::Indeterminate` /
-/// `NotAUnit`) stay out.
-fn anon_union_object_keys(
+/// object(s) written by `unit_ent`, with each object's entity and key kind, into
+/// `units`. Keyless objects (`NoKey::Indeterminate` / `NotAUnit`) stay out of `units`
+/// and go to `unkeyed`, with why (WP-254 T-B2: H-M fails closed on them, `h_unjudged`).
+fn anon_union_object_units(
     keys: &mut Keys<'_>,
     anon_union_objects: &HashMap<DeclId, Vec<DeclId>>,
     unit_ent: DeclId,
-) -> Vec<UnnamedKey> {
+    units: &mut Vec<(UnnamedKey, DeclId, KeyKind)>,
+    unkeyed: &mut Vec<(DeclId, String)>,
+) {
     let Some(objs) = anon_union_objects.get(&unit_ent) else {
-        return Vec::new();
+        return;
     };
-    objs.iter()
-        .filter_map(|&obj| {
-            let raw = keys.key_id(obj).ok()?;
-            let (_, scoped) = keys.unit_id_and_file(obj).ok()?;
-            Some(unnamed_key(raw, scoped, 0))
-        })
-        .collect()
+    for &obj in objs {
+        let keyed = keys.key(obj).map_err(|e| format!("{e:?}")).and_then(|key| {
+            let raw = keys.key_id(obj).map_err(|e| format!("{e:?}"))?;
+            let (_, scoped) = keys.unit_id_and_file(obj).map_err(|e| format!("{e:?}"))?;
+            Ok((unnamed_key(raw, scoped, 0), obj, key.kind))
+        });
+        match keyed {
+            Ok(u) => units.push(u),
+            Err(why) => {
+                unkeyed.push((obj, format!("an anonymous union's object with no key: {why}")));
+            }
+        }
+    }
 }
 
 /// WP-232: raw pre-image `KeyId` and flags of a namespace-scope content-keyed unit whose
 /// bytes stay unchanged when its block or stayer run stays (`UsingDirective`,
 /// `StaticAssert`, `FileScopeAsm`, `ConstevalBlock`). `UsingEnum` is intentionally omitted
 /// here (out of scope per WP-232: its using-shadows require the policy binder). Returns
-/// `None` if keyless / indeterminate (`Keys::content_key_id`), never matching names. The
-/// using-directive flag is Kiln's declaration kind (design 232r §3.1).
-fn unnamed_content_key(ast: &Ast, keys: &mut Keys<'_>, unit_ent: DeclId) -> Option<UnnamedKey> {
+/// `Ok(None)` if no such unit (`Keys::keepable_unit_key`), never matching names, and
+/// `Err` with why when it is one whose key cannot be formed (WP-254 T-B2: H-M fails
+/// closed on it, `h_unjudged`). The using-directive flag is Kiln's declaration kind
+/// (design 232r §3.1). Returns the unit's key kind too.
+fn unnamed_content_unit(
+    ast: &Ast,
+    keys: &mut Keys<'_>,
+    unit_ent: DeclId,
+) -> Result<Option<(UnnamedKey, KeyKind)>, String> {
     let directive = match ast.decls.get(unit_ent).kind() {
         DeclKind::UsingDirective => UnnamedUnit::USING_DIRECTIVE,
         DeclKind::StaticAssert | DeclKind::FileScopeAsm | DeclKind::ConstevalBlock => 0,
-        _ => return None,
+        _ => return Ok(None),
     };
-    let raw = keys.content_key_id(unit_ent).ok()?;
-    let (_, scoped) = keys.content_unit_id_and_file(unit_ent).ok()?;
-    Some(unnamed_key(raw, scoped, directive))
+    let Some(ku) = keys.keepable_unit_key(unit_ent).map_err(|e| content_unkeyed(&e))? else {
+        return Ok(None);
+    };
+    Ok(Some((unnamed_key(ku.id, ku.local_file, directive), ku.kind)))
+}
+
+/// Why a content-keyed unit has no key (`Keys::keepable_unit_key`'s `Err`).
+fn content_unkeyed(e: &NoUnitId) -> String {
+    format!("a content-keyed unit with no key: {e:?}")
+}
+
+/// The units of an opening's subtree ([`collect_subtree_units`]): the one enumeration
+/// of "the units of an opening" (design 254r §3.2), for owned openings and rebuilt root
+/// openings alike.
+#[derive(Default)]
+pub(super) struct SubtreeUnits {
+    /// Keyed units: the unit id and the unit's entity.
+    pub(super) keys: Vec<(Digest, DeclId)>,
+    /// Units with no key, with why ([`unit_key_why`]).
+    pub(super) keyless: Vec<(DeclId, Option<String>)>,
+    /// WP-232 unnamed units (an anonymous union's object, a content-keyed unit): the
+    /// key, the unit's entity and its key kind.
+    pub(super) unnamed: Vec<(UnnamedKey, DeclId, KeyKind)>,
+    /// Unnamed units whose key cannot be formed ([`MemberUnits::unnamed_unkeyed`]).
+    pub(super) unnamed_unkeyed: Vec<(DeclId, String)>,
+}
+
+/// Whether [`collect_subtree_units`] writes a `using enum` as units: its using-shadows
+/// (its enumerators) and its own content key (design 254r §3.2: the enumerator's one
+/// differing argument).
+///
+/// Ledger row 73 (the policy binder's designators for a using-shadow): in an owned
+/// block, a `using enum`'s shadows are omitted ([`writes_shadows`]: a refused block
+/// would render a `stay legacy::<enumerator>` pin the binder cannot bind), and so is its
+/// content key ([`unnamed_content_unit`], WP-232). A rebuilt root renders no pin and
+/// moves nothing, and verify counts both as members of the namespace, so both are
+/// written there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum UsingEnumShadows {
+    /// An owned opening's block (ledger row 73).
+    Omitted,
+    /// A rebuilt root opening.
+    Written,
+}
+
+/// A `using enum`'s own content key (a unit verify counts under the namespace), for a
+/// rebuilt root only ([`UsingEnumShadows::Written`]; [`unnamed_content_unit`] omits it in
+/// an owned block, ledger row 73).
+fn using_enum_content_unit(
+    keys: &mut Keys<'_>,
+    unit_ent: DeclId,
+) -> Result<Option<(UnnamedKey, KeyKind)>, String> {
+    let Some(ku) = keys.keepable_unit_key(unit_ent).map_err(|e| content_unkeyed(&e))? else {
+        return Ok(None);
+    };
+    Ok(Some((unnamed_key(ku.id, ku.local_file, 0), ku.kind)))
+}
+
+/// What the text of one member declaration writes as units (design 254r2 §3): the
+/// result of [`member_units`].
+pub(super) struct MemberUnits {
+    /// The member's namespace-scope unit ([`namespace_scope_unit`]).
+    pub(super) unit: DeclId,
+    /// The unit's key, or why it has none ([`unit_key_why`]).
+    pub(super) key: Result<Digest, Option<String>>,
+    /// WP-232 unnamed units: an anonymous union's objects (keyed unit), or the unit's
+    /// content key (keyless unit), with each unit's entity and key kind.
+    pub(super) unnamed: Vec<(UnnamedKey, DeclId, KeyKind)>,
+    /// Unnamed units (as `unnamed`) whose key cannot be formed, with why. An owned
+    /// block's walks do not read it (the unit's text moves with its block); H-M on a
+    /// rebuilt root fails closed on it (WP-254 T-B2, `h_unjudged`).
+    pub(super) unnamed_unkeyed: Vec<(DeclId, String)>,
+    /// Keyed using-shadows the member writes ([`shadow_units`]).
+    pub(super) shadows: Vec<(Digest, DeclId)>,
+    /// Using-shadows with no key, with why.
+    pub(super) shadow_keyless: Vec<(DeclId, Option<String>)>,
+}
+
+/// Design 254r2 §3 (class B): the one derivation of the unit keys the text of member
+/// declaration `m` (of kind `kind`) writes: its namespace-scope unit and that unit's key,
+/// an anonymous union's objects or the unit's content key, and a using-declaration's
+/// using-shadows (a `using enum`'s too where `using_enum` says so, ledger row 73). Every
+/// traversal of an opening's members calls this; each keeps only where the text is (a
+/// span, an `#include` line, a foreign home), its barriers and `elaborated`.
+fn member_units(
+    (ast, sm, keys, file_cache): (&Ast, &SourceManager, &mut Keys<'_>, &mut FileCache<'_>),
+    (ties, path): (&mut FriendTies, &[u8]),
+    anon_union_objects: &HashMap<DeclId, Vec<DeclId>>,
+    m: DeclId,
+    kind: DeclKind,
+    using_enum: UsingEnumShadows,
+) -> MemberUnits {
+    let unit = namespace_scope_unit(ast, keys, m);
+    let key = unit_key_why(ast, sm, keys, file_cache, unit);
+    let (mut unnamed, mut unnamed_unkeyed) = (Vec::new(), Vec::new());
+    match &key {
+        Ok(_) => anon_union_object_units(
+            keys,
+            anon_union_objects,
+            unit,
+            &mut unnamed,
+            &mut unnamed_unkeyed,
+        ),
+        Err(None) => {
+            let content = match unnamed_content_unit(ast, keys, unit) {
+                Ok(None)
+                    if using_enum == UsingEnumShadows::Written && kind == DeclKind::UsingEnum =>
+                {
+                    using_enum_content_unit(keys, unit)
+                }
+                other => other,
+            };
+            match content {
+                Ok(Some(u)) => unnamed.push((u.0, unit, u.1)),
+                Ok(None) => {}
+                Err(why) => unnamed_unkeyed.push((unit, why)),
+            }
+        }
+        Err(Some(_)) => {}
+    }
+    // WP-220 fix round 4: a using-declaration's shadows too; a `using enum`'s only where
+    // the caller says so (ledger row 73).
+    let tie = match writes_shadows(kind, unit == m, key.as_ref().ok().copied()) {
+        Some(k) => Some(Some(k)),
+        None if using_enum == UsingEnumShadows::Written
+            && kind == DeclKind::UsingEnum
+            && unit == m =>
+        {
+            Some(None)
+        }
+        None => None,
+    };
+    let (mut shadows, mut shadow_keyless) = (Vec::new(), Vec::new());
+    if let Some(tie) = tie {
+        shadow_units(
+            (ast, sm, keys, file_cache),
+            ties,
+            path,
+            (m, tie),
+            &mut shadows,
+            &mut shadow_keyless,
+        );
+    }
+    MemberUnits { unit, key, unnamed, unnamed_unkeyed, shadows, shadow_keyless }
 }
 
 /// Recursively collects the namespace-scope unit keys of all declarations inside
 /// namespace (or transparent linkage-spec) `container` (W1 & W2 & MF-B), and (FR10) the
-/// units with no key there, with why ([`unit_key_why`]), into `keyless`, plus (WP-232) any
-/// keyed unnamed/content-keyed units into `unnamed`.
-#[allow(clippy::too_many_arguments, reason = "the extract's caches, the ties, and three outputs")]
+/// units with no key there, with why ([`unit_key_why`]), plus (WP-232) any keyed
+/// unnamed/content-keyed units, into `sub`. Design 254r §3.2: the one enumerator of the
+/// units of an opening; a rebuilt root opening's units come from here too
+/// ([`rebuilt_root_units`]).
 fn collect_subtree_units(
-    ast: &Ast,
-    sm: &SourceManager,
-    keys: &mut Keys<'_>,
-    file_cache: &mut FileCache<'_>,
+    (ast, sm, keys, file_cache): (&Ast, &SourceManager, &mut Keys<'_>, &mut FileCache<'_>),
     (ties, path): (&mut FriendTies, &[u8]),
     anon_union_objects: &HashMap<DeclId, Vec<DeclId>>,
     container: DeclId,
-    out: &mut Vec<Digest>,
-    keyless: &mut Vec<(DeclId, Option<String>)>,
-    unnamed: &mut Vec<UnnamedKey>,
+    using_enum: UsingEnumShadows,
+    sub: &mut SubtreeUnits,
 ) {
     let mut stack = vec![container];
     while let Some(cur) = stack.pop() {
@@ -2476,43 +2589,155 @@ fn collect_subtree_units(
                     stack.push(m);
                 }
                 kind => {
-                    let unit_ent = namespace_scope_unit(ast, keys, m);
-                    let using_key = match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
-                        Ok(key) => {
-                            out.push(key);
-                            unnamed.extend(anon_union_object_keys(
-                                keys,
-                                anon_union_objects,
-                                unit_ent,
-                            ));
-                            Some(key)
-                        }
-                        Err(why) => {
-                            if why.is_none()
-                                && let Some(ukey) = unnamed_content_key(ast, keys, unit_ent)
-                            {
-                                unnamed.push(ukey);
-                            }
-                            keyless.push((unit_ent, why));
-                            None
-                        }
-                    };
-                    // WP-220 fix round 4: a using-declaration's shadows too (and, from
-                    // the closing commit, a `using enum`'s).
-                    if let Some(using_key) = writes_shadows(kind, unit_ent == m, using_key) {
-                        shadow_units(
-                            (ast, sm, keys, file_cache),
-                            ties,
-                            path,
-                            (m, using_key),
-                            out,
-                            keyless,
-                        );
+                    let mu = member_units(
+                        (ast, sm, keys, file_cache),
+                        (ties, path),
+                        anon_union_objects,
+                        m,
+                        kind,
+                        using_enum,
+                    );
+                    match mu.key {
+                        Ok(key) => sub.keys.push((key, mu.unit)),
+                        Err(why) => sub.keyless.push((mu.unit, why)),
                     }
+                    sub.unnamed.extend(mu.unnamed);
+                    sub.unnamed_unkeyed.extend(mu.unnamed_unkeyed);
+                    sub.keys.extend(mu.shadows);
+                    sub.keyless.extend(mu.shadow_keyless);
                 }
             }
         }
     }
+}
+
+/// One unit of a rebuilt root opening (design 254r §3.2), keyed as the ownership fact
+/// records it: the raw pre-image key, its kind, and the file a TU-local key is scoped by;
+/// with the root opening whose subtree first gave it (H-M names that opening, WP-254
+/// T-B2).
+pub(super) struct RebuiltUnit {
+    pub(super) root: DeclId,
+    pub(super) entity: DeclId,
+    pub(super) raw: Digest,
+    pub(super) kind: KeyKind,
+    pub(super) local_file: Option<Vec<u8>>,
+}
+
+/// A unit of a rebuilt root opening that [`rebuilt_root_units`] gives no key, with why
+/// (WP-254 T-B2): an indeterminate key, or an unnamed unit (an anonymous union's object,
+/// a content-keyed unit) or a using-shadow whose key cannot be formed. The fact records
+/// none of them; H-M fails closed on each (`h_unjudged`, `spec/migrate.md` H-M).
+pub(super) struct UnjudgedUnit {
+    pub(super) root: DeclId,
+    pub(super) entity: DeclId,
+    pub(super) cause: String,
+}
+
+/// The result of [`rebuilt_root_units`]: the units, and the units it cannot key.
+#[derive(Default)]
+pub(super) struct RebuiltRootUnits {
+    pub(super) units: Vec<RebuiltUnit>,
+    pub(super) unjudged: Vec<UnjudgedUnit>,
+}
+
+/// Design 254r §3.2 (one enumerator): the units of every root `--from` opening of class
+/// `RebuiltRoot` ([`super::ownership::Bindings::opening_class`], design 254r2 §2.3), from
+/// [`collect_subtree_units`] over the opening, with `using enum` shadows written
+/// ([`UsingEnumShadows::Written`]). Nothing here judges a key: every key the enumerator
+/// returns is the caller's to mark `rebuilt_opening`, and H-M's to check against the
+/// stay set (WP-254 T-B2: both iterate this, so there is one derivation of a rebuilt
+/// root's units). A unit it cannot key is in `unjudged`, never dropped; one that is no
+/// unit keyed by name and has no content key ([`unit_key_why`]'s `Err(None)`) is text,
+/// not a unit.
+pub(super) fn rebuilt_root_units(
+    ast: &Ast,
+    sm: &SourceManager,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    bindings: &mut super::ownership::Bindings<'_>,
+) -> RebuiltRootUnits {
+    let mut roots: Vec<DeclId> = Vec::new();
+    for d in ast.decls.ids() {
+        if ast.decls.get(d).kind() != DeclKind::Namespace
+            || is_synthetic_or_invalid(ast, d)
+            || !ns_cache.is_from_root(ast, d)
+        {
+            continue;
+        }
+        if bindings.opening_class(ast, sm, d, ns_cache, file_cache)
+            == super::ownership::OpeningClass::RebuiltRoot
+        {
+            roots.push(d);
+        }
+    }
+    if roots.is_empty() {
+        return RebuiltRootUnits::default();
+    }
+    let anon_union_objects = build_anon_union_objects(ast, keys, ns_cache);
+    let mut ties = FriendTies::default();
+    let mut subs: Vec<(DeclId, SubtreeUnits)> = Vec::with_capacity(roots.len());
+    for root in roots {
+        let mut sub = SubtreeUnits::default();
+        collect_subtree_units(
+            (ast, sm, keys, file_cache),
+            (&mut ties, &[]),
+            &anon_union_objects,
+            root,
+            UsingEnumShadows::Written,
+            &mut sub,
+        );
+        subs.push((root, sub));
+    }
+    let mut seen: HashSet<DeclId> = HashSet::new();
+    let mut out = RebuiltRootUnits::default();
+    for (root, sub) in &mut subs {
+        let root = *root;
+        for (_, entity) in std::mem::take(&mut sub.keys) {
+            if !seen.insert(entity) {
+                continue;
+            }
+            let keyed = keys.key(entity).map_err(|e| format!("{e:?}")).and_then(|key| {
+                let (_, local_file) =
+                    keys.unit_id_and_file(entity).map_err(|e| format!("{e:?}"))?;
+                Ok((key, local_file))
+            });
+            match keyed {
+                Ok((key, local_file)) => out.units.push(RebuiltUnit {
+                    root,
+                    entity,
+                    raw: key.id(),
+                    kind: key.kind,
+                    local_file,
+                }),
+                Err(why) => out.unjudged.push(UnjudgedUnit {
+                    root,
+                    entity,
+                    cause: format!("a unit whose key cannot be formed: {why}"),
+                }),
+            }
+        }
+        for (entity, why) in std::mem::take(&mut sub.keyless) {
+            if let Some(cause) = why
+                && seen.insert(entity)
+            {
+                out.unjudged.push(UnjudgedUnit { root, entity, cause });
+            }
+        }
+        for (entity, cause) in std::mem::take(&mut sub.unnamed_unkeyed) {
+            if seen.insert(entity) {
+                out.unjudged.push(UnjudgedUnit { root, entity, cause });
+            }
+        }
+    }
+    for (root, sub) in subs {
+        for ((raw, _, scope), entity, kind) in sub.unnamed {
+            if seen.insert(entity) {
+                out.units.push(RebuiltUnit { root, entity, raw, kind, local_file: scope });
+            }
+        }
+    }
+    out
 }
 
 /// The key a namespace-scope using-declaration `m` of kind `kind` ties its using-shadows
@@ -2551,15 +2776,17 @@ fn shadow_units(
     (ast, sm, keys, file_cache): (&Ast, &SourceManager, &mut Keys<'_>, &mut FileCache<'_>),
     ties: &mut FriendTies,
     path: &[u8],
-    (using, using_key): (DeclId, Digest),
-    out: &mut Vec<Digest>,
+    (using, using_key): (DeclId, Option<Digest>),
+    out: &mut Vec<(Digest, DeclId)>,
     keyless: &mut Vec<(DeclId, Option<String>)>,
 ) {
     for n in ast.using_named(using) {
         match unit_key_why(ast, sm, keys, file_cache, n.shadow) {
             Ok(sk) => {
-                out.push(sk);
-                if sk != using_key {
+                out.push((sk, n.shadow));
+                if let Some(using_key) = using_key
+                    && sk != using_key
+                {
                     ties.links.insert((sk, using_key, path.to_vec()));
                 }
             }

@@ -1,0 +1,69 @@
+d1_post_keep: exit 1
+d1_pre: exit 1
+d2_post_keep: exit 1
+d2_pre: exit 1
+d5_post_keep: exit 2
+d5_pre: exit 1
+d6_post_keep: exit 2
+d6_pre: exit 1
+d7_post_keep: exit 1
+d7_pre: exit 1
+d8_post_keep: exit 2
+d8_pre: exit 1
+p1_post_theta: exit 2
+p1_pre: exit 2
+p2_post_keep: ILL-FORMED: error: use of undeclared identifier 'f'; did you mean 'legacy::f'?
+p2_post_theta: exit 2
+p2_pre: exit 2
+p3_post_keep: exit 9
+p3_post_theta: exit 1
+p3_pre: exit 1
+p4_post_theta: exit 5
+p4_pre: exit 5
+p5_post_keep: COMPILES, LINK FAILS (undefined symbol)
+p5_post_theta: exit 1
+p5_pre: exit 1
+p6_post_keep: ILL-FORMED: error: use of undeclared identifier 'legacy'
+p6_pre: exit 3
+p7_post_theta: exit 2
+p7_pre: exit 2
+q1_post_direct: ILL-FORMED: error: reference to 'a' is ambiguous
+q1_pre: exit 1
+q2_post_keep: ILL-FORMED: error: reference to 'B' is ambiguous
+q2_pre: exit 1
+s1_post_keep: exit 2
+s1_pre: exit 1
+s2_post_applied: exit 1
+s2_post_keep: exit 2
+s2_pre: exit 1
+s3_post_applied: exit 7
+s3_pre: exit 7
+review/e1_post_direct: exit 1
+review/e1_post_keep: exit 2
+review/e1_pre: exit 1
+review/e2_post_direct: exit 1
+review/e2_post_keep: exit 2
+review/e2_pre: exit 1
+review/e3_post_keep: exit 2
+review/e3_pre: exit 1
+review/e5_post_keep: exit 2
+review/e5_pre: exit 1
+review/h1_post_direct: ILL-FORMED: error: reference to 'a' is ambiguous
+review/h1_post_keep: ILL-FORMED: error: reference to 'a' is ambiguous
+review/h1_post_retarget: exit 2
+review/h1_pre: exit 2
+review/h1b_post_slip: exit 2
+review/h1b_pre: exit 2
+review/h2_post_direct: exit 2
+review/h2_post_keep: exit 1
+review/h2_pre: exit 2
+review/h5_post_keep: ILL-FORMED: error: use of undeclared identifier 'uv'; did you mean 'legacy::uv'?
+review/h5_post_slip: exit 1
+review/h5_pre: exit 1
+review/h6_post_keep: ILL-FORMED: error: use of undeclared identifier 'legacy'
+review/h6_pre: exit 2
+review/h6b_post_keep: ILL-FORMED: error: use of undeclared identifier 'legacy'
+review/h7_post_slip: exit 12
+review/h7_pre: exit 12
+review/h8_post_keep: ILL-FORMED: error: no member named 'q' in namespace 'legacy'; did you mean 'acme::q'?
+review/h8_pre: exit 1

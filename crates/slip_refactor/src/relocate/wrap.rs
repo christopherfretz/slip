@@ -1565,6 +1565,7 @@ fn plan_wraps_inner<L: BasisPartLoader>(
     let sites = Sites::new(unit, ownership);
     let mut ns_cache = NsCache::new(rule);
     let mut file_cache = FileCache::new(ownership, subject_path);
+    let mut bindings = super::ownership::Bindings::new(unit.pp_record());
     let ties = friend_ties(unit, keys, &mut ns_cache, &mut file_cache);
 
     // Consult root extension kind 40 (records positive & negative lookup in section 41!).
@@ -1603,6 +1604,17 @@ fn plan_wraps_inner<L: BasisPartLoader>(
         };
         if !file_cache.is_owned(open_file) {
             continue;
+        }
+        // Design 254r2 §2.3 (WP-254 R3): use the one opening class shared with
+        // `plan_blocks` and the ownership fact; skip `RebuiltRoot` / `Foreign`
+        // root openings (e.g. a rebuilt-spelled macro opening expanded in an
+        // owned file), whose units are judged by `blocks::rebuilt_roots_h`.
+        if ns_cache.path_with_anon(ast, d) == rule.from {
+            match bindings.opening_class(ast, sm, d, &mut ns_cache, &mut file_cache) {
+                super::ownership::OpeningClass::Owned(_) => {}
+                super::ownership::OpeningClass::Foreign
+                | super::ownership::OpeningClass::RebuiltRoot => continue,
+            }
         }
         let Some(file_path) = file_cache.path(open_file).map(<[u8]>::to_vec) else {
             continue;

@@ -49,7 +49,7 @@ use slip_model::migrate::{MigrateRule, Policy};
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Phase};
 use slip_reduce::Shards;
-use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold};
+use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
 use slip_refactor::relocate::{
     BlobSink, ChainOpening, EmptyBlocks, FileCondMap, MigratePlan, NameComponent, OpeningWriter,
     WrapPlan, WrapTarget, check_placement_admissible, extract_facts, map_placement_reason,
@@ -187,7 +187,7 @@ fn plan_raw_observer(
             .map(|&(k, v)| (format!("{root_str}/{k}").into_bytes(), v.as_bytes().to_vec()))
             .collect(),
     );
-    let mut opts = FoldOptions::new(r.clone(), ownership.clone(), Wraps::Wired);
+    let mut opts = FoldOptions::new(r.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
     opts.policy = Policy::parse(policy).unwrap();
     let fold_out = fold(&mem_shards, &store, &mem_files, &mut opts).map_err(|e| e.to_string())?;
 
@@ -543,7 +543,7 @@ fn wired_over_stay_include_split_refuses_5_3_with_no_stay_not_honoured_and_ra() 
 
     // Round 1 of the cure loop refuses ONLY `include_split` (`stay_not_honoured` absent);
     // round 2's `#include` wrap convergence is split out into
-    // `wired_over_stay_include_split_round2_wraps_include` until Kiln WP-4223 (ledger row 96).
+    // `wired_over_stay_include_split_round2_wraps_include` until Kiln WP-4223 (ledger row 104).
     let (rounds, _) = cure_loop_with(&rule(), "fr6-wired-inc-loop", policy, FILES, None);
     assert_eq!(
         rounds[0].rendered_refusals,
@@ -1134,11 +1134,11 @@ fn h_m_holds_on_member_include_stayer() {
 }
 
 // ===========================================================================
-// 7. Kiln WP-4223 (KR-K6a-1, `docs/requests/kiln-workarounds.md` row 96)
+// 7. Kiln WP-4223 (KR-K6a-1, `docs/requests/kiln-workarounds.md` row 104)
 //    permanent live pins: fail loudly when Kiln fixes `placement.rs:274-278`.
 // ===========================================================================
 
-/// Kiln WP-4223 (KR-K6a-1, ledger row 96) pin: a single member-level `#include`
+/// Kiln WP-4223 (KR-K6a-1, ledger row 104) pin: a single member-level `#include`
 /// wrap's `lead_at` lands on `#`, where `kiln_driver::placement_admissible`
 /// returns `Err(PlacementReason::InsideDirective)`. Slip refuses `directive`
 /// (`cause placement:inside_directive`), RA withholds the root rename, and the
@@ -1197,7 +1197,7 @@ fn k6a_member_include_refuses_inside_directive_until_kiln_fix() {
     );
 }
 
-/// Kiln WP-4223 (KR-K6a-1, ledger row 96) pin: in the V12/V13 adjacent-`#include`
+/// Kiln WP-4223 (KR-K6a-1, ledger row 104) pin: in the V12/V13 adjacent-`#include`
 /// shape, `kiln/crates/kiln_driver/src/placement.rs:274-278` rejects closed
 /// `[start, end]` on both directives (`end_1 + 1 == start_2`), so EVERY byte
 /// offset from `#` of line 1 through `#` of line 2 returns
@@ -1242,12 +1242,12 @@ fn k6a_adjacent_includes_have_no_admissible_offset_until_kiln_fix() {
         assert_eq!(
             r,
             Err(PlacementReason::InsideDirective),
-            "Kiln WP-4223 (ledger row 96): expected InsideDirective at byte {off} (range {inc1_hash}..={inc2_hash})"
+            "Kiln WP-4223 (ledger row 104): expected InsideDirective at byte {off} (range {inc1_hash}..={inc2_hash})"
         );
     }
 }
 
-/// Kiln WP-4223 (KR-K6a-1, ledger row 96) pin: in the WP-250 reopened nested
+/// Kiln WP-4223 (KR-K6a-1, ledger row 104) pin: in the WP-250 reopened nested
 /// `#include` shape, round 1 refuses `include_split` (`stay_not_honoured` absent),
 /// round 2 refuses `directive` (`placement:inside_directive`) pinning `legacy::m2()`,
 /// and round 3 converges cleanly and compiles. Delete when Kiln WP-4223 lands.
@@ -1266,7 +1266,7 @@ fn k6a_wp250_nested_include_refuses_inside_directive_and_converges_r3_until_kiln
     assert_eq!(
         rounds.len(),
         3,
-        "Kiln WP-4223 (ledger row 96): expected 3-round convergence while InsideDirective fires in r2: {:?}",
+        "Kiln WP-4223 (ledger row 104): expected 3-round convergence while InsideDirective fires in r2: {:?}",
         rounds.iter().map(|r| &r.rendered_refusals).collect::<Vec<_>>()
     );
     assert_eq!(
@@ -1685,4 +1685,356 @@ fn rq_placement_reason_table_covers_every_variant() {
     for (pr, want_reason, want_cause) in all {
         assert_eq!(map_placement_reason(pr), (want_reason, want_cause));
     }
+}
+
+// ===========================================================================
+// 9. Wraps × Rebuilt Roots (WP-254 OWN-G / `rebuilt_roots_h` / `h_unjudged` +
+//    K6a `Wraps::Wired` + `Bindings::opening_class`): permanent variant probes.
+// ===========================================================================
+
+fn plan_raw_observer_with_rebuilt(
+    tag: &str,
+    r: &MigrateRule,
+    policy: &str,
+    files: &[(&str, &str)],
+    which: &str,
+    derived: Derived,
+) -> Result<(MigratePlan, slip_model::Shard, slip_reduce::fold::FoldOutput, Ownership, Tree), String>
+{
+    let pairs: Vec<(&str, &[u8])> = files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
+    let tree = Tree::new(&common::work_root(), tag, &pairs).unwrap();
+    let root_str = tree.root().to_string_lossy().into_owned();
+    let has_dep = files.iter().any(|(k, _)| k.starts_with("dep/"));
+    let has_gen = files.iter().any(|(k, _)| k.starts_with("gen/"));
+    let ownership = Ownership {
+        owned: vec![root_str.as_bytes().to_vec()],
+        readonly: if has_dep { vec![format!("{root_str}/dep").into_bytes()] } else { Vec::new() },
+        rebuilt: if has_gen { vec![format!("{root_str}/gen").into_bytes()] } else { Vec::new() },
+    };
+    let inc = format!("-I{root_str}");
+    let dep_inc = format!("-I{root_str}/dep");
+    let mut flags = vec![inc];
+    if has_dep {
+        flags.push(dep_inc);
+    }
+    let f_refs: Vec<&str> = flags.iter().map(String::as_str).collect();
+    let obs = tree.observer(which, "c++20", &f_refs);
+    let (obs_c, own_c, r_c) = (obs.clone(), ownership.clone(), r.clone());
+    let (mut map_shard, facts) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.written = true;
+            slip_kiln::parse_observer_with(&obs_c, Phase::Map, 0, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                extract_facts(unit, &r_c, &own_c, &sp)
+            })
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+        .unwrap();
+    let mut store = MemStore(BTreeMap::new());
+    let facts = facts.unwrap().unwrap();
+    map_shard.facts = Some(publish_facts(&facts, &mut store).unwrap());
+    let mem_shards = MemShards(vec![(obs.id, map_shard.to_bytes())]);
+    let mem_files = MemFiles(
+        files
+            .iter()
+            .map(|&(k, v)| (format!("{root_str}/{k}").into_bytes(), v.as_bytes().to_vec()))
+            .collect(),
+    );
+    let mut opts = FoldOptions::new(r.clone(), ownership.clone(), Wraps::Wired, derived);
+    opts.policy = Policy::parse(policy).unwrap();
+    let fold_out = fold(&mem_shards, &store, &mem_files, &mut opts).map_err(|e| e.to_string())?;
+
+    let basis = fold_out.basis.clone();
+    let parts = fold_out.parts_bytes.clone();
+    let request = slip_model::transform::Transform {
+        kind: slip_model::transform::TransformKind::Script,
+        ownership: ownership.clone(),
+        indivisible: false,
+        rename: None,
+        script: Some(slip_model::transform::Script {
+            id: fold_out.root_digest,
+            file: format!("{root_str}/__m__.cc").into_bytes(),
+            options: Vec::new(),
+            steps: 1,
+            bytes: 1,
+            depth: 1,
+        }),
+    };
+    let req_id = slip_model::formats::content_id(&request.to_bytes()).unwrap();
+    let (obs_c, own_c, r_c) = (obs, ownership.clone(), r.clone());
+    let (r1_shard, plan) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.written = true;
+            let (shard, plan) =
+                slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
+                    let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                    let sites = Sites::new(unit, &own_c);
+                    let fref = |f: FileId| sites.file_ref(f);
+                    plan_unit(unit, &r_c, &own_c, req_id, &basis, &parts, &fref, &sp)
+                })
+                .unwrap();
+            (shard, plan.unwrap())
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    Ok((plan?, r1_shard, fold_out, ownership, tree))
+}
+
+#[test]
+fn k6a_wraps_x_rebuilt_root_moving_unit_fails_hm() {
+    // 1. Rebuilt file (`--rebuilt gen`) root declaring `gen_m()`, which is also defined
+    //    inside an owned mixed root in `a.cpp`:
+    //    - Under `Derived::Unwired`, `gen_m()` stays via `S1gGenerated` and IS WRAPPED in
+    //      `legacy` inside `a.cpp` while `own_m()` moves to `acme` (`h_violation == 0`).
+    //    - Under `Derived::Wired`, `gen_m()` is a mover in an unedited rebuilt root opening
+    //      -> `plan_unit` MUST fail closed with `h_violation` via WP-254's `rebuilt_roots_h`!
+    let files: &[(&str, &str)] = &[
+        ("gen/g.h", "#pragma once\nnamespace legacy {\nint gen_m();\n}\n"),
+        (
+            "a.cpp",
+            "#include \"gen/g.h\"\nnamespace legacy {\ninline int own_m() { return 3; }\nint gen_m() { return 2; }\ninline int own_m2() { return 5; }\n}\n",
+        ),
+    ];
+    let (plan_ok, _, fold_ok, _, _) = plan_raw_observer_with_rebuilt(
+        "fr6-rebuilt-ok",
+        &rule(),
+        "",
+        files,
+        "a.cpp",
+        Derived::Unwired,
+    )
+    .expect("Derived::Unwired holds gen_m via S1g and wraps gen_m in a.cpp cleanly");
+    assert_eq!(h_violation_counter(&plan_ok), 0);
+    assert!(!plan_ok.edits.insertions.is_empty(), "expected S1g stayer gen_m wrapped in a.cpp");
+    assert_eq!(count_replaces(&plan_ok), 1, "expected rename of owned root only");
+    assert!(
+        fold_ok
+            .stay_set
+            .entries
+            .iter()
+            .any(|e| e.reasons.contains(&slip_model::migrate::StayReason::S1gGenerated)),
+        "expected S1gGenerated stay reason on rebuilt root"
+    );
+
+    let err_hm = plan_raw_observer_with_rebuilt(
+        "fr6-rebuilt-hm-fail",
+        &rule(),
+        "",
+        files,
+        "a.cpp",
+        Derived::Wired,
+    )
+    .expect_err("moving unit inside rebuilt root must fail H-M via rebuilt_roots_h");
+    assert!(err_hm.contains("h_violation"), "expected h_violation, got: {err_hm}");
+    assert!(err_hm.contains("gen_m"), "expected gen_m in h_violation error, got: {err_hm}");
+
+    // 2. Rebuilt-spelled macro opening in an owned file (`OpeningClass::RebuiltRoot`)
+    //    declaring `gen_macro_m()`, defined in a sibling owned mixed root in `a.cpp`:
+    //    - Under `Derived::Unwired`, `S1gGenerated` holds `gen_macro_m()`, `wrap.rs` skips
+    //      the `RebuiltRoot` via `Bindings::opening_class`, and the owned root wraps
+    //      `gen_macro_m()` cleanly (`h_violation == 0`).
+    //    - Under `Derived::Wired`, `rebuilt_roots_h` fails closed with `h_violation`!
+    let macro_files: &[(&str, &str)] = &[
+        ("gen/m.h", "#pragma once\n#define REBUILT_OPEN namespace legacy {\n"),
+        (
+            "a.cpp",
+            "#include \"gen/m.h\"\nREBUILT_OPEN\nint gen_macro_m();\n}\n\
+             namespace legacy {\ninline int own_m() { return 2; }\nint gen_macro_m() { return 1; }\ninline int own_m2() { return 4; }\n}\n",
+        ),
+    ];
+    let (plan_m_ok, _, _, _, _) = plan_raw_observer_with_rebuilt(
+        "fr6-rebuilt-macro-ok",
+        &rule(),
+        "",
+        macro_files,
+        "a.cpp",
+        Derived::Unwired,
+    )
+    .expect("rebuilt-macro root stays S1g while sibling owned root wraps gen_macro_m cleanly");
+    assert_eq!(h_violation_counter(&plan_m_ok), 0);
+    assert_eq!(count_replaces(&plan_m_ok), 1, "only owned root renamed");
+    assert!(!plan_m_ok.edits.insertions.is_empty(), "sibling owned root wrapped");
+
+    let err_m_hm = plan_raw_observer_with_rebuilt(
+        "fr6-rebuilt-macro-hm-fail",
+        &rule(),
+        "",
+        macro_files,
+        "a.cpp",
+        Derived::Wired,
+    )
+    .expect_err("moving unit in rebuilt-macro root must fail H-M via rebuilt_roots_h");
+    assert!(err_m_hm.contains("h_violation"), "expected h_violation, got: {err_m_hm}");
+    assert!(
+        err_m_hm.contains("gen_macro_m"),
+        "expected gen_macro_m in h_violation error, got: {err_m_hm}"
+    );
+
+    // 3. Unjudged keyless unit inside a rebuilt root alongside a wrapped owned root:
+    //    WP-254 T-B2 `rebuilt_roots_h` MUST fail closed with `h_unjudged`!
+    let unjudged_files: &[(&str, &str)] = &[
+        (
+            "gen/u.h",
+            "#pragma once\nnamespace legacy {\ntemplate <class T> requires ([] { return true; }()) struct KR {};\n}\n",
+        ),
+        (
+            "a.cpp",
+            "#include \"gen/u.h\"\nnamespace legacy {\ninline int own_m() { return 2; }\ninline int own_s() { return 3; }\ninline int own_m2() { return 4; }\n}\n",
+        ),
+    ];
+    let err_unjudged = plan_raw_observer_with_rebuilt(
+        "fr6-rebuilt-unjudged",
+        &rule(),
+        "stay legacy::own_s()\n",
+        unjudged_files,
+        "a.cpp",
+        Derived::Unwired,
+    )
+    .expect_err("keyless unit in rebuilt root must fail closed with h_unjudged");
+    assert!(err_unjudged.contains("h_unjudged"), "expected h_unjudged, got: {err_unjudged}");
+}
+
+#[test]
+fn k6a_wraps_x_stayer_beside_rebuilt_root() {
+    struct ApplyMap(BTreeMap<Vec<u8>, Vec<u8>>);
+    impl slip_apply::Files for ApplyMap {
+        fn read(&self, path: &[u8]) -> std::io::Result<Vec<u8>> {
+            self.0
+                .get(path)
+                .cloned()
+                .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "missing"))
+        }
+        fn identity(&self, _path: &[u8]) -> std::io::Result<Option<(u64, u64)>> {
+            Ok(None)
+        }
+    }
+
+    // Variant A: non-`#include` stayer wrapped cleanly beside a rebuilt root (`--rebuilt gen`),
+    // reduced, applied, and compiled with clang++-19!
+    let files_a: &[(&str, &str)] = &[
+        (
+            "gen/g.h",
+            "#pragma once\nnamespace legacy {\ninline int g1() { return 10; }\ninline int g2() { return 20; }\n}\n",
+        ),
+        (
+            "a.cpp",
+            "#include \"gen/g.h\"\nnamespace legacy {\ninline int m1() { return 1; }\ninline int s() { return 2; }\ninline int m2() { return 3; }\n}\n",
+        ),
+    ];
+    let (plan_a, mut r1_shard, fold_a, ownership_a, tree_a) = plan_raw_observer_with_rebuilt(
+        "fr6-rebuilt-beside-stayer",
+        &rule(),
+        "stay legacy::s()\n",
+        files_a,
+        "a.cpp",
+        Derived::Unwired,
+    )
+    .expect("wrapped stayer beside rebuilt root plans cleanly");
+    assert_eq!(h_violation_counter(&plan_a), 0);
+    assert_eq!(count_replaces(&plan_a), 1);
+    assert_eq!(plan_a.edits.insertions.len(), 2, "expected leading + trailing wrap halves");
+    for c in &plan_a.edits.claims {
+        let p = String::from_utf8_lossy(&plan_a.edits.files[c.file as usize].path);
+        assert!(!p.ends_with("gen/g.h"), "rebuilt file must not be claimed: {p}");
+    }
+    for ins in &plan_a.edits.insertions {
+        let p = String::from_utf8_lossy(&plan_a.edits.files[ins.file as usize].path);
+        assert!(!p.ends_with("gen/g.h"), "rebuilt file must not receive insertions: {p}");
+    }
+    let root_str = tree_a.root().to_string_lossy().into_owned();
+    let request = slip_model::transform::Transform {
+        kind: slip_model::transform::TransformKind::Script,
+        ownership: ownership_a,
+        indivisible: false,
+        rename: None,
+        script: Some(slip_model::transform::Script {
+            id: fold_a.root_digest,
+            file: format!("{root_str}/__m__.cc").into_bytes(),
+            options: Vec::new(),
+            steps: 1,
+            bytes: 1,
+            depth: 1,
+        }),
+    };
+    let req_id = slip_model::formats::content_id(&request.to_bytes()).unwrap();
+    r1_shard.edits = Some(plan_a.edits.clone());
+    r1_shard.pins = plan_a.pins;
+    r1_shard.consulted = Some(plan_a.consulted);
+    r1_shard.counters = plan_a.counters;
+    let scratch = common::work_root().join(format!("fr6-rebuilt-reduce-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).unwrap();
+    let reduced = slip_reduce::reduce(
+        &request,
+        req_id,
+        content_digest(b"fr6-rebuilt-plan"),
+        1,
+        &MemShards(vec![(r1_shard.observer, r1_shard.to_bytes())]),
+        &slip_reduce::Options::new(scratch),
+    )
+    .unwrap();
+    assert_eq!(reduced.edits.state, SetState::Accepted);
+    let edit_set_id = slip_model::formats::content_id(&reduced.edits.to_bytes()).unwrap();
+    let apply_files = ApplyMap(
+        files_a
+            .iter()
+            .map(|&(k, v)| (format!("{root_str}/{k}").into_bytes(), v.as_bytes().to_vec()))
+            .collect(),
+    );
+    let built = slip_apply::build(&reduced.edits, edit_set_id, &apply_files).unwrap();
+    let blobs_by_id: BTreeMap<Digest, &[u8]> =
+        built.blobs.iter().map(|(id, b)| (*id, b.as_slice())).collect();
+    let a_key = format!("{root_str}/a.cpp").into_bytes();
+    let a_entry = built.overlay.files.iter().find(|f| f.path == a_key).expect("a.cpp edited");
+    let post_a = String::from_utf8(blobs_by_id[&a_entry.post.content].to_vec()).unwrap();
+    assert!(post_a.contains("namespace acme {\ninline int m1()"), "{post_a}");
+    assert!(post_a.contains("} namespace legacy {\ninline int s()"), "{post_a}");
+    let mut post_map = BTreeMap::new();
+    post_map.insert("gen/g.h".to_owned(), files_a[0].1.as_bytes().to_vec());
+    post_map.insert("a.cpp".to_owned(), post_a.into_bytes());
+    let chk = "#include \"a.cpp\"\ninline int use_all() { return legacy::g1() + legacy::g2() + legacy::s() + acme::m1() + acme::m2(); }\n";
+    assert_eq!(clang_check("fr6-rebuilt-beside-stayer-post", &post_map, &[], chk), "ok");
+
+    // Variant B: `#include` stayer beside a rebuilt root (Kiln WP-4223 row 104 interaction):
+    // `rebuilt_roots_h` passes on `gen/g.h`, while `#include "inc.h"` refuses `directive`
+    // (`placement:inside_directive`) with RA withholding the owned root's rename!
+    let files_b: &[(&str, &str)] = &[
+        ("gen/g.h", "#pragma once\nnamespace legacy {\ninline int g1() { return 10; }\n}\n"),
+        ("inc.h", "inline int inc_s() { return 2; }\n"),
+        (
+            "a.cpp",
+            "#include \"gen/g.h\"\nnamespace legacy {\ninline int m1() { return 1; }\n#include \"inc.h\"\ninline int m2() { return 3; }\n}\n",
+        ),
+    ];
+    let (plan_b, _, _, _, _) = plan_raw_observer_with_rebuilt(
+        "fr6-rebuilt-beside-inc-stayer",
+        &rule(),
+        "stay legacy::inc_s()\n",
+        files_b,
+        "a.cpp",
+        Derived::Unwired,
+    )
+    .expect("rebuilt_roots_h passes while #include stayer refuses placement:inside_directive");
+    assert_eq!(h_violation_counter(&plan_b), 0);
+    assert_eq!(count_replaces(&plan_b), 0, "RA withholds owned root rename on InsideDirective");
+    assert!(plan_b.edits.insertions.is_empty(), "RA withholds wrap insertions");
+    let refuse = plan_b
+        .edits
+        .claims
+        .iter()
+        .find(|c| c.stance == Stance::Refuse)
+        .expect("expected directive refusal from placement_admissible");
+    assert_eq!(refuse.reason, Reason::Directive);
+    assert!(refuse.notes.iter().any(|n| {
+        n.windows(b"placement:inside_directive".len()).any(|w| w == b"placement:inside_directive")
+    }));
 }

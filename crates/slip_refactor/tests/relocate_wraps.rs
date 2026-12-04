@@ -26,7 +26,7 @@ use slip_model::keys::RuleTable;
 use slip_model::migrate::{BASIS_EXT_NS_WRAP_META, MigrateRule, Policy, consult_root_ext_key};
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Digest, FileRef, Phase, Shard};
-use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold};
+use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
 use slip_reduce::{Options as ReduceOptions, Shards, reduce};
 use slip_refactor::relocate::{
     BlobSink, ChainOpening, EmptyBlocks, FileCondMap, NameComponent, OpeningWriter,
@@ -156,7 +156,7 @@ fn driver_runs_all_m4_m1b_cases() {
 
     for case in &m1b_cases {
         // Split out into `driver_runs_m4_m1b_move_readonly_include_wrapped` until Kiln KR-K6a-1
-        // fixes `placement_admissible` refusing `at == start` of `#include` (ledger row 96).
+        // fixes `placement_admissible` refusing `at == start` of `#include` (ledger row 104).
         if case == "move-readonly-include-wrapped" {
             continue;
         }
@@ -1722,7 +1722,7 @@ fn adv_atomic_insert_group_and_consulted_kind40() {
     })
     .unwrap();
     r0_shard.facts = Some(publish_facts(&r0_facts.unwrap().unwrap(), &mut store).unwrap());
-    let mut fold_opts = FoldOptions::new(rule(), ownership.clone(), Wraps::Wired);
+    let mut fold_opts = FoldOptions::new(rule(), ownership.clone(), Wraps::Wired, Derived::Unwired);
     fold_opts.policy = Policy::parse("stay legacy::s()\n").unwrap();
     let fold_out =
         fold(&VecShards(vec![(obs.id, r0_shard.to_bytes())]), &store, &files, &mut fold_opts)
