@@ -2062,7 +2062,7 @@ fn held_group_kill(c: &Case, k: usize, script: &str) {
     let held = dir.join("held");
     let kill = c.root.join(format!("bin/held-kill-{k}"));
     std::fs::create_dir_all(kill.parent().unwrap()).unwrap();
-    std::fs::write(
+    common::write_executable(
         &kill,
         format!(
             "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n\
@@ -2079,8 +2079,6 @@ fn held_group_kill(c: &Case, k: usize, script: &str) {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&kill, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&kill);
     let mut cmd = Command::new(FAKE);
     cmd.args(["rename", "--store"]).arg(dir.join("store")).current_dir(&dir);
     let start = std::time::Instant::now();
@@ -2467,7 +2465,7 @@ fn fake_clang(c: &Case) -> PathBuf {
     let p = c.root.join("bin/clang");
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     let log = c.root.join("clang.log");
-    std::fs::write(
+    common::write_executable(
         &p,
         format!(
             "#!/bin/sh\nPATH=/usr/bin:/bin\n[ \"$1\" = --probe ] && exit 0\necho \"$(pwd -P) $*\" >> '{}'\n\
@@ -2478,8 +2476,6 @@ fn fake_clang(c: &Case) -> PathBuf {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&p);
     p
 }
 
@@ -2577,7 +2573,7 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
     // file into `$TMPDIR`, and succeeds normally.
     let clang_ok = c.root.join("bin/clang-tmp");
     std::fs::create_dir_all(clang_ok.parent().unwrap()).unwrap();
-    std::fs::write(
+    common::write_executable(
         &clang_ok,
         "#!/bin/sh\n\
          [ \"$1\" = --probe ] && exit 0\n\
@@ -2600,8 +2596,6 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
          exit 0\n",
     )
     .unwrap();
-    std::fs::set_permissions(&clang_ok, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&clang_ok);
 
     let (code, out, err) = xtask_env(
         &c.root,
@@ -2621,7 +2615,7 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
     let make_crash_clang = |case: &Case| -> PathBuf {
         let p = case.root.join("bin/clang-crash");
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(
+        common::write_executable(
             &p,
             "#!/bin/sh\n\
              [ \"$1\" = --probe ] && exit 0\n\
@@ -2646,8 +2640,6 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
              exit 0\n",
         )
         .unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        common::wait_executable(&p);
         p
     };
 
@@ -5195,7 +5187,7 @@ fn wp246_transform_prints_resolved_clang_oracle_line() {
     // never the underlying `clang++-19` path.
     let wrap = c.root.join("wrap/decoy-clang++");
     std::fs::create_dir_all(wrap.parent().unwrap()).unwrap();
-    std::fs::write(
+    common::write_executable(
         &wrap,
         format!(
             "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\nexec '{}' \"$@\"\n",
@@ -5203,8 +5195,6 @@ fn wp246_transform_prints_resolved_clang_oracle_line() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&wrap, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&wrap);
     let (code_w, out_w, err_w) =
         xtask_env(&c.root, &["--slip", FAKE], &[("SLIP_CLANG", wrap.to_str().unwrap())]);
     assert_eq!((code_w, err_w.as_str()), (Some(0), ""), "out={out_w}");
@@ -5256,7 +5246,7 @@ fn wp246_clang_oracle_canary_fails_an_oracle_that_accepts_everything() {
     let accept_all = c.root.join("wrap/accept-all-clang++");
     let reject_all = c.root.join("wrap/reject-all-clang++");
     std::fs::create_dir_all(accept_all.parent().unwrap()).unwrap();
-    std::fs::write(
+    common::write_executable(
         &accept_all,
         "#!/bin/sh\n\
          [ \"$1\" = --probe ] && exit 0\n\
@@ -5267,10 +5257,8 @@ fn wp246_clang_oracle_canary_fails_an_oracle_that_accepts_everything() {
          exit 0\n",
     )
     .unwrap();
-    std::fs::set_permissions(&accept_all, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&accept_all);
 
-    std::fs::write(
+    common::write_executable(
         &reject_all,
         "#!/bin/sh\n\
          [ \"$1\" = --probe ] && exit 0\n\
@@ -5278,11 +5266,9 @@ fn wp246_clang_oracle_canary_fails_an_oracle_that_accepts_everything() {
          exit 1\n",
     )
     .unwrap();
-    std::fs::set_permissions(&reject_all, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&reject_all);
 
     let ccc_wrap = c.root.join("wrap/ccc-override-clang++");
-    std::fs::write(
+    common::write_executable(
         &ccc_wrap,
         format!(
             "#!/bin/sh\n\
@@ -5294,8 +5280,6 @@ fn wp246_clang_oracle_canary_fails_an_oracle_that_accepts_everything() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&ccc_wrap, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&ccc_wrap);
 
     let modes: &[(&str, &[&str], &str)] = &[
         ("transform", &["--slip", FAKE], "transform: "),
@@ -5396,7 +5380,7 @@ fn wp246_fr3_n1_template_body_canary_catches_delayed_template_parsing() {
     );
 
     let delayed_wrap = c.root.join("delayed-clang++");
-    std::fs::write(
+    common::write_executable(
         &delayed_wrap,
         format!(
             "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\nexec '{}' -fdelayed-template-parsing \"$@\"\n",
@@ -5404,8 +5388,6 @@ fn wp246_fr3_n1_template_body_canary_catches_delayed_template_parsing() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&delayed_wrap, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&delayed_wrap);
 
     for (step, args, summary_prefix) in [
         ("transform", &["--slip", FAKE][..], "transform: "),
@@ -5534,7 +5516,7 @@ fn wp256_transform_runs_the_slip_cargo_reports() {
         // The planted `slip` at the derived path: logs and exits 99.
         let stale_log = v.join("stale.log");
         let stale_slip = repo.join("target/debug/slip");
-        std::fs::write(
+        common::write_executable(
             &stale_slip,
             format!(
                 "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"$*\" >> '{}'\nexit 99\n",
@@ -5542,8 +5524,6 @@ fn wp256_transform_runs_the_slip_cargo_reports() {
             ),
         )
         .unwrap();
-        std::fs::set_permissions(&stale_slip, std::fs::Permissions::from_mode(0o755)).unwrap();
-        common::wait_executable(&stale_slip);
 
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_xtask"));
         cmd.args(["transform", "--no-clang"])

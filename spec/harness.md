@@ -383,6 +383,17 @@ invariants of §9);
 *release candidate* adds full corpora, oracles and performance budgets, and
 is specified with M5.
 
+### Known gate flakes
+
+Record a gate flake here on the day it appears in a gate log. Remove its
+entry after a fix with a permanent regression test has merged.
+
+| Test binary and case | Failure class | Work package |
+|---|---|---|
+| `slip_exec` `pool::s6_pressure_requeues_newest` | Observer exceeds its timeout under exec-readiness pressure | WP-273 |
+| `xtask` `test_runner::wp206_scheduler_respects_max_concurrency_and_jobserver_tokens` | Scheduler fails to return a jobserver token | [WP-263](../docs/wp/WP-263.md) |
+| `xtask` `census::s9_5_clean_and_reuse_rule` | A concurrent fork retains a writable descriptor to the executable fixture (`ETXTBSY`) | [WP-280](../docs/wp/WP-280.md) |
+
 ## 3. Lints
 
 `cargo xtask lint` runs all of these over the repository root (`cargo

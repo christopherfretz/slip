@@ -21,13 +21,9 @@ use xtask::test_runner::{
 };
 
 fn script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
-    // `common::wait_executable` invokes the script with `--probe` to avoid
-    // `ETXTBSY` races; every test script handles `--probe` first.
     let full = format!("#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n{body}");
-    f.write(rel, &full);
     let path = f.path(rel);
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&path);
+    common::write_executable(&path, full).unwrap();
     path
 }
 
@@ -1208,9 +1204,8 @@ fn wp206_spawn_failures_fail_and_are_named() {
     let noexec = f.path("bin/noexec");
     std::fs::set_permissions(&noexec, std::fs::Permissions::from_mode(0o644)).unwrap();
     let busy = f.path("bin/busy");
-    let mut writer = std::fs::File::create(&busy).unwrap();
-    writer.write_all(b"#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(&busy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::write_executable(&busy, "#!/bin/sh\nexit 0\n").unwrap();
+    let writer = OpenOptions::new().write(true).open(&busy).unwrap();
 
     let mut out = Vec::new();
     let mut opts = RunOptions::new(3, None);
