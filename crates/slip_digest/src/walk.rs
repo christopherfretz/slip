@@ -732,10 +732,15 @@ mod metered {
     /// module, and `cargo xtask lint` (`metered`) refuses such an impl or method.
     /// [`WorkStack::into_vec`] ends the metering: it is for a list whose walk is
     /// over (the numbering's final tables).
-    #[derive(Debug)]
     pub(crate) struct WorkStack<T> {
         buf: Vec<T>,
         visits: std::cell::Cell<u64>,
+    }
+
+    impl<T> std::fmt::Debug for WorkStack<T> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("WorkStack").field("len", &self.len()).finish_non_exhaustive()
+        }
     }
 
     impl<T> Default for WorkStack<T> {
@@ -757,7 +762,7 @@ mod metered {
 
         #[inline]
         pub(crate) fn new(first: T) -> Self {
-            Self { buf: vec![first], visits: std::cell::Cell::new(0) }
+            Self { buf: Vec::from([first]), visits: std::cell::Cell::new(0) }
         }
 
         #[inline]

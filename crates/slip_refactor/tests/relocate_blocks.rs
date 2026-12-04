@@ -8,8 +8,8 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 
 use common::migrate_driver::{
-    CaseResult, cases_assigned_to_merged, cases_for_package, migrate_fixtures_dir, parse_index,
-    run_case, run_case_burning, run_inline_case,
+    BurnTicks, CaseResult, cases_assigned_to_merged, cases_for_package, migrate_fixtures_dir,
+    parse_index, run_case, run_case_burning, run_inline_case,
 };
 use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
@@ -973,41 +973,45 @@ fn driver_runs_assigned_cases() {
     }
 }
 
-/// WP-235 FR2 MF-1 & WP-265 SF-2 (re-check b's `zz_review-235b_thread` and
-/// re-check c's `zz_review-235c_z6` probes, inverted): the driver's CPU
-/// backstop sees both the pre-callback work (parse + `before_collect`) and the
-/// callback work (digest, extract, plan) on Kiln's `kiln-front-end` thread.
-/// Kiln's `run_front_end` runs the parse, `before_collect`, and the callback on
-/// its own thread, which exits before the worker reads its ticks; a backstop
-/// summing only the coordinator and workers misses all of it, and a callback-
-/// start-to-end delta (Z6) misses `PRE`. Here every parse burns `PRE` ticks in
-/// `before_collect` and `BURN` ticks in the callback, so the driver's total is
-/// at least `(PRE + BURN) * parse_runs`, by construction and whatever the
-/// host's load (CPU time, not wall clock).
+/// WP-235 FR2 MF-1 & WP-265 SF-2 / N-3 (re-check b's `zz_review-235b_thread`
+/// and re-check c's `zz_review-235c_z6` probes, inverted, plus coordinator and
+/// worker-thread burns): the driver's CPU backstop sums the coordinator, each
+/// spawned worker thread, and both pre-callback and callback work on Kiln's
+/// `kiln-front-end` thread. Dropping any one term (Z6 pre-callback, Z6-start
+/// callback, Z7 coordinator, Z8 worker) falls below
+/// `COORD + (WORKER + PRE + BURN) * parse_runs`.
 #[test]
 fn driver_cpu_backstop_counts_the_front_end_thread() {
+    const COORD: u64 = 40;
+    const WORKER: u64 = 30;
     const PRE: u64 = 50;
     const BURN: u64 = 25;
-    let res =
-        run_case_burning(&migrate_fixtures_dir().join("move-block-renamed"), PRE, BURN).unwrap();
+    let res = run_case_burning(
+        &migrate_fixtures_dir().join("move-block-renamed"),
+        BurnTicks { coord: COORD, worker: WORKER, pre_cb: PRE, cb: BURN },
+    )
+    .unwrap();
     assert!(res.parse_runs >= 2, "round 0 and round 1 both parse: {}", res.parse_runs);
     let ticks = res.thread_cpu_ticks.expect("/proc/thread-self/stat is readable");
+    let min = COORD + (WORKER + PRE + BURN) * res.parse_runs;
     assert!(
-        ticks >= (PRE + BURN) * res.parse_runs,
-        "thread_cpu_ticks {ticks} misses the CPU burnt on the front-end thread \
-         (({PRE} pre + {BURN} callback) ticks x {} parses)",
+        ticks >= min,
+        "thread_cpu_ticks {ticks} < {min} ({COORD} coord + ({WORKER} worker + {PRE} pre + {BURN} cb) x {} parses)",
         res.parse_runs
     );
 }
 
-/// WP-265 SF-2 Class 2 variant probe (pre-callback burn only, `BURN = 0`):
+/// WP-265 SF-2 Class 2 variant probe (pre-callback burn only):
 /// verifies that CPU spent on `kiln-front-end` before the callback begins is
-/// counted even when the callback itself burns nothing extra (kills Z6 even
-/// without callback burn).
+/// counted even when all other burns are zero (kills Z6).
 #[test]
 fn driver_cpu_backstop_counts_pre_callback_only() {
     const PRE: u64 = 50;
-    let res = run_case_burning(&migrate_fixtures_dir().join("move-block-renamed"), PRE, 0).unwrap();
+    let res = run_case_burning(
+        &migrate_fixtures_dir().join("move-block-renamed"),
+        BurnTicks { pre_cb: PRE, ..BurnTicks::default() },
+    )
+    .unwrap();
     assert!(res.parse_runs >= 2, "round 0 and round 1 both parse: {}", res.parse_runs);
     let ticks = res.thread_cpu_ticks.expect("/proc/thread-self/stat is readable");
     assert!(
@@ -1018,21 +1022,57 @@ fn driver_cpu_backstop_counts_pre_callback_only() {
     );
 }
 
-/// WP-265 SF-2 Class 2 variant probe (callback burn only, `PRE = 0`):
+/// WP-265 SF-2 Class 2 variant probe (callback burn only):
 /// verifies that CPU spent inside the callback is counted even with zero
-/// pre-callback burn (kills a regression that snapshots `thread_cpu_ticks` at
-/// callback entry instead of callback exit).
+/// pre-callback burn (kills Z6-start).
 #[test]
 fn driver_cpu_backstop_counts_callback_only() {
     const BURN: u64 = 25;
-    let res =
-        run_case_burning(&migrate_fixtures_dir().join("move-block-renamed"), 0, BURN).unwrap();
+    let res = run_case_burning(
+        &migrate_fixtures_dir().join("move-block-renamed"),
+        BurnTicks { cb: BURN, ..BurnTicks::default() },
+    )
+    .unwrap();
     assert!(res.parse_runs >= 2, "round 0 and round 1 both parse: {}", res.parse_runs);
     let ticks = res.thread_cpu_ticks.expect("/proc/thread-self/stat is readable");
     assert!(
         ticks >= BURN * res.parse_runs,
         "thread_cpu_ticks {ticks} misses callback CPU burnt on the front-end thread \
          ({BURN} ticks x {} parses)",
+        res.parse_runs
+    );
+}
+
+/// WP-265 N-3 Class 2 variant probe (coordinator burn only):
+/// verifies that CPU spent on the coordinator thread is counted (kills Z7).
+#[test]
+fn driver_cpu_backstop_counts_coordinator_only() {
+    const COORD: u64 = 40;
+    let res = run_case_burning(
+        &migrate_fixtures_dir().join("move-block-renamed"),
+        BurnTicks { coord: COORD, ..BurnTicks::default() },
+    )
+    .unwrap();
+    assert!(res.parse_runs >= 2, "round 0 and round 1 both parse: {}", res.parse_runs);
+    let ticks = res.thread_cpu_ticks.expect("/proc/thread-self/stat is readable");
+    assert!(ticks >= COORD, "thread_cpu_ticks {ticks} misses coordinator CPU ({COORD} ticks)");
+}
+
+/// WP-265 N-3 Class 2 variant probe (worker-thread burn only):
+/// verifies that CPU spent on each spawned worker thread is counted (kills Z8).
+#[test]
+fn driver_cpu_backstop_counts_worker_only() {
+    const WORKER: u64 = 30;
+    let res = run_case_burning(
+        &migrate_fixtures_dir().join("move-block-renamed"),
+        BurnTicks { worker: WORKER, ..BurnTicks::default() },
+    )
+    .unwrap();
+    assert!(res.parse_runs >= 2, "round 0 and round 1 both parse: {}", res.parse_runs);
+    let ticks = res.thread_cpu_ticks.expect("/proc/thread-self/stat is readable");
+    assert!(
+        ticks >= WORKER * res.parse_runs,
+        "thread_cpu_ticks {ticks} misses spawned worker-thread CPU ({WORKER} ticks x {} parses)",
         res.parse_runs
     );
 }

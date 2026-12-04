@@ -28,11 +28,14 @@ pub const BASE: &[(&str, &str)] = &[
          kiln_ast.workspace = true\n",
     ),
     ("crates/slip_kiln/src/lib.rs", "//! Adapter.\n\n#![forbid(unsafe_code)]\n"),
+    ("crates/slip_kiln/src/inclusions.rs", "// stub\n"),
     (
         "crates/slip_digest/Cargo.toml",
         "[package]\nname = \"slip_digest\"\n\n[dependencies]\nslip_kiln = { workspace = true }\n",
     ),
     ("crates/slip_digest/src/lib.rs", "#![forbid(unsafe_code)]\n"),
+    ("crates/slip_digest/src/units.rs", "// stub\n"),
+    ("crates/slip_digest/src/walk.rs", "// stub\n"),
     (
         "crates/slip_model/Cargo.toml",
         "[package]\nname = \"slip_model\"\n\n[dependencies]\n\n[dev-dependencies]\n",

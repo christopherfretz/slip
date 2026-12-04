@@ -373,8 +373,8 @@ mod metered {
     use std::ops::Index;
 
     use crate::kiln::pp::{
-        CondIx, Conditional, DefIx, Definition, ImageUnit, IncContext, Inclusion, PpRecord, Read,
-        ReadOwner, SkippedInclusion, StackEvent, Undef,
+        CondIx, Conditional, DefIx, Definition, ImageUnit, IncContext, Inclusion, PpRecord,
+        PpRecordScope, Read, ReadOwner, RecordFlags, SkippedInclusion, StackEvent, Undef,
     };
     use crate::kiln::source::{Loc, SourceManager};
 
@@ -489,6 +489,18 @@ mod metered {
         }
 
         #[inline]
+        pub(super) fn gaps(&self) -> RecordFlags {
+            self.bump(1);
+            self.inner.gaps()
+        }
+
+        #[inline]
+        pub(super) fn scope(&self) -> PpRecordScope {
+            self.bump(1);
+            self.inner.scope()
+        }
+
+        #[inline]
         pub(super) fn incs(&self) -> MeteredSlice<'a, Inclusion> {
             self.slice(self.inner.incs())
         }
@@ -587,17 +599,17 @@ impl Inclusions {
         main_file: Option<FileId>,
     ) -> (Inclusions, u64) {
         let steps = Cell::new(0u64);
-        let mrec = MeteredRecord::new(record, &steps);
-        let mut rows = inclusion_rows(&mrec);
+        let record = MeteredRecord::new(record, &steps);
+        let mut rows = inclusion_rows(&record);
 
-        let (names, name_strs) = read_names(&mrec, interner);
-        let def_origin = collect_def_origins(&mrec, sm, main_file, &rows, &names);
+        let (names, name_strs) = read_names(&record, interner);
+        let def_origin = collect_def_origins(&record, sm, main_file, &rows, &names);
 
         let (main_skipped_conds, imported_skipped_conds, unplaced_skipped_inc) =
-            skipped_conds(&mrec, sm, &mut rows, &def_origin);
+            skipped_conds(&record, sm, &mut rows, &def_origin);
 
         let tracked = Tracked { names: &names, name_strs, state: state_builtins(interner) };
-        let stream = build_stream(&mrec, sm, main_file, &rows, tracked, &def_origin);
+        let stream = build_stream(&record, sm, main_file, &rows, tracked, &def_origin);
         // WP-180's `macro_walk` needs macro definitions, `#undef`s, push/pop
         // events, and condition reads, which `PpRecordScope::Structure` omits
         // (Kiln #976 / WP-3729): fail closed (`incomplete`) if a record was
@@ -612,7 +624,7 @@ impl Inclusions {
             rows,
             incomplete,
             stream,
-            cond_lines: crate::ranges::CondLines::of_record(record, sm),
+            cond_lines: crate::ranges::CondLines::of_conds(record.conds(), sm),
         };
         (inc, steps.get())
     }

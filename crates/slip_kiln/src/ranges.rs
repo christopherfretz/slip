@@ -63,8 +63,18 @@ impl CondLines {
     /// The conditional directive lines of `record`, whose locations are
     /// `sm`'s.
     pub fn of_record(record: &PpRecord, sm: &SourceManager) -> CondLines {
+        Self::of_conds(record.conds(), sm)
+    }
+
+    /// The conditional directive lines of a conditional iterator (used by
+    /// `Inclusions::from_record_counted` so conditional walks stay metered;
+    /// WP-265 WA-1).
+    pub(crate) fn of_conds<'a>(
+        conds: impl IntoIterator<Item = &'a crate::kiln::pp::Conditional>,
+        sm: &SourceManager,
+    ) -> CondLines {
         let mut by_file: HashMap<FileId, Vec<(u32, u32)>> = HashMap::new();
-        for c in record.conds() {
+        for c in conds {
             let d = c.directive();
             let (Some((file, lo)), Some((end_file, hi))) = (sm.offset_of(d.lo), sm.offset_of(d.hi))
             else {
