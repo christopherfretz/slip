@@ -376,16 +376,19 @@ with the `kiln` submodule, runs the setup action
 with rustfmt and clippy, lld-19 through `RUSTFLAGS`) and one slice of the
 gate through `.github/scripts/gate-slice.sh`, which keeps the gate's log,
 a record (exit status, the job's and each step's wall time, the
-container's peak memory) and `slip-ci-times.json` as a 30-day artifact,
+container's peak memory and out-of-memory kills, the largest process's
+peak resident set) and `slip-ci-times.json` as a 30-day artifact,
 and fails the job on a `ci: note: not in the gate environment` line. The
 jobs: `lint` (preflight, lint, fmt, clippy), `test` (preflight, test),
 `kiln K/N` (preflight, `kiln --shard K/N`, N the length of the matrix
-list), `tail` (preflight, transform, clang-lint, release), and `check`,
+list), `transform` (preflight, transform), `clang-lint, release`
+(preflight, clang-lint, release), and `check`,
 which needs every other job, runs `if: always()` and fails unless every
 needed job's result is `success`, so a failed, cancelled or skipped job
 fails it. Together the jobs run every step once. They run in Debian 13
 (`buildpack-deps:trixie-scm`) on `ubuntu-24.04-arm`, the development
-host's system, with `CARGO_BUILD_JOBS=4`, `RUST_TEST_THREADS=4` and a
+host's system, with `CARGO_BUILD_JOBS=4`, `RUST_TEST_THREADS=4`, the
+host's `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=0`, and a
 14 GB container memory limit. No build cache: Slip's only registry
 dependencies are a few small crates, Kiln is a path dependency inside the
 workspace (which `Swatinem/rust-cache` never caches), and restoring

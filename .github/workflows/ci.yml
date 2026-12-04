@@ -28,6 +28,10 @@ env:
   CARGO_BUILD_JOBS: "4"
   RUST_TEST_THREADS: "4"
   CARGO_TERM_COLOR: never
+  # The development host's build settings (scripts/env.sh): no debug info
+  # and no incremental state, which a fresh runner never reuses.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
   lint:
     name: lint
@@ -84,8 +88,8 @@ jobs:
           path: .build/ci-out/
           retention-days: 30
           if-no-files-found: warn
-  tail:
-    name: transform, clang-lint, release
+  transform:
+    name: transform
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     container: *container
@@ -93,17 +97,28 @@ jobs:
       - uses: actions/checkout@v4
         with: { submodules: true }
       - uses: ./.github/actions/slip-ci
-      - run: >-
-          .github/scripts/gate-slice.sh tail --step preflight --step transform
-          --step clang-lint --step release
+      - run: .github/scripts/gate-slice.sh transform --step preflight --step transform
       - if: ${{ always() }}
         uses: actions/upload-artifact@v4
-        with: { name: gate-tail, path: .build/ci-out/, retention-days: 30, if-no-files-found: warn }
+        with: { name: gate-transform, path: .build/ci-out/, retention-days: 30, if-no-files-found: warn }
+  release:
+    name: clang-lint, release
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    container: *container
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - uses: ./.github/actions/slip-ci
+      - run: .github/scripts/gate-slice.sh release --step preflight --step clang-lint --step release
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with: { name: gate-release, path: .build/ci-out/, retention-days: 30, if-no-files-found: warn }
   # Fan-in: passes only if every needed job succeeded. `always()` so a
   # failed, cancelled or skipped job makes this job FAIL (a skipped
   # required check would otherwise count as passing).
   check:
-    needs: [lint, test, kiln, tail]
+    needs: [lint, test, kiln, transform, release]
     if: always()
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5

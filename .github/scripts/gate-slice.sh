@@ -11,7 +11,9 @@
 #                     wall time, each step's wall time (from the gate's
 #                     `<step>: ok (<s>s...)` lines; null for a step that
 #                     failed), and the peak memory: the container cgroup's
-#                     memory.peak and /usr/bin/time's largest process;
+#                     memory.peak (page cache included, so it reaches the
+#                     container's limit on a long job), its oom_kill count
+#                     and /usr/bin/time's largest process;
 #   slip-ci-times.json  the test runner's per-binary seconds, when written.
 # The exit status is the gate's. A `ci: note: not in the gate environment`
 # line (a SLIP_* or KILN_* variable the workflow leaked) fails the job.
@@ -27,12 +29,13 @@ status="${PIPESTATUS[0]}"
 set -e
 end="$(date +%s.%N)"
 peak="$(cat /sys/fs/cgroup/memory.peak 2>/dev/null || true)"
+ooms="$(awk '$1 == "oom_kill" { print $2 }' /sys/fs/cgroup/memory.events 2>/dev/null || true)"
 if [ -f target/slip-ci-times.json ]; then
   cp target/slip-ci-times.json "$out/"
 fi
-python3 -I - "$job" "$status" "$start" "$end" "${peak:-}" "$out" "$@" <<'PY'
+python3 -I - "$job" "$status" "$start" "$end" "${peak:-}" "${ooms:-}" "$out" "$@" <<'PY'
 import json, re, sys
-job, status, start, end, peak, out, *args = sys.argv[1:]
+job, status, start, end, peak, ooms, out, *args = sys.argv[1:]
 steps = {}
 for line in open(f"{out}/gate.log", encoding="utf-8", errors="replace"):
     m = re.match(r"^([a-z-]+): ok \(([0-9.]+)s", line)
@@ -56,6 +59,7 @@ record = {
     "wall_seconds": round(float(end) - float(start), 1),
     "steps": steps,
     "cgroup_memory_peak_bytes": int(peak) if peak.isdigit() else None,
+    "cgroup_oom_kills": int(ooms) if ooms.isdigit() else None,
     "max_process_rss_kb": max_rss_kb,
 }
 with open(f"{out}/record.json", "w", encoding="utf-8") as f:

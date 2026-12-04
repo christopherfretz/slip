@@ -243,10 +243,14 @@ pub fn partition(items: &[Item], table: &CostTable, step: &str, n: usize) -> Vec
 /// and the list must be libtest's, or this fails closed.
 pub fn parse_libtest_list(text: &str) -> Result<Vec<String>, String> {
     let mut names = Vec::new();
+    let (mut tests, mut benches) = (0, 0);
     let mut summary = None;
     for line in text.lines() {
-        if let Some(name) = line.strip_suffix(": test").or_else(|| line.strip_suffix(": benchmark"))
-        {
+        let (name, bench) = match (line.strip_suffix(": test"), line.strip_suffix(": benchmark")) {
+            (Some(name), _) => (Some(name), false),
+            (None, name) => (name, true),
+        };
+        if let Some(name) = name {
             if summary.is_some() {
                 return Err(format!("a test after the summary line: `{line}`"));
             }
@@ -254,6 +258,11 @@ pub fn parse_libtest_list(text: &str) -> Result<Vec<String>, String> {
                 return Err(format!("not a test name: `{line}`"));
             }
             names.push(name.to_owned());
+            if bench {
+                benches += 1;
+            } else {
+                tests += 1;
+            }
         } else if let Some((t, b)) = line.split_once(", ")
             && let (Some(t), Some(b)) = (
                 t.strip_suffix(" tests").or_else(|| t.strip_suffix(" test")),
@@ -261,7 +270,7 @@ pub fn parse_libtest_list(text: &str) -> Result<Vec<String>, String> {
             )
             && let (Ok(t), Ok(b)) = (t.parse::<usize>(), b.parse::<usize>())
         {
-            if summary.replace(t + b).is_some() {
+            if summary.replace((t, b)).is_some() {
                 return Err("two summary lines".into());
             }
         } else if !line.trim().is_empty() {
@@ -270,9 +279,10 @@ pub fn parse_libtest_list(text: &str) -> Result<Vec<String>, String> {
     }
     match summary {
         None => Err("no `<n> tests, <m> benchmarks` summary line".into()),
-        Some(count) if count != names.len() => {
-            Err(format!("the summary counts {count}, the list names {}", names.len()))
-        }
+        Some(count) if count != (tests, benches) => Err(format!(
+            "the summary counts {} tests and {} benchmarks, the list names {tests} and {benches}",
+            count.0, count.1
+        )),
         Some(_) => {
             let unique: BTreeSet<&String> = names.iter().collect();
             if unique.len() != names.len() {

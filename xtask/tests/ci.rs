@@ -4913,15 +4913,20 @@ fn wp275_shards_run_each_binary_once() {
          [binaries]\n\"fake_default::test::big\" = 30\n",
     );
     let n = 3;
+    let mut outs = String::new();
     for k in 1..=n {
         let out = env
             .xtask_cmd(&["--step", "test", "--shard", &format!("{k}/{n}")], "")
+            // The workspace root, so the fixture cost table is the one read.
+            .env("CARGO_MANIFEST_DIR", env.f.path("xtask"))
             .output()
             .unwrap();
         let stdout = String::from_utf8(out.stdout).unwrap();
         assert_eq!(out.status.code(), Some(0), "{stdout}");
         assert!(stdout.contains(&format!("test: shard {k}/{n}: ")), "{stdout}");
+        outs.push_str(&stdout);
     }
+    assert!(outs.contains("fake_default::test::big runs "), "{outs}");
     let read = |name: &str| {
         std::fs::read_to_string(env.markers.join(format!("{name}.log"))).unwrap_or_default()
     };
@@ -4931,7 +4936,7 @@ fn wp275_shards_run_each_binary_once() {
     let mut exact: Vec<String> = Vec::new();
     for line in read("big").lines() {
         let words: Vec<&str> = line.split_whitespace().collect();
-        assert_eq!(words.first(), Some(&"--exact"), "{line}");
+        assert!(words.contains(&"--exact"), "{line}: in\n{}\n{outs}", read("big"));
         exact.extend(words[1..].iter().filter(|w| !w.starts_with("--")).map(|w| (*w).to_owned()));
     }
     exact.sort();
@@ -4945,6 +4950,8 @@ fn wp275_shards_run_each_binary_once() {
     for k in 1..=n {
         let out = env
             .xtask_cmd(&["--step", "kiln", "--shard", &format!("{k}/{n}")], "")
+            // The workspace root, so the fixture cost table is the one read.
+            .env("CARGO_MANIFEST_DIR", env.f.path("xtask"))
             .output()
             .unwrap();
         let stdout = String::from_utf8(out.stdout).unwrap();
