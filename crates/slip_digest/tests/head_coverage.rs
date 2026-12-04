@@ -132,6 +132,12 @@ fn miss_keyed_elsewhere_is_paid() {
 /// miss. Kiln WP-4313 keys the rows to each expansion of the `template
 /// for` body: when it is on the pin this fails, and the five fixtures of
 /// row 108 go back to `differ/` and `rules/inert/` (the row's removal).
+///
+/// It is also, until WP-4313, the one test that drives `build` through
+/// its `None` arm (a miss no unit holds: the TU-keyed miss maps to no
+/// unit), so it kills mutant NU2 (`build` drops no-unit misses; re-check
+/// e, N1). When WP-4313 lands that residual (`sf1-build-call-site`)
+/// reopens.
 #[test]
 fn expansion_stmt_tu_miss_until_kiln_wp4313() {
     let facts = |src: &str| {
@@ -154,7 +160,9 @@ fn expansion_stmt_tu_miss_until_kiln_wp4313() {
     assert_eq!(
         facts(plain),
         (1, 1, 0, true),
-        "(misses, keyed to the TU, rows, <order> pays): Kiln WP-4313 landed? restore ledger row 108's fixtures"
+        "(misses, keyed to the TU, rows, <order> pays): either Kiln WP-4313 landed (restore ledger \
+         row 108's fixtures; residual sf1-build-call-site reopens), or `build` no longer owes a miss \
+         no unit holds to <order> (its `None` arm changed: a wrong answer)"
     );
     let templ = "template <class T> int ex(T t) { int n = 0; template for (auto x : {1, 2}) { n += x; } return n; }\nint i = ex(0);\n";
     assert_eq!(facts(templ), (0, 0, 1, false), "the control: a row, no miss");

@@ -753,6 +753,34 @@ pub const PARTIAL: &[Case<'static>] = &[
         Accepts,
         "template <class T, class = void, class = void> struct PS { static constexpr int v = 0; };\ntemplate <class T> struct PS<T, void_t<typename T::X>, void_t<typename T::X>> { static constexpr int v = 0; };\nint u = PS<n::S>::v;\n",
     ),
+    // Re-check e of WP-231's merge round (SF1): the partial selected
+    // through a plain alias (e14), by alias CTAD (e15, the route WP-231's
+    // deleted guard G1 used to refuse), by plain CTAD (f01) and by
+    // explicit arguments on a CTAD-shaped class (f02).
+    Case::new(
+        "e14_partial_through_alias",
+        "fr1/e14_partial_through_alias.cpp",
+        Accepts,
+        "template <class T, class = void> struct PS { static constexpr int v = 1; };\ntemplate <class T> struct PS<T, void_t<typename T::X>> { static constexpr int v = 2; };\ntemplate <class T> using PA = PS<T>;\nint u = PA<n::S>::v;\n",
+    ),
+    Case::new(
+        "e15_partial_ctad",
+        "fr1/e15_partial_ctad.cpp",
+        Accepts,
+        "template <class T, class = void> struct PG { PG(T) {} };\ntemplate <class T> struct PG<T, void_t<typename T::X>> { PG(T) {} int m; };\ntemplate <class T> using PGA = PG<T>;\nPGA g{n::S{}};\n",
+    ),
+    Case::new(
+        "f01_partial_ctad_direct",
+        "fr1/f01_partial_ctad_direct.cpp",
+        Accepts,
+        "template <class T, class = void> struct PG { PG(T) {} };\ntemplate <class T> struct PG<T, void_t<typename T::X>> { PG(T) {} int m; };\nPG g{n::S{}};\n",
+    ),
+    Case::new(
+        "f02_partial_explicit_args",
+        "fr1/f02_partial_explicit_args.cpp",
+        Accepts,
+        "template <class T, class = void> struct PG { PG(T) {} };\ntemplate <class T> struct PG<T, void_t<typename T::X>> { PG(T) {} int m; };\nPG<n::S> g{n::S{}};\n",
+    ),
 ];
 
 /// Class C1 (§9): one fixture per frame kind of Kiln's `FrameKind`

@@ -98,6 +98,10 @@ c2_member_partial                c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-
 c3_partial_in_fn                 c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
 ps_macro                         c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
 ps_twice                         c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
+e14_partial_through_alias        c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
+e15_partial_ctad                 c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
+f01_partial_ctad_direct          c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
+f02_partial_explicit_args        c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=accepts expected=Accepts
 f_class_instantiation            c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
 f_member_class                   c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
 f_member_function                c++20 A=ok B=ok PROOF-A=ok PROOF-B=PROVED nope-clang=rejects expected=Rejects
