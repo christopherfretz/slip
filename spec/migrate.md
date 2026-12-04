@@ -3450,6 +3450,122 @@ of their order), and so are the across-observer values of the `round`
 counters; every census output carries the `round` counters, zero or not; K1 writes no claim, so `reduce` has nothing of
 them to compare until package K5 designs a wire form (design §2.9).
 
+### 11.4 P0's outcome as a claim, and the ladder (K2, WP-249)
+
+`plan_unit` runs the requalifier after `plan_blocks`
+(`requalify::write_claims`, behind `Judge::Deferred`). The world π is built
+from `plan_blocks`' claims before any requalifier claim is added (§11.2), and
+a unit that breaks H fails the map (RQ-1). The rows are §11.3's; P0 is frozen
+(RQ-3): this section reads each name's outcome at its anchor and the shape of
+the name, nothing else.
+
+- **RQ-5** Only classes D and N are ever edited; a class T row never.
+
+For the anchor of a class D or N name with a claim site:
+
+| P0 outcome | Claim |
+|---|---|
+| `keep`, `none` | `keep` over the claim site |
+| `reroot` | `replace`: the root's own components written as `--to` (rung 1) |
+| `spell`, the name written qualified (an entry link or `::`) | `replace` at rung 1 |
+| `spell`, the name written unqualified | `replace` at rung 3 |
+| `unseen` | `refuse(route_unseen)` |
+| `split` | `refuse(found_split)` |
+| `view_split` | `refuse(view_split)`: no order of the found set picks a view (Kiln §18.12.3) |
+
+Under J0 (design 195-K §2.6) rung 1 writes the view's path from the first
+component the name wrote below a namespace that is not the view's (the leader
+`::` kept if written), and rung 3 writes `::` and the view's whole path. The
+plan is uncertified (`m4.rq.uncertified`); clang 19 and `slip verify` judge the
+applied image. A spelling §11.5 does not admit is `refuse` with §11.5's reason.
+
+Class X (195-Ka §4): an owned name whose P0 is `spell` or `reroot` is
+`refuse(macro_body)` (tier 2), `refuse(rebuilt)` or `refuse(crossing)`, by the
+first component whose token `Sites::name_token` refuses, anchored at the
+outermost invocation when the name came from an expansion, else at the range
+the site check gave; a name in a read-only file is the fold's (`h_ro`).
+Counted `m4.rq.x_refused_p0`. Class T: P0's edit is `refuse(tag_declares)`.
+Classes L, O and A are never edited and take no claim under J0.
+
+**A-applied** (RQ-24, 253r3 §4). A name whose walk trusted a using-shadow
+because its using-declarator's edit would be written is
+`refuse(shadow_declined)` when that declarator's claim is a refusal; a refused
+name that is itself a using-declarator declines in turn, to a fixed point, in
+the same round.
+
+### 11.5 Admissibility and the written identifiers
+
+- **RQ-6** A written identifier comes from Kiln (11.5), as structured pieces covering the whole name.
+
+A `replace` covers the anchor's whole written name (its claim site), as
+pieces: `Literal("::")` where the rung writes it, one `Identifier` (no key)
+and `Literal("::")` per namespace component, and `Spelled { key, text }` for
+the anchor, `key` the key id of Kiln's `written::origin` of the anchor's
+entity (with none, an `Identifier` with no key, counted
+`m4.rq.edits.unkeyed`). A verify obligation is answered by the reference
+ending at the site's end (`spec/verify.md` §10.2).
+
+Until Kiln's KR-5 (the spelling of a view, design 195-K §5), the view's path is
+read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
+`resolve_ns_path` (ledger rows 108 and 109):
+
+- a component through an inline namespace the name did not write is passed
+  over and never written; one it must write is `refuse(inline_view)`;
+- a view through an unnamed namespace is `refuse(unnamed_view)`, never a
+  dropped component (195-K §2.5 R4);
+- a path `resolve_ns_path` does not resolve to the view (counterfactually for
+  a moved view: `--to` and the names below the root) is
+  `refuse(spell_rejected)`;
+- each written component's token must be the file token `Sites::name_token`
+  locates at tier 0.
+
+No byte of the image is read to decide a spelling (no second reader).
+
+### 11.8 Claims, votes and subjects
+
+One claim per claim site: refuse over replace over keep, pins unioned; two
+different `replace`s at one site fail the map. A `keep` at a site the block
+plan already claims adds nothing; a `replace` there fails the map. Every
+`replace` must sit at the claim site of a class D or N row whose P0 proposes
+an edit, else the map fails (fail closed). A refusal names its pins as its
+subjects.
+
+### 11.9 Reasons and pins
+
+Reasons 40 to 47 (`spec/edits.md` §4.2): `route_unseen`, `found_split`,
+`view_split`, `tag_declares`, `spell_rejected`, `inline_view`,
+`unnamed_view`, `shadow_declined`.
+
+- **RQ-11** A refusal pins by 11.9 in order; `pin none` is reported with the verdict.
+
+Pins are movers only (a unit inside the root, π not `Out`, the basis does not
+keep), in this order until non-empty: (1) the unit holding the name and the
+units of its found declarations (for a name rooted by its spelling in a macro
+body, the found units only, 195-Ka §4; for `shadow_dead` and
+`step_disagree`, the units of every declaration on the routes read, and the
+holder, 253r2 §2.6); (2) the `post` side of a `Changed` verdict (K3; none
+under J0); (3) every mover of the unit declaring a name the written name looked
+up (Kiln's `lookup_names` of each component, from the anchor to the leader;
+name equality, no lookup); (4) `pin none`, counted `m4.rq.pin_none`.
+
+### 11.10 Floor and placement
+
+The requalifier writes no insertion: every `replace` is at a written name in
+place, so nothing asks `placement_admissible`. The floor check (design
+195-K §2.7, C-B) lands with the judge (K3).
+
+### 11.11 Counters (K2)
+
+| Counter | Definition |
+|---|---|
+| `m4.rq.keep` | `keep` claims written (always present) |
+| `m4.rq.edits.rung1`, `m4.rq.edits.rung3` | `replace` claims by rung (always present) |
+| `m4.rq.edits.unkeyed` | `replace` claims whose anchor piece carries no key |
+| `m4.rq.refused.<reason>` | Requalifier refusals by reason |
+| `m4.rq.x_refused_p0` | Class X refusals of a P0 edit (195-Ka §4) |
+| `m4.rq.pin_none` | Refusals with no pin (always present; 0 on the suite) |
+| `m4.rq.uncertified` | 1 under `Judge::Deferred` |
+
 ## Tests
 
 - `crates/slip_model/tests/migrate.rs` — reader guards and round trips for

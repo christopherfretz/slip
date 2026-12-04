@@ -21,7 +21,8 @@
 //! Every refusal pins by §11.9 in order (RQ-11): the units of the holder and of
 //! the found declarations (or, for `shadow_dead` and `step_disagree`, of every
 //! declaration on the routes read; for a rooted X name, the found units only),
-//! then the movers declaring the anchor's name, then `pin none`, counted.
+//! then the movers declaring a name the written name looked up, then `pin
+//! none`, counted.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -41,7 +42,7 @@ use slip_model::{Digest, FileRef};
 
 use super::propose::{self, Decision, Judge};
 use super::rows::{Cause, Classifier, Proposal, Row, RowClass, RowsOut};
-use super::spell::{self, Ask, Rung};
+use super::spell::{self, Ask};
 use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, rows_error};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
@@ -57,11 +58,12 @@ struct At {
     macro_site: Option<MacroSite>,
 }
 
-/// The units a refusal pins first (§11.9 (1)), and the name its step (3) reads.
+/// The units a refusal pins first (§11.9 (1)), and the names its step (3)
+/// reads.
 #[derive(Clone, Debug, Default)]
 struct Pins {
     units: Vec<DeclId>,
-    name: Option<Symbol>,
+    names: Vec<Symbol>,
 }
 
 /// One claim before it is written.
@@ -144,7 +146,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     decline: &dyn Fn(WrittenRefId) -> bool,
 ) -> Result<(), String> {
     let ast = unit.ast();
-    let sm = unit.sm();
     // π from `plan_blocks`' claims, before any claim of ours is added (§11.2).
     let mut world = World::build(unit, rule, ownership, builder)?;
     let mut file_cache = FileCache::new(ownership, subject_path);
@@ -219,7 +220,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 if let Some(hd) = r.enclosing {
                                     units.push(namespace_scope_unit(ast, keys, hd));
                                 }
-                                Pins { units, name: anchor_name(ast, row.id) }
+                                Pins { units, names: row_names(ast, row.id) }
                             }
                             _ => holder_and_found(&classifier, ast, keys, row, false),
                         };
@@ -386,9 +387,7 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
     match (&mut prev.stance, c.stance) {
         (Stance::Refuse { pins: a, .. }, Stance::Refuse { pins: b, .. }) => {
             a.units.extend(b.units);
-            if a.name.is_none() {
-                a.name = b.name;
-            }
+            a.names.extend(b.names);
             prev.x_arm |= c.x_arm;
         }
         (Stance::Replace { pieces: a, .. }, Stance::Replace { pieces: b, .. }) => {
@@ -429,7 +428,32 @@ fn qualifier_sets(classifier: &Classifier<'_, '_>, ast: &Ast, anchor: WrittenRef
     out
 }
 
-/// The anchor's name, for §11.9 (3).
+/// The names a written name looked up, for §11.9 (3): Kiln's looked-up names
+/// (`lookup_names`, §18.16) of every component from the anchor to the leader;
+/// for a component with none recorded, the name of its recorded declaration.
+fn row_names(ast: &Ast, anchor: WrittenRefId) -> Vec<Symbol> {
+    let wr = &ast.written_refs;
+    let mut out = Vec::new();
+    let mut cur = anchor;
+    for _ in 0..MAX_NS_DEPTH {
+        let looked: Vec<Symbol> =
+            wr.lookup_names(cur).iter().filter_map(|n| n.as_ident()).collect();
+        if looked.is_empty() {
+            out.extend(anchor_name(ast, cur));
+        } else {
+            out.extend(looked);
+        }
+        match wr.get(cur).qualifier.link() {
+            QualLink::Entry(q) => cur = q,
+            QualLink::None | QualLink::Global | QualLink::Specifier => break,
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// A component's recorded declaration's name.
 fn anchor_name(ast: &Ast, anchor: WrittenRefId) -> Option<Symbol> {
     let r = ast.written_refs.get(anchor);
     r.found.or(r.entity).and_then(|d| ast.decls.get(d).name().as_ident())
@@ -454,7 +478,7 @@ fn holder_and_found(
     if !rooted && let Some(h) = r.enclosing {
         units.push(namespace_scope_unit(ast, keys, h));
     }
-    Pins { units, name: anchor_name(ast, row.id) }
+    Pins { units, names: row_names(ast, row.id) }
 }
 
 /// The pin set of a refusal (§11.9, RQ-11): the movers among the units of (1);
@@ -475,7 +499,9 @@ fn resolve_pins<L: BasisPartLoader>(
     if !first.is_empty() {
         return Ok(first);
     }
-    let Some(name) = pins.name else { return Ok(Vec::new()) };
+    if pins.names.is_empty() {
+        return Ok(Vec::new());
+    }
     let index = movers_by_name.get_or_insert_with(|| {
         let mut m: HashMap<Symbol, Vec<DeclId>> = HashMap::new();
         for d in ast.decls.ids() {
@@ -489,10 +515,13 @@ fn resolve_pins<L: BasisPartLoader>(
         }
         m
     });
-    let named: Vec<DeclId> = index
-        .get(&name)
-        .map(|ds| ds.iter().map(|&d| namespace_scope_unit(ast, keys, d)).collect())
-        .unwrap_or_default();
+    let named: Vec<DeclId> = pins
+        .names
+        .iter()
+        .filter_map(|n| index.get(n))
+        .flatten()
+        .map(|&d| namespace_scope_unit(ast, keys, d))
+        .collect();
     movers(unit, world, keys, basis, file_cache, named.into_iter())
 }
 
@@ -683,29 +712,40 @@ fn a_applied(
     }
     let mut index: HashMap<WrittenRefId, usize> =
         claims.iter().enumerate().map(|(i, c)| (c.anchor, i)).collect();
-    let mut declined: HashSet<DeclId> = HashSet::new();
+    // The declined using-declarations, each with its declarator's pins (what
+    // cures the declarator cures the names through its shadows).
+    let mut declined: HashMap<DeclId, Pins> = HashMap::new();
     for (anchor, &u) in &declarator_of {
-        if index.get(anchor).is_some_and(|&i| matches!(claims[i].stance, Stance::Refuse { .. })) {
-            declined.insert(u);
+        if let Some(&i) = index.get(anchor)
+            && let Stance::Refuse { pins, .. } = &claims[i].stance
+        {
+            let e = declined.entry(u).or_default();
+            e.units.extend(pins.units.iter().copied());
+            e.names.extend(pins.names.iter().copied());
         }
     }
     let mut changed = !declined.is_empty();
     while changed {
         changed = false;
         for row in rows {
-            if row.through.is_empty() || !row.through.iter().any(|u| declined.contains(u)) {
+            if row.through.is_empty() || !row.through.iter().any(|u| declined.contains_key(u)) {
                 continue;
             }
             if index.get(&row.id).is_some_and(|&i| matches!(claims[i].stance, Stance::Refuse { .. }))
             {
                 continue;
             }
-            // Pins: the units of the declined using-declarations, the holder and
-            // the found declarations.
+            // Pins: the units of the declined using-declarations and their
+            // declarators' pins, the holder and the found declarations.
             let mut pins = holder_and_found(classifier, ast, keys, row, false);
-            for &u in row.through.iter().filter(|u| declined.contains(u)) {
-                pins.units.insert(0, namespace_scope_unit(ast, keys, u));
+            for u in row.through.iter() {
+                if let Some(dp) = declined.get(u) {
+                    pins.units.insert(0, namespace_scope_unit(ast, keys, *u));
+                    pins.units.extend(dp.units.iter().copied());
+                    pins.names.extend(dp.names.iter().copied());
+                }
             }
+            let own = pins.clone();
             let stance = Stance::Refuse { reason: Reason::ShadowDeclined, pins };
             match index.get(&row.id) {
                 Some(&i) => claims[i].stance = stance,
@@ -729,8 +769,9 @@ fn a_applied(
                 }
             }
             if let Some(&u) = declarator_of.get(&row.id)
-                && declined.insert(u)
+                && !declined.contains_key(&u)
             {
+                declined.insert(u, own);
                 changed = true;
             }
         }

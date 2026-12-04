@@ -817,6 +817,10 @@ fn check_compiles(tag: &str, done: &Done, obs: &[(&str, &[&str])]) -> Vec<String
 struct EngineRun {
     /// `zz_engine` under the fixture's root (its pre image is `zz_epre`).
     dir: PathBuf,
+    /// The edit set was accepted (else `dir` holds the pre image).
+    accepted: bool,
+    /// The set's refusals, `<reason> <rel>+<lo>..<hi>`.
+    refusals: Vec<String>,
     /// Every observer's main compiles.
     clang_ok: bool,
     /// `Some(true)` when `slip verify` accepts the image (verify target only).
@@ -904,13 +908,13 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         rq("m4.rq.keep"),
         rq("m4.rq.pin_none")
     );
+    let mut refusals = img.refusals.clone();
+    for w in &mut refusals {
+        *w = w.replace(&format!("{root_s}/"), "");
+    }
     if img.state != slip_model::editset::SetState::Accepted {
-        let mut why = img.refusals.clone();
-        for w in &mut why {
-            *w = w.replace(&format!("{root_s}/"), "");
-        }
-        oracle_record(tag, &format!("{label}refused [{}] {counts}", why.join("; ")));
-        return None;
+        oracle_record(tag, &format!("{label}refused [{}] {counts}", refusals.join("; ")));
+        return Some(EngineRun { dir, accepted: false, refusals, clang_ok: false, verified: None });
     }
     let cc = compiler();
     let mut clang_ok = true;
@@ -959,7 +963,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         !(verified == Some(true) && !clang_ok),
         "{tag}: verify accepts an engine image clang rejects (WP-249 item 6):\n{diags}"
     );
-    Some(EngineRun { dir, clang_ok, verified })
+    Some(EngineRun { dir, accepted: true, refusals, clang_ok, verified })
 }
 
 /// The exit statuses of the pre, the marks' and the engine's images of a case with a
@@ -12059,4 +12063,406 @@ fn own_g_rebuilt_root_kitchen_sink_verify() {
     let r = run("own_g_sf1_sink", &files, &one("a.cpp"), "");
     assert!(r.stays("legacy::kf()"), "{}", r.summary());
     assert!(!r.stays("legacy::mv()"), "{}", r.summary());
+}
+
+// ---------------------------------------------------------------------------
+// WP-249 (195-K K2): the requalifier's claims, judged by clang and verify (J0).
+// Each case converges by the fold and is planned by the engine (`engine_oracle`);
+// these read the engine's image.
+
+/// The engine's run of a converged case.
+fn engine(done: &Done) -> &EngineRun {
+    done.engine.as_ref().unwrap_or_else(|| panic!("the engine did not run:\n{}", done.summary()))
+}
+
+/// The engine's image of `rel`.
+fn engine_text(done: &Done, rel: &str) -> String {
+    std::fs::read_to_string(engine(done).dir.join(rel)).unwrap()
+}
+
+/// Links `mains` of the image in `dir` and runs it: its exit status, or `None` when it
+/// does not compile.
+fn exit_of(dir: &Path, mains: &[&str]) -> Option<i32> {
+    let exe = dir.join("zz_rq.out");
+    let o = std::process::Command::new(compiler())
+        .args(["-std=c++20", "-Wno-everything"])
+        .arg(format!("-I{}", dir.display()))
+        .arg(format!("-I{}/dep", dir.display()))
+        .args(mains.iter().map(|m| dir.join(m)))
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("run clang++");
+    if !o.status.success() {
+        return None;
+    }
+    std::process::Command::new(&exe).status().ok().and_then(|s| s.code())
+}
+
+/// A K2 case of one or more observers (no extra words), converged with no policy.
+fn rq_case(tag: &str, files: &[(&str, &str)], mains: &[&str]) -> Done {
+    let obs: Vec<(&str, &[&str])> = mains.iter().map(|m| (*m, &[][..])).collect();
+    converge(tag, files, &obs, "")
+}
+
+/// The engine image of `done` exits as its pre image does.
+fn rq_same_exit(tag: &str, done: &Done, mains: &[&str]) -> Option<i32> {
+    let e = engine(done);
+    let root = done.fx.tree.root();
+    let pre = exit_of(&root.join("zz_epre"), mains);
+    let post = exit_of(&e.dir, mains);
+    assert!(pre.is_some(), "{tag}: the pre image does not build");
+    assert_eq!(
+        post,
+        pre,
+        "{tag}: the engine image exits {post:?}, the pre image {pre:?}:\n{}\n{}",
+        e.refusals.join("\n"),
+        done.fx.sources.iter().map(|(r, _, _)| format!("--- {r}\n{}", engine_text(done, r))).collect::<String>()
+    );
+    post
+}
+
+/// 195-K c1 (F1 of WP-234's review): a C function a dependency declares in the old root,
+/// called unqualified from moved code, where a global C++ overload would win once the
+/// call sits in `acme`. P0 proposes `Spell` (the found declaration stays): rung 3
+/// writes `::legacy::cf` (`c1_post_requal.cpp`); a kept row would exit 2
+/// (`c1_post_kept.cpp`).
+#[test]
+fn rq_c1_clinkage_respelled_rooted() {
+    let files = [
+        ("dep/c.h", "namespace legacy { extern \"C\" { inline int cf(int) { return 0; } } }\n"),
+        (
+            "m.cpp",
+            "#include \"c.h\"\nint cf(long) { return 2; }\n\
+             namespace legacy { int g() { return cf(1); } }\n\
+             int main() { return legacy::g(); }\n",
+        ),
+    ];
+    let done = rq_case("rq_c1", &files, &["m.cpp"]);
+    assert!(engine(&done).accepted, "{:?}", engine(&done).refusals);
+    let m = engine_text(&done, "m.cpp");
+    assert!(m.contains("return ::legacy::cf(1);"), "{m}");
+    assert_eq!(rq_same_exit("rq_c1", &done, &["m.cpp"]), Some(0));
+}
+
+/// 195-K c1b: the same C function is also declared by an owned opening that moves (one
+/// entity, two homes): the found declaration moves with the code, the row is `Keep`.
+#[test]
+fn rq_c1b_clinkage_kept() {
+    let files = [
+        ("dep/c.h", "namespace legacy { extern \"C\" int cf(int); }\n"),
+        (
+            "m.cpp",
+            "#include \"c.h\"\n\
+             namespace legacy { extern \"C\" { inline int cf(int) { return 0; } } }\n\
+             int cf(long) { return 2; }\n\
+             namespace legacy { int g() { return cf(1); } }\n\
+             int main() { return legacy::g(); }\n",
+        ),
+    ];
+    let done = rq_case("rq_c1b", &files, &["m.cpp"]);
+    if engine(&done).accepted {
+        let m = engine_text(&done, "m.cpp");
+        assert!(m.contains("return cf(1);"), "{m}");
+        assert_eq!(rq_same_exit("rq_c1b", &done, &["m.cpp"]), Some(0));
+    }
+}
+
+/// 195-K q1: a rooted qualifier fixes where lookup happens, not who wins there. The
+/// resident `acme::f(Q, int)` beats the mover's `f(Q, long)` once both are in `acme`:
+/// the engine's rung-1 image compiles and changes `u`; `slip verify` must reject it (J0:
+/// the judge is downstream), and clang's `static_assert` does.
+#[test]
+fn rq_q1_resident_overload_is_rejected_by_verify() {
+    let files = [
+        ("dep/r.h", "namespace other { struct Q {}; }\nnamespace acme { constexpr int f(other::Q, int) { return 9; } }\n"),
+        (
+            "m.cpp",
+            "#include \"r.h\"\n\
+             namespace legacy { constexpr int f(other::Q, long) { return 2; } }\n\
+             constexpr int u = legacy::f(other::Q{}, 1);\n\
+             static_assert(u == 2);\nint main() {}\n",
+        ),
+    ];
+    let done = rq_case("rq_q1", &files, &["m.cpp"]);
+    let e = engine(&done);
+    assert!(e.accepted, "{:?}", e.refusals);
+    let m = engine_text(&done, "m.cpp");
+    assert!(m.contains("u = acme::f(other::Q{}, 1)"), "{m}");
+    assert!(!e.clang_ok, "the image keeps u == 2 only if the resident lost:\n{m}");
+    assert_ne!(e.verified, Some(true));
+}
+
+/// 195-K j1: the image judged is the image emitted. An alias retargeted by its own row
+/// (`namespace L = legacy::x;` respelled) and a use through it.
+#[test]
+fn rq_j1_alias_retarget_then_use() {
+    let files = [
+        (
+            "m.cpp",
+            "namespace legacy { namespace x { struct T { static constexpr int v = 1; }; } }\n\
+             namespace L = legacy::x;\n\
+             static_assert(L::T::v == 1);\nint main() { return L::T::v - 1; }\n",
+        ),
+    ];
+    let done = rq_case("rq_j1", &files, &["m.cpp"]);
+    let e = engine(&done);
+    assert!(e.accepted, "{:?}", e.refusals);
+    let m = engine_text(&done, "m.cpp");
+    assert!(m.contains("namespace L = acme::x;"), "{m}");
+    assert!(m.contains("L::T::v"), "{m}");
+    assert_eq!(rq_same_exit("rq_j1", &done, &["m.cpp"]), Some(0));
+}
+
+/// 195-K ip1: the opening is renamed where it stands (in place), so a resident before
+/// and a resident after the mover keep their order; the qualified call keeps finding
+/// `f(long)` declared before it.
+#[test]
+fn rq_ip1_resident_before_and_after() {
+    let files = [
+        ("dep/a.h", "namespace acme { constexpr int f(long) { return 2; } }\n"),
+        ("dep/b.h", "namespace acme { constexpr int f(int) { return 1; } }\n"),
+        (
+            "m.cpp",
+            "#include \"a.h\"\n\
+             namespace legacy { constexpr int k() { return acme::f(1); } }\n\
+             #include \"b.h\"\n\
+             static_assert(legacy::k() == 2);\nint main() { return legacy::k() - 2; }\n",
+        ),
+    ];
+    let done = rq_case("rq_ip1", &files, &["m.cpp"]);
+    let e = engine(&done);
+    assert!(e.accepted, "{:?}", e.refusals);
+    assert!(e.clang_ok, "{}", engine_text(&done, "m.cpp"));
+    assert_eq!(rq_same_exit("rq_ip1", &done, &["m.cpp"]), Some(0));
+}
+
+/// RQ-5 / 195-K §2.5: a class T row (an elaborated tag that declares) is never qualified;
+/// P0's edit there is refused `tag_declares`.
+#[test]
+fn rq_tag_declares_never_qualified() {
+    let files = [(
+        "m.cpp",
+        "namespace legacy { struct S; int f(struct S *p) { return p ? 1 : 0; } }\n\
+         struct S {};\nint main() { return legacy::f(nullptr); }\n",
+    )];
+    let done = rq_case("rq_tag", &files, &["m.cpp"]);
+    let e = engine(&done);
+    let m = engine_text(&done, "m.cpp");
+    assert!(m.contains("struct S *p"), "{m}");
+    assert!(!m.contains("struct ::"), "{m}");
+    if e.accepted {
+        assert_eq!(rq_same_exit("rq_tag", &done, &["m.cpp"]), Some(0));
+    }
+}
+
+/// A qualified declarator at file scope (`int legacy::x = 1;`) is a class D name with a
+/// leader: rung 1 rewrites its root as written.
+#[test]
+fn rq_qualified_declarator_at_file_scope() {
+    let files = [(
+        "m.cpp",
+        "namespace legacy { extern int x; int f(); }\nint legacy::x = 3;\n\
+         int legacy::f() { return x - 3; }\nint main() { return legacy::f(); }\n",
+    )];
+    let done = rq_case("rq_qdecl", &files, &["m.cpp"]);
+    let e = engine(&done);
+    assert!(e.accepted, "{:?}", e.refusals);
+    let m = engine_text(&done, "m.cpp");
+    assert!(m.contains("int acme::x = 3;"), "{m}");
+    assert!(m.contains("int acme::f()"), "{m}");
+    assert_eq!(rq_same_exit("rq_qdecl", &done, &["m.cpp"]), Some(0));
+}
+
+/// Two views (memory: the new root is already used by dependencies, the old root
+/// stays for some): moved code names a dependency's `legacy` type unqualified.
+#[test]
+fn rq_two_view_dep_type_from_moved_code() {
+    let files = [
+        ("dep/d.h", "namespace legacy { struct D { int v = 4; }; }\nnamespace acme { struct D { int v = 9; }; }\n"),
+        (
+            "m.cpp",
+            "#include \"d.h\"\nnamespace legacy { int g() { D d; return d.v - 4; } }\n\
+             int main() { return legacy::g(); }\n",
+        ),
+    ];
+    let done = rq_case("rq_tv_dep", &files, &["m.cpp"]);
+    let e = engine(&done);
+    assert!(e.accepted, "{:?}", e.refusals);
+    let m = engine_text(&done, "m.cpp");
+    assert!(m.contains("::legacy::D d;"), "{m}");
+    assert_eq!(rq_same_exit("rq_tv_dep", &done, &["m.cpp"]), Some(0));
+}
+
+/// Two views: staying code (a policy stay) names a mover unqualified; the mover is
+/// requalified into `acme`.
+#[test]
+fn rq_two_view_mover_from_staying_code() {
+    let files = [(
+        "m.cpp",
+        "namespace legacy { int mv() { return 5; } }\n\
+         namespace legacy { int st() { return mv() - 5; } }\n\
+         int main() { return legacy::st(); }\n",
+    )];
+    let done = converge("rq_tv_mover", &files, &one("m.cpp"), "stay legacy::st\n");
+    let e = engine(&done);
+    assert!(e.accepted, "{:?}", e.refusals);
+    let m = engine_text(&done, "m.cpp");
+    assert!(m.contains("return ::acme::mv() - 5;"), "{m}");
+    assert!(m.contains("return legacy::st();"), "{m}");
+    assert_eq!(rq_same_exit("rq_tv_mover", &done, &["m.cpp"]), Some(0));
+}
+
+/// Two views: a `detail` namespace on both sides (the dependency's `legacy::detail` stays,
+/// the owned `legacy::detail` moves); each use resolves to the same declaration after.
+#[test]
+fn rq_two_view_detail_on_both_sides() {
+    let files = [
+        ("dep/d.h", "namespace legacy { namespace detail { inline int dep() { return 3; } } }\n"),
+        (
+            "m.cpp",
+            "#include \"d.h\"\n\
+             namespace legacy { namespace detail { inline int own() { return 4; } } }\n\
+             namespace legacy { int g() { return detail::dep() + detail::own() - 7; } }\n\
+             int main() { return legacy::g(); }\n",
+        ),
+    ];
+    let done = rq_case("rq_tv_detail", &files, &["m.cpp"]);
+    let e = engine(&done);
+    assert!(e.accepted, "{:?}", e.refusals);
+    let m = engine_text(&done, "m.cpp");
+    assert!(m.contains("legacy::detail::dep()"), "{m}");
+    assert_eq!(rq_same_exit("rq_tv_detail", &done, &["m.cpp"]), Some(0));
+}
+
+/// Every probe of design 195-K (`docs/design/notes/195k-cxx/`) keeps the clang 19
+/// status its `RESULTS.txt` records (`compiles, exit N`, or the first error).
+#[test]
+fn rq_195k_cxx_probes_keep_their_clang_status() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/design/notes/195k-cxx");
+    let results = std::fs::read_to_string(dir.join("RESULTS.txt")).unwrap();
+    let work = common::work_root().join("rq_195k_cxx");
+    std::fs::create_dir_all(&work).unwrap();
+    let mut n = 0;
+    for line in results.lines() {
+        let (file, want) = line.split_once(": ").unwrap();
+        let exe = work.join("a.out");
+        let o = std::process::Command::new(compiler())
+            .args(["-std=c++20", "-w"])
+            .arg(dir.join(file))
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .expect("run clang++");
+        let got = if o.status.success() {
+            let code = std::process::Command::new(&exe).status().unwrap().code().unwrap();
+            format!("compiles, exit {code}")
+        } else {
+            let err = String::from_utf8_lossy(&o.stderr);
+            let first = err.lines().find(|l| l.contains("error:")).unwrap_or_default().to_owned();
+            format!("ERROR: {}", first.split_once("error: ").map_or("", |(_, m)| m))
+        };
+        let want_head = want.split(" [").next().unwrap();
+        assert_eq!(got, want_head, "{file}");
+        n += 1;
+    }
+    assert_eq!(n, 19, "every probe has a line");
+}
+
+/// 195-K ip2: a renamed opening with directives between its members: nothing is cut,
+/// nothing pasted; the engine's image behaves as the pre image.
+#[test]
+fn rq_ip2_directives_in_renamed_opening() {
+    let m = "namespace legacy {\n#define LEGACY_HELPER(x) ((x) + 1)\n#ifdef NDEBUG\nconstexpr int mode() { return 0; }\n#else\nconstexpr int mode() { return 1; }\n#endif\n#include <stddef.h>\nconstexpr size_t n() { return LEGACY_HELPER(mode()); }\n#undef LEGACY_HELPER\n}\nstatic_assert(legacy::n() == 2);\nint main() { return legacy::n() - 2; }\n";
+    let done = rq_case("rq_ip2", &[("m.cpp", m)], &["m.cpp"]);
+    let e = engine(&done);
+    assert!(e.accepted, "{:?}", e.refusals);
+    let t = engine_text(&done, "m.cpp");
+    assert!(t.starts_with("namespace acme {\n#define"), "{t}");
+    assert!(t.contains("static_assert(acme::n() == 2);"), "{t}");
+    assert_eq!(rq_same_exit("rq_ip2", &done, &["m.cpp"]), Some(0));
+}
+
+/// 195-K ol1: an out-of-line member definition is lexically a member of the opening it
+/// is written in; both openings move together, and its unqualified `v` keeps.
+#[test]
+fn rq_ol1_out_of_line_members_move_together() {
+    let files = [
+        ("c.h", "#pragma once\nnamespace legacy { struct C { int m() const; static int v; }; }\n"),
+        (
+            "m.cpp",
+            "#include \"c.h\"\nnamespace legacy { int C::m() const { return v; } int C::v = 4; }\n\
+             int main() { return legacy::C{}.m() - 4; }\n",
+        ),
+    ];
+    let done = rq_case("rq_ol1", &files, &["m.cpp"]);
+    let e = engine(&done);
+    assert!(e.accepted, "{:?}", e.refusals);
+    let t = engine_text(&done, "m.cpp");
+    assert!(t.contains("return v;"), "{t}");
+    assert_eq!(rq_same_exit("rq_ol1", &done, &["m.cpp"]), Some(0));
+}
+
+/// What a variant case of [`rq_variants`] must give.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Want {
+    /// Accepted, compiles, and exits as the pre image.
+    Same,
+    /// The engine refuses (the round is not applied).
+    Refused,
+    /// Accepted and compiles, or refused; never an image that compiles and exits
+    /// otherwise (the judge's case is listed as K3, not here).
+    NoSilent,
+}
+
+/// WP-249's variant probes, per bug class of the brief (rung choice, inline and
+/// unnamed views, `ViewSplit`, the X arm, partial-name claims), each judged by clang
+/// 19 (compile and exit status) on the engine's image. One line per case on stderr.
+#[test]
+fn rq_variants() {
+    let cases: &[(&str, &[(&str, &str)], &str, Want)] = &[
+        // Rung choice.
+        ("rq_v_rung_global_written", &[("m.cpp", "namespace legacy { namespace x { inline int f() { return 1; } } }\nint main() { return ::legacy::x::f() - 1; }\n")], "", Want::Same),
+        ("rq_v_rung_relative_component", &[("m.cpp", "namespace legacy { namespace x { inline int f() { return 1; } } }\nnamespace legacy { inline int g() { return x::f() - 1; } }\nint main() { return legacy::g(); }\n")], "stay legacy::g\n", Want::Same),
+        ("rq_v_rung_unqualified_mover", &[("m.cpp", "namespace legacy { inline int f() { return 1; } }\nnamespace legacy { inline int g() { return f() - 1; } }\nint main() { return legacy::g(); }\n")], "stay legacy::g\n", Want::Same),
+        ("rq_v_rung_directive_at_file_scope", &[("m.cpp", "namespace legacy { inline int f() { return 1; } }\nusing namespace legacy;\nint main() { return f() - 1; }\n")], "", Want::NoSilent),
+        ("rq_v_rung_alias_at_file_scope", &[("m.cpp", "namespace legacy { namespace x { inline int f() { return 1; } } }\nnamespace L = legacy::x;\nint main() { return L::f() - 1; }\n")], "", Want::Same),
+        // Inline and unnamed views.
+        ("rq_v_inline_view_unwritten", &[("m.cpp", "namespace legacy { inline namespace v1 { inline int f() { return 1; } } }\nnamespace legacy { inline int g() { return f() - 1; } }\nint main() { return legacy::g(); }\n")], "stay legacy::g\n", Want::NoSilent),
+        ("rq_v_inline_view_written", &[("m.cpp", "namespace legacy { inline namespace v1 { inline int f() { return 1; } } }\nint main() { return legacy::v1::f() - 1; }\n")], "", Want::Same),
+        ("rq_v_inline_only_overload", &[("m.cpp", "namespace legacy { namespace a { inline int f(int) { return 1; } inline namespace v1 { inline int f(long) { return 2; } inline int k() { return f(1); } } } }\nnamespace legacy { inline int g() { return a::v1::k(); } }\nint main() { return legacy::g() - 2; }\n")], "stay legacy::g\n", Want::NoSilent),
+        ("rq_v_unnamed_view", &[("m.cpp", "namespace legacy { namespace { inline int h() { return 3; } } }\nnamespace legacy { inline int g() { return h() - 3; } }\nint main() { return legacy::g(); }\n")], "stay legacy::g\n", Want::NoSilent),
+        // ViewSplit: the found set spans two namespaces.
+        ("rq_v_view_split", &[("m.cpp", "namespace legacy { namespace p { inline int f(int) { return 1; } } namespace q { inline int f(long) { return 2; } } }\nnamespace legacy { using namespace p; using namespace q; inline int g() { return f(1) - 1; } }\nint main() { return legacy::g(); }\n")], "stay legacy::g\n", Want::NoSilent),
+        // The X arm.
+        ("rq_v_x_crossing", &[("m.cpp", "#define NS legacy\nnamespace legacy { inline int f() { return 1; } }\nint main() { return NS::f() - 1; }\n")], "", Want::NoSilent),
+        ("rq_v_x_macro_arg_is_file_text", &[("m.cpp", "#define CALL(e) (e)\nnamespace legacy { inline int f() { return 1; } }\nint main() { return CALL(legacy::f()) - 1; }\n")], "", Want::Same),
+        // Partial-name claims: template arguments and members after the anchor.
+        ("rq_v_partial_template_args", &[("m.cpp", "namespace legacy { struct Y { int v = 2; }; template <class T> struct X { T t; }; }\nint main() { legacy::X<legacy::Y> x; return x.t.v - 2; }\n")], "", Want::Same),
+        ("rq_v_partial_static_member", &[("m.cpp", "namespace legacy { struct S { static constexpr int v = 4; }; }\nint main() { return legacy::S::v - 4; }\n")], "", Want::Same),
+        ("rq_v_partial_nested_type", &[("m.cpp", "namespace legacy { struct S { struct N { int k = 5; }; }; }\nint main() { legacy::S::N n; return n.k - 5; }\n")], "", Want::Same),
+    ];
+    let mut bad = Vec::new();
+    for &(tag, files, policy, want) in cases {
+        let done = converge(tag, files, &one("m.cpp"), policy);
+        let e = engine(&done);
+        let root = done.fx.tree.root();
+        let pre = exit_of(&root.join("zz_epre"), &["m.cpp"]);
+        let post = if e.accepted { exit_of(&e.dir, &["m.cpp"]) } else { None };
+        let got = if !e.accepted {
+            format!("refused {:?}", e.refusals)
+        } else {
+            format!("accepted clang_ok={} exit pre={pre:?} post={post:?}", e.clang_ok)
+        };
+        eprintln!("variant {tag}: {got}\n{}", engine_text(&done, "m.cpp"));
+        let ok = match want {
+            Want::Same => e.accepted && e.clang_ok && post == pre,
+            Want::Refused => !e.accepted,
+            Want::NoSilent => !e.accepted || !e.clang_ok || post == pre,
+        };
+        if !ok {
+            bad.push(format!("{tag} (want {want:?}): {got}\n{}", engine_text(&done, "m.cpp")));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
