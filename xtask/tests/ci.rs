@@ -787,7 +787,10 @@ fn s2_transform_step_with_a_test() {
         normalise_gate_lines(&String::from_utf8(out).unwrap()),
         ["==> transform", "transform: ok (Ts)", "ci: ok"]
     );
-    assert_eq!(std::fs::read_to_string(&env.xtask_log).unwrap(), "transform\n");
+    assert_eq!(
+        std::fs::read_to_string(&env.xtask_log).unwrap(),
+        format!("transform --slip {}\n", wrap.display()),
+    );
     assert!(!env.log.exists(), "cargo must not run `xtask transform`");
     let fail_xtask = env.fake_xtask("transform");
     let mut out = Vec::new();
@@ -7002,10 +7005,12 @@ fn wp275_preflight_refuses_a_cap_it_cannot_measure() {
 /// status used to decide whether a memory cap can be enforced.
 #[cfg(target_os = "linux")]
 #[test]
-fn wp275_probe_host_supplies_its_own_vmrss() {
+fn wp275_probe_host_reads_this_process_status() {
     let fixture = Fixture::empty("wp275-real-vmrss");
     let host = ci::probe_host(fixture.root(), &ci::StepEnv::default());
     let status = host.own_status.as_deref().expect("Linux /proc/self/status");
+    let pid = format!("Pid:\t{}", std::process::id());
+    assert!(status.lines().any(|line| line == pid), "not this process’s status:\n{status}");
     assert!(status.lines().any(|line| line.starts_with("VmRSS:")), "{status}");
 }
 
@@ -7043,6 +7048,67 @@ fn wp275_preflight_refuses_verdict_changing_rustflags() {
             let problems = messages(args);
             assert_eq!(problems.len(), 1, "{name} {args:?}: {problems:?}");
             assert!(problems[0].contains(codegen), "{problems:?}");
+        }
+    }
+}
+
+/// §2.1. Preflight refuses rustc’s short forms of `-C opt-level`.
+#[test]
+fn wp275_preflight_refuses_the_short_optimisation_flag() {
+    let host = ci::HostInfo::default();
+    for (name, sep) in [
+        ("RUSTFLAGS", " "),
+        ("CARGO_ENCODED_RUSTFLAGS", "\x1f"),
+        ("CARGO_BUILD_RUSTFLAGS", " "),
+        ("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS", " "),
+    ] {
+        let check = |args: &[&str]| {
+            let env = ci::StepEnv {
+                gate_env: vec![(OsString::from(name), OsString::from(args.join(sep)))],
+                ..ci::StepEnv::default()
+            };
+            ci::check_preflight(&host, &env)
+                .into_iter()
+                .filter(|m| m.starts_with(&format!("preflight: {name} ")))
+                .collect::<Vec<_>>()
+        };
+        for arg in ["-O", "-gO", "-Og", "-gCopt-level=3"] {
+            let refused = check(&["-C", "link-arg=-fuse-ld=lld", arg]);
+            assert_eq!(refused.len(), 1, "{name}={arg:?} not refused");
+            assert!(refused[0].contains("opt-level"), "{refused:?}");
+        }
+        assert!(check(&["-C", "link-arg=-O"]).is_empty(), "{name}");
+        if sep == "\x1f" {
+            assert!(check(&["-C", "link-arg=literal -O"]).is_empty(), "{name}");
+        }
+    }
+}
+
+/// §2.1. The `test` step compiles doctests, so rustdoc has the same guard.
+#[test]
+fn wp275_preflight_refuses_verdict_flags_in_rustdocflags() {
+    let host = ci::HostInfo::default();
+    for (name, sep) in [
+        ("RUSTDOCFLAGS", " "),
+        ("CARGO_BUILD_RUSTDOCFLAGS", " "),
+        ("CARGO_ENCODED_RUSTDOCFLAGS", "\x1f"),
+    ] {
+        for (args, refused) in [
+            (["-C", "opt-level=3"], true),
+            (["-C", "debug-assertions=off"], true),
+            (["--codegen", "overflow-checks=off"], true),
+            (["-C", "panic=abort"], true),
+            (["-C", "link-arg=-O"], false),
+        ] {
+            let env = ci::StepEnv {
+                gate_env: vec![(OsString::from(name), OsString::from(args.join(sep)))],
+                ..ci::StepEnv::default()
+            };
+            let failures = ci::check_preflight(&host, &env)
+                .into_iter()
+                .filter(|m| m.starts_with(&format!("preflight: {name} ")))
+                .count();
+            assert_eq!(failures, usize::from(refused), "{name}={args:?}");
         }
     }
 }
@@ -7104,6 +7170,124 @@ fn wp275_preflight_fails_on_a_profile_setting_that_changes_the_tests() {
     ));
     let text = String::from_utf8(out).unwrap();
     assert!(text.contains("preflight: CARGO_PROFILE_DEV_OPT_LEVEL is set: "), "{text}");
+}
+
+fn write_profile_precedence_fixture(f: &Fixture) {
+    f.write("xtask/Cargo.toml", "[package]\nname = \"xtask\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[dependencies]\nprofile_fixture = { path = \"../profile_fixture\" }\n");
+    f.write(
+        "profile_fixture/Cargo.toml",
+        "[package]\nname = \"profile_fixture\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    );
+    f.write(
+        "profile_fixture/build.rs",
+        r#"fn main() {
+    println!("cargo:rustc-env=PROFILE_OPT_LEVEL={}", std::env::var("OPT_LEVEL").unwrap());
+}"#,
+    );
+    f.write("profile_fixture/src/lib.rs", r#"
+/// ```
+/// profile_fixture::assert_profile();
+/// ```
+pub fn assert_profile() {
+    let overflow_checks = std::panic::catch_unwind(|| std::hint::black_box(u8::MAX) + 1).is_err();
+    let actual = (cfg!(debug_assertions), overflow_checks, env!("PROFILE_OPT_LEVEL"), cfg!(panic = "unwind"));
+    assert_eq!(actual, (true, true, "0", true), "unexpected compilation profile");
+}
+
+#[test]
+fn test_profile_is_pinned() { assert_profile(); }
+"#);
+    f.write(
+        "xtask/src/main.rs",
+        r#"fn main() {
+    use std::io::Write;
+    use std::os::unix::ffi::OsStrExt;
+    profile_fixture::assert_profile();
+    let mut stdout = std::io::stdout().lock();
+    for (key, value) in std::env::vars_os() {
+        stdout.write_all(key.as_bytes()).unwrap();
+        stdout.write_all(b"=").unwrap();
+        stdout.write_all(value.as_bytes()).unwrap();
+        stdout.write_all(b"\0").unwrap();
+    }
+}"#,
+    );
+}
+
+/// §2.1. A real gate run exercises its dev-profile environment probe, then
+/// test-profile libtest and doctests, against each source of Cargo profiles.
+#[test]
+fn wp275_gate_pins_the_profile_against_cargo_overrides() {
+    let f = Fixture::empty("wp275-profile-precedence");
+    let manifest = "[workspace]\nmembers = [\"xtask\", \"profile_fixture\"]\ndefault-members = [\"profile_fixture\"]\nresolver = \"3\"\n";
+    write_profile_precedence_fixture(&f);
+    let profiles = ["dev", "test"]
+        .map(|profile| {
+            format!(
+                "[profile.{profile}]\ndebug-assertions = false\noverflow-checks = false\nopt-level = 3\npanic = \"abort\"\n"
+            )
+        })
+        .join("\n");
+    let cargo = ci::cargo();
+    let mut env = ci::StepEnv::isolated(std::env::var_os("PATH"));
+    for name in ["HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "RUSTC"] {
+        if let Some(value) = std::env::var_os(name) {
+            env.set_gate_var(name, value);
+        }
+    }
+    env.set_gate_var("CARGO_HOME", f.path("cargo-home"));
+    env.test_root = Some(f.path("scratch"));
+    std::fs::create_dir_all(f.path("scratch")).unwrap();
+    env.probe_runner = Some(PathBuf::from(env!("CARGO_BIN_EXE_xtask")));
+    let opts = Options { steps: vec!["test"], ..Options::default() };
+
+    for source in ["Cargo.toml", ".cargo/config.toml", "cargo-home/config.toml", "environment"] {
+        let mut case = env.clone();
+        let manifest_override = format!("{manifest}\n{profiles}");
+        f.write("Cargo.toml", if source == "Cargo.toml" { &manifest_override } else { manifest });
+        for config in [".cargo/config.toml", "cargo-home/config.toml"] {
+            f.write(config, if source == config { &profiles } else { "" });
+        }
+        if source == "environment" {
+            for profile in ["DEV", "TEST"] {
+                for (key, value) in [
+                    ("DEBUG_ASSERTIONS", "false"),
+                    ("OVERFLOW_CHECKS", "false"),
+                    ("OPT_LEVEL", "3"),
+                    ("PANIC", "abort"),
+                ] {
+                    case.set_gate_var(format!("CARGO_PROFILE_{profile}_{key}"), value);
+                }
+            }
+        }
+        for (args, expected) in [
+            (&["run", "--offline", "--quiet", "-p", "xtask"][..], r#"(false, false, "3", false)"#),
+            (&["test", "--offline", "--lib", "--quiet"][..], r#"(false, false, "3", true)"#),
+        ] {
+            let control = test_runner::command_with_env(&cargo, &case.gate_env)
+                .args(args)
+                .current_dir(f.root())
+                .output()
+                .unwrap();
+            let combined = [control.stdout, control.stderr].concat();
+            let text = String::from_utf8_lossy(&combined);
+            assert!(
+                !control.status.success() && text.contains(expected),
+                "{source} {args:?}: {text}"
+            );
+        }
+        let mut out = Vec::new();
+        let ok = ci::run(
+            &opts,
+            f.root(),
+            &cargo,
+            Path::new(env!("CARGO_BIN_EXE_xtask")),
+            &case,
+            &mut out,
+        );
+        let text = String::from_utf8_lossy(&out);
+        assert!(ok && text.contains("ci: ok"), "{source}: {text}");
+    }
 }
 
 /// WP-257 FR3 (Design 257r §6, kills M-SLOT): a `clang++-19` wrapper adding

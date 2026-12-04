@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use xtask::ci::{self, STEPS};
 use xtask::ci_shard::{self, CostTable, Item, Shard};
 use xtask::test_runner::BinarySpec;
@@ -260,10 +261,7 @@ fn libtest_list_parsing() {
         assert!(ci_shard::parse_libtest_list(bad).is_err(), "parsed: {bad:?}");
     }
     // The real format: this binary's own `--list`.
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .arg("--list")
-        .output()
-        .unwrap();
+    let out = Command::new(std::env::current_exe().unwrap()).arg("--list").output().unwrap();
     let names = ci_shard::parse_libtest_list(&String::from_utf8(out.stdout).unwrap()).unwrap();
     assert!(names.iter().any(|n| n == "libtest_list_parsing"), "{names:?}");
 }
@@ -757,29 +755,20 @@ fn the_workflow_leaks_no_slip_or_kiln_variable() {
 #[test]
 fn no_compile_time_read_of_cargo_target_dir() {
     let needle = concat!("env!(\"CARGO_TARGET_", "DIR\")");
-    let mut bad = Vec::new();
-    for dir in ["crates", "xtask"] {
-        walk(&repo().join(dir), &mut |p, text| {
-            if text.contains(needle) {
-                bad.push(p.display().to_string());
-            }
-        });
-    }
+    let root = repo();
+    let tracked = Command::new("git")
+        .args(["ls-files", "-z", "--", "*.rs"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(tracked.status.success(), "{:?}", tracked.stderr);
+    let tracked = String::from_utf8(tracked.stdout).unwrap();
+    assert!(!tracked.is_empty());
+    let bad: Vec<_> = tracked
+        .split_terminator('\0')
+        .filter(|path| std::fs::read_to_string(root.join(path)).unwrap().contains(needle))
+        .collect();
     assert!(bad.is_empty(), "{bad:?}");
-}
-
-fn walk(dir: &Path, f: &mut dyn FnMut(&Path, &str)) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    for e in rd.flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            walk(&p, f);
-        } else if p.extension().is_some_and(|x| x == "rs")
-            && let Ok(text) = std::fs::read_to_string(&p)
-        {
-            f(&p, &text);
-        }
-    }
 }
 
 /// The cap and the skip rule are set once each where the tests run them, and
@@ -831,10 +820,8 @@ fn the_folding_script_fails_where_the_volume_does_not_fold() {
     for tool in ["mkfs.ext4", "mount", "chattr"] {
         executable(&f, &format!("bin/{tool}"), "#!/bin/sh\nexit 0\n");
     }
-    let out = std::process::Command::new("bash")
+    let out = workflow_script(Command::new("bash"), f.root(), path_with(&f.path("bin")))
         .arg(repo().join(".github/scripts/folding-volume.sh"))
-        .current_dir(f.root())
-        .env("PATH", path_with(&f.path("bin")))
         .env("FOLDING_IMAGE", f.path("img"))
         .env("FOLDING_MOUNT", f.path("mnt"))
         .output()
@@ -842,6 +829,11 @@ fn the_folding_script_fails_where_the_volume_does_not_fold() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
     assert!(err.contains("folding-volume: target/tmp/folding does not fold case"), "{err}");
+}
+
+fn workflow_script(mut command: Command, dir: &Path, path: OsString) -> Command {
+    command.env_clear().env("PATH", path).current_dir(dir);
+    command
 }
 
 /// Runs `gate-slice.sh <job> <args>` in `f` with a stand-in `cargo` that
@@ -855,12 +847,14 @@ fn gate_slice(f: &Fixture, job: &str, args: &[&str], log: &str, status: i32) -> 
             "#!/bin/sh\n[ \"$1 $2\" = \"xtask ci\" ] || exit 99\nprintf '%s' '{log}'\nexit {status}\n"
         ),
     );
-    let out = std::process::Command::new("bash")
+    run_gate_slice(f, job, args, Command::new("bash"))
+}
+
+fn run_gate_slice(f: &Fixture, job: &str, args: &[&str], shell: Command) -> (i32, String) {
+    let out = workflow_script(shell, f.root(), path_with(&f.path("bin")))
         .arg(repo().join(".github/scripts/gate-slice.sh"))
         .arg(job)
         .args(args)
-        .current_dir(f.root())
-        .env("PATH", path_with(&f.path("bin")))
         .output()
         .unwrap();
     let record = std::fs::read_to_string(f.path(".build/ci-out/record.json")).unwrap_or_default();
@@ -868,7 +862,8 @@ fn gate_slice(f: &Fixture, job: &str, args: &[&str], log: &str, status: i32) -> 
 }
 
 fn check_records(dir: &Path) -> (bool, String) {
-    let out = std::process::Command::new("python3")
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let out = workflow_script(Command::new("python3"), dir, path)
         .arg("-I")
         .arg(repo().join(".github/scripts/check-records.py"))
         .arg(dir)
@@ -913,6 +908,7 @@ fn a_slice_record_says_what_the_gate_did() {
         assert!(host.get("nproc").and_then(slip_model::json::Value::as_u64).is_some_and(|n| n > 0));
         assert!(host.get("cpu_model").is_some());
         assert!(host.get("cpu_part").is_some());
+        assert!(host.get("cpu_implementer").is_some());
         assert!(host.get("region").is_some());
         // The rest of the gate, as passing records.
         let records = f.path("records");
@@ -1288,4 +1284,128 @@ fn the_workflow_builds_xtask_with_the_gates_settings() {
         );
         assert_eq!(yml.matches(&format!("{k}:")).count(), 1, "{k} is set more than once");
     }
+}
+
+/// §2.1. Work jobs run exactly the path from checkout to artifact upload.
+#[test]
+fn work_jobs_run_only_the_reviewed_steps() {
+    let (_, jobs) = workflow();
+    for id in ["lint", "test", "kiln", "transform", "release"] {
+        let steps = workflow_steps(job(&jobs, id));
+        let mut kinds: Vec<&str> = Vec::new();
+        for s in &steps {
+            let first = s.lines().next().unwrap().trim();
+            let kind = if first.starts_with("- uses: actions/checkout@") {
+                "checkout"
+            } else if first == "- uses: ./.github/actions/slip-ci" {
+                "setup"
+            } else if first == "- run: .github/scripts/folding-volume.sh" {
+                "folding"
+            } else if s.contains(".github/scripts/gate-slice.sh") {
+                "gate"
+            } else if s.contains("uses: actions/upload-artifact@") {
+                "upload"
+            } else {
+                panic!("job `{id}` has a step outside the reviewed list:\n{s}")
+            };
+            kinds.push(kind);
+        }
+        let want: &[&str] = if matches!(id, "test" | "kiln") {
+            &["checkout", "setup", "folding", "gate", "upload"]
+        } else {
+            &["checkout", "setup", "gate", "upload"]
+        };
+        assert_eq!(kinds, want, "job `{id}`");
+    }
+}
+
+/// §2.1. The runner environment and PATH receive only the linker setup.
+#[test]
+fn only_the_reviewed_line_writes_the_job_environment() {
+    let (yml, _) = workflow();
+    let action =
+        std::fs::read_to_string(repo().join(".github/actions/slip-ci/action.yml")).unwrap();
+    for file in [".github/workflows/ci.yml", ".github/actions/slip-ci/action.yml"] {
+        let text = if file.ends_with("ci.yml") { &yml } else { &action };
+        let code: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.starts_with('#')).collect();
+        let env_lines: Vec<_> = code.iter().copied().filter(|l| l.contains("GITHUB_ENV")).collect();
+        let path_lines: Vec<_> =
+            code.iter().copied().filter(|l| l.contains("GITHUB_PATH")).collect();
+        assert!(path_lines.is_empty(), "{file}: {path_lines:?}");
+        let want = usize::from(file.ends_with("action.yml"));
+        assert_eq!(env_lines.len(), want, "{file}: {env_lines:?}");
+        if let [line] = env_lines.as_slice() {
+            assert!(line.ends_with(r#">> "$GITHUB_ENV""#), "{line}");
+        }
+    }
+}
+
+/// §2.1. The setup script writes only its action outputs and linker flags.
+#[test]
+fn the_action_writes_only_its_outputs_and_the_linker_line() {
+    let action =
+        std::fs::read_to_string(repo().join(".github/actions/slip-ci/action.yml")).unwrap();
+    let mut targets: Vec<String> = Vec::new();
+    for line in action.lines().map(str::trim).filter(|l| !l.starts_with('#')) {
+        assert!(!line.contains("sed -i"), "the action edits a file: {line}");
+        for word in line.split_whitespace() {
+            assert!(
+                !["tee", "cp", "mv", "dd", "ln"].contains(&word),
+                "the action writes a file: {line}"
+            );
+        }
+        let mut rest = line;
+        while let Some(at) = rest.find('>') {
+            let after = rest[at + 1..].trim_start_matches('>').trim_start();
+            targets.push(after.split_whitespace().next().unwrap_or_default().to_owned());
+            rest = &rest[at + 1..];
+        }
+    }
+    targets.retain(|t| !t.is_empty());
+    targets.sort();
+    targets.dedup();
+    assert_eq!(targets, ["\"$GITHUB_ENV\"", "\"$GITHUB_OUTPUT\"", "/dev/null"], "{targets:?}");
+}
+
+/// Bash imports exported functions at startup. Check the same shell as the
+/// workflow script, even on hosts where `/usr/bin/time` bypasses shell functions.
+fn slice_with_caller_cargo(f: &Fixture, body: &str, script: &str) -> (i32, String) {
+    executable(f, "bin/cargo", "#!/bin/sh\nprintf 'lint: ok (1.0s)\\n'\n");
+    let mut shell = Command::new("bash");
+    shell.args(["-c", script, "gate-slice-test"]);
+    shell.env("BASH_FUNC_cargo%%", format!("() {{ {body}; }}"));
+    run_gate_slice(f, "lint", &["--step", "lint"], shell)
+}
+
+#[test]
+fn a_callers_shell_function_does_not_replace_the_stand_in() {
+    let f = Fixture::empty("ci-github-slice-function");
+    let (code, record) = slice_with_caller_cargo(
+        &f,
+        "return 94",
+        "[[ $(type -t cargo) == file ]] || exit 94; exec bash \"$@\"",
+    );
+    assert_eq!(code, 0, "{record}");
+    assert!(record.contains(r#""lint": 1.0"#), "{record}");
+}
+
+#[test]
+fn gate_slice_leaves_nothing_outside_its_fixture() {
+    let parent = Fixture::empty("ci-github-slice-parent");
+    let f = Fixture::empty("ci-github-slice-child");
+    let mut shell = Command::new("bash");
+    shell.env("SLIP_BUILD_ROOT", parent.root());
+    shell.env("BASH_FUNC_cargo%%", r#"() { mkdir "$SLIP_BUILD_ROOT/target-slice"; }"#);
+    // Cargo functions are ignored by /usr/bin/time, so exercise the actual bash
+    // startup before executing the script through the same launcher.
+    shell.args([
+        "-c",
+        r#"if declare -F cargo >/dev/null; then cargo; fi; exec bash "$@""#,
+        "gate-slice-test",
+    ]);
+    executable(&f, "bin/cargo", "#!/bin/sh\nprintf 'lint: ok (1.0s)\\n'\n");
+    let (code, record) = run_gate_slice(&f, "lint", &["--step", "lint"], shell);
+    assert_eq!(code, 0, "{record}");
+    assert!(record.contains(r#""lint": 1.0"#), "{record}");
+    assert!(!parent.path("target-slice").exists());
 }

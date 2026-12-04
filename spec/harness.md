@@ -254,14 +254,12 @@ linker (`cc`) rustc runs and the programs a build script runs (`git`, a
 compiler) are found on that `PATH`, whether it is the caller's, a forced
 `[env] PATH` (which `cargo xtask` gives `ci` itself, so it is the gate's
 value), or one with the leading entries rustup adds (above); pinned by
-`wp256_nc_path_cargo_children_see_is_not_recorded`. (2) It builds as cargo is configured:
-`build.rustc` / `CARGO_BUILD_RUSTC`, the target directory
-(`build.target-dir` / `CARGO_BUILD_TARGET_DIR` / `CARGO_TARGET_DIR`),
-rustflags, wrappers, profiles, patches and the test runner, from a
-configuration file or from `CARGO_*`/`RUSTFLAGS` variables, are not on
-the `host:` line (the runner is in each step's header); the `host:`
-line's `rustc=` field names `$RUSTC` or the `rustc` on `PATH`, not
-necessarily the compiler cargo uses. (3) An `[env]`
+`wp256_nc_path_cargo_children_see_is_not_recorded`. (2) Cargo can
+select a compiler through `build.rustc` or `CARGO_BUILD_RUSTC` and a
+target directory through `build.target-dir`, `CARGO_BUILD_TARGET_DIR`
+or `CARGO_TARGET_DIR`. The `host:` line’s `rustc=` field names `$RUSTC`
+or the `rustc` on `PATH`. The line omits Cargo flags, wrappers, profiles
+and patches. Each test step names its runner in its header. (3) An `[env]`
 entry named like a variable cargo or rustup sets itself is not seen by
 the entry check, and neither is a plain (not forced) `[env]` entry
 `CARGO_TARGET_<TRIPLE>_RUNNER`, because the check sets that variable
@@ -392,8 +390,18 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   `CARGO_PROFILE_*` settings in its environment fail `preflight` unless
   they end in `_DEBUG`, `_INCREMENTAL`, `_CODEGEN_UNITS`,
   `_SPLIT_DEBUGINFO` or `_STRIP`: an opt-level, debug assertions, overflow
-  checks, a panic strategy or LTO can change what the tests check, and the
-  `host:` line does not record them.
+  checks, a panic strategy or LTO can change what the tests check.
+  Each gate Cargo build sets `debug-assertions=true`, `overflow-checks=true`,
+  `opt-level=0` and `panic="unwind"` for the `dev` and `test` profiles using
+  `cargo --config`. These profile settings take precedence over the same
+  keys in the manifest, Cargo configuration files and environment. Cargo
+  always uses unwinding for the test harness. `preflight` refuses these
+  codegen options (including `-O` for `opt-level`) in `RUSTFLAGS`,
+  `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS` and
+  `CARGO_TARGET_*_RUSTFLAGS`, and in `RUSTDOCFLAGS`,
+  `CARGO_ENCODED_RUSTDOCFLAGS` and `CARGO_BUILD_RUSTDOCFLAGS`. Such flags can
+  override the compiler options Cargo picks, including for doctests.
+  Linker flags remain available.
 - On `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT`, all live child process groups
   are killed and reaped, all held jobserver tokens are returned, and active
   scratch directories are removed; stale `xtask-ci-out-<dead pid>-*`
@@ -496,7 +504,9 @@ line; every `run` step runs in bash), which keeps the gate's log,
 a record `record.json` (its arguments, the gate's exit status, the job's
 and each step's wall time, null for a step that failed, the container's
 peak memory and out-of-memory kills, the largest process's peak resident
-set, the CPU seconds) and `slip-ci-times.json` as a 30-day artifact
+set, the CPU seconds, and a `host` object with CPU model, part and
+implementer from `/proc/cpuinfo`, `nproc` and the runner region if exposed)
+and `slip-ci-times.json` as a 30-day artifact
 `gate-<job>`, and fails the job on a `ci: note: not in the gate
 environment` line. The
 jobs: `lint` (preflight, lint, fmt, clippy), `test` (preflight, test),
@@ -510,11 +520,12 @@ gate ran in it (a condition, a no-op shell or a step that swallows the
 status would each pass), so `check` then downloads every `gate-*`
 artifact (`actions/download-artifact`, pinned by commit) and runs
 `.github/scripts/check-records.py` on them, which fails unless every
-record has exit status 0 and a number of seconds for each `--step` it was
-given, the steps of all records together are exactly the gate's (its
-`GATE_STEPS`, kept equal to `STEPS` by `ci_github`), a step run with
-`--shard K/N` ran in the slices 1..N once each with one N and never also
-whole, and every other step but `preflight` ran in one record. A job
+record names `--step preflight`, has exit status 0 and has a number of
+seconds for each `--step` it was given. The steps of all records together
+must match `GATE_STEPS`, which `ci_github` keeps equal to `STEPS`. A step
+run with `--shard K/N` must appear once per slice 1..N with a common N.
+`check` rejects a whole run of a step that also ran in shards. Every other step but `preflight` runs in exactly one record.
+The `host` object is diagnostic and can differ between records. A job
 whose gate never ran writes no record, and the absence of a record is
 never a pass. The record format stays small; Design 258r2's test-step
 accounting extends it. Together the jobs run every step once. They run in Debian 13

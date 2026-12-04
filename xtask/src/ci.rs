@@ -904,18 +904,24 @@ pub fn cargo_profile_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String>
     refused
 }
 
-/// Reports verdict-changing codegen switches passed through Cargo's
-/// Rust flags environment variables. Build and linker flags remain usable.
+/// Reports verdict-changing rustc and rustdoc switches passed through
+/// Cargo's flags environment variables. Linker arguments remain usable.
 fn rustflags_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String> {
     let mut refused = Vec::new();
     for (name, value) in gate_env {
         let Some(name) = name.to_str() else { continue };
-        let encoded = name == "CARGO_ENCODED_RUSTFLAGS";
+        let encoded = matches!(name, "CARGO_ENCODED_RUSTFLAGS" | "CARGO_ENCODED_RUSTDOCFLAGS");
         let target = name
             .strip_prefix("CARGO_TARGET_")
             .and_then(|name| name.strip_suffix("_RUSTFLAGS"))
             .is_some_and(|target| !target.is_empty());
-        if !encoded && !target && !matches!(name, "RUSTFLAGS" | "CARGO_BUILD_RUSTFLAGS") {
+        if !encoded
+            && !target
+            && !matches!(
+                name,
+                "RUSTFLAGS" | "CARGO_BUILD_RUSTFLAGS" | "RUSTDOCFLAGS" | "CARGO_BUILD_RUSTDOCFLAGS"
+            )
+        {
             continue;
         }
 
@@ -925,9 +931,26 @@ fn rustflags_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String> {
             .filter(|arg| !arg.is_empty());
         let mut keys = BTreeSet::new();
         while let Some(arg) = args.next() {
-            let option = match arg {
-                "-C" | "--codegen" => args.next(),
-                other => other.strip_prefix("-C").or_else(|| other.strip_prefix("--codegen=")),
+            if arg == "--" {
+                break;
+            }
+            // rustc accepts combined valueless short switches, including
+            // `-gO` and `-gCopt-level=3`. Stop at a switch that takes a value.
+            let short = arg
+                .strip_prefix('-')
+                .filter(|arg| !arg.starts_with('-'))
+                .map(|arg| arg.trim_start_matches(['g', 'v', 'V', 'h']));
+            let option = match (arg, short) {
+                (_, Some(short)) if short.starts_with('O') => {
+                    keys.insert("opt-level".to_owned());
+                    continue;
+                }
+                ("--codegen", _) | (_, Some("C")) => args.next(),
+                (_, Some("L" | "l" | "o" | "A" | "W" | "D" | "F" | "Z")) => {
+                    args.next();
+                    None
+                }
+                (arg, short) => arg.strip_prefix("--codegen=").or_else(|| short?.strip_prefix('C')),
             };
             if let Some(option) = option {
                 let name = option.split('=').next().unwrap_or_default().replace('_', "-");
@@ -2260,11 +2283,14 @@ fn run_step(
                 StepOutcome::plain(true)
             }
             Ok(_) => {
+                let Some(slip) = host_info.slip_exe.as_deref().and_then(Path::to_str) else {
+                    return step_error(out, "transform requires the gate's build of slip");
+                };
                 let (ok, skips) = xtask_ok_collect_skips(
                     "transform",
                     xtask,
                     root,
-                    &["transform"],
+                    &["transform", "--slip", slip],
                     env,
                     host_line,
                     out,
@@ -2812,7 +2838,8 @@ fn probe_cargo_env(cargo: &OsStr, root: &Path, env: &StepEnv, out: &mut dyn Writ
     let args = ["run", "--quiet", "--package", "xtask", "--", "ci-env"];
     let probe_env = ci_env_probe_env(env);
     let mut cmd = test_runner::command_with_env(cargo, &probe_env);
-    cmd.args(args).current_dir(root);
+    gate_cargo_args(&mut cmd, &args);
+    cmd.current_dir(root);
     let io = Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::piped() };
     let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
         Ok(c) => c,
@@ -2912,8 +2939,27 @@ fn probe_cargo_env(cargo: &OsStr, root: &Path, env: &StepEnv, out: &mut dyn Writ
 
 fn cargo_command(cargo: &OsStr, root: &Path, args: &[&str], env: &StepEnv) -> Command {
     let mut cmd = test_runner::command_with_env(cargo, &env.gate_env);
-    cmd.args(args).current_dir(root);
+    gate_cargo_args(&mut cmd, args);
+    cmd.current_dir(root);
     cmd
+}
+
+fn gate_cargo_args(cmd: &mut Command, args: &[&str]) {
+    let separator = args.iter().position(|arg| *arg == "--").unwrap_or(args.len());
+    cmd.args(&args[..separator]);
+    if matches!(args.first(), Some(&("build" | "check" | "clippy" | "run" | "test"))) {
+        for profile in ["dev", "test"] {
+            for (key, value) in [
+                ("debug-assertions", "true"),
+                ("overflow-checks", "true"),
+                ("opt-level", "0"),
+                ("panic", "\"unwind\""),
+            ] {
+                cmd.arg("--config").arg(format!("profile.{profile}.{key}={value}"));
+            }
+        }
+    }
+    cmd.args(&args[separator..]);
 }
 
 fn xtask_command(xtask: &Path, root: &Path, args: &[&str], env: &StepEnv) -> Command {

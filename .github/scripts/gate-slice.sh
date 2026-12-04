@@ -67,7 +67,7 @@ try:
 except OSError:
     pass
 # Runner hardware can legitimately differ between slices.
-wanted = {"model name": "cpu_model", "CPU part": "cpu_part"}
+wanted = {"model name": "cpu_model", "CPU part": "cpu_part", "CPU implementer": "cpu_implementer"}
 cpu_info = {key: set() for key in wanted.values()}
 try:
     for line in Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="replace").splitlines():
