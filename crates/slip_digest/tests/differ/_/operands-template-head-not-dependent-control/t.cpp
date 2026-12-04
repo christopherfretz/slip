@@ -2,7 +2,7 @@
 // WP-156 fix round 7 (a control for WA-1): a name in a template-head that is
 // not dependent. `n::S::X` binds `n::S::X` on side A and the base's `Base::X`
 // on side B; the template-head's entry is not refused
-// (`kiln/template-head-spec-rows` is for a dependent name only).
+// (the head's per-specialisation rows are for a dependent name only).
 struct Base { struct X { int m; }; };
 namespace n { struct S : Base {
 #ifndef B

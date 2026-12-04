@@ -1,1 +1,0 @@
-indeterminate template <class, CB<requires (U a, U b) { a + b; }>> void ff()::<operands>

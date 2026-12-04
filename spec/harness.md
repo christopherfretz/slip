@@ -544,6 +544,7 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `real-path` | Outside `crates/slip_spelling/`, non-test code under `crates/*/src/` does not name `canonicalize` unless the line directly above carries `// canonicalize: ` with a non-empty reason (`spec/edits.md` §2.1). |
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
 | `metered` | The metered views behind the digest and inclusion cost guards cannot be bypassed: `crates/slip_digest/src/units.rs` (`mod chain_list`), `crates/slip_digest/src/walk.rs` (`mod metered`) and `crates/slip_kiln/src/inclusions.rs` (`mod metered`) keep their module, read none of its guarded fields outside it, implement no borrowing trait for a metered list and define no `as_slice` (WP-235). |
+| `retired-causes` | No digest cause deleted from the code (the table `RETIRED` of `xtask/src/lint/retired_causes.rs`) is named in a listed file under `spec/`, `docs/` or `crates/*/src/`, except the dated records `spec/landed/`, `docs/wp/` and `docs/design/notes/` (WP-231). |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -686,6 +687,17 @@ in both places.
   metered list is read only through its metered iterator``). A file not
   listed in the repository, or naming none of its metered lists, is
   skipped.
+- **`retired-causes`.** Each entry of `RETIRED` is a cause string
+  deleted from the code and the package that deleted it. Every listed file
+  whose path starts with `spec/` or `docs/`, or is `crates/<crate>/src/…`,
+  and does not start with `spec/landed/`, `docs/wp/` or
+  `docs/design/notes/`, is read as text (a file that is not UTF-8 is
+  skipped); each line containing a retired cause is a violation, once per
+  cause: ``names `<cause>`, a cause retired by <package>``. Tests
+  (`crates/*/tests/`) and `xtask/` are not read, so the table and the
+  lint's own tests may spell the causes. A retired cause left in a spec, a
+  ledger row or a request reads as a guard that still fails closed (WP-231
+  re-check c N1); reviving one means taking it off the table.
 
 ## 4. Work packages
 
