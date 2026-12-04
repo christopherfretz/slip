@@ -9,7 +9,6 @@
 
 use crate::common::{self, Fixture};
 use std::ffi::{OsStr, OsString};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use xtask::ci::{self, Options};
@@ -51,37 +50,19 @@ pub fn host_target_triple() -> String {
         .clone()
 }
 
-/// Creates a new executable shell script at `rel` inside `f` using
-/// `OpenOptions::create_new(true)` (Design 257r §0 / §6 item 9): refuses to
-/// overwrite an existing file or follow a symlink, so a test can never open a
-/// symlink to the host compiler for writing.
+/// Creates a new executable shell script at `rel` inside `f` (Design 257r
+/// §0 / §6 item 9). Refuses to replace any existing path or symlink.
 pub fn write_script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
-    use std::io::Write as _;
     let full = format!("#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n{body}");
     let path = f.path(rel);
-    assert!(
-        std::fs::symlink_metadata(&path).is_err(),
-        "write_script refuses to overwrite existing path or symlink (§0 test hygiene): {}",
-        path.display()
-    );
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).unwrap();
-    }
-    let mut file = std::fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&path)
+    common::write_new_executable(&path, full)
         .unwrap_or_else(|e| panic!("create_new {}: {e}", path.display()));
-    file.write_all(full.as_bytes()).unwrap();
-    drop(file);
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&path);
     path
 }
 
 /// Replaces an existing regular (non-symlink) stub script inside `f` by
 /// asserting it is not a symlink, unlinking it, and creating a fresh script via
-/// `write_script` (`create_new`).
+/// `write_script`.
 pub fn replace_fixture_script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
     let path = f.path(rel);
     if let Ok(meta) = std::fs::symlink_metadata(&path) {

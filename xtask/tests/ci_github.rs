@@ -787,10 +787,8 @@ fn no_job_or_step_overrides_the_cap_or_the_skip_rule() {
 // --- the scripts the jobs run, run here ------------------------------------
 
 fn executable(f: &Fixture, rel: &str, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt as _;
-    f.write(rel, body);
     let p = f.path(rel);
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::write_executable(&p, body).unwrap();
     p
 }
 

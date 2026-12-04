@@ -1262,49 +1262,13 @@ pub fn verify_judge_identity(
     judges: &[&Path],
     path_env: Option<&OsStr>,
 ) -> Result<(), String> {
-    let mut cmd = Command::new(slip);
-    cmd.args(["toolchain", "--json"]).stdin(Stdio::null());
-    if let Some(p) = path_env {
-        cmd.env("PATH", p);
-    }
-    let out = cmd
-        .output()
-        .map_err(|e| format!("accept: cannot run `{} toolchain --json`: {e}", slip.display()))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let detail =
-            if stderr.trim().is_empty() { String::new() } else { format!(": {}", stderr.trim()) };
-        return Err(format!(
-            "accept: `{} toolchain --json` failed ({}){detail}",
-            slip.display(),
-            out.status,
-        ));
-    }
-    let tc = crate::ci::parse_kiln_toolchain_json(&out.stdout)
-        .map_err(|e| format!("accept: malformed `slip toolchain --json` output: {e}"))?;
+    let tc = crate::ci::query_kiln_toolchain(slip, path_env).map_err(|e| format!("accept: {e}"))?;
     let kiln_clangxx = tc.clangxx.as_deref().ok_or_else(|| {
         "accept: Kiln selected no LLVM installation (no clang++ driver)".to_owned()
     })?;
-    let kiln_real = std::fs::canonicalize(kiln_clangxx).map_err(|e| {
-        format!(
-            "accept: cannot resolve real path of Kiln's selected clang++ ({}): {e}",
-            kiln_clangxx.display(),
-        )
-    })?;
     for &judge in judges {
-        let judge_real = std::fs::canonicalize(judge).map_err(|e| {
-            format!("accept: cannot resolve real path of clang judge ({}): {e}", judge.display())
-        })?;
-        if judge_real != kiln_real {
-            return Err(format!(
-                "accept: clang judge ({} -> {}) is not the clang++ of Kiln's selected LLVM \
-                 ({} -> {}); wrappers, copies, and other drivers are refused",
-                judge.display(),
-                judge_real.display(),
-                kiln_clangxx.display(),
-                kiln_real.display(),
-            ));
-        }
+        let desc = judge.display().to_string();
+        crate::ci::verify_clang_identity(judge, kiln_clangxx, &desc, "accept")?;
     }
     Ok(())
 }

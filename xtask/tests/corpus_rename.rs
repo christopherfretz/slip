@@ -340,10 +340,7 @@ impl World {
         let dir = f.path("fake").display().to_string();
         for (name, text) in [("slip", SLIP), ("fakecxx", CLANG), ("cmake", CMAKE), ("make", MAKE)] {
             let p = f.path(&format!("bin/{name}"));
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(&p, text.replace("@DIR@", &dir)).unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-            common::wait_executable(&p);
+            common::write_executable(&p, text.replace("@DIR@", &dir)).unwrap();
         }
         // Mirror real LLVM (`clang-19` and `clang++-19` both symlink to the same
         // multicall `clang` binary) so `verify_judge_identity` accepts both.
@@ -1476,9 +1473,8 @@ fn s6_5_accept_removes_accept_tmp() {
     let w = World::new("rename-accept-tmp-spawn-err");
     w.records(&Run1::of(State::Verified));
     let broken = w.f.path("bin/fakecxx");
-    std::fs::write(&broken, "#!/nonexistent/wp171-interpreter\n").unwrap();
-    std::fs::set_permissions(&broken, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let probe_err = slip_exec::process::wait_executable(&broken).unwrap_err();
+    common::write_executable(&broken, "#!/nonexistent/wp171-interpreter\n").unwrap();
+    let probe_err = std::process::Command::new(&broken).status().unwrap_err();
     assert_eq!(probe_err.kind(), std::io::ErrorKind::NotFound, "{probe_err}");
     let (r, out) = w.run(&["--accept", "-j", "1"]);
     assert!(matches!(r, Ok(false)), "{r:?}\n{out}");
@@ -2704,18 +2700,21 @@ fn wp278_fu2_corpus_judge_is_d1_shaped_and_verified() {
         );
         assert!(out.contains("check accept: ok (3 commands; 1 rejected on both"), "{out}");
     }
+}
 
-    // (c) Identity refusal: wrapper for `cxx_compiler`, wrapper for
-    //     `c_compiler`, and failing `slip toolchain --json` ALL fail `--accept`
-    //     closed without spawning the judge!
-    for (tag, break_case, needle) in [
-        ("cxx-wrapper", "cxx", "is not the clang++ of Kiln's selected LLVM"),
-        ("cc-wrapper", "cc", "is not the clang++ of Kiln's selected LLVM"),
-        ("toolchain-fail", "tc", "toolchain --json` failed"),
+/// A mixed plan has to identify both drivers before running either judge.
+#[test]
+fn wp278_fu2_each_selected_driver_must_match_kiln() {
+    for (tag, select_c, wrapper, toolchain_fails) in [
+        ("both-identified", true, None, false),
+        ("c-wrapper", true, Some("fakecc"), false),
+        ("cxx-wrapper", true, Some("fakecxx"), false),
+        ("cxx-only-wrapper", false, Some("fakecxx"), false),
+        ("toolchain-fail", false, None, true),
     ] {
-        let w = World::new(&format!("wp278-fu2-refuse-{tag}"));
+        let w = World::new(&format!("wp278-fu2-{tag}"));
         let mut plan = w.plan();
-        if break_case == "cc" {
+        if select_c {
             let observer = &mut plan.observers[0];
             observer.language = Language::C;
             observer.command.argv[0] = b"clang".to_vec();
@@ -2723,59 +2722,53 @@ fn wp278_fu2_corpus_judge_is_d1_shaped_and_verified() {
             observer.id = observer.command.observer_id();
         }
         w.records_with_plan(&Run1::of(State::Verified), plan);
-        let marker = w.f.path("judge-must-not-run");
-        match break_case {
-            "cxx" => {
-                // Point `toolchain.clangxx` at another file so
-                // `realpath(fakecxx) != realpath(toolchain.clangxx)`.
-                let other = w.f.path("bin/other-clang");
-                std::fs::write(
-                    &other,
-                    format!(
-                        "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho ran > '{}'\nexit 0\n",
-                        marker.display()
-                    ),
-                )
-                .unwrap();
-                std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o755)).unwrap();
-                common::wait_executable(&other);
-                std::fs::write(
-                    w.f.path("fake/toolchain.clangxx"),
-                    std::fs::canonicalize(&other).unwrap().to_string_lossy().as_bytes(),
-                )
-                .unwrap();
-            }
-            "cc" => {
-                // Replace `fakecc` symlink with a separate wrapper script.
-                let fakecc = w.f.path("bin/fakecc");
-                std::fs::remove_file(&fakecc).unwrap();
-                std::fs::write(
-                    &fakecc,
-                    format!(
-                        "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho ran > '{}'\nexit 0\n",
-                        marker.display()
-                    ),
-                )
-                .unwrap();
-                std::fs::set_permissions(&fakecc, std::fs::Permissions::from_mode(0o755)).unwrap();
-                common::wait_executable(&fakecc);
-            }
-            "tc" => {
-                std::fs::write(w.f.path("fake/toolchain.fail"), "1").unwrap();
-            }
-            _ => unreachable!(),
+
+        // Give each compiler name its own link to the identified executable,
+        // so replacing either link leaves the other driver's identity intact.
+        let clang = w.f.path("bin/identified-clang");
+        std::fs::rename(w.f.path("bin/fakecxx"), &clang).unwrap();
+        std::fs::remove_file(w.f.path("bin/fakecc")).unwrap();
+        for name in ["fakecc", "fakecxx"] {
+            std::os::unix::fs::symlink(&clang, w.f.path(&format!("bin/{name}"))).unwrap();
         }
-        let (r, out) = w.run(&["--accept", "-j", "1"]);
-        assert!(matches!(r, Ok(false)), "{tag}: expected Ok(false), got {r:?}\n{out}");
-        assert!(
-            out.contains("check accept: FAIL") && out.contains(needle),
-            "{tag}: expected `{needle}` in:\n{out}"
-        );
-        assert!(!marker.exists(), "{tag}: unidentified judge must never be spawned");
-        assert!(
-            !w.f.path("fake/clang.log").exists(),
-            "{tag}: clang.log must not be written when identity fails"
-        );
+        std::fs::write(w.f.path("fake/toolchain.clangxx"), clang.as_os_str().as_encoded_bytes())
+            .unwrap();
+
+        let marker = w.f.path("unidentified-judge-ran");
+        let mut expected = Vec::new();
+        if let Some(wrapper) = wrapper {
+            let path = w.f.path(&format!("bin/{wrapper}"));
+            std::fs::remove_file(&path).unwrap();
+            common::write_executable(
+                &path,
+                format!(
+                    "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho ran > '{}'\nexec '{}' \"$@\"\n",
+                    marker.display(),
+                    clang.display(),
+                ),
+            )
+            .unwrap();
+            expected.push(format!("({} ->", path.display()));
+            expected.push("is not the clang++ of Kiln's selected LLVM".to_owned());
+        }
+        if toolchain_fails {
+            std::fs::write(w.f.path("fake/toolchain.fail"), "1").unwrap();
+            expected.push("toolchain --json` failed".to_owned());
+        }
+
+        let (result, out) = w.run(&["--accept", "-j", "1"]);
+        if expected.is_empty() {
+            assert!(matches!(result, Ok(true)), "{tag}: {result:?}\n{out}");
+            assert!(out.contains("check accept: ok (3 commands"), "{out}");
+        } else {
+            assert!(matches!(result, Ok(false)), "{tag}: {result:?}\n{out}");
+            assert!(out.contains("check accept: FAIL"), "{out}");
+            for needle in expected {
+                assert!(out.contains(&needle), "{tag}: expected `{needle}` in:\n{out}");
+            }
+            assert!(!marker.exists(), "{tag}: unidentified judge ran");
+            assert!(!w.f.path("fake/clang.log").exists(), "{tag}: judge ran before identity check");
+        }
     }
 }
 
@@ -2790,7 +2783,7 @@ fn wp278_fu2_unused_compiler_does_not_decide_accept() {
         let marker = w.f.path("unused-cc-ran");
         std::fs::remove_file(&cc).unwrap();
         if install_wrapper {
-            std::fs::write(
+            common::write_executable(
                 &cc,
                 format!(
                     "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n: > '{}'\nexit 99\n",
@@ -2798,8 +2791,6 @@ fn wp278_fu2_unused_compiler_does_not_decide_accept() {
                 ),
             )
             .unwrap();
-            std::fs::set_permissions(&cc, std::fs::Permissions::from_mode(0o755)).unwrap();
-            common::wait_executable(&cc);
         }
         let (result, out) = w.run(&["--accept", "-j", "1"]);
         assert!(matches!(result, Ok(true)), "{label}: {result:?}\n{out}");

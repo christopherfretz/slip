@@ -14,7 +14,6 @@ mod common;
 
 use common::Fixture;
 use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 use xtask::corpus::{self, Corpus, Ctx, Done, Layout, rows};
@@ -318,9 +317,7 @@ impl Fake {
             ("bin/fakecc", "#!/bin/sh\n"),
             ("bin/fakecxx", "#!/bin/sh\n"),
         ] {
-            f.write(name, text);
-            std::fs::set_permissions(f.path(name), std::fs::Permissions::from_mode(0o755)).unwrap();
-            common::wait_executable(&f.path(name));
+            common::write_executable(&f.path(name), text).unwrap();
         }
         let fake = Fake { f };
         let l = fake.layout(c);

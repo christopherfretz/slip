@@ -1168,41 +1168,73 @@ fn extract_builtin_marked_list(
     Ok(marked)
 }
 
-fn check_oracle_identity_with_prefix(
-    prefix: &str,
+/// Verifies that `oracle_path` resolves to the exact same canonical executable
+/// as Kiln's selected `kiln_clangxx` (`realpath(oracle) == realpath(kiln.clangxx)`,
+/// Design 257r §2 D3). Refuses wrappers, copies, and other drivers.
+pub fn verify_clang_identity(
     oracle_path: &Path,
     kiln_clangxx: &Path,
+    oracle_desc: &str,
+    context: &str,
 ) -> Result<(), String> {
-    let clang_desc = oracle_path.display();
     let oracle_real = std::fs::canonicalize(oracle_path);
     let kiln_real = std::fs::canonicalize(kiln_clangxx);
     match (oracle_real, kiln_real) {
         (Ok(o), Ok(k)) if o == k => Ok(()),
         (Ok(o), Ok(k)) => Err(format!(
-            "{prefix}: clang oracle ({clang_desc} -> {}) is not the clang++ of Kiln's \
+            "{context}: clang oracle ({oracle_desc} -> {}) is not the clang++ of Kiln's \
              selected LLVM ({} -> {}); wrappers, copies, and other drivers are refused",
             o.display(),
             kiln_clangxx.display(),
             k.display(),
         )),
         (Err(e), _) => {
-            Err(format!("{prefix}: cannot resolve real path of clang oracle ({clang_desc}): {e}"))
+            Err(format!("{context}: cannot resolve real path of clang oracle ({oracle_desc}): {e}"))
         }
         (_, Err(e)) => Err(format!(
-            "{prefix}: cannot resolve real path of Kiln's selected clang++ ({}): {e}",
+            "{context}: cannot resolve real path of Kiln's selected clang++ ({}): {e}",
             kiln_clangxx.display(),
         )),
     }
 }
 
-fn check_preflight_oracle_identity(info: &HostInfo, tc: &KilnToolchain, missing: &mut Vec<String>) {
+/// Runs `slip toolchain --json` on an existing `slip` executable and parses
+/// Kiln's resolved host toolchain (`spec/exec.md` §8.15, Design 257r §3).
+/// Uses the corpus command's current directory and optional PATH override.
+pub fn query_kiln_toolchain(
+    slip: &Path,
+    path_env: Option<&OsStr>,
+) -> Result<KilnToolchain, String> {
+    let desc = format!("{} toolchain --json", slip.display());
+    let caller_env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    let mut cmd = test_runner::command_with_env(slip, &caller_env);
+    cmd.args(["toolchain", "--json"]).stdin(Stdio::null());
+    if let Some(path) = path_env {
+        cmd.env("PATH", path);
+    }
+    let (stdout, stderr_bytes, status) = run_cmd_capture(&cmd, &desc)?;
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes);
+        let detail =
+            if stderr.trim().is_empty() { String::new() } else { format!(": {}", stderr.trim()) };
+        return Err(format!("`{desc}` failed ({status}){detail}"));
+    }
+    parse_kiln_toolchain_json(&stdout).map_err(|e| format!("malformed toolchain JSON: {e}"))
+}
+
+fn check_preflight_oracle_identity(
+    info: &HostInfo,
+    tc: &KilnToolchain,
+    clang_desc: &str,
+    missing: &mut Vec<String>,
+) {
     let (Some(oracle_path), Some(kiln_clangxx)) =
         (info.clang_pp_19_path.as_deref(), tc.clangxx.as_deref())
     else {
         return;
     };
-    if let Err(msg) = check_oracle_identity_with_prefix("preflight", oracle_path, kiln_clangxx) {
-        missing.push(msg);
+    if let Err(e) = verify_clang_identity(oracle_path, kiln_clangxx, clang_desc, "preflight") {
+        missing.push(e);
     }
 }
 
@@ -1478,7 +1510,7 @@ fn check_preflight_kiln_toolchain(
             dir.display()
         ));
     }
-    check_preflight_oracle_identity(info, tc, missing);
+    check_preflight_oracle_identity(info, tc, &clang_desc, missing);
 
     // 2. Design 257r §2 D4 checks 1–3 + host-label membership (§3).
     check_preflight_search_lists(info, tc, &clang_desc, missing);
@@ -3100,10 +3132,10 @@ fn verify_step_oracle_identity(step_name: &str, host_info: &HostInfo, out: &mut 
         return false;
     };
     let mut failures = Vec::new();
-    if let Err(msg) = check_oracle_identity_with_prefix(step_name, oracle_path, kiln_clangxx) {
+    let clang_desc = oracle_path.display().to_string();
+    if let Err(msg) = verify_clang_identity(oracle_path, kiln_clangxx, &clang_desc, step_name) {
         failures.push(msg);
     }
-    let clang_desc = oracle_path.display().to_string();
     let mut list_failures = Vec::new();
     check_preflight_search_lists(host_info, tc, &clang_desc, &mut list_failures);
     for msg in list_failures {

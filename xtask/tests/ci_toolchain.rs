@@ -18,7 +18,6 @@ use ci_support::{
 use common::Fixture;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use xtask::ci::{self, Options};
@@ -2042,6 +2041,44 @@ fn wp257_search_table_is_exact() {
     assert!(f5.iter().any(|m| m.contains("selected no LLVM installation")), "{f5:?}");
 }
 
+/// With the driver and other flag sets unchanged, a quote directory in
+/// any single probe still fails preflight on either side of the comparison.
+#[test]
+fn wp278_each_search_probe_checks_quote_directories() {
+    let host = FakeHost::complete("wp278-quote-by-probe");
+    let env = host.step_env();
+    let info = ci::probe_host_with_cargo(host.f.root(), host.fake_cargo.as_os_str(), &env);
+    let control = ci::check_preflight(&info, &env);
+    assert!(control.is_empty(), "{control:?}");
+
+    let quote = host.f.path("unexpected-quote");
+    for kiln_side in [false, true] {
+        for index in 0..4 {
+            let mut case = info.clone();
+            let reports = if kiln_side {
+                let ci::KilnToolchainProbe::Ok(tc) = &mut case.kiln_toolchain else {
+                    panic!("valid fixture must supply Kiln search reports");
+                };
+                &mut tc.search
+            } else {
+                case.oracle_search.as_mut().unwrap()
+            };
+            let report = &mut reports[index];
+            report.quote.push(quote.clone());
+            let flags = report.flags.clone();
+            let side = if kiln_side { "Kiln" } else { "clang oracle" };
+            let misses = ci::check_preflight(&case, &env);
+            assert_eq!(misses.len(), 1, "{side} {flags:?}: {misses:?}");
+            assert!(
+                misses[0].contains(side)
+                    && misses[0].contains(&format!("probe {flags:?}"))
+                    && misses[0].contains("unexpected-quote"),
+                "{side} {flags:?}: {misses:?}"
+            );
+        }
+    }
+}
+
 /// WP-257 FR3 (Design 257r §6): fake host verifies host-label membership —
 /// a `libcxx_include_dirs` entry absent from Kiln's `-stdlib=libc++` search
 /// list fails preflight, and a `libstdcxx_include_dirs` entry absent from
@@ -2308,7 +2345,7 @@ fn wp257_fr3_design_257r_variant_probes() {
         let bin = vf.path("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let real_target = std::fs::canonicalize(&real).unwrap();
-        std::fs::copy(&real_target, bin.join("clang++-19")).unwrap();
+        common::copy_executable(&real_target, &bin.join("clang++-19")).unwrap();
         let mut env = real_host_step_env();
         prepend_gate_path(&mut env, &bin);
         let (ok, text) = run_preflight_cached_kiln(&vf, &env);
@@ -2721,8 +2758,7 @@ fn wp257_failing_oracle_probe_is_named_not_missing() {
         let host = FakeHost::complete("wp278-sf1-spawn-err");
         let p = host.f.path("fake_bin/clang++-19");
         std::fs::remove_file(&p).unwrap();
-        std::fs::write(&p, "#!/nonexistent/wp278-interpreter\n").unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        common::write_executable(&p, "#!/nonexistent/wp278-interpreter\n").unwrap();
         let env = host.step_env();
         let info = ci::probe_host_with_cargo(host.f.root(), host.fake_cargo.as_os_str(), &env);
         let failures = ci::check_preflight(&info, &env);

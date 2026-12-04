@@ -991,21 +991,49 @@ pub fn plan_unit<L: BasisPartLoader>(
     files: &dyn Fn(FileId) -> Option<FileRef>,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
 ) -> Result<MigratePlan, String> {
-    let input = slip_digest::Input {
+    let mut basis = BasisLookup::new(basis_root, part_loader);
+    let input = unit_plan_input(unit, subject_path);
+    let mut keys = Keys::new(&input);
+    let builder =
+        build_unit_plan(unit, rule, ownership, &mut keys, &mut basis, files, subject_path)?;
+    Ok(finish_unit_plan(builder, transform_id, basis))
+}
+
+pub(super) fn unit_plan_input<'a>(
+    unit: &'a Unit<'_>,
+    subject_path: &'a dyn Fn(FileId) -> Vec<u8>,
+) -> slip_digest::Input<'a> {
+    slip_digest::Input {
         ast: unit.ast(),
         sm: unit.sm(),
         subject_path,
         inclusions: unit.inclusions(),
-    };
-    let mut keys = Keys::new(&input);
-    let mut basis = BasisLookup::new(basis_root, part_loader);
+    }
+}
+
+/// Shared claim-writing path for the product and migration harness.
+pub(super) fn build_unit_plan<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    keys: &mut Keys<'_>,
+    basis: &mut BasisLookup<'_, L>,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+) -> Result<MigrateClaimBuilder, String> {
     let mut builder = MigrateClaimBuilder::new();
+    plan_blocks(unit, rule, ownership, keys, basis, files, subject_path, &mut builder)?;
+    Ok(builder)
+}
 
-    plan_blocks(unit, rule, ownership, &mut keys, &mut basis, files, subject_path, &mut builder)?;
-
+pub(super) fn finish_unit_plan<L: BasisPartLoader>(
+    builder: MigrateClaimBuilder,
+    transform_id: Digest,
+    basis: BasisLookup<'_, L>,
+) -> MigratePlan {
     let (edits, pins, counters) = builder.finish(transform_id);
     let consulted = basis.into_consulted();
-    Ok(MigratePlan { edits, pins, consulted, counters })
+    MigratePlan { edits, pins, consulted, counters }
 }
 
 // ---------------------------------------------------------------------------
