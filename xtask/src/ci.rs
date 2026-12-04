@@ -547,6 +547,10 @@ pub struct HostInfo {
     pub slip_exe: Option<PathBuf>,
     /// Kiln's own host toolchain selection (`slip toolchain --json`).
     pub kiln_toolchain: KilnToolchainProbe,
+    /// This process's `/proc/self/status`, where readable: `preflight`
+    /// requires its `VmRSS` line when the memory cap is on
+    /// ([`rss_cap_preflight`]).
+    pub own_status: Option<String>,
 }
 
 impl HostInfo {
@@ -644,6 +648,7 @@ fn probe_host_inner(root: &Path, cargo: Option<&OsStr>, env: &StepEnv) -> HostIn
         kiln_pin,
         slip_exe,
         kiln_toolchain,
+        own_status: std::fs::read_to_string("/proc/self/status").ok(),
     }
 }
 
@@ -906,10 +911,7 @@ pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
     let mut missing = Vec::new();
 
     check_preflight_path_entries(path_env.as_deref(), &mut missing);
-    missing.extend(rss_cap_preflight(
-        env.rss_cap_kb.as_deref(),
-        std::fs::read_to_string("/proc/self/status").ok().as_deref(),
-    ));
+    missing.extend(rss_cap_preflight(env.rss_cap_kb.as_deref(), info.own_status.as_deref()));
     missing.extend(cargo_profile_preflight(&env.gate_env));
 
     if info.clang_pp_19.is_none() {

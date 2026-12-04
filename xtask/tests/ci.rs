@@ -6984,6 +6984,18 @@ fn wp275_preflight_refuses_a_cap_it_cannot_measure() {
     // This host can measure (the gate's own preflight reads it).
     let own = std::fs::read_to_string("/proc/self/status").ok();
     assert_eq!(ci::rss_cap_preflight(Some("65536"), own.as_deref()), None);
+    // And `preflight` asks: the host's status, as the probe recorded it.
+    let env = ci::StepEnv { rss_cap_kb: Some("65536".into()), ..ci::StepEnv::default() };
+    let unmeasurable = ci::HostInfo { own_status: None, ..ci::HostInfo::default() };
+    let measurable = ci::HostInfo { own_status: own, ..ci::HostInfo::default() };
+    let cap_msgs = |info: &ci::HostInfo| {
+        ci::check_preflight(info, &env)
+            .into_iter()
+            .filter(|m| m.contains("SLIP_TEST_RSS_CAP_KB"))
+            .count()
+    };
+    assert_eq!(cap_msgs(&unmeasurable), 1);
+    assert_eq!(cap_msgs(&measurable), 0);
 }
 
 /// WP-275 re-check N: the gate takes from its caller only the cargo profile
