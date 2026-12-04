@@ -1,0 +1,421 @@
+PROBE e23_read_only_lib: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE MISSES bg_gic2: Mismatch rows=0 misses=1 miss@order=true pre=[("<order>::<operands>", Unsupported("kiln/spec-row-miss"))]
+PROBE a01_alias3: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e23b_read_only_lib_tmpl: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE MISSES r3a_macro_explicit: Mismatch rows=0 misses=2 miss@order=true pre=[("G<n::S>::<operands>", Unsupported("kiln/spec-row-miss")), ("<order>::<operands>", Unsupported("kiln/spec-row-miss"))]
+PROBE a02_using_decl_ns: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE MISSES pm3: Mismatch rows=0 misses=1 miss@order=false pre=[("CD<n::S>::<operands>", Unsupported("kiln/spec-row-miss"))]
+PROBE e23_owned_lib: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE a03_using_decl_block: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE MISSES bg_implicit_default: Mismatch rows=1 misses=1 miss@order=true pre=[("<order>::<operands>", Unsupported("kiln/spec-row-miss"))]
+STATE MISSES miss_other_file: Mismatch rows=0 misses=1 miss@order=false pre=[("CD<n::S>::<operands>", Unsupported("kiln/spec-row-miss"))]
+PROBE a04_ns_alias: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e23b_owned_lib_tmpl: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE MISSES miss_read_only_file: Mismatch rows=0 misses=1 miss@order=false pre=[("CD<n::S>::<operands>", Unsupported("kiln/spec-row-miss"))]
+STATE MISSES miss_fn_body: Mismatch rows=0 misses=1 miss@order=false pre=[("f<n::S>()::<operands>", Unsupported("kiln/spec-row-miss"))]
+STATE ALIAS_CTAD bg_alias_default: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE a05_dep_member_typename: PANIC (parse error?)
+STATE ALIAS_CTAD bg_ag1_requires: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE a06_member_in_pattern: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE ALIAS_CTAD bg_ag2_nttp_default: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE a07_derived_member: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE ALIAS_CTAD bg_ag4_alias_of_alias: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE ALIAS_CTAD bg_ag6_rhs: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE a08_ttp_default: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE ALIAS_CTAD bg_alias_concrete_guide: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE a09_ttp_pack: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE ALIAS_CTAD row78_alias_explicit: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE SITES g1_new: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE a11_requires_expr: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=0
+STATE SITES g1_functional_cast: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE a12_decltype: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=2
+STATE SITES g1_return: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE a13_sizeof: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE SITES g1_nttp: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE SITES g1_local: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE a14_lambda_in_tmpl: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE SITES g1_namespace: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE SITES g1_static_member: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE a15_generic_lambda: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE SITES g1_fn_template: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE a16_macro_whole: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE SITES g1_ttp: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE a17_macro_name: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE SITES g1_member_alias: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE SITES g1_user_guide: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE a18_static_assert: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE SITES g1_cxx17_extension: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE SITES g1_macro_whole: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE a19_tparam_default: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=2
+STATE SITES g1_macro_name: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE a20_ttp_class_member: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE SITES g1_uninstantiated: Verified rows=0 misses=0 miss@order=false pre=[]
+PROBE a21_alias_of_alias_ttp: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS a01_alias3: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE a22_ttp_dependent_member: PANIC (parse error?)
+STATE VARIANTS a03_using_decl_block: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_bg_ag1_requires: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS a04_ns_alias: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_bg_ag2_nttp_default: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS a06_member_in_pattern: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_bg_ag4_alias_of_alias: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS a07_derived_member: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_bg_ag6_rhs: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS a08_ttp_default: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE VARIANTS a09_ttp_pack: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_bg_alias_concrete_guide: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS a11_requires_expr: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE VARIANTS a12_decltype: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_bg_alias_default: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS a13_sizeof: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_d16_noexcept: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS a14_lambda_in_tmpl: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_d26_noexcept_member: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS a15_generic_lambda: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_d27_explicit_ctor_tmpl: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS a18_static_assert: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_d28_nttp_type: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS a19_tparam_default: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_d31_noexcept_operator: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS a20_ttp_class_member: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_g1_cxx17_extension: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS a21_alias_of_alias_ttp: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE VARIANTS v_alias_of_alias_both_default: Mismatch rows=2 misses=0 miss@order=false pre=[]
+PROBE case_g1_fn_template: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS v_alias_of_alias_outer_default: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE VARIANTS v_guide_added_b: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_g1_functional_cast: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE case_g1_local: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS v_guide_both: Mismatch rows=2 misses=1 miss@order=false pre=[("template <class, class> G3<type-parameter-0-0> <deduction guide for GA3>(type-parameter-0-0)::<operands>", Unsupported("kiln/spec-row-miss"))]
+STATE VARIANTS v_guide_concrete_added_b: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_g1_macro_name: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS v_guide_plain_added_b: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_g1_macro_whole: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS v_guide_plain_removed_b: Mismatch rows=2 misses=0 miss@order=false pre=[]
+STATE VARIANTS v_guide_removed_b: Mismatch rows=2 misses=1 miss@order=false pre=[("template <class, class> G3<type-parameter-0-0> <deduction guide for GA3>(type-parameter-0-0)::<operands>", Unsupported("kiln/spec-row-miss"))]
+PROBE case_g1_member_alias: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS v_member_alias_nested_tmpl: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_g1_namespace: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS v_member_alias_plain_class: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_g1_new: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS v_requires_concept: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE VARIANTS v_requires_conj: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_g1_nttp: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE VARIANTS v_requires_member_alias: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_g1_return: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE CONTROLS inst_alias_explicit_ag8: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_g1_static_member: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE CONTROLS bg_member_guide_outer: Mismatch rows=2 misses=0 miss@order=false pre=[]
+STATE CONTROLS bg_nested_implicit_outer: Mismatch rows=1 misses=1 miss@order=false pre=[("O2::I::<operands>", Unsupported("kiln/spec-row-miss"))]
+PROBE case_g1_ttp: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE CONTROLS ex1: Mismatch rows=1 misses=1 miss@order=false pre=[("O::I::<operands>", Unsupported("kiln/spec-row-miss"))]
+PROBE case_g1_uninstantiated: x_rows=0 misses=0 verdict=Verified miss@order=false twin_errors=0  <== VERIFIED
+STATE CONTROLS ex2: Mismatch rows=2 misses=0 miss@order=false pre=[]
+PROBE case_g1_user_guide: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE CONTROLS ex4: Mismatch rows=1 misses=1 miss@order=false pre=[("O::I::<operands>", Unsupported("kiln/spec-row-miss"))]
+STATE CONTROLS g1_cxx17_none: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE case_row78_alias_explicit: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE K7 dc_nttp_default: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE K7 redecl_noexcept: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d01_direct: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE K7 redecl_fn_head: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE K7 nttp_type_alias: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d02_nttp_default: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE K7 noexcept_member: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d03_aligned_storage_shape: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE K7 explicit_ctor_tmpl: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d04_ttp_only: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE K7 noexcept_operand: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d05_ttp_fn: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE K7 nttp_type_class_explicit: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d06_fn_pattern: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE K7 nttp_type_var: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d07_sizeof_ns: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE K7 nttp_type_member_tmpl: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d08_default_targ: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE K7 nttp_type_concept: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE K7 noexcept_fn: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d09_requires_typename: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=0
+STATE K7_PARTIAL k7_partial_class: Verified rows=0 misses=0 miss@order=false pre=[]
+PROBE d10_alias_of_alias: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE K7_PARTIAL k7_partial_var: Verified rows=0 misses=0 miss@order=false pre=[]
+PROBE d11_explicit_targ: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE K7_CONTROLS dc_nttp_default_raw: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d12_member_alias: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE K7_CONTROLS redecl_fn_head_raw: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE K7_CONTROLS ne5: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d13_nondep_in_pattern: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE PARTIAL p_partial_spec_args: Verified rows=0 misses=0 miss@order=false pre=[]
+STATE PARTIAL p_var_partial_spec_args: Verified rows=0 misses=0 miss@order=false pre=[]
+PROBE d14_nondep_in_uninst_pattern: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE PARTIAL c2_member_partial: Verified rows=0 misses=0 miss@order=false pre=[]
+PROBE d15_base: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE PARTIAL c3_partial_in_fn: Verified rows=0 misses=0 miss@order=false pre=[]
+STATE PARTIAL ps_macro: Mismatch rows=0 misses=1 miss@order=false pre=[("PS<type-parameter-0-0, void>::<operands>", Unsupported("kiln/spec-row-miss"))]
+STATE PARTIAL ps_twice: Verified rows=0 misses=0 miss@order=false pre=[]
+PROBE d16_noexcept: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE ALIAS_DEFAULT d16_noexcept: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d17_deduction_sfinae: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE ALIAS_DEFAULT d26_noexcept_member: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE ALIAS_DEFAULT d27_explicit_ctor_tmpl: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d18_partial_spec: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=0
+STATE ALIAS_DEFAULT d28_nttp_type: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE ALIAS_DEFAULT d31_noexcept_operator: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d19_lambda_ns: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE ALIAS_DEFAULT_CONTROLS d29_body_sizeof: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d20_rhs_dependent: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE ALIAS_DEFAULT_CONTROLS d30_return_type: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE ALIAS_DEFAULT_CONTROLS d06_fn_pattern: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d21_var_template: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE FRAMES f_class_instantiation: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d22_ttp_default_arg: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE FRAMES f_member_class: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE FRAMES f_member_function: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d23_using_decl_alias: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE FRAMES f_exception_spec: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE FRAMES f_function_spec: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d24_macro: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE FRAMES f_static_data_member: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d25_ttp_class_alias_pack: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE FRAMES f_alias_template: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE FRAMES f_enum: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d26_noexcept_member: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE FRAMES f_nsdmi: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE FRAMES f_default_template_arg: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d27_explicit_ctor_tmpl: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE FRAMES f_default_function_arg: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d28_nttp_type: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE FRAMES f_default_arg_checking: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE FRAMES f_var_template_instantiation: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d29_body_sizeof: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE FRAMES f_var_template_init: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE FRAMES f_deduced_arg_substitution: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d30_return_type: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE FRAMES f_explicit_arg_substitution: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE d31_noexcept_operator: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE FRAMES f_constraints_check: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE FRAMES f_concept_check: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE e01_rhs_default_typename: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE FRAMES f_requirement: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE e02_rhs_default_void_t: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE FRAMES f_prior_arg_substitution: Mismatch rows=1 misses=0 miss@order=false pre=[]
+STATE FRAMES f_building_guides_class: Mismatch rows=2 misses=0 miss@order=false pre=[]
+STATE FRAMES f_partial_ordering_ttp: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE e03_var_template: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+STATE FRAMES f_lambda_substitution: Mismatch rows=1 misses=0 miss@order=false pre=[]
+PROBE e04_var_template_sizeof: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e05_noexcept_tmpl: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e06_noexcept_plain: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e07_noexcept_operator: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e08_nttp_type_dependent: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=2
+PROBE e09_nttp_placeholder_var: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e10_lambda_param: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e11_lambda_param_tmpl: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e12_lambda_default_arg: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e13_generic_lambda_param: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e14_partial_through_alias: x_rows=0 misses=0 verdict=Verified miss@order=false twin_errors=0  <== VERIFIED
+PROBE e15_partial_ctad: x_rows=0 misses=0 verdict=Verified miss@order=false twin_errors=0  <== VERIFIED
+PROBE e16_partial_by_alias_default: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e17_guide_explicit_added_b: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e18_guide_requires_both: x_rows=3 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e19_alias_requires_and_default: x_rows=2 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e20_alias_of_member_alias: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e21_member_alias_outer_default: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e22_member_alias_outer_requires: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e24_ctad_in_default_targ_dep: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e25_ctad_in_requires: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e26_ctad_in_explicit: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e27_ctad_in_return_type: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e28_ctad_member_type: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e29_ctad_copy_init: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e30_ctad_pack_requires: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e31_if_constexpr: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e32_friend: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e33_default_fn_arg: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e34_nttp_type_class_default: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e35_noexcept_member: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e36_noexcept_member_operator: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e37_ctad_alias_default_in_alias: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e39_ctad_in_concept: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e40_ctad_in_static_assert_tmpl: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e41_ctad_bitfield: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e42_ctad_enumerator: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=2
+PROBE e43_ctad_nsdmi: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e44_ctad_base_arg: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e45_ctad_alignas: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e46_ctad_class_requires: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e47_ctad_enum_underlying: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e48_ctad_conversion: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e49_ctad_var_tmpl_type: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e50_ctad_ttp_head: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e51_ctad_new_array: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e52_ctad_case_label: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e53_ctad_guide_param: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=0
+PROBE e54_ctad_member_tmpl_arg: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e55_ctad_requires_trailing: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e56_ctad_fn_param_type: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e57_ctad_nttp_type_fn: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e58_ctad_partial_spec_arg: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=0
+PROBE e59_ctad_twice_one_side: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=2
+PROBE e60_ctad_macro_arg: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE e61_ctad_in_macro_template: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE v_alias_of_alias_both_default: x_rows=2 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE v_alias_of_alias_outer_default: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE v_guide_added_b: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE v_guide_both: x_rows=2 misses=1 verdict=Mismatch miss@order=false twin_errors=1
+PROBE v_guide_concrete_added_b: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE v_guide_plain_added_b: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE v_guide_plain_removed_b: x_rows=2 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE v_guide_removed_b: x_rows=2 misses=1 verdict=Mismatch miss@order=false twin_errors=1
+PROBE v_member_alias_nested_tmpl: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE v_member_alias_plain_class: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE v_requires_concept: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE v_requires_conj: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+PROBE v_requires_member_alias: x_rows=1 misses=0 verdict=Mismatch miss@order=false twin_errors=1
+CASES 151 VERIFIED: ["case_g1_uninstantiated", "e14_partial_through_alias", "e15_partial_ctad"]
+PROBE a01_alias3: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE MISSES bg_gic2: Mismatch rows=0 misses=1 pre=["<order>::<operands>=Unsupported(\"kiln/spec-row-miss\")"]
+STATE MISSES r3a_macro_explicit: Mismatch rows=0 misses=2 pre=["G<n::S>::<operands>=Unsupported(\"kiln/spec-row-miss\")", "<order>::<operands>=Unsupported(\"kiln/spec-row-miss\")"]
+PROBE a02_using_decl_ns: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+PROBE a03_using_decl_block: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+PROBE a04_ns_alias: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE MISSES pm3: Mismatch rows=0 misses=1 pre=["CD<n::S>::<operands>=Unsupported(\"kiln/spec-row-miss\")"]
+PROBE a05_dep_member_typename: PANIC (parse error?)
+STATE MISSES miss_other_file: Mismatch rows=0 misses=1 pre=["CD<n::S>::<operands>=Unsupported(\"kiln/spec-row-miss\")"]
+STATE MISSES miss_read_only_file: Mismatch rows=0 misses=1 pre=["CD<n::S>::<operands>=Unsupported(\"kiln/spec-row-miss\")"]
+PROBE a06_member_in_pattern: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE MISSES miss_fn_body: Mismatch rows=0 misses=1 pre=["f<n::S>()::<operands>=Unsupported(\"kiln/spec-row-miss\")"]
+STATE ALIAS_CTAD bg_alias_default: Mismatch rows=1 misses=0 pre=[]
+PROBE a07_derived_member: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE ALIAS_CTAD bg_ag1_requires: Mismatch rows=1 misses=0 pre=[]
+PROBE a08_ttp_default: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE ALIAS_CTAD bg_ag2_nttp_default: Mismatch rows=1 misses=0 pre=[]
+PROBE a09_ttp_pack: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE ALIAS_CTAD bg_ag4_alias_of_alias: Mismatch rows=1 misses=0 pre=[]
+STATE ALIAS_CTAD bg_ag6_rhs: Mismatch rows=1 misses=0 pre=[]
+PROBE a11_requires_expr: x_rows=1 misses=0 verdict=Mismatch twin_errors=0
+STATE ALIAS_CTAD bg_alias_concrete_guide: Mismatch rows=1 misses=0 pre=[]
+PROBE a12_decltype: x_rows=1 misses=0 verdict=Mismatch twin_errors=2
+STATE ALIAS_CTAD row78_alias_explicit: Mismatch rows=1 misses=0 pre=[]
+PROBE a13_sizeof: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE SITES g1_new: Mismatch rows=1 misses=0 pre=[]
+STATE SITES g1_functional_cast: Mismatch rows=1 misses=0 pre=[]
+PROBE a14_lambda_in_tmpl: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE SITES g1_return: Mismatch rows=1 misses=0 pre=[]
+PROBE a15_generic_lambda: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE SITES g1_nttp: Mismatch rows=1 misses=0 pre=[]
+STATE SITES g1_local: Mismatch rows=1 misses=0 pre=[]
+PROBE a16_macro_whole: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE SITES g1_namespace: Mismatch rows=1 misses=0 pre=[]
+PROBE a17_macro_name: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE SITES g1_static_member: Mismatch rows=1 misses=0 pre=[]
+STATE SITES g1_fn_template: Mismatch rows=1 misses=0 pre=[]
+PROBE a18_static_assert: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE SITES g1_ttp: Mismatch rows=1 misses=0 pre=[]
+PROBE a19_tparam_default: x_rows=1 misses=0 verdict=Mismatch twin_errors=2
+STATE SITES g1_member_alias: Mismatch rows=1 misses=0 pre=[]
+PROBE a20_ttp_class_member: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE SITES g1_user_guide: Mismatch rows=1 misses=0 pre=[]
+PROBE a21_alias_of_alias_ttp: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+PROBE a22_ttp_dependent_member: PANIC (parse error?)
+STATE SITES g1_macro_name: Mismatch rows=1 misses=0 pre=[]
+PROBE v_alias_of_alias_outer_default: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE SITES g1_uninstantiated: Verified rows=0 misses=0 pre=[]
+PROBE v_alias_of_alias_both_default: x_rows=2 misses=0 verdict=Mismatch twin_errors=1
+STATE CONTROLS inst_alias_explicit_ag8: Mismatch rows=1 misses=0 pre=[]
+PROBE v_member_alias_plain_class: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE CONTROLS bg_member_guide_outer: Mismatch rows=2 misses=0 pre=[]
+PROBE v_member_alias_nested_tmpl: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE CONTROLS bg_nested_implicit_outer: Mismatch rows=1 misses=1 pre=["O2::I::<operands>=Unsupported(\"kiln/spec-row-miss\")"]
+PROBE v_requires_concept: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE CONTROLS ex1: Mismatch rows=1 misses=1 pre=["O::I::<operands>=Unsupported(\"kiln/spec-row-miss\")"]
+PROBE v_requires_conj: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE CONTROLS ex2: Mismatch rows=2 misses=0 pre=[]
+PROBE v_requires_member_alias: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+PROBE v_guide_both: x_rows=2 misses=1 verdict=Mismatch twin_errors=1
+STATE CONTROLS ex4: Mismatch rows=1 misses=1 pre=["O::I::<operands>=Unsupported(\"kiln/spec-row-miss\")"]
+STATE CONTROLS g1_cxx17_none: Mismatch rows=1 misses=0 pre=[]
+PROBE v_guide_added_b: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE K7 dc_nttp_default: Mismatch rows=1 misses=0 pre=[]
+STATE K7 redecl_noexcept: Mismatch rows=1 misses=0 pre=[]
+PROBE v_guide_removed_b: x_rows=2 misses=1 verdict=Mismatch twin_errors=1
+STATE K7 redecl_fn_head: Mismatch rows=1 misses=0 pre=[]
+PROBE v_guide_plain_added_b: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE K7 nttp_type_alias: Mismatch rows=1 misses=0 pre=[]
+PROBE v_guide_plain_removed_b: x_rows=2 misses=0 verdict=Mismatch twin_errors=1
+STATE K7 noexcept_member: Mismatch rows=1 misses=0 pre=[]
+STATE K7 explicit_ctor_tmpl: Mismatch rows=1 misses=0 pre=[]
+PROBE v_guide_concrete_added_b: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE K7 noexcept_operand: Mismatch rows=1 misses=0 pre=[]
+PROBE case_bg_alias_default: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE K7 nttp_type_class_explicit: Mismatch rows=1 misses=0 pre=[]
+PROBE case_bg_ag1_requires: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE K7 nttp_type_var: Mismatch rows=1 misses=0 pre=[]
+PROBE case_bg_ag2_nttp_default: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE K7 nttp_type_member_tmpl: Mismatch rows=1 misses=0 pre=[]
+PROBE case_bg_ag4_alias_of_alias: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE K7 nttp_type_concept: Mismatch rows=1 misses=0 pre=[]
+STATE K7 noexcept_fn: Mismatch rows=1 misses=0 pre=[]
+PROBE case_bg_ag6_rhs: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE K7_PARTIAL k7_partial_class: Verified rows=0 misses=0 pre=[]
+PROBE case_bg_alias_concrete_guide: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE K7_PARTIAL k7_partial_var: Verified rows=0 misses=0 pre=[]
+STATE K7_CONTROLS dc_nttp_default_raw: Mismatch rows=1 misses=0 pre=[]
+PROBE case_row78_alias_explicit: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+PROBE case_g1_new: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE K7_CONTROLS redecl_fn_head_raw: Mismatch rows=1 misses=0 pre=[]
+PROBE case_g1_functional_cast: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE K7_CONTROLS ne5: Mismatch rows=1 misses=0 pre=[]
+PROBE case_g1_return: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE PARTIAL p_partial_spec_args: Verified rows=0 misses=0 pre=[]
+STATE PARTIAL p_var_partial_spec_args: Verified rows=0 misses=0 pre=[]
+STATE PARTIAL c2_member_partial: Verified rows=0 misses=0 pre=[]
+PROBE case_g1_nttp: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE PARTIAL c3_partial_in_fn: Verified rows=0 misses=0 pre=[]
+PROBE case_g1_local: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE PARTIAL ps_macro: Mismatch rows=0 misses=1 pre=["PS<type-parameter-0-0, void>::<operands>=Unsupported(\"kiln/spec-row-miss\")"]
+PROBE case_g1_namespace: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE PARTIAL ps_twice: Verified rows=0 misses=0 pre=[]
+STATE ALIAS_DEFAULT d16_noexcept: Mismatch rows=1 misses=0 pre=[]
+PROBE case_g1_static_member: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE ALIAS_DEFAULT d26_noexcept_member: Mismatch rows=1 misses=0 pre=[]
+STATE ALIAS_DEFAULT d27_explicit_ctor_tmpl: Mismatch rows=1 misses=0 pre=[]
+PROBE case_g1_fn_template: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE ALIAS_DEFAULT d28_nttp_type: Mismatch rows=1 misses=0 pre=[]
+PROBE case_g1_ttp: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE ALIAS_DEFAULT d31_noexcept_operator: Mismatch rows=1 misses=0 pre=[]
+PROBE case_g1_member_alias: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE FRAMES f_class_instantiation: Mismatch rows=1 misses=0 pre=[]
+PROBE case_g1_user_guide: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE FRAMES f_member_class: Mismatch rows=1 misses=0 pre=[]
+STATE FRAMES f_member_function: Mismatch rows=1 misses=0 pre=[]
+PROBE case_g1_cxx17_extension: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE FRAMES f_exception_spec: Mismatch rows=1 misses=0 pre=[]
+STATE FRAMES f_function_spec: Mismatch rows=1 misses=0 pre=[]
+PROBE case_g1_macro_whole: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE FRAMES f_static_data_member: Mismatch rows=1 misses=0 pre=[]
+STATE FRAMES f_alias_template: Mismatch rows=1 misses=0 pre=[]
+STATE FRAMES f_enum: Mismatch rows=1 misses=0 pre=[]
+PROBE case_g1_macro_name: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE FRAMES f_nsdmi: Mismatch rows=1 misses=0 pre=[]
+PROBE case_g1_uninstantiated: x_rows=0 misses=0 verdict=Verified twin_errors=0  <== VERIFIED
+STATE FRAMES f_default_template_arg: Mismatch rows=1 misses=0 pre=[]
+PROBE case_d16_noexcept: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE FRAMES f_default_function_arg: Mismatch rows=1 misses=0 pre=[]
+STATE FRAMES f_default_arg_checking: Mismatch rows=1 misses=0 pre=[]
+STATE FRAMES f_var_template_instantiation: Mismatch rows=1 misses=0 pre=[]
+PROBE case_d26_noexcept_member: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE FRAMES f_var_template_init: Mismatch rows=1 misses=0 pre=[]
+STATE FRAMES f_deduced_arg_substitution: Mismatch rows=1 misses=0 pre=[]
+STATE FRAMES f_explicit_arg_substitution: Mismatch rows=1 misses=0 pre=[]
+PROBE case_d27_explicit_ctor_tmpl: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE FRAMES f_constraints_check: Mismatch rows=1 misses=0 pre=[]
+STATE FRAMES f_concept_check: Mismatch rows=1 misses=0 pre=[]
+PROBE case_d28_nttp_type: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+STATE FRAMES f_requirement: Mismatch rows=1 misses=0 pre=[]
+PROBE case_d31_noexcept_operator: x_rows=1 misses=0 verdict=Mismatch twin_errors=1
+CASES 61 VERIFIED WRONG IMAGES: ["case_g1_uninstantiated"]
+STATE FRAMES f_prior_arg_substitution: Mismatch rows=1 misses=0 pre=[]
+STATE FRAMES f_building_guides_class: Mismatch rows=2 misses=0 pre=[]
+STATE FRAMES f_partial_ordering_ttp: Mismatch rows=1 misses=0 pre=[]
+STATE FRAMES f_lambda_substitution: Mismatch rows=1 misses=0 pre=[]
