@@ -608,6 +608,7 @@ mod tests {
     #[test]
     fn valid_rejects_missing_inputs_section() {
         use slip_model::digests::{Digests, SCHEME, tu_digest};
+        use slip_model::names::Names;
 
         let t = TestStore::new("valid-inputs");
         let k = key(Digest([0xa1; 32]));
@@ -617,7 +618,7 @@ mod tests {
         shard.facts.as_mut().unwrap().blobs.clear();
         shard.digests =
             Some(Digests { scheme: SCHEME, tu: tu_digest(&[]), groups: vec![], alt: None });
-        shard.names = Some(Default::default());
+        shard.names = Some(Names::default());
 
         let good = t.store.publish_shard(&k.plan, Phase::Map, 0, &o.id, &shard.to_bytes()).unwrap();
         assert_eq!(valid(&t.store, &k, &o, &mut Memo::default()).unwrap(), (shard.clone(), good));

@@ -141,10 +141,9 @@ enum Mode {
     Real,
     /// Every process has this resident size.
     Constant(u64),
-    /// 1 MiB until the process's scratch directory `<dir>/<pid>.d` exists,
-    /// this resident size from then on (for `--scratch 1` workers that must
-    /// make their `tmp/` entries before they are killed).
-    AfterScratch(PathBuf, u64),
+    /// 1 MiB until the worker's log has a complete record of the scratch
+    /// entries it created, this resident size from then on.
+    AfterScratch { log: PathBuf, rss: u64 },
     /// Deterministic pressure-overlap barrier (WP-229): reports `rss` once
     /// `<tmp>/<pid>.d` exists, holds workers on `gate` until at least two
     /// distinct workers overlap with scratch directories AND one is killed (or
@@ -238,8 +237,8 @@ impl Sampler for FakeSampler {
         match &self.mode {
             Mode::Real => slip_exec::process::ProcSampler.sample(pid),
             Mode::Constant(v) => Sample { rss: *v, hwm: *v },
-            Mode::AfterScratch(dir, v) => {
-                let v = if dir.join(format!("{pid}.d")).exists() { *v } else { MIB };
+            Mode::AfterScratch { log, rss } => {
+                let v = if scratch_logged(log) { *rss } else { MIB };
                 Sample { rss: v, hwm: v }
             }
             Mode::AfterScratchBarrier { tmp, rss, gate, max_overlap_samples } => {
@@ -1229,12 +1228,20 @@ fn s6_sampler_reads_follow_the_exec() {
 // §2 "Cleaning": the pool removes the tmp/ entries of the workers it reaps
 // (WP-018)
 
+fn scratch_records(log: &str) -> impl Iterator<Item = &str> {
+    log.split_inclusive('\n')
+        .filter_map(|line| line.strip_suffix('\n')?.strip_prefix("slip-fake-worker: scratch "))
+}
+
+fn scratch_logged(log: &Path) -> bool {
+    fs::read_to_string(log).is_ok_and(|log| scratch_records(&log).next().is_some())
+}
+
 /// The entries every `scratch` line of the attempt's log names: they were
 /// made (the line is written after them), and none exists any more.
 fn assert_scratch_removed(store: &Store, o: &Observer, attempt: u64) {
     let log = fs::read_to_string(log_of(store, o, attempt)).unwrap();
-    let lines: Vec<&str> =
-        log.lines().filter_map(|l| l.strip_prefix("slip-fake-worker: scratch ")).collect();
+    let lines: Vec<&str> = scratch_records(&log).collect();
     assert_eq!(lines.len(), 1, "attempt {attempt} made its scratch: {log:?}");
     for path in lines[0].split(' ') {
         assert!(Path::new(path).starts_with(store.root().join("tmp")), "{path}");
@@ -1292,7 +1299,8 @@ fn s2_cleaning_worker_killed_at_its_cap() {
     let dir = scratch("clean-cap");
     let store = open(&dir);
     let obs = observers(&["sleep:30000"]);
-    let sampler = FakeSampler::new(Mode::AfterScratch(store.root().join("tmp"), 200 * MIB));
+    let sampler =
+        FakeSampler::new(Mode::AfterScratch { log: log_of(&store, &obs[0], 1), rss: 200 * MIB });
     let opts = options(1, config(GIB, Some(100 * MIB)));
     let r = run_bounded(store, &obs, &scratch_worker(1), &opts, &Pool::none(), &sampler);
     let s = r.result.unwrap();
