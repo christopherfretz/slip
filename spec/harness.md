@@ -528,7 +528,7 @@ run with `--shard K/N` must appear once per slice 1..N with a common N.
 The `host` object is diagnostic and can differ between records. A job
 whose gate never ran writes no record, and the absence of a record is
 never a pass. The record format stays small; Design 258r2's test-step
-accounting extends it. Together the jobs run every step once. They run in Debian 13
+accounting extends it. The jobs run in Debian 13
 (`buildpack-deps:trixie-scm`, pinned by digest) on `ubuntu-24.04-arm`, the
 development host's system, with `CARGO_BUILD_JOBS=4`,
 `RUST_TEST_THREADS=4`, the development host's
