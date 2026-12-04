@@ -118,21 +118,25 @@ pub fn write_fake_cargo(f: &Fixture, rel: &str, cfg: &str) -> PathBuf {
 /// with no shell in the middle) and delegates all other cargo subcommands to
 /// `<rel>.sh`.
 pub fn write_cargo_script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
-    let inner = write_script(f, &format!("{rel}.sh"), body);
     let tc_path = f.path(&format!("{rel}.tc.json"));
     if let Some(parent) = tc_path.parent() {
         std::fs::create_dir_all(parent).unwrap();
     }
     std::fs::write(&tc_path, host_slip_toolchain_json()).unwrap();
+    write_cargo_script_with_config(
+        f,
+        rel,
+        body,
+        &format!("slip_toolchain_json={}\n", tc_path.display()),
+    )
+}
+
+pub fn write_cargo_script_with_config(f: &Fixture, rel: &str, body: &str, config: &str) -> PathBuf {
+    let inner = write_script(f, &format!("{rel}.sh"), body);
     write_fake_cargo(
         f,
         rel,
-        &format!(
-            "real_xtask={}\nslip_toolchain_json={}\nexec={}\n",
-            env!("CARGO_BIN_EXE_xtask"),
-            tc_path.display(),
-            inner.display(),
-        ),
+        &format!("real_xtask={}\nexec={}\n{config}", env!("CARGO_BIN_EXE_xtask"), inner.display()),
     )
 }
 
