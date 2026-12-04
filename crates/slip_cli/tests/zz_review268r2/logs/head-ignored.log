@@ -1,0 +1,93 @@
+test wp268_fr1_a05_android_availability_unavailable_added ... FAILED
+test wp268_fr1_a01_android_availability_unavailable_reordered ... FAILED
+test wp268_fr1_kr23_opencl_unroll_hint_on_namespace ... FAILED
+test wp268_fr1_kr23_error_attr_on_called_function ... FAILED
+test wp268_fr1_kr23_error_attr_on_namespace ... FAILED
+test wp268_fr1_a03_android_availability_deprecated_werror_reordered ... FAILED
+test wp268_fr1_kr23_objc_ownership_on_namespace ... FAILED
+test wp268_fr1_a02_android_availability_obsoleted_reordered ... FAILED
+test wp268_fr1_kr23_type_tag_for_datatype_on_namespace ... FAILED
+test wp268_fr1_kr23_warning_attr_on_namespace ... FAILED
+test wp268_fr2_m01_android_unavailable_function ... FAILED
+test wp268_fr1_sw04_android_cxx11_clang_availability_unavailable ... FAILED
+test wp268_fr2_m02_android_strict_future_function ... FAILED
+test wp268_fr2_m04_android_obsoleted_function_with_replacement ... FAILED
+test wp268_fr2_m06_android_strict_future_namespace ... FAILED
+test wp268_fr2_m08_android_namespace_availability_via_pragma ... FAILED
+test wp268_fr2_m25_android_unavailable_class ... FAILED
+test wp268_fr2_m26_gnu_error_on_namespace ... FAILED
+test wp268_fr2_kr24_attribute_subject_matrix ... FAILED
+called `Result::unwrap()` on an `Err` value: "expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+called `Result::unwrap()` on an `Err` value: "expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+called `Result::unwrap()` on an `Err` value: "expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+called `Result::unwrap()` on an `Err` value: "expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+called `Result::unwrap()` on an `Err` value: "expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+called `Result::unwrap()` on an `Err` value: "expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+called `Result::unwrap()` on an `Err` value: "expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+called `Result::unwrap()` on an `Err` value: "expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+called `Result::unwrap()` on an `Err` value: "expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+called `Result::unwrap()` on an `Err` value: "expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+called `Result::unwrap()` on an `Err` value: "expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+called `Result::unwrap()` on an `Err` value: "expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+called `Result::unwrap()` on an `Err` value: "expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+called `Result::unwrap()` on an `Err` value: "expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+called `Result::unwrap()` on an `Err` value: "expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+called `Result::unwrap()` on an `Err` value: "expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+called `Result::unwrap()` on an `Err` value: "expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+55 attribute cases:
+amdgpu_flat_work_group_size(1,64): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+amdgpu_max_num_work_groups(1): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+amdgpu_num_sgpr(1): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+amdgpu_num_vgpr(1): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+amdgpu_waves_per_eu(1): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+argument_with_type_tag(mpi,1,2): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+available_only_in_default_eval_method: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+capability("x"): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+carries_dependency: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+cf_audited_transfer: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+cf_unknown_transfer: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+error("x"): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+external_source_symbol: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+intel_reqd_sub_group_size(8): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+ns_error_domain(X): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+objc_arc_weak_reference_unavailable: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+objc_boxable: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+objc_bridge(X): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+objc_bridge_mutable(X): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+objc_bridge_related: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+objc_class_stub: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+objc_designated_initializer: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+objc_exception: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+objc_method_family: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+objc_ownership(strong): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+objc_precise_lifetime: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+objc_protocol_requires_explicit_implementation: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+objc_requires_property_definitions: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+objc_requires_super: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+objc_returns_inner_pointer: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+objc_root_class: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+objc_runtime_name: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+objc_runtime_visible: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+objc_subclassing_restricted: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+opencl_unroll_hint: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+pointer_with_type_tag(mpi,1,2): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+preferred_type: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+reinitializes: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+reqd_work_group_size(1,1,1): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+shared_capability("x"): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+swift_async_name("f()"): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+swift_bridge("x"): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+swift_bridged_typedef: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+swift_error: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+swift_newtype: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+swift_objc_members: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+swift_wrapper: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+try_acquire_capability: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+try_acquire_shared_capability: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+type_tag_for_datatype(mpi, int): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+vec_type_hint: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+vecreturn: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+warning("x"): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+work_group_size_hint(1,1,1): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+vecreturn on a function: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], 
+test result: FAILED. 0 passed; 19 failed; 0 ignored; 0 measured; 109 filtered out; finished in 7.27s

@@ -1,0 +1,77 @@
+[x01-cxx11-clang-objc-root-class-ns] slip exit=0 verdict verified
+[x02-cxx11-clang-reinitializes-fn] slip exit=0 verdict verified
+[x03-gnu-objc-root-class-var] slip exit=0 verdict verified
+[x04-gnu-vecreturn-enumerator] slip exit=0 verdict verified
+[x05-cxx11-reinitializes-param] slip exit=0 verdict verified
+[x06-gnu-reinitializes-class] slip exit=0 verdict verified
+[x07-gnu-carries-dependency-typedef] slip exit=0 verdict verified
+[x08-pragma-objc-root-class-ns] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-x08-pragma-objc-root-class-ns/s/m.cpp: m.cpp:1:15: attribute 'objc_root_class' is not supported by '#pragma clang attribute'
+   slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-x08-pragma-objc-root-class-ns/s/m.cpp: m.cpp:1:15: attribute 'objc_root_class' is not supported by '#pragma clang attribute'
+[x09-pragma-reinitializes-fn] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-x09-pragma-reinitializes-fn/s/m.cpp: m.cpp:1:15: attribute 'reinitializes' is not supported by '#pragma clang attribute'
+   slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-x09-pragma-reinitializes-fn/s/m.cpp: m.cpp:1:15: attribute 'reinitializes' is not supported by '#pragma clang attribute'
+[x10-declspec-selectany-fn] DECLARE FAILED
+slip: declare: the selection keeps 0 of the plan's 0 observer(s); declare parses every one in this process and needs from 1 to 64
+[x11-android-unversioned-unavailable-fn] slip exit=0 verdict verified
+[x12-androideabi21-strict23-fn] DECLARE FAILED
+slip: warning: declare: /build/slip-helper/zz-review-268r2/runs-mine/probe-x12-androideabi21-strict23-fn/s/m.cpp: the pre-image is rejected
+slip: warning: declare: --owned /build/slip-helper/zz-review-268r2/runs-mine/probe-x12-androideabi21-strict23-fn/s covers no file the selected observers' pre-images read
+slip: reloc.txt:1: no unit: no unit of the pre-images is named `legacy`, and no unit's name contains `legacy`
+[x13-x86-android30-unavailable-fn] slip exit=0 verdict verified
+[x14-bare-availability-ns] slip exit=0 verdict verified
+[x14b-bare-availability-ns-android] slip exit=0 verdict verified
+[x14c-bare-availability-fn] slip exit=0 verdict verified
+[x14d-availability-bad-platform-arg-fn] slip exit=0 verdict verified
+[x15-werror-weak-ns] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-x15-werror-weak-ns/s/m.cpp: m.cpp:1:31: 'weak' attribute only applies to variables, functions, and classes [-Werror,-Wignored-attributes]
+   slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-x15-werror-weak-ns/s/m.cpp: m.cpp:1:31: 'weak' attribute only applies to variables, functions, and classes [-Werror,-Wignored-attributes]
+[x16-android-unavailable-var] slip exit=0 verdict verified
+[x17-android-unavailable-enumerator] slip exit=0 verdict verified
+[x18-android-unavailable-typedef] slip exit=0 verdict verified
+[x19-android-cxx11-unavailable-fn] slip exit=0 verdict verified
+[x20-error-attr-var] slip exit=0 verdict verified
+[x21-gnu-warning-class] slip exit=0 verdict verified
+[x22-android-unavailable-fn-template] slip exit=0 verdict verified
+[x23-stmt-attr-objc-root-class] slip exit=0 verdict verified
+[x24-diagnose-if-error-called] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-x24-diagnose-if-error-called/s/m.cpp: m.cpp:2:24: bad
+   slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-x24-diagnose-if-error-called/s/m.cpp: m.cpp:2:24: bad
+[x25-werror-nodiscard-discarded] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-x25-werror-nodiscard-discarded/s/m.cpp: m.cpp:2:11: ignoring return value of function declared with 'nodiscard' attribute [-Werror,-Wunused-result]
+   slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-x25-werror-nodiscard-discarded/s/m.cpp: m.cpp:2:11: ignoring return value of function declared with 'nodiscard' attribute [-Werror,-Wunused-result]
+[x26-werror-deprecated-called] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-x26-werror-deprecated-called/s/m.cpp: m.cpp:2:24: 'a' is deprecated [-Werror,-Wdeprecated-declarations]
+   slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-x26-werror-deprecated-called/s/m.cpp: m.cpp:2:24: 'a' is deprecated [-Werror,-Wdeprecated-declarations]
+[x27-type-tag-noargs-ns] slip exit=0 verdict verified
+[x28-gnu-objc-root-class-alias] slip exit=0 verdict verified
+[x29-android-unavailable-field] slip exit=0 verdict verified
+[x30-cxx11-gnu-error-fn-called] slip exit=0 verdict verified
+[x31-pragma-avail-android-fn] slip exit=0 verdict verified
+[x32-enforce-tcb-violation] slip exit=0 verdict verified
+[x33-reinitializes-ns-gnu] slip exit=0 verdict verified
+[x34-reinitializes-ns-cxx11] slip exit=0 verdict verified
+[x35-try-acquire-capability-args-ns] slip exit=0 verdict verified
+[y01-werror-unknown-gnu-attr-fn] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-y01-werror-unknown-gnu-attr-fn/s/m.cpp: m.cpp:1:33: unknown attribute 'foo_bar_baz' ignored [-Werror,-Wunknown-attributes]
+   slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-y01-werror-unknown-gnu-attr-fn/s/m.cpp: m.cpp:1:33: unknown attribute 'foo_bar_baz' ignored [-Werror,-Wunknown-attributes]
+[y02-werror-unknown-scoped-attr-fn] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-y02-werror-unknown-scoped-attr-fn/s/m.cpp: m.cpp:1:20: unknown attribute 'vendor::foo' ignored [-Werror,-Wunknown-attributes]
+   slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-y02-werror-unknown-scoped-attr-fn/s/m.cpp: m.cpp:1:20: unknown attribute 'vendor::foo' ignored [-Werror,-Wunknown-attributes]
+[y04-werror-nonnull-null] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-y04-werror-nonnull-null/s/m.cpp: m.cpp:1:84: nonnull parameter 'p' will evaluate to 'true' on first encounter [-Werror,-Wpointer-bool-conversion]
+   slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-y04-werror-nonnull-null/s/m.cpp: m.cpp:1:84: nonnull parameter 'p' will evaluate to 'true' on first encounter [-Werror,-Wpointer-bool-conversion]
+[y05-werror-format-mismatch] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-y05-werror-format-mismatch/s/m.cpp: m.cpp:2:32: format specifies type 'char *' but the argument has type 'int' [-Werror,-Wformat]
+   slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-y05-werror-format-mismatch/s/m.cpp: m.cpp:2:32: format specifies type 'char *' but the argument has type 'int' [-Werror,-Wformat]
+[y06-kr24-on-param-gnu] slip exit=0 verdict verified
+[y07-kr24-on-ns-android] slip exit=0 verdict verified
+[y08-kr24-on-ns-default-target] slip exit=0 verdict verified
+[y09-android-avail-ns-member-class-reorder] slip exit=1 slip: mismatch: /build/slip-helper/zz-review-268r2/runs-mine/probe-y09-android-avail-ns-member-class-reorder/s/m.cpp: 1 finding(s), 0 indeterminate
+   slip: mismatch: /build/slip-helper/zz-review-268r2/runs-mine/probe-y09-android-avail-ns-member-class-reorder/s/m.cpp: 1 finding(s), 0 indeterminate
+   added acme::T
+[y10-android-avail-ctor] slip exit=0 verdict verified
+[y11-cxx11-gnu-vecreturn-fn] slip exit=0 verdict verified
+[y12-kr24-cf-audited-fn-ok] slip exit=0 verdict verified
+[y13-kr24-carries-dep-var] slip exit=0 verdict verified
+[y14-swift-name-ns] slip exit=0 verdict verified
+[y15-android-future-nonstrict-extern-fn-weak] slip exit=0 verdict verified
+[y16-android-future-nonstrict-extern-var-weak] slip exit=0 verdict verified
+[y17-android-future-nonstrict-ns-extern-weak] slip exit=0 verdict verified
+[c01-m03-nonstrict-future] slip exit=0 verdict verified
+[c02-m24-ios-on-android] slip exit=0 verdict verified
+[c03-a04-deprecated-dropped] slip exit=0 verdict verified
+[c04-vecreturn-class] slip exit=0 verdict verified
+[c05-uncalled-error-fn] slip exit=0 verdict verified
+[c06-m05-unavailable-fn] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-c06-m05-unavailable-fn/s/m.cpp: m.cpp:2:24: 'a' is unavailable: x
+   slip: not_parsed: /build/slip-helper/zz-review-268r2/runs-mine/probe-c06-m05-unavailable-fn/s/m.cpp: m.cpp:2:24: 'a' is unavailable: x

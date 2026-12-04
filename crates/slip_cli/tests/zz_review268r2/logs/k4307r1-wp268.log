@@ -1,0 +1,69 @@
+test wp261_inline_kept ... ok
+test wp261_hidden_opening_kept_on_move ... ok
+test wp261_abi_tag_on_moved_first_opening ... ok
+test wp261_extern_c_kept ... ok
+test wp261_deprecated_both_parts_kept ... ok
+test wp261_k3_ignored_namespace_attributes_verify ... ok
+test wp261_n2_q02a_aarch64_new_then_owned_only_std_verifies ... ok
+test wp261_libstdcxx_relocate_std_initializer_list ... ok
+test wp261_pragma_visibility_kept ... ok
+test wp261_r5_readonly_opening_visibility ... ok
+test wp261_r5_type_visibility_readonly_opening ... ok
+test wp261_r6_both_openings_visibility ... ok
+test wp261_type_visibility_kept_on_move ... ok
+test wp268_fr1_a04_android_availability_deprecated_dropped_control ... ok
+test wp268_fr1_a01_android_availability_unavailable_reordered ... FAILED
+test wp268_fr1_a03_android_availability_deprecated_werror_reordered ... FAILED
+test wp268_fr1_a02_android_availability_obsoleted_reordered ... FAILED
+test wp261_v3_export_of_namespace_lost ... ok
+test wp268_fr1_a05_android_availability_unavailable_added ... FAILED
+test wp261_n2_q01w_cross_tu_wrong_post_rejected ... ok
+test wp268_fr1_kr23_error_attr_on_namespace ... ok
+test wp268_fr1_kr23_error_attr_on_called_function ... FAILED
+test wp268_fr1_kr23_objc_ownership_on_namespace ... ok
+test wp268_fr1_kr23_opencl_unroll_hint_on_namespace ... ok
+test wp268_fr1_kr23_type_tag_for_datatype_on_namespace ... ok
+test wp268_fr1_n01_deprecated_member_to_opening_werror_not_parsed ... ok
+test wp268_fr1_m7a_visibility_implies_type_visibility ... ok
+test wp268_fr1_sw04_android_cxx11_clang_availability_unavailable ... FAILED
+test wp268_fr1_kr23_warning_attr_on_namespace ... ok
+test wp268_fr1_n03_gnu_deprecated_reordered_werror_not_parsed ... ok
+test wp268_fr1_n02_deprecated_message_changed_conservative_changed ... ok
+test wp268_fr1_v01_decl_hidden_def_plain_conservative_indeterminate ... ok
+test wp268_fr1_v01x_def_qualified_outside_conservative_indeterminate ... ok
+test wp268_fr2_kr24_vecreturn_on_class_verifies ... ok
+test wp268_fr2_kr23_uncalled_error_function_verifies ... FAILED
+test wp268_fr1_v04x_ns_attr_dropped_class_default_conservative_changed ... ok
+test wp268_fr2_m01_android_unavailable_function ... FAILED
+test wp268_fr2_m03_android_nonstrict_future_function_verifies ... ok
+test wp268_fr2_m02_android_strict_future_function ... FAILED
+test wp268_fr2_m05_unavailable_function_fails_closed ... ok
+test wp268_fr2_m04_android_obsoleted_function_with_replacement ... FAILED
+test wp268_fr2_m06_android_strict_future_namespace ... FAILED
+test wp268_fr2_m24_android_ignores_ios_availability ... ok
+test wp268_fr2_m08_android_namespace_availability_via_pragma ... FAILED
+test wp268_fr2_m25_android_unavailable_class ... FAILED
+test wp268_p4_deprecated_reordered_werror_not_parsed ... ok
+test wp268_fr2_m26_gnu_error_on_namespace ... ok
+test wp268_p4_deprecated_reordered_plain_verifies ... ok
+test wp268_p5_unavailable_reordered_not_parsed ... ok
+test wp268_r5_readonly_opening_type_visibility_hidden ... ok
+test wp268_r5_readonly_opening_visibility_hidden ... ok
+test wp268_type_visibility_hidden_kept_on_move ... ok
+test wp268_visibility_hidden_kept_on_move_plain_dep ... ok
+test wp268_type_visibility_kept_on_move_via_macro ... ok
+test wp268_r5_type_visibility_via_macro ... ok
+test wp268_visibility_hidden_via_macro ... ok
+test wp261_libstdcxx_relocate_std_compare ... ok
+test wp268_fr2_kr24_attribute_subject_matrix ... FAILED
+  left: [("indeterminate", "legacy::a()")]
+ right: [("changed", "legacy::a()")]
+  left: "not_verified"
+ right: "verified"
+5 attribute cases:
+external_source_symbol: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan aec5fc508ec74f739dd67d5ded15ba
+objc_bridge_related: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 40240670d3a0223f0bbb56e9222adcc8e
+reinitializes: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan e19fdb4b31db1b46f828cc222f7b1a8d1850006
+try_acquire_capability: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 4710905130efb25350072f5ddccde0
+try_acquire_shared_capability: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 9c28a93bfde6838b971897c
+test result: FAILED. 44 passed; 14 failed; 0 ignored; 0 measured; 70 filtered out; finished in 10.06s

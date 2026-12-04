@@ -1,0 +1,123 @@
+test wp261_inline_kept ... ok
+test wp261_deprecated_both_parts_kept ... ok
+test wp261_hidden_opening_kept_on_move ... ok
+test wp261_abi_tag_on_moved_first_opening ... ok
+test wp261_extern_c_kept ... ok
+test wp261_k3_ignored_namespace_attributes_verify ... ok
+test wp261_n2_q02a_aarch64_new_then_owned_only_std_verifies ... ok
+test wp261_libstdcxx_relocate_std_initializer_list ... ok
+test wp261_pragma_visibility_kept ... ok
+test wp261_r6_both_openings_visibility ... ok
+test wp261_r5_readonly_opening_visibility ... ok
+test wp261_r5_type_visibility_readonly_opening ... ok
+test wp261_type_visibility_kept_on_move ... ok
+test wp268_fr1_a01_android_availability_unavailable_reordered ... ok
+test wp268_fr1_a02_android_availability_obsoleted_reordered ... ok
+test wp268_fr1_a03_android_availability_deprecated_werror_reordered ... ok
+test wp268_fr1_a04_android_availability_deprecated_dropped_control ... FAILED
+test wp268_fr1_a05_android_availability_unavailable_added ... ok
+test wp268_fr1_kr23_error_attr_on_called_function ... FAILED
+test wp261_v3_export_of_namespace_lost ... ok
+test wp261_n2_q01w_cross_tu_wrong_post_rejected ... ok
+test wp268_fr1_kr23_error_attr_on_namespace ... FAILED
+test wp268_fr1_kr23_objc_ownership_on_namespace ... FAILED
+test wp268_fr1_kr23_opencl_unroll_hint_on_namespace ... FAILED
+test wp268_fr1_kr23_type_tag_for_datatype_on_namespace ... FAILED
+test wp268_fr1_kr23_warning_attr_on_namespace ... FAILED
+test wp268_fr1_n01_deprecated_member_to_opening_werror_not_parsed ... ok
+test wp268_fr1_m7a_visibility_implies_type_visibility ... ok
+test wp268_fr1_n02_deprecated_message_changed_conservative_changed ... ok
+test wp268_fr1_n03_gnu_deprecated_reordered_werror_not_parsed ... ok
+test wp268_fr1_sw04_android_cxx11_clang_availability_unavailable ... ok
+test wp268_fr1_v01_decl_hidden_def_plain_conservative_indeterminate ... ok
+test wp268_fr2_kr23_uncalled_error_function_verifies ... ok
+test wp268_fr1_v01x_def_qualified_outside_conservative_indeterminate ... ok
+test wp268_fr1_v04x_ns_attr_dropped_class_default_conservative_changed ... ok
+test wp268_fr2_m01_android_unavailable_function ... ok
+test wp268_fr2_kr24_vecreturn_on_class_verifies ... ok
+test wp268_fr2_m02_android_strict_future_function ... ok
+test wp268_fr2_m04_android_obsoleted_function_with_replacement ... ok
+test wp268_fr2_m05_unavailable_function_fails_closed ... ok
+test wp268_fr2_m03_android_nonstrict_future_function_verifies ... FAILED
+test wp268_fr2_m06_android_strict_future_namespace ... ok
+test wp268_fr2_m08_android_namespace_availability_via_pragma ... ok
+test wp261_libstdcxx_relocate_std_compare ... ok
+test wp268_fr2_m24_android_ignores_ios_availability ... FAILED
+test wp268_fr2_m26_gnu_error_on_namespace ... FAILED
+test wp268_fr2_m25_android_unavailable_class ... ok
+test wp268_p4_deprecated_reordered_plain_verifies ... ok
+test wp268_p4_deprecated_reordered_werror_not_parsed ... ok
+test wp268_p5_unavailable_reordered_not_parsed ... ok
+test wp268_r5_readonly_opening_type_visibility_hidden ... ok
+test wp268_r5_readonly_opening_visibility_hidden ... ok
+test wp268_type_visibility_hidden_kept_on_move ... ok
+test wp268_visibility_hidden_kept_on_move_plain_dep ... ok
+test wp268_r5_type_visibility_via_macro ... ok
+test wp268_type_visibility_kept_on_move_via_macro ... ok
+test wp268_visibility_hidden_via_macro ... ok
+test wp268_fr2_kr24_attribute_subject_matrix ... FAILED
+  left: "not_verified"
+ right: "verified"
+  left: "verified"
+ right: "not_verified"
+  left: "not_verified"
+ right: "verified"
+  left: "not_verified"
+ right: "verified"
+55 attribute cases:
+amdgpu_flat_work_group_size(1,64): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 5bb1e8106af464c4c57
+amdgpu_max_num_work_groups(1): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan d31f08a9a05b1a042ee0db2
+amdgpu_num_sgpr(1): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan d7850556ddf8d8444eb9511fac52706f1d
+amdgpu_num_vgpr(1): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 4fdc6e8d72887a9bfc7b0dd9ee891b1aee
+amdgpu_waves_per_eu(1): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan f99f7501c5f22c11370bae42a26751
+argument_with_type_tag(mpi,1,2): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 6e5f380b7450cd02fe9f8
+available_only_in_default_eval_method: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan b294e0364260cc2
+capability("x"): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 29e5906d70f8e9e7ce91cfa59e32d78f15e98
+carries_dependency: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 36a6f0c8ab693822170881e0718ad0885d
+cf_audited_transfer: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 19ba6171b44beb283c010227ec850e7c7
+cf_unknown_transfer: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 83bc76619408a98584f3ad63471717315
+error("x"): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 077faae36ffe789859c4a9b4ec0f4fcfb68252d315
+external_source_symbol: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 1d250b0d1cd2ae1f1c3e8fd5b50c7d
+intel_reqd_sub_group_size(8): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan b846f705cfabd09ca5489a98
+ns_error_domain(X): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 058ff37a5bb5cb062b20a49a11c1bdf838
+objc_arc_weak_reference_unavailable: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 62b2c7d4de715ef6b
+objc_boxable: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan d507ec1ff37507617a44cff33f4f7adb2db7bd65
+objc_bridge(X): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 09cbc2214c8b4ba96c4174cd692250f655db43
+objc_bridge_mutable(X): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 83b441a7442e0ccb4f349acad3a711
+objc_bridge_related: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan cfdcc4ef17a007611c72990795b533625
+objc_class_stub: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 6f77ad9e27d32c7e659edbbdded114efcc47c
+objc_designated_initializer: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 7c87ce414f055c456c07e8dac
+objc_exception: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan c8e6a7332103af12f9259f43b02c293c790ced
+objc_method_family: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 6203f803afc153428a467b6b22529637cf
+objc_ownership(strong): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan b719d98f4cd9b43a265ca45d0825a5
+objc_precise_lifetime: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 680ff828b7a6cc0e20f62ad3fca5658
+objc_protocol_requires_explicit_implementation: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 934a6d
+objc_requires_property_definitions: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 2b90524d8e8906b1cc
+objc_requires_super: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 991df657e3d153cc5b2c86633c5ee3918
+objc_returns_inner_pointer: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan a546c9a4ce741bc80d2349a8b6
+objc_root_class: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 95eb5fc9d9133e4fd2e9f42d3c8782964622e
+objc_runtime_name: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 9cef2517bf1c4b9411efaa2be50ec4e0775
+objc_runtime_visible: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan eda38244f10f24ed6268e74cfd98e1ef
+objc_subclassing_restricted: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 3a9db96b9bff0ca78f71f3516
+opencl_unroll_hint: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan d6395acc2ab16dda35afb5b197628432d3
+pointer_with_type_tag(mpi,1,2): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan a4f70a5ae2ee38bc0bf0e7
+preferred_type: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 70f656ac6be6bbd6610f3827df7f3796734ca8
+reinitializes: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan e68d8fd2ad3caaeec10b84393b1e31d500702f2
+reqd_work_group_size(1,1,1): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 7a3851889bb567fe6d9e305e0
+shared_capability("x"): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 3dccd2f88fb34daefd0f94635cb8b0
+swift_async_name("f()"): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 4c1178e87c8eb35e75447a26ff32a
+swift_bridge("x"): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 207156640cb821c084710a1bb888235158a
+swift_bridged_typedef: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan b916f9edf520b85cef01f391c58fa7d
+swift_error: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan a2eeb493286afadfe75e5698235e07c400f0dd2cc
+swift_newtype: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 986b2f834b61d68f8c332ce17770b1a8f0c3de6
+swift_objc_members: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan d8d7df60008db3d6cb389b67a37d9339d3
+swift_wrapper: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan f93b62c3d4f89038f556e84cfb9a449ad0af44d
+try_acquire_capability: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan e3033446d6e66d27c9a2154b964e45
+try_acquire_shared_capability: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan d170f423fa760eb689e7f77
+type_tag_for_datatype(mpi, int): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 07c08bc66a1bd4eaecb0e
+vec_type_hint: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan bdb2a41ea5b7e95961b6871af130cc6d91c3413
+vecreturn: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 95a33cf778ae517990b0d2310ddc63c69fd07c17799
+warning("x"): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 8e8e1e71d5cd07980cf8f3cabf3280bc04f7b112
+work_group_size_hint(1,1,1): expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan 152be60615fdbad8f3a8bc107
+vecreturn on a function: expected a diagnosed post-image, got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_wait_status(0)), stdout: "plan d2576786079604ec729ecabeef46d
+test result: FAILED. 47 passed; 11 failed; 0 ignored; 0 measured; 70 filtered out; finished in 13.82s

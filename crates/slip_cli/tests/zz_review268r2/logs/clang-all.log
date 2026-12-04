@@ -1,0 +1,61 @@
+[x01-cxx11-clang-objc-root-class-ns] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'objc_root_class' attribute only applies to Objective-C interfaces
+[x02-cxx11-clang-reinitializes-fn] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'reinitializes' attribute only applies to non-static non-const member functions
+[x03-gnu-objc-root-class-var] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'objc_root_class' attribute only applies to Objective-C interfaces
+[x04-gnu-vecreturn-enumerator] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'vecreturn' attribute only applies to classes
+[x05-cxx11-reinitializes-param] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'reinitializes' attribute only applies to non-static non-const member functions
+[x06-gnu-reinitializes-class] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'reinitializes' attribute only applies to non-static non-const member functions
+[x07-gnu-carries-dependency-typedef] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'carries_dependency' attribute only applies to parameters, Objective-C methods, and functions
+[x08-pragma-objc-root-class-ns] pre:syn=0,c=0 post:syn=1,c=1 :: error: attribute 'objc_root_class' can't be applied to 'namespace'
+[x09-pragma-reinitializes-fn] pre:syn=0,c=0 post:syn=1,c=1 :: error: attribute 'reinitializes' is not supported by '#pragma clang attribute'
+[x10-declspec-selectany-fn] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'selectany' can only be applied to data items with external linkage
+[x11-android-unversioned-unavailable-fn] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[x12-androideabi21-strict23-fn] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a' is unavailable: introduced in Android 23 android
+[x13-x86-android30-unavailable-fn] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a' is unavailable: not available on Android
+[x14-bare-availability-ns] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'availability' attribute takes one argument
+[x14b-bare-availability-ns-android] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'availability' attribute takes one argument
+[x14c-bare-availability-fn] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'availability' attribute takes one argument
+[x14d-availability-bad-platform-arg-fn] pre:syn=0,c=0 post:syn=1,c=1 :: error: expected a platform name, e.g., 'macos'
+[x15-werror-weak-ns] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'weak' attribute only applies to variables, functions, and classes [-Werror,-Wignored-attribu
+[x16-android-unavailable-var] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'v' is unavailable: not available on Android
+[x17-android-unavailable-enumerator] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'e' is unavailable: not available on Android
+[x18-android-unavailable-typedef] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'T' is unavailable: not available on Android
+[x19-android-cxx11-unavailable-fn] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a' is unavailable: not available on Android
+[x20-error-attr-var] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'error' attribute only applies to functions
+[x21-gnu-warning-class] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'warning' attribute only applies to functions
+[x22-android-unavailable-fn-template] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a<int>' is unavailable: not available on Android
+[x23-stmt-attr-objc-root-class] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'objc_root_class' attribute cannot be applied to a statement
+[x24-diagnose-if-error-called] pre:syn=0,c=0 post:syn=1,c=1 :: error: bad
+[x25-werror-nodiscard-discarded] pre:syn=0,c=0 post:syn=1,c=1 :: error: ignoring return value of function declared with 'nodiscard' attribute [-Werror,-Wunused-resul
+[x26-werror-deprecated-called] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a' is deprecated [-Werror,-Wdeprecated-declarations]
+[x27-type-tag-noargs-ns] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'type_tag_for_datatype' attribute requires parameter 1 to be an identifier
+[x28-gnu-objc-root-class-alias] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'objc_root_class' attribute only applies to Objective-C interfaces
+[x29-android-unavailable-field] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'x' is unavailable: not available on Android
+[x30-cxx11-gnu-error-fn-called] pre:syn=0,c=0 post:syn=0,c=1 :: error: call to 'acme::a()' declared with 'error' attribute: boom
+[x31-pragma-avail-android-fn] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a' is unavailable: not available on Android
+[x32-enforce-tcb-violation] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: warning: calling 'b' is a violation of trusted computing base 't' [-Wtcb-enforcement]
+[x33-reinitializes-ns-gnu] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'reinitializes' attribute only applies to non-static non-const member functions
+[x34-reinitializes-ns-cxx11] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'reinitializes' attribute only applies to non-static non-const member functions
+[x35-try-acquire-capability-args-ns] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'try_acquire_capability' attribute only applies to functions
+[y01-werror-unknown-gnu-attr-fn] pre:syn=0,c=0 post:syn=1,c=1 :: error: unknown attribute 'foo_bar_baz' ignored [-Werror,-Wunknown-attributes]
+[y02-werror-unknown-scoped-attr-fn] pre:syn=0,c=0 post:syn=1,c=1 :: error: unknown attribute 'foo' ignored [-Werror,-Wunknown-attributes]
+[y03-enable-if-false-called] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[y04-werror-nonnull-null] pre:syn=0,c=0 post:syn=1,c=1 :: error: nonnull parameter 'p' will evaluate to 'true' on first encounter [-Werror,-Wpointer-bool-conv
+[y05-werror-format-mismatch] pre:syn=0,c=0 post:syn=1,c=1 :: error: format specifies type 'char *' but the argument has type 'int' [-Werror,-Wformat]
+[y06-kr24-on-param-gnu] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'objc_root_class' attribute only applies to Objective-C interfaces
+[y07-kr24-on-ns-android] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'objc_root_class' attribute only applies to Objective-C interfaces
+[y08-kr24-on-ns-default-target] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'objc_root_class' attribute only applies to Objective-C interfaces
+[y09-android-avail-ns-member-class-reorder] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[y10-android-avail-ctor] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'S' is unavailable: not available on Android
+[y11-cxx11-gnu-vecreturn-fn] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'vecreturn' attribute only applies to classes
+[y12-kr24-cf-audited-fn-ok] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[y13-kr24-carries-dep-var] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'carries_dependency' attribute only applies to parameters, Objective-C methods, and functions
+[y14-swift-name-ns] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: warning: 'swift_name' attribute cannot be applied to this declaration [-Wswift-name-attribute]
+[c01-m03-nonstrict-future] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[c02-m24-ios-on-android] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[c03-a04-deprecated-dropped] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[c04-vecreturn-class] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[c05-uncalled-error-fn] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[c06-m05-unavailable-fn] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a' is unavailable: x
+[clang-c.log] pre:syn=1,c=1 post:syn=1,c=1 :: error: no such file or directory: 'clang-c.log/post/m.cpp'
+[clang-x.log] pre:syn=1,c=1 post:syn=1,c=1 :: error: no such file or directory: 'clang-x.log/post/m.cpp'
+[clang.sh] pre:syn=1,c=1 post:syn=1,c=1 :: error: no such file or directory: 'clang.sh/post/m.cpp'
