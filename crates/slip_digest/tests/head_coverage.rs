@@ -313,6 +313,25 @@ fn k7_partial_pins_verify_until_partial_match_units() {
     }
 }
 
+/// Ledger row 100 also covers two and three macro-written occurrences
+/// since Kiln WP-4224. WP-267 closes `partial-match-outcome-only` for these
+/// cases when Slip compares the rows of each partial match.
+#[test]
+fn k7_partial_macro_variants_verify_until_partial_match_units() {
+    for c in K7_PARTIAL {
+        for n in [2, 3] {
+            let body = written_times(c.body, n, true).expect("repeat the K7 operand through MX");
+            let p = pair(&Case { body: &body, ..*c });
+            assert_eq!(
+                (p.verdict, p.facts.x_rows, p.facts.misses),
+                (VerdictKind::Verified, 0, 0),
+                "{} x{n} macro=true: {PARTIAL_LIMIT}, ledger row 100: {p:#?}",
+                c.name
+            );
+        }
+    }
+}
+
 /// The raw spellings of the K7 shapes are substituted: Mismatch by row.
 #[test]
 fn k7_raw_controls_mismatch_by_row() {
@@ -458,11 +477,10 @@ fn c1_every_frame_kind_decided() {
 /// type is written several times (a repeated type is a guess to Kiln's
 /// written-occurrence scope: a row, or a miss that is paid). Since Kiln
 /// `d3d1d6964` (WP-270's pin) the K7 shapes (Kiln WP-4191) and the
-/// alias-default shapes are decided too. The pinned partial matches
-/// verify exactly when written without a macro (their keyed rows are not
-/// read, `partial-match-outcome-only`); through `MX` Kiln notes a miss
-/// and their unit pays it, as it does for `c2_member_partial` however
-/// written.
+/// alias-default shapes are decided too. The K7 partial-match pins also
+/// verify through `MX` since WP-4224. The other partial-match pins verify
+/// only without a macro, except `c2_member_partial`, whose unit pays the
+/// miss in both forms. WP-267 closes `partial-match-outcome-only`.
 #[test]
 fn c4_written_several_times() {
     let decided = MISSES
@@ -490,7 +508,8 @@ fn c4_written_several_times() {
     assert!(tried >= 100, "the generator met the fixtures: {tried}");
     let mut verifying = Vec::new();
     let mut expected = Vec::new();
-    for c in K7_PARTIAL.iter().chain(PARTIAL) {
+    let partials = K7_PARTIAL.iter().map(|c| (c, true)).chain(PARTIAL.iter().map(|c| (c, false)));
+    for (c, macro_verifies) in partials {
         for (n, mx) in [(2, false), (3, false), (2, true), (3, true)] {
             let Some(body) = written_times(c.body, n, mx) else { continue };
             let p = pair(&Case { body: &body, ..*c });
@@ -498,7 +517,7 @@ fn c4_written_several_times() {
             if p.verdict == VerdictKind::Verified {
                 verifying.push(name.clone());
             }
-            if !mx && c.name != "c2_member_partial" {
+            if (!mx || macro_verifies) && c.name != "c2_member_partial" {
                 expected.push(name);
             }
         }
