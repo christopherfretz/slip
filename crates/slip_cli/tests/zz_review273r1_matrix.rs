@@ -1,0 +1,1263 @@
+//! End-to-end CLI integration tests for `slip migrate survey` (`spec/migrate.md` §10, WP-192).
+//!
+//! Verifies:
+//! - Round-0 execution writes `<store>/basis.0` (`BASI` v1) and `<store>/census.json` (`slip.census.v1`).
+//! - Round-0 shard carries section 40 (`facts`) and `m4.s0.fact_bytes` + `m4.s0.directive_table_passes == 1`.
+//! - Re-running `slip migrate survey` on the same store with a modified `--policy` reuses round-0 shards
+//!   without re-parsing (same shard mtimes and same `FactBlob` digests) while updating `basis.0`.
+//! - Both policy errors of `09` §3.1 exit 3 with exact stderr messages.
+//! - Both `--format text` and `--format json` (`slip.survey.v1`) are valid and deterministic.
+
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use slip_exec::store::{Access, Store};
+use slip_model::json;
+use slip_model::migrate::{BasisRoot, BlockDisposition, BlockRefusalKind, FileBasisPart};
+use slip_model::{Phase, Plan, Shard};
+use slip_reduce::survey::{CENSUS_JSON_FORMAT, SURVEY_JSON_FORMAT};
+
+fn test_root(name: &str) -> PathBuf {
+    let base = std::env::var_os("SLIP_TEST_ROOT").map_or_else(std::env::temp_dir, PathBuf::from);
+    let dir = base.join(format!("slip-cli-wp192-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    slip_spelling::real_path(&dir).unwrap()
+}
+
+fn slip_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_slip"))
+}
+
+fn write_cdb(dir: &Path, files: &[&str]) -> PathBuf {
+    let dir_s = dir.to_string_lossy();
+    let mut entries = Vec::new();
+    for f in files {
+        let abs = format!("{dir_s}/{f}");
+        entries.push(format!(
+            "  {{\"directory\": \"{dir_s}\", \"file\": \"{abs}\", \"arguments\": [\"c++\", \"-std=c++20\", \"-I{dir_s}\", \"-c\", \"{abs}\"]}}"
+        ));
+    }
+    let db = dir.join("compile_commands.json");
+    fs::write(&db, format!("[\n{}\n]\n", entries.join(",\n"))).unwrap();
+    db
+}
+
+fn run_slip(args: &[OsString]) -> (i32, String, String) {
+    let out = Command::new(slip_bin()).args(args).output().unwrap();
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn cli_survey_end_to_end_artifacts_counters_json_and_policy_reuse() {
+    let root = test_root("e2e");
+    let src = root.join("src");
+    let dep = root.join("dep");
+    let store_dir = root.join("store");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(&dep).unwrap();
+
+    fs::write(
+        src.join("api.h"),
+        "#pragma once\nnamespace legacy {\nint move_me();\nint pin_me();\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dep.join("ro.h"),
+        "#pragma once\ninline int ro_user() { return legacy::move_me(); }\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("a.cpp"),
+        r#"
+#include "src/api.h"
+namespace legacy {
+int move_me() { return 1; }
+int pin_me() { return 2; }
+namespace sub1 { int s1 = 1; }
+namespace sub2 { int s2 = 2; }
+}
+#include "dep/ro.h"
+using namespace legacy;
+using namespace legacy::sub1;
+int use_all() {
+    using namespace legacy::sub2;
+    return move_me() + pin_me() + s1 + s2 + ro_user();
+}
+"#,
+    )
+    .unwrap();
+    fs::write(src.join("unread.h"), "namespace legacy { int nobody_includes(); }\n").unwrap();
+
+    let db = write_cdb(&root, &["src/a.cpp"]);
+
+    // Run 1: text format, no policy.
+    let args1: Vec<OsString> = vec![
+        "migrate".into(),
+        "survey".into(),
+        "--db".into(),
+        db.clone().into(),
+        "--owned".into(),
+        src.clone().into(),
+        "--readonly".into(),
+        dep.clone().into(),
+        "--from".into(),
+        "legacy".into(),
+        "--to".into(),
+        "acme".into(),
+        "--store".into(),
+        store_dir.clone().into(),
+        "--relative-to".into(),
+        root.clone().into(),
+        "-j".into(),
+        "1".into(),
+    ];
+    let (code1, stdout1, stderr1) = run_slip(&args1);
+    assert_eq!(code1, 0, "stderr:\n{stderr1}\nstdout:\n{stdout1}");
+    assert!(stdout1.contains("## 1. closure"), "{stdout1}");
+    assert!(stdout1.contains("dep/ro.h:2:"), "{stdout1}");
+    assert!(stdout1.contains("src/unread.h"), "{stdout1}");
+    assert!(stdout1.contains("## 12. estimate"), "{stdout1}");
+
+    // Verify `<store>/basis.0` and `<store>/census.json`.
+    let basis1_bytes = fs::read(store_dir.join("basis.0")).expect("basis.0 written");
+    let basis1 = BasisRoot::from_bytes(&basis1_bytes).expect("valid BASI v1");
+    let census_bytes = fs::read(store_dir.join("census.json")).expect("census.json written");
+    let census_val = json::parse(&census_bytes).expect("valid census JSON");
+    assert_eq!(census_val.get("format").and_then(json::Value::as_str), Some(CENSUS_JSON_FORMAT));
+    assert_eq!(census_val.get("clean").and_then(json::Value::as_bool), Some(true));
+
+    // Inspect round-0 shard in store: verify section 40 + `m4.s0.*` counters!
+    let (shard_path, shard_mtime_1) = assert_round0_shard_counters(&store_dir);
+
+    // Run 2: same store, JSON format, with a `--policy` file pinning `legacy::pin_me()`.
+    // Must reuse round-0 shard (mtime unchanged!) while producing a DIFFERENT `basis.0`.
+    let policy_file = root.join("policy.txt");
+    fs::write(&policy_file, "stay legacy::pin_me()\n").unwrap();
+    let mut args2 = args1.clone();
+    args2.push("--policy".into());
+    args2.push(policy_file.clone().into());
+    args2.push("--format".into());
+    args2.push("json".into());
+
+    let (code2, stdout2, stderr2) = run_slip(&args2);
+    assert_eq!(code2, 0, "stderr:\n{stderr2}\nstdout:\n{stdout2}");
+    let val = json::parse(stdout2.as_bytes()).expect("valid survey JSON");
+    assert_eq!(val.get("format").and_then(json::Value::as_str), Some(SURVEY_JSON_FORMAT));
+
+    let shard_mtime_2 = fs::metadata(&shard_path).unwrap().modified().unwrap();
+    assert_eq!(shard_mtime_1, shard_mtime_2, "policy-only re-run must reuse round-0 shard");
+
+    let basis2_bytes = fs::read(store_dir.join("basis.0")).unwrap();
+    let basis2 = BasisRoot::from_bytes(&basis2_bytes).unwrap();
+    assert_ne!(basis1.stay_set, basis2.stay_set, "policy must change stay_set in basis.0");
+    assert_production_folds_unwired(&store_dir, &basis1, &basis2);
+
+    assert_policy_errors(&root, &args1);
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// WP-252 (design 195-Ka §2.2, rule H-F): production folds `Wraps::Unwired`. Run 2 stays
+/// `legacy::pin_me()`, so `a.cpp`'s root opening is `Mixed`: it refuses `stay_not_honoured`
+/// pinning its subtree movers, and holds no run. Run 1 (no policy) has nothing to refuse.
+/// Kills "a production call site passes `Wired`" (it would write a run, no refusal).
+fn assert_production_folds_unwired(store_dir: &Path, basis1: &BasisRoot, basis2: &BasisRoot) {
+    let store = Store::open(store_dir, Access::Shared).unwrap();
+    let root_of = |basis: &BasisRoot| {
+        let part_ref = basis
+            .files
+            .iter()
+            .find(|f| f.file.ends_with(b"/src/a.cpp"))
+            .expect("a basis part for src/a.cpp");
+        let bytes = store.read_blob(&part_ref.part).unwrap().expect("part blob");
+        let part = FileBasisPart::from_bytes(&bytes).unwrap();
+        part.blocks.iter().min_by_key(|b| b.open_offset).cloned().expect("a block")
+    };
+    let b1 = root_of(basis1);
+    assert_eq!(b1.disposition, BlockDisposition::AllMovers, "{b1:?}");
+    assert!(b1.refusals.is_empty(), "{b1:?}");
+    let b2 = root_of(basis2);
+    assert_eq!(b2.disposition, BlockDisposition::Mixed, "{b2:?}");
+    assert!(b2.runs.is_empty(), "Unwired writes no run: {b2:?}");
+    assert!(
+        b2.refusals.iter().any(|r| r.kind == BlockRefusalKind::StayNotHonoured
+            && (r.lo, r.hi) == (b2.open_offset, b2.close_offset)
+            && !r.pins.is_empty()),
+        "{b2:?}"
+    );
+}
+
+fn assert_round0_shard_counters(store_dir: &Path) -> (PathBuf, std::time::SystemTime) {
+    let store = Store::open(store_dir, Access::Shared).unwrap();
+    let plan_ids = store.find_plan("").unwrap();
+    assert_eq!(plan_ids.len(), 1);
+    let plan_bytes = store.read_plan(&plan_ids[0]).unwrap().unwrap();
+    let plan = Plan::from_bytes(&plan_bytes).unwrap();
+    assert_eq!(plan.observers.len(), 1);
+    let obs_id = plan.observers[0].id;
+    let shard_path = store.shard_path(&plan_ids[0], Phase::Map, 0, &obs_id);
+    let shard_mtime_1 = fs::metadata(&shard_path).unwrap().modified().unwrap();
+    let shard_bytes_1 = store.read_shard(&plan_ids[0], Phase::Map, 0, &obs_id).unwrap().unwrap();
+    let shard1 = Shard::from_bytes(&shard_bytes_1).unwrap();
+    assert!(shard1.facts.is_some());
+    assert_eq!(
+        shard1.counters.iter().find(|c| c.name == "m4.s0.directive_table_passes").map(|c| c.value),
+        Some(1),
+        "directive_table_passes must be 1 regardless of 3 directives: {:?}",
+        shard1.counters
+    );
+    assert!(
+        shard1.counters.iter().find(|c| c.name == "m4.s0.fact_bytes").is_some_and(|c| c.value > 0),
+        "m4.s0.fact_bytes must be > 0"
+    );
+    (shard_path, shard_mtime_1)
+}
+
+fn assert_policy_errors(root: &Path, base_args: &[OsString]) {
+    // Policy error 1: unknown entry -> exit 3, exact message.
+    let bad_policy = root.join("bad_policy.txt");
+    fs::write(&bad_policy, "stay-namespace legacy::sub1\n").unwrap();
+    let mut args3 = base_args.to_vec();
+    args3.push("--policy".into());
+    args3.push(bad_policy.into());
+    let (code3, _, stderr3) = run_slip(&args3);
+    assert_eq!(code3, 3, "stderr:\n{stderr3}");
+    assert!(
+        stderr3.contains("slip: policy: stay-namespace legacy::sub1: unknown entry"),
+        "stderr:\n{stderr3}"
+    );
+
+    // Policy error 2: entry names nothing -> exit 3, exact message.
+    let missing_policy = root.join("missing_policy.txt");
+    fs::write(&missing_policy, "stay legacy::no_such_entity()\n").unwrap();
+    let mut args4 = base_args.to_vec();
+    args4.push("--policy".into());
+    args4.push(missing_policy.into());
+    let (code4, _, stderr4) = run_slip(&args4);
+    assert_eq!(code4, 3, "stderr:\n{stderr4}");
+    assert!(
+        stderr4.contains("slip: policy: stay legacy::no_such_entity() names no entity"),
+        "stderr:\n{stderr4}"
+    );
+}
+
+// ===========================================================================
+// WP-254 (195-Ka A3, OWN-G): CLI end-to-end tests, slip verify & guard RB
+// ===========================================================================
+
+fn clang_syntax_only(root: &Path, tu: &Path) {
+    let out = Command::new("clang++-19")
+        .arg("-std=c++20")
+        .arg("-fsyntax-only")
+        .arg(format!("-I{}", root.display()))
+        .arg(tu)
+        .output()
+        .expect("run clang++-19");
+    assert!(
+        out.status.success(),
+        "clang++-19 rejected {}:\n{}",
+        tu.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn read_basis_kept(store_dir: &Path) -> Vec<slip_model::Digest> {
+    let basis_bytes = fs::read(store_dir.join("basis.0")).expect("read basis.0");
+    let basis = BasisRoot::from_bytes(&basis_bytes).expect("parse basis.0");
+    let store = Store::open(store_dir, Access::Shared).expect("open store");
+    let part_bytes =
+        store.read_blob(&basis.stay_set).expect("read stay_set blob").expect("stay_set exists");
+    let stay =
+        slip_model::migrate::StaySetPart::from_bytes(&part_bytes).expect("parse StaySetPart");
+    stay.kept
+}
+
+fn run_parse_declare_verify(
+    root: &Path,
+    db: &Path,
+    pre: &Path,
+    post: &Path,
+    owned_dir: &Path,
+    rebuilt_dir: &Path,
+    decl_txt: &str,
+) -> (String, String, String) {
+    let verify_store = root.join("verify-store");
+    let decl_file = root.join("declared.txt");
+    fs::write(&decl_file, decl_txt).unwrap();
+
+    let (parse_code, parse_out, parse_err) = run_slip(&[
+        "parse".into(),
+        "--db".into(),
+        db.into(),
+        "--owned".into(),
+        owned_dir.into(),
+        "--rebuilt".into(),
+        rebuilt_dir.into(),
+        "--store".into(),
+        verify_store.clone().into(),
+    ]);
+    assert_eq!(parse_code, 0, "slip parse failed:\nstdout:\n{parse_out}\nstderr:\n{parse_err}");
+    let plan_id = parse_out.lines().next().unwrap().split_whitespace().last().unwrap().to_owned();
+
+    let decl_bin = root.join("declared.bin");
+    let (dc, dout, derr) = run_slip(&[
+        "declare".into(),
+        "--plan".into(),
+        plan_id.clone().into(),
+        "--from".into(),
+        decl_file.into(),
+        "--out".into(),
+        decl_bin.clone().into(),
+        "--owned".into(),
+        owned_dir.into(),
+        "--rebuilt".into(),
+        rebuilt_dir.into(),
+        "--store".into(),
+        verify_store.clone().into(),
+    ]);
+    assert_eq!(dc, 0, "slip declare failed:\nstdout:\n{dout}\nstderr:\n{derr}");
+
+    let report_json = root.join("verify-report.json");
+    let (vc, vout, verr) = run_slip(&[
+        "verify".into(),
+        "--plan".into(),
+        plan_id.into(),
+        "--declared".into(),
+        decl_bin.into(),
+        "--root".into(),
+        pre.into(),
+        "--post".into(),
+        post.into(),
+        "--report".into(),
+        report_json.clone().into(),
+        "--store".into(),
+        verify_store.into(),
+    ]);
+    assert_eq!(vc, 0, "slip verify failed:\nstdout:\n{vout}\nstderr:\n{verr}");
+    let vjson = fs::read_to_string(&report_json).expect("read verify report JSON");
+    (vjson, vout, verr)
+}
+
+/// Design 195-Ka §11 A3: unlisted file declaring under `--from` (including one sitting right
+/// inside the `compile_commands.json` database directory!) exits 3 naming the file.
+#[test]
+fn own_g_unlisted_file_declaring_under_root_is_input_error() {
+    let root = test_root("own-g-unlisted-err");
+    let src = root.join("src");
+    let db_dir = root.join("build");
+    let store_dir = root.join("store");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(&db_dir).unwrap();
+
+    // Put the unlisted declaring header directly inside the compilation database's directory
+    // (`build/abi-breaking.h` alongside `build/compile_commands.json`) to kill the mutant
+    // "the check skips files under the database's directory".
+    let gen_h = db_dir.join("abi-breaking.h");
+    fs::write(&gen_h, "namespace legacy { extern int DisableABIBreakingChecks; }\n").unwrap();
+    let tu = src.join("ABIBreak.cpp");
+    fs::write(
+        &tu,
+        "#include \"build/abi-breaking.h\"\nnamespace legacy { int DisableABIBreakingChecks = 0; }\n",
+    )
+    .unwrap();
+
+    let db = db_dir.join("compile_commands.json");
+    fs::write(
+        &db,
+        format!(
+            "[\n  {{\"directory\": \"{}\", \"file\": \"{}\", \"arguments\": [\"c++\", \"-std=c++20\", \"-I{}\", \"-c\", \"{}\"]}}\n]\n",
+            db_dir.display(),
+            tu.display(),
+            root.display(),
+            tu.display(),
+        ),
+    )
+    .unwrap();
+
+    let args: Vec<OsString> = vec![
+        "migrate".into(),
+        "survey".into(),
+        "--db".into(),
+        db.into(),
+        "--from".into(),
+        "legacy".into(),
+        "--to".into(),
+        "acme".into(),
+        "--owned".into(),
+        src.into(),
+        "--store".into(),
+        store_dir.into(),
+    ];
+    let (code, stdout, stderr) = run_slip(&args);
+    assert_eq!(code, 3, "expected input error exit 3\nstdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(
+        stderr.contains(&gen_h.to_string_lossy().into_owned()),
+        "stderr must name the unlisted file {}:\n{stderr}",
+        gen_h.display()
+    );
+    assert!(stderr.contains("--unlisted-readonly"), "stderr:\n{stderr}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Design 195-Ka §11 A3: `--unlisted-readonly` restores the old default, exits 0, lists the
+/// file in section 6 and JSON `unlisted_root_files`, and makes its entities S1 stayers.
+#[test]
+fn own_g_unlisted_readonly_flag_restores() {
+    let root = test_root("own-g-unlisted-ro");
+    let src = root.join("src");
+    let build = root.join("build");
+    let store_dir = root.join("store");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(&build).unwrap();
+
+    fs::write(
+        build.join("abi-breaking.h"),
+        "namespace legacy { extern int DisableABIBreakingChecks; }\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("ABIBreak.cpp"),
+        "#include \"build/abi-breaking.h\"\nnamespace legacy { int DisableABIBreakingChecks = 0; }\n",
+    )
+    .unwrap();
+    let db = write_cdb(&root, &["src/ABIBreak.cpp"]);
+
+    let base_args: Vec<OsString> = vec![
+        "migrate".into(),
+        "survey".into(),
+        "--db".into(),
+        db.into(),
+        "--from".into(),
+        "legacy".into(),
+        "--to".into(),
+        "acme".into(),
+        "--owned".into(),
+        src.into(),
+        "--unlisted-readonly".into(),
+        "--store".into(),
+        store_dir.into(),
+        "--relative-to".into(),
+        root.clone().into(),
+    ];
+    let (code_txt, stdout_txt, stderr_txt) = run_slip(&base_args);
+    assert_eq!(code_txt, 0, "stderr:\n{stderr_txt}\nstdout:\n{stdout_txt}");
+    assert!(stdout_txt.contains("S1 dependency: 1"), "{stdout_txt}");
+    assert!(stdout_txt.contains("S1g generated: 0"), "{stdout_txt}");
+    assert!(stdout_txt.contains("unlisted files declaring under legacy: 1"), "{stdout_txt}");
+    assert!(stdout_txt.contains("build/abi-breaking.h"), "{stdout_txt}");
+
+    let mut json_args = base_args;
+    json_args.push("--format".into());
+    json_args.push("json".into());
+    let (code_j, stdout_j, stderr_j) = run_slip(&json_args);
+    assert_eq!(code_j, 0, "stderr:\n{stderr_j}");
+    let val = json::parse(stdout_j.as_bytes()).expect("valid JSON");
+    let ul = val.get("unlisted_root_files").and_then(json::Value::as_array).unwrap();
+    assert_eq!(ul.len(), 1);
+    assert_eq!(ul[0].as_str(), Some("build/abi-breaking.h"));
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
+        Some(1)
+    );
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
+        Some(0)
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Design 195-Ka §11 A3: a file listed via `--readonly` declaring under `--from` exits 0 with
+/// `unlisted_root_files` empty and S1 dependency stay reasons (not S1g).
+#[test]
+fn own_g_listed_readonly_is_s1() {
+    let root = test_root("own-g-listed-ro");
+    let src = root.join("src");
+    let dep = root.join("dep");
+    let store_dir = root.join("store");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(&dep).unwrap();
+
+    fs::write(dep.join("third.h"), "namespace legacy { extern int ThirdParty; }\n").unwrap();
+    fs::write(
+        src.join("a.cpp"),
+        "#include \"dep/third.h\"\nint f() { return legacy::ThirdParty; }\n",
+    )
+    .unwrap();
+    let db = write_cdb(&root, &["src/a.cpp"]);
+
+    let args: Vec<OsString> = vec![
+        "migrate".into(),
+        "survey".into(),
+        "--db".into(),
+        db.into(),
+        "--from".into(),
+        "legacy".into(),
+        "--to".into(),
+        "acme".into(),
+        "--owned".into(),
+        src.into(),
+        "--readonly".into(),
+        dep.into(),
+        "--store".into(),
+        store_dir.into(),
+        "--format".into(),
+        "json".into(),
+    ];
+    let (code, stdout, stderr) = run_slip(&args);
+    assert_eq!(code, 0, "stderr:\n{stderr}");
+    let val = json::parse(stdout.as_bytes()).expect("valid JSON");
+    assert_eq!(val.get("unlisted_root_files").and_then(json::Value::as_array).unwrap().len(), 0);
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
+        Some(1)
+    );
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
+        Some(0)
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Design 195-Ka §11 A3: the `abi-breaking.h` shape end-to-end through `slip migrate survey`,
+/// `clang++-19`, and `slip verify`: S1 == 0, S1g == 2, post-image unchanged, `slip verify`
+/// accepts with `verdict == "verified"`, and guard RB stays completely quiet (`left == 0`).
+#[test]
+fn own_g_rebuilt_opening_units_stay_s1g() {
+    let root = test_root("own-g-s1g-verify");
+    let pre = root.join("pre");
+    let post = root.join("post");
+    let store_dir = root.join("survey-store");
+
+    let abi_src = "namespace legacy {\n\
+extern int DisableABIBreakingChecks;\n\
+__attribute__((visibility(\"hidden\"))) inline int *VerifyDisableABIBreakingChecks = &DisableABIBreakingChecks;\n\
+}\n";
+    let cpp_src = "#include \"build/abi-breaking.h\"\n\
+namespace legacy {\n\
+int DisableABIBreakingChecks = 0;\n\
+}\n";
+
+    for tree in [&pre, &post] {
+        fs::create_dir_all(tree.join("src")).unwrap();
+        fs::create_dir_all(tree.join("build")).unwrap();
+        fs::write(tree.join("build/abi-breaking.h"), abi_src).unwrap();
+        fs::write(tree.join("src/ABIBreak.cpp"), cpp_src).unwrap();
+    }
+
+    clang_syntax_only(&pre, &pre.join("src/ABIBreak.cpp"));
+    clang_syntax_only(&post, &post.join("src/ABIBreak.cpp"));
+
+    let db = write_cdb(&pre, &["src/ABIBreak.cpp"]);
+    let survey_args: Vec<OsString> = vec![
+        "migrate".into(),
+        "survey".into(),
+        "--db".into(),
+        db.clone().into(),
+        "--from".into(),
+        "legacy".into(),
+        "--to".into(),
+        "acme".into(),
+        "--owned".into(),
+        pre.join("src").into(),
+        "--rebuilt".into(),
+        pre.join("build").into(),
+        "--store".into(),
+        store_dir.clone().into(),
+        "--relative-to".into(),
+        pre.clone().into(),
+    ];
+    let (code_t, out_t, err_t) = run_slip(&survey_args);
+    assert_eq!(code_t, 0, "stderr:\n{err_t}\nstdout:\n{out_t}");
+    assert!(out_t.contains("S1 dependency: 0"), "{out_t}");
+    assert!(out_t.contains("S1g generated: 2"), "{out_t}");
+    assert!(out_t.contains("held until derived edits (S1g): 2"), "{out_t}");
+    assert!(out_t.contains("legacy::DisableABIBreakingChecks"), "{out_t}");
+    assert!(out_t.contains("legacy::VerifyDisableABIBreakingChecks"), "{out_t}");
+    assert!(!out_t.contains("unlisted files declaring under"), "{out_t}");
+
+    let mut json_args = survey_args;
+    json_args.push("--format".into());
+    json_args.push("json".into());
+    let (code_j, out_j, err_j) = run_slip(&json_args);
+    assert_eq!(code_j, 0, "stderr:\n{err_j}");
+    let val = json::parse(out_j.as_bytes()).expect("valid JSON");
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
+        Some(0)
+    );
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
+        Some(2)
+    );
+    assert_eq!(val.get("generated_held").and_then(json::Value::as_array).unwrap().len(), 2);
+    assert_eq!(val.get("unlisted_root_files").and_then(json::Value::as_array).unwrap().len(), 0);
+
+    // Build `declared.txt` from `basis.0`'s `StaySetPart.kept` and run `slip parse` + `declare` + `verify`.
+    let kept = read_basis_kept(&store_dir);
+    assert_eq!(kept.len(), 2, "both S1g units must be exported in StaySetPart.kept");
+    let mut decl_txt = String::from("relocate legacy => :: acme\n");
+    for k in &kept {
+        use std::fmt::Write as _;
+        writeln!(&mut decl_txt, "stayer @{k}").unwrap();
+    }
+    let (vjson, vout, verr) = run_parse_declare_verify(
+        &root,
+        &db,
+        &pre,
+        &post,
+        &pre.join("src"),
+        &pre.join("build"),
+        &decl_txt,
+    );
+    let vj = json::parse(vjson.as_bytes()).expect("verify JSON");
+    assert_eq!(vj.get("verdict").and_then(json::Value::as_str), Some("verified"), "{vjson}");
+    let declares = vj
+        .get("rebuilt")
+        .and_then(|r| r.get("declares"))
+        .and_then(json::Value::as_array)
+        .expect("rebuilt.declares array");
+    assert_eq!(declares.len(), 1, "{vjson}");
+    assert_eq!(declares[0].get("left").and_then(json::Value::as_u64), Some(0), "{vjson}");
+    assert_eq!(declares[0].get("left_kept").and_then(json::Value::as_u64), Some(3), "{vjson}");
+    assert!(!vout.contains("still declares"), "guard RB must stay quiet:\n{vout}");
+    assert!(!verr.contains("still declares"), "guard RB must stay quiet:\n{verr}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Design 195-Ka §11 A3: a rebuilt fragment included inside an owned block moves with the block;
+/// `clang++-19` and `slip verify` both accept the moved post-image with `--rebuilt gen`.
+#[test]
+fn own_g_rebuilt_fragment_in_owned_block_moves() {
+    let root = test_root("own-g-frag-verify");
+    let pre = root.join("pre");
+    let post = root.join("post");
+    let store_dir = root.join("survey-store");
+
+    let frag_src = "inline int frag_val() { return 42; }\n";
+    let pre_cpp = "namespace legacy {\n#include \"gen/frag.inc\"\n}\nint main() { return legacy::frag_val(); }\n";
+    let post_cpp =
+        "namespace acme {\n#include \"gen/frag.inc\"\n}\nint main() { return acme::frag_val(); }\n";
+
+    fs::create_dir_all(pre.join("src")).unwrap();
+    fs::create_dir_all(pre.join("gen")).unwrap();
+    fs::write(pre.join("gen/frag.inc"), frag_src).unwrap();
+    fs::write(pre.join("src/a.cpp"), pre_cpp).unwrap();
+
+    fs::create_dir_all(post.join("src")).unwrap();
+    fs::create_dir_all(post.join("gen")).unwrap();
+    fs::write(post.join("gen/frag.inc"), frag_src).unwrap();
+    fs::write(post.join("src/a.cpp"), post_cpp).unwrap();
+
+    clang_syntax_only(&pre, &pre.join("src/a.cpp"));
+    clang_syntax_only(&post, &post.join("src/a.cpp"));
+
+    let db = write_cdb(&pre, &["src/a.cpp"]);
+    let (sc, sout, serr) = run_slip(&[
+        "migrate".into(),
+        "survey".into(),
+        "--db".into(),
+        db.clone().into(),
+        "--from".into(),
+        "legacy".into(),
+        "--to".into(),
+        "acme".into(),
+        "--owned".into(),
+        pre.join("src").into(),
+        "--rebuilt".into(),
+        pre.join("gen").into(),
+        "--store".into(),
+        store_dir.into(),
+        "--format".into(),
+        "json".into(),
+    ]);
+    assert_eq!(sc, 0, "stderr:\n{serr}");
+    let val = json::parse(sout.as_bytes()).expect("valid JSON");
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
+        Some(0)
+    );
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
+        Some(0)
+    );
+    assert_eq!(val.get("generated_held").and_then(json::Value::as_array).unwrap().len(), 0);
+
+    let (vjson, _, _) = run_parse_declare_verify(
+        &root,
+        &db,
+        &pre,
+        &post,
+        &pre.join("src"),
+        &pre.join("gen"),
+        "relocate legacy => :: acme\n",
+    );
+    let vj = json::parse(vjson.as_bytes()).expect("verify JSON");
+    assert_eq!(vj.get("verdict").and_then(json::Value::as_str), Some("verified"), "{vjson}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Design 195-Ka §11 A3 + symlink canonicalization probe: `--owned src --rebuilt build
+/// --readonly <symlink-to-build/_deps>` resolves canonical paths cleanly and longest entry wins.
+#[test]
+fn own_g_longest_entry_readonly_inside_rebuilt() {
+    let root = test_root("own-g-longest-cli");
+    let src = root.join("src");
+    let build = root.join("build");
+    let deps = build.join("_deps");
+    let deps_link = root.join("deps_link");
+    let store_dir = root.join("store");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(&deps).unwrap();
+    std::os::unix::fs::symlink(&deps, &deps_link).unwrap();
+
+    fs::write(build.join("gen.h"), "namespace legacy { extern int GenVal; }\n").unwrap();
+    fs::write(deps.join("third.h"), "namespace legacy { extern int DepVal; }\n").unwrap();
+    fs::write(
+        src.join("a.cpp"),
+        "#include \"build/gen.h\"\n#include \"build/_deps/third.h\"\nint f() { return legacy::GenVal + legacy::DepVal; }\n",
+    )
+    .unwrap();
+    let db = write_cdb(&root, &["src/a.cpp"]);
+
+    let (code, stdout, stderr) = run_slip(&[
+        "migrate".into(),
+        "survey".into(),
+        "--db".into(),
+        db.into(),
+        "--from".into(),
+        "legacy".into(),
+        "--to".into(),
+        "acme".into(),
+        "--owned".into(),
+        src.into(),
+        "--rebuilt".into(),
+        build.into(),
+        "--readonly".into(),
+        deps_link.into(),
+        "--store".into(),
+        store_dir.into(),
+        "--format".into(),
+        "json".into(),
+    ]);
+    assert_eq!(code, 0, "stderr:\n{stderr}");
+    let val = json::parse(stdout.as_bytes()).expect("valid JSON");
+    assert_eq!(val.get("unlisted_root_files").and_then(json::Value::as_array).unwrap().len(), 0);
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1_dependency")).and_then(json::Value::as_u64),
+        Some(1)
+    );
+    assert_eq!(
+        val.get("stay_set").and_then(|s| s.get("s1g_generated")).and_then(json::Value::as_u64),
+        Some(1)
+    );
+    assert_eq!(val.get("generated_held").and_then(json::Value::as_array).unwrap().len(), 1);
+    let _ = fs::remove_dir_all(&root);
+}
+
+// ---------------------------------------------------------------------------
+// The round-0 key (design 254r2 §1, class D): a key inside every shard
+
+/// A three-observer survey tree for the round-0 key tests (WP-254 FR3, design 254r2
+/// §1): one rebuilt header declaring `ga`, `gb`, `gc` under `legacy` (S1g on a fresh
+/// map), and `a.cpp`, `b.cpp`, `c.cpp`, each including it and its own owned header
+/// `<x>.h` (an input that is not the main file, whose content is in the plan), defining
+/// one of them and probing an absent `neg_<x>.h` (a negative input).
+struct KeyTree {
+    root: PathBuf,
+    db: PathBuf,
+    src: PathBuf,
+    build: PathBuf,
+}
+
+impl KeyTree {
+    fn new(tag: &str, names: &[&str]) -> KeyTree {
+        let root = test_root(tag);
+        let src = root.join("src");
+        let build = root.join("build");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&build).unwrap();
+        let decls: String = names.iter().fold(String::new(), |mut d, n| {
+            use std::fmt::Write as _;
+            let _ = write!(d, "int g{n}(); ");
+            d
+        });
+        fs::write(build.join("g.h"), format!("#pragma once\nnamespace legacy {{ {decls}}}\n"))
+            .unwrap();
+        let mut cpps = Vec::new();
+        for n in names {
+            fs::write(src.join(format!("{n}.cpp")), Self::cpp(n)).unwrap();
+            fs::write(src.join(format!("{n}.h")), Self::header(n, "")).unwrap();
+            cpps.push(format!("src/{n}.cpp"));
+        }
+        let refs: Vec<&str> = cpps.iter().map(String::as_str).collect();
+        let db = write_cdb(&root, &refs);
+        KeyTree { root, db, src, build }
+    }
+
+    fn cpp(n: &str) -> String {
+        format!(
+            "#include \"build/g.h\"\n#include \"src/{n}.h\"\n#if __has_include(\"neg_{n}.h\")\n#include \"neg_{n}.h\"\n#endif\n\
+             namespace legacy {{ int g{n}() {{ return 1; }} }}\n"
+        )
+    }
+
+    fn header(n: &str, extra: &str) -> String {
+        format!("#pragma once\nnamespace legacy {{ int h{n}(); {extra}}}\n")
+    }
+
+    fn store(&self, name: &str) -> PathBuf {
+        self.root.join(name)
+    }
+
+    fn args(&self, store: &Path, extra: &[&str]) -> Vec<OsString> {
+        let mut a: Vec<OsString> = vec![
+            "migrate".into(),
+            "survey".into(),
+            "--db".into(),
+            self.db.clone().into(),
+            "--from".into(),
+            "legacy".into(),
+            "--to".into(),
+            "acme".into(),
+            "--owned".into(),
+            self.src.clone().into(),
+            "--rebuilt".into(),
+            self.build.clone().into(),
+            "--store".into(),
+            store.into(),
+            "--format".into(),
+            "json".into(),
+        ];
+        a.extend(extra.iter().map(OsString::from));
+        a
+    }
+
+    /// The JSON report of a survey on `store`.
+    fn report(&self, store: &Path, extra: &[&str]) -> String {
+        let (code, out, err) = run_slip(&self.args(store, extra));
+        assert_eq!(code, 0, "stderr:\n{err}\nstdout:\n{out}");
+        out
+    }
+
+    /// The report of a survey on a new, empty store.
+    fn cold(&self) -> String {
+        let cold = self.store("cold-store");
+        let _ = fs::remove_dir_all(&cold);
+        let out = self.report(&cold, &[]);
+        fs::remove_dir_all(&cold).unwrap();
+        out
+    }
+}
+
+impl Drop for KeyTree {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// `(S1, S1g)` of a JSON survey report.
+fn stay_counts(report: &str) -> (u64, u64) {
+    let v = json::parse(report.as_bytes()).expect("valid JSON");
+    let n =
+        |k: &str| v.get("stay_set").and_then(|s| s.get(k)).and_then(json::Value::as_u64).unwrap();
+    (n("s1_dependency"), n("s1g_generated"))
+}
+
+/// The only plan of `store` and its observers in plan order (id, main file).
+fn plan_of(store_dir: &Path) -> (slip_model::Digest, Vec<(slip_model::Digest, Vec<u8>)>) {
+    let mut plans: Vec<PathBuf> = fs::read_dir(store_dir.join("plans"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .collect();
+    assert_eq!(plans.len(), 1, "{plans:?}");
+    let path = plans.pop().unwrap();
+    let plan = Plan::from_bytes(&fs::read(&path).unwrap()).unwrap();
+    let id = slip_model::formats::content_id(&fs::read(&path).unwrap()).unwrap();
+    (id, plan.observers.iter().map(|o| (o.id, o.main.path.clone())).collect())
+}
+
+/// Rewrites the round-0 shard of `observer` with `edit` (no validation beyond the
+/// encoder's: the bytes are what another binary, or a damaged store, would leave).
+fn edit_shard(
+    store_dir: &Path,
+    plan: &slip_model::Digest,
+    observer: &slip_model::Digest,
+    edit: impl FnOnce(&mut Shard, &Store),
+) {
+    let store = Store::open(store_dir, Access::Exclusive).expect("open store");
+    let bytes = store.read_shard(plan, Phase::Map, 0, observer).unwrap().expect("round-0 shard");
+    let mut shard = Shard::from_bytes(&bytes).expect("decode shard");
+    edit(&mut shard, &store);
+    fs::write(store.shard_path(plan, Phase::Map, 0, observer), shard.to_bytes())
+        .expect("overwrite shard");
+}
+
+/// Replaces the shard's ownership facts with those a pre-WP-254 extractor wrote (a
+/// rebuilt root's entities as dependencies): a run that reads them reports S1, one
+/// that maps again reports S1g. "Another binary's output."
+fn poison_facts(shard: &mut Shard, store: &Store) {
+    let facts = shard.facts.as_mut().expect("shard facts");
+    let mut blobs = Vec::with_capacity(facts.blobs.len());
+    for id in &facts.blobs {
+        let mut blob =
+            slip_model::migrate::FactBlob::from_bytes(&fs::read(store.blob_path(id)).unwrap())
+                .unwrap();
+        let mut changed = false;
+        for row in &mut blob.rows {
+            if row.kind == slip_model::migrate::FACT_KIND_OWNERSHIP {
+                let mut own = slip_model::migrate::OwnershipFact::from_bytes(&row.payload).unwrap();
+                for e in own.entities.iter_mut().chain(own.local.iter_mut()) {
+                    if e.rebuilt_opening {
+                        e.rebuilt_opening = false;
+                        e.dependency = true;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    row.payload = own.to_bytes();
+                }
+            }
+        }
+        blobs.push(if changed { store.publish_blob(&blob.to_bytes()).unwrap() } else { *id });
+    }
+    blobs.sort();
+    blobs.dedup();
+    facts.blobs = blobs;
+}
+
+/// Stamps the shard as another slip binary's.
+fn restamp_other_tool(shard: &mut Shard) {
+    shard.made_by.as_mut().expect("made_by").tool =
+        slip_model::hash::content_digest(b"another slip binary");
+}
+
+/// The number of round-0 map run records of `plan` in `store_dir`.
+fn map_runs(store_dir: &Path, plan: &slip_model::Digest) -> usize {
+    let Ok(dir) = fs::read_dir(store_dir.join("runs").join(plan.to_string())) else { return 0 };
+    dir.filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("map.0."))
+        .count()
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for e in fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let ty = e.file_type().unwrap();
+        let dst = to.join(e.file_name());
+        if ty.is_dir() {
+            copy_dir(&e.path(), &dst);
+        } else if ty.is_file() {
+            fs::copy(e.path(), &dst).unwrap();
+        }
+    }
+}
+
+/// Review 254c WA-1 (class D; design 254r2 §1): another binary's shards stay in the
+/// store, a run of this binary maps only `a.cpp`, then a full run. The shards the
+/// partial run did not map were made by another binary, so the full run maps again:
+/// `(S1, S1g) == (0, 2)`, never the reused `(2, 0)`.
+#[test]
+fn survey_store_partial_remap_does_not_reuse_other_binary_shards() {
+    let t = KeyTree::new("key-partial", &["a", "b"]);
+    let store = t.store("store");
+    assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2), "seed");
+    let (plan, observers) = plan_of(&store);
+    for (o, _) in &observers {
+        edit_shard(&store, &plan, o, |s, st| {
+            poison_facts(s, st);
+            restamp_other_tool(s);
+        });
+    }
+    let _ = t.report(&store, &["--only", "a.cpp"]);
+    assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2), "b.cpp's shard is another binary's");
+}
+
+/// Design 254r2 §1.1 (lifetime): an interrupted map of another binary replaced half
+/// the shards and left no other trace. The full run maps again.
+#[test]
+fn survey_store_interrupted_remap_does_not_reuse_other_binary_shards() {
+    let t = KeyTree::new("key-interrupted", &["a", "b"]);
+    let store = t.store("store");
+    assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2), "seed");
+    let (plan, observers) = plan_of(&store);
+    let (o, _) = &observers[0];
+    edit_shard(&store, &plan, o, |s, st| {
+        poison_facts(s, st);
+        restamp_other_tool(s);
+    });
+    let runs = map_runs(&store, &plan);
+    assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2), "the half another binary wrote");
+    assert_eq!(map_runs(&store, &plan), runs + 1, "round 0 was mapped again");
+}
+
+/// Design 254r2 §6 R1 (positive control): the same key reuses round 0; no map run
+/// record is added, and a poisoned store under this binary's own key is read as is
+/// (the poison reaches the report, so the other tests see a reuse when one happens).
+#[test]
+fn survey_store_same_key_reuses() {
+    let t = KeyTree::new("key-same", &["a", "b"]);
+    let store = t.store("store");
+    let seed = t.report(&store, &[]);
+    let (plan, observers) = plan_of(&store);
+    let runs = map_runs(&store, &plan);
+    assert_eq!(runs, 1);
+    assert_eq!(t.report(&store, &[]), seed, "reuse gives the same report");
+    assert_eq!(map_runs(&store, &plan), runs, "no map run record is added");
+    for (o, _) in &observers {
+        edit_shard(&store, &plan, o, poison_facts);
+    }
+    assert_eq!(stay_counts(&t.report(&store, &[])), (2, 0), "the reused facts are read");
+    assert_eq!(map_runs(&store, &plan), runs);
+}
+
+/// Design 254r2 §1.2: `survey.<plan>.meta` is never read. Absent, in fix round 2's
+/// format with a matching digest, or garbage: the same behaviour (a store whose
+/// shards another binary made is mapped again; one of this binary's is reused), and
+/// the file is gone afterwards.
+#[test]
+fn survey_store_ignores_meta_file() {
+    let t = KeyTree::new("key-meta", &["a", "b"]);
+    let store = t.store("store");
+    assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2), "seed");
+    let (plan, observers) = plan_of(&store);
+    let meta = store.join(format!("survey.{plan}.meta"));
+    assert!(!meta.exists(), "a survey writes no meta file");
+    let exe = fs::read(slip_bin()).unwrap();
+    let fr2 = format!(
+        "plan={plan}\nfiles={}\nfrom=legacy\nto=acme\nslip=0\nkiln=0\nfact_epoch=2\ntool_digest={}\n",
+        slip_model::hash::content_digest(b"files"),
+        slip_model::hash::content_digest(&exe)
+    );
+    for text in [None, Some(fr2.as_str()), Some("\u{0}garbage\nplan=zz\n")] {
+        // Another binary's shards: mapped again whatever the meta says.
+        for (o, _) in &observers {
+            edit_shard(&store, &plan, o, |s, st| {
+                poison_facts(s, st);
+                restamp_other_tool(s);
+            });
+        }
+        if let Some(text) = text {
+            fs::write(&meta, text).unwrap();
+        }
+        assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2), "meta {text:?}");
+        assert!(!meta.exists(), "the meta file is removed ({text:?})");
+        // This binary's shards: reused whatever the meta says.
+        if let Some(text) = text {
+            fs::write(&meta, text).unwrap();
+        }
+        let runs = map_runs(&store, &plan);
+        assert_eq!(stay_counts(&t.report(&store, &[])), (0, 2));
+        assert_eq!(map_runs(&store, &plan), runs, "reused ({text:?})");
+        assert!(!meta.exists());
+    }
+}
+
+/// One way a stored shard's key can stop matching the run (design 254r2 §6 R1).
+#[derive(Clone, Copy, Debug)]
+enum KeyPart {
+    Tool,
+    Files,
+    From,
+    To,
+    InputContent,
+    NegativeNowExists,
+    MissingBlob,
+    StatusNotOk,
+    ErrorsNonZero,
+    NoInputs,
+    NoMadeBy,
+    NoFacts,
+    NoDigests,
+}
+
+/// Snapshot of every file under `dir` (sorted by relative path) and its exact
+/// bytes, used to verify byte-for-byte source-tree restoration (WP-273 FR1 N-1).
+fn snapshot_dir(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(root: &Path, cur: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        for entry in fs::read_dir(cur).unwrap() {
+            let entry = entry.unwrap();
+            let p = entry.path();
+            if p.is_dir() {
+                walk(root, &p, out);
+            } else {
+                let rel = p.strip_prefix(root).unwrap().to_path_buf();
+                out.push((rel, fs::read(&p).unwrap()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, dir, &mut out);
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// Design 254r2 §1.3, §6 R1 (class D): every key part × the poisoned observer (first,
+/// middle, last of three). Every shard of the store carries poisoned facts under
+/// this binary's key (a reuse reports S1), and one observer's key is broken in one
+/// part: the run maps round 0 again, and its report equals a cold store's byte for
+/// byte. The positive control first: the poisoned store alone is reused.
+#[test]
+#[allow(clippy::too_many_lines, reason = "the key matrix: every key part at every position")]
+fn survey_store_key_matrix() {
+    let t = KeyTree::new("key-matrix", &["a", "b", "c"]);
+    let initial_src = snapshot_dir(&t.src);
+    let seeded = t.store("seeded");
+    let cold = t.report(&seeded, &[]);
+    assert_eq!(stay_counts(&cold), (0, 3), "seed");
+    let (plan, observers) = plan_of(&seeded);
+    for (o, _) in &observers {
+        edit_shard(&seeded, &plan, o, poison_facts);
+    }
+    let control = t.store("control");
+    copy_dir(&seeded, &control);
+    assert_eq!(stay_counts(&t.report(&control, &[])), (3, 0), "control: the poison is reused");
+    fs::remove_dir_all(&control).unwrap();
+
+    let parts = [
+        KeyPart::Tool,
+        KeyPart::Files,
+        KeyPart::From,
+        KeyPart::To,
+        KeyPart::InputContent,
+        KeyPart::NegativeNowExists,
+        KeyPart::MissingBlob,
+        KeyPart::StatusNotOk,
+        KeyPart::ErrorsNonZero,
+        KeyPart::NoInputs,
+        KeyPart::NoMadeBy,
+        KeyPart::NoFacts,
+        KeyPart::NoDigests,
+    ];
+    let only = std::env::var("ZZR1_PARTS").ok();
+    for part in parts.into_iter().filter(|p| only.as_deref().is_none_or(|v| v.split(',').any(|x| x == format!("{p:?}")))) {
+        for (pos, (o, main)) in observers.iter().enumerate() {
+            let case = format!("{part:?} at observer {pos}");
+            let store = t.store("case");
+            let _ = fs::remove_dir_all(&store);
+            copy_dir(&seeded, &store);
+            let stem = Path::new(std::ffi::OsStr::new(std::str::from_utf8(main).unwrap()))
+                .file_stem()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let mut created: Option<PathBuf> = None;
+            match part {
+                KeyPart::Tool => edit_shard(&store, &plan, o, |s, _| restamp_other_tool(s)),
+                KeyPart::Files => edit_shard(&store, &plan, o, |s, _| {
+                    s.made_by.as_mut().unwrap().files =
+                        slip_model::hash::content_digest(b"other lists");
+                }),
+                KeyPart::From => edit_shard(&store, &plan, o, |s, _| {
+                    s.facts.as_mut().unwrap().rule.from = vec![b"older".to_vec()];
+                }),
+                KeyPart::To => edit_shard(&store, &plan, o, |s, _| {
+                    s.facts.as_mut().unwrap().rule.to = vec![b"newer".to_vec()];
+                }),
+                KeyPart::InputContent => {
+                    let extra = format!("int x{stem}(); ");
+                    fs::write(t.src.join(format!("{stem}.h")), KeyTree::header(&stem, &extra))
+                        .unwrap();
+                }
+                KeyPart::NegativeNowExists => {
+                    let store_h = Store::open(&store, Access::Exclusive).unwrap();
+                    let bytes = store_h.read_shard(&plan, Phase::Map, 0, o).unwrap().unwrap();
+                    let shard = Shard::from_bytes(&bytes).unwrap();
+                    let want = t.src.join(format!("neg_{stem}.h"));
+                    let negs = shard.negatives.expect("negatives");
+                    assert!(
+                        negs.iter().any(|n| n.as_slice() == want.as_os_str().as_encoded_bytes()),
+                        "{case}: {want:?} is a negative input: {negs:?}"
+                    );
+                    fs::write(&want, format!("namespace legacy {{ int n{stem}(); }}\n")).unwrap();
+                    created = Some(want);
+                }
+                KeyPart::MissingBlob => {
+                    let store_h = Store::open(&store, Access::Exclusive).unwrap();
+                    let bytes = store_h.read_shard(&plan, Phase::Map, 0, o).unwrap().unwrap();
+                    let shard = Shard::from_bytes(&bytes).unwrap();
+                    let blob = shard.facts.unwrap().blobs[0];
+                    fs::remove_file(store_h.blob_path(&blob)).unwrap();
+                }
+                KeyPart::StatusNotOk => edit_shard(&store, &plan, o, |s, _| {
+                    s.outcome = slip_model::Outcome {
+                        status: slip_model::Status::Diagnosed,
+                        errors: 1,
+                        warnings: 0,
+                        message: "poisoned".to_owned(),
+                    };
+                    s.digests = None;
+                    s.names = None;
+                }),
+                KeyPart::ErrorsNonZero => edit_shard(&store, &plan, o, |s, _| {
+                    // WP-273 FR1 SF-1: keep `Status::Ok`, `digests`, `names`,
+                    // `facts`, and `made_by` intact so `survey_key::valid`'s
+                    // outcome check is unmasked by `NoDigests` (`digests::violation`
+                    // forbids `digests` when `status != Status::Ok`).
+                    s.outcome.errors = 1;
+                }),
+                KeyPart::NoInputs => edit_shard(&store, &plan, o, |s, _| {
+                    s.inputs = None;
+                    s.negatives = None;
+                    s.found = None;
+                }),
+                KeyPart::NoMadeBy => edit_shard(&store, &plan, o, |s, _| s.made_by = None),
+                KeyPart::NoFacts => edit_shard(&store, &plan, o, |s, _| {
+                    s.facts = None;
+                    s.made_by = None;
+                }),
+                KeyPart::NoDigests => edit_shard(&store, &plan, o, |s, _| {
+                    s.digests = None;
+                    s.names = None;
+                }),
+            }
+            // Store-only mutations leave the source tree unchanged, so their
+            // expected report is the initial `cold` report (WP-273). Every
+            // `KeyPart` chooses explicitly (no `_` arm).
+            let want = match part {
+                KeyPart::Tool
+                | KeyPart::Files
+                | KeyPart::From
+                | KeyPart::To
+                | KeyPart::MissingBlob
+                | KeyPart::StatusNotOk
+                | KeyPart::ErrorsNonZero
+                | KeyPart::NoInputs
+                | KeyPart::NoMadeBy
+                | KeyPart::NoFacts
+                | KeyPart::NoDigests => {
+                    if matches!(part, KeyPart::Tool) && pos == 0 {
+                        assert_eq!(t.cold(), cold, "cold is deterministic over an unchanged tree");
+                    }
+                    cold.clone()
+                }
+                KeyPart::InputContent | KeyPart::NegativeNowExists => t.cold(),
+            };
+            let got = t.report(&store, &[]);
+            assert_eq!(got, want, "{case}: the run must equal a cold store's");
+            if matches!(part, KeyPart::InputContent | KeyPart::NegativeNowExists) {
+                assert_ne!(want, cold, "{case}: the change reaches the report");
+            }
+            // Restore the tree and verify byte-for-byte restoration (WP-273 FR1 N-1).
+            if let Some(p) = created {
+                fs::remove_file(p).unwrap();
+            }
+            if matches!(part, KeyPart::InputContent) {
+                fs::write(t.src.join(format!("{stem}.h")), KeyTree::header(&stem, "")).unwrap();
+            }
+            assert_eq!(
+                snapshot_dir(&t.src),
+                initial_src,
+                "{case}: source tree must be restored byte-for-byte"
+            );
+            fs::remove_dir_all(&store).unwrap();
+        }
+    }
+}
