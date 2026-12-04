@@ -431,7 +431,10 @@ type Symbols = BTreeMap<String, bool>;
 /// definition renamed away from its declaration) is an error. Without it the link
 /// still fails on a duplicate definition. `Ok` carries every external symbol of
 /// the object, defined and undefined, weak ones included (`llvm-nm -C`). The
-/// objects go under `objs`, never into the image tree `slip verify` reads.
+/// objects go under `objs`, never into the image tree `slip verify` reads; one
+/// `objs` holds one image's, so an object already there (the engine's compile
+/// check, a strict link before a permissive one) is linked as it is (WP-249 FR2,
+/// CI cost).
 fn link_image(
     cc: &Path,
     dir: &Path,
@@ -445,18 +448,12 @@ fn link_image(
     for &i in which {
         let (main, args) = &observers[i];
         let obj = objs.join(format!("o{i}.o"));
-        let o = std::process::Command::new(cc)
-            .args(["-std=c++20", "-Wno-everything", "-c", "-fPIC"])
-            .args(args)
-            .arg(format!("-I{}", dir.display()))
-            .arg(format!("-I{}/dep", dir.display()))
-            .arg(dir.join(main))
-            .arg("-o")
-            .arg(&obj)
-            .output()
-            .expect("run clang++");
-        if !o.status.success() {
-            return Err(String::from_utf8_lossy(&o.stderr).into_owned());
+        if !obj.is_file() {
+            let words: Vec<&str> = args.iter().map(String::as_str).collect();
+            let (ok, diag) = compile_object(cc, dir, main, &words, &obj);
+            if !ok {
+                return Err(diag);
+            }
         }
         files.push(obj);
     }
@@ -477,6 +474,23 @@ fn link_image(
         .expect("run llvm-nm-19");
     assert!(nm.status.success(), "llvm-nm-19: {}", String::from_utf8_lossy(&nm.stderr));
     Ok(nm_symbols(&String::from_utf8_lossy(&nm.stdout)))
+}
+
+/// [`clang`] compiling `main` to the object `obj` (`-c -fPIC`): what the engine's
+/// compile check and [`link_image`] run, so that the check's object is linked.
+fn compile_object(cc: &Path, dir: &Path, main: &str, args: &[&str], obj: &Path) -> (bool, String) {
+    std::fs::create_dir_all(obj.parent().unwrap()).unwrap();
+    let o = std::process::Command::new(cc)
+        .args(["-std=c++20", "-Wno-everything", "-c", "-fPIC"])
+        .args(args)
+        .arg(format!("-I{}", dir.display()))
+        .arg(format!("-I{}/dep", dir.display()))
+        .arg(dir.join(main))
+        .arg("-o")
+        .arg(obj)
+        .output()
+        .expect("run clang++");
+    (o.status.success(), String::from_utf8_lossy(&o.stderr).into_owned())
 }
 
 /// `llvm-nm -C` output (`<address> <type> <name>`, the address blank for an
@@ -619,15 +633,8 @@ fn link_verdict(
         Some(v) => v,
         None if observers.len() > 1 => {
             for i in 0..observers.len() {
-                match link_set(
-                    cc,
-                    dir,
-                    pre_dir,
-                    &root.join(format!("zz_link{i}")),
-                    observers,
-                    &[i],
-                    rule,
-                ) {
+                // The same objects, linked one observer at a time.
+                match link_set(cc, dir, pre_dir, root, observers, &[i], rule) {
                     Some(Link::Linked) => {}
                     Some(v) => return v,
                     None => return Link::NotJudged,
@@ -1093,7 +1100,8 @@ struct Shared {
     observers: Vec<(String, Vec<String>)>,
     std: String,
     policy: String,
-    /// clang's verdict on each observer's post image (`-fsyntax-only`).
+    /// clang's verdict on each observer's post image (its object compile,
+    /// [`compile_object`]).
     compiles: Vec<(bool, String)>,
     /// `slip verify`'s outcome over `zz_pre` / `zz_post` (verify target), and its
     /// work directory.
@@ -1234,9 +1242,13 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
     let mut pre_ok = true;
     let mut diags = String::new();
     let mut compiles = Vec::with_capacity(fx.observers.len());
-    for (main, args) in &fx.observers {
+    for (i, (main, args)) in fx.observers.iter().enumerate() {
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
-        let (ok, diag) = clang(&cc, &dir, main, &words);
+        // The object [`link_verdict`] links (WP-249 FR2, CI cost): one compile,
+        // not a `-fsyntax-only` pass and then the object.
+        let obj = root.join("zz_elink").join(format!("o{i}.o"));
+        let _ = std::fs::remove_file(&obj);
+        let (ok, diag) = compile_object(&cc, &dir, main, &words, &obj);
         compiles.push((ok, diag.clone()));
         if !ok {
             clang_ok = false;
@@ -1261,7 +1273,8 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
     // the image, unless the pre image does not link either (then linking says
     // nothing of the engine: listed, the compile verdict stands).
     let mut link = "";
-    if clang_ok {
+    // An unchanged image is its pre image, byte for byte: its symbols are.
+    if clang_ok && edited {
         let rule = (ns_str(&fx.rule.from), ns_str(&fx.rule.to));
         match link_verdict(&cc, &dir, &pre_dir, root, &fx.observers, (&rule.0, &rule.1)) {
             Link::Linked => {}
@@ -13157,6 +13170,27 @@ fn rq_link_oracle_rejects_wrong_images() {
         let (got, a, b) = link_pair(&root, &(tag, files, &post, mains));
         assert_eq!((got, a), (Link::Linked, b), "{tag}: a correct image");
     }
+}
+
+/// WP-249 FR2, SF-2 (re-check 1: the `mfe1_*_two_tus` cases were "link not
+/// judged"): observers that are separate programs (each defines `u()` and
+/// `legacy::w()`, so the pre image does not link as one object) are linked one at
+/// a time, each judged by [`mapped_check`]. A wrong image in one of them (its
+/// definition moved away from a weak declaration it still calls) is rejected; the
+/// correct image (both moved) links.
+#[test]
+fn rq_link_oracle_separate_programs() {
+    let root = test_root("rq_link_oracle_sep");
+    let tu = "namespace legacy { __attribute__((weak)) int w(); }\nnamespace legacy { int w() { return 1; } }\nint u() { return (&legacy::w ? legacy::w() : 9) - 1; }\n";
+    let moved_def = "namespace legacy { __attribute__((weak)) int w(); }\nnamespace acme { int w() { return 1; } }\nint u() { return (&legacy::w ? legacy::w() : 9) - 1; }\n";
+    let pre: &[(&str, &str)] = &[("a.cpp", tu), ("b.cpp", tu)];
+    let (got, ..) =
+        link_pair(&root, &("sep_wrong", pre, &[("b.cpp", moved_def)], &["a.cpp", "b.cpp"]));
+    assert!(matches!(got, Link::Rejected(_)), "a wrong image of one program linked: {got:?}");
+    let moved = tu.replace("legacy", "acme");
+    let post: &[(&str, &str)] = &[("a.cpp", &moved), ("b.cpp", &moved)];
+    let (got, ..) = link_pair(&root, &("sep_ok", pre, post, &["a.cpp", "b.cpp"]));
+    assert_eq!(got, Link::Linked, "the correct image");
 }
 
 /// WP-249 FR2, SF-1: [`mapped_check`] on names `llvm-nm-19` leaves mangled
