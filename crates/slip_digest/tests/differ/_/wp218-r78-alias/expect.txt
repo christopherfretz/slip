@@ -1,0 +1,8 @@
+# WP-218 review SF-2: ledger row 78's shape. Until Kiln WP-4189 it was
+# indeterminate only through an unrelated cause (in `indeterminate/_/` to
+# WP-260). Since WP-4189 (pin `7454308ac`, WP-270) Kiln records the alias
+# guide's resolved `==` on the written alias template `GA2`, and its
+# `<operands>` differs as clang's call does; see `t.cpp`. (WP-231's G1 made
+# `<order>` indeterminate too until its merge round deleted G1.)
+added lib::operator==(lib::A, lib::A)
+derived-changed GA2::<operands>

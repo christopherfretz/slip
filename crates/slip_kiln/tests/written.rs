@@ -2731,3 +2731,43 @@ fn wp260_friend_context_holds_only_parm_vars() {
         });
     }
 }
+
+// KR-A tripwires (Kiln WP-4212, `DefinitionTimeRebuild`; WP-270): a member
+// of the class template named in the leading `decltype` of an out-of-line
+// definition, as the argument of a call: an unqualified call of a function
+// at namespace scope in a member function's return type, and a qualified
+// call in a static data member's type. Before WP-4212 Kiln dropped `N`
+// (left dependent, with no row and no miss: `.build/kiln-4212/repros.md`
+// in the context repository). Since WP-4212 (at `d3d1d6964`) each name of
+// the `decltype` is one resolved entry: `N` the pattern's member, found in
+// the current instantiation, and the call's function, selected once the
+// call is non-dependent; none needs a per-specialization row, and the unit
+// records no miss. So no `definition-time-rebuild` limit remains for these
+// shapes. A drop coming back fails the `REF_DEPENDENT` or the referent
+// assertion; a miss fails the last one.
+#[test]
+fn wp270_kra_decltype_call_in_out_of_line_definition() {
+    use slip_kiln::kiln::ast::written_refs::REF_DEPENDENT;
+    let fun = "int g(int);\ntemplate<class T> struct C { static constexpr int N = sizeof(T); decltype(g(N)) h(); };\ntemplate<class T> decltype(g(C<T>::N)) C<T>::h() { return 0; }\nint g(int x) { return x; }\nint run() { C<int> c; return c.h(); }\n";
+    let var = "namespace ns { int q(int); }\ntemplate<class T> struct C { static constexpr int N = sizeof(T); static decltype(ns::q(N)) sm; };\ntemplate<class T> decltype(ns::q(C<T>::N)) C<T>::sm = 0;\nint run() { return C<int>::sm; }\n";
+    for (name, src, ctx, call, callee) in [
+        ("wp270-kra-fun", fun, "decltype(g(C<T>::N)) C<T>::h()", "g", ("int g(int);", "g")),
+        ("wp270-kra-var", var, "decltype(ns::q(C<T>::N)) C<T>::sm", "q", ("int q(int);", "q")),
+    ] {
+        with_unit(name, src, |u| {
+            let table = &u.ast().written_refs;
+            let member = decl_at(u, at(src, "static constexpr int N", "N").0);
+            let function = decl_at(u, at(src, callee.0, callee.1).0);
+            for (word, want) in [("N", member), (call, function)] {
+                let b = at(src, ctx, word);
+                let found: Vec<_> = table
+                    .iter()
+                    .filter(|(_, r)| bytes(u, r.range) == b)
+                    .map(|(id, r)| (r.flags & REF_DEPENDENT, r.entity, table.specs_of(id).count()))
+                    .collect();
+                assert_eq!(found, [(0, Some(want), 0)], "{name}: `{word}`");
+            }
+            assert!(table.spec_misses().is_empty(), "{name}: {:?}", table.spec_misses());
+        });
+    }
+}

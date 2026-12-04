@@ -1,14 +1,14 @@
-nttp_type_class              clang=rejects kiln=accepts <== DIVERGES
-nttp_type_fn                 clang=accepts kiln=rejects <== DIVERGES
-nttp_type_pack_fn            clang=accepts kiln=rejects <== DIVERGES
-nttp_type_var                clang=rejects kiln=accepts <== DIVERGES
-nttp_type_alias              clang=rejects kiln=accepts <== DIVERGES
-nttp_type_member_tmpl        clang=rejects kiln=accepts <== DIVERGES
-nttp_type_concept            clang=rejects kiln=accepts <== DIVERGES
-noexcept_fn                  clang=rejects kiln=accepts <== DIVERGES
-noexcept_member              clang=rejects kiln=accepts <== DIVERGES
+nttp_type_class              clang=rejects kiln=rejects 
+nttp_type_fn                 clang=accepts kiln=accepts 
+nttp_type_pack_fn            clang=accepts kiln=accepts 
+nttp_type_var                clang=rejects kiln=rejects 
+nttp_type_alias              clang=rejects kiln=rejects 
+nttp_type_member_tmpl        clang=rejects kiln=rejects 
+nttp_type_concept            clang=rejects kiln=rejects 
+noexcept_fn                  clang=rejects kiln=rejects 
+noexcept_member              clang=rejects kiln=rejects 
 explicit_ctor                clang=rejects kiln=rejects 
-explicit_ctor_tmpl           clang=rejects kiln=accepts <== DIVERGES
+explicit_ctor_tmpl           clang=rejects kiln=rejects 
 requires_fn                  clang=accepts kiln=accepts 
 requires_trailing_member     clang=accepts kiln=accepts 
 requires_class               clang=rejects kiln=rejects 
@@ -46,4 +46,4 @@ decltype_noexcept_expr       clang=rejects kiln=rejects
 new_array_bound              clang=rejects kiln=rejects 
 case_label                   clang=rejects kiln=rejects 
 attr_assume_aligned          clang=rejects kiln=rejects 
-diverging: 12 of 48 : nttp_type_class nttp_type_fn nttp_type_pack_fn nttp_type_var nttp_type_alias nttp_type_member_tmpl nttp_type_concept noexcept_fn noexcept_member explicit_ctor_tmpl alignas_member base_arg
+diverging: 2 of 48 : alignas_member base_arg

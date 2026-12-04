@@ -1015,3 +1015,13 @@ fn wp192_migrate_survey_options() {
             .contains("--owned")
     );
 }
+
+#[test]
+fn wp257_toolchain_options() {
+    assert_eq!(parse(&["toolchain"]), Ok(Invocation::Toolchain { json: false }));
+    assert_eq!(parse(&["toolchain", "--json"]), Ok(Invocation::Toolchain { json: true }));
+    assert!(usage_error(&["toolchain", "--json", "--json"]).contains("--json"));
+    assert!(usage_error(&["toolchain", "--json=true"]).contains("--json"));
+    assert!(usage_error(&["toolchain", "--unknown"]).contains("--unknown"));
+    assert!(usage_error(&["toolchain", "extra"]).contains("extra"));
+}

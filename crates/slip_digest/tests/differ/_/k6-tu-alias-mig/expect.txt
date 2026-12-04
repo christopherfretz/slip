@@ -6,3 +6,5 @@ added nu::X
 removed old::X
 derived-added G<long>
 derived-removed G<old::X>
+# WP-231 merge round: G1 is deleted (Kiln WP-4189 rows the alias's deducibility
+# check), so `<order>` is no longer indeterminate here.

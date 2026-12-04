@@ -3276,7 +3276,7 @@ fn fake_clang(c: &Case) -> PathBuf {
     std::fs::write(
         &p,
         format!(
-            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"$(pwd -P) $*\" >> '{}'\n\
+            "#!/bin/sh\nPATH=/usr/bin:/bin\n[ \"$1\" = --probe ] && exit 0\necho \"$(pwd -P) $*\" >> '{}'\n\
              prev=; mf=; for a in \"$@\"; do [ \"$prev\" = -c ] && f=$a; [ \"$prev\" = -MF ] && mf=$a; prev=$a; done\n\
              if grep -q CLANG_REJECTS \"$f\"; then echo \"$f: rejected\" >&2; exit 1; fi\n\
              [ -n \"$mf\" ] && printf 'dep: %s \\\\\\n  %s\\n' \"$f\" \"$CLANG_ALSO\" > \"$mf\"\nexit 0\n",
@@ -3302,8 +3302,9 @@ fn s6_4_clang() {
     assert!(!r.clang_skipped && skips(&r).is_empty(), "{r:?}");
     let (t, w) = (c.tree(), c.work());
     let (t, w) = (t.display(), w.display());
-    let line =
-        format!("{t} -std=c++20 -I{t} -I{t}/dep -c a.cpp -fsyntax-only -fno-crash-diagnostics");
+    let line = format!(
+        "{t} --no-default-config -std=c++20 -I{t} -I{t}/dep -c a.cpp -fsyntax-only -fno-crash-diagnostics"
+    );
     assert_eq!(
         std::fs::read_to_string(c.root.join("clang.log")).unwrap(),
         format!("{line}\n{line} -MD -MF {w}/clang/0.d -MT dep\n")
@@ -6086,25 +6087,38 @@ fn wp246_clang_oracle_canary_fails_an_oracle_that_accepts_everything() {
     std::fs::set_permissions(&reject_all, std::fs::Permissions::from_mode(0o755)).unwrap();
     common::wait_executable(&reject_all);
 
+    let ccc_wrap = c.root.join("wrap/ccc-override-clang++");
+    std::fs::write(
+        &ccc_wrap,
+        format!(
+            "#!/bin/sh\n\
+             [ \"$1\" = --probe ] && exit 0\n\
+             [ \"$1\" = --version ] && exec '{}' --version\n\
+             CCC_OVERRIDE_OPTIONS='# +-E +-Wno-unused-command-line-argument' exec '{}' \"$@\"\n",
+            resolved.display(),
+            resolved.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&ccc_wrap, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(&ccc_wrap);
+
     let modes: &[(&str, &[&str], &str)] = &[
         ("transform", &["--slip", FAKE], "transform: "),
         ("clang-lint", &["--clang-lint"], "clang-lint: "),
     ];
 
     for &(step, args, summary_prefix) in modes {
-        // (a) `CCC_OVERRIDE_OPTIONS="# +-E"` exported -> real clang stops checking.
-        let (code, out, err) = xtask_env(
-            &c.root,
-            args,
-            &[
-                ("SLIP_CLANG", resolved.to_str().unwrap()),
-                ("CCC_OVERRIDE_OPTIONS", "# +-E +-Wno-unused-command-line-argument"),
-            ],
-        );
+        // (a) Wrapper injecting `CCC_OVERRIDE_OPTIONS="# +-E"` internally ->
+        //     real clang stops checking and the canary catches it (caller-exported
+        //     `CCC_OVERRIDE_OPTIONS` is already blocked by `clang_command`'s
+        //     `env_clear()`, Design 257r D1).
+        let (code, out, err) =
+            xtask_env(&c.root, args, &[("SLIP_CLANG", ccc_wrap.to_str().unwrap())]);
         assert_eq!(code, Some(1), "{step}/ccc: expected failure:\nout={out}\nerr={err}");
         let want_not_checking = format!(
             "{step}: ERROR the clang oracle is not checking: {} accepted an ill-formed program",
-            resolved.display()
+            ccc_wrap.display()
         );
         assert!(
             out.contains(&want_not_checking),
