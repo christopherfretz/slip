@@ -1311,6 +1311,36 @@ fn s2_cleaning_worker_killed_at_its_cap() {
     assert_tmp_empty(&r.store);
 }
 
+/// §2 "Cleaning", §6 "Caps": hold the worker at its loose scratch file
+/// after it creates `<pid>.d`, before it can log the complete scratch record.
+#[test]
+fn s2_cleaning_cap_waits_for_complete_scratch_record() {
+    let dir = scratch("clean-cap-fifo");
+    let store = open(&dir);
+    let tmp = store.root().join("tmp");
+    fs::create_dir_all(&tmp).unwrap();
+    let worker = shell_worker(
+        scratch_worker(1),
+        r#"tmp="$1"; shift
+           mkfifo "$tmp/$$.fake.tmp" || exit 125
+           (while [ ! -d "$tmp/$$.d" ]; do sleep 0.01; done
+            sleep 1; cat "$tmp/$$.fake.tmp" > /dev/null) &
+           exec "$@""#,
+        &[&tmp],
+    );
+    let obs = observers(&["sleep:30000"]);
+    let sampler =
+        FakeSampler::new(Mode::AfterScratch { log: log_of(&store, &obs[0], 1), rss: 200 * MIB });
+    let opts = options(1, config(GIB, Some(100 * MIB)));
+    let r = run_bounded(store, &obs, &worker, &opts, &Pool::none(), &sampler);
+    let s = r.result.unwrap();
+    check_run(&s, &r.store, &obs, 1);
+    let ends: Vec<End> = records_of(&s.run, &obs[0]).iter().map(|j| j.end).collect();
+    assert_eq!(ends, [End::KilledMemory]);
+    assert_scratch_removed(&r.store, &obs[0], 1);
+    assert_tmp_empty(&r.store);
+}
+
 /// §2 "Cleaning", §6 "Pressure": a worker killed for pressure (and
 /// requeued) leaves no `tmp/` entry. Uses an explicit overlap barrier
 /// (`Mode::AfterScratchBarrier`, WP-229) so both workers always overlap with
@@ -1619,7 +1649,7 @@ fn s6_control_late_exec_no_pressure() {
     check_run(&s, &r.store, &obs, 2);
 }
 
-/// `spec/exec.md` §6 and §7.1, WP-273 FR2 SF-2: only the second worker
+/// `spec/exec.md` §4 and §6, WP-273 FR2 SF-2: only the second worker
 /// arrives late. Its shell contributes no pressure even while the first
 /// worker is already sampled. Pressure then kills and requeues the second
 /// worker once, after its exec.
@@ -1654,7 +1684,7 @@ fn s6_pressure_with_only_second_late_exec() {
     assert_eq!(s.statuses, [2, 0, 0, 0]);
 }
 
-/// `spec/exec.md` §7.1, WP-273 FR2 MF-2: the first-started wrapper waits
+/// `spec/exec.md` §4 and §6, WP-273 FR2 MF-2: the first-started wrapper waits
 /// until the other process releases gate 1. Sharing gate 2 ensures neither
 /// observer can finish before its own worker is sampled.
 #[test]
