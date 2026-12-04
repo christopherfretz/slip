@@ -339,10 +339,7 @@ impl World {
             ("make", MAKE),
         ] {
             let p = f.path(&format!("bin/{name}"));
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(&p, text.replace("@DIR@", &dir)).unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-            common::wait_executable(&p);
+            common::write_executable(&p, text.replace("@DIR@", &dir)).unwrap();
         }
         std::fs::write(f.path("fake/patch"), PATCH).unwrap();
         World { f, src }
@@ -1457,9 +1454,8 @@ fn s6_5_accept_removes_accept_tmp() {
     let w = World::new("rename-accept-tmp-spawn-err");
     w.records(&Run1::of(State::Verified));
     let broken = w.f.path("bin/fakecxx");
-    std::fs::write(&broken, "#!/nonexistent/wp171-interpreter\n").unwrap();
-    std::fs::set_permissions(&broken, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let probe_err = slip_exec::process::wait_executable(&broken).unwrap_err();
+    common::write_executable(&broken, "#!/nonexistent/wp171-interpreter\n").unwrap();
+    let probe_err = std::process::Command::new(&broken).status().unwrap_err();
     assert_eq!(probe_err.kind(), std::io::ErrorKind::NotFound, "{probe_err}");
     let (r, out) = w.run(&["--accept", "-j", "1"]);
     assert!(matches!(r, Ok(false)), "{r:?}\n{out}");

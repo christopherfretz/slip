@@ -2549,13 +2549,19 @@ lookup into shard section 41 (`consulted`):
   are recorded (a read-only one would add an S1 stay). A using-directive, a
   `static_assert`, an access specifier and an empty declaration are not
   units, and `using enum` has no unit key: none is ever pinned.
-- **No CLI caller before WP-194 (N-D2):** `plan_unit` must not get a CLI
-  caller until WP-194's wraps land. Until WP-252 a `Mixed` block was renamed
+- **No user CLI caller before WP-194 (N-D2):** `plan_unit` must not get a user
+  CLI caller until WP-194's wraps land. Until WP-252 a `Mixed` block was renamed
   whole (the rename half of M3), which moved a closure holder WP-175 ties to a
   stayer (`d6-closure-holder`: the image did not compile). From WP-252 the
   fold folds with `Wraps::Unwired` and rule H-F (§4.4) refuses every `Mixed`
   root `stay_not_honoured` with its subtree movers, so the map writes that
   refusal by the basis rule above and never renames a `Mixed` root.
+  **One harness exception (WP-272):** the hidden subcommand `slip migrate run`
+  is permitted strictly for the migration harness (`cargo xtask corpus migrate`,
+  `spec/harness.md` §6.6). It does not appear in `--help`, never accepts
+  `--write`, and refuses to start unless `SLIP_HARNESS=1` is set in the
+  environment (with an error naming N-D2). Users still have no CLI caller for
+  migration planning until WP-194 / K6b.
 - **Basis refusals this package does not plan (`unplanned_refusal`, SF-B2)**:
   dropping a refusal would move what it protects (a user's `stay` among them).
   So the map fails closed, with the error

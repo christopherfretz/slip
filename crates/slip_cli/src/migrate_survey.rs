@@ -25,7 +25,7 @@ use slip_exec::signals;
 use slip_exec::store::{Access, Store};
 use slip_model::migrate::{MigrateRule, Policy};
 use slip_model::transform::{FileClass, Ownership};
-use slip_model::{Digest, Observer, Phase, Plan};
+use slip_model::{Digest, Observer, Phase, Plan, RunRecord};
 use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
 use slip_reduce::survey::{SurveyCollector, SurveyHandle, build_report, collect_census};
 
@@ -103,7 +103,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
             )
         })?,
     };
-    let expected = round0_shards(&store, &key, &selected, a, err)?;
+    let (expected, _) = round0_shards(&store, &key, &selected, &a.run, err)?;
     let shards = KeyedShards::new(&store, plan_id, &plan, &selected_indices, expected);
 
     // Collect WP-166 census record and write `<store>/census.json` even if
@@ -162,16 +162,31 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
     Ok(status::OK)
 }
 
+/// The largest per-worker peak and the peak combined worker RSS estimate.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct WorkerPeaks {
+    pub(crate) max: u64,
+    pub(crate) sum: u64,
+}
+
+impl WorkerPeaks {
+    pub(crate) fn from_run(run: &RunRecord) -> Self {
+        let max = run.jobs.iter().map(|job| job.peak_rss).max().unwrap_or(0);
+        // A worker can reach its own peak between samples of the group.
+        Self { max, sum: run.run.peak_rss_sum.max(max) }
+    }
+}
+
 /// The content ids the read gate expects (design 254r2 §1.4): with every selected
 /// observer's stored shard valid under rule R, the ids R accepted (no map); otherwise
 /// the pool maps all selected observers and the ids are this run's own shards.
-fn round0_shards(
+pub(crate) fn round0_shards(
     store: &Store,
     key: &Key,
     selected: &[Observer],
-    a: &MigrateSurveyArgs,
+    run: &crate::args::RunArgs,
     err: &mut dyn Write,
-) -> Result<Vec<Option<Digest>>> {
+) -> Result<(Vec<Option<Digest>>, WorkerPeaks)> {
     let mut memo = Memo::default();
     let mut expected = Vec::with_capacity(selected.len());
     let mut stale: Vec<(&Observer, Stale)> = Vec::new();
@@ -182,7 +197,7 @@ fn round0_shards(
         }
     }
     if stale.is_empty() {
-        return Ok(expected);
+        return Ok((expected, WorkerPeaks::default()));
     }
     // A count of the observers whose stored shard was stale, with the first reason; an
     // observer with no shard at all is not counted (a cold store says nothing).
@@ -194,13 +209,17 @@ fn round0_shards(
         let _ = err.write_all(&o.main.path);
         let _ = writeln!(err, ": {why}; round 0 is mapped again");
     }
-    let summary = run_round0_map(store, key, selected, a, err)?;
-    survey_key::expected_after_map(store, key, selected, &summary.run).map_err(|e| match e {
-        MapGateError::OtherTool { observer } => Failure::Input(format!(
-            "migrate survey: workers ran another slip binary (the shard of observer {observer} \
+    let summary = run_round0_map(store, key, selected, run, err)?;
+    let peaks = WorkerPeaks::from_run(&summary.run);
+    let expected = survey_key::expected_after_map(store, key, selected, &summary.run).map_err(
+        |e| match e {
+            MapGateError::OtherTool { observer } => Failure::Input(format!(
+                "migrate survey: workers ran another slip binary (the shard of observer {observer} \
              was made by another image)"
-        )),
-    })
+            )),
+        },
+    )?;
+    Ok((expected, peaks))
 }
 
 /// Runs the round-0 map pool for `slip migrate survey` over all selected observers.
@@ -208,12 +227,12 @@ fn run_round0_map(
     store: &Store,
     key: &Key,
     selected: &[Observer],
-    a: &MigrateSurveyArgs,
+    run_args: &crate::args::RunArgs,
     err: &mut dyn Write,
 ) -> Result<pool::Summary> {
-    let tokens = commands::token_pool(a.run.jobs);
-    let options = commands::pool_options(&a.run, tokens.jobs(), err);
-    let mut worker = commands::worker_command(&a.run)?;
+    let tokens = commands::token_pool(run_args.jobs);
+    let options = commands::pool_options(run_args, tokens.jobs(), err);
+    let mut worker = commands::worker_command(run_args)?;
     worker.args.push("--survey-from".into());
     worker.args.push(MigrateRule::format_path(&key.rule.from).into());
     worker.args.push("--survey-to".into());
@@ -245,7 +264,11 @@ fn run_round0_map(
 }
 
 /// Selected observer indices of `plan.observers`, ascending.
-fn selected_indices(plan: &Plan, run: &crate::args::RunArgs, err: &mut dyn Write) -> Vec<usize> {
+pub(crate) fn selected_indices(
+    plan: &Plan,
+    run: &crate::args::RunArgs,
+    err: &mut dyn Write,
+) -> Vec<usize> {
     let limit = run.limit.map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
     let indices: Vec<usize> = plan
         .observers
@@ -273,7 +296,7 @@ fn selected_indices(plan: &Plan, run: &crate::args::RunArgs, err: &mut dyn Write
 
 /// Removes `<store>/survey.<plan>.meta` by its exact path if the store has one (design
 /// 254r2 §1.2): no round-0 key is kept outside the shards, and a meta file is never read.
-fn remove_survey_meta(store: &Store, plan_id: &Digest) -> Result<()> {
+pub(crate) fn remove_survey_meta(store: &Store, plan_id: &Digest) -> Result<()> {
     let path = store.root().join(format!("survey.{plan_id}.meta"));
     match fs::remove_file(&path) {
         Ok(()) => Ok(()),
@@ -285,7 +308,7 @@ fn remove_survey_meta(store: &Store, plan_id: &Digest) -> Result<()> {
 // ---------------------------------------------------------------------------
 // Atomic store file writer
 
-fn write_store_file_atomic(store: &Store, name: &str, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_store_file_atomic(store: &Store, name: &str, bytes: &[u8]) -> Result<()> {
     let tmp_dir = store.root().join("tmp");
     if !tmp_dir.exists() {
         fs::create_dir_all(&tmp_dir)
@@ -305,7 +328,7 @@ fn write_store_file_atomic(store: &Store, name: &str, bytes: &[u8]) -> Result<()
 // ---------------------------------------------------------------------------
 // Store adapters for `slip_reduce::fold::fold`
 
-struct StoreFactBlobs<'a>(&'a Store);
+pub(crate) struct StoreFactBlobs<'a>(pub(crate) &'a Store);
 
 impl BlobStore for StoreFactBlobs<'_> {
     fn get(&self, id: &Digest) -> std::result::Result<Option<Vec<u8>>, String> {
@@ -313,7 +336,7 @@ impl BlobStore for StoreFactBlobs<'_> {
     }
 }
 
-struct DiskFileSource;
+pub(crate) struct DiskFileSource;
 
 impl FileSource for DiskFileSource {
     fn read_file(&self, path: &[u8]) -> std::result::Result<Option<Vec<u8>>, String> {
@@ -405,5 +428,52 @@ fn walk_owned_dir(
                 out.insert(bytes.to_vec());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use slip_model::hash::content_digest;
+    use slip_model::{End, Job, Run};
+
+    use super::*;
+
+    #[test]
+    fn worker_peaks_include_a_peak_between_group_samples() {
+        let mut record = RunRecord {
+            run: Run {
+                tool_slip: String::new(),
+                tool_kiln: String::new(),
+                plan: content_digest(b"plan"),
+                phase: Phase::Map,
+                round: 1,
+                started_unix_ns: 0,
+                wall_ns: 1,
+                cores: 2,
+                workers_max: 2,
+                memory_budget: 0,
+                peak_rss_sum: 80,
+            },
+            jobs: [(b"first".as_slice(), 96), (b"second".as_slice(), 64)]
+                .into_iter()
+                .map(|(name, peak_rss)| Job {
+                    observer: content_digest(name),
+                    attempt: 1,
+                    end: End::Completed,
+                    shard: None,
+                    queued_ns: 0,
+                    wall_ns: 1,
+                    cpu_ns: 1,
+                    peak_rss,
+                    estimate: 0,
+                })
+                .collect(),
+        };
+        let peaks = WorkerPeaks::from_run(&record);
+        assert_eq!((peaks.max, peaks.sum), (96, 96));
+
+        record.run.peak_rss_sum = 128;
+        let peaks = WorkerPeaks::from_run(&record);
+        assert_eq!((peaks.max, peaks.sum), (96, 128));
     }
 }

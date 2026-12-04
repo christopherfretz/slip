@@ -25,11 +25,14 @@ Slip asks Kiln to confirm the table against its WPs and to say whether any part 
 
 **Re-run at the pin `76435783a` (WP-218): all four fixed**, and K-f1 with K5 (WP-3794's CWG727 part) outside class templates; in a class template K-f1 is still wrong (WP-218 review WA-1, ledger row 79, batch item 28). One gap came back: ledger row 78, a condition made non-dependent while Kiln synthesizes an alias template's guide has no row (batch item 27).
 
+**Re-run at the pin `d3d1d6964` (WP-270 / WP-279 FU-2):** Kiln WP-4189 closed ledger row 78's missing-row gap by recording the resolved lookup for an alias-template deduction-guide `explicit(expr)` condition made non-dependent on the written alias template (Kiln `spec/ast.md` §18.9.2). Slip's operator walk does not reach alias-template-keyed spec rows, so `wp218_k5_alias_guide_condition_made_non_dependent_fails_closed` (formerly `wp218_k5_alias_guide_condition_made_non_dependent_has_no_row`) now fails closed with `Unknown(operator/unwalked-spec-row)`. Rather than extending Slip's walk to cover alias-template-keyed rows, KR16's operator rows must carry them (item 4 below) so the walk is deleted instead.
+
 ## What is asked (the part for Thursday)
 
 1. **Per operator written-reference row, the `ExprId` of the expression it was recorded for**, and the expression kind (binary, unary, call, subscript, member access, rewritten comparison, `co_await`). Recorded where the row is made; 4 bytes per row, or a parallel cold column.
 2. **The row's written extent**: the operator token, or for a call or subscript the span from the callee to the closing bracket. This may share KR17's punctuation `Loc`s.
 3. **Question: rewritten and synthesized forms.** For `a != b` rewritten to `!(a == b)` and for a surrogate call, should the row name the written expression, the rewritten one, or both? Slip needs at least the written one.
+4. **Alias-template-keyed `explicit(expr)` rows (Kiln WP-4189, `spec/ast.md` §18.9.2).** Where a deduction-guide `explicit(expr)` condition becomes non-dependent during alias-template guide synthesis and Kiln records the resolved operator lookup on the written alias template (e.g. `GA2`, `wp218_k5_alias_guide_condition_made_non_dependent_fails_closed`), that row must carry the same `ExprId`, expression kind and written extent as items 1–2 and be surfaced as an operator row directly, so `written_ops`'s walk is deleted rather than extended to alias-template spec keys.
 
 ## Slip code it deletes
 
@@ -49,6 +52,7 @@ The defect fixes are done on Kiln main, so they cost one pin move. Items 1 and 2
 | 1 `ExprId` and kind per row | **Implementation.** |
 | 2 Extent | **Implementation** if KR17's `Loc`s are recorded; otherwise a small **design** choice. |
 | 3 Rewritten forms | **Design question.** |
+| 4 Alias-template-keyed `explicit(expr)` rows (WP-4189) | **Implementation** (same fields as items 1–2 on alias-template-keyed rows). |
 
 ## What Slip does until then
 
