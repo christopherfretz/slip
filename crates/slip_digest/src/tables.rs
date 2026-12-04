@@ -5969,7 +5969,7 @@ pub(crate) mod ast {
         ("clause_extents", Decision::Out),
         ("eval_rejected", Decision::Out),
         ("split_greaters", Decision::Out),
-        ("dependent_libraries", Decision::Out),
+        ("dependent_libraries", Decision::Unsupported),
     ];
 }
 

@@ -6822,8 +6822,20 @@ declaration: `contract_semantic`, `lang_c` and `freestanding`. They are
 not written: a digest is relative to its command (digest §1 rule 8).
 `dependent_libraries` (Kiln WP-4111) is a fact of the source, but of no
 declaration: the libraries `#pragma comment(lib, ...)` asks the linker
-for. No unit's stream holds it, so it is not written; a transformation
-that moves or rewrites such a pragma is not seen by the digest.
+for. It is `unsupported`, not `out`: on ELF clang writes the list into
+`.deplibs` and lld honours it, so an image that drops or changes such a
+pragma links differently, and leaving the list out would let verify
+accept it (WP-270 round 2, the coordinator's ruling). No declaration
+holds it, so the unit of the top level holds it (digest §10, "No unit
+vanishes"): when the list is non-empty, `<order>` is indeterminate with
+cause `Ast/dependent_libraries`, and a pair whose images have a
+non-empty list in either is never `equal`. An empty list changes
+nothing. Which pragma moved, and whether the list is the same, is not
+compared: the fact is refused, not digested
+(`indeterminate/Ast/dependent_libraries`,
+`indeterminate/_/wp270-dependent-libraries-*`,
+`equal/_/wp270-dependent-libraries-none`,
+`tests/dependent_libraries.rs`).
 
 ### `kiln_ast::ast::Ast`
 
@@ -6861,7 +6873,7 @@ that moves or rewrites such a pragma is not seen by the digest.
 | `clause_extents` | location | out | - | `ClauseExtents`: opt-in clause extents table (mem-inits, bases, template args, captures, attributes, Kiln WP-3703), off unless a client turns it on |
 | `eval_rejected` | bookkeeping | out | - | `EvalRejected`: the pre-evaluated constants whose evaluation relied on behaviour `-fclang-compat=22` rejects (Kiln WP-3772, `kiln_ast/src/ast.rs:146`): how a value was computed, for a diagnostic; the values are the facts (`consts`, the expressions' values) |
 | `split_greaters` | location | out | - | the `>` tokens split off a `>>`, `>=` or `>>=` to close a template argument list, by location (Kiln WP-2542, `kiln_ast/src/ast.rs:110`): where a token ends, which no unit holds |
-| `dependent_libraries` | value | out | - | the libraries `#pragma comment(lib, "...")` names, in source order (Kiln WP-4111, `kiln_ast/src/ast.rs:154`): a request to the linker, not a fact of any declaration, so no unit holds it (rule above) |
+| `dependent_libraries` | value | unsupported | - | the libraries `#pragma comment(lib, "...")` names, in source order (Kiln WP-4111, `kiln_ast/src/ast.rs:154`): a request to the linker, not a fact of any declaration; a non-empty list makes `<order>` indeterminate (rule above) |
 
 `Ast` `written_refs`, the table of references as written, is transient
 and has no descriptor; like `decl_extents` it records positions only and
