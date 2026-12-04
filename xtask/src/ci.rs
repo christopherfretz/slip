@@ -1156,6 +1156,53 @@ fn extract_builtin_marked_list(
     Ok(marked)
 }
 
+/// Verifies that `oracle_path` resolves to the exact same canonical executable
+/// as Kiln's selected `kiln_clangxx` (`realpath(oracle) == realpath(kiln.clangxx)`,
+/// Design 257r §2 D3). Refuses wrappers, copies, and other drivers.
+pub fn verify_clang_identity(
+    oracle_path: &Path,
+    kiln_clangxx: &Path,
+    oracle_desc: &str,
+    context: &str,
+) -> Result<(), String> {
+    let oracle_real = std::fs::canonicalize(oracle_path);
+    let kiln_real = std::fs::canonicalize(kiln_clangxx);
+    match (oracle_real, kiln_real) {
+        (Ok(o), Ok(k)) if o == k => Ok(()),
+        (Ok(o), Ok(k)) => Err(format!(
+            "{context}: clang oracle ({oracle_desc} -> {}) is not the clang++ of Kiln's \
+             selected LLVM ({} -> {}); wrappers, copies, and other drivers are refused",
+            o.display(),
+            kiln_clangxx.display(),
+            k.display(),
+        )),
+        (Err(e), _) => {
+            Err(format!("{context}: cannot resolve real path of clang oracle ({oracle_desc}): {e}"))
+        }
+        (_, Err(e)) => Err(format!(
+            "{context}: cannot resolve real path of Kiln's selected clang++ ({}): {e}",
+            kiln_clangxx.display(),
+        )),
+    }
+}
+
+/// Runs `slip toolchain --json` on an existing `slip` executable and parses
+/// Kiln's resolved host toolchain (`spec/exec.md` §8.15, Design 257r §3).
+pub fn query_kiln_toolchain(slip: &Path, cwd: &Path) -> Result<KilnToolchain, String> {
+    let desc = format!("{} toolchain --json", slip.display());
+    let caller_env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    let mut cmd = test_runner::command_with_env(slip, &caller_env);
+    cmd.args(["toolchain", "--json"]).current_dir(cwd).stdin(Stdio::null());
+    let (stdout, stderr_bytes, status) = run_cmd_capture(&cmd, &desc)?;
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes);
+        let detail =
+            if stderr.trim().is_empty() { String::new() } else { format!(": {}", stderr.trim()) };
+        return Err(format!("`{desc}` failed ({status}){detail}"));
+    }
+    parse_kiln_toolchain_json(&stdout).map_err(|e| format!("malformed toolchain JSON: {e}"))
+}
+
 fn check_preflight_oracle_identity(
     info: &HostInfo,
     tc: &KilnToolchain,
@@ -1167,30 +1214,8 @@ fn check_preflight_oracle_identity(
     else {
         return;
     };
-    let oracle_real = std::fs::canonicalize(oracle_path);
-    let kiln_real = std::fs::canonicalize(kiln_clangxx);
-    match (oracle_real, kiln_real) {
-        (Ok(o), Ok(k)) if o == k => {}
-        (Ok(o), Ok(k)) => {
-            missing.push(format!(
-                "preflight: clang oracle ({clang_desc} -> {}) is not the clang++ of Kiln's \
-                 selected LLVM ({} -> {}); wrappers, copies, and other drivers are refused",
-                o.display(),
-                kiln_clangxx.display(),
-                k.display(),
-            ));
-        }
-        (Err(e), _) => {
-            missing.push(format!(
-                "preflight: cannot resolve real path of clang oracle ({clang_desc}): {e}"
-            ));
-        }
-        (_, Err(e)) => {
-            missing.push(format!(
-                "preflight: cannot resolve real path of Kiln's selected clang++ ({}): {e}",
-                kiln_clangxx.display(),
-            ));
-        }
+    if let Err(e) = verify_clang_identity(oracle_path, kiln_clangxx, clang_desc, "preflight") {
+        missing.push(e);
     }
 }
 

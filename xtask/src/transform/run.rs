@@ -280,6 +280,7 @@ pub struct Finished {
     pub status: std::process::ExitStatus,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+    pub peak_rss: u64,
 }
 
 /// Why [`run_bounded`] has no [`Finished`].
@@ -307,10 +308,31 @@ pub fn run_bounded(cmd: Command, timeout: Duration) -> Result<Finished, Bounded>
 /// [`run_bounded`] with the `kill` program `kill`. When it cannot be run
 /// or fails, the child alone is killed (`Child::kill`), so the wait for
 /// it ends.
-pub fn run_bounded_with(
+pub fn run_bounded_with(cmd: Command, timeout: Duration, kill: &Path) -> Result<Finished, Bounded> {
+    run_captured(cmd, Some(timeout), kill, None)
+}
+
+/// Captures a child and samples its peak RSS. A missing timeout leaves the
+/// caller's original unbounded wait semantics.
+pub fn run_measured(cmd: Command, timeout: Option<Duration>) -> Result<Finished, Bounded> {
+    use slip_exec::process::{ProcSampler, Sampler as _};
+    run_sampled(cmd, timeout, |pid| ProcSampler.sample(pid))
+}
+
+/// Captures a child with a sampler that can also account for its peers.
+pub(crate) fn run_sampled(
+    cmd: Command,
+    timeout: Option<Duration>,
+    mut sample: impl FnMut(u32) -> slip_exec::process::Sample,
+) -> Result<Finished, Bounded> {
+    run_captured(cmd, timeout, Path::new(kill_program()), Some(&mut sample))
+}
+
+fn run_captured(
     mut cmd: Command,
-    timeout: Duration,
+    timeout: Option<Duration>,
     kill: &Path,
+    mut sample: Option<&mut dyn FnMut(u32) -> slip_exec::process::Sample>,
 ) -> Result<Finished, Bounded> {
     use std::io::Read as _;
     use std::os::unix::process::CommandExt as _;
@@ -333,11 +355,16 @@ pub fn run_bounded_with(
         }
     }
     drop(tx);
-    let deadline = Instant::now() + timeout;
+    let deadline = timeout.map(|t| Instant::now() + t);
+    let mut peak_rss = 0;
     let mut status = None;
     let mut out: [Option<Vec<u8>>; 2] = [None, None];
     loop {
         if status.is_none() {
+            if let Some(sample) = &mut sample {
+                let observed = sample(pid);
+                peak_rss = peak_rss.max(observed.hwm).max(observed.rss);
+            }
             status = child.try_wait().map_err(Bounded::Spawn)?;
         }
         if let Some(s) = status
@@ -348,10 +375,11 @@ pub fn run_bounded_with(
                 status: s,
                 stdout: stdout.unwrap_or_default(),
                 stderr: stderr.unwrap_or_default(),
+                peak_rss,
             });
         }
         let now = Instant::now();
-        if now >= deadline {
+        if deadline.is_some_and(|end| now >= end) {
             let group = Command::new(kill)
                 .args(["-KILL", "--", &format!("-{pid}")])
                 .stdin(Stdio::null())
@@ -367,7 +395,8 @@ pub fn run_bounded_with(
             }
             return Err(Bounded::TimedOut { group });
         }
-        let step = (deadline - now).min(Duration::from_millis(10));
+        let tick = Duration::from_millis(10);
+        let step = deadline.map_or(tick, |end| (end - now).min(tick));
         match rx.recv_timeout(step) {
             Ok((k, bytes)) => out[k] = Some(bytes),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}

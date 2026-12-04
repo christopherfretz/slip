@@ -1452,6 +1452,135 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
   the status is 0 when ok, 1 when a check fails, the census is not clean,
   or counters differ, 2 for a usage or command error.
 
+### 6.6 End-to-end migration on a corpus
+
+```
+cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
+        [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+        [--only <substring>]… [--max-rounds <n>] [-j <n>]
+        [--slip <path>] [--verify-timeout <seconds>] [--keep]
+cargo xtask corpus migrate-plot <corpus>
+```
+
+Runs Slip's own namespace migration planning path end-to-end on a configured
+corpus without editing the corpus source tree, judges every selected
+translation unit on the final image by both `clang` and `slip verify`, records
+the run, and appends a convergence point to an append-only history (`WP-272`).
+
+- **Hidden harness command (`spec/migrate.md` §9 N-D2).** `corpus migrate`
+  invokes `slip migrate run` with `SLIP_HARNESS=1`. `slip migrate run` is
+  absent from `--help`, rejects `--write`, and refuses to run without
+  `SLIP_HARNESS=1` with an error naming N-D2. It runs round 0 survey and then
+  rounds `1..=--max-rounds` (default `4`): fold, the product `plan_unit` claim builder with
+  `requalify::survey` attached, `verify_basis`, `reduce`, refusal-pin collection, and
+  the next round, stopping at a refusal-free round, `pin none`, a fixed-point
+  stall, or `--max-rounds`. It writes each round's JSON record plus the final
+  round's unified patch, clang VFS overlay JSON (in §6.5's shape), `DECL`
+  container, and summary JSON.
+- **Defaults and read-only corpus trees.** Relative paths given to `--owned`,
+  `--readonly`, and `--rebuilt` resolve under `<corpus>` (`$SLIP_CORPUS_DIR`
+  or `.corpus/<corpus>/`). For `llvm`, defaults match Design 195-Ka §6.2:
+  `--owned src/llvm`, `--readonly` empty, and `--rebuilt build` when
+  `<corpus>/build` exists. With no explicit `--only`, `llvm` selects
+  `llvm/lib/Support/` (151 observers in §10.2). `src/` is strictly read-only; if `<corpus>` itself
+  is read-only, scratch stores and intermediate files are written under
+  `$CARGO_TARGET_DIR/tmp/corpus-migrate/<corpus>/` (or
+  `target/tmp/corpus-migrate/<corpus>/`) and removed on completion unless
+  `--keep` is passed. Each invocation creates a fresh scratch directory,
+  including when an earlier run's directory was kept.
+- **Judges on the final image.** For each selected TU whose inputs include a
+  file changed in the final overlay:
+  - **(a) `clang`:** resolves the corpus's `c_compiler` / `cxx_compiler` to
+    absolute paths (`resolve_clang_path`), verifies every distinct judge
+    compiler's canonical path equals Kiln's selected `clang++` from
+    `slip toolchain --json` (`realpath(judge) == realpath(kiln.clangxx)`,
+    Design 257r §2 D3 — refusing wrappers, copies, and other drivers before
+    spawning), and spawns each TU's compile command strictly through
+    `oracles::clang_command` (Design 257r §2 D1: `env_clear()`, `TMPDIR` only,
+    `--no-default-config` first, `-fsyntax-only`, `-fno-crash-diagnostics`,
+    plus `-ivfsoverlay <vfs>`), bounded by the jobserver and `-j`, matching
+    §6.5 check 4: status `0` accepts, status `1` without crash text rejects,
+    and any other exit status, crash text, signal, or timeout fails the
+    command.
+  - **(b) `verify`:** parses pre-image round 0 into a separate verify store,
+    copies the final `OVLY` and its changed blobs into that store, and runs
+    `slip verify --declared <decl> --overlay <id> --report <file>`. It
+    passes the exact edited observer IDs via the harness-only
+    `--harness-selection <file>` (one hex ID per line). Acceptance requires
+    the matching report selection and count, a positive state, and no
+    applicable per-observer or run-wide failure. `--verify-timeout <seconds>`
+    sets the deadline for each of `slip parse` and `slip verify`, with a
+    default of 900 seconds (15 minutes). For `slip verify`, exit outside 0, 1
+    or 4, signal, timeout, or failure to read the report fails the run. A readable report
+    whose contents fail to establish a consistent verdict gives
+    `indeterminate:verify_report`.
+- **Mutually exclusive outcomes.** Every selected TU receives **exactly one**
+  of seven outcomes (their sum equals the selected TU count):
+  - `verified`: `clang` and `verify` accept, and this unit's final map
+    completed;
+  - `refused`: planning failed, refused, or withheld edits, or a judge
+    rejected an image whose plan had a known gap such as an unemitted
+    requalification proposal. A unit with a failed or missing final map is
+    `refused:map_incomplete` even when both judges accept. `wrong` still
+    takes precedence. A unit held unedited by a pin that resolved a prior
+    refusal reports that refusal;
+  - `verify_rejected`: `clang` accepts and `verify` rejects (with verify's
+    cause);
+  - `clang_rejected`: `verify` did not accept and `clang` rejects an image
+    whose plan claimed completeness;
+  - `wrong`: **`verify` accepts and `clang` rejects** — must be `0`; any
+    non-zero `wrong` count is printed **first** and fails the command (exit 1);
+  - `unchanged`: unedited with no refusal and clean round-0 parse;
+  - `indeterminate`: verify's own indeterminate result, or
+    `verify_report` when the report cannot establish a verdict for the unit.
+    Digest `unaccounted` and `unsupported` stay as diagnostic counts.
+- **Failed planning.** A missing or failed round map records a refusal and
+  prevents a `refusal_free` stop. `map_incomplete` identifies a round with
+  one or more unparsed map shards. `basis_verified` records whether that
+  round's complete map passed basis verification. `rq_unemitted` identifies
+  a requalification proposal with no claim writer output. `final_map_failed`
+  and `final_refusal_reasons` describe the last planning round for an
+  observer. The final reasons must appear in the cumulative `refusal_reasons`,
+  with at least one final reason when `final_map_failed` is true. For edited
+  units, refusal attribution uses the last round's reasons;
+  earlier reasons remain available in the per-round evidence. The summary
+  must include and type every required field, with each selected observer
+  appearing exactly once. An OWN-G2 `unlisted_declaring_file` error exits 2
+  without appending a point. Other fold failures stop with `fold_error`,
+  count the blocked observers in `blocked_by_fold`, and use the path-free
+  fold kind as their refusal cause.
+- **Outputs and plotting.**
+  - `bench/results/<corpus>.migrate.<from>-<to>.json`: last run (Slip commit,
+    Kiln pin, `slip` digest, relative selection, rounds with per-round counts,
+    per-outcome totals, per-cause counts, wall time and peak RSS per phase, and
+    per-TU outcomes and per-round refusal reasons, emitted and dropped
+    requalification proposals, digest indeterminate counts, map errors, and
+    `h_violation`; corpus paths are relative). Each phase records
+    `peak_rss_max`, the largest measured resident size of an individual
+    process, and `peak_rss_sum`, the largest sampled sum of concurrent
+    worker resident sizes. Both are bytes. The sum is at least the largest
+    single observation, including when a worker reports a high-water mark
+    between samples. Survey and plan use their worker run records. Clang
+    samples its running judges together. Verify uses the worker run records
+    and direct subprocess peaks from parse and verify. Their phases run
+    sequentially, so their peaks combine by maximum. Overlay application
+    has no workers. The migration subprocess's lifetime high-water mark
+    is reported under `coordinator`.
+  - `bench/history/<corpus>.migrate.history.jsonl`: tracked with
+    `merge=union`. Each run appends one locked write containing a compact JSON
+    line and its newline. Every point carries UTC date, commit, Kiln pin,
+    Slip digest, `from`/`to`, selection, rounds, stop reason, status, totals,
+    top causes, wall time, and both RSS peaks over the phases. `peak_rss`
+    retains the individual process maximum for existing plots. Failed runs
+    record `status: "error"` and exit nonzero. The plot requires every total
+    and rejects counts whose sum differs from the denominator. It omits
+    failed runs with no observer denominator.
+  - `cargo xtask corpus migrate-plot <corpus>` reads the history JSONL, writes
+    a hand-written self-contained SVG (no third-party plotting crates, §3.1) to
+    `bench/results/<corpus>.migrate.history.svg` showing `% verified`,
+    `% refused`, `% verify_rejected`, `% clang_rejected`, `wrong` count, wall
+    time, and peak RSS over time, and prints a plain-text table on stdout.
+
 ## 7. Performance records
 
 A parallel phase writes a run record (`spec/model.md` §9) into its store

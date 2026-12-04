@@ -26,6 +26,8 @@
 //! stamps of the steps after it.
 
 pub mod build_tree;
+pub mod migrate;
+pub mod migrate_plot;
 pub mod rename;
 pub mod rows;
 pub mod survey;
@@ -51,7 +53,11 @@ usage: cargo xtask corpus list
        cargo xtask corpus survey <name> [--rung <n>] [--from <name>] [--to <name>]
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--unlisted-readonly] [--policy <file>] [--only <substring>]… [--limit <n>]
-               [--format text|json] [-j <n>] [--slip <path>]";
+               [--format text|json] [-j <n>] [--slip <path>]
+       cargo xtask corpus migrate <name> --from <ns> --to <ns> [--owned <path>]…
+               [--readonly <path>]… [--rebuilt <path>]… [--only <substring>]…
+               [--max-rounds <n>] [-j <n>] [--slip <path>] [--verify-timeout <seconds>] [--keep]
+       cargo xtask corpus migrate-plot <name>";
 
 /// What a missing tool's message tells the user to run.
 pub const PROVISION: &str = "scripts/provision.sh --full";
@@ -693,6 +699,12 @@ pub fn main(repo: &Path, args: &[String]) -> ExitCode {
     }
     if args.first().map(String::as_str) == Some("survey") {
         return survey::main(repo, &args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("migrate") {
+        return migrate::main(repo, &args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("migrate-plot") {
+        return migrate_plot::main(repo, &args[1..]);
     }
     match run(repo, args, std::env::var_os("SLIP_CORPUS_DIR").as_deref(), std::env::var_os("PATH"))
     {
