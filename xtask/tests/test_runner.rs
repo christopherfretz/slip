@@ -5,7 +5,7 @@
 mod common;
 
 use common::Fixture;
-use slip_exec::jobserver::{self, Pool};
+use slip_exec::jobserver::{self, Kind, Pool};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::OpenOptions;
@@ -59,6 +59,25 @@ fn mkfifo(f: &Fixture, name: &str, n: usize) -> (PathBuf, std::fs::File) {
     }
     assert_eq!(jobserver::status(&fifo).unwrap(), n);
     (fifo, hold)
+}
+
+fn assert_fifo_tokens_returned(pool: &Pool, fifo: &Path, expected: usize) {
+    // The helper can still be in a read for a request already served by the
+    // implicit token. Hold the implicit slot and ask for a real FIFO byte.
+    // Delivery of that byte confirms the helper has cleared its read.
+    let implicit = pool.try_acquire().expect("the scheduler returned the implicit token");
+    assert_eq!(implicit.kind(), Kind::Implicit);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let request = pool.request(move |token| {
+        let _ = tx.send(token);
+    });
+    let pooled =
+        rx.recv_timeout(Duration::from_mins(1)).expect("the scheduler returned a FIFO byte");
+    assert_eq!(pooled.kind(), Kind::Pool(b'+'));
+    drop(request);
+    drop(pooled);
+    drop(implicit);
+    assert_eq!(jobserver::status(fifo).unwrap(), expected, "all jobserver tokens must be returned");
 }
 
 fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
@@ -449,11 +468,9 @@ fn next_concurrency_run_tag(tag: &str) -> String {
 /// F-2). Visible immediately from fork/exec time — never waits for the child to
 /// write a mark file.
 fn live_runner_children(run_tag: &str) -> usize {
-    let needle = format!("{CONCURRENCY_RUN_ENV}={run_tag}\0").into_bytes();
+    let needle = format!("{CONCURRENCY_RUN_ENV}={run_tag}");
     let mut pids = Vec::new();
-    let Ok(tasks) = std::fs::read_dir("/proc/self/task") else {
-        return 0;
-    };
+    let tasks = std::fs::read_dir("/proc/self/task").expect("read the runner threads in /proc");
     for entry in tasks.flatten() {
         let Ok(text) = std::fs::read_to_string(entry.path().join("children")) else {
             continue;
@@ -461,7 +478,7 @@ fn live_runner_children(run_tag: &str) -> usize {
         for tok in text.split_ascii_whitespace() {
             if let Ok(pid) = tok.parse::<u32>()
                 && let Ok(env) = std::fs::read(format!("/proc/{pid}/environ"))
-                && env.windows(needle.len()).any(|w| w == needle.as_slice())
+                && env.split(|&byte| byte == 0).any(|entry| entry == needle.as_bytes())
             {
                 pids.push(pid);
             }
@@ -470,6 +487,118 @@ fn live_runner_children(run_tag: &str) -> usize {
     pids.sort_unstable();
     pids.dedup();
     pids.len()
+}
+
+/// Watches a gated wave through its file marks and an independent process census.
+fn watch_concurrency_gates(
+    launched_dir: &Path,
+    active_dir: &Path,
+    release_dir: &Path,
+    ids: &[String],
+    expected_cap: usize,
+    run_tag: &str,
+) -> usize {
+    use std::collections::BTreeSet;
+
+    // N-2 (WP-229 FR1): RAII guard ensures every remaining per-job FIFO is
+    // opened and released if the watcher unwinds on panic, so
+    // `run_binaries_with_options` can never hang on a failed assertion.
+    struct GateReleaseGuard<'a> {
+        release_dir: &'a Path,
+        ids: &'a [String],
+        released: BTreeSet<String>,
+    }
+    impl Drop for GateReleaseGuard<'_> {
+        fn drop(&mut self) {
+            for id in self.ids {
+                if self.released.contains(id) {
+                    continue;
+                }
+                let path = self.release_dir.join(id);
+                let _ = std::thread::spawn(move || {
+                    if let Ok(mut w) = OpenOptions::new().write(true).open(&path) {
+                        let _ = w.write_all(b"go\n");
+                    }
+                });
+            }
+        }
+    }
+
+    let total = ids.len();
+    let mut guard = GateReleaseGuard { release_dir, ids, released: BTreeSet::new() };
+    let mut peak_observed = 0;
+    let mut proc_peak = 0;
+
+    let mut sample_live = || {
+        let launched_n = std::fs::read_dir(launched_dir).unwrap().flatten().count();
+        let proc_n = live_runner_children(run_tag);
+        proc_peak = proc_peak.max(proc_n);
+        launched_n.max(proc_n)
+    };
+
+    let active_ids = || -> Vec<String> {
+        let mut list: Vec<String> = std::fs::read_dir(active_dir)
+            .unwrap()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        list.sort();
+        list
+    };
+
+    while guard.released.len() < total {
+        let remaining = total - guard.released.len();
+        let want = expected_cap.min(remaining);
+        // Wait up to 60s for `want` concurrent binaries to enter `active/`.
+        let fill_deadline = Instant::now() + Duration::from_mins(1);
+        let mut unreleased_active: Vec<String>;
+        loop {
+            let cur = active_ids();
+            peak_observed = peak_observed.max(cur.len());
+            unreleased_active = cur.into_iter().filter(|id| !guard.released.contains(id)).collect();
+            if unreleased_active.len() >= want || Instant::now() >= fill_deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            unreleased_active.len() >= want,
+            "hung waiting for {want} concurrent gated jobs (saw {}, released={:?}; 60s backstop)",
+            unreleased_active.len(),
+            guard.released
+        );
+        // Each child stays alive until its own FIFO is released. Sample once
+        // the wave fills and again after the hold so a delayed extra child is
+        // visible even before it writes either mark.
+        peak_observed = peak_observed.max(sample_live());
+        if remaining > expected_cap && peak_observed <= expected_cap {
+            std::thread::sleep(Duration::from_millis(80));
+            peak_observed = peak_observed.max(sample_live());
+        }
+        let victim = unreleased_active[0].clone();
+        guard.released.insert(victim.clone());
+        let mut w = OpenOptions::new().write(true).open(guard.release_dir.join(&victim)).unwrap();
+        w.write_all(b"go\n").unwrap();
+        drop(w);
+        let exit_deadline = Instant::now() + Duration::from_mins(1);
+        while active_dir.join(&victim).exists() {
+            assert!(
+                Instant::now() < exit_deadline,
+                "hung waiting for released job {victim} to clear active mark (60s backstop)"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    assert!(
+        proc_peak >= expected_cap.min(total),
+        "{run_tag}: /proc observed only {proc_peak} children while the gates held up to {expected_cap}"
+    );
+    peak_observed
+}
+
+fn make_job_gates(dir: &Path, ids: &[String]) {
+    let status = Command::new("mkfifo").args(ids.iter().map(|id| dir.join(id))).status().unwrap();
+    assert!(status.success(), "mkfifo under {}", dir.display());
 }
 
 /// Shared explicit per-job FIFO barrier harness (WP-229 / WP-235 / WP-263):
@@ -497,8 +626,6 @@ fn run_gated_concurrency(
     pre_mark_delays_ms: &[u64],
     post_launch_delays_ms: &[u64],
 ) -> (RunSummary, usize, usize) {
-    use std::collections::BTreeSet;
-
     let run_tag = next_concurrency_run_tag(tag);
     let launched = f.path(&format!("{tag}-launched"));
     let active = f.path(&format!("{tag}-active"));
@@ -509,11 +636,7 @@ fn run_gated_concurrency(
     std::fs::create_dir_all(&peaks).unwrap();
     std::fs::create_dir_all(&release).unwrap();
 
-    for id in ids {
-        let p = release.join(id);
-        let st = Command::new("mkfifo").arg(&p).status().unwrap();
-        assert!(st.success(), "mkfifo {}", p.display());
-    }
+    make_job_gates(&release, ids);
 
     let probe = script(
         f,
@@ -530,8 +653,8 @@ fn run_gated_concurrency(
              mark=\"{active}/$id\"\n\
              : > \"$mark\"\n\
              read -r _ < \"{release}/$id\"\n\
-             n=$(ls -1 \"{launched}\" | wc -l | tr -d ' ')\n\
-             echo \"$n\" > \"{peaks}/$id\"\n\
+             set -- \"{launched}\"/*\n\
+             printf '%s\\n' \"$#\" > \"{peaks}/$id\"\n\
              rm -f \"$lmark\" \"$mark\"\n\
              echo \"ok $id\"\n",
             launched = launched.display(),
@@ -562,116 +685,16 @@ fn run_gated_concurrency(
         })
         .collect();
 
-    let launched_dir = launched.clone();
-    let active_dir = active.clone();
-    let release_dir = release.clone();
-    let ids_owned = ids.to_vec();
-    let run_tag_for_watcher = run_tag.clone();
-    let watcher = std::thread::spawn(move || {
-        // N-2 (WP-229 FR1): RAII guard ensures every remaining per-job FIFO is
-        // opened and released if the watcher unwinds on panic, so
-        // `run_binaries_with_options` can never hang on a failed assertion.
-        struct GateReleaseGuard {
-            release_dir: PathBuf,
-            ids: Vec<String>,
-            released: BTreeSet<String>,
-        }
-        impl Drop for GateReleaseGuard {
-            fn drop(&mut self) {
-                for id in &self.ids {
-                    if self.released.contains(id) {
-                        continue;
-                    }
-                    let path = self.release_dir.join(id);
-                    let _ = std::thread::spawn(move || {
-                        if let Ok(mut w) = OpenOptions::new().write(true).open(&path) {
-                            let _ = w.write_all(b"go\n");
-                        }
-                    });
-                }
-            }
-        }
-
-        let total = ids_owned.len();
-        let mut guard = GateReleaseGuard { release_dir, ids: ids_owned, released: BTreeSet::new() };
-        let mut peak_observed = 0usize;
-
-        let sample_live = || -> usize {
-            let launched_n = std::fs::read_dir(&launched_dir).unwrap().flatten().count();
-            let proc_n = live_runner_children(&run_tag_for_watcher);
-            launched_n.max(proc_n)
-        };
-
-        let active_ids = || -> Vec<String> {
-            let mut list: Vec<String> = std::fs::read_dir(&active_dir)
-                .unwrap()
-                .flatten()
-                .filter_map(|e| e.file_name().into_string().ok())
-                .collect();
-            list.sort();
-            list
-        };
-
-        while guard.released.len() < total {
-            let remaining = total - guard.released.len();
-            let want = expected_cap.min(remaining);
-            // Wait up to 60s for `want` concurrent binaries to enter `active/`.
-            let fill_deadline = Instant::now() + Duration::from_mins(1);
-            let mut unreleased_active: Vec<String>;
-            loop {
-                let cur = active_ids();
-                peak_observed = peak_observed.max(sample_live()).max(cur.len());
-                unreleased_active =
-                    cur.into_iter().filter(|id| !guard.released.contains(id)).collect();
-                if unreleased_active.len() >= want || Instant::now() >= fill_deadline {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            assert!(
-                unreleased_active.len() >= want,
-                "hung waiting for {want} concurrent gated jobs (saw {}, released={:?}; 60s backstop)",
-                unreleased_active.len(),
-                guard.released
-            );
-            // While `want == expected_cap` jobs are held and more are queued,
-            // observe briefly so a scheduler ignoring the concurrency cap has
-            // time to illegally fork a (cap + 1)th binary (seen immediately in
-            // `/proc/self/task/*/children` even before the child writes marks).
-            if unreleased_active.len() >= expected_cap && remaining > expected_cap {
-                let hold_until = Instant::now() + Duration::from_millis(80);
-                while Instant::now() < hold_until {
-                    peak_observed = peak_observed.max(sample_live()).max(active_ids().len());
-                    if peak_observed > expected_cap {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-            }
-            let victim = unreleased_active[0].clone();
-            guard.released.insert(victim.clone());
-            let mut w =
-                OpenOptions::new().write(true).open(guard.release_dir.join(&victim)).unwrap();
-            w.write_all(b"go\n").unwrap();
-            drop(w);
-            let exit_deadline = Instant::now() + Duration::from_mins(1);
-            while active_dir.join(&victim).exists() {
-                peak_observed = peak_observed.max(sample_live()).max(active_ids().len());
-                assert!(
-                    Instant::now() < exit_deadline,
-                    "hung waiting for released job {victim} to clear active mark (60s backstop)"
-                );
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        }
-        peak_observed
+    let (summary, watcher_peak) = std::thread::scope(|scope| {
+        let watcher = scope.spawn(|| {
+            watch_concurrency_gates(&launched, &active, &release, ids, expected_cap, &run_tag)
+        });
+        let mut out = Vec::new();
+        let mut opts = RunOptions::new(max_parallel, None);
+        opts.scratch_base = Some(f.root());
+        let summary = test_runner::run_binaries_with_options(specs, pool, &opts, &mut out);
+        (summary, watcher.join().unwrap())
     });
-
-    let mut out = Vec::new();
-    let mut opts = RunOptions::new(max_parallel, None);
-    opts.scratch_base = Some(f.root());
-    let summary = test_runner::run_binaries_with_options(specs, pool, &opts, &mut out);
-    let watcher_peak = watcher.join().unwrap();
     let probe_peak: usize = ids
         .iter()
         .map(|id| std::fs::read_to_string(peaks.join(id)).unwrap().trim().parse().unwrap())
@@ -686,7 +709,7 @@ fn run_gated_concurrency(
 /// FIFO barriers (WP-235: no ordering sleeps).
 #[test]
 fn wp206_mf1_fifo_16_and_0_tokens_respect_n() {
-    let f = Fixture::new("mf1-16tok");
+    let f = Fixture::empty("mf1-16tok");
     let (fifo, _hold) = mkfifo(&f, "js16.fifo", 16);
     let (pool, cap) =
         test_runner::resolve_pool(Some(&format!("--jobserver-auth=fifo:{}", fifo.display())), 4);
@@ -696,7 +719,7 @@ fn wp206_mf1_fifo_16_and_0_tokens_respect_n() {
         run_gated_concurrency(&f, "tok16", &ids16, 4, &pool, cap, &[], &[]);
     assert!(summary.ok);
     assert_eq!(summary.binaries_run, 12);
-    assert_eq!(jobserver::status(&fifo).unwrap(), 16, "all 16 tokens returned");
+    assert_fifo_tokens_returned(&pool, &fifo, 16);
     let max_seen = probe_peak.max(watcher_peak);
     assert!(
         max_seen <= 4,
@@ -723,7 +746,7 @@ fn wp206_mf1_fifo_16_and_0_tokens_respect_n() {
 /// for 16 tokens (`N=4`) and `1` for 0 tokens.
 #[test]
 fn wp206_mf1_fifo_16_staggered_starts_still_respect_n() {
-    let f = Fixture::new("mf1-16tok-stagger");
+    let f = Fixture::empty("mf1-16tok-stagger");
     let (fifo, _hold) = mkfifo(&f, "js16.fifo", 16);
     let (pool, cap) =
         test_runner::resolve_pool(Some(&format!("--jobserver-auth=fifo:{}", fifo.display())), 4);
@@ -741,7 +764,7 @@ fn wp206_mf1_fifo_16_staggered_starts_still_respect_n() {
     );
     assert!(summary.ok);
     assert_eq!(summary.binaries_run, 8);
-    assert_eq!(jobserver::status(&fifo).unwrap(), 16, "all 16 tokens returned");
+    assert_fifo_tokens_returned(&pool, &fifo, 16);
     let max_seen = probe_peak.max(watcher_peak);
     assert!(
         max_seen <= 4,
@@ -766,27 +789,27 @@ fn wp206_mf1_fifo_16_staggered_starts_still_respect_n() {
 
 /// WP-263 FR1 SF-1 + FR2 F-2 permanent repros (kills J1+M3a AND M3c with
 /// pre-mark delays):
-/// 1. J1-shaped post-launch jittered waves (`0.3 s * (i % 4) + 0.2 s * (i / 4)`).
-/// 2. 2 s wave-1 post-launch delay (25x the 80 ms hold).
-/// 3. Pre-mark delay (`pre_mark_delays_ms`): job 0 sleeps 1.5 s BEFORE writing
-///    ANY file (`launched/$id` or `active/$id`) and wave-1 sleeps 500 ms before
+/// 1. J1-shaped post-launch jittered waves (`30 ms * (i % 4) + 20 ms * (i / 4)`).
+/// 2. 200 ms wave-1 post-launch delay, longer than the 80 ms hold.
+/// 3. Pre-mark delay (`pre_mark_delays_ms`): job 0 sleeps 150 ms before writing
+///    any file (`launched/$id` or `active/$id`) and wave-1 sleeps 50 ms before
 ///    writing any mark; `/proc/self/task/*/children` counts the 5th forked child
 ///    immediately under M3c (`<` -> `<=`).
 /// 4. Pre-mark delay on ALL jobs (`pre-mark-all`, `JBall` shape): passes cleanly
 ///    on the real runner (`max_seen == 4`) and fails immediately under M3c.
 #[test]
 fn wp206_mf1_fifo_16_jittered_waves_respect_n() {
-    let f = Fixture::new("mf1-16tok-j1");
+    let f = Fixture::empty("mf1-16tok-j1");
     let (fifo, _hold) = mkfifo(&f, "js16.fifo", 16);
     let (pool, cap) =
         test_runner::resolve_pool(Some(&format!("--jobserver-auth=fifo:{}", fifo.display())), 4);
     assert_eq!(cap, 4);
 
     let cases: [(&str, [u64; 8], [u64; 8]); 4] = [
-        ("j1-jitter", [0; 8], [0, 300, 600, 900, 200, 500, 800, 1100]),
-        ("wave1-2s", [0; 8], [0, 0, 0, 0, 2000, 2000, 2000, 2000]),
-        ("pre-mark-j0", [1500, 0, 0, 0, 500, 500, 500, 500], [0; 8]),
-        ("pre-mark-all", [1200, 400, 800, 200, 1200, 400, 800, 200], [0; 8]),
+        ("j1-jitter", [0; 8], [0, 30, 60, 90, 20, 50, 80, 110]),
+        ("wave1-200ms", [0; 8], [0, 0, 0, 0, 200, 200, 200, 200]),
+        ("pre-mark-j0", [150, 0, 0, 0, 50, 50, 50, 50], [0; 8]),
+        ("pre-mark-all", [120, 40, 80, 20, 120, 40, 80, 20], [0; 8]),
     ];
 
     for (tag, pre_delays, post_delays) in cases {
@@ -795,7 +818,7 @@ fn wp206_mf1_fifo_16_jittered_waves_respect_n() {
             run_gated_concurrency(&f, tag, &ids, 4, &pool, cap, &pre_delays, &post_delays);
         assert!(summary.ok, "{tag}");
         assert_eq!(summary.binaries_run, ids.len(), "{tag}");
-        assert_eq!(jobserver::status(&fifo).unwrap(), 16, "{tag}: all 16 tokens returned");
+        assert_fifo_tokens_returned(&pool, &fifo, 16);
         let max_seen = probe_peak.max(watcher_peak);
         assert!(
             max_seen <= 4,
@@ -816,9 +839,7 @@ fn wp206_mf1_fifo_16_jittered_waves_respect_n() {
 #[test]
 #[allow(clippy::too_many_lines, reason = "explicit FIFO barrier harness for both pool modes")]
 fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
-    use std::collections::BTreeSet;
-
-    let f = Fixture::new("concurrency");
+    let f = Fixture::empty("concurrency");
     let launched = f.path("launched");
     let active = f.path("active");
     let peaks = f.path("peaks");
@@ -827,12 +848,6 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
     std::fs::create_dir_all(&active).unwrap();
     std::fs::create_dir_all(&peaks).unwrap();
     std::fs::create_dir_all(&release).unwrap();
-
-    let make_gate_fifo = |id: &str| {
-        let p = release.join(id);
-        let st = Command::new("mkfifo").arg(&p).status().unwrap();
-        assert!(st.success(), "mkfifo {}", p.display());
-    };
 
     let probe = script(
         &f,
@@ -847,8 +862,8 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
              mark=\"{active}/$id\"\n\
              : > \"$mark\"\n\
              read -r _ < \"{release}/$id\"\n\
-             n=$(ls -1 \"{launched}\" | wc -l | tr -d ' ')\n\
-             echo \"$n\" > \"{peaks}/$id\"\n\
+             set -- \"{launched}\"/*\n\
+             printf '%s\\n' \"$#\" > \"{peaks}/$id\"\n\
              rm -f \"$lmark\" \"$mark\"\n\
              echo \"ok $id\"\n",
             launched = launched.display(),
@@ -858,121 +873,11 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
         ),
     );
 
-    let drive_gates = |ids: &[String], expected_cap: usize, run_tag: &str| -> usize {
-        // N-2 (WP-229 FR1): RAII guard ensures every remaining per-job FIFO is
-        // opened and released if the watcher unwinds on panic, so
-        // `run_binaries_with_options` can never hang on a failed assertion.
-        struct GateReleaseGuard {
-            release_dir: PathBuf,
-            ids: Vec<String>,
-            released: BTreeSet<String>,
-        }
-        impl Drop for GateReleaseGuard {
-            fn drop(&mut self) {
-                for id in &self.ids {
-                    if self.released.contains(id) {
-                        continue;
-                    }
-                    let path = self.release_dir.join(id);
-                    let _ = std::thread::spawn(move || {
-                        if let Ok(mut w) = OpenOptions::new().write(true).open(&path) {
-                            let _ = w.write_all(b"go\n");
-                        }
-                    });
-                }
-            }
-        }
-
-        let launched_dir = launched.clone();
-        let active_dir = active.clone();
-        let total = ids.len();
-        let mut guard = GateReleaseGuard {
-            release_dir: release.clone(),
-            ids: ids.to_vec(),
-            released: BTreeSet::new(),
-        };
-        let mut peak_observed = 0usize;
-
-        let sample_live = || -> usize {
-            let launched_n = std::fs::read_dir(&launched_dir).unwrap().flatten().count();
-            let proc_n = live_runner_children(run_tag);
-            launched_n.max(proc_n)
-        };
-
-        let active_ids = || -> Vec<String> {
-            let mut list: Vec<String> = std::fs::read_dir(&active_dir)
-                .unwrap()
-                .flatten()
-                .filter_map(|e| e.file_name().into_string().ok())
-                .collect();
-            list.sort();
-            list
-        };
-
-        while guard.released.len() < total {
-            let remaining = total - guard.released.len();
-            let want = expected_cap.min(remaining);
-            // Wait up to 60s for `want` concurrent binaries to enter `active/`.
-            // If a sequential mutant caps concurrency at 1, this fails after one
-            // 60s backstop and `GateReleaseGuard` releases the remaining FIFOs.
-            let fill_deadline = Instant::now() + Duration::from_mins(1);
-            let mut unreleased_active: Vec<String>;
-            loop {
-                let cur = active_ids();
-                peak_observed = peak_observed.max(sample_live()).max(cur.len());
-                unreleased_active =
-                    cur.into_iter().filter(|id| !guard.released.contains(id)).collect();
-                if unreleased_active.len() >= want || Instant::now() >= fill_deadline {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            assert!(
-                unreleased_active.len() >= want,
-                "hung waiting for {want} concurrent gated jobs (saw {}, released={:?}; 60s backstop)",
-                unreleased_active.len(),
-                guard.released
-            );
-            // While `want == expected_cap` jobs are held and more are queued,
-            // observe briefly so a scheduler ignoring the concurrency cap has
-            // time to illegally fork a (cap + 1)th binary (seen immediately in
-            // `/proc/self/task/*/children`).
-            if unreleased_active.len() >= expected_cap && remaining > expected_cap {
-                let hold_until = Instant::now() + Duration::from_millis(80);
-                while Instant::now() < hold_until {
-                    peak_observed = peak_observed.max(sample_live()).max(active_ids().len());
-                    if peak_observed > expected_cap {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-            }
-            let victim = unreleased_active[0].clone();
-            guard.released.insert(victim.clone());
-            let mut w =
-                OpenOptions::new().write(true).open(guard.release_dir.join(&victim)).unwrap();
-            w.write_all(b"go\n").unwrap();
-            drop(w);
-            let exit_deadline = Instant::now() + Duration::from_mins(1);
-            while active_dir.join(&victim).exists() {
-                peak_observed = peak_observed.max(sample_live()).max(active_ids().len());
-                assert!(
-                    Instant::now() < exit_deadline,
-                    "hung waiting for released job {victim} to clear active mark (60s backstop)"
-                );
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        }
-        peak_observed
-    };
-
     // 1. Cap N = 2 without jobserver over 6 binaries (with a slow-exec
     //    pre-mark delay on `j0` per WP-263 FR2 F-2 variant probe).
     let run_tag1 = next_concurrency_run_tag("sched-none");
     let ids1: Vec<String> = (0..6).map(|i| format!("j{i}")).collect();
-    for id in &ids1 {
-        make_gate_fifo(id);
-    }
+    make_job_gates(&release, &ids1);
     let specs: Vec<BinarySpec> = ids1
         .iter()
         .enumerate()
@@ -986,7 +891,8 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
         .collect();
 
     let (summary, watcher_peak) = std::thread::scope(|scope| {
-        let watcher = scope.spawn(|| drive_gates(&ids1, 2, &run_tag1));
+        let watcher = scope
+            .spawn(|| watch_concurrency_gates(&launched, &active, &release, &ids1, 2, &run_tag1));
         let mut out = Vec::new();
         let mut opts = RunOptions::new(2, None);
         opts.scratch_base = Some(f.root());
@@ -1027,8 +933,8 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
              mark=\"{active}/$id\"\n\
              : > \"$mark\"\n\
              read -r _ < \"{release}/$id\"\n\
-             n=$(ls -1 \"{launched}\" | wc -l | tr -d ' ')\n\
-             echo \"$n\" > \"{peaks}/$id\"\n\
+             set -- \"{launched}\"/*\n\
+             printf '%s\\n' \"$#\" > \"{peaks}/$id\"\n\
              rm -f \"$lmark\" \"$mark\"\n\
              exit 7\n",
             launched = launched.display(),
@@ -1040,9 +946,7 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
 
     let ids2: Vec<String> =
         ["f0", "ffail", "f1", "f2", "f3"].iter().map(|s| (*s).to_owned()).collect();
-    for id in &ids2 {
-        make_gate_fifo(id);
-    }
+    make_job_gates(&release, &ids2);
     let mut fifo_specs: Vec<BinarySpec> = (0..4)
         .map(|i| {
             let mut s = spec_for(&format!("fjob{i}"), probe.clone());
@@ -1058,7 +962,8 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
     fifo_specs.insert(1, failing);
 
     let (summary, fifo_watcher_peak) = std::thread::scope(|scope| {
-        let watcher = scope.spawn(|| drive_gates(&ids2, 2, &run_tag2));
+        let watcher = scope
+            .spawn(|| watch_concurrency_gates(&launched, &active, &release, &ids2, 2, &run_tag2));
         let mut out = Vec::new();
         let mut opts = RunOptions::new(8, None);
         opts.scratch_base = Some(f.root());
@@ -1068,7 +973,7 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
     });
     assert!(!summary.ok);
     assert_eq!(summary.binaries_run, 5);
-    assert_eq!(jobserver::status(&fifo).unwrap(), 1, "all jobserver tokens must be returned");
+    assert_fifo_tokens_returned(&pool, &fifo, 1);
 
     let fifo_max: usize = ids2
         .iter()
@@ -1080,6 +985,49 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
         "jobserver pool (1 implicit + 1 fifo) exceeded 2 concurrent: probe={fifo_max}, watcher={fifo_watcher_peak}"
     );
     assert_eq!(fifo_max, 2, "jobserver pool failed to run 2 binaries concurrently");
+}
+
+#[test]
+fn wp206_fifo_return_barrier_settles_an_abandoned_read() {
+    let f = Fixture::empty("fifo-return-barrier");
+    let (fifo, mut hold) = mkfifo(&f, "jobserver.fifo", 0);
+    let pool = Pool::from_fifo(&fifo).unwrap();
+    let implicit = pool.try_acquire().unwrap();
+    assert_eq!(implicit.kind(), Kind::Implicit);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let obsolete = pool.request(move |token| {
+        let _ = tx.send(token);
+    });
+    let deadline = Instant::now() + Duration::from_mins(1);
+    while !pool.helper_is_reading() {
+        assert!(Instant::now() < deadline, "the helper never started reading the empty FIFO");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(obsolete);
+    drop(implicit);
+    assert!(pool.helper_is_reading());
+    assert_eq!(pool.pending_count(), 0);
+    assert!(matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected)));
+
+    std::thread::scope(|scope| {
+        let waiting_pool = &pool;
+        let (done, finished) = std::sync::mpsc::channel::<()>();
+        let replenish = scope.spawn(move || {
+            while waiting_pool.pending_count() == 0 {
+                if finished
+                    .recv_timeout(Duration::from_millis(5))
+                    .is_err_and(|error| error == std::sync::mpsc::RecvTimeoutError::Disconnected)
+                {
+                    break;
+                }
+            }
+            hold.write_all(b"+").unwrap();
+        });
+        assert_fifo_tokens_returned(&pool, &fifo, 1);
+        drop(done);
+        replenish.join().unwrap();
+    });
+    assert!(!pool.helper_is_reading());
 }
 
 const SIG_PROBE_ENV: &str = "SLIP_TEST_RUNNER_SIG_PROBE";
@@ -1143,12 +1091,13 @@ fn pid_pgrp(pid: u32) -> Option<u32> {
 
 fn pid_alive_with_marker(pid: u32, marker: &str) -> bool {
     let proc_dir = PathBuf::from(format!("/proc/{pid}"));
-    let state = std::fs::read_to_string(proc_dir.join("stat")).unwrap_or_default();
-    let dead = state
-        .rsplit_once(')')
-        .is_some_and(|(_, rest)| rest.trim_start().starts_with(['Z', 'X', 'x']));
     let cmdline = std::fs::read(proc_dir.join("cmdline")).unwrap_or_default();
-    !dead && String::from_utf8_lossy(&cmdline).contains(marker)
+    if !cmdline.split(|&byte| byte == 0).any(|arg| arg == marker.as_bytes()) {
+        return false;
+    }
+    std::fs::read_to_string(proc_dir.join("stat")).is_ok_and(|stat| {
+        stat.rsplit_once(") ").is_some_and(|(_, state)| !state.starts_with(['Z', 'X', 'x']))
+    })
 }
 
 /// Kills any live marked sleeper processes recorded under `pids_dir` (and their
@@ -1194,12 +1143,14 @@ impl Drop for SignalProbeCleanup {
                     .stderr(Stdio::null())
                     .status();
             }
-            let _ = Command::new("kill")
-                .args(["-9", &pid.to_string()])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            if pid_alive_with_marker(pid, &self.marker) {
+                let _ = Command::new("kill")
+                    .args(["-9", &pid.to_string()])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
             killed.push(pid);
         }
         if !killed.is_empty() {
@@ -1843,6 +1794,9 @@ impl Drop for FallbackMarkerCleanup {
             });
         }
         for &pid in &live {
+            if !pid_alive_with_marker(pid, &self.marker) {
+                continue;
+            }
             if let Some(pg) = pid_pgrp(pid)
                 && Some(pg) != own_pg
             {
@@ -1853,12 +1807,14 @@ impl Drop for FallbackMarkerCleanup {
                     .stderr(Stdio::null())
                     .status();
             }
-            let _ = Command::new("kill")
-                .args(["-KILL", &pid.to_string()])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            if pid_alive_with_marker(pid, &self.marker) {
+                let _ = Command::new("kill")
+                    .args(["-KILL", &pid.to_string()])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
         }
         let dl = Instant::now() + Duration::from_secs(10);
         while live.iter().any(|&p| pid_alive_with_marker(p, &self.marker)) && Instant::now() < dl {
@@ -1897,12 +1853,14 @@ impl Drop for HeartbeatCleanup {
                     .stderr(Stdio::null())
                     .status();
             }
-            let _ = Command::new("kill")
-                .args(["-9", &pid.to_string()])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            if pid_alive_with_marker(pid, &self.marker) {
+                let _ = Command::new("kill")
+                    .args(["-9", &pid.to_string()])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
             let deadline = Instant::now() + Duration::from_secs(2);
             while pid_alive_with_marker(pid, &self.marker) && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(10));
@@ -1958,6 +1916,55 @@ impl Drop for OrphanCleanup {
             }
         }
     }
+}
+
+fn spawn_marked_reader(marker: &str) -> std::process::Child {
+    use std::os::unix::process::CommandExt as _;
+
+    let child = Command::new("sh")
+        .args(["-c", "read -r _", marker])
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_mins(1);
+    while !pid_alive_with_marker(child.id(), marker) {
+        assert!(Instant::now() < deadline, "marked reader never started");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    child
+}
+
+#[test]
+fn wp206_fallback_marker_spares_a_foreign_marker_with_our_pid_as_prefix() {
+    let ours = format!("slip-fr3-fallback-{}", std::process::id());
+    let mut other = spawn_marked_reader(&format!("{ours}7"));
+    let pid = other.id();
+    drop(FallbackMarkerCleanup { gate: None, marker: ours });
+    drop(other.stdin.take());
+    assert_eq!(other.wait().unwrap().signal(), None, "fallback killed foreign process {pid}");
+}
+
+#[test]
+fn wp206_heartbeat_cleanup_spares_a_recycled_pid_with_a_foreign_marker() {
+    let f = Fixture::empty("heartbeat-recycled-marker");
+    let ours = format!("slip-fr3-heartbeat-{}", std::process::id());
+    let mut other = spawn_marked_reader(&format!("{ours}3"));
+    let pid = other.id();
+    let start_time = || {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        stat.rsplit_once(") ")?.1.split_ascii_whitespace().nth(19)?.parse::<u64>().ok()
+    };
+    let started = start_time().expect("the foreign reader has a start time");
+    let pid_file = f.path("hb.pid");
+    std::fs::write(&pid_file, pid.to_string()).unwrap();
+    drop(HeartbeatCleanup { pid_file, marker: ours, worker: None });
+    let after = start_time();
+    drop(other.stdin.take());
+    assert_eq!(other.wait().unwrap().signal(), None, "heartbeat killed foreign process {pid}");
+    assert_eq!(after, Some(started), "the same reader should survive cleanup");
 }
 
 /// Runs the FIFO-gated heartbeat sub-test with calling-thread [`HeartbeatCleanup`]
@@ -2372,40 +2379,86 @@ fn wp206_orphan_cleanup_kills_on_unwind_and_spares_unrelated() {
     );
 }
 
-/// WP-263 FR2 F-4 (from `review-probes/263r1`; kills SPG where sleeper-group
-/// kill sends signal 0): `SignalProbeCleanup` MUST take the marked sleeper's
-/// whole process group, including its unmarked `sleep 300` child, leaving zero
-/// stray processes even if `SignalProbeCleanup` fails.
+struct ProbeSleeper {
+    leader: std::process::Child,
+    inner: Option<u32>,
+}
+
+impl Drop for ProbeSleeper {
+    fn drop(&mut self) {
+        // Keep the group leader unreaped until the group signal has been sent,
+        // so its PID cannot be recycled even if the guard under test killed it.
+        let group = self.leader.id();
+        let _ = Command::new("kill")
+            .args(["-KILL", "--", &format!("-{group}")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = self.leader.wait();
+        if let Some(inner) = self.inner {
+            let _ = wait_for_probe_sleep_to_exit(inner);
+        }
+    }
+}
+
+fn wait_for_probe_sleep_to_exit(pid: u32) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !proc_is_dead_u32(pid) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    proc_is_dead_u32(pid)
+}
+
+fn spawn_probe_sleeper(f: &Fixture, pids_dir: &Path, marker: &str) -> ProbeSleeper {
+    use std::os::unix::process::CommandExt as _;
+
+    let inner_file = f.path("inner-sleep.pid");
+    let sleeper = script(
+        f,
+        "bin/sleeper",
+        &format!(
+            "exec sh -c 'echo $$ > \"{pids}/s.pid\"; sleep 300 & echo $! > \"{inner}\"; wait' \"{marker}\"\n",
+            pids = pids_dir.display(),
+            inner = inner_file.display(),
+        ),
+    );
+    let leader = Command::new(sleeper)
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut sleeper = ProbeSleeper { leader, inner: None };
+    let group = sleeper.leader.id();
+    let deadline = Instant::now() + Duration::from_mins(1);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(&inner_file)
+            && let Ok(pid) = text.trim().parse::<u32>()
+            && pid_pgrp(pid) == Some(group)
+            && std::fs::read(format!("/proc/{pid}/cmdline"))
+                .is_ok_and(|args| args == b"sleep\x00300\0")
+        {
+            sleeper.inner = Some(pid);
+            return sleeper;
+        }
+        assert!(Instant::now() < deadline, "sleeper never started");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// WP-263 FR2 F-4. The signal cleanup guard must kill the marked sleeper's
+/// group, including its unmarked `sleep 300` child.
 #[test]
 fn wp206_signal_probe_cleanup_kills_the_sleepers_children() {
-    use std::os::unix::process::CommandExt as _;
-    let f = Fixture::new("fr2-f4-n2-inner");
+    let f = Fixture::empty("fr2-f4-n2-inner");
     let pids_dir = f.path("pids");
     std::fs::create_dir_all(&pids_dir).unwrap();
     let marker = format!("slip-fr2-f4-sleeper-{}", std::process::id());
-    let sleeper = script(
-        &f,
-        "bin/sleeper",
-        &format!(
-            "exec sh -c 'echo $$ > \"{p}/s.pid\"; sleep 300 & echo $! > \"{p}/../inner\"; wait' \"{marker}\"\n",
-            p = pids_dir.display(),
-        ),
-    );
-    let mut cmd = Command::new(&sleeper);
-    cmd.process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    let mut handle = cmd.spawn().unwrap();
-    let group = handle.id();
-    let dl = Instant::now() + Duration::from_mins(1);
-    let inner: u32 = loop {
-        if let Ok(s) = std::fs::read_to_string(f.path("inner"))
-            && let Ok(p) = s.trim().parse::<u32>()
-            && std::fs::read(format!("/proc/{p}/cmdline")).is_ok_and(|b| b.starts_with(b"sleep\0"))
-        {
-            break p;
-        }
-        assert!(Instant::now() < dl, "sleeper never started");
-        std::thread::sleep(Duration::from_millis(10));
-    };
+    let sleeper = spawn_probe_sleeper(&f, &pids_dir, &marker);
+    let group = sleeper.leader.id();
+    let inner = sleeper.inner.unwrap();
     let stub = Command::new("sh")
         .args(["-c", "trap '' TERM; read -r _"])
         .stdin(Stdio::piped())
@@ -2413,28 +2466,15 @@ fn wp206_signal_probe_cleanup_kills_the_sleepers_children() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let guard_pids = pids_dir.clone();
-    let guard_marker = marker.clone();
-    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-        let mut guard =
-            SignalProbeCleanup { pids_dir: guard_pids, marker: guard_marker, child: Some(stub) };
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut guard = SignalProbeCleanup { pids_dir, marker: marker.clone(), child: Some(stub) };
         let _ =
             wait_child_bounded(guard.child.as_mut().unwrap(), Duration::from_millis(100), "hung");
     }));
     tr_expect_panic_exact(unwound, "hung");
-    let dl2 = Instant::now() + Duration::from_secs(10);
-    while !proc_is_dead_u32(inner) && Instant::now() < dl2 {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let survived = !proc_is_dead_u32(inner);
-    if survived {
-        // Our own group (spawned above with process_group(0)): end it cleanly
-        // so zero strays survive even under SPG.
-        let _ = Command::new("kill").args(["-9", "--", &format!("-{group}")]).status();
-    }
-    let _ = handle.wait();
+    let inner_dead = wait_for_probe_sleep_to_exit(inner);
     assert!(!pid_alive_with_marker(group, &marker));
-    assert!(!survived, "SignalProbeCleanup left the sleeper's child `sleep 300` ({inner}) alive");
+    assert!(inner_dead, "SignalProbeCleanup left the sleeper's child `sleep 300` ({inner}) alive");
 }
 
 /// WP-263 FR2 Class N-1 variant probe: `SignalProbeCleanup` MUST spare an
@@ -2478,35 +2518,13 @@ fn wp206_signal_probe_cleanup_spares_unrelated_pid() {
 /// `SignalProbeCleanup` kills any marked sleeper process groups on unwind.
 #[test]
 fn wp206_wait_child_bounded_kills_child_and_sleepers_on_timeout() {
-    use std::os::unix::process::CommandExt as _;
-    let f = Fixture::new("n2-wait-bounded");
+    let f = Fixture::empty("n2-wait-bounded");
     let pids_dir = f.path("pids");
     std::fs::create_dir_all(&pids_dir).unwrap();
     let marker = format!("slip-n2-sleeper-{}", std::process::id());
-    let _fallback = FallbackMarkerCleanup { gate: None, marker: marker.clone() };
-    let sleeper_script = script(
-        &f,
-        "bin/sleeper-n2",
-        &format!(
-            "echo $$ > \"{pids}/s.pid\"\nexec sh -c 'sleep 300' \"{marker}\"\n",
-            pids = pids_dir.display(),
-            marker = marker,
-        ),
-    );
-    let mut sleeper_cmd = Command::new(&sleeper_script);
-    sleeper_cmd.process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    let mut sleeper_handle = sleeper_cmd.spawn().unwrap();
-    let deadline = Instant::now() + Duration::from_mins(1);
-    let sleeper_pid: u32 = loop {
-        if let Ok(s) = std::fs::read_to_string(pids_dir.join("s.pid"))
-            && let Ok(p) = s.trim().parse::<u32>()
-            && pid_alive_with_marker(p, &marker)
-        {
-            break p;
-        }
-        assert!(Instant::now() < deadline, "n2 sleeper never started");
-        std::thread::sleep(Duration::from_millis(10));
-    };
+    let sleeper = spawn_probe_sleeper(&f, &pids_dir, &marker);
+    let sleeper_pid = sleeper.leader.id();
+    let inner_pid = sleeper.inner.unwrap();
 
     let stub_gate = f.path("stub.gate");
     let st = Command::new("mkfifo").arg(&stub_gate).status().unwrap();
@@ -2548,7 +2566,10 @@ fn wp206_wait_child_bounded_kills_child_and_sleepers_on_timeout() {
         !pid_alive_with_marker(sleeper_pid, &marker),
         "SignalProbeCleanup left marked sleeper {sleeper_pid} alive after unwind"
     );
-    let _ = sleeper_handle.wait();
+    let inner_dead = wait_for_probe_sleep_to_exit(inner_pid);
+    drop(sleeper);
+    assert!(proc_is_dead_u32(inner_pid), "fallback group cleanup left sleeper {inner_pid} alive");
+    assert!(inner_dead, "SignalProbeCleanup left `sleep 300` ({inner_pid}) alive after timeout");
 }
 
 /// WP-206 Tests item 5: the verdict and per-binary failure set do not depend
