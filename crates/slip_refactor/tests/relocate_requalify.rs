@@ -5846,19 +5846,30 @@ fn rq_comment_in_name_refuses() {
         let s = one(tag, &[("a.cpp", &src(name))], None, "");
         assert_refused_pins(&s, "a.cpp", name, Reason::CommentInName, &["legacy::a::f()"]);
     }
-    for (tag, name, image) in [
-        ("rq-cin-blank", "legacy :: a::f", "acme::a::f"),
-        ("rq-cin-break", "legacy::\n  a::f", "acme::a::f"),
+    // FR2 (re-check 1, FU-1): the gaps are judged by length alone, never by
+    // their bytes, so a blank, a line break, a vertical tab or a form feed
+    // inside the name refuses too: Slip does not decide what is whitespace.
+    for (tag, name) in [
+        ("rq-cin-blank", "legacy :: a::f"),
+        ("rq-cin-break", "legacy::\n  a::f"),
+        ("rq-cin-vtab", "legacy\x0b::a::f"),
+        ("rq-cin-ff", "legacy\x0c::a::f"),
     ] {
         let s = one(tag, &[("a.cpp", &src(name))], None, "");
-        let c = s.claim("a.cpp", name);
-        assert_eq!(
-            (c.stance, c.image.as_str()),
-            (Stance::Replace, image),
-            "{tag}: {c:?}\n{}",
-            dump(&s)
-        );
+        assert_refused_pins(&s, "a.cpp", name, Reason::CommentInName, &["legacy::a::f()"]);
     }
+    // N1, a known over-refusal: the `template` keyword sits in the gap before
+    // the last component, so the length rule refuses a name a respelling
+    // would keep (`acme::a::template f<int>`). Kiln WP-4309 settles it.
+    let tsrc = "namespace legacy { namespace a { template <class T = int> inline int f() { return 1; } } }\nint main() { return legacy::a::template f<int>() - 1; }\n";
+    let s = one("rq-cin-template", &[("a.cpp", tsrc)], None, "");
+    assert_refused_pins(
+        &s,
+        "a.cpp",
+        "legacy::a::template f",
+        Reason::CommentInName,
+        &["legacy::a::f"],
+    );
 }
 
 /// K3 case and Kiln repro (WP-249 oracle, `render_sfh1_*`): a member of a

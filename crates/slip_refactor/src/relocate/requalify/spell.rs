@@ -21,9 +21,10 @@
 //!   from Kiln's `is_inline` flag; whether a shorter spelling names the same
 //!   set is lookup, Kiln's KR-5, never decided here).
 //! - **No trivia inside the name (ledger row 110).** Kiln records each
-//!   component's token, not the `::` between them nor any comment; until it
-//!   does, a name whose file text between its recorded tokens is anything but
-//!   `::` and blanks is `refuse(comment_in_name)` (a respelling would drop it).
+//!   component's token, not the `::` between them nor any blank or comment;
+//!   until it does (Kiln WP-4309), a name whose recorded tokens are not
+//!   separated by exactly a `::`'s two bytes is `refuse(comment_in_name)` (a
+//!   respelling would drop what is there). The gaps' bytes are never read.
 //!
 //! No byte of the file is read to decide a token: the identifiers come from
 //! Kiln's interner, and the token check is `Sites::name_token`'s.
@@ -263,18 +264,20 @@ fn anchor_piece(
     Ok((text, key))
 }
 
-/// Row 110 (WP-249 FR1): the claim site holds the name's recorded tokens and,
-/// between them, only `::` and blanks. Kiln records each component's token
-/// (`range`) and a leading `::` (the site's start), but neither the `::`
-/// between components nor any comment or line splice; a respelling replaces
-/// the whole site, so anything else there (`a::/*c*/b`, `a /*c*/ :: b`) would
-/// be dropped. This never decides where a token is: the components' ranges are
-/// Kiln's (`token_range_or_why`), and a gap that is not exactly `::` once
-/// blanks are set aside is refused, whatever it holds.
+/// Row 110 (WP-249 FR1, length rule FR2): the claim site holds the name's
+/// recorded tokens and, between them, exactly the bytes a `::` takes. Kiln
+/// records each component's token (`range`) and a leading `::` (the site's
+/// start), but neither the `::` between components nor any blank, comment or
+/// line splice; a respelling replaces the whole site, so anything else there
+/// (`a::/*c*/b`, `a /*c*/ :: b`, `a :: b`) would be dropped. The gaps' bytes
+/// are never read: each gap between component tokens is 2 bytes long, the
+/// leading gap 2 when Kiln records a leading `::` and 0 otherwise, or the site
+/// is refused `comment_in_name`. Removal: Kiln WP-4309
+/// (`RequalReason::TriviaInExtent` from the respell/requalify queries, with
+/// KR-4/5).
 fn only_tokens(ask: &Ask<'_>, components: &[WrittenRefId], global: bool) -> Result<(), Reason> {
     let ast = ask.unit.ast();
     let (file, lo, hi) = ask.site;
-    let text = ask.unit.sm().text(file).as_bytes();
     let mut ranges = Vec::with_capacity(components.len());
     for &c in components {
         match token_range_or_why(ask.unit, ast.written_refs.get(c).range) {
@@ -284,16 +287,10 @@ fn only_tokens(ask: &Ask<'_>, components: &[WrittenRefId], global: bool) -> Resu
             _ => return Err(Reason::SpellRejected),
         }
     }
-    let gap_is = |a: u32, b: u32, want: &[u8]| -> bool {
-        let Some(bytes) = text.get(a as usize..b as usize) else { return false };
-        let kept: Vec<u8> = bytes.iter().copied().filter(|c| !c.is_ascii_whitespace()).collect();
-        kept == want
-    };
-    let lead: &[u8] = if global { b"::" } else { b"" };
     let mut at = lo;
     for (i, &(clo, chi)) in ranges.iter().enumerate() {
-        let want = if i == 0 { lead } else { b"::" };
-        if clo < at || !gap_is(at, clo, want) {
+        let want = if i > 0 || global { 2 } else { 0 };
+        if clo < at || clo - at != want {
             return Err(Reason::CommentInName);
         }
         at = chi;

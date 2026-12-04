@@ -3527,12 +3527,14 @@ read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
   tier 0 (`anchor_piece`); a middle component written by a macro makes the
   name class X (§11.4);
 - the claim site must hold only the name's recorded tokens (each
-  component's `range`, and the leading `::`) with `::` and whitespace
-  between them: anything else (a comment, a line splice) is
+  component's `range`, and the leading `::`) with exactly a `::` between
+  them: anything else (a comment, a blank, a line break or splice) is
   `refuse(comment_in_name)`, since a respelling of the whole site would drop
-  it. Kiln records no trivia of a qualified name, so until it does the gaps
-  between Kiln's token ranges are compared with `::` once whitespace is set
-  aside (ledger row 110); no token boundary is decided by Slip.
+  it. Kiln records no trivia of a qualified name, so until it does (Kiln
+  WP-4309, `RequalReason::TriviaInExtent`) each gap between Kiln's token
+  ranges must be 2 bytes long, the leading gap 2 with a leading `::` and 0
+  without (ledger row 110). The gaps' bytes are never read; no token
+  boundary is decided by Slip.
 
 No byte of the image is read to decide a spelling (no second reader).
 
