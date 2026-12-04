@@ -7,7 +7,7 @@
 //! shard is this run's (§7 "This run's shard") and prints what the report
 //! says, nothing more.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -30,6 +30,26 @@ use crate::commands::{self, Failure, Result};
 use crate::image::Image;
 use crate::ownership_fold::OwnershipFolder;
 use crate::status;
+
+/// Select exact observer IDs for the migration harness, including distinct
+/// configurations of the same source file.
+fn harness_observers(plan: &slip_model::Plan, path: &Path) -> Result<Vec<Observer>> {
+    let text =
+        std::fs::read_to_string(path).map_err(|e| input(format!("{}: {e}", path.display())))?;
+    let mut ids = BTreeSet::new();
+    for line in text.lines() {
+        let id = Digest::from_hex(line)
+            .ok_or_else(|| input("invalid observer id in harness selection"))?;
+        if !ids.insert(id) {
+            return Err(input(format!("duplicate observer {id} in harness selection")));
+        }
+    }
+    let selected: Vec<_> = plan.observers.iter().filter(|o| ids.contains(&o.id)).cloned().collect();
+    if selected.len() != ids.len() {
+        return Err(input("harness selection contains an observer outside the verify plan"));
+    }
+    Ok(selected)
+}
 
 /// `slip verify` (§8.7).
 pub fn main(args: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
@@ -129,7 +149,10 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         )));
     }
 
-    let selected = commands::select_for_phase(&plan, &a.run, err);
+    let selected = match &a.harness_selection {
+        Some(path) => harness_observers(&plan, path)?,
+        None => commands::select_for_phase(&plan, &a.run, err),
+    };
     let tokens = commands::token_pool(a.run.jobs);
     let options = commands::pool_options(&a.run, tokens.jobs(), err);
     let mut worker = commands::worker_command(&a.run)?;
@@ -218,7 +241,29 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
     }
 
     if let Some(path) = &a.report {
-        write_report(path, &report.to_json())?;
+        let mut doc = report.to_json();
+        if a.harness_selection.is_some()
+            && let json::Value::Object(fields) = &mut doc
+        {
+            fields.push((
+                "selected_observers".to_owned(),
+                json::Value::Array(
+                    selected.iter().map(|o| json::Value::Str(o.id.to_string())).collect(),
+                ),
+            ));
+            let accepted = report.accepting_observers();
+            fields.push((
+                "accepting_observers".to_owned(),
+                json::Value::Array(
+                    accepted.iter().map(|id| json::Value::Str(id.to_string())).collect(),
+                ),
+            ));
+            fields.push((
+                "run_wide_failure".to_owned(),
+                json::Value::Bool(report.run_wide_failure()),
+            ));
+        }
+        write_report(path, &doc)?;
     }
 
     print(&report, &summary, &selected, a.report.as_deref(), out, err);

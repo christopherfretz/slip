@@ -871,6 +871,7 @@ fn plan_observer_full(
     }
 
     let req_id = content_digest(tag.as_bytes());
+    let tag_requires_harness = tag == "same-product-plan";
     let r_p = r_plan.clone();
     let (_, plan) = std::thread::Builder::new()
         .stack_size(slip_digest::STACK_SIZE)
@@ -880,7 +881,20 @@ fn plan_observer_full(
                 let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
                 let sites = Sites::new(unit, &ownership);
                 let fref = |f: FileId| sites.file_ref(f);
-                plan_unit(unit, &r_p, &ownership, req_id, &basis, &parts, &fref, &sp)
+                let product =
+                    plan_unit(unit, &r_p, &ownership, req_id, &basis, &parts, &fref, &sp)?;
+                if tag_requires_harness {
+                    let (harness, survey) =
+                        slip_refactor::relocate::harness::plan_unit_for_harness(
+                            unit, &r_p, &ownership, req_id, &basis, &parts, &sp,
+                        )?;
+                    assert_eq!(harness.edits, product.edits);
+                    assert_eq!(harness.pins, product.pins);
+                    assert_eq!(harness.consulted, product.consulted);
+                    assert_eq!(harness.counters, product.counters);
+                    assert!(survey.sites.iter().any(|site| site.proposal == "reroot"));
+                }
+                Ok(product)
             })
         })
         .unwrap()
@@ -888,6 +902,54 @@ fn plan_observer_full(
         .unwrap()
         .unwrap();
     plan.expect("the observer parsed a unit")
+}
+
+/// §6.6, MF-1. The harness adds its survey to the same product plan.
+#[test]
+fn migration_harness_uses_the_product_plan() {
+    const CHILD: &str = "SLIP_PLAN_PARITY_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "migration_harness_uses_the_product_plan"])
+            .env(CHILD, "1")
+            .env("SLIP_HARNESS", "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+        return;
+    }
+    let text = "namespace legacy { int f() { return 1; } }\nint use() { return legacy::f(); }";
+    plan_patched("same-product-plan", text, |_| {}).unwrap();
+}
+
+/// §6.6, MF-1. The reduced set supplies the pin loop with its refusal and
+/// pins. The subsequent clean set no longer reports those refusals.
+#[test]
+fn migration_harness_counts_the_reduced_sets_refusals_and_pins() {
+    use slip_refactor::relocate::harness::{collect_refusal_pins, count_edit_set_refusals};
+    let files = [
+        ("dep/keep.h", "namespace legacy { int anchor(); }"),
+        (
+            "a.cpp",
+            "#include \"dep/keep.h\"\nnamespace legacy { int anchor(); int mover() { return 1; } }",
+        ),
+    ];
+    let run = |name, policy| {
+        run_inline_case(name, rule(), policy, &files, &[], "verified", &[], None)
+            .unwrap()
+            .edit_set
+            .unwrap()
+    };
+    let first = run("harness-pin-source", "");
+    let pins = collect_refusal_pins(&first);
+    let counts = count_edit_set_refusals(&first);
+    assert!(pins.has_blocking_refusal && !pins.has_pin_none);
+    assert_eq!(pins.pin_keys.len(), 1);
+    assert_eq!(counts.stay_not_honoured, 1);
+    assert_eq!(counts.block_refusals.get("stay_not_honoured"), Some(&1));
+    let pinned = run("harness-pinned-set", "stay legacy::mover()\n");
+    assert!(!collect_refusal_pins(&pinned).has_blocking_refusal);
+    assert!(count_edit_set_refusals(&pinned).block_refusals.is_empty());
 }
 
 #[test]

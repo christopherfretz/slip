@@ -586,6 +586,7 @@ fn s8_7_verify_options() {
             report: Some("r.json".into()),
             strict_names: true,
             strict_strings: true,
+            harness_selection: None,
             run: RunArgs {
                 store: "s".into(),
                 jobs: Some(3),
@@ -614,6 +615,7 @@ fn s8_7_verify_options() {
             report: None,
             strict_names: false,
             strict_strings: false,
+            harness_selection: None,
             run: default_run(),
         }
     );

@@ -1261,8 +1261,8 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   invokes `slip migrate run` with `SLIP_HARNESS=1`. `slip migrate run` is
   absent from `--help`, rejects `--write`, and refuses to run without
   `SLIP_HARNESS=1` with an error naming N-D2. It runs round 0 survey and then
-  rounds `1..=--max-rounds` (default `4`): fold, `plan_unit` (`plan_blocks` +
-  `requalify::survey`), `verify_basis`, `reduce`, refusal-pin collection, and
+  rounds `1..=--max-rounds` (default `4`): fold, the product `plan_unit` claim builder with
+  `requalify::survey` attached, `verify_basis`, `reduce`, refusal-pin collection, and
   the next round, stopping at a refusal-free round, `pin none`, a fixed-point
   stall, or `--max-rounds`. It writes each round's JSON record plus the final
   round's unified patch, clang VFS overlay JSON (in §6.5's shape), `DECL`
@@ -1271,7 +1271,8 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   `--readonly`, and `--rebuilt` resolve under `<corpus>` (`$SLIP_CORPUS_DIR`
   or `.corpus/<corpus>/`). For `llvm`, defaults match Design 195-Ka §6.2:
   `--owned src/llvm`, `--readonly` empty, and `--rebuilt build` when
-  `<corpus>/build` exists. `src/` is strictly read-only; if `<corpus>` itself
+  `<corpus>/build` exists. With no explicit `--only`, `llvm` selects
+  `llvm/lib/Support/` (151 observers in §10.2). `src/` is strictly read-only; if `<corpus>` itself
   is read-only, scratch stores and intermediate files are written under
   `$CARGO_TARGET_DIR/tmp/corpus-migrate/<corpus>/` (or
   `target/tmp/corpus-migrate/<corpus>/`) and removed on completion unless
@@ -1292,29 +1293,49 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     command.
   - **(b) `verify`:** parses pre-image round 0 into a separate verify store,
     copies the final `OVLY` and its changed blobs into that store, and runs
-    `slip verify --declared <decl> --overlay <id> --report <file>`.
+    `slip verify --declared <decl> --overlay <id> --report <file>`. It
+    passes the exact edited observer IDs via the harness-only
+    `--harness-selection <file>` (one hex ID per line). Acceptance requires
+    the matching report selection and count, a positive state, and no
+    applicable per-observer or run-wide failure.
 - **Mutually exclusive outcomes.** Every selected TU receives **exactly one**
   of seven outcomes (their sum equals the selected TU count):
   - `verified`: `clang` accepts and `verify` accepts;
-  - `refused`: unedited because planning refused or withheld edits (with
-    reason);
+  - `refused`: planning failed, refused, or withheld edits, or a judge
+    rejected an image whose plan had a known gap such as an unemitted
+    requalification proposal. `wrong` still takes precedence;
   - `verify_rejected`: `clang` accepts and `verify` rejects (with verify's
     cause);
-  - `clang_rejected`: `verify` did not accept and `clang` rejects;
+  - `clang_rejected`: `verify` did not accept and `clang` rejects an image
+    whose plan claimed completeness;
   - `wrong`: **`verify` accepts and `clang` rejects** — must be `0`; any
     non-zero `wrong` count is printed **first** and fails the command (exit 1);
   - `unchanged`: unedited with no refusal and clean round-0 parse;
-  - `indeterminate`: unparsed at round 0 or indeterminate-only verdict (with
-    cause).
+  - `indeterminate`: verify's own indeterminate result, or
+    `verify_report` when the report cannot establish a verdict for the unit.
+    Digest `unaccounted` and `unsupported` stay as diagnostic counts.
+- **Failed planning.** A missing or failed round map records a refusal and
+  prevents a `refusal_free` stop. The summary must include every selected
+  observer exactly once. An OWN-G2 `unlisted_declaring_file` error exits 2
+  without appending a point. Other fold failures stop with `fold_error`,
+  count the blocked observers in `blocked_by_fold`, and use the path-free
+  fold kind as their refusal cause.
 - **Outputs and plotting.**
   - `bench/results/<corpus>.migrate.<from>-<to>.json`: last run (Slip commit,
     Kiln pin, `slip` digest, relative selection, rounds with per-round counts,
     per-outcome totals, per-cause counts, wall time and peak RSS per phase, and
-    per-TU outcomes; no absolute local paths).
-  - `bench/results/<corpus>.migrate.history.jsonl`: **append-only** (opened
-    with `O_APPEND`, never truncated or rewritten), one compact JSON line per
-    run with UTC date, commit, Kiln pin, `from`/`to`, rounds, outcome totals,
-    top causes, total wall time, and peak RSS.
+    per-TU outcomes and per-round refusal reasons, emitted and dropped
+    requalification proposals, digest indeterminate counts, map errors, and
+    `h_violation`; corpus paths are relative). Survey and plan RSS come from
+    the workers, and clang and verify RSS measure their subprocesses.
+    Overlay application runs inside the migration subprocess.
+  - `bench/history/<corpus>.migrate.history.jsonl`: tracked with
+    `merge=union`. Each run appends one locked write containing a compact JSON
+    line and its newline. Every point carries UTC date, commit, Kiln pin,
+    Slip digest, `from`/`to`, selection, rounds, stop reason, status, totals,
+    top causes, wall time, and peak RSS. Failed runs record `status: "error"`
+    and exit nonzero. The plot requires every total and omits failed runs
+    with no observer denominator.
   - `cargo xtask corpus migrate-plot <corpus>` reads the history JSONL, writes
     a hand-written self-contained SVG (no third-party plotting crates, §3.1) to
     `bench/results/<corpus>.migrate.history.svg` showing `% verified`,

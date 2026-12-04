@@ -1,11 +1,8 @@
 //! Harness-only migration planning helpers (`docs/wp/WP-272.md`, `spec/migrate.md`
 //! §9 N-D2).
 //!
-//! Moved into product code behind the `SLIP_HARNESS=1` gate from the test-only
-//! drivers (`crates/slip_refactor/tests/relocate_refusals.rs` and
-//! `crates/slip_refactor/tests/common/migrate_driver.rs`). Contains zero new
-//! planning logic: every plan decision comes directly from [`super::blocks::plan_blocks`]
-//! and [`super::requalify::survey`].
+//! Shares the product claim builder and observes the requalification survey
+//! alongside it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -19,7 +16,7 @@ use slip_model::editset::{Cause, EditSet, InsertSite, SetState};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, BasisRoot, MigrateRule};
 use slip_model::transform::Ownership;
 
-use super::blocks::{MigrateClaimBuilder, MigratePlan, plan_blocks};
+use super::blocks::{MigratePlan, build_unit_plan, finish_unit_plan, unit_plan_input};
 use super::requalify::{self, Survey};
 
 /// Environment variable that unlocks the harness-only migration path (`spec/migrate.md`
@@ -41,16 +38,16 @@ pub fn require_harness_gate() -> Result<(), String> {
     }
 }
 
-/// Runs product [`plan_blocks`] followed by [`requalify::survey`] in one pass over
+/// Runs the product claim builder followed by [`requalify::survey`] in one pass over
 /// `unit`, returning both the [`MigratePlan`] (edits, pins, consulted, counters) and
 /// the K1 requalification [`Survey`] (`h_violations`, `sites`, `m4.rq.*` counters).
 ///
 /// Gated by [`require_harness_gate`] (`spec/migrate.md` §9 N-D2). Zero new planning
-/// logic: every claim is produced by [`plan_blocks`].
+/// logic: every claim comes from the shared product planner.
 ///
 /// # Errors
 ///
-/// Returns `Err` if `SLIP_HARNESS=1` is not set, or if [`plan_blocks`] or
+/// Returns `Err` if `SLIP_HARNESS=1` is not set, or if the product planner or
 /// [`requalify::survey`] fails.
 #[allow(clippy::too_many_arguments)]
 pub fn plan_unit_for_harness<L: BasisPartLoader>(
@@ -63,29 +60,28 @@ pub fn plan_unit_for_harness<L: BasisPartLoader>(
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
 ) -> Result<(MigratePlan, Survey), String> {
     require_harness_gate()?;
-    let input = slip_digest::Input {
-        ast: unit.ast(),
-        sm: unit.sm(),
-        subject_path,
-        inclusions: unit.inclusions(),
-    };
+    let input = unit_plan_input(unit, subject_path);
     let mut keys = Keys::new(&input);
     let mut basis = BasisLookup::new(basis_root, part_loader);
-    let mut builder = MigrateClaimBuilder::new();
     let sites = slip_kiln::sites::Sites::new(unit, ownership);
     let files = |f| sites.file_ref(f);
-
-    plan_blocks(unit, rule, ownership, &mut keys, &mut basis, &files, subject_path, &mut builder)?;
-    let rq =
-        requalify::survey(unit, rule, ownership, &mut keys, &mut basis, &builder, subject_path)?;
-
-    let (edits, pins, counters) = builder.finish(transform_id);
-    let consulted = basis.into_consulted();
-    Ok((MigratePlan { edits, pins, consulted, counters }, rq))
+    let builder =
+        build_unit_plan(unit, rule, ownership, &mut keys, &mut basis, &files, subject_path)?;
+    let mut survey_basis = BasisLookup::new(basis_root, part_loader);
+    let rq = requalify::survey(
+        unit,
+        rule,
+        ownership,
+        &mut keys,
+        &mut survey_basis,
+        &builder,
+        subject_path,
+    )?;
+    Ok((finish_unit_plan(builder, transform_id, basis), rq))
 }
 
 /// Refusal-pin summary extracted from a reduced [`EditSet`] for the multi-round
-/// pin-loop driver (moved from `crates/slip_refactor/tests/relocate_refusals.rs`).
+/// pin-loop driver.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RefusalPins {
     /// True iff `edit_set` has any refusal other than `Cause::NoEdit`.

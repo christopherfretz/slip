@@ -27,7 +27,6 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use slip_exec::jobserver::Pool;
-use slip_exec::process;
 use slip_exec::store::{Access, Object, Store};
 use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
@@ -36,7 +35,7 @@ use slip_model::{Digest, Language, Plan};
 
 use crate::corpus::{self, Corpus, Layout, rename, rows};
 use crate::slip_run;
-use crate::transform::run::{Bounded, run_bounded};
+use crate::transform::run::{Bounded, Finished, run_measured};
 
 pub const USAGE: &str = "\
 usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
@@ -173,7 +172,6 @@ pub struct UnitEvidence<'a> {
     pub edited: bool,
     pub round0_status: &'a str,
     pub refusal_reasons: &'a [String],
-    pub indeterminate_causes: &'a [String],
     pub clang: Option<&'a ClangVerdict>,
     pub verify: Option<&'a VerifyVerdict>,
 }
@@ -182,60 +180,41 @@ pub struct UnitEvidence<'a> {
 /// exclusive outcomes (`spec/harness.md` §6.6).
 pub fn classify_unit(ev: &UnitEvidence<'_>) -> (UnitOutcome, Option<String>) {
     if !ev.edited {
-        if ev.round0_status != "ok" {
-            return (UnitOutcome::Indeterminate, Some(format!("unparsed:{}", ev.round0_status)));
-        }
         if let Some(reason) = ev.refusal_reasons.first() {
             return (UnitOutcome::Refused, Some(reason.clone()));
+        }
+        if ev.round0_status != "ok" {
+            return (UnitOutcome::Refused, Some(format!("unparsed:{}", ev.round0_status)));
         }
         return (UnitOutcome::Unchanged, None);
     }
 
-    let clang_accepts = matches!(ev.clang, Some(ClangVerdict::Accepted));
-    let clang_detail = match ev.clang {
-        Some(ClangVerdict::Rejected { detail }) => {
-            if detail.is_empty() {
-                "clang_exit_1".to_owned()
-            } else {
-                detail.clone()
-            }
-        }
-        _ => String::new(),
+    let Some(verify) = ev.verify else {
+        return (UnitOutcome::Indeterminate, Some("verify_report".to_owned()));
     };
-
-    match ev.verify {
-        Some(VerifyVerdict::Accepted) => {
-            if clang_accepts {
-                (UnitOutcome::Verified, None)
-            } else {
-                // `verify` accepted an image that `clang` rejected: critical soundness bug!
-                (UnitOutcome::Wrong, Some(clang_detail))
-            }
+    match (ev.clang, verify) {
+        (Some(ClangVerdict::Accepted), VerifyVerdict::Accepted) => (UnitOutcome::Verified, None),
+        (None, _) => (UnitOutcome::Indeterminate, Some("clang_report".to_owned())),
+        (Some(ClangVerdict::Rejected { detail }), VerifyVerdict::Accepted) => {
+            (UnitOutcome::Wrong, Some(clang_detail(detail)))
         }
-        Some(VerifyVerdict::Indeterminate { cause }) => {
-            if clang_accepts {
-                (UnitOutcome::Indeterminate, Some(cause.clone()))
-            } else {
-                (UnitOutcome::ClangRejected, Some(clang_detail))
-            }
+        (Some(_), _) if !ev.refusal_reasons.is_empty() => {
+            (UnitOutcome::Refused, ev.refusal_reasons.first().cloned())
         }
-        Some(VerifyVerdict::Rejected { cause }) => {
-            if clang_accepts {
-                (UnitOutcome::VerifyRejected, Some(cause.clone()))
-            } else {
-                (UnitOutcome::ClangRejected, Some(clang_detail))
-            }
+        (Some(ClangVerdict::Rejected { detail }), _) => {
+            (UnitOutcome::ClangRejected, Some(clang_detail(detail)))
         }
-        None => {
-            if let Some(c) = ev.indeterminate_causes.first() {
-                (UnitOutcome::Indeterminate, Some(c.clone()))
-            } else if clang_accepts {
-                (UnitOutcome::Indeterminate, Some("missing_verify_verdict".to_owned()))
-            } else {
-                (UnitOutcome::ClangRejected, Some(clang_detail))
-            }
+        (Some(ClangVerdict::Accepted), VerifyVerdict::Rejected { cause }) => {
+            (UnitOutcome::VerifyRejected, Some(cause.clone()))
+        }
+        (Some(ClangVerdict::Accepted), VerifyVerdict::Indeterminate { cause }) => {
+            (UnitOutcome::Indeterminate, Some(cause.clone()))
         }
     }
+}
+
+fn clang_detail(detail: &str) -> String {
+    if detail.is_empty() { "clang_exit_1".to_owned() } else { detail.to_owned() }
 }
 
 /// Tallies mutually exclusive outcomes across `units` and asserts the partition
@@ -337,6 +316,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     if from == to {
         return Err(format!("`--from` and `--to` must differ (`{from}`)"));
     }
+    if corpus == "llvm" && only.is_empty() {
+        only.push("llvm/lib/Support/".to_owned());
+    }
     Ok((
         corpus,
         Options {
@@ -406,9 +388,9 @@ pub fn result_path(repo: &Path, corpus: &str, from: &str, to: &str) -> PathBuf {
     ))
 }
 
-/// Path of the append-only convergence history JSONL (`bench/results/<corpus>.migrate.history.jsonl`).
+/// Path of the tracked convergence history JSONL.
 pub fn history_path(repo: &Path, corpus: &str) -> PathBuf {
-    repo.join("bench").join("results").join(format!("{corpus}.migrate.history.jsonl"))
+    repo.join("bench").join("history").join(format!("{corpus}.migrate.history.jsonl"))
 }
 
 /// Entry point for `cargo xtask corpus migrate`.
@@ -470,6 +452,9 @@ pub fn run(repo: &Path, args: &[String], env: &Env, out: &mut dyn Write) -> Resu
     let (work_dir, work_parent) =
         make_work_dir(repo, &layout, &c.name, &run_tag, env).map_err(e)?;
 
+    let selection = selection_json(&layout, &opts, &owned, &readonly, &rebuilt);
+    let commit = git_head(repo);
+    let kiln_pin = git_kiln_pin(repo);
     let exec_result = execute_run(
         repo,
         c,
@@ -480,6 +465,9 @@ pub fn run(repo: &Path, args: &[String], env: &Env, out: &mut dyn Write) -> Resu
         &rebuilt,
         &slip,
         &slip_digest,
+        &selection,
+        &commit,
+        &kiln_pin,
         &work_dir,
         env,
         total_start,
@@ -492,8 +480,107 @@ pub fn run(repo: &Path, args: &[String], env: &Env, out: &mut dyn Write) -> Resu
         let _ = slip_run::remove_tree(&work_parent, &work_dir);
     }
 
-    exec_result.map_err(Failure::Error)
+    let (passed, run_fields) = match exec_result {
+        Ok(result) => result,
+        Err(ExecuteFailure::UnlistedFiles(message)) => return Err(Failure::Error(message)),
+        Err(ExecuteFailure::Run(message)) => {
+            let point = vec![
+                ("rounds", u64_val(0)),
+                ("stop_reason", Value::Str("error".to_owned())),
+                ("status", Value::Str("error".to_owned())),
+                ("totals", totals_json(&OutcomeTotals::default())),
+                ("top_causes", Value::Array(Vec::new())),
+                ("peak_rss", u64_val(0)),
+                ("wall_ns", u64_val(elapsed_ns(total_start))),
+            ];
+            write_history(
+                repo,
+                &name,
+                &history_fields(point, &opts, selection, commit, kiln_pin, slip_digest),
+                out,
+            )
+            .map_err(|history| Failure::Error(format!("{message}; {history}")))?;
+            return Err(Failure::Error(message));
+        }
+    };
+    write_history(
+        repo,
+        &name,
+        &history_fields(run_fields, &opts, selection, commit, kiln_pin, slip_digest),
+        out,
+    )
+    .map_err(Failure::Error)?;
+    Ok(passed)
 }
+
+enum ExecuteFailure {
+    UnlistedFiles(String),
+    Run(String),
+}
+
+impl From<String> for ExecuteFailure {
+    fn from(message: String) -> Self {
+        Self::Run(message)
+    }
+}
+
+fn selection_json(
+    layout: &Layout,
+    opts: &Options,
+    owned: &[PathBuf],
+    readonly: &[PathBuf],
+    rebuilt: &[PathBuf],
+) -> Value {
+    let relative = |paths: &[PathBuf]| -> Value {
+        Value::Array(
+            paths
+                .iter()
+                .map(|path| Value::Str(rel_display(&path.display().to_string(), &layout.dir)))
+                .collect(),
+        )
+    };
+    obj(vec![
+        ("owned", relative(owned)),
+        ("readonly", relative(readonly)),
+        ("rebuilt", relative(rebuilt)),
+        ("only", Value::Array(opts.only.iter().cloned().map(Value::Str).collect())),
+        ("max_rounds", u64_val(opts.max_rounds)),
+    ])
+}
+
+fn history_fields(
+    mut fields: Vec<(&'static str, Value)>,
+    opts: &Options,
+    selection: Value,
+    commit: String,
+    kiln_pin: String,
+    slip_digest: String,
+) -> Value {
+    fields.extend([
+        ("date", Value::Str(utc_iso8601_now())),
+        ("commit", Value::Str(commit)),
+        ("kiln_pin", Value::Str(kiln_pin)),
+        ("from", Value::Str(opts.from.clone())),
+        ("to", Value::Str(opts.to.clone())),
+        ("slip_digest", Value::Str(slip_digest)),
+        ("selection", selection),
+    ]);
+    obj(fields)
+}
+
+fn write_history(
+    repo: &Path,
+    name: &str,
+    entry: &Value,
+    out: &mut dyn Write,
+) -> Result<(), String> {
+    let path = history_path(repo, name);
+    append_history_line(&path, entry)?;
+    say(out, &format!("history {}", path.strip_prefix(repo).unwrap_or(&path).display()));
+    Ok(())
+}
+
+type RunFields = Vec<(&'static str, Value)>;
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn execute_run(
@@ -506,11 +593,14 @@ fn execute_run(
     rebuilt: &[PathBuf],
     slip: &Path,
     slip_digest: &str,
+    selection: &Value,
+    commit: &str,
+    kiln_pin: &str,
     work_dir: &Path,
     env: &Env,
     total_start: Instant,
     out: &mut dyn Write,
-) -> Result<bool, String> {
+) -> Result<(bool, RunFields), ExecuteFailure> {
     let migrate_store_dir = work_dir.join("migrate-store");
     let verify_store_dir = work_dir.join("verify-store");
     let rounds_dir = work_dir.join("rounds");
@@ -576,9 +666,16 @@ fn execute_run(
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("cannot run {}: {e}", slip.display()))?;
-    if !m_out.status.success() {
-        let stderr = String::from_utf8_lossy(&m_out.stderr);
-        return Err(format!("`slip migrate run` failed ({}): {}", m_out.status, stderr.trim()));
+    let stderr = String::from_utf8_lossy(&m_out.stderr);
+    if m_out.status.code() == Some(2)
+        && stderr.starts_with("slip: migrate run: fold: unlisted_declaring_file:")
+    {
+        return Err(ExecuteFailure::UnlistedFiles(stderr.trim().to_owned()));
+    }
+    if !matches!(m_out.status.code(), Some(0 | 1)) {
+        return Err(
+            format!("`slip migrate run` failed ({}): {}", m_out.status, stderr.trim()).into()
+        );
     }
 
     let summary_bytes = fs::read(&summary_path)
@@ -586,6 +683,12 @@ fn execute_run(
     let summary_val = json::parse(&summary_bytes)
         .map_err(|e| format!("{}: invalid JSON: {e}", summary_path.display()))?;
     let summary = parse_migrate_summary(&summary_val)?;
+    let fold_failed = summary.stop_reason == "fold_error";
+    if !m_out.status.success() && !fold_failed {
+        return Err(
+            format!("`slip migrate run` failed ({}): {}", m_out.status, stderr.trim()).into()
+        );
+    }
     say(
         out,
         &format!(
@@ -613,11 +716,39 @@ fn execute_run(
     let obs_by_id: BTreeMap<String, &slip_model::Observer> =
         plan.observers.iter().map(|o| (o.id.to_string(), o)).collect();
 
+    let selected: BTreeSet<_> = plan
+        .observers
+        .iter()
+        .filter(|obs| {
+            opts.only.is_empty()
+                || opts.only.iter().any(|pattern| {
+                    pattern.is_empty()
+                        || obs
+                            .main
+                            .path
+                            .windows(pattern.len())
+                            .any(|part| part == pattern.as_bytes())
+                })
+        })
+        .map(|obs| obs.id.to_string())
+        .collect();
+    let summarized: BTreeSet<_> = summary.units.iter().map(|unit| unit.observer.clone()).collect();
+    if summarized != selected || summarized.len() != summary.units.len() {
+        return Err("migration summary units do not match the plan's selected observers"
+            .to_owned()
+            .into());
+    }
+
     let edited_units: Vec<&SummaryUnit> = summary.units.iter().filter(|u| u.edited).collect();
+
+    if !edited_units.is_empty() && summary.overlay_id.is_none() {
+        return Err("migration summary marks units edited without an overlay".to_owned().into());
+    }
 
     // ----- Step 2a: clang judge (D1 `oracles::clang_command` + identity) -----
     let clang_start = Instant::now();
-    let mut clang_verdicts: BTreeMap<String, ClangVerdict> = BTreeMap::new();
+    let mut clang_verdicts = BTreeMap::new();
+    let mut clang_peak_rss = 0;
     if !edited_units.is_empty() && summary.overlay_id.is_some() {
         let cc_raw = corpus::find_tool(&c.c_compiler, env.path.as_deref())?;
         let cxx_raw = corpus::find_tool(&c.cxx_compiler, env.path.as_deref())?;
@@ -656,16 +787,15 @@ fn execute_run(
         );
         let verdicts = run_clang_judge(&jobs_list, &vfs_path, &clang_tmp, &pool, max_jobs);
         let _ = fs::remove_dir_all(&clang_tmp);
-        clang_verdicts = verdicts?;
+        (clang_verdicts, clang_peak_rss) = verdicts?;
         say(out, &format!("step clang: done ({} unit(s))", clang_verdicts.len()));
     }
     let clang_wall_ns = elapsed_ns(clang_start);
-    let clang_peak_rss = self_hwm();
 
     // ----- Step 2b: verify judge (`slip verify` on pre-image vs overlay) -----
     let verify_start = Instant::now();
     let mut verify_verdicts: BTreeMap<String, VerifyVerdict> = BTreeMap::new();
-    let mut verify_peak_rss = self_hwm();
+    let mut verify_peak_rss = 0;
     if !edited_units.is_empty()
         && let Some(ov_hex) = &summary.overlay_id
     {
@@ -696,14 +826,13 @@ fn execute_run(
         if let Some(j) = opts.jobs {
             parse_args.extend(["-j".into(), j.to_string().into()]);
         }
-        let p_out = Command::new(slip)
-            .args(&parse_args)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("cannot run {} parse: {e}", slip.display()))?;
+        let mut parse_cmd = Command::new(slip);
+        parse_cmd.args(&parse_args);
+        let p_out = run_verify_child(parse_cmd)?;
+        verify_peak_rss = subprocess_peak(&p_out);
         if !matches!(p_out.status.code(), Some(0 | 4)) {
             let stderr = String::from_utf8_lossy(&p_out.stderr);
-            return Err(format!("`slip parse` failed ({}): {}", p_out.status, stderr.trim()));
+            return Err(format!("`slip parse` failed ({}): {}", p_out.status, stderr.trim()).into());
         }
         let parse_stdout = String::from_utf8_lossy(&p_out.stdout);
         let verify_plan = slip_run::line(&parse_stdout, "plan")
@@ -713,6 +842,14 @@ fn execute_run(
         copy_overlay_between_stores(&migrate_store_dir, &verify_store_dir, ov_id)?;
 
         // Run `slip verify --declared <decl> --overlay <ov_id> --report <rep.json>`.
+        let verify_selection = work_dir.join("verify-observers");
+        let mut selection = String::new();
+        for unit in &edited_units {
+            selection.push_str(&unit.observer);
+            selection.push('\n');
+        }
+        fs::write(&verify_selection, selection)
+            .map_err(|e| format!("cannot write verify selection: {e}"))?;
         let mut v_args: Vec<OsString> = vec![
             "verify".into(),
             "--plan".into(),
@@ -731,49 +868,44 @@ fn execute_run(
             "16".into(),
             "--report".into(),
             verify_report_path.clone().into(),
+            "--harness-selection".into(),
+            verify_selection.into(),
         ];
-        for o in &opts.only {
-            v_args.extend(["--only".into(), o.into()]);
-        }
         if let Some(j) = opts.jobs {
             v_args.extend(["-j".into(), j.to_string().into()]);
         }
-        let v_out = Command::new(slip)
-            .args(&v_args)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("cannot run {} verify: {e}", slip.display()))?;
-        if !matches!(v_out.status.code(), Some(0 | 1 | 4)) {
-            let stderr = String::from_utf8_lossy(&v_out.stderr);
-            return Err(format!("`slip verify` failed ({}): {}", v_out.status, stderr.trim()));
-        }
+        let mut verify_cmd = Command::new(slip);
+        verify_cmd.args(&v_args).env("SLIP_HARNESS", "1");
+        let v_out = run_verify_child(verify_cmd)?;
+        verify_peak_rss = verify_peak_rss.max(subprocess_peak(&v_out));
 
-        let rep_bytes = fs::read(&verify_report_path)
-            .map_err(|e| format!("cannot read {}: {e}", verify_report_path.display()))?;
-        let rep_val = json::parse(&rep_bytes)
-            .map_err(|e| format!("{}: invalid JSON: {e}", verify_report_path.display()))?;
-        verify_verdicts = parse_verify_verdicts(&rep_val, &edited_units)?;
-        verify_peak_rss = verify_peak_rss.max(self_hwm());
+        let report = fs::read(&verify_report_path).ok().and_then(|bytes| json::parse(&bytes).ok());
+        if let Some(report) = report.as_ref()
+            && verify_status(report) == v_out.status.code()
+            && let Some(verdicts) = parse_verify_verdicts(report, &edited_units)
+        {
+            verify_verdicts = verdicts;
+        }
         say(out, &format!("step verify: done ({} unit(s))", verify_verdicts.len()));
     }
     let verify_wall_ns = elapsed_ns(verify_start);
 
     // ----- Step 3: mutually exclusive per-TU classification ------------------
+    let prefixes = corpus_prefixes(layout);
     let mut unit_results: Vec<UnitResult> = Vec::with_capacity(summary.units.len());
     for u in &summary.units {
         let ev = UnitEvidence {
             edited: u.edited,
             round0_status: &u.round0_status,
             refusal_reasons: &u.refusal_reasons,
-            indeterminate_causes: &u.indeterminate_causes,
             clang: clang_verdicts.get(&u.observer),
             verify: verify_verdicts.get(&u.observer),
         };
         let (outcome, cause) = classify_unit(&ev);
-        let cause = cause.map(|c| strip_corpus_prefixes(&c, layout));
+        let cause = cause.map(|c| strip_prefixes(&c, &prefixes));
         unit_results.push(UnitResult {
             observer: u.observer.clone(),
-            main: rel_display(&u.main_path, &layout.src),
+            main: strip_prefixes(&u.main_path, &prefixes),
             outcome,
             cause,
         });
@@ -814,9 +946,6 @@ fn execute_run(
     );
 
     // ----- Step 4: write last-run JSON & append history JSONL ----------------
-    let commit = git_head(repo);
-    let kiln_pin = git_kiln_pin(repo);
-    let date = utc_iso8601_now();
     let total_wall_ns = elapsed_ns(total_start);
     let peak_rss = summary
         .survey_peak_rss
@@ -828,33 +957,23 @@ fn execute_run(
     let causes = collect_causes(&unit_results);
     let top_causes = build_top_causes(&causes, TOP_CAUSES_LIMIT);
 
-    let sel_rel = |paths: &[PathBuf]| -> Vec<Value> {
-        paths
-            .iter()
-            .map(|p| Value::Str(rel_display(&p.display().to_string(), &layout.dir)))
-            .collect()
-    };
+    let summary_by_id: BTreeMap<_, _> =
+        summary.units.iter().map(|unit| (unit.observer.as_str(), unit)).collect();
+    let status = if fold_failed || totals.wrong > 0 { "error" } else { "ok" };
 
     let result_doc = obj(vec![
         ("corpus", Value::Str(c.name.clone())),
-        ("commit", Value::Str(commit.clone())),
-        ("kiln_pin", Value::Str(kiln_pin.clone())),
+        ("commit", Value::Str(commit.to_owned())),
+        ("kiln_pin", Value::Str(kiln_pin.to_owned())),
         ("slip_digest", Value::Str(slip_digest.to_owned())),
         ("from", Value::Str(opts.from.clone())),
         ("to", Value::Str(opts.to.clone())),
-        (
-            "selection",
-            obj(vec![
-                ("owned", Value::Array(sel_rel(owned))),
-                ("readonly", Value::Array(sel_rel(readonly))),
-                ("rebuilt", Value::Array(sel_rel(rebuilt))),
-                ("only", Value::Array(opts.only.iter().cloned().map(Value::Str).collect())),
-                ("max_rounds", u64_val(opts.max_rounds)),
-            ]),
-        ),
+        ("selection", selection.clone()),
+        ("status", Value::Str(status.to_owned())),
+        ("blocked_by_fold", u64_val(if fold_failed { totals.total } else { 0 })),
         ("rounds_run", u64_val(summary.rounds_run)),
         ("stop_reason", Value::Str(summary.stop_reason.clone())),
-        ("rounds", summary.rounds_raw.clone()),
+        ("rounds", relative_json(&summary.rounds_raw, &prefixes)),
         ("totals", totals_json(&totals)),
         ("causes", causes_json(&causes)),
         (
@@ -875,7 +994,14 @@ fn execute_run(
                 unit_results
                     .iter()
                     .map(|u| {
+                        let evidence = summary_by_id[u.observer.as_str()];
                         obj(vec![
+                            ("observer", Value::Str(u.observer.clone())),
+                            ("round_evidence", relative_json(&evidence.round_evidence, &prefixes)),
+                            (
+                                "survey_digest_indeterminate",
+                                evidence.survey_digest_indeterminate.clone(),
+                            ),
                             ("main", Value::Str(u.main.clone())),
                             ("outcome", Value::Str(u.outcome.name().to_owned())),
                             (
@@ -899,29 +1025,25 @@ fn execute_run(
     write_file_atomic(&res_path, res_text.as_bytes())?;
     say(out, &format!("result {}", res_path.strip_prefix(repo).unwrap_or(&res_path).display()));
 
-    let history_entry = obj(vec![
-        ("date", Value::Str(date)),
-        ("commit", Value::Str(commit)),
-        ("kiln_pin", Value::Str(kiln_pin)),
-        ("from", Value::Str(opts.from.clone())),
-        ("to", Value::Str(opts.to.clone())),
+    let history = vec![
         ("rounds", u64_val(summary.rounds_run)),
+        ("stop_reason", Value::Str(summary.stop_reason)),
+        ("status", Value::Str(status.to_owned())),
+        ("blocked_by_fold", u64_val(if fold_failed { totals.total } else { 0 })),
         ("totals", totals_json(&totals)),
         ("top_causes", top_causes_json(&top_causes)),
         ("wall_ns", u64_val(total_wall_ns)),
         ("peak_rss", u64_val(peak_rss)),
-    ]);
-    let hist_path = history_path(repo, &c.name);
-    append_history_line(&hist_path, &history_entry)?;
-    say(out, &format!("history {}", hist_path.strip_prefix(repo).unwrap_or(&hist_path).display()));
+    ];
 
-    if totals.wrong > 0 {
+    if fold_failed {
+        say(out, "corpus migrate: FAILED (fold_error)");
+    } else if totals.wrong > 0 {
         say(out, &format!("corpus migrate: FAILED (wrong={})", totals.wrong));
-        Ok(false)
     } else {
         say(out, "corpus migrate: ok");
-        Ok(true)
     }
+    Ok((status == "ok", history))
 }
 
 /// Appends one compact JSON line to the convergence history file (`O_APPEND`,
@@ -931,15 +1053,16 @@ pub fn append_history_line(path: &Path, entry: &Value) -> Result<(), String> {
         fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
-    let line =
+    let mut line =
         json::write_compact(entry).map_err(|e| format!("cannot serialize history entry: {e}"))?;
+    line.push('\n');
     let mut f = OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
         .map_err(|e| format!("cannot open {} for append: {e}", path.display()))?;
-    writeln!(f, "{line}").map_err(|e| format!("cannot append to {}: {e}", path.display()))?;
-    f.flush().map_err(|e| format!("cannot flush {}: {e}", path.display()))
+    f.lock().map_err(|e| format!("cannot lock {}: {e}", path.display()))?;
+    f.write_all(line.as_bytes()).map_err(|e| format!("cannot append to {}: {e}", path.display()))
 }
 
 // ---------------------------------------------------------------------------
@@ -1008,7 +1131,7 @@ fn verify_judge_clang_identity(
     Ok(())
 }
 
-fn run_one_clang(job: &ClangJob, vfs: &Path, tmp: &Path) -> Result<ClangVerdict, String> {
+fn run_one_clang(job: &ClangJob, vfs: &Path, tmp: &Path) -> Result<(ClangVerdict, u64), String> {
     let mut args: Vec<OsString> =
         job.command.argv.iter().skip(1).map(|a| OsStr::from_bytes(a).to_owned()).collect();
     args.push(OsString::from("-ivfsoverlay"));
@@ -1018,7 +1141,7 @@ fn run_one_clang(job: &ClangJob, vfs: &Path, tmp: &Path) -> Result<ClangVerdict,
     // `--no-default-config` first, `-fsyntax-only`, `-fno-crash-diagnostics`,
     // absolute compiler path.
     let cmd = crate::transform::oracles::clang_command(&job.compiler, &args, dir, tmp, None);
-    match run_bounded(cmd, CLANG_TIMEOUT) {
+    match run_measured(cmd, Some(CLANG_TIMEOUT)) {
         Ok(f) => {
             let err = String::from_utf8_lossy(&f.stderr);
             if rename::has_crash_text(&err) {
@@ -1030,8 +1153,10 @@ fn run_one_clang(job: &ClangJob, vfs: &Path, tmp: &Path) -> Result<ClangVerdict,
                 ));
             }
             match f.status.code() {
-                Some(0) => Ok(ClangVerdict::Accepted),
-                Some(1) => Ok(ClangVerdict::Rejected { detail: first_error_line(&err) }),
+                Some(0) => Ok((ClangVerdict::Accepted, f.peak_rss)),
+                Some(1) => {
+                    Ok((ClangVerdict::Rejected { detail: first_error_line(&err) }, f.peak_rss))
+                }
                 Some(other) => Err(format!(
                     "clang abnormal exit {other} on {}: {}",
                     job.main,
@@ -1065,11 +1190,12 @@ fn run_clang_judge(
     tmp: &Path,
     pool: &Pool,
     max_jobs: usize,
-) -> Result<BTreeMap<String, ClangVerdict>, String> {
+) -> Result<(BTreeMap<String, ClangVerdict>, u64), String> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let (tx, rx) = std::sync::mpsc::channel();
     let mut out_map: BTreeMap<String, ClangVerdict> = BTreeMap::new();
     let mut first_err: Option<String> = None;
+    let mut peak_rss = 0;
     std::thread::scope(|s| {
         for _ in 0..max_jobs.min(jobs_list.len()) {
             let (tx, next) = (tx.clone(), &next);
@@ -1089,8 +1215,9 @@ fn run_clang_judge(
         drop(tx);
         for (obs, r) in rx {
             match r {
-                Ok(v) => {
-                    out_map.insert(obs, v);
+                Ok((verdict, peak)) => {
+                    out_map.insert(obs, verdict);
+                    peak_rss = peak_rss.max(peak);
                 }
                 Err(e) => {
                     if first_err.is_none() {
@@ -1103,7 +1230,7 @@ fn run_clang_judge(
     if let Some(e) = first_err {
         return Err(e);
     }
-    Ok(out_map)
+    Ok((out_map, peak_rss))
 }
 
 // ---------------------------------------------------------------------------
@@ -1139,71 +1266,114 @@ fn copy_overlay_between_stores(
     Ok(())
 }
 
-/// Extracts per-observer verify verdicts from `slip verify --report` JSON.
+fn verify_status(report: &Value) -> Option<i32> {
+    match get_str(report, "verdict")? {
+        "verified" => Some(0),
+        "not_verified" => Some(1),
+        "incomplete" => Some(4),
+        _ => None,
+    }
+}
+
+fn members(value: &Value) -> Option<&[Value]> {
+    match value {
+        Value::Array(items) => Some(items),
+        _ => None,
+    }
+}
+
+/// Reads the exact observer selection and reconciles the report's positive
+/// state count with its exhaustive list of non-accepting states.
 pub fn parse_verify_verdicts(
     report: &Value,
     edited_units: &[&SummaryUnit],
-) -> Result<BTreeMap<String, VerifyVerdict>, String> {
-    let mut map: BTreeMap<String, VerifyVerdict> = BTreeMap::new();
-    for u in edited_units {
-        map.insert(u.observer.clone(), VerifyVerdict::Accepted);
+) -> Option<BTreeMap<String, VerifyVerdict>> {
+    let status = verify_status(report)?;
+    let edited: BTreeSet<_> = edited_units.iter().map(|unit| unit.observer.as_str()).collect();
+    let selection = members(get_field(report, "selected_observers")?)?;
+    let selected: BTreeSet<_> = selection.iter().map(Value::as_str).collect::<Option<_>>()?;
+    let counts = get_field(report, "observers")?;
+    if selected != edited
+        || selection.len() != edited_units.len()
+        || get_u64(counts, "selected")? != edited_units.len() as u64
+    {
+        return None;
     }
 
-    // `not_verified` entries override `Accepted`.
-    if let Some(Value::Array(items)) = get_field(report, "not_verified") {
-        for item in items {
-            let Some(obs) = get_str(item, "observer") else { continue };
-            if !map.contains_key(obs) {
-                continue;
+    let Value::Bool(run_wide_failure) = get_field(report, "run_wide_failure")? else {
+        return None;
+    };
+    let accepting = members(get_field(report, "accepting_observers")?)?;
+    let accepting_ids: BTreeSet<_> = accepting.iter().map(Value::as_str).collect::<Option<_>>()?;
+    if accepting_ids.len() != accepting.len() || !accepting_ids.is_subset(&edited) {
+        return None;
+    }
+    let mut verdicts = BTreeMap::new();
+    let mut has_rejection = false;
+    for item in members(get_field(report, "not_verified")?)? {
+        let observer = get_str(item, "observer")?;
+        let state = get_str(item, "state")?;
+        let message = get_str(item, "message")?;
+        let findings = get_u64(item, "findings")?;
+        let indeterminate = get_u64(item, "indeterminate")?;
+        let cause =
+            if message.is_empty() { state.to_owned() } else { format!("{state}:{message}") };
+        let verdict = match state {
+            "mismatch" if findings > 0 && findings == indeterminate => {
+                has_rejection = true;
+                VerifyVerdict::Indeterminate { cause }
             }
-            let state = get_str(item, "state").unwrap_or("mismatch");
-            let msg = get_str(item, "message").unwrap_or("");
-            let findings = get_u64(item, "findings").unwrap_or(0);
-            let indet = get_u64(item, "indeterminate").unwrap_or(0);
-            if state == "mismatch" && findings > 0 && findings == indet {
-                let cause = if msg.is_empty() {
-                    "verify_indeterminate".to_owned()
-                } else {
-                    format!("indeterminate:{msg}")
-                };
-                map.insert(obs.to_owned(), VerifyVerdict::Indeterminate { cause });
-            } else {
-                let cause =
-                    if msg.is_empty() { state.to_owned() } else { format!("{state}:{msg}") };
-                map.insert(obs.to_owned(), VerifyVerdict::Rejected { cause });
+            "mismatch" | "not_parsed" => {
+                has_rejection = true;
+                VerifyVerdict::Rejected { cause }
             }
+            "failed" | "unverifiable" | "never_parsed" => VerifyVerdict::Indeterminate { cause },
+            _ => return None,
+        };
+        if !edited.contains(observer)
+            || accepting_ids.contains(observer)
+            || verdicts.insert(observer.to_owned(), verdict).is_some()
+        {
+            return None;
         }
     }
+    let accepted = get_u64(counts, "verified")?.checked_add(get_u64(counts, "unchanged")?)?;
+    if accepted != accepting.len() as u64
+        || accepted.checked_add(verdicts.len() as u64)? != edited_units.len() as u64
+    {
+        return None;
+    }
 
-    // `agreement.stale` and `agreement.ownership_pending` reject their observers too.
     if let Some(agreement) = get_field(report, "agreement") {
-        if let Some(Value::Array(stale)) = get_field(agreement, "stale") {
-            for s in stale {
-                if let Some(obs) = get_str(s, "observer")
-                    && matches!(map.get(obs), Some(VerifyVerdict::Accepted))
-                {
-                    map.insert(
-                        obs.to_owned(),
-                        VerifyVerdict::Rejected { cause: "stale".to_owned() },
-                    );
-                }
-            }
-        }
-        if let Some(Value::Array(pending)) = get_field(agreement, "ownership_pending") {
-            for p in pending {
-                if let Some(obs) = get_str(p, "observer")
-                    && matches!(map.get(obs), Some(VerifyVerdict::Accepted))
-                {
-                    map.insert(
-                        obs.to_owned(),
-                        VerifyVerdict::Rejected { cause: "ownership_pending".to_owned() },
+        for name in ["stale", "ownership_pending"] {
+            if let Some(entries) = get_field(agreement, name) {
+                for entry in members(entries)? {
+                    let observer = get_str(entry, "observer")?;
+                    if !edited.contains(observer) {
+                        return None;
+                    }
+                    has_rejection = true;
+                    verdicts.insert(
+                        observer.to_owned(),
+                        VerifyVerdict::Rejected { cause: name.to_owned() },
                     );
                 }
             }
         }
     }
 
-    Ok(map)
+    match status {
+        0 if !verdicts.is_empty() || *run_wide_failure => return None,
+        1 if !has_rejection && !*run_wide_failure => return None,
+        4 if has_rejection || *run_wide_failure => return None,
+        _ => {}
+    }
+    if status != 4 && !run_wide_failure {
+        for observer in accepting_ids {
+            verdicts.entry(observer.to_owned()).or_insert(VerifyVerdict::Accepted);
+        }
+    }
+    Some(verdicts)
 }
 
 // ---------------------------------------------------------------------------
@@ -1217,7 +1387,8 @@ pub struct SummaryUnit {
     pub round0_status: String,
     pub edited: bool,
     pub refusal_reasons: Vec<String>,
-    pub indeterminate_causes: Vec<String>,
+    pub round_evidence: Value,
+    pub survey_digest_indeterminate: Value,
 }
 
 struct MigrateSummary {
@@ -1288,8 +1459,17 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
                 main_path,
                 round0_status,
                 edited,
-                refusal_reasons: str_vec("refusal_reasons"),
-                indeterminate_causes: str_vec("indeterminate_causes"),
+                refusal_reasons: if edited && get_field(u, "final_refusal_reasons").is_some() {
+                    str_vec("final_refusal_reasons")
+                } else {
+                    str_vec("refusal_reasons")
+                },
+                round_evidence: get_field(u, "round_evidence")
+                    .cloned()
+                    .unwrap_or(Value::Array(Vec::new())),
+                survey_digest_indeterminate: get_field(u, "survey_digest_indeterminate")
+                    .cloned()
+                    .unwrap_or(Value::Object(Vec::new())),
             });
         }
     }
@@ -1335,8 +1515,23 @@ fn collect_causes(units: &[UnitResult]) -> BTreeMap<&'static str, BTreeMap<Strin
 
 /// Removes local corpus directory prefixes from diagnostic strings so result
 /// JSON and history JSONL never leak absolute host paths (`spec/harness.md` §3.2).
-fn strip_corpus_prefixes(text: &str, layout: &Layout) -> String {
-    let mut s = text.to_owned();
+fn relative_json(value: &Value, prefixes: &[String]) -> Value {
+    match value {
+        Value::Str(text) => Value::Str(strip_prefixes(text, prefixes)),
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|item| relative_json(item, prefixes)).collect())
+        }
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(key, val)| (strip_prefixes(key, prefixes), relative_json(val, prefixes)))
+                .collect(),
+        ),
+        value => value.clone(),
+    }
+}
+
+fn corpus_prefixes(layout: &Layout) -> Vec<String> {
     let mut prefixes: Vec<String> = Vec::new();
     for base in [&layout.src, &layout.dir] {
         if let Ok(real) = fs::canonicalize(base) {
@@ -1350,9 +1545,14 @@ fn strip_corpus_prefixes(text: &str, layout: &Layout) -> String {
     }
     prefixes.sort_by_key(|b| std::cmp::Reverse(b.len()));
     prefixes.dedup();
+    prefixes
+}
+
+fn strip_prefixes(text: &str, prefixes: &[String]) -> String {
+    let mut s = text.to_owned();
     for pref in prefixes {
-        if !pref.is_empty() && s.contains(&pref) {
-            s = s.replace(&pref, "");
+        if !pref.is_empty() && s.contains(pref) {
+            s = s.replace(pref, "");
         }
     }
     s
@@ -1522,10 +1722,15 @@ fn elapsed_ns(start: Instant) -> u64 {
     u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
-fn self_hwm() -> u64 {
-    fs::read_to_string("/proc/self/status")
-        .ok()
-        .map_or(0, |t| process::Sample::from_proc_status(&t).hwm)
+fn run_verify_child(cmd: Command) -> Result<Finished, String> {
+    run_measured(cmd, None).map_err(|error| format!("could not run verify phase child: {error:?}"))
+}
+
+fn subprocess_peak(child: &Finished) -> u64 {
+    let output = String::from_utf8_lossy(&child.stdout);
+    let worker_peak = slip_run::line(&output, "peak_rss")
+        .and_then(|field| field.split_ascii_whitespace().next()?.parse::<u64>().ok());
+    child.peak_rss.max(worker_peak.unwrap_or(0))
 }
 
 fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {

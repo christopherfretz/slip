@@ -103,7 +103,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
             )
         })?,
     };
-    let expected = round0_shards(&store, &key, &selected, &a.run, err)?;
+    let (expected, _) = round0_shards(&store, &key, &selected, &a.run, err)?;
     let shards = KeyedShards::new(&store, plan_id, &plan, &selected_indices, expected);
 
     // Collect WP-166 census record and write `<store>/census.json` even if
@@ -171,7 +171,7 @@ pub(crate) fn round0_shards(
     selected: &[Observer],
     run: &crate::args::RunArgs,
     err: &mut dyn Write,
-) -> Result<Vec<Option<Digest>>> {
+) -> Result<(Vec<Option<Digest>>, u64)> {
     let mut memo = Memo::default();
     let mut expected = Vec::with_capacity(selected.len());
     let mut stale: Vec<(&Observer, Stale)> = Vec::new();
@@ -182,7 +182,7 @@ pub(crate) fn round0_shards(
         }
     }
     if stale.is_empty() {
-        return Ok(expected);
+        return Ok((expected, 0));
     }
     // A count of the observers whose stored shard was stale, with the first reason; an
     // observer with no shard at all is not counted (a cold store says nothing).
@@ -195,12 +195,16 @@ pub(crate) fn round0_shards(
         let _ = writeln!(err, ": {why}; round 0 is mapped again");
     }
     let summary = run_round0_map(store, key, selected, run, err)?;
-    survey_key::expected_after_map(store, key, selected, &summary.run).map_err(|e| match e {
-        MapGateError::OtherTool { observer } => Failure::Input(format!(
-            "migrate survey: workers ran another slip binary (the shard of observer {observer} \
+    let peak = summary.run.jobs.iter().map(|job| job.peak_rss).max().unwrap_or(0);
+    let expected = survey_key::expected_after_map(store, key, selected, &summary.run).map_err(
+        |e| match e {
+            MapGateError::OtherTool { observer } => Failure::Input(format!(
+                "migrate survey: workers ran another slip binary (the shard of observer {observer} \
              was made by another image)"
-        )),
-    })
+            )),
+        },
+    )?;
+    Ok((expected, peak))
 }
 
 /// Runs the round-0 map pool for `slip migrate survey` over all selected observers.

@@ -415,6 +415,17 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         vstore.publish_object(Object::Overlay, &ov_bytes).unwrap();
     }
 
+    let Some(Value::Array(units)) = get_field(&summary, "units") else {
+        panic!("missing summary units")
+    };
+    let ids: Vec<_> = units
+        .iter()
+        .filter(|unit| get_field(unit, "edited") == Some(&Value::Bool(true)))
+        .map(|unit| get_str(unit, "observer").unwrap())
+        .collect();
+    let selection = root.join("verify-observers");
+    fs::write(&selection, ids.join("\n")).unwrap();
+
     let (v_code, v_out, v_err) = run_slip_env(
         &[
             "verify".into(),
@@ -432,16 +443,24 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
             "100000".into(),
             "--locate".into(),
             "16".into(),
+            "--harness-selection".into(),
+            selection.into(),
             "--report".into(),
             report_path.clone().into(),
             "-j".into(),
             "1".into(),
         ],
-        None,
+        Some("1"),
     );
     assert_eq!(v_code, 1, "expected not_verified (exit 1): out={v_out} err={v_err}");
 
     let rep = json::parse(&fs::read(&report_path).unwrap()).unwrap();
+    assert_eq!(strs(&rep, "selected_observers"), ids);
+    assert_eq!(
+        strs(&rep, "accepting_observers"),
+        [get_str(find_unit("ok_tu.cpp"), "observer").unwrap()]
+    );
+    assert_eq!(get_u64(get_field(&rep, "observers").unwrap(), "selected"), Some(3));
     let Value::Array(not_ver) = get_field(&rep, "not_verified").unwrap() else {
         panic!("missing not_verified in verify report");
     };
@@ -517,4 +536,179 @@ fn migrate_run_respects_max_rounds_cap() {
     assert_eq!(get_str(&summary, "stop_reason"), Some("max_rounds"));
     assert!(rounds_dir.join("round-1.json").is_file());
     assert!(!rounds_dir.join("round-2.json").is_file());
+}
+
+fn strs(v: &Value, key: &str) -> Vec<String> {
+    match get_field(v, key) {
+        Some(Value::Array(xs)) => xs
+            .iter()
+            .filter_map(|x| if let Value::Str(s) = x { Some(s.clone()) } else { None })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn run_migrate(root: &Path, src: &Path, files: &[&str], policy: Option<&str>) -> Value {
+    let cdb = write_cdb(src, &find_clangxx(), files);
+    let summary = root.join("summary.json");
+    let mut args: Vec<OsString> = ["migrate", "run", "--db"].iter().map(OsString::from).collect();
+    args.push(cdb.into());
+    for a in ["--from", "legacy", "--to", "acme", "--owned"] {
+        args.push(a.into());
+    }
+    args.push(src.into());
+    args.push("--store".into());
+    args.push(root.join("store").into());
+    args.push("--rounds-dir".into());
+    args.push(root.join("rounds").into());
+    args.push("--summary".into());
+    args.push(summary.clone().into());
+    args.push("--vfs".into());
+    args.push(root.join("vfs.json").into());
+    args.push("-j".into());
+    args.push("1".into());
+    if let Some(p) = policy {
+        let pf = root.join("policy.txt");
+        fs::write(&pf, p).unwrap();
+        args.push("--policy".into());
+        args.push(pf.into());
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_slip"))
+        .args(&args)
+        .env("SLIP_HARNESS", "1")
+        .output()
+        .unwrap();
+    let so = String::from_utf8_lossy(&out.stdout);
+    let se = String::from_utf8_lossy(&out.stderr);
+    eprintln!("status={:?}\nstdout={so}\nstderr={se}", out.status);
+    assert!(out.status.success(), "migrate run failed");
+    json::parse(&fs::read(&summary).unwrap()).unwrap()
+}
+
+fn unit<'a>(summary: &'a Value, suffix: &str) -> &'a Value {
+    let Some(Value::Array(units)) = get_field(summary, "units") else { panic!("no units") };
+    units
+        .iter()
+        .find(|u| matches!(get_field(u, "main_path"), Some(Value::Str(p)) if p.ends_with(suffix)))
+        .unwrap_or_else(|| panic!("no unit {suffix}"))
+}
+
+#[test]
+fn failed_round_map_keeps_a_refusal_and_cannot_be_refusal_free() {
+    let root = test_root("s1");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    // relocate_refusals::sf_b2_nested_opening_read_under_two_views_fails_closed:
+    // b.cpp's round-1 map fails closed with `unplanned_refusal` at sub.h:3:1.
+    fs::write(
+        src.join("sub.h"),
+        "namespace sub {\ninline int f() { return 1; }\ninline int s() { return 2; }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("a.cpp"),
+        "namespace legacy {\n#include \"sub.h\"\n}\nint ua() { return legacy::sub::f(); }\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("b.cpp"),
+        "namespace legacy {\nnamespace w {\n#include \"sub.h\"\n}\n}\nint ub() { return legacy::w::sub::f(); }\n",
+    )
+    .unwrap();
+    let summary = run_migrate(&root, &src, &["a.cpp", "b.cpp"], Some("stay legacy::sub::s()\n"));
+    eprintln!("{}", json::write_pretty(&summary).unwrap());
+    let rounds = get_field(&summary, "rounds").unwrap();
+    let Value::Array(rs) = rounds else { panic!() };
+    let unparsed_any =
+        rs.iter().any(|r| matches!(get_field(r, "unparsed"), Some(Value::Int(n)) if *n > 0));
+    let b = unit(&summary, "/b.cpp");
+    assert!(unparsed_any, "precondition: b.cpp failed its round-N map");
+    assert!(strs(b, "refusal_reasons").iter().any(|reason| reason == "unplanned_refusal"));
+    for round in rs.iter().filter(|r| get_u64(r, "unparsed").unwrap() > 0) {
+        assert_ne!(get_str(round, "stop_reason"), Some("refusal_free"));
+        assert_eq!(get_field(round, "basis_verified"), Some(&Value::Bool(false)));
+    }
+    let Some(Value::Array(evidence)) = get_field(b, "round_evidence") else {
+        panic!("missing evidence")
+    };
+    assert!(
+        evidence
+            .iter()
+            .filter_map(|round| get_str(round, "map_failure"))
+            .any(|message| message.contains("include_split"))
+    );
+}
+
+#[test]
+fn an_observer_edited_only_through_a_header_is_still_edited() {
+    let root = test_root("s2");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        src.join("h.h"),
+        "#pragma once\nnamespace legacy {\ninline int f() { return 1; }\n}\n",
+    )
+    .unwrap();
+    fs::write(src.join("d.cpp"), "#include \"h.h\"\nint g() { return 0; }\n").unwrap();
+    fs::write(src.join("e.cpp"), "#include \"h.h\"\nint e() { return legacy::f(); }\n").unwrap();
+    let summary = run_migrate(&root, &src, &["d.cpp", "e.cpp"], None);
+    eprintln!("{}", json::write_pretty(&summary).unwrap());
+    let d = unit(&summary, "/d.cpp");
+    assert_eq!(get_field(d, "edited"), Some(&Value::Bool(true)), "header-only edit not seen");
+}
+
+/// §6.6, selection. OWN-G2 is an input error; an ordinary fold error
+/// produces a summary with one blocked observer and a stable, path-free kind.
+#[test]
+fn migration_run_distinguishes_unlisted_declarations_from_other_fold_errors() {
+    for (case, source, code) in [
+        ("unlisted", "#include \"../outside.h\"\n", 2),
+        ("destination", "struct acme {}; namespace legacy { int f() { return 1; } }\n", 1),
+    ] {
+        let root = test_root(case);
+        let src = root.join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(root.join("outside.h"), "namespace legacy { inline int f() { return 1; } }\n")
+            .unwrap();
+        fs::write(src.join("a.cpp"), source).unwrap();
+        let cdb = write_cdb(&src, &find_clangxx(), &["a.cpp"]);
+        let summary = root.join("summary.json");
+        let (status, stdout, stderr) = run_slip_env(
+            &[
+                "migrate".into(),
+                "run".into(),
+                "--db".into(),
+                cdb.into(),
+                "--from".into(),
+                "legacy".into(),
+                "--to".into(),
+                "acme".into(),
+                "--owned".into(),
+                src.into(),
+                "--store".into(),
+                root.join("store").into(),
+                "--summary".into(),
+                summary.clone().into(),
+                "-j".into(),
+                "1".into(),
+            ],
+            Some("1"),
+        );
+        assert_eq!(status, code, "{case}: {stdout}\n{stderr}");
+        if case == "unlisted" {
+            assert!(stderr.contains("unlisted_declaring_file"), "{stderr}");
+            assert!(!summary.exists());
+        } else {
+            let report = json::parse(&fs::read(&summary).unwrap()).unwrap();
+            assert_eq!(get_str(&report, "stop_reason"), Some("fold_error"));
+            let Some(Value::Array(rounds)) = get_field(&report, "rounds") else {
+                panic!("missing rounds")
+            };
+            assert_eq!(get_u64(&rounds[0], "blocked_by_fold"), Some(1));
+            assert_eq!(get_str(&rounds[0], "fold_error"), Some("to_not_namespace"));
+            let unit = unit(&report, "/a.cpp");
+            assert_eq!(strs(unit, "refusal_reasons"), ["to_not_namespace"]);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 }

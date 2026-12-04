@@ -162,8 +162,10 @@ impl MigrateFixture {
             b"#include \"dep/keep.h\"\nint pick(long) { return 10; }\nnamespace acme { int pick(int) { return 20; } }\nint vr_call() { using namespace legacy; return pick(0); }\n"
                 .to_vec();
 
-        let unparsed_tu = layout.src.join("unparsed_tu.cpp");
-        fs::write(&unparsed_tu, "this is not valid c++ ;\n").unwrap();
+        let indeterminate_tu = layout.src.join("indeterminate_tu.cpp");
+        fs::write(&indeterminate_tu, "namespace legacy { int uncertain() { return 7; } }\n")
+            .unwrap();
+        let indeterminate_post = b"namespace acme { int uncertain() { return 7; } }\n";
 
         let tu_list = [
             ("ok_tu.cpp", &ok_tu),
@@ -171,7 +173,7 @@ impl MigrateFixture {
             ("refused_tu.cpp", &refused_tu),
             ("clang_rejected_tu.cpp", &clang_rej_tu),
             ("verify_rejected_tu.cpp", &verify_rej_tu),
-            ("unparsed_tu.cpp", &unparsed_tu),
+            ("indeterminate_tu.cpp", &indeterminate_tu),
         ];
 
         // Write real compile_commands.json.
@@ -253,10 +255,11 @@ impl MigrateFixture {
         let (plan_id, ov_id, vfs_entries) = {
             let store = Store::open(&stage_store_dir, Access::Exclusive).unwrap();
             let pid = store.publish_plan(&plan_bytes).unwrap();
-            let edited_specs: [(&Path, &[u8]); 3] = [
+            let edited_specs: [(&Path, &[u8]); 4] = [
                 (&ok_tu, &ok_post),
                 (&clang_rej_tu, &clang_rej_post),
                 (&verify_rej_tu, &verify_rej_post),
+                (&indeterminate_tu, indeterminate_post),
             ];
             let mut ov_files = Vec::new();
             let mut vfs_pairs = Vec::new();
@@ -305,7 +308,6 @@ impl MigrateFixture {
                             refusals.iter().map(|s| Value::Str((*s).to_owned())).collect(),
                         ),
                     ),
-                    ("indeterminate_causes".to_owned(), Value::Array(Vec::new())),
                 ])
             };
         let summary_doc = Value::Object(vec![
@@ -321,7 +323,7 @@ impl MigrateFixture {
             (
                 "changed_files".to_owned(),
                 Value::Array(
-                    [&ok_tu, &clang_rej_tu, &verify_rej_tu]
+                    [&ok_tu, &clang_rej_tu, &verify_rej_tu, &indeterminate_tu]
                         .iter()
                         .map(|p| {
                             Value::Str(fs::canonicalize(p).unwrap().to_string_lossy().into_owned())
@@ -378,7 +380,7 @@ impl MigrateFixture {
                     make_unit("refused_tu.cpp", &refused_tu, "ok", false, &["stay_not_honoured"]),
                     make_unit("clang_rejected_tu.cpp", &clang_rej_tu, "ok", true, &[]),
                     make_unit("verify_rejected_tu.cpp", &verify_rej_tu, "ok", true, &[]),
-                    make_unit("unparsed_tu.cpp", &unparsed_tu, "diagnosed", false, &[]),
+                    make_unit("indeterminate_tu.cpp", &indeterminate_tu, "ok", true, &[]),
                 ]),
             ),
         ]);
@@ -417,10 +419,28 @@ impl MigrateFixture {
                 ("listed".to_owned(), Value::Int(0)),
             ]));
         }
-        let report_doc = Value::Object(vec![
-            ("verdict".to_owned(), Value::Str("not_verified".to_owned())),
-            ("not_verified".to_owned(), Value::Array(not_verified)),
-        ]);
+        not_verified.push(object(&[
+            ("observer", Value::Str(obs_ids["indeterminate_tu.cpp"].to_string())),
+            ("state", Value::Str("unverifiable".to_owned())),
+            ("message", Value::Str("incomplete verify evidence".to_owned())),
+            ("findings", Value::Int(0)),
+            ("indeterminate", Value::Int(0)),
+        ]));
+        let ids = [
+            "ok_tu.cpp",
+            "clang_rejected_tu.cpp",
+            "verify_rejected_tu.cpp",
+            "indeterminate_tu.cpp",
+        ]
+        .map(|name| obs_ids[name].to_string());
+        let report_doc = verify_report(
+            &ids.iter().map(String::as_str).collect::<Vec<_>>(),
+            4,
+            if planted_wrong { 2 } else { 1 },
+            "not_verified",
+            false,
+            not_verified,
+        );
         fs::write(stage.join("verify-report.json"), json::write_pretty(&report_doc).unwrap())
             .unwrap();
         write_toolchain_json(&stage, &clangxx);
@@ -450,6 +470,10 @@ case "$cmd" in
       echo "slip: migrate run: refused without SLIP_HARNESS=1 (N-D2)" >&2
       exit 3
     fi
+    if [ -f "$STAGE/migrate-input-error" ]; then
+      echo "slip: migrate run: fold: unlisted_declaring_file: outside.h" >&2
+      exit 2
+    fi
     store=""
     patch=""
     vfs=""
@@ -471,7 +495,9 @@ case "$cmd" in
     [ -n "$vfs" ] && cp "$STAGE/vfs.json" "$vfs"
     [ -n "$decl" ] && cp "$STAGE/declared.decl" "$decl"
     [ -n "$summary" ] && cp "$STAGE/summary.json" "$summary"
-    echo "migrate run: 2 round(s) (refusal_free), 3 changed file(s)"
+    if [ -f "$STAGE/migrate-exit" ]; then
+      exit "$(cat "$STAGE/migrate-exit")"
+    fi
     exit 0
     ;;
   parse)
@@ -488,14 +514,23 @@ case "$cmd" in
     exit 0
     ;;
   verify)
+    test "${{SLIP_HARNESS:-}}" = 1
     report=""
+    selected=""
     while [ $# -gt 0 ]; do
       case "$1" in
         --report) report="$2"; shift 2 ;;
+        --harness-selection) selected="$2"; shift 2 ;;
         *) shift ;;
       esac
     done
-    cp "$STAGE/verify-report.json" "$report"
+    cp "$selected" "$STAGE/verify-selection"
+    if [ -f "$STAGE/verify-report.json" ]; then
+      cp "$STAGE/verify-report.json" "$report"
+    fi
+    if [ -f "$STAGE/verify-exit" ]; then
+      exit "$(cat "$STAGE/verify-exit")"
+    fi
     exit 1
     ;;
   *)
@@ -519,7 +554,7 @@ esac
             refused_tu,
             clang_rej_tu,
             verify_rej_tu,
-            unparsed_tu,
+            indeterminate_tu,
         ];
         Self {
             _fx: fx,
@@ -770,45 +805,21 @@ fn corpus_migrate_fails_on_abnormal_clang_exit_or_crash_text() {
     let mut p = fs::metadata(&crashing_cc).unwrap().permissions();
     p.set_mode(0o755);
     fs::set_permissions(&crashing_cc, p).unwrap();
-    // Match reported toolchain identity so the test exercises the clang crash-text gate.
-    fx.set_reported_clangxx(&crashing_cc);
+    let env = compiler_env(&fx, &fake_bin, &crashing_cc);
+    let err = run_fixture(&fx, &env).unwrap_err();
+    assert!(matches!(err, Failure::Error(msg) if msg.contains("clang crashed")));
+}
 
+fn compiler_env(fx: &MigrateFixture, dir: &Path, compiler: &Path) -> Env {
+    fx.set_reported_clangxx(compiler);
     let mut env = fx.env();
-    let mut new_path = OsString::from(&fake_bin);
-    new_path.push(":");
-    if let Some(old) = env.path.as_ref() {
-        new_path.push(old);
+    let mut path = OsString::from(dir);
+    path.push(":");
+    if let Some(old) = &env.path {
+        path.push(old);
     }
-    env.path = Some(new_path);
-
-    let mut out = Vec::new();
-    let err = migrate::run(
-        &fx.repo,
-        &strs(&[
-            "mini",
-            "--from",
-            "legacy",
-            "--to",
-            "acme",
-            "--owned",
-            "src",
-            "--readonly",
-            "src/dep",
-            "--slip",
-            &fx.slip.display().to_string(),
-            "-j",
-            "1",
-        ]),
-        &env,
-        &mut out,
-    )
-    .unwrap_err();
-    match err {
-        Failure::Error(msg) => assert!(msg.contains("clang crashed"), "msg={msg}"),
-        other @ Failure::Usage(_) => {
-            panic!("expected Failure::Error for crashing clang, got {other:?}")
-        }
-    }
+    env.path = Some(path);
+    env
 }
 
 #[test]
@@ -1069,7 +1080,6 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
             edited: true,
             round0_status: "ok",
             refusal_reasons: &[],
-            indeterminate_causes: &[],
             clang: Some(&ok_c),
             verify: Some(&ok_v),
         })
@@ -1081,7 +1091,6 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
             edited: true,
             round0_status: "ok",
             refusal_reasons: &[],
-            indeterminate_causes: &[],
             clang: Some(&rej_c),
             verify: Some(&ok_v),
         })
@@ -1093,7 +1102,6 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
             edited: true,
             round0_status: "ok",
             refusal_reasons: &[],
-            indeterminate_causes: &[],
             clang: Some(&ok_c),
             verify: Some(&rej_v),
         })
@@ -1105,7 +1113,6 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
             edited: true,
             round0_status: "ok",
             refusal_reasons: &[],
-            indeterminate_causes: &[],
             clang: Some(&rej_c),
             verify: Some(&rej_v),
         })
@@ -1117,7 +1124,6 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
             edited: true,
             round0_status: "ok",
             refusal_reasons: &[],
-            indeterminate_causes: &[],
             clang: Some(&ok_c),
             verify: Some(&indet_v),
         })
@@ -1129,7 +1135,6 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
             edited: false,
             round0_status: "ok",
             refusal_reasons: &["stay_not_honoured".into()],
-            indeterminate_causes: &[],
             clang: None,
             verify: None,
         })
@@ -1141,7 +1146,6 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
             edited: false,
             round0_status: "ok",
             refusal_reasons: &[],
-            indeterminate_causes: &[],
             clang: None,
             verify: None,
         })
@@ -1153,13 +1157,28 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
             edited: false,
             round0_status: "diagnosed",
             refusal_reasons: &[],
-            indeterminate_causes: &[],
             clang: None,
             verify: None,
         })
         .0,
-        UnitOutcome::Indeterminate
+        UnitOutcome::Refused
     );
+
+    let gap = ["rq_unemitted".to_owned()];
+    for (clang, verify, expected) in [
+        (&rej_c, &ok_v, UnitOutcome::Wrong),
+        (&ok_c, &rej_v, UnitOutcome::Refused),
+        (&ok_c, &ok_v, UnitOutcome::Verified),
+    ] {
+        let evidence = UnitEvidence {
+            edited: true,
+            round0_status: "ok",
+            refusal_reasons: &gap,
+            clang: Some(clang),
+            verify: Some(verify),
+        };
+        assert_eq!(classify_unit(&evidence).0, expected);
+    }
 }
 
 #[test]
@@ -1171,6 +1190,11 @@ fn llvm_defaults_and_parse_args_validation() {
     let (corpus, opts) = parse_args(&strs(&["llvm", "--from", "llvm", "--to", "acme"])).unwrap();
     assert_eq!(corpus, "llvm");
     assert_eq!(opts.max_rounds, DEFAULT_MAX_ROUNDS);
+    assert_eq!(opts.only, ["llvm/lib/Support/"]);
+    let (_, explicit) =
+        parse_args(&strs(&["llvm", "--from", "llvm", "--to", "acme", "--only", "llvm/lib/IR/"]))
+            .unwrap();
+    assert_eq!(explicit.only, ["llvm/lib/IR/"]);
     let (owned, readonly, rebuilt) = resolve_ownership(&corpus, &layout, &opts).unwrap();
     assert_eq!(owned, vec![layout.dir.join(LLVM_DEFAULT_OWNED[0])]);
     assert!(readonly.is_empty());
@@ -1203,4 +1227,388 @@ fn history_parser_handles_blank_lines_and_rejects_corrupt_jsonl() {
         }
     );
     assert!(parse_history_jsonl("{not valid json").is_err());
+}
+
+fn run_fixture(fx: &MigrateFixture, env: &Env) -> Result<bool, Failure> {
+    let mut out = Vec::new();
+    let result = migrate::run(
+        &fx.repo,
+        &strs(&[
+            "mini",
+            "--from",
+            "legacy",
+            "--to",
+            "acme",
+            "--owned",
+            "src",
+            "--readonly",
+            "src/dep",
+            "--slip",
+            &fx.slip.display().to_string(),
+            "-j",
+            "1",
+        ]),
+        env,
+        &mut out,
+    );
+    eprintln!("{}", String::from_utf8_lossy(&out));
+    result
+}
+
+fn object(items: &[(&str, Value)]) -> Value {
+    Value::Object(items.iter().map(|(name, value)| ((*name).to_owned(), value.clone())).collect())
+}
+
+fn read_json(path: &Path) -> Value {
+    json::parse(&fs::read(path).unwrap()).unwrap()
+}
+
+fn write_json(path: &Path, value: &Value) {
+    fs::write(path, json::write_compact(value).unwrap()).unwrap();
+}
+
+fn edit_field<'a>(value: &'a mut Value, name: &str) -> &'a mut Value {
+    let Value::Object(fields) = value else { panic!("expected an object") };
+    if let Some(index) = fields.iter().position(|(key, _)| key == name) {
+        return &mut fields[index].1;
+    }
+    fields.push((name.to_owned(), Value::Null));
+    &mut fields.last_mut().unwrap().1
+}
+
+fn verify_report(
+    selection: &[&str],
+    selected: i64,
+    verified: i64,
+    verdict: &str,
+    run_wide_failure: bool,
+    failures: Vec<Value>,
+) -> Value {
+    let accepting = selection
+        .iter()
+        .filter(|id| {
+            !failures
+                .iter()
+                .any(|failure| get_field(failure, "observer").and_then(Value::as_str) == Some(**id))
+        })
+        .map(|id| Value::Str((*id).to_owned()))
+        .collect();
+    object(&[
+        ("verdict", Value::Str(verdict.to_owned())),
+        (
+            "selected_observers",
+            Value::Array(selection.iter().map(|s| Value::Str((*s).to_owned())).collect()),
+        ),
+        ("accepting_observers", Value::Array(accepting)),
+        ("run_wide_failure", Value::Bool(run_wide_failure)),
+        (
+            "observers",
+            object(&[
+                ("selected", Value::Int(i128::from(selected))),
+                ("verified", Value::Int(i128::from(verified))),
+                ("unchanged", Value::Int(0)),
+            ]),
+        ),
+        ("not_verified", Value::Array(failures)),
+    ])
+}
+
+fn summary_unit(observer: &str) -> migrate::SummaryUnit {
+    migrate::SummaryUnit {
+        observer: observer.to_owned(),
+        main_path: "a.cpp".to_owned(),
+        round0_status: "ok".to_owned(),
+        edited: true,
+        refusal_reasons: Vec::new(),
+        round_evidence: Value::Array(Vec::new()),
+        survey_digest_indeterminate: Value::Object(Vec::new()),
+    }
+}
+
+/// §6.6, WA-1 x1 and R1. Exact membership, positive states, and a
+/// consistent run verdict are all needed.
+#[test]
+fn verify_requires_positive_evidence_for_the_edited_set() {
+    let a = summary_unit("a");
+    let selected = [&a];
+    let good = verify_report(&["a"], 1, 1, "verified", false, vec![]);
+    assert_eq!(
+        migrate::parse_verify_verdicts(&good, &selected).unwrap().get("a"),
+        Some(&VerifyVerdict::Accepted)
+    );
+    let mut missing_verdict = good;
+    let Value::Object(fields) = &mut missing_verdict else { unreachable!() };
+    fields.retain(|(name, _)| name != "verdict");
+    let mut spelling_failure = verify_report(&["a"], 1, 1, "not_verified", true, vec![]);
+    *edit_field(&mut spelling_failure, "spellings") =
+        object(&[("failed", Value::Array(vec![Value::Str("unseen".into())]))]);
+    let reports = [
+        json::parse(b"{}").unwrap(),
+        missing_verdict,
+        verify_report(&["a"], 0, 1, "verified", false, vec![]),
+        verify_report(&["b"], 1, 1, "verified", false, vec![]),
+        verify_report(&["a", "a"], 1, 1, "verified", false, vec![]),
+        verify_report(&[], 0, 0, "not_verified", false, vec![]),
+        verify_report(&["a"], 1, 0, "verified", false, vec![]),
+        verify_report(&["a"], 1, 1, "not_verified", false, vec![]),
+        verify_report(&["a"], 1, 1, "incomplete", false, vec![]),
+        spelling_failure,
+    ];
+    for report in reports {
+        let verdicts = migrate::parse_verify_verdicts(&report, &selected).unwrap_or_default();
+        let evidence = UnitEvidence {
+            edited: true,
+            round0_status: "ok",
+            refusal_reasons: &[],
+            clang: Some(&ClangVerdict::Accepted),
+            verify: verdicts.get("a"),
+        };
+        assert_eq!(
+            classify_unit(&evidence),
+            (UnitOutcome::Indeterminate, Some("verify_report".to_owned())),
+            "accepted report {report:?}",
+        );
+    }
+}
+
+/// §6.6, WA-1 x2. Covers empty, malformed, and absent report files on exit 0.
+#[test]
+fn empty_verify_report_cannot_certify_or_create_a_wrong_unit() {
+    let fx = MigrateFixture::new(false);
+    fs::write(fx.stage.join("verify-exit"), "0").unwrap();
+    let report = fx.stage.join("verify-report.json");
+    for contents in [Some("{}"), Some("{"), None] {
+        if let Some(contents) = contents {
+            fs::write(&report, contents).unwrap();
+        } else {
+            fs::remove_file(&report).unwrap();
+        }
+        assert!(run_fixture(&fx, &fx.env()).unwrap());
+        let res = read_json(&result_path(&fx.repo, "mini", "legacy", "acme"));
+        let totals = get_field(&res, "totals").unwrap();
+        assert_eq!(get_u64(totals, "verified"), Some(0));
+        assert_eq!(get_u64(totals, "wrong"), Some(0));
+        assert_eq!(get_u64(totals, "indeterminate"), Some(4));
+        let Value::Array(units) = get_field(&res, "units").unwrap() else { unreachable!() };
+        assert_eq!(
+            units
+                .iter()
+                .filter(|unit| get_field(unit, "cause").and_then(Value::as_str)
+                    == Some("verify_report"))
+                .count(),
+            4
+        );
+        let selected = fs::read_to_string(fx.stage.join("verify-selection")).unwrap();
+        assert_eq!(selected.lines().count(), 4);
+    }
+}
+
+/// §6.6, WA-2 x3. A missing plan observer cannot shrink the denominator.
+#[test]
+fn migration_summary_must_cover_the_plan_selection() {
+    let fx = MigrateFixture::new(false);
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    let Value::Array(units) = edit_field(&mut summary, "units") else { unreachable!() };
+    units.pop();
+    write_json(&path, &summary);
+    assert!(
+        matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg)) if msg.contains("selected observers"))
+    );
+    let history = read_json(&history_path(&fx.repo, "mini"));
+    assert_eq!(get_field(&history, "status").and_then(Value::as_str), Some("error"));
+}
+
+/// §6.6, SF x5. Missing totals do not default to a zero count.
+#[test]
+fn migration_history_rejects_each_missing_total() {
+    let good = br#"{"totals":{"total":3,"wrong":0,"verified":3,"refused":0,"verify_rejected":0,"clang_rejected":0,"unchanged":0,"indeterminate":0}}"#;
+    let entry = json::parse(good).unwrap();
+    assert!(parse_history_jsonl(&json::write_compact(&entry).unwrap()).is_ok());
+    for missing in [
+        "total",
+        "wrong",
+        "verified",
+        "refused",
+        "verify_rejected",
+        "clang_rejected",
+        "unchanged",
+        "indeterminate",
+    ] {
+        let mut entry = entry.clone();
+        let Value::Object(totals) = edit_field(&mut entry, "totals") else { unreachable!() };
+        totals.retain(|(key, _)| key != missing);
+        let line = json::write_compact(&entry).unwrap();
+        assert!(parse_history_jsonl(&line).unwrap_err().contains(missing));
+    }
+}
+
+/// §6.6, MF-2 x6 and SF x7. Keep the selection and round evidence portable,
+/// and attribute a rejected image with a known gap to that gap.
+#[test]
+fn migration_records_relative_rounds_and_known_gaps() {
+    let fx = MigrateFixture::new(false);
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    let detail = Value::Str(format!("map stalled at {}/dep/keep.h", fx.layout.src.display()));
+    let Value::Array(rounds) = edit_field(&mut summary, "rounds") else { unreachable!() };
+    *edit_field(&mut rounds[0], "fold_error") = detail.clone();
+    let Value::Array(units) = edit_field(&mut summary, "units") else { unreachable!() };
+    let accepted = units
+        .iter_mut()
+        .find(|unit| {
+            get_field(unit, "main_path")
+                .and_then(Value::as_str)
+                .is_some_and(|path| path.ends_with("/ok_tu.cpp"))
+        })
+        .unwrap();
+    *edit_field(accepted, "survey_digest_indeterminate") =
+        object(&[("unaccounted", Value::Int(1)), ("unsupported", Value::Int(2))]);
+    let unit = units
+        .iter_mut()
+        .find(|unit| {
+            get_field(unit, "main_path")
+                .and_then(Value::as_str)
+                .is_some_and(|path| path.ends_with("/clang_rejected_tu.cpp"))
+        })
+        .unwrap();
+    *edit_field(unit, "refusal_reasons") = Value::Array(vec![Value::Str("rq_unemitted".into())]);
+    *edit_field(unit, "round_evidence") = Value::Array(vec![object(&[
+        ("round", Value::Int(2)),
+        ("rq_dropped", object(&[("reroot", Value::Int(1))])),
+        ("map_failure", detail),
+        ("h_violation", Value::Int(0)),
+    ])]);
+    write_json(&path, &summary);
+    assert!(run_fixture(&fx, &fx.env()).unwrap());
+    let path = result_path(&fx.repo, "mini", "legacy", "acme");
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(!text.contains(fx.corpus_root.to_str().unwrap()), "{text}");
+    assert!(text.contains("map stalled at dep/keep.h"));
+    assert!(text.contains("unsupported"));
+    assert!(text.contains("reroot"));
+    let res = read_json(&path);
+    let totals = get_field(&res, "totals").unwrap();
+    assert_eq!(get_u64(totals, "verified"), Some(1));
+    assert_eq!(get_u64(totals, "verify_rejected"), Some(1));
+    assert_eq!(get_u64(totals, "refused"), Some(2));
+    assert_eq!(get_u64(totals, "clang_rejected"), Some(0));
+    let history = history_path(&fx.repo, "mini");
+    assert!(history.starts_with(fx.repo.join("bench/history")));
+    let point = read_json(&history);
+    for field in ["selection", "slip_digest", "stop_reason", "status"] {
+        assert_eq!(get_field(&point, field).unwrap(), get_field(&res, field).unwrap());
+    }
+}
+
+/// §6.6, MF-2 x8. `O_APPEND` with a single locked record write preserves
+/// every line under concurrent writers.
+#[test]
+fn concurrent_migration_history_appends_preserve_each_record() {
+    let fixture = Fixture::empty("concurrent-history");
+    let path = history_path(&fixture.root, "mini");
+    let pad = Value::Str("x".repeat(2000));
+    std::thread::scope(|pool| {
+        for writer in 0..16 {
+            let (path, pad) = (&path, &pad);
+            pool.spawn(move || {
+                for sequence in 0..300 {
+                    let row = object(&[
+                        ("writer", Value::Int(writer)),
+                        ("sequence", Value::Int(sequence)),
+                        ("pad", pad.clone()),
+                    ]);
+                    migrate::append_history_line(path, &row).unwrap();
+                }
+            });
+        }
+    });
+    let text = fs::read_to_string(path).unwrap();
+    let rows: std::collections::BTreeSet<_> = text
+        .lines()
+        .map(|line| {
+            let row = json::parse(line.as_bytes()).unwrap();
+            (get_u64(&row, "writer").unwrap(), get_u64(&row, "sequence").unwrap())
+        })
+        .collect();
+    assert_eq!(rows.len(), 16 * 300);
+    assert_eq!(text.lines().count(), rows.len());
+}
+
+/// §6.6, SF R2. A crash, signal, or unexpected status fails the oracle
+/// before the fixture can count the image as accepted.
+#[test]
+fn abnormal_clang_status_cannot_accept_an_image() {
+    let fx = MigrateFixture::new(false);
+    let dir = fx.repo.join("fake-bin");
+    fs::create_dir_all(&dir).unwrap();
+    for (name, script, expected) in [
+        ("exit", "#!/bin/sh\nexit 7\n", "abnormal exit 7"),
+        ("signal", "#!/bin/sh\nkill -TERM $$\n", "killed by signal"),
+    ] {
+        let case = dir.join(name);
+        fs::create_dir(&case).unwrap();
+        let compiler = case.join(&fx.clangxx_name);
+        fs::write(&compiler, script).unwrap();
+        fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).unwrap();
+        let env = compiler_env(&fx, &case, &compiler);
+        assert!(
+            matches!(run_fixture(&fx, &env), Err(Failure::Error(msg)) if msg.contains(expected))
+        );
+    }
+    let text = fs::read_to_string(history_path(&fx.repo, "mini")).unwrap();
+    assert_eq!(text.lines().count(), 2);
+    assert!(parse_history_jsonl(&text).unwrap().is_empty());
+}
+
+/// §6.6, MF-3. Touch enough pages in a direct child to distinguish its
+/// sampled peak from the test runner's resident size.
+#[test]
+fn measured_migration_child_reports_its_allocation() {
+    const CHILD: &str = "SLIP_MIGRATE_RSS_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let pages = vec![42u8; 64 * 1024 * 1024];
+        std::hint::black_box(&pages);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        return;
+    }
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.env(CHILD, "1").args(["--exact", "measured_migration_child_reports_its_allocation"]);
+    let result =
+        xtask::transform::run::run_measured(child, Some(std::time::Duration::from_secs(10)))
+            .unwrap();
+    assert!(result.status.success());
+    assert!(result.peak_rss >= 64 * 1024 * 1024, "sampled peak: {}", result.peak_rss);
+}
+
+/// §6.6 and OWN-G2. An unlisted declaring file is exit 2 with no history;
+/// other fold failures retain their denominator and a path-free cause.
+#[test]
+fn fold_errors_record_blocked_observers_except_unlisted_files() {
+    let fx = MigrateFixture::new(false);
+    fs::write(fx.stage.join("migrate-input-error"), "").unwrap();
+    assert!(
+        matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg)) if msg.contains("unlisted_declaring_file"))
+    );
+    let history = history_path(&fx.repo, "mini");
+    assert!(!history.exists());
+    fs::remove_file(fx.stage.join("migrate-input-error")).unwrap();
+
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    *edit_field(&mut summary, "stop_reason") = Value::Str("fold_error".into());
+    *edit_field(&mut summary, "overlay") = Value::Null;
+    let Value::Array(units) = edit_field(&mut summary, "units") else { unreachable!() };
+    for unit in units {
+        *edit_field(unit, "edited") = Value::Bool(false);
+        *edit_field(unit, "refusal_reasons") =
+            Value::Array(vec![Value::Str("to_not_namespace".into())]);
+    }
+    write_json(&path, &summary);
+    fs::write(fx.stage.join("migrate-exit"), "1").unwrap();
+    assert!(!run_fixture(&fx, &fx.env()).unwrap());
+    let point = read_json(&history);
+    assert_eq!(get_field(&point, "stop_reason").and_then(Value::as_str), Some("fold_error"));
+    assert_eq!(get_field(&point, "status").and_then(Value::as_str), Some("error"));
+    assert_eq!(get_u64(&point, "blocked_by_fold"), Some(6));
 }

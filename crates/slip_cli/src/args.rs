@@ -23,7 +23,7 @@ usage: slip plan  --db [<name>=]<compile_commands.json>...  [--store <dir>] [-j 
                   [--estimate-base <size>] [--estimate-per-byte <n>]
                   [--worker-jobs <n>] [--worker-stack <size>]
        slip verify --plan <id or file> [--round <n>] [--declared <file>]
-                  [--root <dir>]... [--post <dir>]... [--findings <n>] [--locate <n>] [--report <file>]
+                  [[--root <dir>]... [--post <dir>]... | --overlay <id>] [--findings <n>] [--locate <n>] [--report <file>]
                   [--strict-names] [--strict-strings] [--store <dir>] [-j <n>] [--only <substring>]... [--limit <n>]
                   [--memory <size>] [--observer-memory <size>] [--observer-timeout <seconds>]
                   [--estimate-base <size>] [--estimate-per-byte <n>]
@@ -31,7 +31,7 @@ usage: slip plan  --db [<name>=]<compile_commands.json>...  [--store <dir>] [-j 
        slip declare --plan <id or file> --from <file> --out <file>
                   [--owned <path>]... [--readonly <path>]... [--rebuilt <path>]...
                   [--existing-list <file>] [--members-only] [-j <n>]
-                  [--root <dir>]... [--post <dir>]... [--store <dir>] [--only <substring>]... [--limit <n>]
+                  [[--root <dir>]... [--post <dir>]... | --overlay <id>] [--store <dir>] [--only <substring>]... [--limit <n>]
        slip units --plan <id or file> [--post-image] [--key-fields | --fields] [--root <dir>]... [--post <dir>]...
                   [--store <dir>] [--only <substring>]... [--limit <n>] [--match <substring>]...
                   [--name <target>]...
@@ -227,6 +227,8 @@ pub struct VerifyArgs {
     /// `--strict-strings`: stringised-argument notes are findings of kind
     /// `strings_changed` (`spec/verify.md` §7.1, WP-188).
     pub strict_strings: bool,
+    /// Harness-only file containing one selected observer id per line.
+    pub harness_selection: Option<PathBuf>,
     pub run: RunArgs,
 }
 
@@ -954,6 +956,7 @@ fn parse_verify(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--locate",
         "--report",
         "--strict-names",
+        "--harness-selection",
         "--strict-strings",
     ];
     let values = options_only(args, &with_run_options(&own), &["--only", "--root", "--post"])?;
@@ -961,6 +964,14 @@ fn parse_verify(args: &[OsString]) -> Result<Invocation, UsageError> {
     let overlay = values.digest_opt("--overlay")?;
     if overlay.is_some() && !image.roots.is_empty() {
         return usage("`--overlay` cannot be given with `--root` or `--post`");
+    }
+    let harness_selection = values.one("--harness-selection").map(PathBuf::from);
+    let run = values.run()?;
+    if harness_selection.is_some() {
+        slip_refactor::relocate::harness::require_harness_gate().map_err(UsageError)?;
+        if !run.only.is_empty() || run.limit.is_some() {
+            return usage("`--harness-selection` cannot be given with `--only` or `--limit`");
+        }
     }
     Ok(Invocation::Verify(VerifyArgs {
         plan: values.plan("verify")?,
@@ -973,7 +984,8 @@ fn parse_verify(args: &[OsString]) -> Result<Invocation, UsageError> {
         report: values.one("--report").map(PathBuf::from),
         strict_names: values.one("--strict-names").is_some(),
         strict_strings: values.one("--strict-strings").is_some(),
-        run: values.run()?,
+        harness_selection,
+        run,
     }))
 }
 

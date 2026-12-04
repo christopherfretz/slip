@@ -1,5 +1,5 @@
 //! `cargo xtask corpus migrate-plot <corpus>` (`spec/harness.md` §6.6,
-//! `docs/wp/WP-272.md` Scope 3): renders `bench/results/<corpus>.migrate.history.jsonl`
+//! `docs/wp/WP-272.md` Scope 3): renders `bench/history/<corpus>.migrate.history.jsonl`
 //! as a hand-written self-contained SVG (zero third-party plotting crates) to
 //! `bench/results/<corpus>.migrate.history.svg` and prints a plain-text table on stdout.
 
@@ -73,16 +73,26 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
         let rounds = get_u64(&val, "rounds").unwrap_or(0);
         let totals_v = get_field(&val, "totals")
             .ok_or_else(|| format!("history line {}: missing `totals`", idx + 1))?;
-        let totals = OutcomeTotals {
-            total: get_u64(totals_v, "total").unwrap_or(0),
-            wrong: get_u64(totals_v, "wrong").unwrap_or(0),
-            verified: get_u64(totals_v, "verified").unwrap_or(0),
-            refused: get_u64(totals_v, "refused").unwrap_or(0),
-            verify_rejected: get_u64(totals_v, "verify_rejected").unwrap_or(0),
-            clang_rejected: get_u64(totals_v, "clang_rejected").unwrap_or(0),
-            unchanged: get_u64(totals_v, "unchanged").unwrap_or(0),
-            indeterminate: get_u64(totals_v, "indeterminate").unwrap_or(0),
+        let required = |key| {
+            get_u64(totals_v, key).ok_or_else(|| {
+                format!("history line {}: missing or invalid `totals.{key}`", idx + 1)
+            })
         };
+        let totals = OutcomeTotals {
+            total: required("total")?,
+            wrong: required("wrong")?,
+            verified: required("verified")?,
+            refused: required("refused")?,
+            verify_rejected: required("verify_rejected")?,
+            clang_rejected: required("clang_rejected")?,
+            unchanged: required("unchanged")?,
+            indeterminate: required("indeterminate")?,
+        };
+        // A run that failed before any unit could be judged has no plotted
+        // denominator. Fold failures and wrong images carry measured totals.
+        if get_str(&val, "status") == Some("error") && totals.total == 0 {
+            continue;
+        }
         let wall_ns = get_u64(&val, "wall_ns").unwrap_or(0);
         let peak_rss = get_u64(&val, "peak_rss").unwrap_or(0);
         points.push(HistoryPoint {

@@ -42,7 +42,7 @@ use slip_reduce::fold::{
 use slip_refactor::relocate::harness::{
     collect_refusal_pins, count_edit_set_refusals, require_harness_gate,
 };
-use slip_refactor::relocate::requalify::ContestTally;
+use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 
 use crate::args::{MigrateRunArgs, PlanSource};
 use crate::commands::{self, Failure, Result};
@@ -86,6 +86,7 @@ struct RoundSummary {
     edit_set_state: Option<String>,
     edit_set_id: Option<String>,
     basis_id: Option<String>,
+    basis_verified: bool,
     stay_set_size: u64,
     pins_added: u64,
     block_refusals: BTreeMap<String, u64>,
@@ -96,6 +97,7 @@ struct RoundSummary {
     stay_not_honoured: u64,
     wraps: u64,
     fold_error: Option<String>,
+    blocked_by_fold: u64,
     wall_ns: u64,
     peak_rss: u64,
 }
@@ -109,7 +111,35 @@ struct UnitTrack {
     inputs: BTreeSet<Vec<u8>>,
     refusal_reasons: BTreeSet<String>,
     proposed_edits_last_round: bool,
-    indeterminate_causes: BTreeSet<String>,
+    survey_indeterminate: BTreeMap<String, u64>,
+    rounds: Vec<UnitRound>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct UnitRound {
+    round: u64,
+    refusal_reasons: BTreeSet<String>,
+    map_failure: Option<String>,
+    rq_emitted: BTreeMap<String, u64>,
+    rq_dropped: BTreeMap<String, u64>,
+    digest_indeterminate: BTreeMap<String, u64>,
+    h_violation: u64,
+}
+
+impl UnitTrack {
+    fn refuse(&mut self, reason: String) {
+        self.refusal_reasons.insert(reason.clone());
+        if let Some(round) = self.rounds.last_mut() {
+            round.refusal_reasons.insert(reason);
+        }
+    }
+
+    fn map_failed(&mut self, cause: &str, message: String) {
+        self.refuse(cause.to_owned());
+        if let Some(round) = self.rounds.last_mut() {
+            round.map_failure = Some(message);
+        }
+    }
 }
 
 /// Entry point for hidden harness-only `slip migrate run`.
@@ -175,9 +205,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     // ----- Phase 1: round-0 survey -------------------------------------------
     let survey_start = Instant::now();
-    let expected = round0_shards(&store, &key, &selected, &a.run, err)?;
+    let (expected, survey_peak_rss) = round0_shards(&store, &key, &selected, &a.run, err)?;
     let survey_shards = KeyedShards::new(&store, plan_id, &plan, &sel_indices, expected);
-    let survey_metrics = PhaseMetrics { wall_ns: elapsed_ns(survey_start), peak_rss: self_hwm() };
+    let survey_metrics =
+        PhaseMetrics { wall_ns: elapsed_ns(survey_start), peak_rss: survey_peak_rss };
 
     // Initialise per-observer tracking from round-0 shards.
     let mut tracks: Vec<UnitTrack> = Vec::with_capacity(selected.len());
@@ -189,7 +220,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             inputs: BTreeSet::new(),
             refusal_reasons: BTreeSet::new(),
             proposed_edits_last_round: false,
-            indeterminate_causes: BTreeSet::new(),
+            survey_indeterminate: BTreeMap::new(),
+            rounds: Vec::new(),
         };
         track.inputs.insert(obs.main.path.clone());
         if let Ok(Some(bytes)) = slip_reduce::Shards::open(&survey_shards, pos)
@@ -201,7 +233,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     track.inputs.insert(f.path.clone());
                 }
             }
-            record_indeterminate_counters(&shard, &mut track.indeterminate_causes);
+            record_indeterminate_counters(&shard, &mut track.survey_indeterminate);
         }
         tracks.push(track);
     }
@@ -241,7 +273,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     // ----- Phase 2: multi-round fold -> plan -> reduce -> pin loop -----------
     let plan_start = Instant::now();
-    let mut plan_peak_rss = self_hwm();
+    let mut plan_peak_rss = 0;
     let mut pins: BTreeSet<Digest> = BTreeSet::new();
     let mut rounds: Vec<RoundSummary> = Vec::new();
     let mut final_stop_reason = "no_rounds".to_owned();
@@ -254,6 +286,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     for round in 1..=a.max_rounds {
         let round_start = Instant::now();
+        for track in &mut tracks {
+            track.rounds.push(UnitRound { round, ..UnitRound::default() });
+        }
         let mut fold_opts =
             FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Unwired, Derived::Unwired);
         fold_opts.unlisted_readonly = a.unlisted_readonly;
@@ -262,8 +297,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         let fold_out = match fold(&survey_shards, &blob_store, &file_source, &mut fold_opts) {
             Ok(fo) => fo,
+            Err(e @ slip_reduce::fold::FoldError::UnlistedDeclaringFiles { .. }) => {
+                let _ = writeln!(err, "slip: migrate run: {e}");
+                return Ok(status::USAGE);
+            }
             Err(e) => {
-                let reason = format!("fold_error:{e}");
+                let reason = fold_kind(&e).to_owned();
+                let _ = writeln!(err, "slip: migrate run: {e}");
                 let rs = RoundSummary {
                     round,
                     stop_reason: "fold_error".to_owned(),
@@ -274,27 +314,28 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     edit_set_state: None,
                     edit_set_id: None,
                     basis_id: None,
+                    basis_verified: false,
                     stay_set_size: 0,
                     pins_added: 0,
-                    block_refusals: BTreeMap::from([(reason.clone(), 1)]),
+                    block_refusals: BTreeMap::from([(reason.clone(), tracks.len() as u64)]),
                     requalify_refusals: BTreeMap::new(),
                     contested: BTreeMap::new(),
                     indeterminate: BTreeMap::new(),
                     h_violation: 0,
                     stay_not_honoured: 0,
                     wraps: 0,
-                    fold_error: Some(e.to_string()),
+                    fold_error: Some(reason.clone()),
+                    blocked_by_fold: tracks.len() as u64,
                     wall_ns: elapsed_ns(round_start),
-                    peak_rss: self_hwm(),
+                    peak_rss: 0,
                 };
                 for t in &mut tracks {
-                    if t.round0_status == Status::Ok {
-                        t.refusal_reasons.insert(reason.clone());
-                    }
+                    t.refuse(reason.clone());
                 }
                 write_round_record(a.rounds_dir.as_deref(), &rs)?;
                 rounds.push(rs);
                 "fold_error".clone_into(&mut final_stop_reason);
+                final_edit_set = None;
                 break;
             }
         };
@@ -341,15 +382,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
         };
 
-        let worker_peak = map_summary
-            .run
-            .jobs
-            .iter()
-            .map(|j| j.peak_rss)
-            .max()
-            .unwrap_or(0)
-            .max(map_summary.run.run.peak_rss_sum);
-        let round_peak = worker_peak.max(self_hwm());
+        let worker_peak = map_summary.run.jobs.iter().map(|j| j.peak_rss).max().unwrap_or(0);
+        let round_peak = worker_peak;
         plan_peak_rss = plan_peak_rss.max(round_peak);
 
         // Collect per-observer shards, requalify counters, indeterminate causes, and ContestTally.
@@ -362,17 +396,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         for (obs, track) in selected.iter().zip(tracks.iter_mut()) {
             track.proposed_edits_last_round = false;
-            let sites_file = sites_dir.join(format!("{}.sites", obs.id));
-            if let Ok(raw) = fs::read(&sites_file)
-                && let Ok(sites) = crate::worker::decode_site_proposals(&raw)
-            {
-                tally.add(&sites);
-            }
             let shard_bytes = store
                 .read_shard(&plan_id, Phase::Map, round, &obs.id)
                 .map_err(|e| commands::store_failure(store.root(), &e))?;
             let Some(bytes) = shard_bytes else {
                 unparsed += 1;
+                track.map_failed("map_missing", "missing map shard".to_owned());
                 continue;
             };
             let shard = Shard::from_bytes(&bytes).map_err(|e| {
@@ -380,8 +409,28 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             })?;
             if shard.outcome.status == Status::Ok {
                 planned += 1;
+                let sites_file = sites_dir.join(format!("{}.sites", obs.id));
+                let raw = fs::read(&sites_file)
+                    .map_err(|e| Failure::Input(format!("{}: {e}", sites_file.display())))?;
+                let sites = crate::worker::decode_site_proposals(&raw).map_err(Failure::Input)?;
+                tally.add(&sites);
+                if let Some(evidence) = track.rounds.last_mut() {
+                    record_proposals(&sites, shard.edits.as_ref(), evidence);
+                    let dropped = evidence.rq_dropped.values().sum::<u64>();
+                    if dropped != 0 {
+                        *requalify_refusals.entry("rq_unemitted".to_owned()).or_insert(0) +=
+                            dropped;
+                        track.refuse("rq_unemitted".to_owned());
+                    }
+                }
             } else {
                 unparsed += 1;
+                let cause = if shard.outcome.message.contains("unplanned_refusal:") {
+                    "unplanned_refusal"
+                } else {
+                    "map_failed"
+                };
+                track.map_failed(cause, shard.outcome.message.clone());
             }
             if let Some(inputs) = &shard.inputs {
                 for f in inputs {
@@ -391,10 +440,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             for c in &shard.counters {
                 if c.name == "m4.rq.h_violation" {
                     h_violation += c.value;
+                    if let Some(evidence) = track.rounds.last_mut() {
+                        evidence.h_violation = c.value;
+                    }
                 } else if let Some(cause) = c.name.strip_prefix("digest.indeterminate.") {
                     if c.value > 0 {
                         *indeterminate.entry(cause.to_owned()).or_insert(0) += c.value;
-                        track.indeterminate_causes.insert(cause.to_owned());
+                        if let Some(evidence) = track.rounds.last_mut() {
+                            evidence.digest_indeterminate.insert(cause.to_owned(), c.value);
+                        }
                     }
                 } else if (c.name == "m4.rq.p0_split" || c.name == "m4.rq.p0_view_split")
                     && c.value > 0
@@ -409,7 +463,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                             track.proposed_edits_last_round = true;
                         }
                         Stance::Refuse => {
-                            track.refusal_reasons.insert(claim.reason.name().to_owned());
+                            track.refuse(claim.reason.name().to_owned());
                         }
                         Stance::Keep | Stance::Unresolved => {}
                     }
@@ -479,7 +533,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let refusal_pins = collect_refusal_pins(&edit_set);
         let mut pins_added = 0u64;
         let stop_reason = if !refusal_pins.has_blocking_refusal {
-            "refusal_free".to_owned()
+            if unparsed > 0 {
+                "map_incomplete"
+            } else if counts.requalify_refusals.contains_key("rq_unemitted") {
+                "rq_unemitted"
+            } else {
+                "refusal_free"
+            }
+            .to_owned()
         } else if refusal_pins.has_pin_none {
             "pin_none".to_owned()
         } else {
@@ -504,6 +565,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             edit_set_state: Some(edit_set.state.name().to_owned()),
             edit_set_id: Some(edit_set_id.to_string()),
             basis_id: Some(basis_id.to_string()),
+            basis_verified: unparsed == 0,
             stay_set_size: fold_out.stay_set.entries.len() as u64,
             pins_added,
             block_refusals: counts.block_refusals,
@@ -514,6 +576,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             stay_not_honoured: counts.stay_not_honoured,
             wraps: counts.wraps,
             fold_error: None,
+            blocked_by_fold: 0,
             wall_ns: elapsed_ns(round_start),
             peak_rss: round_peak,
         };
@@ -589,7 +652,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let fallback_cause = first_edit_set_refusal_name(edit_set);
             for t in &mut tracks {
                 if t.proposed_edits_last_round && t.refusal_reasons.is_empty() {
-                    t.refusal_reasons.insert(format!("edit_set_refused:{fallback_cause}"));
+                    t.refuse(format!("edit_set_refused:{fallback_cause}"));
                 }
             }
         }
@@ -631,7 +694,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         rounds.len(),
         changed_files.len()
     );
-    Ok(status::OK)
+    Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
 }
 
 /// Runs one round >= 1 map pool under `basis_id` and `transform_id`.
@@ -743,7 +806,7 @@ fn attribute_edit_set_refusals(edit_set: &EditSet, tracks: &mut [UnitTrack]) {
         {
             for t in tracks.iter_mut() {
                 if t.inputs.contains(&file_ref.path) {
-                    t.refusal_reasons.insert(label.clone());
+                    t.refuse(label.clone());
                 }
             }
         }
@@ -760,7 +823,7 @@ fn attribute_edit_set_refusals(edit_set: &EditSet, tracks: &mut [UnitTrack]) {
         if let Some(file_ref) = edit_set.files.get(r.file as usize) {
             for t in tracks.iter_mut() {
                 if t.inputs.contains(&file_ref.path) {
-                    t.refusal_reasons.insert(label.clone());
+                    t.refuse(label.clone());
                 }
             }
         }
@@ -789,12 +852,73 @@ fn first_edit_set_refusal_name(edit_set: &EditSet) -> String {
     "refused".to_owned()
 }
 
-fn record_indeterminate_counters(shard: &Shard, out: &mut BTreeSet<String>) {
+fn record_indeterminate_counters(shard: &Shard, out: &mut BTreeMap<String, u64>) {
     for c in &shard.counters {
         if let Some(cause) = c.name.strip_prefix("digest.indeterminate.")
             && c.value > 0
         {
-            out.insert(cause.to_owned());
+            out.insert(cause.to_owned(), c.value);
+        }
+    }
+}
+
+/// The report only needs a stable, path-free kind. Keep the detailed
+/// diagnostic on stderr.
+fn fold_kind(error: &slip_reduce::fold::FoldError) -> &'static str {
+    use slip_reduce::fold::FoldError;
+    match error {
+        FoldError::InvalidOptions(_) => "invalid_options",
+        FoldError::ObserverErrors { .. } => "observer_errors",
+        FoldError::MissingObserver { .. } => "missing_observer",
+        FoldError::BadShard { .. } => "bad_shard",
+        FoldError::RuleMismatch { .. } => "rule_mismatch",
+        FoldError::BadBlob { .. } => "bad_blob",
+        FoldError::BlobWithoutDesignators { .. } => "blob_without_designators",
+        FoldError::PolicyNamesNothing { .. } => "policy_names_nothing",
+        FoldError::PolicyAmbiguous { .. } => "policy_ambiguous",
+        FoldError::RuleError { .. } => "rule_error",
+        FoldError::FixedPointLimit { .. } => "fixed_point_limit",
+        FoldError::UnitUnknown { .. } | FoldError::MoverUnknown { .. } => "unit_unknown",
+        FoldError::FileRead { .. } => "file_read",
+        FoldError::FriendFirstDeclaration { .. } => "friend_first_declaration",
+        FoldError::AdlHold { .. } => "adl_hold",
+        FoldError::ToNotNamespace { .. } => "to_not_namespace",
+        FoldError::ToIsMacro { .. } => "to_is_macro",
+        FoldError::ToTail { .. } => "to_tail",
+        FoldError::MissingReading { .. } => "missing_reading",
+        FoldError::UnlistedDeclaringFiles { .. } => "unlisted_declaring_file",
+        FoldError::ContentKeySplit { .. } => "content_key_split",
+    }
+}
+
+fn record_proposals(
+    sites: &[SiteProposal],
+    edits: Option<&slip_model::edits::Edits>,
+    round: &mut UnitRound,
+) {
+    let replacements: BTreeSet<_> = edits
+        .into_iter()
+        .flat_map(|edits| {
+            edits.claims.iter().filter_map(|claim| {
+                let file = edits.files.get(claim.file as usize)?;
+                (claim.stance == Stance::Replace).then_some((
+                    file.path.as_slice(),
+                    claim.lo,
+                    claim.hi,
+                ))
+            })
+        })
+        .collect();
+    for site in sites {
+        let kind = site.proposal.split_whitespace().next().unwrap_or("");
+        if kind == "reroot" || kind.starts_with("spell_") {
+            let target = (site.path.as_slice(), u64::from(site.lo), u64::from(site.hi));
+            let counts = if replacements.contains(&target) {
+                &mut round.rq_emitted
+            } else {
+                &mut round.rq_dropped
+            };
+            *counts.entry(kind.to_owned()).or_insert(0) += 1;
         }
     }
 }
@@ -863,6 +987,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("edit_set_state", opt_str(rs.edit_set_state.as_deref())),
         ("edit_set_id", opt_str(rs.edit_set_id.as_deref())),
         ("basis_id", opt_str(rs.basis_id.as_deref())),
+        ("basis_verified", Value::Bool(rs.basis_verified)),
         ("stay_set_size", json_u64(rs.stay_set_size)),
         ("pins_added", json_u64(rs.pins_added)),
         ("block_refusals", map_to_json(&rs.block_refusals)),
@@ -873,6 +998,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("stay_not_honoured", json_u64(rs.stay_not_honoured)),
         ("wraps", json_u64(rs.wraps)),
         ("fold_error", opt_str(rs.fold_error.as_deref())),
+        ("blocked_by_fold", json_u64(rs.blocked_by_fold)),
         ("wall_ns", json_u64(rs.wall_ns)),
         ("peak_rss", json_u64(rs.peak_rss)),
     ])
@@ -909,9 +1035,17 @@ fn render_summary_json(
                     Value::Array(t.refusal_reasons.iter().cloned().map(Value::Str).collect()),
                 ),
                 (
-                    "indeterminate_causes",
-                    Value::Array(t.indeterminate_causes.iter().cloned().map(Value::Str).collect()),
+                    "final_refusal_reasons",
+                    Value::Array(
+                        t.rounds
+                            .last()
+                            .iter()
+                            .flat_map(|round| round.refusal_reasons.iter().cloned().map(Value::Str))
+                            .collect(),
+                    ),
                 ),
+                ("survey_digest_indeterminate", map_to_json(&t.survey_indeterminate)),
+                ("round_evidence", Value::Array(t.rounds.iter().map(unit_round_json).collect())),
             ])
         })
         .collect();
@@ -941,6 +1075,21 @@ fn render_summary_json(
         ),
         ("rounds", Value::Array(rounds.iter().map(round_to_json).collect())),
         ("units", Value::Array(units_json)),
+    ])
+}
+
+fn unit_round_json(round: &UnitRound) -> Value {
+    json_obj(vec![
+        ("round", json_u64(round.round)),
+        (
+            "refusal_reasons",
+            Value::Array(round.refusal_reasons.iter().cloned().map(Value::Str).collect()),
+        ),
+        ("map_failure", opt_str(round.map_failure.as_deref())),
+        ("rq_emitted", map_to_json(&round.rq_emitted)),
+        ("rq_dropped", map_to_json(&round.rq_dropped)),
+        ("digest_indeterminate", map_to_json(&round.digest_indeterminate)),
+        ("h_violation", json_u64(round.h_violation)),
     ])
 }
 
