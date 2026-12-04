@@ -7,7 +7,9 @@
 //! - **D and N** (RQ-5: the only classes ever edited): `keep` for `Keep` and
 //!   `None`; `replace` over the whole written name (R12) for `Reroot` and
 //!   `Spell`, in structured pieces ([`super::spell`]: RQ-6); `refuse` for
-//!   `Unseen`, `Split`, `ViewSplit`, and a spelling Kiln's records do not admit.
+//!   `Unseen`, `Split`, `ViewSplit`, and a spelling Kiln's records do not admit
+//!   (a spelling R4 finds unneeded, past an inline component with neither the
+//!   view nor the holder moving, is a `keep`).
 //! - **X** (195-Ka §4): a name P0 would edit is refused `macro_body`, `rebuilt`
 //!   or `crossing` at the outermost invocation (`m4.rq.x_refused_p0`); a name
 //!   in a read-only file is the fold's (`h_ro`).
@@ -196,9 +198,20 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             _ => (Side::S, ast.tu),
                         };
                         let qualifiers = qualifier_sets(&classifier, ast, row.id);
-                        let ask = Ask { unit, rule, sites: &sites, anchor: row.id, site, qualifiers };
+                        let holder_moves = r.enclosing.is_some_and(|h| world.side(h) == Side::M);
+                        let ask = Ask {
+                            unit,
+                            rule,
+                            sites: &sites,
+                            anchor: row.id,
+                            site,
+                            qualifiers,
+                            holder_moves,
+                        };
                         match spell::spell(&ask, keys, rung, side, view) {
-                            Ok(s) => {
+                            // R4: the name as written already names the view.
+                            Ok(None) => Stance::Keep,
+                            Ok(Some(s)) => {
                                 Stance::Replace { pieces: s.pieces, rung: s.rung, unkeyed: s.unkeyed }
                             }
                             Err(reason) => Stance::Refuse {

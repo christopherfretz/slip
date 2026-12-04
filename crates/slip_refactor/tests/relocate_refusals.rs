@@ -5867,9 +5867,12 @@ fn carried_to_wp_194_l7_d3_a_mixed_primary_moves_away_from_its_pinned_macro_spec
     let files = [("p.h", L7_P_MIXED), ("m.h", L7_M), ("a.cpp", a)];
     let lp = pin_loop("l7-d3", &rule(), "", &files, None);
     let pin = "legacy::yaml::SequenceElementTraits<int>";
+    // WP-249: the macro-written specialisation's name refuses at the invocation
+    // too, pinning (§11.9 (3)) every mover declaring the name it looks up: the
+    // primary as well as the specialisation.
     let r1 = BTreeSet::from([
-        format!("refuse(include_split) a.cpp:2:1 pin {pin}"),
-        format!("refuse(macro_body) a.cpp:2:1 pin {pin}"),
+        format!("refuse(include_split) a.cpp:2:1 pin {pin}, legacy::yaml::SequenceElementTraits"),
+        format!("refuse(macro_body) a.cpp:2:1 pin {pin}, legacy::yaml::SequenceElementTraits"),
     ]);
     let r2 =
         BTreeSet::from(["refuse(stay_not_honoured) p.h:2:1 pin legacy::yaml::Hex8".to_owned()]);
@@ -5879,7 +5882,10 @@ fn carried_to_wp_194_l7_d3_a_mixed_primary_moves_away_from_its_pinned_macro_spec
         "{:?}",
         lp.refusals
     );
-    assert_eq!(lp.policy, format!("stay {pin}\nstay legacy::yaml::Hex8\n"));
+    assert_eq!(
+        lp.policy,
+        format!("stay legacy::yaml::SequenceElementTraits\nstay {pin}\nstay legacy::yaml::Hex8\n")
+    );
     assert_eq!(post(&lp, "p.h"), L7_P_MIXED);
     assert_eq!(post(&lp, "m.h"), L7_M);
     assert_eq!(post(&lp, "a.cpp"), a);
@@ -5909,9 +5915,10 @@ fn k3_a_primary_alone_in_its_block_stays_with_its_pinned_macro_specialisation() 
     .unwrap();
     assert!(res.passed, "{}", res.summary());
     let lp = pin_loop("l7-d2", &rule(), "", &files, None);
+    // WP-249: the primary is pinned too (§11.9 (3), see `l7-d3`).
     let refused = [
-        format!("refuse(include_split) a.cpp:2:1 pin {pin}"),
-        format!("refuse(macro_body) a.cpp:2:1 pin {pin}"),
+        format!("refuse(include_split) a.cpp:2:1 pin {pin}, legacy::yaml::SequenceElementTraits"),
+        format!("refuse(macro_body) a.cpp:2:1 pin {pin}, legacy::yaml::SequenceElementTraits"),
     ];
     let refused: Vec<&str> = refused.iter().map(String::as_str).collect();
     assert_refused_then_kept("l7-d2", &lp, &refused, &files, None);
@@ -5922,27 +5929,24 @@ const L3_PRIMARY: &str = "#pragma once\nnamespace legacy { namespace yaml {\ntem
 
 /// Re-check l finding 2 (P1, `l3-explicit-instantiation`), carried to WP-195
 /// (`docs/wp/WP-195.md` "Carried from WP-193's closing round"): an explicit
-/// instantiation at namespace scope names the primary through `legacy::`, a
-/// qualifier WP-193 does not requalify (R3). The block renames in one round,
-/// the image does not compile, and `slip verify` rejects it (`not_parsed`).
-/// WP-195 requalifies the qualifier and flips this test to a verified image.
+/// instantiation at namespace scope names the primary through `legacy::`. Before
+/// WP-249 the qualifier was not requalified (R3), the image did not compile and
+/// `slip verify` rejected it (`not_parsed`). WP-249's writer requalifies it
+/// (rung 1): the image compiles and `slip verify` accepts it.
 #[test]
-fn carried_to_wp_195_l3_an_explicit_instantiation_s_qualifier_is_not_requalified() {
+fn wp249_l3_an_explicit_instantiation_s_qualifier_is_requalified() {
     let a = "#include \"p.h\"\ntemplate struct legacy::yaml::Tr<char>;\n";
     let files = [("p.h", L3_PRIMARY), ("a.cpp", a)];
     let lp = pin_loop("l3-explicit-instantiation", &rule(), "", &files, None);
     assert_eq!((&lp.end, lp.rounds, &lp.refusals[0]), (&End::Converged, 1, &BTreeSet::new()));
     assert_eq!(post(&lp, "p.h"), L3_PRIMARY.replace("namespace legacy {", "namespace acme {"));
-    assert_eq!(post(&lp, "a.cpp"), a, "the qualifier is WP-195's");
+    assert_eq!(post(&lp, "a.cpp"), a.replace("legacy::yaml", "acme::yaml"));
     let image = &lp.last.as_ref().unwrap().actual_post;
-    let err = compile("l3-explicit-instantiation", image, None).unwrap_err();
-    assert!(err.contains("use of undeclared identifier 'legacy'"), "{err}");
+    compile("l3-explicit-instantiation", image, None).unwrap();
     match verify_wa_k1("l3-explicit-instantiation", &files, image, "") {
-        common::verify_cli_part2::Outcome::Rejected(why) => {
-            assert!(why.contains("not_parsed"), "{why}");
-        }
+        common::verify_cli_part2::Outcome::Rejected(why) => panic!("l3: verify rejects: {why}"),
         common::verify_cli_part2::Outcome::Skipped(why) => eprintln!("l3: verify skipped: {why}"),
-        common::verify_cli_part2::Outcome::Verified => panic!("l3: verify accepts the wrong image"),
+        common::verify_cli_part2::Outcome::Verified => {}
     }
 }
 
@@ -5980,8 +5984,9 @@ fn k3_one_macro_writing_the_root_and_a_nested_opening_refuses_both() {
     let files = [("m.h", m), ("a.cpp", "#include \"m.h\"\nBOTH(int)\n")];
     let lp = pin_loop("m-both", &rule(), "", &files, None);
     let refused = [
-        "refuse(include_split) a.cpp:2:1 pin legacy::yaml::Tr<int>",
-        "refuse(macro_body) a.cpp:2:1 pin legacy::yaml::Tr<int>",
+        // WP-249: the primary is pinned too (§11.9 (3), see `l7-d3`).
+        "refuse(include_split) a.cpp:2:1 pin legacy::yaml::Tr<int>, legacy::yaml::Tr",
+        "refuse(macro_body) a.cpp:2:1 pin legacy::yaml::Tr<int>, legacy::yaml::Tr",
     ];
     assert_refused_then_kept("m-both", &lp, &refused, &files, None);
 }
@@ -6751,11 +6756,15 @@ fn h_f_closure_holder() {
         "{:?}",
         lp.refusals
     );
-    // `v.h` and `x.h` are kept. `caller` moves (its root has no stayer); its unqualified
-    // use of the kept `mk` is the requalification stage's (WP-248/K2), which this
-    // driver does not run, so the image is not compiled here.
+    // `v.h` and `x.h` are kept. `caller` moves (its root has no stayer); WP-249's
+    // writer requalifies its unqualified uses of the kept `rf` and `mk` (rung 3),
+    // and the image compiles.
     assert_eq!((post(&lp, "x.h"), post(&lp, "v.h")), (x.clone(), v.to_owned()));
-    assert_eq!(post(&lp, "c.cpp"), c.replace("namespace legacy {", "namespace acme {"));
+    assert_eq!(
+        post(&lp, "c.cpp"),
+        "#include \"v.h\"\nnamespace acme {\nint caller() { return ::legacy::rf(::legacy::mk); }\n}\n"
+    );
+    compile("h-f-closure", &lp.last.as_ref().unwrap().actual_post, None).unwrap();
 }
 
 /// Review 252 probes p1 and p1b: a nested opening written by a macro inside the root.
@@ -7193,10 +7202,20 @@ fn wp250_nested_opening_decision_reopened_cpp17_nested_component() {
     assert_eq!(post(&lp, "a.cpp"), a.replacen("namespace legacy {", "namespace acme {", 1));
     image_compiles("wp250-site2-loop", &lp, None);
 
+    // Wired: round 2 renames the second opening with `x` (pinned, included in it)
+    // inside, so `x` moves against its stay. Before WP-249 that plan converged
+    // silently; the requalifier's world (RQ-1, run by `plan_unit` from WP-249)
+    // fails it closed as a broken basis.
     let lp = pin_loop_wraps("wp250-site2-wired", &rule(), "", &files, None, Wraps::Wired);
     assert_eq!(
         (&lp.end, lp.rounds, &lp.refusals[..]),
-        (&End::Converged, 2, &[r1, BTreeSet::new()][..]),
+        (
+            &End::PlanError(
+                "h_violation: broken basis (RQ-1): legacy::a::b::x() (π m, σ s)".to_owned()
+            ),
+            2,
+            &[r1][..]
+        ),
         "wp250-site2-wired"
     );
 }

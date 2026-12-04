@@ -210,8 +210,9 @@ pub enum Reason {
     /// list (interim, until Kiln KR-4/KR-5). Added by WP-249.
     SpellRejected = 44,
     /// The target view's path holds an inline namespace the written name did not
-    /// write, so the spelling would drop it (R4, `migrate.md` §11.4). Added by
-    /// WP-249.
+    /// write, and the view or the name's holder moves (otherwise the name is
+    /// kept): any spelling would write past it (R4, `migrate.md` §11.5). Added
+    /// by WP-249.
     InlineView = 45,
     /// The target view's path holds an unnamed namespace, which no spelling can
     /// write (R4, `migrate.md` §11.4). Added by WP-249.

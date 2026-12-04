@@ -834,7 +834,8 @@ fn oracle_record(tag: &str, line: &str) {
     if let Some(path) = std::env::var_os("SLIP_ORACLE_OUT") {
         use std::io::Write as _;
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(f, "{tag}\t{line}");
+            // One write per record: concurrent tests append to one file.
+            let _ = f.write_all(format!("{tag}\t{line}\n").as_bytes());
         }
     }
 }
@@ -958,7 +959,22 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
     };
     let shape = if edited { "edited" } else { "unchanged" };
     let cl = if clang_ok { "clang accepts" } else { "clang rejects" };
-    oracle_record(tag, &format!("{label}{shape}, {cl}, {verdict}, {counts}"));
+    // A rejected image names clang's first error, and the engine's image of every
+    // edited file, so the K3 cases read from the record alone.
+    let why = if clang_ok {
+        String::new()
+    } else {
+        let first = diags.lines().find(|l| l.contains("error:")).unwrap_or("").replace(&format!("{}/", dir.display()), "");
+        let mut edited_text = String::new();
+        for (rel, pre, _) in &fx.sources {
+            let post = std::fs::read(dir.join(rel)).unwrap_or_default();
+            if post != pre.as_bytes() {
+                edited_text.push_str(&format!(" | {rel}: {}", String::from_utf8_lossy(&post).replace('\n', "⏎")));
+            }
+        }
+        format!(" [{first}]{edited_text}")
+    };
+    oracle_record(tag, &format!("{label}{shape}, {cl}, {verdict}, {counts}{why}"));
     assert!(
         !(verified == Some(true) && !clang_ok),
         "{tag}: verify accepts an engine image clang rejects (WP-249 item 6):\n{diags}"

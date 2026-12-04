@@ -152,10 +152,14 @@ pub(super) struct Ask<'a> {
     /// The namespace declarations each component before the anchor found
     /// (`Classifier::found`), leader first.
     pub(super) qualifiers: Vec<Vec<DeclId>>,
+    /// The name's holder (Kiln's `enclosing`) moves: its π is `M`.
+    pub(super) holder_moves: bool,
 }
 
 /// The pieces of a `Spell` toward `view` on `side` at `rung` (`Written` or
-/// `Full`), or of a `Reroot` (`Rung::Reroot`, `view` unread).
+/// `Full`), or of a `Reroot` (`Rung::Reroot`, `view` unread); `None` when R4
+/// keeps the name (the spelling would write past an inline component the name
+/// did not write, and neither the view nor the holder moves).
 ///
 /// # Errors
 ///
@@ -168,7 +172,7 @@ pub(super) fn spell(
     rung: Rung,
     side: Side,
     view: DeclId,
-) -> Result<Spelled, Reason> {
+) -> Result<Option<Spelled>, Reason> {
     let ast = ask.unit.ast();
     let (components, global) = chain(ast, ask.anchor)?;
     if components.len() != ask.qualifiers.len() + 1 {
@@ -194,7 +198,15 @@ pub(super) fn spell(
                 .iter()
                 .filter_map(|set| one_namespace(ast, set).map(|(ns, _)| ns))
                 .collect();
-            if image[dropped..].iter().any(|c| c.inline && !written.contains(&c.ns)) {
+            let passes = image[dropped..].iter().any(|c| c.inline && !written.contains(&c.ns));
+            if passes {
+                // R4's keep: neither the view (`S`, `Out`) nor the name's holder
+                // (π) moves, so nothing the name depends on is renamed and the
+                // name stays as written; a spelling would only write past an
+                // inline component. Otherwise the spelling refuses.
+                if side != Side::M && !ask.holder_moves {
+                    return Ok(None);
+                }
                 return Err(Reason::InlineView);
             }
             (lead, names[dropped..].to_vec())
@@ -218,7 +230,7 @@ pub(super) fn spell(
         Some(key) => Piece::Spelled { key, text: anchor_text },
         None => Piece::Identifier { text: anchor_text, key: None },
     });
-    Ok(Spelled { pieces, rung: rung_n, unkeyed })
+    Ok(Some(Spelled { pieces, rung: rung_n, unkeyed }))
 }
 
 /// The anchor's identifier (its found declaration's name, from Kiln's

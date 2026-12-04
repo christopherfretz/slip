@@ -7549,7 +7549,12 @@ fn own_g_rebuilt_macro_spelled_qualified_definition_stays_s1g() {
     assert!(out.stay_set.kept.contains(&k_q), "legacy::q() must be exported in kept");
     assert_eq!(own_g_reasons(&out, &k_mv), None, "legacy::mv() must move");
     assert_eq!(out.counters.iter().find(|c| c.name == "m4.fold.generated_held").unwrap().value, 1);
-    fx.plan_observer("a.cpp", &[], &out.basis, &out.parts_bytes).expect("plan passes H");
+    // `plan_blocks` renames `api.h`'s opening, moving `q`'s declaration against
+    // its stay (the image does not compile: `int legacy::q()` names no
+    // namespace). Before WP-249 the plan passed; from WP-249 `plan_unit` runs the
+    // requalifier, whose world fails it closed as a broken basis (RQ-1).
+    let err = fx.plan_observer("a.cpp", &[], &out.basis, &out.parts_bytes).unwrap_err();
+    assert_eq!(err, "h_violation: broken basis (RQ-1): legacy::q() (π m, σ s)");
 
     let mut wired = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Unwired, Derived::Wired);
     let out = fx.fold_with(&mut wired).expect("fold under Derived::Wired");

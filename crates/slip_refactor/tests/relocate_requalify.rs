@@ -5625,3 +5625,64 @@ fn rq_row_class_l_block_using_dependent() {
     }
     assert!(s.claims().iter().all(|c| c.text != "swap"), "{:#?}", s.claims());
 }
+
+/// R4's keep (WP-249, `sf-d2`): the root `outer::legacy` is inline through a
+/// read-only dependency (`namespace outer::inline legacy {}`) and `u` names
+/// `outer::f` past it. P0 proposes `spell_s` toward `outer::legacy`; neither the
+/// view nor the holder `u` moves, so the writer keeps it (was
+/// `refuse(inline_view)`, which no stay cured: `pin none` once `f` stays; the
+/// unqualified shapes are `relocate_refusals`' `sf_c1`, `ha1`, `wa_i1`). The
+/// control: an inline component the name wrote is spelled.
+#[test]
+fn rq_r4_inline_component_the_name_passes_keeps() {
+    let dep = "#pragma once\nnamespace outer::inline legacy {}\n";
+    let a = "#include \"dep/legacy.h\"\nnamespace outer::legacy {\ninline int f() { return 1; }\n}\ninline int u() { return outer::f(); }\n";
+    let probe = |name: &str, policy: &str| {
+        run(&Case {
+            name,
+            files: &[("dep/legacy.h", dep), ("a.cpp", a)],
+            readonly: Some("dep"),
+            policy,
+            mains: &["a.cpp"],
+            patch_a: None,
+            from: "outer::legacy",
+            rebuilt: None,
+            plants: &[],
+            wraps: Wraps::Wired,
+            decline: &[],
+        })
+        .pop()
+        .unwrap()
+    };
+    for (name, policy) in [("rq-r4-inline-root", ""), ("rq-r4-inline-root-stay", "stay outer::f()\n")] {
+        let s = probe(name, policy);
+        let c = s.claim("a.cpp", "outer::f");
+        assert_eq!(c.stance, Stance::Keep, "{name}: {}{:#?}", dump(&s), s.claims);
+    }
+    // The name writes the inline component: nothing passes it. Its leader `v1` is
+    // below the root, so rung 1 writes the absolute form.
+    let a2 = "namespace legacy { inline namespace v1 { inline int f() { return 1; } } }\nnamespace legacy { inline int g() { return v1::f(); } }\nint main() { return legacy::g() - 1; }\n";
+    let s = one("rq-r4-inline-written", &[("a.cpp", a2)], None, "stay legacy::g\n");
+    let c = s.claim("a.cpp", "v1::f");
+    assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, "::acme::v1::f"), "{:#?}", s.claims);
+}
+
+
+/// K3 case and Kiln repro (WP-249 oracle, `render_sfh1_*`): a member of a
+/// namespace-scope anonymous union, `legacy::au`, has no route in Kiln's records
+/// (`Incomplete` qualified, `NotInScope` unqualified), so its rows are class L and
+/// the writer leaves them; once `au` moves, clang 19 rejects the image (`use of
+/// undeclared identifier 'legacy'`), never silently. Kiln should record the route
+/// through the anonymous union (its members are found in the namespace). Pinned
+/// so the flip is seen when Kiln records it.
+#[test]
+fn rq_k3_anonymous_union_member_has_no_route() {
+    let a = "namespace legacy {\nstatic union { int au; };\ninline int ua() { return au; }\n}\nint f() { return legacy::au + legacy::ua(); }\n";
+    let s = one("rq-k3-anon-union", &[("a.cpp", a)], None, "");
+    let d = dump(&s);
+    let q = s.row(5, "legacy::au");
+    assert_eq!((q.class, q.proposal_text.as_str()), (RowClass::L, "unseen"), "{d}");
+    let u = s.row(3, "au");
+    assert_eq!((u.class, u.proposal_text.as_str()), (RowClass::L, "keep"), "{d}");
+    assert!(s.claims().iter().all(|c| c.text != "legacy::au" && c.text != "au"), "{d}");
+}

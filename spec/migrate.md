@@ -3509,8 +3509,11 @@ Until Kiln's KR-5 (the spelling of a view, design 195-K §5), the view's path is
 read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
 `resolve_ns_path` (ledger rows 108 and 109):
 
-- a component through an inline namespace the name did not write is passed
-  over and never written; one it must write is `refuse(inline_view)`;
+- an inline namespace on the view's path the name did not write is never
+  written and never written past: when neither the view (`S`, `Out`) nor the
+  name's holder (π) moves, the name is a `keep` (nothing it depends on is
+  renamed); otherwise a spelling that would pass one is
+  `refuse(inline_view)` (Kiln's `is_inline` and the sides, not a lookup);
 - a view through an unnamed namespace is `refuse(unnamed_view)`, never a
   dropped component (195-K §2.5 R4);
 - a path `resolve_ns_path` does not resolve to the view (counterfactually for

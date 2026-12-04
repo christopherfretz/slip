@@ -1525,8 +1525,11 @@ fn plan(fx: &Fixture, main: &str, args: &[&str], out: &FoldOutput) -> Result<(),
 
 /// MF-2 (review 254c): an opening written in a rebuilt FILE whose name comes from an
 /// owned or a read-only macro (`cxx/d04`). Class `W == Rebuilt` (design 254r2 §2.3):
-/// `RebuiltRoot`, so `h2` is `S1g` alone, the plan's H-M agrees with the fact (no
-/// `h_violation`), the real pipeline runs, and the rendered post verifies.
+/// `RebuiltRoot`, so `h2` is `S1g` alone and `plan_blocks`' H-M agrees with the fact.
+/// But `a.cpp`'s opening holds `h2`'s definition beside the mover `mv` and is renamed:
+/// the definition moves to `acme` away from `legacy::h2`'s declaration (a link error
+/// the compile-only check missed). From WP-249 `plan_unit` runs the requalifier, whose
+/// world fails that plan closed as a broken basis (RQ-1), and the pipeline with it.
 fn rebuilt_file_opening_named_by(tag: &str, mac_file: &str, lists: &str) {
     let macro_text = "#pragma once\n#define LNAME legacy\n";
     let g = format!("#pragma once\n#include \"{mac_file}\"\nnamespace LNAME {{ int h2(); }}\n");
@@ -1546,11 +1549,11 @@ fn rebuilt_file_opening_named_by(tag: &str, mac_file: &str, lists: &str) {
     assert!(!r.stays("legacy::mv()"), "{}", r.summary());
     assert_eq!(post(&r, "gen/x.h"), g);
     assert_eq!(post(&r, mac_file), macro_text);
-    plan(&r.fx, "a.cpp", &[], &r.out).unwrap_or_else(|e| panic!("{tag}: plan: {e}"));
+    let e = plan(&r.fx, "a.cpp", &[], &r.out).unwrap_err();
+    assert_eq!(e, "h_violation: broken basis (RQ-1): legacy::h2() (π m, σ s)", "{tag}");
     let p = plain(&files);
     let d = pipeline(tag, &as_refs(&p), lists, &["a.cpp"]);
-    assert!(d.fold_error.is_none(), "{tag}: {}", d.why());
-    assert_eq!(d.post("gen/x.h"), g, "{tag}");
+    assert!(d.closed(), "{tag}: {}", d.why());
 }
 
 #[test]
