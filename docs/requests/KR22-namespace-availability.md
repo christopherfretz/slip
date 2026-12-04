@@ -1,6 +1,9 @@
-# KR22 — honour `availability(...)` on a namespace as clang does on Android (and darwin) targets
+# KR22 — diagnose Android availability on namespaces and declarations
 
-A request from Slip to Kiln. Status: **draft, not sent** (filed by WP-268 from WP-261's independent review finding N-3, `origin/review-probes/261` at `713ca3fd0`, and updated in WP-268 FR1 from WP-268's independent review finding WA-1 / MF-1, `origin/review-probes/268` at `200481f5e`, probes `a01`–`a05` and `d01`–`d04`). Read at Slip's `main` pin **`d3d1d6964`** and verified still present on Kiln `origin/main` **`13dc1ec15`**. No Slip code change in WP-268.
+A request from Slip to Kiln. **Sent.** Kiln WP-4305 and WP-4306 are planned
+to land together. The findings below apply to Slip's Kiln pin
+`d3d1d6964`. [Kiln WP-4305](https://github.com/christopherfretz/kiln/pull/1183),
+[Kiln WP-4306](https://github.com/christopherfretz/kiln/pull/1185)
 
 ## The Slip need (live wrong-answer danger on Android)
 
@@ -8,7 +11,7 @@ Kiln currently **rejects darwin targets** (`unsupported target 'arm64-apple-maco
 
 The **live wrong-answer danger is Android** (`--target=aarch64-linux-android30`), which Kiln **accepts**. On Android targets, clang honours `__attribute__((availability(android, ...)))` on a namespace opening the same way it honours `deprecated` and `unavailable`: a use of the namespace when that opening is the latest errors for `unavailable` or `obsoleted=...`, and warns (`-Wdeprecated-declarations`, becoming an error under `-Werror=deprecated-declarations`) for `deprecated=...`.
 
-At Slip's `main` pin `d3d1d6964` — and still on Kiln `origin/main` `13dc1ec15`:
+At Slip's `main` pin `d3d1d6964`:
 - `kiln_ast::attr::AttrKind` has `DEPRECATED` and `UNAVAILABLE`, but **no `AVAILABILITY` variant** (`kiln_ast/src/attr.rs`).
 - `kiln_sema/src/attr_triage.rs:142` classifies `"availability"` as Class C (`ANALYSIS`, `"diagnostics or static analysis only"`), and `kiln_sema/src/attr_args_table.rs:68` marks its clause `F_CUSTOM` (`0x002`, skipped by the parser).
 - Consequently, Kiln attaches no `AttrNode` to the namespace opening (`AttrArena::of_decl(ns)` is empty) and emits neither the deprecation warning nor the unavailability/obsoletion error on Android targets.
@@ -56,7 +59,10 @@ post/m.cpp:2:11: note: 'acme' has been explicitly marked unavailable here
 
 ### Other Android WA shapes (`a02`, `a03`, `a05`)
 
-All three compile cleanly in `pre`, fail with exit 1 in `clang++-19 --target=aarch64-linux-android30` on `post`, and return `verified` in Slip today (pinned as `#[ignore = "KR22: Kiln drops namespace availability"]` in `crates/slip_cli/tests/verify.rs`):
+These shapes compile in `pre`, fail with exit 1 in
+`clang++-19 --target=aarch64-linux-android30` on `post`, and return
+`verified` at Slip's current pin. Their tests name the applicable Kiln
+work package.
 
 - **`a02` (`obsoleted=29` reordered):**
   `namespace acme __attribute__((availability(android, introduced=21, obsoleted=29))) { int b() { return 2; } }` → `error: 'acme' is unavailable: obsoleted in Android 29` (exit 1).
@@ -92,8 +98,16 @@ Hard-error variants on `--target=arm64-apple-macos11`: `obsoleted=10.5` (`error:
 
 ## What is asked
 
-1. Parse and represent `__attribute__((availability(...)))` (and `[[clang::availability(...)]]`) as an `AttrKind` on declarations including namespace openings (`act_on_namespace_attrs` in `kiln_sema/src/deprecated.rs`), recording the platform, version bounds (`introduced`, `deprecated`, `obsoleted`), `unavailable` / `strict` flags, and optional message / replacement.
-2. On Android targets (currently accepted by Kiln, e.g. `--target=aarch64-linux-android30`) — and on darwin targets once Kiln accepts them — diagnose uses of a namespace whose latest opening carries a matching `availability(...)` attribute as clang does (hard error for `unavailable` or `obsoleted<=target_api`; `-Wdeprecated-declarations` for `deprecated<=target_api`, promoted to an error under `-Werror=deprecated-declarations` / `-Werror`).
+1. Parse and represent `__attribute__((availability(...)))` (and
+   `[[clang::availability(...)]]`) on declarations, including namespace
+   openings. Record the platform, introduced/deprecated/obsoleted bounds,
+   unavailable and strict flags, and optional message and replacement.
+2. On Android, diagnose uses of attributed functions and classes as Clang
+   does, along with namespace uses governed by the latest opening.
+   Preserving the platform distinction keeps iOS availability inert on
+   Android. Preserve the distinction between a strict future API (a hard
+   error) and a non-strict one. Darwin coverage follows when Kiln accepts
+   that target.
 
 ## Size and the migration
 
@@ -101,4 +115,19 @@ Hard-error variants on `--target=arm64-apple-macos11`: `obsoleted=10.5` (`error:
 
 ## What Slip does until then
 
-No Slip code or fix-up infrastructure. `crates/slip_cli/tests/verify.rs` pins the four Android WA probes (`wp268_fr1_a01_*`, `wp268_fr1_a02_*`, `wp268_fr1_a03_*`, `wp268_fr1_a05_*`) as `#[ignore = "KR22: Kiln drops namespace availability"]` asserting NOT `verified` (verified to fail when run with `--ignored`), plus the warnings-only control (`wp268_fr1_a04_*`). When Kiln adds `AttrKind::AVAILABILITY` and diagnoses Android availability, Slip's attribute table check will require an explicit decision (class 3 by default, failing closed, until a design places it in class 2) and all four ignored tests will pass once un-ignored.
+The pins in `crates/slip_cli/tests/verify.rs` require `not_verified`,
+exactly one `not_parsed` observer, and a `slip: not_parsed:` diagnostic.
+
+| Kiln work package | Pins | Coverage |
+|---|---|---|
+| WP-4305 | `a05`, `m06`, `m08` | Added unavailable namespace, strict future API, pragma applied to a namespace |
+| WP-4306 | `a01`–`a03`, `sw04` | Reordered namespace attributes, including the C++11 spelling |
+| WP-4306 | `m01`, `m02`, `m04`, `m25` | Unavailable or strict future function, obsoleted function with replacement, unavailable class |
+
+WP-4305's namespace guard rejects the pre-images of `a01`–`a03`
+and `sw04`; those pins target full availability semantics in WP-4306.
+The running controls cover warnings-only `a04` (expected to flip at
+WP-4306), non-strict future function `m03`, and iOS-only availability
+on Android in `m24`. The original Android and Darwin repros are in
+`review-probes/268`; the strict, pragma, member and class shapes are
+in `review-probes/268r1`.
