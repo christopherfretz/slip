@@ -90,6 +90,8 @@ def check(records):
             continue
         if not steps:
             problems.append(f"{name}: no `--step`")
+        if EVERY_SLICE not in steps:
+            problems.append(f"{name}: missing `--step preflight`")
         times = r.get("steps")
         if not isinstance(times, dict):
             times = {}
@@ -108,9 +110,6 @@ def check(records):
             problems.append(f"step `{s}` ran in no slice")
     for s in sorted(ran - set(GATE_STEPS)):
         problems.append(f"step `{s}` is not a step of the gate")
-    if not any(EVERY_SLICE in parse_args(r.get("args", []))[0] for _, r in records
-               if isinstance(r, dict) and isinstance(r.get("args"), list)):
-        problems.append(f"step `{EVERY_SLICE}` ran in no slice")
     for s, names in sorted(unsliced.items()):
         if len(names) > 1:
             problems.append(f"step `{s}` ran in {len(names)} records: {', '.join(names)}")

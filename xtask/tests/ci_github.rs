@@ -908,6 +908,12 @@ fn a_slice_record_says_what_the_gate_did() {
         );
         assert_eq!(code, *status, "{tag}: the job's status is the gate's\n{record}");
         assert!(record.contains(&format!("\"exit_status\": {status}")), "{tag}: {record}");
+        let parsed = slip_model::json::parse(record.as_bytes()).unwrap();
+        let host = parsed.get("host").expect("each slice records its host fingerprint");
+        assert!(host.get("nproc").and_then(slip_model::json::Value::as_u64).is_some_and(|n| n > 0));
+        assert!(host.get("cpu_model").is_some());
+        assert!(host.get("cpu_part").is_some());
+        assert!(host.get("region").is_some());
         // The rest of the gate, as passing records.
         let records = f.path("records");
         std::fs::create_dir_all(records.join("gate-lint")).unwrap();
@@ -1082,7 +1088,7 @@ fn check_records_passes_only_the_whole_gate() {
                 let a: Vec<String> = ["--step", "test"].map(String::from).to_vec();
                 write_record(d, "test", &a, 0);
             },
-            "", // still passes: preflight ran in the other records
+            "gate-test/record.json: missing `--step preflight`",
         ),
     ];
     for (what, drop, edit, needle) in cases {
@@ -1092,13 +1098,167 @@ fn check_records_passes_only_the_whole_gate() {
         }
         edit(f.root());
         let (pass, err) = check_records(f.root());
-        if needle.is_empty() {
-            assert!(pass, "{what}: {err}");
-        } else {
-            assert!(!pass, "{what}: check-records passed");
-            assert!(err.contains(needle), "{what}: wants `{needle}` in\n{err}");
+        assert!(!pass, "{what}: check-records passed");
+        assert!(err.contains(needle), "{what}: wants `{needle}` in\n{err}");
+    }
+}
+
+/// §2.1, FR3 SF-1a. A passing time in a neighbouring slice, or a
+/// time without the corresponding argument in this record, is insufficient.
+#[test]
+fn check_records_requires_preflight_in_every_record() {
+    let f = Fixture::empty("records-preflight-per-slice");
+    for (job, args) in rest_of_the_gate(&["test"]) {
+        write_record(f.root(), &job, &args, 0);
+    }
+    let test = f.path("gate-test/record.json");
+    write_record(f.root(), "test", &steps_args(&["test"]), 0);
+    let whole = std::fs::read_to_string(&test).unwrap();
+    assert!(check_records(f.root()).0, "preflight at 1.0s is valid");
+    std::fs::write(&test, whole.replace(r#""--step", "preflight", "#, "")).unwrap();
+    let (pass, error) = check_records(f.root());
+    assert!(!pass && error.contains("missing `--step preflight`"), "{error}");
+    std::fs::write(test, whole.replace(r#""preflight": 1.0"#, r#""preflight": 0"#)).unwrap();
+    assert!(check_records(f.root()).0, "preflight at 0s is valid");
+}
+
+/// §2.1, FR3 SF-1a. Every work job runs preflight in its gate invocation,
+/// including the jobs whose only other step is sliced.
+#[test]
+fn every_gate_step_runs_preflight() {
+    let (yml, _) = workflow();
+    for step in gate_steps(&yml) {
+        let command = step.replace('\n', " ");
+        let invocation = command.split_once(".github/scripts/gate-slice.sh").unwrap().1;
+        let first = invocation.find("--step ").expect("a gate step names its steps");
+        assert!(invocation[first..].starts_with("--step preflight "), "{step}");
+    }
+}
+
+/// §2.1, FR3 SF-1b. The four check steps must all execute with the
+/// job's shell and working directory.
+#[test]
+fn no_step_of_check_has_a_condition() {
+    let (_, jobs) = workflow();
+    let check = workflow_steps(job(&jobs, "check"));
+    let expected = [
+        "name: every job succeeded",
+        "uses: actions/checkout@",
+        "uses: actions/download-artifact@",
+        "name: every slice of the gate ran and passed",
+    ];
+    assert_eq!(check.len(), expected.len());
+    for (step, expected) in check.iter().zip(expected) {
+        let first = step.lines().next().and_then(|line| line.strip_prefix("      - "));
+        assert!(first.is_some_and(|line| line.starts_with(expected)), "{step}");
+        for line in step.lines() {
+            let key = line.trim_start().trim_start_matches("- ");
+            for forbidden in ["if:", "shell:", "working-directory:", "continue-on-error:"] {
+                assert!(!key.starts_with(forbidden), "a step of check has `{forbidden}`:\n{step}");
+            }
         }
     }
+}
+
+/// Reads environment key groups in the workflow's existing block and
+/// inline mapping layouts. Unexpected layouts fail the pinned test.
+fn environment_groups(yml: &str) -> Vec<Vec<&str>> {
+    let mut groups = Vec::new();
+    let mut lines = yml.lines().peekable();
+    while let Some(line) = lines.next() {
+        let key = line.trim_start().trim_start_matches("- ");
+        let Some(value) = key.strip_prefix("env:") else { continue };
+        let value = value.trim();
+        let keys = if value.is_empty() {
+            let depth = line.len() - key.len();
+            let mut keys = Vec::new();
+            while let Some(next) = lines.peek() {
+                let code = next.trim();
+                if code.is_empty() || code.starts_with('#') {
+                    lines.next();
+                } else if next.len() - next.trim_start().len() > depth {
+                    keys.push(code.split_once(':').expect("an environment assignment").0);
+                    lines.next();
+                } else {
+                    break;
+                }
+            }
+            keys
+        } else {
+            value
+                .strip_prefix('{')
+                .and_then(|map| map.strip_suffix('}'))
+                .expect("an inline environment map")
+                .split(',')
+                .map(|item| item.split_once(':').expect("an environment assignment").0.trim())
+                .collect()
+        };
+        let mut keys: Vec<_> = keys;
+        keys.sort_unstable();
+        groups.push(keys);
+    }
+    groups
+}
+
+/// §2.1, FR3 SF-2. Pin the variables the workflow and its action set and
+/// the exact linker flags that enter the gate.
+#[test]
+fn hosted_gate_has_only_the_reviewed_environment_and_linker_flags() {
+    let (yml, _) = workflow();
+    let action =
+        std::fs::read_to_string(repo().join(".github/actions/slip-ci/action.yml")).unwrap();
+    assert_eq!(
+        environment_groups(&yml),
+        [
+            vec![
+                "CARGO_BUILD_JOBS",
+                "CARGO_INCREMENTAL",
+                "CARGO_PROFILE_DEV_DEBUG",
+                "CARGO_TERM_COLOR",
+                "RUST_TEST_THREADS",
+                "SLIP_TEST_RSS_CAP_KB"
+            ],
+            vec!["SLIP_CI_REQUIRE_NO_SKIPS"],
+            vec!["SLIP_CI_REQUIRE_NO_SKIPS"],
+            vec!["RESULTS"],
+        ]
+    );
+    assert_eq!(environment_groups(&action), [vec!["RUSTUP_INIT_SKIP_SUDO_CHECK"]]);
+    let assignments: Vec<_> = action
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#') && line.contains("$GITHUB_ENV"))
+        .collect();
+    assert_eq!(
+        assignments,
+        [
+            r#"echo "RUSTFLAGS=-C link-arg=-fuse-ld=lld -C link-arg=-B/usr/lib/llvm-19/bin" >> "$GITHUB_ENV""#,
+        ]
+    );
+    let exports: Vec<_> =
+        action.lines().map(str::trim).filter_map(|line| line.strip_prefix("export ")).collect();
+    assert_eq!(exports, ["DEBIAN_FRONTEND=noninteractive"]);
+}
+
+/// §2.1, FR3 FU. Hosted CPUs and regions can differ between two valid
+/// records. The fingerprint is informational and older records can omit it.
+#[test]
+fn check_records_accepts_different_host_fingerprints() {
+    let f = Fixture::empty("records-hosts");
+    for (name, args) in rest_of_the_gate(&[]) {
+        write_record(f.root(), &name, &args, 0);
+    }
+    for (name, cpu, cores, region) in
+        [("test", "0xd49", 4, r#""east""#), ("release", "0xd0c", 8, "null")]
+    {
+        let path = f.path(&format!("gate-{name}/record.json"));
+        let record = std::fs::read_to_string(&path).unwrap();
+        let original = record.trim_end().strip_suffix('}').unwrap();
+        std::fs::write(path, format!(r#"{original}, "host": {{"cpu_part": ["{cpu}"], "nproc": {cores}, "region": {region}}}}}"#))
+            .unwrap();
+    }
+    let (pass, error) = check_records(f.root());
+    assert!(pass, "{error}");
 }
 
 /// The steps `check-records.py` requires are the gate's own.

@@ -15,7 +15,7 @@
 #                     container's limit on a long job), its oom_kill count
 #                     and /usr/bin/time's largest process, and the CPU
 #                     seconds (user + system) of the gate and what it waited
-#                     for;
+#                     for, plus a diagnostic host fingerprint;
 #   slip-ci-times.json  the test runner's per-binary seconds, when written.
 # The exit status is the gate's. A `ci: note: not in the gate environment`
 # line (a SLIP_* or KILN_* variable the workflow leaked) fails the job.
@@ -44,7 +44,8 @@ if [ -f target/slip-ci-times.json ]; then
   cp target/slip-ci-times.json "$out/"
 fi
 python3 -I - "$job" "$status" "$start" "$end" "${peak:-}" "${ooms:-}" "$out" "$@" <<'PY'
-import json, re, sys
+import json, os, re, subprocess, sys
+from pathlib import Path
 job, status, start, end, peak, ooms, out, *args = sys.argv[1:]
 steps = {}
 for line in open(f"{out}/gate.log", encoding="utf-8", errors="replace"):
@@ -65,8 +66,27 @@ try:
             cpu[line.split("(")[0].strip()] = float(line.rsplit(":", 1)[1])
 except OSError:
     pass
+# Runner hardware can legitimately differ between slices.
+wanted = {"model name": "cpu_model", "CPU part": "cpu_part"}
+cpu_info = {key: set() for key in wanted.values()}
+try:
+    for line in Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="replace").splitlines():
+        key, sep, value = line.partition(":")
+        field = wanted.get(key.strip())
+        if sep and field and value.strip():
+            cpu_info[field].add(value.strip())
+except OSError:
+    pass
+try:
+    nproc = int(subprocess.check_output(["nproc"], text=True).strip())
+except (OSError, subprocess.CalledProcessError, ValueError):
+    nproc = None
+host = {key: sorted(values) for key, values in cpu_info.items()}
+host["nproc"] = nproc
+host["region"] = os.environ.get("RUNNER_REGION") or os.environ.get("AZURE_REGION") or None
 record = {
     "job": job,
+    "host": host,
     "args": args,
     "exit_status": int(status),
     "wall_seconds": round(float(end) - float(start), 1),

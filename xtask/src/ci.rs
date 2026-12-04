@@ -904,6 +904,53 @@ pub fn cargo_profile_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String>
     refused
 }
 
+/// Reports verdict-changing codegen switches passed through Cargo's
+/// Rust flags environment variables. Build and linker flags remain usable.
+fn rustflags_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String> {
+    let mut refused = Vec::new();
+    for (name, value) in gate_env {
+        let Some(name) = name.to_str() else { continue };
+        let encoded = name == "CARGO_ENCODED_RUSTFLAGS";
+        let target = name
+            .strip_prefix("CARGO_TARGET_")
+            .and_then(|name| name.strip_suffix("_RUSTFLAGS"))
+            .is_some_and(|target| !target.is_empty());
+        if !encoded && !target && !matches!(name, "RUSTFLAGS" | "CARGO_BUILD_RUSTFLAGS") {
+            continue;
+        }
+
+        let value = value.to_string_lossy();
+        let mut args = value
+            .split(|c: char| if encoded { c == '\x1f' } else { c.is_ascii_whitespace() })
+            .filter(|arg| !arg.is_empty());
+        let mut keys = BTreeSet::new();
+        while let Some(arg) = args.next() {
+            let option = match arg {
+                "-C" | "--codegen" => args.next(),
+                other => other.strip_prefix("-C").or_else(|| other.strip_prefix("--codegen=")),
+            };
+            if let Some(option) = option {
+                let name = option.split('=').next().unwrap_or_default().replace('_', "-");
+                if matches!(
+                    name.as_str(),
+                    "debug-assertions" | "overflow-checks" | "opt-level" | "panic"
+                ) {
+                    keys.insert(name);
+                }
+            }
+        }
+        if !keys.is_empty() {
+            let keys: Vec<_> = keys.into_iter().collect();
+            refused.push(format!(
+                "preflight: {name} sets codegen options that can change what the tests check: {}; unset them",
+                keys.join(", ")
+            ));
+        }
+    }
+    refused.sort();
+    refused
+}
+
 /// Checks every gate prerequisite (WP-240, WP-257) and returns one actionable
 /// failure message per missing or mismatched prerequisite.
 pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
@@ -913,6 +960,7 @@ pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
     check_preflight_path_entries(path_env.as_deref(), &mut missing);
     missing.extend(rss_cap_preflight(env.rss_cap_kb.as_deref(), info.own_status.as_deref()));
     missing.extend(cargo_profile_preflight(&env.gate_env));
+    missing.extend(rustflags_preflight(&env.gate_env));
 
     if info.clang_pp_19.is_none() {
         missing.push(

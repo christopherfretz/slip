@@ -6998,6 +6998,55 @@ fn wp275_preflight_refuses_a_cap_it_cannot_measure() {
     assert_eq!(cap_msgs(&measurable), 0);
 }
 
+/// §2.1, WP-275 FR3. The real Linux probe supplies the resident-memory
+/// status used to decide whether a memory cap can be enforced.
+#[cfg(target_os = "linux")]
+#[test]
+fn wp275_probe_host_supplies_its_own_vmrss() {
+    let fixture = Fixture::empty("wp275-real-vmrss");
+    let host = ci::probe_host(fixture.root(), &ci::StepEnv::default());
+    let status = host.own_status.as_deref().expect("Linux /proc/self/status");
+    assert!(status.lines().any(|line| line.starts_with("VmRSS:")), "{status}");
+}
+
+/// §2.1, WP-275 FR3. Verdict settings from each Rust flags source fail
+/// preflight, including joined options, while similar linker flags pass.
+#[test]
+fn wp275_preflight_refuses_verdict_changing_rustflags() {
+    let host = ci::HostInfo::default();
+    for name in [
+        "RUSTFLAGS",
+        "CARGO_ENCODED_RUSTFLAGS",
+        "CARGO_BUILD_RUSTFLAGS",
+        "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS",
+    ] {
+        let messages = |args: &[&str]| {
+            let separator = if name == "CARGO_ENCODED_RUSTFLAGS" { "\x1f" } else { " " };
+            let env = ci::StepEnv {
+                gate_env: vec![(OsString::from(name), OsString::from(args.join(separator)))],
+                ..ci::StepEnv::default()
+            };
+            ci::check_preflight(&host, &env)
+                .into_iter()
+                .filter(|message| message.starts_with(&format!("preflight: {name} sets codegen")))
+                .collect::<Vec<_>>()
+        };
+        assert!(messages(&["-C", "link-arg=-fuse-ld=lld", "-Cdebuginfo=0"]).is_empty(), "{name}");
+        assert!(messages(&["-C", "link-arg=-Copt-level=0"]).is_empty(), "{name}");
+        for (args, codegen) in [
+            (&["-C", "debug-assertions=off"][..], "debug-assertions"),
+            (&["-Coverflow-checks=off"][..], "overflow-checks"),
+            (&["--codegen=opt-level=2"][..], "opt-level"),
+            (&["--codegen", "panic=abort"][..], "panic"),
+            (&["-Cdebug_assertions=no"][..], "debug-assertions"),
+        ] {
+            let problems = messages(args);
+            assert_eq!(problems.len(), 1, "{name} {args:?}: {problems:?}");
+            assert!(problems[0].contains(codegen), "{problems:?}");
+        }
+    }
+}
+
 /// WP-275 re-check N: the gate takes from its caller only the cargo profile
 /// settings that change a build's speed or size (debug info, incremental
 /// state, codegen units, split debug info, strip) and refuses the rest (an
