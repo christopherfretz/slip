@@ -19,7 +19,7 @@
 //!   crossing tokens emit `refuse(...)` carrying their pin set in shard
 //!   section 46 (`pins`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use slip_digest::query::Keys;
 use slip_digest::{ReadOnly, ReadOnlyFiles};
@@ -44,10 +44,7 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, FileRef};
 
-use super::{
-    FileCache, FriendTies, NsCache, friend_ties, is_synthetic_or_invalid, namespace_scope_unit,
-    unit_key,
-};
+use super::{FileCache, FriendTies, NsCache, friend_ties, is_synthetic_or_invalid};
 
 /// Result of planning one translation unit under a migration basis.
 #[derive(Clone, Debug)]
@@ -529,6 +526,10 @@ pub fn plan_blocks<L: BasisPartLoader>(
         h_verdict(unit, &mut file_cache, &roots)?;
     }
 
+    // N-4 (WP-271, design 254r2 R4): built lazily once per unit for `collect_block_movers`,
+    // which iterates `members::collect_subtree_units` (`member_units`), the single enumerator.
+    let mut anon_union_objects: Option<HashMap<DeclId, Vec<DeclId>>> = None;
+
     for d in ast.decls.ids() {
         if ast.decls.get(d).kind() != DeclKind::Namespace || is_synthetic_or_invalid(ast, d) {
             continue;
@@ -575,9 +576,13 @@ pub fn plan_blocks<L: BasisPartLoader>(
         // Consult the basis for this block's disposition (records positive & negative lookups).
         let decision = basis.block_decision(&file_path, open_offset)?;
 
-        // Collect all mover units in this opening's subtree, consulting `basis.is_stay`
+        // Collect all mover units in this opening's subtree through the single enumerator
+        // (`members::collect_subtree_units` -> `member_units`), consulting `basis.is_stay`
         // for EVERY unit (recording positive & negative lookups, and strictly excluding
         // every stayer so no stayer ever enters `subjects` or a pin set).
+        let anon_objs = anon_union_objects.get_or_insert_with(|| {
+            super::members::build_anon_union_objects(ast, keys, &mut ns_cache)
+        });
         let movers = collect_block_movers(
             ast,
             sm,
@@ -587,6 +592,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
             &mut ns_cache,
             rule,
             &ties,
+            anon_objs,
             basis,
         )?;
         for (&k, disp) in &movers {
@@ -1487,9 +1493,15 @@ fn mover_display(
 
 /// Recursively collects every **mover** unit inside owned namespace opening `ns_decl`
 /// (including nested namespaces, unnamed namespaces, and `extern "C"` linkage
-/// blocks), consulting `basis.is_stay(&k)` for every unit so both positive and
-/// negative lookups are recorded and no stayer is ever returned. (A rebuilt root
-/// opening's units are H-M's, [`rebuilt_roots_h`].)
+/// blocks) via [`super::members::collect_subtree_units`] (`member_units`, design 254r2
+/// R4; WP-271 N-4 — one derivation for owned and rebuilt openings alike). Consults
+/// `basis.is_stay(&k)` for every keyed member unit (including using-shadows) and every
+/// WP-232 unnamed unit (anonymous union unnamed objects and content-keyed units such as
+/// using-directives, `static_assert`, `asm`, and `consteval` blocks) so both positive
+/// and negative lookups are recorded in `consulted`. Only pinnable member movers (and
+/// their tied friend-first entities) enter the returned `movers` map; unnamed units are
+/// never stayers by themselves and carry no policy pin (`spec/migrate.md` §2.2 kind 3).
+/// (A rebuilt root opening's units are H-M's, [`rebuilt_roots_h`].)
 #[allow(clippy::too_many_arguments)]
 fn collect_block_movers<L: BasisPartLoader>(
     ast: &Ast,
@@ -1500,51 +1512,45 @@ fn collect_block_movers<L: BasisPartLoader>(
     ns_cache: &mut NsCache,
     rule: &MigrateRule,
     ties: &FriendTies,
+    anon_union_objects: &HashMap<DeclId, Vec<DeclId>>,
     basis: &mut BasisLookup<'_, L>,
 ) -> Result<BTreeMap<Digest, String>, String> {
+    let mut scratch_ties = FriendTies::default();
+    let mut sub = super::members::SubtreeUnits::default();
+    super::members::collect_subtree_units(
+        (ast, sm, keys, file_cache),
+        (&mut scratch_ties, &[]),
+        anon_union_objects,
+        ns_decl,
+        super::members::UsingEnumShadows::Omitted,
+        &mut sub,
+    );
+
     let mut movers: BTreeMap<Digest, String> = BTreeMap::new();
     let mut seen_units: BTreeSet<Digest> = BTreeSet::new();
-    let mut stack: Vec<DeclId> = vec![ns_decl];
 
-    while let Some(container) = stack.pop() {
-        for member in ast.decls.members(container) {
-            if is_synthetic_or_invalid(ast, member) {
-                continue;
-            }
-            match ast.decls.get(member).kind() {
-                DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export => {
-                    stack.push(member);
-                    continue;
-                }
-                // M6: directives, static_asserts, etc. are not units. SF-D1 (FR4): a
-                // using-declaration or a namespace alias with a unit key is one, as the
-                // members fact (§2.2 kind 3) and so the fold's pin sets have it: the movers
-                // here are the same set, or a block holding only one votes `keep` where the
-                // fold moves it (`unit_key` below drops the keyless ones).
-                DeclKind::UsingDirective
-                | DeclKind::UsingShadow
-                | DeclKind::StaticAssert
-                | DeclKind::AccessSpec
-                | DeclKind::Empty => continue,
-                _ => {}
-            }
-
-            let unit_ent = namespace_scope_unit(ast, keys, member);
-            let Some(k) = unit_key(ast, sm, keys, file_cache, unit_ent) else {
-                continue;
-            };
-            if seen_units.insert(k) && !basis.is_stay(&k)? {
-                let disp = mover_display(ast, keys, ns_cache, rule, unit_ent, k);
-                movers.insert(k, disp);
-            }
-            // Include any friend-first entity tied to `unit_ent` (WB4 / U4) if it moves.
-            if let Some(friends) = ties.by_class.get(&k) {
-                for &fk in friends {
-                    if seen_units.insert(fk) && !basis.is_stay(&fk)? {
-                        movers.entry(fk).or_insert_with(|| format!("{fk}"));
-                    }
+    for (k, unit_ent) in sub.keys {
+        if seen_units.insert(k) && !basis.is_stay(&k)? {
+            let disp = mover_display(ast, keys, ns_cache, rule, unit_ent, k);
+            movers.insert(k, disp);
+        }
+        // Include any friend-first entity tied to `unit_ent` (WB4 / U4) if it moves.
+        if let Some(friends) = ties.by_class.get(&k) {
+            for &fk in friends {
+                if seen_units.insert(fk) && !basis.is_stay(&fk)? {
+                    movers.entry(fk).or_insert_with(|| format!("{fk}"));
                 }
             }
+        }
+    }
+
+    for ((raw, _, scoped), _, _) in sub.unnamed {
+        let k = match &scoped {
+            Some(f) => slip_model::migrate::local_unit_key(&raw, f),
+            None => raw,
+        };
+        if seen_units.insert(k) {
+            let _ = basis.is_stay(&k)?;
         }
     }
 

@@ -602,6 +602,7 @@ fn run_pipeline(
 
     // Entity metadata for rendering 09 §11.2 pin names in first-declaration order.
     let mut entity_display: BTreeMap<Digest, String> = BTreeMap::new();
+    let mut decl_display_fallback: BTreeMap<Digest, String> = BTreeMap::new();
     let mut entity_first_decl: BTreeMap<Digest, (String, u64)> = BTreeMap::new();
 
     // Round 0: parse each observer and extract raw facts.
@@ -730,7 +731,7 @@ fn run_pipeline(
             }
         }
         for (k, (disp, pos)) in decl_positions {
-            entity_display.entry(k).or_insert(disp);
+            decl_display_fallback.entry(k).or_insert(disp);
             entity_first_decl
                 .entry(k)
                 .and_modify(|cur| {
@@ -961,11 +962,17 @@ fn run_pipeline(
         EditSet::from_bytes(&edit_set_bytes).map_err(|e| format!("EDTS invalid: {e}"))?;
     assert_eq!(decoded_set, edit_set);
 
-    // Enrich display map with EditSet.subjects.
+    // Enrich display map with EditSet.subjects (properly policy-qualified via
+    // `mover_display`, e.g. for using-shadows inside an inline namespace), falling back
+    // to raw `decl_positions` display only for keys neither `OwnershipFact` nor
+    // `EditSet.subjects` named.
     for s in &edit_set.subjects {
-        if !s.display.is_empty() {
+        if !s.display.is_empty() && s.display != format!("{}", s.id) {
             entity_display.entry(s.id).or_insert_with(|| s.display.clone());
         }
+    }
+    for (k, disp) in decl_display_fallback {
+        entity_display.entry(k).or_insert(disp);
     }
 
     // Render refusals per 09 §11.2.

@@ -2620,9 +2620,12 @@ lookup into shard section 41 (`consulted`):
   the stay set (`!basis.is_stay`, a TU-local unit by its `local_unit_key`),
   the map fails closed with `h_violation: broken plan: rebuilt root opening …`
   so a mover left in an unedited generated opening can never pass. A unit of
-  a rebuilt root that the enumerator cannot key (an indeterminate key, or an
-  anonymous union's object, a content-keyed unit or a using-shadow whose key
-  cannot be formed) is one H-M cannot judge: it is never skipped, and when no
+  a rebuilt root that the enumerator cannot key (an indeterminate key
+  `NoKey::Indeterminate`, a TU-local unit declared in no file
+  `NoUnitId::NoFile`, a unit or using-shadow whose `keys.key` or
+  `keys.unit_id_and_file` fails, an anonymous union's object whose key or unit
+  id cannot be formed, or a content-keyed unit whose `keys.keepable_unit_key`
+  fails) is one H-M cannot judge: it is never skipped, and when no
   opening has a mover the map fails closed with `h_unjudged: broken plan:
   rebuilt root opening … holds N unit(s) H-M cannot judge: <unit> (<cause>)`.
   Text that is no unit keyed by name and has no content key is not a unit.

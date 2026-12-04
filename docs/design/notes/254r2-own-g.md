@@ -340,6 +340,10 @@ total inputs:
 - **Foreign**: not planned and not `S1g`. Its units are P1's: a unit there is a
   dependency by inclusion **(run:** an owned fragment included inside a read-only
   opening is `S1Dependency`**)**. Unchanged; one test pins it.
+  *(Amendment, WP-271: corrected — an owned fragment included inside a read-only
+  opening fails closed with `unit_unknown` (SF-G2: an owned unit recorded as no member
+  of any opening, whether or not the read-only file also declares it), not
+  `S1Dependency`; pinned by `own_g_readonly_file_opening_owned_fragment_fails_closed`.)*
 
 The fact (`rebuilt_root_units`, the declaration loop), `check_rebuilt_root_h` and
 `plan_blocks` all `match` on this one enum. `plan_blocks` no longer matches on
@@ -529,7 +533,9 @@ match on it. Tests:
 - `own_g_opening_class_table`: one fixture per cell of §2.3's table (nine cells; the
   `NoFile` column by a unit test on the function), asserting the class and the unit's
   reasons.
-- `own_g_readonly_file_opening_owned_fragment_is_s1` (Foreign, pinned).
+- `own_g_readonly_file_opening_owned_fragment_is_s1` (Foreign, pinned). *(Amended, WP-271:
+  fail-closed `unit_unknown`, SF-G2; landed as
+  `own_g_readonly_file_opening_owned_fragment_fails_closed`.)*
 - `own_g_rebuilt_macro_keyword_only_opening_is_owned_binding` with §5's variants.
 - Mutants: **M29** drop the `W == Rebuilt` arm (the MF-2 tests abort); **M30**
   `plan_blocks` treats a RebuiltRoot-by-`W` as owned (a claim lands in a rebuilt file).

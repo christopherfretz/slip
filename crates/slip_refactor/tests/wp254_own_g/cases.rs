@@ -1485,8 +1485,13 @@ fn own_g_anon_union_object_unit_at_include_and_foreign_sites() {
 }
 
 /// `plan_unit` (the map, with H-M on every rebuilt root, `check_rebuilt_root_h`) for the
-/// observer `main` under the fold output `out`.
-fn plan(fx: &Fixture, main: &str, args: &[&str], out: &FoldOutput) -> Result<(), String> {
+/// observer `main` under the fold output `out`, returning the full [`MigratePlan`].
+fn plan_full(
+    fx: &Fixture,
+    main: &str,
+    args: &[&str],
+    out: &FoldOutput,
+) -> Result<slip_refactor::relocate::MigratePlan, String> {
     let obs = fx.tree.observer(main, "c++20", args);
     let own = fx.ownership.clone();
     let rule = fx.rule.clone();
@@ -1512,7 +1517,6 @@ fn plan(fx: &Fixture, main: &str, args: &[&str], out: &FoldOutput) -> Result<(),
                     &fref,
                     &sp,
                 )
-                .map(|_| ())
             })
         })
         .unwrap()
@@ -1521,6 +1525,12 @@ fn plan(fx: &Fixture, main: &str, args: &[&str], out: &FoldOutput) -> Result<(),
         .map_err(|e| format!("parse: {e}"))?
         .1
         .expect("unit callback")
+}
+
+/// `plan_unit` (the map, with H-M on every rebuilt root, `check_rebuilt_root_h`) for the
+/// observer `main` under the fold output `out`.
+fn plan(fx: &Fixture, main: &str, args: &[&str], out: &FoldOutput) -> Result<(), String> {
+    plan_full(fx, main, args, out).map(|_| ())
 }
 
 /// MF-2 (review 254c): an opening written in a rebuilt FILE whose name comes from an
@@ -2081,4 +2091,348 @@ fn own_g_h_unjudged_keyless_unit_in_rebuilt_root() {
             );
         }
     }
+}
+
+// ===================================================================================
+// WP-271 (WP-254 review follow-ups): SF-1 (`UsingDecl` pin), N-4 (`collect_block_movers`
+// via `member_units` + owned-opening variant probes), R7 (`PpRecord::spelled_in`).
+
+/// WP-271 SF-1 (kills MR2): a `using legacy::k;` declaration in a rebuilt file (`gen/f.h`)
+/// has role `RefRole::UsingDecl`, which is a reference (design 195-K), NOT a declarative
+/// binding (design 254r2 §2.2). `legacy::k()` is NOT held as `S1g`; both `k` and `mv` move
+/// cleanly, and the driver's plan is accepted (class X post: the untouched `using legacy::k;`
+/// reference in `gen/f.h` is K2's / WP-249's, so clang rejects the post). Under MR2 (making
+/// `RefRole::UsingDecl` declarative), `legacy::k()` becomes `S1gGenerated`, `generated_held`
+/// becomes 1, and the driver plan is NOT accepted (`api.h`/`a.cpp` become Mixed under
+/// `Wraps::Unwired`).
+#[test]
+fn own_g_rebuilt_using_declaration_is_a_reference_not_a_binding() {
+    let api = "#pragma once\nnamespace legacy { inline int k(); int mv(); }\n";
+    let gen_f =
+        "#pragma once\n#include \"api.h\"\nusing legacy::k;\ninline int g() { return k(); }\n";
+    let a = "#include \"gen/f.h\"\n\
+             namespace legacy { inline int k() { return 1; } int mv() { return 2; } }\n\
+             int main() { return g() + $(legacy::mv|legacy::mv)(); }\n";
+    let files = [("api.h", api), ("gen/f.h", gen_f), ("a.cpp", a)];
+
+    let r = converge("own_g_wp271_sf1_using_decl", &files, &one("a.cpp"), "");
+    assert_no_refusal(&r);
+    assert!(
+        !r.reasons("legacy::k()").contains(&StayReason::S1gGenerated),
+        "using-declaration must not hold legacy::k() as S1g:\n{}",
+        r.summary()
+    );
+    assert!(!r.stays("legacy::k()"), "legacy::k() must move:\n{}", r.summary());
+    assert!(!r.stays("legacy::mv()"), "legacy::mv() must move:\n{}", r.summary());
+    assert_eq!(count(&r.out, "m4.fold.generated_held"), 0, "{}", r.summary());
+
+    let p = plain(&files);
+    let d = pipeline("own_g_wp271_sf1_using_decl", &as_refs(&p), "rebuilt: gen\n", &["a.cpp"]);
+    assert!(d.fold_error.is_none(), "{}", d.why());
+    assert_eq!(
+        d.accepted,
+        Some(true),
+        "at head the plan is accepted (class X post); under MR2 it is not accepted:\n{}",
+        d.why()
+    );
+    assert!(!d.post_ok, "class X post fails closed at clang until K2:\n{}", d.why());
+}
+
+/// Every keyed unit recorded in `MembersFact` for an owned opening in `rel` (`members`
+/// and `unnamed`, with TU-local unnamed units scoped by the opening's file).
+fn owned_opening_fact_units(fx: &Fixture, rel: &str) -> (BTreeSet<Digest>, BTreeSet<Digest>) {
+    let want = fx.tree.root().join(rel);
+    let want_bytes = want.to_str().unwrap().as_bytes();
+    let mut members = BTreeSet::new();
+    let mut unnamed = BTreeSet::new();
+    for obs in &fx.extracted {
+        for (blob, _) in obs.blobs.values() {
+            if blob.file != want_bytes {
+                continue;
+            }
+            if let Some(pl) = blob.row(FACT_KIND_MEMBERS) {
+                let fact = MembersFact::from_bytes(pl).unwrap();
+                for op in fact.openings {
+                    for m in op.members {
+                        members.insert(m.key);
+                    }
+                    for u in op.unnamed {
+                        let id = if u.tu_local() {
+                            slip_model::migrate::local_unit_key(&u.key, &blob.file)
+                        } else {
+                            u.key
+                        };
+                        unnamed.insert(id);
+                    }
+                }
+            }
+        }
+    }
+    (members, unnamed)
+}
+
+/// Placements of a body inside an owned root opening `a.h` (and, for `include`, `body.inc`):
+/// directly, via `#include` inside the opening, and via a macro expanded inside the opening.
+fn owned_placement(place: &str, open: &str, body: &str) -> (String, Option<String>) {
+    let pre = "#pragma once\nnamespace other { inline int o() { return 3; } }\n";
+    match place {
+        "direct" => {
+            (format!("{pre}{open}\n{body}\ninline int anchor() {{ return 1; }}\n}}\n"), None)
+        }
+        "include" => (
+            format!(
+                "{pre}{open}\n#include \"body.inc\"\ninline int anchor() {{ return 1; }}\n}}\n"
+            ),
+            Some(format!("{body}\n")),
+        ),
+        "macro" => (
+            format!(
+                "{pre}#define UNITS {body}\n{open}\nUNITS\ninline int anchor() {{ return 1; }}\n}}\n"
+            ),
+            None,
+        ),
+        _ => unreachable!("{place}"),
+    }
+}
+
+/// WP-271 N-4 (design 254r2 R4; T-B2's twin on the owned-opening path):
+/// `collect_block_movers` iterates `members::collect_subtree_units` (`member_units`, the
+/// single enumerator). Probes **using-directives**, **using-shadows**, and **anonymous
+/// unions** in an owned opening, written **directly**, **via `#include`**, and **via a
+/// macro**:
+/// - Every construct/placement that extracts cleanly is verified both moving (all-movers)
+///   and staying (pinned via `anchor` / `stay`), with exact `kept`/`local_kept` and full
+///   `consulted` parity between `plan_unit` (`collect_block_movers`) and `MembersFact`
+///   (`members` ∪ `unnamed`).
+/// - On `inline namespace legacy` (`inline_mismatch` refusal against non-inline `acme`),
+///   `using_shadow` pins BOTH the using-declaration and its using-shadow (matching
+///   `members::collect`), while `unnamed` units (`using_directive`, anonymous union
+///   unnamed object) are consulted without leaking unpinnable keys into refusal pins.
+/// - `anon_union/include` (a TU-local `static union` inside an `#include`d fragment in an
+///   owned opening) fails closed with `unit_unknown: unnamed_scope` (design 232r §3.1);
+///   `anon_union/include_opening` (an `#include`d owned header opening `namespace legacy`
+///   itself) moves, stays, and matches `MembersFact` cleanly.
+#[test]
+#[allow(clippy::too_many_lines, reason = "9-variant owned-opening unit-kind matrix probe")]
+fn own_g_owned_opening_unit_kinds_direct_include_macro() {
+    let kinds: [(&str, &str); 3] = [
+        ("using_directive", "using namespace ::other;"),
+        ("using_shadow", "using ::other::o;"),
+        ("anon_union", "static union { int kau; };"),
+    ];
+    let use_cpp = "#include \"a.h\"\nint main() { return $(legacy::anchor|legacy::anchor)(); }\n";
+
+    for (kind, body) in kinds {
+        for place in ["direct", "include", "macro"] {
+            let tag = format!("own_g_wp271_n4_{kind}_{place}");
+            let (a_h, inc) = owned_placement(place, "namespace legacy {", body);
+            let mut files = vec![("a.h", a_h.as_str()), ("a.cpp", use_cpp)];
+            if let Some(inc) = &inc {
+                files.push(("body.inc", inc.as_str()));
+            }
+            if kind == "anon_union" && place == "include" {
+                // Design 232r §3.1: a TU-local anonymous union inside `#include "body.inc"`
+                // in an owned opening has its unnamed object scoped by `body.inc`, not
+                // `a.h`, so the extract fails closed with `unnamed_scope`.
+                let e = fold_error(&tag, &files, &one("a.cpp"), "");
+                assert!(
+                    e.contains("unit_unknown: unnamed_scope"),
+                    "{tag}: expected unnamed_scope, got: {e}"
+                );
+                continue;
+            }
+
+            // 1. All-movers: moves cleanly, clang + verify accept, and `plan_unit`
+            //    (`collect_block_movers`) consults `basis.is_stay` for EVERY unit in
+            //    `MembersFact` (`members` and `unnamed` alike).
+            let r_move = run(&format!("{tag}_move"), &files, &one("a.cpp"), "");
+            assert_no_refusal(&r_move);
+            assert!(!r_move.stays("legacy::anchor()"), "{tag}: {}", r_move.summary());
+            let (fact_members, fact_unnamed) = owned_opening_fact_units(&r_move.fx, "a.h");
+            match kind {
+                "using_directive" => {
+                    assert!(
+                        !fact_unnamed.is_empty(),
+                        "{tag}: using-directive must be in MembersFact.unnamed"
+                    );
+                }
+                "using_shadow" => {
+                    // `anchor`, the `using ::other::o;` declaration, and its using-shadow.
+                    assert!(
+                        fact_members.len() >= 3,
+                        "{tag}: expected anchor + using-decl + using-shadow, got {}",
+                        fact_members.len()
+                    );
+                }
+                "anon_union" => {
+                    // `anchor` + anonymous union record in `members`; unnamed object in `unnamed`.
+                    assert!(
+                        fact_members.len() >= 2,
+                        "{tag}: expected anchor + anon union record, got {}",
+                        fact_members.len()
+                    );
+                    assert!(
+                        !fact_unnamed.is_empty(),
+                        "{tag}: anon union unnamed object must be in MembersFact.unnamed"
+                    );
+                }
+                _ => unreachable!("{kind}"),
+            }
+            let plan_move =
+                plan_full(&r_move.fx, "a.cpp", &[], &r_move.out).expect("plan_unit (move)");
+            for k in fact_members.iter().chain(fact_unnamed.iter()) {
+                assert!(
+                    plan_move.consulted.keys.contains(&slip_model::migrate::consult_stay_key(k)),
+                    "{tag} (move): collect_block_movers must consult stay key {k}"
+                );
+            }
+
+            // 2. All-stayers (every unit in the opening stays): stays cleanly, clang +
+            //    verify accept, kept/local_kept contains the unit, and `plan_unit` consults
+            //    every unit (`members` ∪ `unnamed`).
+            let stay_pol = match kind {
+                "using_directive" => "stay legacy::anchor\n",
+                "using_shadow" => "stay legacy::anchor\nstay legacy::o\n",
+                "anon_union" => "stay legacy::anchor\nstay legacy::kau\n",
+                _ => unreachable!("{kind}"),
+            };
+            let r_stay = run(&format!("{tag}_stay"), &files, &one("a.cpp"), stay_pol);
+            assert_no_refusal(&r_stay);
+            assert!(r_stay.stays("legacy::anchor()"), "{tag}: {}", r_stay.summary());
+            let (stay_members, stay_unnamed) = owned_opening_fact_units(&r_stay.fx, "a.h");
+            let stayed_kept: BTreeSet<Digest> = r_stay
+                .out
+                .stay_set
+                .kept
+                .iter()
+                .copied()
+                .chain(
+                    r_stay
+                        .out
+                        .stay_set
+                        .local_kept
+                        .iter()
+                        .map(|l| slip_model::migrate::local_unit_key(&l.key, &l.file)),
+                )
+                .collect();
+            for k in stay_members.iter().chain(stay_unnamed.iter()) {
+                assert!(
+                    stayed_kept.contains(k),
+                    "{tag} (stay): unit {k} must be exported to kept/local_kept"
+                );
+            }
+            let plan_stay =
+                plan_full(&r_stay.fx, "a.cpp", &[], &r_stay.out).expect("plan_unit (stay)");
+            for k in stay_members.iter().chain(stay_unnamed.iter()) {
+                assert!(
+                    plan_stay.consulted.keys.contains(&slip_model::migrate::consult_stay_key(k)),
+                    "{tag} (stay): collect_block_movers must consult stay key {k}"
+                );
+            }
+
+            // 3. `inline_mismatch` refusal on `inline namespace legacy` (with non-inline
+            //    `namespace acme {}`): pins come directly from `collect_block_movers`.
+            //    Every pinnable member mover (`fact_members`) is pinned — including
+            //    using-shadows! — while unpinnable `unnamed` units are consulted without
+            //    leaking into refusal pins.
+            let (inl_h, inl_inc) = owned_placement(place, "inline namespace legacy {", body);
+            let inl_cpp =
+                "namespace acme {}\n#include \"a.h\"\nint main() { return legacy::anchor(); }\n";
+            let mut inl_files = vec![("a.h", inl_h.as_str()), ("a.cpp", inl_cpp)];
+            if let Some(inc) = &inl_inc {
+                inl_files.push(("body.inc", inc.as_str()));
+            }
+            let r_inl = converge(&format!("{tag}_inline"), &inl_files, &one("a.cpp"), "");
+            let (inl_members, inl_unnamed) = owned_opening_fact_units(&r_inl.fx, "a.h");
+            let plan_inl =
+                plan_full(&r_inl.fx, "a.cpp", &[], &r_inl.out).expect("plan_unit (inline)");
+            let pinned: BTreeSet<Digest> = plan_inl
+                .pins
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .flat_map(|p| p.pins.iter().copied())
+                .collect();
+            assert_eq!(
+                pinned, inl_members,
+                "{tag} (inline_mismatch): collect_block_movers pins must equal MembersFact.members"
+            );
+            for k in &inl_unnamed {
+                assert!(
+                    !pinned.contains(k),
+                    "{tag} (inline_mismatch): unnamed unit {k} must not leak into refusal pins"
+                );
+                assert!(
+                    plan_inl.consulted.keys.contains(&slip_model::migrate::consult_stay_key(k)),
+                    "{tag} (inline_mismatch): unnamed unit {k} must still be consulted"
+                );
+            }
+        }
+    }
+
+    // Companion `#include` probe for `anon_union`: an `#include`d owned header that opens
+    // `namespace legacy` itself (`inc/u.h`). Its TU-local unnamed object is scoped by its
+    // own opening's file (`inc/u.h`), so it extracts, moves, stays, and matches cleanly.
+    let inc_u = "#pragma once\nnamespace legacy {\nstatic union { int kau; };\ninline int anchor() { return 1; }\n}\n";
+    let a_cpp = "#include \"inc/u.h\"\nint main() { return $(legacy::anchor|legacy::anchor)(); }\n";
+    let files = [("inc/u.h", inc_u), ("a.cpp", a_cpp)];
+    let r_move = run("own_g_wp271_n4_anon_union_inc_open_move", &files, &one("a.cpp"), "");
+    assert_no_refusal(&r_move);
+    let (m_move, u_move) = owned_opening_fact_units(&r_move.fx, "inc/u.h");
+    assert!(m_move.len() >= 2 && !u_move.is_empty());
+    let plan_move = plan_full(&r_move.fx, "a.cpp", &[], &r_move.out).expect("plan_unit");
+    for k in m_move.iter().chain(u_move.iter()) {
+        assert!(plan_move.consulted.keys.contains(&slip_model::migrate::consult_stay_key(k)));
+    }
+    let r_stay = run(
+        "own_g_wp271_n4_anon_union_inc_open_stay",
+        &files,
+        &one("a.cpp"),
+        "stay legacy::anchor\nstay legacy::kau\n",
+    );
+    assert_no_refusal(&r_stay);
+    assert!(r_stay.stays("legacy::anchor()"));
+}
+
+/// WP-271 R7 (design 254r2 §4, Kiln WP-4183): a `-D` command-line macro spells its tokens
+/// in no source file (`PpRecord::spelled_in` returns `SpelledIn::Outside`), so it is never
+/// classified as `S1g`:
+/// - For a root opening (`namespace CMD_NS { ... }`), `N = Uneditable` × `W = Owned` ->
+///   `Owned(Uneditable)` (`macro_body` block refusal, never `S1g`).
+/// - For a B-qual declarator (`int CMD_NS::q() { return 1; }`), never `S1g` (fails closed
+///   at clang/verify until K2).
+#[test]
+fn own_g_spelled_in_cmdline_macro_is_outside() {
+    // 1. Opening named by `-DCMD_NS=legacy` in an owned file -> `macro_body`, never `S1g`.
+    let files = [(
+        "a.cpp",
+        "namespace CMD_NS { inline int h() { return 1; } }\n\
+         int main() { return $(legacy::h|legacy::h)(); }\n",
+    )];
+    let obs: &[(&str, &[&str])] = &[("a.cpp", &["-DCMD_NS=legacy"])];
+    let r = run("own_g_wp271_r7_cmdline_open", &files, obs, "");
+    assert!(
+        r.refused(0, "a.cpp", BlockRefusalKind::MacroBody),
+        "cmdline macro opening must refuse macro_body:\n{}",
+        r.summary()
+    );
+    assert!(!r.reasons("legacy::h()").contains(&StayReason::S1gGenerated), "{}", r.summary());
+    assert_eq!(count(&r.out, "m4.fold.generated_held"), 0, "{}", r.summary());
+
+    // 2. B-qual declarator qualified by `-DCMD_NS=legacy` -> not `S1g`, never accepted broken.
+    let a = format!("#include \"api.h\"\nint CMD_NS::q() {{ return 1; }}\n{Q_TAIL}");
+    let files = [("api.h", API), ("a.cpp", a.as_str())];
+    let r = converge("own_g_wp271_r7_cmdline_bqual", &files, obs, "");
+    assert!(!r.reasons("legacy::q()").contains(&StayReason::S1gGenerated), "{}", r.summary());
+    assert_eq!(count(&r.out, "m4.fold.generated_held"), 0, "{}", r.summary());
+    let p = plain(&files);
+    let d = pipeline_with(
+        "own_g_wp271_r7_cmdline_bqual",
+        &as_refs(&p),
+        "rebuilt: gen\n",
+        &["a.cpp"],
+        &["-DCMD_NS=legacy"],
+        None,
+    );
+    assert!(d.closed(), "{}", d.why());
 }

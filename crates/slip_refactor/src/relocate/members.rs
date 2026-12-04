@@ -2264,7 +2264,7 @@ fn include_span_in_file(
 /// implicit unnamed `Var` object(s) Kiln creates for `static union { … };` (or `union { … };`
 /// in an unnamed namespace). Keys are never matched by name: the link is strictly the `Var`'s
 /// canonical `TypeView::Record(r)` pointing to the unnamed `CXXRecord`.
-fn build_anon_union_objects(
+pub(super) fn build_anon_union_objects(
     ast: &Ast,
     keys: &Keys<'_>,
     ns_cache: &mut NsCache<'_>,
@@ -2551,7 +2551,7 @@ fn member_units(
 /// unnamed/content-keyed units, into `sub`. Design 254r §3.2: the one enumerator of the
 /// units of an opening; a rebuilt root opening's units come from here too
 /// ([`rebuilt_root_units`]).
-fn collect_subtree_units(
+pub(super) fn collect_subtree_units(
     (ast, sm, keys, file_cache): (&Ast, &SourceManager, &mut Keys<'_>, &mut FileCache<'_>),
     (ties, path): (&mut FriendTies, &[u8]),
     anon_union_objects: &HashMap<DeclId, Vec<DeclId>>,

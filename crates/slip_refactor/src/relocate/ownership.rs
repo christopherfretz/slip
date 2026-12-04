@@ -86,6 +86,40 @@ pub(super) enum OpeningClass {
     Foreign,
 }
 
+/// Design 254r2 §2.2: whether a written-ref row's role is declarative (a binding walked
+/// by B-qual) or a reference (design 195-K). Exhaustive, no wildcard arm: a role added in
+/// Kiln stops Slip's build until it is classed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RowRoleClass {
+    /// `Redecl`, `SpecTarget`, `Elaborated`: binds through its qualifier and enclosing
+    /// opening.
+    Declarative,
+    /// Not a binding: a reference (design 195-K).
+    Reference,
+}
+
+/// Design 254r2 §2.2's exhaustive role classification (no `_` arm).
+pub(super) fn classify_ref_role(role: RefRole) -> RowRoleClass {
+    match role {
+        RefRole::Redecl | RefRole::SpecTarget | RefRole::Elaborated => RowRoleClass::Declarative,
+        RefRole::Nns
+        | RefRole::Expr
+        | RefRole::Member
+        | RefRole::Type
+        | RefRole::Template
+        | RefRole::Base
+        | RefRole::MemInit
+        | RefRole::UsingDecl
+        | RefRole::UsingDirective
+        | RefRole::NamespaceAlias
+        | RefRole::Concept
+        | RefRole::Designator
+        | RefRole::Operator
+        | RefRole::UdSuffix
+        | RefRole::Label => RowRoleClass::Reference,
+    }
+}
+
 /// Design 254r2 §2.3's table over `N` (the name tokens' [`Binding`]) × `W`
 /// ([`OpeningFile`]). Total: every cell is named.
 pub(super) fn opening_table(n: Binding, w: OpeningFile) -> OpeningClass {
@@ -227,23 +261,9 @@ impl<'u> Bindings<'u> {
         let refs = &ast.written_refs;
         let mut out = BoundRows::default();
         for (id, r) in refs.iter() {
-            match r.role {
-                RefRole::Redecl | RefRole::SpecTarget | RefRole::Elaborated => {}
-                RefRole::Nns
-                | RefRole::Expr
-                | RefRole::Member
-                | RefRole::Type
-                | RefRole::Template
-                | RefRole::Base
-                | RefRole::MemInit
-                | RefRole::UsingDecl
-                | RefRole::UsingDirective
-                | RefRole::NamespaceAlias
-                | RefRole::Concept
-                | RefRole::Designator
-                | RefRole::Operator
-                | RefRole::UdSuffix
-                | RefRole::Label => continue,
+            match classify_ref_role(r.role) {
+                RowRoleClass::Declarative => {}
+                RowRoleClass::Reference => continue,
             }
             // 1. Qualifier tokens: the components naming a namespace on the `--from`
             // chain; they count only when one of them is the `--from` namespace itself.
@@ -959,7 +979,72 @@ fn is_skipped_row(ast: &Ast, kind: DeclKind, d: DeclId) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Binding, OpeningClass, OpeningFile, OwnedName, opening_table};
+    use slip_kiln::kiln::ast::written_refs::RefRole;
+
+    use super::{
+        Binding, OpeningClass, OpeningFile, OwnedName, RowRoleClass, classify_ref_role,
+        opening_table,
+    };
+
+    /// Design 254r2 §2.2 (WP-271 SF-1): every `RefRole` variant mapped exhaustively (no
+    /// `_` arm) to its design column (`Declarative` vs `Reference`). Swapping any arm of
+    /// [`classify_ref_role`] (such as MR2 moving `UsingDecl` into `Declarative`) fails
+    /// by variant name; adding a `RefRole` variant in Kiln stops the build until classed.
+    #[test]
+    fn ref_role_table_is_the_design_table() {
+        use RowRoleClass::{Declarative, Reference};
+        const ALL: [(RefRole, RowRoleClass); 18] = [
+            (RefRole::Redecl, Declarative),
+            (RefRole::SpecTarget, Declarative),
+            (RefRole::Elaborated, Declarative),
+            (RefRole::Nns, Reference),
+            (RefRole::Expr, Reference),
+            (RefRole::Member, Reference),
+            (RefRole::Type, Reference),
+            (RefRole::Template, Reference),
+            (RefRole::Base, Reference),
+            (RefRole::MemInit, Reference),
+            (RefRole::UsingDecl, Reference),
+            (RefRole::UsingDirective, Reference),
+            (RefRole::NamespaceAlias, Reference),
+            (RefRole::Concept, Reference),
+            (RefRole::Designator, Reference),
+            (RefRole::Operator, Reference),
+            (RefRole::UdSuffix, Reference),
+            (RefRole::Label, Reference),
+        ];
+        // Exhaustive match (no `_` arm) so a new Kiln `RefRole` breaks this test at
+        // compile time and forces `ALL` to stay complete.
+        let expected = |r: RefRole| match r {
+            RefRole::Redecl | RefRole::SpecTarget | RefRole::Elaborated => Declarative,
+            RefRole::Nns
+            | RefRole::Expr
+            | RefRole::Member
+            | RefRole::Type
+            | RefRole::Template
+            | RefRole::Base
+            | RefRole::MemInit
+            | RefRole::UsingDecl
+            | RefRole::UsingDirective
+            | RefRole::NamespaceAlias
+            | RefRole::Concept
+            | RefRole::Designator
+            | RefRole::Operator
+            | RefRole::UdSuffix
+            | RefRole::Label => Reference,
+        };
+        let mut seen: Vec<RefRole> = Vec::with_capacity(ALL.len());
+        for (role, want) in ALL {
+            assert!(!seen.contains(&role), "duplicate RefRole variant in ALL: {role:?}");
+            seen.push(role);
+            assert_eq!(want, expected(role), "table drift on RefRole::{role:?}");
+            assert_eq!(
+                classify_ref_role(role),
+                want,
+                "classify_ref_role(RefRole::{role:?}) disagreed with design 254r2 §2.2"
+            );
+        }
+    }
 
     /// Design 254r2 §2.3's table, every cell, the `NoFile` column included (no fixture
     /// can place an opening's start in no file; `own_g_opening_class_table` covers the

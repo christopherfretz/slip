@@ -34,7 +34,7 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::TypeNames;
-use slip_kiln::kiln::pp::{Conditional, IncOutcome, MadeKind, Origin, PpRecord};
+use slip_kiln::kiln::pp::{Conditional, IncOutcome, MadeKind, PpRecord, SpelledIn};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::hash::content_digest;
@@ -749,15 +749,11 @@ impl<'a> FileCache<'a> {
 
     /// Where the token at `loc` was **written** (design 254r §1.2, P2: can its text be
     /// rewritten), never where a macro holding it was used (that is
-    /// [`FileCache::expansion_class`], P1). Composes two Kiln records only:
-    /// `SourceManager::spelling_loc` for a token somebody wrote (a file token, a
-    /// replacement-list token, a macro-argument token, through any depth), and
-    /// `PpRecord::origin` → `Origin::Made { exp, kind: Paste }` → the pasting
-    /// definition's `#define` for a token made by `##`. A macro has no class of its own:
-    /// it is the class of the file its `#define` is spelled in, however that file was
-    /// reached (`-include` too). Everything else (another kind of made token, an
-    /// imported or unknown location, a builtin, predefined, command-line or restored
-    /// definition, a location in no listed file path) is [`Spelled::Outside`].
+    /// [`FileCache::expansion_class`], P1). Reads Kiln's [`PpRecord::spelled_in`]
+    /// directly (design 254r2 §4, R7, Kiln WP-4183): `File` -> tier 0, `Arg` -> tier 1,
+    /// `Body` -> tier 2, `Made(def, Paste)` -> the class of `pp.def(def).hash` (tier 3),
+    /// and any other `Made` or `Outside` -> [`Spelled::Outside`]. When `pp` is absent, a
+    /// plain non-macro file location is still tier 0 and any macro location is `Outside`.
     pub(super) fn spelled_class(
         &mut self,
         sm: &SourceManager,
@@ -767,27 +763,21 @@ impl<'a> FileCache<'a> {
         if !loc.is_valid() {
             return Spelled::Outside;
         }
-        if !loc.is_macro() {
-            return self.spelled_at(sm, loc, SpellTier::File);
-        }
-        let Some(pp) = pp else { return Spelled::Outside };
-        match pp.origin(sm, loc) {
-            Origin::File(at) => self.spelled_at(sm, at, SpellTier::File),
-            Origin::Body { exp, .. } => {
-                if !pp.def(pp.exp(exp).def).source.is_file() {
-                    return Spelled::Outside;
-                }
-                self.spelled_at(sm, sm.spelling_loc(loc), SpellTier::Body)
+        let Some(pp) = pp else {
+            return if loc.is_macro() {
+                Spelled::Outside
+            } else {
+                self.spelled_at(sm, loc, SpellTier::File)
+            };
+        };
+        match pp.spelled_in(sm, loc) {
+            SpelledIn::File(at) => self.spelled_at(sm, at, SpellTier::File),
+            SpelledIn::Arg(at) => self.spelled_at(sm, at, SpellTier::Arg),
+            SpelledIn::Body(_, at) => self.spelled_at(sm, at, SpellTier::Body),
+            SpelledIn::Made(def, MadeKind::Paste) => {
+                self.spelled_at(sm, pp.def(def).hash, SpellTier::Made)
             }
-            Origin::Arg { .. } => self.spelled_at(sm, sm.spelling_loc(loc), SpellTier::Arg),
-            Origin::Made { exp: Some(e), kind: MadeKind::Paste, .. } => {
-                let def = pp.def(pp.exp(e).def);
-                if !def.source.is_file() {
-                    return Spelled::Outside;
-                }
-                self.spelled_at(sm, def.hash, SpellTier::Made)
-            }
-            Origin::Made { .. } | Origin::Imported { .. } | Origin::Unknown => Spelled::Outside,
+            SpelledIn::Made(_, _) | SpelledIn::Outside => Spelled::Outside,
         }
     }
 
@@ -1468,4 +1458,115 @@ pub(super) fn alias_scope(ast: &Ast, d: DeclId) -> Option<DeclId> {
 pub(super) fn is_synthetic_or_invalid(ast: &Ast, d: DeclId) -> bool {
     let n = ast.decls.get(d);
     n.has(DeclFlags::IMPLICIT) || n.has(DeclFlags::INVALID)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use slip_kiln::ParseOptions;
+    use slip_kiln::kiln::ast::decl::DeclKind;
+    use slip_kiln::kiln::ast::types::TypeNames;
+    use slip_kiln::kiln::source::{FileId, Loc};
+    use slip_kiln::tree::Tree;
+    use slip_model::transform::{FileClass, Ownership};
+
+    use super::{FileCache, SpellTier, Spelled};
+
+    /// Design 254r2 §4 (R7, Kiln WP-4183): `FileCache::spelled_class` maps Kiln's
+    /// `PpRecord::spelled_in` directly across every tier (`File`, `Arg`, `Body`,
+    /// `Made(_, Paste)` and `Outside` for a `-D` command-line macro or invalid `Loc`).
+    #[test]
+    fn spelled_class_maps_every_spelled_in_variant() {
+        let gen_h = b"\
+#pragma once
+#define GEN_BODY legacy
+#define GEN_ARG_CALL(ns) namespace ns { int a_var; }
+#define GEN_PASTE(a) namespace a##cy { int p_var; }
+namespace legacy { int gen_file_var; }
+";
+        let dep_h = b"\
+#pragma once
+#define DEP_BODY legacy
+";
+        let main_cpp = b"\
+#include \"gen/m.h\"
+#include \"dep/m.h\"
+namespace legacy { int own_file_var; }
+namespace GEN_BODY { int gen_body_var; }
+namespace DEP_BODY { int dep_body_var; }
+GEN_ARG_CALL(legacy)
+GEN_PASTE(lega)
+namespace CMD_BODY { int cmd_body_var; }
+";
+        let work_dir = std::env::var_os("SLIP_TEST_ROOT").map_or_else(
+            || std::env::current_exe().unwrap().parent().unwrap().to_path_buf(),
+            PathBuf::from,
+        );
+        let tree = Tree::new(
+            &work_dir,
+            "spelled-in-r7",
+            &[("gen/m.h", &gen_h[..]), ("dep/m.h", &dep_h[..]), ("main.cpp", &main_cpp[..])],
+        )
+        .expect("tree");
+        let root = tree.root();
+        let ownership = Ownership {
+            owned: vec![root.to_str().unwrap().as_bytes().to_vec()],
+            readonly: vec![root.join("dep").to_str().unwrap().as_bytes().to_vec()],
+            rebuilt: vec![root.join("gen").to_str().unwrap().as_bytes().to_vec()],
+        };
+        let obs = tree.observer("main.cpp", "c++20", &["-DCMD_BODY=legacy"]);
+        let mut opts = ParseOptions::default();
+        opts.written = true;
+        opts.pp_record = true;
+        tree.parse(&obs, &opts, |u| {
+            assert_eq!(u.errors(), 0);
+            let ast = u.ast();
+            let sm = u.sm();
+            let pp = u.pp_record();
+            assert!(pp.is_some(), "pp_record required");
+            let sp = |f: FileId| u.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+            let mut fc = FileCache::new(&ownership, &sp);
+
+            // Invalid location -> Outside.
+            assert_eq!(fc.spelled_class(sm, pp, Loc::INVALID), Spelled::Outside);
+
+            let mut by_member = std::collections::BTreeMap::new();
+            let mut name_locs = std::collections::BTreeMap::new();
+            for d in ast.decls.ids() {
+                if ast.decls.get(d).kind() != DeclKind::Namespace {
+                    continue;
+                }
+                let Some(name) = ast.namespace_def(d).and_then(|def| def.name) else {
+                    continue;
+                };
+                for m in ast.decls.members(d) {
+                    let mut mname = String::new();
+                    ast.write_decl_name(m, false, &mut mname);
+                    if !mname.is_empty() {
+                        by_member.insert(mname.clone(), fc.spelled_class(sm, pp, name.lo));
+                        name_locs.insert(mname, name.lo);
+                    }
+                }
+            }
+            for (var, want) in [
+                ("gen_file_var", Spelled::In(FileClass::Rebuilt, SpellTier::File)),
+                ("own_file_var", Spelled::In(FileClass::Owned, SpellTier::File)),
+                ("gen_body_var", Spelled::In(FileClass::Rebuilt, SpellTier::Body)),
+                ("dep_body_var", Spelled::In(FileClass::ReadOnly, SpellTier::Body)),
+                ("a_var", Spelled::In(FileClass::Owned, SpellTier::Arg)),
+                ("p_var", Spelled::In(FileClass::Rebuilt, SpellTier::Made)),
+                ("cmd_body_var", Spelled::Outside),
+            ] {
+                assert_eq!(by_member.get(var), Some(&want), "{var}");
+            }
+            // With `pp == None`: plain file token stays File, macro token is Outside.
+            assert_eq!(
+                fc.spelled_class(sm, None, name_locs["own_file_var"]),
+                Spelled::In(FileClass::Owned, SpellTier::File)
+            );
+            assert_eq!(fc.spelled_class(sm, None, name_locs["gen_body_var"]), Spelled::Outside);
+        })
+        .expect("parse");
+    }
 }
