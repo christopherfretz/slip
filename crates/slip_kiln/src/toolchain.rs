@@ -246,13 +246,10 @@ fn from_kiln_toolchain(tc: &Toolchain, search: Vec<SearchProbe>) -> HostToolchai
 }
 
 #[cfg(test)]
-#[path = "../../../tests/common/executable.rs"]
-mod executable;
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use std::ffi::OsString;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn host_toolchain_reflects_kiln_resource_dir_and_kiln_llvm_dir() {
@@ -266,7 +263,8 @@ mod tests {
         std::fs::create_dir_all(&per_target).unwrap();
         for tool in ["opt", "llc", "clang++"] {
             let p = fake_llvm.join("bin").join(tool);
-            executable::write_new_executable(&p, []).unwrap();
+            OpenOptions::new().create_new(true).write(true).open(&p).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         let custom_res = tmp.0.join("custom-resource");
         std::fs::create_dir_all(&custom_res).unwrap();
