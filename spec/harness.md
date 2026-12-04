@@ -502,8 +502,8 @@ gate. Each job's `timeout-minutes` is about three times its measured
 length. No build cache yet: Kiln is a path dependency inside the
 workspace, which `Swatinem/rust-cache` never caches, and a restored
 workspace build is rebuilt anyway (a fresh checkout's modification
-times), so every job builds what it runs. A pull request's head never
-carries `[skip ci]`: the run it skips is the one that would report
+times), so every job builds what it runs. A pull request's head commit
+never carries `[skip ci]` anywhere in its message, even quoted: the run it skips is the one that would report
 `check`, so a required `check` would be missing. `ci_github` pins the
 token, the triggers, the concurrency, the timeouts, `check`'s needs and
 `always()`, the unconditional gate step and its exit status, the token
