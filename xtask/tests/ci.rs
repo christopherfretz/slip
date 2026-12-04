@@ -124,11 +124,15 @@ fn write_fake_cargo(f: &Fixture, rel: &str, cfg: &str) -> PathBuf {
 /// ci-env` natively (honouring `CARGO_TARGET_*_RUNNER`, with no shell in the
 /// middle) and delegates all other cargo subcommands to `<rel>.sh`.
 fn write_cargo_script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
+    write_cargo_script_with_config(f, rel, body, "")
+}
+
+fn write_cargo_script_with_config(f: &Fixture, rel: &str, body: &str, config: &str) -> PathBuf {
     let inner = write_script(f, &format!("{rel}.sh"), body);
     write_fake_cargo(
         f,
         rel,
-        &format!("real_xtask={}\nexec={}\n", env!("CARGO_BIN_EXE_xtask"), inner.display()),
+        &format!("real_xtask={}\nexec={}\n{config}", env!("CARGO_BIN_EXE_xtask"), inner.display()),
     )
 }
 
@@ -2231,7 +2235,11 @@ fn wp240_show_output_and_transform_env_contract() {
         assert!(ok, "{tag}: {stdout_xf}");
         let xf_logged = std::fs::read_to_string(&xf_log).unwrap_or_default();
         assert_eq!(
-            xf_logged, "transform REQUIRE_ALL=unset\ntransform --clang-lint REQUIRE_ALL=unset\n",
+            xf_logged,
+            format!(
+                "transform --slip {} REQUIRE_ALL=unset\ntransform --clang-lint REQUIRE_ALL=unset\n",
+                xf_cargo.display(),
+            ),
             "{tag}: transform and clang-lint must run without SLIP_REQUIRE_ALL:\n{stdout_xf}"
         );
     }
@@ -2256,7 +2264,7 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
     let cargo_seen = env_strip.f.path("cargo_seen.log");
     let xtask_seen = env_strip.f.path("xtask_seen.log");
     let clang_line = host_clang_oracle_line().replace('\'', "'\\''");
-    let strict_cargo = write_cargo_script(
+    let strict_cargo = write_cargo_script_with_config(
         &env_strip.f,
         "bin/cargo-strict",
         &format!(
@@ -2279,6 +2287,7 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
             kiln = env_strip.kiln_json.display(),
             test = env_strip.test_json.display(),
         ),
+        &format!("slip_toolchain_json={}\n", env_strip.toolchain_json.display()),
     );
     let strict_xtask = write_script(
         &env_strip.f,
@@ -2332,7 +2341,10 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
         assert!(seen.contains(expected_sub), "missing `{expected_sub}` in:\n{seen}");
     }
     let xseen = std::fs::read_to_string(&xtask_seen).unwrap_or_default();
-    assert_eq!(xseen, "transform\ntransform --clang-lint\n", "unexpected xtask log:\n{xseen}");
+    assert_eq!(
+        xseen,
+        format!("transform --slip {}\ntransform --clang-lint\n", strict_cargo.display()),
+    );
 }
 
 /// Non-empty values a caller exports for each tool override in the WP-246 tests:
@@ -2419,8 +2431,9 @@ fn wp246_slip_clang_never_reaches_transform_and_clang_lint() {
         assert_eq!(
             std::fs::read_to_string(&log).unwrap_or_default(),
             format!(
-                "transform {WP246_ALL_UNSET}\n\
-                 transform --clang-lint {WP246_ALL_UNSET}\n"
+                "transform --slip {} {WP246_ALL_UNSET}\n\
+                 transform --clang-lint {WP246_ALL_UNSET}\n",
+                fake_cargo.display(),
             ),
             "{caller:?}: transform and clang-lint must run without the tool overrides:\n{stdout}"
         );
@@ -2550,6 +2563,7 @@ fn wp246_tool_overrides_never_reach_any_cargo_command_or_test_binary() {
         // Also check direct-spawned `xtask` (`transform` and `clang-lint`).
         env.f.write("tests/transform/rename/one/test.txt", "spec: edits §9\n");
         let xseen = env.f.path("xseen.log");
+        let transform_cargo = env.wrapped("");
         let fake_xtask = write_script(
             &env.f,
             "bin/xtask-tools",
@@ -2575,11 +2589,21 @@ fn wp246_tool_overrides_never_reach_any_cargo_command_or_test_binary() {
             shard: None,
         };
         let mut xout = Vec::new();
-        assert!(ci::run(&opts, env.f.root(), cargo.as_os_str(), &fake_xtask, &step_env, &mut xout));
+        assert!(ci::run(
+            &opts,
+            env.f.root(),
+            transform_cargo.as_os_str(),
+            &fake_xtask,
+            &step_env,
+            &mut xout
+        ));
         let xlogged = std::fs::read_to_string(&xseen).unwrap_or_default();
         assert_eq!(
             xlogged,
-            format!("transform {WP246_ALL_UNSET}\ntransform --clang-lint {WP246_ALL_UNSET}\n"),
+            format!(
+                "transform --slip {} {WP246_ALL_UNSET}\ntransform --clang-lint {WP246_ALL_UNSET}\n",
+                transform_cargo.display(),
+            ),
             "{tag}: direct xtask saw a tool override:\n{xlogged}"
         );
     }
@@ -3098,8 +3122,9 @@ fn wp246_transform_steps_do_not_run_through_cargo() {
     assert_eq!(
         std::fs::read_to_string(&xlog).unwrap_or_default(),
         format!(
-            "ARGS=transform MANIFEST={} UNLISTED=unset\n\
+            "ARGS=transform --slip {} MANIFEST={} UNLISTED=unset\n\
              ARGS=transform --clang-lint MANIFEST={} UNLISTED=unset\n",
+            fake_cargo.display(),
             expected_manifest.display(),
             expected_manifest.display(),
         )

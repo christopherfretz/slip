@@ -407,12 +407,45 @@ fn run_slip_toolchain(cfg: &Config) -> ExitCode {
     ExitCode::from(1)
 }
 
+/// Cargo consumes the gate's profile overrides. Omit them from the argv
+/// that this stand-in recognises or delegates to other test fixtures.
+fn cargo_fixture_args(mut args: impl Iterator<Item = OsString>) -> Vec<OsString> {
+    let Some(subcommand) = args.next() else { return Vec::new() };
+    let is_compile = subcommand
+        .to_str()
+        .is_some_and(|s| matches!(s, "build" | "check" | "clippy" | "run" | "test"));
+    let mut fixture_args = vec![subcommand];
+    if !is_compile {
+        fixture_args.extend(args);
+        return fixture_args;
+    }
+    let mut args = args.peekable();
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            fixture_args.push(arg);
+            fixture_args.extend(args);
+            break;
+        }
+        if arg == "--config"
+            && args
+                .peek()
+                .and_then(|a| a.to_str())
+                .is_some_and(|s| s.starts_with("profile.dev.") || s.starts_with("profile.test."))
+        {
+            args.next();
+        } else {
+            fixture_args.push(arg);
+        }
+    }
+    fixture_args
+}
+
 fn main() -> ExitCode {
     let mut args_iter = std::env::args_os();
     let Some(argv0) = args_iter.next() else {
         return ExitCode::from(2);
     };
-    let args: Vec<OsString> = args_iter.collect();
+    let args = cargo_fixture_args(args_iter);
     if args.len() == 1 && args[0] == "--probe" {
         return ExitCode::SUCCESS;
     }
