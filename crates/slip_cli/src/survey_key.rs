@@ -341,20 +341,10 @@ mod tests {
 
     impl TestStore {
         fn new(tag: &str) -> TestStore {
-            let root = std::env::var_os("SLIP_TEST_ROOT").map_or_else(
-                || {
-                    // `CARGO_TARGET_DIR` when the build had one (the
-                    // development host's scripts/env.sh), else the
-                    // workspace's `target/` (a CI runner; WP-275).
-                    option_env!("CARGO_TARGET_DIR")
-                        .map_or_else(
-                            || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target"),
-                            PathBuf::from,
-                        )
-                        .join("test-root")
-                },
-                PathBuf::from,
-            );
+            // Read at run time (WP-275): `SLIP_TEST_ROOT`, else the system's
+            // temporary directory.
+            let root =
+                std::env::var_os("SLIP_TEST_ROOT").map_or_else(std::env::temp_dir, PathBuf::from);
             let dir = root.join(format!("wp254-survey-key-{tag}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();

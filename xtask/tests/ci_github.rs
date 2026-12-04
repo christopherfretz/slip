@@ -274,6 +274,7 @@ fn spec(key: &str) -> BinarySpec {
         args: vec!["--show-output".into()],
         cwd: None,
         env: Vec::new(),
+        expected_tests: None,
     }
 }
 
@@ -419,13 +420,168 @@ fn check_needs_every_other_job_and_runs_always() {
     assert!(check.contains("if not needs or bad:"), "{check}");
 }
 
+/// A newer push to a pull request cancels its older run; a run on `main`
+/// is never cancelled, so every merge gets a verdict (WP-275 review SF-2).
 #[test]
-fn superseded_runs_are_cancelled() {
+fn superseded_pull_request_runs_are_cancelled_and_main_runs_are_not() {
     let (yml, _) = workflow();
     assert!(
-        yml.contains("\nconcurrency:\n  group: ci-${{ github.ref }}\n  cancel-in-progress: true\n"),
-        "concurrency must cancel a superseded run of the same ref"
+        yml.contains(
+            "\nconcurrency:\n  group: ci-${{ github.ref }}\n  \
+             cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+        ),
+        "concurrency must cancel a superseded pull-request run and never a main run"
     );
+    assert_eq!(yml.matches("cancel-in-progress").count(), 1, "one concurrency rule");
+}
+
+/// `continue-on-error` turns a failed job into `needs.<job>.result ==
+/// "success"`, so `check` would pass without a verdict (review SF-1, R1).
+#[test]
+fn no_continue_on_error_anywhere() {
+    let (yml, _) = workflow();
+    let action =
+        std::fs::read_to_string(repo().join(".github/actions/slip-ci/action.yml")).unwrap();
+    assert!(!yml.contains("continue-on-error"), "ci.yml");
+    assert!(!action.contains("continue-on-error"), "action.yml");
+}
+
+/// The step that runs the gate has no `if:`, so a job cannot succeed
+/// without running it (review SF-1, R2).
+#[test]
+fn the_gate_step_is_unconditional() {
+    let (yml, _) = workflow();
+    let lines: Vec<&str> = yml.lines().collect();
+    let mut gates = 0;
+    for (i, l) in lines.iter().enumerate() {
+        if l.contains(".github/scripts/gate-slice.sh") && !l.trim_start().starts_with('#') {
+            gates += 1;
+            let mut j = i;
+            loop {
+                let t = lines[j].trim_start();
+                assert!(!t.starts_with("if:") && !t.starts_with("- if:"), "line {}: {t}", j + 1);
+                if t.starts_with("- ") {
+                    break;
+                }
+                j -= 1;
+            }
+        }
+    }
+    assert_eq!(gates, 5, "one gate step per work job");
+}
+
+/// `gate-slice.sh` exits with the gate's status (review SF-1, R4). A
+/// static check: running it needs `/usr/bin/time`, which the development
+/// host lacks.
+#[test]
+fn gate_slice_returns_the_gates_status() {
+    let s = std::fs::read_to_string(repo().join(".github/scripts/gate-slice.sh")).unwrap();
+    assert!(s.contains("status=\"${PIPESTATUS[0]}\""));
+    assert_eq!(s.trim_end().lines().last(), Some("exit \"$status\""));
+    assert_eq!(s.matches("exit 0").count(), 0, "gate-slice.sh never exits 0 on its own");
+}
+
+/// The jobs never push: the checkout's token does not stay in
+/// `.git/config` while the pull request's code runs (review N).
+#[test]
+fn checkout_does_not_persist_the_token() {
+    let (yml, _) = workflow();
+    let checkouts: Vec<&str> =
+        yml.lines().filter(|l| l.contains("uses: actions/checkout@")).collect();
+    assert_eq!(checkouts.len(), 5, "one checkout per work job");
+    for (i, _) in yml.match_indices("uses: actions/checkout@") {
+        let rest = &yml[i..yml[i..].find("\n      - ").map_or(yml.len(), |e| i + e)];
+        assert!(rest.contains("persist-credentials: false"), "{rest}");
+    }
+}
+
+/// The gate's per-binary resident-memory cap is the development host's
+/// on the runner too (review SF-3).
+#[test]
+fn the_runner_enforces_the_rss_cap() {
+    let (yml, _) = workflow();
+    let head = &yml[..=yml.find("\njobs:\n").unwrap()];
+    assert!(head.contains("\n  SLIP_TEST_RSS_CAP_KB: \"4194304\"\n"), "{head}");
+}
+
+/// The `test` and `kiln` jobs run the tests that need a volume that folds
+/// case: a privileged container, the casefold mount before the gate, and
+/// a skip for want of one fails the gate (review MF-1).
+#[test]
+fn the_test_and_kiln_jobs_have_a_volume_that_folds_case() {
+    let (_, jobs) = workflow();
+    for id in ["test", "kiln"] {
+        let b = job(&jobs, id);
+        assert!(b.contains(" --privileged\n"), "{id}: the container is not privileged:\n{b}");
+        assert!(
+            b.contains("\n    env:\n")
+                && b.contains("\n      SLIP_CI_REQUIRE_NO_SKIPS: no volume that folds here\n"),
+            "{id}: a missing volume must fail, not skip:\n{b}"
+        );
+        let mount = b.find("- run: .github/scripts/folding-volume.sh\n");
+        let gate = b.find(".github/scripts/gate-slice.sh");
+        assert!(
+            matches!((mount, gate), (Some(m), Some(g)) if m < g),
+            "{id}: the mount must come before the gate:\n{b}"
+        );
+    }
+    for (id, b) in &jobs {
+        if !["test", "kiln"].contains(&id.as_str()) {
+            assert!(!b.contains("--privileged"), "{id} needs no privilege");
+        }
+    }
+    let script = std::fs::read_to_string(repo().join(".github/scripts/folding-volume.sh")).unwrap();
+    for needed in [
+        "mkfs.ext4 -q -F -O casefold -E encoding=utf8",
+        "mount -o loop",
+        "chattr +F",
+        "link=target/tmp/folding",
+        "ln -sfn",
+    ] {
+        assert!(script.contains(needed), "folding-volume.sh: no `{needed}`");
+    }
+    // The skip it forbids is the one the folding tests print.
+    let support =
+        std::fs::read_to_string(repo().join("crates/slip_kiln/tests/common/work_root.rs")).unwrap();
+    assert!(support.contains("skipped: no volume that folds here"));
+}
+
+/// Third-party actions are pinned by commit and the image by digest; the
+/// toolchain is rust-toolchain.toml's alone (review FU).
+#[test]
+fn actions_and_image_are_pinned_and_the_toolchain_has_one_source() {
+    let (yml, _) = workflow();
+    let action =
+        std::fs::read_to_string(repo().join(".github/actions/slip-ci/action.yml")).unwrap();
+    for text in [&yml, &action] {
+        for line in text.lines() {
+            let Some(used) = line.trim().trim_start_matches("- ").strip_prefix("uses: ") else {
+                continue;
+            };
+            if used.starts_with("./") {
+                continue;
+            }
+            let rev = used.split_once('@').map_or("", |(_, r)| r);
+            let sha = rev.split_whitespace().next().unwrap_or("");
+            assert!(
+                sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()),
+                "not pinned by commit: {line}"
+            );
+        }
+    }
+    let images: Vec<&str> = yml.lines().filter(|l| l.trim().starts_with("image:")).collect();
+    assert!(!images.is_empty());
+    for line in images {
+        assert!(line.contains("@sha256:"), "not pinned by digest: {line}");
+    }
+    let toolchain = std::fs::read_to_string(repo().join("rust-toolchain.toml")).unwrap();
+    let channel = toolchain
+        .lines()
+        .find_map(|l| l.strip_prefix("channel = \"")?.strip_suffix('"'))
+        .expect("rust-toolchain.toml names a channel");
+    assert!(!action.contains(channel) && !yml.contains(channel), "a second copy of {channel}");
+    assert!(action.contains("open(\"rust-toolchain.toml\", \"rb\")"), "{action}");
+    assert!(action.contains("toolchain: ${{ steps.toolchain.outputs.channel }}"), "{action}");
 }
 
 #[test]
@@ -497,19 +653,19 @@ fn the_workflow_leaks_no_slip_or_kiln_variable() {
     }
 }
 
-/// A test or crate that reads `CARGO_TARGET_DIR` at compile time builds
-/// only where the caller exported it (the development host's
-/// scripts/env.sh), not on a runner (WP-275): it must be `option_env!`.
+/// No crate or test reads `CARGO_TARGET_DIR` at compile time (`env!` or
+/// `option_env!`): the value is the caller's (the development host's
+/// scripts/env.sh), absent on a runner, and a build must not depend on it
+/// (WP-275). A test that needs a scratch directory reads `SLIP_TEST_ROOT`
+/// at run time.
 #[test]
-fn nothing_reads_cargo_target_dir_at_compile_time() {
+fn no_compile_time_read_of_cargo_target_dir() {
     let needle = concat!("env!(\"CARGO_TARGET_", "DIR\")");
     let mut bad = Vec::new();
     for dir in ["crates", "xtask"] {
         walk(&repo().join(dir), &mut |p, text| {
-            for (i, _) in text.match_indices(needle) {
-                if !text[..i].ends_with("option_") {
-                    bad.push(p.display().to_string());
-                }
+            if text.contains(needle) {
+                bad.push(p.display().to_string());
             }
         });
     }

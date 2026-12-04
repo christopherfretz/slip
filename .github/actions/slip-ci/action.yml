@@ -20,13 +20,14 @@ runs:
         # libc++-19-dev and libc++abi-19-dev, build-essential (gcc, g++ and
         # libstdc++'s headers, make), patch, coreutils (df), git, python3,
         # cmake, ninja-build, pkg-config; plus procps and time (the job's
-        # resource record).
+        # resource record) and e2fsprogs and mount (the volume that folds
+        # case, .github/scripts/folding-volume.sh).
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -qq
         apt-get install -y -qq --no-install-recommends \
           ca-certificates curl git build-essential pkg-config patch coreutils \
           python3 cmake ninja-build procps time \
-          clang-19 llvm-19 lld-19 libc++-19-dev libc++abi-19-dev >/dev/null
+          clang-19 llvm-19 lld-19 libc++-19-dev libc++abi-19-dev e2fsprogs mount >/dev/null
         clang++-19 --version | head -1
         g++ --version | head -1
         cmake --version | head -1
@@ -41,8 +42,23 @@ runs:
     # /root; rustup-init's anti-sudo check refuses that mismatch (Kiln,
     # .github/actions/kiln-ci). CARGO_HOME and RUSTUP_HOME are set by the
     # action. rust-toolchain.toml pins the same channel and components.
-    - uses: dtolnay/rust-toolchain@stable
-      with: { toolchain: "1.95.0", components: "rustfmt, clippy" }
+    # The channel and components are rust-toolchain.toml's, the one place
+    # they are written.
+    - name: The toolchain of rust-toolchain.toml
+      id: toolchain
+      shell: bash
+      run: |
+        python3 -I - >> "$GITHUB_OUTPUT" <<'PY'
+        import tomllib
+        with open("rust-toolchain.toml", "rb") as f:
+            t = tomllib.load(f)["toolchain"]
+        print("channel=" + t["channel"])
+        print("components=" + ", ".join(t.get("components", [])))
+        PY
+    - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+      with:
+        toolchain: ${{ steps.toolchain.outputs.channel }}
+        components: ${{ steps.toolchain.outputs.components }}
       env: { RUSTUP_INIT_SKIP_SUDO_CHECK: "yes" }
     # lld-19 relinks a slip_refactor test binary in 1.5 s at about 550 MB
     # against GNU ld's 4 s at 650 MB (measured on the development host,

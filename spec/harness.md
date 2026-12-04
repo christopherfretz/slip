@@ -367,8 +367,20 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
 - `SLIP_CI_EST_RSS_KB`: per-binary scheduling RSS estimate in KiB, separate
   from the per-binary kill cap (`SLIP_TEST_RSS_CAP_KB`); defaults to `2097152`
   (2 GiB). Setting `SLIP_CI_EST_RSS_KB=0` disables the cgroup memory bound.
-- `SLIP_TEST_RSS_CAP_KB`: per-binary kill cap in KiB used by a runner wrapper
-  (`0` means no memory bound from the cap; non-numeric values fail closed).
+- `SLIP_TEST_RSS_CAP_KB`: per-binary kill cap in KiB (`0` or unset: none;
+  non-numeric values fail closed). The gate samples each test binary's
+  resident memory summed with its descendants' twice a second and kills a
+  binary over the cap (its process group), which fails with `killed: it and
+  its children held <n> KiB resident, over SLIP_TEST_RSS_CAP_KB=<cap>`.
+  `xtask`'s own binaries (`xtask`, `xtask-<hash>`) are exempt (WP-275; the
+  development host's `scripts/capped-run.sh` runner applies the same rule).
+- **Build settings.** The gate sets `CARGO_PROFILE_DEV_DEBUG=0` and
+  `CARGO_INCREMENTAL=0` in its environment unless the caller sets them (a
+  caller's value passes through): no debug info, which made tests that
+  start `slip` many times up to ten times slower on a hosted runner
+  (`survey_store_key_matrix` more than 82 minutes, 460 s without), and no
+  incremental state, which no gate run reuses
+  (`wp275_the_gate_builds_without_debug_info_by_default`).
 - On `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT`, all live child process groups
   are killed and reaped, all held jobserver tokens are returned, and active
   scratch directories are removed; stale `xtask-ci-out-<dead pid>-*`
@@ -416,6 +428,10 @@ a selection, never a filter (`xtask/src/ci_shard.rs`):
   The slice starts them heaviest first by the table (a part weighs its
   tests; ties by key) instead of by `slip-ci-times.json`, so a fresh
   runner without recorded times does not start a long binary last.
+- A part must run every name it was given: the passed, failed, ignored
+  and measured counts of its libtest `test result:` lines must add up to
+  the number of `--exact` names, or the part fails with `ran <n> tests,
+  but was given <m> names (--exact)` (or `printed no test summary, …`).
 - The `kiln` step's clippy and the step's doc tests run in slice 1 only.
 - A slice that holds no binary prints `<step>: note: this slice holds no
   binary` and passes.
@@ -439,22 +455,26 @@ what `--shard` partitions. Any other argument is a usage error.
 **Host independence.** The gate assumes nothing of the development host:
 without `MAKEFLAGS` it runs no jobserver (the FIFO of §5 is that host's);
 without `CARGO_TARGET_<TRIPLE>_RUNNER` it runs the binaries directly (the
-host's `scripts/capped-run.sh`, which enforces `SLIP_TEST_RSS_CAP_KB`, is
-such a runner; without one the cap bounds nothing); without
-`SLIP_TEST_ROOT` scratch directories go to the target directory; the
-host's cargo slot guard is a shell function outside the gate; and no
-code reads `CARGO_TARGET_DIR` at compile time except through
-`option_env!` (the host exports it, a runner does not;
-`ci_github::nothing_reads_cargo_target_dir_at_compile_time`).
+host's `scripts/capped-run.sh` is such a runner); the memory cap
+(`SLIP_TEST_RSS_CAP_KB`) and the build settings are the gate's own (§2);
+without `SLIP_TEST_ROOT` scratch directories go to the target directory
+(a test's own scratch to the system's temporary directory); the host's
+cargo slot guard is a shell function outside the gate; and no code reads
+`CARGO_TARGET_DIR` at compile time (the host exports it, a runner does
+not; `ci_github::no_compile_time_read_of_cargo_target_dir`).
 
 **GitHub Actions.** `.github/workflows/ci.yml` runs the gate on every push
 to `main`, every pull request and on `workflow_dispatch`, with a read-only
 token (`permissions: contents: read`), no secrets, and a newer run of a
-ref cancelling the older (`concurrency: ci-<ref>`). Each job checks out
-with the `kiln` submodule, runs the setup action
-`.github/actions/slip-ci` (the packages `preflight` requires, Rust 1.95.0
-with rustfmt and clippy, lld-19 through `RUSTFLAGS`) and one slice of the
-gate through `.github/scripts/gate-slice.sh`, which keeps the gate's log,
+pull request cancelling its older one (`concurrency: ci-<ref>`,
+`cancel-in-progress` only for `pull_request`: a run on `main` is never
+cancelled, so every merge gets its verdict). Each job checks out with the
+`kiln` submodule and without keeping the token (`persist-credentials:
+false`), runs the setup action `.github/actions/slip-ci` (the packages
+`preflight` requires, the Rust toolchain `rust-toolchain.toml` names,
+lld-19 through `RUSTFLAGS`) and one slice of the gate through
+`.github/scripts/gate-slice.sh`, unconditionally (no `if:`, no
+`continue-on-error` anywhere), which keeps the gate's log,
 a record (exit status, the job's and each step's wall time, the
 container's peak memory and out-of-memory kills, the largest process's
 peak resident set) and `slip-ci-times.json` as a 30-day artifact,
@@ -466,19 +486,38 @@ list), `transform` (preflight, transform), `clang-lint, release`
 which needs every other job, runs `if: always()` and fails unless every
 needed job's result is `success`, so a failed, cancelled or skipped job
 fails it. Together the jobs run every step once. They run in Debian 13
-(`buildpack-deps:trixie-scm`) on `ubuntu-24.04-arm`, the development
-host's system, with `CARGO_BUILD_JOBS=4`, `RUST_TEST_THREADS=4`, the
-host's `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=0` (with debug
-info, tests that start `slip` many times ran up to ten times slower on
-the runner: `survey_store_key_matrix` more than 82 minutes, 460 s
-without), and a 14 GB container memory limit. Each job's
-`timeout-minutes` is about three times its measured length. No build cache: Slip's only registry
-dependencies are a few small crates, Kiln is a path dependency inside the
-workspace (which `Swatinem/rust-cache` never caches), and restoring
-workspace builds is unsound (a fresh checkout's modification times), so
-every job builds what it runs. `ci_github` pins the token, the triggers,
-the concurrency, the timeouts, `check`'s needs and `always()`, and that
-the jobs' steps are the gate's.
+(`buildpack-deps:trixie-scm`, pinned by digest) on `ubuntu-24.04-arm`, the
+development host's system, with `CARGO_BUILD_JOBS=4`,
+`RUST_TEST_THREADS=4`, the development host's
+`SLIP_TEST_RSS_CAP_KB=4194304`, and a 14 GB container memory limit.
+Third-party actions are pinned by commit. The `test` and `kiln` jobs run
+in a privileged container: before the gate,
+`.github/scripts/folding-volume.sh` loop-mounts an ext4 image made with
+`-O casefold -E encoding=utf8`, gives a directory on it the casefold
+attribute (`chattr +F`), links `target/tmp/folding` to it (the tests'
+folding root, as `scripts/env.sh` links it on the development host) and
+checks that it folds; those jobs set `SLIP_CI_REQUIRE_NO_SKIPS="no volume
+that folds here"`, so a test that still skips for want of one fails the
+gate. Each job's `timeout-minutes` is about three times its measured
+length. No build cache yet: Kiln is a path dependency inside the
+workspace, which `Swatinem/rust-cache` never caches, and a restored
+workspace build is rebuilt anyway (a fresh checkout's modification
+times), so every job builds what it runs. A pull request's head never
+carries `[skip ci]`: the run it skips is the one that would report
+`check`, so a required `check` would be missing. `ci_github` pins the
+token, the triggers, the concurrency, the timeouts, `check`'s needs and
+`always()`, the unconditional gate step and its exit status, the token
+not persisted, the memory cap, the folding volume, the pins, and that the
+jobs' steps are the gate's.
+
+Skips the CI jobs and the development host share (neither runs these;
+older than WP-275): about fifteen tests that look at case in their own
+work directory, not under the folding root, skip because it does not fold
+(`<dir> is on a volume that does not fold case`, `<dir> is on a
+case-sensitive volume`, `<dir> does not fold case`, `requires a
+case-insensitive volume`, `the volume is case-sensitive, so h.h names no
+file`), and one test skips where the user can list a `chmod 0311`
+directory (`uid can list chmod 0311`: root).
 
 ## 3. Lints
 
@@ -2771,9 +2810,11 @@ such tests prints which kind each root is, and fails in the same case.
 - `measured` has no gate. A regression budget (Kiln fails at a stated
   percentage on dedicated hardware) needs a quiet host; ours is shared.
 - Hosted CI (GitHub Actions, §2.1) runs every gate step, but `check` is not
-  yet a required status and the merge gate is still the full local run. On
-  the runner no volume folds case, so the tests that need one skip there
-  (they cannot skip on the development host); covering them in CI is open.
+  yet a required status and the merge gate is still the full local run.
+  `pull_request` runs test the merge with the base at push time, not the
+  head; before `check` gates merges, a strict up-to-date rule or a merge
+  queue (with a `merge_group:` trigger) is needed. The skips both sides
+  share (§2.1) have no gate yet.
 - `forbid-unsafe` looks for crate roots in the standard places only
   (`src/lib.rs`, `src/main.rs`, `src/bin/`). No member sets a `[lib]` or
   `[[bin]]` `path` elsewhere today; if one must, the lint has to follow it.

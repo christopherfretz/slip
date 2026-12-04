@@ -1118,6 +1118,7 @@ fn wp220_not_in_gate_drops_relocate_render_only() {
         args: Vec::new(),
         cwd: None,
         env: Vec::new(),
+        expected_tests: None,
     };
     let mut meta = test_runner::WorkspaceMeta::default();
     for pkg in ["slip_refactor", "slip_cli", "other"] {
@@ -6793,7 +6794,7 @@ fn wp256_real_cargo_two_build_script_runs_fail_the_test_step() {
 fn wp275_shards_run_each_binary_once() {
     let logged = |name: &str| format!("echo \"$*\" >> \"$(dirname \"$0\")/../markers/{name}.log\"");
     let split_body = format!(
-        "[ \"$1\" = --list ] && {{ printf 'm::one: test\\nm::two: test\\nm::three: test\\n\\n3 tests, 0 benchmarks\\n'; exit 0; }}\n{}",
+        "[ \"$1\" = --list ] && {{ printf 'm::one: test\\nm::two: test\\nm::three: test\\n\\n3 tests, 0 benchmarks\\n'; exit 0; }}\n{}\n{SUMMARY_OF_NAMES}",
         logged("big")
     );
     let targets: Vec<(String, String)> = ["alpha", "beta", "gamma", "delta"]
@@ -6859,6 +6860,102 @@ fn wp275_shards_run_each_binary_once() {
     let cargo_log = std::fs::read_to_string(&env.log).unwrap();
     assert_eq!(cargo_log.lines().filter(|l| l.starts_with("clippy")).count(), 1, "{cargo_log}");
     assert_eq!(cargo_log.lines().filter(|l| l.starts_with("test --doc")).count(), 1, "{cargo_log}");
+}
+
+/// A fake split binary's libtest summary: one test passed per name it was
+/// given (every argument not starting with `--`).
+const SUMMARY_OF_NAMES: &str = "n=0; for a in \"$@\"; do case \"$a\" in --*) ;; *) n=$((n + 1)) ;; esac; done\n\
+     echo \"test result: ok. $n passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\"\n";
+
+/// WP-275 fix round 1 (review FU): a part of a split binary must run as
+/// many tests as it was given `--exact` names. A binary that runs fewer
+/// (here none: a renamed test, a filter that matches nothing) fails the
+/// step, and a part that runs them all passes.
+#[test]
+fn wp275_a_split_part_runs_every_name_it_was_given() {
+    let list = "[ \"$1\" = --list ] && { printf 'm::one: test\\nm::two: test\\nm::three: test\\nm::four: test\\n\\n4 tests, 0 benchmarks\\n'; exit 0; }\n";
+    for (tag, tail, ok) in [
+        (
+            "none",
+            "echo 'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s'\n",
+            false,
+        ),
+        ("no-summary", "exit 0\n", false),
+        ("all", SUMMARY_OF_NAMES, true),
+    ] {
+        let body = format!("{list}{tail}");
+        let env = FakeEnv::new(&format!("wp275-count-{tag}"), &[("big", body.as_str())]);
+        env.f.write(
+            "bench/ci-shards.toml",
+            "default = 10\n[fixed]\ntest = 5\n[split]\n\"fake_default::test::big\" = true\n",
+        );
+        let mut given_total = 0;
+        for k in 1..=2 {
+            let out = env
+                .xtask_cmd(&["--step", "test", "--shard", &format!("{k}/2")], "")
+                .env("CARGO_MANIFEST_DIR", env.f.path("xtask"))
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8(out.stdout).unwrap();
+            if ok {
+                assert_eq!(out.status.code(), Some(0), "{tag} {k}/2:\n{stdout}");
+            } else {
+                assert_eq!(out.status.code(), Some(1), "{tag} {k}/2:\n{stdout}");
+                // The parts' sizes follow the recorded times; together
+                // they hold all four names.
+                let given: usize = stdout
+                    .lines()
+                    .filter_map(|l| {
+                        l.split_once("but was given ")?.1.split_once(' ')?.0.parse().ok()
+                    })
+                    .next()
+                    .unwrap_or_else(|| panic!("{tag} {k}/2:\n{stdout}"));
+                assert!(stdout.contains("name(s) (--exact)"), "{tag} {k}/2:\n{stdout}");
+                given_total += given;
+                assert!(stdout.contains("ci: FAILED (test)"), "{tag} {k}/2:\n{stdout}");
+            }
+        }
+        assert_eq!(given_total, if ok { 0 } else { 4 }, "{tag}");
+    }
+}
+
+/// WP-275 fix round 1 (review FU, mutant R3): the gate owns its build
+/// settings. With neither `CARGO_PROFILE_DEV_DEBUG` nor `CARGO_INCREMENTAL`
+/// in the caller's environment (a hosted runner without scripts/env.sh),
+/// every cargo command still builds without debug info and without
+/// incremental state; a caller's own value passes through
+/// (`wp246_residue_cargo_configuration_passes_through`).
+#[test]
+fn wp275_the_gate_builds_without_debug_info_by_default() {
+    let env = FakeEnv::new("wp275-build-defaults", &[("alpha", "echo ok")]);
+    let seen = env.f.path("defaults.log");
+    let cargo = write_cargo_script(
+        &env.f,
+        "bin/cargo-defaults",
+        &format!(
+            "echo \"$1 DEV_DEBUG=${{CARGO_PROFILE_DEV_DEBUG-unset}} INCREMENTAL=${{CARGO_INCREMENTAL-unset}}\" >> '{seen}'\n\
+             if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
+             if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then cat '{test}'; exit 0; fi\n\
+             exit 0\n",
+            seen = seen.display(),
+            meta = env.meta.display(),
+            test = env.test_json.display(),
+        ),
+    );
+    let out = env
+        .xtask_cmd(&["--step", "clippy", "--step", "test", "--step", "release"], "")
+        .env("CARGO", &cargo)
+        .env_remove("CARGO_PROFILE_DEV_DEBUG")
+        .env_remove("CARGO_INCREMENTAL")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    let logged = std::fs::read_to_string(&seen).unwrap_or_default();
+    assert!(logged.lines().count() >= 3, "{logged}");
+    for line in logged.lines() {
+        assert!(line.ends_with(" DEV_DEBUG=0 INCREMENTAL=0"), "{line}");
+    }
 }
 
 /// WP-257 FR3 (Design 257r §6, kills M-SLOT): a `clang++-19` wrapper adding

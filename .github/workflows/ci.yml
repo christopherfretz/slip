@@ -7,9 +7,11 @@ on:
 # repository or calls the API; artifacts use the runner's own token.
 permissions:
   contents: read
+# A newer push to a pull request cancels its older run; a run on main is
+# never cancelled, so every merge gets its own verdict (one gate per merge).
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # The gate fanned out (spec/harness.md §2.1 "CI"; docs/wp/WP-275.md). Each
 # job runs one slice of `cargo xtask ci` (`--step`, `--shard`), so together
 # the jobs run every step of the gate once. The fan-in job `check` is the
@@ -29,38 +31,49 @@ env:
   CARGO_BUILD_JOBS: "4"
   RUST_TEST_THREADS: "4"
   CARGO_TERM_COLOR: never
-  # The development host's build settings (scripts/env.sh): no debug info
-  # and no incremental state, which a fresh runner never reuses.
-  CARGO_INCREMENTAL: "0"
-  CARGO_PROFILE_DEV_DEBUG: "0"
+  # The gate's per-binary resident-memory cap (spec/harness.md §2.1), the
+  # development host's: a test binary over 4 GiB with its children fails
+  # here as it does there. No debug info and no incremental state are the
+  # gate's own defaults (spec/harness.md §2), not set here.
+  SLIP_TEST_RSS_CAP_KB: "4194304"
 jobs:
   lint:
     name: lint
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     container: &container
-      image: buildpack-deps:trixie-scm
+      # Pinned by digest (the multi-architecture index) of trixie-scm.
+      image: buildpack-deps:trixie-scm@sha256:23479f0336f9f8dca3bc45bb0d5ad61c47993892cc31248455e08f43117fb682
       options: --memory=14g --memory-swap=14g
     steps:
-      - uses: actions/checkout@v4
-        with: { submodules: true }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { submodules: true, persist-credentials: false }
       - uses: ./.github/actions/slip-ci
       - run: .github/scripts/gate-slice.sh lint --step preflight --step lint --step fmt --step clippy
       - if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: gate-lint, path: .build/ci-out/, retention-days: 30, if-no-files-found: warn }
   test:
     name: test
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
-    container: *container
+    container:
+      image: buildpack-deps:trixie-scm@sha256:23479f0336f9f8dca3bc45bb0d5ad61c47993892cc31248455e08f43117fb682
+      # Privileged for the loop mount of the volume that folds case.
+      options: --memory=14g --memory-swap=14g --privileged
+    env:
+      # The tests that need a volume that folds case run here, on the one
+      # .github/scripts/folding-volume.sh mounts; a missing mount fails the
+      # gate rather than skipping them (spec/harness.md §2.1).
+      SLIP_CI_REQUIRE_NO_SKIPS: no volume that folds here
     steps:
-      - uses: actions/checkout@v4
-        with: { submodules: true }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { submodules: true, persist-credentials: false }
       - uses: ./.github/actions/slip-ci
+      - run: .github/scripts/folding-volume.sh
       - run: .github/scripts/gate-slice.sh test --step preflight --step test
       - if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: gate-test, path: .build/ci-out/, retention-days: 30, if-no-files-found: warn }
   # The kiln step in N slices (`--shard K/N`, spec/harness.md §2.1). N is
   # the length of this list, THE constant to retune: every job passes
@@ -73,20 +86,25 @@ jobs:
     name: kiln ${{ matrix.shard }}/${{ strategy.job-total }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 70
-    container: *container
+    container:
+      image: buildpack-deps:trixie-scm@sha256:23479f0336f9f8dca3bc45bb0d5ad61c47993892cc31248455e08f43117fb682
+      options: --memory=14g --memory-swap=14g --privileged
+    env:
+      SLIP_CI_REQUIRE_NO_SKIPS: no volume that folds here
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@v4
-        with: { submodules: true }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { submodules: true, persist-credentials: false }
       - uses: ./.github/actions/slip-ci
+      - run: .github/scripts/folding-volume.sh
       - run: >-
           .github/scripts/gate-slice.sh kiln-${{ matrix.shard }} --step preflight --step kiln
           --shard ${{ matrix.shard }}/${{ strategy.job-total }}
       - if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gate-kiln-${{ matrix.shard }}
           path: .build/ci-out/
@@ -98,12 +116,12 @@ jobs:
     timeout-minutes: 20
     container: *container
     steps:
-      - uses: actions/checkout@v4
-        with: { submodules: true }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { submodules: true, persist-credentials: false }
       - uses: ./.github/actions/slip-ci
       - run: .github/scripts/gate-slice.sh transform --step preflight --step transform
       - if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: gate-transform, path: .build/ci-out/, retention-days: 30, if-no-files-found: warn }
   release:
     name: clang-lint, release
@@ -111,12 +129,12 @@ jobs:
     timeout-minutes: 15
     container: *container
     steps:
-      - uses: actions/checkout@v4
-        with: { submodules: true }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { submodules: true, persist-credentials: false }
       - uses: ./.github/actions/slip-ci
       - run: .github/scripts/gate-slice.sh release --step preflight --step clang-lint --step release
       - if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: gate-release, path: .build/ci-out/, retention-days: 30, if-no-files-found: warn }
   # Fan-in: passes only if every needed job succeeded. `always()` so a
   # failed, cancelled or skipped job makes this job FAIL (a skipped

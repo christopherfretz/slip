@@ -46,6 +46,7 @@ fn spec_for(name: &str, exe: PathBuf) -> BinarySpec {
         args: Vec::new(),
         cwd: None,
         env: Vec::new(),
+        expected_tests: None,
     }
 }
 
@@ -1166,6 +1167,60 @@ fn wp206_failing_binary_fails_step_and_runs_remaining() {
     assert!(text.contains("exited with status 101"), "{text}");
 }
 
+/// WP-275 fix round 1 (review SF-3; spec/harness.md §2.1): the gate's
+/// per-binary resident-memory cap. A binary whose resident memory with its
+/// children's passes `rss_cap_kb` is killed and fails, naming the cap; the
+/// memory here is held by a child of the binary (a shell starting
+/// python3), so the sum over the tree is what counts. `xtask`'s own
+/// binaries are exempt, a binary under the cap passes, and without a cap
+/// nothing is sampled.
+#[test]
+fn wp275_the_gate_kills_a_binary_over_the_rss_cap() {
+    let f = Fixture::new("wp275-rss-cap");
+    // 256 MiB, written (so resident), held by a child of the shell.
+    let grow = |secs: u32| {
+        format!(
+            "python3 -I -c 'import time; b = b\"x\" * (256 << 20); time.sleep({secs})'\necho done\n"
+        )
+    };
+    let long = script(&f, "bin/grow", &grow(30));
+    let exempt = script(&f, "bin/xtask-0123abcd", &grow(1));
+    let short = script(&f, "bin/grow-short", &grow(1));
+    let path: Vec<(OsString, OsString)> =
+        std::env::var_os("PATH").map(|p| (OsString::from("PATH"), p)).into_iter().collect();
+    let run = |specs: Vec<BinarySpec>, cap: Option<u64>| {
+        let mut out = Vec::new();
+        let mut opts = RunOptions::new(2, None);
+        opts.scratch_base = Some(f.root());
+        opts.base_env = &path;
+        opts.rss_cap_kb = cap;
+        let summary = test_runner::run_binaries_with_options(specs, &Pool::none(), &opts, &mut out);
+        (summary, String::from_utf8(out).unwrap())
+    };
+
+    let started = Instant::now();
+    let (summary, text) = run(
+        vec![spec_for("grow", long.clone()), spec_for("xtask-0123abcd", exempt)],
+        Some(64 * 1024),
+    );
+    assert!(started.elapsed() < Duration::from_secs(25), "the capped binary was not killed");
+    assert!(!summary.ok, "{text}");
+    assert_eq!(summary.failures.len(), 1, "{:?}\n{text}", summary.failures);
+    let (name, _, reason) = &summary.failures[0];
+    assert_eq!(name, "grow");
+    assert!(
+        matches!(reason, FailureReason::RssCap { rss_kb, cap_kb: 65536 } if *rss_kb > 65536),
+        "{reason:?}"
+    );
+    assert!(text.contains("over SLIP_TEST_RSS_CAP_KB=65536"), "{text}");
+
+    // Under a roomy cap, and with no cap (0 or none), it passes.
+    for cap in [Some(1024 * 1024), Some(0), None] {
+        let (summary, text) = run(vec![spec_for("grow-short", short.clone())], cap);
+        assert!(summary.ok, "cap {cap:?}: {text}");
+    }
+}
+
 /// WP-206 Tests item 4 (M5 kill): a binary killed by a signal fails the step
 /// and names the signal.
 #[test]
@@ -2117,6 +2172,7 @@ fn wp229_f1_probe_entry() {
         args: Vec::new(),
         cwd: None,
         env: Vec::new(),
+        expected_tests: None,
     };
     let mut out = Vec::new();
     let mut opts = RunOptions::new(1, None);

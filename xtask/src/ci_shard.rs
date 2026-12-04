@@ -427,6 +427,7 @@ pub fn select_with(
             args.extend(names.iter().map(OsString::from));
             args.append(&mut spec.args);
             spec.args = args;
+            spec.expected_tests = Some(names.len());
             spec.display_path = format!("{} [shard {shard}]", spec.display_path);
             spec.timing_key = format!("{}#{shard}", spec.timing_key);
             selected.push((c, spec));

@@ -263,6 +263,14 @@ pub const GATE_ENV_EXACT: &[&str] = &[
 /// Never add `SLIP_` or `KILN_` here.
 pub const GATE_ENV_PREFIXES: &[&str] = &["CARGO_", "RUSTUP_"];
 
+/// Variables the gate sets in its environment when the caller does not
+/// (`spec/harness.md` §2 "Build settings"). Debug info made the heaviest
+/// tests about ten times slower on a hosted runner (WP-275: one test over
+/// 82 minutes against 460 s), and no run reuses incremental state. A
+/// caller's value passes through unchanged (WP-246 R2).
+pub const GATE_BUILD_DEFAULTS: &[(&str, &str)] =
+    &[("CARGO_PROFILE_DEV_DEBUG", "0"), ("CARGO_INCREMENTAL", "0")];
+
 /// Whether `name` is on the gate environment's allow-list.
 pub fn is_gate_env_var(name: &OsStr) -> bool {
     let Some(s) = name.to_str() else {
@@ -376,6 +384,13 @@ impl StepEnv {
             }
         }
 
+        // The gate's own build settings, unless the caller set them
+        // (spec/harness.md §2: "Build settings"): no debug info and no
+        // incremental state, so a run without scripts/env.sh (a hosted
+        // runner) builds what the development host builds.
+        for (k, v) in GATE_BUILD_DEFAULTS {
+            allowed.entry(OsString::from(k)).or_insert_with(|| OsString::from(v));
+        }
         let gate_env: Vec<(OsString, OsString)> = allowed.into_iter().collect();
         let lookup_os = |name: &str| -> Option<OsString> {
             gate_env.iter().rev().find(|(k, _)| k == OsStr::new(name)).map(|(_, v)| v.clone())
@@ -2337,6 +2352,8 @@ fn run_test_step(
     run_opts.scratch_base = Some(&scratch_base);
     run_opts.filter_show_output = true;
     run_opts.base_env = &env.gate_env;
+    // Validated by `resolve_concurrency` above; 0 is no cap.
+    run_opts.rss_cap_kb = env.rss_cap_kb.as_deref().and_then(|v| v.trim().parse::<u64>().ok());
     let (summary, count_ok) = run_and_count(
         specs,
         shard.is_some(),
