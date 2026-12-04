@@ -1699,6 +1699,27 @@ pub(crate) fn run_with_reach<R>(
 /// (`demand::unheld`; `spec/digest.md` §2.2).
 pub(crate) const UNHELD: Cause = Cause::Unaccounted("digest/instantiation-unheld");
 
+/// The cause of `<order>` when the translation unit names a library for
+/// the linker (`kiln_ast::ast::Ast` `dependent_libraries`, decided
+/// `unsupported` by `spec/digest-kinds.md` §10.9; WP-270 round 2).
+pub(crate) const DEPENDENT_LIBRARIES: Cause = Cause::Unsupported("Ast/dependent_libraries");
+
+/// Whether `<order>` is indeterminate under [`DEPENDENT_LIBRARIES`]: Kiln
+/// recorded a `#pragma comment(lib, "...")` (WP-4111) and the row is
+/// `unsupported`. The libraries are a request to the linker (on ELF,
+/// clang writes them into `.deplibs` and lld honours them), so a pair
+/// whose images drop or change one links differently; no declaration
+/// holds the request, so no unit's stream can carry it, and the order
+/// unit, the unit of the top level (`spec/digest.md` §10, "No unit
+/// vanishes"), fails closed instead. An empty list changes nothing. The
+/// row's decision is read from the table, so the spec decides.
+fn dependent_libraries_refused(ast: &Ast) -> bool {
+    !ast.dependent_libraries.is_empty()
+        && crate::tables::ast::ROWS.iter().any(|&(row, d)| {
+            row == "dependent_libraries" && d == crate::tables::Decision::Unsupported
+        })
+}
+
 /// The cause of every unit of a translation unit where Kiln typed an
 /// expression with an undeduced class template argument deduction
 /// placeholder (ledger row 80; WP-218 fix round 1, SF-1).
@@ -1986,6 +2007,10 @@ fn run_decided<R>(
     let unheld = crate::demand::unheld(&w);
     if unheld > 0 {
         let next = crate::units::merge(order.cause(), UNHELD);
+        order.set_cause(Some(next));
+    }
+    if dependent_libraries_refused(w.ast) {
+        let next = crate::units::merge(order.cause(), DEPENDENT_LIBRARIES);
         order.set_cause(Some(next));
     }
     written.push(order);

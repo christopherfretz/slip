@@ -1196,6 +1196,7 @@ slip apply --result <id> (--write | --patch <file>) [--relative-to <dir>]
 slip apply --recover [--store <dir>]
 slip dump  <file>
 slip resource --write <dir>
+slip toolchain [--json]
 slip --version
 slip --help
 ```
@@ -2014,6 +2015,37 @@ there; any ownership conflict or unkeyable entry makes the run
 Writes the post-image of a published result to the working tree, or as a
 patch; `--recover` finishes an interrupted write (`spec/edits.md` §7.2,
 §7.3, §10.2).
+
+### 8.15 `toolchain`
+
+`slip toolchain [--json]` queries Kiln's own host toolchain selection
+(`kiln_driver::toolchain::Toolchain` for the host target in the process's
+environment: `PATH`, `KILN_LLVM_DIR`, `KILN_RESOURCE_DIR`) and prints it
+to standard output, exiting with status 0.
+
+- With `--json`, standard output is one JSON object with keys: `target`
+  (string), `kiln_pin` (9-hex-digit string compiled into `slip`),
+  `clang_compat` (integer: Kiln's default `-fclang-compat` major),
+  `llvm_dir` (string or null), `llvm_major` (integer or null), `clangxx`
+  (string or null: `clang++` of Kiln's selected LLVM installation),
+  `libcxx_include_base` (string or null; the canonicalized libc++
+  include base from `system_include_specs`), `libcxx_include_dirs`
+  (ordered array of canonicalized existing libc++ include directories,
+  including any per-target directory), `gcc` (null or object with
+  `path`, `triple`, `version`), `libstdcxx_include_dirs` (ordered array
+  of canonicalized existing libstdc++ include directories),
+  `resource_dir` (string), and `search` (ordered array of four objects
+  `{"flags":[...],"quote":[...],"angled":[...]}` for the probe flag sets
+  `[]`, `["-nobuiltininc"]`, `["-stdlib=libc++"]`, and
+  `["-stdlib=libc++","-nobuiltininc"]`, taken verbatim from Kiln's
+  lookup log for an empty C++ file parsed through the transform's parse
+  entry).
+- Without `--json`, standard output is one `<key> <value>` line per
+  field (`target`, `kiln_pin`, `clang_compat`, `llvm_dir`, `llvm_major`,
+  `clangxx`, `libcxx_include_base`, `gcc`, `resource_dir`), using
+  `missing` when absent.
+- Any unknown option, repeated `--json`, or positional argument is a
+  usage error (status 2).
 
 ## Tests
 
