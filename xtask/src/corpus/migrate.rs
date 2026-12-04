@@ -797,7 +797,7 @@ fn execute_run(
                 command: obs.command.clone(),
             });
         }
-        verify_judge_clang_identity(slip, repo, &jobs_list)?;
+        verify_judge_clang_identity(slip, &jobs_list)?;
         let pool = Pool::from_env();
         let max_jobs = opts.jobs.unwrap_or_else(|| pool.jobs()).max(1);
         let pool = pool.with_jobs(max_jobs);
@@ -1179,12 +1179,8 @@ struct ClangJob {
 
 /// Verifies every distinct judge compiler against `slip toolchain --json`
 /// (`realpath(judge) == realpath(kiln.clangxx)`, Design 257r §2 D3).
-fn verify_judge_clang_identity(
-    slip: &Path,
-    repo: &Path,
-    jobs_list: &[ClangJob],
-) -> Result<(), String> {
-    let tc = crate::ci::query_kiln_toolchain(slip, repo)?;
+fn verify_judge_clang_identity(slip: &Path, jobs_list: &[ClangJob]) -> Result<(), String> {
+    let tc = crate::ci::query_kiln_toolchain(slip, None)?;
     let Some(kiln_clangxx) = tc.clangxx.as_deref() else {
         return Err(
             "corpus migrate: Kiln's selected toolchain (`slip toolchain --json`) reports no \

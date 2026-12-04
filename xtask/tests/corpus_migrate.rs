@@ -475,6 +475,9 @@ set -eu
 STAGE="{stage}"
 cmd="$1"
 shift
+if [ -f "$STAGE/record-slip-cwds" ]; then
+  printf '%s\t%s\n' "$cmd" "$(pwd -P)" >> "$STAGE/slip-cwds"
+fi
 case "$cmd" in
   toolchain)
     cat "$STAGE/toolchain.json"
@@ -578,10 +581,7 @@ esac
             stage = stage.display(),
             plan_id = plan_id
         );
-        fs::write(&slip_path, script).unwrap();
-        let mut perms = fs::metadata(&slip_path).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&slip_path, perms).unwrap();
+        common::write_executable(&slip_path, script).unwrap();
 
         let src_files = vec![
             dep_keep,
@@ -621,6 +621,7 @@ esac
 #[test]
 fn corpus_migrate_all_six_outcomes_readonly_source_and_append_only_history() {
     let fx = MigrateFixture::new(false);
+    fs::write(fx.stage.join("record-slip-cwds"), []).unwrap();
     let pre_hashes: Vec<Digest> =
         fx.src_files.iter().map(|p| content_digest(&fs::read(p).unwrap())).collect();
 
@@ -649,6 +650,18 @@ fn corpus_migrate_all_six_outcomes_readonly_source_and_append_only_history() {
     let transcript = String::from_utf8_lossy(&out);
     assert!(ok, "expected ok=true when wrong==0:\n{transcript}");
     assert!(!transcript.contains("WRONG:"), "must not print WRONG when wrong==0:\n{transcript}");
+
+    let caller_cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
+    assert_ne!(caller_cwd, fx.repo.canonicalize().unwrap());
+    let cwds = fs::read_to_string(fx.stage.join("slip-cwds")).unwrap();
+    let mut commands = Vec::new();
+    for line in cwds.lines() {
+        let (command, cwd) = line.split_once('\t').unwrap();
+        assert_eq!(Path::new(cwd), caller_cwd, "{command}: {cwds}");
+        commands.push(command);
+    }
+    commands.sort_unstable();
+    assert_eq!(commands, ["migrate", "parse", "toolchain", "verify"]);
 
     // Source tree is strictly untouched.
     for (p, pre) in fx.src_files.iter().zip(&pre_hashes) {
@@ -833,14 +846,11 @@ fn corpus_migrate_fails_on_abnormal_clang_exit_or_crash_text() {
     let fake_bin = fx.repo.join("fake-bin");
     fs::create_dir_all(&fake_bin).unwrap();
     let crashing_cc = fake_bin.join(&fx.clangxx_name);
-    fs::write(
+    common::write_executable(
         &crashing_cc,
         "#!/bin/sh\necho 'PLEASE submit a bug report to https://llvm.org' >&2\nexit 1\n",
     )
     .unwrap();
-    let mut p = fs::metadata(&crashing_cc).unwrap().permissions();
-    p.set_mode(0o755);
-    fs::set_permissions(&crashing_cc, p).unwrap();
     let env = compiler_env(&fx, &fake_bin, &crashing_cc);
     let err = run_fixture(&fx, &env).unwrap_err();
     assert!(matches!(err, Failure::Error(msg) if msg.contains("clang crashed")));
@@ -868,10 +878,11 @@ fn corpus_migrate_clang_judge_identity_refuses_wrapper_or_mismatch() {
     fs::create_dir_all(&fake_bin).unwrap();
     let marker = fx.repo.join("wrapper-was-invoked");
     let wrapper = fake_bin.join(&fx.clangxx_name);
-    fs::write(&wrapper, format!("#!/bin/sh\ntouch \"{}\"\nexit 0\n", marker.display())).unwrap();
-    let mut p = fs::metadata(&wrapper).unwrap().permissions();
-    p.set_mode(0o755);
-    fs::set_permissions(&wrapper, p).unwrap();
+    common::write_executable(
+        &wrapper,
+        format!("#!/bin/sh\ntouch \"{}\"\nexit 0\n", marker.display()),
+    )
+    .unwrap();
 
     let mut env = fx.env();
     let mut new_path = OsString::from(&fake_bin);
@@ -1630,8 +1641,7 @@ fn abnormal_clang_status_cannot_accept_an_image() {
         let case = dir.join(name);
         fs::create_dir(&case).unwrap();
         let compiler = case.join(&fx.clangxx_name);
-        fs::write(&compiler, script).unwrap();
-        fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).unwrap();
+        common::write_executable(&compiler, script).unwrap();
         let env = compiler_env(&fx, &case, &compiler);
         assert!(
             matches!(run_fixture(&fx, &env), Err(Failure::Error(msg)) if msg.contains(expected))
