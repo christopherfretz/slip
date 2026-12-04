@@ -60,3 +60,30 @@ fn zz_r3_only_the_reviewed_line_writes_the_job_environment() {
         assert_eq!(env_lines.len(), want, "{file}: {env_lines:?}");
     }
 }
+
+/// Passes on e04574564; kills A-CFG (the action appends `[profile.dev]
+/// debug-assertions = false` to `$CARGO_HOME/config.toml`), which survives
+/// every permanent test and preflight: the setup action writes only its
+/// step outputs, the reviewed `$GITHUB_ENV` line and /dev/null, and edits
+/// no file in place. (The semantic fix is the gate's: see the report.)
+#[test]
+fn zz_r3_the_action_writes_only_its_outputs_and_the_linker_line() {
+    let action =
+        std::fs::read_to_string(repo().join(".github/actions/slip-ci/action.yml")).unwrap();
+    let mut targets: Vec<String> = Vec::new();
+    for line in action.lines().map(str::trim).filter(|l| !l.starts_with('#')) {
+        for bad in ["sed -i", "tee ", "cp ", "mv ", "install ", "cat >", "dd "] {
+            assert!(!line.contains(bad), "the action edits a file: {line}");
+        }
+        let mut rest = line;
+        while let Some(at) = rest.find('>') {
+            let after = rest[at + 1..].trim_start_matches('>').trim_start();
+            targets.push(after.split_whitespace().next().unwrap_or_default().to_owned());
+            rest = &rest[at + 1..];
+        }
+    }
+    targets.retain(|t| !t.is_empty());
+    targets.sort();
+    targets.dedup();
+    assert_eq!(targets, ["\"$GITHUB_ENV\"", "\"$GITHUB_OUTPUT\"", "/dev/null"], "{targets:?}");
+}

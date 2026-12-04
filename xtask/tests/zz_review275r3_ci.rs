@@ -45,3 +45,18 @@ fn zz_r3_preflight_refuses_verdict_flags_in_rustdocflags() {
         assert_eq!(refused.len(), 1, "{name} not refused");
     }
 }
+
+/// Passes on e04574564; kills re-check 2's PRE-ownstatus as it was defined
+/// (`own_status: Some("VmRSS: 1 kB".into())`), which
+/// `wp275_probe_host_supplies_its_own_vmrss` lets through: a constant has a
+/// `VmRSS:` line too. The probe's status is this process's own.
+#[cfg(target_os = "linux")]
+#[test]
+fn zz_r3_probe_host_reads_this_process_status() {
+    let fixture = Fixture::empty("zz-r3-own-status");
+    let host = ci::probe_host(fixture.root(), &ci::StepEnv::default());
+    let status = host.own_status.as_deref().expect("Linux /proc/self/status");
+    let pid = format!("Pid:\t{}", std::process::id());
+    assert!(status.lines().any(|l| l == pid), "not this process's status:\n{status}");
+    assert!(status.lines().any(|l| l.starts_with("VmRSS:")), "{status}");
+}
