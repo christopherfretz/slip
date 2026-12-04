@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# One slice of the gate on a hosted runner (.github/workflows/ci.yml,
+# spec/harness.md §2.1 "CI"):
+#
+#   .github/scripts/gate-slice.sh <job> <cargo xtask ci arguments>...
+#
+# runs `cargo xtask ci <arguments>` and writes, whatever its verdict, into
+# .build/ci-out/ (ignored by git; the job uploads it):
+#   gate.log          the gate's output, also shown in the job log;
+#   record.json       the job, its arguments, the exit status, the job's
+#                     wall time, each step's wall time (from the gate's
+#                     `<step>: ok (<s>s...)` lines; null for a step that
+#                     failed), and the peak memory: the container cgroup's
+#                     memory.peak and /usr/bin/time's largest process;
+#   slip-ci-times.json  the test runner's per-binary seconds, when written.
+# The exit status is the gate's. A `ci: note: not in the gate environment`
+# line (a SLIP_* or KILN_* variable the workflow leaked) fails the job.
+set -euo pipefail
+job="$1"
+shift
+out=.build/ci-out
+mkdir -p "$out"
+start="$(date +%s.%N)"
+set +e
+/usr/bin/time -v -o "$out/time.txt" cargo xtask ci "$@" 2>&1 | tee "$out/gate.log"
+status="${PIPESTATUS[0]}"
+set -e
+end="$(date +%s.%N)"
+peak="$(cat /sys/fs/cgroup/memory.peak 2>/dev/null || true)"
+if [ -f target/slip-ci-times.json ]; then
+  cp target/slip-ci-times.json "$out/"
+fi
+python3 -I - "$job" "$status" "$start" "$end" "${peak:-}" "$out" "$@" <<'PY'
+import json, re, sys
+job, status, start, end, peak, out, *args = sys.argv[1:]
+steps = {}
+for line in open(f"{out}/gate.log", encoding="utf-8", errors="replace"):
+    m = re.match(r"^([a-z-]+): ok \(([0-9.]+)s", line)
+    if m:
+        steps[m.group(1)] = float(m.group(2))
+        continue
+    m = re.match(r"^([a-z-]+): FAILED$", line.rstrip("\n"))
+    if m:
+        steps[m.group(1)] = None
+max_rss_kb = None
+try:
+    for line in open(f"{out}/time.txt", encoding="utf-8"):
+        if "Maximum resident set size" in line:
+            max_rss_kb = int(line.rsplit(":", 1)[1])
+except OSError:
+    pass
+record = {
+    "job": job,
+    "args": args,
+    "exit_status": int(status),
+    "wall_seconds": round(float(end) - float(start), 1),
+    "steps": steps,
+    "cgroup_memory_peak_bytes": int(peak) if peak.isdigit() else None,
+    "max_process_rss_kb": max_rss_kb,
+}
+with open(f"{out}/record.json", "w", encoding="utf-8") as f:
+    json.dump(record, f, indent=2)
+    f.write("\n")
+print(json.dumps(record))
+PY
+if grep -q '^ci: note: not in the gate environment' "$out/gate.log"; then
+  echo "gate-slice: the workflow leaks SLIP_*/KILN_* variables into the gate's caller" >&2
+  exit 1
+fi
+exit "$status"

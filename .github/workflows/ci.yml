@@ -1,0 +1,109 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+# A read-only token (spec/harness.md §2.1 "CI"): no job writes to the
+# repository or calls the API; artifacts use the runner's own token.
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+# The gate fanned out (spec/harness.md §2.1 "CI"; docs/wp/WP-275.md). Each
+# job runs one slice of `cargo xtask ci` (`--step`, `--shard`), so together
+# the jobs run every step of the gate once. The fan-in job `check` is the
+# one status a branch rule names.
+#
+# Every job runs in Debian 13 (trixie) on an aarch64 runner, the
+# development host's system (clang 19.1.7, GCC 14, libc++ 19), so a
+# verdict here is the local gate's. The container has a memory limit below
+# the runner's 16 GB so an out-of-memory kill fails a process, not the
+# runner.
+defaults:
+  run: { shell: bash }
+env:
+  # 4 vCPUs: 4 rustc jobs, 4 test binaries at once (the gate's default),
+  # 4 test threads each.
+  CARGO_BUILD_JOBS: "4"
+  RUST_TEST_THREADS: "4"
+  CARGO_TERM_COLOR: never
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    container: &container
+      image: buildpack-deps:trixie-scm
+      options: --memory=14g --memory-swap=14g
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - uses: ./.github/actions/slip-ci
+      - run: .github/scripts/gate-slice.sh lint --step preflight --step lint --step fmt --step clippy
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with: { name: gate-lint, path: .build/ci-out/, retention-days: 30, if-no-files-found: warn }
+  test:
+    name: test
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    container: *container
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - uses: ./.github/actions/slip-ci
+      - run: .github/scripts/gate-slice.sh test --step preflight --step test
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with: { name: gate-test, path: .build/ci-out/, retention-days: 30, if-no-files-found: warn }
+  kiln:
+    name: kiln
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    container: *container
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - uses: ./.github/actions/slip-ci
+      - run: .github/scripts/gate-slice.sh kiln --step preflight --step kiln
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with: { name: gate-kiln, path: .build/ci-out/, retention-days: 30, if-no-files-found: warn }
+  tail:
+    name: transform, clang-lint, release
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    container: *container
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - uses: ./.github/actions/slip-ci
+      - run: >-
+          .github/scripts/gate-slice.sh tail --step preflight --step transform
+          --step clang-lint --step release
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with: { name: gate-tail, path: .build/ci-out/, retention-days: 30, if-no-files-found: warn }
+  # Fan-in: passes only if every needed job succeeded. `always()` so a
+  # failed, cancelled or skipped job makes this job FAIL (a skipped
+  # required check would otherwise count as passing).
+  check:
+    needs: [lint, test, kiln, tail]
+    if: always()
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: every job succeeded
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS"
+          python3 -I -c '
+          import json, os, sys
+          needs = json.loads(os.environ["RESULTS"])
+          bad = {k: v["result"] for k, v in needs.items() if v["result"] != "success"}
+          print("needed:", ", ".join(sorted(needs)))
+          if not needs or bad:
+              sys.exit(f"not every job succeeded: {bad}")
+          '

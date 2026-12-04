@@ -1,0 +1,55 @@
+name: slip-ci
+description: >
+  The setup every job of .github/workflows/ci.yml shares (spec/harness.md
+  §2.1 "CI"): the Debian packages the gate's `preflight` requires, the
+  pinned Rust toolchain, lld-19 as the linker and git's safe.directory. The
+  job then runs its slice of `cargo xtask ci` through
+  .github/scripts/gate-slice.sh. A local action is only readable after
+  checkout, so each job checks out first. There is no cargo cache: see
+  spec/harness.md §2.1 "No build cache".
+runs:
+  using: composite
+  steps:
+    - name: Install the gate's packages
+      shell: bash
+      run: |
+        # The list is `preflight`'s (xtask/src/ci.rs `check_preflight`) and
+        # the coordinator workspace's `scripts/provision.sh --full`:
+        # clang-19 (clang++-19, clang-19), lld-19 (the linker below),
+        # llvm-19 (llvm-config for Kiln's toolchain selection),
+        # libc++-19-dev and libc++abi-19-dev, build-essential (gcc, g++ and
+        # libstdc++'s headers, make), patch, coreutils (df), git, python3,
+        # cmake, ninja-build, pkg-config; plus procps and time (the job's
+        # resource record).
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update -qq
+        apt-get install -y -qq --no-install-recommends \
+          ca-certificates curl git build-essential pkg-config patch coreutils \
+          python3 cmake ninja-build procps time \
+          clang-19 llvm-19 lld-19 libc++-19-dev libc++abi-19-dev >/dev/null
+        clang++-19 --version | head -1
+        g++ --version | head -1
+        cmake --version | head -1
+    # The checkout and the kiln submodule were written by the runner's
+    # user; the container runs as root, and git refuses a repository owned
+    # by another user. The gate runs git (the kiln pin, the lint's file
+    # list) and so do tests.
+    - name: Trust the checkout
+      shell: bash
+      run: git config --global --add safe.directory '*'
+    # The container's $HOME is /github/home while root's passwd home is
+    # /root; rustup-init's anti-sudo check refuses that mismatch (Kiln,
+    # .github/actions/kiln-ci). CARGO_HOME and RUSTUP_HOME are set by the
+    # action. rust-toolchain.toml pins the same channel and components.
+    - uses: dtolnay/rust-toolchain@stable
+      with: { toolchain: "1.95.0", components: "rustfmt, clippy" }
+      env: { RUSTUP_INIT_SKIP_SUDO_CHECK: "yes" }
+    # lld-19 relinks a slip_refactor test binary in 1.5 s at about 550 MB
+    # against GNU ld's 4 s at 650 MB (measured on the development host,
+    # 2026-12-03). RUSTFLAGS is in the gate environment (spec/harness.md
+    # §2), so every cargo the gate starts links with it.
+    - name: Link with lld-19
+      shell: bash
+      run: |
+        test -x /usr/lib/llvm-19/bin/ld.lld
+        echo "RUSTFLAGS=-C link-arg=-fuse-ld=lld -C link-arg=-B/usr/lib/llvm-19/bin" >> "$GITHUB_ENV"
