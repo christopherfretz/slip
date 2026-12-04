@@ -87,6 +87,9 @@ pub const DEFAULT_FINDINGS: u64 = 64;
 /// (`spec/verify.md` §5, §6.1).
 pub const DEFAULT_LOCATE: u64 = 16;
 
+/// `--max-rounds` default for hidden `slip migrate run` (`docs/wp/WP-272.md`).
+pub const DEFAULT_MIGRATE_MAX_ROUNDS: u64 = 4;
+
 /// What the command line asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Invocation {
@@ -122,6 +125,8 @@ pub enum Invocation {
     Apply(ApplyArgs),
     /// `slip migrate survey` (`09` §3.1, `spec/migrate.md` §10, WP-192).
     MigrateSurvey(MigrateSurveyArgs),
+    /// Hidden harness-only `slip migrate run` (`docs/wp/WP-272.md`, `spec/migrate.md` §9 N-D2).
+    MigrateRun(MigrateRunArgs),
     /// The hidden `slip __worker` (§8.4).
     Worker(WorkerArgs),
     /// The hidden `slip __panic`: panics on purpose, for the test of exit
@@ -201,6 +206,9 @@ pub struct VerifyArgs {
     /// `--declared <file>`: a `DECL` container.
     pub declared: Option<PathBuf>,
     pub image: ImageArgs,
+    /// `--overlay <id>`: an `OVLY` content id in the store (mutually exclusive
+    /// with `--root`/`--post`).
+    pub overlay: Option<slip_model::Digest>,
     /// `--findings` (default [`DEFAULT_FINDINGS`]).
     pub findings: u64,
     /// `--locate` (default [`DEFAULT_LOCATE`]).
@@ -239,6 +247,9 @@ pub struct DeclareArgs {
     /// `-j <n>` (WP-172): thread cap for reading shards and owned lists.
     pub jobs: Option<usize>,
     pub image: ImageArgs,
+    /// `--overlay <id>`: an `OVLY` content id in the store (mutually exclusive
+    /// with `--root`/`--post`).
+    pub overlay: Option<slip_model::Digest>,
     pub store: PathBuf,
     pub only: Vec<Vec<u8>>,
     pub limit: Option<u64>,
@@ -444,6 +455,28 @@ pub struct MigrateSurveyArgs {
     pub run: RunArgs,
 }
 
+/// Hidden harness-only `slip migrate run` (`docs/wp/WP-272.md`, `spec/migrate.md` §9 N-D2).
+/// Never accepts `--write`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigrateRunArgs {
+    pub source: PlanSource,
+    pub from: OsString,
+    pub to: OsString,
+    pub owned: Vec<PathBuf>,
+    pub readonly: Vec<PathBuf>,
+    pub rebuilt: Vec<PathBuf>,
+    pub unlisted_readonly: bool,
+    pub policy: Option<PathBuf>,
+    pub max_rounds: u64,
+    pub patch: Option<PathBuf>,
+    pub vfs: Option<PathBuf>,
+    pub declared: Option<PathBuf>,
+    pub rounds_dir: Option<PathBuf>,
+    pub summary: Option<PathBuf>,
+    pub relative_to: Option<PathBuf>,
+    pub run: RunArgs,
+}
+
 /// `slip __worker` (§8.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerArgs {
@@ -456,6 +489,13 @@ pub struct WorkerArgs {
     /// `--survey-from` / `--survey-to`: round-0 survey migration rule (WP-192).
     pub survey_from: Option<String>,
     pub survey_to: Option<String>,
+    /// `--migrate-basis` / `--migrate-transform`: hidden harness-only round >= 1
+    /// migration planning parameters (`docs/wp/WP-272.md`, N-D2).
+    pub migrate_basis: Option<slip_model::Digest>,
+    pub migrate_transform: Option<slip_model::Digest>,
+    /// `--migrate-sites-dir`: scratch directory for per-observer requalify site
+    /// proposals aggregated by `ContestTally` (`docs/wp/WP-272.md`).
+    pub migrate_sites_dir: Option<PathBuf>,
 }
 
 /// The post-image of the command line (`--root`, `--post`; §8.7): the
@@ -684,6 +724,21 @@ impl Values {
             .transpose()
     }
 
+    fn digest_opt(&self, name: &str) -> Result<Option<slip_model::Digest>, UsageError> {
+        self.one(name)
+            .map(|v| {
+                let s = v.to_str().ok_or_else(|| {
+                    UsageError(format!(
+                        "`{name}`: `{}` is not a 64-hex digest",
+                        v.to_string_lossy()
+                    ))
+                })?;
+                slip_model::Digest::from_hex(s)
+                    .ok_or_else(|| UsageError(format!("`{name}`: `{s}` is not a 64-hex digest")))
+            })
+            .transpose()
+    }
+
     fn size(&self, name: &str, min: u64) -> Result<Option<u64>, UsageError> {
         self.one(name)
             .map(|v| match v.to_str().and_then(parse_size) {
@@ -886,6 +941,7 @@ fn parse_verify(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--declared",
         "--root",
         "--post",
+        "--overlay",
         "--findings",
         "--locate",
         "--report",
@@ -893,11 +949,17 @@ fn parse_verify(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--strict-strings",
     ];
     let values = options_only(args, &with_run_options(&own), &["--only", "--root", "--post"])?;
+    let image = values.image()?;
+    let overlay = values.digest_opt("--overlay")?;
+    if overlay.is_some() && !image.roots.is_empty() {
+        return usage("`--overlay` cannot be given with `--root` or `--post`");
+    }
     Ok(Invocation::Verify(VerifyArgs {
         plan: values.plan("verify")?,
         round: values.number("--round", 0)?.unwrap_or(0),
         declared: values.one("--declared").map(PathBuf::from),
-        image: values.image()?,
+        image,
+        overlay,
         findings: values.number("--findings", 0)?.unwrap_or(DEFAULT_FINDINGS),
         locate: values.number("--locate", 0)?.unwrap_or(DEFAULT_LOCATE),
         report: values.one("--report").map(PathBuf::from),
@@ -922,6 +984,7 @@ fn parse_declare(args: &[OsString]) -> Result<Invocation, UsageError> {
             "-j",
             "--root",
             "--post",
+            "--overlay",
             "--store",
             "--only",
             "--limit",
@@ -931,6 +994,11 @@ fn parse_declare(args: &[OsString]) -> Result<Invocation, UsageError> {
     let (owned, readonly, rebuilt) =
         (values.paths("--owned"), values.paths("--readonly"), values.paths("--rebuilt"));
     needs_owned_for(&owned, &readonly, &rebuilt)?;
+    let image = values.image()?;
+    let overlay = values.digest_opt("--overlay")?;
+    if overlay.is_some() && !image.roots.is_empty() {
+        return usage("`--overlay` cannot be given with `--root` or `--post`");
+    }
     Ok(Invocation::Declare(DeclareArgs {
         plan: values.plan("declare")?,
         from: values.required_path("declare", "--from")?,
@@ -941,7 +1009,8 @@ fn parse_declare(args: &[OsString]) -> Result<Invocation, UsageError> {
         existing_list: values.one("--existing-list").map(PathBuf::from),
         members_only: values.one("--members-only").is_some(),
         jobs: values.jobs()?,
-        image: values.image()?,
+        image,
+        overlay,
         store: values.store(),
         only: values.bytes("--only"),
         limit: values.number("--limit", 0)?,
@@ -1334,9 +1403,80 @@ fn parse_resource(args: &[OsString]) -> Result<Invocation, UsageError> {
 fn parse_migrate(args: &[OsString]) -> Result<Invocation, UsageError> {
     match args.split_first() {
         Some((sub, rest)) if sub.to_str() == Some("survey") => parse_migrate_survey(rest),
-        // Other `slip migrate` subcommands and rounds > 0 belong to M4-C1.
+        // Hidden harness-only command (`docs/wp/WP-272.md`, `spec/migrate.md` §9 N-D2).
+        Some((sub, rest)) if sub.to_str() == Some("run") => parse_migrate_run(rest),
+        // Other `slip migrate` subcommands and user CLI callers belong to M4-C1 / K6b.
         _ => usage("unknown command `migrate`"),
     }
+}
+
+fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
+    let own = [
+        "--plan",
+        "--db",
+        "--from",
+        "--to",
+        "--owned",
+        "--readonly",
+        "--rebuilt",
+        "--unlisted-readonly",
+        "--policy",
+        "--max-rounds",
+        "--patch",
+        "--vfs",
+        "--declared",
+        "--rounds-dir",
+        "--summary",
+        "--relative-to",
+    ];
+    // Never accepts `--write` (`docs/wp/WP-272.md` Scope 1).
+    let values = options_only(
+        args,
+        &with_run_options(&own),
+        &["--db", "--only", "--owned", "--readonly", "--rebuilt"],
+    )?;
+    let source = plan_or_db(&values, "migrate run")?;
+    let from = values
+        .one("--from")
+        .ok_or_else(|| UsageError("`migrate run` needs `--from`".to_owned()))?
+        .clone();
+    let to = values
+        .one("--to")
+        .ok_or_else(|| UsageError("`migrate run` needs `--to`".to_owned()))?
+        .clone();
+    let owned: Vec<PathBuf> = values.all("--owned").map(PathBuf::from).collect();
+    if owned.is_empty() {
+        return usage("`migrate run` needs at least one `--owned`");
+    }
+    let readonly: Vec<PathBuf> = values.all("--readonly").map(PathBuf::from).collect();
+    let rebuilt: Vec<PathBuf> = values.all("--rebuilt").map(PathBuf::from).collect();
+    let unlisted_readonly = values.flag("--unlisted-readonly");
+    let policy = values.one("--policy").map(PathBuf::from);
+    let max_rounds = values.number("--max-rounds", 1)?.unwrap_or(DEFAULT_MIGRATE_MAX_ROUNDS);
+    let patch = values.one("--patch").map(PathBuf::from);
+    let vfs = values.one("--vfs").map(PathBuf::from);
+    let declared = values.one("--declared").map(PathBuf::from);
+    let rounds_dir = values.one("--rounds-dir").map(PathBuf::from);
+    let summary = values.one("--summary").map(PathBuf::from);
+    let relative_to = values.one("--relative-to").map(PathBuf::from);
+    Ok(Invocation::MigrateRun(MigrateRunArgs {
+        source,
+        from,
+        to,
+        owned,
+        readonly,
+        rebuilt,
+        unlisted_readonly,
+        policy,
+        max_rounds,
+        patch,
+        vfs,
+        declared,
+        rounds_dir,
+        summary,
+        relative_to,
+        run: values.run()?,
+    }))
 }
 
 fn parse_migrate_survey(args: &[OsString]) -> Result<Invocation, UsageError> {
@@ -1409,6 +1549,9 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--locate",
             "--survey-from",
             "--survey-to",
+            "--migrate-basis",
+            "--migrate-transform",
+            "--migrate-sites-dir",
         ],
         &[],
     )?;
@@ -1433,6 +1576,15 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
     if survey_from.is_some() != survey_to.is_some() {
         return usage("`--survey-from` and `--survey-to` must be given together");
     }
+    let migrate_basis = values.digest_opt("--migrate-basis")?;
+    let migrate_transform = values.digest_opt("--migrate-transform")?;
+    if migrate_basis.is_some() != migrate_transform.is_some() {
+        return usage("`--migrate-basis` and `--migrate-transform` must be given together");
+    }
+    if migrate_basis.is_some() && survey_from.is_none() {
+        return usage("`--migrate-basis` requires `--survey-from` and `--survey-to`");
+    }
+    let migrate_sites_dir = values.one("--migrate-sites-dir").map(PathBuf::from);
     Ok(Invocation::Worker(WorkerArgs {
         worker_jobs: values.number("--worker-jobs", 1)?.unwrap_or(DEFAULT_WORKER_JOBS),
         worker_stack: values.size("--worker-stack", 1)?.unwrap_or(DEFAULT_WORKER_STACK),
@@ -1440,6 +1592,9 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         locate: values.number("--locate", 0)?.unwrap_or(DEFAULT_LOCATE),
         survey_from,
         survey_to,
+        migrate_basis,
+        migrate_transform,
+        migrate_sites_dir,
     }))
 }
 

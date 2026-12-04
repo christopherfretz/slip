@@ -1143,6 +1143,78 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
   the status is 0 when ok, 1 when a check fails, the census is not clean,
   or counters differ, 2 for a usage or command error.
 
+### 6.6 End-to-end migration on a corpus
+
+```
+cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
+        [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+        [--only <substring>]… [--max-rounds <n>] [-j <n>]
+        [--slip <path>] [--keep]
+cargo xtask corpus migrate-plot <corpus>
+```
+
+Runs Slip's own namespace migration planning path end-to-end on a configured
+corpus without editing the corpus source tree, judges every selected
+translation unit on the final image by both `clang` and `slip verify`, records
+the run, and appends a convergence point to an append-only history (`WP-272`).
+
+- **Hidden harness command (`spec/migrate.md` §9 N-D2).** `corpus migrate`
+  invokes `slip migrate run` with `SLIP_HARNESS=1`. `slip migrate run` is
+  absent from `--help`, rejects `--write`, and refuses to run without
+  `SLIP_HARNESS=1` with an error naming N-D2. It runs round 0 survey and then
+  rounds `1..=--max-rounds` (default `4`): fold, `plan_unit` (`plan_blocks` +
+  `requalify::survey`), `verify_basis`, `reduce`, refusal-pin collection, and
+  the next round, stopping at a refusal-free round, `pin none`, a fixed-point
+  stall, or `--max-rounds`. It writes each round's JSON record plus the final
+  round's unified patch, clang VFS overlay JSON (in §6.5's shape), `DECL`
+  container, and summary JSON.
+- **Defaults and read-only corpus trees.** Relative paths given to `--owned`,
+  `--readonly`, and `--rebuilt` resolve under `<corpus>` (`$SLIP_CORPUS_DIR`
+  or `.corpus/<corpus>/`). For `llvm`, defaults match Design 195-Ka §6.2:
+  `--owned src/llvm`, `--readonly` empty, and `--rebuilt build` when
+  `<corpus>/build` exists. `src/` is strictly read-only; if `<corpus>` itself
+  is read-only, scratch stores and intermediate files are written under
+  `$CARGO_TARGET_DIR/tmp/corpus-migrate/<corpus>/` (or
+  `target/tmp/corpus-migrate/<corpus>/`) and removed on completion unless
+  `--keep` is passed.
+- **Judges on the final image.** For each selected TU whose inputs include a
+  file changed in the final overlay:
+  - **(a) `clang`:** runs the TU's compile command with `-fsyntax-only
+    -fno-crash-diagnostics -ivfsoverlay <vfs>`, bounded by the jobserver and
+    `-j`, matching §6.5 check 4: status `0` accepts, status `1` without crash
+    text rejects, and any other exit status, crash text, signal, or timeout
+    fails the command.
+  - **(b) `verify`:** parses pre-image round 0 into a separate verify store,
+    copies the final `OVLY` and its changed blobs into that store, and runs
+    `slip verify --declared <decl> --overlay <id> --report <file>`.
+- **Mutually exclusive outcomes.** Every selected TU receives **exactly one**
+  of seven outcomes (their sum equals the selected TU count):
+  - `verified`: `clang` accepts and `verify` accepts;
+  - `refused`: unedited because planning refused or withheld edits (with
+    reason);
+  - `verify_rejected`: `clang` accepts and `verify` rejects (with verify's
+    cause);
+  - `clang_rejected`: `verify` did not accept and `clang` rejects;
+  - `wrong`: **`verify` accepts and `clang` rejects** — must be `0`; any
+    non-zero `wrong` count is printed **first** and fails the command (exit 1);
+  - `unchanged`: unedited with no refusal and clean round-0 parse;
+  - `indeterminate`: unparsed at round 0 or indeterminate-only verdict (with
+    cause).
+- **Outputs and plotting.**
+  - `bench/results/<corpus>.migrate.<from>-<to>.json`: last run (Slip commit,
+    Kiln pin, `slip` digest, relative selection, rounds with per-round counts,
+    per-outcome totals, per-cause counts, wall time and peak RSS per phase, and
+    per-TU outcomes; no absolute local paths).
+  - `bench/results/<corpus>.migrate.history.jsonl`: **append-only** (opened
+    with `O_APPEND`, never truncated or rewritten), one compact JSON line per
+    run with UTC date, commit, Kiln pin, `from`/`to`, rounds, outcome totals,
+    top causes, total wall time, and peak RSS.
+  - `cargo xtask corpus migrate-plot <corpus>` reads the history JSONL, writes
+    a hand-written self-contained SVG (no third-party plotting crates, §3.1) to
+    `bench/results/<corpus>.migrate.history.svg` showing `% verified`,
+    `% refused`, `% verify_rejected`, `% clang_rejected`, `wrong` count, wall
+    time, and peak RSS over time, and prints a plain-text table on stdout.
+
 ## 7. Performance records
 
 A parallel phase writes a run record (`spec/model.md` §9) into its store

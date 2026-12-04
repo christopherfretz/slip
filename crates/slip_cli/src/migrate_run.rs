@@ -1,0 +1,1005 @@
+//! Hidden harness-only `slip migrate run` (`docs/wp/WP-272.md`, `spec/migrate.md`
+//! §9 N-D2).
+//!
+//! Runs the product's own migration planning path across rounds without writing
+//! to the working tree:
+//!
+//! 1. Round 0 survey map (`migrate_survey::round0_shards`), collecting raw facts.
+//! 2. Round loop (`1..=max_rounds`): fold -> publish basis -> map with
+//!    `slip_refactor::relocate::harness::plan_unit_for_harness` -> `verify_basis`
+//!    -> `reduce_round` -> collect refusal pins -> next round until refusal-free,
+//!    `pin none`, fixed-point stuck, or `max_rounds`.
+//! 3. Writes per-round JSON records (when `--rounds-dir` is set), final round's
+//!    unified patch (`--patch`), clang VFS overlay JSON (`--vfs`), `DECL`
+//!    container (`--declared`), and run summary JSON (`--summary`).
+//!
+//! Never takes `--write`, never appears in `--help`, and refuses to start unless
+//! `SLIP_HARNESS=1` is set (naming N-D2). Contains zero new planning logic.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use slip_apply::Blobs as _;
+use slip_exec::pool::{self, JobExtra, PoolError};
+use slip_exec::process::{self, ProcSampler};
+use slip_exec::signals;
+use slip_exec::store::{Access, Object, Store};
+use slip_model::declared::{Declared, ExistingLocal};
+use slip_model::edits::Stance;
+use slip_model::editset::{Cause, EditSet, SetState};
+use slip_model::hash::content_digest;
+use slip_model::json::{self, Value};
+use slip_model::migrate::{BasisPartLoader, MigrateRule, Policy};
+use slip_model::transform::{Ownership, Script, Transform, TransformKind};
+use slip_model::{Digest, Observer, Phase, Shard, Status};
+use slip_reduce::fold::{
+    BasisCheckOutcome, Derived, FoldOptions, FoldOutput, Wraps, fold, verify_basis,
+};
+use slip_refactor::relocate::harness::{
+    collect_refusal_pins, count_edit_set_refusals, require_harness_gate,
+};
+use slip_refactor::relocate::requalify::ContestTally;
+
+use crate::args::{MigrateRunArgs, PlanSource};
+use crate::commands::{self, Failure, Result};
+use crate::migrate_survey::{
+    DiskFileSource, StoreFactBlobs, remove_survey_meta, round0_shards, selected_indices,
+    write_store_file_atomic,
+};
+use crate::status;
+use crate::survey_key::{self, Key, KeyedShards};
+use crate::transform::apply::write_patch;
+use crate::transform::reduce::reduce_round;
+use crate::transform::store::{DiskFiles, StoreBlobs, StoreShards};
+
+/// [`BasisPartLoader`] reading basis parts from a [`Store`].
+struct StoreBasisParts<'a>(&'a Store);
+
+impl BasisPartLoader for StoreBasisParts<'_> {
+    fn load_part(&self, digest: &Digest) -> std::result::Result<Vec<u8>, String> {
+        self.0
+            .read_blob(digest)
+            .map_err(|e| format!("cannot read basis part {digest}: {e}"))?
+            .ok_or_else(|| format!("missing basis part {digest}"))
+    }
+}
+
+/// Phase timing and peak RSS measurement.
+#[derive(Clone, Debug, Default)]
+struct PhaseMetrics {
+    wall_ns: u64,
+    peak_rss: u64,
+}
+
+/// One round's recorded outcome for `--rounds-dir` and `--summary`.
+#[derive(Clone, Debug)]
+struct RoundSummary {
+    round: u64,
+    stop_reason: String,
+    planned: u64,
+    unparsed: u64,
+    edits: u64,
+    edit_set_state: Option<String>,
+    edit_set_id: Option<String>,
+    basis_id: Option<String>,
+    stay_set_size: u64,
+    pins_added: u64,
+    block_refusals: BTreeMap<String, u64>,
+    requalify_refusals: BTreeMap<String, u64>,
+    contested: BTreeMap<String, u64>,
+    indeterminate: BTreeMap<String, u64>,
+    h_violation: u64,
+    stay_not_honoured: u64,
+    wraps: u64,
+    fold_error: Option<String>,
+    wall_ns: u64,
+    peak_rss: u64,
+}
+
+/// Per-observer tracking across rounds for `--summary`.
+#[derive(Clone, Debug)]
+struct UnitTrack {
+    observer: Digest,
+    main_path: Vec<u8>,
+    round0_status: Status,
+    inputs: BTreeSet<Vec<u8>>,
+    refusal_reasons: BTreeSet<String>,
+    proposed_edits_last_round: bool,
+    indeterminate_causes: BTreeSet<String>,
+}
+
+/// Entry point for hidden harness-only `slip migrate run`.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> {
+    // Defense-in-depth gate check (also enforced in `lib.rs::run` before arg parsing).
+    if let Err(msg) = require_harness_gate() {
+        return Err(Failure::Input(format!("migrate run: {msg}")));
+    }
+
+    let from_str =
+        a.from.to_str().ok_or_else(|| Failure::Usage("`--from` must be valid UTF-8".to_owned()))?;
+    let to_str =
+        a.to.to_str().ok_or_else(|| Failure::Usage("`--to` must be valid UTF-8".to_owned()))?;
+    let rule = MigrateRule::parse(from_str, to_str)
+        .map_err(|e| Failure::Usage(format!("migrate run: {e}")))?;
+
+    let policy = match &a.policy {
+        None => Policy::empty(),
+        Some(path) => {
+            let text = fs::read_to_string(path)
+                .map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
+            Policy::parse(&text).map_err(|e| Failure::Input(e.to_string()))?
+        }
+    };
+
+    let ownership = commands::ownership(&a.owned, &a.readonly, &a.rebuilt)?
+        .ok_or_else(|| Failure::Usage("`migrate run` needs `--owned`".to_owned()))?;
+
+    let store = commands::open_store(&a.run.store, Access::Exclusive)?;
+    signals::install(Box::new(pool::cleanup_on_signal(&store)));
+
+    let (plan, plan_id) = match &a.source {
+        PlanSource::Db(dbs) => {
+            let mut sink = std::io::sink();
+            let (plan, id, _) = commands::build_and_publish(dbs, a.run.jobs, &store, &mut sink)?;
+            (plan, id)
+        }
+        PlanSource::Plan(x) => commands::load_plan_for_kiln(&store, x)?,
+    };
+
+    let sel_indices = selected_indices(&plan, &a.run, err);
+    let selected: Vec<Observer> = sel_indices.iter().map(|&i| plan.observers[i].clone()).collect();
+
+    let files_bytes = ownership.to_bytes();
+    let files_id =
+        store.publish_blob(&files_bytes).map_err(|e| commands::store_failure(store.root(), &e))?;
+
+    let tool = commands::tool();
+    remove_survey_meta(&store, &plan_id)?;
+    let key = Key {
+        plan: plan_id,
+        rule: rule.clone(),
+        files: files_id,
+        tool: survey_key::running_image().ok_or_else(|| {
+            Failure::Input(
+                "migrate run: cannot read the running slip image (/proc/self/exe), which keys \
+                 round 0"
+                    .to_owned(),
+            )
+        })?,
+    };
+
+    // ----- Phase 1: round-0 survey -------------------------------------------
+    let survey_start = Instant::now();
+    let expected = round0_shards(&store, &key, &selected, &a.run, err)?;
+    let survey_shards = KeyedShards::new(&store, plan_id, &plan, &sel_indices, expected);
+    let survey_metrics = PhaseMetrics { wall_ns: elapsed_ns(survey_start), peak_rss: self_hwm() };
+
+    // Initialise per-observer tracking from round-0 shards.
+    let mut tracks: Vec<UnitTrack> = Vec::with_capacity(selected.len());
+    for (pos, obs) in selected.iter().enumerate() {
+        let mut track = UnitTrack {
+            observer: obs.id,
+            main_path: obs.main.path.clone(),
+            round0_status: Status::Failed,
+            inputs: BTreeSet::new(),
+            refusal_reasons: BTreeSet::new(),
+            proposed_edits_last_round: false,
+            indeterminate_causes: BTreeSet::new(),
+        };
+        track.inputs.insert(obs.main.path.clone());
+        if let Ok(Some(bytes)) = slip_reduce::Shards::open(&survey_shards, pos)
+            && let Ok(shard) = Shard::from_bytes(&bytes)
+        {
+            track.round0_status = shard.outcome.status;
+            if let Some(inputs) = &shard.inputs {
+                for f in inputs {
+                    track.inputs.insert(f.path.clone());
+                }
+            }
+            record_indeterminate_counters(&shard, &mut track.indeterminate_causes);
+        }
+        tracks.push(track);
+    }
+
+    // Synthetic transform request shared across rounds (all rounds share rule & ownership).
+    let transform = Transform {
+        kind: TransformKind::Script,
+        ownership: ownership.clone(),
+        indivisible: true,
+        rename: None,
+        script: Some(Script {
+            id: content_digest(
+                format!(
+                    "migrate-run:{}:{}",
+                    MigrateRule::format_path(&rule.from),
+                    MigrateRule::format_path(&rule.to)
+                )
+                .as_bytes(),
+            ),
+            file: b"<migrate>".to_vec(),
+            options: vec![
+                MigrateRule::format_path(&rule.from).into_bytes(),
+                MigrateRule::format_path(&rule.to).into_bytes(),
+            ],
+            steps: 1,
+            bytes: 1,
+            depth: 1,
+        }),
+    };
+    let transform_id = store
+        .publish_object(Object::Transform, &transform.to_bytes())
+        .map_err(|e| commands::store_failure(store.root(), &e))?;
+
+    if let Some(dir) = &a.rounds_dir {
+        fs::create_dir_all(dir).map_err(|e| Failure::Input(format!("{}: {e}", dir.display())))?;
+    }
+
+    // ----- Phase 2: multi-round fold -> plan -> reduce -> pin loop -----------
+    let plan_start = Instant::now();
+    let mut plan_peak_rss = self_hwm();
+    let mut pins: BTreeSet<Digest> = BTreeSet::new();
+    let mut rounds: Vec<RoundSummary> = Vec::new();
+    let mut final_stop_reason = "no_rounds".to_owned();
+    let mut final_edit_set: Option<(Digest, EditSet)> = None;
+    let mut final_fold: Option<FoldOutput> = None;
+
+    let blob_store = StoreFactBlobs(&store);
+    let file_source = DiskFileSource;
+    let part_loader = StoreBasisParts(&store);
+
+    for round in 1..=a.max_rounds {
+        let round_start = Instant::now();
+        let mut fold_opts =
+            FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Unwired, Derived::Unwired);
+        fold_opts.unlisted_readonly = a.unlisted_readonly;
+        fold_opts.policy = policy.clone();
+        fold_opts.pins = pins.iter().copied().collect();
+
+        let fold_out = match fold(&survey_shards, &blob_store, &file_source, &mut fold_opts) {
+            Ok(fo) => fo,
+            Err(e) => {
+                let reason = format!("fold_error:{e}");
+                let rs = RoundSummary {
+                    round,
+                    stop_reason: "fold_error".to_owned(),
+                    planned: 0,
+                    unparsed: tracks.iter().filter(|t| t.round0_status != Status::Ok).count()
+                        as u64,
+                    edits: 0,
+                    edit_set_state: None,
+                    edit_set_id: None,
+                    basis_id: None,
+                    stay_set_size: 0,
+                    pins_added: 0,
+                    block_refusals: BTreeMap::from([(reason.clone(), 1)]),
+                    requalify_refusals: BTreeMap::new(),
+                    contested: BTreeMap::new(),
+                    indeterminate: BTreeMap::new(),
+                    h_violation: 0,
+                    stay_not_honoured: 0,
+                    wraps: 0,
+                    fold_error: Some(e.to_string()),
+                    wall_ns: elapsed_ns(round_start),
+                    peak_rss: self_hwm(),
+                };
+                for t in &mut tracks {
+                    if t.round0_status == Status::Ok {
+                        t.refusal_reasons.insert(reason.clone());
+                    }
+                }
+                write_round_record(a.rounds_dir.as_deref(), &rs)?;
+                rounds.push(rs);
+                "fold_error".clone_into(&mut final_stop_reason);
+                break;
+            }
+        };
+
+        // Publish basis parts and basis root.
+        for (id, bytes) in &fold_out.parts_bytes {
+            if !store.blob_path(id).is_file() {
+                let stored = store
+                    .publish_blob(bytes)
+                    .map_err(|e| commands::store_failure(store.root(), &e))?;
+                debug_assert_eq!(stored, *id);
+            }
+        }
+        let basis_bytes = fold_out.basis.to_bytes();
+        let basis_id = store
+            .publish_blob(&basis_bytes)
+            .map_err(|e| commands::store_failure(store.root(), &e))?;
+        write_store_file_atomic(&store, &format!("basis.{round}"), &basis_bytes)?;
+
+        // Scratch directory for per-observer requalify site proposals (`ContestTally`).
+        let sites_dir =
+            store.root().join("tmp").join(format!("migrate-sites-{}-r{round}", std::process::id()));
+        fs::create_dir_all(&sites_dir)
+            .map_err(|e| Failure::Input(format!("{}: {e}", sites_dir.display())))?;
+
+        let map_summary = run_plan_map(
+            &store,
+            &plan_id,
+            &selected,
+            round,
+            &rule,
+            files_id,
+            basis_id,
+            transform_id,
+            &sites_dir,
+            &a.run,
+            err,
+        );
+        let map_summary = match map_summary {
+            Ok(s) => s,
+            Err(e) => {
+                let _ = fs::remove_dir_all(&sites_dir);
+                return Err(e);
+            }
+        };
+
+        let worker_peak = map_summary
+            .run
+            .jobs
+            .iter()
+            .map(|j| j.peak_rss)
+            .max()
+            .unwrap_or(0)
+            .max(map_summary.run.run.peak_rss_sum);
+        let round_peak = worker_peak.max(self_hwm());
+        plan_peak_rss = plan_peak_rss.max(round_peak);
+
+        // Collect per-observer shards, requalify counters, indeterminate causes, and ContestTally.
+        let mut tally = ContestTally::default();
+        let mut planned = 0u64;
+        let mut unparsed = 0u64;
+        let mut h_violation = 0u64;
+        let mut indeterminate: BTreeMap<String, u64> = BTreeMap::new();
+        let mut requalify_refusals: BTreeMap<String, u64> = BTreeMap::new();
+
+        for (obs, track) in selected.iter().zip(tracks.iter_mut()) {
+            track.proposed_edits_last_round = false;
+            let sites_file = sites_dir.join(format!("{}.sites", obs.id));
+            if let Ok(raw) = fs::read(&sites_file)
+                && let Ok(sites) = crate::worker::decode_site_proposals(&raw)
+            {
+                tally.add(&sites);
+            }
+            let shard_bytes = store
+                .read_shard(&plan_id, Phase::Map, round, &obs.id)
+                .map_err(|e| commands::store_failure(store.root(), &e))?;
+            let Some(bytes) = shard_bytes else {
+                unparsed += 1;
+                continue;
+            };
+            let shard = Shard::from_bytes(&bytes).map_err(|e| {
+                Failure::Input(format!("migrate run: shard {} round {round}: {e}", obs.id))
+            })?;
+            if shard.outcome.status == Status::Ok {
+                planned += 1;
+            } else {
+                unparsed += 1;
+            }
+            if let Some(inputs) = &shard.inputs {
+                for f in inputs {
+                    track.inputs.insert(f.path.clone());
+                }
+            }
+            for c in &shard.counters {
+                if c.name == "m4.rq.h_violation" {
+                    h_violation += c.value;
+                } else if let Some(cause) = c.name.strip_prefix("digest.indeterminate.") {
+                    if c.value > 0 {
+                        *indeterminate.entry(cause.to_owned()).or_insert(0) += c.value;
+                        track.indeterminate_causes.insert(cause.to_owned());
+                    }
+                } else if (c.name == "m4.rq.p0_split" || c.name == "m4.rq.p0_view_split")
+                    && c.value > 0
+                {
+                    *requalify_refusals.entry(c.name.clone()).or_insert(0) += c.value;
+                }
+            }
+            if let Some(edits) = &shard.edits {
+                for claim in &edits.claims {
+                    match claim.stance {
+                        Stance::Replace => {
+                            track.proposed_edits_last_round = true;
+                        }
+                        Stance::Refuse => {
+                            track.refusal_reasons.insert(claim.reason.name().to_owned());
+                        }
+                        Stance::Keep | Stance::Unresolved => {}
+                    }
+                }
+            }
+        }
+        let _ = fs::remove_dir_all(&sites_dir);
+
+        // Verify basis consistency across planned shards when all selected observers parsed ok.
+        if unparsed == 0 {
+            let round_shards = StoreShards::new(&store, plan_id, &plan, round, &sel_indices);
+            let mut verify_opts =
+                FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Unwired, Derived::Unwired);
+            verify_opts.unlisted_readonly = a.unlisted_readonly;
+            verify_opts.policy = policy.clone();
+            verify_opts.pins = pins.iter().copied().collect();
+            match verify_basis(
+                &fold_out.basis,
+                &part_loader,
+                &round_shards,
+                &blob_store,
+                &file_source,
+                &mut verify_opts,
+            ) {
+                Ok(BasisCheckOutcome::Fresh(_)) => {}
+                Ok(BasisCheckOutcome::Stale(detail)) => {
+                    return Err(Failure::Input(format!(
+                        "migrate run: round {round} basis stale: {detail}"
+                    )));
+                }
+                Err(e) => {
+                    return Err(Failure::Input(format!(
+                        "migrate run: round {round} verify_basis: {e}"
+                    )));
+                }
+            }
+        }
+
+        // Reduce round shards into an EditSet via product reduce_round.
+        let threads = a.run.jobs.unwrap_or(1).max(1);
+        let (edit_set_id, edit_set, _) = reduce_round(
+            &store,
+            plan_id,
+            &plan,
+            round,
+            &sel_indices,
+            (transform_id, &transform),
+            threads,
+        )
+        .map_err(crate::transform::failure)?;
+
+        let mut counts = count_edit_set_refusals(&edit_set);
+        for (k, v) in requalify_refusals {
+            *counts.requalify_refusals.entry(k).or_insert(0) += v;
+        }
+        if tally.contested() > 0 {
+            *counts.contested.entry("rq_contested".to_owned()).or_insert(0) += tally.contested();
+        }
+        if tally.contested_h() > 0 {
+            *counts.contested.entry("rq_contested_h".to_owned()).or_insert(0) +=
+                tally.contested_h();
+        }
+
+        // Attribute edit-set refusals to every observer whose inputs contain the refused file.
+        attribute_edit_set_refusals(&edit_set, &mut tracks);
+
+        let refusal_pins = collect_refusal_pins(&edit_set);
+        let mut pins_added = 0u64;
+        let stop_reason = if !refusal_pins.has_blocking_refusal {
+            "refusal_free".to_owned()
+        } else if refusal_pins.has_pin_none {
+            "pin_none".to_owned()
+        } else {
+            let new_pins: Vec<Digest> = refusal_pins.pin_keys.difference(&pins).copied().collect();
+            if new_pins.is_empty() {
+                "stuck".to_owned()
+            } else if round == a.max_rounds {
+                "max_rounds".to_owned()
+            } else {
+                pins_added = new_pins.len() as u64;
+                pins.extend(new_pins);
+                "continue".to_owned()
+            }
+        };
+
+        let rs = RoundSummary {
+            round,
+            stop_reason: stop_reason.clone(),
+            planned,
+            unparsed,
+            edits: edit_set.edits.len() as u64,
+            edit_set_state: Some(edit_set.state.name().to_owned()),
+            edit_set_id: Some(edit_set_id.to_string()),
+            basis_id: Some(basis_id.to_string()),
+            stay_set_size: fold_out.stay_set.entries.len() as u64,
+            pins_added,
+            block_refusals: counts.block_refusals,
+            requalify_refusals: counts.requalify_refusals,
+            contested: counts.contested,
+            indeterminate,
+            h_violation,
+            stay_not_honoured: counts.stay_not_honoured,
+            wraps: counts.wraps,
+            fold_error: None,
+            wall_ns: elapsed_ns(round_start),
+            peak_rss: round_peak,
+        };
+        write_round_record(a.rounds_dir.as_deref(), &rs)?;
+        rounds.push(rs);
+
+        final_edit_set = Some((edit_set_id, edit_set));
+        final_fold = Some(fold_out);
+        final_stop_reason = stop_reason;
+
+        if final_stop_reason != "continue" {
+            break;
+        }
+    }
+
+    let plan_metrics = PhaseMetrics { wall_ns: elapsed_ns(plan_start), peak_rss: plan_peak_rss };
+
+    // ----- Phase 3: final overlay, patch, VFS overlay, DECL, summary ---------
+    let apply_start = Instant::now();
+    let mut overlay_id: Option<Digest> = None;
+    let mut changed_files: BTreeSet<Vec<u8>> = BTreeSet::new();
+
+    if let Some((set_id, edit_set)) = &final_edit_set {
+        if edit_set.state == SetState::Accepted {
+            let blobs = StoreBlobs(&store);
+            let built = slip_apply::build_into(edit_set, *set_id, &DiskFiles, &mut |_, bytes| {
+                blobs.put(bytes).map(|_| ())
+            })
+            .map_err(|e| Failure::Input(format!("migrate run: build overlay: {e:?}")))?;
+            let ov_id = store
+                .publish_object(Object::Overlay, &built.to_bytes())
+                .map_err(|e| commands::store_failure(store.root(), &e))?;
+            overlay_id = Some(ov_id);
+            let mut vfs_entries: Vec<(Vec<u8>, PathBuf)> = Vec::new();
+            for f in &built.files {
+                if f.post.content != f.pre.content {
+                    changed_files.insert(f.path.clone());
+                    let blob_path = store.blob_path(&f.post.content);
+                    let real_blob = slip_spelling::real_path(&blob_path).map_err(|e| {
+                        Failure::Input(format!("{}: {}", blob_path.display(), e.detail()))
+                    })?;
+                    vfs_entries.push((f.path.clone(), real_blob));
+                }
+            }
+            if let Some(patch_path) = &a.patch
+                && let Some(refused) =
+                    write_patch(&store, &built, patch_path, a.relative_to.as_deref())
+                        .map_err(crate::transform::failure)?
+            {
+                let (name, _) = crate::transform::apply::refused_name(&refused);
+                return Err(Failure::Input(format!("migrate run: patch refused ({name})")));
+            }
+            if let Some(vfs_path) = &a.vfs {
+                let text = format_vfs_overlay(&vfs_entries)?;
+                write_file_atomic(vfs_path, text.as_bytes())?;
+            }
+            if let Some(decl_path) = &a.declared
+                && let Some(fold_out) = &final_fold
+            {
+                let decl = build_declared(&rule, &ownership, fold_out)?;
+                write_file_atomic(decl_path, &decl.to_bytes())?;
+            }
+        } else {
+            // Final EditSet was refused: write empty patch / empty VFS overlay if requested,
+            // and mark any observer whose edits were withheld by the refused set.
+            if let Some(patch_path) = &a.patch {
+                write_file_atomic(patch_path, b"")?;
+            }
+            if let Some(vfs_path) = &a.vfs {
+                let text = format_vfs_overlay(&[])?;
+                write_file_atomic(vfs_path, text.as_bytes())?;
+            }
+            let fallback_cause = first_edit_set_refusal_name(edit_set);
+            for t in &mut tracks {
+                if t.proposed_edits_last_round && t.refusal_reasons.is_empty() {
+                    t.refusal_reasons.insert(format!("edit_set_refused:{fallback_cause}"));
+                }
+            }
+        }
+    } else {
+        if let Some(patch_path) = &a.patch {
+            write_file_atomic(patch_path, b"")?;
+        }
+        if let Some(vfs_path) = &a.vfs {
+            let text = format_vfs_overlay(&[])?;
+            write_file_atomic(vfs_path, text.as_bytes())?;
+        }
+    }
+
+    let apply_metrics = PhaseMetrics { wall_ns: elapsed_ns(apply_start), peak_rss: self_hwm() };
+
+    if let Some(summary_path) = &a.summary {
+        let doc = render_summary_json(
+            &plan_id,
+            &tool,
+            &rule,
+            a.max_rounds,
+            &final_stop_reason,
+            overlay_id,
+            &changed_files,
+            &rounds,
+            &survey_metrics,
+            &plan_metrics,
+            &apply_metrics,
+            &tracks,
+        );
+        let text = json::write_pretty(&doc)
+            .map_err(|e| Failure::Input(format!("migrate run: summary json: {e}")))?;
+        write_file_atomic(summary_path, text.as_bytes())?;
+    }
+
+    let _ = writeln!(
+        out,
+        "migrate run: {} round(s) ({final_stop_reason}), {} changed file(s)",
+        rounds.len(),
+        changed_files.len()
+    );
+    Ok(status::OK)
+}
+
+/// Runs one round >= 1 map pool under `basis_id` and `transform_id`.
+#[allow(clippy::too_many_arguments)]
+fn run_plan_map(
+    store: &Store,
+    plan_id: &Digest,
+    selected: &[Observer],
+    round: u64,
+    rule: &MigrateRule,
+    files_id: Digest,
+    basis_id: Digest,
+    transform_id: Digest,
+    sites_dir: &Path,
+    run_args: &crate::args::RunArgs,
+    err: &mut dyn Write,
+) -> Result<pool::Summary> {
+    let tokens = commands::token_pool(run_args.jobs);
+    let options = commands::pool_options(run_args, tokens.jobs(), err);
+    let mut worker = commands::worker_command(run_args)?;
+    worker.args.push("--survey-from".into());
+    worker.args.push(MigrateRule::format_path(&rule.from).into());
+    worker.args.push("--survey-to".into());
+    worker.args.push(MigrateRule::format_path(&rule.to).into());
+    worker.args.push("--migrate-basis".into());
+    worker.args.push(basis_id.to_string().into());
+    worker.args.push("--migrate-transform".into());
+    worker.args.push(transform_id.to_string().into());
+    worker.args.push("--migrate-sites-dir".into());
+    worker.args.push(sites_dir.as_os_str().to_owned());
+
+    let extra = JobExtra { transform: None, post: None, files: Some(files_id) };
+    let run = pool::run_with(
+        store,
+        plan_id,
+        selected,
+        Phase::Map,
+        round,
+        &extra,
+        &worker,
+        &options,
+        &tokens,
+        &ProcSampler,
+    );
+    let summary = match run {
+        Ok(s) => s,
+        Err(PoolError::Cancelled) => return Err(Failure::Interrupted),
+        Err(PoolError::Store(e)) => return Err(commands::store_failure(store.root(), &e)),
+        Err(PoolError::Io(e)) => return Err(Failure::Input(format!("migrate run: {e}"))),
+        Err(PoolError::Refused(what)) => {
+            return Err(Failure::Input(format!("migrate run: worker refused job: {what}")));
+        }
+    };
+    commands::report_not_ok(&summary, selected, err);
+    Ok(summary)
+}
+
+/// Builds a `DECL` container directly from the final round's [`FoldOutput`].
+fn build_declared(
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    fold_out: &FoldOutput,
+) -> Result<Declared> {
+    let mut kept: Vec<Digest> = fold_out.stay_set.kept.clone();
+    for local in &fold_out.stay_set.local_kept {
+        kept.push(local.key);
+    }
+    kept.sort();
+    kept.dedup();
+
+    let mut existing = fold_out.residents.existing.clone();
+    existing.sort();
+    existing.dedup();
+
+    let mut existing_local: Vec<ExistingLocal> = fold_out
+        .residents
+        .existing_local
+        .iter()
+        .map(|l| ExistingLocal { key: l.key, file: l.file.clone() })
+        .collect();
+    existing_local.sort();
+    existing_local.dedup();
+
+    // `slip verify` maps post-image keys back to pre-image keys (`spec/verify.md` §2):
+    // `parent`/`name` name the post-image (`--to`) and `to_parent`/`to_name` name the
+    // pre-image (`--from`), which is the inverse of `MigrateRule::to_key_rule()`.
+    let verify_rule = MigrateRule { from: rule.to.clone(), to: rule.from.clone() }.to_key_rule();
+    let decl = Declared::new(vec![verify_rule], Vec::new(), Vec::new(), Vec::new())
+        .and_then(|d| d.with_kept(kept))
+        .map(|d| d.with_files(Some(ownership.clone())))
+        .and_then(|d| d.with_existing(existing, existing_local))
+        .map_err(|e| Failure::Input(format!("migrate run: declared: {e}")))?;
+    decl.validate().map_err(|e| Failure::Input(format!("migrate run: declared invalid: {e}")))?;
+    Ok(decl)
+}
+
+fn attribute_edit_set_refusals(edit_set: &EditSet, tracks: &mut [UnitTrack]) {
+    for r in &edit_set.refusals {
+        if r.cause == Cause::NoEdit {
+            continue;
+        }
+        let label = if r.cause == Cause::SiteRefused {
+            r.reason.name().to_owned()
+        } else {
+            r.cause.name().to_owned()
+        };
+        if let Some(fi) = r.file
+            && let Some(file_ref) = edit_set.files.get(fi as usize)
+        {
+            for t in tracks.iter_mut() {
+                if t.inputs.contains(&file_ref.path) {
+                    t.refusal_reasons.insert(label.clone());
+                }
+            }
+        }
+    }
+    for r in &edit_set.insertions.refusals {
+        if r.cause == Cause::NoEdit {
+            continue;
+        }
+        let label = if r.cause == Cause::SiteRefused {
+            r.reason.name().to_owned()
+        } else {
+            r.cause.name().to_owned()
+        };
+        if let Some(file_ref) = edit_set.files.get(r.file as usize) {
+            for t in tracks.iter_mut() {
+                if t.inputs.contains(&file_ref.path) {
+                    t.refusal_reasons.insert(label.clone());
+                }
+            }
+        }
+    }
+}
+
+fn first_edit_set_refusal_name(edit_set: &EditSet) -> String {
+    for r in &edit_set.refusals {
+        if r.cause != Cause::NoEdit {
+            return if r.cause == Cause::SiteRefused {
+                r.reason.name().to_owned()
+            } else {
+                r.cause.name().to_owned()
+            };
+        }
+    }
+    for r in &edit_set.insertions.refusals {
+        if r.cause != Cause::NoEdit {
+            return if r.cause == Cause::SiteRefused {
+                r.reason.name().to_owned()
+            } else {
+                r.cause.name().to_owned()
+            };
+        }
+    }
+    "refused".to_owned()
+}
+
+fn record_indeterminate_counters(shard: &Shard, out: &mut BTreeSet<String>) {
+    for c in &shard.counters {
+        if let Some(cause) = c.name.strip_prefix("digest.indeterminate.")
+            && c.value > 0
+        {
+            out.insert(cause.to_owned());
+        }
+    }
+}
+
+/// Formats clang's `-ivfsoverlay` JSON in the exact shape of `corpus rename`
+/// (`spec/harness.md` §6.5).
+fn format_vfs_overlay(files: &[(Vec<u8>, PathBuf)]) -> Result<String> {
+    let utf8 = |b: &[u8]| {
+        std::str::from_utf8(b).map(str::to_owned).map_err(|_| {
+            Failure::Input(format!(
+                "{} cannot be written in a VFS overlay: not UTF-8",
+                String::from_utf8_lossy(b)
+            ))
+        })
+    };
+    let mut dirs: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for (path, blob) in files {
+        let p = utf8(path)?;
+        let (dir, base) = p
+            .rsplit_once('/')
+            .filter(|(_, b)| !b.is_empty())
+            .ok_or_else(|| Failure::Input(format!("{p}: not an absolute path of a file")))?;
+        let dir = if dir.is_empty() { "/".to_owned() } else { dir.to_owned() };
+        let blob_str = utf8(blob.as_os_str().as_bytes())?;
+        dirs.entry(dir).or_default().push(json_obj(vec![
+            ("name", Value::Str(base.to_owned())),
+            ("type", Value::Str("file".to_owned())),
+            ("external-contents", Value::Str(blob_str)),
+        ]));
+    }
+    let roots = dirs
+        .into_iter()
+        .map(|(dir, contents)| {
+            json_obj(vec![
+                ("name", Value::Str(dir)),
+                ("type", Value::Str("directory".to_owned())),
+                ("contents", Value::Array(contents)),
+            ])
+        })
+        .collect();
+    let doc = json_obj(vec![
+        ("version", Value::Int(0)),
+        ("case-sensitive", Value::Str("true".to_owned())),
+        ("use-external-names", Value::Bool(false)),
+        ("roots", Value::Array(roots)),
+    ]);
+    json::write_pretty(&doc).map_err(|e| Failure::Input(format!("vfs overlay: {e}")))
+}
+
+fn write_round_record(rounds_dir: Option<&Path>, rs: &RoundSummary) -> Result<()> {
+    let Some(dir) = rounds_dir else { return Ok(()) };
+    let path = dir.join(format!("round-{}.json", rs.round));
+    let doc = round_to_json(rs);
+    let text = json::write_pretty(&doc)
+        .map_err(|e| Failure::Input(format!("round {} json: {e}", rs.round)))?;
+    write_file_atomic(&path, text.as_bytes())
+}
+
+fn round_to_json(rs: &RoundSummary) -> Value {
+    json_obj(vec![
+        ("round", json_u64(rs.round)),
+        ("stop_reason", Value::Str(rs.stop_reason.clone())),
+        ("planned", json_u64(rs.planned)),
+        ("unparsed", json_u64(rs.unparsed)),
+        ("edits", json_u64(rs.edits)),
+        ("edit_set_state", opt_str(rs.edit_set_state.as_deref())),
+        ("edit_set_id", opt_str(rs.edit_set_id.as_deref())),
+        ("basis_id", opt_str(rs.basis_id.as_deref())),
+        ("stay_set_size", json_u64(rs.stay_set_size)),
+        ("pins_added", json_u64(rs.pins_added)),
+        ("block_refusals", map_to_json(&rs.block_refusals)),
+        ("requalify_refusals", map_to_json(&rs.requalify_refusals)),
+        ("contested", map_to_json(&rs.contested)),
+        ("indeterminate", map_to_json(&rs.indeterminate)),
+        ("h_violation", json_u64(rs.h_violation)),
+        ("stay_not_honoured", json_u64(rs.stay_not_honoured)),
+        ("wraps", json_u64(rs.wraps)),
+        ("fold_error", opt_str(rs.fold_error.as_deref())),
+        ("wall_ns", json_u64(rs.wall_ns)),
+        ("peak_rss", json_u64(rs.peak_rss)),
+    ])
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_summary_json(
+    plan_id: &Digest,
+    tool: &slip_cdb::plan::Tool,
+    rule: &MigrateRule,
+    max_rounds: u64,
+    stop_reason: &str,
+    overlay_id: Option<Digest>,
+    changed_files: &BTreeSet<Vec<u8>>,
+    rounds: &[RoundSummary],
+    survey: &PhaseMetrics,
+    plan: &PhaseMetrics,
+    apply: &PhaseMetrics,
+    tracks: &[UnitTrack],
+) -> Value {
+    let changed_json: Vec<Value> =
+        changed_files.iter().map(|p| Value::Str(String::from_utf8_lossy(p).into_owned())).collect();
+    let units_json: Vec<Value> = tracks
+        .iter()
+        .map(|t| {
+            let edited = overlay_id.is_some() && t.inputs.iter().any(|p| changed_files.contains(p));
+            json_obj(vec![
+                ("observer", Value::Str(t.observer.to_string())),
+                ("main_path", Value::Str(String::from_utf8_lossy(&t.main_path).into_owned())),
+                ("round0_status", Value::Str(status_name(t.round0_status).to_owned())),
+                ("edited", Value::Bool(edited)),
+                (
+                    "refusal_reasons",
+                    Value::Array(t.refusal_reasons.iter().cloned().map(Value::Str).collect()),
+                ),
+                (
+                    "indeterminate_causes",
+                    Value::Array(t.indeterminate_causes.iter().cloned().map(Value::Str).collect()),
+                ),
+            ])
+        })
+        .collect();
+
+    let phase_val = |m: &PhaseMetrics| {
+        json_obj(vec![("wall_ns", json_u64(m.wall_ns)), ("peak_rss", json_u64(m.peak_rss))])
+    };
+
+    json_obj(vec![
+        ("plan", Value::Str(plan_id.to_string())),
+        ("tool_slip", Value::Str(tool.slip.clone())),
+        ("tool_kiln", Value::Str(tool.kiln.clone())),
+        ("from", Value::Str(MigrateRule::format_path(&rule.from))),
+        ("to", Value::Str(MigrateRule::format_path(&rule.to))),
+        ("max_rounds", json_u64(max_rounds)),
+        ("rounds_run", json_u64(rounds.len() as u64)),
+        ("stop_reason", Value::Str(stop_reason.to_owned())),
+        ("overlay", opt_str(overlay_id.map(|d| d.to_string()).as_deref())),
+        ("changed_files", Value::Array(changed_json)),
+        (
+            "phases",
+            json_obj(vec![
+                ("survey", phase_val(survey)),
+                ("plan", phase_val(plan)),
+                ("apply", phase_val(apply)),
+            ]),
+        ),
+        ("rounds", Value::Array(rounds.iter().map(round_to_json).collect())),
+        ("units", Value::Array(units_json)),
+    ])
+}
+
+fn status_name(s: Status) -> &'static str {
+    match s {
+        Status::Ok => "ok",
+        Status::Diagnosed => "diagnosed",
+        Status::Rejected => "rejected",
+        Status::Failed => "failed",
+    }
+}
+
+fn json_obj(entries: Vec<(&str, Value)>) -> Value {
+    Value::Object(entries.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+}
+
+fn json_u64(v: u64) -> Value {
+    Value::Int(i128::from(v))
+}
+
+fn opt_str(s: Option<&str>) -> Value {
+    match s {
+        Some(v) => Value::Str(v.to_owned()),
+        None => Value::Null,
+    }
+}
+
+fn map_to_json(m: &BTreeMap<String, u64>) -> Value {
+    Value::Object(m.iter().map(|(k, &v)| (k.clone(), json_u64(v))).collect())
+}
+
+fn elapsed_ns(start: Instant) -> u64 {
+    u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX)
+}
+
+fn self_hwm() -> u64 {
+    fs::read_to_string("/proc/self/status")
+        .ok()
+        .map_or(0, |t| process::Sample::from_proc_status(&t).hwm)
+}
+
+fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|e| Failure::Input(format!("{}: {e}", parent.display())))?;
+    }
+    let name = path
+        .file_name()
+        .ok_or_else(|| Failure::Input(format!("{}: not a file path", path.display())))?;
+    let mut tmp_name = std::ffi::OsString::from(".");
+    tmp_name.push(name);
+    tmp_name.push(format!(".slip-tmp.{}", std::process::id()));
+    let tmp = path.with_file_name(tmp_name);
+    fs::write(&tmp, bytes).map_err(|e| Failure::Input(format!("{}: {e}", tmp.display())))?;
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(Failure::Input(format!("{}: {e}", path.display())));
+    }
+    Ok(())
+}

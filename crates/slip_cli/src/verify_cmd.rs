@@ -17,7 +17,7 @@ use slip_exec::pool::{self, JobExtra, PoolError};
 use slip_exec::process::ProcSampler;
 use slip_exec::signals;
 use slip_exec::store::{Access, Store};
-use slip_exec::worker::Post;
+use slip_exec::worker::{Post, PostImage};
 use slip_model::declared::Declared;
 use slip_model::formats::content_id;
 use slip_model::owned_lists::ExistingRecord;
@@ -111,7 +111,10 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
 
     let (declared_id, declared) = publish_declared(&store, a.declared.as_deref())?;
 
-    let image = Image::from_args(&a.image).map_err(input)?;
+    let image = match a.overlay {
+        Some(ov_id) => Image::from_post(&store, &PostImage::Overlay(ov_id)).map_err(input)?,
+        None => Image::from_args(&a.image).map_err(input)?,
+    };
 
     let map_run_id = check_map_run(&store, &plan_id)?;
     check_existing_staleness(&store, &declared_id, a.declared.as_deref(), &map_run_id)?;
@@ -172,6 +175,9 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         run: args::os_bytes(summary.run_path.as_os_str()).into_owned(),
     };
     let mut report = Report::new(header, &declared);
+    if let Some((ov_id, ov)) = image.overlay_of() {
+        report.overlay(ov_id, ov);
+    }
     if a.strict_names {
         // `--strict-names` (`spec/verify.md` §7.1): before the first `add`.
         report.strict_names();

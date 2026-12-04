@@ -1,0 +1,220 @@
+//! Harness-only migration planning helpers (`docs/wp/WP-272.md`, `spec/migrate.md`
+//! §9 N-D2).
+//!
+//! Moved into product code behind the `SLIP_HARNESS=1` gate from the test-only
+//! drivers (`crates/slip_refactor/tests/relocate_refusals.rs` and
+//! `crates/slip_refactor/tests/common/migrate_driver.rs`). Contains zero new
+//! planning logic: every plan decision comes directly from [`super::blocks::plan_blocks`]
+//! and [`super::requalify::survey`].
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+
+use slip_digest::query::Keys;
+use slip_kiln::Unit;
+use slip_kiln::kiln::source::FileId;
+use slip_model::Digest;
+use slip_model::edits::{PinSite, Place, Reason};
+use slip_model::editset::{Cause, EditSet, InsertSite, SetState};
+use slip_model::migrate::{BasisLookup, BasisPartLoader, BasisRoot, MigrateRule};
+use slip_model::transform::Ownership;
+
+use super::blocks::{MigrateClaimBuilder, MigratePlan, plan_blocks};
+use super::requalify::{self, Survey};
+
+/// Environment variable that unlocks the harness-only migration path (`spec/migrate.md`
+/// §9 N-D2).
+pub const HARNESS_ENV: &str = "SLIP_HARNESS";
+
+/// Verifies that the `SLIP_HARNESS=1` harness gate is active (`spec/migrate.md` §9 N-D2).
+///
+/// # Errors
+///
+/// Returns an error explicitly naming **N-D2** when `SLIP_HARNESS` is absent or not `"1"`.
+pub fn require_harness_gate() -> Result<(), String> {
+    if std::env::var_os(HARNESS_ENV).as_deref() == Some(OsStr::new("1")) {
+        Ok(())
+    } else {
+        Err("harness-only migration command refused without SLIP_HARNESS=1 \
+             (N-D2: `plan_unit` has no user CLI caller until WP-194 / K6b)"
+            .to_owned())
+    }
+}
+
+/// Runs product [`plan_blocks`] followed by [`requalify::survey`] in one pass over
+/// `unit`, returning both the [`MigratePlan`] (edits, pins, consulted, counters) and
+/// the K1 requalification [`Survey`] (`h_violations`, `sites`, `m4.rq.*` counters).
+///
+/// Gated by [`require_harness_gate`] (`spec/migrate.md` §9 N-D2). Zero new planning
+/// logic: every claim is produced by [`plan_blocks`].
+///
+/// # Errors
+///
+/// Returns `Err` if `SLIP_HARNESS=1` is not set, or if [`plan_blocks`] or
+/// [`requalify::survey`] fails.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_unit_for_harness<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    transform_id: Digest,
+    basis_root: &BasisRoot,
+    part_loader: &L,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+) -> Result<(MigratePlan, Survey), String> {
+    require_harness_gate()?;
+    let input = slip_digest::Input {
+        ast: unit.ast(),
+        sm: unit.sm(),
+        subject_path,
+        inclusions: unit.inclusions(),
+    };
+    let mut keys = Keys::new(&input);
+    let mut basis = BasisLookup::new(basis_root, part_loader);
+    let mut builder = MigrateClaimBuilder::new();
+    let sites = slip_kiln::sites::Sites::new(unit, ownership);
+    let files = |f| sites.file_ref(f);
+
+    plan_blocks(unit, rule, ownership, &mut keys, &mut basis, &files, subject_path, &mut builder)?;
+    let rq =
+        requalify::survey(unit, rule, ownership, &mut keys, &mut basis, &builder, subject_path)?;
+
+    let (edits, pins, counters) = builder.finish(transform_id);
+    let consulted = basis.into_consulted();
+    Ok((MigratePlan { edits, pins, consulted, counters }, rq))
+}
+
+/// Refusal-pin summary extracted from a reduced [`EditSet`] for the multi-round
+/// pin-loop driver (moved from `crates/slip_refactor/tests/relocate_refusals.rs`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RefusalPins {
+    /// True iff `edit_set` has any refusal other than `Cause::NoEdit`.
+    pub has_blocking_refusal: bool,
+    /// True iff at least one blocking site refusal carries `pin none` (empty pin set
+    /// or no pin entry recorded for that site).
+    pub has_pin_none: bool,
+    /// All unit keys pinned across every blocking refusal in `edit_set`.
+    pub pin_keys: BTreeSet<Digest>,
+}
+
+/// Extracts refusal status and pin keys directly from a reduced [`EditSet`].
+///
+/// A set with `SetState::Accepted`, or `SetState::Refused` containing only a
+/// single `Cause::NoEdit` refusal and no insertion refusals, is refusal-free
+/// (`has_blocking_refusal == false`).
+pub fn collect_refusal_pins(edit_set: &EditSet) -> RefusalPins {
+    let mut out = RefusalPins::default();
+    if edit_set.state == SetState::Accepted {
+        return out;
+    }
+
+    let mut blocking_sites = 0usize;
+    for r in &edit_set.refusals {
+        if r.cause == Cause::NoEdit {
+            continue;
+        }
+        out.has_blocking_refusal = true;
+        blocking_sites += 1;
+        if let Some(fi) = r.file {
+            let site = PinSite::Range(Place { file: fi, lo: r.lo, hi: r.hi });
+            match edit_set.pins_of(site) {
+                Some(keys) if !keys.is_empty() => out.pin_keys.extend(keys.iter().copied()),
+                _ => out.has_pin_none = true,
+            }
+        } else {
+            out.has_pin_none = true;
+        }
+    }
+
+    for r in &edit_set.insertions.refusals {
+        if r.cause == Cause::NoEdit {
+            continue;
+        }
+        out.has_blocking_refusal = true;
+        blocking_sites += 1;
+        let site =
+            PinSite::Insert(InsertSite { file: r.file, at: r.at, side: r.side, rank: r.rank });
+        match edit_set.pins_of(site) {
+            Some(keys) if !keys.is_empty() => out.pin_keys.extend(keys.iter().copied()),
+            _ => out.has_pin_none = true,
+        }
+    }
+
+    if blocking_sites == 0 && edit_set.refusals.iter().all(|r| r.cause == Cause::NoEdit) {
+        out.has_blocking_refusal = false;
+    }
+    out
+}
+
+/// Per-round refusal and wrap counts computed from a reduced [`EditSet`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RoundRefusalCounts {
+    /// Block-level refusals by reason name (`stay_not_honoured`, `macro_body`,
+    /// `include_split`, `inline_mismatch`, `unkeyed_unit`, …).
+    pub block_refusals: BTreeMap<String, u64>,
+    /// Requalification-level refusals by cause name (populated as requalify claim
+    /// writers land; K1 P0 `split`/`view_split` are tracked beside this).
+    pub requalify_refusals: BTreeMap<String, u64>,
+    /// Contested/divergent edit-set refusals by cause name (`contested`, `divergent`, …).
+    pub contested: BTreeMap<String, u64>,
+    /// Number of `Reason::StayNotHonoured` refusals in the round.
+    pub stay_not_honoured: u64,
+    /// Number of accepted wrap insertions (`edit_set.insertions.edits.len()`).
+    pub wraps: u64,
+}
+
+fn record_site_refusal(
+    edit_set: &EditSet,
+    cause: Cause,
+    reason: Reason,
+    site: Option<PinSite>,
+    out: &mut RoundRefusalCounts,
+) {
+    if cause == Cause::NoEdit {
+        return;
+    }
+    if matches!(cause, Cause::Contested | Cause::Divergent | Cause::Overlap | Cause::MixedSet) {
+        *out.contested.entry(cause.name().to_owned()).or_insert(0) += 1;
+        return;
+    }
+    if cause == Cause::SiteRefused {
+        let mut reasons: BTreeSet<Reason> = BTreeSet::new();
+        reasons.insert(reason);
+        if let Some(s) = site
+            && let Some(extra) = edit_set.pin_reasons_of(s)
+        {
+            reasons.extend(extra.iter().copied());
+        }
+        for r in reasons {
+            if r == Reason::StayNotHonoured {
+                out.stay_not_honoured += 1;
+            }
+            *out.block_refusals.entry(r.name().to_owned()).or_insert(0) += 1;
+        }
+        return;
+    }
+    *out.block_refusals.entry(cause.name().to_owned()).or_insert(0) += 1;
+}
+
+/// Counts block refusals by reason, contested refusals by kind, `stay_not_honoured`,
+/// and wraps from `edit_set`.
+pub fn count_edit_set_refusals(edit_set: &EditSet) -> RoundRefusalCounts {
+    let mut out = RoundRefusalCounts {
+        wraps: edit_set.insertions.edits.len() as u64,
+        ..RoundRefusalCounts::default()
+    };
+    for r in &edit_set.refusals {
+        let site = r.file.map(|fi| PinSite::Range(Place { file: fi, lo: r.lo, hi: r.hi }));
+        record_site_refusal(edit_set, r.cause, r.reason, site, &mut out);
+    }
+    for r in &edit_set.insertions.refusals {
+        let site = Some(PinSite::Insert(InsertSite {
+            file: r.file,
+            at: r.at,
+            side: r.side,
+            rank: r.rank,
+        }));
+        record_site_refusal(edit_set, r.cause, r.reason, site, &mut out);
+    }
+    out
+}

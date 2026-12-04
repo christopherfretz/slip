@@ -103,7 +103,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
             )
         })?,
     };
-    let expected = round0_shards(&store, &key, &selected, a, err)?;
+    let expected = round0_shards(&store, &key, &selected, &a.run, err)?;
     let shards = KeyedShards::new(&store, plan_id, &plan, &selected_indices, expected);
 
     // Collect WP-166 census record and write `<store>/census.json` even if
@@ -165,11 +165,11 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
 /// The content ids the read gate expects (design 254r2 §1.4): with every selected
 /// observer's stored shard valid under rule R, the ids R accepted (no map); otherwise
 /// the pool maps all selected observers and the ids are this run's own shards.
-fn round0_shards(
+pub(crate) fn round0_shards(
     store: &Store,
     key: &Key,
     selected: &[Observer],
-    a: &MigrateSurveyArgs,
+    run: &crate::args::RunArgs,
     err: &mut dyn Write,
 ) -> Result<Vec<Option<Digest>>> {
     let mut memo = Memo::default();
@@ -194,7 +194,7 @@ fn round0_shards(
         let _ = err.write_all(&o.main.path);
         let _ = writeln!(err, ": {why}; round 0 is mapped again");
     }
-    let summary = run_round0_map(store, key, selected, a, err)?;
+    let summary = run_round0_map(store, key, selected, run, err)?;
     survey_key::expected_after_map(store, key, selected, &summary.run).map_err(|e| match e {
         MapGateError::OtherTool { observer } => Failure::Input(format!(
             "migrate survey: workers ran another slip binary (the shard of observer {observer} \
@@ -208,12 +208,12 @@ fn run_round0_map(
     store: &Store,
     key: &Key,
     selected: &[Observer],
-    a: &MigrateSurveyArgs,
+    run_args: &crate::args::RunArgs,
     err: &mut dyn Write,
 ) -> Result<pool::Summary> {
-    let tokens = commands::token_pool(a.run.jobs);
-    let options = commands::pool_options(&a.run, tokens.jobs(), err);
-    let mut worker = commands::worker_command(&a.run)?;
+    let tokens = commands::token_pool(run_args.jobs);
+    let options = commands::pool_options(run_args, tokens.jobs(), err);
+    let mut worker = commands::worker_command(run_args)?;
     worker.args.push("--survey-from".into());
     worker.args.push(MigrateRule::format_path(&key.rule.from).into());
     worker.args.push("--survey-to".into());
@@ -245,7 +245,11 @@ fn run_round0_map(
 }
 
 /// Selected observer indices of `plan.observers`, ascending.
-fn selected_indices(plan: &Plan, run: &crate::args::RunArgs, err: &mut dyn Write) -> Vec<usize> {
+pub(crate) fn selected_indices(
+    plan: &Plan,
+    run: &crate::args::RunArgs,
+    err: &mut dyn Write,
+) -> Vec<usize> {
     let limit = run.limit.map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
     let indices: Vec<usize> = plan
         .observers
@@ -273,7 +277,7 @@ fn selected_indices(plan: &Plan, run: &crate::args::RunArgs, err: &mut dyn Write
 
 /// Removes `<store>/survey.<plan>.meta` by its exact path if the store has one (design
 /// 254r2 §1.2): no round-0 key is kept outside the shards, and a meta file is never read.
-fn remove_survey_meta(store: &Store, plan_id: &Digest) -> Result<()> {
+pub(crate) fn remove_survey_meta(store: &Store, plan_id: &Digest) -> Result<()> {
     let path = store.root().join(format!("survey.{plan_id}.meta"));
     match fs::remove_file(&path) {
         Ok(()) => Ok(()),
@@ -285,7 +289,7 @@ fn remove_survey_meta(store: &Store, plan_id: &Digest) -> Result<()> {
 // ---------------------------------------------------------------------------
 // Atomic store file writer
 
-fn write_store_file_atomic(store: &Store, name: &str, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_store_file_atomic(store: &Store, name: &str, bytes: &[u8]) -> Result<()> {
     let tmp_dir = store.root().join("tmp");
     if !tmp_dir.exists() {
         fs::create_dir_all(&tmp_dir)
@@ -305,7 +309,7 @@ fn write_store_file_atomic(store: &Store, name: &str, bytes: &[u8]) -> Result<()
 // ---------------------------------------------------------------------------
 // Store adapters for `slip_reduce::fold::fold`
 
-struct StoreFactBlobs<'a>(&'a Store);
+pub(crate) struct StoreFactBlobs<'a>(pub(crate) &'a Store);
 
 impl BlobStore for StoreFactBlobs<'_> {
     fn get(&self, id: &Digest) -> std::result::Result<Option<Vec<u8>>, String> {
@@ -313,7 +317,7 @@ impl BlobStore for StoreFactBlobs<'_> {
     }
 }
 
-struct DiskFileSource;
+pub(crate) struct DiskFileSource;
 
 impl FileSource for DiskFileSource {
     fn read_file(&self, path: &[u8]) -> std::result::Result<Option<Vec<u8>>, String> {
