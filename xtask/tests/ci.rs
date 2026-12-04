@@ -4880,3 +4880,73 @@ fn wp256_real_cargo_two_build_script_runs_fail_the_test_step() {
         }
     }
 }
+
+// WP-275 (spec/harness.md §2.1): `--shard K/N` end to end with the fake
+// cargo. Across the N slices of the `test` step every binary runs exactly
+// once, the split binary's tests are each named by `--exact` in exactly
+// one slice, the doc tests run in slice 1 only, and so does the `kiln`
+// step's clippy; a slice that holds no binary passes.
+#[test]
+fn wp275_shards_run_each_binary_once() {
+    let logged = |name: &str| format!("echo \"$*\" >> \"$(dirname \"$0\")/../markers/{name}.log\"");
+    let split_body = format!(
+        "[ \"$1\" = --list ] && {{ printf 'm::one: test\\nm::two: test\\nm::three: test\\n\\n3 tests, 0 benchmarks\\n'; exit 0; }}\n{}",
+        logged("big")
+    );
+    let targets: Vec<(String, String)> = ["alpha", "beta", "gamma", "delta"]
+        .iter()
+        .map(|t| ((*t).to_owned(), logged(t)))
+        .chain([("big".to_owned(), split_body)])
+        .collect();
+    let refs: Vec<(&str, &str)> = targets.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let env = FakeEnv::new("wp275-shards", &refs);
+    env.f.write(
+        "bench/ci-shards.toml",
+        "default = 10\n[fixed]\ntest = 5\n[split]\n\"fake_default::test::big\" = true\n\
+         [binaries]\n\"fake_default::test::big\" = 30\n",
+    );
+    let n = 3;
+    for k in 1..=n {
+        let out = env
+            .xtask_cmd(&["--step", "test", "--shard", &format!("{k}/{n}")], "")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(0), "{stdout}");
+        assert!(stdout.contains(&format!("test: shard {k}/{n}: ")), "{stdout}");
+    }
+    let read = |name: &str| {
+        std::fs::read_to_string(env.markers.join(format!("{name}.log"))).unwrap_or_default()
+    };
+    for t in ["alpha", "beta", "gamma", "delta"] {
+        assert_eq!(read(t).lines().count(), 1, "{t} ran {:?}", read(t));
+    }
+    let mut exact: Vec<String> = Vec::new();
+    for line in read("big").lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        assert_eq!(words.first(), Some(&"--exact"), "{line}");
+        exact.extend(words[1..].iter().filter(|w| !w.starts_with("--")).map(|w| (*w).to_owned()));
+    }
+    exact.sort();
+    assert_eq!(exact, vec!["m::one", "m::three", "m::two"]);
+    let cargo_log = std::fs::read_to_string(&env.log).unwrap();
+    assert_eq!(cargo_log.lines().filter(|l| l.starts_with("test --doc")).count(), 1, "{cargo_log}");
+
+    // The kiln step: one binary, so slices 2 and 3 hold none and pass; the
+    // clippy runs once, in slice 1.
+    std::fs::write(&env.log, "").unwrap();
+    for k in 1..=n {
+        let out = env
+            .xtask_cmd(&["--step", "kiln", "--shard", &format!("{k}/{n}")], "")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(0), "{stdout}");
+        if k > 1 {
+            assert!(stdout.contains("kiln: note: this slice holds no binary"), "{stdout}");
+        }
+    }
+    let cargo_log = std::fs::read_to_string(&env.log).unwrap();
+    assert_eq!(cargo_log.lines().filter(|l| l.starts_with("clippy")).count(), 1, "{cargo_log}");
+    assert_eq!(cargo_log.lines().filter(|l| l.starts_with("test --doc")).count(), 1, "{cargo_log}");
+}

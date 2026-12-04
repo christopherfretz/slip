@@ -58,7 +58,8 @@ tests are specified in `spec/pitfalls.md` §1.
 ## 2. The gate
 
 ```
-cargo xtask ci [--quick] [--step <name>]… [--keep-going] [--require-no-skips <reason>]…
+cargo xtask ci [--quick] [--step <name>]… [--shard K/N] [--keep-going] [--require-no-skips <reason>]…
+cargo xtask ci --list-binaries test|kiln
 ```
 
 Steps, in order. A failing step stops the gate unless `--keep-going`.
@@ -309,6 +310,89 @@ Three gating tiers use this command (`docs/design/06-engineering-plan.md`
 invariants of §9);
 *release candidate* adds full corpora, oracles and performance budgets, and
 is specified with M5.
+
+### 2.1 Slices and CI
+
+`--shard K/N` (`1 <= K <= N`; WP-275) makes the `test` and `kiln` steps
+run slice `K` of `N`; the other steps named with it run whole. A slice is
+a selection, never a filter (`xtask/src/ci_shard.rs`):
+
+- The step builds and cross-checks every test target as above, so every
+  slice checks the whole step's build against `cargo metadata`. Then each
+  binary is one *item*, except a binary named in the cost table's
+  `[split]`: the step runs it with `--list` (through the runner, in the
+  binary's environment and directory) and each test it names is an item.
+  The list must be libtest's (`<name>: test` lines and a `<n> tests, <m>
+  benchmarks` line whose count matches, no name twice), or the step fails.
+  A split binary that lists no test is one item, whole.
+- The items, keyed `<package>::<kind>::<target>` (and `::<test>`), are
+  placed heaviest first, ties by key, each into the slice with the least
+  load, ties to the lowest; slice 1 starts with the step's `[fixed]`
+  seconds. Every item is in exactly one slice, and the partition depends
+  only on the item list and the table, never on the host or
+  `slip-ci-times.json`, so the `N` slices of one run agree.
+- Slice `K` runs its whole binaries unchanged and, per split binary with
+  tests in it, one process with `--exact` and those names before its
+  other arguments; no `--skip` and no substring filter is passed. The
+  step's header is preceded by `<step>: shard K/N: <a> of <b> binaries
+  whole, parts of <c> split (bench/ci-shards.toml)` and a line per split
+  part. The expected set of the after-run check is the slice's binaries.
+- The `kiln` step's clippy and the step's doc tests run in slice 1 only.
+- A slice that holds no binary prints `<step>: note: this slice holds no
+  binary` and passes.
+- `--shard 1/1` is the whole step. `--shard` given twice, with a malformed
+  value, or without the `test` or `kiln` step selected is a usage error.
+
+The cost table `bench/ci-shards.toml` gives expected seconds on the CI
+runner: `default = <s>` (a binary it does not name, such as one added
+later), `[fixed]` (`<step> = <s>`: a step's work outside its binaries),
+`[binaries]` (`"<key>" = <s>`), `[split]` (`"<key>" = true`) and `[tests]`
+(`"<key>::<test>" = <s>`; the other tests of a split binary share what
+their binary's seconds leave, at least 0.1 s each). Comments start with
+`#`; any other line, a duplicate key or a negative number fails the
+step. Only the balance depends on the numbers.
+
+`cargo xtask ci --list-binaries test|kiln` prints the step's binaries,
+keyed as above and sorted, from `cargo metadata` without `NOT_IN_GATE`:
+what `--shard` partitions. Any other argument is a usage error.
+
+**Host independence.** The gate assumes nothing of the development host:
+without `MAKEFLAGS` it runs no jobserver (the FIFO of §5 is that host's);
+without `CARGO_TARGET_<TRIPLE>_RUNNER` it runs the binaries directly (the
+host's `scripts/capped-run.sh`, which enforces `SLIP_TEST_RSS_CAP_KB`, is
+such a runner; without one the cap bounds nothing); without
+`SLIP_TEST_ROOT` scratch directories go to the target directory; the
+host's cargo slot guard is a shell function outside the gate; and no
+code reads `CARGO_TARGET_DIR` at compile time except through
+`option_env!` (the host exports it, a runner does not;
+`ci_github::nothing_reads_cargo_target_dir_at_compile_time`).
+
+**GitHub Actions.** `.github/workflows/ci.yml` runs the gate on every push
+to `main`, every pull request and on `workflow_dispatch`, with a read-only
+token (`permissions: contents: read`), no secrets, and a newer run of a
+ref cancelling the older (`concurrency: ci-<ref>`). Each job checks out
+with the `kiln` submodule, runs the setup action
+`.github/actions/slip-ci` (the packages `preflight` requires, Rust 1.95.0
+with rustfmt and clippy, lld-19 through `RUSTFLAGS`) and one slice of the
+gate through `.github/scripts/gate-slice.sh`, which keeps the gate's log,
+a record (exit status, the job's and each step's wall time, the
+container's peak memory) and `slip-ci-times.json` as a 30-day artifact,
+and fails the job on a `ci: note: not in the gate environment` line. The
+jobs: `lint` (preflight, lint, fmt, clippy), `test` (preflight, test),
+`kiln K/N` (preflight, `kiln --shard K/N`, N the length of the matrix
+list), `tail` (preflight, transform, clang-lint, release), and `check`,
+which needs every other job, runs `if: always()` and fails unless every
+needed job's result is `success`, so a failed, cancelled or skipped job
+fails it. Together the jobs run every step once. They run in Debian 13
+(`buildpack-deps:trixie-scm`) on `ubuntu-24.04-arm`, the development
+host's system, with `CARGO_BUILD_JOBS=4`, `RUST_TEST_THREADS=4` and a
+14 GB container memory limit. No build cache: Slip's only registry
+dependencies are a few small crates, Kiln is a path dependency inside the
+workspace (which `Swatinem/rust-cache` never caches), and restoring
+workspace builds is unsound (a fresh checkout's modification times), so
+every job builds what it runs. `ci_github` pins the token, the triggers,
+the concurrency, the timeouts, `check`'s needs and `always()`, and that
+the jobs' steps are the gate's.
 
 ## 3. Lints
 
@@ -2418,7 +2502,12 @@ such tests prints which kind each root is, and fails in the same case.
 - `xtask/tests/lint.rs` — §3: for each lint, a fixture tree that passes and
   one that fails with the expected message.
 - `xtask/tests/ci.rs` — §2: step selection, order, output lines, exit status,
-  with fake `cargo`.
+  with fake `cargo`; §2.1 slices end to end.
+- `xtask/tests/ci_github.rs` — §2.1: `--shard` parsing, the cost table, the
+  partition (every item in exactly one slice, a binary or test added later
+  too, on synthetic lists and on the real workspace's `--list-binaries`),
+  the selection's `--exact` parts, libtest's list format, and the shape of
+  `.github/workflows/ci.yml`.
 - `xtask/tests/wp.rs` — §4.
 - `xtask/tests/jobserver.rs` — §5, over fifos the test makes and holds
   open: `status` (tokens left in place), `refill` short, full and above
