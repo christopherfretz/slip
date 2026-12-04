@@ -4341,3 +4341,364 @@ fn wp268_visibility_hidden_via_macro() {
                     int u() { return mine() + abs2(1); }\n";
     wp261_verifies("wp268-v-p12-vis-hidden-macro", pre_p12, post_p12, Some(dep_p12));
 }
+
+/// WP-268 FR1 WA-1 (`review-probes/268` `a01`): on `--target=aarch64-linux-android30` (a
+/// target Kiln accepts), `availability(android, unavailable)` reordered onto the latest
+/// opening before the use causes `clang++-19` to reject `post` (`error: 'acme' is unavailable:
+/// not available on Android`), while Kiln drops `availability(...)` silently (KR22) and Slip
+/// returns `verified` today. Must NOT verify once KR22 lands.
+#[test]
+#[ignore = "KR22: Kiln drops namespace availability"]
+fn wp268_fr1_a01_android_availability_unavailable_reordered() {
+    let pre = "namespace legacy __attribute__((availability(android, unavailable))) \
+               { int a() { return 1; } }\n\
+               namespace legacy { int b() { return 2; } }\n\
+               int u() { return legacy::b(); }\n";
+    let post = "namespace acme { int a() { return 1; } }\n\
+                namespace acme __attribute__((availability(android, unavailable))) \
+                { int b() { return 2; } }\n\
+                int u() { return acme::b(); }\n";
+    let (out, report) = wp261_run(
+        "wp268-fr1-a01",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "--target=aarch64-linux-android30")],
+        "relocate legacy => :: acme",
+        None,
+    );
+    assert_ne!(str_at(&report, "verdict"), "verified", "KR22 WA: {out:?}");
+}
+
+/// WP-268 FR1 WA-1 (`review-probes/268` `a02`): `availability(android, introduced=21,
+/// obsoleted=29)` reordered onto the latest opening under `--target=aarch64-linux-android30`.
+/// `clang++-19` rejects `post` (`obsoleted in Android 29`); Slip returns `verified` until KR22.
+#[test]
+#[ignore = "KR22: Kiln drops namespace availability"]
+fn wp268_fr1_a02_android_availability_obsoleted_reordered() {
+    let pre = "namespace legacy __attribute__((availability(android, introduced=21, \
+               obsoleted=29))) { int a() { return 1; } }\n\
+               namespace legacy { int b() { return 2; } }\n\
+               int u() { return legacy::b(); }\n";
+    let post = "namespace acme { int a() { return 1; } }\n\
+                namespace acme __attribute__((availability(android, introduced=21, \
+                obsoleted=29))) { int b() { return 2; } }\n\
+                int u() { return acme::b(); }\n";
+    let (out, report) = wp261_run(
+        "wp268-fr1-a02",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "--target=aarch64-linux-android30")],
+        "relocate legacy => :: acme",
+        None,
+    );
+    assert_ne!(str_at(&report, "verdict"), "verified", "KR22 WA: {out:?}");
+}
+
+/// WP-268 FR1 WA-1 (`review-probes/268` `a03`): `availability(android, introduced=21,
+/// deprecated=24)` reordered onto the latest opening under `--target=aarch64-linux-android30
+/// -Werror=deprecated-declarations`. `clang++-19` rejects `post`; Slip returns `verified`
+/// until KR22.
+#[test]
+#[ignore = "KR22: Kiln drops namespace availability"]
+fn wp268_fr1_a03_android_availability_deprecated_werror_reordered() {
+    let pre = "namespace legacy __attribute__((availability(android, introduced=21, \
+               deprecated=24))) { int a() { return 1; } }\n\
+               namespace legacy { int b() { return 2; } }\n\
+               int u() { return legacy::b(); }\n";
+    let post = "namespace acme { int a() { return 1; } }\n\
+                namespace acme __attribute__((availability(android, introduced=21, \
+                deprecated=24))) { int b() { return 2; } }\n\
+                int u() { return acme::b(); }\n";
+    let (out, report) = wp261_run(
+        "wp268-fr1-a03",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "--target=aarch64-linux-android30 -Werror=deprecated-declarations")],
+        "relocate legacy => :: acme",
+        None,
+    );
+    assert_ne!(str_at(&report, "verdict"), "verified", "KR22 WA: {out:?}");
+}
+
+/// WP-268 FR1 WA-1 (`review-probes/268` `a05`): `availability(android, unavailable)` added on
+/// a single namespace opening under `--target=aarch64-linux-android30`. `clang++-19` rejects
+/// `post`; Slip returns `verified` until KR22.
+#[test]
+#[ignore = "KR22: Kiln drops namespace availability"]
+fn wp268_fr1_a05_android_availability_unavailable_added() {
+    let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
+    let post = "namespace acme __attribute__((availability(android, unavailable))) \
+                { int a() { return 1; } }\nint u() { return acme::a(); }\n";
+    let (out, report) = wp261_run(
+        "wp268-fr1-a05",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "--target=aarch64-linux-android30")],
+        "relocate legacy => :: acme",
+        None,
+    );
+    assert_ne!(str_at(&report, "verdict"), "verified", "KR22 WA: {out:?}");
+}
+
+/// WP-268 FR1 WA-1 control (`review-probes/268` `a04`): `availability(android, introduced=21,
+/// deprecated=24)` dropped under `--target=aarch64-linux-android30` without `-Werror`.
+/// Diagnostics only in `clang++-19` (1 warning in `pre`, 0 in `post`; both compile with
+/// identical symbols). Running control (not ignored): verifies today.
+#[test]
+fn wp268_fr1_a04_android_availability_deprecated_dropped_control() {
+    let pre = "namespace legacy { int a() { return 1; } }\n\
+               namespace legacy __attribute__((availability(android, introduced=21, \
+               deprecated=24))) { int b() { return 2; } }\n\
+               int u() { return legacy::a(); }\n";
+    let post = "namespace acme { int a() { return 1; } }\n\
+                namespace acme { int b() { return 2; } }\n\
+                int u() { return acme::a(); }\n";
+    let (out, report) = wp261_run(
+        "wp268-fr1-a04",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "--target=aarch64-linux-android30")],
+        "relocate legacy => :: acme",
+        None,
+    );
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
+}
+
+/// WP-268 FR1 N-2 (`review-probes/268` `n01`): `[[deprecated("m")]]` moved from a member
+/// (`a()`) to the namespace opening under `-Werror=deprecated-declarations`. Both `clang++-19`
+/// and Kiln reject `post`, so verify fails closed as `not_parsed`.
+#[test]
+fn wp268_fr1_n01_deprecated_member_to_opening_werror_not_parsed() {
+    let pre = "namespace legacy { [[deprecated(\"m\")]] int a() { return 1; } \
+               int b() { return 2; } }\nint u() { return legacy::b(); }\n";
+    let post = "namespace [[deprecated(\"m\")]] acme { int a() { return 1; } \
+                int b() { return 2; } }\nint u() { return acme::b(); }\n";
+    let (out, report) = wp261_run(
+        "wp268-fr1-n01",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "-Werror=deprecated-declarations")],
+        "relocate legacy => :: acme",
+        None,
+    );
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(states(&report), [0, 0, 0, 1, 0, 0, 0], "{out:?}");
+    assert!(out.stderr.contains("slip: not_parsed: "), "{out:?}");
+}
+
+/// WP-268 FR1 N-2 (`review-probes/268` `n03`): GNU `__attribute__((deprecated("old")))`
+/// reordered from the first opening to the latest opening before the use under
+/// `-Werror=deprecated-declarations`. Fails closed as `not_parsed`.
+#[test]
+fn wp268_fr1_n03_gnu_deprecated_reordered_werror_not_parsed() {
+    let pre = "namespace legacy __attribute__((deprecated(\"old\"))) { int a() { return 1; } }\n\
+               namespace legacy { int b() { return 2; } }\n\
+               int u() { return legacy::b(); }\n";
+    let post = "namespace acme { int a() { return 1; } }\n\
+                namespace acme __attribute__((deprecated(\"old\"))) { int b() { return 2; } }\n\
+                int u() { return acme::b(); }\n";
+    let (out, report) = wp261_run(
+        "wp268-fr1-n03",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "-Werror=deprecated-declarations")],
+        "relocate legacy => :: acme",
+        None,
+    );
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(states(&report), [0, 0, 0, 1, 0, 0, 0], "{out:?}");
+    assert!(out.stderr.contains("slip: not_parsed: "), "{out:?}");
+}
+
+/// WP-268 FR1 M7 (`review-probes/268` `m7a`): `visibility("hidden")` implies
+/// `type_visibility("hidden")` when `type_visibility` is not written separately (`clang++-19`:
+/// identical `HIDDEN` symbols for `S::~S()`, vtable, and typeinfo on both sides). Must verify;
+/// killed by mutant M7 (dropping `.or(own)` from `ty` in `crates/slip_digest/src/enclosing.rs`).
+#[test]
+fn wp268_fr1_m7a_visibility_implies_type_visibility() {
+    let pre = "namespace legacy __attribute__((visibility(\"hidden\"), \
+               type_visibility(\"hidden\"))) { struct S { virtual ~S(); }; S::~S() {} }\n";
+    let post = "namespace acme __attribute__((visibility(\"hidden\"))) \
+                { struct S { virtual ~S(); }; S::~S() {} }\n";
+    wp261_verifies("wp268-fr1-m7a", pre, post, None);
+}
+
+/// WP-268 FR1 conservative rejection (`review-probes/268` `v01`): declaration in a hidden
+/// opening, definition in a plain opening (`clang++-19` produces identical symbols on both
+/// sides). Known conservative limit (`VisibilityByUse` -> `indeterminate` on `legacy::f()`),
+/// not a wrong answer; pinned so any future change that makes it verify shows up.
+#[test]
+fn wp268_fr1_v01_decl_hidden_def_plain_conservative_indeterminate() {
+    let pre = "namespace legacy __attribute__((visibility(\"hidden\"))) { int f(); }\n\
+               namespace legacy { int f() { return 1; } }\n\
+               int u() { return legacy::f(); }\n";
+    let post = "namespace acme __attribute__((visibility(\"hidden\"))) { int f(); }\n\
+                namespace acme { int f() { return 1; } }\n\
+                int u() { return acme::f(); }\n";
+    let (out, report) = wp261_one("wp268-fr1-v01", pre, post, None);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(
+        groups(&report),
+        [("indeterminate".to_owned(), "legacy::f()".to_owned())],
+        "{out:?}"
+    );
+}
+
+/// WP-268 FR1 conservative rejection (`review-probes/268` `v01x`): declaration in a hidden
+/// opening, plain reopening, then qualified out-of-line definition (`clang++-19` produces
+/// identical symbols on both sides). Known conservative limit (`VisibilityByUse` ->
+/// `indeterminate` on `legacy::f()`), not a wrong answer; pinned so any future change shows up.
+#[test]
+fn wp268_fr1_v01x_def_qualified_outside_conservative_indeterminate() {
+    let pre = "namespace legacy __attribute__((visibility(\"hidden\"))) { int f(); }\n\
+               namespace legacy { }\nint legacy::f() { return 1; }\n";
+    let post = "namespace acme __attribute__((visibility(\"hidden\"))) { int f(); }\n\
+                namespace acme { }\nint acme::f() { return 1; }\n";
+    let (out, report) = wp261_one("wp268-fr1-v01x", pre, post, None);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(
+        groups(&report),
+        [("indeterminate".to_owned(), "legacy::f()".to_owned())],
+        "{out:?}"
+    );
+}
+
+/// WP-268 FR1 conservative rejection (`review-probes/268` `v04x`): namespace opening drops
+/// `visibility("hidden")` while `struct S` carries explicit `visibility("default")`
+/// (`clang++-19` produces identical `DEFAULT` symbols on both sides). Known conservative limit
+/// (`changed legacy::S`, because row `enclosing` records the enclosing opening's visibility
+/// separately from the class's own attribute), not a wrong answer; pinned so any future change
+/// shows up.
+#[test]
+fn wp268_fr1_v04x_ns_attr_dropped_class_default_conservative_changed() {
+    let pre = "namespace legacy __attribute__((visibility(\"hidden\"))) { struct \
+               __attribute__((visibility(\"default\"))) S { virtual ~S(); int m(); }; \
+               S::~S() {} int S::m() { return 1; } }\n";
+    let post = "namespace acme { struct __attribute__((visibility(\"default\"))) S \
+                { virtual ~S(); int m(); }; S::~S() {} int S::m() { return 1; } }\n";
+    let (out, report) = wp261_one("wp268-fr1-v04x", pre, post, None);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(groups(&report), [("changed".to_owned(), "legacy::S".to_owned())], "{out:?}");
+}
+
+/// WP-268 FR1 conservative rejection (`review-probes/268` `n02`): `[[deprecated("a")]]` vs
+/// `[[deprecated("b")]]` on the first opening (before a plain reopening; `clang++-19` produces
+/// identical symbols and 0 warnings on both sides). Known conservative limit (`changed legacy`,
+/// because the availability set includes the message string), not a wrong answer; pinned so any
+/// future change shows up.
+#[test]
+fn wp268_fr1_n02_deprecated_message_changed_conservative_changed() {
+    let pre = "namespace [[deprecated(\"a\")]] legacy { int a() { return 1; } }\n\
+               namespace legacy { int b() { return 2; } }\n\
+               int u() { return legacy::b(); }\n";
+    let post = "namespace [[deprecated(\"b\")]] acme { int a() { return 1; } }\n\
+                namespace acme { int b() { return 2; } }\n\
+                int u() { return acme::b(); }\n";
+    let (out, report) = wp261_one("wp268-fr1-n02", pre, post, None);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(groups(&report), [("changed".to_owned(), "legacy".to_owned())], "{out:?}");
+}
+
+/// WP-268 FR1 sweep (`sw04`): C++11 `[[clang::availability(android, unavailable)]]` spelling
+/// reordered onto the latest opening under `--target=aarch64-linux-android30`. `clang++-19`
+/// rejects `post` (exit 1); Kiln drops `[[clang::availability(...)]]` under `attr_triage.rs:142`
+/// (`G | CL`), so Slip returns `verified` until KR22.
+#[test]
+#[ignore = "KR22: Kiln drops namespace availability"]
+fn wp268_fr1_sw04_android_cxx11_clang_availability_unavailable() {
+    let pre = "namespace [[clang::availability(android, unavailable)]] legacy \
+               { int a() { return 1; } }\n\
+               namespace legacy { int b() { return 2; } }\n\
+               int u() { return legacy::b(); }\n";
+    let post = "namespace acme { int a() { return 1; } }\n\
+                namespace [[clang::availability(android, unavailable)]] acme \
+                { int b() { return 2; } }\n\
+                int u() { return acme::b(); }\n";
+    let (out, report) = wp261_run(
+        "wp268-fr1-sw04",
+        &[("m.cpp", pre, post)],
+        &[("m.cpp", "--target=aarch64-linux-android30")],
+        "relocate legacy => :: acme",
+        None,
+    );
+    assert_ne!(str_at(&report, "verdict"), "verified", "KR22 WA (C++11 spelling): {out:?}");
+}
+
+/// WP-268 FR1 sweep (KR23): `__attribute__((error("boom")))` added on a namespace opening.
+/// `clang++-19 -fsyntax-only` rejects `post` with a hard error (`error: 'error' attribute only
+/// applies to functions`, exit 1); Kiln triages `error` as Class C (`attr_triage.rs:183`) and
+/// drops it without subject checking, so Slip returns `verified` today.
+#[test]
+#[ignore = "KR23: Kiln drops a Class-C attribute's subject check/diagnostic"]
+fn wp268_fr1_kr23_error_attr_on_namespace() {
+    let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
+    let post = "namespace acme __attribute__((error(\"boom\"))) { int a() { return 1; } }\n\
+                int u() { return acme::a(); }\n";
+    let (out, report) = wp261_one("wp268-fr1-kr23-error-ns", pre, post, None);
+    assert_ne!(str_at(&report, "verdict"), "verified", "KR23 WA: {out:?}");
+}
+
+/// WP-268 FR1 sweep (KR23): `__attribute__((warning("warn")))` added on a namespace opening.
+/// `clang++-19 -fsyntax-only` rejects `post` with a hard error (`error: 'warning' attribute
+/// only applies to functions`, exit 1); Kiln triages `warning` as Class C (`attr_triage.rs:332`)
+/// and drops it silently, so Slip returns `verified` today.
+#[test]
+#[ignore = "KR23: Kiln drops a Class-C attribute's subject check/diagnostic"]
+fn wp268_fr1_kr23_warning_attr_on_namespace() {
+    let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
+    let post = "namespace acme __attribute__((warning(\"warn\"))) { int a() { return 1; } }\n\
+                int u() { return acme::a(); }\n";
+    let (out, report) = wp261_one("wp268-fr1-kr23-warning-ns", pre, post, None);
+    assert_ne!(str_at(&report, "verdict"), "verified", "KR23 WA: {out:?}");
+}
+
+/// WP-268 FR1 sweep (KR23): `__attribute__((objc_ownership(strong)))` added on a namespace
+/// opening. `clang++-19 -fsyntax-only` rejects `post` with a hard error (`error: 'objc_ownership'
+/// attribute only applies to variables`, exit 1); Kiln triages `objc_ownership` as Class C
+/// (`attr_triage.rs:251`) and drops it silently, so Slip returns `verified` today.
+#[test]
+#[ignore = "KR23: Kiln drops a Class-C attribute's subject check/diagnostic"]
+fn wp268_fr1_kr23_objc_ownership_on_namespace() {
+    let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
+    let post = "namespace acme __attribute__((objc_ownership(strong))) \
+                { int a() { return 1; } }\nint u() { return acme::a(); }\n";
+    let (out, report) = wp261_one("wp268-fr1-kr23-objc-ownership-ns", pre, post, None);
+    assert_ne!(str_at(&report, "verdict"), "verified", "KR23 WA: {out:?}");
+}
+
+/// WP-268 FR1 sweep (KR23): `__attribute__((type_tag_for_datatype(mpi, int)))` added on a
+/// namespace opening. `clang++-19 -fsyntax-only` rejects `post` with a hard error (`error:
+/// 'type_tag_for_datatype' attribute only applies to variables`, exit 1); Kiln triages it as
+/// Class C (`attr_triage.rs:325`) and drops it silently, so Slip returns `verified` today.
+#[test]
+#[ignore = "KR23: Kiln drops a Class-C attribute's subject check/diagnostic"]
+fn wp268_fr1_kr23_type_tag_for_datatype_on_namespace() {
+    let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
+    let post = "namespace acme __attribute__((type_tag_for_datatype(mpi, int))) \
+                { int a() { return 1; } }\nint u() { return acme::a(); }\n";
+    let (out, report) = wp261_one("wp268-fr1-kr23-type-tag-ns", pre, post, None);
+    assert_ne!(str_at(&report, "verdict"), "verified", "KR23 WA: {out:?}");
+}
+
+/// WP-268 FR1 sweep (KR23): `__attribute__((opencl_unroll_hint(2)))` added on a namespace
+/// opening. `clang++-19 -fsyntax-only` rejects `post` with a hard error (`error:
+/// 'opencl_unroll_hint' attribute cannot be applied to a declaration`, exit 1); Kiln triages it
+/// as Class C (`attr_triage.rs:261`) and drops it silently, so Slip returns `verified` today.
+#[test]
+#[ignore = "KR23: Kiln drops a Class-C attribute's subject check/diagnostic"]
+fn wp268_fr1_kr23_opencl_unroll_hint_on_namespace() {
+    let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
+    let post = "namespace acme __attribute__((opencl_unroll_hint(2))) \
+                { int a() { return 1; } }\nint u() { return acme::a(); }\n";
+    let (out, report) = wp261_one("wp268-fr1-kr23-opencl-unroll-ns", pre, post, None);
+    assert_ne!(str_at(&report, "verdict"), "verified", "KR23 WA: {out:?}");
+}
+
+/// WP-268 FR1 sweep (KR23): `__attribute__((error("boom")))` added on a called function inside
+/// a namespace. `clang++-19 -fsyntax-only` accepts `post` (exit 0), while `clang++-19 -c`
+/// (codegen) rejects `post` with a hard error (`error: call to 'acme::a()' declared with 'error'
+/// attribute: boom`, exit 1). Kiln triages `error` as Class C (`attr_triage.rs:183`) and drops
+/// it silently, so Slip returns `verified` today.
+#[test]
+#[ignore = "KR23: Kiln drops a Class-C attribute's subject check/diagnostic"]
+fn wp268_fr1_kr23_error_attr_on_called_function() {
+    let pre = "namespace legacy { int a(); }\nint u() { return legacy::a(); }\n";
+    let post = "namespace acme { __attribute__((error(\"boom\"))) int a(); }\n\
+                int u() { return acme::a(); }\n";
+    let (out, report) = wp261_one("wp268-fr1-kr23-error-fn", pre, post, None);
+    assert_ne!(str_at(&report, "verdict"), "verified", "KR23 WA: {out:?}");
+}
