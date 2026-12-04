@@ -29,6 +29,10 @@ use crate::kiln::source::{FileId, FileOrigin, SourceManager, WorkDir};
 pub struct Lookups {
     /// The search list's directories, in order (Kiln `LookupLog::list`).
     pub list: Vec<String>,
+    /// The position in [`Lookups::list`] where `<...>` lookups start
+    /// (Kiln `LookupLog::angled_start`). Entries `..angled_start` are `"..."`
+    /// quote directories; entries `angled_start..` are `<...>` directories.
+    pub angled_start: usize,
     /// Each location a recorded lookup tried, `(directory, name)`: the file
     /// `directory/name` was opened or looked for. Unique, in the order first
     /// seen. For a `#include` form: the includer's directory where the form
@@ -228,6 +232,7 @@ impl Lookups {
         }
         let mut out = Lookups {
             list,
+            angled_start: log.angled_start as usize,
             tried: tried.out,
             missed: missed.out,
             found: found.out,
