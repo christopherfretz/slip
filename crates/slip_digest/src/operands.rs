@@ -146,15 +146,6 @@ pub(crate) const DEPENDENT_BODY: Cause = Cause::Unsupported("operands/dependent-
 /// counts.
 pub(crate) const SPEC_MISS: Cause = Cause::Unsupported("kiln/spec-row-miss");
 
-/// G1 (design 231r §5.1; `docs/requests/kiln-workarounds.md` row 78): the
-/// translation unit deduces class template arguments through an alias
-/// template. Kiln's alias deducibility check never substitutes the
-/// alias's defaults, requires-clause or right-hand side, and building the
-/// alias's deduction guides records no row and no miss, so `<order>`'s
-/// operand unit fails closed. Removed by the pin move that brings Kiln
-/// WP-4189.
-pub(crate) const ALIAS_CTAD: Cause = Cause::Unsupported("kiln/alias-ctad-deducibility");
-
 /// One operand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Op {
@@ -2928,8 +2919,8 @@ pub(crate) const NOT_RECORDED: Cause = Cause::Unsupported("kiln/written-refs-not
 /// written), after the sweep of the ledger (L6): its groups are one
 /// [`Op::Unkept`] entry of [`NOT_RECORDED`] when the written-reference
 /// table is not on or not whole (L0), one [`Op::Unkept`] entry per
-/// cause of [`ledger::Ledger::order_gaps`] (G1's [`ALIAS_CTAD`], a
-/// [`SPEC_MISS`] no unit paid), the site-9 entries of
+/// cause of [`ledger::Ledger::order_gaps`] (a [`SPEC_MISS`] no unit
+/// paid), the site-9 entries of
 /// [`order_names`] (L5), and one [`Op::Unkept`] entry of [`UNCLAIMED`]
 /// when an entry of the ledger was decided by no unit (L6); `None` when
 /// there is none of these.

@@ -1,6 +1,0 @@
-# Was `equal/_/alias-guide-from-user-guide` (WP-191 fix round 5 N-e1, F7).
-# WP-231 fix round 1 (design 231r G1): the TU deduces through the alias
-# template `GA`, so `<order>` is indeterminate (`kiln/alias-ctad-deducibility`,
-# ledger row 78) until Kiln WP-4189. The pin stands: a collision between the
-# user guide and the alias guide would flag their units too.
-indeterminate <order>::<operands>

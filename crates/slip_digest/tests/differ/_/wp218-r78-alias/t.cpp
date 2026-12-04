@@ -8,9 +8,9 @@
 // with clang++-19 by WP-270). Before WP-218 the TU was refused
 // (walk::refuse_k6_tu). Since WP-4189 Kiln records the resolved lookup on
 // the written alias template (Kiln `spec/ast.md` §18.9.2), so
-// `GA2::<operands>` holds it and differs. While WP-231's G1 stands, the
-// TU is also indeterminate at `<order>` (`kiln/alias-ctad-deducibility`,
-// ledger row 78).
+// `GA2::<operands>` holds it and differs. WP-231's G1 also made the TU
+// indeterminate at `<order>` until its merge round deleted G1 (and row 78)
+// with Kiln WP-4189's rows on the pin.
 namespace lib {
 struct A {};
 template <class T> constexpr int pick(T) { return 1; }

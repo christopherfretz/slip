@@ -2,9 +2,10 @@
 //! placeholder-constraint entries read Kiln's per-specialisation `SpecRef`
 //! rows (`specs_of(entry)`) instead of failing closed on unused or unrowed
 //! entries, backed by Kiln's `WrittenRefs::spec_misses()` completeness
-//! backstop (WP-3919/WP-3920 at pin `ad39b2f43`) and a narrow guard for
-//! Kiln ledger row 78 (synthesized alias deduction guide whose dependent
-//! `explicit(expr)` became non-dependent during synthesis).
+//! backstop (WP-3919/WP-3920 at pin `ad39b2f43`). Kiln ledger row 78
+//! (synthesized alias deduction guide whose dependent `explicit(expr)`
+//! became non-dependent during synthesis) had a guard, G1, until Kiln
+//! WP-4189 rowed it (deleted at WP-231's merge round).
 
 #![allow(
     clippy::too_many_lines,
@@ -25,7 +26,6 @@ use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::verdict::{FindingKind, VerdictKind};
 use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
-const ALIAS_CTAD_CAUSE: Cause = Cause::Unsupported("kiln/alias-ctad-deducibility");
 const SPEC_MISS_CAUSE: Cause = Cause::Unsupported("kiln/spec-row-miss");
 
 fn rename_member_rule(ns: &str, cls: &str, post_member: &str, pre_member: &str) -> RuleTable {
@@ -1263,12 +1263,13 @@ int u = fl<NS::S>();
     assert!(good.pre_causes.is_empty() && good.post_causes.is_empty(), "{good:?}");
 }
 
-/// Kiln ledger row 78 (an alias guide's dependent `explicit(expr)` decided
-/// during `BuildingDeductionGuides` synthesis has no row): BOTH the
-/// user-written guide and the constructor-synthesized implicit guide
-/// variants fail closed at `<order>` with `kiln/alias-ctad-deducibility`
-/// (design 231r G1: the TU deduces through an alias template). Also
-/// verifies `kiln/spec-row-miss` fires when Kiln records a
+/// Kiln ledger row 78 (deleted; an alias guide's dependent
+/// `explicit(expr)` decided during `BuildingDeductionGuides` synthesis
+/// had no row until Kiln WP-4189): BOTH the user-written guide and the
+/// constructor-synthesized implicit guide variants are a Mismatch, and
+/// since G1's removal (WP-231 merge round) no longer through `<order>`:
+/// Kiln's row on the written alias template decides them. Also verifies
+/// `kiln/spec-row-miss` fires when Kiln records a
 /// `WrittenRefs::spec_misses()` entry.
 #[test]
 fn wp231_row78_alias_guide_and_spec_miss_fail_closed() {
@@ -1307,11 +1308,8 @@ GA2 g2 = {1, lib::A{}};
     );
     assert_eq!(res_user.verdict_kind, VerdictKind::Mismatch, "row78 user: {res_user:?}");
     assert!(
-        res_user
-            .pre_causes
-            .iter()
-            .any(|(n, c)| n == "<order>::<operands>" && *c == ALIAS_CTAD_CAUSE),
-        "row78 user must fail closed at <order> with {ALIAS_CTAD_CAUSE}: {res_user:?}"
+        res_user.pre_causes.iter().all(|(n, _)| n != "<order>::<operands>"),
+        "row78 user: decided by Kiln WP-4189's row, not at <order>: {res_user:?}"
     );
 
     // 2. Constructor -> implicit synthesized alias guide collapsing `explicit(V{} == V{})` to false.
@@ -1345,11 +1343,8 @@ GA3 g3 = {1, lib::A{}};
     );
     assert_eq!(res_ctor.verdict_kind, VerdictKind::Mismatch, "row78 ctor: {res_ctor:?}");
     assert!(
-        res_ctor
-            .pre_causes
-            .iter()
-            .any(|(n, c)| n == "<order>::<operands>" && *c == ALIAS_CTAD_CAUSE),
-        "row78 ctor must fail closed at <order> with {ALIAS_CTAD_CAUSE}: {res_ctor:?}"
+        res_ctor.pre_causes.iter().all(|(n, _)| n != "<order>::<operands>"),
+        "row78 ctor: decided by Kiln WP-4189's row, not at <order>: {res_ctor:?}"
     );
 
     // 3. Macro-expanded dependent type where Kiln notes a SpecMiss fails closed with SPEC_MISS.

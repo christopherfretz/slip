@@ -17,8 +17,8 @@
 mod cases;
 
 use cases::{
-    ALIAS_CONTROLS, ALIAS_CTAD, ALIAS_CTAD_SITES, ALIAS_DEFAULT, ALIAS_DEFAULT_CONTROLS, Case,
-    FRAMES, HEAD, K7, K7_CONTROLS, K7_PARTIAL, MISSES, Nope, PARTIAL,
+    ALIAS_CONTROLS, ALIAS_CTAD, ALIAS_CTAD_SITES, ALIAS_CTAD_VARIANTS, ALIAS_DEFAULT,
+    ALIAS_DEFAULT_CONTROLS, Case, FRAMES, HEAD, K7, K7_CONTROLS, K7_PARTIAL, MISSES, Nope, PARTIAL,
 };
 use slip_kiln::snippet::{Extra, Snippet, parse_with};
 
@@ -51,6 +51,7 @@ fn every_fixture_twin_matches_clang_or_names_its_request() {
         .iter()
         .chain(ALIAS_CTAD)
         .chain(ALIAS_CTAD_SITES)
+        .chain(ALIAS_CTAD_VARIANTS)
         .chain(ALIAS_CONTROLS)
         .chain(K7)
         .chain(K7_CONTROLS)
@@ -97,14 +98,16 @@ fn alias_default_twins_rejected() {
 /// (WP-270's pin), each set named by the Kiln WP that closed it (WP-231
 /// merge round): alias CTAD's deducibility check (WP-4189), the CWG 1558
 /// heads (WP-4191) and the partial-head NTTP types (WP-4210). clang 19
-/// rejects each (`fr1/results.txt`). `g1_uninstantiated` deduces nothing;
-/// its twin is accepted by both.
+/// rejects each (`fr1/results.txt`). `g1_uninstantiated` deduces nothing
+/// and `a11_requires_expr`'s requires-expression is only false: their
+/// twins are accepted by both.
 #[test]
 fn twins_rejected_since_kiln_wp4189_wp4191_wp4210() {
     let mut wrong = Vec::new();
     for (wp, set) in [
         ("Kiln WP-4189", ALIAS_CTAD),
         ("Kiln WP-4189", ALIAS_CTAD_SITES),
+        ("Kiln WP-4189", ALIAS_CTAD_VARIANTS),
         ("Kiln WP-4191", K7),
         ("Kiln WP-4210", K7_PARTIAL),
     ] {
@@ -126,6 +129,7 @@ fn every_fixture_parses() {
         .iter()
         .chain(ALIAS_CTAD)
         .chain(ALIAS_CTAD_SITES)
+        .chain(ALIAS_CTAD_VARIANTS)
         .chain(ALIAS_CONTROLS)
         .chain(K7)
         .chain(K7_CONTROLS)

@@ -1,4 +1,4 @@
-# WP-231 fix round 1 (design 231r G1): `Alias a{1}` deduces through an alias
-# template, so `<order>` is indeterminate (`kiln/alias-ctad-deducibility`,
-# ledger row 78) on both sides until Kiln WP-4189.
-indeterminate <order>::<operands>
+# WP-231 fix round 1 (design 231r G1) made `<order>` indeterminate here (`Alias a{1}`
+# deduces through an alias template) until its merge round deleted G1 (Kiln
+# WP-4189 rows the deducibility check). clang 19: `a.v` is `long` on both sides
+# (the guide `Box(int) -> Box<long>` follows through `Alias`), so it verifies.

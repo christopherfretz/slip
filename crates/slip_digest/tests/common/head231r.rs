@@ -6,10 +6,7 @@ use std::collections::BTreeMap;
 
 use slip_digest::{Cause, Detail, Input, Options, Output, ReadOnly, digest};
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::DeclKind;
-use slip_kiln::kiln::ast::ids::TypeId;
 use slip_kiln::kiln::ast::names::DeclNameView;
-use slip_kiln::kiln::ast::types::{TypeKind, TypeView};
 use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use slip_model::Digest;
 use slip_model::digests::Group;
@@ -21,20 +18,16 @@ use crate::cases::{Case, HEAD};
 
 /// The causes Slip names for design 231r.
 pub const SPEC_MISS: Cause = Cause::Unsupported("kiln/spec-row-miss");
-pub const ALIAS_CTAD: Cause = Cause::Unsupported("kiln/alias-ctad-deducibility");
 
 /// The name `<order>`'s operand unit carries.
 pub const ORDER_OPERANDS: &str = "<order>::<operands>";
 
 /// What Kiln recorded for image A: the `specs()` rows that resolve to a
-/// declaration named `X`, the `spec_misses()`, and the two halves of G1's
-/// predicate as Kiln's records show them.
+/// declaration named `X`, and the `spec_misses()`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Facts {
     pub x_rows: usize,
     pub misses: usize,
-    pub alias_placeholder: bool,
-    pub alias_guide: bool,
 }
 
 /// One digested pair.
@@ -95,27 +88,6 @@ pub fn rename_x() -> RuleTable {
     RuleTable::new(vec![rule]).expect("valid rule table")
 }
 
-/// G1's two halves read from Kiln's records (as `operands::ledger`'s
-/// `alias_ctad` reads them), for the handback's site variants.
-pub fn alias_halves(ast: &Ast) -> (bool, bool) {
-    let types = &ast.types;
-    let is_alias = |d| ast.decls.get(d).kind() == DeclKind::TypeAliasTemplate;
-    let placeholder = (1..=types.len()).filter_map(|i| u32::try_from(i).ok()).any(|i| {
-        let t = TypeId::new(i);
-        matches!(
-            types.view_if(t, TypeKind::DeducedTemplateSpecialization),
-            Some(TypeView::DeducedTemplateSpecialization { name, .. })
-                if types.template_decl(name).is_some_and(is_alias)
-        )
-    });
-    let guide = ast.decls.ids().any(|d| {
-        let n = ast.decls.get(d);
-        n.kind() == DeclKind::CXXDeductionGuide
-            && matches!(ast.names.view(n.name()), DeclNameView::DeductionGuide(t) if is_alias(t))
-    });
-    (placeholder, guide)
-}
-
 fn facts(ast: &Ast) -> Facts {
     let refs = &ast.written_refs;
     let named_x = |d| {
@@ -123,8 +95,7 @@ fn facts(ast: &Ast) -> Facts {
             DeclNameView::Identifier(s) if ast.symbols().as_str(s) == "X")
     };
     let x_rows = refs.specs().filter(|(_, s)| s.entity.is_some_and(named_x)).count();
-    let (alias_placeholder, alias_guide) = alias_halves(ast);
-    Facts { x_rows, misses: refs.spec_misses().len(), alias_placeholder, alias_guide }
+    Facts { x_rows, misses: refs.spec_misses().len() }
 }
 
 /// Parses `case`'s image (`b`: with `-DB`) and digests it under `rules`;
@@ -210,7 +181,8 @@ pub fn order_traced(case: &Case<'_>) -> (Digest, bool) {
     out.expect("traced")
 }
 
-fn causes(o: &Output) -> Vec<(String, Cause)> {
+/// `o`'s causes, each with its unit's name.
+pub fn causes(o: &Output) -> Vec<(String, Cause)> {
     let names: BTreeMap<Digest, &str> = o.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
     o.causes
         .iter()

@@ -30,6 +30,10 @@ struct Retired {
 /// The causes deleted from the code.
 const RETIRED: &[Retired] = &[
     Retired {
+        cause: "kiln/alias-ctad-deducibility",
+        by: "WP-231 merge round (G1 deleted: Kiln WP-4189's rows)",
+    },
+    Retired {
         cause: "kiln/alias-guide-explicit-spec-rows",
         by: "WP-231 fix round 1 (design 231r G1: `kiln/alias-ctad-deducibility`)",
     },

@@ -12,8 +12,7 @@ use std::hash::BuildHasherDefault;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendTarget, VarPlaceholder};
 use slip_kiln::kiln::ast::expr::ExprKind as K;
 use slip_kiln::kiln::ast::friend_form::{FriendFormAnswer, FriendFormFlags, FriendFormKind};
-use slip_kiln::kiln::ast::ids::TypeId;
-use slip_kiln::kiln::ast::types::{TemplateName, TypeKind, TypeView};
+use slip_kiln::kiln::ast::types::{TemplateName, TypeView};
 use slip_kiln::kiln::ast::written_refs::{
     REF_DEPENDENT, REF_UNRESOLVED, RefRole, SPEC_BUILTIN, SpecRef, SpecRefId, WrittenRef,
     WrittenRefId,
@@ -235,8 +234,7 @@ impl UnitSlice {
 /// The index of the translation unit, built once ([`build`]): its rows
 /// sorted by unit, then entry (table order); an O(1) per-unit slice index;
 /// L4's ranges per holder; the Kiln misses each unit owes
-/// ([`super::SPEC_MISS`]) and the `<order>` guards (G1,
-/// [`super::ALIAS_CTAD`]).
+/// ([`super::SPEC_MISS`]).
 #[derive(Debug, Default)]
 pub(crate) struct Ledger {
     pub rows: Vec<Row>,
@@ -259,9 +257,6 @@ pub(crate) struct Ledger {
     gaps: FastMap<DeclId, bool>,
     /// A miss that maps to no unit: `<order>`'s from the start.
     order_miss: bool,
-    /// G1 (design 231r §5.1, ledger row 78): the translation unit deduces
-    /// class template arguments through an alias template.
-    alias_ctad: bool,
     /// `<order>`'s gap causes, computed once by [`Ledger::order_gaps`]
     /// after every unit is decided, so that the second writing
     /// (`operands::order_again`) reads the same answer.
@@ -552,8 +547,7 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
     let (order_end, by_unit) = index_units(&rows);
     let ranges = holder_ranges(ast);
     let (gaps, order_miss) = owe_misses(refs.spec_misses().iter().map(|m| unit_of(w, m.spec)));
-    let alias_ctad = alias_ctad(ast);
-    Ledger { rows, order_end, by_unit, ranges, gaps, order_miss, alias_ctad, order_gaps: None }
+    Ledger { rows, order_end, by_unit, ranges, gaps, order_miss, order_gaps: None }
 }
 
 /// Design 231r §4: every miss is owed, by the unit it maps to (unpaid
@@ -572,39 +566,6 @@ fn owe_misses(units: impl IntoIterator<Item = Option<DeclId>>) -> (FastMap<DeclI
         }
     }
     (gaps, order_miss)
-}
-
-/// G1 (design 231r §5.1; `docs/requests/kiln-workarounds.md` row 78):
-/// whether the translation unit deduces class template arguments through
-/// an alias template. Kiln's deducibility check for such a deduction
-/// never substitutes the alias's defaults, requires-clause or right-hand
-/// side, and building the alias's guides records no row and no miss
-/// (Kiln WP-4189 removes both). Read from Kiln's records only, per use of
-/// the feature, never from what the alias's head holds: a
-/// `DeducedTemplateSpecialization` type whose template name is an alias
-/// template. The type table holds every one the parse formed, whatever
-/// the placeholder site (a variable, `new`, a functional cast, a
-/// non-type template parameter, a pattern never instantiated).
-///
-/// The design's second half (a deduction guide named for an alias
-/// template) is subsumed and not read: Kiln forms such a guide only in
-/// `ctad_guides` of an alias template, reached only from
-/// `deduce_ctad_from` on a placeholder of that alias (or of an alias
-/// naming it, which is itself such a placeholder), and the placeholder is
-/// interned in the type table. `head_coverage::g1_guide_implies_placeholder`
-/// holds this on every fixture.
-fn alias_ctad(ast: &Ast) -> bool {
-    let types = &ast.types;
-    (1..=types.len()).filter_map(|i| u32::try_from(i).ok()).any(|i| {
-        let Some(TypeView::DeducedTemplateSpecialization { name, .. }) =
-            types.view_if(TypeId::new(i), TypeKind::DeducedTemplateSpecialization)
-        else {
-            return false;
-        };
-        types
-            .template_decl(name)
-            .is_some_and(|d| ast.decls.get(d).kind() == DeclKind::TypeAliasTemplate)
-    })
 }
 
 /// Builds the O(1) per-unit slice index over sorted `rows` (WP-210).
@@ -928,9 +889,9 @@ impl Ledger {
         Some(super::SPEC_MISS)
     }
 
-    /// `<order>`'s gap causes (design 231r §4 point 3, §5.1): G1's
-    /// [`super::ALIAS_CTAD`], then [`super::SPEC_MISS`] when a miss maps
-    /// to no unit or its unit never paid it. Computed on the first call,
+    /// `<order>`'s gap causes (design 231r §4 point 3):
+    /// [`super::SPEC_MISS`] when a miss maps to no unit or its unit never
+    /// paid it. Computed on the first call,
     /// after every unit is decided, paying every miss left; later calls
     /// return the stored answer.
     pub(crate) fn order_gaps(&mut self) -> Vec<Cause> {
@@ -943,9 +904,6 @@ impl Ledger {
             *paid = true;
         }
         let mut c = Vec::new();
-        if self.alias_ctad {
-            c.push(super::ALIAS_CTAD);
-        }
         if unpaid {
             c.push(super::SPEC_MISS);
         }

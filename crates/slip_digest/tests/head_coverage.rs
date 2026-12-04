@@ -4,10 +4,11 @@
 //! - Item 1 (class C3): miss conservation. Every `SpecMiss` Kiln reports is
 //!   owed; the unit it maps to pays it when decided, else `<order>` does
 //!   (`kiln/spec-row-miss`). No filter.
-//! - Item 3 (classes C1/C2): G1. A translation unit that deduces class
-//!   template arguments through an alias template is indeterminate at
-//!   `<order>` (`kiln/alias-ctad-deducibility`, ledger row 78) until Kiln
-//!   WP-4189.
+//! - Item 3 (classes C1/C2): alias CTAD. Kiln WP-4189 (pin `d3d1d6964`)
+//!   substitutes the alias's deducibility check and records its row, so
+//!   each wrong image is a Mismatch by that row. WP-231's `<order>` guard
+//!   G1 (ledger row 78) is deleted (merge round); the deductions it
+//!   refused that are correct verify.
 //! - Items 4-6: expected-wrong pins. Each asserts today's verdict and names
 //!   its ledger row or limit, so the change that closes it fails here
 //!   loudly and flips the expectation. Kiln `d3d1d6964` (WP-270's pin)
@@ -27,12 +28,13 @@ mod cases;
 mod head231r;
 
 use cases::{
-    ALIAS_CONTROLS, ALIAS_CTAD as ALIAS_CTAD_CASES, ALIAS_CTAD_SITES, ALIAS_DEFAULT,
-    ALIAS_DEFAULT_CONTROLS, Case, FRAMES, K7, K7_CONTROLS, K7_PARTIAL, MISSES, PARTIAL, SWAP_H,
-    SWAP_POST, SWAP_PRE, written_times,
+    ALIAS_CONTROLS, ALIAS_CTAD as ALIAS_CTAD_CASES, ALIAS_CTAD_SITES, ALIAS_CTAD_VARIANTS,
+    ALIAS_DEFAULT, ALIAS_DEFAULT_CONTROLS, Case, FRAMES, K7, K7_CONTROLS, K7_PARTIAL, MISSES,
+    PARTIAL, SWAP_H, SWAP_POST, SWAP_PRE, written_times,
 };
-use head231r::{ALIAS_CTAD, ORDER_OPERANDS, Pair, SPEC_MISS, compare, order_traced, pair, run};
+use head231r::{ORDER_OPERANDS, Pair, SPEC_MISS, causes, compare, order_traced, pair, run};
 use slip_digest::digest;
+use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::verdict::VerdictKind;
 
@@ -121,48 +123,125 @@ fn miss_keyed_elsewhere_is_paid() {
     }
 }
 
+/// Ledger row 108 (Kiln WP-4313), an expected-wrong pin: a C++26
+/// expansion statement in a function that is not a template. Kiln
+/// `d3d1d6964` notes one `SpecMiss` per expansion keyed to the
+/// translation unit and records no row, so `<order>` pays it and the
+/// translation unit is indeterminate (it fails closed; Kiln `89a60edbe`
+/// noted none). The same body in a function template gets a row and no
+/// miss. Kiln WP-4313 keys the rows to each expansion of the `template
+/// for` body: when it is on the pin this fails, and the five fixtures of
+/// row 108 go back to `differ/` and `rules/inert/` (the row's removal).
+#[test]
+fn expansion_stmt_tu_miss_until_kiln_wp4313() {
+    let facts = |src: &str| {
+        let files = [("main.cpp", src)];
+        let mut out = None;
+        run(&files, "c++26", &[], &[], &RuleTable::empty(), &mut |input, opts, ast| {
+            let misses = ast.written_refs.spec_misses();
+            let tu = misses
+                .iter()
+                .filter(|m| ast.decls.get(m.spec).kind() == DeclKind::TranslationUnit)
+                .count();
+            let order = causes(&digest(input, opts))
+                .iter()
+                .any(|(n, c)| n == ORDER_OPERANDS && *c == SPEC_MISS);
+            out = Some((misses.len(), tu, ast.written_refs.specs().count(), order));
+        });
+        out.expect("digested")
+    };
+    let plain = "int ex(int t) { int n = 0; template for (auto x : {1, 2}) { n += x; } return n; }\nint i = ex(0);\n";
+    assert_eq!(
+        facts(plain),
+        (1, 1, 0, true),
+        "(misses, keyed to the TU, rows, <order> pays): Kiln WP-4313 landed? restore ledger row 108's fixtures"
+    );
+    let templ = "template <class T> int ex(T t) { int n = 0; template for (auto x : {1, 2}) { n += x; } return n; }\nint i = ex(0);\n";
+    assert_eq!(facts(templ), (0, 0, 1, false), "the control: a row, no miss");
+}
+
 // ---------------------------------------------------------------------
-// Item 3: G1 (design 231r §5.1).
+// Item 3: alias CTAD (design 231r §5.1), since Kiln WP-4189.
+
+/// The one site whose wrong image is not a Mismatch: nothing is decided.
+const UNINSTANTIATED: &str = "g1_uninstantiated";
 
 /// The seven V1/row-78 shapes: alias CTAD, whose deducibility check
 /// Kiln substituted without a row or a miss before Kiln WP-4189. From
-/// Kiln `d3d1d6964` (WP-270's pin) each has its row and no miss, and
-/// `<order>` still fails closed with G1's cause while G1 stands (WP-231
-/// merge round: G1's removal is a separate ruling).
+/// Kiln `d3d1d6964` (WP-270's pin) each has its row and no miss, and the
+/// wrong image is a Mismatch by that row with no cause (WP-231's G1 is
+/// deleted: merge round).
 #[test]
-fn g1_alias_ctad_fails_closed() {
+fn alias_ctad_rejected_by_rows_since_kiln_wp4189() {
     for c in ALIAS_CTAD_CASES {
         let p = pair(c);
         assert_eq!(
-            (p.facts.x_rows, p.facts.misses),
-            (1, 0),
-            "{}: Kiln WP-4189's row, no miss: {p:#?}",
+            (p.verdict, p.facts.x_rows, p.facts.misses),
+            (VerdictKind::Mismatch, 1, 0),
+            "{}: Kiln WP-4189's row decides it: {p:#?}",
             c.name
         );
-        not_verified(&p, c.name);
-        assert!(p.order_has(ALIAS_CTAD), "{}: <order> carries G1's cause: {p:#?}", c.name);
+        assert!(p.pre_causes.is_empty(), "{}: decided by the row: {p:#?}", c.name);
     }
 }
 
-/// G1 at every placeholder site, in C++17 as an extension (Kiln, as
-/// clang, accepts alias CTAD there with a warning), and in a pattern
-/// never instantiated (the predicate is per use of the feature, not per
-/// substitution: mutant "G1 only on guide decls" survives everything
-/// else).
+/// Alias CTAD at every placeholder site, in C++17 as an extension (Kiln,
+/// as clang, accepts alias CTAD there with a warning) and made by a
+/// macro: each is a Mismatch by Kiln WP-4189's row, no cause.
 #[test]
-fn g1_site_variants() {
-    for c in ALIAS_CTAD_SITES {
+fn alias_ctad_sites_rejected_by_rows_since_kiln_wp4189() {
+    for c in ALIAS_CTAD_SITES.iter().filter(|c| c.name != UNINSTANTIATED) {
         let p = pair(c);
-        assert!(p.order_has(ALIAS_CTAD), "{}: <order> carries G1's cause: {p:#?}", c.name);
-        not_verified(&p, c.name);
+        assert_eq!(
+            (p.verdict, p.facts.x_rows, p.facts.misses),
+            (VerdictKind::Mismatch, 1, 0),
+            "{}: Kiln WP-4189's row decides it: {p:#?}",
+            c.name
+        );
+        assert!(p.pre_causes.is_empty(), "{}: decided by the row: {p:#?}", c.name);
     }
+}
+
+/// The G1 class's variants (re-check c's a01-a21, aliases of aliases,
+/// member alias templates, requires-clauses, a deduction guide on the
+/// target on one side or both): each wrong image is a Mismatch by a row,
+/// never Verified, and `<order>` is not what decides it.
+#[test]
+fn alias_ctad_variants_rejected_by_rows_since_kiln_wp4189() {
+    for c in ALIAS_CTAD_VARIANTS {
+        let p = pair(c);
+        assert_eq!(p.verdict, VerdictKind::Mismatch, "{}: rejected: {p:#?}", c.name);
+        assert!(p.facts.x_rows >= 1, "{}: Kiln WP-4189's row: {p:#?}", c.name);
+        assert!(
+            p.pre_causes.iter().all(|(n, _)| n != ORDER_OPERANDS),
+            "{}: decided by a unit, not <order>: {p:#?}",
+            c.name
+        );
+    }
+}
+
+/// G1's over-refusal (WP-231 merge round, the coordinator's ruling): the
+/// alias is used in a function template never instantiated, so nothing
+/// deduces and nothing binds `X`. clang 19: images A and B compile, and
+/// `-DPROOF` with and without `-DB` compiles (the proof cannot fire: no
+/// specialisation exists); the Nope twin is accepted by clang and Kiln.
+/// G1 refused it at `<order>`; with G1 deleted it verifies, correctly.
+#[test]
+fn alias_ctad_uninstantiated_verifies() {
+    let c = case(ALIAS_CTAD_SITES, UNINSTANTIATED);
+    let p = pair(c);
+    assert_eq!(
+        (p.verdict, p.facts.x_rows, p.facts.misses),
+        (VerdictKind::Verified, 0, 0),
+        "nothing deduces, nothing to compare: {p:#?}"
+    );
+    assert!(p.pre_causes.is_empty(), "no cause: {p:#?}");
 }
 
 /// The controls: explicit template arguments (`ag8`), the non-alias
-/// guide shapes and C++17 without alias CTAD are decided by rows, never
-/// by G1. From Kiln `d3d1d6964` three of them (an implicit guide of a
-/// member class template) also carry a miss beside the row, paid by
-/// their own unit.
+/// guide shapes and C++17 without alias CTAD are decided by rows. From
+/// Kiln `d3d1d6964` three of them (an implicit guide of a member class
+/// template) also carry a miss beside the row, paid by their own unit.
 #[test]
 fn g1_controls_decided_by_rows() {
     const WITH_MISS: &[&str] = &["bg_nested_implicit_outer", "ex1", "ex4"];
@@ -170,7 +249,6 @@ fn g1_controls_decided_by_rows() {
         let p = pair(c);
         assert!(p.facts.x_rows >= 1, "{}: Kiln records the row: {p:#?}", c.name);
         assert_eq!(p.verdict, VerdictKind::Mismatch, "{}: rejected: {p:#?}", c.name);
-        assert!(!p.any(ALIAS_CTAD), "{}: not G1's cause: {p:#?}", c.name);
         if WITH_MISS.contains(&c.name) {
             assert!(p.facts.misses >= 1, "{}: a miss beside the row: {p:#?}", c.name);
             assert!(
@@ -182,33 +260,6 @@ fn g1_controls_decided_by_rows() {
         } else {
             assert!(p.pre_causes.is_empty(), "{}: decided by the row, no cause: {p:#?}", c.name);
         }
-    }
-}
-
-/// Why G1 reads only the placeholder types (design 231r §5.1's second
-/// half, a deduction guide named for an alias template, is subsumed):
-/// on every fixture, a synthesized alias guide implies an alias
-/// placeholder type. If Kiln ever forms one without the other, this
-/// fails and the second half comes back.
-#[test]
-fn g1_guide_implies_placeholder() {
-    let all = MISSES
-        .iter()
-        .chain(ALIAS_CTAD_CASES)
-        .chain(ALIAS_CTAD_SITES)
-        .chain(ALIAS_CONTROLS)
-        .chain(K7)
-        .chain(K7_CONTROLS)
-        .chain(K7_PARTIAL)
-        .chain(PARTIAL)
-        .chain(FRAMES);
-    for c in all {
-        let (_, f) = head231r::digest_side(c, false, &RuleTable::empty());
-        assert!(
-            !f.alias_guide || f.alias_placeholder,
-            "{}: an alias guide, no placeholder",
-            c.name
-        );
     }
 }
 
@@ -409,7 +460,7 @@ fn c4_written_several_times() {
     let decided = MISSES
         .iter()
         .chain(ALIAS_CTAD_CASES)
-        .chain(ALIAS_CTAD_SITES)
+        .chain(ALIAS_CTAD_SITES.iter().filter(|c| c.name != UNINSTANTIATED))
         .chain(ALIAS_CONTROLS)
         .chain(K7)
         .chain(K7_CONTROLS)

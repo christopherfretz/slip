@@ -807,30 +807,20 @@ resolves to after substitution are operands through Kiln's
 written-reference records, frame by frame:
 
 1. *Instantiation* (including the nested frames that default-argument
-   checking and template-template argument matching open): one `specs()`
-   row per substituted written name. Each row is an operand of the unit
-   that owns its key, or of `<order>` when no unit claims it.
+   checking and template-template argument matching open, and, since Kiln
+   WP-4189, the deducibility check of class template argument deduction
+   through an alias template: its defaults, requires-clause and
+   right-hand side): one `specs()` row per substituted written name.
+   Each row is an operand of the unit that owns its key, or of `<order>`
+   when no unit claims it.
 2. *A substitution Kiln could not record* is reported as a `SpecMiss`.
    Every miss is consumed: by the unit its key maps to, as
    `kiln/spec-row-miss`, or else by `<order>` with the same cause. No
    miss is filtered.
-3. *Class template argument deduction through an alias template* was
-   not recorded before Kiln WP-4189; from Kiln `d3d1d6964` its
-   deducibility check is substituted and rowed. A translation unit that
-   performs it is still indeterminate at `<order>` with cause
-   `kiln/alias-ctad-deducibility` (ledger row 78) until this guard's
-   removal is ruled (WP-231 merge round).
-   The test is a deduced placeholder type naming an alias template, so
-   it fires in C++17 too when the code uses alias CTAD (Kiln accepts it
-   there as an extension, as clang does), and in a pattern never
-   instantiated. Deduction through inherited constructors (C++23
-   P2582) is not alias CTAD: Kiln names those guides for the derived
-   class, so it is covered by items 1 and 2 (rows and misses), not by
-   this guard.
-4. *A failed substitution* has no row. It contributes only its outcome,
+3. *A failed substitution* has no row. It contributes only its outcome,
    which is an operand of the unit that observed it (the chosen
    overload, partial specialisation or specialisation).
-5. *A redeclared head* contributes the rows of its first declaration;
+4. *A redeclared head* contributes the rows of its first declaration;
    redeclarations are bound to it by the redeclaration operand.
 
 Zero rows for an entry therefore means "no instantiation frame
@@ -882,7 +872,7 @@ the digest's tests (§13 item 9).
 
 **Named limits that fail closed:** `kiln/written-refs-not-recorded`
 (the table is off or not whole: `<order>`'s operand unit);
-`kiln/spec-row-miss` and `kiln/alias-ctad-deducibility` (above);
+`kiln/spec-row-miss` (above);
 `operands/unclaimed-name`; `kiln/friend-form-not-carried` (a friend
 read from a module image); `kiln/bit-int-width` (a pattern's
 `_BitInt(e)`, whose width Kiln keeps as a profile);
@@ -3095,12 +3085,13 @@ closes and keeps `scheme = 3`
   specialisation's `explicit(expr)` rows (K5) are reported
   `operator/unwalked-spec-row` (the walk has no instantiated specifier to
   check them against); `operator/explicit-spec-no-row` is gone (WP-218
-  fix round 1: it fired for no shape). **Ledger row 78**: until Kiln
+  fix round 1: it fired for no shape). **Ledger row 78** (deleted): until Kiln
   WP-4189 a condition made non-dependent while Kiln synthesizes an alias
   template's guide had no row at all, so the walk had no entry (open), and
   the digest was indeterminate only through an unrelated template-head
   cause on the alias guide's operands (WP-218 review SF-2), later through
-  WP-231's G1 (`kiln/alias-ctad-deducibility`). Since WP-4189 (pin
+  WP-231's `<order>` guard G1 (deleted with the row at WP-231's merge
+  round). Since WP-4189 (pin
   `7454308ac`, WP-270) Kiln records the resolved lookup on the written
   alias template (Kiln `spec/ast.md` §18.9.2): the walk reports it
   `operator/unwalked-spec-row` (fails closed), and the digest reads it in
@@ -3123,8 +3114,8 @@ closes and keeps `scheme = 3`
   the definition (ledger row 81, WP-218 fix round 3: the TU is
   indeterminate, `kiln/new-ctad-undeduced`, the same function; it also
   refuses `new TT(i)` through a template template parameter, which Kiln
-  binds right); and items 1, 2 and 4 of the `fba458ceb` list. Ledger row 78 is a gap in Kiln's record,
-  not a divergence.
+  binds right); and items 1, 2 and 4 of the `fba458ceb` list. Ledger row 78 (deleted) was a gap in
+  Kiln's record, not a divergence.
 
 WP-214 reads `TemplateTables` `pattern_mem_inits` (Kiln WP-3026,
 WP-3200): every constructor's stream writes, after `ColdDeclData`

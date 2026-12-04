@@ -116,11 +116,11 @@ pub const MISSES: &[Case<'static>] = &[
     ),
 ];
 
-/// §10 item 3 (G1, classes C1/C2): class template argument deduction
-/// through an alias template. Not Verified; `<order>` carries
-/// `kiln/alias-ctad-deducibility`. Since Kiln WP-4189 (pin `d3d1d6964`,
+/// §10 item 3 (classes C1/C2): class template argument deduction
+/// through an alias template. Since Kiln WP-4189 (pin `d3d1d6964`,
 /// WP-270) Kiln substitutes the deducibility check (each twin is rejected,
-/// as clang rejects it) and records a row for each.
+/// as clang rejects it) and records a row for each: a Mismatch by that
+/// row. WP-231's `<order>` guard G1 covered them until its merge round.
 pub const ALIAS_CTAD: &[Case<'static>] = &[
     Case::new(
         "bg_alias_default",
@@ -167,11 +167,11 @@ pub const ALIAS_CTAD: &[Case<'static>] = &[
 ];
 
 /// §10 item 3's site variants (the round's own, `fr1/`): alias CTAD at
-/// each placeholder site. Not Verified; `<order>` carries
-/// `kiln/alias-ctad-deducibility`. `g1_uninstantiated` is the one site
-/// with no synthesized guide (the pattern deduces nothing). The
-/// `g1_macro_*` sites (re-check c MF1) make the placeholder in a macro.
-/// Their twins are rejected since Kiln WP-4189 (pin `d3d1d6964`).
+/// each placeholder site, each a Mismatch by Kiln WP-4189's row (pin
+/// `d3d1d6964`; their twins are rejected). `g1_uninstantiated` is the
+/// one site with no synthesized guide (the pattern deduces nothing): it
+/// verifies, correctly, since G1's removal. The `g1_macro_*` sites
+/// (re-check c MF1) make the placeholder in a macro.
 pub const ALIAS_CTAD_SITES: &[Case<'static>] = &[
     Case::new(
         "g1_new",
@@ -271,7 +271,200 @@ pub const ALIAS_CTAD_SITES: &[Case<'static>] = &[
     ),
 ];
 
-/// §10 item 3's controls: decided by rows, never G1's cause. `ag8`
+/// The G1 class's variants (WP-231 merge round, Kiln `d3d1d6964`): alias
+/// CTAD through a written alias template, re-check c's a01-a21 (a16 and
+/// a17 are `g1_macro_whole` and `g1_macro_name` above; a05 and a22 have
+/// no image: clang 19 rejects both images) and the round's own: an alias
+/// of an alias, member alias templates, a requires-clause, and a
+/// deduction guide on the alias's target on both sides or added or
+/// removed on side B only (`#ifdef B`). Each image compiles on clang 19
+/// and `-DPROOF -DB` fires (`fr1/results.txt`); since G1's removal each
+/// is a Mismatch by Kiln WP-4189's row. `a11_requires_expr`'s twin is
+/// accepted (the requires-expression is false, not ill-formed).
+pub const ALIAS_CTAD_VARIANTS: &[Case<'static>] = &[
+    Case::new(
+        "a01_alias3",
+        "fr1/a01_alias3.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\ntemplate <class T> using GA4 = GA3<T>;\ntemplate <class T> using GA5 = GA4<T>;\nGA5 g{n::S{}};\n",
+    ),
+    Case::new(
+        "a02_using_decl_ns",
+        "fr1/a02_using_decl_ns.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\nnamespace q { template <class T, class = void_t<typename T::X>> using GA3 = G3<T>; }\nnamespace m { using q::GA3; }\nm::GA3 g{n::S{}};\n",
+    ),
+    Case::new(
+        "a03_using_decl_block",
+        "fr1/a03_using_decl_block.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\nnamespace q { template <class T, class = void_t<typename T::X>> using GA3 = G3<T>; }\nvoid f() { using q::GA3; GA3 g{n::S{}}; (void)g; }\n",
+    ),
+    Case::new(
+        "a04_ns_alias",
+        "fr1/a04_ns_alias.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\nnamespace q { template <class T, class = void_t<typename T::X>> using GA3 = G3<T>; }\nnamespace qa = q;\nqa::GA3 g{n::S{}};\n",
+    ),
+    Case::new(
+        "a06_member_in_pattern",
+        "fr1/a06_member_in_pattern.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class Q> struct H { template <class T, class = void_t<typename T::X>> using GA3 = G3<T>; static void m() { GA3 g{n::S{}}; (void)g; } };\nvoid k() { H<int>::m(); }\n",
+    ),
+    Case::new(
+        "a07_derived_member",
+        "fr1/a07_derived_member.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\nstruct H { template <class T, class = void_t<typename T::X>> using GA3 = G3<T>; };\nstruct DH : H {};\nDH::GA3 g{n::S{}};\n",
+    ),
+    Case::new(
+        "a08_ttp_default",
+        "fr1/a08_ttp_default.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\ntemplate <template <class...> class TT = GA3> void f() { TT g{n::S{}}; (void)g; }\ntemplate void f<>();\n",
+    ),
+    Case::new(
+        "a09_ttp_pack",
+        "fr1/a09_ttp_pack.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\ntemplate <template <class...> class... TT> void f() { ((void)TT{n::S{}}, ...); }\ntemplate void f<GA3>();\n",
+    ),
+    Case::new(
+        "a11_requires_expr",
+        "fr1/a11_requires_expr.cpp",
+        Accepts,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\ntemplate <class U> concept CK = requires (U u) { GA3{u}; };\nbool b = CK<n::S>;\n",
+    ),
+    Case::new(
+        "a12_decltype",
+        "fr1/a12_decltype.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\nusing DT = decltype(GA3{n::S{}});\nDT *p = nullptr;\n",
+    ),
+    Case::new(
+        "a13_sizeof",
+        "fr1/a13_sizeof.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\nint s = sizeof(GA3{n::S{}});\n",
+    ),
+    Case::new(
+        "a14_lambda_in_tmpl",
+        "fr1/a14_lambda_in_tmpl.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\ntemplate <class U> void f(U u) { [&] { GA3 g{u}; (void)g; }(); }\ntemplate void f(n::S);\n",
+    ),
+    Case::new(
+        "a15_generic_lambda",
+        "fr1/a15_generic_lambda.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\ninline auto l = [](auto u) { GA3 g{u}; (void)g; return 0; };\nint k = l(n::S{});\n",
+    ),
+    Case::new(
+        "a18_static_assert",
+        "fr1/a18_static_assert.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\nstatic_assert(sizeof(GA3(n::S{})) > 0);\n",
+    ),
+    Case::new(
+        "a19_tparam_default",
+        "fr1/a19_tparam_default.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\ntemplate <class V = decltype(GA3{n::S{}})> struct WD {};\nWD<> wd;\n",
+    ),
+    Case::new(
+        "a20_ttp_class_member",
+        "fr1/a20_ttp_class_member.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\ntemplate <template <class...> class TT> struct W { static void m() { TT g{n::S{}}; (void)g; } };\nvoid k() { W<GA3>::m(); }\n",
+    ),
+    Case::new(
+        "a21_alias_of_alias_ttp",
+        "fr1/a21_alias_of_alias_ttp.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\ntemplate <template <class...> class TT> struct W { template <class T> using A = TT<T>; static void m() { A g{n::S{}}; (void)g; } };\nvoid k() { W<GA3>::m(); }\n",
+    ),
+    Case::new(
+        "v_alias_of_alias_both_default",
+        "fr1/v_alias_of_alias_both_default.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\ntemplate <class T, class = void_t<typename T::X>> using GA4 = GA3<T>;\nGA4 g{n::S{}};\n",
+    ),
+    Case::new(
+        "v_alias_of_alias_outer_default",
+        "fr1/v_alias_of_alias_outer_default.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T> using GA3 = G3<T>;\ntemplate <class T, class = void_t<typename T::X>> using GA4 = GA3<T>;\nGA4 g{n::S{}};\n",
+    ),
+    Case::new(
+        "v_guide_added_b",
+        "fr1/v_guide_added_b.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\n#ifdef B\ntemplate <class T, class = void_t<typename T::X>> G3(T) -> G3<T>;\n#endif\nGA3 g{n::S{}};\n",
+    ),
+    Case::new(
+        "v_guide_both",
+        "fr1/v_guide_both.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\ntemplate <class T, class = void_t<typename T::X>> G3(T) -> G3<T>;\nGA3 g{n::S{}};\n",
+    ),
+    Case::new(
+        "v_guide_concrete_added_b",
+        "fr1/v_guide_concrete_added_b.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\n#ifdef B\nG3(n::S) -> G3<n::S>;\n#endif\nGA3 g{n::S{}};\n",
+    ),
+    Case::new(
+        "v_guide_plain_added_b",
+        "fr1/v_guide_plain_added_b.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\n#ifdef B\ntemplate <class T> G3(T) -> G3<T>;\n#endif\nGA3 g{n::S{}};\n",
+    ),
+    Case::new(
+        "v_guide_plain_removed_b",
+        "fr1/v_guide_plain_removed_b.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\n#ifndef B\ntemplate <class T> G3(T) -> G3<T>;\n#endif\nGA3 g{n::S{}};\n",
+    ),
+    Case::new(
+        "v_guide_removed_b",
+        "fr1/v_guide_removed_b.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T, class = void_t<typename T::X>> using GA3 = G3<T>;\n#ifndef B\ntemplate <class T, class = void_t<typename T::X>> G3(T) -> G3<T>;\n#endif\nGA3 g{n::S{}};\n",
+    ),
+    Case::new(
+        "v_member_alias_nested_tmpl",
+        "fr1/v_member_alias_nested_tmpl.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class Q> struct H { template <class R> struct I { template <class T, class = void_t<typename T::X>> using GA3 = G3<T>; }; };\nH<int>::I<long>::GA3 g{n::S{}};\n",
+    ),
+    Case::new(
+        "v_member_alias_plain_class",
+        "fr1/v_member_alias_plain_class.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\nstruct H { template <class T, class = void_t<typename T::X>> using GA3 = G3<T>; };\nH::GA3 g{n::S{}};\n",
+    ),
+    Case::new(
+        "v_requires_concept",
+        "fr1/v_requires_concept.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T> concept HX = sizeof(void_t<typename T::X> *) > 0;\ntemplate <class T> requires HX<T> using GA3 = G3<T>;\nGA3 g{n::S{}};\n",
+    ),
+    Case::new(
+        "v_requires_conj",
+        "fr1/v_requires_conj.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\ntemplate <class T> requires (sizeof(T) > 0 && sizeof(void_t<typename T::X> *) > 0) using GA3 = G3<T>;\nGA3 g{n::S{}};\n",
+    ),
+    Case::new(
+        "v_requires_member_alias",
+        "fr1/v_requires_member_alias.cpp",
+        Rejects,
+        "template <class T> struct G3 { G3(T) {} };\nstruct H { template <class T> requires (sizeof(void_t<typename T::X> *) > 0) using GA3 = G3<T>; };\nH::GA3 g{n::S{}};\n",
+    ),
+];
+
+/// §10 item 3's controls: decided by rows. `ag8`
 /// (explicit arguments, no deduction) and the non-alias guide shapes.
 /// `g1_cxx17_none`: C++17, an alias template with explicit arguments
 /// and class CTAD: the predicate does not fire.
