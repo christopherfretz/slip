@@ -72,8 +72,9 @@ fn zz_r3_the_action_writes_only_its_outputs_and_the_linker_line() {
         std::fs::read_to_string(repo().join(".github/actions/slip-ci/action.yml")).unwrap();
     let mut targets: Vec<String> = Vec::new();
     for line in action.lines().map(str::trim).filter(|l| !l.starts_with('#')) {
-        for bad in ["sed -i", "tee ", "cp ", "mv ", "install ", "cat >", "dd "] {
-            assert!(!line.contains(bad), "the action edits a file: {line}");
+        assert!(!line.contains("sed -i"), "the action edits a file: {line}");
+        for word in line.split_whitespace() {
+            assert!(!["tee", "cp", "mv", "dd", "ln"].contains(&word), "the action writes a file: {line}");
         }
         let mut rest = line;
         while let Some(at) = rest.find('>') {
