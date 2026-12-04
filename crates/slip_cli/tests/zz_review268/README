@@ -1,0 +1,26 @@
+Review of WP-268 (independent, 2026-12-03, head bd3b59987). Not for merge.
+run.sh <dir>: slip parse/declare/verify over pre/ post/ [dep/ read-only] [flags], rule `relocate legacy => :: acme`
+(SLIP=/build/slip-helper/target-review-268/debug/slip). clang.sh <dir>: clang++-19 -fPIC object + lld shared
+object per side; GLOBAL/WEAK symbols with visibility and nm -D dynamic symbols, demangled, legacy:: -> acme::;
+prints SAME or DIFFER (a link failure, a compile failure and the deprecation-warning count are part of the text).
+
+Expectation: clang SAME <=> slip may verify; clang DIFFER => slip must not verify (a verified DIFFER is a WA).
+t01..t11  the branch's verified visibility tests (and defined / -fvisibility=hidden twins): clang SAME, slip verified.
+v01*      hidden declaration + plain definition, qualified definitions after a dependency's opening of acme: slip
+          indeterminate (VisibilityByUse) for all, including the clang-SAME v01/v01x (fails closed).
+v02*      #pragma GCC visibility around an opening / dep include / unpopped in dep: kept verified, dropped rejected.
+v03*      -fvisibility=hidden with a default opening: kept verified, dropped rejected.
+v04*      class-level visibility inside: kept verified; class attr dropped / member opening swapped rejected;
+          v04x (ns attr dropped, class explicit default: clang SAME) rejected (conservative).
+v05*      templates across openings, dep template with owned argument, fn explicit spec: SAME verified, DIFFER rejected.
+v06*      inline function / inline variable: SAME verified, DIFFER rejected or indeterminate.
+v07*      type_visibility with emitted typeinfo/vtable: SAME verified, DIFFER rejected.
+v08*      macro forms (whole opening, attribute macro, dep macro opening, _Pragma): SAME verified, DIFFER rejected.
+v09       dep fn template, owned explicit spec rewritten qualified after the dep's hidden opening: rejected.
+w-*       the moved opening loses hidden for each entity kind (enum typeinfo, variable template, lambda, static
+          local, friend, TLS, inline/nested namespace, static member, alias as template argument): all rejected.
+m7a/m7b   type visibility falls back to the opening's visibility (clang SAME / DIFFER): kills mutant M7.
+n0*       N-2: GNU deprecated, member->opening, -Werror, use inside the namespace, message changed.
+d0*       darwin target: Kiln rejects the target (unsupported target), declare fails: fails closed.
+a0*       Android target (aarch64-linux-android30, accepted by Kiln): availability(android, ...) on a namespace
+          opening reordered/added/dropped: clang rejects a01/a02/a03(-Werror)/a05 post-images, slip VERIFIES all: WA.
