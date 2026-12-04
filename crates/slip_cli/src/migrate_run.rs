@@ -47,8 +47,8 @@ use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use crate::args::{MigrateRunArgs, PlanSource};
 use crate::commands::{self, Failure, Result};
 use crate::migrate_survey::{
-    DiskFileSource, StoreFactBlobs, remove_survey_meta, round0_shards, selected_indices,
-    write_store_file_atomic,
+    DiskFileSource, StoreFactBlobs, WorkerPeaks, remove_survey_meta, round0_shards,
+    selected_indices, write_store_file_atomic,
 };
 use crate::status;
 use crate::survey_key::{self, Key, KeyedShards};
@@ -72,7 +72,7 @@ impl BasisPartLoader for StoreBasisParts<'_> {
 #[derive(Clone, Debug, Default)]
 struct PhaseMetrics {
     wall_ns: u64,
-    peak_rss: u64,
+    peaks: WorkerPeaks,
 }
 
 /// One round's recorded outcome for `--rounds-dir` and `--summary`.
@@ -99,7 +99,7 @@ struct RoundSummary {
     fold_error: Option<String>,
     blocked_by_fold: u64,
     wall_ns: u64,
-    peak_rss: u64,
+    peaks: WorkerPeaks,
 }
 
 /// Per-observer tracking across rounds for `--summary`.
@@ -127,6 +127,28 @@ struct UnitRound {
 }
 
 impl UnitTrack {
+    fn decode_plan_shard(&mut self, round: u64, shard: Option<Vec<u8>>) -> Result<Option<Shard>> {
+        let Some(bytes) = shard else {
+            self.map_failed("map_missing", "missing map shard".to_owned());
+            return Ok(None);
+        };
+        Shard::from_bytes(&bytes).map(Some).map_err(|e| {
+            Failure::Input(format!("migrate run: shard {} round {round}: {e}", self.observer))
+        })
+    }
+
+    fn final_refusal_reasons(&self) -> Option<&BTreeSet<String>> {
+        self.rounds.last().map(|round| &round.refusal_reasons)
+    }
+
+    fn mark_withheld_edits(&mut self, cause: &str) {
+        if self.proposed_edits_last_round
+            && self.final_refusal_reasons().is_some_and(BTreeSet::is_empty)
+        {
+            self.refuse(format!("edit_set_refused:{cause}"));
+        }
+    }
+
     fn refuse(&mut self, reason: String) {
         self.refusal_reasons.insert(reason.clone());
         if let Some(round) = self.rounds.last_mut() {
@@ -145,6 +167,7 @@ impl UnitTrack {
 /// Entry point for hidden harness-only `slip migrate run`.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> {
+    let coordinator_start = Instant::now();
     // Defense-in-depth gate check (also enforced in `lib.rs::run` before arg parsing).
     if let Err(msg) = require_harness_gate() {
         return Err(Failure::Input(format!("migrate run: {msg}")));
@@ -205,10 +228,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     // ----- Phase 1: round-0 survey -------------------------------------------
     let survey_start = Instant::now();
-    let (expected, survey_peak_rss) = round0_shards(&store, &key, &selected, &a.run, err)?;
+    let (expected, survey_peaks) = round0_shards(&store, &key, &selected, &a.run, err)?;
     let survey_shards = KeyedShards::new(&store, plan_id, &plan, &sel_indices, expected);
-    let survey_metrics =
-        PhaseMetrics { wall_ns: elapsed_ns(survey_start), peak_rss: survey_peak_rss };
+    let survey_metrics = PhaseMetrics { wall_ns: elapsed_ns(survey_start), peaks: survey_peaks };
 
     // Initialise per-observer tracking from round-0 shards.
     let mut tracks: Vec<UnitTrack> = Vec::with_capacity(selected.len());
@@ -273,7 +295,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     // ----- Phase 2: multi-round fold -> plan -> reduce -> pin loop -----------
     let plan_start = Instant::now();
-    let mut plan_peak_rss = 0;
+    let mut plan_peaks = WorkerPeaks::default();
     let mut pins: BTreeSet<Digest> = BTreeSet::new();
     let mut rounds: Vec<RoundSummary> = Vec::new();
     let mut final_stop_reason = "no_rounds".to_owned();
@@ -327,7 +349,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     fold_error: Some(reason.clone()),
                     blocked_by_fold: tracks.len() as u64,
                     wall_ns: elapsed_ns(round_start),
-                    peak_rss: 0,
+                    peaks: WorkerPeaks::default(),
                 };
                 for t in &mut tracks {
                     t.refuse(reason.clone());
@@ -382,9 +404,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
         };
 
-        let worker_peak = map_summary.run.jobs.iter().map(|j| j.peak_rss).max().unwrap_or(0);
-        let round_peak = worker_peak;
-        plan_peak_rss = plan_peak_rss.max(round_peak);
+        let round_peaks = WorkerPeaks::from_run(&map_summary.run);
+        plan_peaks.max = plan_peaks.max.max(round_peaks.max);
+        plan_peaks.sum = plan_peaks.sum.max(round_peaks.sum);
 
         // Collect per-observer shards, requalify counters, indeterminate causes, and ContestTally.
         let mut tally = ContestTally::default();
@@ -399,14 +421,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let shard_bytes = store
                 .read_shard(&plan_id, Phase::Map, round, &obs.id)
                 .map_err(|e| commands::store_failure(store.root(), &e))?;
-            let Some(bytes) = shard_bytes else {
+            let Some(shard) = track.decode_plan_shard(round, shard_bytes)? else {
                 unparsed += 1;
-                track.map_failed("map_missing", "missing map shard".to_owned());
                 continue;
             };
-            let shard = Shard::from_bytes(&bytes).map_err(|e| {
-                Failure::Input(format!("migrate run: shard {} round {round}: {e}", obs.id))
-            })?;
             if shard.outcome.status == Status::Ok {
                 planned += 1;
                 let sites_file = sites_dir.join(format!("{}.sites", obs.id));
@@ -578,7 +596,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             fold_error: None,
             blocked_by_fold: 0,
             wall_ns: elapsed_ns(round_start),
-            peak_rss: round_peak,
+            peaks: round_peaks,
         };
         write_round_record(a.rounds_dir.as_deref(), &rs)?;
         rounds.push(rs);
@@ -592,7 +610,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
     }
 
-    let plan_metrics = PhaseMetrics { wall_ns: elapsed_ns(plan_start), peak_rss: plan_peak_rss };
+    let plan_metrics = PhaseMetrics { wall_ns: elapsed_ns(plan_start), peaks: plan_peaks };
 
     // ----- Phase 3: final overlay, patch, VFS overlay, DECL, summary ---------
     let apply_start = Instant::now();
@@ -651,9 +669,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
             let fallback_cause = first_edit_set_refusal_name(edit_set);
             for t in &mut tracks {
-                if t.proposed_edits_last_round && t.refusal_reasons.is_empty() {
-                    t.refuse(format!("edit_set_refused:{fallback_cause}"));
-                }
+                t.mark_withheld_edits(&fallback_cause);
             }
         }
     } else {
@@ -666,9 +682,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
     }
 
-    let apply_metrics = PhaseMetrics { wall_ns: elapsed_ns(apply_start), peak_rss: self_hwm() };
+    let apply_metrics =
+        PhaseMetrics { wall_ns: elapsed_ns(apply_start), peaks: WorkerPeaks::default() };
 
     if let Some(summary_path) = &a.summary {
+        let coordinator_peak = self_hwm();
+        let coordinator_metrics = PhaseMetrics {
+            wall_ns: elapsed_ns(coordinator_start),
+            peaks: WorkerPeaks { max: coordinator_peak, sum: coordinator_peak },
+        };
         let doc = render_summary_json(
             &plan_id,
             &tool,
@@ -681,6 +703,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &survey_metrics,
             &plan_metrics,
             &apply_metrics,
+            &coordinator_metrics,
             &tracks,
         );
         let text = json::write_pretty(&doc)
@@ -1000,7 +1023,8 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("fold_error", opt_str(rs.fold_error.as_deref())),
         ("blocked_by_fold", json_u64(rs.blocked_by_fold)),
         ("wall_ns", json_u64(rs.wall_ns)),
-        ("peak_rss", json_u64(rs.peak_rss)),
+        ("peak_rss_max", json_u64(rs.peaks.max)),
+        ("peak_rss_sum", json_u64(rs.peaks.sum)),
     ])
 }
 
@@ -1017,6 +1041,7 @@ fn render_summary_json(
     survey: &PhaseMetrics,
     plan: &PhaseMetrics,
     apply: &PhaseMetrics,
+    coordinator: &PhaseMetrics,
     tracks: &[UnitTrack],
 ) -> Value {
     let changed_json: Vec<Value> =
@@ -1025,33 +1050,16 @@ fn render_summary_json(
         .iter()
         .map(|t| {
             let edited = overlay_id.is_some() && t.inputs.iter().any(|p| changed_files.contains(p));
-            json_obj(vec![
-                ("observer", Value::Str(t.observer.to_string())),
-                ("main_path", Value::Str(String::from_utf8_lossy(&t.main_path).into_owned())),
-                ("round0_status", Value::Str(status_name(t.round0_status).to_owned())),
-                ("edited", Value::Bool(edited)),
-                (
-                    "refusal_reasons",
-                    Value::Array(t.refusal_reasons.iter().cloned().map(Value::Str).collect()),
-                ),
-                (
-                    "final_refusal_reasons",
-                    Value::Array(
-                        t.rounds
-                            .last()
-                            .iter()
-                            .flat_map(|round| round.refusal_reasons.iter().cloned().map(Value::Str))
-                            .collect(),
-                    ),
-                ),
-                ("survey_digest_indeterminate", map_to_json(&t.survey_indeterminate)),
-                ("round_evidence", Value::Array(t.rounds.iter().map(unit_round_json).collect())),
-            ])
+            unit_summary_json(t, edited)
         })
         .collect();
 
     let phase_val = |m: &PhaseMetrics| {
-        json_obj(vec![("wall_ns", json_u64(m.wall_ns)), ("peak_rss", json_u64(m.peak_rss))])
+        json_obj(vec![
+            ("wall_ns", json_u64(m.wall_ns)),
+            ("peak_rss_max", json_u64(m.peaks.max)),
+            ("peak_rss_sum", json_u64(m.peaks.sum)),
+        ])
     };
 
     json_obj(vec![
@@ -1071,10 +1079,36 @@ fn render_summary_json(
                 ("survey", phase_val(survey)),
                 ("plan", phase_val(plan)),
                 ("apply", phase_val(apply)),
+                ("coordinator", phase_val(coordinator)),
             ]),
         ),
         ("rounds", Value::Array(rounds.iter().map(round_to_json).collect())),
         ("units", Value::Array(units_json)),
+    ])
+}
+
+fn unit_summary_json(t: &UnitTrack, edited: bool) -> Value {
+    json_obj(vec![
+        ("observer", Value::Str(t.observer.to_string())),
+        ("main_path", Value::Str(String::from_utf8_lossy(&t.main_path).into_owned())),
+        ("round0_status", Value::Str(status_name(t.round0_status).to_owned())),
+        ("edited", Value::Bool(edited)),
+        (
+            "refusal_reasons",
+            Value::Array(t.refusal_reasons.iter().cloned().map(Value::Str).collect()),
+        ),
+        (
+            "final_refusal_reasons",
+            Value::Array(
+                t.final_refusal_reasons().into_iter().flatten().cloned().map(Value::Str).collect(),
+            ),
+        ),
+        (
+            "final_map_failed",
+            Value::Bool(t.rounds.last().is_some_and(|round| round.map_failure.is_some())),
+        ),
+        ("survey_digest_indeterminate", map_to_json(&t.survey_indeterminate)),
+        ("round_evidence", Value::Array(t.rounds.iter().map(unit_round_json).collect())),
     ])
 }
 
@@ -1151,4 +1185,80 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         return Err(Failure::Input(format!("{}: {e}", path.display())));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track() -> UnitTrack {
+        UnitTrack {
+            observer: content_digest(b"observer"),
+            main_path: b"a.cpp".to_vec(),
+            round0_status: Status::Ok,
+            inputs: BTreeSet::new(),
+            refusal_reasons: BTreeSet::new(),
+            proposed_edits_last_round: false,
+            survey_indeterminate: BTreeMap::new(),
+            rounds: vec![UnitRound { round: 1, ..UnitRound::default() }],
+        }
+    }
+
+    #[test]
+    fn missing_plan_shard_records_a_final_map_failure() {
+        let mut missing = track();
+        assert!(missing.decode_plan_shard(1, None).unwrap().is_none());
+        let report = unit_summary_json(&missing, false);
+        assert_eq!(report.get("final_map_failed"), Some(&Value::Bool(true)));
+        let reasons = Value::Array(vec![Value::Str("map_missing".to_owned())]);
+        assert_eq!(report.get("refusal_reasons"), Some(&reasons));
+        assert_eq!(report.get("final_refusal_reasons"), Some(&reasons));
+        let Some(Value::Array(rounds)) = report.get("round_evidence") else {
+            panic!("expected round evidence")
+        };
+        assert_eq!(rounds[0].get("map_failure"), Some(&Value::Str("missing map shard".to_owned())));
+
+        let mut malformed = track();
+        assert!(malformed.decode_plan_shard(1, Some(Vec::new())).is_err());
+        assert!(malformed.final_refusal_reasons().unwrap().is_empty());
+    }
+
+    #[test]
+    fn unit_summary_distinguishes_resolved_map_failure_and_final_withheld_edits() {
+        let mut track = track();
+        track.map_failed("unplanned_refusal", "refuse(include_split)".to_owned());
+        let failed = unit_summary_json(&track, false);
+        assert_eq!(failed.get("final_map_failed").unwrap(), &Value::Bool(true));
+
+        track.rounds.push(UnitRound { round: 2, ..UnitRound::default() });
+        let recovered = unit_summary_json(&track, true);
+        assert_eq!(recovered.get("final_map_failed").unwrap(), &Value::Bool(false));
+        assert_eq!(recovered.get("final_refusal_reasons").unwrap(), &Value::Array(vec![]));
+        assert_eq!(
+            recovered.get("refusal_reasons").unwrap(),
+            &Value::Array(vec![Value::Str("unplanned_refusal".to_owned())])
+        );
+
+        let mut already_refused = track.clone();
+        already_refused.refuse("rq_unemitted".to_owned());
+        for (unit, expected) in
+            [(&mut track, "edit_set_refused:contested"), (&mut already_refused, "rq_unemitted")]
+        {
+            unit.proposed_edits_last_round = true;
+            unit.mark_withheld_edits("contested");
+            let summary = unit_summary_json(unit, false);
+            assert_eq!(summary.get("final_map_failed").unwrap(), &Value::Bool(false));
+            assert_eq!(
+                summary.get("final_refusal_reasons").unwrap(),
+                &Value::Array(vec![Value::Str(expected.to_owned())])
+            );
+            assert_eq!(
+                summary.get("refusal_reasons").unwrap(),
+                &Value::Array(vec![
+                    Value::Str(expected.to_owned()),
+                    Value::Str("unplanned_refusal".to_owned()),
+                ])
+            );
+        }
+    }
 }

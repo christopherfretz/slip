@@ -309,22 +309,31 @@ pub fn run_bounded(cmd: Command, timeout: Duration) -> Result<Finished, Bounded>
 /// or fails, the child alone is killed (`Child::kill`), so the wait for
 /// it ends.
 pub fn run_bounded_with(cmd: Command, timeout: Duration, kill: &Path) -> Result<Finished, Bounded> {
-    run_captured(cmd, Some(timeout), kill, false)
+    run_captured(cmd, Some(timeout), kill, None)
 }
 
 /// Captures a child and samples its peak RSS. A missing timeout leaves the
 /// caller's original unbounded wait semantics.
 pub fn run_measured(cmd: Command, timeout: Option<Duration>) -> Result<Finished, Bounded> {
-    run_captured(cmd, timeout, Path::new(kill_program()), true)
+    use slip_exec::process::{ProcSampler, Sampler as _};
+    run_sampled(cmd, timeout, |pid| ProcSampler.sample(pid))
+}
+
+/// Captures a child with a sampler that can also account for its peers.
+pub(crate) fn run_sampled(
+    cmd: Command,
+    timeout: Option<Duration>,
+    mut sample: impl FnMut(u32) -> slip_exec::process::Sample,
+) -> Result<Finished, Bounded> {
+    run_captured(cmd, timeout, Path::new(kill_program()), Some(&mut sample))
 }
 
 fn run_captured(
     mut cmd: Command,
     timeout: Option<Duration>,
     kill: &Path,
-    measure: bool,
+    mut sample: Option<&mut dyn FnMut(u32) -> slip_exec::process::Sample>,
 ) -> Result<Finished, Bounded> {
-    use slip_exec::process::{ProcSampler, Sampler as _};
     use std::io::Read as _;
     use std::os::unix::process::CommandExt as _;
     cmd.process_group(0).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -352,9 +361,9 @@ fn run_captured(
     let mut out: [Option<Vec<u8>>; 2] = [None, None];
     loop {
         if status.is_none() {
-            if measure {
-                let sample = ProcSampler.sample(pid);
-                peak_rss = peak_rss.max(sample.hwm).max(sample.rss);
+            if let Some(sample) = &mut sample {
+                let observed = sample(pid);
+                peak_rss = peak_rss.max(observed.hwm).max(observed.rss);
             }
             status = child.try_wait().map_err(Bounded::Spawn)?;
         }

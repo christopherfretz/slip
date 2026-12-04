@@ -25,7 +25,7 @@ use slip_exec::signals;
 use slip_exec::store::{Access, Store};
 use slip_model::migrate::{MigrateRule, Policy};
 use slip_model::transform::{FileClass, Ownership};
-use slip_model::{Digest, Observer, Phase, Plan};
+use slip_model::{Digest, Observer, Phase, Plan, RunRecord};
 use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
 use slip_reduce::survey::{SurveyCollector, SurveyHandle, build_report, collect_census};
 
@@ -162,6 +162,22 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
     Ok(status::OK)
 }
 
+/// The largest per-worker peak and the sampled peak combined worker RSS.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct WorkerPeaks {
+    pub(crate) max: u64,
+    pub(crate) sum: u64,
+}
+
+impl WorkerPeaks {
+    pub(crate) fn from_run(run: &RunRecord) -> Self {
+        Self {
+            max: run.jobs.iter().map(|job| job.peak_rss).max().unwrap_or(0),
+            sum: run.run.peak_rss_sum,
+        }
+    }
+}
+
 /// The content ids the read gate expects (design 254r2 §1.4): with every selected
 /// observer's stored shard valid under rule R, the ids R accepted (no map); otherwise
 /// the pool maps all selected observers and the ids are this run's own shards.
@@ -171,7 +187,7 @@ pub(crate) fn round0_shards(
     selected: &[Observer],
     run: &crate::args::RunArgs,
     err: &mut dyn Write,
-) -> Result<(Vec<Option<Digest>>, u64)> {
+) -> Result<(Vec<Option<Digest>>, WorkerPeaks)> {
     let mut memo = Memo::default();
     let mut expected = Vec::with_capacity(selected.len());
     let mut stale: Vec<(&Observer, Stale)> = Vec::new();
@@ -182,7 +198,7 @@ pub(crate) fn round0_shards(
         }
     }
     if stale.is_empty() {
-        return Ok((expected, 0));
+        return Ok((expected, WorkerPeaks::default()));
     }
     // A count of the observers whose stored shard was stale, with the first reason; an
     // observer with no shard at all is not counted (a cold store says nothing).
@@ -195,7 +211,7 @@ pub(crate) fn round0_shards(
         let _ = writeln!(err, ": {why}; round 0 is mapped again");
     }
     let summary = run_round0_map(store, key, selected, run, err)?;
-    let peak = summary.run.jobs.iter().map(|job| job.peak_rss).max().unwrap_or(0);
+    let peaks = WorkerPeaks::from_run(&summary.run);
     let expected = survey_key::expected_after_map(store, key, selected, &summary.run).map_err(
         |e| match e {
             MapGateError::OtherTool { observer } => Failure::Input(format!(
@@ -204,7 +220,7 @@ pub(crate) fn round0_shards(
             )),
         },
     )?;
-    Ok((expected, peak))
+    Ok((expected, peaks))
 }
 
 /// Runs the round-0 map pool for `slip migrate survey` over all selected observers.

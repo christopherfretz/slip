@@ -24,7 +24,8 @@ use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
 use slip_model::overlay::{Content, Overlay, OverlayFile};
 use slip_model::{
-    Command as Cmd, Configuration, Digest, FileRef, Language, Observer, Origin, Plan,
+    Command as Cmd, Configuration, Digest, End, FileRef, Job, Language, Observer, Origin, Phase,
+    Plan, Run, RunRecord,
 };
 use xtask::corpus::Layout;
 use xtask::corpus::migrate::{
@@ -294,22 +295,31 @@ impl MigrateFixture {
         fs::write(stage.join("declared.decl"), b"DECL_STUB").unwrap();
 
         // Build migrate-run summary.json.
-        let make_unit =
-            |name: &str, path: &Path, r0: &str, edited: bool, refusals: &[&str]| -> Value {
-                let real_p = fs::canonicalize(path).unwrap().to_string_lossy().into_owned();
-                Value::Object(vec![
-                    ("observer".to_owned(), Value::Str(obs_ids[name].to_string())),
-                    ("main_path".to_owned(), Value::Str(real_p)),
-                    ("round0_status".to_owned(), Value::Str(r0.to_owned())),
-                    ("edited".to_owned(), Value::Bool(edited)),
-                    (
-                        "refusal_reasons".to_owned(),
-                        Value::Array(
-                            refusals.iter().map(|s| Value::Str((*s).to_owned())).collect(),
-                        ),
-                    ),
-                ])
-            };
+        let make_unit = |name: &str,
+                         path: &Path,
+                         r0: &str,
+                         edited: bool,
+                         refusals: &[&str]|
+         -> Value {
+            let real_p = fs::canonicalize(path).unwrap().to_string_lossy().into_owned();
+            Value::Object(vec![
+                ("observer".to_owned(), Value::Str(obs_ids[name].to_string())),
+                ("main_path".to_owned(), Value::Str(real_p)),
+                ("round0_status".to_owned(), Value::Str(r0.to_owned())),
+                ("edited".to_owned(), Value::Bool(edited)),
+                ("final_map_failed".to_owned(), Value::Bool(false)),
+                ("round_evidence".to_owned(), Value::Array(Vec::new())),
+                ("survey_digest_indeterminate".to_owned(), Value::Object(Vec::new())),
+                (
+                    "refusal_reasons".to_owned(),
+                    Value::Array(refusals.iter().map(|s| Value::Str((*s).to_owned())).collect()),
+                ),
+                (
+                    "final_refusal_reasons".to_owned(),
+                    Value::Array(refusals.iter().map(|s| Value::Str((*s).to_owned())).collect()),
+                ),
+            ])
+        };
         let summary_doc = Value::Object(vec![
             ("plan".to_owned(), Value::Str(plan_id.to_string())),
             ("tool_slip".to_owned(), Value::Str("0.0.0".to_owned())),
@@ -338,21 +348,32 @@ impl MigrateFixture {
                         "survey".to_owned(),
                         Value::Object(vec![
                             ("wall_ns".to_owned(), Value::Int(100_000_000)),
-                            ("peak_rss".to_owned(), Value::Int(16 * 1024 * 1024)),
+                            ("peak_rss_max".to_owned(), Value::Int(16 * 1024 * 1024)),
+                            ("peak_rss_sum".to_owned(), Value::Int(28 * 1024 * 1024)),
                         ]),
                     ),
                     (
                         "plan".to_owned(),
                         Value::Object(vec![
                             ("wall_ns".to_owned(), Value::Int(200_000_000)),
-                            ("peak_rss".to_owned(), Value::Int(24 * 1024 * 1024)),
+                            ("peak_rss_max".to_owned(), Value::Int(24 * 1024 * 1024)),
+                            ("peak_rss_sum".to_owned(), Value::Int(40 * 1024 * 1024)),
                         ]),
                     ),
                     (
                         "apply".to_owned(),
                         Value::Object(vec![
                             ("wall_ns".to_owned(), Value::Int(50_000_000)),
-                            ("peak_rss".to_owned(), Value::Int(16 * 1024 * 1024)),
+                            ("peak_rss_max".to_owned(), Value::Int(0)),
+                            ("peak_rss_sum".to_owned(), Value::Int(0)),
+                        ]),
+                    ),
+                    (
+                        "coordinator".to_owned(),
+                        Value::Object(vec![
+                            ("wall_ns".to_owned(), Value::Int(400_000_000)),
+                            ("peak_rss_max".to_owned(), Value::Int(32 * 1024 * 1024)),
+                            ("peak_rss_sum".to_owned(), Value::Int(32 * 1024 * 1024)),
                         ]),
                     ),
                 ]),
@@ -527,6 +548,12 @@ case "$cmd" in
     cp "$selected" "$STAGE/verify-selection"
     if [ -f "$STAGE/verify-report.json" ]; then
       cp "$STAGE/verify-report.json" "$report"
+    fi
+    if [ -f "$STAGE/verify-run-record" ]; then
+      echo "run $STAGE/verify-run-record"
+    fi
+    if [ -f "$STAGE/verify-signal" ]; then
+      kill -TERM "$$"
     fi
     if [ -f "$STAGE/verify-exit" ]; then
       exit "$(cat "$STAGE/verify-exit")"
@@ -1078,6 +1105,7 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
     assert_eq!(
         classify_unit(&UnitEvidence {
             edited: true,
+            final_map_failed: false,
             round0_status: "ok",
             refusal_reasons: &[],
             clang: Some(&ok_c),
@@ -1089,6 +1117,7 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
     assert_eq!(
         classify_unit(&UnitEvidence {
             edited: true,
+            final_map_failed: false,
             round0_status: "ok",
             refusal_reasons: &[],
             clang: Some(&rej_c),
@@ -1100,6 +1129,7 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
     assert_eq!(
         classify_unit(&UnitEvidence {
             edited: true,
+            final_map_failed: false,
             round0_status: "ok",
             refusal_reasons: &[],
             clang: Some(&ok_c),
@@ -1111,6 +1141,7 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
     assert_eq!(
         classify_unit(&UnitEvidence {
             edited: true,
+            final_map_failed: false,
             round0_status: "ok",
             refusal_reasons: &[],
             clang: Some(&rej_c),
@@ -1122,6 +1153,7 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
     assert_eq!(
         classify_unit(&UnitEvidence {
             edited: true,
+            final_map_failed: false,
             round0_status: "ok",
             refusal_reasons: &[],
             clang: Some(&ok_c),
@@ -1133,6 +1165,7 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
     assert_eq!(
         classify_unit(&UnitEvidence {
             edited: false,
+            final_map_failed: false,
             round0_status: "ok",
             refusal_reasons: &["stay_not_honoured".into()],
             clang: None,
@@ -1144,6 +1177,7 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
     assert_eq!(
         classify_unit(&UnitEvidence {
             edited: false,
+            final_map_failed: false,
             round0_status: "ok",
             refusal_reasons: &[],
             clang: None,
@@ -1155,6 +1189,7 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
     assert_eq!(
         classify_unit(&UnitEvidence {
             edited: false,
+            final_map_failed: false,
             round0_status: "diagnosed",
             refusal_reasons: &[],
             clang: None,
@@ -1172,6 +1207,7 @@ fn classify_unit_covers_all_seven_mutually_exclusive_outcomes() {
     ] {
         let evidence = UnitEvidence {
             edited: true,
+            final_map_failed: false,
             round0_status: "ok",
             refusal_reasons: &gap,
             clang: Some(clang),
@@ -1231,28 +1267,27 @@ fn history_parser_handles_blank_lines_and_rejects_corrupt_jsonl() {
 
 fn run_fixture(fx: &MigrateFixture, env: &Env) -> Result<bool, Failure> {
     let mut out = Vec::new();
-    let result = migrate::run(
-        &fx.repo,
-        &strs(&[
-            "mini",
-            "--from",
-            "legacy",
-            "--to",
-            "acme",
-            "--owned",
-            "src",
-            "--readonly",
-            "src/dep",
-            "--slip",
-            &fx.slip.display().to_string(),
-            "-j",
-            "1",
-        ]),
-        env,
-        &mut out,
-    );
+    let result = migrate::run(&fx.repo, &fixture_args(fx, "1"), env, &mut out);
     eprintln!("{}", String::from_utf8_lossy(&out));
     result
+}
+
+fn fixture_args(fx: &MigrateFixture, jobs: &str) -> Vec<String> {
+    strs(&[
+        "mini",
+        "--from",
+        "legacy",
+        "--to",
+        "acme",
+        "--owned",
+        "src",
+        "--readonly",
+        "src/dep",
+        "--slip",
+        &fx.slip.display().to_string(),
+        "-j",
+        jobs,
+    ])
 }
 
 fn object(items: &[(&str, Value)]) -> Value {
@@ -1319,7 +1354,9 @@ fn summary_unit(observer: &str) -> migrate::SummaryUnit {
         main_path: "a.cpp".to_owned(),
         round0_status: "ok".to_owned(),
         edited: true,
+        final_map_failed: false,
         refusal_reasons: Vec::new(),
+        final_refusal_reasons: Vec::new(),
         round_evidence: Value::Array(Vec::new()),
         survey_digest_indeterminate: Value::Object(Vec::new()),
     }
@@ -1358,6 +1395,7 @@ fn verify_requires_positive_evidence_for_the_edited_set() {
         let verdicts = migrate::parse_verify_verdicts(&report, &selected).unwrap_or_default();
         let evidence = UnitEvidence {
             edited: true,
+            final_map_failed: false,
             round0_status: "ok",
             refusal_reasons: &[],
             clang: Some(&ClangVerdict::Accepted),
@@ -1371,18 +1409,14 @@ fn verify_requires_positive_evidence_for_the_edited_set() {
     }
 }
 
-/// §6.6, WA-1 x2. Covers empty, malformed, and absent report files on exit 0.
+/// An empty object or malformed report on exit 0 certifies no image.
 #[test]
 fn empty_verify_report_cannot_certify_or_create_a_wrong_unit() {
     let fx = MigrateFixture::new(false);
     fs::write(fx.stage.join("verify-exit"), "0").unwrap();
     let report = fx.stage.join("verify-report.json");
-    for contents in [Some("{}"), Some("{"), None] {
-        if let Some(contents) = contents {
-            fs::write(&report, contents).unwrap();
-        } else {
-            fs::remove_file(&report).unwrap();
-        }
+    for contents in ["{}", "{"] {
+        fs::write(&report, contents).unwrap();
         assert!(run_fixture(&fx, &fx.env()).unwrap());
         let res = read_json(&result_path(&fx.repo, "mini", "legacy", "acme"));
         let totals = get_field(&res, "totals").unwrap();
@@ -1473,6 +1507,8 @@ fn migration_records_relative_rounds_and_known_gaps() {
         })
         .unwrap();
     *edit_field(unit, "refusal_reasons") = Value::Array(vec![Value::Str("rq_unemitted".into())]);
+    *edit_field(unit, "final_refusal_reasons") =
+        Value::Array(vec![Value::Str("rq_unemitted".into())]);
     *edit_field(unit, "round_evidence") = Value::Array(vec![object(&[
         ("round", Value::Int(2)),
         ("rq_dropped", object(&[("reroot", Value::Int(1))])),
@@ -1611,4 +1647,377 @@ fn fold_errors_record_blocked_observers_except_unlisted_files() {
     assert_eq!(get_field(&point, "stop_reason").and_then(Value::as_str), Some("fold_error"));
     assert_eq!(get_field(&point, "status").and_then(Value::as_str), Some("error"));
     assert_eq!(get_u64(&point, "blocked_by_fold"), Some(6));
+}
+
+fn row_named<'a>(value: &'a Value, field: &str, file: &str) -> &'a Value {
+    get_field(value, "units")
+        .and_then(Value::as_array)
+        .unwrap()
+        .iter()
+        .find(|row| {
+            get_field(row, field).and_then(Value::as_str).is_some_and(|p| p.ends_with(file))
+        })
+        .unwrap()
+}
+
+fn edit_summary_unit<'a>(summary: &'a mut Value, file: &str) -> &'a mut Value {
+    let Value::Array(units) = edit_field(summary, "units") else { unreachable!() };
+    units
+        .iter_mut()
+        .find(|row| {
+            get_field(row, "main_path").and_then(Value::as_str).is_some_and(|p| p.ends_with(file))
+        })
+        .unwrap()
+}
+
+fn fixture_result(fx: &MigrateFixture) -> Value {
+    read_json(&result_path(&fx.repo, "mini", "legacy", "acme"))
+}
+
+fn assert_error_point(fx: &MigrateFixture) {
+    let history = fs::read_to_string(history_path(&fx.repo, "mini")).unwrap();
+    let point = json::parse(history.lines().last().unwrap().as_bytes()).unwrap();
+    assert_eq!(get_field(&point, "status").and_then(Value::as_str), Some("error"));
+}
+
+#[test]
+fn malformed_migration_summary_cannot_default_to_evidence() {
+    let fx = MigrateFixture::new(false);
+    let path = fx.stage.join("summary.json");
+    let original = read_json(&path);
+    for (file, key, value) in [
+        (Some("clang_rejected_tu.cpp"), "edited", None),
+        (Some("clang_rejected_tu.cpp"), "edited", Some(Value::Str("true".into()))),
+        (Some("refused_tu.cpp"), "refusal_reasons", Some(Value::Array(vec![Value::Int(1)]))),
+        (Some("refused_tu.cpp"), "refusal_reasons", Some(Value::Str("refusal".into()))),
+        (Some("clang_rejected_tu.cpp"), "final_refusal_reasons", None),
+        (Some("clang_rejected_tu.cpp"), "final_refusal_reasons", Some(Value::Str("gap".into()))),
+        (Some("clang_rejected_tu.cpp"), "final_map_failed", Some(Value::Int(1))),
+        (Some("clang_rejected_tu.cpp"), "round0_status", None),
+        (
+            Some("clang_rejected_tu.cpp"),
+            "round_evidence",
+            Some(Value::Array(vec![Value::Bool(true)])),
+        ),
+        (
+            Some("clang_rejected_tu.cpp"),
+            "survey_digest_indeterminate",
+            Some(Value::Array(Vec::new())),
+        ),
+        (None, "stop_reason", None),
+        (None, "rounds_run", Some(Value::Str("2".into()))),
+        (None, "rounds_run", Some(Value::Int(1))),
+        (None, "overlay", Some(Value::Bool(false))),
+        (None, "changed_files", Some(Value::Array(vec![Value::Int(2)]))),
+        (None, "phases", Some(Value::Array(Vec::new()))),
+    ] {
+        let mut summary = original.clone();
+        let at = match file {
+            Some(file) => edit_summary_unit(&mut summary, file),
+            None => &mut summary,
+        };
+        if let Some(value) = value {
+            *edit_field(at, key) = value;
+        } else if let Value::Object(fields) = at {
+            fields.retain(|(name, _)| name != key);
+        }
+        write_json(&path, &summary);
+        assert!(
+            matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg)) if msg.contains(key)),
+            "accepted bad summary field {key}"
+        );
+        assert_error_point(&fx);
+    }
+    write_json(&path, &original);
+    assert!(run_fixture(&fx, &fx.env()).unwrap());
+}
+
+fn assert_verify_agreement_rejection(reason: &str) {
+    let fx = MigrateFixture::new(false);
+    let path = fx.stage.join("verify-report.json");
+    let original = read_json(&path);
+    let summary = read_json(&fx.stage.join("summary.json"));
+    let observer =
+        |file| get_field(row_named(&summary, "main_path", file), "observer").unwrap().clone();
+    let target = observer("ok_tu.cpp");
+    let already_rejected = observer("verify_rejected_tu.cpp");
+    for (named, expected) in [(&target, "verify_rejected"), (&already_rejected, "verified")] {
+        let mut report = original.clone();
+        *edit_field(&mut report, "agreement") =
+            object(&[(reason, Value::Array(vec![object(&[("observer", named.clone())])]))]);
+        write_json(&path, &report);
+        assert!(run_fixture(&fx, &fx.env()).unwrap());
+        let result = fixture_result(&fx);
+        let row = row_named(&result, "main", "ok_tu.cpp");
+        assert_eq!(get_field(row, "outcome").and_then(Value::as_str), Some(expected));
+        if named == &target {
+            assert_eq!(get_field(row, "cause").and_then(Value::as_str), Some(reason));
+        }
+    }
+}
+
+#[test]
+fn verify_stale_agreement_rejects_the_named_observer() {
+    assert_verify_agreement_rejection("stale");
+}
+
+#[test]
+fn verify_pending_ownership_rejects_the_named_observer() {
+    assert_verify_agreement_rejection("ownership_pending");
+}
+
+#[test]
+fn invalid_verify_agreement_cannot_grant_acceptance() {
+    let fixture = MigrateFixture::new(false);
+    let path = fixture.stage.join("verify-report.json");
+    let mut report = read_json(&path);
+    *edit_field(&mut report, "agreement") = Value::Array(Vec::new());
+    write_json(&path, &report);
+    assert!(run_fixture(&fixture, &fixture.env()).unwrap());
+    let result = fixture_result(&fixture);
+    let row = row_named(&result, "main", "ok_tu.cpp");
+    assert_eq!(get_field(row, "outcome").and_then(Value::as_str), Some("indeterminate"));
+    assert_eq!(get_field(row, "cause").and_then(Value::as_str), Some("verify_report"));
+}
+
+#[test]
+fn verify_process_status_must_match_a_coherent_report() {
+    let fx = MigrateFixture::new(false);
+    let path = fx.stage.join("verify-report.json");
+    let report = read_json(&path);
+    let ids: Vec<&str> = get_field(&report, "selected_observers")
+        .and_then(Value::as_array)
+        .unwrap()
+        .iter()
+        .map(|id| id.as_str().unwrap())
+        .collect();
+    let accepting = verify_report(&ids, 4, 4, "verified", false, Vec::new());
+    write_json(&path, &accepting);
+    // A real disagreement from the clang-rejected unit is visible when exit 0
+    // agrees with the report. Exit 1 with exactly the same report grants nothing.
+    fs::write(fx.stage.join("verify-exit"), "0").unwrap();
+    assert!(!run_fixture(&fx, &fx.env()).unwrap());
+    fs::write(fx.stage.join("verify-exit"), "1").unwrap();
+    assert!(run_fixture(&fx, &fx.env()).unwrap());
+    let res = fixture_result(&fx);
+    let totals = get_field(&res, "totals").unwrap();
+    assert_eq!(get_u64(totals, "verified"), Some(0));
+    assert_eq!(get_u64(totals, "wrong"), Some(0));
+    assert_eq!(get_u64(totals, "indeterminate"), Some(4));
+}
+
+#[test]
+fn verify_infrastructure_failure_records_an_error() {
+    let fx = MigrateFixture::new(false);
+    let exit = fx.stage.join("verify-exit");
+    let signal = fx.stage.join("verify-signal");
+    fs::write(&exit, "2").unwrap();
+    assert!(
+        matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg)) if msg.contains("exit status: 2"))
+    );
+    assert_error_point(&fx);
+    fs::remove_file(&exit).unwrap();
+    fs::write(&signal, "").unwrap();
+    assert!(
+        matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg)) if msg.contains("signal"))
+    );
+    assert_error_point(&fx);
+    fs::remove_file(signal).unwrap();
+    fs::write(exit, "0").unwrap();
+    fs::remove_file(fx.stage.join("verify-report.json")).unwrap();
+    assert!(
+        matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg)) if msg.contains("cannot read slip verify report"))
+    );
+    assert_error_point(&fx);
+}
+
+#[test]
+fn verify_child_has_a_bounded_wait() {
+    use std::process::Command;
+    use std::time::Duration;
+    let mut quick = Command::new("sh");
+    quick.args(["-c", "exit 0"]);
+    assert!(
+        migrate::run_verify_child(quick, "verify", Duration::from_secs(2))
+            .unwrap()
+            .status
+            .success()
+    );
+    let mut hung = Command::new("sleep");
+    hung.arg("30");
+    assert!(
+        migrate::run_verify_child(hung, "verify", Duration::from_millis(50))
+            .unwrap_err()
+            .contains("slip verify timed out")
+    );
+}
+
+#[test]
+fn edited_final_map_failures_refuse_even_with_two_accepting_judges() {
+    for planted_wrong in [false, true] {
+        let fx = MigrateFixture::new(planted_wrong);
+        let path = fx.stage.join("summary.json");
+        let mut summary = read_json(&path);
+        for file in ["ok_tu.cpp", "clang_rejected_tu.cpp"] {
+            let unit = edit_summary_unit(&mut summary, file);
+            let failures = Value::Array(vec![Value::Str("unplanned_refusal".to_owned())]);
+            *edit_field(unit, "final_map_failed") = Value::Bool(true);
+            *edit_field(unit, "refusal_reasons") = failures.clone();
+            *edit_field(unit, "final_refusal_reasons") = failures;
+        }
+        // This rejected image's final plan recovered from its historical stay refusal.
+        let earlier = edit_summary_unit(&mut summary, "verify_rejected_tu.cpp");
+        *edit_field(earlier, "refusal_reasons") =
+            Value::Array(vec![Value::Str("stay_not_honoured".to_owned())]);
+        write_json(&path, &summary);
+        assert_eq!(run_fixture(&fx, &fx.env()).unwrap(), !planted_wrong);
+        let res = fixture_result(&fx);
+        let passed = row_named(&res, "main", "ok_tu.cpp");
+        assert_eq!(get_field(passed, "outcome").and_then(Value::as_str), Some("refused"));
+        assert_eq!(get_field(passed, "cause").and_then(Value::as_str), Some("map_incomplete"));
+        let broken = row_named(&res, "main", "clang_rejected_tu.cpp");
+        let want = if planted_wrong { "wrong" } else { "refused" };
+        assert_eq!(get_field(broken, "outcome").and_then(Value::as_str), Some(want));
+        let recovered = row_named(&res, "main", "verify_rejected_tu.cpp");
+        assert_eq!(
+            get_field(recovered, "outcome").and_then(Value::as_str),
+            Some("verify_rejected")
+        );
+    }
+}
+
+#[test]
+fn migration_plot_rejects_inconsistent_or_overflowed_totals() {
+    let normal = "{\"totals\":{\"total\":3,\"wrong\":0,\"verified\":3,\"refused\":0,\"verify_rejected\":0,\"clang_rejected\":0,\"unchanged\":0,\"indeterminate\":0}}";
+    assert_eq!(parse_history_jsonl(normal).unwrap().len(), 1);
+    let invalid = normal.replace("\"total\":3", "\"total\":10");
+    assert!(parse_history_jsonl(&invalid).unwrap_err().contains("sum to total"));
+    let overflow = normal.replace("\"wrong\":0", "\"wrong\":18446744073709551615");
+    assert!(parse_history_jsonl(&overflow).unwrap_err().contains("sum to total"));
+}
+
+#[test]
+fn migration_records_judge_worker_and_coordinator_peaks() {
+    use std::process::Command;
+
+    const MIB: u64 = 1024 * 1024;
+    let fx = MigrateFixture::new(false);
+    let bin = fx.repo.join("memory-judge");
+    fs::create_dir(&bin).unwrap();
+    let clang = bin.join(&fx.clangxx_name);
+    let input = fx.stage.join("judge.c");
+    fs::write(
+        &input,
+        r#"
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int main(void) {
+    size_t bytes = 16 * 1024 * 1024;
+    volatile char *memory = malloc(bytes);
+    if (!memory) return 9;
+    for (size_t i = 0; i < bytes; i += 4096) memory[i] = 42;
+    const char *tmp = getenv("TMPDIR");
+    char path[4096];
+    snprintf(path, sizeof(path), "%s/rss-ready-%ld", tmp, (long)getpid());
+    FILE *ready = fopen(path, "w");
+    if (!ready) return 8;
+    fclose(ready);
+    for (int attempt = 0; attempt < 600; ++attempt) {
+        DIR *dir = opendir(tmp);
+        if (!dir) return 7;
+        int started = 0;
+        struct dirent *entry;
+        while ((entry = readdir(dir))) {
+            if (strncmp(entry->d_name, "rss-ready-", 10) == 0) ++started;
+        }
+        closedir(dir);
+        if (started >= 2) {
+            usleep(150000);
+            return memory[0] == 42 ? 0 : 6;
+        }
+        usleep(10000);
+    }
+    return 5;
+}
+"#,
+    )
+    .unwrap();
+    let compile = Command::new(&fx.clangxx)
+        .args(["-x", "c"])
+        .arg(input)
+        .arg("-o")
+        .arg(&clang)
+        .output()
+        .unwrap();
+    assert!(compile.status.success(), "{}", String::from_utf8_lossy(&compile.stderr));
+    let env = compiler_env(&fx, &bin, &clang);
+
+    let report = read_json(&fx.stage.join("verify-report.json"));
+    let ids = get_field(&report, "selected_observers").unwrap().as_array().unwrap();
+    let jobs: Vec<_> = ids
+        .iter()
+        .take(2)
+        .enumerate()
+        .map(|(i, id)| Job {
+            observer: Digest::from_hex(id.as_str().unwrap()).unwrap(),
+            attempt: 1,
+            end: End::Completed,
+            shard: Some(content_digest(b"verify fixture shard")),
+            queued_ns: 0,
+            wall_ns: 1,
+            cpu_ns: 1,
+            peak_rss: if i == 0 { 64 * MIB } else { 42 * MIB },
+            estimate: 0,
+        })
+        .collect();
+    let summary = read_json(&fx.stage.join("summary.json"));
+    let run = RunRecord {
+        run: Run {
+            tool_slip: "0.0.0".to_owned(),
+            tool_kiln: "1.4.0".to_owned(),
+            plan: Digest::from_hex(get_field(&summary, "plan").unwrap().as_str().unwrap()).unwrap(),
+            phase: Phase::Verify,
+            round: 1,
+            started_unix_ns: 0,
+            wall_ns: 1,
+            cores: 2,
+            workers_max: 2,
+            memory_budget: 0,
+            peak_rss_sum: 100 * MIB,
+        },
+        jobs,
+    };
+    fs::write(fx.stage.join("verify-run-record"), run.to_bytes()).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["corpus", "migrate"])
+        .args(fixture_args(&fx, "2"))
+        .env("CARGO_MANIFEST_DIR", fx.repo.join("xtask"))
+        .env("SLIP_CORPUS_DIR", &fx.corpus_root)
+        .env("PATH", env.path.unwrap())
+        .env_remove("MAKEFLAGS")
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    let result = fixture_result(&fx);
+    let phases = get_field(&result, "phases").unwrap();
+    let peaks = |phase| {
+        let phase = get_field(phases, phase).unwrap();
+        (get_u64(phase, "peak_rss_max").unwrap(), get_u64(phase, "peak_rss_sum").unwrap())
+    };
+    assert_eq!(peaks("survey"), (16 * MIB, 28 * MIB));
+    assert_eq!(peaks("plan"), (24 * MIB, 40 * MIB));
+    assert_eq!(peaks("apply"), (0, 0));
+    assert_eq!(peaks("coordinator"), (32 * MIB, 32 * MIB));
+    assert_eq!(peaks("verify"), (64 * MIB, 100 * MIB));
+    let (max, sum) = peaks("clang");
+    assert!(max >= 16 * MIB, "clang maximum was {max}");
+    assert!(sum >= 32 * MIB && sum > max, "clang sum {sum}, maximum {max}");
 }

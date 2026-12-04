@@ -1297,13 +1297,20 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     passes the exact edited observer IDs via the harness-only
     `--harness-selection <file>` (one hex ID per line). Acceptance requires
     the matching report selection and count, a positive state, and no
-    applicable per-observer or run-wide failure.
+    applicable per-observer or run-wide failure. Both subprocesses have a
+    15-minute deadline. For `slip verify`, exit outside 0, 1 or 4, signal,
+    timeout, or failure to read the report fails the run. A readable report
+    whose contents fail to establish a consistent verdict gives
+    `indeterminate:verify_report`.
 - **Mutually exclusive outcomes.** Every selected TU receives **exactly one**
   of seven outcomes (their sum equals the selected TU count):
-  - `verified`: `clang` accepts and `verify` accepts;
+  - `verified`: `clang` and `verify` accept, and this unit's final map
+    completed;
   - `refused`: planning failed, refused, or withheld edits, or a judge
     rejected an image whose plan had a known gap such as an unemitted
-    requalification proposal. `wrong` still takes precedence;
+    requalification proposal. An edited unit with a failed or missing final
+    map is `refused:map_incomplete` even when both judges accept. `wrong`
+    still takes precedence;
   - `verify_rejected`: `clang` accepts and `verify` rejects (with verify's
     cause);
   - `clang_rejected`: `verify` did not accept and `clang` rejects an image
@@ -1315,8 +1322,15 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `verify_report` when the report cannot establish a verdict for the unit.
     Digest `unaccounted` and `unsupported` stay as diagnostic counts.
 - **Failed planning.** A missing or failed round map records a refusal and
-  prevents a `refusal_free` stop. The summary must include every selected
-  observer exactly once. An OWN-G2 `unlisted_declaring_file` error exits 2
+  prevents a `refusal_free` stop. `map_incomplete` identifies a round with
+  one or more unparsed map shards. `basis_verified` records whether that
+  round's complete map passed basis verification. `rq_unemitted` identifies
+  a requalification proposal with no claim writer output. `final_map_failed`
+  and `final_refusal_reasons` describe the last planning round for an
+  observer. For edited units, refusal attribution uses that round's reasons;
+  earlier reasons remain available in the per-round evidence. The summary
+  must include and type every required field, with each selected observer
+  appearing exactly once. An OWN-G2 `unlisted_declaring_file` error exits 2
   without appending a point. Other fold failures stop with `fold_error`,
   count the blocked observers in `blocked_by_fold`, and use the path-free
   fold kind as their refusal cause.
@@ -1326,16 +1340,26 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     per-outcome totals, per-cause counts, wall time and peak RSS per phase, and
     per-TU outcomes and per-round refusal reasons, emitted and dropped
     requalification proposals, digest indeterminate counts, map errors, and
-    `h_violation`; corpus paths are relative). Survey and plan RSS come from
-    the workers, and clang and verify RSS measure their subprocesses.
-    Overlay application runs inside the migration subprocess.
+    `h_violation`; corpus paths are relative). Each phase records
+    `peak_rss_max`, the largest measured resident size of an individual
+    process, and `peak_rss_sum`, the largest sampled sum of concurrent
+    worker resident sizes. Both are bytes. The sum is at least the largest
+    single observation, including when a worker reports a high-water mark
+    between samples. Survey and plan use their worker run records. Clang
+    samples its running judges together. Verify uses the worker run records
+    and direct subprocess peaks from parse and verify. Their phases run
+    sequentially, so their peaks combine by maximum. Overlay application
+    has no workers. The migration subprocess's lifetime high-water mark
+    is reported under `coordinator`.
   - `bench/history/<corpus>.migrate.history.jsonl`: tracked with
     `merge=union`. Each run appends one locked write containing a compact JSON
     line and its newline. Every point carries UTC date, commit, Kiln pin,
     Slip digest, `from`/`to`, selection, rounds, stop reason, status, totals,
-    top causes, wall time, and peak RSS. Failed runs record `status: "error"`
-    and exit nonzero. The plot requires every total and omits failed runs
-    with no observer denominator.
+    top causes, wall time, and both RSS peaks over the phases. `peak_rss`
+    retains the individual process maximum for existing plots. Failed runs
+    record `status: "error"` and exit nonzero. The plot requires every total
+    and rejects counts whose sum differs from the denominator. It omits
+    failed runs with no observer denominator.
   - `cargo xtask corpus migrate-plot <corpus>` reads the history JSONL, writes
     a hand-written self-contained SVG (no third-party plotting crates, §3.1) to
     `bench/results/<corpus>.migrate.history.svg` showing `% verified`,

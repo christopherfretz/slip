@@ -88,6 +88,20 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
             unchanged: required("unchanged")?,
             indeterminate: required("indeterminate")?,
         };
+        let sum = [
+            totals.wrong,
+            totals.verified,
+            totals.refused,
+            totals.verify_rejected,
+            totals.clang_rejected,
+            totals.unchanged,
+            totals.indeterminate,
+        ]
+        .into_iter()
+        .try_fold(0_u64, u64::checked_add);
+        if sum != Some(totals.total) {
+            return Err(format!("history line {}: outcome counts do not sum to total", idx + 1));
+        }
         // A run that failed before any unit could be judged has no plotted
         // denominator. Fold failures and wrong images carry measured totals.
         if get_str(&val, "status") == Some("error") && totals.total == 0 {

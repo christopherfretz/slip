@@ -24,18 +24,20 @@ use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use slip_exec::jobserver::Pool;
+use slip_exec::process::{ProcSampler, Sample, Sampler as _};
 use slip_exec::store::{Access, Object, Store};
 use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
 use slip_model::overlay::Overlay;
-use slip_model::{Digest, Language, Plan};
+use slip_model::{Digest, Language, Plan, RunRecord};
 
 use crate::corpus::{self, Corpus, Layout, rename, rows};
 use crate::slip_run;
-use crate::transform::run::{Bounded, Finished, run_measured};
+use crate::transform::run::{Bounded, Finished, run_measured, run_sampled};
 
 pub const USAGE: &str = "\
 usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
@@ -56,6 +58,7 @@ pub const LLVM_DEFAULT_READONLY: [&str; 0] = [];
 
 /// Bound on one `clang -fsyntax-only` invocation, matching §6.5 check 4.
 const CLANG_TIMEOUT: Duration = Duration::from_mins(2);
+const VERIFY_TIMEOUT: Duration = Duration::from_mins(15);
 
 /// Maximum top causes recorded in each history JSONL line.
 const TOP_CAUSES_LIMIT: usize = 10;
@@ -170,6 +173,7 @@ pub enum VerifyVerdict {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnitEvidence<'a> {
     pub edited: bool,
+    pub final_map_failed: bool,
     pub round0_status: &'a str,
     pub refusal_reasons: &'a [String],
     pub clang: Option<&'a ClangVerdict>,
@@ -189,25 +193,26 @@ pub fn classify_unit(ev: &UnitEvidence<'_>) -> (UnitOutcome, Option<String>) {
         return (UnitOutcome::Unchanged, None);
     }
 
-    let Some(verify) = ev.verify else {
-        return (UnitOutcome::Indeterminate, Some("verify_report".to_owned()));
-    };
-    match (ev.clang, verify) {
-        (Some(ClangVerdict::Accepted), VerifyVerdict::Accepted) => (UnitOutcome::Verified, None),
-        (None, _) => (UnitOutcome::Indeterminate, Some("clang_report".to_owned())),
-        (Some(ClangVerdict::Rejected { detail }), VerifyVerdict::Accepted) => {
+    match (ev.clang, ev.verify) {
+        (Some(ClangVerdict::Rejected { detail }), Some(VerifyVerdict::Accepted)) => {
             (UnitOutcome::Wrong, Some(clang_detail(detail)))
         }
+        (_, _) if ev.final_map_failed => (UnitOutcome::Refused, Some("map_incomplete".to_owned())),
+        (_, None) => (UnitOutcome::Indeterminate, Some("verify_report".to_owned())),
+        (Some(ClangVerdict::Accepted), Some(VerifyVerdict::Accepted)) => {
+            (UnitOutcome::Verified, None)
+        }
+        (None, _) => (UnitOutcome::Indeterminate, Some("clang_report".to_owned())),
         (Some(_), _) if !ev.refusal_reasons.is_empty() => {
             (UnitOutcome::Refused, ev.refusal_reasons.first().cloned())
         }
         (Some(ClangVerdict::Rejected { detail }), _) => {
             (UnitOutcome::ClangRejected, Some(clang_detail(detail)))
         }
-        (Some(ClangVerdict::Accepted), VerifyVerdict::Rejected { cause }) => {
+        (Some(ClangVerdict::Accepted), Some(VerifyVerdict::Rejected { cause })) => {
             (UnitOutcome::VerifyRejected, Some(cause.clone()))
         }
-        (Some(ClangVerdict::Accepted), VerifyVerdict::Indeterminate { cause }) => {
+        (Some(ClangVerdict::Accepted), Some(VerifyVerdict::Indeterminate { cause })) => {
             (UnitOutcome::Indeterminate, Some(cause.clone()))
         }
     }
@@ -491,6 +496,8 @@ pub fn run(repo: &Path, args: &[String], env: &Env, out: &mut dyn Write) -> Resu
                 ("totals", totals_json(&OutcomeTotals::default())),
                 ("top_causes", Value::Array(Vec::new())),
                 ("peak_rss", u64_val(0)),
+                ("peak_rss_max", u64_val(0)),
+                ("peak_rss_sum", u64_val(0)),
                 ("wall_ns", u64_val(elapsed_ns(total_start))),
             ];
             write_history(
@@ -748,7 +755,7 @@ fn execute_run(
     // ----- Step 2a: clang judge (D1 `oracles::clang_command` + identity) -----
     let clang_start = Instant::now();
     let mut clang_verdicts = BTreeMap::new();
-    let mut clang_peak_rss = 0;
+    let mut clang_rss = RssPeaks::default();
     if !edited_units.is_empty() && summary.overlay_id.is_some() {
         let cc_raw = corpus::find_tool(&c.c_compiler, env.path.as_deref())?;
         let cxx_raw = corpus::find_tool(&c.cxx_compiler, env.path.as_deref())?;
@@ -787,7 +794,7 @@ fn execute_run(
         );
         let verdicts = run_clang_judge(&jobs_list, &vfs_path, &clang_tmp, &pool, max_jobs);
         let _ = fs::remove_dir_all(&clang_tmp);
-        (clang_verdicts, clang_peak_rss) = verdicts?;
+        (clang_verdicts, clang_rss) = verdicts?;
         say(out, &format!("step clang: done ({} unit(s))", clang_verdicts.len()));
     }
     let clang_wall_ns = elapsed_ns(clang_start);
@@ -795,7 +802,7 @@ fn execute_run(
     // ----- Step 2b: verify judge (`slip verify` on pre-image vs overlay) -----
     let verify_start = Instant::now();
     let mut verify_verdicts: BTreeMap<String, VerifyVerdict> = BTreeMap::new();
-    let mut verify_peak_rss = 0;
+    let mut verify_rss = RssPeaks::default();
     if !edited_units.is_empty()
         && let Some(ov_hex) = &summary.overlay_id
     {
@@ -828,12 +835,12 @@ fn execute_run(
         }
         let mut parse_cmd = Command::new(slip);
         parse_cmd.args(&parse_args);
-        let p_out = run_verify_child(parse_cmd)?;
-        verify_peak_rss = subprocess_peak(&p_out);
+        let p_out = run_verify_child(parse_cmd, "parse", VERIFY_TIMEOUT)?;
         if !matches!(p_out.status.code(), Some(0 | 4)) {
             let stderr = String::from_utf8_lossy(&p_out.stderr);
             return Err(format!("`slip parse` failed ({}): {}", p_out.status, stderr.trim()).into());
         }
+        verify_rss = subprocess_peaks(&p_out)?;
         let parse_stdout = String::from_utf8_lossy(&p_out.stdout);
         let verify_plan = slip_run::line(&parse_stdout, "plan")
             .map_or_else(|| summary.plan_id.clone(), str::to_owned);
@@ -876,10 +883,18 @@ fn execute_run(
         }
         let mut verify_cmd = Command::new(slip);
         verify_cmd.args(&v_args).env("SLIP_HARNESS", "1");
-        let v_out = run_verify_child(verify_cmd)?;
-        verify_peak_rss = verify_peak_rss.max(subprocess_peak(&v_out));
+        let v_out = run_verify_child(verify_cmd, "verify", VERIFY_TIMEOUT)?;
+        if !matches!(v_out.status.code(), Some(0 | 1 | 4)) {
+            let stderr = String::from_utf8_lossy(&v_out.stderr);
+            return Err(
+                format!("`slip verify` failed ({}): {}", v_out.status, stderr.trim()).into()
+            );
+        }
+        verify_rss = verify_rss.across(subprocess_peaks(&v_out)?);
 
-        let report = fs::read(&verify_report_path).ok().and_then(|bytes| json::parse(&bytes).ok());
+        let report_bytes = fs::read(&verify_report_path)
+            .map_err(|error| format!("cannot read slip verify report: {error}"))?;
+        let report = json::parse(&report_bytes).ok();
         if let Some(report) = report.as_ref()
             && verify_status(report) == v_out.status.code()
             && let Some(verdicts) = parse_verify_verdicts(report, &edited_units)
@@ -896,8 +911,9 @@ fn execute_run(
     for u in &summary.units {
         let ev = UnitEvidence {
             edited: u.edited,
+            final_map_failed: u.final_map_failed,
             round0_status: &u.round0_status,
-            refusal_reasons: &u.refusal_reasons,
+            refusal_reasons: if u.edited { &u.final_refusal_reasons } else { &u.refusal_reasons },
             clang: clang_verdicts.get(&u.observer),
             verify: verify_verdicts.get(&u.observer),
         };
@@ -947,12 +963,13 @@ fn execute_run(
 
     // ----- Step 4: write last-run JSON & append history JSONL ----------------
     let total_wall_ns = elapsed_ns(total_start);
-    let peak_rss = summary
-        .survey_peak_rss
-        .max(summary.plan_peak_rss)
-        .max(summary.apply_peak_rss)
-        .max(clang_peak_rss)
-        .max(verify_peak_rss);
+    let rss = summary
+        .survey
+        .rss
+        .across(summary.plan.rss)
+        .across(summary.coordinator.rss)
+        .across(clang_rss)
+        .across(verify_rss);
 
     let causes = collect_causes(&unit_results);
     let top_causes = build_top_causes(&causes, TOP_CAUSES_LIMIT);
@@ -979,15 +996,18 @@ fn execute_run(
         (
             "phases",
             obj(vec![
-                ("survey", phase_json(summary.survey_wall_ns, summary.survey_peak_rss)),
-                ("plan", phase_json(summary.plan_wall_ns, summary.plan_peak_rss)),
-                ("apply", phase_json(summary.apply_wall_ns, summary.apply_peak_rss)),
-                ("clang", phase_json(clang_wall_ns, clang_peak_rss)),
-                ("verify", phase_json(verify_wall_ns, verify_peak_rss)),
+                ("survey", phase_json(summary.survey.wall_ns, summary.survey.rss)),
+                ("plan", phase_json(summary.plan.wall_ns, summary.plan.rss)),
+                ("apply", phase_json(summary.apply.wall_ns, summary.apply.rss)),
+                ("coordinator", phase_json(summary.coordinator.wall_ns, summary.coordinator.rss)),
+                ("clang", phase_json(clang_wall_ns, clang_rss)),
+                ("verify", phase_json(verify_wall_ns, verify_rss)),
             ]),
         ),
         ("wall_ns", u64_val(total_wall_ns)),
-        ("peak_rss", u64_val(peak_rss)),
+        ("peak_rss", u64_val(rss.max)),
+        ("peak_rss_max", u64_val(rss.max)),
+        ("peak_rss_sum", u64_val(rss.sum)),
         (
             "units",
             Value::Array(
@@ -998,6 +1018,21 @@ fn execute_run(
                         obj(vec![
                             ("observer", Value::Str(u.observer.clone())),
                             ("round_evidence", relative_json(&evidence.round_evidence, &prefixes)),
+                            ("final_map_failed", Value::Bool(evidence.final_map_failed)),
+                            (
+                                "final_refusal_reasons",
+                                relative_json(
+                                    &Value::Array(
+                                        evidence
+                                            .final_refusal_reasons
+                                            .iter()
+                                            .cloned()
+                                            .map(Value::Str)
+                                            .collect(),
+                                    ),
+                                    &prefixes,
+                                ),
+                            ),
                             (
                                 "survey_digest_indeterminate",
                                 evidence.survey_digest_indeterminate.clone(),
@@ -1033,7 +1068,9 @@ fn execute_run(
         ("totals", totals_json(&totals)),
         ("top_causes", top_causes_json(&top_causes)),
         ("wall_ns", u64_val(total_wall_ns)),
-        ("peak_rss", u64_val(peak_rss)),
+        ("peak_rss", u64_val(rss.max)),
+        ("peak_rss_max", u64_val(rss.max)),
+        ("peak_rss_sum", u64_val(rss.sum)),
     ];
 
     if fold_failed {
@@ -1131,7 +1168,53 @@ fn verify_judge_clang_identity(
     Ok(())
 }
 
-fn run_one_clang(job: &ClangJob, vfs: &Path, tmp: &Path) -> Result<(ClangVerdict, u64), String> {
+#[derive(Default)]
+struct ConcurrentRss {
+    pids: BTreeSet<u32>,
+    last: Option<Instant>,
+    peak_sum: u64,
+}
+
+struct ClangSample<'a> {
+    concurrent: &'a Mutex<ConcurrentRss>,
+    pid: Option<u32>,
+}
+
+impl ClangSample<'_> {
+    fn sample(&mut self, pid: u32) -> Sample {
+        let observed = ProcSampler.sample(pid);
+        let mut concurrent = self.concurrent.lock().unwrap_or_else(PoisonError::into_inner);
+        let new = self.pid.replace(pid).is_none();
+        if new {
+            concurrent.pids.insert(pid);
+        }
+        let now = Instant::now();
+        if new || concurrent.last.is_none_or(|last| now - last >= Duration::from_millis(10)) {
+            let sum = concurrent.pids.iter().fold(0_u64, |sum, &other| {
+                let rss = if other == pid { observed.rss } else { ProcSampler.sample(other).rss };
+                sum.saturating_add(rss)
+            });
+            concurrent.last = Some(now);
+            concurrent.peak_sum = concurrent.peak_sum.max(sum);
+        }
+        observed
+    }
+}
+
+impl Drop for ClangSample<'_> {
+    fn drop(&mut self) {
+        if let Some(pid) = self.pid {
+            self.concurrent.lock().unwrap_or_else(PoisonError::into_inner).pids.remove(&pid);
+        }
+    }
+}
+
+fn run_one_clang(
+    job: &ClangJob,
+    vfs: &Path,
+    tmp: &Path,
+    concurrent: &Mutex<ConcurrentRss>,
+) -> Result<(ClangVerdict, u64), String> {
     let mut args: Vec<OsString> =
         job.command.argv.iter().skip(1).map(|a| OsStr::from_bytes(a).to_owned()).collect();
     args.push(OsString::from("-ivfsoverlay"));
@@ -1141,7 +1224,8 @@ fn run_one_clang(job: &ClangJob, vfs: &Path, tmp: &Path) -> Result<(ClangVerdict
     // `--no-default-config` first, `-fsyntax-only`, `-fno-crash-diagnostics`,
     // absolute compiler path.
     let cmd = crate::transform::oracles::clang_command(&job.compiler, &args, dir, tmp, None);
-    match run_measured(cmd, Some(CLANG_TIMEOUT)) {
+    let mut sample = ClangSample { concurrent, pid: None };
+    match run_sampled(cmd, Some(CLANG_TIMEOUT), |pid| sample.sample(pid)) {
         Ok(f) => {
             let err = String::from_utf8_lossy(&f.stderr);
             if rename::has_crash_text(&err) {
@@ -1190,21 +1274,22 @@ fn run_clang_judge(
     tmp: &Path,
     pool: &Pool,
     max_jobs: usize,
-) -> Result<(BTreeMap<String, ClangVerdict>, u64), String> {
+) -> Result<(BTreeMap<String, ClangVerdict>, RssPeaks), String> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let (tx, rx) = std::sync::mpsc::channel();
     let mut out_map: BTreeMap<String, ClangVerdict> = BTreeMap::new();
     let mut first_err: Option<String> = None;
     let mut peak_rss = 0;
+    let concurrent = Mutex::new(ConcurrentRss::default());
     std::thread::scope(|s| {
         for _ in 0..max_jobs.min(jobs_list.len()) {
-            let (tx, next) = (tx.clone(), &next);
+            let (tx, next, concurrent) = (tx.clone(), &next, &concurrent);
             s.spawn(move || {
                 loop {
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some(job) = jobs_list.get(i) else { break };
                     let token = pool.acquire();
-                    let r = run_one_clang(job, vfs, tmp);
+                    let r = run_one_clang(job, vfs, tmp, concurrent);
                     drop(token);
                     if tx.send((job.observer.clone(), r)).is_err() {
                         break;
@@ -1230,7 +1315,8 @@ fn run_clang_judge(
     if let Some(e) = first_err {
         return Err(e);
     }
-    Ok((out_map, peak_rss))
+    let concurrent = concurrent.into_inner().unwrap_or_else(PoisonError::into_inner);
+    Ok((out_map, RssPeaks::new(peak_rss, concurrent.peak_sum)))
 }
 
 // ---------------------------------------------------------------------------
@@ -1345,6 +1431,9 @@ pub fn parse_verify_verdicts(
     }
 
     if let Some(agreement) = get_field(report, "agreement") {
+        if !matches!(agreement, Value::Object(_)) {
+            return None;
+        }
         for name in ["stale", "ownership_pending"] {
             if let Some(entries) = get_field(agreement, name) {
                 for entry in members(entries)? {
@@ -1386,9 +1475,32 @@ pub struct SummaryUnit {
     pub main_path: String,
     pub round0_status: String,
     pub edited: bool,
+    pub final_map_failed: bool,
     pub refusal_reasons: Vec<String>,
+    pub final_refusal_reasons: Vec<String>,
     pub round_evidence: Value,
     pub survey_digest_indeterminate: Value,
+}
+
+#[derive(Clone, Copy, Default)]
+struct RssPeaks {
+    max: u64,
+    sum: u64,
+}
+
+impl RssPeaks {
+    fn new(max: u64, sampled_sum: u64) -> Self {
+        Self { max, sum: sampled_sum.max(max) }
+    }
+
+    fn across(self, other: Self) -> Self {
+        Self { max: self.max.max(other.max), sum: self.sum.max(other.sum) }
+    }
+}
+
+struct PhaseMetrics {
+    wall_ns: u64,
+    rss: RssPeaks,
 }
 
 struct MigrateSummary {
@@ -1398,80 +1510,112 @@ struct MigrateSummary {
     overlay_id: Option<String>,
     changed_files: Vec<String>,
     rounds_raw: Value,
-    survey_wall_ns: u64,
-    survey_peak_rss: u64,
-    plan_wall_ns: u64,
-    plan_peak_rss: u64,
-    apply_wall_ns: u64,
-    apply_peak_rss: u64,
+    survey: PhaseMetrics,
+    plan: PhaseMetrics,
+    apply: PhaseMetrics,
+    coordinator: PhaseMetrics,
     units: Vec<SummaryUnit>,
 }
 
-fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
-    let plan_id = get_str(v, "plan").ok_or("summary missing `plan`")?.to_owned();
-    let rounds_run = get_u64(v, "rounds_run").unwrap_or(0);
-    let stop_reason = get_str(v, "stop_reason").unwrap_or("unknown").to_owned();
-    let overlay_id = get_str(v, "overlay").map(str::to_owned);
-    let changed_files = match get_field(v, "changed_files") {
-        Some(Value::Array(arr)) => arr
+fn required<T>(value: Option<T>, field: &str, kind: &str) -> Result<T, String> {
+    value.ok_or_else(|| format!("migration summary requires `{field}` to be {kind}"))
+}
+
+fn summary_array<'a>(v: &'a Value, field: &str) -> Result<&'a [Value], String> {
+    required(get_field(v, field).and_then(members), field, "an array")
+}
+
+fn summary_strings(v: &Value, field: &str) -> Result<Vec<String>, String> {
+    let items = summary_array(v, field)?
+        .iter()
+        .map(|item| item.as_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>();
+    required(items, field, "an array of strings")
+}
+
+fn summary_string<'a>(v: &'a Value, field: &str) -> Result<&'a str, String> {
+    required(get_str(v, field), field, "a string")
+}
+
+fn summary_bool(v: &Value, field: &str) -> Result<bool, String> {
+    match get_field(v, field) {
+        Some(Value::Bool(value)) => Ok(*value),
+        _ => required(None, field, "a boolean"),
+    }
+}
+
+fn summary_number(v: &Value, field: &str) -> Result<u64, String> {
+    required(get_u64(v, field), field, "a non-negative integer")
+}
+
+fn summary_records(v: &Value, field: &str) -> Result<Value, String> {
+    let array = summary_array(v, field)?;
+    required(
+        array
             .iter()
-            .filter_map(|x| match x {
-                Value::Str(s) => Some(s.clone()),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
+            .all(|item| matches!(item, Value::Object(_)))
+            .then(|| Value::Array(array.to_vec())),
+        field,
+        "an array of objects",
+    )
+}
+
+fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
+    for field in ["tool_slip", "tool_kiln", "from", "to"] {
+        summary_string(v, field)?;
+    }
+    summary_number(v, "max_rounds")?;
+    let plan_id = summary_string(v, "plan")?.to_owned();
+    let rounds_run = summary_number(v, "rounds_run")?;
+    let stop_reason = summary_string(v, "stop_reason")?.to_owned();
+    let overlay_id = match get_field(v, "overlay") {
+        Some(Value::Null) => None,
+        Some(Value::Str(id)) => Some(id.clone()),
+        _ => return required(None, "overlay", "a string or null"),
     };
-    let rounds_raw = get_field(v, "rounds").cloned().unwrap_or_else(|| Value::Array(Vec::new()));
-    let phases = get_field(v, "phases");
-    let phase_pair = |name: &str| -> (u64, u64) {
-        let p = phases.and_then(|ph| get_field(ph, name));
-        (
-            p.and_then(|x| get_u64(x, "wall_ns")).unwrap_or(0),
-            p.and_then(|x| get_u64(x, "peak_rss")).unwrap_or(0),
-        )
+    let changed_files = summary_strings(v, "changed_files")?;
+    let rounds_raw = summary_records(v, "rounds")?;
+    if members(&rounds_raw).is_none_or(|rounds| rounds.len() as u64 != rounds_run) {
+        return Err("migration summary `rounds_run` does not match `rounds`".to_owned());
+    }
+    let phases = required(
+        get_field(v, "phases").filter(|value| matches!(value, Value::Object(_))),
+        "phases",
+        "an object",
+    )?;
+    let phase = |name: &str| -> Result<PhaseMetrics, String> {
+        let p = required(get_field(phases, name), name, "a phase record")?;
+        Ok(PhaseMetrics {
+            wall_ns: summary_number(p, "wall_ns")?,
+            rss: RssPeaks {
+                max: summary_number(p, "peak_rss_max")?,
+                sum: summary_number(p, "peak_rss_sum")?,
+            },
+        })
     };
-    let (survey_wall_ns, survey_peak_rss) = phase_pair("survey");
-    let (plan_wall_ns, plan_peak_rss) = phase_pair("plan");
-    let (apply_wall_ns, apply_peak_rss) = phase_pair("apply");
 
     let mut units = Vec::new();
-    if let Some(Value::Array(arr)) = get_field(v, "units") {
-        for u in arr {
-            let observer = get_str(u, "observer").ok_or("unit missing `observer`")?.to_owned();
-            let main_path = get_str(u, "main_path").ok_or("unit missing `main_path`")?.to_owned();
-            let round0_status = get_str(u, "round0_status").unwrap_or("failed").to_owned();
-            let edited = matches!(get_field(u, "edited"), Some(Value::Bool(true)));
-            let str_vec = |field: &str| -> Vec<String> {
-                match get_field(u, field) {
-                    Some(Value::Array(xs)) => xs
-                        .iter()
-                        .filter_map(|x| match x {
-                            Value::Str(s) => Some(s.clone()),
-                            _ => None,
-                        })
-                        .collect(),
-                    _ => Vec::new(),
-                }
-            };
-            units.push(SummaryUnit {
-                observer,
-                main_path,
-                round0_status,
-                edited,
-                refusal_reasons: if edited && get_field(u, "final_refusal_reasons").is_some() {
-                    str_vec("final_refusal_reasons")
-                } else {
-                    str_vec("refusal_reasons")
-                },
-                round_evidence: get_field(u, "round_evidence")
-                    .cloned()
-                    .unwrap_or(Value::Array(Vec::new())),
-                survey_digest_indeterminate: get_field(u, "survey_digest_indeterminate")
-                    .cloned()
-                    .unwrap_or(Value::Object(Vec::new())),
-            });
-        }
+    for unit in summary_array(v, "units")? {
+        let digest_counts = required(
+            get_field(unit, "survey_digest_indeterminate").filter(|counts| {
+                matches!(counts, Value::Object(fields) if fields.iter().all(|(_, count)| {
+                    matches!(count, Value::Int(n) if u64::try_from(*n).is_ok())
+                }))
+            }),
+            "survey_digest_indeterminate",
+            "an object of non-negative counts",
+        )?;
+        units.push(SummaryUnit {
+            observer: summary_string(unit, "observer")?.to_owned(),
+            main_path: summary_string(unit, "main_path")?.to_owned(),
+            round0_status: summary_string(unit, "round0_status")?.to_owned(),
+            edited: summary_bool(unit, "edited")?,
+            final_map_failed: summary_bool(unit, "final_map_failed")?,
+            refusal_reasons: summary_strings(unit, "refusal_reasons")?,
+            final_refusal_reasons: summary_strings(unit, "final_refusal_reasons")?,
+            round_evidence: summary_records(unit, "round_evidence")?,
+            survey_digest_indeterminate: digest_counts.clone(),
+        });
     }
     Ok(MigrateSummary {
         plan_id,
@@ -1480,12 +1624,10 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
         overlay_id,
         changed_files,
         rounds_raw,
-        survey_wall_ns,
-        survey_peak_rss,
-        plan_wall_ns,
-        plan_peak_rss,
-        apply_wall_ns,
-        apply_peak_rss,
+        survey: phase("survey")?,
+        plan: phase("plan")?,
+        apply: phase("apply")?,
+        coordinator: phase("coordinator")?,
         units,
     })
 }
@@ -1614,8 +1756,12 @@ fn top_causes_json(top: &[(String, String, u64)]) -> Value {
     )
 }
 
-fn phase_json(wall_ns: u64, peak_rss: u64) -> Value {
-    obj(vec![("wall_ns", u64_val(wall_ns)), ("peak_rss", u64_val(peak_rss))])
+fn phase_json(wall_ns: u64, rss: RssPeaks) -> Value {
+    obj(vec![
+        ("wall_ns", u64_val(wall_ns)),
+        ("peak_rss_max", u64_val(rss.max)),
+        ("peak_rss_sum", u64_val(rss.sum)),
+    ])
 }
 
 fn get_field<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
@@ -1722,15 +1868,28 @@ fn elapsed_ns(start: Instant) -> u64 {
     u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
-fn run_verify_child(cmd: Command) -> Result<Finished, String> {
-    run_measured(cmd, None).map_err(|error| format!("could not run verify phase child: {error:?}"))
+/// Bounds a subprocess of the verify phase, including its captured output.
+pub fn run_verify_child(cmd: Command, phase: &str, timeout: Duration) -> Result<Finished, String> {
+    match run_measured(cmd, Some(timeout)) {
+        Ok(finished) => Ok(finished),
+        Err(Bounded::TimedOut { .. }) => Err(format!("slip {phase} timed out after {timeout:?}")),
+        Err(Bounded::Spawn(error)) => Err(format!("cannot run slip {phase}: {error}")),
+    }
 }
 
-fn subprocess_peak(child: &Finished) -> u64 {
-    let output = String::from_utf8_lossy(&child.stdout);
-    let worker_peak = slip_run::line(&output, "peak_rss")
-        .and_then(|field| field.split_ascii_whitespace().next()?.parse::<u64>().ok());
-    child.peak_rss.max(worker_peak.unwrap_or(0))
+fn subprocess_peaks(child: &Finished) -> Result<RssPeaks, String> {
+    let run_path =
+        child.stdout.split(|&byte| byte == b'\n').find_map(|line| line.strip_prefix(b"run "));
+    let Some(run_path) = run_path else {
+        return Ok(RssPeaks::new(child.peak_rss, child.peak_rss));
+    };
+    let path = Path::new(OsStr::from_bytes(run_path));
+    let bytes =
+        fs::read(path).map_err(|error| format!("cannot read verify phase run record: {error}"))?;
+    let run = RunRecord::from_bytes(&bytes)
+        .map_err(|error| format!("invalid verify phase run record: {error}"))?;
+    let worker_max = run.jobs.iter().map(|job| job.peak_rss).max().unwrap_or(0);
+    Ok(RssPeaks::new(child.peak_rss.max(worker_max), run.run.peak_rss_sum))
 }
 
 fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {

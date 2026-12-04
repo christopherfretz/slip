@@ -22,6 +22,7 @@ use slip_model::edits::{PinSite, Place, Reason};
 use slip_model::hash::content_digest;
 use slip_model::migrate::{
     BlockDisposition, BlockRefusal, BlockRefusalKind, FileBasisPart, MigrateRule, Policy,
+    consult_stay_key,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Phase};
@@ -807,9 +808,14 @@ fn plan_observer_full(
     let tree = Tree::new(&common::work_root(), tag, &pairs).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
     let abs_a = format!("{root_str}/a.cpp").into_bytes();
+    let tag_requires_harness = tag == "same-product-plan";
     let ownership = Ownership {
         owned: vec![root_str.as_bytes().to_vec()],
-        readonly: Vec::new(),
+        readonly: if tag_requires_harness {
+            vec![format!("{root_str}/dep").into_bytes()]
+        } else {
+            Vec::new()
+        },
         rebuilt: Vec::new(),
     };
     let parse = |phase_round: u64| {
@@ -871,7 +877,6 @@ fn plan_observer_full(
     }
 
     let req_id = content_digest(tag.as_bytes());
-    let tag_requires_harness = tag == "same-product-plan";
     let r_p = r_plan.clone();
     let (_, plan) = std::thread::Builder::new()
         .stack_size(slip_digest::STACK_SIZE)
@@ -888,6 +893,33 @@ fn plan_observer_full(
                         slip_refactor::relocate::harness::plan_unit_for_harness(
                             unit, &r_p, &ownership, req_id, &basis, &parts, &sp,
                         )?;
+                    // The owned macro spells a reference from the read-only
+                    // holder to a mover. The survey checks both units for stays.
+                    assert!(
+                        survey.body_sites.iter().any(|site| !site.pins.is_empty()),
+                        "expected the owned macro body to pin a mover: {:?}",
+                        survey.body_sites
+                    );
+                    let ast = unit.ast();
+                    let holder = ast
+                        .decls
+                        .ids()
+                        .find(|&d| slip_digest::display_name(ast, d) == "legacy::keep()")
+                        .expect("the read-only macro holder");
+                    let input = slip_digest::Input {
+                        ast,
+                        sm: unit.sm(),
+                        subject_path: &sp,
+                        inclusions: unit.inclusions(),
+                    };
+                    let holder_id = slip_digest::query::Keys::new(&input).unit_id(holder).unwrap();
+                    assert!(
+                        product
+                            .consulted
+                            .keys
+                            .binary_search(&consult_stay_key(&holder_id))
+                            .is_err()
+                    );
                     assert_eq!(harness.edits, product.edits);
                     assert_eq!(harness.pins, product.pins);
                     assert_eq!(harness.consulted, product.consulted);
@@ -915,11 +947,25 @@ fn migration_harness_uses_the_product_plan() {
             .env("SLIP_HARNESS", "1")
             .output()
             .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stdout}\n{stderr}");
+        assert!(
+            stdout.lines().any(|line| line.starts_with("test result: ok. 1 passed;")),
+            "{stdout}\n{stderr}"
+        );
         return;
     }
-    let text = "namespace legacy { int f() { return 1; } }\nint use() { return legacy::f(); }";
-    plan_patched("same-product-plan", text, |_| {}).unwrap();
+    let files = [
+        ("dep/keep.h", "namespace legacy { inline int keep() { return CALLG(); } }"),
+        (
+            "a.cpp",
+            "namespace legacy { namespace a { inline int g() { return 1; } } }\n\
+             #define CALLG() a::g()\n#include \"dep/keep.h\"\n\
+             int use() { return legacy::a::g(); }",
+        ),
+    ];
+    plan_observer("same-product-plan", &files, "a.cpp", |_| {}).unwrap();
 }
 
 /// §6.6, MF-1. The reduced set supplies the pin loop with its refusal and

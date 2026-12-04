@@ -17,15 +17,16 @@
 //! - `--max-rounds 1` stops after round 1 with `stop_reason == "max_rounds"`.
 
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use slip_exec::store::{Access, Object, Store};
-use slip_model::Digest;
 use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
 use slip_model::overlay::Overlay;
+use slip_model::{Digest, Phase, RunRecord};
 
 fn test_root(name: &str) -> PathBuf {
     let base = std::env::var_os("SLIP_TEST_ROOT").map_or_else(std::env::temp_dir, PathBuf::from);
@@ -560,7 +561,13 @@ fn strs(v: &Value, key: &str) -> Vec<String> {
     }
 }
 
-fn run_migrate(root: &Path, src: &Path, files: &[&str], policy: Option<&str>) -> Value {
+fn run_migrate(
+    root: &Path,
+    src: &Path,
+    files: &[&str],
+    policy: Option<&str>,
+    max_rounds: Option<u64>,
+) -> Value {
     let cdb = write_cdb(src, &find_clangxx(), files);
     let summary = root.join("summary.json");
     let mut args: Vec<OsString> = ["migrate", "run", "--db"].iter().map(OsString::from).collect();
@@ -584,6 +591,10 @@ fn run_migrate(root: &Path, src: &Path, files: &[&str], policy: Option<&str>) ->
         fs::write(&pf, p).unwrap();
         args.push("--policy".into());
         args.push(pf.into());
+    }
+    if let Some(max_rounds) = max_rounds {
+        args.push("--max-rounds".into());
+        args.push(max_rounds.to_string().into());
     }
     let out = Command::new(env!("CARGO_BIN_EXE_slip"))
         .args(&args)
@@ -627,8 +638,8 @@ fn failed_round_map_keeps_a_refusal_and_cannot_be_refusal_free() {
         "namespace legacy {\nnamespace w {\n#include \"sub.h\"\n}\n}\nint ub() { return legacy::w::sub::f(); }\n",
     )
     .unwrap();
-    let summary = run_migrate(&root, &src, &["a.cpp", "b.cpp"], Some("stay legacy::sub::s()\n"));
-    eprintln!("{}", json::write_pretty(&summary).unwrap());
+    let policy = Some("stay legacy::sub::s()\n");
+    let summary = run_migrate(&root, &src, &["a.cpp", "b.cpp"], policy, None);
     let rounds = get_field(&summary, "rounds").unwrap();
     let Value::Array(rs) = rounds else { panic!() };
     let unparsed_any =
@@ -649,6 +660,23 @@ fn failed_round_map_keeps_a_refusal_and_cannot_be_refusal_free() {
             .filter_map(|round| get_str(round, "map_failure"))
             .any(|message| message.contains("include_split"))
     );
+    assert_eq!(get_field(b, "final_map_failed"), Some(&Value::Bool(true)));
+
+    // The first round's pin resolves a.cpp's refusal in the second round.
+    // b.cpp's map still fails, so its final failure is retained.
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(2));
+    let a = unit(&summary, "/a.cpp");
+    assert_eq!(strs(a, "refusal_reasons"), ["stay_not_honoured"]);
+    assert_eq!(get_field(a, "final_refusal_reasons"), Some(&Value::Array(vec![])));
+    assert_eq!(get_field(a, "final_map_failed"), Some(&Value::Bool(false)));
+
+    let capped = run_migrate(&root, &src, &["a.cpp", "b.cpp"], policy, Some(1));
+    assert_eq!(get_u64(&capped, "rounds_run"), Some(1));
+    let b = unit(&capped, "/b.cpp");
+    assert_eq!(get_field(b, "final_map_failed"), Some(&Value::Bool(true)));
+    assert!(strs(b, "final_refusal_reasons").iter().any(|reason| reason == "unplanned_refusal"));
+    let a = unit(&capped, "/a.cpp");
+    assert_eq!(strs(a, "final_refusal_reasons"), ["stay_not_honoured"]);
 }
 
 #[test]
@@ -663,10 +691,68 @@ fn an_observer_edited_only_through_a_header_is_still_edited() {
     .unwrap();
     fs::write(src.join("d.cpp"), "#include \"h.h\"\nint g() { return 0; }\n").unwrap();
     fs::write(src.join("e.cpp"), "#include \"h.h\"\nint e() { return legacy::f(); }\n").unwrap();
-    let summary = run_migrate(&root, &src, &["d.cpp", "e.cpp"], None);
-    eprintln!("{}", json::write_pretty(&summary).unwrap());
+    let summary = run_migrate(&root, &src, &["d.cpp", "e.cpp"], None, None);
     let d = unit(&summary, "/d.cpp");
     assert_eq!(get_field(d, "edited"), Some(&Value::Bool(true)), "header-only edit not seen");
+    assert_eq!(get_field(d, "final_map_failed"), Some(&Value::Bool(false)));
+}
+
+#[test]
+fn migration_phase_peaks_match_worker_runs() {
+    let root = test_root("phase-peaks");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    let mut source = String::from(
+        "namespace acme { int existing; }\ninline namespace legacy { int local() { return 1; } }\n",
+    );
+    // Give even a cold worker enough AST work to span the pool's RSS sample interval.
+    for i in 0..2_000 {
+        writeln!(source, "struct Padding{i} {{ int value; }};").unwrap();
+    }
+    fs::write(src.join("a.cpp"), source).unwrap();
+    let cold = run_migrate(&root, &src, &["a.cpp"], None, None);
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let plan = Digest::from_hex(get_str(&cold, "plan").unwrap()).unwrap();
+    let run_of = |round| {
+        RunRecord::from_bytes(
+            &store.latest_run_of_round(&plan, Phase::Map, round).unwrap().unwrap(),
+        )
+        .unwrap()
+    };
+    let run_peaks = |run: &RunRecord| {
+        (run.jobs.iter().map(|job| job.peak_rss).max().unwrap(), run.run.peak_rss_sum)
+    };
+    let json_peaks = |value: &Value| {
+        (get_u64(value, "peak_rss_max").unwrap(), get_u64(value, "peak_rss_sum").unwrap())
+    };
+    let round0 = run_of(0);
+    let survey = run_peaks(&round0);
+    assert!(survey.0 > 0 && survey.1 > 0, "cold survey worker peaks: {survey:?}");
+    let phases = get_field(&cold, "phases").unwrap();
+    assert_eq!(json_peaks(get_field(phases, "survey").unwrap()), survey);
+    let Some(Value::Array(rounds)) = get_field(&cold, "rounds") else { panic!("missing rounds") };
+    assert_eq!(rounds.len(), 2, "the inline mismatch pins a mover in round one");
+    let mut plan_peaks = (0, 0);
+    for round in rounds {
+        let expected = run_peaks(&run_of(get_u64(round, "round").unwrap()));
+        assert_eq!(json_peaks(round), expected);
+        plan_peaks = (plan_peaks.0.max(expected.0), plan_peaks.1.max(expected.1));
+    }
+    assert!(plan_peaks.0 > 0 && plan_peaks.1 > 0, "plan worker peaks: {plan_peaks:?}");
+    assert_eq!(json_peaks(get_field(phases, "plan").unwrap()), plan_peaks);
+    assert_eq!(json_peaks(get_field(phases, "apply").unwrap()), (0, 0));
+    let coordinator = get_field(phases, "coordinator").unwrap();
+    let coordinator_peak = json_peaks(coordinator);
+    assert!(coordinator_peak.0 > 0);
+    assert_eq!(coordinator_peak.0, coordinator_peak.1);
+    for phase in ["survey", "plan", "apply", "coordinator"] {
+        assert!(get_u64(get_field(phases, phase).unwrap(), "wall_ns").unwrap() > 0);
+    }
+
+    let warm = run_migrate(&root, &src, &["a.cpp"], None, None);
+    let warm_survey = get_field(get_field(&warm, "phases").unwrap(), "survey").unwrap();
+    assert_eq!(json_peaks(warm_survey), (0, 0));
+    assert_eq!(run_of(0).run.started_unix_ns, round0.run.started_unix_ns);
 }
 
 /// §6.6, selection. OWN-G2 is an input error; an ordinary fold error
