@@ -662,6 +662,25 @@ impl slip_model::migrate::BasisPartLoader for StoreBasisLoader<'_> {
     }
 }
 
+fn encode_side(side: slip_refactor::relocate::requalify::Side) -> u8 {
+    use slip_refactor::relocate::requalify::Side;
+    match side {
+        Side::M => 0,
+        Side::S => 1,
+        Side::Out => 2,
+    }
+}
+
+fn decode_side(tag: u8) -> Result<slip_refactor::relocate::requalify::Side, String> {
+    use slip_refactor::relocate::requalify::Side;
+    match tag {
+        0 => Ok(Side::M),
+        1 => Ok(Side::S),
+        2 => Ok(Side::Out),
+        _ => Err(format!("invalid requalify side tag {tag}")),
+    }
+}
+
 /// Encodes requalify [`SiteProposal`]s for cross-observer [`ContestTally`]
 /// aggregation in the harness coordinator.
 pub(crate) fn encode_site_proposals(
@@ -674,7 +693,23 @@ pub(crate) fn encode_site_proposals(
             .uv(u64::from(s.lo))
             .uv(u64::from(s.hi))
             .str(&s.proposal)
-            .u8(u8::from(s.found_breaks_h));
+            .u8(u8::from(s.found_breaks_h))
+            .u8(u8::from(s.found_refused))
+            .count(s.found.len());
+        for (key, side) in &s.found {
+            match key {
+                Some(k) => {
+                    e.u8(1).digest(k).u8(encode_side(*side));
+                }
+                None => {
+                    e.u8(0).u8(encode_side(*side));
+                }
+            }
+        }
+        e.count(s.demanded.len());
+        for &side in &s.demanded {
+            e.u8(encode_side(side));
+        }
     }
     e.into_bytes()
 }
@@ -694,12 +729,29 @@ pub(crate) fn decode_site_proposals(
         let hi = u32::try_from(hi_u64).map_err(|_| "site hi exceeds u32".to_owned())?;
         let proposal = d.str().map_err(|e| e.to_string())?.to_owned();
         let found_breaks_h = d.u8().map_err(|e| e.to_string())? != 0;
+        let found_refused = d.u8().map_err(|e| e.to_string())? != 0;
+        let found_len = d.count().map_err(|e| e.to_string())?;
+        let mut found = Vec::with_capacity(found_len);
+        for _ in 0..found_len {
+            let has_key = d.u8().map_err(|e| e.to_string())? != 0;
+            let key = if has_key { Some(d.digest().map_err(|e| e.to_string())?) } else { None };
+            let side = decode_side(d.u8().map_err(|e| e.to_string())?)?;
+            found.push((key, side));
+        }
+        let demanded_len = d.count().map_err(|e| e.to_string())?;
+        let mut demanded = Vec::with_capacity(demanded_len);
+        for _ in 0..demanded_len {
+            demanded.push(decode_side(d.u8().map_err(|e| e.to_string())?)?);
+        }
         out.push(slip_refactor::relocate::requalify::SiteProposal {
             path,
             lo,
             hi,
             proposal,
             found_breaks_h,
+            found,
+            found_refused,
+            demanded,
         });
     }
     Ok(out)

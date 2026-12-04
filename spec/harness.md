@@ -1266,11 +1266,18 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   `--keep` is passed.
 - **Judges on the final image.** For each selected TU whose inputs include a
   file changed in the final overlay:
-  - **(a) `clang`:** runs the TU's compile command with `-fsyntax-only
-    -fno-crash-diagnostics -ivfsoverlay <vfs>`, bounded by the jobserver and
-    `-j`, matching §6.5 check 4: status `0` accepts, status `1` without crash
-    text rejects, and any other exit status, crash text, signal, or timeout
-    fails the command.
+  - **(a) `clang`:** resolves the corpus's `c_compiler` / `cxx_compiler` to
+    absolute paths (`resolve_clang_path`), verifies every distinct judge
+    compiler's canonical path equals Kiln's selected `clang++` from
+    `slip toolchain --json` (`realpath(judge) == realpath(kiln.clangxx)`,
+    Design 257r §2 D3 — refusing wrappers, copies, and other drivers before
+    spawning), and spawns each TU's compile command strictly through
+    `oracles::clang_command` (Design 257r §2 D1: `env_clear()`, `TMPDIR` only,
+    `--no-default-config` first, `-fsyntax-only`, `-fno-crash-diagnostics`,
+    plus `-ivfsoverlay <vfs>`), bounded by the jobserver and `-j`, matching
+    §6.5 check 4: status `0` accepts, status `1` without crash text rejects,
+    and any other exit status, crash text, signal, or timeout fails the
+    command.
   - **(b) `verify`:** parses pre-image round 0 into a separate verify store,
     copies the final `OVLY` and its changed blobs into that store, and runs
     `slip verify --declared <decl> --overlay <id> --report <file>`.

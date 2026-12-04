@@ -615,12 +615,14 @@ fn execute_run(
 
     let edited_units: Vec<&SummaryUnit> = summary.units.iter().filter(|u| u.edited).collect();
 
-    // ----- Step 2a: clang judge (`-fsyntax-only` over VFS overlay) -----------
+    // ----- Step 2a: clang judge (D1 `oracles::clang_command` + identity) -----
     let clang_start = Instant::now();
     let mut clang_verdicts: BTreeMap<String, ClangVerdict> = BTreeMap::new();
     if !edited_units.is_empty() && summary.overlay_id.is_some() {
-        let cc = corpus::find_tool(&c.c_compiler, env.path.as_deref())?;
-        let cxx = corpus::find_tool(&c.cxx_compiler, env.path.as_deref())?;
+        let cc_raw = corpus::find_tool(&c.c_compiler, env.path.as_deref())?;
+        let cxx_raw = corpus::find_tool(&c.cxx_compiler, env.path.as_deref())?;
+        let cc = crate::transform::resolve_clang_path(&cc_raw, repo, env.path.as_deref());
+        let cxx = crate::transform::resolve_clang_path(&cxx_raw, repo, env.path.as_deref());
         let mut jobs_list: Vec<ClangJob> = Vec::with_capacity(edited_units.len());
         for u in &edited_units {
             let obs = obs_by_id
@@ -638,6 +640,7 @@ fn execute_run(
                 command: obs.command.clone(),
             });
         }
+        verify_judge_clang_identity(slip, repo, &jobs_list)?;
         let pool = Pool::from_env();
         let max_jobs = opts.jobs.unwrap_or_else(|| pool.jobs()).max(1);
         let pool = pool.with_jobs(max_jobs);
@@ -973,7 +976,7 @@ fn make_work_dir(
 }
 
 // ---------------------------------------------------------------------------
-// Clang judge (matching §6.5 check 4)
+// Clang judge (D1 `oracles::clang_command` + identity check, matching §6.5 check 4)
 
 struct ClangJob {
     observer: String,
@@ -982,18 +985,39 @@ struct ClangJob {
     command: slip_model::Command,
 }
 
-fn run_one_clang(job: &ClangJob, vfs: &Path, tmp: &Path) -> Result<ClangVerdict, String> {
-    let mut cmd = Command::new(&job.compiler);
-    cmd.args(job.command.argv.iter().skip(1).map(|a| OsStr::from_bytes(a)))
-        .arg("-fsyntax-only")
-        .arg("-fno-crash-diagnostics")
-        .arg("-ivfsoverlay")
-        .arg(vfs)
-        .current_dir(OsStr::from_bytes(&job.command.directory));
-    for e in &job.command.env {
-        cmd.env(OsStr::from_bytes(&e.name), OsStr::from_bytes(&e.value));
+/// Verifies every distinct judge compiler against `slip toolchain --json`
+/// (`realpath(judge) == realpath(kiln.clangxx)`, Design 257r §2 D3).
+fn verify_judge_clang_identity(
+    slip: &Path,
+    repo: &Path,
+    jobs_list: &[ClangJob],
+) -> Result<(), String> {
+    let tc = crate::ci::query_kiln_toolchain(slip, repo)?;
+    let Some(kiln_clangxx) = tc.clangxx.as_deref() else {
+        return Err(
+            "corpus migrate: Kiln's selected toolchain (`slip toolchain --json`) reports no \
+             `clangxx` binary; cannot verify clang judge identity"
+                .to_owned(),
+        );
+    };
+    let compilers: BTreeSet<&Path> = jobs_list.iter().map(|j| j.compiler.as_path()).collect();
+    for compiler in compilers {
+        let desc = compiler.display().to_string();
+        crate::ci::verify_clang_identity(compiler, kiln_clangxx, &desc, "corpus migrate")?;
     }
-    cmd.env("TMPDIR", tmp);
+    Ok(())
+}
+
+fn run_one_clang(job: &ClangJob, vfs: &Path, tmp: &Path) -> Result<ClangVerdict, String> {
+    let mut args: Vec<OsString> =
+        job.command.argv.iter().skip(1).map(|a| OsStr::from_bytes(a).to_owned()).collect();
+    args.push(OsString::from("-ivfsoverlay"));
+    args.push(vfs.as_os_str().to_owned());
+    let dir = Path::new(OsStr::from_bytes(&job.command.directory));
+    // D1 (`spec/harness.md` §6.6, Design 257r §2): `env_clear()`, `TMPDIR` only,
+    // `--no-default-config` first, `-fsyntax-only`, `-fno-crash-diagnostics`,
+    // absolute compiler path.
+    let cmd = crate::transform::oracles::clang_command(&job.compiler, &args, dir, tmp, None);
     match run_bounded(cmd, CLANG_TIMEOUT) {
         Ok(f) => {
             let err = String::from_utf8_lossy(&f.stderr);

@@ -75,9 +75,29 @@ struct MigrateFixture {
     repo: PathBuf,
     corpus_root: PathBuf,
     layout: Layout,
+    stage: PathBuf,
     slip: PathBuf,
+    clangxx: PathBuf,
     clangxx_name: String,
     src_files: Vec<PathBuf>,
+}
+
+fn write_toolchain_json(stage: &Path, clangxx: &Path) {
+    let doc = Value::Object(vec![
+        ("target".to_owned(), Value::Str("aarch64-unknown-linux-gnu".to_owned())),
+        ("kiln_pin".to_owned(), Value::Str("89a60edbe".to_owned())),
+        ("clang_compat".to_owned(), Value::Int(19)),
+        ("llvm_dir".to_owned(), Value::Str("/usr/lib/llvm-19".to_owned())),
+        ("llvm_major".to_owned(), Value::Int(19)),
+        ("clangxx".to_owned(), Value::Str(clangxx.display().to_string())),
+        ("libcxx_include_base".to_owned(), Value::Null),
+        ("libcxx_include_dirs".to_owned(), Value::Array(Vec::new())),
+        ("gcc".to_owned(), Value::Null),
+        ("libstdcxx_include_dirs".to_owned(), Value::Array(Vec::new())),
+        ("resource_dir".to_owned(), Value::Str("/usr/lib/llvm-19/lib/clang/19".to_owned())),
+        ("search".to_owned(), Value::Array(Vec::new())),
+    ]);
+    fs::write(stage.join("toolchain.json"), json::write_pretty(&doc).unwrap()).unwrap();
 }
 
 impl MigrateFixture {
@@ -403,9 +423,10 @@ impl MigrateFixture {
         ]);
         fs::write(stage.join("verify-report.json"), json::write_pretty(&report_doc).unwrap())
             .unwrap();
+        write_toolchain_json(&stage, &clangxx);
 
         // Write stand-in `slip` shell script that checks `SLIP_HARNESS=1` for `migrate run`,
-        // copies staged store & outputs, and serves `parse` & `verify`.
+        // copies staged store & outputs, and serves `parse`, `verify`, and `toolchain --json`.
         let slip_path = root.join("fake-slip");
         let script = format!(
             r#"#!/bin/sh
@@ -414,6 +435,10 @@ STAGE="{stage}"
 cmd="$1"
 shift
 case "$cmd" in
+  toolchain)
+    cat "$STAGE/toolchain.json"
+    exit 0
+    ;;
   migrate)
     sub="$1"
     shift
@@ -496,7 +521,21 @@ esac
             verify_rej_tu,
             unparsed_tu,
         ];
-        Self { _fx: fx, repo, corpus_root, layout, slip: slip_path, clangxx_name, src_files }
+        Self {
+            _fx: fx,
+            repo,
+            corpus_root,
+            layout,
+            stage,
+            slip: slip_path,
+            clangxx,
+            clangxx_name,
+            src_files,
+        }
+    }
+
+    fn set_reported_clangxx(&self, path: &Path) {
+        write_toolchain_json(&self.stage, path);
     }
 
     fn env(&self) -> Env {
@@ -731,6 +770,8 @@ fn corpus_migrate_fails_on_abnormal_clang_exit_or_crash_text() {
     let mut p = fs::metadata(&crashing_cc).unwrap().permissions();
     p.set_mode(0o755);
     fs::set_permissions(&crashing_cc, p).unwrap();
+    // Match reported toolchain identity so the test exercises the clang crash-text gate.
+    fx.set_reported_clangxx(&crashing_cc);
 
     let mut env = fx.env();
     let mut new_path = OsString::from(&fake_bin);
@@ -767,6 +808,203 @@ fn corpus_migrate_fails_on_abnormal_clang_exit_or_crash_text() {
         other @ Failure::Usage(_) => {
             panic!("expected Failure::Error for crashing clang, got {other:?}")
         }
+    }
+}
+
+#[test]
+fn corpus_migrate_clang_judge_identity_refuses_wrapper_or_mismatch() {
+    let fx = MigrateFixture::new(false);
+    // Put a wrapper script first on PATH while `slip toolchain --json` still reports
+    // the host's real clang++. The identity check must refuse the wrapper before
+    // spawning it.
+    let fake_bin = fx.repo.join("wrapper-bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    let marker = fx.repo.join("wrapper-was-invoked");
+    let wrapper = fake_bin.join(&fx.clangxx_name);
+    fs::write(&wrapper, format!("#!/bin/sh\ntouch \"{}\"\nexit 0\n", marker.display())).unwrap();
+    let mut p = fs::metadata(&wrapper).unwrap().permissions();
+    p.set_mode(0o755);
+    fs::set_permissions(&wrapper, p).unwrap();
+
+    let mut env = fx.env();
+    let mut new_path = OsString::from(&fake_bin);
+    new_path.push(":");
+    if let Some(old) = env.path.as_ref() {
+        new_path.push(old);
+    }
+    env.path = Some(new_path);
+
+    let mut out = Vec::new();
+    let err = migrate::run(
+        &fx.repo,
+        &strs(&[
+            "mini",
+            "--from",
+            "legacy",
+            "--to",
+            "acme",
+            "--owned",
+            "src",
+            "--readonly",
+            "src/dep",
+            "--slip",
+            &fx.slip.display().to_string(),
+            "-j",
+            "1",
+        ]),
+        &env,
+        &mut out,
+    )
+    .unwrap_err();
+    match err {
+        Failure::Error(msg) => assert!(
+            msg.contains("is not the clang++ of Kiln's selected LLVM"),
+            "identity mismatch must be named, got: {msg}"
+        ),
+        other @ Failure::Usage(_) => {
+            panic!("expected Failure::Error for mismatched clang oracle, got {other:?}")
+        }
+    }
+    assert!(!marker.exists(), "wrapper compiler must never be spawned once identity check fails");
+}
+
+#[test]
+fn corpus_migrate_clang_judge_uses_d1_env_clear_and_no_default_config() {
+    // (a) Compiled stand-in judge (matching reported toolchain identity) sees ONLY
+    //     `TMPDIR` in its environment and `--no-default-config` as its first argument.
+    {
+        let fx = MigrateFixture::new(false);
+        let fake_bin = fx.repo.join("standin-bin");
+        let dumps = fx.repo.join("standin-dumps");
+        fs::create_dir_all(&fake_bin).unwrap();
+        fs::create_dir_all(&dumps).unwrap();
+        let standin = fake_bin.join(&fx.clangxx_name);
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fake-cargo"), &standin).unwrap();
+        let mut cfg_path = standin.as_os_str().to_os_string();
+        cfg_path.push(".cfg");
+        fs::write(PathBuf::from(cfg_path), format!("dump_env_seq={}|judge\n", dumps.display()))
+            .unwrap();
+        fx.set_reported_clangxx(&standin);
+
+        let mut env = fx.env();
+        let mut new_path = OsString::from(&fake_bin);
+        new_path.push(":");
+        if let Some(old) = env.path.as_ref() {
+            new_path.push(old);
+        }
+        env.path = Some(new_path);
+
+        let mut out = Vec::new();
+        let ok = migrate::run(
+            &fx.repo,
+            &strs(&[
+                "mini",
+                "--from",
+                "legacy",
+                "--to",
+                "acme",
+                "--owned",
+                "src",
+                "--readonly",
+                "src/dep",
+                "--slip",
+                &fx.slip.display().to_string(),
+                "-j",
+                "1",
+            ]),
+            &env,
+            &mut out,
+        )
+        .unwrap();
+        assert!(ok, "stand-in run failed:\n{}", String::from_utf8_lossy(&out));
+
+        let seen_env =
+            xtask::ci::parse_nul_env(&fs::read(dumps.join("judge-0.env")).unwrap()).unwrap();
+        assert_eq!(
+            seen_env.len(),
+            1,
+            "judge clang must see ONLY TMPDIR (D1 env_clear), got: {seen_env:?}"
+        );
+        assert!(
+            seen_env.contains_key(std::ffi::OsStr::new("TMPDIR")),
+            "judge clang env must contain TMPDIR: {seen_env:?}"
+        );
+        let raw_args = fs::read(dumps.join("judge-0.args")).unwrap();
+        let argv: Vec<String> = raw_args
+            .split(|&b| b == 0)
+            .filter(|s| !s.is_empty())
+            .map(|s| String::from_utf8_lossy(s).into_owned())
+            .collect();
+        assert_eq!(
+            argv.first().map(String::as_str),
+            Some("--no-default-config"),
+            "first arg of judge clang must be --no-default-config (D1): {argv:?}"
+        );
+    }
+
+    // (b) End-to-end subprocess with real `clang++` and poisoned caller environment
+    //     (`CPATH`, `CPLUS_INCLUDE_PATH`, `C_INCLUDE_PATH`, `CCC_OVERRIDE_OPTIONS="# +-E"`):
+    //     none of these leak into the clang judge.
+    {
+        let fx = MigrateFixture::new(false);
+        let poison_inc = fx.repo.join("poison-inc");
+        fs::create_dir_all(poison_inc.join("dep")).unwrap();
+        fs::write(poison_inc.join("dep/keep.h"), "#error POISONED_INCLUDE_ENV_LEAKED\n").unwrap();
+
+        // Control: raw clang++ with CCC_OVERRIDE_OPTIONS="# +-E" accepts the broken post-image
+        // (turning syntax/sema checking off).
+        let ctrl = std::process::Command::new(&fx.clangxx)
+            .args(["-std=c++20", "-fsyntax-only", "-ivfsoverlay"])
+            .arg(fx.stage.join("vfs.json"))
+            .arg(fx.layout.src.join("clang_rejected_tu.cpp"))
+            .env("CCC_OVERRIDE_OPTIONS", "# +-E")
+            .output()
+            .unwrap();
+        assert!(
+            ctrl.status.success(),
+            "control: raw clang++ with CCC_OVERRIDE_OPTIONS=\"# +-E\" should exit 0"
+        );
+
+        // Real `xtask corpus migrate` with all four poisoned vars exported MUST still reject
+        // `clang_rejected_tu.cpp` and verify `ok_tu.cpp` cleanly (wrong=0).
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args([
+                "corpus",
+                "migrate",
+                "mini",
+                "--from",
+                "legacy",
+                "--to",
+                "acme",
+                "--owned",
+                "src",
+                "--readonly",
+                "src/dep",
+                "--slip",
+                &fx.slip.display().to_string(),
+                "-j",
+                "1",
+            ])
+            .env("CARGO_MANIFEST_DIR", fx.repo.join("xtask"))
+            .env("SLIP_CORPUS_DIR", &fx.corpus_root)
+            .env("CPATH", &poison_inc)
+            .env("CPLUS_INCLUDE_PATH", &poison_inc)
+            .env("C_INCLUDE_PATH", &poison_inc)
+            .env("CCC_OVERRIDE_OPTIONS", "# +-E")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "corpus migrate with poisoned env failed:\nstdout={}\nstderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let res = json::parse(&fs::read(result_path(&fx.repo, "mini", "legacy", "acme")).unwrap())
+            .unwrap();
+        let totals = get_field(&res, "totals").unwrap();
+        assert_eq!(get_u64(totals, "wrong"), Some(0));
+        assert_eq!(get_u64(totals, "verified"), Some(1));
+        assert_eq!(get_u64(totals, "clang_rejected"), Some(1));
     }
 }
 
