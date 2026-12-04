@@ -87,3 +87,52 @@ fn zz_r3_the_action_writes_only_its_outputs_and_the_linker_line() {
     targets.dedup();
     assert_eq!(targets, ["\"$GITHUB_ENV\"", "\"$GITHUB_OUTPUT\"", "/dev/null"], "{targets:?}");
 }
+
+/// FAILS on e04574564 when `cargo test` runs from a shell that sourced
+/// scripts/env.sh (every local run). `gate_slice` starts `bash
+/// gate-slice.sh` with the test's whole environment, so bash imports the
+/// exported `cargo` function (`BASH_FUNC_cargo%%`), which shadows the
+/// stand-in on PATH: it names a target directory after the fixture
+/// (`$SLIP_BUILD_ROOT/target-<fixture>`) and a folding directory on the
+/// workspace mount (`$SLIP_WORKSPACE_ROOT/.build/folding/target-<fixture>`),
+/// makes both, and only then runs the stand-in. The fixture is removed on
+/// drop; those two are not (337 of each on 2026-12-04). Hermetic form:
+/// `zz_r3_a_callers_shell_function_does_not_replace_the_stand_in`.
+#[test]
+fn zz_r3_gate_slice_leaves_nothing_outside_its_fixture() {
+    let f = Fixture::empty("zz-r3-slice-leak");
+    let name = f.root().file_name().unwrap().to_string_lossy().into_owned();
+    let (code, _) = gate_slice(&f, "lint", &["--step", "lint"], "lint: ok (1.0s)\n", 0);
+    assert_eq!(code, 0);
+    let mut leaked = Vec::new();
+    if let Some(b) = std::env::var_os("SLIP_BUILD_ROOT") {
+        leaked.push(PathBuf::from(b).join(format!("target-{name}")));
+    }
+    if let Some(w) = std::env::var_os("SLIP_WORKSPACE_ROOT") {
+        leaked.push(PathBuf::from(w).join(format!(".build/folding/target-{name}")));
+    }
+    let leaked: Vec<_> = leaked.into_iter().filter(|p| p.exists()).collect();
+    assert!(leaked.is_empty(), "gate_slice left {leaked:?}");
+}
+
+/// FAILS on e04574564, on any host. The same spawn as `gate_slice`, with
+/// one exported shell function in the caller's environment: the script
+/// runs the caller's `cargo`, not the test's stand-in. Fix: the helpers
+/// that start the workflow's scripts clear the environment (`env_clear`,
+/// then PATH and what the script needs), and this becomes their test.
+#[test]
+fn zz_r3_a_callers_shell_function_does_not_replace_the_stand_in() {
+    let f = Fixture::empty("zz-r3-slice-function");
+    executable(&f, "bin/cargo", "#!/bin/sh\nprintf 'lint: ok (1.0s)\\n'\nexit 0\n");
+    let leak = f.path("caller-function-ran");
+    let out = std::process::Command::new("bash")
+        .arg(repo().join(".github/scripts/gate-slice.sh"))
+        .args(["lint", "--step", "lint"])
+        .current_dir(f.root())
+        .env("PATH", path_with(&f.path("bin")))
+        .env("BASH_FUNC_cargo%%", format!("() {{ mkdir -p '{}'; command cargo \"$@\"; }}", leak.display()))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!leak.exists(), "gate-slice.sh ran the caller's `cargo` function");
+}
