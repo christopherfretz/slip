@@ -13,18 +13,28 @@
 #                     failed), and the peak memory: the container cgroup's
 #                     memory.peak (page cache included, so it reaches the
 #                     container's limit on a long job), its oom_kill count
-#                     and /usr/bin/time's largest process;
+#                     and /usr/bin/time's largest process, and the CPU
+#                     seconds (user + system) of the gate and what it waited
+#                     for;
 #   slip-ci-times.json  the test runner's per-binary seconds, when written.
 # The exit status is the gate's. A `ci: note: not in the gate environment`
 # line (a SLIP_* or KILN_* variable the workflow leaked) fails the job.
+# `check` reads every job's record.json (.github/scripts/check-records.py):
+# a job that wrote none, or one without a passing time for each of its
+# steps, fails it. Without /usr/bin/time (not on a runner, where the
+# workflow installs it) the cost fields are null; no verdict reads them.
 set -euo pipefail
 job="$1"
 shift
 out=.build/ci-out
 mkdir -p "$out"
 start="$(date +%s.%N)"
+timer=()
+if [ -x /usr/bin/time ]; then
+  timer=(/usr/bin/time -v -o "$out/time.txt")
+fi
 set +e
-/usr/bin/time -v -o "$out/time.txt" cargo xtask ci "$@" 2>&1 | tee "$out/gate.log"
+"${timer[@]}" cargo xtask ci "$@" 2>&1 | tee "$out/gate.log"
 status="${PIPESTATUS[0]}"
 set -e
 end="$(date +%s.%N)"
@@ -46,10 +56,13 @@ for line in open(f"{out}/gate.log", encoding="utf-8", errors="replace"):
     if m:
         steps[m.group(1)] = None
 max_rss_kb = None
+cpu = {}
 try:
     for line in open(f"{out}/time.txt", encoding="utf-8"):
         if "Maximum resident set size" in line:
             max_rss_kb = int(line.rsplit(":", 1)[1])
+        elif line.strip().startswith(("User time (seconds)", "System time (seconds)")):
+            cpu[line.split("(")[0].strip()] = float(line.rsplit(":", 1)[1])
 except OSError:
     pass
 record = {
@@ -61,6 +74,7 @@ record = {
     "cgroup_memory_peak_bytes": int(peak) if peak.isdigit() else None,
     "cgroup_oom_kills": int(ooms) if ooms.isdigit() else None,
     "max_process_rss_kb": max_rss_kb,
+    "cpu_seconds": round(sum(cpu.values()), 1) if len(cpu) == 2 else None,
 }
 with open(f"{out}/record.json", "w", encoding="utf-8") as f:
     json.dump(record, f, indent=2)

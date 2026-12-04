@@ -2477,7 +2477,10 @@ fn execute_one(
 
     let (status, over) = match cap_kb {
         None => (child.wait(), None),
-        Some(cap_kb) => match child.wait_supervised(&TreeSampler, RSS_SAMPLE_INTERVAL) {
+        Some(cap_kb) => match child.wait_supervised(
+            &TreeSampler { cap: cap_kb.saturating_mul(1024), env: base_env },
+            RSS_SAMPLE_INTERVAL,
+        ) {
             Ok(exit) if exit.killed == Some(Killed::Memory) => (
                 Ok(exit.status),
                 Some(FailureReason::RssCap { rss_kb: exit.peak.rss / 1024, cap_kb }),
@@ -2548,10 +2551,26 @@ fn rss_cap_exempt(executable: &Path) -> bool {
 
 /// A process's resident memory summed with all its descendants' (through
 /// `/proc/<pid>/task/<tid>/children`), so a test binary cannot pass the cap
-/// by doing its work in a child. 0 where `/proc` cannot be read.
-struct TreeSampler;
+/// by doing its work in a child. 0 where `/proc` cannot be read (preflight
+/// fails then, `ci::rss_cap_preflight`).
+///
+/// When the sum is over `cap` (bytes), it sends `SIGKILL` to every process
+/// of the tree it just read before returning the sample, as
+/// `scripts/capped-run.sh` does: the supervisor's own kill that follows
+/// reaches only the binary's process group, and a descendant in a group or
+/// session of its own (`setsid`, `setpgid`; `slip`'s workers) would keep
+/// its memory (WP-275 re-check SF-3). The pids are fresh: the binary is not
+/// reaped yet, and a descendant that left it is killed moments after it was
+/// read. A grandchild re-parented away from the tree (a double fork) is
+/// neither counted nor killed; closing that needs a cgroup per binary
+/// (`spec/harness.md` §2.1, residue).
+struct TreeSampler<'a> {
+    cap: u64,
+    /// The gate environment, for the `kill` it starts.
+    env: &'a [(OsString, OsString)],
+}
 
-impl Sampler for TreeSampler {
+impl Sampler for TreeSampler<'_> {
     fn sample(&self, pid: u32) -> Sample {
         let mut total = Sample::default();
         let mut seen = BTreeSet::new();
@@ -2570,7 +2589,27 @@ impl Sampler for TreeSampler {
                 }
             }
         }
+        if total.rss > self.cap {
+            kill_all(&seen, self.env);
+        }
         total
+    }
+}
+
+/// `SIGKILL` to each of `pids`, through the `kill` executable (as
+/// `slip_exec`'s group kill), else the shell's builtin.
+fn kill_all(pids: &BTreeSet<u32>, env: &[(OsString, OsString)]) {
+    if pids.is_empty() {
+        return;
+    }
+    let list: Vec<String> = pids.iter().map(u32::to_string).collect();
+    let quiet = |c: &mut Command| {
+        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status()
+    };
+    if quiet(command_with_env("kill", env).arg("-KILL").args(&list)).is_err() {
+        let _ = quiet(
+            command_with_env("sh", env).arg("-c").arg(format!("kill -KILL {}", list.join(" "))),
+        );
     }
 }
 

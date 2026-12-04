@@ -845,6 +845,60 @@ pub fn parse_clang_major(version_line: &str) -> Option<u32> {
     if digits.is_empty() { None } else { digits.parse().ok() }
 }
 
+/// The per-binary memory cap can be measured here: with
+/// `SLIP_TEST_RSS_CAP_KB` above 0, this process's own `/proc/self/status`
+/// (`own_status`) must have a `VmRSS` line, or the cap would read every
+/// binary as 0 bytes and never fire (WP-275 re-check FU). `None` when the
+/// cap is off or measurable.
+pub fn rss_cap_preflight(cap_kb: Option<&str>, own_status: Option<&str>) -> Option<String> {
+    let cap = cap_kb?.trim().parse::<u64>().ok()?;
+    if cap == 0 {
+        return None;
+    }
+    let measurable = own_status.is_some_and(|t| {
+        t.lines().any(|l| l.strip_prefix("VmRSS:").is_some_and(|v| v.trim().ends_with("kB")))
+    });
+    (!measurable).then(|| {
+        format!(
+            "preflight: SLIP_TEST_RSS_CAP_KB={cap} is set, but this host's /proc/self/status has \
+             no VmRSS line, so the cap cannot measure a test binary; unset it or run where /proc \
+             is mounted"
+        )
+    })
+}
+
+/// Cargo profile settings a caller may pass to the gate: they change how
+/// long a build takes or how large it is, not what the tests check.
+pub const CARGO_PROFILE_SPEED_ONLY: &[&str] =
+    &["_DEBUG", "_INCREMENTAL", "_CODEGEN_UNITS", "_SPLIT_DEBUGINFO", "_STRIP"];
+
+/// Refuses the other `CARGO_PROFILE_*` settings in the gate environment
+/// (`gate_env`): an opt-level, debug assertions, overflow checks or a panic
+/// strategy change what the tests check, and the `host:` line does not
+/// record them, so a verdict under one would not be the gate's (WP-275
+/// re-check N). One message per variable, sorted.
+pub fn cargo_profile_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String> {
+    let mut refused: Vec<String> = gate_env
+        .iter()
+        .filter_map(|(k, _)| k.to_str())
+        .filter(|k| k.starts_with("CARGO_PROFILE_"))
+        .filter(|k| !CARGO_PROFILE_SPEED_ONLY.iter().any(|s| k.ends_with(s)))
+        .map(|k| {
+            format!(
+                "preflight: {k} is set: a cargo profile setting that can change what the tests \
+                 check, which the gate does not take from its caller (only {}); unset it",
+                CARGO_PROFILE_SPEED_ONLY
+                    .iter()
+                    .map(|s| format!("CARGO_PROFILE_*{s}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })
+        .collect();
+    refused.sort();
+    refused
+}
+
 /// Checks every gate prerequisite (WP-240, WP-257) and returns one actionable
 /// failure message per missing or mismatched prerequisite.
 pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
@@ -852,6 +906,11 @@ pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
     let mut missing = Vec::new();
 
     check_preflight_path_entries(path_env.as_deref(), &mut missing);
+    missing.extend(rss_cap_preflight(
+        env.rss_cap_kb.as_deref(),
+        std::fs::read_to_string("/proc/self/status").ok().as_deref(),
+    ));
+    missing.extend(cargo_profile_preflight(&env.gate_env));
 
     if info.clang_pp_19.is_none() {
         missing.push(

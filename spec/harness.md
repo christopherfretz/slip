@@ -370,17 +370,30 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
 - `SLIP_TEST_RSS_CAP_KB`: per-binary kill cap in KiB (`0` or unset: none;
   non-numeric values fail closed). The gate samples each test binary's
   resident memory summed with its descendants' twice a second and kills a
-  binary over the cap (its process group), which fails with `killed: it and
-  its children held <n> KiB resident, over SLIP_TEST_RSS_CAP_KB=<cap>`.
-  `xtask`'s own binaries (`xtask`, `xtask-<hash>`) are exempt (WP-275; the
-  development host's `scripts/capped-run.sh` runner applies the same rule).
+  binary over the cap: every process of the tree it sampled, then the
+  binary's process group, so a child that left the group (`setsid`; `slip`
+  starts its workers in groups of their own) dies with it. The binary fails
+  with `killed: it and its children held <n> KiB resident, over
+  SLIP_TEST_RSS_CAP_KB=<cap>`. `xtask`'s own binaries (`xtask`,
+  `xtask-<hash>`) are exempt (WP-275; the development host's
+  `scripts/capped-run.sh` runner applies the same rule). With a cap above
+  0, `preflight` fails where this process's `/proc/self/status` has no
+  `VmRSS` line: the cap would read every binary as 0 bytes. Residue, as
+  `capped-run.sh`: a grandchild whose parent exited (a double fork) leaves
+  the tree, so neither its memory nor the kill reaches it; only a cgroup
+  per binary would.
 - **Build settings.** The gate sets `CARGO_PROFILE_DEV_DEBUG=0` and
   `CARGO_INCREMENTAL=0` in its environment unless the caller sets them (a
   caller's value passes through): no debug info, which made tests that
   start `slip` many times up to ten times slower on a hosted runner
   (`survey_store_key_matrix` more than 82 minutes, 460 s without), and no
   incremental state, which no gate run reuses
-  (`wp275_the_gate_builds_without_debug_info_by_default`).
+  (`wp275_the_gate_owns_its_build_settings_and_applies_the_cap`). Other
+  `CARGO_PROFILE_*` settings in its environment fail `preflight` unless
+  they end in `_DEBUG`, `_INCREMENTAL`, `_CODEGEN_UNITS`,
+  `_SPLIT_DEBUGINFO` or `_STRIP`: an opt-level, debug assertions, overflow
+  checks, a panic strategy or LTO can change what the tests check, and the
+  `host:` line does not record them.
 - On `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT`, all live child process groups
   are killed and reaped, all held jobserver tokens are returned, and active
   scratch directories are removed; stale `xtask-ci-out-<dead pid>-*`
@@ -465,31 +478,55 @@ not; `ci_github::no_compile_time_read_of_cargo_target_dir`).
 
 **GitHub Actions.** `.github/workflows/ci.yml` runs the gate on every push
 to `main`, every pull request and on `workflow_dispatch`, with a read-only
-token (`permissions: contents: read`), no secrets, and a newer run of a
-pull request cancelling its older one (`concurrency: ci-<ref>`,
-`cancel-in-progress` only for `pull_request`: a run on `main` is never
-cancelled, so every merge gets its verdict). Each job checks out with the
+token (`permissions: contents: read`) and no secrets. Concurrency: a pull
+request's runs share a group (`ci-<ref>`, `cancel-in-progress`), so a
+newer push cancels the older run; every other run's group is its commit's
+own (`ci-<sha>`), so no run of `main` is cancelled by another push.
+GitHub keeps one running and one pending run per group and cancels the
+pending one when a newer one arrives, whatever `cancel-in-progress` says,
+so a group per branch would leave a push to `main` between two others
+without a verdict. (A re-run of the same commit shares its group.) Each job checks out with the
 `kiln` submodule and without keeping the token (`persist-credentials:
 false`), runs the setup action `.github/actions/slip-ci` (the packages
 `preflight` requires, the Rust toolchain `rust-toolchain.toml` names,
 lld-19 through `RUSTFLAGS`) and one slice of the gate through
 `.github/scripts/gate-slice.sh`, unconditionally (no `if:`, no
-`continue-on-error` anywhere), which keeps the gate's log,
-a record (exit status, the job's and each step's wall time, the
-container's peak memory and out-of-memory kills, the largest process's
-peak resident set) and `slip-ci-times.json` as a 30-day artifact,
-and fails the job on a `ci: note: not in the gate environment` line. The
+`continue-on-error`, no `shell:` and nothing after the script on its
+line; every `run` step runs in bash), which keeps the gate's log,
+a record `record.json` (its arguments, the gate's exit status, the job's
+and each step's wall time, null for a step that failed, the container's
+peak memory and out-of-memory kills, the largest process's peak resident
+set, the CPU seconds) and `slip-ci-times.json` as a 30-day artifact
+`gate-<job>`, and fails the job on a `ci: note: not in the gate
+environment` line. The
 jobs: `lint` (preflight, lint, fmt, clippy), `test` (preflight, test),
 `kiln K/N` (preflight, `kiln --shard K/N`, N the length of the matrix
 list), `transform` (preflight, transform), `clang-lint, release`
 (preflight, clang-lint, release), and `check`,
 which needs every other job, runs `if: always()` and fails unless every
 needed job's result is `success`, so a failed, cancelled or skipped job
-fails it. Together the jobs run every step once. They run in Debian 13
+fails it. A job's success says only that its steps exited 0, not that the
+gate ran in it (a condition, a no-op shell or a step that swallows the
+status would each pass), so `check` then downloads every `gate-*`
+artifact (`actions/download-artifact`, pinned by commit) and runs
+`.github/scripts/check-records.py` on them, which fails unless every
+record has exit status 0 and a number of seconds for each `--step` it was
+given, the steps of all records together are exactly the gate's (its
+`GATE_STEPS`, kept equal to `STEPS` by `ci_github`), a step run with
+`--shard K/N` ran in the slices 1..N once each with one N and never also
+whole, and every other step but `preflight` ran in one record. A job
+whose gate never ran writes no record, and the absence of a record is
+never a pass. The record format stays small; Design 258r2's test-step
+accounting extends it. Together the jobs run every step once. They run in Debian 13
 (`buildpack-deps:trixie-scm`, pinned by digest) on `ubuntu-24.04-arm`, the
 development host's system, with `CARGO_BUILD_JOBS=4`,
 `RUST_TEST_THREADS=4`, the development host's
-`SLIP_TEST_RSS_CAP_KB=4194304`, and a 14 GB container memory limit.
+`SLIP_TEST_RSS_CAP_KB=4194304`, and a 14 GB container memory limit. The
+workflow also sets the gate's build settings, `CARGO_PROFILE_DEV_DEBUG=0`
+and `CARGO_INCREMENTAL=0`, as `scripts/env.sh` does on the development
+host: a cost setting only (the gate sets them for its own cargo anyway),
+so that the outer `cargo xtask` builds with the settings the gate's cargo
+uses and the gate does not rebuild `xtask` and its dependencies.
 Third-party actions are pinned by commit. The `test` and `kiln` jobs run
 in a privileged container: before the gate,
 `.github/scripts/folding-volume.sh` loop-mounts an ext4 image made with
@@ -503,12 +540,27 @@ length. No build cache yet: Kiln is a path dependency inside the
 workspace, which `Swatinem/rust-cache` never caches, and a restored
 workspace build is rebuilt anyway (a fresh checkout's modification
 times), so every job builds what it runs. A pull request's head commit
-never carries `[skip ci]` anywhere in its message, even quoted: the run it skips is the one that would report
-`check`, so a required `check` would be missing. `ci_github` pins the
+never carries a skip marker anywhere in its message, even quoted: GitHub
+starts no run for a push whose head commit's message holds `[skip ci]`,
+`[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]`, or ends
+with a `skip-checks: true` trailer, and the run it skips is the one that
+would report `check`, so a required `check` would be missing.
+
+**Merging once `check` is required.** A local merge commit pushed to
+`main` is refused (or, by a pusher who may bypass the rule, lands
+without the gate). Merge through the pull request, or fast-forward
+`main` to a pull request's head that is up to date with `main` and whose
+`check` passed; and require branches to be up to date before merging,
+because a `pull_request` run tests the head merged with `main` as it was
+when the run started.
+
+`ci_github` pins the
 token, the triggers, the concurrency, the timeouts, `check`'s needs and
-`always()`, the unconditional gate step and its exit status, the token
-not persisted, the memory cap, the folding volume, the pins, and that the
-jobs' steps are the gate's.
+`always()` and its check of the records (and runs `check-records.py`,
+`gate-slice.sh` and `folding-volume.sh` on fixtures), the unconditional
+gate step and its exit status, the shells, the token not persisted, the
+memory cap, the folding volume, the pins, and that the jobs' steps are
+the gate's.
 
 Skips the CI jobs and the development host share (neither runs these;
 older than WP-275): about fifteen tests that look at case in their own
@@ -517,7 +569,9 @@ work directory, not under the folding root, skip because it does not fold
 case-sensitive volume`, `<dir> does not fold case`, `requires a
 case-insensitive volume`, `the volume is case-sensitive, so h.h names no
 file`), and one test skips where the user can list a `chmod 0311`
-directory (`uid can list chmod 0311`: root).
+directory (`uid can list chmod 0311`: root). Residue (WP-275): both
+hosts now have a volume that folds case, so those fifteen could make
+their trees under the folding root and run instead of skipping.
 
 ## 3. Lints
 

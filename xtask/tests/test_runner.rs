@@ -1221,6 +1221,124 @@ fn wp275_the_gate_kills_a_binary_over_the_rss_cap() {
     }
 }
 
+/// WP-275 fix round 2 (re-check SF-3): the cap counts a child that left the
+/// binary's process group (`setsid`; `slip`'s own workers start in their own
+/// group), and its kill reaches that child too: every pid of the tree it
+/// sampled, as `capped-run.sh` does, not only the binary's process group.
+#[test]
+fn wp275_the_cap_kills_a_child_in_its_own_session() {
+    let f = Fixture::new("wp275-setsid");
+    let pidfile = f.path("pid");
+    let exe = script(
+        &f,
+        "bin/grow-setsid",
+        &format!(
+            "python3 -I -c 'import os, sys, time; os.setsid(); \
+             open(sys.argv[1] + \".tmp\", \"w\").write(str(os.getpid())); \
+             os.rename(sys.argv[1] + \".tmp\", sys.argv[1]); \
+             b = b\"x\" * (256 << 20); time.sleep(40)' '{}' &\nwait\n",
+            pidfile.display()
+        ),
+    );
+    let path: Vec<(OsString, OsString)> =
+        std::env::var_os("PATH").map(|p| (OsString::from("PATH"), p)).into_iter().collect();
+    let mut out = Vec::new();
+    let mut opts = RunOptions::new(1, None);
+    opts.scratch_base = Some(f.root());
+    opts.base_env = &path;
+    opts.rss_cap_kb = Some(64 * 1024);
+    let started = Instant::now();
+    let summary = test_runner::run_binaries_with_options(
+        vec![spec_for("grow-setsid", exe)],
+        &Pool::none(),
+        &opts,
+        &mut out,
+    );
+    let pid: u32 = std::fs::read_to_string(&pidfile)
+        .expect("the child wrote its pid before it grew")
+        .trim()
+        .parse()
+        .unwrap();
+    // The kill is SIGKILL; give the kernel a moment to reap.
+    let alive = |pid: u32| {
+        std::fs::read_to_string(format!("/proc/{pid}/status"))
+            .is_ok_and(|s| !s.lines().any(|l| l.starts_with("State:") && l.contains("zombie")))
+    };
+    let until = Instant::now() + Duration::from_secs(5);
+    while alive(pid) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let survived = alive(pid);
+    if survived {
+        let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+    }
+    let text = String::from_utf8_lossy(&out);
+    assert!(
+        started.elapsed() < Duration::from_secs(25),
+        "the capped binary was not killed: {text}"
+    );
+    assert!(!summary.ok, "the binary over the cap passed: {text}");
+    assert!(
+        matches!(summary.failures[0].2, FailureReason::RssCap { .. }),
+        "{:?}",
+        summary.failures
+    );
+    assert!(!survived, "pid {pid} (setsid child, 256 MiB) outlived the cap's kill");
+}
+
+/// WP-275 fix rounds 1 and 2 (review FU; re-check N6): a binary given
+/// `--exact` names (a part of a split binary) passes only when its libtest
+/// summaries count as many tests as it was given, ignored ones included (a
+/// part holding an `#[ignore]` test runs it as ignored, and must not fail
+/// for it); none run, fewer run, or no summary at all fail.
+#[test]
+fn wp275_a_split_part_is_counted_against_its_names() {
+    let f = Fixture::new("wp275-count");
+    let summary = |passed: u32, ignored: u32| {
+        format!(
+            "echo 'test result: ok. {passed} passed; 0 failed; {ignored} ignored; 0 measured; 9 filtered out; finished in 0.00s'\n"
+        )
+    };
+    let cases: Vec<(&str, String, Option<Option<usize>>)> = vec![
+        ("all", summary(2, 0), None),
+        ("one-ignored", summary(1, 1), None),
+        ("all-ignored", summary(0, 2), None),
+        // Two summaries (a doc-test-like second block) are added up.
+        ("two-summaries", format!("{}{}", summary(1, 0), summary(0, 1)), None),
+        ("none", summary(0, 0), Some(Some(0))),
+        ("fewer", summary(1, 0), Some(Some(1))),
+        ("no-summary", "echo running\n".to_owned(), Some(None)),
+    ];
+    let mut specs = Vec::new();
+    for (name, body, _) in &cases {
+        let mut spec = spec_for(name, script(&f, &format!("bin/{name}"), body));
+        spec.expected_tests = Some(2);
+        specs.push(spec);
+    }
+    let mut out = Vec::new();
+    let mut opts = RunOptions::new(4, None);
+    opts.scratch_base = Some(f.root());
+    let summary = test_runner::run_binaries_with_options(specs, &Pool::none(), &opts, &mut out);
+    let text = String::from_utf8_lossy(&out);
+    let failed: BTreeMap<&str, &FailureReason> =
+        summary.failures.iter().map(|(n, _, r)| (n.as_str(), r)).collect();
+    for (name, _, want) in &cases {
+        match (want, failed.get(name)) {
+            (None, None) => {}
+            (Some(ran), Some(FailureReason::TestCount { expected: 2, ran: got })) if got == ran => {
+            }
+            (want, got) => panic!("{name}: wanted {want:?}, got {got:?}\n{text}"),
+        }
+    }
+    assert_eq!(
+        test_runner::libtest_counted(
+            b"test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out\n"
+        ),
+        Some(2)
+    );
+    assert_eq!(test_runner::libtest_counted(b"running 0 tests\n"), None);
+}
+
 /// WP-206 Tests item 4 (M5 kill): a binary killed by a signal fails the step
 /// and names the signal.
 #[test]

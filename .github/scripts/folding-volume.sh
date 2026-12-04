@@ -14,9 +14,12 @@
 # scripts/env.sh links it on the development host. It then checks that the
 # link folds, so a mount that does not fold fails here; the job also sets
 # SLIP_CI_REQUIRE_NO_SKIPS so a test that still skips fails the gate.
+# FOLDING_IMAGE and FOLDING_MOUNT move the image and the mount point (for
+# `ci_github`'s test of the check, which runs this with stand-ins for
+# mkfs.ext4, mount and chattr on a volume that does not fold).
 set -euo pipefail
-img=/var/tmp/slip-folding.img
-mnt=/mnt/slip-folding
+img="${FOLDING_IMAGE:-/var/tmp/slip-folding.img}"
+mnt="${FOLDING_MOUNT:-/mnt/slip-folding}"
 link=target/tmp/folding
 truncate -s 8G "$img"
 mkfs.ext4 -q -F -O casefold -E encoding=utf8 "$img"

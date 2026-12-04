@@ -9,6 +9,10 @@ use xtask::ci::{self, STEPS};
 use xtask::ci_shard::{self, CostTable, Item, Shard};
 use xtask::test_runner::BinarySpec;
 
+mod common;
+
+use common::Fixture;
+
 fn repo() -> PathBuf {
     xtask::repo_root()
 }
@@ -418,21 +422,35 @@ fn check_needs_every_other_job_and_runs_always() {
     assert!(check.contains("RESULTS: ${{ toJSON(needs) }}"), "{check}");
     assert!(check.contains(r#"if v["result"] != "success""#), "{check}");
     assert!(check.contains("if not needs or bad:"), "{check}");
+    // And the records (re-check SF-1): every gate artifact, then the check of
+    // what they say, after the results.
+    let download = check.find("uses: actions/download-artifact@").expect("check downloads");
+    assert!(check[download..].contains("with: { pattern: gate-*, path: .build/records }"));
+    let verify = check
+        .find("run: python3 -I .github/scripts/check-records.py .build/records\n")
+        .expect("check runs check-records.py on the records");
+    assert!(check.find("RESULTS").unwrap() < download && download < verify, "{check}");
+    assert!(check.contains("sparse-checkout: .github/scripts"), "{check}");
 }
 
-/// A newer push to a pull request cancels its older run; a run on `main`
-/// is never cancelled, so every merge gets a verdict (WP-275 review SF-2).
+/// A pull request's runs share a group, so a newer push cancels the older
+/// run. Every other run has its commit's own group: GitHub keeps one running
+/// and one pending run per group and cancels the pending one when a newer
+/// run arrives, whatever `cancel-in-progress` says, so with a group per
+/// branch a push to `main` between two others would get no verdict (WP-275
+/// re-check SF-2).
 #[test]
-fn superseded_pull_request_runs_are_cancelled_and_main_runs_are_not() {
+fn pull_request_runs_share_a_group_and_every_other_run_has_its_own() {
     let (yml, _) = workflow();
     assert!(
         yml.contains(
-            "\nconcurrency:\n  group: ci-${{ github.ref }}\n  \
-             cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+            "\nconcurrency:\n  group: ci-${{ github.event_name == 'pull_request' && github.ref || \
+             github.sha }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
         ),
-        "concurrency must cancel a superseded pull-request run and never a main run"
+        "a pull request's runs share a group; any other run's group is its commit's"
     );
-    assert_eq!(yml.matches("cancel-in-progress").count(), 1, "one concurrency rule");
+    assert_eq!(yml.matches("concurrency:").count(), 1, "one concurrency rule");
+    assert_eq!(yml.matches("cancel-in-progress:").count(), 1, "one concurrency rule");
 }
 
 /// `continue-on-error` turns a failed job into `needs.<job>.result ==
@@ -446,28 +464,106 @@ fn no_continue_on_error_anywhere() {
     assert!(!action.contains("continue-on-error"), "action.yml");
 }
 
-/// The step that runs the gate has no `if:`, so a job cannot succeed
-/// without running it (review SF-1, R2).
-#[test]
-fn the_gate_step_is_unconditional() {
-    let (yml, _) = workflow();
-    let lines: Vec<&str> = yml.lines().collect();
-    let mut gates = 0;
-    for (i, l) in lines.iter().enumerate() {
-        if l.contains(".github/scripts/gate-slice.sh") && !l.trim_start().starts_with('#') {
-            gates += 1;
-            let mut j = i;
-            loop {
-                let t = lines[j].trim_start();
-                assert!(!t.starts_with("if:") && !t.starts_with("- if:"), "line {}: {t}", j + 1);
-                if t.starts_with("- ") {
-                    break;
-                }
-                j -= 1;
-            }
+/// The steps of the workflow, each a `      - ` item with its continuation
+/// lines (the indentation every job's steps use).
+fn workflow_steps(yml: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut open = false;
+    for line in yml.lines() {
+        if line.starts_with("      - ") {
+            out.push(format!("{line}\n"));
+            open = true;
+        } else if open && line.starts_with("        ") {
+            let last = out.last_mut().unwrap();
+            last.push_str(line);
+            last.push('\n');
+        } else if !line.trim().is_empty() {
+            open = false;
         }
     }
-    assert_eq!(gates, 5, "one gate step per work job");
+    out
+}
+
+fn gate_steps(yml: &str) -> Vec<String> {
+    let steps: Vec<String> = workflow_steps(yml)
+        .into_iter()
+        .filter(|s| s.contains(".github/scripts/gate-slice.sh"))
+        .collect();
+    assert_eq!(steps.len(), 5, "one gate step per work job");
+    steps
+}
+
+/// The step that runs the gate has no condition and no shell of its own,
+/// in any key order, so a job cannot succeed without running it (review
+/// SF-1 R2; re-check N1, `if: false` after `run:`).
+#[test]
+fn the_gate_step_has_no_condition_and_no_shell() {
+    let (yml, _) = workflow();
+    for s in gate_steps(&yml) {
+        for l in s.lines() {
+            let t = l.trim_start().trim_start_matches("- ");
+            assert!(!t.starts_with("if:"), "a gate step has a condition:\n{s}");
+            assert!(!t.starts_with("shell:"), "a gate step has a shell of its own:\n{s}");
+            assert!(!t.starts_with("continue-on-error"), "{s}");
+        }
+    }
+}
+
+/// The gate step runs `gate-slice.sh` and nothing after it: `|| true`,
+/// `; true`, `| tee` would each make the step's status something other than
+/// the gate's (re-check N2).
+#[test]
+fn the_gate_step_runs_only_the_gate() {
+    let (yml, _) = workflow();
+    for s in gate_steps(&yml) {
+        let cmd = s.replace('\n', " ");
+        let at = cmd.find(".github/scripts/gate-slice.sh").unwrap();
+        let before = cmd[..at].trim_end();
+        assert!(
+            before.ends_with("run:") || before.ends_with("run: >-"),
+            "the gate step runs something before the gate:\n{s}"
+        );
+        for w in cmd[at..].split_whitespace().skip(1) {
+            assert!(
+                w.starts_with("--")
+                    || w.chars().all(|c| c.is_ascii_alphanumeric() || "-/${}.".contains(c)),
+                "a gate step runs `{w}` after the gate:\n{s}"
+            );
+            for bad in ["|", ";", "&", ">", "<", "`", "$("] {
+                assert!(!w.contains(bad), "a gate step runs `{w}` after the gate:\n{s}");
+            }
+            assert!(!["true", "exit", "false", ":"].contains(&w), "a gate step runs `{w}`:\n{s}");
+        }
+    }
+}
+
+/// Every `run:` step runs in bash: the only shells the workflow names are
+/// the top-level default and `check`'s own, both bash, and every step of
+/// the composite action says `shell: bash`. A default of `true {0}` makes
+/// every step a no-op that succeeds (re-check N10); `check`'s records catch
+/// that on GitHub, and this here.
+#[test]
+fn every_run_step_runs_in_bash() {
+    let (yml, jobs) = workflow();
+    let shells: Vec<&str> =
+        yml.lines().map(str::trim).filter(|l| !l.starts_with('#') && l.contains("shell")).collect();
+    assert_eq!(
+        shells,
+        vec!["run: { shell: bash }", "run: { shell: bash }"],
+        "the workflow's shells: the top-level default and check's"
+    );
+    assert!(yml.contains("\ndefaults:\n  run: { shell: bash }\n"), "the top-level default");
+    assert!(
+        job(&jobs, "check").contains("\n    defaults:\n      run: { shell: bash }\n"),
+        "check's own default, so the workflow's cannot turn the verdict into a no-op"
+    );
+    let action =
+        std::fs::read_to_string(repo().join(".github/actions/slip-ci/action.yml")).unwrap();
+    let runs = action.lines().filter(|l| l.trim_start().starts_with("run:")).count();
+    let bash = action.lines().filter(|l| l.trim() == "shell: bash").count();
+    assert!(runs > 0);
+    assert_eq!(runs, bash, "every step of the composite action runs in bash");
+    assert_eq!(action.matches("shell:").count(), bash, "no other shell in the action");
 }
 
 /// `gate-slice.sh` exits with the gate's status (review SF-1, R4). A
@@ -488,7 +584,7 @@ fn checkout_does_not_persist_the_token() {
     let (yml, _) = workflow();
     let checkouts: Vec<&str> =
         yml.lines().filter(|l| l.contains("uses: actions/checkout@")).collect();
-    assert_eq!(checkouts.len(), 5, "one checkout per work job");
+    assert_eq!(checkouts.len(), 6, "one checkout per work job, and check's");
     for (i, _) in yml.match_indices("uses: actions/checkout@") {
         let rest = &yml[i..yml[i..].find("\n      - ").map_or(yml.len(), |e| i + e)];
         assert!(rest.contains("persist-credentials: false"), "{rest}");
@@ -683,5 +779,353 @@ fn walk(dir: &Path, f: &mut dyn FnMut(&Path, &str)) {
         {
             f(&p, &text);
         }
+    }
+}
+
+/// The cap and the skip rule are set once each where the tests run them, and
+/// no job or step sets either again (re-check N9: a job-level cap of 0).
+#[test]
+fn no_job_or_step_overrides_the_cap_or_the_skip_rule() {
+    let (yml, jobs) = workflow();
+    assert_eq!(yml.matches("SLIP_TEST_RSS_CAP_KB:").count(), 1, "the cap is set more than once");
+    assert_eq!(yml.matches("SLIP_CI_REQUIRE_NO_SKIPS:").count(), 2, "the skip rule: test, kiln");
+    for (id, b) in &jobs {
+        let n = usize::from(["test", "kiln"].contains(&id.as_str()));
+        assert_eq!(b.matches("SLIP_CI_REQUIRE_NO_SKIPS:").count(), n, "{id}");
+    }
+}
+
+// --- the scripts the jobs run, run here ------------------------------------
+
+fn executable(f: &Fixture, rel: &str, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    f.write(rel, body);
+    let p = f.path(rel);
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p
+}
+
+fn path_with(dir: &Path) -> OsString {
+    let mut dirs = vec![dir.to_path_buf()];
+    dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+    std::env::join_paths(dirs).unwrap()
+}
+
+/// A directory folds case here: `a` and `A` are one file.
+fn folds(dir: &Path) -> bool {
+    std::fs::write(dir.join("fold-probe"), "").unwrap();
+    let r = dir.join("FOLD-PROBE").exists();
+    std::fs::remove_file(dir.join("fold-probe")).unwrap();
+    r
+}
+
+/// The folding script fails where its link does not fold: run with
+/// stand-ins for `mkfs.ext4`, `mount` and `chattr` that do nothing, on a
+/// volume that does not fold, it exits 1 and says so (re-check N8: without
+/// the inode check the job would go on, and only the skip rule would catch
+/// it).
+#[test]
+fn the_folding_script_fails_where_the_volume_does_not_fold() {
+    let f = Fixture::empty("ci-github-folding");
+    assert!(!folds(f.root()), "this test needs a scratch volume that does not fold case");
+    for tool in ["mkfs.ext4", "mount", "chattr"] {
+        executable(&f, &format!("bin/{tool}"), "#!/bin/sh\nexit 0\n");
+    }
+    let out = std::process::Command::new("bash")
+        .arg(repo().join(".github/scripts/folding-volume.sh"))
+        .current_dir(f.root())
+        .env("PATH", path_with(&f.path("bin")))
+        .env("FOLDING_IMAGE", f.path("img"))
+        .env("FOLDING_MOUNT", f.path("mnt"))
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("folding-volume: target/tmp/folding does not fold case"), "{err}");
+}
+
+/// Runs `gate-slice.sh <job> <args>` in `f` with a stand-in `cargo` that
+/// prints `log` and exits `status`; returns the script's exit code and the
+/// record it wrote.
+fn gate_slice(f: &Fixture, job: &str, args: &[&str], log: &str, status: i32) -> (i32, String) {
+    executable(
+        f,
+        "bin/cargo",
+        &format!(
+            "#!/bin/sh\n[ \"$1 $2\" = \"xtask ci\" ] || exit 99\nprintf '%s' '{log}'\nexit {status}\n"
+        ),
+    );
+    let out = std::process::Command::new("bash")
+        .arg(repo().join(".github/scripts/gate-slice.sh"))
+        .arg(job)
+        .args(args)
+        .current_dir(f.root())
+        .env("PATH", path_with(&f.path("bin")))
+        .output()
+        .unwrap();
+    let record = std::fs::read_to_string(f.path(".build/ci-out/record.json")).unwrap_or_default();
+    (out.status.code().unwrap_or(-1), record)
+}
+
+fn check_records(dir: &Path) -> (bool, String) {
+    let out = std::process::Command::new("python3")
+        .arg("-I")
+        .arg(repo().join(".github/scripts/check-records.py"))
+        .arg(dir)
+        .output()
+        .unwrap();
+    (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+/// The record a passing slice writes is one `check` accepts; a failing gate
+/// writes a record that says so and the job fails, even where the gate
+/// printed `ok` for its steps; a step the gate never reported is never a
+/// pass (re-check SF-1, end to end through `gate-slice.sh`).
+#[test]
+fn a_slice_record_says_what_the_gate_did() {
+    let ok_log =
+        "preflight: ok (0.0s)\nlint: ok (1.5s)\nfmt: ok (2.5s)\nclippy: ok (3.5s)\nci: ok\n";
+    let cases: &[(&str, &str, i32, bool)] = &[
+        ("passes", ok_log, 0, true),
+        ("fails", "preflight: ok (0.0s)\nlint: FAILED\nci: FAILED (lint)\n", 1, false),
+        ("exit-1-after-ok", ok_log, 1, false),
+        (
+            "no-step-line",
+            "preflight: ok (0.0s)\nlint: ok (1.5s)\nclippy: ok (3.5s)\nci: ok\n",
+            0,
+            false,
+        ),
+        ("nothing", "", 0, false),
+    ];
+    for (tag, log, status, accepted) in cases {
+        let f = Fixture::empty(&format!("ci-github-slice-{tag}"));
+        let (code, record) = gate_slice(
+            &f,
+            "lint",
+            &steps_args(&["lint", "fmt", "clippy"]).iter().map(String::as_str).collect::<Vec<_>>(),
+            log,
+            *status,
+        );
+        assert_eq!(code, *status, "{tag}: the job's status is the gate's\n{record}");
+        assert!(record.contains(&format!("\"exit_status\": {status}")), "{tag}: {record}");
+        // The rest of the gate, as passing records.
+        let records = f.path("records");
+        std::fs::create_dir_all(records.join("gate-lint")).unwrap();
+        std::fs::copy(f.path(".build/ci-out/record.json"), records.join("gate-lint/record.json"))
+            .unwrap();
+        for (job, args) in rest_of_the_gate(&["lint"]) {
+            write_record(&records, &job, &args, 0);
+        }
+        let (pass, err) = check_records(&records);
+        assert_eq!(pass, *accepted, "{tag}: {err}");
+    }
+}
+
+/// The jobs of the workflow as records: (job, `--step`/`--shard` args),
+/// leaving out the jobs whose name is in `skip`.
+fn rest_of_the_gate(skip: &[&str]) -> Vec<(String, Vec<String>)> {
+    let mut jobs: Vec<(String, Vec<String>)> = vec![
+        ("lint".into(), steps_args(&["lint", "fmt", "clippy"])),
+        ("test".into(), steps_args(&["test"])),
+        ("transform".into(), steps_args(&["transform"])),
+        ("release".into(), steps_args(&["clang-lint", "release"])),
+    ];
+    for k in 1..=4 {
+        let mut a = steps_args(&["kiln"]);
+        a.extend(["--shard".into(), format!("{k}/4")]);
+        jobs.push((format!("kiln-{k}"), a));
+    }
+    jobs.retain(|(j, _)| !skip.contains(&j.as_str()));
+    jobs
+}
+
+fn steps_args(steps: &[&str]) -> Vec<String> {
+    let mut a = vec!["--step".to_owned(), "preflight".to_owned()];
+    for s in steps {
+        a.extend(["--step".to_owned(), (*s).to_owned()]);
+    }
+    a
+}
+
+fn write_record(dir: &Path, job: &str, args: &[String], status: i32) {
+    let mut steps = Vec::new();
+    for w in args.windows(2) {
+        if w[0] == "--step" {
+            steps.push(format!("\"{}\": 1.0", w[1]));
+        }
+    }
+    let args_json: Vec<String> = args.iter().map(|a| format!("\"{a}\"")).collect();
+    let text = format!(
+        "{{\"job\": \"{job}\", \"args\": [{}], \"exit_status\": {status}, \"steps\": {{{}}}}}\n",
+        args_json.join(", "),
+        steps.join(", ")
+    );
+    std::fs::create_dir_all(dir.join(format!("gate-{job}"))).unwrap();
+    std::fs::write(dir.join(format!("gate-{job}/record.json")), text).unwrap();
+}
+
+/// An edit of a fixture record set.
+type Edit = fn(&Path);
+
+/// `check-records.py` passes the whole gate and fails each way a slice can
+/// be missing, failed, doubled or mislabelled: the absence of a record is
+/// never a pass (re-check SF-1; the class "absence of evidence reads as
+/// success").
+#[test]
+#[allow(clippy::too_many_lines, reason = "one case per way a record set fails")]
+fn check_records_passes_only_the_whole_gate() {
+    let whole = rest_of_the_gate(&[]);
+    let f = Fixture::empty("ci-github-records-whole");
+    for (job, args) in &whole {
+        write_record(f.root(), job, args, 0);
+    }
+    let (pass, err) = check_records(f.root());
+    assert!(pass, "the whole gate: {err}");
+
+    let cases: &[(&str, &[&str], Edit, &str)] = &[
+        (
+            "no records at all",
+            &["lint", "test", "transform", "release", "kiln-1", "kiln-2", "kiln-3", "kiln-4"],
+            |_| {},
+            "no record",
+        ),
+        ("a job wrote none", &["transform"], |_| {}, "step `transform` ran in no slice"),
+        ("a kiln slice wrote none", &["kiln-3"], |_| {}, "slices [1, 2, 4] ran, not 1..4"),
+        (
+            "a failed gate",
+            &[],
+            |d| write_record(d, "test", &steps_args(&["test"]), 1),
+            "exit status is 1",
+        ),
+        (
+            "a step without a time",
+            &[],
+            |d| {
+                let p = d.join("gate-release/record.json");
+                let t = std::fs::read_to_string(&p)
+                    .unwrap()
+                    .replace("\"release\": 1.0", "\"release\": null");
+                std::fs::write(p, t).unwrap();
+            },
+            "step `release` has no time",
+        ),
+        (
+            "a step the gate never reported",
+            &[],
+            |d| {
+                let p = d.join("gate-release/record.json");
+                let t = std::fs::read_to_string(&p).unwrap().replace(", \"release\": 1.0", "");
+                std::fs::write(p, t).unwrap();
+            },
+            "step `release` has no time (None)",
+        ),
+        (
+            "a status that is not a number",
+            &[],
+            |d| {
+                let p = d.join("gate-lint/record.json");
+                let t = std::fs::read_to_string(&p)
+                    .unwrap()
+                    .replace("\"exit_status\": 0", "\"exit_status\": false");
+                std::fs::write(p, t).unwrap();
+            },
+            "exit status is False",
+        ),
+        (
+            "an unreadable record",
+            &[],
+            |d| std::fs::write(d.join("gate-lint/record.json"), "{").unwrap(),
+            "gate-lint/record.json: not a record",
+        ),
+        (
+            "a slice twice",
+            &[],
+            |d| {
+                let mut a = steps_args(&["kiln"]);
+                a.extend(["--shard".into(), "2/4".into()]);
+                write_record(d, "kiln-2b", &a, 0);
+            },
+            "slices [1, 2, 2, 3, 4] ran",
+        ),
+        (
+            "slices that disagree on N",
+            &[],
+            |d| {
+                let mut a = steps_args(&["kiln"]);
+                a.extend(["--shard".into(), "4/5".into()]);
+                write_record(d, "kiln-4", &a, 0);
+            },
+            "slices disagree on N",
+        ),
+        (
+            "a step whole and sliced",
+            &[],
+            |d| write_record(d, "kiln-whole", &steps_args(&["kiln"]), 0),
+            "step `kiln` ran both sliced and whole",
+        ),
+        (
+            "a step twice",
+            &[],
+            |d| write_record(d, "test-again", &steps_args(&["test"]), 0),
+            "step `test` ran in 2 records",
+        ),
+        (
+            "a step the gate does not have",
+            &[],
+            |d| write_record(d, "extra", &steps_args(&["bench"]), 0),
+            "step `bench` is not a step of the gate",
+        ),
+        (
+            "no preflight",
+            &[],
+            |d| {
+                let a: Vec<String> = ["--step", "test"].map(String::from).to_vec();
+                write_record(d, "test", &a, 0);
+            },
+            "", // still passes: preflight ran in the other records
+        ),
+    ];
+    for (what, drop, edit, needle) in cases {
+        let f = Fixture::empty("ci-github-records");
+        for (job, args) in rest_of_the_gate(drop) {
+            write_record(f.root(), &job, &args, 0);
+        }
+        edit(f.root());
+        let (pass, err) = check_records(f.root());
+        if needle.is_empty() {
+            assert!(pass, "{what}: {err}");
+        } else {
+            assert!(!pass, "{what}: check-records passed");
+            assert!(err.contains(needle), "{what}: wants `{needle}` in\n{err}");
+        }
+    }
+}
+
+/// The steps `check-records.py` requires are the gate's own.
+#[test]
+fn check_records_knows_the_gates_steps() {
+    let script = std::fs::read_to_string(repo().join(".github/scripts/check-records.py")).unwrap();
+    let block = &script[script.find("GATE_STEPS = (").unwrap()..];
+    let block = &block[..block.find(")\n").unwrap()];
+    let listed: Vec<&str> =
+        block.lines().skip(1).map(|l| l.trim().trim_end_matches(',').trim_matches('"')).collect();
+    let gate: Vec<&str> = STEPS.iter().map(|s| s.name).collect();
+    assert_eq!(listed, gate);
+}
+
+/// The workflow builds `cargo xtask` with the gate's own build settings
+/// (`ci::GATE_BUILD_DEFAULTS`), so the gate's cargo does not build `xtask`
+/// and its dependencies a second time with other settings (WP-275 re-check
+/// FU, cost: the outer build with debug info cost every job a rebuild).
+#[test]
+fn the_workflow_builds_xtask_with_the_gates_settings() {
+    let (yml, _) = workflow();
+    let env = &yml[yml.find("\nenv:\n").expect("a workflow env")..=yml.find("\njobs:\n").unwrap()];
+    for (k, v) in ci::GATE_BUILD_DEFAULTS {
+        assert!(
+            env.contains(&format!("\n  {k}: \"{v}\"\n")),
+            "{k}={v} not in the workflow env:\n{env}"
+        );
+        assert_eq!(yml.matches(&format!("{k}:")).count(), 1, "{k} is set more than once");
     }
 }

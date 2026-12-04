@@ -7,10 +7,14 @@ on:
 # repository or calls the API; artifacts use the runner's own token.
 permissions:
   contents: read
-# A newer push to a pull request cancels its older run; a run on main is
-# never cancelled, so every merge gets its own verdict (one gate per merge).
+# A pull request's runs share one group, so a newer push cancels its older
+# run. Every other run (a push to main, a dispatch) has a group of its own
+# commit: GitHub keeps one running and one pending run per group and
+# cancels a pending one when a newer arrives, whatever cancel-in-progress
+# says, so a shared group would leave a merge between two others without a
+# verdict. Each commit on main gets its own run (one gate per merge).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # The gate fanned out (spec/harness.md §2.1 "CI"; docs/wp/WP-275.md). Each
 # job runs one slice of `cargo xtask ci` (`--step`, `--shard`), so together
@@ -33,9 +37,14 @@ env:
   CARGO_TERM_COLOR: never
   # The gate's per-binary resident-memory cap (spec/harness.md §2.1), the
   # development host's: a test binary over 4 GiB with its children fails
-  # here as it does there. No debug info and no incremental state are the
-  # gate's own defaults (spec/harness.md §2), not set here.
+  # here as it does there.
   SLIP_TEST_RSS_CAP_KB: "4194304"
+  # A cost setting, not a verdict one: the gate's own defaults
+  # (spec/harness.md §2), set here too so the `cargo xtask` that starts the
+  # gate builds xtask and its dependencies with the gate's settings, and the
+  # gate's cargo does not build them again (as scripts/env.sh does locally).
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
 jobs:
   lint:
     name: lint
@@ -144,6 +153,10 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
+    # Its own shell: a workflow-level `defaults` cannot make the verdict's
+    # steps no-ops.
+    defaults:
+      run: { shell: bash }
     steps:
       - name: every job succeeded
         env:
@@ -158,3 +171,14 @@ jobs:
           if not needs or bad:
               sys.exit(f"not every job succeeded: {bad}")
           '
+      # A job's success says only that its steps exited 0. The records say
+      # the gate ran in it and passed: each job's gate-slice.sh writes one
+      # whatever the verdict, and a job whose gate did not run writes none.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { pattern: gate-*, path: .build/records }
+      - name: every slice of the gate ran and passed
+        run: python3 -I .github/scripts/check-records.py .build/records
