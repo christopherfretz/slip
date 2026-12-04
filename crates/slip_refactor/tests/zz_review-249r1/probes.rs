@@ -234,7 +234,7 @@ fn zz_review_249r1_link_oracle() {
         put(&qd, post);
         let observers: Vec<(String, Vec<String>)> =
             mains.iter().map(|m| ((*m).to_owned(), Vec::new())).collect();
-        let v = link_verdict(&cc, &qd, &pd, &base.join(tag).join("objs"), &observers);
+        let v = link_verdict(&cc, &qd, &pd, &base.join(tag).join("objs"), &observers, ("legacy", "acme"));
         let has_main = pre.iter().any(|(_, t)| t.contains("int main("));
         let (e0, e1) = if has_main { (exit_of(&pd, mains), exit_of(&qd, mains)) } else { (None, None) };
         let hole = v == Link::Linked && (e0 != e1 || !has_main);

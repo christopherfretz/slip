@@ -13768,3 +13768,7 @@ mod zz_review_249;
 // Review-249 re-check 1 probes (zz, local only).
 #[path = "zz_review-249r1/probes.rs"]
 mod zz_review_249r1;
+
+// Review-249 re-check 2 probes (zz, local only).
+#[path = "zz_review-249r2/probes.rs"]
+mod zz_review_249r2;
