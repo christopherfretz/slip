@@ -106,9 +106,13 @@ fn clang_written(ctx: &Ctx<'_>, clang: &Path, got: &Files) -> Vec<String> {
 }
 
 /// Builds the exact command line and environment used by the clang oracle
-/// (`-fsyntax-only`, `-fno-crash-diagnostics`, `TMPDIR`, optional `-MD -MF`).
-/// Shared between [`clang`] and [`check_clang_canary`] (Design 246r §2.5).
-pub(crate) fn clang_command<S: AsRef<std::ffi::OsStr>>(
+/// (`env_clear()`, `TMPDIR` only, `--no-default-config` first, `-fsyntax-only`,
+/// `-fno-crash-diagnostics`, optional `-MD -MF`).
+///
+/// `clang` must be an absolute path (`resolve_clang_path`). Shared between
+/// [`clang`], [`check_clang_canary`], and `ci`'s preflight probes (Design 246r
+/// §2.5, Design 257r §2 D1–D2).
+pub fn clang_command<S: AsRef<std::ffi::OsStr>>(
     clang: &Path,
     args: &[S],
     dir: &Path,
@@ -116,10 +120,12 @@ pub(crate) fn clang_command<S: AsRef<std::ffi::OsStr>>(
     depfile: Option<&Path>,
 ) -> Command {
     let mut cmd = Command::new(clang);
-    cmd.args(args)
+    cmd.env_clear()
+        .env("TMPDIR", tmp)
+        .arg("--no-default-config")
+        .args(args)
         .arg("-fsyntax-only")
         .arg("-fno-crash-diagnostics")
-        .env("TMPDIR", tmp)
         .current_dir(dir);
     if let Some(f) = depfile {
         cmd.arg("-MD").arg("-MF").arg(f).arg("-MT").arg("dep");

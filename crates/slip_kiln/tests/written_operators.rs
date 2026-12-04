@@ -5651,19 +5651,21 @@ template <class P> int m(P p) { return p->size; }
     });
 }
 
-/// WP-218, ledger row 42 (a gap, pinned as it is): a guide's condition
-/// that becomes non-dependent while Kiln synthesizes an alias template's
-/// guide from it records no `SpecRef` row (Kiln `spec/ast.md`, WP-3794:
-/// `written_spec_key()` is `None` under the `BuildingDeductionGuides`
-/// frame), and no main row either: the ADL lookup of `lib::operator==`
-/// that decides the alias guide's explicitness is recorded nowhere. The
-/// walk finds no specialization to key an entry on, so `operator_exprs`
-/// has no `Unknown` entry for it: it fails open (unconsumed outside
-/// `slip_kiln`). Clang 19 accepts the source
-/// (`.build/impl-pin140/clang/k5alias/t.cpp`). When Kiln records the row,
-/// this test fails: assert the row's entry instead and retire the row.
+/// WP-218, ledger row 78 (was 42): a guide's condition that becomes
+/// non-dependent while Kiln synthesizes an alias template's guide from it.
+/// Until Kiln WP-4189 it recorded no `SpecRef` row (`written_spec_key()`
+/// was `None` under the `BuildingDeductionGuides` frame) and no main row:
+/// the ADL lookup of `lib::operator==` that decides the alias guide's
+/// explicitness was recorded nowhere, and `operator_exprs` had no entry
+/// for it (open). Since WP-4189 (pin `7454308ac`, WP-270) a deduction-guide
+/// transform without a guide specialization records its resolved alias
+/// lookups on the written alias template `GA2` (Kiln `spec/ast.md`
+/// §18.9.2): the walk does not reach that row, so besides the pattern's
+/// entry `operator_exprs` has one fail-closed `Unknown(unwalked-spec-row)`
+/// entry for it. Clang 19 accepts the source
+/// (`.build/impl-pin140/clang/k5alias/t.cpp`).
 #[test]
-fn wp218_k5_alias_guide_condition_made_non_dependent_has_no_row() {
+fn wp218_k5_alias_guide_condition_made_non_dependent_fails_closed() {
     let src = r"namespace lib { struct A {}; constexpr bool operator==(A, A) { return false; } }
 template <class U, class V> struct G2 { constexpr G2(U, V) {} };
 template <class U, class V> explicit(V{} == V{}) G2(U, V) -> G2<U, V>;
@@ -5674,12 +5676,21 @@ GA2 g2 = {1, lib::A{}};
 static_assert(__is_same(decltype(g2), G2<int, lib::A>));
 ";
     with_unit("wp218_k5_alias_guide", src, |u| {
-        assert_eq!(unknown_entries(u), [], "no entry: the gap of ledger row 42");
+        assert_eq!(
+            unknown_entries(u),
+            [(CAUSE_UNWALKED_SPEC_ROW, "==".to_owned())],
+            "Kiln WP-4189's row on the alias template, fail-closed"
+        );
         let o = src.find("V{} == V{}").unwrap() + "V{} ".len();
         let at: Vec<_> =
             operator_exprs(u).into_iter().filter(|e| off(u, e.op_range.lo) == o).collect();
-        assert_eq!(at.len(), 1, "only the pattern's entry: {at:#?}");
+        assert_eq!(at.len(), 2, "the pattern's entry and the row's: {at:#?}");
         assert!(at[0].spec.is_none() && at[0].callee == OperatorCallee::Dependent, "{at:#?}");
+        assert!(
+            at[1].spec.is_some()
+                && at[1].callee == OperatorCallee::Unknown(CAUSE_UNWALKED_SPEC_ROW),
+            "{at:#?}"
+        );
     });
 }
 
@@ -5785,8 +5796,10 @@ C3 c3 = lib::A{};
 }
 
 /// WP-218 review (probe landed in fix round 1): ledger row 78's
-/// same-result variant (the alias guide's `==` at 320 has its pattern
-/// entry only: no row, open in `operator_exprs`) and K-f1 in a class
+/// same-result variant (the alias guide's `==` at 320: its pattern entry,
+/// and since Kiln WP-4189 (WP-270) a fail-closed entry for the row Kiln
+/// records on the written alias template; before it, no row, open in
+/// `operator_exprs`) and K-f1 in a class
 /// template (ledger row 79; 482: the dependent `==` of the constructor
 /// template's `explicit` fails closed on its specialization). Since Kiln
 /// WP-3861 (#1028, pin `647e2d61f`, WP-241) the in-class specialization
@@ -5815,7 +5828,7 @@ int v = f(lib::A{});
             (126, vec![]),
             (154, vec!["dep"]),
             (185, vec![]),
-            (320, vec!["dep"]),
+            (320, vec!["dep", "spec:operator/unwalked-spec-row"]),
             (
                 482,
                 vec!["dep", "spec:operator/unwalked-spec-row", "spec:operator/unwalked-spec-row"],

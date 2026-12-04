@@ -1,5 +1,7 @@
 # Design 253r2: what P0 may decide, on which Kiln records, and what it refuses (Fable, 2026-12-03 05:10 ET)
 
+Amended by 253r3 (`253r3-written-names-only.md`): §2.2 lines `t := Out if…` and `cur := Out if its target…`, §2.4's last bullet and the `Disagree` death are replaced.
+
 Second revisit of WP-253's route walk. It amends design 253r (`docs/design/notes/253r-p0-through-namespace-steps.md` with errata `bac3d9cde`); where the two differ, this note wins. Everything of 253r that is not named here stands.
 
 Read: the brief; 253r whole and its proofs; `rows.rs`, `mod.rs`, `world.rs` and `spec/migrate.md` §11.1–§11.3 at `8cfcb41e5`; WP-253 "Fix round 1"; both review findings and the r1 probes and clang sources; Kiln `origin/main` `0873055eb` (`written_refs.rs`, WP-4004) and `ext/wp-4142` `80dcf7dbd` (`spec/ast.md` §18.7.3, §18.16; `QualStep`, `qual_steps`, `route_selected`, `ROUTES_AMBIGUOUS`).

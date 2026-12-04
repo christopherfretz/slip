@@ -4042,14 +4042,15 @@ fn wp261_pragma_visibility_kept() {
     wp261_verifies("wp261-t08", pre, post, Some(dep));
 }
 
-/// WP-261 V7, Kiln request K3 (design 261 §6): Kiln keeps `[[maybe_unused]]` and
-/// `__attribute__((unused))` on a namespace, where clang++-19 ignores them with a
-/// warning. clang's answer: the split verifies (the two images bind alike, design
-/// `clang.txt` k01). Slip's answer until K3 lands: the kept nodes are of class 3 (written
-/// per opening), on the dependency's openings only, so `added legacy`, a false rejection
-/// that fails closed. When K3 lands this test fails: make it assert `verified`.
+/// WP-261 V7, Kiln request K3 (design 261 §6): clang++-19 ignores `[[maybe_unused]]`,
+/// `__attribute__((unused))` and unknown attributes on a namespace with a warning, and
+/// the split verifies (the two images bind alike, design `clang.txt` k01; re-checked by
+/// WP-270 with clang++-19 `-c` and `nm`: `u` calls `legacy::mine` before and
+/// `acme::mine` after, `legacy::abs2` in both). Until Kiln WP-4169 (K3, at the pin since
+/// WP-270) Kiln kept them, so Slip answered `added legacy`, a false rejection that
+/// failed closed. Kiln now drops them as clang does, and the split verifies.
 #[test]
-fn wp261_k3_ignored_namespace_attributes_rejected_until_kiln() {
+fn wp261_k3_ignored_namespace_attributes_verify() {
     let dep = "#pragma clang diagnostic ignored \"-Wattributes\"\n\
                #pragma clang diagnostic ignored \"-Wunknown-attributes\"\n\
                namespace [[maybe_unused]] legacy { int abs2(int); }\n\
@@ -4061,8 +4062,8 @@ fn wp261_k3_ignored_namespace_attributes_rejected_until_kiln() {
     let post = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
                 using namespace acme;\nint u() { return mine() + abs2(1); }\n";
     let (out, report) = wp261_one("wp261-k01", pre, post, Some(dep));
-    assert_verdict(&out, &report, "not_verified");
-    assert_eq!(groups(&report), [("added".to_owned(), "legacy".to_owned())], "{out:?}");
+    assert_verdict(&out, &report, "verified");
+    assert!(groups(&report).is_empty(), "{out:?}");
 }
 
 /// WP-261 V3 (design 261 §4): the moved part of a module's namespace loses the `export`
