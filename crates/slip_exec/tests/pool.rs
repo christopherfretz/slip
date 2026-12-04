@@ -296,7 +296,8 @@ impl Sampler for FakeSampler {
                     }
                 }
                 match rss {
-                    Some(v) => Sample { rss: *v, hwm: *v },
+                    Some(v) if ready => Sample { rss: *v, hwm: *v },
+                    Some(_) => Sample { rss: 0, hwm: 0 },
                     None => slip_exec::process::ProcSampler.sample(pid),
                 }
             }
@@ -317,7 +318,9 @@ impl Sampler for FakeSampler {
                     }
                 }
                 drop(st);
-                Sample { rss: *rss, hwm: *rss }
+                // Report pressure RSS only post-exec (WP-273 FR1 MF-1), so a
+                // pre-exec wrapper is never killed before `seen_pids` records it.
+                Sample { rss: if worker { *rss } else { 0 }, hwm: if worker { *rss } else { 0 } }
             }
         }
     }
@@ -1541,4 +1544,154 @@ fn s7_sigint_while_the_pool_runs() {
 #[test]
 fn s7_sigterm_while_the_pool_runs() {
     interrupted_run(SIGTERM);
+}
+
+/// Wraps `fake_worker(1)` in `/bin/sh -c 'sleep 0.3; exec "$0" "$@"'` so
+/// the sampler observes the pre-exec shell image under realistic load.
+fn late_exec_worker(inner: WorkerCommand) -> WorkerCommand {
+    let mut args: Vec<OsString> =
+        vec!["-c".into(), "sleep 0.3; exec \"$0\" \"$@\"".into(), inner.program.into()];
+    args.extend(inner.args);
+    WorkerCommand { program: PathBuf::from("/bin/sh"), args, env_remove: inner.env_remove }
+}
+
+/// WP-273 FR1 MF-1: a fake sampler whose release depends on seeing each worker
+/// after its `exec` must not report synthetic pressure RSS for a pre-exec
+/// wrapper, otherwise the pool kills the newest worker before `seen_pids`
+/// records it and `ReleaseAfterPressure` never writes the gate.
+#[test]
+fn s6_pressure_with_late_exec() {
+    let dir = scratch("pressure-late-exec");
+    let gate = dir.join("release.gate");
+    let wait_arg = format!("wait:{}", gate.display());
+    let obs = observers(&[&wait_arg, &wait_arg]);
+    let sampler = FakeSampler::new(Mode::ReleaseAfterPressure {
+        rss: 200 * MIB,
+        gate,
+        max_overlap_samples: 60,
+    });
+    let opts = options(2, config(300 * MIB, Some(GIB)));
+    let late = late_exec_worker(fake_worker(1));
+    let r = run_bounded(open(&dir), &obs, &late, &opts, &Pool::none(), &sampler);
+    let s = r.result.unwrap();
+    check_run(&s, &r.store, &obs, 2);
+    let b = records_of(&s.run, &obs[1]);
+    assert_eq!(
+        b.iter().map(|j| (j.attempt, j.end, j.shard.is_some())).collect::<Vec<_>>(),
+        [(1, End::KilledMemory, false), (1, End::Completed, true)]
+    );
+    assert_eq!(s.run.run.peak_rss_sum, 400 * MIB);
+}
+
+/// Control for [`s6_pressure_with_late_exec`]: the same late-`exec` worker
+/// under a budget with no pressure completes cleanly.
+#[test]
+fn s6_control_late_exec_no_pressure() {
+    let dir = scratch("control-late-exec");
+    let gate = dir.join("release.gate");
+    let wait_arg = format!("wait:{}", gate.display());
+    let obs = observers(&[&wait_arg, &wait_arg]);
+    let sampler = FakeSampler::new(Mode::ReleaseAfterPressure {
+        rss: 200 * MIB,
+        gate,
+        max_overlap_samples: 60,
+    });
+    let opts = options(2, config(4 * GIB, Some(GIB)));
+    let late = late_exec_worker(fake_worker(1));
+    let r = run_bounded(open(&dir), &obs, &late, &opts, &Pool::none(), &sampler);
+    let s = r.result.unwrap();
+    check_run(&s, &r.store, &obs, 2);
+}
+
+/// WP-273 FR1 MF-1 variant probes: late-`exec` workers under the other
+/// [`FakeSampler`] modes (`ReleaseAfterSamples`, `ReleaseAfterConcurrent`,
+/// `AfterScratchBarrier`, `Constant`).
+#[test]
+fn s6_late_exec_variant_probes() {
+    // 1. `ReleaseAfterSamples` with `want_worker_exec: true` and high synthetic
+    //    RSS: must not report pressure RSS before `worker` becomes true, so
+    //    both workers reach `exec` and release both gates without hanging.
+    let dir = scratch("late-samples");
+    let g1 = dir.join("g1.gate");
+    let g2 = dir.join("g2.gate");
+    let obs = observers(&[&format!("wait:{}", g1.display()), &format!("wait:{}", g2.display())]);
+    let sampler = FakeSampler::new(Mode::ReleaseAfterSamples {
+        gates: vec![g1, g2],
+        rss: Some(200 * MIB),
+        want_worker_exec: true,
+    });
+    let opts = options(2, config(300 * MIB, Some(GIB)));
+    let r = run_bounded(
+        open(&dir),
+        &obs,
+        &late_exec_worker(fake_worker(1)),
+        &opts,
+        &Pool::none(),
+        &sampler,
+    );
+    let s = r.result.unwrap();
+    check_run(&s, &r.store, &obs, 2);
+    assert!(sampler.pids() >= 2);
+
+    // 2. `ReleaseAfterConcurrent`: uses `ProcSampler` (no synthetic pressure)
+    //    and releases once two post-exec workers overlap.
+    let dir = scratch("late-concurrent");
+    let gate = dir.join("conc.gate");
+    let wait_arg = format!("wait:{}", gate.display());
+    let obs = observers(&[&wait_arg, &wait_arg]);
+    let sampler = FakeSampler::new(Mode::ReleaseAfterConcurrent { want: 2, gate });
+    let opts = options(2, config(0, None));
+    let r = run_bounded(
+        open(&dir),
+        &obs,
+        &late_exec_worker(fake_worker(1)),
+        &opts,
+        &Pool::none(),
+        &sampler,
+    );
+    let s = r.result.unwrap();
+    check_run(&s, &r.store, &obs, 2);
+
+    // 3. `AfterScratchBarrier`: gates synthetic pressure RSS on `<tmp>/<pid>.d`
+    //    (created by the worker after `exec`), so late `exec` completes cleanly.
+    let dir = scratch("late-scratch");
+    let gate = dir.join("scratch.gate");
+    let wait_arg = format!("wait:{}", gate.display());
+    let obs = observers(&[&wait_arg, &wait_arg]);
+    let store = open(&dir);
+    let sampler = FakeSampler::new(Mode::AfterScratchBarrier {
+        tmp: store.root().join("tmp"),
+        rss: 200 * MIB,
+        gate,
+        max_overlap_samples: 60,
+    });
+    let opts = options(2, config(300 * MIB, Some(GIB)));
+    let r = run_bounded(
+        store,
+        &obs,
+        &late_exec_worker(scratch_worker(1)),
+        &opts,
+        &Pool::none(),
+        &sampler,
+    );
+    let s = r.result.unwrap();
+    check_run(&s, &r.store, &obs, 2);
+
+    // 4. `Constant`: no gate/barrier; killing a late-exec worker on cap fails
+    //    promptly without hanging.
+    let dir = scratch("late-constant");
+    let obs = observers(&["sleep:30000"]);
+    let sampler = FakeSampler::new(Mode::Constant(200 * MIB));
+    let opts = options(1, config(GIB, Some(100 * MIB)));
+    let r = run_bounded(
+        open(&dir),
+        &obs,
+        &late_exec_worker(fake_worker(1)),
+        &opts,
+        &Pool::none(),
+        &sampler,
+    );
+    let s = r.result.unwrap();
+    check_run(&s, &r.store, &obs, 1);
+    assert_eq!(records_of(&s.run, &obs[0])[0].end, End::KilledMemory);
 }

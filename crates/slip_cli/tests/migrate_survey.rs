@@ -1071,9 +1071,31 @@ enum KeyPart {
     NegativeNowExists,
     MissingBlob,
     StatusNotOk,
+    ErrorsNonZero,
     NoMadeBy,
     NoFacts,
     NoDigests,
+}
+
+/// Snapshot of every file under `dir` (sorted by relative path) and its exact
+/// bytes, used to verify byte-for-byte source-tree restoration (WP-273 FR1 N-1).
+fn snapshot_dir(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(root: &Path, cur: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        for entry in fs::read_dir(cur).unwrap() {
+            let entry = entry.unwrap();
+            let p = entry.path();
+            if p.is_dir() {
+                walk(root, &p, out);
+            } else {
+                let rel = p.strip_prefix(root).unwrap().to_path_buf();
+                out.push((rel, fs::read(&p).unwrap()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, dir, &mut out);
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
 }
 
 /// Design 254r2 §1.3, §6 R1 (class D): every key part × the poisoned observer (first,
@@ -1085,6 +1107,7 @@ enum KeyPart {
 #[allow(clippy::too_many_lines, reason = "the key matrix: every key part at every position")]
 fn survey_store_key_matrix() {
     let t = KeyTree::new("key-matrix", &["a", "b", "c"]);
+    let initial_src = snapshot_dir(&t.src);
     let seeded = t.store("seeded");
     let cold = t.report(&seeded, &[]);
     assert_eq!(stay_counts(&cold), (0, 3), "seed");
@@ -1106,6 +1129,7 @@ fn survey_store_key_matrix() {
         KeyPart::NegativeNowExists,
         KeyPart::MissingBlob,
         KeyPart::StatusNotOk,
+        KeyPart::ErrorsNonZero,
         KeyPart::NoMadeBy,
         KeyPart::NoFacts,
         KeyPart::NoDigests,
@@ -1169,6 +1193,13 @@ fn survey_store_key_matrix() {
                     s.digests = None;
                     s.names = None;
                 }),
+                KeyPart::ErrorsNonZero => edit_shard(&store, &plan, o, |s, _| {
+                    // WP-273 FR1 SF-1: keep `Status::Ok`, `digests`, `names`,
+                    // `facts`, and `made_by` intact so `survey_key::valid`'s
+                    // outcome check is unmasked by `NoDigests` (`digests::violation`
+                    // forbids `digests` when `status != Status::Ok`).
+                    s.outcome.errors = 1;
+                }),
                 KeyPart::NoMadeBy => edit_shard(&store, &plan, o, |s, _| s.made_by = None),
                 KeyPart::NoFacts => edit_shard(&store, &plan, o, |s, _| {
                     s.facts = None;
@@ -1189,6 +1220,7 @@ fn survey_store_key_matrix() {
                 | KeyPart::To
                 | KeyPart::MissingBlob
                 | KeyPart::StatusNotOk
+                | KeyPart::ErrorsNonZero
                 | KeyPart::NoMadeBy
                 | KeyPart::NoFacts
                 | KeyPart::NoDigests => {
@@ -1204,13 +1236,18 @@ fn survey_store_key_matrix() {
             if matches!(part, KeyPart::InputContent | KeyPart::NegativeNowExists) {
                 assert_ne!(want, cold, "{case}: the change reaches the report");
             }
-            // Restore the tree.
+            // Restore the tree and verify byte-for-byte restoration (WP-273 FR1 N-1).
             if let Some(p) = created {
                 fs::remove_file(p).unwrap();
             }
             if matches!(part, KeyPart::InputContent) {
                 fs::write(t.src.join(format!("{stem}.h")), KeyTree::header(&stem, "")).unwrap();
             }
+            assert_eq!(
+                snapshot_dir(&t.src),
+                initial_src,
+                "{case}: source tree must be restored byte-for-byte"
+            );
             fs::remove_dir_all(&store).unwrap();
         }
     }

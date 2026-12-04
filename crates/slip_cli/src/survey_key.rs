@@ -573,6 +573,18 @@ mod tests {
         assert_eq!(valid(&t.store, &k, &o, &mut memo).unwrap_err(), Stale::Absent);
         let stamp = Some(MadeBy { tool: k.tool, files: k.files });
         let cases: Vec<(Poison, Stale)> = vec![
+            (
+                Box::new(|s| {
+                    s.outcome = Outcome {
+                        status: Status::Diagnosed,
+                        errors: 0,
+                        warnings: 0,
+                        message: "diagnosed".to_owned(),
+                    };
+                }),
+                Stale::NotOk,
+            ),
+            (Box::new(|s| s.outcome.errors = 1), Stale::NotOk),
             (Box::new(|s| s.outcome.warnings = 0), Stale::NoDigests),
             (Box::new(|s| s.made_by = None), Stale::NoMadeBy),
             (Box::new(|s| s.made_by.as_mut().unwrap().tool = Digest([0xb2; 32])), Stale::Tool),
@@ -590,5 +602,19 @@ mod tests {
             t.store.publish_shard(&k.plan, Phase::Map, 0, &o.id, &s.to_bytes()).unwrap();
             assert_eq!(valid(&t.store, &k, &o, &mut Memo::default()).unwrap_err(), want);
         }
+    }
+
+    /// WP-273 FR1 SF-1: `keyed` rejects a shard whose `facts` section is absent
+    /// even when `made_by` is present (`made_by::violation` forbids encoding
+    /// such a shard on disk, so this pins `Stale::NoFacts` directly without
+    /// masking by `NoMadeBy`).
+    #[test]
+    fn keyed_rejects_no_facts_even_with_made_by() {
+        let k = key(Digest([0xa1; 32]));
+        let o = observer(1);
+        let stamp = Some(MadeBy { tool: k.tool, files: k.files });
+        let mut s = map_shard(o.id, stamp, 0x40);
+        s.facts = None;
+        assert_eq!(keyed(&s, &k, &o.id), Err(Stale::NoFacts));
     }
 }
