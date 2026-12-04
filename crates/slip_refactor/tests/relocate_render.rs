@@ -13074,3 +13074,7 @@ fn rq_variants() {
 // Review-249 probes (zz, local only).
 #[path = "zz_review-249/probes.rs"]
 mod zz_review_249;
+
+// Review-249 re-check 1 probes (zz, local only).
+#[path = "zz_review-249r1/probes.rs"]
+mod zz_review_249r1;
