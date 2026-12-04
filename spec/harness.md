@@ -254,7 +254,7 @@ the step are the postponement residue (`docs/design/notes/258r-test-step-from-ca
 |---|---|---|
 | R1 | The command line: `--no-fail-fast`, `-- --show-output`, the `kiln` step's `-p` list. No selection flag. | It is the definition of the step; the differential compares against the same line. `--no-fail-fast` does not change the exit status. |
 | R2 | `SLIP_REQUIRE_ALL=1` in cargo's environment (so rustc and build scripts see it too). | Same in A0, A1, B and the reference; no Slip build reads it. |
-| R3 | A record is run later, by the gate: in parallel with other binaries, longest first, after the doc tests, with piped output, as a child of the gate rather than of cargo. | Argv, cwd and environment are cargo's. Tests that depend on the order of binaries or on their parent were already outside what the gate promises. |
+| R3 | A record is run later, by the gate: in parallel with other binaries, longest first, after the doc tests, with piped output and `/dev/null` (`Stdio::null()`) on stdin, as a child of the gate rather than of cargo. | Argv, cwd and environment are cargo's (the program name is passed verbatim to the OS after `chdir`, never pre-resolved). Concurrent binaries cannot safely share stdin, and tests that depend on interactive stdin, the order of binaries, or their parent were already outside what the gate promises. |
 | R4 | A test binary is recognised by byte equality with an `executable` of A0. | A miss runs in place: right, only slower. |
 | R5 | The gate executable path `P` must be in the safe byte set (ASCII alphanumeric or `/ . _ - +`). | Otherwise plain mode. |
 | R6 | A relative runner program reaches the wrapper unresolved. | The wrapper asks for plain mode; it never resolves. |
@@ -309,9 +309,10 @@ path:
   orders longest-first using `<target>/slip-ci-times.json`, prints the deferred
   header (`runner=` from the words before the `E` element in the records:
   `none`, exact joined words, or `mixed`), and runs every record verbatim
-  (`argv[0]`, `argv[1..]`, cwd, restored environment only, bare `argv[0]`
-  looked up on the record's `PATH`, stripping verbose passing-test
-  `--show-output` blocks while surfacing every skip line). The step passes iff
+  (`argv[0]`, `argv[1..]`, cwd, restored environment only, `/dev/null` on
+  stdin, with `argv[0]` passed unchanged to the OS so `PATH` lookup happens
+  in the record's working directory and preserves `argv[0]`, stripping verbose
+  passing-test `--show-output` blocks while surfacing every skip line). The step passes iff
   `B_ok ∧ R_ok` (and add-only checks pass). Deferred mode prints
   `<step>: ok (<s>s; <n> binaries, longest <name> <s>s)`; plain mode prints
   `<step>: ok (<s>s; cargo test)`.

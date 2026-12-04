@@ -2019,3 +2019,38 @@ fn wp258_sentinel_key_cannot_collide() {
         );
     }
 }
+
+/// WP-258 FR3 variant probe (unit level): replaying a bare program name with
+/// `replace_env: true` resolves the program on the record's `PATH` (in
+/// `spec.cwd`), NOT the gate's `base_env` `PATH`, and preserves `argv[0]`.
+#[test]
+fn wp258_replay_uses_record_path_not_gate_path() {
+    let f = Fixture::new("replay-rec-path");
+    let gate_dir = f.path("gate-bin");
+    let rec_dir = f.path("rec-bin");
+    let pkg_dir = f.path("pkg");
+    std::fs::create_dir_all(&gate_dir).unwrap();
+    std::fs::create_dir_all(&rec_dir).unwrap();
+    std::fs::create_dir_all(&pkg_dir).unwrap();
+
+    // Gate PATH has a passing runner; record PATH has a failing runner.
+    let _gate_runner = script(&f, "gate-bin/wp258-unit-runner", "exit 0\n");
+    let _rec_runner = script(&f, "rec-bin/wp258-unit-runner", "echo FROM_REC\nexit 7\n");
+
+    let mut spec = spec_for("rec-path-test", PathBuf::from("wp258-unit-runner"));
+    spec.cwd = Some(pkg_dir);
+    spec.env = vec![(OsString::from("PATH"), rec_dir.as_os_str().to_os_string())];
+    spec.replace_env = true;
+    spec.has_runner = true;
+
+    let gate_env = vec![(OsString::from("PATH"), gate_dir.as_os_str().to_os_string())];
+    let mut out = Vec::new();
+    let mut opts = RunOptions::new(1);
+    opts.scratch_base = Some(f.root());
+    opts.base_env = &gate_env;
+    let summary =
+        test_runner::run_binaries_with_options(vec![spec], &Pool::none(), &opts, &mut out);
+    let text = String::from_utf8(out).unwrap();
+    assert!(!summary.ok, "record PATH runner (exit 7) must win over gate PATH (exit 0):\n{text}");
+    assert!(text.contains("FROM_REC"), "{text}");
+}

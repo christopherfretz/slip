@@ -316,11 +316,10 @@ pub struct StepEnv {
     pub test_root: Option<PathBuf>,
     /// `CARGO_TARGET_DIR` fallback when `cargo metadata` has no `target_directory`.
     pub cargo_target_dir: Option<PathBuf>,
-    /// `CARGO_HOME` (or `$HOME/.cargo`) searched for `.cargo/config.toml`.
+    /// Resolved `CARGO_HOME` (or `$HOME/.cargo`) from the caller environment, if set.
     pub cargo_home: Option<PathBuf>,
     /// The allow-listed gate environment passed to every process the gate
-    /// starts and consulted by runner resolution and host probes (Design 246r
-    /// §2.1).
+    /// starts and consulted by host probes (Design 246r §2.1).
     pub gate_env: Vec<(OsString, OsString)>,
     /// Sorted `SLIP_*` / `KILN_*` variable names from the caller's environment
     /// that were excluded from `gate_env` (reported on the informational
@@ -1591,7 +1590,7 @@ fn run_test_step(
         return step_error(out, "cargo test --no-run reported 0 test executables");
     }
 
-    let meta = match query_metadata(cargo, root, env) {
+    let meta = match query_metadata(cargo, root, &step_env) {
         Ok(m) => m,
         Err(e) => return step_error(out, &e),
     };
@@ -1768,9 +1767,14 @@ fn resolve_step_runtime(env: &StepEnv) -> Result<StepRuntime, String> {
     Ok((pool, max_parallel, limit))
 }
 
-fn query_metadata(cargo: &OsStr, root: &Path, env: &StepEnv) -> Result<WorkspaceMeta, String> {
+fn query_metadata(
+    cargo: &OsStr,
+    root: &Path,
+    env_vars: &[(OsString, OsString)],
+) -> Result<WorkspaceMeta, String> {
     let args = ["metadata", "--no-deps", "--format-version", "1"];
-    let cmd = cargo_command(cargo, root, &args, env);
+    let mut cmd = test_runner::command_with_env(cargo, env_vars);
+    cmd.args(args).current_dir(root);
     let io = Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::piped() };
     let mut child = Child::spawn(&cmd, io, &Limits::default())
         .map_err(|e| format!("cannot run `{} {}`: {e}", cargo.to_string_lossy(), args.join(" ")))?;

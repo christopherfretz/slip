@@ -1722,24 +1722,6 @@ fn write_heartbeat(
     let _ = out.flush();
 }
 
-fn find_bare_program_on_path(program: &OsStr, env: &[(OsString, OsString)]) -> OsString {
-    if os_to_bytes(program).contains(&b'/') {
-        return program.to_os_string();
-    }
-    let Some(path_val) = env
-        .iter()
-        .rev()
-        .find(|(k, _)| k.as_os_str() == OsStr::new("PATH"))
-        .map(|(_, v)| v.as_os_str())
-    else {
-        return program.to_os_string();
-    };
-    std::env::split_paths(path_val)
-        .map(|dir| dir.join(program))
-        .find(|cand| is_executable_file(cand))
-        .map_or_else(|| program.to_os_string(), PathBuf::into_os_string)
-}
-
 fn execute_one(
     spec: &BinarySpec,
     base_env: &[(OsString, OsString)],
@@ -1760,8 +1742,7 @@ fn execute_one(
     };
 
     let initial_env: &[(OsString, OsString)] = if spec.replace_env { &spec.env } else { base_env };
-    let prog = find_bare_program_on_path(spec.executable.as_os_str(), initial_env);
-    let mut cmd = command_with_env(&prog, initial_env);
+    let mut cmd = command_with_env(&spec.executable, initial_env);
     cmd.args(&spec.args);
     if let Some(cwd) = &spec.cwd {
         cmd.current_dir(cwd);
