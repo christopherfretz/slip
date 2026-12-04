@@ -2,8 +2,8 @@
 // WP-156 fix round 7 (the sixth review's WA-1): the cause of a template-head
 // gap. A non-type parameter's placeholder is constrained on `typename T::X`,
 // which Kiln records with no specialisation's row; renaming `n::S::X` to `h`
-// makes it find `Base::X`. The instance fails closed on both sides for
-// `kiln/template-head-spec-rows`, not the placeholder's cause.
+// makes it find `Base::X`. Kiln WP-3743 records the row, so no side is
+// indeterminate for the head (the guard WP-231 retired).
 struct Base { struct X { int m; }; };
 namespace n { struct S : Base {
 #ifndef B

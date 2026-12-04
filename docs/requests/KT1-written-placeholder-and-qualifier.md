@@ -294,7 +294,7 @@ specialisation is kept only by 2.1 (`written_decl_type` on the
 specialisation's declaration, present at the pin `040bc36bf`). No new
 Kiln fact is needed: the read is the later package above. Until it
 lands, every declaration instantiated from such a holder fails closed
-(`kiln/placeholder-constraint-spec-rows`, `spec/digest.md` §2.4;
+(WP-156's placeholder-constraint guard, retired by WP-231; `spec/digest.md` §2.4;
 reproductions `crates/slip_digest/tests/indeterminate/_/operands-placeholder-constraint-*`,
 pitfall R27).
 

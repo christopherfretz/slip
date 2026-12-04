@@ -1,6 +1,6 @@
 # Kiln WP-3743 now emits SpecRef rows for NTTP placeholder constraints (so
-# ntf<n::S, 1>()::<operands> is determinate, no longer indeterminate
-# `kiln/template-head-spec-rows`). Note: `operands-template-head-nttp-constraint`
+# ntf<n::S, 1>()::<operands> is determinate, no longer indeterminate under
+# the template-head guard WP-231 retired). Note: `operands-template-head-nttp-constraint`
 # (with `relocate.txt`) verifies that `ntf<n::S, 1>()::<operands>` is derived-changed.
 changed n::S
 added n::S::h
