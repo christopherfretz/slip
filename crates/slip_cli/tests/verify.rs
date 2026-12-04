@@ -15,6 +15,9 @@
 
 mod common;
 
+#[path = "verify/wp268_attributes.rs"]
+mod wp268_attributes;
+
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -4524,19 +4527,23 @@ fn wp268_visibility_hidden_via_macro() {
     wp261_verifies("wp268-v-p12-vis-hidden-macro", pre_p12, post_p12, Some(dep_p12));
 }
 
-fn wp268_not_parsed(out: &Out, report: &Value) -> Result<(), String> {
+fn wp268_not_parsed(out: &Out, report: &Value, diagnostic: &str) -> Result<(), String> {
+    let suffix = format!(": {diagnostic}");
     let verdict = str_at(report, "verdict");
     let counts = states(report);
     if out.code() == Some(1)
         && verdict == "not_verified"
         && out.last_line() == "verdict not verified"
         && counts == [0, 0, 0, 1, 0, 0, 0]
-        && out.stderr.lines().any(|line| line.starts_with("slip: not_parsed:"))
+        && out
+            .stderr
+            .lines()
+            .any(|line| line.starts_with("slip: not_parsed: ") && line.ends_with(&suffix))
     {
         return Ok(());
     }
     Err(format!(
-        "expected a diagnosed post-image, got verdict {verdict}, states {counts:?}, {out:?}"
+        "expected post-image diagnostic {diagnostic:?}, got verdict {verdict}, states {counts:?}, {out:?}"
     ))
 }
 
@@ -4563,7 +4570,7 @@ fn wp268_fr1_a01_android_availability_unavailable_reordered() {
         "relocate legacy => :: acme",
         None,
     );
-    wp268_not_parsed(&out, &report).unwrap();
+    wp268_not_parsed(&out, &report, "'acme' is unavailable: not available on Android").unwrap();
 }
 
 /// WP-268 FR1 WA-1 (`review-probes/268` `a02`): `availability(android, introduced=21,
@@ -4587,7 +4594,7 @@ fn wp268_fr1_a02_android_availability_obsoleted_reordered() {
         "relocate legacy => :: acme",
         None,
     );
-    wp268_not_parsed(&out, &report).unwrap();
+    wp268_not_parsed(&out, &report, "'acme' is unavailable: obsoleted in Android 29").unwrap();
 }
 
 /// WP-268 FR1 WA-1 (`review-probes/268` `a03`): `availability(android, introduced=21,
@@ -4612,7 +4619,12 @@ fn wp268_fr1_a03_android_availability_deprecated_werror_reordered() {
         "relocate legacy => :: acme",
         None,
     );
-    wp268_not_parsed(&out, &report).unwrap();
+    wp268_not_parsed(
+        &out,
+        &report,
+        "'acme' is deprecated: first deprecated in Android 24 [-Werror,-Wdeprecated-declarations]",
+    )
+    .unwrap();
 }
 
 /// WP-268 FR1 WA-1 (`review-probes/268` `a05`): `availability(android, unavailable)` added on
@@ -4631,7 +4643,7 @@ fn wp268_fr1_a05_android_availability_unavailable_added() {
         "relocate legacy => :: acme",
         None,
     );
-    wp268_not_parsed(&out, &report).unwrap();
+    wp268_not_parsed(&out, &report, "'acme' is unavailable: not available on Android").unwrap();
 }
 
 /// WP-268 FR1 WA-1 control (`review-probes/268` `a04`): `availability(android, introduced=21,
@@ -4814,7 +4826,7 @@ fn wp268_fr1_sw04_android_cxx11_clang_availability_unavailable() {
         "relocate legacy => :: acme",
         None,
     );
-    wp268_not_parsed(&out, &report).unwrap();
+    wp268_not_parsed(&out, &report, "'acme' is unavailable: not available on Android").unwrap();
 }
 
 /// WP-268 FR1 sweep (KR23): `__attribute__((error("boom")))` added on a namespace opening.
@@ -4828,7 +4840,7 @@ fn wp268_fr1_kr23_error_attr_on_namespace() {
     let post = "namespace acme __attribute__((error(\"boom\"))) { int a() { return 1; } }\n\
                 int u() { return acme::a(); }\n";
     let (out, report) = wp261_one("wp268-fr1-kr23-error-ns", pre, post, None);
-    wp268_not_parsed(&out, &report).unwrap();
+    wp268_not_parsed(&out, &report, "'error' attribute only applies to functions").unwrap();
 }
 
 /// WP-268 FR1 sweep (KR23): `__attribute__((warning("warn")))` added on a namespace opening.
@@ -4842,7 +4854,7 @@ fn wp268_fr1_kr23_warning_attr_on_namespace() {
     let post = "namespace acme __attribute__((warning(\"warn\"))) { int a() { return 1; } }\n\
                 int u() { return acme::a(); }\n";
     let (out, report) = wp261_one("wp268-fr1-kr23-warning-ns", pre, post, None);
-    wp268_not_parsed(&out, &report).unwrap();
+    wp268_not_parsed(&out, &report, "'warning' attribute only applies to functions").unwrap();
 }
 
 /// WP-268 FR1 sweep (KR23): `__attribute__((objc_ownership(strong)))` added on a namespace
@@ -4850,13 +4862,14 @@ fn wp268_fr1_kr23_warning_attr_on_namespace() {
 /// attribute only applies to variables`, exit 1); Kiln triages `objc_ownership` as Class C
 /// (`attr_triage.rs:251`) and drops it silently, so Slip returns `verified` today.
 #[test]
-#[ignore = "Kiln WP-4370 (KR24)"]
+#[ignore = "Kiln WP-4307 (KR23)"]
 fn wp268_fr1_kr23_objc_ownership_on_namespace() {
     let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
     let post = "namespace acme __attribute__((objc_ownership(strong))) \
                 { int a() { return 1; } }\nint u() { return acme::a(); }\n";
     let (out, report) = wp261_one("wp268-fr1-kr23-objc-ownership-ns", pre, post, None);
-    wp268_not_parsed(&out, &report).unwrap();
+    wp268_not_parsed(&out, &report, "'objc_ownership' attribute only applies to variables")
+        .unwrap();
 }
 
 /// WP-268 FR1 sweep (KR23): `__attribute__((type_tag_for_datatype(mpi, int)))` added on a
@@ -4864,13 +4877,14 @@ fn wp268_fr1_kr23_objc_ownership_on_namespace() {
 /// 'type_tag_for_datatype' attribute only applies to variables`, exit 1); Kiln triages it as
 /// Class C (`attr_triage.rs:325`) and drops it silently, so Slip returns `verified` today.
 #[test]
-#[ignore = "Kiln WP-4370 (KR24)"]
+#[ignore = "Kiln WP-4307 (KR23)"]
 fn wp268_fr1_kr23_type_tag_for_datatype_on_namespace() {
     let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
     let post = "namespace acme __attribute__((type_tag_for_datatype(mpi, int))) \
                 { int a() { return 1; } }\nint u() { return acme::a(); }\n";
     let (out, report) = wp261_one("wp268-fr1-kr23-type-tag-ns", pre, post, None);
-    wp268_not_parsed(&out, &report).unwrap();
+    wp268_not_parsed(&out, &report, "'type_tag_for_datatype' attribute only applies to variables")
+        .unwrap();
 }
 
 /// WP-268 FR1 sweep (KR23): `__attribute__((opencl_unroll_hint(2)))` added on a namespace
@@ -4878,20 +4892,26 @@ fn wp268_fr1_kr23_type_tag_for_datatype_on_namespace() {
 /// 'opencl_unroll_hint' attribute cannot be applied to a declaration`, exit 1); Kiln triages it
 /// as Class C (`attr_triage.rs:261`) and drops it silently, so Slip returns `verified` today.
 #[test]
-#[ignore = "Kiln WP-4370 (KR24)"]
+#[ignore = "Kiln WP-4307 (KR23)"]
 fn wp268_fr1_kr23_opencl_unroll_hint_on_namespace() {
     let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
     let post = "namespace acme __attribute__((opencl_unroll_hint(2))) \
                 { int a() { return 1; } }\nint u() { return acme::a(); }\n";
     let (out, report) = wp261_one("wp268-fr1-kr23-opencl-unroll-ns", pre, post, None);
-    wp268_not_parsed(&out, &report).unwrap();
+    wp268_not_parsed(
+        &out,
+        &report,
+        "'opencl_unroll_hint' attribute cannot be applied to a declaration",
+    )
+    .unwrap();
 }
 
 /// WP-268 FR1 sweep (KR23): `__attribute__((error("boom")))` added on a called function inside
 /// a namespace. `clang++-19 -fsyntax-only` accepts `post` (exit 0), while `clang++-19 -c`
 /// (codegen) rejects `post` with a hard error (`error: call to 'acme::a()' declared with 'error'
-/// attribute: boom`, exit 1). Kiln triages `error` as Class C (`attr_triage.rs:183`) and drops
-/// it silently, so Slip returns `verified` today.
+/// attribute: boom`, exit 1). Slip verifies at the current pin. Kiln WP-4308 exposes
+/// ERROR and Slip reports indeterminate until the kind is classified. This pin expects
+/// the classified finding `changed legacy::a()`.
 #[test]
 #[ignore = "KR23: Kiln WP-4308"]
 fn wp268_fr1_kr23_error_attr_on_called_function() {
@@ -4922,7 +4942,7 @@ fn wp268_fr2_m01_android_unavailable_function() {
     let post = "namespace acme { int a() __attribute__((availability(android, unavailable))); \
                 int a() { return 1; } }\nint u() { return acme::a(); }\n";
     let (out, report) = wp268_android("wp268-fr2-m01", WP268_AVAILABILITY_PRE, post);
-    wp268_not_parsed(&out, &report).unwrap();
+    wp268_not_parsed(&out, &report, "'a' is unavailable: not available on Android").unwrap();
 }
 
 #[test]
@@ -4931,9 +4951,12 @@ fn wp268_fr2_m02_android_strict_future_function() {
     let post = "namespace acme { int a() __attribute__((availability(android, strict, introduced=31))); \
                 int a() { return 1; } }\nint u() { return acme::a(); }\n";
     let (out, report) = wp268_android("wp268-fr2-m02", WP268_AVAILABILITY_PRE, post);
-    wp268_not_parsed(&out, &report).unwrap();
+    wp268_not_parsed(&out, &report, "'a' is unavailable: introduced in Android 31 android")
+        .unwrap();
 }
 
+// WP-4306 adds the availability kind. At that pin this control fails closed
+// until Slip classifies the kind. Clang accepts both images.
 #[test]
 fn wp268_fr2_m03_android_nonstrict_future_function_verifies() {
     let post = "namespace acme { int a() __attribute__((availability(android, introduced=31))); \
@@ -4950,7 +4973,7 @@ fn wp268_fr2_m04_android_obsoleted_function_with_replacement() {
                 obsoleted=29, replacement=\"b\"))); int a() { return 1; } }\n\
                 int u() { return acme::a(); }\n";
     let (out, report) = wp268_android("wp268-fr2-m04", WP268_AVAILABILITY_PRE, post);
-    wp268_not_parsed(&out, &report).unwrap();
+    wp268_not_parsed(&out, &report, "'a' is unavailable: obsoleted in Android 29").unwrap();
 }
 
 #[test]
@@ -4958,7 +4981,8 @@ fn wp268_fr2_m05_unavailable_function_fails_closed() {
     let post = "namespace acme { int a() __attribute__((unavailable(\"x\"))); \
                 int a() { return 1; } }\nint u() { return acme::a(); }\n";
     let (out, report) = wp261_one("wp268-fr2-m05", WP268_AVAILABILITY_PRE, post, None);
-    wp268_not_parsed(&out, &report).unwrap();
+    wp268_not_parsed(&out, &report, "'a' is unavailable: x").unwrap();
+    assert!(wp268_not_parsed(&out, &report, "'S' is unavailable: x").is_err());
 }
 
 #[test]
@@ -4967,7 +4991,8 @@ fn wp268_fr2_m06_android_strict_future_namespace() {
     let post = "namespace acme __attribute__((availability(android, strict, introduced=31))) \
                 { int a() { return 1; } }\nint u() { return acme::a(); }\n";
     let (out, report) = wp268_android("wp268-fr2-m06", WP268_AVAILABILITY_PRE, post);
-    wp268_not_parsed(&out, &report).unwrap();
+    wp268_not_parsed(&out, &report, "'acme' is unavailable: introduced in Android 31 android")
+        .unwrap();
 }
 
 #[test]
@@ -4978,9 +5003,11 @@ fn wp268_fr2_m08_android_namespace_availability_via_pragma() {
                 #pragma clang attribute pop\n\
                 int u() { return acme::a(); }\n";
     let (out, report) = wp268_android("wp268-fr2-m08", WP268_AVAILABILITY_PRE, post);
-    wp268_not_parsed(&out, &report).unwrap();
+    wp268_not_parsed(&out, &report, "'acme' is unavailable: not available on Android").unwrap();
 }
 
+// WP-4306 exposes this availability kind on Android and the unclassified
+// kind makes this control fail closed. Clang ignores the iOS platform here.
 #[test]
 fn wp268_fr2_m24_android_ignores_ios_availability() {
     let post = "namespace acme { int a() __attribute__((availability(ios, unavailable))); \
@@ -4998,7 +5025,7 @@ fn wp268_fr2_m25_android_unavailable_class() {
     let post = "namespace acme { struct __attribute__((availability(android, unavailable))) S \
                 { int x; }; }\nint u() { acme::S s{1}; return s.x; }\n";
     let (out, report) = wp268_android("wp268-fr2-m25", pre, post);
-    wp268_not_parsed(&out, &report).unwrap();
+    wp268_not_parsed(&out, &report, "'S' is unavailable: not available on Android").unwrap();
 }
 
 #[test]
@@ -5007,9 +5034,11 @@ fn wp268_fr2_m26_gnu_error_on_namespace() {
     let post = "namespace [[gnu::error(\"boom\")]] acme { int a() { return 1; } }\n\
                 int u() { return acme::a(); }\n";
     let (out, report) = wp261_one("wp268-fr2-m26", WP268_AVAILABILITY_PRE, post, None);
-    wp268_not_parsed(&out, &report).unwrap();
+    wp268_not_parsed(&out, &report, "'gnu::error' attribute only applies to functions").unwrap();
 }
 
+// WP-4308 exposes ERROR on both images, leading to not_verified until
+// Slip classifies the kind. Clang accepts both uncalled declarations.
 #[test]
 fn wp268_fr2_kr23_uncalled_error_function_verifies() {
     let pre = "namespace legacy { __attribute__((error(\"boom\"))) int a(); }\n\
@@ -5019,97 +5048,212 @@ fn wp268_fr2_kr23_uncalled_error_function_verifies() {
     wp261_verifies("wp268-fr2-kr23-uncalled-fn", pre, post, None);
 }
 
-/// Clang 19 rejects these namespace attribute subjects and the vecreturn function subject.
-/// Each row gets its own parse, declare and verify run, so one diagnosis cannot mask another.
+// Each row runs its own parse, declare and verify so one diagnostic cannot
+// hide another. The namespace sources stay identical across both Kiln WPs.
+macro_rules! wp268_namespace_subjects {
+    ($(($attribute:literal, $diagnostic:literal)),+ $(,)?) => {
+        [$(
+            ($attribute, concat!(
+                "namespace acme __attribute__((", $attribute, ")) { int a() { return 1; } }\n",
+                "int u() { return acme::a(); }\n",
+            ), $diagnostic)
+        ),+]
+    };
+}
+
+fn wp268_subject_matrix(cases: &[(&str, &str, &str)]) {
+    let failures: Vec<_> = cases
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (attribute, post, diagnostic))| {
+            let name = format!("wp268-fr3-subject-{index}");
+            let (out, report) = wp261_run(
+                &name,
+                &[("m.cpp", WP268_AVAILABILITY_PRE, post)],
+                &[("m.cpp", "--target=x86_64-unknown-linux-gnu")],
+                "relocate legacy => :: acme",
+                None,
+            );
+            wp268_not_parsed(&out, &report, diagnostic)
+                .err()
+                .map(|message| format!("{attribute}: {message}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{} attribute cases:\n{}", failures.len(), failures.join("\n"));
+}
+
+// These rows emit the exact post-image diagnostics at `1ff41c089`.
 #[test]
-#[ignore = "Kiln WP-4370 (KR24)"]
-fn wp268_fr2_kr24_attribute_subject_matrix() {
-    macro_rules! namespace_images {
-        ($($attribute:literal),+ $(,)?) => {
-            [$(
-                ($attribute, concat!(
-                    "namespace acme __attribute__((", $attribute, ")) { int a() { return 1; } }\n",
-                    "int u() { return acme::a(); }\n",
-                ))
-            ),+]
-        };
-    }
-    let namespaces = namespace_images![
-        "amdgpu_flat_work_group_size(1,64)",
-        "amdgpu_max_num_work_groups(1)",
-        "amdgpu_num_sgpr(1)",
-        "amdgpu_num_vgpr(1)",
-        "amdgpu_waves_per_eu(1)",
-        "argument_with_type_tag(mpi,1,2)",
-        "available_only_in_default_eval_method",
-        "capability(\"x\")",
-        "carries_dependency",
-        "cf_audited_transfer",
-        "cf_unknown_transfer",
-        "error(\"x\")",
-        "external_source_symbol",
-        "intel_reqd_sub_group_size(8)",
-        "ns_error_domain(X)",
-        "objc_arc_weak_reference_unavailable",
-        "objc_boxable",
-        "objc_bridge(X)",
-        "objc_bridge_mutable(X)",
-        "objc_bridge_related",
-        "objc_class_stub",
-        "objc_designated_initializer",
-        "objc_exception",
-        "objc_method_family",
-        "objc_ownership(strong)",
-        "objc_precise_lifetime",
-        "objc_protocol_requires_explicit_implementation",
-        "objc_requires_property_definitions",
-        "objc_requires_super",
-        "objc_returns_inner_pointer",
-        "objc_root_class",
-        "objc_runtime_name",
-        "objc_runtime_visible",
-        "objc_subclassing_restricted",
-        "opencl_unroll_hint",
-        "pointer_with_type_tag(mpi,1,2)",
-        "preferred_type",
-        "reinitializes",
-        "reqd_work_group_size(1,1,1)",
-        "shared_capability(\"x\")",
-        "swift_async_name(\"f()\")",
-        "swift_bridge(\"x\")",
-        "swift_bridged_typedef",
-        "swift_error",
-        "swift_newtype",
-        "swift_objc_members",
-        "swift_wrapper",
-        "try_acquire_capability",
-        "try_acquire_shared_capability",
-        "type_tag_for_datatype(mpi, int)",
-        "vec_type_hint",
-        "vecreturn",
-        "warning(\"x\")",
-        "work_group_size_hint(1,1,1)",
+#[ignore = "Kiln WP-4307"]
+fn wp268_fr3_wp4307_attribute_subject_matrix() {
+    let namespaces = wp268_namespace_subjects![
+        (
+            "amdgpu_flat_work_group_size(1,64)",
+            "'amdgpu_flat_work_group_size' attribute only applies to kernel functions"
+        ),
+        (
+            "amdgpu_max_num_work_groups(1)",
+            "'amdgpu_max_num_work_groups' attribute only applies to kernel functions"
+        ),
+        ("amdgpu_num_sgpr(1)", "'amdgpu_num_sgpr' attribute only applies to kernel functions"),
+        ("amdgpu_num_vgpr(1)", "'amdgpu_num_vgpr' attribute only applies to kernel functions"),
+        (
+            "amdgpu_waves_per_eu(1)",
+            "'amdgpu_waves_per_eu' attribute only applies to kernel functions"
+        ),
+        (
+            "argument_with_type_tag(mpi,1,2)",
+            "'argument_with_type_tag' attribute only applies to non-K&R-style functions"
+        ),
+        (
+            "available_only_in_default_eval_method",
+            "'available_only_in_default_eval_method' attribute only applies to typedefs"
+        ),
+        (
+            "capability(\"x\")",
+            "'capability' attribute only applies to structs, unions, classes, and typedefs"
+        ),
+        (
+            "carries_dependency",
+            "'carries_dependency' attribute only applies to parameters, Objective-C methods, and functions"
+        ),
+        ("cf_audited_transfer", "'cf_audited_transfer' attribute only applies to functions"),
+        ("cf_unknown_transfer", "'cf_unknown_transfer' attribute only applies to functions"),
+        ("error(\"x\")", "'error' attribute only applies to functions"),
+        (
+            "intel_reqd_sub_group_size(8)",
+            "'intel_reqd_sub_group_size' attribute only applies to functions"
+        ),
+        ("ns_error_domain(X)", "'ns_error_domain' attribute only applies to enums"),
+        (
+            "objc_arc_weak_reference_unavailable",
+            "'objc_arc_weak_reference_unavailable' attribute only applies to Objective-C interfaces"
+        ),
+        ("objc_boxable", "'objc_boxable' attribute only applies to structs, unions, and classes"),
+        (
+            "objc_bridge(X)",
+            "'objc_bridge' attribute only applies to structs, unions, classes, and typedefs"
+        ),
+        (
+            "objc_bridge_mutable(X)",
+            "'objc_bridge_mutable' attribute only applies to structs, unions, and classes"
+        ),
+        ("objc_class_stub", "'objc_class_stub' attribute only applies to Objective-C interfaces"),
+        (
+            "objc_designated_initializer",
+            "'objc_designated_initializer' attribute only applies to Objective-C methods"
+        ),
+        ("objc_exception", "'objc_exception' attribute only applies to Objective-C interfaces"),
+        (
+            "objc_method_family",
+            "'objc_method_family' attribute only applies to Objective-C methods"
+        ),
+        ("objc_ownership(strong)", "'objc_ownership' attribute only applies to variables"),
+        ("objc_precise_lifetime", "'objc_precise_lifetime' attribute only applies to variables"),
+        (
+            "objc_protocol_requires_explicit_implementation",
+            "'objc_protocol_requires_explicit_implementation' attribute only applies to Objective-C protocols"
+        ),
+        (
+            "objc_requires_property_definitions",
+            "'objc_requires_property_definitions' attribute only applies to Objective-C interfaces"
+        ),
+        (
+            "objc_requires_super",
+            "'objc_requires_super' attribute only applies to Objective-C methods"
+        ),
+        (
+            "objc_returns_inner_pointer",
+            "'objc_returns_inner_pointer' attribute only applies to Objective-C methods and Objective-C properties"
+        ),
+        ("objc_root_class", "'objc_root_class' attribute only applies to Objective-C interfaces"),
+        (
+            "objc_runtime_name",
+            "'objc_runtime_name' attribute only applies to Objective-C interfaces and Objective-C protocols"
+        ),
+        (
+            "objc_runtime_visible",
+            "'objc_runtime_visible' attribute only applies to Objective-C interfaces"
+        ),
+        (
+            "objc_subclassing_restricted",
+            "'objc_subclassing_restricted' attribute only applies to Objective-C interfaces"
+        ),
+        ("opencl_unroll_hint", "'opencl_unroll_hint' attribute cannot be applied to a declaration"),
+        (
+            "pointer_with_type_tag(mpi,1,2)",
+            "'pointer_with_type_tag' attribute only applies to non-K&R-style functions"
+        ),
+        ("preferred_type", "'preferred_type' attribute only applies to bit-field data members"),
+        (
+            "reqd_work_group_size(1,1,1)",
+            "'reqd_work_group_size' attribute only applies to functions"
+        ),
+        (
+            "shared_capability(\"x\")",
+            "'shared_capability' attribute only applies to structs, unions, classes, and typedefs"
+        ),
+        (
+            "swift_async_name(\"f()\")",
+            "'swift_async_name' attribute only applies to Objective-C methods and functions"
+        ),
+        (
+            "swift_bridge(\"x\")",
+            "'swift_bridge' attribute only applies to tag types, typedefs, Objective-C interfaces, and Objective-C protocols"
+        ),
+        ("swift_bridged_typedef", "'swift_bridged_typedef' attribute only applies to typedefs"),
+        (
+            "swift_error",
+            "'swift_error' attribute only applies to functions and Objective-C methods"
+        ),
+        ("swift_newtype", "'swift_newtype' attribute only applies to typedefs"),
+        (
+            "swift_objc_members",
+            "'swift_objc_members' attribute only applies to Objective-C interfaces"
+        ),
+        ("swift_wrapper", "'swift_wrapper' attribute only applies to typedefs"),
+        (
+            "type_tag_for_datatype(mpi, int)",
+            "'type_tag_for_datatype' attribute only applies to variables"
+        ),
+        ("vec_type_hint", "'vec_type_hint' attribute only applies to functions"),
+        ("vecreturn", "'vecreturn' attribute only applies to classes"),
+        ("warning(\"x\")", "'warning' attribute only applies to functions"),
+        (
+            "work_group_size_hint(1,1,1)",
+            "'work_group_size_hint' attribute only applies to functions"
+        ),
     ];
     let on_function = (
         "vecreturn on a function",
         "namespace acme { __attribute__((vecreturn)) int a() { return 1; } }\n\
          int u() { return acme::a(); }\n",
+        "'vecreturn' attribute only applies to classes",
     );
-    let mut failures = Vec::new();
-    for (index, (attribute, post)) in namespaces.into_iter().chain([on_function]).enumerate() {
-        let name = format!("wp268-fr2-kr24-{index}");
-        let (out, report) = wp261_run(
-            &name,
-            &[("m.cpp", WP268_AVAILABILITY_PRE, post)],
-            &[("m.cpp", "--target=x86_64-unknown-linux-gnu")],
-            "relocate legacy => :: acme",
-            None,
-        );
-        if let Err(message) = wp268_not_parsed(&out, &report) {
-            failures.push(format!("{attribute}: {message}"));
-        }
-    }
-    assert!(failures.is_empty(), "{} attribute cases:\n{}", failures.len(), failures.join("\n"));
+    wp268_subject_matrix(&[namespaces.as_slice(), &[on_function]].concat());
+}
+
+// These five rows still verify at `1ff41c089`. The strings pin the Clang
+// diagnostics that the pending Kiln subject and argument checks must provide.
+#[test]
+#[ignore = "Kiln WP-4370 (KR24)"]
+fn wp268_fr3_wp4370_attribute_subject_matrix() {
+    wp268_subject_matrix(&wp268_namespace_subjects![
+        ("external_source_symbol", "'external_source_symbol' attribute takes at least 1 argument"),
+        (
+            "objc_bridge_related",
+            "'objc_bridge_related' attribute only applies to structs, unions, and classes"
+        ),
+        (
+            "reinitializes",
+            "'reinitializes' attribute only applies to non-static non-const member functions"
+        ),
+        ("try_acquire_capability", "'try_acquire_capability' attribute only applies to functions"),
+        (
+            "try_acquire_shared_capability",
+            "'try_acquire_shared_capability' attribute only applies to functions"
+        ),
+    ]);
 }
 
 #[test]
