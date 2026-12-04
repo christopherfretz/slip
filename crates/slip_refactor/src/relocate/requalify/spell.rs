@@ -381,11 +381,14 @@ fn admit_moved(
     }
 }
 
-/// Rung 1 of a qualified `Spell` not led by `::`: the image path without the
-/// path of the namespace that holds the written leader's namespace, when the
-/// image path starts with it (only the changed components replaced); else the
-/// absolute form (`lead`), counted as rung 3. A leader that is an alias or no
-/// namespace takes the absolute form.
+/// Rung 1 of a qualified `Spell` not led by `::`: when the written leader
+/// names the root or a namespace above it (`legacy::…`, `outer::legacy::…`:
+/// rooted by its spelling), the image path without the path of the namespace
+/// that holds the leader, when the image path starts with it (only the
+/// changed components replaced); else the absolute form (`lead`), counted as
+/// rung 3. A leader below the root, an alias or no namespace takes the
+/// absolute form: its lookup starts at the holder, whose scope the move may
+/// change (the reference rewriter's rule; review `detail` on both sides).
 fn relative(ask: &Ask<'_>, image: &[Vec<u8>]) -> Result<(bool, usize), Reason> {
     let ast = ask.unit.ast();
     let Some((c0, alias)) = ask.qualifiers.first().and_then(|set| one_namespace(ast, set)) else {
@@ -398,10 +401,14 @@ fn relative(ask: &Ask<'_>, image: &[Vec<u8>]) -> Result<(bool, usize), Reason> {
     if leader_path.iter().any(|c| c.name.is_none()) {
         return Ok((true, 0));
     }
-    let base: Vec<Vec<u8>> = leader_path[..leader_path.len() - 1]
+    let leader_names: Vec<Vec<u8>> = leader_path
         .iter()
         .filter_map(|c| c.name.map(|s| ast.symbols().as_str(s).as_bytes().to_vec()))
         .collect();
+    if leader_names.len() > ask.rule.from.len() || ask.rule.from[..leader_names.len()] != leader_names[..] {
+        return Ok((true, 0));
+    }
+    let base: Vec<Vec<u8>> = leader_names[..leader_names.len() - 1].to_vec();
     if image.len() > base.len() && image[..base.len()] == base[..] {
         Ok((false, base.len()))
     } else {

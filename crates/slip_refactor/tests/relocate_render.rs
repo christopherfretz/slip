@@ -12129,7 +12129,9 @@ fn rq_same_exit(tag: &str, done: &Done, mains: &[&str]) -> Option<i32> {
 /// (`c1_post_kept.cpp`).
 #[test]
 fn rq_c1_clinkage_respelled_rooted() {
-    let files = [
+    // The probe's shape: the dependency's declaration in the old root holds `g`
+    // (WP-234), so nothing moves and the image is the pre image.
+    let dep_files = [
         ("dep/c.h", "namespace legacy { extern \"C\" { inline int cf(int) { return 0; } } }\n"),
         (
             "m.cpp",
@@ -12138,7 +12140,24 @@ fn rq_c1_clinkage_respelled_rooted() {
              int main() { return legacy::g(); }\n",
         ),
     ];
-    let done = rq_case("rq_c1", &files, &["m.cpp"]);
+    let done = rq_case("rq_c1_dep", &dep_files, &["m.cpp"]);
+    assert!(done.stays("legacy::g"), "{}", done.summary());
+    if engine(&done).accepted {
+        assert_eq!(rq_same_exit("rq_c1_dep", &done, &["m.cpp"]), Some(0));
+    }
+    // The C function stays by policy (owned, no hold): `g` moves and `cf(1)` is
+    // spelled `::legacy::cf` (rung 3).
+    let files = [
+        ("c.h", "namespace legacy { extern \"C\" { inline int cf(int) { return 0; } } }\n"),
+        (
+            "m.cpp",
+            "#include \"c.h\"\nint cf(long) { return 2; }\n\
+             namespace legacy { int g() { return cf(1); } }\n\
+             int main() { return legacy::g(); }\n",
+        ),
+    ];
+    let done = converge("rq_c1", &files, &one("m.cpp"), "stay legacy::cf\n");
+    assert!(!done.stays("legacy::g"), "{}", done.summary());
     assert!(engine(&done).accepted, "{:?}", engine(&done).refusals);
     let m = engine_text(&done, "m.cpp");
     assert!(m.contains("return ::legacy::cf(1);"), "{m}");
@@ -12160,12 +12179,15 @@ fn rq_c1b_clinkage_kept() {
              int main() { return legacy::g(); }\n",
         ),
     ];
+    // The dependency's declaration holds `g` (WP-234); the owned C declaration
+    // moves. `cf(1)` finds the owned declaration (M) from a staying `g`: spelled
+    // `::acme::cf`, the same C entity (clang 19: exit 0 either way).
     let done = rq_case("rq_c1b", &files, &["m.cpp"]);
-    if engine(&done).accepted {
-        let m = engine_text(&done, "m.cpp");
-        assert!(m.contains("return cf(1);"), "{m}");
-        assert_eq!(rq_same_exit("rq_c1b", &done, &["m.cpp"]), Some(0));
-    }
+    let e = engine(&done);
+    assert!(e.accepted, "{:?}", e.refusals);
+    let m = engine_text(&done, "m.cpp");
+    assert!(m.contains("return cf(1);") || m.contains("return ::acme::cf(1);"), "{m}");
+    assert_eq!(rq_same_exit("rq_c1b", &done, &["m.cpp"]), Some(0));
 }
 
 /// 195-K q1: a rooted qualifier fixes where lookup happens, not who wins there. The
@@ -12193,8 +12215,12 @@ fn rq_q1_resident_overload_is_rejected_by_verify() {
     assert_ne!(e.verified, Some(true));
 }
 
-/// 195-K j1: the image judged is the image emitted. An alias retargeted by its own row
-/// (`namespace L = legacy::x;` respelled) and a use through it.
+/// 195-K j1: the image judged is the image emitted. The alias target
+/// `legacy::x` is a name with no anchor (195-Ka §3.1): its retarget is the fold's
+/// U1/U3 decision (WP-245), not K2's, so under K2 it is left as written and the
+/// use through it is spelled by its anchor `T` (rung 3). The emitted image is
+/// ill-formed (`legacy` no longer names a namespace) and clang, the J0 judge,
+/// rejects it: never a silent change.
 #[test]
 fn rq_j1_alias_retarget_then_use() {
     let files = [
@@ -12209,9 +12235,10 @@ fn rq_j1_alias_retarget_then_use() {
     let e = engine(&done);
     assert!(e.accepted, "{:?}", e.refusals);
     let m = engine_text(&done, "m.cpp");
-    assert!(m.contains("namespace L = acme::x;"), "{m}");
-    assert!(m.contains("L::T::v"), "{m}");
-    assert_eq!(rq_same_exit("rq_j1", &done, &["m.cpp"]), Some(0));
+    assert!(m.contains("namespace L = legacy::x;"), "{m}");
+    assert!(m.contains("static_assert(::acme::x::T::v == 1);"), "{m}");
+    assert!(!e.clang_ok, "{m}");
+    assert_ne!(e.verified, Some(true));
 }
 
 /// 195-K ip1: the opening is renamed where it stands (in place), so a resident before
@@ -12360,7 +12387,7 @@ fn rq_195k_cxx_probes_keep_their_clang_status() {
         } else {
             let err = String::from_utf8_lossy(&o.stderr);
             let first = err.lines().find(|l| l.contains("error:")).unwrap_or_default().to_owned();
-            format!("ERROR: {}", first.split_once("error: ").map_or("", |(_, m)| m))
+            format!("ERROR: error: {}", first.split_once("error: ").map_or("", |(_, m)| m))
         };
         let want_head = want.split(" [").next().unwrap();
         assert_eq!(got, want_head, "{file}");
@@ -12373,8 +12400,12 @@ fn rq_195k_cxx_probes_keep_their_clang_status() {
 /// nothing pasted; the engine's image behaves as the pre image.
 #[test]
 fn rq_ip2_directives_in_renamed_opening() {
-    let m = "namespace legacy {\n#define LEGACY_HELPER(x) ((x) + 1)\n#ifdef NDEBUG\nconstexpr int mode() { return 0; }\n#else\nconstexpr int mode() { return 1; }\n#endif\n#include <stddef.h>\nconstexpr size_t n() { return LEGACY_HELPER(mode()); }\n#undef LEGACY_HELPER\n}\nstatic_assert(legacy::n() == 2);\nint main() { return legacy::n() - 2; }\n";
-    let done = rq_case("rq_ip2", &[("m.cpp", m)], &["m.cpp"]);
+    // `#include <stddef.h>` of the probe declares Kiln's resource headers' types in
+    // the root, which the fold refuses unlisted (`unlisted_declaring_file`): an owned
+    // header stands in for it.
+    let m = "namespace legacy {\n#define LEGACY_HELPER(x) ((x) + 1)\n#ifdef NDEBUG\nconstexpr int mode() { return 0; }\n#else\nconstexpr int mode() { return 1; }\n#endif\n#include \"size.h\"\nconstexpr size_t n() { return LEGACY_HELPER(mode()); }\n#undef LEGACY_HELPER\n}\nstatic_assert(legacy::n() == 2);\nint main() { return legacy::n() - 2; }\n";
+    let files = [("size.h", "typedef unsigned long size_t;\n"), ("m.cpp", m)];
+    let done = rq_case("rq_ip2", &files, &["m.cpp"]);
     let e = engine(&done);
     assert!(e.accepted, "{:?}", e.refusals);
     let t = engine_text(&done, "m.cpp");
@@ -12425,18 +12456,24 @@ fn rq_variants() {
         ("rq_v_rung_global_written", &[("m.cpp", "namespace legacy { namespace x { inline int f() { return 1; } } }\nint main() { return ::legacy::x::f() - 1; }\n")], "", Want::Same),
         ("rq_v_rung_relative_component", &[("m.cpp", "namespace legacy { namespace x { inline int f() { return 1; } } }\nnamespace legacy { inline int g() { return x::f() - 1; } }\nint main() { return legacy::g(); }\n")], "stay legacy::g\n", Want::Same),
         ("rq_v_rung_unqualified_mover", &[("m.cpp", "namespace legacy { inline int f() { return 1; } }\nnamespace legacy { inline int g() { return f() - 1; } }\nint main() { return legacy::g(); }\n")], "stay legacy::g\n", Want::Same),
+        // A directive's or alias's target is WP-245's (195-Ka §3.1): clang rejects.
         ("rq_v_rung_directive_at_file_scope", &[("m.cpp", "namespace legacy { inline int f() { return 1; } }\nusing namespace legacy;\nint main() { return f() - 1; }\n")], "", Want::NoSilent),
-        ("rq_v_rung_alias_at_file_scope", &[("m.cpp", "namespace legacy { namespace x { inline int f() { return 1; } } }\nnamespace L = legacy::x;\nint main() { return L::f() - 1; }\n")], "", Want::Same),
+        ("rq_v_rung_alias_at_file_scope", &[("m.cpp", "namespace legacy { namespace x { inline int f() { return 1; } } }\nnamespace L = legacy::x;\nint main() { return L::f() - 1; }\n")], "", Want::NoSilent),
         // Inline and unnamed views.
-        ("rq_v_inline_view_unwritten", &[("m.cpp", "namespace legacy { inline namespace v1 { inline int f() { return 1; } } }\nnamespace legacy { inline int g() { return f() - 1; } }\nint main() { return legacy::g(); }\n")], "stay legacy::g\n", Want::NoSilent),
+        ("rq_v_inline_view_unwritten", &[("m.cpp", "namespace legacy { inline namespace v1 { inline int f() { return 1; } } }\nnamespace legacy { inline int g() { return f() - 1; } }\nint main() { return legacy::g(); }\n")], "stay legacy::g\n", Want::Refused),
         ("rq_v_inline_view_written", &[("m.cpp", "namespace legacy { inline namespace v1 { inline int f() { return 1; } } }\nint main() { return legacy::v1::f() - 1; }\n")], "", Want::Same),
         ("rq_v_inline_only_overload", &[("m.cpp", "namespace legacy { namespace a { inline int f(int) { return 1; } inline namespace v1 { inline int f(long) { return 2; } inline int k() { return f(1); } } } }\nnamespace legacy { inline int g() { return a::v1::k(); } }\nint main() { return legacy::g() - 2; }\n")], "stay legacy::g\n", Want::NoSilent),
-        ("rq_v_unnamed_view", &[("m.cpp", "namespace legacy { namespace { inline int h() { return 3; } } }\nnamespace legacy { inline int g() { return h() - 3; } }\nint main() { return legacy::g(); }\n")], "stay legacy::g\n", Want::NoSilent),
+        ("rq_v_unnamed_view", &[("m.cpp", "namespace legacy { namespace { inline int h() { return 3; } } }\nnamespace legacy { inline int g() { return h() - 3; } }\nint main() { return legacy::g(); }\n")], "stay legacy::g\n", Want::Refused),
         // ViewSplit: the found set spans two namespaces.
         ("rq_v_view_split", &[("m.cpp", "namespace legacy { namespace p { inline int f(int) { return 1; } } namespace q { inline int f(long) { return 2; } } }\nnamespace legacy { using namespace p; using namespace q; inline int g() { return f(1) - 1; } }\nint main() { return legacy::g(); }\n")], "stay legacy::g\n", Want::NoSilent),
         // The X arm.
-        ("rq_v_x_crossing", &[("m.cpp", "#define NS legacy\nnamespace legacy { inline int f() { return 1; } }\nint main() { return NS::f() - 1; }\n")], "", Want::NoSilent),
-        ("rq_v_x_macro_arg_is_file_text", &[("m.cpp", "#define CALL(e) (e)\nnamespace legacy { inline int f() { return 1; } }\nint main() { return CALL(legacy::f()) - 1; }\n")], "", Want::Same),
+        ("rq_v_x_crossing", &[("m.cpp", "#define NS legacy\nnamespace legacy { inline int f() { return 1; } }\nint main() { return NS::f() - 1; }\n")], "", Want::Refused),
+        // ViewSplit with the call choosing `q::f(long)`.
+        ("rq_v_view_split_long", &[("m.cpp", "namespace legacy { namespace p { inline int f(int) { return 1; } } namespace q { inline int f(long) { return 2; } } }\nnamespace legacy { using namespace p; using namespace q; inline int g() { return f(1L) - 2; } }\nint main() { return legacy::g(); }\n")], "stay legacy::g\n", Want::NoSilent),
+        // A relative qualifier below the root, found on the other side (two views).
+        ("rq_v_rung_relative_detail_dep", &[("dep/d.h", "namespace legacy { namespace detail { inline int dep() { return 3; } } }\n"), ("m.cpp", "#include \"d.h\"\nnamespace legacy { inline int g() { return detail::dep() - 3; } }\nint main() { return legacy::g(); }\n")], "", Want::NoSilent),
+        // A macro argument is not a tier-0 claim site: refused `crossing`.
+        ("rq_v_x_macro_arg_is_file_text", &[("m.cpp", "#define CALL(e) (e)\nnamespace legacy { inline int f() { return 1; } }\nint main() { return CALL(legacy::f()) - 1; }\n")], "", Want::Refused),
         // Partial-name claims: template arguments and members after the anchor.
         ("rq_v_partial_template_args", &[("m.cpp", "namespace legacy { struct Y { int v = 2; }; template <class T> struct X { T t; }; }\nint main() { legacy::X<legacy::Y> x; return x.t.v - 2; }\n")], "", Want::Same),
         ("rq_v_partial_static_member", &[("m.cpp", "namespace legacy { struct S { static constexpr int v = 4; }; }\nint main() { return legacy::S::v - 4; }\n")], "", Want::Same),
