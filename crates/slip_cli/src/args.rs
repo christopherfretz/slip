@@ -65,6 +65,7 @@ usage: slip plan  --db [<name>=]<compile_commands.json>...  [--store <dir>] [-j 
                   [the store, selection, memory, timeout and worker options of parse]
        slip dump  <file>
        slip resource --write <dir>
+       slip toolchain [--json]
        slip --version
        slip --help
 <size> is a decimal number with an optional suffix K, M, G or T (powers of 1024).
@@ -106,6 +107,11 @@ pub enum Invocation {
     /// written under `dir`.
     Resource {
         write: PathBuf,
+    },
+    /// `slip toolchain [--json]` (§8.15, WP-257): prints Kiln's resolved host
+    /// toolchain.
+    Toolchain {
+        json: bool,
     },
     /// `slip verify` (§8.7).
     Verify(VerifyArgs),
@@ -567,6 +573,7 @@ pub fn parse(args: &[OsString]) -> Result<Invocation, UsageError> {
         Some("migrate") => parse_migrate(rest),
         Some("dump") => parse_dump(rest),
         Some("resource") => parse_resource(rest),
+        Some("toolchain") => parse_toolchain(rest),
         Some("__worker") => parse_worker(rest),
         Some("__panic") if rest.is_empty() => Ok(Invocation::Panic),
         _ => usage(format!("unknown command `{}`", command.to_string_lossy())),
@@ -583,6 +590,7 @@ const FLAGS: &[&str] = &[
     "--strict-names",
     "--strict-strings",
     "--members-only",
+    "--json",
     "--unlisted-readonly",
 ];
 
@@ -1398,6 +1406,11 @@ fn parse_resource(args: &[OsString]) -> Result<Invocation, UsageError> {
         Some(dir) => Ok(Invocation::Resource { write: PathBuf::from(dir) }),
         None => usage("`resource` needs `--write`"),
     }
+}
+
+fn parse_toolchain(args: &[OsString]) -> Result<Invocation, UsageError> {
+    let values = options_only(args, &["--json"], &[])?;
+    Ok(Invocation::Toolchain { json: values.flag("--json") })
 }
 
 fn parse_migrate(args: &[OsString]) -> Result<Invocation, UsageError> {
