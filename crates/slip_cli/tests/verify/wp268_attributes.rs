@@ -459,7 +459,7 @@ int u() { return acme::a(); }
 }
 
 #[test]
-#[ignore = "Kiln WP-4306, requires Slip classification of EXTERN_WEAK"]
+#[ignore = "Kiln WP-4306, requires Slip classification of AVAILABILITY"]
 fn android_future_extern_function_is_weak() {
     assert_changed(
         Image {
@@ -477,7 +477,7 @@ int u() { return acme::a(); }
 }
 
 #[test]
-#[ignore = "Kiln WP-4306, requires Slip classification of EXTERN_WEAK"]
+#[ignore = "Kiln WP-4306, requires Slip classification of AVAILABILITY"]
 fn android_future_extern_variable_is_weak() {
     assert_changed(
         Image {

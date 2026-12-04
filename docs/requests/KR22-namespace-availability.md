@@ -108,6 +108,10 @@ Hard-error variants on `--target=arm64-apple-macos11`: `obsoleted=10.5` (`error:
    Android. Preserve the distinction between a strict future API (a hard
    error) and a non-strict one. Darwin coverage follows when Kiln accepts
    that target.
+3. Emit `EXTERN_WEAK` for an external function or variable reference that
+   Clang weakens when its non-strict Android introduction exceeds the
+   deployment API. Availability on a namespace opening leaves the member's
+   symbol binding alone.
 
 ## Size and the migration
 
@@ -115,19 +119,81 @@ Hard-error variants on `--target=arm64-apple-macos11`: `obsoleted=10.5` (`error:
 
 ## What Slip does until then
 
-The pins in `crates/slip_cli/tests/verify.rs` require `not_verified`,
-exactly one `not_parsed` observer, and a `slip: not_parsed:` diagnostic.
+The hard diagnostic pins in `crates/slip_cli/tests/verify.rs` require
+`not_verified`, exactly one `not_parsed` observer, and a
+`slip: not_parsed:` diagnostic.
 
 | Kiln work package | Pins | Coverage |
 |---|---|---|
 | WP-4305 | `a05`, `m06`, `m08` | Added unavailable namespace, strict future API, pragma applied to a namespace |
 | WP-4306 | `a01`–`a03`, `sw04` | Reordered namespace attributes, including the C++11 spelling |
 | WP-4306 | `m01`, `m02`, `m04`, `m25` | Unavailable or strict future function, obsoleted function with replacement, unavailable class |
+| WP-4306 | `x13`, `x16`–`x19`, `x22`, `x29`, `x31`, `y10` | x86 Android target and unavailable variable, enumerator, typedef, C++11 function, function template, field, pragma-attributed function, and constructor |
+| WP-4306 | `x14d` | Malformed platform argument on a function |
 
 WP-4305's namespace guard rejects the pre-images of `a01`–`a03`
-and `sw04`; those pins target full availability semantics in WP-4306.
-The running controls cover warnings-only `a04` (expected to flip at
-WP-4306), non-strict future function `m03`, and iOS-only availability
-on Android in `m24`. The original Android and Darwin repros are in
-`review-probes/268`; the strict, pragma, member and class shapes are
-in `review-probes/268r1`.
+and `sw04`. Those pins target full availability semantics in WP-4306,
+which is planned to land with WP-4305. In the WP-4306 r1 reviewer log
+(`45689b901`), `x12` stopped at a rejected pre-image on
+`armv7a-linux-androideabi21`, while Clang accepted that pre-image. This
+leaves its post-image verdict unmeasured in that replay. The bare arity
+cases `x14`, `x14b`, and `x14c` track WP-4415 under [KR24](KR24-attribute-subject-diagnostics.md).
+[WP-4306 reviewer probes](https://github.com/christopherfretz/slip/blob/0a630a5e70bc7e4149d39e31071816db31729418/crates/slip_cli/tests/zz_review268r2/logs/probes-k4306r1.log)
+
+### Non-strict Android availability and symbol binding
+
+The fresh Clang 19.1.7 replay (`fresh-clang-proof.tsv`) accepted both
+images of `y15`–`y17` on `aarch64-linux-android30` with
+`-fsyntax-only` and `-c`. The added attribute is
+`availability(android, introduced=31)`. `readelf -Ws` on the objects
+reported the following undefined symbols. [Review fixtures](https://github.com/christopherfretz/slip/tree/0a630a5e70bc7e4149d39e31071816db31729418/crates/slip_cli/tests/zz_review268r2)
+
+| Pin | Pre-image symbol | Post-image symbol | Expected after Slip classifies `AVAILABILITY` and accounts for `EXTERN_WEAK` |
+|---|---|---|---|
+| `y15`, external function | `GLOBAL _ZN6legacy1aEv` | `WEAK _ZN4acme1aEv` | `not_verified`, `changed legacy::a()` |
+| `y16`, external variable | `GLOBAL _ZN6legacy1vE` | `WEAK _ZN4acme1vE` | `not_verified`, `changed legacy::v` |
+| `y17`, namespace opening | `GLOBAL _ZN6legacy1aEv` | `GLOBAL _ZN4acme1aEv` | `verified` |
+
+Both images also compile on Linux without an Android deployment target
+(`aarch64-linux-gnu`) and on Android API 31
+(`aarch64-linux-android31`). All three symbol bindings stay `GLOBAL`
+on both sides on those targets (`target-neighbours.tsv`). The same
+archive has the target controls for `x16`, `x22`, and `x31`, which
+reject the Android post-image and accept both Linux images.
+
+All three `y15`–`y17` probes verified at the current Slip pin.
+The independent WP-4306 r1 (`45689b901`) replay produced `not_verified`
+with `indeterminate legacy::a()`, `indeterminate legacy::v`, and
+`indeterminate legacy`, respectively. Kiln added an `AVAILABILITY`
+node (kind 289) at those subjects. All three undefined symbols at r1
+remained GLOBAL on both images.
+
+At batch 47 (`d7c6d9446`), direct Kiln front-end and object-emission
+replays show the same node kind. Kiln records `EXTERN_WEAK` for the
+post-image references in y15 and y16. `Ast::is_weak_imported` changes
+from false to true and their undefined bindings change GLOBAL→WEAK.
+In y17 the namespace gets availability and the referenced function
+stays non-weak with a GLOBAL binding. The y15/y16 pins require their
+named `changed` findings after classification. The unaffected y17
+control should verify after the availability kind is classified.
+
+The batch 47 Slip build hit the TemplateTables and Ast ABI assertions.
+A disposable replay using the existing `slip_digest/unpinned` feature
+advanced to an unhandled `QualStep::AnonRecord` in qualification. The
+batch 47 evidence therefore comes from Kiln's own records and objects.
+Slip's fail-closed `AttrNode/kind` results come from r1.
+[Current-pin reviewer probes](https://github.com/christopherfretz/slip/blob/0a630a5e70bc7e4149d39e31071816db31729418/crates/slip_cli/tests/zz_review268r2/logs/probes-head.log)
+
+### Controls at the pin move
+
+Clang accepts both images for `m03` (non-strict future function
+definition), `m24` (iOS availability on Android), and `a04` (deprecated
+namespace attribute dropped). All three verify at the current Slip pin.
+Keep `m03` and `m24` as diagnostic controls with expected `not_verified`
+on the pin move. The WP-4306 r1 replay shows an indeterminate
+`legacy::a()` for each while `AVAILABILITY` is unclassified. The same
+replay shows `a04` flipping to `not_verified` with `indeterminate legacy`.
+The `y09` namespace/member-class reorder also compiled in the fresh
+Clang run. The current-pin reviewer report had `added acme::T`. The fresh
+WP-4306 r1 replay reported `indeterminate acme::T`.
+[Clang reviewer controls](https://github.com/christopherfretz/slip/blob/0a630a5e70bc7e4149d39e31071816db31729418/crates/slip_cli/tests/zz_review268r2/logs/clang-all.log)
