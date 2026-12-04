@@ -3041,13 +3041,17 @@ closes and keeps `scheme = 3`
   specialisation's `explicit(expr)` rows (K5) are reported
   `operator/unwalked-spec-row` (the walk has no instantiated specifier to
   check them against); `operator/explicit-spec-no-row` is gone (WP-218
-  fix round 1: it fired for no shape). **New gap, ledger row 78**: a
-  condition made non-dependent while Kiln synthesizes an alias template's
-  guide has no row at all, so the walk has no entry (fails open; the walk is
-  unconsumed outside `slip_kiln`). In the digest the shape is
-  indeterminate only through the unrelated `kiln/template-head-spec-rows`
-  on the alias guide's operands (WP-218 review SF-2,
-  `indeterminate/_/wp218-r78-alias`): retiring that cause opens row 78.
+  fix round 1: it fired for no shape). **Ledger row 78**: until Kiln
+  WP-4189 a condition made non-dependent while Kiln synthesizes an alias
+  template's guide had no row at all, so the walk had no entry (open), and
+  the digest was indeterminate only through the unrelated
+  `kiln/template-head-spec-rows` on the alias guide's operands (WP-218
+  review SF-2). Since WP-4189 (pin `7454308ac`, WP-270) Kiln records the
+  resolved lookup on the written alias template (Kiln `spec/ast.md`
+  §18.9.2): the walk reports it `operator/unwalked-spec-row` (fails
+  closed), and the digest reads it in the alias template's `<operands>`,
+  which differs across a rebinding of `==` as clang's call does
+  (`differ/_/wp218-r78-alias`: `derived-changed GA2::<operands>`).
 - **Non-type parameters (Kiln WP-3799):** a parameter's top-level cv is
   dropped (`[temp.param]/6`) with the sugar of a `const` type, so
   `decltype(K)` of a `constexpr` K writes K as a site-9 entry, not a site-1
