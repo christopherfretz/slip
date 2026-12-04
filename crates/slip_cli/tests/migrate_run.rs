@@ -726,12 +726,12 @@ fn migration_phase_peaks_match_worker_runs() {
     let json_peaks = |value: &Value| {
         (get_u64(value, "peak_rss_max").unwrap(), get_u64(value, "peak_rss_sum").unwrap())
     };
-    let round0 = run_of(0);
-    let survey = run_peaks(&round0);
+    let survey_run = run_of(0);
+    let survey = run_peaks(&survey_run);
     assert!(
-        survey.0 > 0 && round0.run.peak_rss_sum > 0,
+        survey.0 > 0 && survey_run.run.peak_rss_sum > 0,
         "cold survey workers must be sampled: {:?}",
-        round0.run
+        survey_run.run
     );
     let phases = get_field(&cold, "phases").unwrap();
     assert_eq!(json_peaks(get_field(phases, "survey").unwrap()), survey);
@@ -760,7 +760,7 @@ fn migration_phase_peaks_match_worker_runs() {
     let warm = run_migrate(&root, &src, &["a.cpp"], None, None);
     let warm_survey = get_field(get_field(&warm, "phases").unwrap(), "survey").unwrap();
     assert_eq!(json_peaks(warm_survey), (0, 0));
-    assert_eq!(run_of(0).run.started_unix_ns, round0.run.started_unix_ns);
+    assert_eq!(run_of(0).run.started_unix_ns, survey_run.run.started_unix_ns);
 }
 
 /// §6.6, selection. OWN-G2 is an input error; an ordinary fold error
