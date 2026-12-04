@@ -58,7 +58,8 @@ tests are specified in `spec/pitfalls.md` §1.
 ## 2. The gate
 
 ```
-cargo xtask ci [--quick] [--step <name>]… [--keep-going] [--require-no-skips <reason>]…
+cargo xtask ci [--quick] [--step <name>]… [--shard K/N] [--keep-going] [--require-no-skips <reason>]…
+cargo xtask ci --list-binaries test|kiln
 ```
 
 Steps, in order. A failing step stops the gate unless `--keep-going`.
@@ -253,14 +254,12 @@ linker (`cc`) rustc runs and the programs a build script runs (`git`, a
 compiler) are found on that `PATH`, whether it is the caller's, a forced
 `[env] PATH` (which `cargo xtask` gives `ci` itself, so it is the gate's
 value), or one with the leading entries rustup adds (above); pinned by
-`wp256_nc_path_cargo_children_see_is_not_recorded`. (2) It builds as cargo is configured:
-`build.rustc` / `CARGO_BUILD_RUSTC`, the target directory
-(`build.target-dir` / `CARGO_BUILD_TARGET_DIR` / `CARGO_TARGET_DIR`),
-rustflags, wrappers, profiles, patches and the test runner, from a
-configuration file or from `CARGO_*`/`RUSTFLAGS` variables, are not on
-the `host:` line (the runner is in each step's header); the `host:`
-line's `rustc=` field names `$RUSTC` or the `rustc` on `PATH`, not
-necessarily the compiler cargo uses. (3) An `[env]`
+`wp256_nc_path_cargo_children_see_is_not_recorded`. (2) Cargo can
+select a compiler through `build.rustc` or `CARGO_BUILD_RUSTC` and a
+target directory through `build.target-dir`, `CARGO_BUILD_TARGET_DIR`
+or `CARGO_TARGET_DIR`. The `host:` line’s `rustc=` field names `$RUSTC`
+or the `rustc` on `PATH`. The line omits Cargo flags, wrappers, profiles
+and patches. Each test step names its runner in its header. (3) An `[env]`
 entry named like a variable cargo or rustup sets itself is not seen by
 the entry check, and neither is a plain (not forced) `[env]` entry
 `CARGO_TARGET_<TRIPLE>_RUNNER`, because the check sets that variable
@@ -366,8 +365,43 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
 - `SLIP_CI_EST_RSS_KB`: per-binary scheduling RSS estimate in KiB, separate
   from the per-binary kill cap (`SLIP_TEST_RSS_CAP_KB`); defaults to `2097152`
   (2 GiB). Setting `SLIP_CI_EST_RSS_KB=0` disables the cgroup memory bound.
-- `SLIP_TEST_RSS_CAP_KB`: per-binary kill cap in KiB used by a runner wrapper
-  (`0` means no memory bound from the cap; non-numeric values fail closed).
+- `SLIP_TEST_RSS_CAP_KB`: per-binary kill cap in KiB (`0` or unset: none;
+  non-numeric values fail closed). The gate samples each test binary's
+  resident memory summed with its descendants' twice a second and kills a
+  binary over the cap: every process of the tree it sampled, then the
+  binary's process group, so a child that left the group (`setsid`; `slip`
+  starts its workers in groups of their own) dies with it. The binary fails
+  with `killed: it and its children held <n> KiB resident, over
+  SLIP_TEST_RSS_CAP_KB=<cap>`. `xtask`'s own binaries (`xtask`,
+  `xtask-<hash>`) are exempt (WP-275; the development host's
+  `scripts/capped-run.sh` runner applies the same rule). With a cap above
+  0, `preflight` fails where this process's `/proc/self/status` has no
+  `VmRSS` line: the cap would read every binary as 0 bytes. Residue, as
+  `capped-run.sh`: a grandchild whose parent exited (a double fork) leaves
+  the tree, so neither its memory nor the kill reaches it; only a cgroup
+  per binary would.
+- **Build settings.** The gate sets `CARGO_PROFILE_DEV_DEBUG=0` and
+  `CARGO_INCREMENTAL=0` in its environment unless the caller sets them (a
+  caller's value passes through): no debug info, which made tests that
+  start `slip` many times up to ten times slower on a hosted runner
+  (`survey_store_key_matrix` more than 82 minutes, 460 s without), and no
+  incremental state, which no gate run reuses
+  (`wp275_the_gate_owns_its_build_settings_and_applies_the_cap`). Other
+  `CARGO_PROFILE_*` settings in its environment fail `preflight` unless
+  they end in `_DEBUG`, `_INCREMENTAL`, `_CODEGEN_UNITS`,
+  `_SPLIT_DEBUGINFO` or `_STRIP`: an opt-level, debug assertions, overflow
+  checks, a panic strategy or LTO can change what the tests check.
+  Each gate Cargo build sets `debug-assertions=true`, `overflow-checks=true`,
+  `opt-level=0` and `panic="unwind"` for the `dev` and `test` profiles using
+  `cargo --config`. These profile settings take precedence over the same
+  keys in the manifest, Cargo configuration files and environment. Cargo
+  always uses unwinding for the test harness. `preflight` refuses these
+  codegen options (including `-O` for `opt-level`) in `RUSTFLAGS`,
+  `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS` and
+  `CARGO_TARGET_*_RUSTFLAGS`, and in `RUSTDOCFLAGS`,
+  `CARGO_ENCODED_RUSTDOCFLAGS` and `CARGO_BUILD_RUSTDOCFLAGS`. Such flags can
+  override the compiler options Cargo picks, including for doctests.
+  Linker flags remain available.
 - On `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT`, all live child process groups
   are killed and reaped, all held jobserver tokens are returned, and active
   scratch directories are removed; stale `xtask-ci-out-<dead pid>-*`
@@ -382,6 +416,173 @@ Three gating tiers use this command (`docs/design/06-engineering-plan.md`
 invariants of §9);
 *release candidate* adds full corpora, oracles and performance budgets, and
 is specified with M5.
+
+### 2.1 Slices and CI
+
+`--shard K/N` (`1 <= K <= N`; WP-275) makes the `test` and `kiln` steps
+run slice `K` of `N`; the other steps named with it run whole. A slice is
+a selection, never a filter (`xtask/src/ci_shard.rs`):
+
+- The step builds and cross-checks every test target as above, so every
+  slice checks the whole step's build against `cargo metadata`. Then each
+  binary is one *item*, except a binary named in the cost table's
+  `[split]`: the step runs it with `--list` (through the runner, in the
+  binary's environment and directory) and each test it names is an item.
+  The list must be libtest's (`<name>: test` lines and a `<n> tests, <m>
+  benchmarks` line whose count matches, no name twice), or the step fails.
+  A split binary that lists no test is one item, whole.
+- The items, keyed `<package>::<kind>::<target>` (and `::<test>`), are
+  placed heaviest first, ties by key, each into the slice whose expected
+  wall time with it is least, ties to the least load, then the lowest
+  slice; a slice's expected wall time is its heaviest item or its load
+  divided by the table's `concurrency`, whichever is longer (with
+  `concurrency = 1`, the least load); slice 1 starts with the step's
+  `[fixed]` seconds. Every item is in exactly one slice, and the partition depends
+  only on the item list and the table, never on the host or
+  `slip-ci-times.json`, so the `N` slices of one run agree.
+- Slice `K` runs its whole binaries unchanged and, per split binary with
+  tests in it, one process with `--exact` and those names before its
+  other arguments; no `--skip` and no substring filter is passed. The
+  step's header is preceded by `<step>: shard K/N: <a> of <b> binaries
+  whole, parts of <c> split (bench/ci-shards.toml)` and a line per split
+  part. The expected set of the after-run check is the slice's binaries.
+  The slice starts them heaviest first by the table (a part weighs its
+  tests; ties by key) instead of by `slip-ci-times.json`, so a fresh
+  runner without recorded times does not start a long binary last.
+- A part must run every name it was given: the passed, failed, ignored
+  and measured counts of its libtest `test result:` lines must add up to
+  the number of `--exact` names, or the part fails with `ran <n> tests,
+  but was given <m> names (--exact)` (or `printed no test summary, …`).
+- The `kiln` step's clippy and the step's doc tests run in slice 1 only.
+- A slice that holds no binary prints `<step>: note: this slice holds no
+  binary` and passes.
+- `--shard 1/1` is the whole step. `--shard` given twice, with a malformed
+  value, or without the `test` or `kiln` step selected is a usage error.
+
+The cost table `bench/ci-shards.toml` gives expected seconds on the CI
+runner: `default = <s>` (a binary it does not name, such as one added
+later), optionally `concurrency = <n>` (at least 1, default 1: seconds of
+binary time a slice runs per second of wall time), `[fixed]` (`<step> = <s>`: a step's work outside its binaries),
+`[binaries]` (`"<key>" = <s>`), `[split]` (`"<key>" = true`) and `[tests]`
+(`"<key>::<test>" = <s>`; the other tests of a split binary share what
+their binary's seconds leave, at least 0.1 s each). Comments start with
+`#`; any other line, a duplicate key or a negative number fails the
+step. Only the balance depends on the numbers.
+
+`cargo xtask ci --list-binaries test|kiln` prints the step's binaries,
+keyed as above and sorted, from `cargo metadata` without `NOT_IN_GATE`:
+what `--shard` partitions. Any other argument is a usage error.
+
+**Host independence.** The gate assumes nothing of the development host:
+without `MAKEFLAGS` it runs no jobserver (the FIFO of §5 is that host's);
+without `CARGO_TARGET_<TRIPLE>_RUNNER` it runs the binaries directly (the
+host's `scripts/capped-run.sh` is such a runner); the memory cap
+(`SLIP_TEST_RSS_CAP_KB`) and the build settings are the gate's own (§2);
+without `SLIP_TEST_ROOT` scratch directories go to the target directory
+(a test's own scratch to the system's temporary directory); the host's
+cargo slot guard is a shell function outside the gate; and no code reads
+`CARGO_TARGET_DIR` at compile time (the host exports it, a runner does
+not; `ci_github::no_compile_time_read_of_cargo_target_dir`).
+
+**GitHub Actions.** `.github/workflows/ci.yml` runs the gate on every push
+to `main`, every pull request and on `workflow_dispatch`, with a read-only
+token (`permissions: contents: read`) and no secrets. Concurrency: a pull
+request's runs share a group (`ci-<ref>`, `cancel-in-progress`), so a
+newer push cancels the older run; every other run's group is its commit's
+own (`ci-<sha>`), so no run of `main` is cancelled by another push.
+GitHub keeps one running and one pending run per group and cancels the
+pending one when a newer one arrives, whatever `cancel-in-progress` says,
+so a group per branch would leave a push to `main` between two others
+without a verdict. (A re-run of the same commit shares its group.) Each job checks out with the
+`kiln` submodule and without keeping the token (`persist-credentials:
+false`), runs the setup action `.github/actions/slip-ci` (the packages
+`preflight` requires, the Rust toolchain `rust-toolchain.toml` names,
+lld-19 through `RUSTFLAGS`) and one slice of the gate through
+`.github/scripts/gate-slice.sh`, unconditionally (no `if:`, no
+`continue-on-error`, no `shell:` and nothing after the script on its
+line; every `run` step runs in bash), which keeps the gate's log,
+a record `record.json` (its arguments, the gate's exit status, the job's
+and each step's wall time, null for a step that failed, the container's
+peak memory and out-of-memory kills, the largest process's peak resident
+set, the CPU seconds, and a `host` object with CPU model, part and
+implementer from `/proc/cpuinfo`, `nproc` and the runner region if exposed)
+and `slip-ci-times.json` as a 30-day artifact
+`gate-<job>`, and fails the job on a `ci: note: not in the gate
+environment` line. The
+jobs: `lint` (preflight, lint, fmt, clippy), `test` (preflight, test),
+`kiln K/N` (preflight, `kiln --shard K/N`, N the length of the matrix
+list), `transform` (preflight, transform), `clang-lint, release`
+(preflight, clang-lint, release), and `check`,
+which needs every other job, runs `if: always()` and fails unless every
+needed job's result is `success`, so a failed, cancelled or skipped job
+fails it. A job's success says only that its steps exited 0, not that the
+gate ran in it (a condition, a no-op shell or a step that swallows the
+status would each pass), so `check` then downloads every `gate-*`
+artifact (`actions/download-artifact`, pinned by commit) and runs
+`.github/scripts/check-records.py` on them, which fails unless every
+record names `--step preflight`, has exit status 0 and has a number of
+seconds for each `--step` it was given. The steps of all records together
+must match `GATE_STEPS`, which `ci_github` keeps equal to `STEPS`. A step
+run with `--shard K/N` must appear once per slice 1..N with a common N.
+`check` rejects a whole run of a step that also ran in shards. Every other step but `preflight` runs in exactly one record.
+The `host` object is diagnostic and can differ between records. A job
+whose gate never ran writes no record, and the absence of a record is
+never a pass. The record format stays small; Design 258r2's test-step
+accounting extends it. The jobs run in Debian 13
+(`buildpack-deps:trixie-scm`, pinned by digest) on `ubuntu-24.04-arm`, the
+development host's system, with `CARGO_BUILD_JOBS=4`,
+`RUST_TEST_THREADS=4`, the development host's
+`SLIP_TEST_RSS_CAP_KB=4194304`, and a 14 GB container memory limit. The
+workflow also sets the gate's build settings, `CARGO_PROFILE_DEV_DEBUG=0`
+and `CARGO_INCREMENTAL=0`, as `scripts/env.sh` does on the development
+host: a cost setting only (the gate sets them for its own cargo anyway),
+so that the outer `cargo xtask` builds with the settings the gate's cargo
+uses and the gate does not rebuild `xtask` and its dependencies.
+Third-party actions are pinned by commit. The `test` and `kiln` jobs run
+in a privileged container: before the gate,
+`.github/scripts/folding-volume.sh` loop-mounts an ext4 image made with
+`-O casefold -E encoding=utf8`, gives a directory on it the casefold
+attribute (`chattr +F`), links `target/tmp/folding` to it (the tests'
+folding root, as `scripts/env.sh` links it on the development host) and
+checks that it folds; those jobs set `SLIP_CI_REQUIRE_NO_SKIPS="no volume
+that folds here"`, so a test that still skips for want of one fails the
+gate. Each job's `timeout-minutes` is about three times its measured
+length. No build cache yet: Kiln is a path dependency inside the
+workspace, which `Swatinem/rust-cache` never caches, and a restored
+workspace build is rebuilt anyway (a fresh checkout's modification
+times), so every job builds what it runs. A pull request's head commit
+never carries a skip marker anywhere in its message, even quoted: GitHub
+starts no run for a push whose head commit's message holds `[skip ci]`,
+`[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]`, or ends
+with a `skip-checks: true` trailer, and the run it skips is the one that
+would report `check`, so a required `check` would be missing.
+
+**Merging once `check` is required.** A local merge commit pushed to
+`main` is refused (or, by a pusher who may bypass the rule, lands
+without the gate). Merge through the pull request, or fast-forward
+`main` to a pull request's head that is up to date with `main` and whose
+`check` passed; and require branches to be up to date before merging,
+because a `pull_request` run tests the head merged with `main` as it was
+when the run started.
+
+`ci_github` pins the
+token, the triggers, the concurrency, the timeouts, `check`'s needs and
+`always()` and its check of the records (and runs `check-records.py`,
+`gate-slice.sh` and `folding-volume.sh` on fixtures), the unconditional
+gate step and its exit status, the shells, the token not persisted, the
+memory cap, the folding volume, the pins, and that the jobs' steps are
+the gate's.
+
+Skips the CI jobs and the development host share (neither runs these;
+older than WP-275): about fifteen tests that look at case in their own
+work directory, not under the folding root, skip because it does not fold
+(`<dir> is on a volume that does not fold case`, `<dir> is on a
+case-sensitive volume`, `<dir> does not fold case`, `requires a
+case-insensitive volume`, `the volume is case-sensitive, so h.h names no
+file`), and one test skips where the user can list a `chmod 0311`
+directory (`uid can list chmod 0311`: root). Residue (WP-275): both
+hosts now have a volume that folds case, so those fifteen could make
+their trees under the folding root and run instead of skipping.
 
 ## 3. Lints
 
@@ -2517,7 +2718,12 @@ such tests prints which kind each root is, and fails in the same case.
 - `xtask/tests/lint.rs` — §3: for each lint, a fixture tree that passes and
   one that fails with the expected message.
 - `xtask/tests/ci.rs` — §2: step selection, order, output lines, exit status,
-  with fake `cargo`.
+  with fake `cargo`; §2.1 slices end to end.
+- `xtask/tests/ci_github.rs` — §2.1: `--shard` parsing, the cost table, the
+  partition (every item in exactly one slice, a binary or test added later
+  too, on synthetic lists and on the real workspace's `--list-binaries`),
+  the selection's `--exact` parts, libtest's list format, and the shape of
+  `.github/workflows/ci.yml`.
 - `xtask/tests/wp.rs` — §4.
 - `xtask/tests/jobserver.rs` — §5, over fifos the test makes and holds
   open: `status` (tokens left in place), `refill` short, full and above
@@ -2680,8 +2886,12 @@ such tests prints which kind each root is, and fails in the same case.
   are the same either way, which is why this is left open.
 - `measured` has no gate. A regression budget (Kiln fails at a stated
   percentage on dedicated hardware) needs a quiet host; ours is shared.
-- Hosted CI (GitHub Actions) for the Slip repository: not set up; the gate
-  runs on the development host for now.
+- Hosted CI (GitHub Actions, §2.1) runs every gate step, but `check` is not
+  yet a required status and the merge gate is still the full local run.
+  `pull_request` runs test the merge with the base at push time, not the
+  head; before `check` gates merges, a strict up-to-date rule or a merge
+  queue (with a `merge_group:` trigger) is needed. The skips both sides
+  share (§2.1) have no gate yet.
 - `forbid-unsafe` looks for crate roots in the standard places only
   (`src/lib.rs`, `src/main.rs`, `src/bin/`). No member sets a `[lib]` or
   `[[bin]]` `path` elsewhere today; if one must, the lint has to follow it.

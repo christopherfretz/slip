@@ -946,10 +946,10 @@ mod tests {
 
     fn scratch_dir(name: &str) -> PathBuf {
         static N: AtomicU64 = AtomicU64::new(0);
-        let root = std::env::var_os("SLIP_TEST_ROOT").map_or_else(
-            || PathBuf::from(env!("CARGO_TARGET_DIR")).join("test-root"),
-            PathBuf::from,
-        );
+        // Read at run time (WP-275): `SLIP_TEST_ROOT`, else the system's
+        // temporary directory.
+        let root =
+            std::env::var_os("SLIP_TEST_ROOT").map_or_else(std::env::temp_dir, PathBuf::from);
         let dir = root.join(format!(
             "wp150-part-{name}-{}-{}",
             std::process::id(),
