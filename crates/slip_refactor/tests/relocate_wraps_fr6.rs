@@ -542,8 +542,8 @@ fn wired_over_stay_include_split_refuses_5_3_with_no_stay_not_honoured_and_ra() 
     assert_eq!(h_violation_counter(&plan), 0, "H-M holds on refused root");
 
     // Round 1 of the cure loop refuses ONLY `include_split` (`stay_not_honoured` absent);
-    // round 2's `#include` wrap convergence is split out into
-    // `wired_over_stay_include_split_round2_wraps_include` until Kiln WP-4223 (ledger row 104).
+    // round 2's `#include` wrap convergence is also verified by
+    // `wired_over_stay_include_split_round2_wraps_include`.
     let (rounds, _) = cure_loop_with(&rule(), "fr6-wired-inc-loop", policy, FILES, None);
     assert_eq!(
         rounds[0].rendered_refusals,
@@ -552,7 +552,6 @@ fn wired_over_stay_include_split_refuses_5_3_with_no_stay_not_honoured_and_ra() 
 }
 
 #[test]
-#[ignore = "Kiln WP-4223: placement at a directive boundary"]
 fn wired_over_stay_include_split_round2_wraps_include() {
     const FILES: &[(&str, &str)] = &[
         (
@@ -1095,7 +1094,6 @@ fn wraps_enum_has_only_wired_variant() {
 }
 
 #[test]
-#[ignore = "Kiln WP-4223: placement at a directive boundary"]
 fn h_m_holds_on_member_include_stayer() {
     let files: &[(&str, &str)] = &[
         ("inc.h", "inline int s() { return 1; }\n"),
@@ -1134,163 +1132,7 @@ fn h_m_holds_on_member_include_stayer() {
 }
 
 // ===========================================================================
-// 7. Kiln WP-4223 (KR-K6a-1, `docs/requests/kiln-workarounds.md` row 104)
-//    permanent live pins: fail loudly when Kiln fixes `placement.rs:274-278`.
-// ===========================================================================
-
-/// Kiln WP-4223 (KR-K6a-1, ledger row 104) pin: a single member-level `#include`
-/// wrap's `lead_at` lands on `#`, where `kiln_driver::placement_admissible`
-/// returns `Err(PlacementReason::InsideDirective)`. Slip refuses `directive`
-/// (`cause placement:inside_directive`), RA withholds the root rename, and the
-/// cure loop converges in 2 rounds (compiling cleanly). Delete this pin and
-/// un-ignore the 13 `Kiln WP-4223` tests when WP-4223 lands on the pin.
-#[test]
-fn k6a_member_include_refuses_inside_directive_until_kiln_fix() {
-    let files: &[(&str, &str)] = &[
-        ("inc.h", "inline int s() { return 1; }\n"),
-        (
-            "a.cpp",
-            "namespace legacy {\ninline int m1() { return 0; }\n#include \"inc.h\"\ninline int m2() { return 2; }\n}\n",
-        ),
-    ];
-    let (plan, _) = plan_raw_observer(
-        "fr6-wp4223-single-inc-raw",
-        &rule(),
-        "stay legacy::s()\n",
-        files,
-        None,
-        "a.cpp",
-    )
-    .unwrap();
-    assert_eq!(count_replaces(&plan), 0, "RA must withhold root rename on InsideDirective refusal");
-    assert!(plan.edits.insertions.is_empty(), "RA must withhold wrap insertions");
-    let refuse = plan
-        .edits
-        .claims
-        .iter()
-        .find(|c| c.stance == Stance::Refuse)
-        .expect("expected directive refusal from placement_admissible");
-    assert_eq!(refuse.reason, Reason::Directive);
-    assert!(
-        refuse.notes.iter().any(|n| n
-            .windows(b"placement:inside_directive".len())
-            .any(|w| w == b"placement:inside_directive")),
-        "expected `placement:inside_directive` note, got {:?}",
-        refuse.notes.iter().map(|n| String::from_utf8_lossy(n).into_owned()).collect::<Vec<_>>()
-    );
-
-    let (rounds, _) =
-        cure_loop_with(&rule(), "fr6-wp4223-single-inc-loop", "stay legacy::s()\n", files, None);
-    assert_eq!(
-        rounds[0].rendered_refusals,
-        BTreeSet::from(["refuse(directive) a.cpp:3:1 pin legacy::m1(), legacy::m2()".to_owned()])
-    );
-    assert_eq!(rounds.len(), 2);
-    assert_eq!(
-        clang_check(
-            "fr6-wp4223-single-inc-post",
-            &rounds[1].actual_post,
-            &[],
-            "#include \"a.cpp\"\n"
-        ),
-        "ok"
-    );
-}
-
-/// Kiln WP-4223 (KR-K6a-1, ledger row 104) pin: in the V12/V13 adjacent-`#include`
-/// shape, `kiln/crates/kiln_driver/src/placement.rs:274-278` rejects closed
-/// `[start, end]` on both directives (`end_1 + 1 == start_2`), so EVERY byte
-/// offset from `#` of line 1 through `#` of line 2 returns
-/// `Err(PlacementReason::InsideDirective)`. Delete when Kiln WP-4223 lands.
-#[test]
-fn k6a_adjacent_includes_have_no_admissible_offset_until_kiln_fix() {
-    let src = concat!(
-        "namespace legacy {\n",
-        "#include \"dep/s1.def\"\n",
-        "#include \"movers.def\"\n",
-        "inline int s2() { return 3; }\n",
-        "}\n",
-    );
-    let tree = Tree::new(
-        &common::work_root(),
-        "fr6-wp4223-adj-inc",
-        &[
-            ("dep/s1.def", b"inline int s1() { return 1; }\n"),
-            ("movers.def", b"inline int mv() { return 2; }\n"),
-            ("a.cpp", src.as_bytes()),
-        ],
-    )
-    .unwrap();
-    let obs = tree.observer("a.cpp", "c++20", &[]);
-    let mut opts = ParseOptions::default();
-    opts.pp_record = true;
-    opts.written = true;
-    let inc1_hash = src.find("#include \"dep/s1.def\"").unwrap() as u32;
-    let inc2_hash = src.find("#include \"movers.def\"").unwrap() as u32;
-    let (_, res) = slip_kiln::parse_observer_with(&obs, Phase::Map, 0, opts, |u| {
-        let main = u.main_file().unwrap();
-        let mut results = Vec::new();
-        for off in inc1_hash..=inc2_hash {
-            results.push((off, u.placement_admissible(main, off)));
-        }
-        results
-    })
-    .unwrap();
-    let results = res.unwrap();
-    assert!(!results.is_empty());
-    for (off, r) in results {
-        assert_eq!(
-            r,
-            Err(PlacementReason::InsideDirective),
-            "Kiln WP-4223 (ledger row 104): expected InsideDirective at byte {off} (range {inc1_hash}..={inc2_hash})"
-        );
-    }
-}
-
-/// Kiln WP-4223 (KR-K6a-1, ledger row 104) pin: in the WP-250 reopened nested
-/// `#include` shape, round 1 refuses `include_split` (`stay_not_honoured` absent),
-/// round 2 refuses `directive` (`placement:inside_directive`) pinning `legacy::m2()`,
-/// and round 3 converges cleanly and compiles. Delete when Kiln WP-4223 lands.
-#[test]
-fn k6a_wp250_nested_include_refuses_inside_directive_and_converges_r3_until_kiln_fix() {
-    const FILES: &[(&str, &str)] = &[
-        ("inc.h", "inline int s() { return 0; }\ninline int m() { return 1; }\n"),
-        (
-            "a.cpp",
-            "namespace legacy {\ninline int k() { return 0; }\nnamespace sub { inline int t() { return 3; } }\n}\n\
-             namespace legacy {\nnamespace sub {\n#include \"inc.h\"\n}\ninline int m2() { return 2; }\n}\n",
-        ),
-    ];
-    let policy = "stay legacy::k()\nstay legacy::sub::t()\nstay legacy::sub::s()\n";
-    let (rounds, _) = cure_loop_with(&rule(), "fr6-wp4223-wp250-pin", policy, FILES, None);
-    assert_eq!(
-        rounds.len(),
-        3,
-        "Kiln WP-4223 (ledger row 104): expected 3-round convergence while InsideDirective fires in r2: {:?}",
-        rounds.iter().map(|r| &r.rendered_refusals).collect::<Vec<_>>()
-    );
-    assert_eq!(
-        rounds[0].rendered_refusals,
-        BTreeSet::from(["refuse(include_split) a.cpp:7:1 pin legacy::sub::m()".to_owned()])
-    );
-    assert_eq!(
-        rounds[1].rendered_refusals,
-        BTreeSet::from(["refuse(directive) a.cpp:7:1 pin legacy::m2()".to_owned()])
-    );
-    assert!(rounds[2].rendered_refusals.is_empty());
-    assert_eq!(
-        clang_check(
-            "fr6-wp4223-wp250-pin-post",
-            &rounds[2].actual_post,
-            &[],
-            "#include \"a.cpp\"\n"
-        ),
-        "ok"
-    );
-}
-
-// ===========================================================================
-// 8. Design 195-Ka K6a `placement_admissible` tests (`rq_placement_<reason>`):
+// 7. Design 195-Ka K6a `placement_admissible` tests (`rq_placement_<reason>`):
 //    every `PlacementReason` variant + `opening_mismatch` + end-to-end wrap
 //    refusals killing mutant `M-placement`.
 // ===========================================================================
@@ -1579,10 +1421,11 @@ fn rq_placement_skipped_macro_directive_comment_boundary_unknown_and_mismatch() 
             Some((Reason::MacroBody, "placement:inside_macro_invocation"))
         );
 
-        // InsideDirective
-        let dir_off = src.find("#pragma").unwrap() as u64;
+        // InsideDirective: boundary at `#` is admissible (Kiln WP-4223), interior refuses
+        let dir_start = src.find("#pragma").unwrap() as u64;
+        assert_eq!(check_placement_admissible(u, main, dir_start, legacy), None);
         assert_eq!(
-            check_placement_admissible(u, main, dir_off, legacy),
+            check_placement_admissible(u, main, dir_start + 1, legacy),
             Some((Reason::Directive, "placement:inside_directive"))
         );
 
@@ -2004,9 +1847,9 @@ fn k6a_wraps_x_stayer_beside_rebuilt_root() {
     let chk = "#include \"a.cpp\"\ninline int use_all() { return legacy::g1() + legacy::g2() + legacy::s() + acme::m1() + acme::m2(); }\n";
     assert_eq!(clang_check("fr6-rebuilt-beside-stayer-post", &post_map, &[], chk), "ok");
 
-    // Variant B: `#include` stayer beside a rebuilt root (Kiln WP-4223 row 104 interaction):
-    // `rebuilt_roots_h` passes on `gen/g.h`, while `#include "inc.h"` refuses `directive`
-    // (`placement:inside_directive`) with RA withholding the owned root's rename!
+    // Variant B: `#include` stayer beside a rebuilt root (on Kiln `d3d1d6964` with
+    // WP-4223 fixed, `#include "inc.h"` wraps cleanly while `rebuilt_roots_h` passes
+    // on `gen/g.h`, and the post-image compiles cleanly).
     let files_b: &[(&str, &str)] = &[
         ("gen/g.h", "#pragma once\nnamespace legacy {\ninline int g1() { return 10; }\n}\n"),
         ("inc.h", "inline int inc_s() { return 2; }\n"),
@@ -2015,7 +1858,7 @@ fn k6a_wraps_x_stayer_beside_rebuilt_root() {
             "#include \"gen/g.h\"\nnamespace legacy {\ninline int m1() { return 1; }\n#include \"inc.h\"\ninline int m2() { return 3; }\n}\n",
         ),
     ];
-    let (plan_b, _, _, _, _) = plan_raw_observer_with_rebuilt(
+    let (plan_b, r1_b, fold_b, own_b, tree_b) = plan_raw_observer_with_rebuilt(
         "fr6-rebuilt-beside-inc-stayer",
         &rule(),
         "stay legacy::inc_s()\n",
@@ -2023,20 +1866,37 @@ fn k6a_wraps_x_stayer_beside_rebuilt_root() {
         "a.cpp",
         Derived::Unwired,
     )
-    .expect("rebuilt_roots_h passes while #include stayer refuses placement:inside_directive");
+    .expect("rebuilt_roots_h passes and #include stayer wraps cleanly on Kiln d3d1d6964");
     assert_eq!(h_violation_counter(&plan_b), 0);
-    assert_eq!(count_replaces(&plan_b), 0, "RA withholds owned root rename on InsideDirective");
-    assert!(plan_b.edits.insertions.is_empty(), "RA withholds wrap insertions");
-    let refuse = plan_b
-        .edits
-        .claims
-        .iter()
-        .find(|c| c.stance == Stance::Refuse)
-        .expect("expected directive refusal from placement_admissible");
-    assert_eq!(refuse.reason, Reason::Directive);
-    assert!(refuse.notes.iter().any(|n| {
-        n.windows(b"placement:inside_directive".len()).any(|w| w == b"placement:inside_directive")
-    }));
+    assert_eq!(count_refusals(&plan_b), 0);
+    assert_eq!(count_replaces(&plan_b), 1, "owned root renames cleanly");
+    assert_eq!(plan_b.edits.insertions.len(), 2, "expected leading + trailing wrap halves");
+    let post_b = reduce_and_apply_single(
+        "rebuilt-beside-inc",
+        files_b,
+        &plan_b,
+        r1_b,
+        &fold_b,
+        own_b,
+        &tree_b,
+    );
+    assert_eq!(post_b["gen/g.h"], files_b[0].1);
+    assert!(
+        post_b["a.cpp"].contains("} namespace legacy {\n#include \"inc.h\"\n} namespace acme {"),
+        "{}",
+        post_b["a.cpp"]
+    );
+    let post_b_bytes: BTreeMap<String, Vec<u8>> =
+        post_b.into_iter().map(|(k, v)| (k, v.into_bytes())).collect();
+    assert_eq!(
+        clang_check(
+            "fr6-rebuilt-beside-inc-post",
+            &post_b_bytes,
+            &[],
+            "#include \"a.cpp\"\ninline int use_b() { return legacy::g1() + legacy::inc_s() + acme::m1() + acme::m2(); }\n"
+        ),
+        "ok"
+    );
 }
 
 // ===========================================================================

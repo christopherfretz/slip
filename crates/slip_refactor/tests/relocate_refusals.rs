@@ -1404,7 +1404,6 @@ fn sf_b2_nested_opening_s_own_refusal_is_planned_at_its_anchor() {
 }
 
 #[test]
-#[ignore = "Kiln WP-4223: placement at a directive boundary"]
 fn sf_b2_member_level_refusal_inside_a_nested_opening_fails_closed() {
     // The member-level `#include` is inside `legacy::sub`, a nested opening of the
     // root. Under WP-194 FR6 (`Wired` over-stay ruling + RA), round 1 refuses ONLY
@@ -6602,7 +6601,6 @@ fn h_f_nested_opening_stayer() {
 }
 
 #[test]
-#[ignore = "Kiln WP-4223: placement at a directive boundary"]
 fn h_f_nested_opening_stayer_member_include() {
     // A member-level `#include` of a header with no opening, inside a nested opening.
     // WP-194 FR6 (`Wired` over-stay ruling): round 1 refuses ONLY `include_split` at
@@ -7147,7 +7145,6 @@ fn wp250_wired_member_refusal(
 /// (`stay_not_honoured` absent, RA withholds the root rename), and round 2 wraps
 /// `#include "inc.h"` in `legacy::sub` while moving `m2()` to `acme` and compiles cleanly.
 #[test]
-#[ignore = "Kiln WP-4223: placement at a directive boundary"]
 fn wp250_nested_member_refusal_in_a_reopened_nested_namespace() {
     let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
     let a = "namespace legacy {\ninline int k() { return 0; }\nnamespace sub { inline int t() { return 3; } }\n}\nnamespace legacy {\nnamespace sub {\n#include \"inc.h\"\n}\ninline int m2() { return 2; }\n}\n";
@@ -7299,7 +7296,6 @@ fn wp250_nested_opening_decision_reopened_cpp17_nested_component() {
 /// WP-250 adversarial variant 1: 3-level nested reopened namespace (`legacy::a::b`),
 /// under WP-194 FR6 (`Wired` over-stay ruling + RA).
 #[test]
-#[ignore = "Kiln WP-4223: placement at a directive boundary"]
 fn wp250_variant_three_level_nested_reopened() {
     let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
     let a = "namespace legacy {\ninline int k() { return 0; }\nnamespace a { namespace b { inline int t() { return 3; } } }\n}\n\
@@ -7362,7 +7358,6 @@ fn wp250_variant_cpp17_nested_namespace_reopened() {
 }
 
 #[test]
-#[ignore = "Kiln WP-4223: placement at a directive boundary"]
 fn wp250_variant_cpp17_nested_namespace_reopened_form_b() {
     let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
     // Form B: `namespace legacy { namespace a::b { #include "inc.h" } ... }`
@@ -7403,7 +7398,6 @@ fn wp250_variant_macro_member_refusal_in_reopened_nested() {
 /// WP-250 adversarial variant 5: first declaration of `legacy` and `legacy::sub` in
 /// header `first.h` (kept), reopened in `a.cpp` with `#include "inc.h"`, under WP-194 FR6.
 #[test]
-#[ignore = "Kiln WP-4223: placement at a directive boundary"]
 fn wp250_variant_cross_header_first_decl_reopened_in_tu() {
     let first = "#pragma once\nnamespace legacy {\ninline int k() { return 0; }\nnamespace sub { inline int t() { return 3; } }\n}\n";
     let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
@@ -7423,7 +7417,6 @@ fn wp250_variant_cross_header_first_decl_reopened_in_tu() {
 /// WP-250 adversarial variant 6: multi-component `--from legacy::mid --to legacy::newmid`
 /// with nested `sub` reopened across two `mid` openings (first kept, second renamed).
 #[test]
-#[ignore = "Kiln WP-4223: placement at a directive boundary"]
 fn wp250_variant_multi_component_from_reopened_nested() {
     let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
     let a = "namespace legacy {\nnamespace mid {\ninline int k() { return 0; }\nnamespace sub { inline int t() { return 3; } }\n}\n\
@@ -7474,7 +7467,6 @@ fn wp250_two_view_member_refusal_in_a_reopened_nested_namespace() {
 
 /// [`wp250_two_view_member_refusal_in_a_reopened_nested_namespace`] one level deeper.
 #[test]
-#[ignore = "Kiln WP-4223: placement at a directive boundary"]
 fn wp250_two_view_three_level_member_refusal_in_a_reopened_nested_namespace() {
     let sub = "namespace sub {\ninline int f() { return 1; }\ninline int s() { return 2; }\n}\n";
     let a = "namespace legacy {\nnamespace w {\nnamespace a {\n#include \"sub.h\"\n}\n}\n}\n";

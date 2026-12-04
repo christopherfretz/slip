@@ -1291,7 +1291,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &132u32.to_le_bytes(), "expected current image format 132");
+        assert_eq!(&img.bytes[..4], &133u32.to_le_bytes(), "expected current image format 133");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1300,14 +1300,14 @@ mod tests {
             super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
         };
 
-        // Current format (132, Kiln 89a60edbe; WP-260: WP-4058 [131], WP-4142 [132]) imports cleanly.
+        // Current format (133, Kiln d3d1d6964; WP-270: WP-4193 [133]) imports cleanly.
         let good = parse_with_pcm(&pcm);
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // The previous pin's format (130, `647e2d61f`) is refused as
+        // The previous pin's format (132, `89a60edbe`) is refused as
         // unsupported, never read.
-        img.bytes[..4].copy_from_slice(&130u32.to_le_bytes());
+        img.bytes[..4].copy_from_slice(&132u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);

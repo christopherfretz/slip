@@ -155,11 +155,6 @@ fn driver_runs_all_m4_m1b_cases() {
     let mut r3_only = Vec::new();
 
     for case in &m1b_cases {
-        // Split out into `driver_runs_m4_m1b_move_readonly_include_wrapped` until Kiln KR-K6a-1
-        // fixes `placement_admissible` refusing `at == start` of `#include` (ledger row 104).
-        if case == "move-readonly-include-wrapped" {
-            continue;
-        }
         let entry = entries.iter().find(|e| &e.case == case).unwrap();
         let is_exclusive_m1b = entry.packages.iter().all(|p| p == "M4-M1b" || p == "M4-M1a");
         let res = run_case(&fixtures_dir.join(case)).unwrap();
@@ -230,13 +225,13 @@ fn driver_runs_all_m4_m1b_cases() {
             "move-inline-repeated",
             "move-member-with-ifndef-ok",
             "move-macro-invocation-member",
+            "move-readonly-include-wrapped",
             "hazard-11-inline-anon-extern-c",
         ]
     );
 }
 
 #[test]
-#[ignore = "Kiln WP-4223: placement at a directive boundary"]
 fn driver_runs_m4_m1b_move_readonly_include_wrapped() {
     let fixtures_dir = fixtures_root();
     let res = run_case(&fixtures_dir.join("move-readonly-include-wrapped")).unwrap();
@@ -1017,7 +1012,6 @@ fn adv_header_copies_attributes_inline_and_macros() {
 }
 
 #[test]
-#[ignore = "Kiln WP-4223: placement at a directive boundary"]
 fn adv_includes_at_member_level() {
     // V12: Angle-bracket `#include <list.def>` + consecutive all-stayer `#include`s
     //      wrapped separately (never merged into one run) + M4 omission when `#include` is last.
