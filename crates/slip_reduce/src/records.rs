@@ -580,6 +580,15 @@ pub(crate) fn reason_of(v: u64) -> Option<Reason> {
         28 => Some(Reason::ToAmbiguous),
         29 => Some(Reason::InlineUnknown),
         31 => Some(Reason::StayNotHonoured),
+        // WP-249 (195-K K2): the requalifier's reasons, 40 to 47.
+        40 => Some(Reason::RouteUnseen),
+        41 => Some(Reason::FoundSplit),
+        42 => Some(Reason::ViewSplit),
+        43 => Some(Reason::TagDeclares),
+        44 => Some(Reason::SpellRejected),
+        45 => Some(Reason::InlineView),
+        46 => Some(Reason::UnnamedView),
+        47 => Some(Reason::ShadowDeclined),
         _ => None,
     })
 }

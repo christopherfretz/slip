@@ -136,6 +136,10 @@ struct Fixture {
     ownership: Ownership,
     /// The migration rule used for extract, fold, render, and verify.
     rule: MigrateRule,
+    /// The observers (main file, extra words) and the standard: the engine oracle
+    /// parses them again (WP-249 item 6).
+    observers: Vec<(String, Vec<String>)>,
+    std: String,
 }
 
 impl Fixture {
@@ -260,6 +264,11 @@ impl Fixture {
             sources,
             ownership,
             rule: r_rule.clone(),
+            observers: observers
+                .iter()
+                .map(|&(m, a)| (m.to_owned(), a.iter().map(|&w| w.to_owned()).collect()))
+                .collect(),
+            std: std.to_owned(),
         })
     }
 
@@ -326,6 +335,8 @@ struct Done {
     out: FoldOutput,
     /// Refusals per round (the last round has none).
     rounds: Vec<Vec<Seen>>,
+    /// The engine's image of the converged basis (WP-249 item 6), when it applied.
+    engine: Option<EngineRun>,
 }
 
 impl Done {
@@ -757,7 +768,9 @@ fn converge_fx(tag: &str, fx: Fixture, policy: &str) -> Done {
     let kinds: Vec<Vec<BlockRefusalKind>> =
         rounds.iter().map(|r| r.iter().map(|s| s.kind).collect()).collect();
     eprintln!("render {tag}: {} round(s), refusals per round {kinds:?}", rounds.len());
-    Done { fx, out, rounds }
+    let done = Done { fx, out, rounds, engine: None };
+    let engine = engine_oracle(tag, &done, policy);
+    Done { engine, ..done }
 }
 
 fn check_images(tag: &str, done: &Done, obs: &[(&str, &[&str])], policy: &str) {
@@ -795,7 +808,197 @@ fn check_compiles(tag: &str, done: &Done, obs: &[(&str, &[&str])]) -> Vec<String
             done.summary()
         );
     }
+    engine_exits(tag, done, obs);
     posts
+}
+
+/// The engine's run of a case (WP-249 item 6): where its image is, and what clang and
+/// verify said of it.
+struct EngineRun {
+    /// `zz_engine` under the fixture's root (its pre image is `zz_epre`).
+    dir: PathBuf,
+    /// Every observer's main compiles.
+    clang_ok: bool,
+    /// `Some(true)` when `slip verify` accepts the image (verify target only).
+    verified: Option<bool>,
+}
+
+/// One line of the oracle table: to `$SLIP_ORACLE_OUT` when set (appended), and to
+/// stderr.
+fn oracle_record(tag: &str, line: &str) {
+    eprintln!("oracle {tag}: {line}");
+    if let Some(path) = std::env::var_os("SLIP_ORACLE_OUT") {
+        use std::io::Write as _;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "{tag}\t{line}");
+        }
+    }
+}
+
+/// The declared text of a case's verify run (`relocate <from> => <to parent> :: <leaf>`).
+fn declared_text(rule: &MigrateRule) -> String {
+    if rule.to.len() == 1 {
+        format!("relocate {} => :: {}\n", ns_str(&rule.from), ns_str(&rule.to))
+    } else {
+        let to_parent = ns_str(&rule.to[..rule.to.len() - 1]);
+        let to_leaf = String::from_utf8_lossy(rule.to.last().unwrap());
+        format!("relocate {} => {to_parent} :: {to_leaf}\n", ns_str(&rule.from))
+    }
+}
+
+/// The harness oracle (WP-249 item 6, design 195-K §6 K2): the converged basis planned by
+/// the engine (`plan_unit`, the requalifier included), reduced and applied; its image
+/// compiled by clang and, in the verify target, judged by `slip verify`. Required: no
+/// image verify accepts that clang rejects. A basis with a `Mixed` block needs wraps
+/// (K6a): its image is listed, never a failure of the engine. Each case writes one line
+/// ([`oracle_record`]).
+fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
+    let fx = &done.fx;
+    let root = fx.tree.root();
+    let root_s = root.to_string_lossy().into_owned();
+    let observers: Vec<slip_model::Observer> = fx
+        .observers
+        .iter()
+        .map(|(m, a)| {
+            let words: Vec<&str> = a.iter().map(String::as_str).collect();
+            fx.tree.observer(m, &fx.std, &words)
+        })
+        .collect();
+    let mixed = done
+        .out
+        .file_parts
+        .values()
+        .any(|p| p.blocks.iter().any(|b| b.disposition == BlockDisposition::Mixed));
+    let label = if mixed { "mixed (K6a) " } else { "" };
+    let img = match common::migrate_driver::engine_image(
+        tag,
+        &observers,
+        &fx.rule,
+        &fx.ownership,
+        &done.out.basis,
+        &done.out.parts_bytes,
+        &fx.files_map,
+        &root_s,
+    ) {
+        Ok(img) => img,
+        Err(e) => {
+            oracle_record(tag, &format!("{label}error {}", e.replace('\n', " ")));
+            return None;
+        }
+    };
+    let (pre_dir, dir) = (root.join("zz_epre"), root.join("zz_engine"));
+    let mut edited = false;
+    for (rel, pre, _) in &fx.sources {
+        let post = img.post.get(&fx.path(rel)).cloned().unwrap_or_else(|| pre.as_bytes().to_vec());
+        edited |= post != pre.as_bytes();
+        for (d, text) in [(&pre_dir, pre.as_bytes()), (&dir, post.as_slice())] {
+            std::fs::create_dir_all(d.join(rel).parent().unwrap()).unwrap();
+            std::fs::write(d.join(rel), text).unwrap();
+        }
+    }
+    let rq = |n: &str| img.counters.get(n).copied().unwrap_or(0);
+    let counts = format!(
+        "rung1={} rung3={} keep={} pin_none={}",
+        rq("m4.rq.edits.rung1"),
+        rq("m4.rq.edits.rung3"),
+        rq("m4.rq.keep"),
+        rq("m4.rq.pin_none")
+    );
+    if img.state != slip_model::editset::SetState::Accepted {
+        let mut why = img.refusals.clone();
+        for w in &mut why {
+            *w = w.replace(&format!("{root_s}/"), "");
+        }
+        oracle_record(tag, &format!("{label}refused [{}] {counts}", why.join("; ")));
+        return None;
+    }
+    let cc = compiler();
+    let mut clang_ok = true;
+    let mut diags = String::new();
+    for (main, args) in &fx.observers {
+        let words: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (ok, diag) = clang(&cc, &dir, main, &words);
+        if !ok {
+            clang_ok = false;
+            diags.push_str(&diag);
+        }
+    }
+    let verified = verify_target().then(|| {
+        let kept = stayer_unit_ids(&done.out.stay_set, root, &pre_dir);
+        let stays = policy_stays(policy);
+        let declared = declared_text(&fx.rule);
+        let obs: Vec<(&str, Vec<&str>)> = fx
+            .observers
+            .iter()
+            .map(|(m, a)| (m.as_str(), a.iter().map(String::as_str).collect()))
+            .collect();
+        let obs_ref: Vec<(&str, &[&str])> = obs.iter().map(|(m, a)| (*m, a.as_slice())).collect();
+        let image = verify_cli::Image {
+            pre: &pre_dir,
+            post: &dir,
+            observers: &obs_ref,
+            declared: &declared,
+            kept_keys: &kept,
+            stays: &stays,
+            std: &fx.std,
+        };
+        matches!(
+            verify_cli::try_verify(&verify_cli::slip_bin(), &root.join("zz_everify"), &image),
+            Ok(verify_cli::Outcome::Verified)
+        )
+    });
+    let verdict = match verified {
+        Some(true) => "verify accepts",
+        Some(false) => "verify rejects",
+        None => "verify not run",
+    };
+    let shape = if edited { "edited" } else { "unchanged" };
+    let cl = if clang_ok { "clang accepts" } else { "clang rejects" };
+    oracle_record(tag, &format!("{label}{shape}, {cl}, {verdict}, {counts}"));
+    assert!(
+        !(verified == Some(true) && !clang_ok),
+        "{tag}: verify accepts an engine image clang rejects (WP-249 item 6):\n{diags}"
+    );
+    Some(EngineRun { dir, clang_ok, verified })
+}
+
+/// The exit statuses of the pre, the marks' and the engine's images of a case with a
+/// `main`, linked from every observer (WP-249 item 6): an engine image verify accepts
+/// must exit as the marks' image does. Listed either way.
+fn engine_exits(tag: &str, done: &Done, obs: &[(&str, &[&str])]) {
+    let Some(engine) = &done.engine else { return };
+    if !engine.clang_ok || !done.fx.sources.iter().any(|(_, pre, _)| pre.contains("int main(")) {
+        return;
+    }
+    let cc = compiler();
+    let root = done.fx.tree.root();
+    let mains: Vec<&str> = obs.iter().map(|(m, _)| *m).collect();
+    let mut exits = Vec::new();
+    for dir in [root.join("zz_pre"), root.join("zz_post"), engine.dir.clone()] {
+        let exe = dir.join("zz_oracle.out");
+        let o = std::process::Command::new(&cc)
+            .args(["-std=c++20", "-Wno-everything"])
+            .arg(format!("-I{}", dir.display()))
+            .arg(format!("-I{}/dep", dir.display()))
+            .args(mains.iter().map(|m| dir.join(m)))
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .expect("run clang++");
+        if !o.status.success() {
+            exits.push(None);
+            continue;
+        }
+        exits.push(std::process::Command::new(&exe).status().ok().and_then(|s| s.code()));
+    }
+    oracle_record(tag, &format!("exit pre={:?} marks={:?} engine={:?}", exits[0], exits[1], exits[2]));
+    if engine.verified == Some(true) && exits[1].is_some() {
+        assert_eq!(
+            exits[2], exits[1],
+            "{tag}: an engine image verify accepts exits other than the marks' image \
+             (WP-249 item 6)"
+        );
+    }
 }
 
 /// The `slip verify` half of [`check_images`] (verify target only), over the images

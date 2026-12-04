@@ -75,6 +75,14 @@ impl Enumeration for Reason {
         (Reason::ToAmbiguous, 28, "to_ambiguous"),
         (Reason::InlineUnknown, 29, "inline_unknown"),
         (Reason::StayNotHonoured, 31, "stay_not_honoured"),
+        (Reason::RouteUnseen, 40, "route_unseen"),
+        (Reason::FoundSplit, 41, "found_split"),
+        (Reason::ViewSplit, 42, "view_split"),
+        (Reason::TagDeclares, 43, "tag_declares"),
+        (Reason::SpellRejected, 44, "spell_rejected"),
+        (Reason::InlineView, 45, "inline_view"),
+        (Reason::UnnamedView, 46, "unnamed_view"),
+        (Reason::ShadowDeclined, 47, "shadow_declined"),
     ];
     const UNLISTED: &'static str = "unlisted Reason value";
     const EXPECTED: &'static str = "expected one of \"none\", \"macro_body\", \"pasted\", \
@@ -82,7 +90,9 @@ impl Enumeration for Reason {
          \"mixed_set\", \"mixed_instances\", \"directive\", \"instantiated\", \"rebuilt\", \
          \"captured_at_instance\", \"unsupported_role\", \"outcome_only\", \"include_split\", \
          \"nested_opening\", \"unkeyed_unit\", \"inline_mismatch\", \"to_ambiguous\", \
-         \"inline_unknown\", \"stay_not_honoured\"";
+         \"inline_unknown\", \"stay_not_honoured\", \"route_unseen\", \"found_split\", \
+         \"view_split\", \"tag_declares\", \"spell_rejected\", \"inline_view\", \
+         \"unnamed_view\", \"shadow_declined\"";
 }
 
 impl Enumeration for Severity {

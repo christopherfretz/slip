@@ -1,0 +1,738 @@
+//! The requalifier's claims (`spec/migrate.md` §11.4, §11.8 to §11.11; design
+//! 195-K §2.4, §2.7, §2.8; 195-Ka §4; 253r3 §4, §7 items 9 and 10).
+//!
+//! Over the rows WP-253 classified and proposed ([`super::rows`]), one claim per
+//! written name, at its claim site:
+//!
+//! - **D and N** (RQ-5: the only classes ever edited): `keep` for `Keep` and
+//!   `None`; `replace` over the whole written name (R12) for `Reroot` and
+//!   `Spell`, in structured pieces ([`super::spell`]: RQ-6); `refuse` for
+//!   `Unseen`, `Split`, `ViewSplit`, and a spelling Kiln's records do not admit.
+//! - **X** (195-Ka §4): a name P0 would edit is refused `macro_body`, `rebuilt`
+//!   or `crossing` at the outermost invocation (`m4.rq.x_refused_p0`); a name
+//!   in a read-only file is the fold's (`h_ro`).
+//! - **T** (RQ-5): a tag that declares is never qualified: P0's edit is
+//!   `refuse(tag_declares)`.
+//! - **A-applied** (253r3 §4, RQ-24): a name whose walk trusted a using-shadow
+//!   ([`Row::through`]) because its using-declarator's edit would be written is
+//!   refused `shadow_declined` when that declarator's claim is a refusal, to a
+//!   fixed point.
+//!
+//! Every refusal pins by §11.9 in order (RQ-11): the units of the holder and of
+//! the found declarations (or, for `shadow_dead` and `step_disagree`, of every
+//! declaration on the routes read; for a rooted X name, the found units only),
+//! then the movers declaring the anchor's name, then `pin none`, counted.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use slip_digest::query::Keys;
+use slip_kiln::Unit;
+use slip_kiln::kiln::ast::Ast;
+use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
+use slip_kiln::kiln::source::FileId;
+use slip_kiln::kiln::source::symbol::Symbol;
+use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
+use slip_model::edits::{MacroSite, Piece, Reason, tiers};
+use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule};
+use slip_model::transform::{FileClass, Ownership};
+use slip_model::{Digest, FileRef};
+
+use super::propose::{self, Decision, Judge};
+use super::rows::{Cause, Classifier, Proposal, Row, RowClass, RowsOut};
+use super::spell::{self, Ask, Rung};
+use super::world::{Side, World};
+use super::{MAX_NS_DEPTH, rows_error};
+use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
+use crate::relocate::{FileCache, NsCache, namespace_scope_unit, unit_key};
+
+/// Where a claim is: its file range, tier bits and outermost invocation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct At {
+    file: FileId,
+    lo: u64,
+    hi: u64,
+    tier: u64,
+    macro_site: Option<MacroSite>,
+}
+
+/// The units a refusal pins first (§11.9 (1)), and the name its step (3) reads.
+#[derive(Clone, Debug, Default)]
+struct Pins {
+    units: Vec<DeclId>,
+    name: Option<Symbol>,
+}
+
+/// One claim before it is written.
+#[derive(Clone, Debug)]
+enum Stance {
+    Keep,
+    Replace { pieces: Vec<Piece>, rung: u8, unkeyed: bool },
+    Refuse { reason: Reason, pins: Pins },
+}
+
+/// A name's claim: the anchor row's id and the stance at `at`.
+#[derive(Clone, Debug)]
+struct Claim {
+    anchor: WrittenRefId,
+    at: At,
+    stance: Stance,
+    /// The claim is the X arm's (counted `m4.rq.x_refused_p0`).
+    x_arm: bool,
+}
+
+/// [`write_claims_declining`] with no claim declined by hand: what `plan_unit`
+/// runs.
+///
+/// # Errors
+///
+/// As [`write_claims_declining`].
+#[allow(clippy::too_many_arguments)]
+pub fn write_claims<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    keys: &mut Keys<'_>,
+    basis: &mut BasisLookup<'_, L>,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    builder: &mut MigrateClaimBuilder,
+    judge: Judge,
+) -> Result<(), String> {
+    write_claims_declining(
+        unit,
+        rule,
+        ownership,
+        keys,
+        basis,
+        files,
+        subject_path,
+        builder,
+        judge,
+        &|_| false,
+    )
+}
+
+/// The requalifier's claims for one unit, added to `builder` after
+/// `plan_blocks`' (which π is read from: the world is built before any of
+/// these is added, §11.2).
+///
+/// `decline` is for tests only (FU-1): an anchor it names whose claim would be
+/// `keep` or `replace` is refused `spell_rejected` instead, as a spelling Kiln
+/// does not admit would be, so that A-applied can be shown on a shape whose
+/// declarator is otherwise always admitted. No product path declines.
+///
+/// # Errors
+///
+/// A world that cannot be built, a unit that breaks H (`h_violation`, RQ-1), a
+/// row that fits no class (RQ-2), a basis part that fails to load, a file a
+/// claim names that is not an input, or a `replace` at no edited row's site
+/// (fail closed).
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn write_claims_declining<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    keys: &mut Keys<'_>,
+    basis: &mut BasisLookup<'_, L>,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    builder: &mut MigrateClaimBuilder,
+    judge: Judge,
+    decline: &dyn Fn(WrittenRefId) -> bool,
+) -> Result<(), String> {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    // π from `plan_blocks`' claims, before any claim of ours is added (§11.2).
+    let mut world = World::build(unit, rule, ownership, builder)?;
+    let mut file_cache = FileCache::new(ownership, subject_path);
+    let h = world.h_violations(unit, keys, basis, &mut file_cache)?;
+    if !h.is_empty() {
+        let names: Vec<String> = h
+            .iter()
+            .map(|v| format!("{} (π {}, σ {})", v.unit, v.pi.name(), v.sigma.name()))
+            .collect();
+        return Err(format!("h_violation: broken basis (RQ-1): {}", names.join(", ")));
+    }
+    let mut ns_cache = NsCache::new(rule);
+    let classifier = Classifier::new(unit, rule);
+    let RowsOut { rows, .. } =
+        classifier.rows(&mut world, &mut file_cache, &mut ns_cache).map_err(rows_error)?;
+    let sites = Sites::new(unit, ownership);
+    let main = unit.main_file().ok_or("unit has no main file")?;
+
+    let mut claims: Vec<Claim> = Vec::new();
+    let mut counters: BTreeMap<String, u64> = BTreeMap::new();
+    for row in &rows {
+        if matches!(row.proposal, Proposal::Prefix | Proposal::Tail) {
+            continue;
+        }
+        let r = ast.written_refs.get(row.id);
+        match row.class {
+            RowClass::D | RowClass::N => {
+                let Some(site) = row.site else { continue };
+                let (file, lo, hi) = site;
+                let at = At {
+                    file,
+                    lo: u64::from(lo),
+                    hi: u64::from(hi),
+                    tier: tiers::T0,
+                    macro_site: None,
+                };
+                let mut decision = propose::decide(row, propose::qualified(r.qualifier.link()));
+                if decline(row.id) && matches!(decision, Decision::Keep | Decision::Edit(_)) {
+                    decision = Decision::Refuse(Reason::SpellRejected);
+                }
+                let stance = match decision {
+                    Decision::Nothing => continue,
+                    Decision::Keep => Stance::Keep,
+                    Decision::Edit(rung) => {
+                        let (side, view) = match row.proposal {
+                            Proposal::Spell { side, view } => (side, view),
+                            // A reroot reads no view.
+                            _ => (Side::S, ast.tu),
+                        };
+                        let qualifiers = qualifier_sets(&classifier, ast, row.id);
+                        let ask = Ask { unit, rule, sites: &sites, anchor: row.id, site, qualifiers };
+                        match spell::spell(&ask, keys, rung, side, view) {
+                            Ok(s) => {
+                                Stance::Replace { pieces: s.pieces, rung: s.rung, unkeyed: s.unkeyed }
+                            }
+                            Err(reason) => Stance::Refuse {
+                                reason,
+                                pins: holder_and_found(&classifier, ast, keys, row, false),
+                            },
+                        }
+                    }
+                    Decision::Refuse(reason) => {
+                        let pins = match row.unseen {
+                            // 253r2 §2.6: every declaration on the routes read, and
+                            // the holder.
+                            Some(Cause::ShadowDead | Cause::StepDisagree) => {
+                                let mut units: Vec<DeclId> = row
+                                    .route_decls
+                                    .iter()
+                                    .map(|&d| namespace_scope_unit(ast, keys, d))
+                                    .collect();
+                                if let Some(hd) = r.enclosing {
+                                    units.push(namespace_scope_unit(ast, keys, hd));
+                                }
+                                Pins { units, name: anchor_name(ast, row.id) }
+                            }
+                            _ => holder_and_found(&classifier, ast, keys, row, false),
+                        };
+                        Stance::Refuse { reason, pins }
+                    }
+                };
+                claims.push(Claim { anchor: row.id, at, stance, x_arm: false });
+            }
+            RowClass::X => {
+                if !propose::proposes_edit(row.proposal) {
+                    continue;
+                }
+                let Some((at, reason)) =
+                    x_arm(unit, &sites, &mut file_cache, &classifier, row.id, main)
+                else {
+                    continue;
+                };
+                let rooted = classifier.rooted(row.id, &mut ns_cache);
+                let pins = holder_and_found(&classifier, ast, keys, row, rooted);
+                claims.push(Claim {
+                    anchor: row.id,
+                    at,
+                    stance: Stance::Refuse { reason, pins },
+                    x_arm: true,
+                });
+            }
+            RowClass::T => {
+                if !propose::proposes_edit(row.proposal) {
+                    continue;
+                }
+                let Some(at) = refusal_at(unit, &sites, &mut file_cache, &classifier, row.id, main)
+                else {
+                    continue;
+                };
+                let pins = holder_and_found(&classifier, ast, keys, row, false);
+                claims.push(Claim {
+                    anchor: row.id,
+                    at,
+                    stance: Stance::Refuse { reason: Reason::TagDeclares, pins },
+                    x_arm: false,
+                });
+            }
+            // Never edited, never voted under J0: the judge is clang and verify.
+            RowClass::L | RowClass::O | RowClass::A => {}
+        }
+    }
+
+    a_applied(unit, &sites, &mut file_cache, &classifier, keys, &rows, &mut claims, main);
+
+    // Fail closed (WP-249 item 8): every `replace` sits at the claim site of a
+    // class D or N row whose P0 is an edit.
+    let edited: HashSet<(FileId, u64, u64)> = rows
+        .iter()
+        .filter(|row| {
+            matches!(row.class, RowClass::D | RowClass::N) && propose::proposes_edit(row.proposal)
+        })
+        .filter_map(|row| row.site.map(|(f, lo, hi)| (f, u64::from(lo), u64::from(hi))))
+        .collect();
+    for c in &claims {
+        if matches!(c.stance, Stance::Replace { .. })
+            && !edited.contains(&(c.at.file, c.at.lo, c.at.hi))
+        {
+            return Err(format!(
+                "requalify: a replace at {:?}+{}..{} is at no edited row's site (fail closed)",
+                c.at.file, c.at.lo, c.at.hi
+            ));
+        }
+    }
+
+    // One claim per site: refuse over replace over keep (pins unioned).
+    let mut by_site: BTreeMap<(FileId, u64, u64), Claim> = BTreeMap::new();
+    for c in claims {
+        let k = (c.at.file, c.at.lo, c.at.hi);
+        match by_site.get_mut(&k) {
+            None => {
+                by_site.insert(k, c);
+            }
+            Some(prev) => merge(prev, c)?,
+        }
+    }
+
+    let mut movers_by_name: Option<HashMap<Symbol, Vec<DeclId>>> = None;
+    *counters.entry("m4.rq.uncertified".to_owned()).or_default() +=
+        u64::from(judge == Judge::Deferred);
+    for c in by_site.into_values() {
+        let At { file, lo, hi, tier, macro_site } = c.at;
+        // A site `plan_blocks` already claims (an invocation both anchor a
+        // refusal at): a keep there adds nothing.
+        let taken = !builder.stances_at(file, lo, hi).is_empty();
+        match c.stance {
+            Stance::Keep => {
+                if taken {
+                    continue;
+                }
+                builder.push_keep(file, lo, hi, tier, macro_site, files)?;
+                *counters.entry("m4.rq.keep".to_owned()).or_default() += 1;
+            }
+            Stance::Replace { pieces, rung, unkeyed } => {
+                if taken {
+                    return Err(format!(
+                        "requalify: a replace at {file:?}+{lo}..{hi} meets a claim of the \
+                         block plan (fail closed)"
+                    ));
+                }
+                let subjects = Vec::new();
+                builder.push_replace(file, lo, hi, pieces, subjects, tier, macro_site, files)?;
+                *counters.entry(format!("m4.rq.edits.rung{rung}")).or_default() += 1;
+                if unkeyed {
+                    *counters.entry("m4.rq.edits.unkeyed".to_owned()).or_default() += 1;
+                }
+            }
+            Stance::Refuse { reason, pins } => {
+                let keys_pinned = resolve_pins(
+                    unit,
+                    &mut world,
+                    keys,
+                    basis,
+                    &mut file_cache,
+                    &pins,
+                    &mut movers_by_name,
+                )?;
+                if keys_pinned.is_empty() {
+                    *counters.entry("m4.rq.pin_none".to_owned()).or_default() += 1;
+                }
+                for &(k, ref disp) in &keys_pinned {
+                    builder.ensure_subject(k, disp.clone());
+                }
+                let pin_keys: Vec<Digest> = keys_pinned.iter().map(|(k, _)| *k).collect();
+                builder.push_refuse(
+                    file,
+                    lo,
+                    hi,
+                    reason,
+                    pin_keys.clone(),
+                    pin_keys,
+                    tier,
+                    macro_site,
+                    files,
+                )?;
+                *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
+                if c.x_arm {
+                    *counters.entry("m4.rq.x_refused_p0".to_owned()).or_default() += 1;
+                }
+            }
+        }
+    }
+    for name in ["m4.rq.keep", "m4.rq.edits.rung1", "m4.rq.edits.rung3", "m4.rq.pin_none"] {
+        counters.entry(name.to_owned()).or_default();
+    }
+    for (name, n) in counters {
+        builder.add_counter(&name, n);
+    }
+    Ok(())
+}
+
+/// Merges a second claim at one site: refuse over replace over keep, pins
+/// unioned; two different replaces fail closed.
+fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
+    let rank = |s: &Stance| match s {
+        Stance::Keep => 0,
+        Stance::Replace { .. } => 1,
+        Stance::Refuse { .. } => 2,
+    };
+    match (&mut prev.stance, c.stance) {
+        (Stance::Refuse { pins: a, .. }, Stance::Refuse { pins: b, .. }) => {
+            a.units.extend(b.units);
+            if a.name.is_none() {
+                a.name = b.name;
+            }
+            prev.x_arm |= c.x_arm;
+        }
+        (Stance::Replace { pieces: a, .. }, Stance::Replace { pieces: b, .. }) => {
+            if *a != b {
+                return Err(format!(
+                    "requalify: two names write different text at {:?}+{}..{} (fail closed)",
+                    prev.at.file, prev.at.lo, prev.at.hi
+                ));
+            }
+        }
+        (_, s) => {
+            if rank(&s) > rank(&prev.stance) {
+                prev.stance = s;
+                prev.anchor = c.anchor;
+                prev.x_arm = c.x_arm;
+                prev.at = c.at;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The namespaces each component before the anchor found, leader first.
+fn qualifier_sets(classifier: &Classifier<'_, '_>, ast: &Ast, anchor: WrittenRefId) -> Vec<Vec<DeclId>> {
+    let wr = &ast.written_refs;
+    let mut out = Vec::new();
+    let mut cur = anchor;
+    for _ in 0..MAX_NS_DEPTH {
+        match wr.get(cur).qualifier.link() {
+            QualLink::Entry(q) => {
+                out.push(classifier.found(q, wr.get(q)).unwrap_or_default());
+                cur = q;
+            }
+            QualLink::None | QualLink::Global | QualLink::Specifier => break,
+        }
+    }
+    out.reverse();
+    out
+}
+
+/// The anchor's name, for §11.9 (3).
+fn anchor_name(ast: &Ast, anchor: WrittenRefId) -> Option<Symbol> {
+    let r = ast.written_refs.get(anchor);
+    r.found.or(r.entity).and_then(|d| ast.decls.get(d).name().as_ident())
+}
+
+/// §11.9 (1): the holder's unit (unless `rooted`: 195-Ka §4, `mb1`) and the
+/// units of the found declarations.
+fn holder_and_found(
+    classifier: &Classifier<'_, '_>,
+    ast: &Ast,
+    keys: &Keys<'_>,
+    row: &Row,
+    rooted: bool,
+) -> Pins {
+    let r = ast.written_refs.get(row.id);
+    let mut units: Vec<DeclId> = classifier
+        .found(row.id, r)
+        .unwrap_or_default()
+        .iter()
+        .map(|&d| namespace_scope_unit(ast, keys, d))
+        .collect();
+    if !rooted && let Some(h) = r.enclosing {
+        units.push(namespace_scope_unit(ast, keys, h));
+    }
+    Pins { units, name: anchor_name(ast, row.id) }
+}
+
+/// The pin set of a refusal (§11.9, RQ-11): the movers among the units of (1);
+/// if none, the movers declaring the anchor's name (3); if none, empty
+/// (`pin none`). A mover is a unit inside the root (π not `Out`) the basis does
+/// not keep in place; `(2)` is the judge's (K3).
+fn resolve_pins<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    world: &mut World<'_>,
+    keys: &mut Keys<'_>,
+    basis: &mut BasisLookup<'_, L>,
+    file_cache: &mut FileCache<'_>,
+    pins: &Pins,
+    movers_by_name: &mut Option<HashMap<Symbol, Vec<DeclId>>>,
+) -> Result<Vec<(Digest, String)>, String> {
+    let ast = unit.ast();
+    let first = movers(unit, world, keys, basis, file_cache, pins.units.iter().copied())?;
+    if !first.is_empty() {
+        return Ok(first);
+    }
+    let Some(name) = pins.name else { return Ok(Vec::new()) };
+    let index = movers_by_name.get_or_insert_with(|| {
+        let mut m: HashMap<Symbol, Vec<DeclId>> = HashMap::new();
+        for d in ast.decls.ids() {
+            let decl = ast.decls.get(d);
+            if matches!(decl.kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+                continue;
+            }
+            if let Some(s) = decl.name().as_ident() {
+                m.entry(s).or_default().push(d);
+            }
+        }
+        m
+    });
+    let named: Vec<DeclId> = index
+        .get(&name)
+        .map(|ds| ds.iter().map(|&d| namespace_scope_unit(ast, keys, d)).collect())
+        .unwrap_or_default();
+    movers(unit, world, keys, basis, file_cache, named.into_iter())
+}
+
+/// The keys and display names of the movers among `units`, sorted, deduped.
+fn movers<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    world: &mut World<'_>,
+    keys: &mut Keys<'_>,
+    basis: &mut BasisLookup<'_, L>,
+    file_cache: &mut FileCache<'_>,
+    units: impl Iterator<Item = DeclId>,
+) -> Result<Vec<(Digest, String)>, String> {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let mut out: BTreeMap<Digest, String> = BTreeMap::new();
+    for e in units {
+        if world.side(e) == Side::Out {
+            continue;
+        }
+        let Some(k) = unit_key(ast, sm, keys, file_cache, e) else { continue };
+        if out.contains_key(&k) {
+            continue;
+        }
+        if !basis.is_stay(&k)? {
+            out.insert(k, slip_digest::display_name(ast, e));
+        }
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// The identifier a component's found declaration is named by, if one.
+fn component_ident(classifier: &Classifier<'_, '_>, ast: &Ast, id: WrittenRefId) -> Option<Vec<u8>> {
+    let r = ast.written_refs.get(id);
+    let d = r.found.or(r.entity).or_else(|| {
+        classifier.found(id, r).and_then(|set| set.first().copied())
+    })?;
+    let s = ast.decls.get(d).name().as_ident()?;
+    Some(ast.symbols().as_str(s).as_bytes().to_vec())
+}
+
+/// The X arm (195-Ka §4): why a class X name P0 would edit cannot be edited,
+/// and where its refusal is anchored. `None` when the name is written in a
+/// read-only file (the fold's `h_ro`) or a component is in one.
+fn x_arm(
+    unit: &Unit<'_>,
+    sites: &Sites<'_, '_>,
+    file_cache: &mut FileCache<'_>,
+    classifier: &Classifier<'_, '_>,
+    anchor: WrittenRefId,
+    main: FileId,
+) -> Option<(At, Reason)> {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let wr = &ast.written_refs;
+    let r = wr.get(anchor);
+    let (_, class) = file_cache.expansion_class(sm, r.range.lo)?;
+    if class == FileClass::ReadOnly {
+        return None;
+    }
+    let mut chain = vec![anchor];
+    let mut cur = anchor;
+    for _ in 0..MAX_NS_DEPTH {
+        match wr.get(cur).qualifier.link() {
+            QualLink::Entry(q) => {
+                chain.push(q);
+                cur = q;
+            }
+            QualLink::None | QualLink::Global | QualLink::Specifier => break,
+        }
+    }
+    chain.reverse();
+    let mut reason = None;
+    let mut refused_at = None;
+    for &c in &chain {
+        let spelling = component_ident(classifier, ast, c).unwrap_or_default();
+        match sites.name_token(wr.get(c).range, &spelling) {
+            Located::At { .. } => {}
+            Located::Refused { reason: why, at, .. } => {
+                reason = Some(match why {
+                    SiteReason::MacroBody => Reason::MacroBody,
+                    SiteReason::Rebuilt => Reason::Rebuilt,
+                    SiteReason::NotOwned => return None,
+                    _ => Reason::Crossing,
+                });
+                refused_at = at;
+                break;
+            }
+        }
+    }
+    let reason = reason.unwrap_or(Reason::Crossing);
+    let at = anchor_at(unit, r.range.lo, reason, refused_at, main);
+    Some((at, reason))
+}
+
+/// Where a refusal of a name that has no editable range is anchored (09
+/// §11.2): the outermost invocation when the name came from an expansion,
+/// else the range the site check gave, else the main file's start.
+fn anchor_at(
+    unit: &Unit<'_>,
+    lo: slip_kiln::kiln::source::Loc,
+    reason: Reason,
+    refused_at: Option<(FileId, u64, u64)>,
+    main: FileId,
+) -> At {
+    if let Some((file, ilo, ihi)) = invocation_range(unit, lo) {
+        let tier = if reason == Reason::MacroBody { tiers::T2 } else { tiers::X };
+        return At {
+            file,
+            lo: ilo,
+            hi: ihi,
+            tier,
+            macro_site: invocation_macro_site(unit, lo, file),
+        };
+    }
+    if let Some((file, alo, ahi)) = refused_at {
+        let tier = if reason == Reason::Crossing { tiers::X } else { tiers::T0 };
+        return At { file, lo: alo, hi: ahi, tier, macro_site: None };
+    }
+    At { file: main, lo: 0, hi: 0, tier: tiers::X, macro_site: None }
+}
+
+/// Where a refusal of a name that is not class D or N is anchored: its
+/// editable range when it has one, else as [`x_arm`]'s.
+fn refusal_at(
+    unit: &Unit<'_>,
+    sites: &Sites<'_, '_>,
+    file_cache: &mut FileCache<'_>,
+    classifier: &Classifier<'_, '_>,
+    anchor: WrittenRefId,
+    main: FileId,
+) -> Option<At> {
+    let r = unit.ast().written_refs.get(anchor);
+    if let Some((file, lo, hi)) = classifier.editable(anchor, r, file_cache) {
+        return Some(At {
+            file,
+            lo: u64::from(lo),
+            hi: u64::from(hi),
+            tier: tiers::T0,
+            macro_site: None,
+        });
+    }
+    let (at, _) = x_arm(unit, sites, file_cache, classifier, anchor, main)?;
+    Some(at)
+}
+
+/// A-applied (253r3 §4, RQ-24; WP-249 item 9): every name that trusted a
+/// using-shadow because its using-declarator's edit would be written is
+/// refused `shadow_declined` when that declarator's claim refuses; a refused
+/// name that is itself a using-declarator declines in turn, to a fixed point.
+#[allow(clippy::too_many_arguments)]
+fn a_applied(
+    unit: &Unit<'_>,
+    sites: &Sites<'_, '_>,
+    file_cache: &mut FileCache<'_>,
+    classifier: &Classifier<'_, '_>,
+    keys: &Keys<'_>,
+    rows: &[Row],
+    claims: &mut Vec<Claim>,
+    main: FileId,
+) {
+    let ast = unit.ast();
+    let wr = &ast.written_refs;
+    // Each using-declaration's declarator anchors: the anchor of every name whose
+    // terminal row is a `using-decl` the declaration holds.
+    let mut declarator_of: HashMap<WrittenRefId, DeclId> = HashMap::new();
+    for row in rows {
+        let r = wr.get(row.id);
+        if r.role != RefRole::UsingDecl {
+            continue;
+        }
+        let Some(u) = r.enclosing else { continue };
+        let mut cur = row.id;
+        for _ in 0..MAX_NS_DEPTH {
+            if rows[cur.index()].proposal != Proposal::Tail {
+                break;
+            }
+            match wr.get(cur).qualifier.link() {
+                QualLink::Entry(q) => cur = q,
+                QualLink::None | QualLink::Global | QualLink::Specifier => break,
+            }
+        }
+        if rows[cur.index()].proposal != Proposal::Prefix {
+            declarator_of.insert(cur, u);
+        }
+    }
+    if declarator_of.is_empty() {
+        return;
+    }
+    let mut index: HashMap<WrittenRefId, usize> =
+        claims.iter().enumerate().map(|(i, c)| (c.anchor, i)).collect();
+    let mut declined: HashSet<DeclId> = HashSet::new();
+    for (anchor, &u) in &declarator_of {
+        if index.get(anchor).is_some_and(|&i| matches!(claims[i].stance, Stance::Refuse { .. })) {
+            declined.insert(u);
+        }
+    }
+    let mut changed = !declined.is_empty();
+    while changed {
+        changed = false;
+        for row in rows {
+            if row.through.is_empty() || !row.through.iter().any(|u| declined.contains(u)) {
+                continue;
+            }
+            if index.get(&row.id).is_some_and(|&i| matches!(claims[i].stance, Stance::Refuse { .. }))
+            {
+                continue;
+            }
+            // Pins: the units of the declined using-declarations, the holder and
+            // the found declarations.
+            let mut pins = holder_and_found(classifier, ast, keys, row, false);
+            for &u in row.through.iter().filter(|u| declined.contains(u)) {
+                pins.units.insert(0, namespace_scope_unit(ast, keys, u));
+            }
+            let stance = Stance::Refuse { reason: Reason::ShadowDeclined, pins };
+            match index.get(&row.id) {
+                Some(&i) => claims[i].stance = stance,
+                None => {
+                    let at = match row.site {
+                        Some((file, lo, hi)) => At {
+                            file,
+                            lo: u64::from(lo),
+                            hi: u64::from(hi),
+                            tier: tiers::T0,
+                            macro_site: None,
+                        },
+                        None => match refusal_at(unit, sites, file_cache, classifier, row.id, main)
+                        {
+                            Some(at) => at,
+                            None => continue,
+                        },
+                    };
+                    index.insert(row.id, claims.len());
+                    claims.push(Claim { anchor: row.id, at, stance, x_arm: false });
+                }
+            }
+            if let Some(&u) = declarator_of.get(&row.id)
+                && declined.insert(u)
+            {
+                changed = true;
+            }
+        }
+    }
+}

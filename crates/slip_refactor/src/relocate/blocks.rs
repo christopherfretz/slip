@@ -973,8 +973,9 @@ pub fn plan_blocks<L: BasisPartLoader>(
 /// `basis_root`, returning its `edits`, optional section-46 `pins`, section-41
 /// `consulted`, and `m4.*` counters.
 ///
-/// Later wave-2/3 packages (WP-194 wraps, WP-195 requalify, …) plug their claim
-/// writers into this function alongside [`plan_blocks`].
+/// The claim writers: [`plan_blocks`], then the requalifier
+/// ([`super::requalify::write_claims`] behind `Judge::Deferred`, WP-249). Wraps
+/// (WP-194) plug in here too.
 ///
 /// # Errors
 ///
@@ -1002,6 +1003,19 @@ pub fn plan_unit<L: BasisPartLoader>(
     let mut builder = MigrateClaimBuilder::new();
 
     plan_blocks(unit, rule, ownership, &mut keys, &mut basis, files, subject_path, &mut builder)?;
+    // The requalifier (WP-249, 195-K K2): its world is read from the block plan's
+    // claims above, so it runs after them. J0: clang and verify judge the image.
+    super::requalify::write_claims(
+        unit,
+        rule,
+        ownership,
+        &mut keys,
+        &mut basis,
+        files,
+        subject_path,
+        &mut builder,
+        super::requalify::Judge::Deferred,
+    )?;
 
     let (edits, pins, counters) = builder.finish(transform_id);
     let consulted = basis.into_consulted();
@@ -1211,7 +1225,7 @@ fn owned_macro_body_token(
 
 /// Range of the outermost macro invocation's name token for `loc`, when `loc` is
 /// a macro location expanding in a clean real file.
-fn invocation_range(unit: &Unit<'_>, loc: Loc) -> Option<(FileId, u64, u64)> {
+pub(in crate::relocate) fn invocation_range(unit: &Unit<'_>, loc: Loc) -> Option<(FileId, u64, u64)> {
     if !loc.is_macro() {
         return None;
     }
@@ -1226,7 +1240,7 @@ fn invocation_range(unit: &Unit<'_>, loc: Loc) -> Option<(FileId, u64, u64)> {
 
 /// Builds a `MacroSite` for `loc`'s outermost invocation iff that invocation
 /// resides in `claim_file`.
-fn invocation_macro_site(unit: &Unit<'_>, loc: Loc, claim_file: FileId) -> Option<MacroSite> {
+pub(in crate::relocate) fn invocation_macro_site(unit: &Unit<'_>, loc: Loc, claim_file: FileId) -> Option<MacroSite> {
     let (f, lo, hi) = invocation_range(unit, loc)?;
     if f != claim_file {
         return None;

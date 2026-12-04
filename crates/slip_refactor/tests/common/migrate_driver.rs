@@ -1441,3 +1441,142 @@ pub fn dirlinks(root: &Path, files: &BTreeMap<String, Vec<u8>>) {
         }
     }
 }
+
+/// What the engine writes over a basis the fold already converged (WP-249 item 6,
+/// the harness oracle): every claim writer on the branch (`plan_unit`, the
+/// requalifier included), reduced and applied.
+#[derive(Clone, Debug)]
+pub struct EngineImage {
+    /// The edit set's state.
+    pub state: SetState,
+    /// The post image by absolute path: every input, edited or not (the pre image
+    /// when the set is not accepted).
+    pub post: BTreeMap<Vec<u8>, Vec<u8>>,
+    /// Each refusal as `<reason> <abs path>+<lo>..<hi>`.
+    pub refusals: Vec<String>,
+    /// The `m4.*` counters, summed over observers.
+    pub counters: BTreeMap<String, u64>,
+}
+
+/// Runs round 1 of a migration on `observers` under a converged `basis` (its parts
+/// `parts`), then reduce and apply, over `files` (absolute path to bytes). `tag`
+/// names the scratch directory.
+///
+/// # Errors
+///
+/// A parse, plan, reduce or apply failure, as text.
+#[allow(clippy::too_many_arguments)]
+pub fn engine_image(
+    tag: &str,
+    observers: &[Observer],
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    basis: &slip_model::migrate::BasisRoot,
+    parts: &BTreeMap<Digest, Vec<u8>>,
+    files: &BTreeMap<Vec<u8>, Vec<u8>>,
+    root: &str,
+) -> Result<EngineImage, String> {
+    let request = Transform {
+        kind: TransformKind::Script,
+        ownership: ownership.clone(),
+        indivisible: true,
+        rename: None,
+        script: Some(Script {
+            id: content_digest(tag.as_bytes()),
+            file: format!("{root}/__migrate__.cc").into_bytes(),
+            options: Vec::new(),
+            steps: 1,
+            bytes: 1,
+            depth: 1,
+        }),
+    };
+    let request_id = slip_model::formats::content_id(&request.to_bytes())
+        .map_err(|e| format!("request content_id: {e}"))?;
+    let mut shards: Vec<(Digest, Vec<u8>, String)> = Vec::with_capacity(observers.len());
+    let mut counters: BTreeMap<String, u64> = BTreeMap::new();
+    for obs in observers {
+        let obs_c = obs.clone();
+        let rule_c = rule.clone();
+        let own_c = ownership.clone();
+        let basis_c = basis.clone();
+        let parts_c = parts.clone();
+        let (mut shard, res) = std::thread::Builder::new()
+            .stack_size(slip_digest::STACK_SIZE)
+            .spawn(move || {
+                let mut opts = ParseOptions::default();
+                opts.pp_record = true;
+                opts.written = true;
+                slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
+                    let subject_path = |f: FileId| -> Vec<u8> {
+                        unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
+                    };
+                    let sites = Sites::new(unit, &own_c);
+                    let files_fn = |f: FileId| -> Option<FileRef> { sites.file_ref(f) };
+                    plan_unit(
+                        unit,
+                        &rule_c,
+                        &own_c,
+                        request_id,
+                        &basis_c,
+                        &parts_c,
+                        &files_fn,
+                        &subject_path,
+                    )
+                })
+            })
+            .map_err(|e| format!("spawn: {e}"))?
+            .join()
+            .map_err(|_| "engine thread panicked".to_owned())?
+            .map_err(|e| format!("parse: {e}"))?;
+        let plan = res.ok_or("no unit")??;
+        for c in &plan.counters {
+            *counters.entry(c.name.clone()).or_default() += c.value;
+        }
+        shard.consulted = Some(plan.consulted);
+        shard.edits = Some(plan.edits);
+        shard.pins = plan.pins;
+        shard.counters = plan.counters;
+        shards.push((obs.id, shard.to_bytes(), String::new()));
+    }
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let scratch = work_root().join(format!("engine-reduce-{tag}-{}-{call}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch);
+    fs::create_dir_all(&scratch).map_err(|e| format!("mkdir scratch: {e}"))?;
+    let table = MemShards { items: shards };
+    let reduced = reduce(
+        &request,
+        request_id,
+        content_digest(tag.as_bytes()),
+        1,
+        &table,
+        &ReduceOptions::new(scratch.clone()),
+    );
+    let _ = fs::remove_dir_all(&scratch);
+    let edit_set = reduced.map_err(|e| format!("reduce: {e}"))?.edits;
+    let mut refusals = Vec::new();
+    for r in &edit_set.refusals {
+        let path = r.file.map_or_else(String::new, |fi| {
+            String::from_utf8_lossy(&edit_set.files[fi as usize].path).into_owned()
+        });
+        let why = if r.cause == Cause::SiteRefused { r.reason.name() } else { r.cause.name() };
+        refusals.push(format!("{why} {path}+{}..{}", r.lo, r.hi));
+    }
+    let mut post = files.clone();
+    if edit_set.state == SetState::Accepted {
+        let edit_set_bytes = edit_set.to_bytes();
+        let id = slip_model::formats::content_id(&edit_set_bytes)
+            .map_err(|e| format!("edit_set content_id: {e}"))?;
+        let mem = MemFiles { by_abs: files.clone() };
+        let built =
+            slip_apply::build(&edit_set, id, &mem).map_err(|e| format!("apply::build: {e:?}"))?;
+        let blobs: BTreeMap<Digest, &[u8]> =
+            built.blobs.iter().map(|(id, b)| (*id, b.as_slice())).collect();
+        for f in &built.overlay.files {
+            if let Some(&bytes) = blobs.get(&f.post.content) {
+                post.insert(f.path.clone(), bytes.to_vec());
+            }
+        }
+    }
+    Ok(EngineImage { state: edit_set.state, post, refusals, counters })
+}

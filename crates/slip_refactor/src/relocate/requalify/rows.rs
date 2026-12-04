@@ -191,6 +191,19 @@ pub struct Row {
     /// Why the outcome is `unseen` (design 253r2 §2.6), on the row that carries
     /// an `unseen` outcome; `None` on every other row.
     pub unseen: Option<Cause>,
+    /// On the row that carries its name's outcome: the using-declarations
+    /// (Kiln `shadow_using`) whose shadows the walk trusted through `carried`
+    /// (RQ-24), sorted, each once. When WP-249 declines one of their declarator
+    /// claims, this name is refused in the same round (A-applied, 253r3 §4).
+    /// Empty on every other row.
+    pub through: Vec<DeclId>,
+    /// On the row that carries an `unseen` outcome of cause `shadow_dead` or
+    /// `step_disagree`: every declaration on the routes the walk read (each
+    /// route's found declaration, its written directive steps, and the
+    /// using-declaration of a found using-shadow), sorted, each once: their
+    /// units are the refusal's pins (253r3 §7 item 9, 253r2 §2.6). Empty
+    /// otherwise.
+    pub route_decls: Vec<DeclId>,
 }
 
 /// Why a written name is `unseen` (design 253r2 §2.3, §2.6; counted per cause as
@@ -504,6 +517,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
             file_cache,
             denotes: HashMap::new(),
             carried: HashMap::new(),
+            through: Vec::new(),
+            route_decls: Vec::new(),
         };
         for (terminal, _) in wr.iter() {
             if succ[terminal.index()] != 0 {
@@ -580,7 +595,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
     ) -> Result<(Vec<Row>, bool), RowsError> {
         let wr = &self.ast.written_refs;
         let named = self.name_outcome(chain, cx)?;
-        let Named { classes, last, outcome, demanded, site, class, hold_gap } = named;
+        let Named { classes, last, outcome, demanded, site, class, hold_gap, through, route_decls } =
+            named;
         let proposal = outcome.proposal;
         let rows = chain
             .iter()
@@ -596,6 +612,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     site: None,
                     demanded: Vec::new(),
                     unseen: None,
+                    through: Vec::new(),
+                    route_decls: Vec::new(),
                 };
                 match i.cmp(&last) {
                     std::cmp::Ordering::Less => other(Proposal::Prefix),
@@ -610,6 +628,15 @@ impl<'u, 'c> Classifier<'u, 'c> {
                         site,
                         demanded: demanded.clone(),
                         unseen: outcome.unseen,
+                        through: through.clone(),
+                        route_decls: if matches!(
+                            outcome.unseen,
+                            Some(Cause::ShadowDead | Cause::StepDisagree)
+                        ) {
+                            route_decls.clone()
+                        } else {
+                            Vec::new()
+                        },
                     },
                     std::cmp::Ordering::Greater => other(Proposal::Tail),
                 }
@@ -629,6 +656,10 @@ impl<'u, 'c> Classifier<'u, 'c> {
         cx: &mut WalkCx<'_, '_, '_, '_>,
     ) -> Result<Named, RowsError> {
         let wr = &self.ast.written_refs;
+        // This name's own share of the walk's records (a nested `carried` walk of
+        // a using-declarator takes its own share out before this one resumes).
+        let mark_through = cx.through.len();
+        let mark_route = cx.route_decls.len();
         let mut classes = Vec::with_capacity(chain.len());
         let mut steps = Vec::with_capacity(chain.len());
         for &id in chain {
@@ -698,7 +729,13 @@ impl<'u, 'c> Classifier<'u, 'c> {
             | (_, RowClass::L | RowClass::X | RowClass::O | RowClass::A | RowClass::T) => None,
             (_, RowClass::D | RowClass::N) => classes[last].1,
         };
-        Ok(Named { classes, last, outcome, demanded, site, class, hold_gap })
+        let mut through: Vec<DeclId> = cx.through.drain(mark_through..).collect();
+        through.sort_unstable();
+        through.dedup();
+        let mut route_decls: Vec<DeclId> = cx.route_decls.drain(mark_route..).collect();
+        route_decls.sort_unstable();
+        route_decls.dedup();
+        Ok(Named { classes, last, outcome, demanded, site, class, hold_gap, through, route_decls })
     }
 
     /// The routes of one walked component as events, and the found declaration
@@ -855,8 +892,10 @@ impl<'u, 'c> Classifier<'u, 'c> {
         {
             route.push(Event::Exposed(cause));
         }
+        cx.route_decls.push(f);
         for &s in steps {
             let Some(d) = self.written_udir(s) else { continue };
+            cx.route_decls.push(d);
             let side = match self.need_placed(d, cx) {
                 Event::Need(side) => side,
                 other => {
@@ -896,7 +935,16 @@ impl<'u, 'c> Classifier<'u, 'c> {
             }
             DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => {
                 route.push(self.need_placed(f, cx));
-                if !self.carried(f, cx) {
+                let u = ast.shadow_using(f);
+                if let Some(u) = u {
+                    cx.route_decls.push(u);
+                }
+                if self.carried(f, cx) {
+                    // A-applied (253r3 §4): this name trusts `u`'s declarator claim.
+                    if let Some(u) = u {
+                        cx.through.push(u);
+                    }
+                } else {
                     route.push(Event::Unseen(Cause::ShadowDead));
                 }
             }
@@ -1017,11 +1065,15 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
         // A walk of `U` that reaches its own shadow reads the mark: false.
         cx.carried.insert(u, false);
+        let (mark_through, mark_route) = (cx.through.len(), cx.route_decls.len());
         let answer = carried_by(self.declarators.get(&u).map(Vec::as_slice), |terminal| {
             let chain = self.chain_of(terminal).ok()?;
             let named = self.name_outcome(&chain, cx).ok()?;
             Some((named.outcome.proposal, named.site.is_some()))
         });
+        // The declarator's own walk is its name's, never the asking name's.
+        cx.through.truncate(mark_through);
+        cx.route_decls.truncate(mark_route);
         cx.carried.insert(u, answer);
         answer
     }
@@ -1043,7 +1095,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
 
     /// The row's whole written name (its qualifier included) as plain tier-0
     /// text of an owned file with an exact range, or `None` (§11.3 X).
-    fn editable(
+    pub(in crate::relocate) fn editable(
         &self,
         id: WrittenRefId,
         r: &WrittenRef,
@@ -1206,6 +1258,12 @@ struct WalkCx<'w, 'u, 'n, 'f> {
     /// `carried` of each using-declaration asked; `false` is also the mark of a
     /// walk of its declarator in progress (253r3 §4).
     carried: HashMap<DeclId, bool>,
+    /// The using-declarations whose shadows a walk trusted (`carried` true), in
+    /// the order met; each name takes its own share ([`Named::through`]).
+    through: Vec<DeclId>,
+    /// The declarations on the routes walked, in the order met; each name takes
+    /// its own share ([`Named::route_decls`]).
+    route_decls: Vec<DeclId>,
 }
 
 /// One written name's walk and outcome ([`Classifier::name_outcome`]).
@@ -1224,6 +1282,10 @@ struct Named {
     class: RowClass,
     /// Whether the name has a hold gap.
     hold_gap: bool,
+    /// The using-declarations whose shadows the walk trusted (`carried`).
+    through: Vec<DeclId>,
+    /// Every declaration on the routes the walk read.
+    route_decls: Vec<DeclId>,
 }
 
 /// Each namespace alias's and written using-directive's target name (design
