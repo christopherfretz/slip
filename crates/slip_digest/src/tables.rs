@@ -5969,6 +5969,7 @@ pub(crate) mod ast {
         ("clause_extents", Decision::Out),
         ("eval_rejected", Decision::Out),
         ("split_greaters", Decision::Out),
+        ("dependent_libraries", Decision::Out),
     ];
 }
 
@@ -6657,7 +6658,7 @@ pin!(kiln::ast::modules::UnitKind, 0x543e_2228_e73a_14b9);
 pin!(kiln::ast::reflect::Reflectee, 0xa074_c3ec_bac7_39a6);
 pin!(kiln::ast::reflect::DmsDesc, 0x85e8_b3e6_0c93_3925);
 pin!(kiln::ast::reflect::ReflectionTable, 0x7320_84d8_1d3e_3d36);
-pin!(kiln::ast::ast::Ast, 0xbc36_6f11_12ea_0481);
+pin!(kiln::ast::ast::Ast, 0x2050_9f55_4a29_b03d);
 pin!(kiln::ast::decl_extents::DeclExtents, 0x87ee_ca39_3a9c_50e6);
 pin!(kiln::ast::decl_extents::DeclExtent, 0xcb1f_faf8_1d30_8082);
 pin!(kiln::ast::clause_extents::ClauseExtents, 0x18d9_450b_3d42_c89b);
