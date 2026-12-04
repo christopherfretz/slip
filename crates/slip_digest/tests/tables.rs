@@ -16,6 +16,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use slip_kiln::kiln::ast::Ast;
+use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::snap::{Schema, Snap};
 use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use tables::kiln::Descs;
@@ -133,27 +134,42 @@ fn against_kiln() {
     );
 }
 
-/// WP-4263 stage 1 leaves `anon_window_tags` as `out/bookkeeping` even
-/// when the front end instantiates templates with unnamed local classes.
+/// WP-4263 stages 2–3 will record the unnamed-class window in a function
+/// template. The typedef-named local classes exercise that window; stage 1
+/// leaves it empty and classifies the field as `out` bookkeeping.
 #[test]
 fn wp4263_anon_window_tags_are_empty_in_the_front_end() {
     let source = r"
-        template <int N, class T> int take(T) { return N; }
-        static int local_tags() {
-            struct { int x; } plain{};
-            typedef struct { int x; } Alias;
-            return take<1>(plain) + take<2>(Alias{});
+        template <class U> int take(U u) { return u.g(); }
+        template <class T> int ta() {
+            typedef struct { T g() { return T(); } } L;
+            typedef struct { int g() { return 1; } } N;
+            return L{}.g() + take(N{});
         }
-        int use_tags() { return local_tags(); }
+        int use_tags() { return ta<int>(); }
     ";
     let files = [("tags.cpp", source)];
     let snippet = Snippet { files: &files, main: "tags.cpp", include: &[], std: "c++20" };
     parse_with_tables(&snippet, &Extra::default(), |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
-        assert!(p.ast.decls.ids().any(|d| p.ast.spec_info(d).is_some()));
+        assert!(
+            p.ast.decls.ids().any(|d| {
+                p.ast.spec_info(d).is_some()
+                    && matches!(p.ast.names.view(p.ast.decls.get(d).name()),
+                    DeclNameView::Identifier(n) if p.ast.symbols().as_str(n) == "ta")
+            }),
+            "ta<int> was instantiated"
+        );
         assert!(p.ast.templates.anon_window_tags_empty(), "review the out/bookkeeping row");
     })
     .expect("parse the WP-4263 local tags");
+
+    let generated = read(&manifest().join("src/tables.rs"));
+    let (_, tables) = generated.split_once("pub(crate) mod template_tables {\n").expect("table");
+    let (tables, _) = tables.split_once("\n}\n").expect("end of template_tables");
+    let row =
+        tables.lines().map(str::trim).find(|line| line.starts_with("(\"anon_window_tags\", "));
+    assert_eq!(row, Some("(\"anon_window_tags\", Decision::Out),"));
 }
 
 /// The generated file is what the generator gives for the file and the

@@ -26,6 +26,8 @@
 mod cases;
 #[path = "common/head231r.rs"]
 mod head231r;
+#[path = "head_coverage/k7-partial/matrix.rs"]
+mod k7_partial_matrix;
 
 use cases::{
     ALIAS_CONTROLS, ALIAS_CTAD as ALIAS_CTAD_CASES, ALIAS_CTAD_SITES, ALIAS_CTAD_VARIANTS,
@@ -332,45 +334,122 @@ fn k7_partial_macro_variants_verify_until_partial_match_units() {
     }
 }
 
-/// Ledger row 100 covers these neighbouring partial-head shapes. WP-267
-/// must reject the wrong images that still verify. The four controls
-/// retain their exact rejection from Kiln's keys-off `SpecMiss`.
+/// Kiln WP-4224 moves the written scope of a partial's NTTP type to the
+/// start of its declaration. Cross macro form with head context to pin
+/// its effect on the keys-off miss and the current Slip verdict.
+#[test]
+fn k7_partial_macro_form_head_context_matrix() {
+    use VerdictKind::{Mismatch, Verified};
+    use k7_partial_matrix::{Head::*, MACRO_FORMS, source};
+
+    const V: (VerdictKind, usize, usize) = (Verified, 0, 0);
+    const MISS: (VerdictKind, usize, usize) = (Mismatch, 0, 1);
+    const ROW: (VerdictKind, usize, usize) = (Mismatch, 1, 0);
+
+    // Object-like, function-like, nested, partial qualifier, whole type.
+    let matrix = [
+        (Class, [V, V, V, V, MISS]),
+        (Variable, [V, V, V, V, MISS]),
+        (MemberClass, [MISS, MISS, MISS, V, MISS]),
+        (MemberVariable, [MISS, MISS, MISS, V, MISS]),
+        (NestedNamespace, [V, V, V, V, MISS]),
+        (InFunction, [V, V, V, V, MISS]),
+        (IncludedHeader, [V, V, V, V, MISS]),
+        (Requires, [V, V, V, V, MISS]),
+        (DefaultArgs, [V, V, V, V, MISS]),
+        (TemplateTemplateParameter, [V, V, V, V, MISS]),
+        (FunctionPointer, [V, V, V, V, V]),
+        (ConstPointer, [V, V, V, V, MISS]),
+        (Decltype, [MISS, MISS, MISS, V, V]),
+        (Alias, [ROW, ROW, ROW, ROW, ROW]),
+        (EnableIf, [V, V, V, V, V]),
+        (TwoNttps, [V, V, V, V, MISS]),
+    ];
+    for (head, row) in matrix {
+        for (form, expected) in MACRO_FORMS.into_iter().zip(row) {
+            let name = format!("{head:?}-{form:?}");
+            let generated = source(head, form);
+            let header = generated.header.as_deref().map(|text| [("partial.h", text)]);
+            let files = header.as_ref().map_or(&[][..], |files| &files[..]);
+            let c = Case { files, ..Case::new(&name, "", cases::Nope::Accepts, &generated.main) };
+            let p = pair(&c);
+            assert_eq!(
+                (p.verdict, p.facts.x_rows, p.facts.misses),
+                expected,
+                "{name}: {PARTIAL_LIMIT}, ledger row 100: {p:#?}"
+            );
+        }
+    }
+}
+
+/// The review fixtures are also pinned as written. They include mixed
+/// spellings, repeated occurrences, a macro spelling the whole partial,
+/// and constraints whose `X` is outside the NTTP type. WP-267 must flip
+/// the wrong images that still verify, while preserving the rejections.
 #[test]
 fn k7_partial_neighbours_verify_until_partial_match_units() {
     macro_rules! fixture {
-        ($name:literal, $verdict:ident, $misses:literal) => {
+        ($name:literal, $verdict:ident, $rows:literal, $misses:literal) => {
             (
                 $name,
                 include_str!(concat!("head_coverage/k7-partial/", $name, ".cpp")),
-                VerdictKind::$verdict,
-                $misses,
+                (VerdictKind::$verdict, $rows, $misses),
             )
         };
     }
-    for (name, body, verdict, misses) in [
-        fixture!("a_class_x1_mx", Verified, 0),
-        fixture!("a_var_x1_mx", Verified, 0),
-        fixture!("b_class_mixed", Verified, 0),
-        fixture!("b_var_mixed", Verified, 0),
-        fixture!("c2_class_mx_param", Verified, 0),
-        fixture!("c_class_mx_whole", Mismatch, 1),
-        fixture!("d_member_x1", Verified, 0),
-        fixture!("d_member_x2_mx", Mismatch, 1),
-        fixture!("e_nested_ns_x1", Verified, 0),
-        fixture!("e_nested_ns_x2_mx", Verified, 0),
-        fixture!("f_fnptr_x1", Verified, 0),
-        fixture!("f_fnptr_x2_mx", Verified, 0),
-        fixture!("g_in_fn_x2_mx", Verified, 0),
-        fixture!("j_class_x2_mx_value", Verified, 0),
-        fixture!("ours_class_alias_pack_mx", Mismatch, 1),
-        fixture!("ours_class_qualifier_mx", Verified, 0),
-        fixture!("ours_member_var_x2_mx", Mismatch, 1),
-        fixture!("ours_nested_var_name_mx", Verified, 0),
+    for (name, body, expected) in [
+        fixture!("a_class_x1_mx", Verified, 0, 0),
+        fixture!("a_var_x1_mx", Verified, 0, 0),
+        fixture!("b_class_mixed", Verified, 0, 0),
+        fixture!("b_var_mixed", Verified, 0, 0),
+        fixture!("c2_class_mx_param", Verified, 0, 0),
+        fixture!("c_class_mx_whole", Mismatch, 0, 1),
+        fixture!("d_member_x1", Verified, 0, 0),
+        fixture!("d_member_x2_mx", Mismatch, 0, 1),
+        fixture!("e_nested_ns_x1", Verified, 0, 0),
+        fixture!("e_nested_ns_x2_mx", Verified, 0, 0),
+        fixture!("f_fnptr_x1", Verified, 0, 0),
+        fixture!("f_fnptr_x2_mx", Verified, 0, 0),
+        fixture!("g_in_fn_x2_mx", Verified, 0, 0),
+        fixture!("j_class_x2_mx_value", Verified, 0, 0),
+        fixture!("ours_class_alias_pack_mx", Mismatch, 0, 1),
+        fixture!("ours_class_qualifier_mx", Verified, 0, 0),
+        fixture!("ours_member_var_x2_mx", Mismatch, 0, 1),
+        fixture!("ours_nested_var_name_mx", Verified, 0, 0),
+        fixture!("r1_alias_tmpl_mx", Mismatch, 1, 0),
+        fixture!("r1_alias_tmpl_plain", Mismatch, 1, 0),
+        fixture!("r1_const_ref_mx", Verified, 0, 0),
+        fixture!("r1_decltype_mx", Mismatch, 0, 1),
+        fixture!("r1_decltype_plain", Verified, 0, 0),
+        fixture!("r1_deep_member_x1_mx", Mismatch, 0, 1),
+        fixture!("r1_default_args_mx", Verified, 0, 0),
+        fixture!("r1_enable_if_mx", Verified, 0, 0),
+        fixture!("r1_macro_whole_partial", Verified, 0, 0),
+        fixture!("r1_member_var_x1_mx", Mismatch, 0, 1),
+        fixture!("r1_member_x1_mx", Mismatch, 0, 1),
+        fixture!("r1_name_only_x1_mx", Verified, 0, 0),
+        fixture!("r1_nested_macro_x2", Verified, 0, 0),
+        fixture!("r1_object_macro_x1", Verified, 0, 0),
+        fixture!("r1_object_macro_x2", Verified, 0, 0),
+        fixture!("r1_qual_prefix_mx", Verified, 0, 0),
+        fixture!("r1_qualifier_x2", Verified, 0, 0),
+        fixture!("r1_requires_clause_mx", Mismatch, 1, 0),
+        fixture!("r1_requires_clause_plain", Mismatch, 1, 0),
+        fixture!("r1_requires_mx", Verified, 0, 0),
+        fixture!("r1_ttp_mx", Verified, 0, 0),
+        fixture!("r1_two_nttps_mx", Verified, 0, 0),
+        fixture!("r1_var_nested_ns_x1_mx", Verified, 0, 0),
+        fixture!("r1_xfile", Verified, 0, 0),
     ] {
-        let p = pair(&Case::new(name, "", cases::Nope::Accepts, body));
+        let files: &[(&str, &str)] = if name == "r1_xfile" {
+            &[("r1_xfile_w.h", include_str!("head_coverage/k7-partial/r1_xfile_w.h"))]
+        } else {
+            &[]
+        };
+        let p = pair(&Case { files, ..Case::new(name, "", cases::Nope::Accepts, body) });
         assert_eq!(
             (p.verdict, p.facts.x_rows, p.facts.misses),
-            (verdict, 0, misses),
+            expected,
             "{name}: {PARTIAL_LIMIT}, ledger row 100: {p:#?}"
         );
     }

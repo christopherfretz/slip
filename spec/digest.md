@@ -851,14 +851,18 @@ cases not covered are named limits:
   `head_coverage::k7_partial_macro_variants_verify_until_partial_match_units`
   pins each with two and three macro-written occurrences, and
   `head_coverage::c4_written_several_times` also pins the plain repeats.
-  The neighbouring wrong images pinned by
-  `k7_partial_neighbours_verify_until_partial_match_units`
-  are `a_class_x1_mx`, `a_var_x1_mx`, `b_class_mixed`, `b_var_mixed`,
-  `c2_class_mx_param`, `d_member_x1`, `e_nested_ns_x1`, `e_nested_ns_x2_mx`,
-  `f_fnptr_x1`, `f_fnptr_x2_mx`, `g_in_fn_x2_mx`, `j_class_x2_mx_value`,
-  `ours_class_qualifier_mx`, and `ours_nested_var_name_mx`. Its rejection
-  controls are `c_class_mx_whole`, `d_member_x2_mx`, `ours_class_alias_pack_mx`,
-  and `ours_member_var_x2_mx`.
+  Since Kiln WP-4224, macro-written K7 operands in the NTTP type of a
+  non-member partial head verify when the forward written scope clears
+  their keys-off miss. The shapes that retain a miss involve `decltype`,
+  a macro writing the whole NTTP type, an alias pack, or a member template.
+  A macro writing the entire partial declaration can clear the miss.
+  Whether an exception applies depends on the exact expansion and head:
+  for example, a whole-type macro retains a miss in an ordinary class
+  head and verifies inside an `enable_if` alias used as an NTTP type.
+  `head_coverage::k7_partial_macro_form_head_context_matrix` pins every
+  intersection of macro form and head context. The fixed review repros
+  and controls are in `k7_partial_neighbours_verify_until_partial_match_units`.
+  WP-267's acceptance lists the generated cells and exact review cases.
   The other CWG 1558 positions (a non-type parameter's type, a
   `noexcept` operand, a constructor template's `explicit`) are rowed
   since Kiln WP-4191 (`head_coverage::k7_rejected_by_rows_since_kiln_wp4191`).
