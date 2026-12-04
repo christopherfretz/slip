@@ -1152,16 +1152,24 @@ fn s6_sampler_reads_follow_the_exec() {
     let gate = dir.join("release.gate");
     let cap = 2 * 100 * MIB + STACK + GIB;
     let worker = fake_worker(1);
+    // The wrapper is reached through an outer `sh` image that does not name
+    // the worker and stays 0.5 s before `exec`ing it (its script, fifo and
+    // worker come through the environment), so a `/proc/<pid>` read made
+    // before the readiness byte sees the outer image and fails the cmdline
+    // assertion below every time, not about 3% of runs (review 273 r3 SF-1).
+    let wrapper = format!(
+        "printf w; read -r line < \"$1\" || exit 125; shift; ulimit -v {} || exit 125; exec \"$@\"",
+        cap / 1024
+    );
+    let outer = r#"sleep 0.5; exec sh -c "$SLIP_TEST_WRAPPER" slip-mem-limit "$SLIP_TEST_HOLD" "$SLIP_TEST_WORKER" "$@""#;
     let mut child = Command::new("sh")
         .arg("-c")
-        .arg(format!(
-            "printf w; read -r line < \"$1\" || exit 125; shift; ulimit -v {} || exit 125; exec \"$@\"",
-            cap / 1024
-        ))
-        .arg("slip-mem-limit")
-        .arg(&hold)
-        .arg(&worker.program)
+        .arg(outer)
+        .arg("slip-test-outer")
         .args(&worker.args)
+        .env("SLIP_TEST_WRAPPER", wrapper)
+        .env("SLIP_TEST_HOLD", &hold)
+        .env("SLIP_TEST_WORKER", &worker.program)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
