@@ -499,9 +499,8 @@ fn link_verdict(
     root: &Path,
     observers: &[(String, Vec<String>)],
 ) -> Link {
-    let diag = match link_image(cc, dir, &root.join("zz_elink"), observers, true) {
-        Ok(_) => return Link::Linked,
-        Err(diag) => diag,
+    let Err(diag) = link_image(cc, dir, &root.join("zz_elink"), observers, true) else {
+        return Link::Linked;
     };
     if link_image(cc, pre_dir, &root.join("zz_eprelink"), observers, true).is_ok() {
         return Link::Rejected(diag);
@@ -512,7 +511,9 @@ fn link_verdict(
         (Ok(_), Err(diag)) => Link::Rejected(diag),
         (Ok(pre), Ok(post)) if post.len() > pre.len() => {
             let new: Vec<&String> = post.difference(&pre).collect();
-            Link::Rejected(format!("undefined reference: more undefined symbols than the pre image: {new:?}"))
+            Link::Rejected(format!(
+                "undefined reference: more undefined symbols than the pre image: {new:?}"
+            ))
         }
         (Ok(_), Ok(_)) => Link::Linked,
     }
@@ -12663,7 +12664,10 @@ fn rq_r4_route_moves_refuses_controls_verify() {
     let alias = "namespace other { inline namespace v1 { inline int f() { return 1; } } }\nnamespace third { inline int f() { return 2; } }\nnamespace AL = ::third;\nnamespace legacy { namespace AL = ::other; }\nnamespace legacy { inline int g() { return AL::f(); } }\nint main() { return legacy::g() - 1; }\n";
     let directive = "namespace legacy { namespace p { inline namespace v1 { inline int f() { return 1; } } } }\ninline int f() { return 2; }\nnamespace legacy { using namespace ::legacy::p; }\nnamespace legacy { inline int g() { return f(); } }\nint main() { return legacy::g() - 1; }\n";
     let noinline = |t: &str| {
-        t.replace("inline namespace v1 { inline int f() { return 1; } }", "inline int f() { return 1; }")
+        t.replace(
+            "inline namespace v1 { inline int f() { return 1; } }",
+            "inline int f() { return 1; }",
+        )
     };
     let cases = [
         ("rq_r4_alias_moves", alias.to_owned(), "stay legacy::g\n", None),
@@ -12686,12 +12690,24 @@ fn rq_r4_route_moves_refuses_controls_verify() {
         let e = engine(&done);
         match spelled {
             None => {
-                assert!(!e.accepted, "{tag}: the engine kept or spelled:\n{}", engine_text(&done, "m.cpp"));
-                assert!(e.refusals.iter().any(|r| r.starts_with("inline_view ")), "{tag}: {:?}", e.refusals);
+                assert!(
+                    !e.accepted,
+                    "{tag}: the engine kept or spelled:\n{}",
+                    engine_text(&done, "m.cpp")
+                );
+                assert!(
+                    e.refusals.iter().any(|r| r.starts_with("inline_view ")),
+                    "{tag}: {:?}",
+                    e.refusals
+                );
             }
             Some(want) => {
                 assert!(e.accepted && e.clang_ok, "{tag}: {:?}", e.refusals);
-                assert!(engine_text(&done, "m.cpp").contains(want), "{tag}:\n{}", engine_text(&done, "m.cpp"));
+                assert!(
+                    engine_text(&done, "m.cpp").contains(want),
+                    "{tag}:\n{}",
+                    engine_text(&done, "m.cpp")
+                );
                 assert_eq!(rq_same_exit(tag, &done, &["m.cpp"]), Some(0));
                 if verify_target() {
                     assert_eq!(e.verified, Some(true), "{tag}: verify rejects the control");
@@ -12764,6 +12780,8 @@ fn rq_r4_route_variants() {
 /// per case on stderr.
 #[test]
 fn rq_link_variants() {
+    // (tag, files, observers, policy)
+    type LinkCase<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a [&'a str], &'a str);
     let split_def: &[(&str, &str)] = &[
         ("d.h", "#pragma once\nnamespace legacy { int h(); }\n"),
         ("d.cpp", "#include \"d.h\"\nnamespace legacy { int h() { return 3; } }\n"),
@@ -12791,9 +12809,14 @@ fn rq_link_variants() {
         ),
         ("m.cpp", "#include \"t.h\"\nint main() { return legacy::X<int>{}.m() - 6; }\n"),
     ];
-    let cases: &[(&str, &[(&str, &str)], &[&str], &str)] = &[
+    let cases: &[LinkCase<'_>] = &[
         ("rq_lv_split_definition", split_def, &["m.cpp", "d.cpp"], ""),
-        ("rq_lv_split_definition_def_stays", split_def_stay, &["m.cpp", "d.cpp"], "stay legacy::h\n"),
+        (
+            "rq_lv_split_definition_def_stays",
+            split_def_stay,
+            &["m.cpp", "d.cpp"],
+            "stay legacy::h\n",
+        ),
         ("rq_lv_inline_function", inline_fn, &["m.cpp", "u.cpp"], ""),
         ("rq_lv_static_member", static_member, &["m.cpp", "s.cpp"], ""),
         ("rq_lv_static_member_stays", static_member, &["m.cpp", "s.cpp"], "stay legacy::C\n"),

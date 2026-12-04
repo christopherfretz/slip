@@ -5715,18 +5715,34 @@ const R4_DIRECTIVE: &str = "namespace legacy { namespace p { inline namespace v1
 fn rq_r4_route_moves_refuses_inline_view() {
     let s = one("rq-r4-alias", &[("a.cpp", R4_ALIAS)], None, "stay legacy::g\n");
     assert_refused_pins(&s, "a.cpp", "AL::f", Reason::InlineView, &["legacy::AL"]);
-    let control = R4_ALIAS.replace("inline namespace v1 { inline int f() { return 1; } }", "inline int f() { return 1; }");
+    let control = R4_ALIAS.replace(
+        "inline namespace v1 { inline int f() { return 1; } }",
+        "inline int f() { return 1; }",
+    );
     let s = one("rq-r4-alias-c", &[("a.cpp", &control)], None, "stay legacy::g\n");
     let c = s.claim("a.cpp", "AL::f");
-    assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, "::other::f"), "{c:?}\n{}", dump(&s));
+    assert_eq!(
+        (c.stance, c.image.as_str()),
+        (Stance::Replace, "::other::f"),
+        "{c:?}\n{}",
+        dump(&s)
+    );
 
     let policy = "stay legacy::g\nstay legacy::p::v1::f\n";
     let s = one("rq-r4-dir", &[("a.cpp", R4_DIRECTIVE)], None, policy);
     assert_refused_pins(&s, "a.cpp", "f", Reason::InlineView, &["legacy", "legacy::p"]);
-    let control = R4_DIRECTIVE.replace("inline namespace v1 { inline int f() { return 1; } }", "inline int f() { return 1; }");
+    let control = R4_DIRECTIVE.replace(
+        "inline namespace v1 { inline int f() { return 1; } }",
+        "inline int f() { return 1; }",
+    );
     let s = one("rq-r4-dir-c", &[("a.cpp", &control)], None, "stay legacy::g\nstay legacy::p::f\n");
     let c = s.claim("a.cpp", "f");
-    assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, "::legacy::p::f"), "{c:?}\n{}", dump(&s));
+    assert_eq!(
+        (c.stance, c.image.as_str()),
+        (Stance::Replace, "::legacy::p::f"),
+        "{c:?}\n{}",
+        dump(&s)
+    );
 }
 
 /// WP-249 FR1, SF-1 (review `zz_review_249_fixed_point_two_steps`): A-applied's
@@ -5799,7 +5815,13 @@ fn rq_a_applied_fixed_point_cycle_terminates() {
 fn rq_view_split_claim_refuses_dependent_set() {
     let text = "namespace legacy::a { inline int f(int) { return 1; } }\nnamespace legacy::b { inline int f(long) { return 2; } }\nusing namespace legacy::a;\nusing namespace legacy::b;\ntemplate <class T> int w(T x) { return (f)(x); }\nint u() { return w(1); }\n";
     let s = one("rq-view-split-claim", &[("a.cpp", text)], None, "");
-    assert_refused_pins(&s, "a.cpp", "f", Reason::ViewSplit, &["legacy::a::f(int)", "legacy::b::f(long)"]);
+    assert_refused_pins(
+        &s,
+        "a.cpp",
+        "f",
+        Reason::ViewSplit,
+        &["legacy::a::f(int)", "legacy::b::f(long)"],
+    );
 }
 
 /// WP-249 FR1 (review N): a comment inside a respelled qualified name. Kiln records
@@ -5830,7 +5852,12 @@ fn rq_comment_in_name_refuses() {
     ] {
         let s = one(tag, &[("a.cpp", &src(name))], None, "");
         let c = s.claim("a.cpp", name);
-        assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, image), "{tag}: {c:?}\n{}", dump(&s));
+        assert_eq!(
+            (c.stance, c.image.as_str()),
+            (Stance::Replace, image),
+            "{tag}: {c:?}\n{}",
+            dump(&s)
+        );
     }
 }
 

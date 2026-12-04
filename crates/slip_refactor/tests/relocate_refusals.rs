@@ -212,8 +212,7 @@ const UNCURABLE_HERE: &[(&str, &str, &str)] = &[
 ];
 
 /// Why an R4 `inline_view` refusal outlives every stay (WP-249 FR1, MF-1).
-const R4_UNTIL_KR5: &str =
-    "R4: an unwritten inline component is refused until Kiln KR-5 answers the respelling (ledger row 108)";
+const R4_UNTIL_KR5: &str = "R4: an unwritten inline component is refused until Kiln KR-5 answers the respelling (ledger row 108)";
 
 /// WD4's invariant on every round of every case in this file, strict from fix
 /// round 4's OPEN-1: a refusal rendered `pin none` is listed with the reason no
@@ -4763,13 +4762,7 @@ const I1_REFUSED: [&str; 3] = [
 
 /// The use of `g` at `r4` reaches `a::g(int)` through the inline root unwritten:
 /// R4 `inline_view` until KR-5 (WP-249 FR1).
-fn assert_i1_refused(
-    name: &str,
-    r: &MigrateRule,
-    files: &[(&str, &str)],
-    obs: Obs<'_>,
-    r4: &str,
-) {
+fn assert_i1_refused(name: &str, r: &MigrateRule, files: &[(&str, &str)], obs: Obs<'_>, r4: &str) {
     let lp = pin_loop(name, r, "", files, obs);
     assert_refused_then_r4(name, &lp, &I1_REFUSED, &[(r4, Some("a::g(int)"))], files, obs);
 }
@@ -6342,7 +6335,8 @@ fn k3_q1_v5_a_macro_written_inline_in_one_reading_refuses() {
     // (tag, files, refusals of round 1)
     // WP-249 FR1: and the R4 `inline_view` sites of `g()` through the inline root,
     // each with its round-1 pin ([`assert_r4_loop`]).
-    type Case<'a> = (&'a str, Vec<(&'a str, &'a str)>, &'a [&'a str], &'a [(&'a str, Option<&'a str>)]);
+    type Case<'a> =
+        (&'a str, Vec<(&'a str, &'a str)>, &'a [&'a str], &'a [(&'a str, Option<&'a str>)]);
     let b = "OPEN legacy { inline int g() { return 2; } }\n";
     let a = "#define OPEN inline namespace\n#include \"b.h\"\nint x = g();\n";
     let c = "#define OPEN namespace\n#include \"b.h\"\nint y = legacy::g();\n";

@@ -286,8 +286,7 @@ fn only_tokens(ask: &Ask<'_>, components: &[WrittenRefId], global: bool) -> Resu
     }
     let gap_is = |a: u32, b: u32, want: &[u8]| -> bool {
         let Some(bytes) = text.get(a as usize..b as usize) else { return false };
-        let kept: Vec<u8> =
-            bytes.iter().copied().filter(|c| !c.is_ascii_whitespace()).collect();
+        let kept: Vec<u8> = bytes.iter().copied().filter(|c| !c.is_ascii_whitespace()).collect();
         kept == want
     };
     let lead: &[u8] = if global { b"::" } else { b"" };
