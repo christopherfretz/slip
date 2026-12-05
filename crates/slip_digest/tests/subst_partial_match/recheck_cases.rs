@@ -434,3 +434,47 @@ fn head_literal_operand_verifies_once_kiln_kr267r2_lands() {
 fn head_no_literal() {
     rejected("head_no_literal", r2!("head_no_literal"), &proof_rename_rule(), &[Rows]);
 }
+
+// ---- Variants of the bug class (fix round 3, N-5): a binding in a
+// root's bound that no ordinary operand holds ----
+
+/// A function pointer type's `noexcept` operand in the match's argument:
+/// the bound is read from the root, and the rows hold `T::X`.
+#[test]
+fn noexcept_in_root() {
+    let source = r1!("noexcept_in_root");
+    proof_case(source, RefRole::Type, &["n", "S", "X"], &[Slots, Rows]);
+}
+
+/// A vector size in the match's argument is folded (Kiln keeps the
+/// count, not the expression): every image's unit is
+/// `substitution/folded`, the relocation included.
+#[test]
+fn vector_size_in_root() {
+    refused(
+        "vector_size_in_root",
+        r1!("vector_size_in_root"),
+        "substitution/folded",
+        &[Slots, Rows],
+        None,
+    );
+}
+
+/// A lambda's `noexcept` operand in the match's argument: the closure has
+/// no owner Slip can name, so every image's unit is unsupported
+/// (`local/closure-owner`) and the wrong image is not Verified.
+#[test]
+fn lambda_noexcept_in_root() {
+    let [pre, wrong, control] = images(r1!("lambda_noexcept_in_root"), &proof_rename_rule());
+    for (tag, (out, _)) in [("pre", &pre), ("wrong", &wrong), ("control", &control)] {
+        let causes = substitution_causes(out);
+        assert!(
+            causes.iter().any(|(unit, cause)| {
+                unit.starts_with(UNIT_NAME) && *cause == Cause::Unsupported("local/closure-owner")
+            }),
+            "{tag}: {causes:?}"
+        );
+    }
+    let verdict = compare(&pre.0, &wrong.0);
+    assert_ne!(verdict.kind, VerdictKind::Verified, "{verdict:?}");
+}

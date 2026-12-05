@@ -50,6 +50,12 @@ nested_alias_underlying              pre=True post=True proof_pre=True proof_pos
     nested_alias_underlying.cpp:21:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
 qtn_qualifier_argument               pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
     qtn_qualifier_argument.cpp:20:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+noexcept_in_root                     pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    noexcept_in_root.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+vector_size_in_root                  pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    vector_size_in_root.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+lambda_noexcept_in_root              pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    lambda_noexcept_in_root.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
 r_empty_expansion_not_reached        pre=True post=True -> COMPILES
 enum_in_qualifier_arg                pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
     enum_in_qualifier_arg.cpp:21:16: error: static assertion failed due to requirement '!__is_same(Base::K, Base::K)': binds Base::K
@@ -129,4 +135,4 @@ position-9-wrapper-3                 pre=True post=True proof_pre=True proof_pos
     position-9-wrapper-3.cpp:21:17: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
 position-9-wrapper-4                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
     position-9-wrapper-4.cpp:21:17: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
-66 cases, 0 not proved
+69 cases, 0 not proved

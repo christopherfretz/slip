@@ -82,6 +82,14 @@ C['nested_alias_underlying'] = ("template <class U> using A1 = typename F<typena
 # --- fix round 3 (step 8, N-1): a qualified template name in a dependent qualifier ---
 C['qtn_qualifier_argument'] = ("template <class> struct E4 { template <class> struct Z : B0 {}; };\n"
     + partial("typename E4<typename T::X>::template Z<int>::type", CHK_X))
+# --- fix round 3 (N-5 variants): a binding in a root's bound that no
+#     ordinary operand holds: a function type's `noexcept` operand, a
+#     vector size (folded), a lambda's `noexcept` (closure owner) ---
+C['noexcept_in_root'] = partial("void_t<void (*)() noexcept(sizeof(typename T::X) > 0)>", CHK_X)
+C['vector_size_in_root'] = partial(
+    "void_t<int __attribute__((vector_size(sizeof(typename T::X) * 4)))>", CHK_X)
+C['lambda_noexcept_in_root'] = partial(
+    "void_t<decltype([]() noexcept(sizeof(typename T::X) > 0) {})>", CHK_X)
 # --- compiles only: an entry the match does not reach (an empty expansion) ---
 N = {}
 N['r_empty_expansion_not_reached'] = (
