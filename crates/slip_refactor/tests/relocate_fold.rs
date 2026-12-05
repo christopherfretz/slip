@@ -8035,3 +8035,6 @@ fn fold_wp295_unused_implicit_member_does_not_provide() {
 }
 
 use common::case_scratch;
+
+#[path = "zz_review295.rs"]
+mod zz_review295;
