@@ -1,0 +1,13 @@
+# Kiln WP-4516 defines the odr-used default constructor of the selected
+# base and resolves its exception spec. Selecting a different base also
+# changes the derived constructor of X<int>.
+exact derived
+changed X
+derived-changed X<int>::<definition>
+derived-changed X<int>::X()::<definition>
+derived-added B1::B1()
+derived-added B1::B1()::<definition>
+derived-added B1::B1()::<exception_spec>
+derived-removed B0::B0()
+derived-removed B0::B0()::<definition>
+derived-removed B0::B0()::<exception_spec>
