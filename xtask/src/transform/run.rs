@@ -281,6 +281,8 @@ pub struct Finished {
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
     pub peak_rss: u64,
+    /// The wall-clock sample immediately before spawning the child.
+    pub spawned_at: std::time::SystemTime,
 }
 
 /// Why [`run_bounded`] has no [`Finished`].
@@ -337,6 +339,7 @@ fn run_captured(
     use std::io::Read as _;
     use std::os::unix::process::CommandExt as _;
     cmd.process_group(0).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let spawned_at = std::time::SystemTime::now();
     let mut child = cmd.spawn().map_err(Bounded::Spawn)?;
     let pid = child.id();
     let (tx, rx) = std::sync::mpsc::channel::<(usize, Vec<u8>)>();
@@ -376,6 +379,7 @@ fn run_captured(
                 stdout: stdout.unwrap_or_default(),
                 stderr: stderr.unwrap_or_default(),
                 peak_rss,
+                spawned_at,
             });
         }
         let now = Instant::now();
