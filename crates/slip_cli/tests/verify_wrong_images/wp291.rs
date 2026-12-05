@@ -42,7 +42,7 @@ fn assert_report(run: &Run, code: i32, verdict: &str, state: &str, findings: &[(
 
 /// Kiln WP-4543. The hand-edited parent qualifier collides with the directly
 /// declared variable template. Clang diagnoses it, while Kiln accepts it and
-/// Slip verifies it. When Kiln diagnoses it, this pin should become not_parsed.
+/// Slip verifies it. When Kiln diagnoses it, this pin should become `not_parsed`.
 #[test]
 fn wp291_wp4543_variable_template_inline_parent_known_wrong_verify() {
     let work = Scratch::from_root(common::work_root, "wp291-wp4543-variable-parent").unwrap();
@@ -171,7 +171,7 @@ fn assert_sibling_verification(work: &Path, source_dir: &Path, overlay: &str) {
 
 /// The supported sibling rename rewrites both qualified declarations to J.
 /// Its generated image retains the variable value and the friend access.
-/// Batch 56's independent verifier refuses on the CallExpr cause owned by
+/// Batch 56's independent verifier refuses on the `CallExpr` cause owned by
 /// Kiln WP-4544.
 /// Kiln WP-4544 leaves the call in `main` indeterminate on both images.
 #[test]
