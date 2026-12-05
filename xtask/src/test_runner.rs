@@ -179,6 +179,10 @@ impl TestArtifact {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedBuild {
     pub tests: Vec<TestArtifact>,
+    /// Compiler artifacts whose effective profile differs from the gate's
+    /// required settings. Workspace metadata determines whether to require
+    /// an unoptimized artifact in addition to the two compiler checks.
+    profile_violations: Vec<ArtifactProfileViolation>,
     /// `(package_id, bin_name) -> executable`, used to populate
     /// `CARGO_BIN_EXE_<bin_name>` for integration tests in that package. A
     /// second artifact for one key is an error of [`parse_cargo_messages`].
@@ -189,6 +193,46 @@ pub struct ParsedBuild {
     /// messages do not say which run a test belongs to, so [`build_specs`]
     /// refuses a tested package with more than one distinct run.
     pub build_runs: BTreeMap<String, Vec<BuildScriptRun>>,
+}
+
+/// A target's nonconforming or missing profile settings in Cargo's report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ArtifactProfileViolation {
+    package_id: String,
+    target_name: String,
+    required_checks: Vec<&'static str>,
+    opt_level_unpinned: bool,
+}
+
+impl ParsedBuild {
+    /// Requires debug assertions and overflow checks on every compiler
+    /// artifact, and opt-level 0 on workspace targets other than custom
+    /// builds and proc macros. `metadata --no-deps` identifies workspace
+    /// packages.
+    pub fn verify_gate_profiles(&self, meta: &WorkspaceMeta) -> Result<(), String> {
+        for violation in &self.profile_violations {
+            let workspace = meta.packages.get(&violation.package_id);
+            let opt_level_unpinned = workspace.is_some() && violation.opt_level_unpinned;
+            if violation.required_checks.is_empty() && !opt_level_unpinned {
+                continue;
+            }
+
+            let package = workspace.map_or_else(
+                || format!("dependency package `{}`", violation.package_id),
+                |package| format!("workspace crate `{}`", package.name),
+            );
+            let mut required = violation.required_checks.clone();
+            if opt_level_unpinned {
+                required.push("opt_level=0");
+            }
+            return Err(format!(
+                "{package} artifact `{}` has an unpinned build profile. Required: {}",
+                violation.target_name,
+                required.join(", "),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// One `build-script-executed` message: its `out_dir` and its `env` entries.
@@ -420,7 +464,19 @@ impl<'a> RunOptions<'a> {
 ///   malformed `env` entry;
 /// - any `build-finished` with `success == false`.
 pub fn parse_cargo_messages(stream: &str) -> Result<ParsedBuild, String> {
+    parse_cargo_output(stream, false)
+}
+
+/// Reads compiler profiles from a Cargo check-mode stream. Check-mode
+/// test artifacts have profiles but no runnable test or binary paths.
+pub(crate) fn parse_cargo_check_messages(stream: &str) -> Result<ParsedBuild, String> {
+    parse_cargo_output(stream, true)
+}
+
+fn parse_cargo_output(stream: &str, check_only: bool) -> Result<ParsedBuild, String> {
     let mut parsed = ParsedBuild::default();
+    let mut has_artifacts = false;
+    let mut finished = false;
 
     for (idx, line) in stream.lines().enumerate() {
         let lineno = idx + 1;
@@ -438,18 +494,31 @@ pub fn parse_cargo_messages(stream: &str) -> Result<ParsedBuild, String> {
         };
         match reason {
             "build-script-executed" => parse_build_script_message(&value, lineno, &mut parsed)?,
-            "compiler-artifact" => parse_compiler_artifact_message(&value, lineno, &mut parsed)?,
+            "compiler-artifact" => {
+                parse_compiler_artifact_message(&value, lineno, &mut parsed, check_only)?;
+                has_artifacts = true;
+            }
             "build-finished" => {
-                if value.get("success").and_then(Value::as_bool) == Some(false) {
+                let success = value.get("success").and_then(Value::as_bool);
+                if success == Some(false) {
                     return Err(format!(
                         "cargo JSON stream line {lineno}: build-finished reported success=false"
                     ));
                 }
+                if check_only && (finished || success != Some(true)) {
+                    return Err(format!(
+                        "cargo JSON stream line {lineno}: invalid or repeated build-finished record"
+                    ));
+                }
+                finished = true;
             }
             _ => {}
         }
     }
 
+    if check_only && !(has_artifacts && finished) {
+        return Err("cargo check-mode JSON must report compiler-artifact and build-finished".into());
+    }
     Ok(parsed)
 }
 
@@ -529,10 +598,27 @@ pub fn tested_build_run<'a>(
     }
 }
 
+fn unpinned_profile_checks(profile: &Value) -> Vec<&'static str> {
+    [
+        (
+            "debug_assertions=true",
+            profile.get("debug_assertions").and_then(Value::as_bool) == Some(true),
+        ),
+        (
+            "overflow_checks=true",
+            profile.get("overflow_checks").and_then(Value::as_bool) == Some(true),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(setting, matches)| (!matches).then_some(setting))
+    .collect()
+}
+
 fn parse_compiler_artifact_message(
     value: &Value,
     lineno: usize,
     parsed: &mut ParsedBuild,
+    check_only: bool,
 ) -> Result<(), String> {
     let Some(package_id) =
         value.get("package_id").and_then(Value::as_str).filter(|s| !s.is_empty())
@@ -571,13 +657,27 @@ fn parse_compiler_artifact_message(
         };
         target_kind.push(k.to_owned());
     }
-    let Some(is_test) = value.get("profile").and_then(|p| p.get("test")).and_then(Value::as_bool)
-    else {
+    let profile = value.get("profile").unwrap_or(&Value::Null);
+    let Some(is_test) = profile.get("test").and_then(Value::as_bool) else {
         return Err(format!(
             "cargo JSON stream line {lineno}: compiler-artifact missing boolean `profile.test`"
         ));
     };
+    let required_checks = unpinned_profile_checks(profile);
+    let opt_level_unpinned = profile.get("opt_level").and_then(Value::as_str) != Some("0")
+        && !target_kind.iter().any(|kind| matches!(kind.as_str(), "custom-build" | "proc-macro"));
+    if !required_checks.is_empty() || opt_level_unpinned {
+        parsed.profile_violations.push(ArtifactProfileViolation {
+            package_id: package_id.to_owned(),
+            target_name: target_name.to_owned(),
+            required_checks,
+            opt_level_unpinned,
+        });
+    }
 
+    if check_only {
+        return Ok(());
+    }
     let exe = value.get("executable").and_then(Value::as_str).filter(|s| !s.is_empty());
 
     if is_test {
