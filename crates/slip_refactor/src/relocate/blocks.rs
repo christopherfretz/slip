@@ -474,9 +474,10 @@ pub fn plan_blocks<L: BasisPartLoader>(
         &rule.to[parent_len..]
     };
     // K1: a tail of more than one component is refused at the rule by the fold
-    // (`to_tail`, cause `kiln/opening-header`) until Kiln records each opening's
-    // header (ask K-F): whether `inline namespace a::b` or an attribute would make
-    // it ill-formed is not read from the text here.
+    // (`to_tail`, cause `kiln/opening-header`): whether `inline namespace a::b` or
+    // an attribute would make it ill-formed is not read from the text here. Kiln
+    // records the header now (`NamespaceDef`, `openings::plain_opening`, WP-298);
+    // lifting the refusal on it is Slip debt (ex-ledger row 38).
     if new_tail.len() != 1 {
         return Err(format!(
             "plan_blocks: `--to` writes {} components past the parent of `--from`; a \
@@ -684,23 +685,30 @@ pub fn plan_blocks<L: BasisPartLoader>(
             // for a refusal that no stay set cures. WB3 (FR2).
             let mut mover_refusals: Vec<Reason> = Vec::new();
 
-            // K1 (WP-193 package K1, the design revisit of 2026-11-30): how each opening
-            // of the root is written comes from Kiln's records only
-            // (`slip_kiln::openings::written_inline`). A non-inline root's openings are
-            // all written plain, by theorem; an inline root's first declaration is
-            // written `inline`; any other opening of an inline root is `Unknown` until
-            // Kiln WP-3850 records the bit per opening. One `Unknown` declaration of the
-            // root in this unit (read-only, kept and dependency ones included: renaming
-            // this opening could leave it the first declaration) refuses the block
-            // `inline_unknown` (cause `kiln/written-inline`), pinning its movers: staying
-            // them leaves the opening with nothing to edit.
+            // K37 (WP-298, design 194r §2.7): how each opening of the root is written
+            // is Kiln's per-opening record (`slip_kiln::openings::written_inline`,
+            // `Ast::written_inline`). The first declaration of a namespace decides
+            // whether it is inline ([namespace.def.general]/3), and the renamed opening
+            // declares `rule.to` written as it is. So an inline root with a declaration
+            // in this unit not written `inline` refuses every renamed opening
+            // `inline_mismatch` (`spec/edits.md` §4.2: reason 27 from fix round 3),
+            // pinning its movers: staying them leaves the opening with nothing to edit.
+            // Read-only, kept and dependency declarations count (renaming this opening
+            // could leave one of them the first declaration of `rule.from`, or make
+            // this one the first of `rule.to`), and so does one Kiln has no record of
+            // (fails closed). A non-inline root's openings are never written `inline`
+            // (Kiln rejects it, `openings` lib test). Sufficient, not exact: a root
+            // renamed whole keeps its openings' order (IN-1, WP-299, decides the split
+            // from the basis).
             let root_inline =
                 ast.decls.namespace(ast.first(d)).is_some_and(NamespaceData::is_inline);
-            if ast.redecls_of(d).any(|r| {
-                (r == d || !is_synthetic_or_invalid(ast, r))
-                    && matches!(openings::written_inline(ast, r), WrittenInline::Unknown(_))
-            }) {
-                mover_refusals.push(Reason::InlineUnknown);
+            if root_inline
+                && ast.redecls_of(d).any(|r| {
+                    (r == d || !is_synthetic_or_invalid(ast, r))
+                        && openings::written_inline(ast, r) != Some(WrittenInline::Inline)
+                })
+            {
+                mover_refusals.push(Reason::InlineMismatch);
             }
 
             // WB1 (FR2): the destination's inline-ness at the root (`09` §5.3,
@@ -720,6 +728,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
             }
             if let Some(Some(dest)) = &destination
                 && inline_mismatch(dest, rule, root_inline)
+                && !mover_refusals.contains(&Reason::InlineMismatch)
             {
                 mover_refusals.push(Reason::InlineMismatch);
             }
