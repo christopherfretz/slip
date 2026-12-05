@@ -2523,11 +2523,9 @@ fn fr3_same(name: &str, pre: &[u8], inss: &[InsertEdit], wraps: &[Vec<Edit>]) ->
 /// `clang++-19 -fsyntax-only <args> <main>` over `files` written to a
 /// directory of their own accepts the program. Gate prerequisite (WP-240).
 fn fr3_clang(name: &str, files: &[(&str, &[u8])], args: &[&str]) {
-    let dir = case_scratch::Scratch::from_cargo_root(
-        work_root::work_root_or,
-        &format!("wp174-fr3-{name}"),
-    )
-    .unwrap();
+    let scratch =
+        case_scratch::Scratch::from_cargo_root(work_root::work_root_or, "wp174-fr3").unwrap();
+    let dir = scratch.join(name);
     std::fs::create_dir_all(&dir).unwrap();
     for (path, bytes) in files {
         std::fs::write(dir.join(path), bytes).unwrap();
@@ -3162,11 +3160,9 @@ fn fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own() {
 
 /// `clang++-19 -E <args>` of `src` (gate prerequisite, WP-240).
 fn fr4_preprocess(name: &str, src: &[u8], args: &[&str]) -> String {
-    let dir = case_scratch::Scratch::from_cargo_root(
-        work_root::work_root_or,
-        &format!("wp174-fr4-{name}"),
-    )
-    .unwrap();
+    let scratch =
+        case_scratch::Scratch::from_cargo_root(work_root::work_root_or, "wp174-fr4").unwrap();
+    let dir = scratch.join(name);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("a.cc"), src).unwrap();
     let out = Command::new(CLANG)
