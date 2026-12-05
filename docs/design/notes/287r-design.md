@@ -1,7 +1,7 @@
 # 287r: K7 clang proof after the round-4 stop. Design
 
 Written 2026-12-05 06:49 EST, against PR #117 head `86f2ee88e` and main `4b2211691`.
-Probes are in the sibling directory `287r-probes/` (a subset; the full set stayed in the coordinator workspace); measured numbers are in `probes/cost.txt`.
+Probes are in the sibling directory `287r-probes/` (a subset; the full set stayed in the coordinator workspace); measured numbers are in `287r-probes/cost.txt`.
 
 ## Decision in one paragraph
 
@@ -14,11 +14,11 @@ The cohort form cannot be closed, so it goes. The proof becomes **one clang proc
 | Layer | What crosses | Evidence |
 |---|---|---|
 | Preprocessor | macro definitions, the macro stack, `__COUNTER__`, `#pragma once`/`#import` file state, `__has_include` results | rounds 0–3 |
-| Diagnostics engine | `#pragma clang diagnostic` mappings, fatal-error state, error limits | r3 FU-1d; `probes/cc1-multi` |
+| Diagnostics engine | `#pragma clang diagnostic` mappings, fatal-error state, error limits | r3 FU-1d; `287r-probes/cc1-multi` |
 | Semantics | pragma stacks (`clang attribute`, `pack`, FP), **declarations**, the typo-correction corpus | FR4 stop; the new `scope-escape` probe; the script's own `ours_class_qualifier_mx` exception |
 | The judge | which fixture a diagnostic belongs to, decided from the presumed file name | the new `forged-verdict` probe |
 
-Two new shapes took minutes to find, and neither uses preprocessor state. Both pass #117's cohort ("proved 2 changed bindings") while the subject fixture fails alone (`probes/cross-state/`, `probes/isolation/result.md`):
+Two new shapes took minutes to find, and neither uses preprocessor state. Both pass #117's cohort ("proved 2 changed bindings") while the subject fixture fails alone (`287r-probes/cross-state/`, `287r-probes/isolation/result.md`):
 
 - **`scope-escape`.** A1 closes the harness namespace with `}`, declares `template <class T> using k7_leaked_alias = typename T::X;` at global scope and reopens a namespace. A2 uses `::k7_leaked_alias<T>`. No poison can close this: the leak is an ordinary declaration.
 - **`forged-verdict`.** A1 proves nothing (its primary template has `v`, with no partial specialisation). A2 has its own real binding error and adds `#line 12 "Probe-A1/proof.h"` plus a failing `static_assert` with the message "binds Base::X" under `PROOF && B`. The awk judge credits A1 with a proof it never produced.
@@ -67,7 +67,7 @@ None of the four steps names a kind of state. A fixture can still lie about itse
 |---|---|---|
 | One process per (fixture, mode) | **chosen** | closed by the argument above; 913 × 4 prove, 0 refused |
 | `clang++ -fsyntax-only a.cpp b.cpp …`, or a response file | rejected | the driver runs one cc1 child per input, serially: 13.8–14.6 CPU s per mode, the same total. It also merges exit statuses and stderr, so attribution goes back to text |
-| One `clang -cc1` process with many inputs | rejected on evidence | 0.8–1.0 CPU s per mode, but the diagnostics engine is shared: A1's `#pragma clang diagnostic ignored` silences A2's error, and after A1's fatal error A2 is not diagnosed at all (`probes/cc1-multi/run.py`) |
+| One `clang -cc1` process with many inputs | rejected on evidence | 0.8–1.0 CPU s per mode, but the diagnostics engine is shared: A1's `#pragma clang diagnostic ignored` silences A2's error, and after A1's fatal error A2 is not diagnosed at all (`287r-probes/cc1-multi/run.py`) |
 | Precompiled shared baseline | rejected | nothing to precompile. `clang++-19 --version` alone is 11.7 ms of the 15.9 ms per cell: 557,619 relative relocations per start |
 | libclang loaded once, `fork` per cell | rejected for now | closed (separate address spaces), but only 2.5× cheaper (23.6 CPU s), and it makes libclang, not `clang++-19`, the oracle, through Python `fork` or unsafe FFI |
 | Reuse of earlier results keyed on input bytes | rejected for the gate | its soundness rests on listing every input of a clang process, which is the kind of argument this revisit removes |
@@ -141,7 +141,7 @@ Main's 3.4 s was the price of a weaker check, so the 1.5× comparison is not lik
 | New: a fixture with a fatal error next to a valid one | row: the valid fixture still proves |
 | Existing positive controls (strings naming `push_macro`, local `#undef`) | positive rows; nothing is reserved any more |
 
-Twelve of these shapes already ran through the prototype (`probes/isolation/result.md`): the subject's verdict is identical with and without company in every one, where the cohort passes six of them.
+Twelve of these shapes already ran through the prototype (`287r-probes/isolation/result.md`): the subject's verdict is identical with and without company in every one, where the cohort passes six of them.
 
 ## 4. Plan
 
@@ -167,7 +167,7 @@ Neither package is trusted base. Each gets an Opus review.
   - a dropped mode;
   - the binding-line count removed.
 - Handback: CPU against main, back to back, and the hosted wall time of the binary.
-- `probes/per_cell.py` is the reference prototype, not code to port line by line. It does not yet pass `-fno-crash-diagnostics` or clear the environment; WP-B adds both.
+- `287r-probes/per_cell.py` is the reference prototype, not code to port line by line. It does not yet pass `-fno-crash-diagnostics` or clear the environment; WP-B adds both.
 
 **Stops that send it back to design, not to a fix round:**
 - any fixture whose verdict differs with and without company;
