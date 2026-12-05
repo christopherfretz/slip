@@ -51,6 +51,7 @@ pub(crate) struct DirLink {
 
 /// A reference in an owned file found through a using-directive path.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[allow(clippy::struct_excessive_bools, reason = "one flag per fact the render reads off the row")]
 pub(crate) struct UdirRow {
     pub file: Vec<u8>,
     /// The first token of the written name and the end of the name.
@@ -480,9 +481,9 @@ pub(crate) fn decisions(done: &Done, file: &[u8], marks: &[Mark]) -> Vec<Decisio
             })
             .collect();
         let dn = links.last().and_then(|l| l.nominates_post.clone());
-        let referent_post: Option<String> = if !under(&row.referent_ns, &from_full)
-            && !(row.referent_is_ns && under(&row.referent, &from_full))
-        {
+        let referent_under_from = under(&row.referent_ns, &from_full)
+            || (row.referent_is_ns && under(&row.referent, &from_full));
+        let referent_post: Option<String> = if !referent_under_from {
             Some(row.referent_ns.clone())
         } else if row.referent_is_ns {
             let (stay, mv) = ns_sides(&row.referent);

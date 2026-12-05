@@ -54,8 +54,9 @@ pub struct PathLink<N> {
     pub nominates_post: Option<N>,
 }
 
-/// A row's path, as Kiln records it (`RefUdirPath`), with each directive placed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A row's path, as Kiln records it (`RefUdirPath`), with each directive placed. It is
+/// `Copy` whatever `N` is (it borrows the links).
+#[derive(Debug, PartialEq, Eq)]
 pub enum PathView<'a, N> {
     /// The name was not found through a using-directive.
     Absent,
@@ -64,6 +65,14 @@ pub enum PathView<'a, N> {
     /// A path exists, but Kiln could not verify it.
     FailClosed,
 }
+
+impl<N> Clone for PathView<'_, N> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<N> Copy for PathView<'_, N> {}
 
 /// How the name is written, for the requalification it can take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
