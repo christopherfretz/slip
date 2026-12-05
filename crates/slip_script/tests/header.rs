@@ -6,6 +6,8 @@
 mod common;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::ffi::OsStr;
 use std::io::Write;
@@ -254,26 +256,50 @@ const COMPILERS: &[&str] = &[
     "clang++-22",
 ];
 
-fn on_path(name: &str) -> Option<PathBuf> {
-    oracle::find(&[name])
+/// A candidate selected by executable identity, so a second spelling of the
+/// gate's driver still runs through the typed oracle.
+enum Compiler {
+    Oracle(&'static oracle::Oracle),
+    Subject(oracle::Subject),
 }
 
-/// The process for compiler `path`, a subject of this test (not the
-/// oracle): `oracle::subject` (a cleared environment but `TMPDIR`), and for
-/// a clang `--no-default-config` and `-fno-crash-diagnostics` as the oracle
-/// constructor adds them.
-fn compiler_command(path: &Path, tmp: &Path) -> Command {
-    let clang = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("clang"));
-    let mut cmd = oracle::subject(path);
-    if clang {
-        cmd.arg("--no-default-config").arg("-fno-crash-diagnostics");
+impl Compiler {
+    fn find(name: &str) -> Option<Self> {
+        if oracle::names_oracle(name) {
+            return Some(Self::Oracle(oracle::oracle()));
+        }
+        oracle::find_subject(&[name]).map(Self::Subject)
     }
-    cmd.env("TMPDIR", tmp);
-    cmd
+
+    fn path(&self) -> &Path {
+        match self {
+            Self::Oracle(compiler) => compiler.as_command_word(),
+            Self::Subject(compiler) => compiler.path(),
+        }
+    }
+
+    fn command(&self, tmp: &Path) -> Command {
+        let mut command = match self {
+            Self::Oracle(compiler) => compiler.compile(),
+            Self::Subject(compiler) => {
+                let mut command = compiler.command();
+                if compiler
+                    .path()
+                    .file_name()
+                    .is_some_and(|n| n.as_encoded_bytes().starts_with(b"clang"))
+                {
+                    command.args(["--no-default-config", "-fno-crash-diagnostics"]);
+                }
+                command
+            }
+        };
+        command.env("TMPDIR", tmp);
+        command
+    }
 }
 
 /// The distinct suitable compilers on `PATH`, by the file they resolve to.
-fn suitable_compilers(scratch: &Path) -> Vec<(String, PathBuf, String)> {
+fn suitable_compilers(scratch: &Path) -> Vec<(&'static str, Compiler, String)> {
     let probe = scratch.join("probe.cpp");
     let tmp = scratch.join("tmp");
     std::fs::create_dir_all(&tmp).unwrap();
@@ -281,22 +307,24 @@ fn suitable_compilers(scratch: &Path) -> Vec<(String, PathBuf, String)> {
     let mut seen = Vec::new();
     let mut found = Vec::new();
     for name in COMPILERS {
-        let Some(path) = on_path(name) else { continue };
-        let real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        let Some(compiler) = Compiler::find(name) else { continue };
+        let real =
+            std::fs::canonicalize(compiler.path()).unwrap_or_else(|_| compiler.path().to_owned());
         if seen.contains(&real) {
             continue;
         }
         seen.push(real);
-        let mut cmd = compiler_command(&path, &tmp);
+        let mut cmd = compiler.command(&tmp);
         cmd.args(["-std=c++26", "-fsyntax-only"]);
         let accepts = cmd.arg(&probe).output().is_ok_and(|o| o.status.success());
-        let version = compiler_command(&path, &tmp)
+        let version = compiler
+            .command(&tmp)
             .arg("--version")
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").to_owned())
             .unwrap_or_default();
         if accepts {
-            found.push(((*name).to_owned(), path, version));
+            found.push((*name, compiler, version));
         } else {
             say(&format!("header.rs: {name} ({version}) does not accept -std=c++26; not used"));
         }
@@ -324,10 +352,10 @@ fn s2_1_6_examples_under_another_compiler() {
     let examples = repository_resource().join("examples");
     let tmp = s.0.join("tmp");
     std::fs::create_dir_all(&tmp).unwrap();
-    for (cxx, path, version) in &compilers {
+    for (cxx, compiler, version) in &compilers {
         for example in ["swap_arguments.cpp", "rename_function.cpp"] {
             let file = examples.join(example);
-            let mut cmd = compiler_command(path, &tmp);
+            let mut cmd = compiler.command(&tmp);
             cmd.args(["-std=c++26", "-fsyntax-only", "-I"]).arg(&include).arg(&file);
             let out = cmd.output().unwrap();
             let stderr = String::from_utf8_lossy(&out.stderr);
@@ -362,7 +390,7 @@ fn s11_5_scratch_is_under_work_root() {
     );
 }
 
-/// WP-283 fix round 1, N-2: `oracle::find_on` takes the first file with an
+/// WP-283 fix round 1, N-2: a subject search takes the first file with an
 /// execute bit, as the gate's lookup does: a non-executable file of the same
 /// name earlier on `PATH` is passed over, and a `PATH` holding only that
 /// file finds nothing.
@@ -378,7 +406,184 @@ fn wp283_oracle_find_on_needs_an_execute_bit() {
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(mode)).unwrap();
     }
     let path = std::env::join_paths([&first, &second]).unwrap();
-    assert_eq!(oracle::find_on(Some(&path), "clang++-19"), Some(second.join("clang++-19")));
+    let subject = oracle::find_subject_on(Some(&path), &["clang++-19"]).unwrap();
+    assert_eq!(subject.path(), second.join("clang++-19"));
     let only = std::env::join_paths([&first]).unwrap();
-    assert_eq!(oracle::find_on(Some(&only), "clang++-19"), None);
+    assert!(oracle::find_subject_on(Some(&only), &["clang++-19"]).is_none());
+}
+
+#[test]
+#[should_panic(expected = "cannot start LLVM oracle file")]
+fn wp283_proc_refuses_the_oracle_by_value() {
+    let _ = proc::program(oracle::oracle().as_command_word());
+}
+
+#[test]
+#[should_panic(expected = "cannot start LLVM oracle file")]
+fn wp283_proc_refuses_the_oracle_by_name() {
+    let _ = proc::program("clang++-19");
+}
+
+#[test]
+#[should_panic(expected = "cannot start LLVM oracle file")]
+fn wp283_proc_refuses_a_symlink_to_the_oracle() {
+    let scratch = Scratch::new("oracle-alias");
+    let link = scratch.0.join("another-program");
+    std::os::unix::fs::symlink(oracle::oracle().as_command_word(), &link).unwrap();
+    let _ = proc::program(&link);
+}
+
+#[test]
+#[should_panic(expected = "cannot start LLVM oracle file")]
+fn wp283_proc_refuses_a_tool_in_the_oracle_installation() {
+    let command = oracle::oracle().tool(oracle::LlvmTool::Nm);
+    let _ = proc::program(command.get_program());
+}
+
+#[test]
+#[should_panic(expected = "cannot start LLVM oracle file")]
+fn wp283_subject_refuses_the_oracle_by_name() {
+    let _ = oracle::find_subject(&["clang++-19"]);
+}
+
+#[test]
+fn wp283_proc_accepts_non_oracle_programs() {
+    assert!(proc::tool("true").status().unwrap().success());
+    let scratch = Scratch::new("missing-program");
+    let missing = proc::program(scratch.0.join("missing")).output().unwrap_err();
+    assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+    let output = oracle::oracle().tool(oracle::LlvmTool::Nm).arg("--version").output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+fn assert_process_shape(command: &Command, args: &[&str], tmp: &Path) {
+    assert!(Path::new(command.get_program()).is_absolute(), "{command:?}");
+    assert_eq!(
+        command.get_envs().collect::<Vec<_>>(),
+        [(OsStr::new("TMPDIR"), Some(tmp.as_os_str()))],
+        "{command:?}"
+    );
+    assert_eq!(command.get_args().collect::<Vec<_>>(), args, "{command:?}");
+}
+
+fn run_header_child(test: &str) -> Command {
+    let mut command = proc::program(std::env::current_exe().unwrap());
+    command.args(["--exact", test, "--nocapture"]);
+    command
+}
+
+fn assert_child_passed(mut command: Command) {
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{command:?}\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn wp283_oracle_processes_have_their_exact_shape() {
+    const CHILD: &str = "SLIP_WP283_HEADER_ENV_CHILD";
+    if let Some(root) = std::env::var_os(CHILD) {
+        let root = PathBuf::from(root);
+        let driver = oracle::oracle();
+        assert_process_shape(
+            &driver.compile(),
+            &["--no-default-config", "-fno-crash-diagnostics"],
+            &root,
+        );
+        assert_process_shape(
+            &driver.link(),
+            &["--no-default-config", "-fno-crash-diagnostics", "-fuse-ld=lld"],
+            &root,
+        );
+        let nm = driver.tool(oracle::LlvmTool::Nm);
+        assert_process_shape(&nm, &[], &root);
+        let real = std::fs::canonicalize(driver.as_command_word()).unwrap();
+        assert_eq!(Path::new(nm.get_program()), real.parent().unwrap().join("llvm-nm"));
+
+        let exe = root.join("wp283-print-env");
+        let output = driver.link().arg(root.join("env.cpp")).arg("-o").arg(&exe).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let subject_path = std::env::join_paths([&root]).unwrap();
+        let subject = oracle::find_subject_on(Some(&subject_path), &["wp283-print-env"]).unwrap();
+        assert_eq!(subject.path(), exe);
+
+        let mut expected = b"TMPDIR=".to_vec();
+        expected.extend_from_slice(root.as_os_str().as_encoded_bytes());
+        expected.push(b'\n');
+        for mut command in [proc::built(&exe), subject.command()] {
+            assert_process_shape(&command, &[], &root);
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(output.stdout, expected, "{command:?}");
+        }
+        return;
+    }
+
+    let scratch = Scratch::new("oracle-shape");
+    let hostile = scratch.0.join("hostile");
+    std::fs::create_dir_all(&hostile).unwrap();
+    std::fs::write(hostile.join("wp283-hostile-only.h"), "").unwrap();
+    std::fs::write(
+        scratch.0.join("env.cpp"),
+        "#if __has_include(<wp283-hostile-only.h>)\n\
+         #error CPATH reached the oracle\n\
+         #endif\n\
+         extern \"C\" int puts(const char *);\n\
+         int main(int, char **, char **env) { for (; *env; ++env) puts(*env); }\n",
+    )
+    .unwrap();
+    let mut child = run_header_child("wp283_oracle_processes_have_their_exact_shape");
+    child
+        .env(CHILD, &scratch.0)
+        .env("TMPDIR", &scratch.0)
+        .env("CPATH", &hostile)
+        .env("SLIP_WP283_HOSTILE_ENV", "must not reach either subject");
+    assert_child_passed(child);
+}
+
+#[test]
+fn wp283_link_oracle_ignores_path_ld() {
+    const CHILD: &str = "SLIP_WP283_HEADER_LINK_CHILD";
+    if let Some(root) = std::env::var_os(CHILD) {
+        let root = PathBuf::from(root);
+        assert!(proc::tool("ld").status().unwrap().success(), "the first ld on PATH is silent");
+        let output = oracle::oracle()
+            .link()
+            .arg(root.join("undefined.cpp"))
+            .arg("-o")
+            .arg(root.join("must-not-link"))
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(
+            stderr.contains("undefined symbol") && stderr.contains("wp283_missing"),
+            "{stderr}"
+        );
+        assert!(!root.join("must-not-link").exists());
+        return;
+    }
+
+    let scratch = Scratch::new("oracle-ld");
+    let silent = scratch.0.join("silent.cpp");
+    std::fs::write(&silent, "int main() {}\n").unwrap();
+    let output =
+        oracle::oracle().link().arg(&silent).arg("-o").arg(scratch.0.join("ld")).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    std::fs::write(
+        scratch.0.join("undefined.cpp"),
+        "extern int wp283_missing();\nint main() { return wp283_missing(); }\n",
+    )
+    .unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(scratch.0.clone()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    let mut child = run_header_child("wp283_link_oracle_ignores_path_ld");
+    child.env(CHILD, &scratch.0).env("PATH", path);
+    assert_child_passed(child);
 }
