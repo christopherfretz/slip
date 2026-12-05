@@ -2810,7 +2810,7 @@ A variable's stream also holds its language linkage (`ScopeData`,
 | `members-virtual` | entity | in | key* | the virtual member functions, in declaration order |
 | `members-other` | entity | in | key*sorted | every other member that is a declared unit; of a class made by instantiation (not local), also each member template that is a derived unit (a class, function, variable or alias template: digest §2.4, WP-156 B3) |
 | `bases` | type | in | record BaseSpec* | in declaration order |
-| `members-virtual-overrides` | entity | in | (key key*sorted)*sorted | the virtual member functions and the functions each directly overrides (rule below, WP-207) |
+| `members-virtual-overrides` | entity | in | key*sorted | the virtual member functions and the functions each directly overrides (rule below, WP-207) |
 | `defn` | flag | in | record DefinitionBits |  |
 | `templ` | entity | in | record TemplLink |  |
 | `lambda` | entity | in | record LambdaData? | a closure type (§10.4) |
