@@ -339,6 +339,10 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     // unemitted and round 2 is refusal-free (it was `rq_unemitted` before it).
     assert_eq!(get_str(&r2, "stop_reason"), Some("refusal_free"));
     assert_eq!(get_u64(&r2, "stay_not_honoured"), Some(0));
+    // WP-295 (conv-plan-2 §2): round 1's H-F root is its one refused site, and the
+    // pin it offers is H-F's alone; round 2 refuses nothing.
+    assert_eq!(site_fields(&r1), site_fields_of(&[("stay_not_honoured", 1)], &[], 0, [0, 1, 1]));
+    assert_eq!(site_fields(&r2), site_fields_of(&[], &[], 0, [0, 0, 0]));
 
     // Patch and VFS overlay were written in exact expected formats.
     let patch_text = fs::read_to_string(&patch_path).unwrap();
@@ -914,6 +918,30 @@ fn r_loop_shared(stop: bool) -> &'static RLoop {
     }
 }
 
+/// A round's site and pin-split fields (WP-295, conv-plan-2 §2), each `None` when
+/// absent: `sites_by_reason`, `pin_none_by_reason`, `pin_none_files` and
+/// `[pins_per_use, pins_hf_only, hf_roots]`.
+type SiteFields = (Option<Value>, Option<Value>, Option<u64>, [Option<u64>; 3]);
+fn site_fields(round: &Value) -> SiteFields {
+    (
+        get_field(round, "sites_by_reason").cloned(),
+        get_field(round, "pin_none_by_reason").cloned(),
+        get_u64(round, "pin_none_files"),
+        ["pins_per_use", "pins_hf_only", "hf_roots"].map(|k| get_u64(round, k)),
+    )
+}
+fn site_fields_of(
+    sites: &[(&str, i128)],
+    pin_none: &[(&str, i128)],
+    files: u64,
+    split: [u64; 3],
+) -> SiteFields {
+    let counts = |items: &[(&str, i128)]| {
+        Value::Object(items.iter().map(|(k, n)| ((*k).to_owned(), Value::Int(*n))).collect())
+    };
+    (Some(counts(sites)), Some(counts(pin_none)), Some(files), split.map(Some))
+}
+
 fn rounds_of(summary: &Value) -> &[Value] {
     let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { panic!("no rounds") };
     rounds
@@ -933,6 +961,50 @@ fn loop_pin_none_with_new_pins_continues() {
     assert_eq!(get_u64(&rounds[1], "pins_total"), Some(1));
     assert_eq!(get_str(summary, "stop_reason"), Some("pin_none"));
     assert_eq!(get_u64(summary, "pins_added"), Some(1));
+    // WP-295 (conv-plan-2 §2): round 1 refuses `m()` (one per-use pin) and `s()`
+    // (`pin none`); round 2, with `m` pinned, keeps both sites as its floor.
+    assert_eq!(
+        site_fields(&rounds[0]),
+        site_fields_of(
+            &[("inline_unknown", 1), ("inline_view", 2)],
+            &[("inline_view", 1)],
+            1,
+            [1, 0, 0]
+        ),
+        "{summary:?}"
+    );
+    assert_eq!(
+        site_fields(&rounds[1]),
+        site_fields_of(&[("inline_view", 2)], &[("inline_view", 2)], 1, [0, 0, 0]),
+        "{summary:?}"
+    );
+    // The pin dump has a line per refused site: cause, reason, file, pins.
+    let store = r_loop_shared(false).2.parent().unwrap().join("store");
+    for (round, want) in [
+        (
+            1,
+            vec![
+                "site_refused inline_unknown a.cpp pins=1",
+                "site_refused inline_view a.cpp pins=0",
+                "site_refused inline_view a.cpp pins=1",
+            ],
+        ),
+        (2, vec!["site_refused inline_view a.cpp pins=0", "site_refused inline_view a.cpp pins=0"]),
+    ] {
+        let text = fs::read_to_string(store.join(format!("pins-explain.{round}"))).unwrap();
+        let mut sites: Vec<String> = text
+            .lines()
+            .filter(|l| l.starts_with("site\t"))
+            .map(|l| {
+                let c: Vec<&str> = l.split('\t').collect();
+                assert_eq!(c.len(), 10, "{l}");
+                let file = c[3].rsplit('/').next().unwrap();
+                format!("{} {} {file} {}", c[1], c[2], c[7])
+            })
+            .collect();
+        sites.sort();
+        assert_eq!(sites, want, "round {round}: {text}");
+    }
 }
 
 /// R-loop (WP-295): a round with a `pin none` site and no new pin stops `pin_none`
@@ -1098,16 +1170,19 @@ fn migrate_run_writes_stay_explanation() {
     assert!(entries.windows(2).all(|w| sort_key(&w[0]) < sort_key(&w[1])), "{text}");
     // The round's pins by refusal class sit next to it, well formed and as deterministic.
     let pins = fs::read_to_string(root.join("store").join("pins-explain.1")).unwrap();
-    for l in pins.lines() {
+    // Class lines, then site lines (WP-295, conv-plan-2 §2), then pin lines; the class
+    // and pin lines sorted.
+    let kind = |l: &str| {
         let cols: Vec<&str> = l.split('\t').collect();
         match cols[0] {
             "class" => assert!(cols.len() == 6 && cols[2].starts_with("sites="), "{l}"),
+            "site" => assert!(cols.len() == 10 && cols[7].starts_with("pins="), "{l}"),
             "pin" => assert!(cols.len() == 4 && cols[3].starts_with("classes="), "{l}"),
             _ => panic!("{l}"),
         }
-    }
-    let pin_lines: Vec<&str> = pins.lines().collect();
-    let mut sorted = pin_lines.clone();
-    sorted.sort_by_key(|l| (!l.starts_with("class\t"), *l));
-    assert_eq!(pin_lines, sorted, "{pins}");
+        ["class", "site", "pin"].iter().position(|k| *k == cols[0]).unwrap()
+    };
+    let lines: Vec<(usize, &str)> = pins.lines().map(|l| (kind(l), l)).collect();
+    assert!(lines.windows(2).all(|w| w[0].0 <= w[1].0), "{pins}");
+    assert!(lines.windows(2).all(|w| w[0].0 != w[1].0 || w[0].0 == 1 || w[0].1 < w[1].1), "{pins}");
 }

@@ -1716,7 +1716,8 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   invokes `slip migrate run` with `SLIP_HARNESS=1`. `slip migrate run` is
   absent from `--help`, rejects `--write`, and refuses to run without
   `SLIP_HARNESS=1` with an error naming N-D2. It runs round 0 survey and then
-  rounds `1..=--max-rounds` (default `4`): fold, the product `plan_unit` claim builder with
+  rounds `1..=--max-rounds` (default `4`; the harness passes its own
+  `--max-rounds`, default `8`, so that a run reaches its fixed point): fold, the product `plan_unit` claim builder with
   `requalify::survey` attached, `verify_basis`, `reduce`, refusal-pin collection, and
   the next round (R-loop, WP-295; design 09 §11.3):
   - a round with blocking refusals joins every pin set its refusals offer and
@@ -1739,7 +1740,15 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   every round, `pin_budget` (design 09 §11.3's default `--max-pins`: 2% of
   round 1's movers, rounded up) and `pins_over_budget` (`pins_added` above
   it). The harness passes no `--max-pins`: the budget is recorded and the
-  run keeps measuring past it (WP-295, D-C).
+  run keeps measuring past it (WP-295, D-C). Each round also records
+  (WP-295, conv-plan-2 §2) `sites_by_reason`, its blocking refused sites by
+  class (a site refusal's reason, any other refusal's cause), `pin_none_by_reason`,
+  those of them with `pin none`, `pin_none_files`, the number of files they are
+  in, and the pin split of the round's new pins (those not already in force):
+  `pins_per_use`, the keys some class other than rule H-F's
+  (`stay_not_honoured`) pins, `pins_hf_only`, the keys only H-F pins, and
+  `hf_roots`, H-F's refused sites. A round that joins its pins adds
+  `pins_per_use + pins_hf_only` of them.
   Each round also writes the stay explanation `stay-explain.<round>` into
   its store (kept with `--keep`; diagnostic, read by nothing): a line
   `incomplete_use TAB <file>` per file whose use record is incomplete, then
@@ -1755,7 +1764,11 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   `pins-explain.<round>`: a line `class TAB <class> TAB sites=… TAB
   pin_none=… TAB pins=… TAB only=…` per class of blocking refusal (a site
   refusal's reason, any other refusal's cause; `only` counts the keys no
-  other class pins), then a line `pin TAB <key> TAB sites=… TAB
+  other class pins), then a line `site TAB <cause> TAB <reason> TAB <file>
+  TAB <lo> TAB <hi> TAB <name> TAB pins=<n> TAB obs=<n> TAB
+  macro=true|false` per blocking refused site, in the edit set's order (an
+  insertion site's `lo` and `hi` both its offset; `name` the subject's display
+  name or empty), then a line `pin TAB <key> TAB sites=… TAB
   classes=<a>,<b>` per pinned key, by key (WP-295).
 - **Defaults and read-only corpus trees.** Relative paths given to `--owned`,
   `--readonly`, and `--rebuilt` resolve under `<corpus>` (`$SLIP_CORPUS_DIR`
@@ -1894,7 +1907,18 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     completed run's point also carries `movers`, `stayers` and
     `stay_seeds_by_rule` of the last round and the summary's `pins_added`,
     `pin_budget` and `pins_over_budget`, and a summary missing any of them is
-    a failed run. `peak_rss`
+    a failed run. From WP-295 (conv-plan-2 §2) a completed point also carries
+    `judged` (the edited units whose final image both judges returned a
+    verdict on: a report says "wrong 0 of `judged` judged"),
+    `movers_round1`, `movers_final` (the last round's `movers`) and `loss`
+    (their difference), `stay_seeds_round1` and `sites_round1` (round 1's
+    `stay_seeds_by_rule` and `sites_by_reason`), the floor: `floor`,
+    `floor_sites` and `floor_files` (the last round's `pin_none_by_reason`, its
+    sum and `pin_none_files`), and `pins_per_use`, `pins_hf_only` and
+    `hf_roots`, each an array with one count per round; a round missing any of
+    its fields is a failed run. A run that stops with `max_rounds` did not
+    reach its fixed point: its point records `status: "unfinished"` (a
+    measurement, not a result) and the command does not fail on it. `peak_rss`
     retains the individual process maximum for existing plots. Failed runs
     record `status: "error"` and exit nonzero. The plot requires every total
     and rejects counts whose sum differs from the denominator. It omits

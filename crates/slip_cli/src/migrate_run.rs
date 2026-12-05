@@ -98,6 +98,17 @@ struct RoundSummary {
     stayers: u64,
     /// The stay set's entries by their first rule (`S2`, `S7`, ...; WP-295, D-C).
     stay_seeds_by_rule: BTreeMap<String, u64>,
+    /// The round's blocking refused sites by class (a site refusal's reason, any
+    /// other refusal's cause), those of them with `pin none`, and the files of the
+    /// latter (WP-295, conv-plan-2 §2: the last round's are the floor).
+    sites_by_reason: BTreeMap<String, u64>,
+    pin_none_by_reason: BTreeMap<String, u64>,
+    pin_none_files: u64,
+    /// The pin split (WP-295, conv-plan-2 §2): the round's new pins that a class
+    /// other than rule H-F's pins, those only H-F pins, and H-F's roots (sites).
+    pins_per_use: u64,
+    pins_hf_only: u64,
+    hf_roots: u64,
     block_refusals: BTreeMap<String, u64>,
     requalify_refusals: BTreeMap<String, u64>,
     contested: BTreeMap<String, u64>,
@@ -352,6 +363,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     movers: 0,
                     stayers: 0,
                     stay_seeds_by_rule: BTreeMap::new(),
+                    sites_by_reason: BTreeMap::new(),
+                    pin_none_by_reason: BTreeMap::new(),
+                    pin_none_files: 0,
+                    pins_per_use: 0,
+                    pins_hf_only: 0,
+                    hf_roots: 0,
                     block_refusals: BTreeMap::from([(reason.clone(), tracks.len() as u64)]),
                     requalify_refusals: BTreeMap::new(),
                     contested: BTreeMap::new(),
@@ -567,10 +584,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         attribute_edit_set_refusals(&edit_set, &mut tracks);
 
         let refusal_pins = collect_refusal_pins(&edit_set);
+        let by_class = slip_refactor::relocate::harness::pins_by_class(&edit_set);
+        let split = by_class.split(&pins);
         write_store_file_atomic(
             &store,
             &format!("pins-explain.{round}"),
-            pins_explain_text(&edit_set).as_bytes(),
+            pins_explain_text(&edit_set, &by_class).as_bytes(),
         )?;
         let mut pins_added = 0u64;
         let step = next_step(
@@ -608,6 +627,17 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             movers: fold_count("m4.fold.movers"),
             stayers: fold_count("m4.fold.stayers"),
             stay_seeds_by_rule: stay_seeds_by_rule(&fold_out.stay_set),
+            sites_by_reason: by_class.classes.iter().map(|(c, e)| (c.clone(), e.0)).collect(),
+            pin_none_by_reason: by_class
+                .classes
+                .iter()
+                .filter(|(_, e)| e.1 > 0)
+                .map(|(c, e)| (c.clone(), e.1))
+                .collect(),
+            pin_none_files: by_class.pin_none_files.len() as u64,
+            pins_per_use: split.per_use,
+            pins_hf_only: split.hf_only,
+            hf_roots: split.hf_roots,
             block_refusals: counts.block_refusals,
             requalify_refusals: counts.requalify_refusals,
             contested: counts.contested,
@@ -851,11 +881,18 @@ fn stay_explain_text(fold_out: &FoldOutput) -> String {
 /// The pin explanation of one round, `pins-explain.<round>` in the store
 /// (`spec/harness.md` §6.6; WP-295): a line per refusal class
 /// (`class TAB sites=… TAB pin_none=… TAB pins=… TAB only=…`, `only` counting the keys
-/// no other class pins), then a line per pinned key (`pin TAB key TAB sites=… TAB
+/// no other class pins), then a line per blocking refused site in the set's order
+/// (`site TAB cause TAB reason TAB file TAB lo TAB hi TAB name TAB pins=… TAB obs=… TAB
+/// macro=true|false`, an insertion site's `lo` and `hi` both its offset; WP-295,
+/// conv-plan-2 §2), then a line per pinned key (`pin TAB key TAB sites=… TAB
 /// classes=a,b`), by key.
-fn pins_explain_text(edit_set: &EditSet) -> String {
+fn pins_explain_text(
+    edit_set: &EditSet,
+    p: &slip_refactor::relocate::harness::PinsByClass,
+) -> String {
+    use slip_model::edits::{PinSite, Place};
+    use slip_model::editset::InsertSite;
     use std::fmt::Write as _;
-    let p = slip_refactor::relocate::harness::pins_by_class(edit_set);
     let mut out = String::new();
     for (class, (sites, none, keys)) in &p.classes {
         let only = keys.iter().filter(|k| p.keys.get(*k).is_some_and(|e| e.0.len() == 1)).count();
@@ -865,11 +902,69 @@ fn pins_explain_text(edit_set: &EditSet) -> String {
             keys.len()
         );
     }
+    let mut site_line = |r: SiteRow<'_>, site: Option<PinSite>| {
+        let file = r
+            .file
+            .and_then(|fi| usize::try_from(fi).ok())
+            .and_then(|i| edit_set.files.get(i))
+            .map_or(String::new(), |f| String::from_utf8_lossy(&f.path).into_owned());
+        let pins = site.and_then(|s| edit_set.pins_of(s)).map_or(0, <[_]>::len);
+        let _ = writeln!(
+            out,
+            "site\t{}\t{}\t{file}\t{}\t{}\t{}\tpins={pins}\tobs={}\tmacro={}",
+            r.cause.name(),
+            r.reason.name(),
+            r.lo,
+            r.hi,
+            r.display.map_or("", String::as_str),
+            r.observers,
+            r.in_macro,
+        );
+    };
+    for r in edit_set.refusals.iter().filter(|r| r.cause != Cause::NoEdit) {
+        let row = SiteRow {
+            cause: r.cause,
+            reason: r.reason,
+            file: r.file,
+            lo: r.lo,
+            hi: r.hi,
+            display: r.display.as_ref(),
+            observers: r.observers,
+            in_macro: r.macro_site.is_some(),
+        };
+        site_line(row, r.file.map(|file| PinSite::Range(Place { file, lo: r.lo, hi: r.hi })));
+    }
+    for r in edit_set.insertions.refusals.iter().filter(|r| r.cause != Cause::NoEdit) {
+        let row = SiteRow {
+            cause: r.cause,
+            reason: r.reason,
+            file: Some(r.file),
+            lo: r.at,
+            hi: r.at,
+            display: r.display.as_ref(),
+            observers: r.observers,
+            in_macro: r.macro_site.is_some(),
+        };
+        let at = InsertSite { file: r.file, at: r.at, side: r.side, rank: r.rank };
+        site_line(row, Some(PinSite::Insert(at)));
+    }
     for (k, (classes, sites)) in &p.keys {
         let classes: Vec<&str> = classes.iter().map(String::as_str).collect();
         let _ = writeln!(out, "pin\t{k}\tsites={sites}\tclasses={}", classes.join(","));
     }
     out
+}
+
+/// One refused site's columns in `pins-explain.<round>` (see [`pins_explain_text`]).
+struct SiteRow<'a> {
+    cause: Cause,
+    reason: slip_model::edits::Reason,
+    file: Option<u64>,
+    lo: u64,
+    hi: u64,
+    display: Option<&'a String>,
+    observers: u64,
+    in_macro: bool,
 }
 
 /// The stay set's entries counted once each, by their first (lowest) rule.
@@ -1195,6 +1290,12 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("movers", json_u64(rs.movers)),
         ("stayers", json_u64(rs.stayers)),
         ("stay_seeds_by_rule", map_to_json(&rs.stay_seeds_by_rule)),
+        ("sites_by_reason", map_to_json(&rs.sites_by_reason)),
+        ("pin_none_by_reason", map_to_json(&rs.pin_none_by_reason)),
+        ("pin_none_files", json_u64(rs.pin_none_files)),
+        ("pins_per_use", json_u64(rs.pins_per_use)),
+        ("pins_hf_only", json_u64(rs.pins_hf_only)),
+        ("hf_roots", json_u64(rs.hf_roots)),
         ("block_refusals", map_to_json(&rs.block_refusals)),
         ("requalify_refusals", map_to_json(&rs.requalify_refusals)),
         ("contested", map_to_json(&rs.contested)),
