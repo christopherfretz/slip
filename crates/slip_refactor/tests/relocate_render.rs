@@ -13169,6 +13169,10 @@ mod du1;
 #[path = "wp245_du1/cases.rs"]
 mod wp245_du1;
 
+/// WP-305 (U1): the fold-level `using namespace` decision and its fallbacks.
+#[path = "wp305_u1/cases.rs"]
+mod wp305_u1;
+
 /// WP-254 fix round 2 (design 254r): the binding rule and the one derivation of `kept`.
 #[path = "wp254_own_g/cases.rs"]
 mod wp254_own_g;
@@ -13810,20 +13814,18 @@ fn render_reuse_needs_the_same_bytes() {
 /// <using_directive legacy (the part the rule moves)>` / `finding removed 1
 /// <using_directive legacy>` (directive). No Kiln record is missing: Kiln
 /// resolves every use; the rule for such a declaration is verify's own.
+///
+/// WP-305 (U1) flips the directive: it reaches a mover (`f(char)`) and a stayer
+/// (`v1::f`), so it is paired (`using namespace legacy;` and `using namespace
+/// ::acme;`), every use is `keep`, and verify accepts. The alias stays pinned.
 #[test]
 fn rq_n2_verify_rejects_correct_split_inline_images() {
     let alias = "namespace legacy { inline namespace v1 { inline int f() { return 1; } } }\nnamespace legacy { inline int k() { return 2; } }\nnamespace V = legacy::v1;\nnamespace L = legacy;\ninline int u() { return V::f() + L::f() + L::k(); }\nint main() { return u() - 4; }\n";
     let dir = "inline int f(long) { return 9; }\nnamespace legacy { inline namespace v1 { inline int f(int) { return 1; } } }\nnamespace legacy { inline int f(char) { return 5; } }\nusing namespace legacy;\ninline int u() { return f(1) + f('c'); }\nint main() { return u() - 6; }\n";
     let alias_lines: &[&str] =
         &["finding changed 1 L", "observers mismatch=1", "verdict not_verified"];
-    let dir_lines: &[&str] = &[
-        "finding added 1 <using_directive legacy (the part the rule moves)>",
-        "finding removed 1 <using_directive legacy>",
-        "observers mismatch=1",
-        "verdict not_verified",
-    ];
     for (tag, src, lines) in
-        [("rq_n2_alias_f_stays", alias, alias_lines), ("rq_n2_dir_v1f_stays", dir, dir_lines)]
+        [("rq_n2_alias_f_stays", alias, Some(alias_lines)), ("rq_n2_dir_v1f_stays", dir, None)]
     {
         let done = converge(tag, &[("m.cpp", src)], &one("m.cpp"), "stay legacy::v1::f\n");
         let e = engine(&done);
@@ -13834,11 +13836,18 @@ fn rq_n2_verify_rejects_correct_split_inline_images() {
             continue;
         }
         let outcome = e.shared.as_ref().and_then(|sh| sh.outcome.as_ref()).map(|(o, _)| o);
-        match outcome {
-            Some(verify_cli::Outcome::Rejected(r)) => {
+        match (outcome, lines) {
+            (Some(verify_cli::Outcome::Rejected(r)), Some(lines)) => {
                 assert_eq!(r.lines, lines, "{tag}: {}", r.text);
             }
-            other => {
+            (Some(verify_cli::Outcome::Verified), None) => {
+                let post = post_of(&done, "m.cpp");
+                assert!(
+                    post.contains("using namespace legacy;\nusing namespace ::acme;\n"),
+                    "{tag}: {post}"
+                );
+            }
+            (other, _) => {
                 panic!("{tag}: verify's outcome changed (remove the pin if it accepts): {other:?}")
             }
         }

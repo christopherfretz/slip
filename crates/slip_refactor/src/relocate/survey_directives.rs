@@ -22,7 +22,7 @@ use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, RefUdirPath, Written
 use slip_kiln::kiln::pp::{Origin, PpRecord};
 use slip_kiln::kiln::source::{Loc, SourceManager};
 use slip_kiln::ranges::unit_order;
-use slip_kiln::written::{DetailedRef, Lookup, all_dependent_names, decl_names};
+use slip_kiln::written::{DetailedRef, DirectivePath, Lookup, all_dependent_names, decl_names};
 use slip_model::Digest;
 use slip_model::migrate::{
     AliasEntry, AliasesFact, DIRECTIVE_BEFORE_SAMPLE_MAX, DirectiveEntry, DirectiveScope,
@@ -202,6 +202,21 @@ pub(super) fn collect(
     let mut reached_by_udir: HashMap<DeclId, ReachAcc> = HashMap::new();
     let mut reached_by_alias: HashMap<DeclId, ReachAcc> = HashMap::new();
     let mut path_unknown = PathUnknown::default();
+    // WP-305 (U1): a namespace or alias row that qualifies another row is reached
+    // through its directives by what that row's name reaches (credited along the
+    // chain below), not as an unkeyed unit of its own.
+    let is_qualifier: HashSet<WrittenRefId> = wr_table
+        .iter()
+        .filter_map(|(_, e)| match e.qualifier.link() {
+            QualLink::Entry(q) => Some(q),
+            QualLink::None | QualLink::Global | QualLink::Specifier => None,
+        })
+        .collect();
+    // WP-305 (U1): a using-directive's or alias's own target name found through
+    // directives (`using namespace sys;` through `using namespace llvm;`): every unit
+    // reached through the directive or alias is reached through them too.
+    let mut udir_edges: Vec<(DeclId, Vec<DeclId>)> = Vec::new();
+    let mut alias_edges: Vec<(DeclId, Vec<DeclId>)> = Vec::new();
 
     // Helper: resolve a non-namespace/non-alias referent to `Some(key)` or `None` (unkeyed).
     // WP-245: a namespace or alias found through a directive path (`inner` in
@@ -233,6 +248,27 @@ pub(super) fn collect(
         // its innermost link; a path Kiln could not verify is noted (fails closed below).
         let path = r.udir_path.directives(ast);
         let has_path = !path.is_empty() || r.udir_path.is_fail_closed();
+        if is_namespace_like(ast, r.referent) && !is_qualifier.contains(&r.id) {
+            // WP-305 (U1): the directives that found this name or any of its qualifiers
+            // (`deep` in `using namespace deep::in;`); a qualifier row itself is
+            // credited by the name it qualifies (`credit_qualifier_paths`).
+            let mut links = path.to_vec();
+            credit_qualifier_paths(ast, r.id, &mut |udir| links.push(udir));
+            if !links.is_empty()
+                && !route_namespace_target(
+                    ast,
+                    &redecls,
+                    r.id,
+                    &links,
+                    &mut udir_edges,
+                    &mut alias_edges,
+                )
+            {
+                for &udir in &links {
+                    reached_by_udir.entry(udir).or_default().record(None);
+                }
+            }
+        }
         let Some(unit_opt) = resolve_reached(keys, &mut params, file_cache, r.referent, has_path)
         else {
             continue;
@@ -240,8 +276,13 @@ pub(super) fn collect(
         if r.udir_path.is_fail_closed() {
             path_unknown.note(ast, r.referent);
         }
-        for &udir in path {
-            reached_by_udir.entry(udir).or_default().record(unit_opt);
+        if !is_namespace_like(ast, r.referent) {
+            for &udir in path {
+                reached_by_udir.entry(udir).or_default().record(unit_opt);
+            }
+            credit_qualifier_paths(ast, r.id, &mut |udir| {
+                reached_by_udir.entry(udir).or_default().record(unit_opt);
+            });
         }
         // Walk the qualifier link chain to see if this reference passed through any NamespaceAlias.
         collect_qual_aliases(ast, &redecls, r.id, &mut |q_alias| {
@@ -269,12 +310,21 @@ pub(super) fn collect(
         for &udir in path {
             reached_by_udir.entry(udir).or_default().record(unit_opt);
         }
+        if !is_namespace_like(ast, referent) {
+            credit_qualifier_paths(ast, inst.entry, &mut |udir| {
+                reached_by_udir.entry(udir).or_default().record(unit_opt);
+            });
+        }
         collect_qual_aliases(ast, &redecls, inst.entry, &mut |q_alias| {
             credit_alias_chain(q_alias, &alias_parents, &mut |a| {
                 reached_by_alias.entry(a).or_default().record(unit_opt);
             });
         });
     }
+
+    // WP-305: before and after 2c (which credits a directive's reach to the aliases its
+    // nominee is written through), so that reach flows both ways along the chains.
+    propagate_target_reach(&udir_edges, &alias_edges, &mut reached_by_udir, &reached_by_alias);
 
     // 2c. WA4: for EVERY `UsingDirective` `d` in the TU that reached anything (keyed or unkeyed),
     //     if `d`'s nominated name is written through a `NamespaceAlias` (`using namespace GL;` or
@@ -308,6 +358,8 @@ pub(super) fn collect(
             });
         }
     }
+
+    propagate_target_reach(&udir_edges, &alias_edges, &mut reached_by_udir, &reached_by_alias);
 
     // 3a. Collect all owned `using namespace` directives under `--from` and owned
     //     `NamespaceAlias` declarations targeting `--from`.
@@ -604,6 +656,101 @@ fn collect_qual_aliases(
                 cur_id = qid;
             }
             QualLink::None | QualLink::Global | QualLink::Specifier => break,
+        }
+    }
+}
+
+/// Whether `d` is a namespace, a namespace alias or the translation unit: a referent
+/// with no unit of its own (`resolve_reached` credits it as unkeyed).
+fn is_namespace_like(ast: &Ast, d: DeclId) -> bool {
+    matches!(
+        ast.decls.get(d).kind(),
+        DeclKind::Namespace | DeclKind::NamespaceAlias | DeclKind::TranslationUnit
+    )
+}
+
+/// WP-305 (U1): where the reach of a namespace or alias row that qualifies no
+/// other row goes, when the directives `links` found it or one of its qualifiers.
+/// A using-directive's or namespace alias's own target name: an edge from it to
+/// `links` (its reach is theirs, [`propagate_target_reach`]), `true`. Any other
+/// row is not routed (`false`): it is an unkeyed reach of `links`, as WP-245
+/// credits it.
+fn route_namespace_target(
+    ast: &Ast,
+    redecls: &AliasRedecls,
+    id: WrittenRefId,
+    links: &[DeclId],
+    udir_edges: &mut Vec<(DeclId, Vec<DeclId>)>,
+    alias_edges: &mut Vec<(DeclId, Vec<DeclId>)>,
+) -> bool {
+    let e = ast.written_refs.get(id);
+    let Some(enc) = e.enclosing else { return false };
+    match (e.role, ast.decls.get(enc).kind()) {
+        (RefRole::UsingDirective, DeclKind::UsingDirective) => {
+            udir_edges.push((enc, links.to_vec()));
+            true
+        }
+        (RefRole::NamespaceAlias, DeclKind::NamespaceAlias) => {
+            alias_edges.push((redecls.canon(enc), links.to_vec()));
+            true
+        }
+        _ => false,
+    }
+}
+
+/// WP-305 (U1): calls `credit` with every directive on Kiln's path (`udir_path`) of
+/// every qualifier component of the name ending at `start` (`sys` in `sys::fs::X`,
+/// found through `using namespace llvm;`): the name's referent is reached through
+/// them. A component whose path Kiln could not verify is noted by its own row.
+fn credit_qualifier_paths(ast: &Ast, start: WrittenRefId, credit: &mut impl FnMut(DeclId)) {
+    let wr_table = &ast.written_refs;
+    let mut cur = start;
+    for _ in 0..64 {
+        match wr_table.get(cur).qualifier.link() {
+            QualLink::Entry(q) => {
+                let path = DirectivePath::from_kiln(ast.udir_path_status(q));
+                for &udir in path.directives(ast) {
+                    credit(udir);
+                }
+                cur = q;
+            }
+            QualLink::None | QualLink::Global | QualLink::Specifier => break,
+        }
+    }
+}
+
+/// WP-305 (U1): to a fixed point, credits the reach of each directive and alias
+/// whose own target name was found through directives (`udir_edges`, `alias_edges`)
+/// to those directives. Monotone (a union), so it ends.
+fn propagate_target_reach(
+    udir_edges: &[(DeclId, Vec<DeclId>)],
+    alias_edges: &[(DeclId, Vec<DeclId>)],
+    reached_by_udir: &mut HashMap<DeclId, ReachAcc>,
+    reached_by_alias: &HashMap<DeclId, ReachAcc>,
+) {
+    if udir_edges.is_empty() && alias_edges.is_empty() {
+        return;
+    }
+    let size = |acc: &ReachAcc| (acc.keys.len(), acc.unkeyed);
+    for _ in 0..=udir_edges.len() + alias_edges.len() {
+        let mut changed = false;
+        for (src, dirs, alias) in udir_edges
+            .iter()
+            .map(|(s, d)| (s, d, false))
+            .chain(alias_edges.iter().map(|(s, d)| (s, d, true)))
+        {
+            let from = if alias { reached_by_alias.get(src) } else { reached_by_udir.get(src) };
+            let Some(from) = from else { continue };
+            let from = ReachAcc { keys: from.keys.clone(), unkeyed: from.unkeyed };
+            for d in dirs {
+                let acc = reached_by_udir.entry(*d).or_default();
+                let before = size(acc);
+                acc.merge_from(&from);
+                changed |= size(acc) != before;
+            }
+        }
+        if !changed {
+            return;
         }
     }
 }

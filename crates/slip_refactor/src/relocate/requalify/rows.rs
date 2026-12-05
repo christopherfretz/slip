@@ -35,7 +35,7 @@
 //! found view. A route Kiln does not show is `unseen`, never `keep`, and carries
 //! its [`Cause`] (`m4.rq.unseen.<cause>`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use slip_kiln::Tokens;
 use slip_kiln::Unit;
@@ -48,7 +48,7 @@ use slip_kiln::kiln::ast::written_refs::{
 };
 use slip_kiln::kiln::source::{FileId, Span};
 use slip_kiln::ranges::{self, Tier};
-use slip_model::migrate::MigrateRule;
+use slip_model::migrate::{DirectiveAfter, MigrateRule};
 use slip_model::transform::FileClass;
 
 use super::super::{FileCache, NsCache};
@@ -291,6 +291,10 @@ pub(in crate::relocate) struct RowsOut {
     /// lies under the root on a side other than its holder's
     /// (`m4.rq.hold_gap_udir`, design 253r §4).
     pub(in crate::relocate) hold_gap_udir: u64,
+    /// U1 (WP-305): after-image directives a directive's or alias's target name
+    /// could not be walked through in the image (ambiguous or missing there); the
+    /// caller walks again with them kept.
+    pub(in crate::relocate) demote: Vec<DeclId>,
 }
 
 /// A row that fits no class (RQ-2): the work stops.
@@ -321,6 +325,9 @@ pub(in crate::relocate) struct Classifier<'u, 'c> {
     /// `using-decl` it holds (`enclosing`, Kiln §18.3), built once (253r3 §4).
     /// More than one for one declaration is "more than one name": not carried.
     declarators: HashMap<DeclId, Vec<WrittenRefId>>,
+    /// U1's after-image directive set (WP-305, [`super::udir`]): each directive the
+    /// image retargets or pairs. Every other directive is as written.
+    udirs: HashMap<DeclId, DirectiveAfter>,
 }
 
 /// One event of a component's route (design 253r §2.2, 253r2 §2.2),
@@ -348,6 +355,27 @@ pub(super) enum Event {
     /// that denotes `S` (its names appear outside the root in the image): dead
     /// when reached, at a directive.
     Shift,
+    /// U1 `pair` (WP-305): the route passed a directive the image keeps and pairs
+    /// with its image directive, so the walk sees both views until the next `need`
+    /// (or [`Event::NsStep`]) picks the one the found declaration is on. `home`: π
+    /// of the directive for an unqualified lookup when it is under the root; a pick
+    /// of the other side is dead there (C4: the names would appear in another
+    /// namespace).
+    EnterPair {
+        /// π of the directive, for an unqualified lookup under the root.
+        home: Option<Side>,
+    },
+    /// U1 (WP-305): a namespace under the root, not the root, found on the route:
+    /// whether the image declares it on `S` and on `M` in this unit. Read only in
+    /// a view an after-image directive gave: in a paired view it picks the side
+    /// (both: ambiguous, dead at a directive); otherwise the current side must
+    /// declare it.
+    NsStep {
+        /// Some opening of it is placed `S`.
+        s: bool,
+        /// Some opening of it is placed `M`.
+        m: bool,
+    },
 }
 
 /// The view a walk is in after an `Enter` (RQ-23, I-1, design 253r3 §2.2):
@@ -357,30 +385,41 @@ pub(super) enum Event {
 mod view {
     use super::super::world::Side;
 
-    /// A view the walk entered.
+    /// A view the walk entered, and whether an after-image directive gave it.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-    pub(in crate::relocate::requalify) struct View(Side);
+    pub(in crate::relocate::requalify) struct View(Side, bool);
 
     impl View {
         /// What `denotes` read from the walk of a target name as written.
         pub(in crate::relocate::requalify) fn walked(side: Side) -> View {
-            View(side)
+            View(side, false)
         }
 
         /// A found namespace outside the root (lemma N): `Out`.
         pub(in crate::relocate::requalify) fn outside_namespace() -> View {
-            View(Side::Out)
+            View(Side::Out, false)
+        }
+
+        /// U1 `retarget` (WP-305): the fold's decision for the directive, the third
+        /// maker of a view. The image directive nominates the movers' view (`M`).
+        pub(in crate::relocate::requalify) fn after_image() -> View {
+            View(Side::M, true)
         }
 
         /// A view for hand-built events.
         #[cfg(test)]
         pub(in crate::relocate::requalify) fn test(side: Side) -> View {
-            View(side)
+            View(side, false)
         }
 
         /// The view's side.
         pub(in crate::relocate::requalify) fn side(self) -> Side {
             self.0
+        }
+
+        /// Whether an after-image directive gave the view.
+        pub(in crate::relocate::requalify) fn image(self) -> bool {
+            self.1
         }
     }
 }
@@ -465,16 +504,18 @@ struct Read {
 }
 
 impl<'u, 'c> Classifier<'u, 'c> {
-    /// A classifier for `unit` under `rule`.
-    pub(in crate::relocate) fn new(
+    /// A classifier for `unit` under `rule` that walks with U1's after-image
+    /// directive set `udirs` (WP-305; empty: every directive as written).
+    pub(in crate::relocate) fn with_after_image(
         unit: &'u Unit<'u>,
         rule: &'c MigrateRule,
+        udirs: HashMap<DeclId, DirectiveAfter>,
     ) -> Classifier<'u, 'c> {
         let ast = unit.ast();
         let spec_adl = spec_adl_entries(&ast.written_refs);
         let targets = targets(ast);
         let declarators = declarators(ast);
-        Classifier { unit, ast, rule, tokens: unit.tokens(), spec_adl, targets, declarators }
+        Classifier { unit, ast, rule, tokens: unit.tokens(), spec_adl, targets, declarators, udirs }
     }
 
     /// Every row of the unit, in `WrittenRefId` order, classified and proposed,
@@ -520,6 +561,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
             carried: HashMap::new(),
             through: Vec::new(),
             route_decls: Vec::new(),
+            presence: None,
+            applied: Vec::new(),
+            demote: BTreeSet::new(),
         };
         for (terminal, _) in wr.iter() {
             if succ[terminal.index()] != 0 {
@@ -546,7 +590,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             };
             out.push(row);
         }
-        Ok(RowsOut { rows: out, names, hold_gap_udir })
+        Ok(RowsOut { rows: out, names, hold_gap_udir, demote: cx.demote.into_iter().collect() })
     }
 
     /// The written name ending at `terminal`, from its leader (RQ-14).
@@ -662,6 +706,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         // a using-declarator takes its own share out before this one resumes).
         let mark_through = cx.through.len();
         let mark_route = cx.route_decls.len();
+        let mark_applied = cx.applied.len();
         let mut classes = Vec::with_capacity(chain.len());
         let mut steps = Vec::with_capacity(chain.len());
         for &id in chain {
@@ -691,7 +736,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let start = match wr.get(chain[0]).qualifier.link() {
             QualLink::Global => Start::Global,
             QualLink::None | QualLink::Specifier | QualLink::Entry(_) => {
-                Start::Holder(or.enclosing.map(|h| cx.world.side(h)))
+                Start::Holder(or.enclosing.map(|h| self.holder_side(h, cx)))
             }
         };
         let mut components = Vec::with_capacity(last + 1);
@@ -717,6 +762,13 @@ impl<'u, 'c> Classifier<'u, 'c> {
             .map_err(fail)?
         };
         let proposal = outcome.proposal;
+        // U1 (WP-305): a directive's or alias's target (no anchor) that the image's
+        // directives leave ambiguous or undeclared cannot be respelled: the unit
+        // keeps the after-image directives it was walked through, and walks again.
+        let applied: Vec<DeclId> = cx.applied.drain(mark_applied..).collect();
+        if anchor.is_none() && !matches!(proposal, Proposal::Keep | Proposal::Prefix) {
+            cx.demote.extend(applied);
+        }
         // 253r2 §2.6: an unqualified name whose walk died at a written
         // directive's `need` or a `Shift` (its leader's lookup) is a hold gap; its
         // outcome is the direct spelling.
@@ -907,6 +959,26 @@ impl<'u, 'c> Classifier<'u, 'c> {
             };
             route.push(Event::Udir(side));
             match self.denotes(d, cx) {
+                // U1 (WP-305): the image retargets the directive or pairs it. Its
+                // written target denotes the stayers' view (`S`); any other view
+                // means its name follows another directive's image, and it is
+                // walked as written.
+                Ok(t) if t.side() == Side::S && self.udirs.contains_key(&d) => {
+                    cx.applied.push(d);
+                    match self.udirs[&d] {
+                        DirectiveAfter::Pair => route.push(Event::EnterPair {
+                            home: (unqualified && side != Side::Out).then_some(side),
+                        }),
+                        DirectiveAfter::Retarget | DirectiveAfter::Keep => {
+                            // C4 mirrored: a directive placed `S` whose image nominates
+                            // `M` makes its names appear in another namespace.
+                            if unqualified && side == Side::S {
+                                route.push(Event::Shift);
+                            }
+                            route.push(Event::Enter(View::after_image()));
+                        }
+                    }
+                }
                 Ok(t) => {
                     if unqualified && side == Side::M && t.side() == Side::S {
                         route.push(Event::Shift);
@@ -926,6 +998,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     route.push(Event::Root);
                 } else if !path.starts_with(&self.rule.from) {
                     route.push(Event::Enter(View::outside_namespace()));
+                } else if !self.udirs.is_empty() {
+                    let (s, m) = self.presence(&path, cx);
+                    route.push(Event::NsStep { s, m });
                 }
             }
             DeclKind::NamespaceAlias => {
@@ -963,6 +1038,64 @@ impl<'u, 'c> Classifier<'u, 'c> {
     fn need_placed(&self, d: DeclId, cx: &mut WalkCx<'_, '_, '_, '_>) -> Event {
         let side = cx.world.side(d);
         self.need_checked(d, Some(side), cx)
+    }
+
+    /// U1 (WP-305): whether the image declares the namespace `path` (under the
+    /// root, not the root) on `S` and on `M` in this unit: some opening of it placed
+    /// on that side (π of the opening). Built once per unit.
+    /// The side a written name's walk starts on from its holder `h`: π of `h`,
+    /// except where `h` sits in a declaration written at namespace scope outside
+    /// its semantic context (an out-of-line member, `T C::x = ...;` or
+    /// `int C<int>::f() {...}` at file scope). Lookup there continues in the
+    /// semantic context's scopes, so the walk starts on θ of that declaration
+    /// (the side its entity is found on), not on the lexical `Out` of the
+    /// translation unit (WP-305, conv-plan-2 F2).
+    fn holder_side(&self, h: DeclId, cx: &mut WalkCx<'_, '_, '_, '_>) -> Side {
+        let side = cx.world.side(h);
+        if side != Side::Out {
+            return side;
+        }
+        let ast = self.ast;
+        let mut x = h;
+        for _ in 0..MAX_CHAIN {
+            let mut l = ast.decls.lexical_ctx(x);
+            while let Some(c) = l.filter(|&c| ast.is_transparent(c)) {
+                l = ast.decls.lexical_ctx(c);
+            }
+            let Some(l) = l else { return side };
+            if matches!(ast.decls.get(l).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+                if ast.decls.get(x).ctx() == ast.decls.lexical_ctx(x) {
+                    return side;
+                }
+                return cx.world.found_side(x).unwrap_or(side);
+            }
+            x = l;
+        }
+        side
+    }
+
+    fn presence(&self, path: &[Vec<u8>], cx: &mut WalkCx<'_, '_, '_, '_>) -> (bool, bool) {
+        if cx.presence.is_none() {
+            let ast = self.ast;
+            let mut map: HashMap<Vec<Vec<u8>>, (bool, bool)> = HashMap::new();
+            for d in ast.decls.ids() {
+                if ast.decls.get(d).kind() != DeclKind::Namespace {
+                    continue;
+                }
+                let p = cx.ns_cache.path_with_anon(ast, d);
+                if p.len() <= self.rule.from.len() || !p.starts_with(&self.rule.from) {
+                    continue;
+                }
+                let e = map.entry(p).or_default();
+                match cx.world.side(d) {
+                    Side::S => e.0 = true,
+                    Side::M => e.1 = true,
+                    Side::Out => {}
+                }
+            }
+            cx.presence = Some(map);
+        }
+        cx.presence.as_ref().and_then(|m| m.get(path).copied()).unwrap_or((false, false))
     }
 
     /// `need(θ(f))` for a found declaration (design 253r3 §5, RQ-25): its side is
@@ -1046,9 +1179,12 @@ impl<'u, 'c> Classifier<'u, 'c> {
             }
         };
         let mut components = Vec::with_capacity(chain.len());
+        let mark_applied = cx.applied.len();
         for &id in &chain {
             components.push(self.component(id, false, cx).0);
         }
+        // The target's own walk is its name's (U1 demotion reads that name's share).
+        cx.applied.truncate(mark_applied);
         denoted(walk(&components, start, Side::S, false))
     }
 
@@ -1266,7 +1402,19 @@ struct WalkCx<'w, 'u, 'n, 'f> {
     /// The declarations on the routes walked, in the order met; each name takes
     /// its own share ([`Named::route_decls`]).
     route_decls: Vec<DeclId>,
+    /// U1 (WP-305): for each namespace under the root, not the root, whether some
+    /// opening of it is placed `S` and some `M` in this unit (built on first use).
+    presence: Option<NsPresence>,
+    /// U1: the after-image directives the routes walked used, in the order met;
+    /// each name takes its own share.
+    applied: Vec<DeclId>,
+    /// U1: after-image directives a name with no anchor (a directive's or alias's
+    /// target) could not be walked through in the image: the unit keeps them.
+    demote: BTreeSet<DeclId>,
 }
+
+/// U1: per namespace path, whether some opening is placed `S`, some `M`.
+type NsPresence = HashMap<Vec<Vec<u8>>, (bool, bool)>;
 
 /// One written name's walk and outcome ([`Classifier::name_outcome`]).
 struct Named {
@@ -1463,9 +1611,13 @@ fn demanded(components: &[Component]) -> (Vec<Side>, bool) {
     let mut sides: Vec<Side> = events()
         .filter_map(|e| match e {
             Event::Need(p) | Event::Udir(p) => Some(*p),
-            Event::Enter(_) | Event::Root | Event::Unseen(_) | Event::Exposed(_) | Event::Shift => {
-                None
-            }
+            Event::Enter(_)
+            | Event::Root
+            | Event::Unseen(_)
+            | Event::Exposed(_)
+            | Event::Shift
+            | Event::EnterPair { .. }
+            | Event::NsStep { .. } => None,
         })
         .collect();
     sides.sort_unstable();
@@ -1594,8 +1746,32 @@ fn run_route(
     root_side: Side,
     component: usize,
     used_root: &mut bool,
+    image: &mut bool,
 ) -> Result<RouteResult, NoHolder> {
+    // U1 (WP-305): `Some(home)` while the route is in a paired view.
+    let mut pair: Option<Option<Side>> = None;
+    let at_directive = RouteResult::Dead(Death::Directive(component));
     for &event in route {
+        // In a paired view, a `need` of `S` or `M` (or a namespace step declared on
+        // one side only) picks that side; C4 at the pair's home.
+        let pick = match (pair, event) {
+            (Some(home), Event::Need(p) | Event::Udir(p)) if p != Side::Out => Some((home, p)),
+            (Some(home), Event::NsStep { s, m }) => match (s, m) {
+                (true, false) => Some((home, Side::S)),
+                (false, true) => Some((home, Side::M)),
+                // Ambiguous in the image, or declared on neither side.
+                (true, true) | (false, false) => return Ok(at_directive),
+            },
+            _ => None,
+        };
+        if let Some((home, p)) = pick {
+            if home.is_some_and(|h| h != p) {
+                return Ok(at_directive);
+            }
+            c = Some(p);
+            pair = None;
+            continue;
+        }
         match event {
             Event::Need(Side::Out) | Event::Udir(Side::Out) => {}
             Event::Need(p) => {
@@ -1605,22 +1781,48 @@ fn run_route(
             }
             Event::Udir(p) => {
                 if c.ok_or(NoHolder)? != p {
-                    return Ok(RouteResult::Dead(Death::Directive(component)));
+                    return Ok(at_directive);
                 }
             }
-            Event::Enter(view) => c = Some(view.side()),
+            Event::Enter(view) => {
+                c = Some(view.side());
+                pair = None;
+                *image |= view.image();
+            }
+            Event::EnterPair { home } => {
+                pair = Some(home);
+                *image = true;
+            }
+            Event::NsStep { s, m } => {
+                // Outside a paired view: in an after-image view, the current side
+                // must declare the namespace.
+                let declared = match c {
+                    Some(Side::S) => s,
+                    Some(Side::M) => m,
+                    Some(Side::Out) | None => true,
+                };
+                if *image && !declared {
+                    return Ok(at_directive);
+                }
+            }
             Event::Root => {
                 c = Some(root_side);
                 *used_root = true;
+                pair = None;
+                *image = false;
             }
             Event::Exposed(cause) => {
                 if c.ok_or(NoHolder)? == Side::M {
                     return Ok(RouteResult::Unseen(cause));
                 }
             }
-            Event::Shift => return Ok(RouteResult::Dead(Death::Directive(component))),
+            Event::Shift => return Ok(at_directive),
             Event::Unseen(cause) => return Ok(RouteResult::Unseen(cause)),
         }
+    }
+    // A route that ends still paired picked no side: dead at its directive.
+    if pair.is_some() {
+        return Ok(at_directive);
     }
     Ok(RouteResult::Alive(c))
 }
@@ -1656,11 +1858,17 @@ pub(super) fn walk(
     };
     let anchor = if anchored { components.len().checked_sub(1) } else { None };
     let mut used_root = false;
+    // U1 (WP-305): the walk is in a view an after-image directive gave (any route's).
+    let mut image = false;
     for (i, component) in components.iter().enumerate() {
         let mut results = Vec::with_capacity(component.len());
+        let mut image_after = false;
         for route in component {
-            results.push(run_route(route, cur, root_side, i, &mut used_root)?);
+            let mut route_image = image;
+            results.push(run_route(route, cur, root_side, i, &mut used_root, &mut route_image)?);
+            image_after |= route_image;
         }
+        image = image_after;
         match combine(&results, anchor != Some(i), cur) {
             RouteResult::Alive(v) => cur = v,
             RouteResult::Dead(death) => return Ok(Walk::Dead(death)),

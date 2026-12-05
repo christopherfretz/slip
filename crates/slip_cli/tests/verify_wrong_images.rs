@@ -909,6 +909,11 @@ wrong_images! {
     wp245_n3_type_kept => "wp245/n3-type-kept";
     wp245_n3_type_kept_right => "wp245/n3-type-kept-right";
     wp245_chain_inner_link_only_tied => "wp245/chain-inner-link-only-tied";
+    wp305_retarget_with_stayer => "wp305/retarget-with-stayer";
+    wp305_pair_missing_image_directive => "wp305/pair-missing-image-directive";
+    wp305_pair_right => "wp305/pair-right";
+    wp305_keep_all_moved => "wp305/keep-all-moved";
+    wp305_keep_all_moved_right => "wp305/keep-all-moved-right";
 }
 
 /// WP-238 (FD-1) and WP-241 (Kiln WP-4018, #1079, pin `647e2d61f`):
