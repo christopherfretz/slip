@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
 use xtask::ci::{self, STEPS};
 use xtask::ci_shard::{self, CostTable, Item, Shard};
 use xtask::test_runner::BinarySpec;
@@ -190,65 +189,54 @@ fn partition_balances_by_the_table() {
     assert_eq!(of("concurrency = 3\n"), (4, 26));
 }
 
-/// The `test` step's binaries, listed once per test binary: the listing is
-/// A0 (`cargo test --no-run` on the workspace), and two tests asking for it
-/// at once wait on each other's build-directory lock (cost ruling (a)).
-fn test_binaries() -> Vec<String> {
-    static LISTED: OnceLock<Vec<String>> = OnceLock::new();
-    LISTED
-        .get_or_init(|| {
-            let env = ci::StepEnv::from_process();
-            ci::list_binaries("test", &repo(), &env.cargo(), &env).unwrap()
-        })
-        .clone()
-}
-
-/// The union of all slices is the unsharded step, on the real workspace's
-/// binaries (`ci --list-binaries`) and the checked-in table, for every N
-/// up to 12 and the workflow's N; the tests of each split binary (which a
-/// run lists from the built binary) are stood in for here. The `kiln`
-/// step's half runs in `check` (WP-258 fix round 4, cost ruling (a)): its
-/// binaries' count and order are `check-step-lists.py` conditions 1 and 2,
-/// and its cover at the workflow's N is `check-accounting.py` on every run.
+/// The union of all slices is the unsharded step, with the checked-in
+/// table, for every N up to 12 and the workflow's N, for both steps, on a
+/// synthetic list: every binary the table names (a split one with the
+/// tests the table names and 40 more) and 60 it does not. The real lists'
+/// size, order and contents are `check-step-lists.py`'s (conditions 1 to
+/// 4, on the accounting files `check` downloads), and the real cover at
+/// the workflow's N is `check-accounting.py`'s, on every run (WP-258 fix
+/// round 4 cost ruling (a); fix round 5, re-check e Q4: this binary runs
+/// no A0, so the `test` job does not build the workspace's tests twice).
 #[test]
-fn the_real_steps_slices_cover_them() {
+fn the_checked_in_table_slices_cover_both_steps() {
     let t = CostTable::load(&repo()).unwrap();
     let wf_n = workflow_kiln_shards().len();
-    for step in ["test"] {
-        let binaries = test_binaries();
-        assert!(binaries.len() > 10, "{step}: {binaries:?}");
-        let sorted = {
-            let mut b = binaries.clone();
-            b.sort();
-            b.dedup();
-            b
-        };
-        assert_eq!(binaries, sorted, "{step}: --list-binaries is sorted and unique");
-        let tests: BTreeMap<String, Vec<String>> = binaries
-            .iter()
-            .filter(|b| t.split.contains(*b))
-            .map(|b| (b.clone(), (0..40).map(|i| format!("m::t{i}")).collect()))
-            .collect();
-        let items = ci_shard::items(&binaries, &t, &tests);
+    let mut binaries: Vec<String> = t.binaries.keys().chain(&t.split).cloned().collect();
+    binaries.extend((0..60).map(|i| format!("synthetic::test::b{i:02}")));
+    binaries.sort();
+    binaries.dedup();
+    let tests: BTreeMap<String, Vec<String>> = t
+        .split
+        .iter()
+        .map(|b| {
+            let prefix = format!("{b}::");
+            let named = t.tests.keys().filter_map(|k| k.strip_prefix(&prefix)).map(str::to_owned);
+            (b.clone(), named.chain((0..40).map(|i| format!("m::t{i}"))).collect())
+        })
+        .collect();
+    let items = ci_shard::items(&binaries, &t, &tests);
+    assert!(items.len() > binaries.len(), "a split binary is split: {items:?}");
+    for step in ["test", "kiln"] {
         for n in (1..=12).chain([wf_n]) {
-            assert_exact_cover(&items, &ci_shard::partition(&items, &t, step, n), step);
+            let slices = ci_shard::partition(&items, &t, step, n);
+            assert_eq!(slices.len(), n, "{step} n={n}");
+            assert_exact_cover(&items, &slices, &format!("{step} n={n}"));
         }
     }
 }
 
-/// The `kiln` step's half (a `slip_kiln::` binary, no binary in both
-/// steps, no `NOT_IN_GATE` binary listed) runs in `check` on the slices'
-/// accounting files: `check-step-lists.py` conditions 1, 3 and 4 (WP-258
-/// fix round 4, cost ruling (a)).
+/// `--list-binaries` takes the two test steps only. Which binaries the real
+/// steps list is checked in `check`, on the accounting files
+/// (`check-step-lists.py` conditions 1, 3 and 4; WP-258 fix round 4 cost
+/// ruling (a) and fix round 5, re-check e Q4).
 #[test]
-fn list_binaries_names_the_steps() {
-    let test = test_binaries();
-    assert!(test.iter().any(|b| b == "xtask::test::ci_github"), "{test:?}");
-    for (p, t) in ci::NOT_IN_GATE {
-        assert!(!test.iter().any(|b| b == &format!("{p}::test::{t}")), "{p}/{t} is listed");
-    }
+fn list_binaries_takes_only_the_test_steps() {
     let env = ci::StepEnv::from_process();
-    assert!(ci::list_binaries("lint", &repo(), &env.cargo(), &env).is_err());
+    for step in ["lint", "clippy", "fmt", "", "tests"] {
+        let err = ci::list_binaries(step, &repo(), &env.cargo(), &env).unwrap_err();
+        assert!(err.contains("takes `test` or `kiln`"), "{step}: {err}");
+    }
 }
 
 #[test]
@@ -1846,12 +1834,23 @@ fn complete_accounting() -> Vec<Acc> {
 /// Writes `files` as the downloaded artifacts (`gate-<step>-<k>/accounting/`)
 /// and runs `check-accounting.py --step test --step kiln` on them.
 fn check_accounting(tag: &str, files: &[Acc]) -> (bool, String) {
+    check_accounting_edited(tag, files, &|_, json| json)
+}
+
+/// [`check_accounting`] with each file's JSON passed through `edit` (its
+/// index in `files`, its text) before it is written.
+fn check_accounting_edited(
+    tag: &str,
+    files: &[Acc],
+    edit: &dyn Fn(usize, String) -> String,
+) -> (bool, String) {
     let f = Fixture::empty(&format!("ci-github-acc-{tag}"));
     let dir = f.path("records");
     for (i, a) in files.iter().enumerate() {
         let sub = dir.join(format!("gate-{}-{i}/accounting", a.step));
         std::fs::create_dir_all(&sub).unwrap();
-        std::fs::write(sub.join(format!("{}.{}-of-{}.json", a.step, a.k, a.n)), a.json()).unwrap();
+        std::fs::write(sub.join(format!("{}.{}-of-{}.json", a.step, a.k, a.n)), edit(i, a.json()))
+            .unwrap();
     }
     std::fs::create_dir_all(&dir).unwrap();
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -1912,6 +1911,65 @@ fn accounting_check_fails_each_broken_set() {
     // No directory at all, and an empty one: never a pass.
     let (pass, text) = check_accounting("empty", &[]);
     assert!(!pass && text.contains("no accounting file"), "{text}");
+}
+
+/// WP-258 fix round 5 (re-check e SF1): the slice numbers are compared as
+/// integers. A complete, passing set at N = 10 and N = 12 passes (the
+/// partition is tested up to 12, and the workflow's N is the constant to
+/// retune); the set at N = 10 without slice 10 names the slices in
+/// integer order; a `k` or `n` that is not an integer (JSON `true` and
+/// `1.0`, which Python compares equal to 1, or a string) fails.
+#[test]
+fn accounting_check_passes_ten_slices() {
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let set = |n: usize| -> Vec<Acc> {
+        let items: Vec<&'static str> = (1..=n).map(|k| leak(format!("k::test::t{k:02}"))).collect();
+        let mut files = complete_accounting();
+        files.truncate(1);
+        assert_eq!(files[0].step, "test");
+        files.extend((1..=n).map(|k| Acc {
+            step: "kiln",
+            k,
+            n,
+            mode: "deferred",
+            ok: true,
+            items: items.clone(),
+            ran: vec![(items[k - 1], true)],
+            not_in_gate: Vec::new(),
+            once: if k == 1 { vec!["clippy"] } else { Vec::new() },
+        }));
+        files
+    };
+    for n in [10, 12] {
+        let (pass, text) = check_accounting(&format!("n{n}"), &set(n));
+        assert!(pass, "N = {n}:\n{text}");
+    }
+    let mut missing = set(10);
+    missing.pop();
+    let (pass, text) = check_accounting("n10-missing", &missing);
+    assert!(!pass, "{text}");
+    assert!(text.contains("kiln: slices [1, 2, 3, 4, 5, 6, 7, 8, 9] are not 1..10"), "{text}");
+    // Index 0 is the `test` file (1/1), index 1 kiln's slice 1 of 10.
+    let cases: &[(&str, usize, &str, &str)] = &[
+        ("k-true", 1, "\"k\": 1,", "\"k\": true,"),
+        ("k-float", 1, "\"k\": 1,", "\"k\": 1.0,"),
+        ("k-string", 1, "\"k\": 1,", "\"k\": \"1\","),
+        ("n-true", 0, "\"n\": 1}", "\"n\": true}"),
+        ("n-float", 2, "\"n\": 10}", "\"n\": 10.0}"),
+    ];
+    for &(tag, at, from, to) in cases {
+        let edit = |i: usize, json: String| {
+            if i == at {
+                assert!(json.contains(from), "{tag}: {json}");
+                json.replace(from, to)
+            } else {
+                json
+            }
+        };
+        let (pass, text) = check_accounting_edited(tag, &set(10), &edit);
+        assert!(!pass, "{tag} passed:\n{text}");
+        assert!(text.contains("is not a pair of integers"), "{tag}:\n{text}");
+    }
 }
 
 /// `check` keeps the accounting step after the records, and the gate's
@@ -1979,10 +2037,13 @@ fn check_step_lists(
     (out.status.success(), said)
 }
 
-/// A passing pair: `test` with two binaries, `kiln` with 11 binaries
-/// (exactly one over the bound), one of them split into two tests.
+/// A passing pair: `test` with 11 binaries, `xtask::test::ci_github` one
+/// of them, `kiln` with 11 binaries (each exactly one over the bound), one
+/// of them split into two tests.
 fn step_lists() -> (Vec<String>, Vec<String>) {
-    let test = vec!["x::test::one".to_owned(), "x::test::two".to_owned()];
+    let mut test: Vec<String> = (0..10).map(|i| format!("x::test::t{i:02}")).collect();
+    test.push("xtask::test::ci_github".to_owned());
+    test.sort();
     let mut kiln: Vec<String> = (0..10).map(|i| format!("slip_kiln::test::k{i:02}")).collect();
     kiln.extend(["slip_kiln::test::s::m::t1".to_owned(), "slip_kiln::test::s::m::t2".to_owned()]);
     kiln.sort();
@@ -1991,6 +2052,10 @@ fn step_lists() -> (Vec<String>, Vec<String>) {
 
 const LISTS_NOT_IN_GATE: &[&str] = &["slip_refactor::test::render"];
 
+/// The `test` step's `not_in_gate` in the broken lists (the passing pair's
+/// `test` step drops nothing).
+const TEST_NOT_IN_GATE: &[&str] = &["xtask::test::zz_render"];
+
 /// The moved checks pass on lists that hold them; a `[split]` name of
 /// either step, and a split binary known only by its tests, count as real.
 #[test]
@@ -1998,9 +2063,9 @@ fn check_step_lists_passes_lists_that_hold_the_checks() {
     let (test, kiln) = step_lists();
     let steps: &[(&str, &[String], &[&str])] =
         &[("test", &test, &[]), ("kiln", &kiln, LISTS_NOT_IN_GATE)];
-    let (pass, said) = check_step_lists("pass", steps, &["slip_kiln::test::s", "x::test::two"]);
+    let (pass, said) = check_step_lists("pass", steps, &["slip_kiln::test::s", "x::test::t01"]);
     assert!(pass, "{said}");
-    assert!(said.contains("test 2 and kiln 11 binaries"), "{said}");
+    assert!(said.contains("test 11 and kiln 11 binaries"), "{said}");
 }
 
 /// Each moved assertion fails the script on its own (WP-258 fix round 4,
@@ -2010,7 +2075,23 @@ fn check_step_lists_passes_lists_that_hold_the_checks() {
 fn check_step_lists_fails_each_broken_list() {
     type Break = fn(&mut Vec<String>, &mut Vec<String>, &mut Vec<&'static str>);
     let cases: &[(&str, Break, &str)] = &[
-        ("ten-binaries", |_, k, _| drop(k.remove(0)), "10 binaries, not more than 10"),
+        ("ten-binaries", |_, k, _| drop(k.remove(0)), "kiln: 10 binaries, not more than 10"),
+        // Fix round 5 (re-check e Q4): the `test` halves, moved from the
+        // real-workspace tests of this binary.
+        ("test-ten-binaries", |t, _, _| drop(t.remove(0)), "test: 10 binaries, not more than 10"),
+        (
+            "no-ci-github",
+            |t, _, _| {
+                t.retain(|i| i != "xtask::test::ci_github");
+                t.push("xtask::test::ci_gitlab".to_owned());
+            },
+            "test: no `xtask::test::ci_github` binary",
+        ),
+        (
+            "test-not-in-gate-listed",
+            |t, _, _| t.push("xtask::test::zz_render".to_owned()),
+            "test: `xtask::test::zz_render` is not in the gate",
+        ),
         (
             "no-slip-kiln",
             |_, k, _| {
@@ -2023,7 +2104,7 @@ fn check_step_lists_fails_each_broken_list() {
         ("unsorted", |_, k, _| k.swap(0, 1), "kiln: its items are not sorted and unique"),
         (
             "duplicate",
-            |t, _, _| t.push("x::test::two".to_owned()),
+            |t, _, _| t.push("xtask::test::ci_github".to_owned()),
             "test: its items are not sorted and unique",
         ),
         ("in-both", |t, _, _| t.insert(0, "slip_kiln::test::k00".to_owned()), "is in both steps"),
@@ -2042,7 +2123,7 @@ fn check_step_lists_fails_each_broken_list() {
         let mut split = vec!["slip_kiln::test::s"];
         brk(&mut test, &mut kiln, &mut split);
         let steps: &[(&str, &[String], &[&str])] =
-            &[("test", &test, &[]), ("kiln", &kiln, LISTS_NOT_IN_GATE)];
+            &[("test", &test, TEST_NOT_IN_GATE), ("kiln", &kiln, LISTS_NOT_IN_GATE)];
         let (pass, said) = check_step_lists(tag, steps, &split);
         assert!(!pass, "{tag} passed:\n{said}");
         assert!(said.contains(want), "{tag}: wanted `{want}`:\n{said}");

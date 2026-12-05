@@ -323,7 +323,10 @@ fn wp258_config_runners_are_cargos() {
             let twice: Vec<String> = ref_tags.iter().chain(&ref_tags).cloned().collect();
             assert_eq!(gate_tags, twice, "{case}: B and the plain run use cargo's exact runner");
             assert!(
-                gate_stdout.contains("cargo ran 1 of 1 test binaries itself"),
+                gate_stdout.contains(&format!(
+                    "(no record of 1 of 1 test binaries{})",
+                    ci::NO_RECORD_CAUSES
+                )),
                 "{case}: {gate_stdout}"
             );
         } else {
@@ -338,7 +341,8 @@ fn wp258_config_runners_are_cargos() {
     // exporting `CARGO_TARGET_<T>_RUNNER` gives `ci: ok`, runs deferred, names
     // the variable's runner in the header, and only the variable's runner wraps
     // test binaries.
-    // A short name: the session socket path must fit a socket address.
+    // (The short name `ebc` dates from the path sockets of round 4; the
+    // session's socket is abstract since fix round 5.)
     let dir = outer.join("ebc");
     let cargo_home = dir.join("cargo_home");
     let log = dir.join("runner.log");
@@ -2120,14 +2124,14 @@ fn ref_and_gate(
     (r, g, text)
 }
 
-/// WP-258 round 4 (re-check d finding 1, D1): a doc test removes every
-/// file it can reach under `SLIP_TEST_ROOT`, the session directory and its
-/// socket included. A record already acknowledged is in the gate's memory,
-/// so a failing unit test still fails the gate as it fails `cargo test`;
-/// with a passing unit test both pass. With a second doc test (whose
-/// wrapper may find no socket) the gate may fail where cargo passes, never
-/// pass where cargo fails: a test that destroys the socket can fail the
-/// gate, never pass it.
+/// WP-258 round 4 (re-check d finding 1, D1), deferred since fix round 5
+/// (re-check e MF1): a doc test removes every file it can reach under
+/// `SLIP_TEST_ROOT`. The records are in the gate's memory and the socket
+/// is abstract, so nothing the test removes is evidence: the step takes
+/// the deferred path (`accounted 1/1`, never "running through cargo", on
+/// any host and scratch length) and its verdict is cargo's: a failing unit
+/// test fails the gate as it fails `cargo test`, a passing one passes
+/// both, with a second doc test (whose wrapper runs after the sweep) too.
 #[test]
 fn wp258_lost_record_is_not_green() {
     let f = Fixture::empty("wp258-lost-record");
@@ -2150,14 +2154,146 @@ fn wp258_lost_record_is_not_green() {
         let dirs = p_workspace(&outer, &[("src/lib.rs", &lib)], "");
         std::fs::create_dir_all(&scratch).unwrap();
         let (r, g, text) = ref_and_gate(&dirs, &scratch, &[]);
+        let out = String::from_utf8_lossy(&g.stdout);
         assert_eq!(r.status.success(), passes, "{tag}: the reference\n{text}");
-        if !passes {
-            assert_eq!(r.status.code(), Some(101), "{tag}\n{text}");
-            assert_eq!(g.status.code(), Some(1), "{tag}: green where cargo failed\n{text}");
-            assert!(String::from_utf8_lossy(&g.stdout).contains("ci: FAILED (test)\n"), "{tag}");
-        } else if more.is_empty() {
-            assert_eq!(g.status.code(), Some(0), "{tag}\n{text}");
-        }
+        assert_eq!(r.status.code(), Some(if passes { 0 } else { 101 }), "{tag}\n{text}");
+        assert_eq!(g.status.code(), Some(i32::from(!passes)), "{tag}: the gate\n{text}");
+        assert!(out.contains("test: accounted 1/1 (run 1, not in gate 0)"), "{tag}\n{text}");
+        assert!(!out.contains("running through cargo"), "{tag}: not deferred\n{text}");
+        let verdict = if passes { "ci: ok\n" } else { "ci: FAILED (test)\n" };
+        assert!(out.contains(verdict), "{tag}\n{text}");
+    }
+}
+
+/// WP-258 fix round 5 (re-check e N1's probe, in the abstract-socket
+/// world): a build script that re-runs in B (it watches
+/// `SLIP_CI_TEST_PLAN`) removes everything of the session it can name: the
+/// scratch base, and the plan's socket part taken as a path and its
+/// parent. With an abstract socket none of that is the socket, so every
+/// wrapper still reaches the gate: the step defers and its verdict is
+/// cargo's, failing and passing. (The void note when no wrapper reaches
+/// the gate is `ci`'s `wp258_unreachable_gate_is_void_and_says_so`.)
+#[test]
+fn wp258_build_script_cannot_take_the_socket_away() {
+    let f = Fixture::empty("wp258-bs-socket");
+    let outer = f.root().canonicalize().unwrap();
+    let scratch = outer.join("scratch");
+    let build = format!(
+        "fn main() {{\n    println!(\"cargo:rerun-if-env-changed=SLIP_CI_TEST_PLAN\");\n    \
+         let Some(v) = std::env::var_os(\"SLIP_CI_TEST_PLAN\") else {{ return }};\n    \
+         let v = v.into_string().unwrap();\n    let (sock, _) = v.rsplit_once(':').unwrap();\n    \
+         let sock = std::path::Path::new(sock);\n    \
+         let _ = std::fs::remove_file(sock);\n    \
+         if let Some(dir) = sock.parent() {{ let _ = std::fs::remove_dir_all(dir); }}\n    \
+         let _ = std::fs::remove_dir_all({:?});\n    \
+         std::fs::write(std::path::Path::new(&std::env::var(\"OUT_DIR\").unwrap()).join(\"rm\"), sock.as_os_str().as_encoded_bytes()).unwrap();\n}}\n",
+        scratch.display().to_string()
+    );
+    for (tag, unit, passes) in [
+        ("failing", "#[test]\nfn bad() { panic!(\"fails\") }\n", false),
+        ("passing", "#[test]\nfn good() {}\n", true),
+    ] {
+        let files = [
+            ("build.rs", build.as_str()),
+            ("src/lib.rs", unit),
+            ("tests/it.rs", "#[test]\nfn it() {}\n"),
+        ];
+        let dirs = p_workspace(&outer.join(tag), &files, "");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let (r, g, text) = ref_and_gate(&dirs, &scratch, &[]);
+        let out = String::from_utf8_lossy(&g.stdout);
+        assert_eq!(r.status.success(), passes, "{tag}\n{text}");
+        assert_eq!(g.status.success(), passes, "{tag}: gate differs from cargo\n{text}");
+        assert!(out.contains("test: accounted 2/2 (run 2, not in gate 0)"), "{tag}\n{text}");
+        assert!(!out.contains("running through cargo"), "{tag}\n{text}");
+    }
+}
+
+/// WP-258 fix round 5 (variant probe of N1): a configuration file's `[env]`
+/// entry for `SLIP_CI_TEST_PLAN`, forced or not, would hand every wrapper
+/// a plan of its own; the gate's entry probe (WP-256) refuses it before
+/// any test runs, with a passing test as with a failing one: fail closed.
+#[test]
+fn wp258_plan_in_cargo_env_is_refused() {
+    let f = Fixture::empty("wp258-env-plan");
+    let outer = f.root().canonicalize().unwrap();
+    let scratch = outer.join("scratch");
+    for force in [true, false] {
+        let config = format!(
+            "[env]\nSLIP_CI_TEST_PLAN = {{ value = \"slip-ci-s-unreachable:0123\", force = {force} }}\n"
+        );
+        let dirs = p_workspace(
+            &outer.join(format!("f{force}")),
+            &[("src/lib.rs", "#[test]\nfn good() {}\n")],
+            &config,
+        );
+        std::fs::create_dir_all(&scratch).unwrap();
+        let (r, g, text) = ref_and_gate(&dirs, &scratch, &[]);
+        let out = String::from_utf8_lossy(&g.stdout);
+        assert!(r.status.success(), "{force}\n{text}");
+        assert_eq!(g.status.code(), Some(1), "{force}\n{text}");
+        assert!(
+            out.contains("ci: cargo adds SLIP_CI_TEST_PLAN to what it runs"),
+            "{force}\n{text}"
+        );
+        assert!(out.contains("ci: FAILED (cargo-env)\n"), "{force}\n{text}");
+    }
+}
+
+/// WP-258 fix round 5 (re-check e, its probe of the d WA's neighbour):
+/// every record replays green but B failed (a failing doc test): the gate
+/// says FAILED, on the deferred path.
+#[test]
+fn wp258_records_pass_but_b_failed_is_red() {
+    let f = Fixture::empty("wp258-b-failed");
+    let outer = f.root().canonicalize().unwrap();
+    let scratch = outer.join("scratch");
+    let lib = "/// ```\n/// assert_eq!(1, 2);\n/// ```\npub fn d() {}\n#[test]\nfn good() {}\n";
+    let dirs =
+        p_workspace(&outer, &[("src/lib.rs", lib), ("tests/it.rs", "#[test]\nfn it() {}\n")], "");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let (r, g, text) = ref_and_gate(&dirs, &scratch, &[]);
+    let out = String::from_utf8_lossy(&g.stdout);
+    assert_eq!(r.status.code(), Some(101), "{text}");
+    assert_eq!(g.status.code(), Some(1), "{text}");
+    assert!(out.contains("test: accounted 2/2 (run 2, not in gate 0)"), "not deferred\n{text}");
+    assert!(out.contains("ci: FAILED (test)\n"), "{text}");
+}
+
+/// WP-258 fix round 5 (re-check e's forged-record probe): a build script
+/// that re-runs in B (it watches `SLIP_CI_TEST_PLAN`) forges a request for
+/// a member of `E` with the session's token through the real wrapper,
+/// naming `/bin/true` as the runner. Cargo's own request for that member
+/// is then a duplicate: the step fails closed (`cargo asked twice`), with
+/// a failing unit test and with a passing one; never `ok`.
+#[test]
+fn wp258_forged_record_from_build_script_is_not_green() {
+    let f = Fixture::empty("wp258-forged");
+    let outer = f.root().canonicalize().unwrap();
+    let scratch = outer.join("scratch");
+    let xtask = env!("CARGO_BIN_EXE_xtask");
+    let build = format!(
+        "fn main() {{\n    println!(\"cargo:rerun-if-env-changed=SLIP_CI_TEST_PLAN\");\n    \
+         if std::env::var_os(\"SLIP_CI_TEST_PLAN\").is_none() {{ return; }}\n    \
+         let out = std::path::PathBuf::from(std::env::var(\"OUT_DIR\").unwrap());\n    \
+         let deps = out.ancestors().nth(3).unwrap().join(\"deps\");\n    \
+         for e in std::fs::read_dir(&deps).unwrap() {{\n        let p = e.unwrap().path();\n        \
+         let n = p.file_name().unwrap().to_string_lossy().into_owned();\n        \
+         if n.starts_with(\"p-\") && !n.contains('.') {{\n            \
+         let s = std::process::Command::new({xtask:?}).args([\"ci-run-test\", \"/bin/true\"]).arg(&p).status().unwrap();\n            \
+         std::fs::write(out.join(format!(\"forged-{{n}}\")), format!(\"{{s:?}}\")).unwrap();\n        }}\n    }}\n}}\n"
+    );
+    for (tag, unit, passes) in [
+        ("failing", "#[test]\nfn bad() { panic!(\"fails\") }\n", false),
+        ("passing", "#[test]\nfn good() {}\n", true),
+    ] {
+        let dirs = p_workspace(&outer.join(tag), &[("build.rs", &build), ("src/lib.rs", unit)], "");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let (r, g, text) = ref_and_gate(&dirs, &scratch, &[]);
+        let out = String::from_utf8_lossy(&g.stdout);
+        assert_eq!(r.status.success(), passes, "{tag}\n{text}");
+        assert_eq!(g.status.code(), Some(1), "{tag}: green on a forged record\n{text}");
+        assert!(out.contains("error: test accounting: cargo asked twice for `"), "{tag}\n{text}");
     }
 }
 
@@ -2195,9 +2331,10 @@ fn wp258_config_file_runner_runs_plain_once() {
         assert_eq!(r.status.success(), passes, "{tag}\n{text}");
         assert_eq!(g.status.success(), passes, "{tag}: the verdict is the reference's\n{text}");
         assert!(
-            stdout.contains(
-                "test: note: running through cargo, serially (cargo ran 2 of 2 test binaries itself)"
-            ),
+            stdout.contains(&format!(
+                "test: note: running through cargo, serially (no record of 2 of 2 test binaries{})",
+                ci::NO_RECORD_CAUSES
+            )),
             "{tag}\n{text}"
         );
         let runs = std::fs::read_to_string(&log).unwrap_or_default();
@@ -2208,12 +2345,12 @@ fn wp258_config_file_runner_runs_plain_once() {
     }
 }
 
-/// WP-258 round 4 (note 258r2 §4.1): a scratch base so long that the
-/// session's socket path is over what a socket address holds. The note
-/// names the reason, the step runs plain, and the verdict is the
-/// reference's.
+/// WP-258 round 4 (note 258r2 §4.1), deferred since fix round 5 (re-check
+/// e MF1): a scratch base of 120 bytes and more. The socket is abstract,
+/// so the scratch path's length is not a reason: the step defers and its
+/// verdict is the reference's.
 #[test]
-fn wp258_long_scratch_path_runs_plain() {
+fn wp258_long_scratch_path_still_defers() {
     let f = Fixture::empty("wp258-long-scratch");
     let outer = f.root().canonicalize().unwrap();
     let scratch = outer.join("s".repeat(120));
@@ -2227,13 +2364,8 @@ fn wp258_long_scratch_path_runs_plain() {
         let stdout = String::from_utf8_lossy(&g.stdout);
         assert_eq!(r.status.success(), passes, "{tag}\n{text}");
         assert_eq!(g.status.success(), passes, "{tag}\n{text}");
-        assert!(
-            stdout
-                .contains("test: note: running through cargo, serially (the session socket path `"),
-            "{tag}\n{text}"
-        );
-        assert!(stdout.contains("over the 10"), "{tag}\n{text}");
-        assert_eq!(stdout.contains("; cargo test)"), passes, "{tag}\n{text}");
+        assert!(stdout.contains("test: accounted 1/1 (run 1, not in gate 0)"), "{tag}\n{text}");
+        assert!(!stdout.contains("running through cargo"), "{tag}\n{text}");
     }
 }
 

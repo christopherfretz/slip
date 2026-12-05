@@ -7,12 +7,11 @@
 //!   and does what the gate answers; it decides nothing itself.
 
 use crate::ci::{CI_ENV_EXEC, CI_RUN_TEST, CI_TEST_PLAN_ENV};
-use crate::ci_session::{Reply, encode_request};
-use crate::test_runner::{CapturedInvocation, bytes_to_os, command_with_env, os_to_bytes};
+use crate::ci_session::{Reply, connect_abstract, encode_request};
+use crate::test_runner::{CapturedInvocation, command_with_env, os_to_bytes};
 use std::ffi::{OsStr, OsString};
 use std::io::{Read as _, Write as _};
 use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 use std::time::Duration;
@@ -52,8 +51,8 @@ const MAX_REPLY: u64 = 16 << 20;
 
 /// Hidden `xtask ci-run-test <arg>…` (note §4.2):
 /// 1. reads `SLIP_CI_TEST_PLAN` and splits it at the last `:` into the
-///    socket path and the token (missing or malformed: exit 2);
-/// 2. connects and sends one request ([`encode_request`]: the token, then
+///    socket's abstract name and the token (missing or malformed: exit 2);
+/// 2. connects to that abstract address and sends one request ([`encode_request`]: the token, then
 ///    cargo's argv, the current directory and the whole environment), then
 ///    shuts down its write half (any error: exit 2);
 /// 3. reads the reply to end of file: exactly `P`, exit 0; `R` with a
@@ -95,10 +94,10 @@ fn ask_gate(args: &[OsString]) -> Result<Option<Reply>, String> {
     let colon = plan
         .iter()
         .rposition(|&b| b == b':')
-        .ok_or_else(|| format!("{CI_TEST_PLAN_ENV} is not `<socket>:<token>`"))?;
+        .ok_or_else(|| format!("{CI_TEST_PLAN_ENV} is not `<name>:<token>`"))?;
     let (socket, token) = (&plan[..colon], &plan[colon + 1..]);
     if socket.is_empty() || token.is_empty() {
-        return Err(format!("{CI_TEST_PLAN_ENV} is not `<socket>:<token>`"));
+        return Err(format!("{CI_TEST_PLAN_ENV} is not `<name>:<token>`"));
     }
     let cwd =
         std::env::current_dir().map_err(|e| format!("cannot read the current directory: {e}"))?;
@@ -109,9 +108,8 @@ fn ask_gate(args: &[OsString]) -> Result<Option<Reply>, String> {
         env: std::env::vars_os().collect(),
     };
     let request = encode_request(token, &invocation)?;
-    let socket = PathBuf::from(bytes_to_os(socket.to_vec()));
     let talk = || -> std::io::Result<Vec<u8>> {
-        let mut stream = UnixStream::connect(&socket)?;
+        let mut stream = connect_abstract(socket)?;
         stream.set_read_timeout(Some(WRAPPER_TIMEOUT))?;
         stream.set_write_timeout(Some(WRAPPER_TIMEOUT))?;
         stream.write_all(&request)?;
@@ -120,8 +118,9 @@ fn ask_gate(args: &[OsString]) -> Result<Option<Reply>, String> {
         (&stream).take(MAX_REPLY).read_to_end(&mut reply)?;
         Ok(reply)
     };
-    let reply =
-        talk().map_err(|e| format!("cannot reach the gate at `{}`: {e}", socket.display()))?;
+    let reply = talk().map_err(|e| {
+        format!("cannot reach the gate at `{}`: {e}", String::from_utf8_lossy(socket))
+    })?;
     Ok(Reply::parse(&reply))
 }
 

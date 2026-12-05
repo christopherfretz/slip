@@ -8,24 +8,26 @@
 //! count of invocations run in place, the reason an attempt is void and the
 //! protocol violations. A wrapper exits 0 only on the gate's [`Reply::Pass`],
 //! which [`decide`] gives after the record is stored. Nothing is written to
-//! disk but one socket, in a directory of mode 0700 whose name no sweeper
-//! matches.
+//! disk: the socket's address is a name in Linux's abstract namespace
+//! (`slip-ci-s-<16 hex>`), so its length depends on no path and no file a
+//! test removes can take it away (WP-258 fix round 5, re-check e MF1; note
+//! §11 item 2). Any process in the network namespace can connect; a
+//! request without the session's token is a violation, which fails the
+//! step, never a record.
 //!
 //! [`decide`] compares bytes with `E`; it parses no runner, path or
 //! configuration file.
 
 use crate::ci::CI_TEST_PLAN_ENV;
 use crate::test_runner::{
-    self, CapturedInvocation, RegisteredDir, bytes_to_os, encode_capture_record, os_to_bytes,
-    parse_capture_record,
+    self, CapturedInvocation, bytes_to_os, encode_capture_record, os_to_bytes, parse_capture_record,
 };
 use std::collections::BTreeMap;
 use std::collections::hash_map::RandomState;
 use std::ffi::{OsStr, OsString};
 use std::hash::BuildHasher as _;
 use std::io::{Read, Write};
-use std::os::unix::net::UnixListener;
-use std::path::{Path, PathBuf};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
@@ -41,18 +43,41 @@ pub const MAX_REQUEST: usize = 64 << 20;
 /// How long the gate waits for one connection's request.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The session directory's name: this prefix and 16 hex digits.
-pub const SESSION_DIR_PREFIX: &str = "slip-ci-s-";
+/// The session socket's abstract name: this prefix and 16 hex digits.
+pub const SESSION_NAME_PREFIX: &str = "slip-ci-s-";
 
-/// The socket's name in the session directory.
-pub const SOCKET_NAME: &str = "s";
-
-/// The longest socket path `bind` takes: `sun_path` holds it and a NUL.
+/// A listener bound to the abstract socket address `name` (Linux's
+/// abstract namespace: no file, no path length).
 #[cfg(target_os = "linux")]
-pub const SUN_PATH_MAX: usize = 107;
-/// The longest socket path `bind` takes: `sun_path` holds it and a NUL.
+pub fn bind_abstract(name: &[u8]) -> std::io::Result<UnixListener> {
+    use std::os::linux::net::SocketAddrExt as _;
+    UnixListener::bind_addr(&std::os::unix::net::SocketAddr::from_abstract_name(name)?)
+}
+
+/// A connection to the abstract socket address `name`.
+#[cfg(target_os = "linux")]
+pub fn connect_abstract(name: &[u8]) -> std::io::Result<UnixStream> {
+    use std::os::linux::net::SocketAddrExt as _;
+    UnixStream::connect_addr(&std::os::unix::net::SocketAddr::from_abstract_name(name)?)
+}
+
+/// Abstract socket addresses are Linux's; elsewhere the step runs plain.
 #[cfg(not(target_os = "linux"))]
-pub const SUN_PATH_MAX: usize = 103;
+pub fn bind_abstract(_: &[u8]) -> std::io::Result<UnixListener> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "abstract socket addresses need Linux",
+    ))
+}
+
+/// Abstract socket addresses are Linux's.
+#[cfg(not(target_os = "linux"))]
+pub fn connect_abstract(_: &[u8]) -> std::io::Result<UnixStream> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "abstract socket addresses need Linux",
+    ))
+}
 
 /// The gate's answer to one request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -269,48 +294,32 @@ fn random_u64(salt: u8) -> u64 {
     RandomState::new().hash_one((std::process::id(), nanos, seq, salt))
 }
 
-/// A bound listener, before B: its socket path and token go into
+/// A bound listener, before B: its abstract name and token go into
 /// `SLIP_CI_TEST_PLAN`.
 #[derive(Debug)]
 pub struct Listening {
-    dir: RegisteredDir,
     listener: UnixListener,
-    socket: PathBuf,
+    name: String,
     token: String,
 }
 
-/// Opens the session under `base` (the step's scratch base): a new
-/// directory `<base>/slip-ci-s-<16 hex>` of mode 0700, registered with
-/// the signal cleanup, and a socket `s` in it, bound and listening, with a
-/// new 32-hex-digit token. `Err` is the reason the step runs plain.
-pub fn open(base: &Path) -> Result<Listening, String> {
-    let dir = base.join(format!("{SESSION_DIR_PREFIX}{:016x}", random_u64(0)));
-    let socket = dir.join(SOCKET_NAME);
-    let len = os_to_bytes(socket.as_os_str()).len();
-    if len > SUN_PATH_MAX {
-        return Err(format!(
-            "the session socket path `{}` is {len} bytes, over the {SUN_PATH_MAX} a socket address holds",
-            socket.display()
-        ));
-    }
-    std::fs::create_dir_all(base)
-        .map_err(|e| format!("cannot create the scratch base `{}`: {e}", base.display()))?;
-    let dir = RegisteredDir::create_private(dir)
-        .map_err(|e| format!("cannot create the session directory: {e}"))?;
-    let listener = UnixListener::bind(&socket)
+/// Opens the session: a listener at the new abstract address
+/// `slip-ci-s-<16 hex>`, non-blocking, with a new 32-hex-digit token.
+/// `Err` is the reason the step runs plain (a bind that fails, e.g. on a
+/// host without abstract sockets).
+pub fn open() -> Result<Listening, String> {
+    let name = format!("{SESSION_NAME_PREFIX}{:016x}", random_u64(0));
+    let listener = bind_abstract(name.as_bytes())
         .and_then(|l| l.set_nonblocking(true).map(|()| l))
-        .map_err(|e| format!("cannot listen on `{}`: {e}", socket.display()))?;
+        .map_err(|e| format!("cannot listen on the abstract socket `{name}`: {e}"))?;
     let token = format!("{:016x}{:016x}", random_u64(1), random_u64(2));
-    Ok(Listening { dir, listener, socket, token })
+    Ok(Listening { listener, name, token })
 }
 
 impl Listening {
-    /// `SLIP_CI_TEST_PLAN`'s value: `<socket path>:<token>`.
+    /// `SLIP_CI_TEST_PLAN`'s value: `<abstract name>:<token>`.
     pub fn plan_value(&self) -> OsString {
-        let mut v = self.socket.as_os_str().to_os_string();
-        v.push(":");
-        v.push(&self.token);
-        v
+        OsString::from(format!("{}:{}", self.name, self.token))
     }
 
     /// The token.
@@ -318,22 +327,22 @@ impl Listening {
         &self.token
     }
 
-    /// The session directory.
-    pub fn dir(&self) -> &Path {
-        self.dir.path()
+    /// The socket's abstract name.
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     /// Starts the accept thread, which serves one connection at a time
     /// through [`serve_one`] until [`Session::finish`].
     pub fn start(self, e: Vec<Vec<u8>>, restore: Vec<(OsString, OsString)>) -> Session {
-        let Listening { dir, listener, token, .. } = self;
+        let Listening { listener, token, .. } = self;
         let plan = Plan { e, token: token.into_bytes(), restore };
         let stop = Arc::new(AtomicBool::new(false));
         let stop_seen = Arc::clone(&stop);
         let thread = std::thread::Builder::new()
             .name("slip-ci-session".to_owned())
             .spawn(move || accept_loop(&listener, &plan, &stop_seen));
-        Session { dir, stop, thread }
+        Session { stop, thread }
     }
 }
 
@@ -370,19 +379,18 @@ fn accept_loop(listener: &UnixListener, plan: &Plan, stop: &AtomicBool) -> State
 /// The running session.
 #[derive(Debug)]
 pub struct Session {
-    dir: RegisteredDir,
     stop: Arc<AtomicBool>,
     thread: std::io::Result<JoinHandle<State>>,
 }
 
 impl Session {
     /// After cargo has exited: stops the accept thread (it first serves
-    /// every connection already waiting), removes the session directory
-    /// and returns the state. A thread that could not start or panicked
-    /// is a violation.
+    /// every connection already waiting; its end closes the listener and
+    /// frees the name) and returns the state. A thread that could not
+    /// start or panicked is a violation.
     pub fn finish(self) -> State {
         self.stop.store(true, Ordering::Release);
-        let state = match self.thread {
+        match self.thread {
             Ok(handle) => handle.join().unwrap_or_else(|_| State {
                 violations: vec!["the gate's listener thread panicked".to_owned()],
                 ..State::default()
@@ -391,9 +399,7 @@ impl Session {
                 violations: vec![format!("cannot start the gate's listener thread: {e}")],
                 ..State::default()
             },
-        };
-        drop(self.dir);
-        state
+        }
     }
 }
 
@@ -533,6 +539,39 @@ mod tests {
         let big = vec![0u8; MAX_REQUEST + 1];
         serve_one(&p, &mut s, &mut big.as_slice(), &mut reply);
         assert!(reply.is_empty() && s.violations.len() == 1, "{:?}", s.violations);
+    }
+
+    /// WP-258 fix round 5 (re-check e MF1): the session's socket is an
+    /// abstract address, `slip-ci-s-<16 hex>`, of the same length on every
+    /// host (no scratch path in it); two sessions have two names; a
+    /// wrapper reaches it while it runs and the name is free once
+    /// `finish` returns.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn wp258_session_socket_is_abstract() {
+        let (a, b) = (open().unwrap(), open().unwrap());
+        assert_ne!(a.name(), b.name());
+        for l in [&a, &b] {
+            let hex = l.name().strip_prefix(SESSION_NAME_PREFIX).unwrap();
+            assert!(hex.len() == 16 && hex.bytes().all(|c| c.is_ascii_hexdigit()), "{hex}");
+            assert_eq!(l.token().len(), 32);
+            let plan = l.plan_value().into_string().unwrap();
+            assert_eq!(plan, format!("{}:{}", l.name(), l.token()));
+        }
+        let name = a.name().to_owned();
+        let token = a.token().as_bytes().to_vec();
+        let session = a.start(vec![b"/t/a-1".to_vec()], Vec::new());
+        let mut conn = connect_abstract(name.as_bytes()).unwrap();
+        conn.write_all(&encode_request(&token, &inv(&["/t/a-1"])).unwrap()).unwrap();
+        conn.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut reply = Vec::new();
+        conn.read_to_end(&mut reply).unwrap();
+        assert_eq!(Reply::parse(&reply), Some(Reply::Pass));
+        let state = session.finish();
+        assert!(state.records.contains_key(&0) && state.violations.is_empty(), "{state:?}");
+        let gone = connect_abstract(name.as_bytes()).unwrap_err();
+        assert_eq!(gone.kind(), std::io::ErrorKind::ConnectionRefused, "{gone}");
+        drop(b);
     }
 
     #[test]

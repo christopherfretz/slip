@@ -15,8 +15,9 @@ clippy). The files are found anywhere under <dir>.
 Fails unless, for each named step:
   1. at least one file exists, and every file has `ok: true` and
      `mode: "deferred"`;
-  2. all files agree on `n`, and their `k` values are exactly 1..n, each
-     once (and match the file's name);
+  2. every `k` and `n` is an integer (JSON `true` is not 1), all files
+     agree on `n`, and their `k` values are exactly 1..n, each once, as
+     integers (and match the file's name);
   3. all files hold the same `items` and the same `not_in_gate`;
   4. every item is in exactly one file's `ran`, with `ok: true`, and no
      `ran` entry is outside `items`;
@@ -30,6 +31,11 @@ import re
 import sys
 
 NAME = re.compile(r"^([a-z-]+)\.([0-9]+)-of-([0-9]+)\.json$")
+
+
+def is_int(v):
+    """A JSON integer: Python's `bool` is an `int`, and is not one here."""
+    return isinstance(v, int) and not isinstance(v, bool)
 
 
 def load(dir_):
@@ -67,7 +73,9 @@ def check_step(step, files):
             bad.append(f"{where}: mode {rec.get('mode')!r}, not deferred")
         shard = rec.get("shard") or {}
         k, n = shard.get("k"), shard.get("n")
-        if (k, n) != (fk, fn):
+        if not is_int(k) or not is_int(n):
+            bad.append(f"{where}: shard k {k!r} / n {n!r} is not a pair of integers")
+        elif (k, n) != (fk, fn):
             bad.append(f"{where}: holds shard {k}/{n}")
         ks.append(k)
         ns.add(n)
@@ -90,12 +98,14 @@ def check_step(step, files):
             ran.setdefault(entry.get("item"), []).append((path, entry.get("ok")))
         for name in rec.get("once") or []:
             once.setdefault(name, []).append(path)
-    if len(ns) != 1:
-        bad.append(f"{step}: the slices disagree on n: {sorted(ns, key=str)}")
+    if not all(is_int(k) for k in ks) or not all(is_int(n) for n in ns):
+        pass  # each file that holds one is a failure above
+    elif len(ns) != 1:
+        bad.append(f"{step}: the slices disagree on n: {sorted(ns)}")
     else:
         (n,) = ns
-        if not isinstance(n, int) or sorted(ks, key=str) != list(range(1, (n or 0) + 1)):
-            bad.append(f"{step}: slices {sorted(ks, key=str)} are not 1..{n}, each once")
+        if sorted(ks) != list(range(1, n + 1)):
+            bad.append(f"{step}: slices {sorted(ks)} are not 1..{n}, each once")
     items = items or []
     for item in items:
         got = ran.get(item, [])

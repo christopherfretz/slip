@@ -487,7 +487,10 @@ fn wp206_doc_tests_are_run_and_failure_fails_step() {
     );
     // B failed before cargo ran a binary: no record, so the attempt is
     // void and the plain run (which fails too) is the verdict.
-    assert!(out.contains("(cargo ran 1 of 1 test binaries itself)"), "{out}");
+    assert!(
+        out.contains(&format!("(no record of 1 of 1 test binaries{})", ci::NO_RECORD_CAUSES)),
+        "{out}"
+    );
     assert!(out.contains("test: FAILED"), "{out}");
     assert!(out.contains("ci: FAILED (test)"), "{out}");
 }
@@ -5015,6 +5018,84 @@ fn wp275_shards_run_each_binary_once() {
     }
 }
 
+/// WP-258 fix round 5 (re-check e N1): when no wrapper reaches the gate
+/// (here cargo hands its runners a `SLIP_CI_TEST_PLAN` that names no
+/// listening gate, through the fake cargo's build-script environment, so
+/// every wrapper of B exits 2), `R = ∅`, the attempt is void, and the note
+/// says what the gate knows: no record, from cargo running the binaries
+/// itself or from wrappers that did not reach it. The plain run's status
+/// is the verdict, passing and failing.
+#[test]
+fn wp258_unreachable_gate_is_void_and_says_so() {
+    for (tag, body, passes) in [("passing", "echo alpha-ok", true), ("failing", "exit 1", false)] {
+        let env = FakeEnv::new(&format!("wp258-unreachable-{tag}"), &[("alpha", body)]);
+        let plan = format!(
+            r#"{{"reason":"build-script-executed","package_id":"path+file:///fake/crates/fake_default#0.0.0","env":[["{}","slip-ci-s-unreachable:0123"]],"out_dir":"{}"}}"#,
+            ci::CI_TEST_PLAN_ENV,
+            env.target_dir.join("out").display()
+        );
+        let jsonl = std::fs::read_to_string(&env.test_json).unwrap();
+        std::fs::write(&env.test_json, format!("{plan}\n{jsonl}")).unwrap();
+        let out = env.xtask_cmd(&["--step", "test"], "").output().unwrap();
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let what = format!("{tag}:\n{stdout}\n{stderr}");
+        let void = format!(
+            "test: note: running through cargo, serially (no record of 1 of 1 test binaries{})",
+            ci::NO_RECORD_CAUSES
+        );
+        assert!(stdout.contains(&void), "{what}");
+        assert!(
+            what.contains("xtask ci-run-test: cannot reach the gate at `slip-ci-s-unreachable`"),
+            "{what}"
+        );
+        assert_eq!(out.status.code(), Some(i32::from(!passes)), "{what}");
+    }
+}
+
+/// WP-258 fix round 5 (re-check e FU1, "fail-open on missing evidence"):
+/// an accounting file that cannot be written fails the step, in deferred
+/// mode and in plain mode (the fake cargo never calls the runner, so
+/// `R = ∅` and the plain run passes), whether a regular file stands where
+/// the directory goes or a directory where the file goes (both hold for
+/// root, which a read-only directory does not stop). The neighbour, a
+/// directory the gate can write, passes and writes the file with its mode.
+#[test]
+fn wp258_accounting_write_failure_fails_the_step() {
+    for (mode, config) in [("deferred", ""), ("plain", "capture_test_runner=0\n")] {
+        for blocker in ["none", "file-for-dir", "dir-for-file"] {
+            let env =
+                FakeEnv::new(&format!("wp258-acc-{mode}-{blocker}"), &[("alpha", "echo alpha-ok")]);
+            let acc = env.f.path("acc");
+            match blocker {
+                "file-for-dir" => std::fs::write(&acc, "in the way\n").unwrap(),
+                "dir-for-file" => std::fs::create_dir_all(acc.join("test.1-of-1.json")).unwrap(),
+                _ => {}
+            }
+            let wrap = env.wrapped_with_config("", config);
+            let out = env
+                .xtask_cmd_with_cargo(&["--step", "test", "--accounting"], &wrap)
+                .arg(&acc)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8(out.stdout).unwrap();
+            let what = format!("{mode} {blocker}:\n{stdout}");
+            let deferred = stdout.contains("test: accounted 1/1 (run 1, not in gate 0)");
+            assert_eq!(deferred, mode == "deferred", "{what}");
+            assert_eq!(stdout.contains("running through cargo"), mode == "plain", "{what}");
+            if blocker == "none" {
+                assert_eq!(out.status.code(), Some(0), "{what}");
+                let file = std::fs::read_to_string(acc.join("test.1-of-1.json")).unwrap();
+                assert!(file.contains(&format!("\"mode\": \"{mode}\"")), "{file}");
+            } else {
+                assert_eq!(out.status.code(), Some(1), "{what}");
+                assert!(stdout.contains("error: cannot write the accounting file "), "{what}");
+                assert!(stdout.contains("ci: FAILED (test)\n"), "{what}");
+            }
+        }
+    }
+}
+
 /// A fake split binary's libtest summary: one test passed per name it was
 /// given (every argument not starting with `--`).
 const SUMMARY_OF_NAMES: &str = "n=0; for a in \"$@\"; do case \"$a\" in --*) ;; *) n=$((n + 1)) ;; esac; done\n\
@@ -5465,7 +5546,7 @@ type WrapperCase<'a> = (&'a str, Gate<'a>, Option<&'a str>, Option<i32>, &'a str
 /// What a listener the test owns does with one connection.
 #[derive(Clone, Copy)]
 enum Gate<'a> {
-    /// No socket at the path.
+    /// No socket at the name.
     Absent,
     /// Accepts and closes at once.
     Closes,
@@ -5477,25 +5558,23 @@ enum Gate<'a> {
 /// `plan` as `SLIP_CI_TEST_PLAN` (`None`: unset) and `FOO=changed`; returns
 /// its exit code, its stdout and the request the gate read.
 fn run_wrapper(
-    f: &Fixture,
     tag: &str,
     gate: Gate<'_>,
     plan: Option<&str>,
     program: &Path,
 ) -> (Option<i32>, String, Option<Vec<u8>>) {
     use std::io::{Read as _, Write as _};
-    use std::os::unix::net::UnixListener;
-    let dir = f.path(&format!("gate-{tag}"));
-    std::fs::create_dir_all(&dir).unwrap();
-    let socket = dir.join("s");
+    use xtask::ci_session::{bind_abstract, connect_abstract};
+    // An abstract name of the fixture's own (the gate's are
+    // `slip-ci-s-<16 hex>`).
+    let socket = format!("slip-test-wrapper-{}-{tag}", std::process::id());
     let listener = match gate {
         Gate::Absent => None,
-        _ => Some(UnixListener::bind(&socket).unwrap()),
+        _ => Some(bind_abstract(socket.as_bytes()).unwrap()),
     };
     let token = "0123456789abcdef";
-    let plan_value = plan.map_or_else(String::new, |p| {
-        p.replace("{socket}", socket.to_str().unwrap()).replace("{token}", token)
-    });
+    let plan_value =
+        plan.map_or_else(String::new, |p| p.replace("{socket}", &socket).replace("{token}", token));
     std::thread::scope(|s| {
         let server = s.spawn(|| {
             let (mut conn, _) = listener.as_ref()?.accept().ok()?;
@@ -5515,7 +5594,7 @@ fn run_wrapper(
         // A wrapper that never connected leaves the server in `accept`:
         // wake it (a spare connection otherwise waits in the backlog).
         if listener.is_some() {
-            let _ = std::os::unix::net::UnixStream::connect(&socket);
+            let _ = connect_abstract(socket.as_bytes());
         }
         let req = server.join().unwrap();
         (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), req)
@@ -5557,7 +5636,7 @@ fn wp258_wrapper_exits_zero_only_on_p() {
         ("r", Gate::Says(&restore), plan, Some(0), "ran FOO=back PLAN=gone ARG=an arg\n"),
     ];
     for (tag, gate, plan, code, stdout) in cases {
-        let (got, out, req) = run_wrapper(&f, tag, gate, plan, &program);
+        let (got, out, req) = run_wrapper(tag, gate, plan, &program);
         assert_eq!((got, out.as_str()), (code, stdout), "{tag}");
         if let (Gate::Says(_), Some("{socket}:{token}"), Some(req)) = (gate, plan, req) {
             // What the gate read is cargo's invocation, behind the token.

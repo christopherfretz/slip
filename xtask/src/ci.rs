@@ -2697,13 +2697,21 @@ pub enum AfterB {
     Replay,
 }
 
+/// What a void reason says of the members of `E` the gate holds no record
+/// of: the two causes it cannot tell apart.
+pub const NO_RECORD_CAUSES: &str =
+    ": cargo ran them itself or their wrapper did not reach the gate";
+
 /// The table of note §4.1, first matching row wins:
 /// - a violation: [`AfterB::Fail`] (`test accounting: <first violation>`);
 /// - the attempt is void, or the keys of the records (`record_keys`, the
 ///   members of `E` by index) are not exactly `0..e_len`: under
 ///   `--shard K/N` with `N > 1` [`AfterB::Fail`] (`cannot slice: <reason>`),
-///   otherwise [`AfterB::Void`]; the reason is the void one, or `cargo ran
-///   <n − r> of <n> test binaries itself`;
+///   otherwise [`AfterB::Void`]; the reason is the void one, or `no record
+///   of <n − r> of <n> test binaries: cargo ran them itself or their
+///   wrapper did not reach the gate` (the gate cannot tell which: a
+///   wrapper that cannot connect leaves no trace in the session, re-check
+///   e N1);
 /// - otherwise [`AfterB::Replay`].
 pub fn next_after_b(
     violations: &[String],
@@ -2720,7 +2728,10 @@ pub fn next_after_b(
         Some(v) => v.to_owned(),
         None if !complete => {
             let r = record_keys.iter().filter(|&&k| k < e_len).count();
-            format!("cargo ran {} of {e_len} test binaries itself", e_len.saturating_sub(r))
+            format!(
+                "no record of {} of {e_len} test binaries{NO_RECORD_CAUSES}",
+                e_len.saturating_sub(r)
+            )
         }
         None => return AfterB::Replay,
     };
@@ -3053,12 +3064,7 @@ fn run_test_step(
     };
 
     // The session: a safe `P`, a listening socket, a token.
-    let scratch_base = env
-        .test_root
-        .clone()
-        .or_else(|| env.cargo_target_dir.clone())
-        .unwrap_or_else(|| root.join("target"));
-    let opened = wrapper_path(xtask, env).and_then(|w| Ok((w, ci_session::open(&scratch_base)?)));
+    let opened = wrapper_path(xtask, env).and_then(|w| Ok((w, ci_session::open()?)));
     let (wrapper, listening) = match opened {
         Ok(v) => v,
         Err(reason) => {
@@ -4270,8 +4276,10 @@ mod wp258_tests {
                         "void" => AfterB::Void("relative runner path".to_owned()),
                         "short" => {
                             let mine = r.iter().filter(|&&k| k < e).count();
-                            let reason =
-                                format!("cargo ran {} of {e} test binaries itself", e - mine);
+                            let reason = format!(
+                                "no record of {} of {e} test binaries{NO_RECORD_CAUSES}",
+                                e - mine
+                            );
                             if sliced {
                                 AfterB::Fail(format!("cannot slice: {reason}"))
                             } else {
@@ -4306,14 +4314,17 @@ mod wp258_tests {
         for (b_ok, plain_ok) in [(true, false), (false, true), (true, true), (false, false)] {
             let b = (b_ok, vec![skip("skipped: from b")]);
             let plain = (plain_ok, vec![skip("skipped: from plain")]);
-            let (o, plain_ran, replay_ran, text) =
-                after(AfterB::Void("cargo ran 1 of 1 test binaries itself".to_owned()), b, plain);
+            let (o, plain_ran, replay_ran, text) = after(
+                AfterB::Void(format!("no record of 1 of 1 test binaries{NO_RECORD_CAUSES}")),
+                b,
+                plain,
+            );
             assert!(plain_ran && !replay_ran);
             assert_eq!(o.ok, plain_ok, "B_ok {b_ok}: {text}");
             assert_eq!(o.skips, vec![skip("skipped: from plain")]);
             assert!(matches!(o.test_stats, Some(TestStepStats::PlainCargoTest)));
             assert!(
-                text.contains("test: note: running through cargo, serially (cargo ran 1 of 1"),
+                text.contains("test: note: running through cargo, serially (no record of 1 of 1"),
                 "{text}"
             );
         }
@@ -4419,6 +4430,10 @@ mod wp258_tests {
                 assert!(!src.contains(name), "{file} names the file {name}");
             }
             assert!(!src.contains("read_dir"), "{file} reads a directory");
+            // Fix round 5 (re-check e MF1): no socket file, so no path.
+            assert!(!src.contains("create_dir"), "{file} makes a directory");
+            assert!(!src.contains("UnixListener::bind("), "{file} binds a path");
+            assert!(!src.contains("UnixStream::connect("), "{file} connects to a path");
         }
         let successes: Vec<&str> =
             wrapper.lines().filter(|l| l.contains("ExitCode::SUCCESS")).collect();
