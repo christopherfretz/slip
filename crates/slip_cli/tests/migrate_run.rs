@@ -193,9 +193,19 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     let dep_keep = dep.join("keep.h");
     fs::write(&dep_keep, "#pragma once\nnamespace legacy {\nint dep_anchor();\n}\n").unwrap();
 
-    // 1. `verified`: clean rename, clang accepts & verify accepts.
+    // 1. `verified`: clean rename, clang accepts & verify accepts. With the
+    //    requalifier (WP-249) this includes the shape that was `verify_rejected`
+    //    before it: `using namespace legacy;` (still compiling, since `dep/keep.h`
+    //    declares `namespace legacy`) would resolve `vr_pick(0)` to `::vr_pick(long)`;
+    //    the requalifier spells it `::acme::vr_pick(0)`, which verify accepts.
     let ok_tu = src.join("ok_tu.cpp");
-    fs::write(&ok_tu, "namespace legacy {\nint ok_fn() { return 1; }\n}\n").unwrap();
+    fs::write(
+        &ok_tu,
+        "#include \"dep/keep.h\"\nnamespace legacy {\nint ok_fn() { return 1; }\n}\n\
+         int vr_pick(long) { return 10; }\nnamespace legacy {\nint vr_pick(int) { return 20; }\n}\n\
+         int vr_caller() {\n  using namespace legacy;\n  return vr_pick(0);\n}\n",
+    )
+    .unwrap();
 
     // 2. `unchanged`: unrelated namespace, untouched with no refusal.
     let unchanged_tu = src.join("unchanged_tu.cpp");
@@ -210,22 +220,45 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     )
     .unwrap();
 
-    // 4. `clang_rejected`: unqualified/qualified caller `legacy::cr_fn()` breaks after
-    //    block rename (requalify not yet wired) -> clang exits 1, verify reports `not_parsed`.
+    // 4. `clang_rejected`: the requalifier (WP-249) reroots the caller's
+    //    `legacy::cr_fn()` (emitted), and writes the moved unqualified
+    //    redeclaration of the dependency's C function qualified (class D, failing
+    //    closed: `spec/migrate.md` §11.3, `relocate_render`'s
+    //    `rq_c1b_clinkage_unqualified_redecl_rejected`), `inline int
+    //    ::legacy::cf(int)` inside `namespace acme`: clang exits 1, verify reports
+    //    `not_parsed`.
+    fs::write(dep.join("c.h"), "#pragma once\nnamespace legacy { extern \"C\" int cf(int); }\n")
+        .unwrap();
     let clang_rej_tu = src.join("clang_rejected_tu.cpp");
     fs::write(
         &clang_rej_tu,
-        "namespace legacy {\nint cr_fn() { return 4; }\n}\nint cr_caller() { return legacy::cr_fn(); }\n",
+        "#include \"dep/c.h\"\nnamespace legacy {\nint cr_fn() { return 4; }\n}\n\
+         namespace legacy { extern \"C\" { inline int cf(int) { return 0; } } }\n\
+         int cf(long) { return 2; }\n\
+         namespace legacy { int g() { return cf(1); } }\n\
+         int cr_caller() { return legacy::cr_fn(); }\n",
     )
     .unwrap();
 
-    // 5. `verify_rejected`: `using namespace legacy;` still compiles (thanks to `dep/keep.h`
-    //    declaring `namespace legacy`) and silently resolves `vr_pick(0)` to `::vr_pick(long)`
-    //    instead of `legacy::vr_pick(int)`! Clang accepts (exit 0), verify catches `mismatch`!
+    // 5. `verify_rejected`: the two-view ADL arrival (design 227r §0.4 P4, pending
+    //    WP-196; `relocate_render`'s `adl_hold_rv_p6`): a dependency's `acme` has a
+    //    using-declaration of `ext::ops::operator|`, so once `S` moves into `acme`
+    //    its member initializer's `ext::ex | ext::ey` finds that operator by ADL
+    //    instead of the built-in one. Clang accepts (exit 0), verify catches
+    //    `mismatch`.
+    fs::write(
+        dep.join("acme.h"),
+        "#pragma once\nnamespace ext { enum E : unsigned { ex = 1, ey = 2 }; \
+         namespace ops { constexpr E operator|(E, E) { return E(0); } } }\n\
+         namespace acme { using ::ext::ops::operator|; }\n",
+    )
+    .unwrap();
     let verify_rej_tu = src.join("verify_rejected_tu.cpp");
     fs::write(
         &verify_rej_tu,
-        "#include \"dep/keep.h\"\nint vr_pick(long) { return 10; }\nnamespace legacy {\nint vr_pick(int) { return 20; }\n}\nint vr_caller() {\n  using namespace legacy;\n  return vr_pick(0);\n}\n",
+        "#include \"dep/acme.h\"\n\
+         namespace legacy { struct S { unsigned v = unsigned(ext::ex | ext::ey) - 3u; }; }\n\
+         int vr_caller() { return int(legacy::S{}.v); }\n",
     )
     .unwrap();
 
@@ -302,7 +335,9 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         "round 1 should record stay_not_honoured: {r1:?}"
     );
     assert!(get_u64(&r1, "pins_added").unwrap_or(0) >= 1);
-    assert_eq!(get_str(&r2, "stop_reason"), Some("rq_unemitted"));
+    // WP-249: the requalifier writes the reroot the survey proposes, so nothing is
+    // unemitted and round 2 is refusal-free (it was `rq_unemitted` before it).
+    assert_eq!(get_str(&r2, "stop_reason"), Some("refusal_free"));
     assert_eq!(get_u64(&r2, "stay_not_honoured"), Some(0));
 
     // Patch and VFS overlay were written in exact expected formats.
@@ -317,7 +352,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
 
     let summary = json::parse(&fs::read(&summary_path).unwrap()).unwrap();
     assert_eq!(get_u64(&summary, "rounds_run"), Some(2));
-    assert_eq!(get_str(&summary, "stop_reason"), Some("rq_unemitted"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     let ov_hex = get_str(&summary, "overlay").expect("accepted overlay digest");
     let ov_id = Digest::from_hex(ov_hex).unwrap();
 
@@ -338,7 +373,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert_eq!(get_field(find_unit("clang_rejected_tu.cpp"), "edited"), Some(&Value::Bool(true)));
     assert_eq!(get_field(find_unit("verify_rejected_tu.cpp"), "edited"), Some(&Value::Bool(true)));
     assert!(
-        strs(find_unit("clang_rejected_tu.cpp"), "final_refusal_reasons")
+        !strs(find_unit("clang_rejected_tu.cpp"), "final_refusal_reasons")
             .iter()
             .any(|reason| reason == "rq_unemitted")
     );
@@ -347,8 +382,9 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     else {
         panic!("missing requalification evidence");
     };
-    let dropped = get_field(rq_rounds.last().unwrap(), "rq_dropped").unwrap();
-    assert_eq!(get_u64(dropped, "reroot"), Some(1));
+    let last = rq_rounds.last().unwrap();
+    assert_eq!(get_u64(get_field(last, "rq_emitted").unwrap(), "reroot"), Some(1));
+    assert_eq!(get_u64(get_field(last, "rq_dropped").unwrap(), "reroot"), None);
 
     let Value::Array(ref_reasons) =
         get_field(find_unit("refused_tu.cpp"), "refusal_reasons").unwrap()
