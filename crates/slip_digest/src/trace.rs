@@ -182,6 +182,9 @@ fn traces_into(w: &mut Walk<'_>, written: &[Written], keys: &[Digest], out: &mut
             continue;
         }
         let again = match (u.entity, u.owner()) {
+            // A substitution unit (`subst.rs`): its root walked again; a
+            // sentinel has no trace.
+            _ if u.kind == KeyKind::Substitution => crate::subst::again(w, u),
             (None, Some(_)) if u.operands.is_some() => Some(crate::operands::order_again(w)),
             (None, _) => Some(order(w)),
             (Some(e), Some(parent))

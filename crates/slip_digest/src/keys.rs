@@ -1734,6 +1734,7 @@ impl Walk<'_> {
             | KeyKind::DefaultArgument
             | KeyKind::TemplateParamObject
             | KeyKind::UnresolvedIfExists
+            | KeyKind::Substitution
             | KeyKind::Operands => return None,
         }
         let h = s.finish(DISC_TAG);
@@ -1971,6 +1972,7 @@ fn follows_pattern(name: &Name) -> bool {
         | Name::Property(_)
         | Name::Order
         | Name::Parameter(_)
+        | Name::Substitution(_)
         | Name::Operands => false,
     }
 }

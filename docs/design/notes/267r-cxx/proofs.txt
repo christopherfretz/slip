@@ -37,4 +37,78 @@ r_designator                         pre=True post=True proof_pre=True proof_pos
 r_alignof_in_bound                   pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
     r_alignof_in_bound.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
 r_empty_expansion_not_reached        pre=True post=True -> COMPILES
-20 cases, 0 not proved
+r_bound_selection_in_root            pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    r_bound_selection_in_root.cpp:12:19: error: static assertion failed due to requirement '!__is_same(int (Base::*)() const, int (Base::*)() const)': binds Base::operator int
+position-1-wrapper-1                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-1-wrapper-1.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+position-1-wrapper-2                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-1-wrapper-2.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+position-1-wrapper-3                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-1-wrapper-3.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+position-1-wrapper-4                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-1-wrapper-4.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+position-2-wrapper-1                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-2-wrapper-1.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+position-2-wrapper-2                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-2-wrapper-2.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+position-2-wrapper-3                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-2-wrapper-3.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+position-2-wrapper-4                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-2-wrapper-4.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+position-3-wrapper-1                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-3-wrapper-1.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+position-3-wrapper-2                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-3-wrapper-2.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+position-3-wrapper-3                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-3-wrapper-3.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+position-3-wrapper-4                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-3-wrapper-4.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+position-4-wrapper-1                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-4-wrapper-1.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+position-4-wrapper-2                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-4-wrapper-2.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+position-4-wrapper-3                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-4-wrapper-3.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+position-4-wrapper-4                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-4-wrapper-4.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+position-5-wrapper-1                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-5-wrapper-1.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X::Z<int>, Base::X::Z<int>)': binds Base::X::Z
+position-5-wrapper-2                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-5-wrapper-2.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X::Z<int>, Base::X::Z<int>)': binds Base::X::Z
+position-5-wrapper-3                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-5-wrapper-3.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X::Z<int>, Base::X::Z<int>)': binds Base::X::Z
+position-5-wrapper-4                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-5-wrapper-4.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X::Z<int>, Base::X::Z<int>)': binds Base::X::Z
+position-6-wrapper-1                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-6-wrapper-1.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X::Z<int>, Base::X::Z<int>)': binds Base::X::Z
+position-6-wrapper-2                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-6-wrapper-2.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X::Z<int>, Base::X::Z<int>)': binds Base::X::Z
+position-6-wrapper-3                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-6-wrapper-3.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X::Z<int>, Base::X::Z<int>)': binds Base::X::Z
+position-6-wrapper-4                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-6-wrapper-4.cpp:21:17: error: static assertion failed due to requirement '!__is_same(Base::X::Z<int>, Base::X::Z<int>)': binds Base::X::Z
+position-7-wrapper-1                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-7-wrapper-1.cpp:21:17: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
+position-7-wrapper-2                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-7-wrapper-2.cpp:21:17: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
+position-7-wrapper-3                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-7-wrapper-3.cpp:21:17: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
+position-7-wrapper-4                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-7-wrapper-4.cpp:21:17: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
+position-8-wrapper-1                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-8-wrapper-1.cpp:21:17: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
+position-8-wrapper-2                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-8-wrapper-2.cpp:21:17: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
+position-8-wrapper-3                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-8-wrapper-3.cpp:21:17: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
+position-8-wrapper-4                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-8-wrapper-4.cpp:21:17: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
+position-9-wrapper-1                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-9-wrapper-1.cpp:21:17: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
+position-9-wrapper-2                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-9-wrapper-2.cpp:21:17: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
+position-9-wrapper-3                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-9-wrapper-3.cpp:21:17: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
+position-9-wrapper-4                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    position-9-wrapper-4.cpp:21:17: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
+57 cases, 0 not proved

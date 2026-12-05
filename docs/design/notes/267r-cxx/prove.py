@@ -2,7 +2,7 @@
 # For each case: pre (no -DB) and post (-DB) compile; with -DPROOF the
 # static_assert passes on pre and fires on post ("MEANING CHANGED"), or,
 # for a "compiles" case, both just compile.
-import subprocess, os
+import subprocess, os, tempfile
 OUT = os.path.dirname(os.path.abspath(__file__))
 CLANG = "/usr/bin/clang++-19"
 HEAD = r'''struct B0 { using type = void; static constexpr int value = 0; };
@@ -87,7 +87,7 @@ for name, body in C.items():
     open(p, "w").write(HEAD + body)
     pre, _ = run(p); post, _ = run(p, "-DB")
     ppre, _ = run(p, "-DPROOF"); ppost, why = run(p, "-DPROOF", "-DB")
-    ok = pre and post and ppre and not ppost
+    ok = pre and post and ppre and not ppost and any("binds Base::" in line for line in why)
     bad += not ok
     lines.append(f"{name:36} pre={pre} post={post} proof_pre={ppre} proof_post_fires={not ppost} -> {'MEANING CHANGED' if ok else 'NOT PROVED'}")
     lines += [f"    {w}" for w in why]
@@ -98,6 +98,53 @@ for name, body in N.items():
     bad += not (pre and post)
     lines.append(f"{name:36} pre={pre} post={post} -> {'COMPILES' if pre and post else 'FAILS'}")
     lines += [f"    {w}" for w in e1 + e2]
-lines.append(f"{len(C) + len(N)} cases, {bad} not proved")
+fixed = "r_bound_selection_in_root"
+path = os.path.join(OUT, fixed + ".cpp")
+pre, _ = run(path)
+post, _ = run(path, "-DB")
+proof_pre, _ = run(path, "-DPROOF")
+proof_post, diagnostics = run(path, "-DPROOF", "-DB")
+ok = pre and post and proof_pre and not proof_post and any(
+    "binds Base::operator int" in line for line in diagnostics
+)
+bad += not ok
+lines.append(f"{fixed:36} pre={pre} post={post} proof_pre={proof_pre} proof_post_fires={not proof_post} -> {'MEANING CHANGED' if ok else 'NOT PROVED'}")
+lines.extend(f"    {line}" for line in diagnostics)
+with open(os.path.join(OUT, "positions-head.h")) as f:
+    position_head = f.read()
+with open(os.path.join(OUT, "positions.tsv")) as f:
+    positions = [line.strip().split("\t") for line in f]
+with open(os.path.join(OUT, "positions-wrappers.txt")) as f:
+    wrappers = [line.strip() for line in f]
+assert (len(positions), len(wrappers)) == (9, 4), "incomplete binding position cross"
+checks = {"X": CHK_X, "X::Z": CHK_Z, "k": CHK_K}
+with tempfile.TemporaryDirectory() as scratch:
+    for position, (_, member, ty) in enumerate(positions, 1):
+        for wrapper, form in enumerate(wrappers, 1):
+            slot = form.replace("{type}", ty)
+            label = f"position-{position}-wrapper-{wrapper}"
+            path = os.path.join(scratch, label + ".cpp")
+            with open(path, "w") as f:
+                f.write(position_head + f"""
+template<class T> struct P<T, {slot}> {{
+  static constexpr int v = 1;
+#ifdef PROOF
+  {checks[member]}
+#endif
+}};
+static_assert(P<n::S>::v == 1);
+""")
+            pre, _ = run(path)
+            post, _ = run(path, "-DB")
+            proof_pre, _ = run(path, "-DPROOF")
+            proof_post, diagnostics = run(path, "-DPROOF", "-DB")
+            ok = pre and post and proof_pre and not proof_post and any(
+                f"binds Base::{member}" in line for line in diagnostics
+            )
+            bad += not ok
+            lines.append(f"{label:36} pre={pre} post={post} proof_pre={proof_pre} proof_post_fires={not proof_post} -> {'MEANING CHANGED' if ok else 'NOT PROVED'}")
+            lines.extend(f"    {line.replace(path, label + '.cpp')}" for line in diagnostics)
+lines.append(f"{len(C) + len(N) + 1 + len(positions) * len(wrappers)} cases, {bad} not proved")
 open(os.path.join(OUT, "proofs.txt"), "w").write("\n".join(lines) + "\n")
 print("\n".join(lines))
+raise SystemExit(1 if bad else 0)

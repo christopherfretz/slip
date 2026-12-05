@@ -1728,9 +1728,10 @@ fn spec_adl_entries(wr: &WrittenRefs) -> HashSet<WrittenRefId> {
 /// [`spec_adl_entries`]). By Kiln §18.12.4 ("`r.how == Adl` implies `S` has
 /// `ADL`") the last source adds nothing to the second for an entry with a
 /// definition set; it is kept as the record Kiln gives, and pinned on hand-built
-/// rows. Keyed substitution rows (`SubstRef`, §18.14) are never recorded in a
-/// Slip parse: Slip does not turn `written_ref_keys` on and refuses
-/// `-fkiln-written-ref-keys` (`slip_kiln::check`).
+/// rows. Keyed substitution rows (`SubstRef`, §18.14) are recorded in a Slip
+/// parse since WP-267 turned the keys on; this test does not read them
+/// (`holds.rs` step 3 does). Kiln §18.14.8: keys on add no `specs()` row and
+/// remove none, so what this test reads is what it read with keys off.
 fn is_adl(
     wr: &WrittenRefs,
     id: WrittenRefId,

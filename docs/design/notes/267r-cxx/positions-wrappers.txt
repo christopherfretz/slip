@@ -1,0 +1,4 @@
+void_t<{type}>
+typename E<{type}>::type
+void_t<decltype(sizeof(E<{type}>) * 0)>
+typename E<void, {type}>::type

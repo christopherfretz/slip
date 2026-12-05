@@ -616,6 +616,14 @@ pub(crate) struct Walk<'a> {
     pub op_refs: u64,
     /// The counters of operand units (`operands::counters`).
     pub op_counts: crate::operands::Counts,
+    /// The counters of substitution units (`subst::counters`).
+    pub subst_counts: crate::subst::Counts,
+    /// The operand scan is walking a substitution root (§2.5).
+    pub in_root: bool,
+    /// While a substitution unit's root is walked (`subst::root`): the
+    /// declarations the names in its types' sugar bind, in walk order
+    /// (`operands::consume`, Layer S `Slot::Names`). `None` otherwise.
+    pub subst_names: Option<Vec<DeclId>>,
     /// The operand unit of the entity's unit `units::write` wrote last,
     /// taken by `run_kept`.
     pub pending_operands: Option<Hashed>,
@@ -957,6 +965,7 @@ impl std::fmt::Debug for Walk<'_> {
 }
 
 impl<'a> Walk<'a> {
+    #[allow(clippy::too_many_lines, reason = "form A initializes both root-walk states")]
     pub(crate) fn new(input: &Input<'a>, rules: &'a RuleTable) -> Walk<'a> {
         Walk {
             ast: input.ast,
@@ -1036,6 +1045,9 @@ impl<'a> Walk<'a> {
             reach: None,
             op_refs: 0,
             op_counts: crate::operands::Counts::default(),
+            subst_counts: crate::subst::Counts::default(),
+            in_root: false,
+            subst_names: None,
             pending_operands: None,
             part_operands: Vec::new(),
             content_operands: FastMap::default(),
@@ -2101,6 +2113,7 @@ fn run_decided<R>(
         });
     }
     crate::operands::counters(&w, &mut counters);
+    crate::subst::counters(&w, &mut counters);
     // Sorted by name (`spec/model.md` §8.1) whether or not `Relax` is on:
     // the operand counters come after the others.
     counters.sort_by(|a, b| a.name.cmp(&b.name));
@@ -2224,6 +2237,9 @@ fn write_queue(w: &mut Walk<'_>, written: &mut Vec<Written>, fed: &mut Vec<(usiz
     // and the queue drained again for the units their references demand.
     crate::operands::ensure_ledger(w);
     let mut order_names = false;
+    // The substitution units (`subst.rs`, WP-267): written once `<order>`'s
+    // names are, and the queue drained again for what their roots refer to.
+    let mut substitutions = false;
     loop {
         if i == w.queue.len() {
             if !local_defaults {
@@ -2236,6 +2252,13 @@ fn write_queue(w: &mut Walk<'_>, written: &mut Vec<Written>, fed: &mut Vec<(usiz
             if !order_names {
                 order_names = true;
                 crate::operands::order_names(w);
+                continue;
+            }
+            if !substitutions {
+                substitutions = true;
+                w.hold_begin();
+                crate::subst::write_all(w, written);
+                w.hold_end(true);
                 continue;
             }
             break;
