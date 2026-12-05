@@ -466,6 +466,7 @@ fn vector_size_in_root() {
 #[test]
 fn lambda_noexcept_in_root() {
     let [pre, wrong, control] = images(r1!("lambda_noexcept_in_root"), &proof_rename_rule());
+    assert_sections("lambda_noexcept_in_root", &pre.1, &wrong.1, &control.1, &[]);
     for (tag, (out, _)) in [("pre", &pre), ("wrong", &wrong), ("control", &control)] {
         let causes = substitution_causes(out);
         assert!(
@@ -479,10 +480,18 @@ fn lambda_noexcept_in_root() {
     assert_ne!(verdict.kind, VerdictKind::Verified, "{verdict:?}");
     let verdict = compare(&pre.0, &control.0);
     assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
-    assert!(
-        verdict.findings.iter().any(|(kind, unit)| {
-            *kind == FindingKind::DerivedIndeterminate && unit.starts_with(UNIT_NAME)
-        }),
+    assert_eq!(
+        verdict.findings,
+        [
+            (
+                FindingKind::DerivedIndeterminate,
+                "bindings in the match of PP<type-parameter-0-0, void> for <m::S, void>".to_owned(),
+            ),
+            (
+                FindingKind::DerivedIndeterminate,
+                "PP<type-parameter-0-0, void>::<operands>".to_owned(),
+            ),
+        ],
         "{verdict:?}"
     );
 }
