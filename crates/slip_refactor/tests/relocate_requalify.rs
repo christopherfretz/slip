@@ -5667,7 +5667,8 @@ fn rq_a_applied_declined_declarator_refuses_silent_shape() {
 /// `inline_view`, always a refusal, WP-249 FR1). The declarator refuses, pinning
 /// the declarations on its route (the moving `legacy::v1::a::f`; the holder
 /// `using a::f` and `g` stay), and `f` refuses `shadow_declined` with the
-/// declarator's pins and its own.
+/// declarator's pins and its own. Only units are pins (WP-300 fix 3): the namespace
+/// `legacy::v1::a` on the route was pinned before, and the fold keys no unit for it.
 #[test]
 fn rq_a_applied_inline_view_declarator_refuses() {
     let src = "namespace a { inline int f(int) { return 2; } }\nnamespace legacy { inline namespace v1 { namespace a { inline int f(int) { return 1; } } } }\nnamespace legacy { using a::f; inline int g() { return f(1); } }\nint main() { return legacy::g(); }\n";
@@ -5675,10 +5676,10 @@ fn rq_a_applied_inline_view_declarator_refuses() {
     let d = dump(&s);
     let decl = s.claim("a.cpp", "a::f");
     assert_eq!((decl.stance, decl.reason), (Stance::Refuse, Reason::InlineView), "{decl:?}\n{d}");
-    assert_eq!(decl.pins, ["legacy::a", "legacy::a::f(int)"], "{decl:?}\n{d}");
+    assert_eq!(decl.pins, ["legacy::a::f(int)"], "{decl:?}\n{d}");
     let f = s.claim("a.cpp", "f");
     assert_eq!((f.stance, f.reason), (Stance::Refuse, Reason::ShadowDeclined), "{f:?}\n{d}");
-    assert_eq!(f.pins, ["legacy::a", "legacy::a::f(int)"], "{f:?}\n{d}");
+    assert_eq!(f.pins, ["legacy::a::f(int)"], "{f:?}\n{d}");
 }
 
 /// The FU-1 `w5` source: a moving `using AL::f;` through the staying root alias
@@ -5953,8 +5954,11 @@ const R4_ALIAS: &str = "namespace other { inline namespace v1 { inline int f() {
 
 /// MF-1 repro B (review `zz249_r4_directive_abs_moves`): `g` stays and finds
 /// `legacy::p::v1::f` (staying, inline `v1`) through `using namespace ::legacy::p;`
-/// in an opening that moves. The keep bound the global `f` (exit 0 → 1). Now
-/// `refuse(inline_view)` pinning the directive's unit. Control: `::legacy::p::f`.
+/// in an opening that moves. The keep bound the global `f` (exit 0 → 1). Then
+/// `refuse(inline_view)`, pinning `legacy` and `legacy::p`: namespaces, which no
+/// cure can stay (the basis keeps the directive; it is no mover). WP-300 fix 3:
+/// only units are pins, so this refusal has none, and it is the named map error
+/// `route_pins_empty`, never a silent `pin none`. Control: `::legacy::p::f`.
 const R4_DIRECTIVE: &str = "namespace legacy { namespace p { inline namespace v1 { inline int f() { return 1; } } } }\ninline int f() { return 2; }\nnamespace legacy { using namespace ::legacy::p; }\nnamespace legacy { inline int g() { return f(); } }\nint main() { return legacy::g() - 1; }\n";
 
 #[test]
@@ -5976,7 +5980,12 @@ fn rq_r4_route_moves_refuses_inline_view() {
 
     let policy = "stay legacy::g\nstay legacy::p::v1::f\n";
     let s = one("rq-r4-dir", &[("a.cpp", R4_DIRECTIVE)], None, policy);
-    assert_refused_pins(&s, "a.cpp", "f", Reason::InlineView, &["legacy", "legacy::p"]);
+    let err = s.claims.as_ref().expect_err("route_pins_empty");
+    assert!(
+        err.starts_with("requalify: route_pins_empty: a `inline_view` refusal at ")
+            && err.ends_with(" finds only namespaces to pin"),
+        "{err}"
+    );
     let control = R4_DIRECTIVE.replace(
         "inline namespace v1 { inline int f() { return 1; } }",
         "inline int f() { return 1; }",

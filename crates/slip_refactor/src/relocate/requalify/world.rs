@@ -322,6 +322,35 @@ impl<'u> World<'u> {
         s
     }
 
+    /// The sides on which the image declares the namespace a namespace opening `d`
+    /// opens, as `(S, M)` (WP-300 with U1): π of the opening, and, under a root renamed
+    /// with wraps, every side a segment of the root takes inside the opening's text. A
+    /// nested opening placed `M` that holds a wrapped run is also opened on `S` by the
+    /// wrap's halves (`namespace <from> { namespace <chain> {`), which have no
+    /// declaration of their own. Read from the plan's segments and Kiln's extent of the
+    /// opening only; an extent Kiln does not give in the root's file answers both
+    /// sides (fail closed: a pick between them is then ambiguous). `Out`: neither.
+    pub fn opening_sides(&mut self, d: DeclId) -> (bool, bool) {
+        let side = self.side(d);
+        let own = (side == Side::S, side == Side::M);
+        let Some(segs) = self.root_of(d).filter(|&r| r != d).and_then(|r| self.wrapped.get(&r))
+        else {
+            return own;
+        };
+        if side == Side::Out {
+            return own;
+        }
+        let span =
+            self.ast.decl_extents.get(d).and_then(|ext| file_span_offsets(self.sm, ext.full));
+        let Some((_, lo, hi)) = span.filter(|&(f, _, _)| f == segs.file) else {
+            return (true, true);
+        };
+        segs.segments
+            .iter()
+            .filter(|s| s.lo < hi && lo < s.hi)
+            .fold(own, |(s, m), seg| (s || seg.side == Side::S, m || seg.side == Side::M))
+    }
+
     /// θ of found declaration `d` (design 253r3 §5.2, RQ-25): the side lookup
     /// finds its entity on. A namespace, a namespace alias, a using-directive or
     /// a using-shadow is never redeclared outside its namespace: its π. Any

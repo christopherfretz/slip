@@ -531,3 +531,117 @@ fn wrap_trailing_comment_and_block_comment() {
         "namespace acme {\nint m1() { return 1; } // one\n} namespace legacy {\nint s() { return 2; }\n} namespace acme {\n /* two */\nint m2() { return 3; }\n}\n",
     );
 }
+
+/// `verify`'s known conservative rejection of a kept second directive whose nominee
+/// the move splits (`relocate_render.rs` `namespace_reference_under_rule`, P1): it
+/// judges the directive against the rule, not by the uses it reaches. Pinned so the
+/// flip is seen.
+const KEPT_DIRECTIVE_NOT_VERIFIED: &str = r#"["finding added 1 <using_directive legacy (the part the rule moves)>", "finding removed 1 <using_directive legacy>", "observers mismatch=1", "verdict not_verified"]"#;
+
+/// The W1 shape of a world-split namespace: `legacy::sys` holds the stayer `s` and
+/// the mover `m2`, so the wrap splits its opening.
+const SPLIT_SYS: &str = "#pragma once\nnamespace legacy {\nint m() { return 1; }\nnamespace sys {\ninline int s() { return 2; }\ninline int m2() { return 3; }\n}\n}\n";
+
+/// The wrap image of [`SPLIT_SYS`] under `stay legacy::sys::s()`.
+const SPLIT_SYS_POST: &str = "#pragma once\nnamespace acme {\nint m() { return 1; }\nnamespace sys {\n}} namespace legacy { namespace sys {\ninline int s() { return 2; }\n}} namespace acme { namespace sys {\ninline int m2() { return 3; }\n}\n}\n";
+
+/// WP-300 fix 2 (`step_disagree`): `sys` in `b.inc` is found through two
+/// directives (`a.cpp`'s, paired by U1, and `b.inc`'s, kept), each reaching the
+/// one namespace `legacy::sys` (Kiln's route records, the found declarations
+/// canonical). The kept route leaves `S`, where the image declares no
+/// `legacy::sys`: that route is left out, and the step does not disagree. Before
+/// the fix: `refuse(route_unseen) b.inc:2:18 pin legacy::sys::m2(), legacy,
+/// legacy::sys` (the namespaces pinned too, fix 3). Clang accepts both images;
+/// verify rejects the image, conservatively (pinned).
+#[test]
+fn two_directives_one_namespace_absent_side() {
+    let t = "#pragma once\nnamespace legacy {\ninline int s() { return 2; }\n}\n";
+    let a = "#pragma once\n#include \"t.h\"\nnamespace legacy {\nint m() { return 1; }\nnamespace sys {\ninline int m2() { return 3; }\n}\n}\n";
+    let inc = "using namespace legacy;\nint g() { return sys::m2(); }\n";
+    let cpp = "#include \"a.h\"\nusing namespace legacy;\nint f() { return sys::m2(); }\n#include \"b.inc\"\nint main() { return f() + g() + m() + s() - 9; }\n";
+    let files = [("t.h", t), ("a.h", a), ("b.inc", inc), ("a.cpp", cpp)];
+    let c = run_checked(&case("w1-two-dir-absent", "stay legacy::s()\n", &files, None), &rule());
+    assert_eq!(c.rounds.len(), 1, "{:?}", c.refusals(0));
+    assert!(c.refusals(0).is_empty(), "{:?}", c.refusals(0));
+    assert_eq!(c.post_of("b.inc"), inc);
+    assert_eq!(
+        c.post_of("a.cpp"),
+        "#include \"a.h\"\nusing namespace legacy;\nusing namespace ::acme;\nint f() { return sys::m2(); }\n#include \"b.inc\"\nint main() { return f() + g() + ::acme::m() + s() - 9; }\n"
+    );
+    c.assert_clang_ok();
+    assert_eq!(c.verify, KEPT_DIRECTIVE_NOT_VERIFIED);
+}
+
+/// WP-300 fix 1 (the opening's sides): the same two directives over a wrapped
+/// `legacy::sys`. The world query reads the split opening on both sides, so both
+/// routes are dead at the directive and `sys` is respelled `::acme::sys`; before
+/// the fix the opening read `M` only and the step disagreed (`route_unseen`).
+#[test]
+fn w1_two_directives_split_opening() {
+    let inc = "using namespace legacy;\nint g() { return sys::m2(); }\n";
+    let cpp = "#include \"a.h\"\nusing namespace legacy;\nint f() { return sys::m2(); }\n#include \"b.inc\"\nint main() { return f() + g() + m() + sys::s() - 9; }\n";
+    let files = [("a.h", SPLIT_SYS), ("b.inc", inc), ("a.cpp", cpp)];
+    let c =
+        run_checked(&case("w1-two-dir-split", "stay legacy::sys::s()\n", &files, None), &rule());
+    assert_eq!(c.rounds.len(), 1, "{:?}", c.refusals(0));
+    assert!(c.refusals(0).is_empty(), "{:?}", c.refusals(0));
+    assert_eq!(c.post_of("a.h"), SPLIT_SYS_POST);
+    assert_eq!(
+        c.post_of("b.inc"),
+        "using namespace legacy;\nint g() { return ::acme::sys::m2(); }\n"
+    );
+    assert_eq!(
+        c.post_of("a.cpp"),
+        "#include \"a.h\"\nusing namespace legacy;\nusing namespace ::acme;\nint f() { return ::acme::sys::m2(); }\n#include \"b.inc\"\nint main() { return f() + g() + ::acme::m() + ::legacy::sys::s() - 9; }\n"
+    );
+    c.assert_clang_ok();
+    assert_eq!(c.verify, KEPT_DIRECTIVE_NOT_VERIFIED);
+}
+
+/// WP-300 fix 1, the one-directive ambiguity: before the fix the paired route read
+/// the split opening as `M` only, kept `sys::m2()` behind `using namespace legacy;
+/// using namespace ::acme;`, and Clang rejected the image ("reference to 'sys' is
+/// ambiguous"; verify `not_verified`). With the opening on both sides the route is
+/// dead at the directive and `sys` is respelled: Clang and verify accept the image.
+#[test]
+fn w1_one_directive_split_opening_respells() {
+    let cpp = "#include \"a.h\"\nusing namespace legacy;\nint f() { return sys::m2(); }\nint main() { return f() + m() + sys::s() - 6; }\n";
+    let files = [("a.h", SPLIT_SYS), ("a.cpp", cpp)];
+    let c =
+        run_checked(&case("w1-one-dir-split", "stay legacy::sys::s()\n", &files, None), &rule());
+    assert_eq!(c.rounds.len(), 1, "{:?}", c.refusals(0));
+    assert!(c.refusals(0).is_empty(), "{:?}", c.refusals(0));
+    assert_eq!(c.post_of("a.h"), SPLIT_SYS_POST);
+    assert_eq!(
+        c.post_of("a.cpp"),
+        "#include \"a.h\"\nusing namespace legacy;\nusing namespace ::acme;\nint f() { return ::acme::sys::m2(); }\nint main() { return f() + m() + ::legacy::sys::s() - 6; }\n"
+    );
+    c.assert_clang_ok();
+    assert_eq!(c.verify, "verified");
+}
+
+/// WP-300 fix 3 (`route_pins`): `relocate_requalify.rs`'s H1 (a `step_disagree`
+/// between the namespace `legacy::a` and its alias in the inline `v1`). Only units
+/// are pins: the namespaces on the routes are left out, so the alias and the
+/// functions are pinned and the cure converges. Before the fix the namespace
+/// `legacy` was pinned and round 2's policy failed (`stay legacy names no entity`);
+/// in the corpus, the fold's `unit_unknown`.
+#[test]
+fn route_pins_hold_units_only() {
+    let h1 = "namespace legacy { namespace a { inline int ga() { return 0; } } }\nnamespace legacy { namespace a { inline int gm() { return 1; } } inline namespace v1 { namespace a = ::legacy::a; } inline int h() { return a::gm(); } }\nint u() { return legacy::a::gm(); }\nint main() { return legacy::h() + u() + legacy::a::ga(); }\n";
+    let files = [("a.cpp", h1)];
+    let c = run_checked(&case("w1-route-pins", "stay legacy::a::ga\n", &files, None), &rule());
+    assert_eq!(
+        c.refusals(0),
+        [
+            "refuse(route_unseen) a.cpp:2:141 pin legacy::a::gm(), legacy::a, legacy::h()",
+            "refuse(route_unseen) a.cpp:3:18 pin legacy::a::gm(), legacy::a",
+            "refuse(route_unseen) a.cpp:4:41 pin legacy::a",
+        ]
+    );
+    assert_eq!(c.rounds.len(), 2);
+    assert!(c.refusals(1).is_empty(), "{:?}", c.refusals(1));
+    assert_eq!(c.post_of("a.cpp"), h1);
+    c.assert_clang_ok();
+    assert_eq!(c.verify, "verified");
+}

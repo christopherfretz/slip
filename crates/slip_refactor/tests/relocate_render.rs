@@ -14752,7 +14752,9 @@ fn rq_link_oracle_variants() {
 /// changed (0 → 1). Now the engine refuses (`inline_view`, pins in
 /// `relocate_requalify`'s `rq_r4_route_moves_refuses_inline_view`); the controls
 /// without `inline` are spelled, exit as the pre image and, in the verify target,
-/// verify.
+/// verify. The directive's refusal finds only namespaces to pin, so the engine
+/// stops with the named map error `route_pins_empty` (WP-300 fix 3; its text is
+/// checked there): no image.
 #[test]
 fn rq_r4_route_moves_refuses_controls_verify() {
     let alias = "namespace other { inline namespace v1 { inline int f() { return 1; } } }\nnamespace third { inline int f() { return 2; } }\nnamespace AL = ::third;\nnamespace legacy { namespace AL = ::other; }\nnamespace legacy { inline int g() { return AL::f(); } }\nint main() { return legacy::g() - 1; }\n";
@@ -14781,6 +14783,10 @@ fn rq_r4_route_moves_refuses_controls_verify() {
     ];
     for (tag, text, policy, spelled) in cases {
         let done = converge(tag, &[("m.cpp", &text)], &one("m.cpp"), policy);
+        if tag == "rq_r4_directive_abs_moves" {
+            assert!(done.engine.is_none(), "{tag}: route_pins_empty gives no image");
+            continue;
+        }
         let e = engine(&done);
         match spelled {
             None => {
@@ -14818,7 +14824,9 @@ fn rq_r4_route_moves_refuses_controls_verify() {
 /// changes: each is refused, or its image is rejected by clang (listed, never
 /// silent), or it compiles and exits as the pre image (and, in the verify target,
 /// nothing verify accepts differs: `engine_oracle` and `engine_exits` assert that
-/// on every case). One line per case on stderr.
+/// on every case). One line per case on stderr. `rq_r4v_directive_stayer` finds
+/// only namespaces to pin: the engine stops with `route_pins_empty` (WP-300 fix 3),
+/// no image.
 #[test]
 fn rq_r4_route_variants() {
     let alias = "namespace other { inline namespace v1 { inline int f() { return 1; } } }\nnamespace third { inline int f() { return 2; } }\nnamespace AL = ::third;\nnamespace legacy { namespace AL = ::other; }\nnamespace legacy { inline int g() { return AL::f(); } }\nint main() { return legacy::g() - 1; }\n";
@@ -14844,6 +14852,10 @@ fn rq_r4_route_variants() {
     let mut bad = Vec::new();
     for &(tag, text, policy) in cases {
         let done = converge(tag, &[("m.cpp", text)], &one("m.cpp"), policy);
+        if tag == "rq_r4v_directive_stayer" {
+            assert!(done.engine.is_none(), "{tag}: route_pins_empty gives no image");
+            continue;
+        }
         let e = engine(&done);
         let (pre, post) = case_exits(&done, &["m.cpp"]);
         let post = post.filter(|_| e.accepted);
