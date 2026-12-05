@@ -271,6 +271,9 @@ pub const GATE_ENV_PREFIXES: &[&str] = &["CARGO_", "RUSTUP_"];
 pub const GATE_BUILD_DEFAULTS: &[(&str, &str)] =
     &[("CARGO_PROFILE_DEV_DEBUG", "0"), ("CARGO_INCREMENTAL", "0")];
 
+/// An explicit empty flag value shadows Cargo's config-file flags.
+const GATE_FLAG_DEFAULTS: [&str; 2] = ["RUSTFLAGS", "RUSTDOCFLAGS"];
+
 /// Whether `name` is on the gate environment's allow-list.
 pub fn is_gate_env_var(name: &OsStr) -> bool {
     let Some(s) = name.to_str() else {
@@ -391,6 +394,9 @@ impl StepEnv {
         for (k, v) in GATE_BUILD_DEFAULTS {
             allowed.entry(OsString::from(k)).or_insert_with(|| OsString::from(v));
         }
+        for key in GATE_FLAG_DEFAULTS {
+            allowed.entry(OsString::from(key)).or_default();
+        }
         let gate_env: Vec<(OsString, OsString)> = allowed.into_iter().collect();
         let lookup_os = |name: &str| -> Option<OsString> {
             gate_env.iter().rev().find(|(k, _)| k == OsStr::new(name)).map(|(_, v)| v.clone())
@@ -437,10 +443,12 @@ impl StepEnv {
     }
 
     /// Constructs a clean environment with no ambient `SLIP_*`, `MAKEFLAGS`,
-    /// `CARGO_TARGET_*_RUNNER`, `CARGO_HOME`, or cgroup limits, carrying only
-    /// `path` (for locating `rustc` / runners) and `available_cores = 4`.
+    /// `CARGO_TARGET_*_RUNNER`, `CARGO_HOME`, or cgroup limits, carrying
+    /// `path` (for locating `rustc` / runners), the empty flag defaults and
+    /// `available_cores = 4`.
     pub fn isolated(path: Option<OsString>) -> Self {
-        let mut gate_env = Vec::new();
+        let mut gate_env: Vec<_> =
+            GATE_FLAG_DEFAULTS.into_iter().map(|key| (key.into(), OsString::new())).collect();
         if let Some(p) = path {
             gate_env.push((OsString::from("PATH"), p));
         }
@@ -1968,8 +1976,8 @@ fn run_cmd_capture(
 }
 
 /// Builds `slip` with the exact [`crate::transform::BUILD_SLIP_ARGS`] command
-/// `xtask transform` uses and returns the `slip` executable path Cargo reports
-/// via [`crate::transform::slip_from_cargo_messages`] (WP-256 / WP-257 MF-1).
+/// `xtask transform` uses, verifies its effective build profiles, and
+/// returns the executable path Cargo reports (WP-256 / WP-257 MF-1).
 fn build_slip_for_probe(cargo: &OsStr, root: &Path, env: &StepEnv) -> Result<PathBuf, String> {
     let args = crate::transform::BUILD_SLIP_ARGS;
     let desc = format!("{} {}", cargo.to_string_lossy(), args.join(" "));
@@ -1983,7 +1991,10 @@ fn build_slip_for_probe(cargo: &OsStr, root: &Path, env: &StepEnv) -> Result<Pat
     }
     let stream =
         String::from_utf8(stdout).map_err(|_| format!("`{desc}`: standard output is not UTF-8"))?;
-    crate::transform::slip_from_cargo_messages(&stream)
+    let parsed = test_runner::parse_cargo_messages(&stream)?;
+    let meta = query_metadata(cargo, root, env)?;
+    parsed.verify_gate_profiles(&meta)?;
+    crate::transform::slip_from_parsed_build(&parsed)
 }
 
 /// Builds `slip` with [`crate::transform::BUILD_SLIP_ARGS`] and spawns the
@@ -2131,6 +2142,12 @@ pub fn run(
     env: &StepEnv,
     out: &mut dyn Write,
 ) -> bool {
+    if let Some(message) = crate::ci_profile::refusal() {
+        let _ = writeln!(out, "error: {message}");
+        let _ = writeln!(out, "ci: FAILED (xtask-profile)");
+        let _ = out.flush();
+        return false;
+    }
     if let Some(msg) = bless_refusal(env.bless.as_deref()) {
         let _ = writeln!(out, "{msg}");
         let _ = writeln!(out, "ci: FAILED ({BLESS} is set)");
@@ -2304,7 +2321,8 @@ fn run_step(
     host_line: &str,
     out: &mut dyn Write,
 ) -> StepOutcome {
-    let clippy_tail = ["--all-targets", "--", "-D", "warnings"];
+    let clippy_tail =
+        ["--all-targets", "--message-format=json-render-diagnostics", "--", "-D", "warnings"];
     let kiln_packages: Vec<&str> = KILN_CRATES.iter().flat_map(|c| ["-p", c]).collect();
     match name {
         "preflight" => {
@@ -2330,18 +2348,15 @@ fn run_step(
         // Without `-p`, cargo uses the workspace's default members: the
         // crates that do not link Kiln. The `kiln` step runs the same clippy
         // over `KILN_CRATES` (including `slip_cli`).
-        "clippy" => StepOutcome::plain(cargo_ok(
-            cargo,
-            root,
-            &[&["clippy"][..], &clippy_tail].concat(),
-            env,
-            out,
-        )),
+        "clippy" => {
+            run_clippy_step(cargo, root, &[&["clippy"][..], &clippy_tail].concat(), env, out)
+        }
         "test" => run_test_step("test", shard, root, cargo, &[], env, out),
         // Sliced, the clippy runs in slice 1 only (spec/harness.md §2.1).
         "kiln" => {
             let clippy = [&["clippy"][..], &kiln_packages, &clippy_tail].concat();
-            if shard.is_none_or(|s| s.k == 1) && !cargo_ok(cargo, root, &clippy, env, out) {
+            if shard.is_none_or(|s| s.k == 1) && !run_clippy_step(cargo, root, &clippy, env, out).ok
+            {
                 return StepOutcome::failed();
             }
             run_test_step("kiln", shard, root, cargo, KILN_CRATES, env, out)
@@ -2403,6 +2418,24 @@ fn run_step(
 }
 
 /// Prints `error: <e>` and fails the step.
+fn run_clippy_step(
+    cargo: &OsStr,
+    root: &Path,
+    args: &[&str],
+    env: &StepEnv,
+    out: &mut dyn Write,
+) -> StepOutcome {
+    let Some(stream) = cargo_stdout(cargo, root, args, env, out) else {
+        return StepOutcome::failed();
+    };
+    let checked = test_runner::parse_cargo_check_messages(&stream)
+        .and_then(|build| build.verify_gate_profiles(&query_metadata(cargo, root, env)?));
+    match checked {
+        Ok(()) => StepOutcome::plain(true),
+        Err(error) => step_error(out, &error),
+    }
+}
+
 fn step_error(out: &mut dyn Write, e: &str) -> StepOutcome {
     let _ = writeln!(out, "error: {e}");
     let _ = out.flush();
@@ -2492,6 +2525,10 @@ fn run_test_step(
         Ok(m) => m,
         Err(e) => return step_error(out, &e),
     };
+
+    if let Err(error) = parsed.verify_gate_profiles(&meta) {
+        return step_error(out, &error);
+    }
 
     let target_dir = meta
         .target_directory

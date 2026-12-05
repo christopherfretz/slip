@@ -22,6 +22,7 @@ use slip_model::declared::Declared;
 use slip_model::formats::content_id;
 use slip_model::owned_lists::ExistingRecord;
 use slip_model::result::RunVerdict;
+use slip_model::text_escape::escape;
 use slip_model::{Digest, Observer, Phase, RunRecord, Shard, Status, json};
 use slip_verify::run::{Header, MapShard, Report};
 
@@ -322,12 +323,7 @@ fn print(
     err: &mut dyn Write,
 ) {
     let _ = out.write_all(report.to_text().as_bytes());
-    let (wall, peak) = commands::wall_and_peak(summary, selected);
-    let _ = writeln!(out, "wall {wall}");
-    if let Some((bytes, main)) = peak {
-        let _ = writeln!(out, "peak_rss {bytes} {}", escape(main));
-    }
-    let _ = writeln!(out, "run {}", escape(&args::os_bytes(summary.run_path.as_os_str())));
+    commands::print_run(summary, selected, out);
     if let Some(path) = path {
         let _ = writeln!(out, "report {}", escape(&args::os_bytes(path.as_os_str())));
     }
@@ -452,38 +448,11 @@ pub(crate) fn beside(path: &Path) -> PathBuf {
     }
 }
 
-/// A path for the text of §7.1: its characters, except that each byte
-/// that is not UTF-8, each byte below 0x20, 0x7f, the backslash and each
-/// byte of a C1 control (U+0080 to U+009F) is `\xNN`. The rule of
-/// `slip_verify::run`'s own lines, for the lines this command adds.
-pub(crate) fn escape(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::new();
-    for chunk in bytes.utf8_chunks() {
-        for c in chunk.valid().chars() {
-            let n = c as u32;
-            if n < 0x20 || n == 0x7f || c == '\\' || (0x80..=0x9f).contains(&n) {
-                let mut buf = [0u8; 4];
-                for b in c.encode_utf8(&mut buf).bytes() {
-                    let _ = write!(out, "\\x{b:02x}");
-                }
-            } else {
-                out.push(c);
-            }
-        }
-        for b in chunk.invalid() {
-            let _ = write!(out, "\\x{b:02x}");
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     //! `spec/verify.md` §7 "This run's shard", which the executable cannot
     //! reach (between the pool's return and the reading of the shards
-    //! nothing else writes to an exclusive store), and the escape of the
-    //! lines this command adds to the text (§7.1).
+    //! nothing else writes to an exclusive store).
 
     use super::*;
     use slip_model::formats::content_id;
@@ -625,15 +594,5 @@ mod tests {
         }
         drop(store);
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    // §7.1: the bytes the text escapes.
-    #[test]
-    fn s7_1_escape() {
-        assert_eq!(escape(b"/a/b c.cpp"), "/a/b c.cpp");
-        assert_eq!(escape(b"a\nverdict verified"), "a\\x0averdict verified");
-        assert_eq!(escape(b"a\\b"), "a\\x5cb");
-        assert_eq!(escape(b"\x7f\xff"), "\\x7f\\xff");
-        assert_eq!(escape("\u{85}é".as_bytes()), "\\xc2\\x85é");
     }
 }

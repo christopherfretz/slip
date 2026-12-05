@@ -18,6 +18,7 @@ use slip_model::Digest;
 use slip_model::designator;
 use slip_model::digests::GroupClass;
 use slip_model::keys::{Name, Parent, RuleTable};
+use slip_model::text_escape::escape;
 use slip_model::unit_ref;
 
 use crate::args::UnitsArgs;
@@ -25,7 +26,6 @@ use crate::commands::{self, contains};
 use crate::declare::{InProcess, Merged, unit_ids};
 use crate::image::Side;
 use crate::status;
-use crate::verify_cmd::escape;
 
 /// `slip units` (§8.9).
 pub fn main(args: &UnitsArgs, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
