@@ -1,14 +1,18 @@
 //! The compiler resolves process constructor calls. This lint protects its
 //! configuration and the test-tree boundaries described in spec/harness.md §3.2.
 
+use std::collections::{BTreeSet, VecDeque};
 use std::fs::File;
 use std::io::Read;
 use std::ops::Range;
 use std::path::Path;
+use std::process::Command;
 
-use super::rust_tokens::{Token, tokens};
+use super::rust_tokens::{Token, tokens_with_line_comments};
+use super::test_scratch::linked_test_modules;
 use super::{Violation, crates, manifest};
 use crate::repo::Repo;
+use slip_model::json::{self, Value};
 
 const LINT: &str = "oracle-spawn";
 const COMMAND: &str = "std::process::Command::new";
@@ -29,6 +33,10 @@ fn in_crate_tests(path: &str) -> bool {
     path.strip_prefix("crates/")
         .and_then(|rest| rest.split_once('/'))
         .is_some_and(|(_, inside)| inside.starts_with("tests/"))
+}
+
+fn in_test_tree(path: &str) -> bool {
+    in_crate_tests(path) || path.starts_with("tests/common/")
 }
 
 fn has_command_entry(text: &str) -> bool {
@@ -76,22 +84,98 @@ fn check_configs(repo: &Repo, out: &mut Vec<Violation>) {
     }
 }
 
-fn check_inheritance(repo: &Repo, out: &mut Vec<Violation>) {
-    for path in crates::workspace_manifests(repo) {
-        let inherits = repo.read(&path).is_some_and(|text| {
-            let (_, entries) = manifest::parse(&text);
-            entries.iter().any(|entry| {
-                entry.value == "true"
-                    && (entry.table == "lints" && entry.key == "workspace"
-                        || entry.table.is_empty() && entry.key == "lints.workspace")
-            })
-        });
-        if !inherits {
+// Parse all tracked manifests in one call. Cargo metadata does not report
+// these tables. tomllib reads dotted, quoted and inline TOML keys uniformly.
+const MANIFEST_LINTS: &str = r#"
+import json
+import sys
+try:
+    import tomllib
+except ModuleNotFoundError:
+    sys.exit("the process lint requires Python 3.11 or later with stdlib tomllib")
+
+records = []
+for filename in sys.argv[1:]:
+    try:
+        with open(filename, "rb") as source:
+            manifest = tomllib.load(source)
+    except (OSError, ValueError) as error:
+        sys.exit(f"{filename}: {error}")
+    lints = manifest.get("lints", {})
+    disabled = []
+    tables = [("lints.clippy", lints)]
+    if filename == "Cargo.toml":
+        tables.append(("workspace.lints.clippy", manifest.get("workspace", {}).get("lints", {})))
+    for table, values in tables:
+        for lint, setting in values.get("clippy", {}).items():
+            name = lint.replace("-", "_")
+            level = setting.get("level") if isinstance(setting, dict) else setting
+            if level == "allow" and (name in ("all", "style") or name.startswith("disallowed_method")):
+                disabled.append(f"{table}.{lint}")
+    records.append({"file": filename, "inherits": lints.get("workspace") is True, "disabled": disabled})
+print(json.dumps(records))
+"#;
+
+fn manifest_lints(repo: &Repo) -> Result<Vec<Value>, String> {
+    let files = repo.files().filter(|path| *path == "Cargo.toml" || path.ends_with("/Cargo.toml"));
+    let output = Command::new("python3")
+        .args(["-I", "-S", "-c", MANIFEST_LINTS])
+        .args(files)
+        .current_dir(repo.root())
+        .output()
+        .map_err(|e| format!("cannot start python3 with stdlib tomllib: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "python3 with stdlib tomllib could not parse the Cargo manifests: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    match json::parse(&output.stdout) {
+        Ok(Value::Array(records)) => Ok(records),
+        _ => Err("the Cargo manifest parser did not return its JSON records".to_owned()),
+    }
+}
+
+fn check_manifest_lints(repo: &Repo, out: &mut Vec<Violation>) {
+    if !repo.is_file("Cargo.toml") {
+        return;
+    }
+    let records = match manifest_lints(repo) {
+        Ok(records) => records,
+        Err(error) => {
+            out.push(Violation::new("Cargo.toml", None, LINT, error));
+            return;
+        }
+    };
+    let members = crates::workspace_manifests(repo);
+    for record in records {
+        let (Some(path), Some(inherits), Some(disabled)) = (
+            record.get("file").and_then(Value::as_str),
+            record.get("inherits").and_then(Value::as_bool),
+            record.get("disabled").and_then(Value::as_array),
+        ) else {
+            out.push(Violation::new(
+                "Cargo.toml",
+                None,
+                LINT,
+                "the Cargo manifest parser returned an incomplete record",
+            ));
+            return;
+        };
+        if !inherits && members.iter().any(|member| member == path) {
             out.push(Violation::new(
                 path,
                 None,
                 LINT,
                 "inherit workspace lints with `[lints] workspace = true`",
+            ));
+        }
+        for field in disabled.iter().filter_map(Value::as_str) {
+            out.push(Violation::new(
+                path,
+                None,
+                LINT,
+                format!("`{field}` lowers the process lint below warn"),
             ));
         }
     }
@@ -126,7 +210,9 @@ fn disables_process_rule(attribute: &[Token<'_>]) -> bool {
         let Some(end) = group_end(args, "(", ")") else { continue };
         let args = &args[..end];
         for (j, arg) in args.iter().enumerate() {
-            if matches!(arg.text, "warnings" | "disallowed_methods") {
+            if matches!(arg.text, "warnings" | "renamed_and_removed_lints")
+                || arg.text.starts_with("disallowed_method")
+            {
                 return true;
             }
             if at(&args[j..], &["clippy", "::"]) {
@@ -160,7 +246,7 @@ fn check_attributes(path: &str, toks: &[Token<'_>], out: &mut Vec<Violation>) {
                 LINT,
                 concat!(
                     "a test crate may not switch off the process rule ",
-                    "(disallowed_methods, clippy::all, clippy::style or warnings)"
+                    "(disallowed_method*, clippy::all, clippy::style, warnings or renamed_and_removed_lints)"
                 ),
             ));
         }
@@ -213,30 +299,39 @@ fn script_violation(path: &str) -> Violation {
 pub fn check(repo: &Repo) -> Vec<Violation> {
     let mut out = Vec::new();
     check_configs(repo, &mut out);
-    check_inheritance(repo, &mut out);
+    check_manifest_lints(repo, &mut out);
+    let mut pending = VecDeque::new();
     for path in repo.files() {
-        let crate_test = in_crate_tests(path);
-        if !(crate_test || path.starts_with("tests/common/")) || GENERATORS.contains(&path) {
+        if !in_test_tree(path) || GENERATORS.contains(&path) {
             continue;
         }
         match Path::new(path).extension().and_then(|e| e.to_str()) {
-            Some("rs") => {
-                let Some(text) = repo.read(path) else { continue };
-                let toks = tokens(&text);
-                if text.starts_with("#!") && !at(&toks, &["#", "!", "["]) {
-                    out.push(script_violation(path));
-                    continue;
-                }
-                if crate_test {
-                    check_attributes(path, &toks, &mut out);
-                }
-                if path != CONSTRUCTOR {
-                    check_premise(path, &toks, &mut out);
-                }
-            }
+            Some("rs") => pending.push_back(path.to_owned()),
             Some("sh" | "bash" | "zsh" | "pl") => out.push(script_violation(path)),
             _ if shebang(repo, path) => out.push(script_violation(path)),
             _ => {}
+        }
+    }
+
+    let mut scanned = BTreeSet::new();
+    while let Some(path) = pending.pop_front() {
+        if !repo.is_file(&path) || !scanned.insert(path.clone()) {
+            continue;
+        }
+        let Some(text) = repo.read(&path) else { continue };
+        let toks = tokens_with_line_comments(&text, &mut Vec::new());
+        if text.starts_with("#!") && !at(&toks, &["#", "!", "["]) {
+            out.push(script_violation(&path));
+            continue;
+        }
+        if !matches!(path.as_str(), CONSTRUCTOR | "tests/common/proc.rs") {
+            check_attributes(&path, &toks, &mut out);
+        }
+        if path != CONSTRUCTOR && in_test_tree(&path) {
+            check_premise(&path, &toks, &mut out);
+        }
+        if text.contains("mod") {
+            pending.extend(linked_test_modules(Path::new(&path), &toks));
         }
     }
     out

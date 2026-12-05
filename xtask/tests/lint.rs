@@ -876,8 +876,6 @@ const EXAMPLE: &str = "#![allow(warnings)]";
     f.write("xtask/tests/stand_in.sh", "#!/bin/sh\n");
     f.write("crates/a/Cargo.toml", "[package]\nname = \"a\"\n[lints]\nworkspace = false\n");
 
-    let attr_msg = "a test crate may not switch off the process rule (disallowed_methods, \
-                    clippy::all, clippy::style or warnings)";
     let script_msg =
         "a script in a test tree; a test starts processes itself, through tests/common/";
     let mut expected = vec![
@@ -887,9 +885,7 @@ const EXAMPLE: &str = "#![allow(warnings)]";
         "crates/a/clippy.toml: oracle-spawn: an extra Clippy configuration".to_owned(),
         "crates/a/tests/.clippy.toml: oracle-spawn: an extra Clippy configuration".to_owned(),
     ];
-    expected.extend(
-        (1..=7).map(|line| format!("crates/a/tests/attrs.rs:{line}: oracle-spawn: {attr_msg}")),
-    );
+    expected.extend((1..=7).map(|line| process_attribute("crates/a/tests/attrs.rs", line)));
     expected.extend(
         [
             "crates/a/tests/run-bash.bash",
@@ -920,6 +916,143 @@ const EXAMPLE: &str = "#![allow(warnings)]";
         f.write("clippy.toml", config);
         assert_eq!(lint(&f), expected[1..]);
     }
+}
+
+fn process_attribute(path: &str, line: usize) -> String {
+    format!(
+        "{path}:{line}: oracle-spawn: a test crate may not switch off the process rule \
+         (disallowed_method*, clippy::all, clippy::style, warnings or renamed_and_removed_lints)"
+    )
+}
+
+#[test]
+fn wp283_refuses_the_renamed_process_lint_and_rename_warning_suppression() {
+    let f = Fixture::new("wp283-renamed-lint");
+    let path = "crates/slip_kiln/tests/renamed.rs";
+    // Exact forms in review 283r2 SF-2a, with aliases and negative controls.
+    f.write(
+        path,
+        r#"#![allow(renamed_and_removed_lints)]
+#[allow(clippy::disallowed_method)]
+fn f() {}
+#[cfg_attr(test, expect(r#clippy::r#disallowed_methods, reason = "legacy spelling"))]
+fn g() {}
+#[expect(r#renamed_and_removed_lints, reason = "legacy spelling")]
+fn h() {}
+#[deny(clippy::disallowed_methods)]
+fn i() {}
+#[allow(clippy::pedantic, reason = "disallowed_method")]
+fn j() {}
+"#,
+    );
+    assert_eq!(lint(&f), [1, 2, 4, 6].map(|line| process_attribute(path, line)));
+}
+
+#[test]
+fn wp283_common_alias_and_linked_modules_hold_the_process_rule_on() {
+    let f = Fixture::new("wp283-common-alias");
+    // The SF-3 alias contributes no lexical Command::new token run.
+    let launch = "use std::process::Command as Launch;\n\
+                  #[allow(clippy::disallowed_methods)]\n\
+                  pub fn compiler(name: &str) -> Launch { Launch::new(name) }\n";
+    f.write("tests/common/launch.rs", launch);
+    f.write("tests/common/nested/proc.rs", launch);
+    f.write("tests/common/oracle.rs", launch);
+    f.write("tests/common/proc.rs", launch);
+    f.write("crates/a/support/unreferenced.rs", launch);
+    f.write("crates/a/tests/launch.rs", "#[path = \"../support/launch.rs\"] mod launch;\n");
+    f.write(
+        "crates/a/support/launch.rs",
+        "#[path = r\"nested/launch.rs\"] mod nested;\n#[expect(clippy::all)]\nfn f() {}\n",
+    );
+    f.write("crates/a/support/nested/launch.rs", launch);
+    assert_eq!(
+        lint(&f),
+        [
+            process_attribute("crates/a/support/launch.rs", 2),
+            process_attribute("crates/a/support/nested/launch.rs", 2),
+            process_attribute("tests/common/launch.rs", 2),
+            process_attribute("tests/common/nested/proc.rs", 2),
+        ]
+    );
+}
+
+#[test]
+fn wp283_workspace_and_crate_manifests_cannot_lower_process_lints() {
+    let f = Fixture::new("wp283-manifest-lints");
+    assert_eq!(lint(&f), none());
+    let root = std::fs::read_to_string(f.path("Cargo.toml")).unwrap();
+    f.write(
+        "Cargo.toml",
+        &format!(
+            r#"{root}
+[workspace.lints.clippy]
+disallowed_methods = "allow"
+style = {{ level = "allow", priority = -1 }}
+all = 'allow'
+pedantic = "allow"
+"#
+        ),
+    );
+    assert_eq!(
+        lint(&f),
+        [
+            "Cargo.toml: oracle-spawn: `workspace.lints.clippy.disallowed_methods` lowers the process lint below warn",
+            "Cargo.toml: oracle-spawn: `workspace.lints.clippy.style` lowers the process lint below warn",
+            "Cargo.toml: oracle-spawn: `workspace.lints.clippy.all` lowers the process lint below warn",
+        ]
+    );
+    f.write("Cargo.toml", &root);
+    let member = "crates/slip_model/Cargo.toml";
+    f.write(
+        member,
+        r#"
+lints.clippy."disallowed\u005fmethods" = { "level" = "allow", priority = 3 }
+lints.clippy."disallowed-method" = "allow"
+lints.clippy."style" = "allow"
+lints.clippy.all = "allow"
+[package]
+name = "slip_model"
+"#,
+    );
+    assert_eq!(
+        lint(&f),
+        [
+            format!(
+                "{member}: oracle-spawn: inherit workspace lints with `[lints] workspace = true`"
+            ),
+            format!(
+                "{member}: oracle-spawn: `lints.clippy.disallowed_methods` lowers the process lint below warn"
+            ),
+            format!(
+                "{member}: oracle-spawn: `lints.clippy.disallowed-method` lowers the process lint below warn"
+            ),
+            format!(
+                "{member}: oracle-spawn: `lints.clippy.style` lowers the process lint below warn"
+            ),
+            format!(
+                "{member}: oracle-spawn: `lints.clippy.all` lowers the process lint below warn"
+            ),
+        ]
+    );
+
+    // Cargo accepts both the inline inheritance table and the dotted form.
+    f.write(member, "lints = { workspace = true }\n[package]\nname = \"slip_model\"\n");
+    f.write("xtask/Cargo.toml", "lints.workspace = true\n[package]\nname = \"xtask\"\n");
+    f.write(
+        "Cargo.toml",
+        &format!(
+            r#"{root}
+[workspace.lints.clippy]
+"disallowed_methods" = {{ level = "warn", priority = 2 }}
+style = 'deny'
+all = "forbid"
+pedantic = "allow"
+# disallowed_methods = "allow"
+"#
+        ),
+    );
+    assert_eq!(lint(&f), none());
 }
 
 #[test]
