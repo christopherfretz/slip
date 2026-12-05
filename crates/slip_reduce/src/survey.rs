@@ -683,9 +683,11 @@ pub struct StaySetSection {
     pub s5_list: Option<Vec<String>>,
     pub s6_count: u64,
     pub s7_count: u64,
+    pub physical_friend_count: u64,
     pub s1g_list: Vec<String>,
     pub s2_list: Vec<String>,
     pub s7_list: Vec<String>,
+    pub physical_friend_list: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -968,11 +970,13 @@ pub fn build_report(
     let mut s3_count = 0u64;
     let mut s6_count = 0u64;
     let mut s7_count = 0u64;
+    let mut physical_friend_count = 0u64;
     let mut gen_list: BTreeSet<String> = BTreeSet::new();
     let mut s2_list: BTreeSet<String> = BTreeSet::new();
     let mut s4_set: BTreeSet<String> = BTreeSet::new();
     let mut s5_set: BTreeSet<String> = BTreeSet::new();
     let mut s7_list: BTreeSet<String> = BTreeSet::new();
+    let mut physical_friend_list = BTreeSet::new();
 
     for (key, reasons) in &snap.stay_set {
         let nm = name_of(key);
@@ -999,6 +1003,10 @@ pub fn build_report(
                     s7_count += 1;
                     s7_list.insert(nm.clone());
                 }
+                StayReason::PhysicalFriend => {
+                    physical_friend_count += 1;
+                    physical_friend_list.insert(nm.clone());
+                }
             }
         }
     }
@@ -1015,9 +1023,11 @@ pub fn build_report(
         s5_list: (!s5_set.is_empty()).then(|| s5_set.into_iter().collect()),
         s6_count,
         s7_count,
+        physical_friend_count,
         s1g_list: gen_list,
         s2_list: s2_list.into_iter().collect(),
         s7_list: s7_list.into_iter().collect(),
+        physical_friend_list: physical_friend_list.into_iter().collect(),
     };
 
     // --- Section 3: declared, never defined ---
@@ -1559,6 +1569,12 @@ impl SurveyReport {
                 let _ = writeln!(s, "  {e}");
             }
         }
+        if self.stay_set.physical_friend_count > 0 {
+            let _ = writeln!(s, "PhysicalFriend: {}", self.stay_set.physical_friend_count);
+            for name in &self.stay_set.physical_friend_list {
+                let _ = writeln!(s, "  {name}");
+            }
+        }
         if !self.policy_bindings.is_empty() {
             let _ = writeln!(s, "policy bindings:");
             for b in &self.policy_bindings {
@@ -1838,7 +1854,7 @@ impl SurveyReport {
             ("owned_only_via_readonly".to_owned(), str_arr(&self.closure.owned_only_via_readonly)),
         ]);
 
-        let stay_val = Value::Object(vec![
+        let mut stay_fields = vec![
             ("s1_dependency".to_owned(), ju64(self.stay_set.s1_count)),
             ("s1g_generated".to_owned(), ju64(self.stay_set.s1g_count)),
             ("s2_declared_only".to_owned(), ju64(self.stay_set.s2_count)),
@@ -1876,7 +1892,14 @@ impl SurveyReport {
                 },
             ),
             ("s7_list".to_owned(), str_arr(&self.stay_set.s7_list)),
-        ]);
+        ];
+        if self.stay_set.physical_friend_count > 0 {
+            stay_fields.extend([
+                ("physical_friend".to_owned(), ju64(self.stay_set.physical_friend_count)),
+                ("physical_friend_list".to_owned(), str_arr(&self.stay_set.physical_friend_list)),
+            ]);
+        }
+        let stay_val = Value::Object(stay_fields);
 
         let dnd_val = Value::Object(vec![
             (

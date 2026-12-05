@@ -458,7 +458,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
     let sites = Sites::new(unit, ownership);
     let mut ns_cache = NsCache::new(rule);
     let mut file_cache = FileCache::new(ownership, subject_path);
-    let ties = friend_ties(unit, keys, &mut ns_cache, &mut file_cache);
+    let ties = friend_ties(unit, keys, &mut ns_cache, &mut file_cache)?;
 
     let old_ident = rule.from.last().ok_or("migrate rule `from` is empty")?.as_slice();
     let new_tail = if rule.from.len() == 1 {
@@ -1469,7 +1469,7 @@ pub fn rebuilt_root_unit_sets<L: BasisPartLoader>(
     let mut file_cache = FileCache::new(ownership, subject_path);
     let input = slip_digest::Input { ast, sm, subject_path, inclusions: unit.inclusions() };
     let mut keys = Keys::new(&input);
-    let ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache);
+    let ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
     let ro = ReadOnlyFiles::new(Some(ownership), sm, subject_path);
     let mut owned_keys = Keys::with_read_only(&input, ReadOnly::files(&ro));
     let mut bindings = super::ownership::Bindings::new(unit.pp_record());

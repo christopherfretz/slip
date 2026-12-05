@@ -125,6 +125,91 @@ fn hook_sees_a_mismatch() {
     );
 }
 
+/// Keeping the friend definition on the other side of the move changes
+/// the result of the access check, even though both images compile.
+#[test]
+fn wp304_split_friend_changes_instantiated_access() {
+    const PRE: &str = "namespace legacy {
+        class C { static constexpr int x = 7; template<class T> friend bool f(); };
+        template<class T> bool f() { return requires { T::x; }; }
+}
+        int main() { return legacy::f<legacy::C>() ? 0 : 1; }
+";
+    const SPLIT: &str = "namespace acme {
+        class C { static constexpr int x = 7; template<class T> friend bool f(); };
+}
+        namespace legacy { template<class T> bool f() { return requires { T::x; }; } }
+        int main() { return legacy::f<acme::C>() ? 0 : 1; }
+";
+    let together = PRE.replace("legacy", "acme");
+    let obs = &[("a.cpp", &[][..])];
+    let split = tree("wp304-friend-split", PRE, SPLIT);
+    let good = tree("wp304-friend-together", PRE, &together);
+    for (root, side, expected) in
+        [(split.path(), "pre", 0), (good.path(), "post", 0), (split.path(), "post", 1)]
+    {
+        let exit =
+            cases::clang_image_exit(&root.join(side), &root.join(format!("objs-{side}")), obs);
+        assert_eq!(exit, Some(expected), "{root:?} {side}");
+    }
+
+    let control = verify(
+        &good,
+        obs,
+        "relocate legacy => :: acme
+",
+    );
+    assert!(matches!(control, Outcome::Verified), "{control:?}");
+
+    let (pre, post) = (split.join("pre"), split.join("post"));
+    let img = image(&pre, &post, &["legacy::f"]);
+    let rejection = rejected(verify_cli::verify_image(&split.join("work"), &img));
+    assert_eq!(
+        rejection.lines,
+        sig(&[
+            "finding derived_changed 1 legacy::f<legacy::C>()",
+            "finding derived_changed 1 legacy::f<legacy::C>()::<definition>",
+            "finding indeterminate 1 template <class> bool legacy::f()",
+            "observers mismatch=1",
+            "stale 0 a.cpp moved b25b3fce3bf7ea07 acme::f",
+            "verdict not_verified",
+        ])
+        .lines,
+        "{rejection:?}"
+    );
+}
+
+/// The edge-drop migration emitted this qualified friend definition from a
+/// previously well-formed definition. Keep the observer's parsing refusal exact.
+#[test]
+fn wp304_checks_the_edge_drop_image_with_a_qualified_friend_definition() {
+    let pre = "namespace legacy { int f(); }\n\
+               namespace legacy {\n\
+               class C {\n\
+                 static constexpr int x = 7;\n\
+                 friend int f() { return C::x; }\n\
+               };\n\
+               }\n\
+               namespace legacy { struct Other {}; }\n\
+               int main() { return legacy::f() == 7 ? 0 : 1; }\n";
+    let post = pre
+        .replace("namespace legacy {\nclass C", "namespace acme {\nclass C")
+        .replace("friend int f()", "friend int ::legacy::f()")
+        .replace("namespace legacy { struct Other", "namespace acme { struct Other");
+    let root = tree("wp304-qualified-definition", pre, &post);
+    let obs = &[("a.cpp", &[][..])];
+    let exit = cases::clang_image_exit(&root.join("pre"), &root.join("objs-pre"), obs);
+    assert_eq!(exit, Some(0));
+    let (ok, diag) = cases::clang_main_syntax(&root.join("post"), "a.cpp");
+    assert!(!ok && diag.contains("friend function definition cannot be qualified"), "{diag}");
+    let rejection = rejected(verify(&root, obs, ""));
+    assert_eq!(
+        rejection.lines,
+        sig(&["observers not_parsed=1", "verdict not_verified"]).lines,
+        "{rejection:?}"
+    );
+}
+
 /// The signature of [`POST_WRONG`].
 const WRONG: &str = "verdict not_verified | observers mismatch=1 | finding changed 1 legacy::f()";
 
