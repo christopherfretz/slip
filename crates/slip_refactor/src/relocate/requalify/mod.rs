@@ -10,6 +10,7 @@ pub mod claims;
 pub mod propose;
 pub mod rows;
 mod spell;
+mod udir;
 pub mod world;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -137,9 +138,8 @@ pub fn survey<L: BasisPartLoader>(
     let mut file_cache = FileCache::new(ownership, subject_path);
     let h_violations = world.h_violations(unit, keys, basis, &mut file_cache)?;
     let mut ns_cache = NsCache::new(rule);
-    let classifier = Classifier::new(unit, rule);
-    let RowsOut { rows, names, hold_gap_udir } =
-        classifier.rows(&mut world, &mut file_cache, &mut ns_cache).map_err(rows_error)?;
+    let (classifier, RowsOut { rows, names, hold_gap_udir, .. }, _, udir_counters) =
+        udir::classify(unit, rule, basis, &mut world, &mut file_cache, &mut ns_cache)?;
     let token_less = unit.ast().written_refs.token_less_selections().count() as u64;
 
     let ast = unit.ast();
@@ -195,6 +195,9 @@ pub fn survey<L: BasisPartLoader>(
     c.insert("m4.rq.round.refused_tus".to_owned(), u64::from(refused));
     c.insert("m4.rq.round.refused_roots".to_owned(), refused_roots.len() as u64);
     c.insert("m4.rq.round.refused_nested".to_owned(), refused_nested.len() as u64);
+    for (name, n) in udir_counters {
+        c.insert(name.to_owned(), n);
+    }
     let counters = c.into_iter().map(|(name, value)| Counter { name, value }).collect();
     Ok(Survey {
         rows,

@@ -1,0 +1,5 @@
+WP-305 (U1): `keep` with every reached entity moved. `legacy::g(int)` moves; the image
+keeps `using namespace legacy;` (over an emptied `namespace legacy { }`), so `g(1)`
+finds `::g(long)`: `use()` returns 4, not 3. The decision is `retarget`
+(keep-all-moved-right).
+clang++-19 -std=c++20: pre and post both compile (a silent change).

@@ -1343,3 +1343,46 @@ fn reader_guards_kind_28_generated() {
     trailing.push(0);
     assert_eq!(GeneratedFact::from_bytes(&trailing).unwrap_err().kind, ErrorKind::Malformed);
 }
+
+/// WP-305 (U1): basis extension 21 round-trips, `at` finds an entry or `None`
+/// (`keep`), and the reader rejects each malformed shape.
+#[test]
+fn basis_ext_21_directive_decisions_round_trip_and_guards() {
+    use slip_model::migrate::{DirectiveAfter, DirectiveDecision, DirectiveDecisions};
+    let dec = DirectiveDecisions {
+        entries: vec![
+            DirectiveDecision { file_offset: 3, after: DirectiveAfter::Retarget, subjects: vec![] },
+            DirectiveDecision {
+                file_offset: 40,
+                after: DirectiveAfter::Pair,
+                subjects: vec![(d(1), "legacy::S".to_owned()), (d(2), "legacy::f()".to_owned())],
+            },
+        ],
+    };
+    dec.validate().unwrap();
+    let back = DirectiveDecisions::from_bytes(&dec.to_bytes()).unwrap();
+    assert_eq!(back, dec);
+    assert_eq!(back.at(40).map(|e| e.after), Some(DirectiveAfter::Pair));
+    assert!(back.at(4).is_none());
+
+    let bad = |entries: &[(u64, u64, &[u8])]| {
+        let mut enc = Encoder::new();
+        enc.count(entries.len());
+        for &(off, code, subj) in entries {
+            enc.uv(off).uv(code).count(subj.len());
+            for &k in subj {
+                enc.digest(&d(k)).str("x");
+            }
+        }
+        DirectiveDecisions::from_bytes(&enc.into_bytes()).unwrap_err().kind
+    };
+    // Empty; a Keep entry; an unlisted code; not ascending; a Pair with no subject;
+    // a Retarget with one; subjects not ascending.
+    assert_eq!(bad(&[]), ErrorKind::Malformed);
+    assert_eq!(bad(&[(1, 0, &[])]), ErrorKind::Malformed);
+    assert_eq!(bad(&[(1, 9, &[])]), ErrorKind::Malformed);
+    assert_eq!(bad(&[(5, 1, &[]), (5, 1, &[])]), ErrorKind::Malformed);
+    assert_eq!(bad(&[(1, 2, &[])]), ErrorKind::Malformed);
+    assert_eq!(bad(&[(1, 1, &[1])]), ErrorKind::Malformed);
+    assert_eq!(bad(&[(1, 2, &[2, 1])]), ErrorKind::Malformed);
+}

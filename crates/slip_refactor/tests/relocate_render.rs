@@ -13018,6 +13018,10 @@ mod du1;
 #[path = "wp245_du1/cases.rs"]
 mod wp245_du1;
 
+/// WP-305 (U1): the fold-level `using namespace` decision and its fallbacks.
+#[path = "wp305_u1/cases.rs"]
+mod wp305_u1;
+
 /// WP-254 fix round 2 (design 254r): the binding rule and the one derivation of `kept`.
 #[path = "wp254_own_g/cases.rs"]
 mod wp254_own_g;

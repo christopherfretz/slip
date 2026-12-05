@@ -75,8 +75,9 @@ pub const FACT_KIND_READING: u64 = 33;
 pub const BASIS_EXT_DESTINATION: u64 = 32;
 
 pub use crate::migrate_survey::{
-    AdlUseEntry, AdlUseHow, AdlUsesFact, AliasEntry, AliasesFact, DIRECTIVE_BEFORE_SAMPLE_MAX,
-    DestChainWrite, DestClosureEdge, DestDecl, DestDeclKind, DirectiveEntry, DirectiveScope,
+    AdlUseEntry, AdlUseHow, AdlUsesFact, AliasEntry, AliasesFact, BASIS_EXT_DIRECTIVES,
+    DIRECTIVE_BEFORE_SAMPLE_MAX, DestChainWrite, DestClosureEdge, DestDecl, DestDeclKind,
+    DirectiveAfter, DirectiveDecision, DirectiveDecisions, DirectiveEntry, DirectiveScope,
     DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectivesFact,
     FACT_KIND_ADL_USES, FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES,
     FACT_KIND_GENERATED, FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_READONLY_REFS,
