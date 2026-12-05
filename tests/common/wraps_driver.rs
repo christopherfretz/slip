@@ -383,7 +383,12 @@ fn observe_case(
     let defaults: Vec<_> = v
         .files
         .iter()
-        .filter(|(name, _)| name.ends_with(".cpp"))
+        .filter(|(name, _)| {
+            std::path::Path::new(name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("cpp"))
+                && !name.starts_with("dep/")
+        })
         .map(|(name, _)| (*name, &[][..]))
         .collect();
     let views = v.views.unwrap_or(&defaults);
