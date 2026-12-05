@@ -9,7 +9,16 @@ pub mod migrate_driver;
 pub mod work_root;
 
 #[allow(unused_imports, reason = "the test targets use a subset of the shared root adapters")]
-pub use work_root::{folding_checked, folding_root, folding_volume, work_root};
+pub use work_root::{
+    // test-scratch: never written: this unchanged provider name leaves its uses visible.
+    folding_checked,
+    // test-scratch: never written: this unchanged provider name leaves its uses visible.
+    folding_root,
+    // test-scratch: never written: this unchanged provider name leaves its uses visible.
+    folding_volume,
+    // test-scratch: never written: this unchanged provider name leaves its uses visible.
+    work_root,
+};
 
 pub mod verify_cli;
 pub mod verify_cli_part2;

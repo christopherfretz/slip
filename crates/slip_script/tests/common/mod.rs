@@ -8,6 +8,7 @@
 pub mod work_root;
 
 #[allow(unused_imports, reason = "the test targets use a subset of the shared root adapters")]
+// test-scratch: never written: this unchanged provider name leaves its uses visible.
 pub use work_root::work_root;
 
 use std::path::{Path, PathBuf};

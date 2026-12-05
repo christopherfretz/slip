@@ -1405,6 +1405,7 @@ fn unchanged_by_identity(name: &str, spelled: &str, link: bool) -> Option<Transf
 
 #[test]
 fn s8_2_unchanged_by_identity_case_spelling() {
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     if common::folding_volume("s8_2_unchanged_by_identity_case_spelling").is_none() {
         return;
     }
@@ -2021,6 +2022,7 @@ fn s8_4_the_scan_refuses_a_file_changed_since_the_map_phase() {
 /// gate's host when the folding root does not fold, and says when a test
 /// skips); the tree must be under the folding root.
 fn case_insensitive(t: &Tree, test: &str) -> bool {
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     let folds = common::folding_volume(test).is_some();
     assert!(!folds || t.path("src/H.h").exists(), "{test}: the tree does not fold");
     folds
@@ -2251,6 +2253,7 @@ fn s2_1_rename_relative_to_in_another_case() {
         "namespace m { struct A {}; int h(A) { return 1; } }\ntemplate <class T> int call(T t) { \
          return h(t); }\nint u() { return call(m::A()); }\n",
     );
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     if common::folding_volume("s2_1_rename_relative_to_in_another_case").is_none() {
         return;
     }

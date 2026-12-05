@@ -2448,6 +2448,7 @@ fn s2_1_readonly_in_another_case_is_read_only() {
     f.both("a.h", "#pragma once\nstruct S { int v; };\n");
     f.both("u0.cpp", "#include \"a.h\"\nint f0() { return S{1}.v; }\n");
     f.db(&["u0.cpp"]);
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     if common::folding_volume("s2_1_readonly_in_another_case_is_read_only").is_none() {
         return;
     }
@@ -2469,6 +2470,7 @@ fn s2_1_readonly_in_another_case_is_read_only() {
 #[test]
 fn s5_1_roots_in_another_case() {
     let f = two_units_in(Fixture::folding_scratch("roots-case"));
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     if common::folding_volume("s5_1_roots_in_another_case").is_none() {
         return;
     }
@@ -2494,6 +2496,7 @@ fn s11_5_work_root() {
 #[test]
 fn s5_1_report_names_the_roots_as_on_disk() {
     let f = two_units_in(Fixture::folding_scratch("roots-case-report"));
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     if common::folding_volume("s5_1_report_names_the_roots_as_on_disk").is_none() {
         return;
     }
@@ -2516,6 +2519,7 @@ fn s5_1_report_names_the_roots_as_on_disk() {
 #[test]
 fn s5_1_a_job_whose_roots_are_in_another_case_is_refused() {
     let f = two_units_in(Fixture::folding_scratch("job-roots-case"));
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     if common::folding_volume("s5_1_a_job_whose_roots_are_in_another_case_is_refused").is_none() {
         return;
     }
@@ -2591,6 +2595,7 @@ fn s2_1_declared_files_spelled_on_disk() {
         assert_eq!(published(), before, "nothing published");
     }
 
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     if common::folding_volume("s2_1_declared_files_spelled_on_disk").is_none() {
         return;
     }

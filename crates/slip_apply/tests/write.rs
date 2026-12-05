@@ -2330,6 +2330,7 @@ fn s2_1_a_missing_path_is_left_to_the_checks_after() {
 /// write is `StaleFile`. Either way nothing is written.
 #[test]
 fn s2_1_disk_another_case() {
+    // test-scratch: one case owner: only this fixture creates a unique child of the checked root.
     let (base, folds) = common::folding_checked("s2_1_disk_another_case");
     let r = disk::root_in(&base, "case");
     std::fs::create_dir_all(r.join("tree/vendor")).unwrap();
@@ -2379,6 +2380,7 @@ fn s2_1_disk_another_case() {
 /// exist". Never `Ok`, and nothing written.
 #[test]
 fn s2_1_disk_readonly_entry_in_another_case() {
+    // test-scratch: one case owner: only this fixture creates a unique child of the checked root.
     let (base, probed) = common::folding_checked("s2_1_disk_readonly_entry_in_another_case");
     let r = disk::root_in(&base, "entry");
     std::fs::create_dir_all(r.join("tree/vendor")).unwrap();
@@ -2479,6 +2481,7 @@ fn s2_1_disk_entry_through_a_link() {
 /// On a volume that does not fold, the path finds nothing: `StaleFile`.
 #[test]
 fn s2_1_disk_another_normalisation() {
+    // test-scratch: one case owner: only this fixture creates a unique child of the checked root.
     let (base, probed) = common::folding_checked("s2_1_disk_another_normalisation");
     let r = disk::root_in(&base, "nfd");
     let (nfc, nfd) = ("tree/caf\u{e9}.h", "tree/cafe\u{301}.h");

@@ -1021,6 +1021,7 @@ fn s5_1_two_entries_of_one_file_fail_the_job() {
 #[test]
 fn s5_1_two_entries_of_one_file_in_two_cases_fail_the_job() {
     let Some(base) =
+        // test-scratch: one case owner: only this fixture creates a unique child of the checked root.
         common::folding_volume("s5_1_two_entries_of_one_file_in_two_cases_fail_the_job")
     else {
         return;
@@ -1354,6 +1355,7 @@ fn s8_1_the_map_job_refuses_an_entry_that_does_not_exist() {
 #[test]
 fn s8_1_the_map_job_refuses_an_entry_not_spelled_on_disk() {
     let Some(base) =
+        // test-scratch: one case owner: only this fixture creates a unique child of the checked root.
         common::folding_volume("s8_1_the_map_job_refuses_an_entry_not_spelled_on_disk")
     else {
         return;
@@ -1377,6 +1379,7 @@ fn s8_1_the_map_job_refuses_an_entry_not_spelled_on_disk() {
 /// as on disk verify.
 #[test]
 fn s5_1_the_verify_job_checks_the_declared_files() {
+    // test-scratch: one case owner: only this fixture creates a unique child of the checked root.
     let (folding, folds) = common::folding_checked("s5_1_the_verify_job_checks_the_declared_files");
     // test-scratch: one case owner: this test compares work and folding volumes.
     for (root, folds) in [(common::work_root(), false), (folding, folds)] {

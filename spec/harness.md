@@ -1023,14 +1023,18 @@ in both places.
   and `src/` test items, including an external module declared with
   `#[cfg(test)]`. It reports each source of a potentially shared scratch
   path, regardless of the expression that uses it. The sources are
-  `env!("CARGO_TARGET_TMPDIR")`, `std::env::temp_dir`, references and
-  imports of `process::id`, and renamed and glob imports of those standard
-  modules. It reports a path ending in `work_root::VAR` or a
+  `env!("CARGO_TARGET_TMPDIR")`, `std::env::temp_dir`, and references
+  and imports of `process::id`. A renamed, glob, or public import
+  is reported when the imported path or glob base ends in
+  `process`, `env`, `work_root`, or `folding_root`, regardless of
+  its prefix. The source rule also reports a path ending in
+  `work_root::VAR` or a
   `"SLIP_TEST_ROOT"` literal except when the literal is the key of
   `.env(…)` or `.env_remove(…)`.
-  It reports calls and renamed imports of `work_root`, `work_root_or`
-  and `folding_root`. A non-call reference to one of those functions
-  is allowed as the direct argument to `Scratch::from_root` or
+  It reports calls and renamed imports of `work_root`,
+  `work_root_or`, `folding_root`, `folding_volume` and
+  `folding_checked`. A non-call root-provider reference is
+  allowed as the direct argument to `Scratch::from_root` or
   `Scratch::from_cargo_root`. A direct Cargo fallback passed to
   `work_root_or` counts as part of that one call.
   The shared `Scratch` and `work_root` implementations own the underlying
@@ -1041,13 +1045,20 @@ in both places.
   scratch for 24 hours. Hard-coded absolute paths in test code are left
   to review.
 
+  The import and call checks use the spelled tokens. Review uses of an
+  alias that no longer carries a named source tail, macro fragments
+  that assemble a source path, and `concat!` keys. The checks also
+  leave a shadowing type named `Scratch` and a local method named
+  `env` or `env_remove` to review.
+
   A standalone `// test-scratch: <reason>: <explanation>` line comment
   on the preceding line covers one occurrence. The closed reasons are
   `atomic sequence` when the same function uses `fetch_add`,
   `one case owner` for a path exclusive to one test case,
   `never written` for a read-only use, `not a path` for a process ID
   used as data, and `tool allocates` for a directory given to a tool
-  that makes unique names or takes locks. A tool allocation comment
+  that makes unique names or takes locks. The test never writes a fixed
+  name in that directory. A tool allocation comment
   has the form `// test-scratch: tool allocates: <tool>: <explanation>`.
 
 ## 4. Work packages

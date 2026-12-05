@@ -1534,6 +1534,7 @@ fn s2_1_the_volume_of_the_tests() {
 /// Through `common::folding_volume`, which panics on the gate's host when
 /// the folding root does not fold; `fx` must be under it.
 fn skip_unless_case_insensitive(fx: &Fx, test: &str) -> bool {
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     let folds = common::folding_volume(test).is_some();
     assert!(!folds || fx.case_insensitive(), "{test}: {} does not fold", fx.root.display());
     !folds
@@ -2242,6 +2243,7 @@ fn forged_entry_refused_by_apply(fx: &Fx, entry: &[u8]) -> Out {
 #[test]
 fn s2_1_a_forged_entry_in_another_case_is_refused_by_apply() {
     let Some(base) =
+        // test-scratch: one case owner: only this fixture creates a unique child of the checked root.
         common::folding_volume("s2_1_a_forged_entry_in_another_case_is_refused_by_apply")
     else {
         return;

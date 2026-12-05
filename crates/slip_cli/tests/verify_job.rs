@@ -1388,6 +1388,7 @@ fn f3_case_insensitive_spelling() {
     );
     write(&tree.post.join("inc/h.h"), "const int k = 2;\n");
     let upper = tree.base.join("S").join("inc");
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     if common::folding_volume("f3_case_insensitive_spelling").is_none() {
         return;
     }
@@ -4304,6 +4305,7 @@ fn f6_embed_resolved_through_another_embed_dir() {
 #[test]
 fn s2_1_still_there_and_as_recorded_on_folding_volume() {
     use slip_model::hash::content_digest;
+    // test-scratch: one case owner: only this fixture creates a unique child of the checked root.
     let Some(root) = common::folding_volume("s2_1_still_there_and_as_recorded_on_folding_volume")
     else {
         return;
@@ -4369,6 +4371,7 @@ fn s2_1_still_there_and_as_recorded_on_folding_volume() {
 fn s2_1_negatives_record_on_folding_volume() {
     use slip_cli::negatives::record;
     use slip_model::hash::content_digest;
+    // test-scratch: one case owner: only this fixture creates a unique child of the checked root.
     let Some(root) = common::folding_volume("s2_1_negatives_record_on_folding_volume") else {
         return;
     };
@@ -4399,6 +4402,7 @@ fn s2_1_negatives_walk_on_folding_volume() {
     use slip_cli::negatives::found_moved;
     use slip_model::hash::content_digest;
     use slip_model::{Found, FoundPlace};
+    // test-scratch: one case owner: only this fixture creates a unique child of the checked root.
     let Some(root) = common::folding_volume("s2_1_negatives_walk_on_folding_volume") else {
         return;
     };

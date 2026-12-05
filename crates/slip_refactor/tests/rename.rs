@@ -3880,6 +3880,7 @@ fn wp139_row_with_no_entity_is_no_evidence() {
 /// panics on the gate's host when the folding root does not fold and says
 /// when a test skips.
 fn volume_folds(test: &str) -> bool {
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     common::folding_volume(test).is_some()
 }
 
