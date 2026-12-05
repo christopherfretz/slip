@@ -59,7 +59,7 @@ fn s3_kiln_boundary_kiln_crates() {
         "crates/slip_model/Cargo.toml",
         "[package]\nname = \"slip_model\"\n\n[dependencies]\nkiln_ast.workspace = true\n\n\
          [target.'cfg(unix)'.dev-dependencies]\nlex = { path = \"../x\", package = \"kiln_lex\" }\n\
-         \n[build-dependencies.kiln_pp]\npath = \"../y\"\n",
+         \n[build-dependencies.kiln_pp]\npath = \"../y\"\n\n[lints]\nworkspace = true\n",
     );
     assert_eq!(
         lint(&f),
@@ -83,17 +83,17 @@ fn s3_kiln_boundary_dependents() {
     f.write(
         "crates/slip_refactor/Cargo.toml",
         "[package]\nname = \"slip_refactor\"\n\n[dependencies]\nslip_kiln.workspace = true\n\
-         slip_digest = { path = \"x\" }\n",
+         slip_digest = { path = \"x\" }\n\n[lints]\nworkspace = true\n",
     );
     // Direct.
     f.write(
         "crates/slip_cdb/Cargo.toml",
-        "[package]\nname = \"slip_cdb\"\n\n[dependencies]\nslip_kiln.workspace = true\n",
+        "[package]\nname = \"slip_cdb\"\n\n[dependencies]\nslip_kiln.workspace = true\n\n[lints]\nworkspace = true\n",
     );
     // Indirect, through slip_digest, as a dev-dependency.
     f.write(
         "xtask/Cargo.toml",
-        "[package]\nname = \"xtask\"\n\n[dev-dependencies]\nslip_digest = { path = \"x\" }\n",
+        "[package]\nname = \"xtask\"\n\n[dev-dependencies]\nslip_digest = { path = \"x\" }\n\n[lints]\nworkspace = true\n",
     );
     assert_eq!(
         lint(&f),
@@ -842,126 +842,121 @@ fn s3_retired_causes() {
     );
 }
 
-// §3 `oracle-spawn` (WP-283): no test crate spawns a compiler but through
-// `tests/common/oracle.rs`. The sites WP-278's review found (SF-2): a named
-// constant, a literal, a variable named for the compiler; and what the lint
-// does not read: the constructor itself, non-test sources, xtask's tests, a
-// `Command::new` of another program, a compiler named in an argument.
-const SPAWN_MSG: &str = "oracle-spawn: spawns a compiler with `Command::new`, or a process with \
-     it in a file that holds a compiler's path; build the process with `tests/common/oracle.rs` \
-     (`oracle::command`, `oracle::link`, `oracle::subject`, `oracle::non_compiler`), whose clang \
-     the gate identifies (spec/harness.md §2)";
+#[test]
+fn wp283_oracle_spawn_keeps_the_rule_on() {
+    let f = Fixture::new("oracle-spawn-guards");
+    assert_eq!(lint(&f), none());
+    let attrs = r##"#![allow(clippy::disallowed_methods)]
+#[expect(clippy::disallowed_methods, reason = "example")]
+#![allow(clippy::all)]
+#[allow(clippy::style)]
+#![allow(warnings)]
+#[cfg_attr(test, allow(clippy::disallowed_methods))]
+#[cfg_attr(test, expect(r#clippy::r#style, reason = "example"))]
+#[allow(dead_code)]
+#[allow(dead_code, reason = "clippy::all and warnings")]
+// #[allow(warnings)]
+const EXAMPLE: &str = "#![allow(warnings)]";
+"##;
+    f.write("crates/a/tests/attrs.rs", attrs);
+    f.write("crates/a/src/lib.rs", &format!("#![forbid(unsafe_code)]\n{attrs}"));
+    f.write("tests/common/proc.rs", attrs);
+    f.write("clippy.toml", "# disallowed-methods = [\"std::process::Command::new\"]\n");
+    f.remove("xtask/clippy.toml");
+    f.write("crates/a/clippy.toml", "");
+    f.write("crates/a/tests/.clippy.toml", "");
+    f.write("crates/a/tests/run.sh", "echo ok\n");
+    f.write("crates/a/tests/run-bash.bash", "");
+    f.write("crates/a/tests/run-zsh.zsh", "");
+    f.write("crates/a/tests/run-perl.pl", "");
+    f.write("tests/common/run", "#!/bin/sh\n");
+    f.write("crates/slip_digest/tests/gen/new.py", "#!/usr/bin/env python3\n");
+    f.write("crates/slip_digest/tests/gen/types.py", "#!/usr/bin/env python3\n");
+    f.write("crates/a/src/run.sh", "#!/bin/sh\n");
+    f.write("xtask/tests/stand_in.sh", "#!/bin/sh\n");
+    f.write("crates/a/Cargo.toml", "[package]\nname = \"a\"\n[lints]\nworkspace = false\n");
+
+    let attr_msg = "a test crate may not switch off the process rule (disallowed_methods, \
+                    clippy::all, clippy::style or warnings)";
+    let script_msg =
+        "a script in a test tree; a test starts processes itself, through tests/common/";
+    let mut expected = vec![
+        "clippy.toml: oracle-spawn: the entry for std::process::Command::new is missing".to_owned(),
+        "crates/a/Cargo.toml: oracle-spawn: inherit workspace lints with `[lints] workspace = true`"
+            .to_owned(),
+        "crates/a/clippy.toml: oracle-spawn: an extra Clippy configuration".to_owned(),
+        "crates/a/tests/.clippy.toml: oracle-spawn: an extra Clippy configuration".to_owned(),
+    ];
+    expected.extend(
+        (1..=7).map(|line| format!("crates/a/tests/attrs.rs:{line}: oracle-spawn: {attr_msg}")),
+    );
+    expected.extend(
+        [
+            "crates/a/tests/run-bash.bash",
+            "crates/a/tests/run-perl.pl",
+            "crates/a/tests/run-zsh.zsh",
+            "crates/a/tests/run.sh",
+            "crates/slip_digest/tests/gen/new.py",
+            "tests/common/run",
+        ]
+        .map(|path| format!("{path}: oracle-spawn: {script_msg}")),
+    );
+    expected
+        .push("xtask/clippy.toml: oracle-spawn: the harness configuration is missing".to_owned());
+    assert_eq!(lint(&f), expected);
+
+    // A path named inside a reason does not configure the Clippy rule.
+    f.write(
+        "clippy.toml",
+        r#"disallowed-methods = [{ path = "std::env::var", reason = 'example, path = "std::process::Command::new"' }]"#,
+    );
+    assert_eq!(lint(&f), expected);
+    // Either documented Clippy entry form can supply the path. Other entries
+    // and a comma in an inline reason do not change which path is configured.
+    for config in [
+        r#"disallowed-methods = [{ path = "std::env::var", reason = "a,b" }, "std::process::Command::new"]"#,
+        r#"disallowed-methods = ["std::env::var", { reason = "a,b", path = "std::process::Command::new" }]"#,
+    ] {
+        f.write("clippy.toml", config);
+        assert_eq!(lint(&f), expected[1..]);
+    }
+}
 
 #[test]
-fn s3_oracle_spawn() {
-    let f = Fixture::new("oracle-spawn");
-    let bad = "const CLANG: &str = \"clang++-19\";\n\
-               fn a(cc: &std::path::Path) {\n\
-               \x20   std::process::Command::new(CLANG).arg(\"--version\");\n\
-               \x20   let out = std::process::Command::new(\"clang++-19\").output();\n\
-               \x20   std::process::Command::new(&cc).status();\n\
-               \x20   std::process::Command::new(\"patch\").arg(\"clang++-19\");\n\
-               \x20   std::process::Command::new(SLIP).args([\"--cc\", \"clang++-19\"]);\n\
-               }\n";
-    f.write("crates/slip_cli/tests/g1.rs", bad);
-    f.write("crates/slip_refactor/tests/wp234_holds/cases.rs", bad);
-    f.write("tests/common/helper.rs", "fn h() { std::process::Command::new(\"gcc\"); }\n");
-    // Not read: the constructor, non-test code, xtask's tests.
-    f.write("tests/common/oracle.rs", bad);
-    f.write("crates/slip_cli/src/x.rs", bad);
-    f.write("xtask/tests/x.rs", bad);
+fn wp283_spawn_census_matches() {
+    let f = Fixture::new("spawn-census");
+    let source = "fn start() { std::process::Command /* same path */ :: new(\"tool\"); }\n";
+    f.write("crates/a/src/low.rs", source);
+    f.write("tests/common/high.rs", &format!("{source}{source}"));
+    f.write("xtask/src/unlisted.rs", source);
+    f.write(
+        "xtask/src/ignored_words.rs",
+        "// Command::new(\"tool\")\nconst NAME: &str = \"Command::new\";\n",
+    );
+    f.write("xtask/tests/stand_in.rs", source);
+    f.write(
+        "xtask/spawn-census.txt",
+        "# Process constructor census\n\
+         crates/a/src/low.rs 2 subject\n\
+         tests/common/high.rs 1 oracle\n\
+         xtask/src/gone.rs 1 build\n",
+    );
     assert_eq!(
         lint(&f),
         [
-            format!("crates/slip_cli/tests/g1.rs:3: {SPAWN_MSG}"),
-            format!("crates/slip_cli/tests/g1.rs:4: {SPAWN_MSG}"),
-            format!("crates/slip_cli/tests/g1.rs:5: {SPAWN_MSG}"),
-            format!("crates/slip_refactor/tests/wp234_holds/cases.rs:3: {SPAWN_MSG}"),
-            format!("crates/slip_refactor/tests/wp234_holds/cases.rs:4: {SPAWN_MSG}"),
-            format!("crates/slip_refactor/tests/wp234_holds/cases.rs:5: {SPAWN_MSG}"),
-            format!("tests/common/helper.rs:1: {SPAWN_MSG}"),
+            "crates/a/src/low.rs: spawn-census: 1 process constructor(s), the census says 2",
+            "tests/common/high.rs: spawn-census: 2 process constructor(s), the census says 1",
+            "xtask/src/gone.rs: spawn-census: 0 process constructor(s), the census says 1",
+            "xtask/src/unlisted.rs: spawn-census: 1 process constructor(s), the census says 0",
         ]
     );
-}
-
-/// The flagged lines of `path` in the lint's output.
-fn flagged(f: &Fixture, path: &str) -> Vec<usize> {
-    lint(f)
-        .iter()
-        .filter_map(|l| l.strip_prefix(&format!("{path}:")))
-        .filter_map(|l| l.split(':').next().and_then(|n| n.parse().ok()))
-        .collect()
-}
-
-/// WP-283 fix round 1, SF-3 (review probe `zz_review283_lint_evasions`):
-/// each line starts `clang++-19` without the constructor (no
-/// `--no-default-config`, the test's environment inherited) and every one
-/// is flagged: through a binding of `oracle::clangxx()`, a binding holding
-/// a compiler literal, `env` and `sh -c` launchers, a `use … Command as`
-/// alias, and `oracle::find`'s result (the review's six, lines 4-11), and,
-/// since the file finds a compiler, a path nothing proves is not one (line
-/// 12). The lint is a tripwire (§3.2).
-#[test]
-fn wp283_oracle_spawn_flags_the_review_evasions() {
-    let f = Fixture::new("wp283-evasions");
-    let src = "\
-use std::process::Command as Cmd;
-fn a(tmp: &std::path::Path) {
-    let bin = oracle::clangxx();
-    std::process::Command::new(&bin).arg(\"-fsyntax-only\");
-    let p = std::path::PathBuf::from(\"/usr/bin/clang++-19\");
-    std::process::Command::new(&p).arg(\"-fsyntax-only\");
-    std::process::Command::new(\"env\").arg(\"clang++-19\").arg(\"-fsyntax-only\");
-    std::process::Command::new(\"sh\").args([\"-c\", \"clang++-19 -fsyntax-only t.cpp\"]);
-    Cmd::new(\"clang++-19\").arg(\"-fsyntax-only\");
-    let found = oracle::find(&[\"clang++-19\"]).unwrap();
-    std::process::Command::new(found).arg(\"-fsyntax-only\");
-    std::process::Command::new(tmp.join(\"driver\")).arg(\"-fsyntax-only\");
-}
-";
-    f.write("crates/slip_cli/tests/zz.rs", src);
-    assert_eq!(flagged(&f, "crates/slip_cli/tests/zz.rs"), [4, 6, 7, 8, 9, 11, 12]);
-    // The neighbouring legitimate shapes pass: the constructors, and in a
-    // file holding a compiler's path only what cannot be one.
-    let ok = "\
-const SLIP: &str = env!(\"CARGO_BIN_EXE_slip\");
-fn b(dir: &std::path::Path) {
-    let cc = oracle::clangxx();
-    oracle::command(&cc).arg(\"-fsyntax-only\");
-    oracle::link(&cc).arg(\"t.cpp\");
-    oracle::subject(&dir.join(\"g++\")).arg(\"--version\");
-    oracle::non_compiler(dir.join(\"a.out\")).status();
-    std::process::Command::new(SLIP).arg(\"x\");
-    std::process::Command::new(\"patch\").arg(\"-p0\");
-    std::process::Command::new(std::env::current_exe().unwrap());
-}
-";
-    f.write("crates/slip_cli/tests/zz.rs", ok);
-    assert_eq!(flagged(&f, "crates/slip_cli/tests/zz.rs"), Vec::<usize>::new());
-}
-
-/// WP-283 fix round 1, SF-1: a test script that runs a compiler itself
-/// (here `clang++-19`, as `prove-clang.sh` did) is flagged; the same script
-/// running the path it is handed through `env -i … --no-default-config`
-/// passes. Scripts outside the test trees are not read.
-#[test]
-fn wp283_oracle_spawn_reads_test_scripts() {
-    let f = Fixture::new("wp283-scripts");
-    let bad = "#!/usr/bin/env bash\n# runs clang++-19\nclang++-19 -std=c++20 -fsyntax-only \"$@\" t.cpp\n";
-    let good = "#!/usr/bin/env bash\noracle() { env -i TMPDIR=\"$t\" \"$3\" --no-default-config \
-                -fno-crash-diagnostics \"$@\"; }\noracle -E -dM -x c++ t.cpp\n\
-                printf 'clang++-19 failed\\n' >&2\n";
-    f.write("crates/slip_digest/tests/k7/prove.sh", bad);
     f.write(
-        "crates/slip_digest/tests/gen/x.py",
-        "import subprocess\nsubprocess.run([gcc, 'a.c'])\n",
+        "xtask/spawn-census.txt",
+        "crates/a/src/low.rs 1 subject\n\
+         tests/common/high.rs 2 oracle\n\
+         xtask/src/unlisted.rs 1 gate # reason for a direct invocation\n",
     );
-    f.write("crates/slip_digest/tests/k7/ok.sh", good);
-    f.write("scripts/x.sh", bad);
-    assert_eq!(flagged(&f, "crates/slip_digest/tests/k7/prove.sh"), [3]);
-    assert_eq!(flagged(&f, "crates/slip_digest/tests/gen/x.py"), [2]);
-    assert_eq!(flagged(&f, "crates/slip_digest/tests/k7/ok.sh"), Vec::<usize>::new());
-    assert_eq!(flagged(&f, "scripts/x.sh"), Vec::<usize>::new());
+    assert_eq!(lint(&f), none());
 }
 
 /// WP-283 fix round 1, Q4(4): `oracle::user_config_premise` (no
@@ -969,12 +964,24 @@ fn wp283_oracle_spawn_reads_test_scripts() {
 #[test]
 fn wp283_oracle_spawn_holds_the_config_premise_to_its_test() {
     let f = Fixture::new("wp283-premise");
-    let src = "fn config_dirs_refused() {\n    oracle::user_config_premise(&c);\n}\n\
-               fn other() {\n    oracle::user_config_premise(&c);\n}\n";
-    f.write("crates/slip_cli/tests/g1.rs", src);
+    let src = "fn config_dirs_refused() {\n    oracle::oracle().user_config_premise();\n}\n\
+               fn other() {\n    oracle::oracle().user_config_premise();\n}\n";
     f.write("crates/slip_cli/tests/g2.rs", src);
-    assert_eq!(flagged(&f, "crates/slip_cli/tests/g1.rs"), [5]);
-    assert_eq!(flagged(&f, "crates/slip_cli/tests/g2.rs"), [2, 5]);
+    f.write(
+        "crates/slip_cli/tests/g1.rs",
+        &format!("{src}use crate::oracle::user_config_premise;\n"),
+    );
+    let message = "`Oracle::user_config_premise` reads configuration files; it is only for \
+                   `config_dirs_refused` in crates/slip_cli/tests/g1.rs";
+    assert_eq!(
+        lint(&f),
+        [
+            format!("crates/slip_cli/tests/g1.rs:5: oracle-spawn: {message}"),
+            format!("crates/slip_cli/tests/g1.rs:7: oracle-spawn: {message}"),
+            format!("crates/slip_cli/tests/g2.rs:2: oracle-spawn: {message}"),
+            format!("crates/slip_cli/tests/g2.rs:5: oracle-spawn: {message}"),
+        ]
+    );
 }
 
 fn scratch_lint(f: &Fixture) -> Vec<String> {

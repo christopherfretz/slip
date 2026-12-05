@@ -21,13 +21,6 @@ pub fn tokens(src: &str) -> Vec<Token<'_>> {
     lex(src, false, None)
 }
 
-/// [`tokens`], with each string literal (`"…"`, `b"…"`, `c"…"`, raw) kept as
-/// one token: its whole text, prefix and quotes included, on the line it
-/// starts on. Character literals are still left out.
-pub fn tokens_with_strings(src: &str) -> Vec<Token<'_>> {
-    lex(src, true, None)
-}
-
 /// Retain strings and report standalone line comments separately from code.
 pub fn tokens_with_line_comments<'a>(
     src: &'a str,
@@ -316,27 +309,6 @@ mod tests {
             ]
         );
         assert_eq!(texts("r # x"), ["r", "#", "x"]);
-    }
-
-    #[test]
-    fn keeps_strings_when_asked() {
-        let src = "x(\"a::b\\\" c\", b\"d\", r#\"e\"# 'f') // \"g\"\n\"h\"";
-        let got: Vec<(&str, usize)> =
-            tokens_with_strings(src).iter().map(|t| (t.text, t.line)).collect();
-        assert_eq!(
-            got,
-            [
-                ("x", 1),
-                ("(", 1),
-                ("\"a::b\\\" c\"", 1),
-                (",", 1),
-                ("b\"d\"", 1),
-                (",", 1),
-                ("r#\"e\"#", 1),
-                (")", 1),
-                ("\"h\"", 2)
-            ]
-        );
     }
 
     #[test]
