@@ -1,0 +1,31 @@
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-285/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 5.29s
+     Running tests/verify.rs (/build/slip-helper/target-review-285/debug/deps/verify-0cec31684ddb2b9c)
+
+running 2 tests
+test zz_review285::zz_review285_static_data_member_control_verifies ... ok
+test zz_review285::zz_review285_variants_must_not_verify ... FAILED
+
+failures:
+
+---- zz_review285::zz_review285_variants_must_not_verify stdout ----
+
+thread 'zz_review285::zz_review285_variants_must_not_verify' (737112) panicked at crates/slip_cli/tests/verify/zz_review285.rs:98:5:
+8 of 8:
+v1-nested-ct-member-ool: expected post-image diagnostic "'a' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix
+v2-var-template: expected post-image diagnostic "'v<int>' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus
+v3-macro-in-pragma: expected post-image diagnostic "'a' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix
+v4-plain-member-ool: expected post-image diagnostic "'a' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix
+v6-member-fn-template: expected post-image diagnostic "'a' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix
+v7-nested-ct-member-inclass: expected post-image diagnostic "'a' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix
+v8-ctmem-ool-ptt-this: expected post-image diagnostic "'pointer_with_type_tag' attribute is invalid for the implicit this argument", got verdict verified, states [1, 0, 0, 0, 0, 0, 0]
+v9-plain-member-ool-error: expected post-image diagnostic "'error' attribute does not appear on the first declaration", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: E
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    zz_review285::zz_review285_variants_must_not_verify
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 171 filtered out; finished in 1.31s
+
+error: test failed, to rerun pass `-p slip_cli --test verify`

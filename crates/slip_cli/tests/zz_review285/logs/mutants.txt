@@ -1,0 +1,68 @@
+== G1-drop-static-template-first (crates/slip_cli/tests/verify/wp285_shapes.rs)
+before b4bc8954d8b8e5b69460eb177810d057e1dccb1237f12dfe4592b80716cd2782
+mutated 62b894ab15d35f80f25b60fc7ab5783518a4f17b81705d89dc46b26bb6e6f3d9
+test wp268_neighbours::wp268_fr4_pins_match_the_evidence ... ok
+test wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence ... FAILED
+thread 'wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence' (641783) panicked at crates/slip_cli/tests/verify/wp285_shapes.rs:257:5:
+assertion `left == right` failed: the regenerated evidence is the full axis cross
+  left: ["att-call-ctmem-def-aa", "att-call-ctmem-def-al", "att-call-ctmem-def-xa", "att-call-ctmem-def-xl", "att-call-ctmem-first-aa", "att-call-ctmem-first-al", "att-call-ctmem-first-xa", "att-call-
+ right: ["att-call-ctmem-def-aa", "att-call-ctmem-def-al", "att-call-ctmem-def-xa", "att-call-ctmem-def-xl", "att-call-ctmem-first-aa", "att-call-ctmem-first-al", "att-call-ctmem-first-xa", "att-call-
+restored b4bc8954d8b8e5b69460eb177810d057e1dccb1237f12dfe4592b80716cd2782
+== G2-unpin-member-unavailable (docs/requests/evidence/wp285-attr-shapes.tsv)
+before f607485cab892ed9e9692e17d70de4978997c048a893c9098cbdaa94ffffce3e
+mutated 01ff1bd60ccd3948c3d1b70e149cb5ef9c0bb157591b57ce7704cab87cdbbddf
+test wp268_neighbours::wp268_fr4_pins_match_the_evidence ... ok
+test wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence ... FAILED
+thread 'wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence' (648670) panicked at crates/slip_cli/tests/verify/wp285_shapes.rs:278:17:
+unav-gnu-ctmem-def-aa needs an ignored owner
+restored f607485cab892ed9e9692e17d70de4978997c048a893c9098cbdaa94ffffce3e
+== G3-flip-union-control-kiln22 (docs/requests/evidence/wp285-attr-shapes.tsv)
+before f607485cab892ed9e9692e17d70de4978997c048a893c9098cbdaa94ffffce3e
+mutated fe6d6c68f64b04f1e13cfc4c80d3a04af42f8de40219ec65caee59a5d1cd8ed3
+test wp268_neighbours::wp268_fr4_pins_match_the_evidence ... ok
+test wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence ... FAILED
+thread 'wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence' (654503) panicked at crates/slip_cli/tests/verify/wp285_shapes.rs:309:9:
+assertion `left == right` failed: stale WP-285 records-fnv1a64
+  left: Some("221a8ddeccfa78a1")
+ right: Some("16926c463189d6ec")
+restored f607485cab892ed9e9692e17d70de4978997c048a893c9098cbdaa94ffffce3e
+== R1-narrow-legacy-reinit-pin (crates/slip_cli/tests/verify/wp268_neighbours.rs)
+before 52836bf0c96fc257a2b6cc7b6a582157854c759e088c154ec59282c4fba09c32
+mutated 775f6c417d411c5c2c2c618fce7408abd0c841f753754f71c064638ff3d58328
+test wp268_neighbours::wp268_fr4_pins_match_the_evidence ... FAILED
+test wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence ... FAILED
+thread 'wp268_neighbours::wp268_fr4_pins_match_the_evidence' (658566) panicked at crates/slip_cli/tests/verify/wp268_neighbours.rs:708:5:
+64 problems:
+reinit-cxxclang-enr-def-aa: wrong answer with no pin
+reinit-cxxclang-enr-def-al: wrong answer with no pin
+restored 52836bf0c96fc257a2b6cc7b6a582157854c759e088c154ec59282c4fba09c32
+== R2-flip-legacy-tsv-slip (docs/requests/evidence/wp268-fr4-neighbours.tsv)
+before 39902672b58459d23f6a782aa876e50dc8eef81d93061348083e17f8ca31883d
+mutated eb2563336b63d92568675c88269452330dbacd1101ff065b7b9cfb4c3a31ecb8
+test wp268_neighbours::wp268_fr4_pins_match_the_evidence ... FAILED
+test wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence ... ok
+thread 'wp268_neighbours::wp268_fr4_pins_match_the_evidence' (661985) panicked at crates/slip_cli/tests/verify/wp268_neighbours.rs:708:5:
+1 problems:
+unav-gnu-fn-first-xa: pinned by android_availability_neighbours but not a wrong answer
+restored 39902672b58459d23f6a782aa876e50dc8eef81d93061348083e17f8ca31883d
+== R3-generator-ctspec-use (crates/slip_cli/tests/verify/wp285_shapes.rs)
+before b4bc8954d8b8e5b69460eb177810d057e1dccb1237f12dfe4592b80716cd2782
+mutated fc2513ebb1f0947f5f4f5ce60d5f7e81cc8953ec132fd97fa81f73867e8c5a6b
+test wp268_neighbours::wp268_fr4_pins_match_the_evidence ... ok
+test wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence ... FAILED
+thread 'wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence' (666602) panicked at crates/slip_cli/tests/verify/wp285_shapes.rs:309:9:
+assertion `left == right` failed: stale WP-285 sources-fnv1a64
+  left: Some("579b5a599804d837")
+ right: Some("dbebc739cb2a61a7")
+restored b4bc8954d8b8e5b69460eb177810d057e1dccb1237f12dfe4592b80716cd2782
+== R4-drop-pragma-rule-place (crates/slip_cli/tests/verify/wp285_shapes.rs)
+before b4bc8954d8b8e5b69460eb177810d057e1dccb1237f12dfe4592b80716cd2782
+mutated ec8316588283ea823fc6929b997e5388a35f277b34bae806eddac83d332d048c
+test wp268_neighbours::wp268_fr4_pins_match_the_evidence ... ok
+test wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence ... FAILED
+thread 'wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence' (670648) panicked at crates/slip_cli/tests/verify/wp285_shapes.rs:258:5:
+assertion `left == right` failed: the regenerated evidence is the full axis cross
+  left: ["att-call-ctmem-def-aa", "att-call-ctmem-def-al", "att-call-ctmem-def-xa", "att-call-ctmem-def-xl", "att-call-ctmem-first-aa", "att-call-ctmem-first-al", "att-call-ctmem-first-xa", "att-call-
+ right: ["att-call-ctmem-def-aa", "att-call-ctmem-def-al", "att-call-ctmem-def-xa", "att-call-ctmem-def-xl", "att-call-ctmem-first-aa", "att-call-ctmem-first-al", "att-call-ctmem-first-xa", "att-call-
+restored b4bc8954d8b8e5b69460eb177810d057e1dccb1237f12dfe4592b80716cd2782
+done

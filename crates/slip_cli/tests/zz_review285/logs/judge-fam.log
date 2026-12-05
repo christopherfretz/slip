@@ -1,0 +1,356 @@
+[att-gnu-ctmem-def-aa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-cxxclang-ctmem-uncalled-aa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-fntmpl-def-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-gnu-ctsm-first-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-ctsm-first-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-ctmem-def-aa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-cxxclang-ctmem-uncalled-al] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-gnu-ctmem-def-al] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-fntmpl-def-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-gnu-ctsm-first-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-ctmem-def-al] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-ctsm-first-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-cxxclang-ctmem-uncalled-xa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-gnu-ctmem-def-xa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-fntmpl-def-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-ctmem-def-xa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-gnu-ctsm-first-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-ctsm-first-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-cxxclang-ctmem-uncalled-xl] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-gnu-ctmem-def-xl] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-fntmpl-def-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-ctmem-def-xl] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-gnu-ctsm-first-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-ctsm-first-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-cxxclang-ctsm-def-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-fntmpl-first-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-gnu-ctmem-first-aa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-ctmem-first-aa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-gnu-fntmpl-def-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-fn-def-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-cxxclang-ctsm-def-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-fntmpl-first-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-gnu-ctmem-first-al] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-gnu-fntmpl-def-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-fn-def-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-ctmem-first-al] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-cxxclang-ctsm-def-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-fntmpl-first-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-gnu-ctmem-first-xa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-gnu-fntmpl-def-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-fn-def-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-ctmem-first-xa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-cxxclang-ctsm-def-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-gnu-fntmpl-def-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-fntmpl-first-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-fn-def-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-gnu-ctmem-first-xl] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-ctmem-first-xl] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-cxxclang-ctsm-first-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-cxxclang-ctmem-def-aa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-gnu-fntmpl-first-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-fn-first-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-gnu-ctmem-redb-aa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-ctmem-redb-aa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-cxxclang-ctsm-first-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-fn-first-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-gnu-fntmpl-first-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-cxxclang-ctmem-def-al] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-gnu-ctmem-redb-al] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-ctmem-redb-al] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-cxxclang-ctsm-first-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-fn-first-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-gnu-fntmpl-first-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-cxxclang-ctmem-def-xa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-gnu-ctmem-redb-xa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-ctmem-redb-xa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-cxxclang-ctsm-first-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-fn-first-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-gnu-fntmpl-first-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-cxxclang-ctmem-def-xl] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-gnu-ctmem-redb-xl] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-ctmem-redb-xl] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-cxxclang-fntmpl-def-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-fn-reda-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctmem-def-aa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-cxxclang-ctmem-first-aa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-gnu-ctmem-uncalled-aa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-ctmem-uncalled-aa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-fn-reda-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-cxxclang-fntmpl-def-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctmem-def-al] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-cxxclang-ctmem-first-al] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-gnu-ctmem-uncalled-al] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-ctmem-uncalled-al] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-fn-reda-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-cxxclang-fntmpl-def-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctmem-def-xa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-cxxclang-ctmem-first-xa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-ctmem-uncalled-xa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-gnu-ctmem-uncalled-xa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-fn-reda-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-cxxclang-fntmpl-def-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctmem-def-xl] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-cxxclang-ctmem-first-xl] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-gnu-ctmem-uncalled-xl] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-ctmem-uncalled-xl] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-fn-redb-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-cxxclang-fntmpl-first-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctmem-first-aa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-gnu-ctsm-def-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-cxxclang-ctmem-redb-aa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-ctsm-def-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-fn-redb-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-cxxclang-fntmpl-first-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctmem-first-al] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-gnu-ctsm-def-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-ctsm-def-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-cxxclang-ctmem-redb-al] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-fn-redb-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-cxxclang-fntmpl-first-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctmem-first-xa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-cxxclang-ctmem-redb-xa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-gnu-ctsm-def-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-ctsm-def-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-call-fn-redb-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-cxxclang-fntmpl-first-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctmem-first-xl] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-cxxclang-ctmem-redb-xl] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-call-ctsm-def-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-gnu-ctsm-def-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctmem-redb-aa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-fn-first-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[obs-call-ctmem-redb-aa] clang=SR ('a' is unavailable: obsoleted in Android 29) kiln22=SS kiln19=SS
+[ptt-call-fn-first-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-ctmem-redb-aa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctmem-def-aa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-ctmem-redb-al] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-fn-first-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[obs-call-ctmem-redb-xa] clang=SR ('a' is unavailable: obsoleted in Android 29) kiln22=SS kiln19=SS
+[ptt-call-fn-first-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctmem-def-al] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-call-ctmem-redb-al] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-fn-first-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctmem-redb-xa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[obs-cxxclang-ctmem-redb-aa] clang=SR ('a' is unavailable: obsoleted in Android 29) kiln22=SS kiln19=SS
+[ptt-call-fn-first-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctmem-def-xa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-call-ctmem-redb-xa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-fn-first-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctmem-redb-xl] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[obs-cxxclang-ctmem-redb-xa] clang=SR ('a' is unavailable: obsoleted in Android 29) kiln22=SS kiln19=SS
+[ptt-call-fn-first-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctmem-def-xl] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-call-ctmem-redb-xl] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-ctmem-uncalled-aa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-fn-reda-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[obs-gnu-ctmem-redb-aa] clang=SR ('a' is unavailable: obsoleted in Android 29) kiln22=SS kiln19=SS
+[ptt-call-fn-reda-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctmem-first-aa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-call-ctmem-uncalled-aa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-fn-reda-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctmem-uncalled-al] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[obs-gnu-ctmem-redb-xa] clang=SR ('a' is unavailable: obsoleted in Android 29) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctmem-first-al] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-call-fn-reda-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-ctmem-uncalled-al] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-fn-reda-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctmem-uncalled-xa] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-call-fn-reda-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[obs-obj-ctmem-redb-aa] clang=SR ('a' is unavailable: obsoleted in Android 29) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctmem-first-xa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-call-ctmem-uncalled-xa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-ctmem-uncalled-xl] clang=SR ('argument_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-fn-reda-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-fn-reda-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctmem-first-xl] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[obs-obj-ctmem-redb-xa] clang=SR ('a' is unavailable: obsoleted in Android 29) kiln22=SS kiln19=SS
+[ptt-call-ctmem-uncalled-xl] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-fn-redb-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctsm-def-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-fn-redb-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-ctsm-def-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctmem-redb-aa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[obs-pmacro-ctmem-redb-aa] clang=SR ('a' is unavailable: obsoleted in Android 29) kiln22=SS kiln19=SS
+[att-obj-ctsm-def-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-fn-redb-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-ctsm-def-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-fn-redb-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[obs-pmacro-ctmem-redb-xa] clang=SR ('a' is unavailable: obsoleted in Android 29) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctmem-redb-al] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-fn-redb-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctsm-def-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-fn-redb-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-ctsm-def-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[obs-pragma-ctmem-redb-aa] clang=SR ('a' is unavailable: obsoleted in Android 29) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctmem-redb-xa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-fn-redb-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctsm-def-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-fn-redb-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-ctsm-def-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctmem-redb-xl] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[obs-pragma-ctmem-redb-xa] clang=SR ('a' is unavailable: obsoleted in Android 29) kiln22=SS kiln19=SS
+[att-obj-fntmpl-def-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctsm-first-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-fntmpl-def-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-ctsm-first-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctmem-uncalled-aa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-call-ctmem-def-aa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-fntmpl-def-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctsm-first-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-fntmpl-def-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctmem-uncalled-al] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-call-ctsm-first-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-ctmem-def-al] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-fntmpl-def-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctsm-first-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-fntmpl-def-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctmem-uncalled-xa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-call-ctsm-first-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-ctmem-def-xa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-fntmpl-def-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-ctsm-first-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-fntmpl-def-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctmem-uncalled-xl] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-call-ctsm-first-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-ctmem-def-xl] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-fntmpl-first-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-fn-def-aa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-fntmpl-first-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctsm-def-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-fn-def-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-ctmem-first-aa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-fntmpl-first-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-fn-def-al] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-fntmpl-first-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctsm-def-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-fn-def-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-ctmem-first-al] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-fn-def-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-fntmpl-first-xa] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-fntmpl-first-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-fn-def-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctsm-def-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-ctmem-first-xa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[att-obj-fn-def-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[att-obj-fntmpl-first-xl] clang=SR ('argument_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-fntmpl-first-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctsm-def-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-fn-def-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-call-ctmem-first-xl] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctsm-first-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-gnu-ctmem-redb-aa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-gnu-fntmpl-first-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-obj-ctsm-def-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-obj-fn-redb-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[sfut-pmacro-ctmem-redb-aa] clang=SR ('a' is unavailable: introduced in Android 31 android) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctsm-first-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-gnu-ctmem-redb-al] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-gnu-fntmpl-first-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-obj-ctsm-def-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-obj-fn-redb-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[sfut-pmacro-ctmem-redb-xa] clang=SR ('a' is unavailable: introduced in Android 31 android) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctsm-first-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-gnu-ctmem-redb-xa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-gnu-fntmpl-first-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-obj-fn-redb-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-obj-ctsm-def-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[sfut-pragma-ctmem-redb-aa] clang=SR ('a' is unavailable: introduced in Android 31 android) kiln22=SS kiln19=SS
+[ptt-cxxclang-ctsm-first-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-gnu-ctmem-redb-xl] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-gnu-fntmpl-first-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-obj-fn-redb-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-obj-ctsm-def-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[sfut-pragma-ctmem-redb-xa] clang=SR ('a' is unavailable: introduced in Android 31 android) kiln22=SS kiln19=SS
+[ptt-cxxclang-fntmpl-def-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-gnu-ctmem-uncalled-aa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-ctmem-def-aa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-fntmpl-def-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-obj-ctsm-first-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[unav-call-ctmem-redb-aa] clang=SR ('a' is unavailable: not available on Android) kiln22=SS kiln19=SS
+[ptt-cxxclang-fntmpl-def-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-gnu-ctmem-uncalled-al] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-ctmem-def-al] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-fntmpl-def-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-obj-ctsm-first-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[unav-call-ctmem-redb-xa] clang=SR ('a' is unavailable: not available on Android) kiln22=SS kiln19=SS
+[ptt-cxxclang-fntmpl-def-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-gnu-ctmem-uncalled-xa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-ctmem-def-xa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-ctsm-first-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[unav-cxxclang-ctmem-redb-aa] clang=SR ('a' is unavailable: not available on Android) kiln22=SS kiln19=SS
+[ptt-obj-fntmpl-def-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-fntmpl-def-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-gnu-ctmem-uncalled-xl] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-ctmem-def-xl] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-ctsm-first-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[unav-cxxclang-ctmem-redb-xa] clang=SR ('a' is unavailable: not available on Android) kiln22=SS kiln19=SS
+[ptt-obj-fntmpl-def-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-fntmpl-first-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-gnu-ctsm-def-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-obj-ctmem-first-aa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-fn-def-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[unav-gnu-ctmem-redb-aa] clang=SR ('a' is unavailable: not available on Android) kiln22=SS kiln19=SS
+[ptt-obj-fntmpl-first-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-fntmpl-first-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-gnu-ctsm-def-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-obj-ctmem-first-al] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-fn-def-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[unav-gnu-ctmem-redb-xa] clang=SR ('a' is unavailable: not available on Android) kiln22=SS kiln19=SS
+[ptt-obj-fntmpl-first-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-fntmpl-first-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-gnu-ctsm-def-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-obj-ctmem-first-xa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-fn-def-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-obj-fntmpl-first-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[unav-obj-ctmem-redb-aa] clang=SR ('a' is unavailable: not available on Android) kiln22=SS kiln19=SS
+[ptt-gnu-ctsm-def-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-cxxclang-fntmpl-first-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-obj-ctmem-first-xl] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-fn-def-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-obj-fntmpl-first-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[unav-obj-ctmem-redb-xa] clang=SR ('a' is unavailable: not available on Android) kiln22=SS kiln19=SS
+[ptt-gnu-ctsm-first-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-gnu-ctmem-def-aa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-ctmem-redb-aa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-fn-first-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[sfut-call-ctmem-redb-aa] clang=SR ('a' is unavailable: introduced in Android 31 android) kiln22=SS kiln19=SS
+[unav-pmacro-ctmem-redb-aa] clang=SR ('a' is unavailable: not available on Android) kiln22=SS kiln19=SS
+[ptt-gnu-ctsm-first-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-gnu-ctmem-def-al] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-ctmem-redb-al] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-fn-first-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[unav-pmacro-ctmem-redb-xa] clang=SR ('a' is unavailable: not available on Android) kiln22=SS kiln19=SS
+[sfut-call-ctmem-redb-xa] clang=SR ('a' is unavailable: introduced in Android 31 android) kiln22=SS kiln19=SS
+[ptt-gnu-ctsm-first-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-gnu-ctmem-def-xa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-ctmem-redb-xa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-fn-first-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[sfut-cxxclang-ctmem-redb-aa] clang=SR ('a' is unavailable: introduced in Android 31 android) kiln22=SS kiln19=SS
+[unav-pragma-ctmem-redb-aa] clang=SR ('a' is unavailable: not available on Android) kiln22=SS kiln19=SS
+[ptt-gnu-ctsm-first-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-gnu-ctmem-def-xl] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-ctmem-redb-xl] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-fn-first-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[sfut-cxxclang-ctmem-redb-xa] clang=SR ('a' is unavailable: introduced in Android 31 android) kiln22=SS kiln19=SS
+[unav-pragma-ctmem-redb-xa] clang=SR ('a' is unavailable: not available on Android) kiln22=SS kiln19=SS
+[ptt-gnu-fntmpl-def-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-gnu-ctmem-first-aa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-ctmem-uncalled-aa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-fn-reda-aa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[sfut-gnu-ctmem-redb-aa] clang=SR ('a' is unavailable: introduced in Android 31 android) kiln22=SS kiln19=SS
+[ptt-gnu-fntmpl-def-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-gnu-ctmem-first-al] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-fn-reda-al] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-obj-ctmem-uncalled-al] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[sfut-gnu-ctmem-redb-xa] clang=SR ('a' is unavailable: introduced in Android 31 android) kiln22=SS kiln19=SS
+[ptt-gnu-fntmpl-def-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-gnu-ctmem-first-xa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-fn-reda-xa] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-obj-ctmem-uncalled-xa] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[sfut-obj-ctmem-redb-aa] clang=SR ('a' is unavailable: introduced in Android 31 android) kiln22=SS kiln19=SS
+[ptt-gnu-fntmpl-def-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-gnu-ctmem-first-xl] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[ptt-obj-fn-reda-xl] clang=SR ('pointer_with_type_tag' attribute parameter 2 is out of bounds) kiln22=SS kiln19=SS
+[ptt-obj-ctmem-uncalled-xl] clang=SR ('pointer_with_type_tag' attribute is invalid for the implicit this argument) kiln22=SS kiln19=SS
+[sfut-obj-ctmem-redb-xa] clang=SR ('a' is unavailable: introduced in Android 31 android) kiln22=SS kiln19=SS

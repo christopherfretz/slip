@@ -1,0 +1,163 @@
+    Finished `test` profile [unoptimized] target(s) in 0.41s
+     Running tests/verify.rs (/build/slip-helper/target-review-285-main/debug/deps/verify-0cec31684ddb2b9c)
+
+running 156 tests
+test s11_5_work_root ... ok
+test s2_1_refused_rule_is_an_input_error ... ok
+test g6_link_in_subject_directory_in_post_end_to_end ... ok
+test s2_2_created_resolved_under_the_rules_and_files ... ok
+test s2_1_rule_naming_a_dependency_entity_matches_nothing ... ok
+test s2_1_readonly_in_another_case_is_read_only ... ok
+test s2_1_read_only_file_through_a_link_under_the_owned_root ... ok
+test g6_route_leaving_the_root_end_to_end ... ok
+test s2_2_exemption_through_the_whole_path ... ok
+test s2_3_declare_one_way_to_each_key ... ok
+test s5_1_a_job_whose_roots_are_in_another_case_is_refused ... ok
+test s4_4_names_note_for_a_respelled_template_parameter ... ok
+test s2_3_dependency_entity_through_a_link_each_way ... ok
+test s2_3_relocate_into_a_parent_of_the_post_image ... ok
+test s2_3_declare_errors ... ok
+test s7_1_strict_names_on_the_command_line ... ok
+test s7_failed_by_the_memory_cap ... ok
+test s7_identity_verified_one_parse_each ... ok
+test s7_changed_callee_mismatch_localised ... ok
+test s7_never_parsed_is_incomplete ... ok
+test s2_1_declared_files_spelled_on_disk ... ok
+test s7_not_parsed ... ok
+test s8_7_empty_selection_is_incomplete ... ok
+test s2_relocation_through_the_whole_path ... ok
+test s5_1_report_names_the_roots_as_on_disk ... ok
+test s7_unverifiable_without_a_map_shard ... ok
+test s5_1_roots_in_another_case ... ok
+test s8_7_findings_and_locate ... ok
+test s8_7_a_round_run_again ... ok
+test s8_8_declare_output ... ok
+test s8_7_report_replaced_whole ... ok
+test s8_9_units_flags_and_warning ... ok
+test s8_8_declare_owned_entry_that_covers_nothing ... ok
+test s8_7_input_errors ... ok
+test s8_8_declare_files ... ok
+test s8_8_declare_warning_for_an_image_that_does_not_parse ... ok
+test s8_9_units ... ok
+test s9_2_unused_rule_declared ... ok
+test wp140_empty_opening_moved_is_a_declared_removal ... ok
+test s9_3_relocation_declared_and_verified ... ok
+test s9_2_rename_declared_with_a_stale_observer ... ok
+test wp140_redirected_references_declared ... ok
+test wp143_c7_through_g_and_d1_beside_d2 ... ok
+test wp143_f3_opening_note_and_part_note_in_report ... ok
+test wp140_a_view_unit_is_named_by_its_key_and_its_namespace ... ok
+test wp144_declare_existing_threaded_into_post_mapped ... ok
+test wp173_old_kiln_pin_plan_and_map_run_are_refused ... ok
+test wp144_declare_existing_and_verify_end_to_end ... ok
+test wp251_host_independent_aarch64_using_namespace_std_verifies ... ok
+test wp231_unused_alias_template_headers ... ok
+test s8_8_declare_input_errors ... ok
+test wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence ... ok
+test wp231_used_alias_template_good_and_wrong ... ok
+test wp251_host_independent_x86_64_using_namespace_std_verifies ... ok
+test wp231_type_traits_repro_verifies ... ok
+test wp251_nested_std_namespaces_verify ... ok
+test wp251_implicit_std_extended_by_written_std_still_splits ... ok
+test wp251_implicit_std_nested_and_alias_variants ... ok
+test wp251_namespace_alias_to_std_verifies ... ok
+test wp251_implicit_std_other_triggers_still_split ... ok
+test wp251_using_namespace_non_std_dependency_verifies ... ok
+test wp251_tu_scope_using_namespace_std_verifies ... ok
+test wp251_using_declaration_std_abs_verifies ... ok
+test wp251_using_namespace_global_std_verifies ... ok
+test wp251_nested_relocation_rule_variants ... ok
+test wp261_abi_tag_on_moved_first_opening ... ok
+test wp261_deprecated_both_parts_kept ... ok
+test wp261_extern_c_kept ... ok
+test wp261_inline_kept ... ok
+test wp261_hidden_opening_kept_on_move ... ok
+test wp251_using_namespace_std_inside_moved_namespace_verifies ... ok
+test wp261_k3_ignored_namespace_attributes_verify ... ok
+test wp261_n2_q02a_aarch64_new_then_owned_only_std_verifies ... ok
+test wp251_va_list_and_new_before_owned_std_verify ... ok
+test wp261_libstdcxx_relocate_std_initializer_list ... ok
+test wp261_n2_q01w_cross_tu_wrong_post_rejected ... ok
+test wp261_pragma_visibility_kept ... ok
+test wp261_r5_readonly_opening_visibility ... ok
+test wp261_r5_type_visibility_readonly_opening ... ok
+test wp268_attributes::android_availability_subjects ... ignored, Kiln WP-4306
+test wp268_attributes::android_future_extern_function_is_weak ... ignored, Kiln WP-4306, requires Slip classification of AVAILABILITY
+test wp268_attributes::android_future_extern_variable_is_weak ... ignored, Kiln WP-4306, requires Slip classification of AVAILABILITY
+test wp261_r6_both_openings_visibility ... ok
+test wp268_attributes::android_future_weak_import_by_pragma_and_redeclaration ... ignored, Kiln WP-4306, requires Slip classification of AVAILABILITY
+test wp268_attributes::attribute_subjects_by_position_and_spelling ... ignored, Kiln WP-4307
+test wp268_attributes::bare_availability_requires_a_platform ... ignored, Kiln WP-4415
+test wp268_attributes::compat_level_subjects ... ignored, design 257r limit 5 / WP-284 (compat level; Slip will run Kiln at the compile command compiler's level)
+test wp268_attributes::error_on_a_redeclaration_after_the_call ... ignored, Kiln WP-4308
+test wp268_attributes::gnu_error_on_called_function_changes_the_digest ... ignored, Kiln WP-4308 (KR23), requires Slip classification of ERROR
+test wp261_type_visibility_kept_on_move ... ok
+test wp268_attributes::remaining_attribute_subjects_by_position_and_spelling ... ignored, Kiln WP-4370
+test wp268_fr1_a01_android_availability_unavailable_reordered ... ignored, KR22: Kiln WP-4306
+test wp268_fr1_a02_android_availability_obsoleted_reordered ... ignored, KR22: Kiln WP-4306
+test wp268_fr1_a03_android_availability_deprecated_werror_reordered ... ignored, KR22: Kiln WP-4306
+test wp268_fr1_a05_android_availability_unavailable_added ... ignored, KR22: Kiln WP-4305
+test wp268_fr1_kr23_error_attr_on_called_function ... ignored, KR23: Kiln WP-4308
+test wp268_fr1_kr23_error_attr_on_namespace ... ignored, KR23: Kiln WP-4308
+test wp268_fr1_kr23_objc_ownership_on_namespace ... ignored, Kiln WP-4307 (KR23)
+test wp268_fr1_kr23_opencl_unroll_hint_on_namespace ... ignored, Kiln WP-4307 (KR23)
+test wp268_fr1_kr23_type_tag_for_datatype_on_namespace ... ignored, Kiln WP-4307 (KR23)
+test wp268_fr1_kr23_warning_attr_on_namespace ... ignored, KR23: Kiln WP-4308
+test wp251_real_split_namespace_still_rejects ... ok
+test wp268_attributes::android_future_namespace_preserves_the_symbol ... ok
+test wp268_fr1_a04_android_availability_deprecated_dropped_control ... ok
+test wp268_fr1_m7a_visibility_implies_type_visibility ... ok
+test wp268_fr1_sw04_android_cxx11_clang_availability_unavailable ... ignored, KR22: Kiln WP-4306
+test wp261_v3_export_of_namespace_lost ... ok
+test wp268_fr1_n01_deprecated_member_to_opening_werror_not_parsed ... ok
+test wp268_fr1_n02_deprecated_message_changed_conservative_changed ... ok
+test wp268_fr1_n03_gnu_deprecated_reordered_werror_not_parsed ... ok
+test wp268_fr1_v01_decl_hidden_def_plain_conservative_indeterminate ... ok
+test wp268_fr1_v04x_ns_attr_dropped_class_default_conservative_changed ... ok
+test wp268_fr2_m01_android_unavailable_function ... ignored, Kiln WP-4306
+test wp268_fr2_m02_android_strict_future_function ... ignored, Kiln WP-4306
+test wp268_fr1_v01x_def_qualified_outside_conservative_indeterminate ... ok
+test wp268_fr2_m04_android_obsoleted_function_with_replacement ... ignored, Kiln WP-4306
+test wp268_fr2_m06_android_strict_future_namespace ... ignored, Kiln WP-4305
+test wp268_fr2_m08_android_namespace_availability_via_pragma ... ignored, Kiln WP-4305
+test wp268_fr2_kr23_uncalled_error_function_verifies ... ok
+test wp268_fr2_m25_android_unavailable_class ... ignored, Kiln WP-4306
+test wp268_fr2_m26_gnu_error_on_namespace ... ignored, Kiln WP-4308 (KR23)
+test wp268_fr2_kr24_vecreturn_on_class_verifies ... ok
+test wp268_fr3_wp4307_attribute_subject_matrix ... ignored, Kiln WP-4307
+test wp268_fr3_wp4370_attribute_subject_matrix ... ignored, Kiln WP-4370 (KR24)
+test wp268_neighbours::android_availability_neighbours ... ignored, Kiln WP-4306
+test wp268_neighbours::android_future_weak_import_neighbours ... ignored, Kiln WP-4306, requires Slip classification of AVAILABILITY
+test wp268_neighbours::bare_availability_neighbours ... ignored, Kiln WP-4415
+test wp268_neighbours::compat_level_subject_neighbours ... ignored, design 257r limit 5 / WP-284 (compat level; Slip will run Kiln at the compile command compiler's level)
+test wp268_neighbours::error_attribute_on_a_called_function ... ignored, Kiln WP-4308, requires Slip classification of ERROR
+test wp268_neighbours::error_attribute_on_a_non_function ... ignored, Kiln WP-4308
+test wp268_neighbours::error_attribute_on_a_redeclaration ... ignored, Kiln WP-4308
+test wp268_neighbours::reinitializes_neighbours ... ignored, Kiln WP-4370
+test wp268_neighbours::wp268_fr4_pins_match_the_evidence ... ok
+test wp268_fr2_m03_android_nonstrict_future_function_verifies ... ok
+test wp268_fr2_m05_unavailable_function_fails_closed ... ok
+test wp268_fr2_m24_android_ignores_ios_availability ... ok
+test wp268_fr4_c06_uncalled_cxx11_gnu_error_function_verifies ... ok
+test wp268_p4_deprecated_reordered_plain_verifies ... ok
+test wp268_p4_deprecated_reordered_werror_not_parsed ... ok
+test wp268_p5_unavailable_reordered_not_parsed ... ok
+test wp268_r5_readonly_opening_type_visibility_hidden ... ok
+test wp268_r5_readonly_opening_visibility_hidden ... ok
+test wp268_r5_type_visibility_via_macro ... ok
+test wp268_type_visibility_hidden_kept_on_move ... ok
+test wp268_type_visibility_kept_on_move_via_macro ... ok
+test wp268_visibility_hidden_kept_on_move_plain_dep ... ok
+test wp261_libstdcxx_relocate_std_compare ... ok
+test wp279_dependent_libraries_control_no_pragma_verifies ... ok
+test wp279_dependent_libraries_pragma_added_not_verified ... ok
+test wp279_dependent_libraries_pragma_dropped_not_verified ... ok
+test wp279_dependent_libraries_pragma_in_readonly_header_not_verified ... ok
+test wp279_dependent_libraries_pragma_renamed_by_macro_not_verified ... ok
+test wp268_visibility_hidden_via_macro ... ok
+test wp279_dependent_libraries_same_pragma_owned_not_verified ... ok
+test wp220_v_declared_lines_are_observed ... ok
+test wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate ... ok
+
+test result: ok. 118 passed; 0 failed; 38 ignored; 0 measured; 0 filtered out; finished in 9.43s
+
