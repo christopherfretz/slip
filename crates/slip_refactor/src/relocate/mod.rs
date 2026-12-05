@@ -906,13 +906,32 @@ pub(super) fn friend_ties(
         if binding.rule == FriendBindingRule::Qualified {
             continue;
         }
+        let written_target = ast.decls.friend_target(d);
+        // An introduced entity written as part of the class still has
+        // that member span, even when there is no separate unit to tie.
+        let written_member = match written_target {
+            FriendTarget::Decl(target) => {
+                let decl =
+                    ast.template_info(target).and_then(|info| info.pattern).unwrap_or(target);
+                (ast.decls.get(decl).misc().friend() == FriendKind::Undeclared
+                    && ast.decls.lexical_ctx(decl) == Some(class))
+                .then_some(target)
+            }
+            FriendTarget::Type { owned_tag, .. } => owned_tag,
+        };
+        if let Some(member) = written_member {
+            let member = ast.described_template(member).unwrap_or(member);
+            let member_ent = namespace_scope_unit(ast, keys, member);
+            record_friend_unit(unit, keys, file_cache, &mut out, None, member_ent, class_ent);
+        }
+
         let Some(bound) = binding.bound else {
             let dependent_form = ast
                 .decls
                 .friend_form_row(d)
                 .is_some_and(|row| row.flags.contains(FriendFormFlags::DEPENDENT));
             let dependent_type = matches!(
-                ast.decls.friend_target(d),
+                written_target,
                 FriendTarget::Type { ty, .. } if ast.types.is_dependent(ty)
             );
             if dependent_form || dependent_type {
@@ -927,7 +946,15 @@ pub(super) fn friend_ties(
         let mut tie_to = |target| {
             let target = ast.described_template(target).unwrap_or(target);
             let friend_ent = namespace_scope_unit(ast, keys, target);
-            friend_tie(unit, keys, file_cache, &mut out, node.loc(), friend_ent, class_ent);
+            record_friend_unit(
+                unit,
+                keys,
+                file_cache,
+                &mut out,
+                Some(node.loc()),
+                friend_ent,
+                class_ent,
+            );
         };
         if binding.introduces {
             for redecl in ast.redecls_of(bound) {
@@ -951,13 +978,14 @@ pub(super) fn friend_ties(
     Ok(out)
 }
 
-/// One friend tie: `friend_ent` is written by `class_ent`'s text (WB4, FR10).
-fn friend_tie(
+/// Records a friend unit at the class's span, or an S7 edge to the
+/// unit Kiln bound at `tie_at`.
+fn record_friend_unit(
     unit: &Unit<'_>,
     keys: &mut Keys<'_>,
     file_cache: &mut FileCache<'_>,
     out: &mut FriendTies,
-    loc: Loc,
+    tie_at: Option<Loc>,
     friend_ent: DeclId,
     class_ent: DeclId,
 ) {
@@ -991,11 +1019,14 @@ fn friend_tie(
     if fk == ck {
         return;
     }
-    let Some((file, _)) = file_cache.expansion_file(sm, loc) else { return };
-    out.by_class.entry(ck).or_default().insert(fk);
-    out.links.insert((fk, ck, file));
-    out.endpoints.entry(fk).or_insert(friend_ent);
-    out.endpoints.entry(ck).or_insert(class_ent);
+    if let Some(loc) = tie_at {
+        let Some((file, _)) = file_cache.expansion_file(sm, loc) else { return };
+        out.links.insert((fk, ck, file));
+        out.endpoints.entry(fk).or_insert(friend_ent);
+        out.endpoints.entry(ck).or_insert(class_ent);
+    } else {
+        out.by_class.entry(ck).or_default().insert(fk);
+    }
 }
 
 /// MF-H1 (FR8, WH1): ties every block-scope `extern` variable and block-scope function

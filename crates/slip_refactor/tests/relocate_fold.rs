@@ -1465,18 +1465,11 @@ fn fold_wp217_n1_followup_constant_static_read() {
     assert!(m_stays("wp217_n1_k_fold", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])]));
 }
 
-/// WP-295 diagnosis, follow-up "name-wide friend tie" (ledger row 113): WJ3 ties a hidden
-/// friend of a class template to every namespace-scope function of its name, so a
-/// staying `operator==(S, S)` keeps `It` (S7) although `It`'s friend, whose parameters
-/// are `It<T>`, can never redeclare it. On LLVM `lib/Support` (`Twine` -> `operator+`
-/// -> `StringRef` -> `operator==(StringRef, StringRef)` -> `DenseMapIterator` and
-/// every iterator template with a hidden-friend `operator==` or `operator<`) this held
-/// about 190 units. Pins today's over-tie until Kiln records which namespace-scope
-/// functions a hidden friend's instantiations redeclare; it never fails open.
+/// FT1: the hidden friend belongs to the class's text. Its name alone
+/// provides no S7 edge to the staying overload on `S`.
 #[test]
-fn fold_wp295_followup_friend_tie_name_wide() {
-    // The control: a friend of another name ties `It` to nothing that stays.
-    for (tag, op, it_stays) in [("same_name", "==", true), ("other_name", "!=", false)] {
+fn fold_wp304_unrelated_overload_does_not_keep_a_hidden_friend_class() {
+    for (tag, op) in [("same_name", "=="), ("other_name", "!=")] {
         let h = format!(
             "namespace legacy {{\nstruct S {{ int n; }};\ninline bool operator==(S, S) {{ return true; }}\n\
              template <class T> struct It {{ T v; friend bool operator{op}(const It &, const It &) \
@@ -1494,12 +1487,7 @@ fn fold_wp295_followup_friend_tie_name_wide() {
         let mut opts = fx.opts();
         opts.policy = Policy::parse("stay legacy::operator==(legacy::S, legacy::S)\n").unwrap();
         let out = fx.fold_with(&mut opts).unwrap();
-        let it = out.stay_set.get(&fx.key_named("legacy::It"));
-        if it_stays {
-            assert_eq!(it, Some(&[StayReason::S7Primary][..]), "{tag}");
-        } else {
-            assert_eq!(it, None, "{tag}");
-        }
+        assert!(!out.stay_set.contains(&fx.key_named("legacy::It")), "{tag}");
         assert!(!out.stay_set.contains(&fx.key_named("legacy::Other")), "{tag}");
     }
 }

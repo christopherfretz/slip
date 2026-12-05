@@ -1850,6 +1850,12 @@ fn engine_exit(cc: &Path, done: &Done) -> Option<i32> {
     })
 }
 
+/// Build and run one image with the same Clang lane as the render checks.
+#[allow(dead_code, reason = "used by the CLI verifier fixture")]
+pub(crate) fn clang_image_exit(dir: &Path, objs: &Path, obs: &[(&str, &[&str])]) -> Option<i32> {
+    image_exit(&compiler(), dir, objs, &owned_observers(obs))
+}
+
 /// The exit statuses of a case's pre image and of its engine's image, run as the
 /// program of `mains` (WP-249 FR3, SF-2): from the oracle's objects when `mains`
 /// are the case's observers (no words), else compiled here ([`exit_of`]).
@@ -3078,6 +3084,100 @@ fn render_c1_variants() {
             assert!(!r.stays("legacy::Other"), "{tag}: {}", r.summary());
         }
     }
+}
+
+fn wp304_bound_function_case(tag: &str, before_class: &str) {
+    let source = format!(
+        "{before_class}\n\
+         namespace legacy {{ struct C {{ friend int f(); private: static constexpr int n = 3; }}; }}\n\
+         namespace legacy {{ int f() {{ return C::n; }} }}\n\
+         namespace legacy {{ struct Other {{}}; }}\n\
+         int main() {{ return $(legacy::f)() != 3; }}\n"
+    );
+    let r = run(tag, &[("a.cpp", &source)], &one("a.cpp"), "stay legacy::f\n");
+    assert_eq!(r.reasons("legacy::C"), [StayReason::S7Primary], "{}", r.summary());
+    assert!(!r.stays("legacy::Other"), "{}", r.summary());
+}
+
+#[test]
+fn wp304_visible_unqualified_friend_ties_to_its_existing_function() {
+    wp304_bound_function_case("wp304_visible_friend", "namespace legacy { int f(); }");
+}
+
+#[test]
+fn wp304_hidden_friend_ties_to_its_later_namespace_definition() {
+    wp304_bound_function_case("wp304_later_friend", "");
+}
+
+#[test]
+fn wp304_non_dependent_pattern_ties_without_an_instance() {
+    let source = "namespace legacy { struct Peer {}; }\n\
+                  namespace legacy { template<class T> struct C { friend struct Peer; }; }\n\
+                  namespace legacy { struct Other {}; }\n";
+    let r = run("wp304_final_pattern", &[("a.cpp", source)], &one("a.cpp"), "stay legacy::Peer\n");
+    assert_eq!(r.reasons("legacy::C"), [StayReason::S7Primary], "{}", r.summary());
+    assert!(!r.stays("legacy::Other"), "{}", r.summary());
+}
+
+#[test]
+fn wp304_deferred_friend_ties_union_the_instance_bindings() {
+    let h = "#pragma once\n\
+             namespace legacy { inline void f(int) {} }\n\
+             namespace legacy { inline void f(long) {} }\n\
+             namespace legacy { inline void f(double) {} }\n\
+             namespace legacy { template<class T> struct C { friend void f(T); }; }\n";
+    let a = "#include \"h.h\"\nusing AI = $(legacy::C)<int>;\nstatic_assert(sizeof(AI) > 0);\n";
+    let b = "#include \"h.h\"\nusing BL = $(legacy::C)<long>;\nstatic_assert(sizeof(BL) > 0);\n";
+    let uninstantiated = run(
+        "wp304_no_instance",
+        &[("h.h", h), ("a.cpp", "#include \"h.h\"\n")],
+        &one("a.cpp"),
+        "stay legacy::f(int)\n",
+    );
+    assert!(!uninstantiated.stays("legacy::C"), "{}", uninstantiated.summary());
+    assert!(!uninstantiated.stays("legacy::f(long)"), "{}", uninstantiated.summary());
+
+    let instantiated = run(
+        "wp304_two_observers",
+        &[("h.h", h), ("a.cpp", a), ("b.cpp", b)],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+        "stay legacy::f(int)\n",
+    );
+    for name in ["legacy::C", "legacy::f(long)"] {
+        assert_eq!(
+            instantiated.reasons(name),
+            [StayReason::S7Primary],
+            "{}",
+            instantiated.summary()
+        );
+    }
+    assert!(!instantiated.stays("legacy::f(double)"), "{}", instantiated.summary());
+}
+
+#[test]
+fn wp304_qualified_friend_is_an_ordinary_reference() {
+    let source = "namespace legacy { int f() { return 3; } }\n\
+                  namespace legacy { struct C { friend int $(legacy::f)(); }; }\n\
+                  int main() { return $(legacy::f)() != 3; }\n";
+    let r = run("wp304_qualified_friend", &[("a.cpp", source)], &one("a.cpp"), "stay legacy::f\n");
+    assert!(!r.stays("legacy::C"), "{}", r.summary());
+}
+
+#[test]
+fn wp304_non_dependent_friend_with_no_entity_refuses() {
+    let source = "namespace legacy { struct C { friend int; }; }\n";
+    let Err((tree, _scratch, error)) =
+        Fixture::try_build("wp304_unbound_friend", &[("a.cpp", source)], &one("a.cpp"))
+    else {
+        panic!("the unbound friend produced a plan input");
+    };
+    let cc = compiler();
+    let (ok, diag) = clang(&cc, tree.root(), "a.cpp", &[]);
+    assert!(ok, "{diag}");
+    assert_eq!(
+        error,
+        "extract: unit_unknown: friend of legacy::C under --from has no recorded binding"
+    );
 }
 
 /// C2: a hidden friend of a read-only class template (the review's reduction). The
