@@ -1,0 +1,33 @@
+[m01-macro-android-unav] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a' is unavailable: not available on Android
+[m02-macro-error-ns] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'error' attribute only applies to functions
+[m03-macro-fnlike-error-called] pre:syn=0,c=0 post:syn=0,c=1 :: error: call to 'acme::a()' declared with 'error' attribute: boom
+[m04-macro-pragma-android] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a' is unavailable: not available on Android
+[p01-pragma-hastype-fn-android] pre:syn=0,c=0 post:syn=1,c=1 :: error: attribute 'availability' can't be applied to 'hasType(functionType)'
+[p02-pragma-member-fn-android] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a' is unavailable: not available on Android
+[p03-pragma-enum-android] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'E' is unavailable: not available on Android
+[p04-pragma-error-hastype] pre:syn=0,c=0 post:syn=1,c=1 :: error: attribute 'error' can't be applied to 'hasType(functionType)'
+[p05-pragma-unless-param-var] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'v' is unavailable: not available on Android
+[p06-pragma-record-unless-union] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'S' is unavailable: not available on Android
+[p07-pragma-reinit-function] pre:syn=0,c=0 post:syn=1,c=1 :: error: attribute 'reinitializes' is not supported by '#pragma clang attribute'
+[t01-ctmpl-member-android-unav] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a' is unavailable: not available on Android
+[t02-ctmpl-member-error-called] pre:syn=0,c=0 post:syn=0,c=1 :: error: call to 'acme::X<int>::a()' declared with 'error' attribute: boom
+[t03-fntmpl-error-called] pre:syn=0,c=0 post:syn=0,c=1 :: error: call to 'int acme::a<int>()' declared with 'error' attribute: boom
+[t04-explicit-spec-error] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'error' attribute does not appear on the first declaration
+[t05-fntmpl-android-unav] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a<int>' is unavailable: not available on Android
+[t06-explicit-spec-android-unav] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'X<int>' is unavailable: not available on Android
+[t07-ctmpl-member-android-future-weak] pre:syn=0,c=0 post:syn=0,c=0 SYMS=DIFF :: 
+[t08-ctmpl-member-reinit-static] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'reinitializes' attribute only applies to non-static non-const member functions
+[u01-unavailable-attr-fn] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a' is unavailable: gone
+[u02-unavailable-attr-ns] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'acme' is unavailable
+[u03-cxx-clang-unavailable-rec] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'S' is unavailable
+[u04-obsoleted-android] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a' is unavailable: obsoleted in Android 29
+[u05-diagnose-if-error] pre:syn=0,c=0 post:syn=1,c=1 :: error: no
+[u06-enable-if-false] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[u07-unavailable-pragma-var] pre:syn=0,c=0 post:syn=1,c=1 :: error: attribute 'unavailable' is not supported by '#pragma clang attribute'
+[u08-deprecated-werror] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a' is deprecated [-Werror,-Wdeprecated-declarations]
+[u09-unavailable-enumerator] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'e' is unavailable
+[u10-weak-import-android-future-ns] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[t09-reinit-static-member] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'reinitializes' attribute only applies to non-static non-const member functions
+[t10-reinit-const-member] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'reinitializes' attribute only applies to non-static non-const member functions
+[t11-explicit-spec-error-uncalled-ok] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'error' attribute does not appear on the first declaration
+[t12-ctmpl-member-error-redecl] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'error' attribute does not appear on the first declaration

@@ -1,0 +1,23 @@
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-268r4/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 3.68s
+     Running tests/verify.rs (/build/slip-helper/target-review-268r4/debug/deps/verify-0cec31684ddb2b9c)
+
+running 1 test
+test wp268_neighbours::wp268_fr4_pins_match_the_evidence ... FAILED
+
+failures:
+
+---- wp268_neighbours::wp268_fr4_pins_match_the_evidence stdout ----
+
+thread 'wp268_neighbours::wp268_fr4_pins_match_the_evidence' (2636416) panicked at crates/slip_cli/tests/verify/wp268_neighbours.rs:676:5:
+1 problems:
+sources hash 5ac3effbdf342f75, evidence records Some("d254dfad20a050c9")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp268_neighbours::wp268_fr4_pins_match_the_evidence
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 155 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p slip_cli --test verify`

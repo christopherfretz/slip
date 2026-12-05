@@ -1,0 +1,14 @@
+head run1 wall=8.263 user=15.645 sys=5.660
+head run1 test result: ok. 118 passed; 0 failed; 38 ignored; 0 measured; 0 filtered out; finished in 8.00s
+main run1 wall=9.854 user=15.090 sys=4.918
+main run1 test result: ok. 90 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.74s
+head run2 wall=13.601 user=16.005 sys=5.108
+head run2 test result: ok. 118 passed; 0 failed; 38 ignored; 0 measured; 0 filtered out; finished in 12.03s
+main run2 wall=9.158 user=14.692 sys=4.260
+main run2 test result: ok. 90 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.26s
+head run3 wall=10.796 user=14.942 sys=4.870
+head run3 test result: ok. 118 passed; 0 failed; 38 ignored; 0 measured; 0 filtered out; finished in 9.37s
+main run3 wall=8.496 user=14.629 sys=4.358
+main run3 test result: ok. 90 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.13s
+?? crates/slip_cli/tests/verify/zz_review268r4.rs
+done

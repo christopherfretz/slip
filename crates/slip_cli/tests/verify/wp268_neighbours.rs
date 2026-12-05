@@ -676,3 +676,6 @@ fn wp268_fr4_pins_match_the_evidence() {
     assert!(problems.is_empty(), "{} problems:\n{}", problems.len(), problems.join("\n"));
     assert_eq!(wrong.len(), 1056);
 }
+
+#[path = "zz_review268r4.rs"]
+mod zz_review268r4;

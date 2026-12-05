@@ -1,0 +1,100 @@
+[c01-m03] slip exit=0 verdict verified
+[c02-m24] slip exit=0 verdict verified
+[c03-a04] slip exit=0 verdict verified
+[c04-vecreturn-class] slip exit=0 verdict verified
+[c05-uncalled-error] slip exit=0 verdict verified
+[c06-uncalled-gnu-error] slip exit=0 verdict verified
+[c07-y17] slip exit=0 verdict verified
+[k01-weak-extern-fn] slip exit=1 slip: mismatch: /build/slip-helper/zz-review-268r4/runs-r3/probe-k01-weak-extern-fn/s/m.cpp: 1 finding(s), 0 indeterminate
+   slip: mismatch: /build/slip-helper/zz-review-268r4/runs-r3/probe-k01-weak-extern-fn/s/m.cpp: 1 finding(s), 0 indeterminate
+   changed legacy::a()
+[k02-weak-import-linux] slip exit=1 slip: mismatch: /build/slip-helper/zz-review-268r4/runs-r3/probe-k02-weak-import-linux/s/m.cpp: 1 finding(s), 0 indeterminate
+   slip: mismatch: /build/slip-helper/zz-review-268r4/runs-r3/probe-k02-weak-import-linux/s/m.cpp: 1 finding(s), 0 indeterminate
+   changed legacy::a()
+[k03-gnu-weak-extern-var] slip exit=1 slip: mismatch: /build/slip-helper/zz-review-268r4/runs-r3/probe-k03-gnu-weak-extern-var/s/m.cpp: 1 finding(s), 0 indeterminate
+   slip: mismatch: /build/slip-helper/zz-review-268r4/runs-r3/probe-k03-gnu-weak-extern-var/s/m.cpp: 1 finding(s), 0 indeterminate
+   changed legacy::v
+[k04-weak-redecl-after-use] slip exit=1 slip: mismatch: /build/slip-helper/zz-review-268r4/runs-r3/probe-k04-weak-redecl-after-use/s/m.cpp: 1 finding(s), 0 indeterminate
+   slip: mismatch: /build/slip-helper/zz-review-268r4/runs-r3/probe-k04-weak-redecl-after-use/s/m.cpp: 1 finding(s), 0 indeterminate
+   changed legacy::a()
+[k05-android-unavail-redecl-after-use] slip exit=0 verdict verified
+[k06-android-future-redecl-after-use] slip exit=0 verdict verified
+[k07-weak-definition] slip exit=1 slip: mismatch: /build/slip-helper/zz-review-268r4/runs-r3/probe-k07-weak-definition/s/m.cpp: 1 finding(s), 0 indeterminate
+   slip: mismatch: /build/slip-helper/zz-review-268r4/runs-r3/probe-k07-weak-definition/s/m.cpp: 1 finding(s), 0 indeterminate
+   changed legacy::a()
+[k08-error-redecl-after-use] slip exit=0 verdict verified
+[k09-android-future-redecl-before-use] slip exit=0 verdict verified
+[k10-android-future-fn-defined] slip exit=0 verdict verified
+[k11-android-future-weak-import-ns] slip exit=0 verdict verified
+[p01-pragma-objcroot-fn] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r4/runs-r3/probe-p01-pragma-objcroot-fn/s/m.cpp: m.cpp:1:15: attribute 'objc_root_class' is not supported by '#pragma clang attribute'
+   slip: not_parsed: /build/slip-helper/zz-review-268r4/runs-r3/probe-p01-pragma-objcroot-fn/s/m.cpp: m.cpp:1:15: attribute 'objc_root_class' is not supported by '#pragma clang attribute'
+[p02-pragma-android-any-fn-var] slip exit=0 verdict verified
+[p03-pragma-android-global-var] slip exit=0 verdict verified
+[p04-pragma-android-record] slip exit=0 verdict verified
+[p05-pragma-weak-fn] slip exit=1 slip: mismatch: /build/slip-helper/zz-review-268r4/runs-r3/probe-p05-pragma-weak-fn/s/m.cpp: 1 finding(s), 0 indeterminate
+   slip: mismatch: /build/slip-helper/zz-review-268r4/runs-r3/probe-p05-pragma-weak-fn/s/m.cpp: 1 finding(s), 0 indeterminate
+   changed legacy::a()
+[p06-pragma-android-future-fn] slip exit=0 verdict verified
+[p07-pragma-cxx11-error-fn] slip exit=0 verdict verified
+[p08-pragma-weak-extern-c] slip exit=0 verdict verified
+[q01-mfp-pointer-with-type-tag] slip exit=0 verdict verified
+[q02-try-acquire-fn-var] slip exit=0 verdict verified
+[q03-cxx11-try-acquire-class] slip exit=0 verdict verified
+[w01-win-dllimport-fn] DECLARE FAILED
+slip: warning: declare: /build/slip-helper/zz-review-268r4/runs-r3/probe-w01-win-dllimport-fn/s/m.cpp: the pre-image is rejected
+slip: warning: declare: --owned /build/slip-helper/zz-review-268r4/runs-r3/probe-w01-win-dllimport-fn/s covers no file the selected observers' pre-images read
+slip: reloc.txt:1: no unit: no unit of the pre-images is named `legacy`, and no unit's name contains `legacy`
+[w02-win-selectany-fn] DECLARE FAILED
+slip: warning: declare: /build/slip-helper/zz-review-268r4/runs-r3/probe-w02-win-selectany-fn/s/m.cpp: the pre-image is rejected
+slip: warning: declare: --owned /build/slip-helper/zz-review-268r4/runs-r3/probe-w02-win-selectany-fn/s covers no file the selected observers' pre-images read
+slip: reloc.txt:1: no unit: no unit of the pre-images is named `legacy`, and no unit's name contains `legacy`
+[w03-win-dllimport-def] DECLARE FAILED
+slip: warning: declare: /build/slip-helper/zz-review-268r4/runs-r3/probe-w03-win-dllimport-def/s/m.cpp: the pre-image is rejected
+slip: warning: declare: --owned /build/slip-helper/zz-review-268r4/runs-r3/probe-w03-win-dllimport-def/s covers no file the selected observers' pre-images read
+slip: reloc.txt:1: no unit: no unit of the pre-images is named `legacy`, and no unit's name contains `legacy`
+[w04-win-deprecated-werror] DECLARE FAILED
+slip: warning: declare: /build/slip-helper/zz-review-268r4/runs-r3/probe-w04-win-deprecated-werror/s/m.cpp: the pre-image is rejected
+slip: warning: declare: --owned /build/slip-helper/zz-review-268r4/runs-r3/probe-w04-win-deprecated-werror/s covers no file the selected observers' pre-images read
+slip: reloc.txt:1: no unit: no unit of the pre-images is named `legacy`, and no unit's name contains `legacy`
+[w05-win-dllexport-ns] DECLARE FAILED
+slip: warning: declare: /build/slip-helper/zz-review-268r4/runs-r3/probe-w05-win-dllexport-ns/s/m.cpp: the pre-image is rejected
+slip: warning: declare: --owned /build/slip-helper/zz-review-268r4/runs-r3/probe-w05-win-dllexport-ns/s covers no file the selected observers' pre-images read
+slip: reloc.txt:1: no unit: no unit of the pre-images is named `legacy`, and no unit's name contains `legacy`
+[w06-win-dllimport-var] DECLARE FAILED
+slip: warning: declare: /build/slip-helper/zz-review-268r4/runs-r3/probe-w06-win-dllimport-var/s/m.cpp: the pre-image is rejected
+slip: warning: declare: --owned /build/slip-helper/zz-review-268r4/runs-r3/probe-w06-win-dllimport-var/s covers no file the selected observers' pre-images read
+slip: reloc.txt:1: no unit: no unit of the pre-images is named `legacy`, and no unit's name contains `legacy`
+[w07-win-noinline] DECLARE FAILED
+slip: warning: declare: /build/slip-helper/zz-review-268r4/runs-r3/probe-w07-win-noinline/s/m.cpp: the pre-image is rejected
+slip: warning: declare: --owned /build/slip-helper/zz-review-268r4/runs-r3/probe-w07-win-noinline/s covers no file the selected observers' pre-images read
+slip: reloc.txt:1: no unit: no unit of the pre-images is named `legacy`, and no unit's name contains `legacy`
+[w08-linux-dllimport-gnu] slip exit=0 verdict verified
+[z01-ios-unavailable-fn] DECLARE FAILED
+slip: warning: declare: /build/slip-helper/zz-review-268r4/runs-r3/probe-z01-ios-unavailable-fn/s/m.cpp: the pre-image is rejected
+slip: warning: declare: --owned /build/slip-helper/zz-review-268r4/runs-r3/probe-z01-ios-unavailable-fn/s covers no file the selected observers' pre-images read
+slip: reloc.txt:1: no unit: no unit of the pre-images is named `legacy`, and no unit's name contains `legacy`
+[z02-macos-future-extern-fn] DECLARE FAILED
+slip: warning: declare: /build/slip-helper/zz-review-268r4/runs-r3/probe-z02-macos-future-extern-fn/s/m.cpp: the pre-image is rejected
+slip: warning: declare: --owned /build/slip-helper/zz-review-268r4/runs-r3/probe-z02-macos-future-extern-fn/s covers no file the selected observers' pre-images read
+slip: reloc.txt:1: no unit: no unit of the pre-images is named `legacy`, and no unit's name contains `legacy`
+[z03-macos-strict-future-fn] DECLARE FAILED
+slip: warning: declare: /build/slip-helper/zz-review-268r4/runs-r3/probe-z03-macos-strict-future-fn/s/m.cpp: the pre-image is rejected
+slip: warning: declare: --owned /build/slip-helper/zz-review-268r4/runs-r3/probe-z03-macos-strict-future-fn/s covers no file the selected observers' pre-images read
+slip: reloc.txt:1: no unit: no unit of the pre-images is named `legacy`, and no unit's name contains `legacy`
+[z04-ios-unavailable-ns] DECLARE FAILED
+slip: warning: declare: /build/slip-helper/zz-review-268r4/runs-r3/probe-z04-ios-unavailable-ns/s/m.cpp: the pre-image is rejected
+slip: warning: declare: --owned /build/slip-helper/zz-review-268r4/runs-r3/probe-z04-ios-unavailable-ns/s covers no file the selected observers' pre-images read
+slip: reloc.txt:1: no unit: no unit of the pre-images is named `legacy`, and no unit's name contains `legacy`
+[z05-macos-unavailable-on-linux] slip exit=0 verdict verified
+[z06-macos-weak-import-explicit] DECLARE FAILED
+slip: warning: declare: /build/slip-helper/zz-review-268r4/runs-r3/probe-z06-macos-weak-import-explicit/s/m.cpp: the pre-image is rejected
+slip: warning: declare: --owned /build/slip-helper/zz-review-268r4/runs-r3/probe-z06-macos-weak-import-explicit/s covers no file the selected observers' pre-images read
+slip: reloc.txt:1: no unit: no unit of the pre-images is named `legacy`, and no unit's name contains `legacy`
+[z07-ios-cxx11-clang-availability-fn] DECLARE FAILED
+slip: warning: declare: /build/slip-helper/zz-review-268r4/runs-r3/probe-z07-ios-cxx11-clang-availability-fn/s/m.cpp: the pre-image is rejected
+slip: warning: declare: --owned /build/slip-helper/zz-review-268r4/runs-r3/probe-z07-ios-cxx11-clang-availability-fn/s covers no file the selected observers' pre-images read
+slip: reloc.txt:1: no unit: no unit of the pre-images is named `legacy`, and no unit's name contains `legacy`
+[z08-macos-unavailable-var] DECLARE FAILED
+slip: warning: declare: /build/slip-helper/zz-review-268r4/runs-r3/probe-z08-macos-unavailable-var/s/m.cpp: the pre-image is rejected
+slip: warning: declare: --owned /build/slip-helper/zz-review-268r4/runs-r3/probe-z08-macos-unavailable-var/s covers no file the selected observers' pre-images read
+slip: reloc.txt:1: no unit: no unit of the pre-images is named `legacy`, and no unit's name contains `legacy`

@@ -1,0 +1,33 @@
+[m01-macro-android-unav] pre=0 post=1 c=- post19=1 und=- :: 'a' is unavailable: not available on Android :: 'a' is unavailable: not available on Android
+[m02-macro-error-ns] pre=0 post=1 c=- post19=1 und=- :: 'error' attribute only applies to functions :: 'error' attribute only applies to functions
+[m03-macro-fnlike-error-called] pre=0 post=0 c=1 post19=0 und=- :: call to acme::a() marked "dontcall-error": boom :: 
+[m04-macro-pragma-android] pre=0 post=1 c=- post19=1 und=- :: 'a' is unavailable: not available on Android :: 'a' is unavailable: not available on Android
+[p01-pragma-hastype-fn-android] pre=0 post=1 c=- post19=1 und=- :: attribute 'availability' can't be applied to 'hasType(functionType)' :: attribute 'availability' can't be applied to 'hasType(functionType)'
+[p02-pragma-member-fn-android] pre=0 post=1 c=- post19=1 und=- :: 'a' is unavailable: not available on Android :: 'a' is unavailable: not available on Android
+[p03-pragma-enum-android] pre=0 post=1 c=- post19=1 und=- :: 'E' is unavailable: not available on Android :: 'E' is unavailable: not available on Android
+[p04-pragma-error-hastype] pre=0 post=1 c=- post19=1 und=- :: attribute 'error' can't be applied to 'hasType(functionType)' :: attribute 'error' can't be applied to 'hasType(functionType)'
+[p05-pragma-unless-param-var] pre=0 post=1 c=- post19=1 und=- :: 'v' is unavailable: not available on Android :: 'v' is unavailable: not available on Android
+[p06-pragma-record-unless-union] pre=0 post=1 c=- post19=1 und=- :: 'S' is unavailable: not available on Android :: 'S' is unavailable: not available on Android
+[p07-pragma-reinit-function] pre=0 post=1 c=- post19=1 und=- :: attribute 'reinitializes' is not supported by '#pragma clang attribute' :: attribute 'reinitializes' is not supported by '#pragma clang attribute'
+[t01-ctmpl-member-android-unav] pre=0 post=1 c=- post19=1 und=- :: 'a' is unavailable: not available on Android :: 'a' is unavailable: not available on Android
+[t02-ctmpl-member-error-called] pre=0 post=0 c=1 post19=0 und=- :: call to acme::X<int>::a() marked "dontcall-error": boom :: 
+[t03-fntmpl-error-called] pre=0 post=0 c=1 post19=0 und=- :: call to int acme::a<int>() marked "dontcall-error": boom :: 
+[t04-explicit-spec-error] pre=0 post=0 c=1 post19=0 und=- :: call to int acme::a<int>() marked "dontcall-error": boom :: 
+[t05-fntmpl-android-unav] pre=0 post=1 c=- post19=1 und=- :: 'a<int>' is unavailable: not available on Android :: 'a<int>' is unavailable: not available on Android
+[t06-explicit-spec-android-unav] pre=0 post=1 c=- post19=1 und=- :: 'X<int>' is unavailable: not available on Android :: 'X<int>' is unavailable: not available on Android
+[t07-ctmpl-member-android-future-weak] pre=0 post=0 c=0 post19=0 und=WEAK _ZN4acme1XIiE1aEv ::  :: 
+[t08-ctmpl-member-reinit-static] pre=0 post=0 c=0 post19=0 und=- ::  :: 
+[u01-unavailable-attr-fn] pre=0 post=1 c=- post19=1 und=- :: 'a' is unavailable: gone :: 'a' is unavailable: gone
+[u02-unavailable-attr-ns] pre=0 post=1 c=- post19=1 und=- :: 'acme' is unavailable :: 'acme' is unavailable
+[u03-cxx-clang-unavailable-rec] pre=0 post=1 c=- post19=1 und=- :: 'S' is unavailable :: 'S' is unavailable
+[u04-obsoleted-android] pre=0 post=1 c=- post19=1 und=- :: 'a' is unavailable: obsoleted in Android 29 :: 'a' is unavailable: obsoleted in Android 29
+[u05-diagnose-if-error] pre=0 post=1 c=- post19=1 und=- :: no :: no
+[u06-enable-if-false] pre=0 post=0 c=0 post19=0 und=- ::  :: 
+[u07-unavailable-pragma-var] pre=0 post=1 c=- post19=1 und=- :: attribute 'unavailable' is not supported by '#pragma clang attribute' :: attribute 'unavailable' is not supported by '#pragma clang attribute'
+[u08-deprecated-werror] pre=0 post=1 c=- post19=1 und=- :: 'a' is deprecated [-Werror,-Wdeprecated-declarations] :: 'a' is deprecated [-Werror,-Wdeprecated-declarations]
+[u09-unavailable-enumerator] pre=0 post=1 c=- post19=1 und=- :: 'e' is unavailable :: 'e' is unavailable
+[u10-weak-import-android-future-ns] pre=0 post=0 c=0 post19=0 und=GLOBAL _ZN4acme1aEv ::  :: 
+[t09-reinit-static-member] pre=0 post=0 c=0 post19=0 und=- ::  :: 
+[t10-reinit-const-member] pre=0 post=0 c=0 post19=0 und=- ::  :: 
+[t11-explicit-spec-error-uncalled-ok] pre=0 post=0 c=0 post19=0 und=- ::  :: 
+[t12-ctmpl-member-error-redecl] pre=0 post=1 c=- post19=1 und=- :: 'error' attribute does not appear on the first declaration :: 'error' attribute does not appear on the first declaration

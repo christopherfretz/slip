@@ -1,0 +1,70 @@
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-268r4/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 4.04s
+     Running tests/verify.rs (/build/slip-helper/target-review-268r4/debug/deps/verify-0cec31684ddb2b9c)
+
+running 1 test
+test wp268_neighbours::wp268_fr4_pins_match_the_evidence ... FAILED
+
+failures:
+
+---- wp268_neighbours::wp268_fr4_pins_match_the_evidence stdout ----
+
+thread 'wp268_neighbours::wp268_fr4_pins_match_the_evidence' (2633231) panicked at crates/slip_cli/tests/verify/wp268_neighbours.rs:676:5:
+48 problems:
+sfut-pragma-enr-def-aa: wrong answer with no pin
+sfut-pragma-enr-def-xa: wrong answer with no pin
+sfut-pragma-fn-def-aa: wrong answer with no pin
+sfut-pragma-fn-def-xa: wrong answer with no pin
+sfut-pragma-fn-first-aa: wrong answer with no pin
+sfut-pragma-fn-first-xa: wrong answer with no pin
+sfut-pragma-fn-redb-aa: wrong answer with no pin
+sfut-pragma-fn-redb-xa: wrong answer with no pin
+sfut-pragma-ns-first-aa: wrong answer with no pin
+sfut-pragma-ns-first-xa: wrong answer with no pin
+sfut-pragma-ns-redb-aa: wrong answer with no pin
+sfut-pragma-ns-redb-xa: wrong answer with no pin
+sfut-pragma-rec-def-aa: wrong answer with no pin
+sfut-pragma-rec-def-xa: wrong answer with no pin
+sfut-pragma-rec-first-aa: wrong answer with no pin
+sfut-pragma-rec-first-xa: wrong answer with no pin
+sfut-pragma-rec-redb-aa: wrong answer with no pin
+sfut-pragma-rec-redb-xa: wrong answer with no pin
+sfut-pragma-var-def-aa: wrong answer with no pin
+sfut-pragma-var-def-xa: wrong answer with no pin
+sfut-pragma-var-first-aa: wrong answer with no pin
+sfut-pragma-var-first-xa: wrong answer with no pin
+sfut-pragma-var-redb-aa: wrong answer with no pin
+sfut-pragma-var-redb-xa: wrong answer with no pin
+unav-pragma-enr-def-aa: wrong answer with no pin
+unav-pragma-enr-def-xa: wrong answer with no pin
+unav-pragma-fn-def-aa: wrong answer with no pin
+unav-pragma-fn-def-xa: wrong answer with no pin
+unav-pragma-fn-first-aa: wrong answer with no pin
+unav-pragma-fn-first-xa: wrong answer with no pin
+unav-pragma-fn-redb-aa: wrong answer with no pin
+unav-pragma-fn-redb-xa: wrong answer with no pin
+unav-pragma-ns-first-aa: wrong answer with no pin
+unav-pragma-ns-first-xa: wrong answer with no pin
+unav-pragma-ns-redb-aa: wrong answer with no pin
+unav-pragma-ns-redb-xa: wrong answer with no pin
+unav-pragma-rec-def-aa: wrong answer with no pin
+unav-pragma-rec-def-xa: wrong answer with no pin
+unav-pragma-rec-first-aa: wrong answer with no pin
+unav-pragma-rec-first-xa: wrong answer with no pin
+unav-pragma-rec-redb-aa: wrong answer with no pin
+unav-pragma-rec-redb-xa: wrong answer with no pin
+unav-pragma-var-def-aa: wrong answer with no pin
+unav-pragma-var-def-xa: wrong answer with no pin
+unav-pragma-var-first-aa: wrong answer with no pin
+unav-pragma-var-first-xa: wrong answer with no pin
+unav-pragma-var-redb-aa: wrong answer with no pin
+unav-pragma-var-redb-xa: wrong answer with no pin
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp268_neighbours::wp268_fr4_pins_match_the_evidence
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 155 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p slip_cli --test verify`

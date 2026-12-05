@@ -1,0 +1,3 @@
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-268r4/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 4.62s
+  Executable tests/verify.rs (/build/slip-helper/target-review-268r4/debug/deps/verify-0cec31684ddb2b9c)

@@ -1,0 +1,45 @@
+[m01-macro-android-unav] slip exit=0 verdict verified
+[m02-macro-error-ns] slip exit=0 verdict verified
+[m03-macro-fnlike-error-called] slip exit=0 verdict verified
+[m04-macro-pragma-android] slip exit=0 verdict verified
+[p01-pragma-hastype-fn-android] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-p01-pragma-hastype-fn-android/s/m.cpp: m.cpp:1:15: attribute 'availability' can't be applied to 'hasType(functionType)'
+   slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-p01-pragma-hastype-fn-android/s/m.cpp: m.cpp:1:15: attribute 'availability' can't be applied to 'hasType(functionType)'
+[p02-pragma-member-fn-android] slip exit=0 verdict verified
+[p03-pragma-enum-android] slip exit=0 verdict verified
+[p04-pragma-error-hastype] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-p04-pragma-error-hastype/s/m.cpp: m.cpp:1:15: attribute 'error' can't be applied to 'hasType(functionType)'
+   slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-p04-pragma-error-hastype/s/m.cpp: m.cpp:1:15: attribute 'error' can't be applied to 'hasType(functionType)'
+[p05-pragma-unless-param-var] slip exit=0 verdict verified
+[p06-pragma-record-unless-union] slip exit=0 verdict verified
+[p07-pragma-reinit-function] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-p07-pragma-reinit-function/s/m.cpp: m.cpp:1:15: attribute 'reinitializes' is not supported by '#pragma clang attribute'
+   slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-p07-pragma-reinit-function/s/m.cpp: m.cpp:1:15: attribute 'reinitializes' is not supported by '#pragma clang attribute'
+[t01-ctmpl-member-android-unav] slip exit=0 verdict verified
+[t02-ctmpl-member-error-called] slip exit=0 verdict verified
+[t03-fntmpl-error-called] slip exit=0 verdict verified
+[t04-explicit-spec-error] slip exit=0 verdict verified
+[t05-fntmpl-android-unav] slip exit=0 verdict verified
+[t06-explicit-spec-android-unav] slip exit=0 verdict verified
+[t07-ctmpl-member-android-future-weak] slip exit=0 verdict verified
+[t08-ctmpl-member-reinit-static] slip exit=0 verdict verified
+[u01-unavailable-attr-fn] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-u01-unavailable-attr-fn/s/m.cpp: m.cpp:2:24: 'a' is unavailable: gone
+   slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-u01-unavailable-attr-fn/s/m.cpp: m.cpp:2:24: 'a' is unavailable: gone
+[u02-unavailable-attr-ns] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-u02-unavailable-attr-ns/s/m.cpp: m.cpp:2:22: 'acme' is unavailable
+   slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-u02-unavailable-attr-ns/s/m.cpp: m.cpp:2:22: 'acme' is unavailable
+[u03-cxx-clang-unavailable-rec] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-u03-cxx-clang-unavailable-rec/s/m.cpp: m.cpp:2:17: 'S' is unavailable
+   slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-u03-cxx-clang-unavailable-rec/s/m.cpp: m.cpp:2:17: 'S' is unavailable
+[u04-obsoleted-android] slip exit=0 verdict verified
+[u05-diagnose-if-error] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-u05-diagnose-if-error/s/m.cpp: m.cpp:2:24: no
+   slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-u05-diagnose-if-error/s/m.cpp: m.cpp:2:24: no
+[u06-enable-if-false] slip exit=1 slip: mismatch: /build/slip-helper/zz-review-268r4/runs/probe-u06-enable-if-false/s/m.cpp: 1 finding(s), 1 indeterminate
+   slip: mismatch: /build/slip-helper/zz-review-268r4/runs/probe-u06-enable-if-false/s/m.cpp: 1 finding(s), 1 indeterminate
+   indeterminate legacy::a()
+[u07-unavailable-pragma-var] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-u07-unavailable-pragma-var/s/m.cpp: m.cpp:1:15: attribute 'unavailable' is not supported by '#pragma clang attribute'
+   slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-u07-unavailable-pragma-var/s/m.cpp: m.cpp:1:15: attribute 'unavailable' is not supported by '#pragma clang attribute'
+[u08-deprecated-werror] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-u08-deprecated-werror/s/m.cpp: m.cpp:2:24: 'a' is deprecated [-Werror,-Wdeprecated-declarations]
+   slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-u08-deprecated-werror/s/m.cpp: m.cpp:2:24: 'a' is deprecated [-Werror,-Wdeprecated-declarations]
+[u09-unavailable-enumerator] slip exit=1 slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-u09-unavailable-enumerator/s/m.cpp: m.cpp:2:24: 'e' is unavailable
+   slip: not_parsed: /build/slip-helper/zz-review-268r4/runs/probe-u09-unavailable-enumerator/s/m.cpp: m.cpp:2:24: 'e' is unavailable
+[u10-weak-import-android-future-ns] slip exit=0 verdict verified
+[t09-reinit-static-member] slip exit=0 verdict verified
+[t10-reinit-const-member] slip exit=0 verdict verified
+[t11-explicit-spec-error-uncalled-ok] slip exit=0 verdict verified
+[t12-ctmpl-member-error-redecl] slip exit=0 verdict verified

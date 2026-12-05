@@ -1,0 +1,130 @@
+[
+ {
+  "m": "M1",
+  "file": "crates/slip_cli/tests/verify/wp268_neighbours.rs",
+  "before": "0a43f4fa317fb4c52a56716a0a05c3bbfe0b5e5603f8a02dc813c2f2e19e5f4b",
+  "mutated": "ba23e3f51bfe66ce55f0b6983c779042413f3504470d1a26fefba50d908e1817",
+  "after": "0a43f4fa317fb4c52a56716a0a05c3bbfe0b5e5603f8a02dc813c2f2e19e5f4b",
+  "killed": true,
+  "problems": [
+   "48 problems:"
+  ],
+  "first": [
+   "sfut-pragma-enr-def-aa: wrong answer with no pin",
+   "sfut-pragma-enr-def-xa: wrong answer with no pin"
+  ]
+ },
+ {
+  "m": "M2",
+  "file": "crates/slip_cli/tests/verify/wp268_neighbours.rs",
+  "before": "0a43f4fa317fb4c52a56716a0a05c3bbfe0b5e5603f8a02dc813c2f2e19e5f4b",
+  "mutated": "b35004fa55c99f8825d73efdf8133f80eb151a293a704b006c5d811e31fe3259",
+  "after": "0a43f4fa317fb4c52a56716a0a05c3bbfe0b5e5603f8a02dc813c2f2e19e5f4b",
+  "killed": true,
+  "problems": [
+   "24 problems:"
+  ],
+  "first": [
+   "err-cxxgnu-fn-reda-aa: wrong answer with no pin",
+   "err-cxxgnu-fn-reda-al: wrong answer with no pin"
+  ]
+ },
+ {
+  "m": "M3",
+  "file": "crates/slip_cli/tests/verify/wp268_neighbours.rs",
+  "before": "0a43f4fa317fb4c52a56716a0a05c3bbfe0b5e5603f8a02dc813c2f2e19e5f4b",
+  "mutated": "b29964eb084ecf461bc1bab8f679c1b3523505c40fbf1dda12cbc5c786470375",
+  "after": "0a43f4fa317fb4c52a56716a0a05c3bbfe0b5e5603f8a02dc813c2f2e19e5f4b",
+  "killed": true,
+  "problems": [
+   "152 problems:"
+  ],
+  "first": [
+   "tacq-cxxclang-var-first-xa: expects \"'clang::try_acquire_capability' attribute only applies to functions\", evidence records \"'try_acquire_capability' attribute only applies to functions\"",
+   "tacq-cxxclang-var-first-aa: expects \"'clang::try_acquire_capability' attribute only applies to functions\", evidence records \"'try_acquire_capability' attribute only applies to functions\""
+  ]
+ },
+ {
+  "m": "M4",
+  "file": "docs/requests/evidence/wp268-fr4-neighbours.tsv",
+  "before": "39902672b58459d23f6a782aa876e50dc8eef81d93061348083e17f8ca31883d",
+  "mutated": "da84715fb4b77913a4cce8511f3584dc977de764d0da8348d8b459c6cff960cb",
+  "after": "39902672b58459d23f6a782aa876e50dc8eef81d93061348083e17f8ca31883d",
+  "killed": true,
+  "problems": [
+   "3 problems:"
+  ],
+  "first": [
+   "unav-gnu-fn-first: no wrong answer but pinned to android_availability_neighbours",
+   "unav-gnu-fn-first-xa: pinned by android_availability_neighbours but not a wrong answer"
+  ]
+ },
+ {
+  "m": "M5",
+  "file": "crates/slip_cli/tests/verify/wp268_neighbours.rs",
+  "before": "0a43f4fa317fb4c52a56716a0a05c3bbfe0b5e5603f8a02dc813c2f2e19e5f4b",
+  "mutated": "5fa3f34e39d2b1e8826baf903264f21b6280220615fde539b6506b58ee5a0f80",
+  "after": "0a43f4fa317fb4c52a56716a0a05c3bbfe0b5e5603f8a02dc813c2f2e19e5f4b",
+  "killed": true,
+  "problems": [
+   "1 problems:"
+  ],
+  "first": []
+ },
+ {
+  "m": "M6",
+  "file": "crates/slip_cli/tests/verify/wp268_neighbours.rs",
+  "before": "0a43f4fa317fb4c52a56716a0a05c3bbfe0b5e5603f8a02dc813c2f2e19e5f4b",
+  "mutated": "cd47c1236a84e9aaf698cad4c19ed3d307ed8aad6faf37261db6bc7f37639365",
+  "after": "0a43f4fa317fb4c52a56716a0a05c3bbfe0b5e5603f8a02dc813c2f2e19e5f4b",
+  "killed": true,
+  "problems": [
+   "1 problems:"
+  ],
+  "first": []
+ },
+ {
+  "m": "R1",
+  "file": "docs/requests/evidence/wp268-fr4-neighbours.tsv",
+  "before": "39902672b58459d23f6a782aa876e50dc8eef81d93061348083e17f8ca31883d",
+  "mutated": "aa9e5ea8bf7a7611f4552aec19c339c8b4280aa15920e98d6f8cc09837da5a72",
+  "after": "39902672b58459d23f6a782aa876e50dc8eef81d93061348083e17f8ca31883d",
+  "killed": true,
+  "problems": [
+   "1 problems:"
+  ],
+  "first": [
+   "err-pragma-var-first-xa: wrong answer with no pin"
+  ]
+ },
+ {
+  "m": "R2",
+  "file": "crates/slip_cli/tests/verify/wp268_neighbours.rs",
+  "before": "0a43f4fa317fb4c52a56716a0a05c3bbfe0b5e5603f8a02dc813c2f2e19e5f4b",
+  "mutated": "65d509fffbb731fb34f0e691c5e18f854d58dfd546832441b4a7b5aa6f64289b",
+  "after": "0a43f4fa317fb4c52a56716a0a05c3bbfe0b5e5603f8a02dc813c2f2e19e5f4b",
+  "killed": true,
+  "problems": [
+   "6 problems:"
+  ],
+  "first": [
+   "fut-gnu-fn-def-xa: pinned by android_future_weak_import_neighbours but not a wrong answer",
+   "fut-gnu-fn-def-aa: pinned by android_future_weak_import_neighbours but not a wrong answer"
+  ]
+ },
+ {
+  "m": "R3",
+  "file": "crates/slip_cli/tests/verify/wp268_neighbours.rs",
+  "before": "0a43f4fa317fb4c52a56716a0a05c3bbfe0b5e5603f8a02dc813c2f2e19e5f4b",
+  "mutated": "92b3ef1430fe7c7c4490a9f812ba11942834ec12be3ffc05878a7755c142322f",
+  "after": "0a43f4fa317fb4c52a56716a0a05c3bbfe0b5e5603f8a02dc813c2f2e19e5f4b",
+  "killed": true,
+  "problems": [
+   "304 problems:"
+  ],
+  "first": [
+   "tacq-gnu-var-first-xa: expects \"'try_acquire_capability' attribute only applies to functions\", evidence records \"-\"",
+   "tacq-gnu-var-first-aa: expects \"'try_acquire_capability' attribute only applies to functions\", evidence records \"-\""
+  ]
+ }
+]
