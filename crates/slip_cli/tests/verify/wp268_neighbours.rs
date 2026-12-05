@@ -9,6 +9,9 @@
 use super::{Out, groups, str_at, wp261_run, wp268_not_parsed};
 use slip_model::json::Value;
 
+#[path = "wp285_shapes.rs"]
+mod wp285;
+
 /// One generated shape, parsed from its key.
 struct Shape<'k> {
     key: &'k str,
@@ -33,6 +36,7 @@ impl<'k> Shape<'k> {
             "unav" => "availability(android, unavailable)",
             "sfut" => "availability(android, strict, introduced=31)",
             "fut" => "availability(android, introduced=31)",
+            "obs" => "availability(android, introduced=21, obsoleted=29)",
             "bare" => "availability",
             "err" => "error(\"boom\")",
             "warn" => "warning(\"boom\")",
@@ -56,11 +60,16 @@ impl<'k> Shape<'k> {
     }
 
     fn subject_rule(&self) -> &'static str {
+        if let Some(rule) = wp285::pragma_rule(self.spelling) {
+            return rule;
+        }
         match self.entity {
-            "fn" => "function",
+            "fn" | "ctmem" | "ctsm" | "fntmpl" | "fnspec" | "mstatic" | "mconst" | "mplain"
+            | "param" | "memctl" => "function",
             "var" => "variable(is_global)",
-            "rec" => "record",
+            "rec" | "ctspec" | "union" => "record",
             "enr" => "enum_constant",
+            "enum" => "enum",
             "ns" => "namespace",
             other => panic!("bad entity {other}"),
         }
@@ -73,28 +82,51 @@ impl<'k> Shape<'k> {
             "gnu" => Some(format!("__attribute__(({a}))")),
             "cxxgnu" => Some(format!("[[gnu::{a}]]")),
             "cxxclang" => Some(format!("[[clang::{a}]]")),
-            "pragma" => None,
+            "obj" => Some("ATTR".to_owned()),
+            "call" => Some(format!("ATTR({a})")),
+            "pragma" | "pmacro" => None,
+            s if wp285::pragma_rule(s).is_some() => None,
             other => panic!("bad spelling {other}"),
         }
     }
 
     /// The image in namespace `ns`, with the attribute when `attributed`.
     fn source(&self, ns: &str, attributed: bool) -> String {
+        let body = self.body(ns, attributed);
+        match (attributed, self.spelling) {
+            (true, "obj") => format!("#define ATTR __attribute__(({}))\n{body}", self.attribute()),
+            (true, "call") => format!("#define ATTR(...) __attribute__((__VA_ARGS__))\n{body}"),
+            _ => body,
+        }
+    }
+
+    fn body(&self, ns: &str, attributed: bool) -> String {
         let plain = |body: &str| format!("namespace {ns} {{ {body} }}\n");
         let block = |body: &str, with: &dyn Fn(&str) -> String| match (attributed, self.written()) {
             (false, _) => plain(body),
             (true, Some(w)) => with(&w),
-            (true, None) => format!(
-                "#pragma clang attribute push(__attribute__(({})), apply_to = {})\n{}\
-                 #pragma clang attribute pop\n",
-                self.attribute(),
-                self.subject_rule(),
-                plain(body)
-            ),
+            (true, None) => {
+                let pragma = format!(
+                    "clang attribute push(__attribute__(({})), apply_to = {})",
+                    self.attribute(),
+                    self.subject_rule(),
+                );
+                if wp285::is_pragma_macro(self.spelling) {
+                    format!(
+                        "#define PUSH _Pragma({pragma:?})\n#define POP _Pragma(\"clang attribute pop\")\nPUSH\n{}POP\n",
+                        plain(body)
+                    )
+                } else {
+                    format!("#pragma {pragma}\n{}#pragma clang attribute pop\n", plain(body))
+                }
+            }
         };
         let pos = self.position;
         if let Some(kind) = self.entity.strip_prefix("mfp") {
             return Self::member_pointer(kind, ns, attributed.then(|| self.written()).flatten());
+        }
+        if let Some(body) = wp285::extra_body(self, ns, &plain, &block) {
+            return body;
         }
         match self.entity {
             "fn" => {

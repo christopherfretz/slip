@@ -270,7 +270,7 @@ fn digest(v: &Value, path: &str) -> Result<Digest, String> {
 
 /// `bytes`/`path` of `spec/model.md` §10: a string, or `{"hex": …}` of
 /// bytes that are not UTF-8.
-fn bytes(v: &Value, path: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn bytes(v: &Value, path: &str) -> Result<Vec<u8>, String> {
     let bad = || format!("the report's `{path}` is not a path");
     match v {
         Value::Str(s) => Ok(s.as_bytes().to_vec()),
