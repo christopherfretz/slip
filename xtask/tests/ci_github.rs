@@ -307,10 +307,12 @@ fn selections_run_each_binary_and_each_test_once() {
                 let args: Vec<String> =
                     s.args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
                 assert!(!args.iter().any(|a| a == "--skip"), "{args:?}");
-                assert_eq!(args.last().map(String::as_str), Some("--show-output"), "{args:?}");
-                if args[0] == "--exact" {
+                // The record's argv first; a part appends `--exact` and
+                // its names (Design 258r2, WP-275 contract change 2).
+                assert_eq!(args.first().map(String::as_str), Some("--show-output"), "{args:?}");
+                if args.get(1).is_some_and(|a| a == "--exact") {
                     assert!(s.timing_key.starts_with("p::test::big#"), "{}", s.timing_key);
-                    exact.extend(args[1..args.len() - 1].iter().cloned());
+                    exact.extend(args[2..].iter().cloned());
                 } else {
                     assert_eq!(args, vec!["--show-output"]);
                     whole.push(s.timing_key);
@@ -1143,6 +1145,7 @@ fn no_step_of_check_has_a_condition() {
         "uses: actions/checkout@",
         "uses: actions/download-artifact@",
         "name: every slice of the gate ran and passed",
+        "name: every item of the test steps ran in exactly one slice",
     ];
     assert_eq!(check.len(), expected.len());
     for (step, expected) in check.iter().zip(expected) {
