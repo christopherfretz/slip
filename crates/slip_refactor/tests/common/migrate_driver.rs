@@ -223,19 +223,19 @@ struct CaseEvidence {
 #[derive(Debug)]
 pub struct CaseError {
     message: String,
-    _evidence: Option<Box<CaseEvidence>>,
+    evidence: Option<Box<CaseEvidence>>,
 }
 
 impl CaseError {
     /// The input tree retained by a failed pipeline run.
     pub fn input_root(&self) -> Option<&Path> {
-        self._evidence.as_ref().map(|evidence| evidence.tree.root())
+        self.evidence.as_ref().map(|evidence| evidence.tree.root())
     }
 }
 
 impl From<String> for CaseError {
     fn from(message: String) -> Self {
-        Self { message, _evidence: None }
+        Self { message, evidence: None }
     }
 }
 
@@ -633,7 +633,7 @@ fn run_pipeline(
         &mut evidence,
     ) {
         Ok(result) => Ok(CaseResult { _evidence: Some(std::sync::Arc::new(evidence)), ..result }),
-        Err(message) => Err(CaseError { message, _evidence: Some(Box::new(evidence)) }),
+        Err(message) => Err(CaseError { message, evidence: Some(Box::new(evidence)) }),
     }
 }
 
