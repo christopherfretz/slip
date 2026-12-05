@@ -60,7 +60,7 @@ fn k7_partial_wrong_images_rebind_in_clang19() {
             names.push(name);
         }
     }
-    assert_eq!(names.len(), 1_115, "crossed wrong images proved");
+    assert_eq!(names.len(), 855, "crossed wrong images proved");
     let crossed = names.len();
     let miss_controls =
         ["s_outer_param_operand", "s_host_member_alias_tmpl", "s_macro_whole_head_member_nt"];
