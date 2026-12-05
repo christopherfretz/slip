@@ -1,0 +1,48 @@
+diff --git a/crates/slip_refactor/src/relocate/mod.rs b/crates/slip_refactor/src/relocate/mod.rs
+index 8c92e6e9e..d0f9bcb42 100644
+--- a/crates/slip_refactor/src/relocate/mod.rs
++++ b/crates/slip_refactor/src/relocate/mod.rs
+@@ -936,6 +936,20 @@ pub(super) fn friend_ties(
+                 member_ent,
+                 class_ent,
+             );
++
++            if matches!(ast.decls.get(member).kind(), DeclKind::Function | DeclKind::FunctionTemplate)
++                && in_templated_class(ast, class)
++            {
++                let map = by_name.get_or_insert_with(|| functions_by_name(ast, keys, ns_cache));
++                let key = (ns_cache.path_with_anon(ast, member), ast.decls.get(member).name());
++                for &candidate in map.get(&key).into_iter().flatten() {
++                    if candidate != class_ent {
++                        record_friend_unit(
++                            unit, keys, file_cache, &mut out, FriendPlacement::Binding(node.loc()), candidate, class_ent,
++                        );
++                    }
++                }
++            }
+         }
+
+         let Some(bound) = binding.bound else {
+@@ -1091,6 +1105,22 @@ fn record_unbound_pattern_ties(
+     }
+ }
+
++fn in_templated_class(ast: &Ast, class: DeclId) -> bool {
++    let mut cur = Some(class);
++    for _ in 0..256 {
++        let Some(c) = cur else { return false };
++        match ast.decls.get(c).kind() {
++            DeclKind::Namespace | DeclKind::TranslationUnit => return false,
++            _ => {}
++        }
++        if ast.described_template(c).is_some() || ast.partial_spec_info(c).is_some() {
++            return true;
++        }
++        cur = ast.decls.get(c).ctx();
++    }
++    false
++}
++
+ fn functions_by_name(ast: &Ast, keys: &Keys<'_>, ns_cache: &mut NsCache<'_>) -> FunctionsByName {
+     let mut names = FunctionsByName::new();
+     for d in ast.decls.ids() {

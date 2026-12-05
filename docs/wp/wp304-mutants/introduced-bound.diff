@@ -1,0 +1,26 @@
+diff --git a/crates/slip_refactor/src/relocate/mod.rs b/crates/slip_refactor/src/relocate/mod.rs
+index 8c92e6e9e..d9f01e088 100644
+--- a/crates/slip_refactor/src/relocate/mod.rs
++++ b/crates/slip_refactor/src/relocate/mod.rs
+@@ -990,20 +990,7 @@ pub(super) fn friend_ties(
+             );
+         };
+         if binding.introduces {
+-            for redecl in ast.redecls_of(bound) {
+-                let row = ast.decls.get(redecl);
+-                if row.misc().friend() == FriendKind::None
+-                    && row.ctx().is_some_and(|c| {
+-                        let scope = ast.redecl_context(c);
+-                        matches!(
+-                            ast.decls.get(scope).kind(),
+-                            DeclKind::Namespace | DeclKind::TranslationUnit
+-                        )
+-                    })
+-                {
+-                    tie_to(redecl);
+-                }
+-            }
++            tie_to(bound);
+         } else {
+             tie_to(bound);
+         }

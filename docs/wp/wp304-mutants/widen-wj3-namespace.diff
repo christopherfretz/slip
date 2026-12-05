@@ -1,0 +1,18 @@
+diff --git a/crates/slip_refactor/src/relocate/mod.rs b/crates/slip_refactor/src/relocate/mod.rs
+index 8c92e6e9e..924890815 100644
+--- a/crates/slip_refactor/src/relocate/mod.rs
++++ b/crates/slip_refactor/src/relocate/mod.rs
+@@ -1074,8 +1074,11 @@ fn record_unbound_pattern_ties(
+     let row = ast.decls.get(target);
+     if matches!(row.kind(), DeclKind::Function | DeclKind::FunctionTemplate) {
+         let names = by_name.get_or_insert_with(|| functions_by_name(ast, keys, ns_cache));
+-        let name = (ns_cache.path_with_anon(ast, target), row.name());
+-        targets.extend(names.get(&name).into_iter().flatten().copied());
++        for ((_, name), entries) in names {
++            if *name == row.name() {
++                targets.extend(entries.iter().copied());
++            }
++        }
+     }
+     out.fallback_rows += 1;
+     for friend in targets.into_iter().filter(|&friend| friend != class) {
