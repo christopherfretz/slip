@@ -18,18 +18,7 @@ fn verified_run(tag: &str, files: &[(&str, &str)]) -> Done {
     done
 }
 
-#[test]
-fn wp306_overloaded_operator_declarator_follows_selected_route_through_directives() {
-    // SlowDynamicAPInt.cpp's namespace-qualified overload is visible through
-    // a directive. Both overloads have definitions, with different results.
-    // Keep the lookup directives in the read-only dependency.
-    let dependency = r#"
-namespace legacy::detail { inline int fixed() { return 0; } }
-using namespace legacy;
-using namespace detail;
-"#;
-    let source = r#"
-#include "dep/lookup.h"
+const INDIRECT_OPERATOR_DECLARATIONS: &str = r#"
 namespace legacy {
 namespace detail {
 struct Number { int n; };
@@ -37,6 +26,9 @@ inline Number &operator+=(Number &a, int b) { a.n -= b; return a; }
 Number &operator+=(Number &, long);
 }
 }
+"#;
+
+const INDIRECT_OPERATOR_BODY: &str = r#"
 Number &detail::operator+=(Number &a, long b) {
     a.n += int(b);
     return a;
@@ -47,8 +39,22 @@ int main() {
     return add == 4 && (a += 1).n == 3 ? 0 : 1;
 }
 "#;
+
+const LOOKUP_DIRECTIVES: &str = "using namespace legacy;\nusing namespace detail;\n";
+
+#[test]
+fn wp306_overloaded_operator_declarator_follows_selected_route_through_directives() {
+    // SlowDynamicAPInt.cpp's namespace-qualified overload is visible through
+    // a directive. Both overloads have definitions, with different results.
+    // Keep the lookup directives in the read-only dependency.
+    let dependency = format!(
+        "namespace legacy::detail {{ inline int fixed() {{ return 0; }} }}\n{LOOKUP_DIRECTIVES}"
+    );
+    let source = format!(
+        "#include \"dep/lookup.h\"\n{INDIRECT_OPERATOR_DECLARATIONS}{INDIRECT_OPERATOR_BODY}"
+    );
     let tag = "wp306_overloaded_operator";
-    let done = verified_run(tag, &[("m.cpp", source), ("dep/lookup.h", dependency)]);
+    let done = verified_run(tag, &[("m.cpp", &source), ("dep/lookup.h", &dependency)]);
     let image = engine_text(&done, "m.cpp");
     assert!(image.contains("::acme::detail::operator+="), "{image}");
     // The wrong image still builds, but the call selects the int overload.
@@ -82,6 +88,42 @@ int main() {
         assert_eq!(
             rejection.lines,
             ["finding changed 1 main()", "observers mismatch=1", "verdict not_verified"],
+            "{rejection:?}"
+        );
+    }
+}
+
+/// With both directives owned and a declared-only old view, the engine
+/// reroots the operator. Verify conservatively rejects the directive bindings.
+#[test]
+fn wp306_owned_directives_with_old_view_refuse_verification() {
+    let source = format!(
+        "namespace legacy::detail {{ int stays(); }}\n{INDIRECT_OPERATOR_DECLARATIONS}\
+         {LOOKUP_DIRECTIVES}{INDIRECT_OPERATOR_BODY}"
+    );
+    let tag = "wp306_owned_directives";
+    let done = rq_case(tag, &[("m.cpp", &source)], &["m.cpp"]);
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    let image = engine_text(&done, "m.cpp");
+    assert!(image.contains("::acme::detail::operator+="), "{image}");
+    assert!(image.contains(LOOKUP_DIRECTIVES), "{image}");
+    assert_eq!(rq_same_exit(tag, &done, &["m.cpp"]), Some(0));
+    if verify_target() {
+        let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref());
+        let Some((verify_cli::Outcome::Rejected(rejection), _)) = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(
+            rejection.lines,
+            [
+                "finding added 1 <using_directive legacy (the part the rule moves)>",
+                "finding added 1 <using_directive legacy::detail (the part the rule moves)>",
+                "finding removed 1 <using_directive legacy::detail>",
+                "finding removed 1 <using_directive legacy>",
+                "observers mismatch=1",
+                "verdict not_verified",
+            ],
             "{rejection:?}"
         );
     }
