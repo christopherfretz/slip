@@ -1699,7 +1699,8 @@ accepted, because the rule still applies to that entity and the
 namespace's remaining members are existing), an unnamed namespace, a
 non-namespace entity whose key's parent is not a namespace (a class
 member, an enumerator, a global-scope entity, a C-linkage entity, or a
-builtin: the walk never asks `existing` about them), an entity that is
+builtin: the walk never asks `existing` about them) or has no pre-image
+record (such as a function-local static union's implicit constructor), an entity that is
 local in some pre-images and program-wide in others, a local entity with a
 declaration in no file (or a non-canonical path), and any `existing` line
 in a file without a namespace rule (`existing without a namespace rule`)
@@ -1752,8 +1753,9 @@ Line order between `existing` and `relocate` does not matter.
   whole, expanding its enclosing namespace to members so only the named
   entity is omitted). Without `enumerate` it is `Syntax` (`unlisted without
   enumerate`); a non-namespace entity whose key's parent is not a namespace
-  (a class member, enumerator, specialisation, global-scope entity,
-  C-linkage entity, or builtin), an entity or namespace also listed by
+  or has no pre-image record (a class member, enumerator, specialisation,
+  function-local entity, global-scope entity, C-linkage entity, or
+  builtin), an entity or namespace also listed by
   `existing`, or an entity or namespace beneath a hand-written whole
   `existing` namespace is `Refused`; a second line for one entity is
   `Duplicate`.
@@ -1879,7 +1881,7 @@ lines, which are resolved last because they need the rules (and
 | `Duplicate` | two `relocate` lines give rules with one `(parent, kind, name, disc)` (one entity relocated twice to one place, or two entities of one kind and discriminator relocated to one place; two overloads to one name have two discriminators and are not); two `relocate` lines give rules that produce one key (one entity relocated to two places, a namespace split by two namespace rules: §2.1, "One way to each key"), the message naming the earlier line; two lines of one exemption list (or two `existing` lines) give one key; a `placed` key also `created` or `kept` (a stayer's cover included; two stayers of one cover, or a stayer and a `kept` line of it, are not `Duplicate`). Reported at the later line |
 | `DependencyEntity` | `relocate` or `existing` whose entity is not a namespace and is a dependency entity (§2.1, rule 1) in some selected observer's pre-image under the run's files (a namespace is not refused: a `relocate` rule applies in the owned view, §2.1 rule 2, and a whole-namespace `existing` entry lists its owned part, §2.1) |
 | `Order` | `relocate` one of whose rules matches a probe of a line above it (**Order** above); the message names that line |
-| `Refused` | `kept` or `placed` as **`kept` and `placed`** above says; `stayer` as **`stayer`, and what covers a stayer** says; `relocate` whose rule §2.1 refuses (`Rule::refusal`: `specialisation`, `partial_specialisation`, `resolved`, `default_argument`, or an identity rule, except C language linkage where such a line writes no rule); or `existing` for a namespace matched by a `relocate` rule or enclosing (or equal to) a rule's target parent chain, an unnamed namespace, a non-namespace entity whose key's parent is not a namespace (such as a class member), an entity that is local in some pre-images and program-wide in others, a local entity with a declaration in no file (or non-canonical path), or any `existing` line without a namespace rule |
+| `Refused` | `kept` or `placed` as **`kept` and `placed`** above says; `stayer` as **`stayer`, and what covers a stayer** says; `relocate` whose rule §2.1 refuses (`Rule::refusal`: `specialisation`, `partial_specialisation`, `resolved`, `default_argument`, or an identity rule, except C language linkage where such a line writes no rule); or `existing` for a namespace matched by a `relocate` rule or enclosing (or equal to) a rule's target parent chain, an unnamed namespace, a non-namespace entity whose key's parent is not a namespace or has no pre-image record (such as a class member), an entity that is local in some pre-images and program-wide in others, a local entity with a declaration in no file (or non-canonical path), or any `existing` line without a namespace rule |
 
 A file with no line gives `Declared::none()`.
 

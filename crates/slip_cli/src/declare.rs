@@ -1199,7 +1199,7 @@ fn record_existing_local(
 
 /// Resolves one `existing <entity>` line in `pre` (`spec/verify.md` §2.3,
 /// WP-144), checking `Refused` (unnamed namespace, non-namespace parent such
-/// as a class member, mixed local/program-wide across units, local files
+/// as a class member or a parent with no pre-image record, mixed local/program-wide across units, local files
 /// missing or non-canonical), `DependencyEntity`, and `Duplicate`.
 /// Target-namespace conflict against `relocate` rules is checked in
 /// [`finish_existing`] once all rules are known so the earliest failing line
@@ -1335,8 +1335,8 @@ fn resolve_members(
 
 /// Resolves one `unlisted <entity>` line in `pre` (`spec/verify.md` §2.3,
 /// WP-172): a namespace or direct member of a namespace; non-namespace members
-/// (such as class members, enumerators, global-scope, C-linkage, or builtin
-/// entities) are `Refused` (WP-172 Stage 2 S1 F5); duplicates are `Duplicate`.
+/// (such as class members, enumerators, entities whose parent has no pre-image
+/// record, global-scope, C-linkage, or builtin entities) are `Refused` (WP-172 Stage 2 S1 F5); duplicates are `Duplicate`.
 /// Records the enclosing namespace of any non-namespace entity so enumeration
 /// expands that namespace instead of listing it whole.
 fn resolve_unlisted(
@@ -1352,7 +1352,7 @@ fn resolve_unlisted(
     if k.kind != KeyKind::Namespace {
         match k.parent {
             Parent::Unit(pid) => {
-                if pre.keys.get(&pid).is_some_and(|pk| pk.kind != KeyKind::Namespace) {
+                if pre.keys.get(&pid).is_none_or(|pk| pk.kind != KeyKind::Namespace) {
                     return Err(error(
                         n,
                         ErrorKind::Refused,
@@ -1365,6 +1365,7 @@ fn resolve_unlisted(
             }
             Parent::Root | Parent::CLinkage | Parent::Builtin => {
                 let why = match k.parent {
+                    Parent::Root if k.kind == KeyKind::Order => "is the order unit, not an entity",
                     Parent::Root => "is at global scope (not in a namespace)",
                     Parent::CLinkage => {
                         "has C language linkage (its key's parent is C linkage, not a namespace)"

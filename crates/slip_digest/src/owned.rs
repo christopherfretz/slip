@@ -2561,8 +2561,8 @@ mod tests {
     }
 
     // WP-144 PR 2c N3 (pins O3): once a top-level probe abort is recorded for
-    // `e`, `finish_probe_cause` preserves that cause when `!ans` and clears it
-    // when `ans` is `true`.
+    // `e`, `finish_probe_cause` preserves that cause when `!ans` and returns
+    // `None` when `ans` is `true` (the stored cause is left in place).
     #[test]
     fn finish_probe_cause_respects_ans_guard_and_reuses_abort_cause() {
         let files = [("main.cpp", "namespace n { int f() { return 1; } }\n")];

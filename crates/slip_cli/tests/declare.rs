@@ -2695,6 +2695,50 @@ fn existing_refuses_function_local_union_implicit_ctor() {
     assert!(fl_findings.is_empty(), "SF-A enclosing fn verifies EQUAL: {fl_findings:?}");
 }
 
+// PR #47 review SF-1 (class "a missing pre-image record reads as fine", the
+// `unlisted` sibling of SF-A): `resolve_unlisted` refuses an entity whose key
+// parent has no pre-image record, as `existing` does; N-1: `unlisted <order>`
+// names the order unit. Kills `resolve_unlisted`'s `is_none_or` -> `is_some_and`.
+#[test]
+fn unlisted_refuses_function_local_union_implicit_ctor_and_names_the_order_unit() {
+    let empty = RuleTable::empty();
+    let fl_pre = "namespace acme { int f() { static union { int lu; int lv; }; return lu; } }\n\
+                  namespace legacy { int g() { return 1; } }\n\
+                  int u() { return legacy::g() + acme::f(); }\n";
+    let fl_pre_files = [("t.cpp", fl_pre)];
+    let (fl_pre_recs, fl_pre_facts) = with_files(&fl_pre_files, "t.cpp", |i| {
+        (
+            records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[], &[]).expect("records"),
+            facts(i, slip_digest::ReadOnly::NO_FILE),
+        )
+    });
+    let ctor = "acme::f()::local(0)::(anonymous union)()";
+    let ctor_rec = fl_pre_recs.iter().find(|r| r.name == ctor).expect("local union implicit ctor");
+    let Parent::Unit(ctor_parent) = ctor_rec.key.as_ref().expect("key").parent else {
+        panic!("expected Parent::Unit on local union implicit ctor");
+    };
+    assert!(!fl_pre_recs.iter().any(|r| r.id == ctor_parent), "parent has no pre-image record");
+    for verb in ["existing", "unlisted"] {
+        let text = format!("enumerate\nrelocate legacy => :: acme\n{verb} {ctor}\n");
+        let e = resolve_with(&read(&text).unwrap(), &fl_pre_recs, &[], &fl_pre_facts).unwrap_err();
+        assert_eq!((e.line, e.kind), (3, ErrorKind::Refused), "{verb}: {e}");
+        assert!(e.detail.contains("not a direct member of a namespace"), "{verb} msg: {e}");
+    }
+    // Neighbour: the enclosing namespace member itself is accepted by `unlisted`.
+    let ok = "enumerate\nrelocate legacy => :: acme\nunlisted acme::f()\n";
+    resolve_with(&read(ok).unwrap(), &fl_pre_recs, &[], &fl_pre_facts).expect("unlisted acme::f()");
+
+    let (pre, post, _, _, _) = pr2c_fixture();
+    let e = resolve(
+        &read("enumerate\nrelocate legacy => :: acme\nunlisted <order>\n").unwrap(),
+        &pre,
+        &post,
+    )
+    .unwrap_err();
+    assert_eq!((e.line, e.kind), (3, ErrorKind::Refused), "unlisted <order>: {e}");
+    assert!(e.detail.contains("order unit") && !e.detail.contains("global scope"), "N-1 msg: {e}");
+}
+
 // WP-144 PR 2c FR1 (MF2): a rule whose matched entity lies under a listed
 // `existing` namespace and moves OUT (SA5 and SA5b) is accepted and verifies
 // EQUAL end-to-end, while a rule whose target moves INTO the listed namespace
