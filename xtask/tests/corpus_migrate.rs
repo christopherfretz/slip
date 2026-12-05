@@ -387,6 +387,9 @@ impl MigrateFixture {
             ("max_rounds".to_owned(), Value::Int(4)),
             ("rounds_run".to_owned(), Value::Int(2)),
             ("stop_reason".to_owned(), Value::Str("refusal_free".to_owned())),
+            ("pins_added".to_owned(), Value::Int(3)),
+            ("pin_budget".to_owned(), Value::Int(1)),
+            ("pins_over_budget".to_owned(), Value::Bool(true)),
             ("overlay".to_owned(), ov_id.map_or(Value::Null, |id| Value::Str(id.to_string()))),
             (
                 "changed_files".to_owned(),
@@ -444,11 +447,26 @@ impl MigrateFixture {
                         ("round".to_owned(), Value::Int(1)),
                         ("stop_reason".to_owned(), Value::Str("continue".to_owned())),
                         ("stay_not_honoured".to_owned(), Value::Int(1)),
+                        ("movers".to_owned(), Value::Int(40)),
+                        ("stayers".to_owned(), Value::Int(2)),
+                        (
+                            "stay_seeds_by_rule".to_owned(),
+                            Value::Object(vec![("S2".to_owned(), Value::Int(2))]),
+                        ),
                     ]),
                     Value::Object(vec![
                         ("round".to_owned(), Value::Int(2)),
                         ("stop_reason".to_owned(), Value::Str("refusal_free".to_owned())),
                         ("stay_not_honoured".to_owned(), Value::Int(0)),
+                        ("movers".to_owned(), Value::Int(37)),
+                        ("stayers".to_owned(), Value::Int(5)),
+                        (
+                            "stay_seeds_by_rule".to_owned(),
+                            Value::Object(vec![
+                                ("S2".to_owned(), Value::Int(2)),
+                                ("S6".to_owned(), Value::Int(3)),
+                            ]),
+                        ),
                     ]),
                 ]),
             ),
@@ -1882,6 +1900,43 @@ fn fold_errors_record_blocked_observers_except_unlisted_files() {
     assert_eq!(get_u64(&point, "blocked_by_fold"), Some(6));
 }
 
+/// WP-295 (D-C): the history point carries the last round's movers, stayers and stay
+/// set by first rule, the pins every round added, the run's pin budget and whether the
+/// pins passed it; the harness keeps measuring past the budget (the fixture's run is
+/// `ok` with its pins over budget). A last round without the stay-set fields is a bad
+/// summary.
+#[test]
+fn history_records_movers_and_budget() {
+    let fx = MigrateFixture::new(false);
+    assert!(run_fixture(&fx, &fx.env()).unwrap());
+    let point = read_json(&history_path(&fx.repo, "mini"));
+    assert_eq!(get_field(&point, "status").and_then(Value::as_str), Some("ok"));
+    assert_eq!(get_u64(&point, "movers"), Some(37));
+    assert_eq!(get_u64(&point, "stayers"), Some(5));
+    assert_eq!(
+        get_field(&point, "stay_seeds_by_rule"),
+        Some(&object(&[("S2", Value::Int(2)), ("S6", Value::Int(3))]))
+    );
+    assert_eq!(get_u64(&point, "pins_added"), Some(3));
+    assert_eq!(get_u64(&point, "pin_budget"), Some(1));
+    assert_eq!(get_field(&point, "pins_over_budget"), Some(&Value::Bool(true)));
+
+    let path = fx.stage.join("summary.json");
+    let original = read_json(&path);
+    for key in ["movers", "stayers", "stay_seeds_by_rule"] {
+        let mut summary = original.clone();
+        let Value::Array(rounds) = edit_field(&mut summary, "rounds") else { unreachable!() };
+        let Value::Object(fields) = rounds.last_mut().unwrap() else { unreachable!() };
+        fields.retain(|(name, _)| name != key);
+        write_json(&path, &summary);
+        assert!(
+            matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg)) if msg.contains(key)),
+            "accepted a last round without {key}"
+        );
+        assert_error_point(&fx);
+    }
+}
+
 fn row_named<'a>(value: &'a Value, field: &str, file: &str) -> &'a Value {
     get_field(value, "units")
         .and_then(Value::as_array)
@@ -1948,6 +2003,9 @@ fn malformed_migration_summary_cannot_default_to_evidence() {
         (None, "overlay", Some(Value::Bool(false))),
         (None, "changed_files", Some(Value::Array(vec![Value::Int(2)]))),
         (None, "phases", Some(Value::Array(Vec::new()))),
+        (None, "pins_added", None),
+        (None, "pin_budget", Some(Value::Str("1".into()))),
+        (None, "pins_over_budget", Some(Value::Int(1))),
     ] {
         let mut summary = original.clone();
         let at = match file {

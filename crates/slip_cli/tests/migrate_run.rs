@@ -854,3 +854,153 @@ fn migration_run_distinguishes_unlisted_declarations_from_other_fold_errors() {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+/// R-loop's fixture (WP-295; design 09 §11.3): `h.h`'s inline root is kept (its
+/// only member stays by policy) and `a.cpp`'s plain reopening would be renamed.
+/// `u()` reaches `m` and `s` through the inline root it does not write: R4
+/// `inline_view` until Kiln's KR-5 (ledger row 111). `m()` pins `m`; `s()`
+/// reaches the staying `s`, nothing to pin (`pin none`). With `extra` staying `m`
+/// too, round 1 offers no pin at all.
+fn r_loop_case(root: &Path, extra: &str) -> (Value, Vec<(PathBuf, Vec<u8>)>, PathBuf) {
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    let h = "#pragma once\ninline namespace legacy {\ninline int s() { return 0; }\n}\n";
+    let a = "#include \"h.h\"\nnamespace legacy {\ninline int m() { return 1; }\n}\n\
+             inline int u() { return m() + s(); }\n";
+    fs::write(src.join("h.h"), h).unwrap();
+    fs::write(src.join("a.cpp"), a).unwrap();
+    let cdb = write_cdb(&src, &find_clangxx(), &["a.cpp"]);
+    let tree: Vec<(PathBuf, Vec<u8>)> = ["h.h", "a.cpp", "compile_commands.json"]
+        .iter()
+        .map(|f| (src.join(f), fs::read(src.join(f)).unwrap()))
+        .collect();
+    let policy = root.join("policy.txt");
+    fs::write(&policy, format!("stay legacy::s()\n{extra}")).unwrap();
+    let summary = root.join("summary.json");
+    let patch = root.join("out.patch");
+    let mut args: Vec<OsString> = os(&["migrate", "run", "--db"]);
+    args.push(cdb.into());
+    args.extend(os(&["--from", "legacy", "--to", "acme", "--owned"]));
+    args.push(src.into());
+    for (flag, path) in [
+        ("--policy", policy),
+        ("--store", root.join("store")),
+        ("--rounds-dir", root.join("rounds")),
+        ("--summary", summary.clone()),
+        ("--vfs", root.join("vfs.json")),
+        ("--patch", patch.clone()),
+    ] {
+        args.push(flag.into());
+        args.push(path.into());
+    }
+    args.extend(os(&["-j", "1"]));
+    let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
+    (json::parse(&fs::read(&summary).unwrap()).unwrap(), tree, patch)
+}
+
+fn rounds_of(summary: &Value) -> &[Value] {
+    let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { panic!("no rounds") };
+    rounds
+}
+
+/// R-loop (WP-295): a round whose refusals include a `pin none` site and that
+/// still offers a new pin joins it and plans again (the loop stopped at round 1
+/// before). Round 2 offers nothing new and stops `pin_none`.
+#[test]
+fn loop_pin_none_with_new_pins_continues() {
+    let root = test_root("rloop-continue");
+    let (summary, _, _) = r_loop_case(&root, "");
+    let rounds = rounds_of(&summary);
+    let stops: Vec<&str> = rounds.iter().filter_map(|r| get_str(r, "stop_reason")).collect();
+    assert_eq!(stops, ["continue", "pin_none"], "{summary:?}");
+    assert_eq!(get_u64(&rounds[0], "pins_added"), Some(1));
+    assert_eq!(get_u64(&rounds[1], "pins_added"), Some(0));
+    assert_eq!(get_u64(&rounds[1], "pins_total"), Some(1));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("pin_none"));
+    assert_eq!(get_u64(&summary, "pins_added"), Some(1));
+}
+
+/// R-loop (WP-295): a round with a `pin none` site and no new pin stops `pin_none`
+/// at once.
+#[test]
+fn loop_pin_none_without_new_pins_stops() {
+    let root = test_root("rloop-stop");
+    let (summary, _, _) = r_loop_case(&root, "stay legacy::m()\n");
+    let rounds = rounds_of(&summary);
+    assert_eq!(rounds.len(), 1, "{summary:?}");
+    assert_eq!(get_str(&rounds[0], "stop_reason"), Some("pin_none"));
+    assert_eq!(get_u64(&rounds[0], "pins_added"), Some(0));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("pin_none"));
+}
+
+/// R-loop (WP-295): a set with a blocking refusal is never applied, after either
+/// stop: no overlay, no changed file, an empty patch, and the tree as it was.
+#[test]
+fn loop_never_applies_refused_set() {
+    for (tag, extra) in [("continue", ""), ("stop", "stay legacy::m()\n")] {
+        let root = test_root(&format!("rloop-noapply-{tag}"));
+        let (summary, tree, patch) = r_loop_case(&root, extra);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("pin_none"), "{tag}");
+        assert_eq!(get_field(&summary, "overlay"), Some(&Value::Null), "{tag}");
+        assert_eq!(get_field(&summary, "changed_files"), Some(&Value::Array(vec![])), "{tag}");
+        assert_eq!(fs::read(&patch).unwrap(), b"", "{tag}");
+        for (path, bytes) in &tree {
+            assert_eq!(
+                content_digest(&fs::read(path).unwrap()),
+                content_digest(bytes),
+                "{tag}: {}",
+                path.display()
+            );
+        }
+        let last = rounds_of(&summary).last().unwrap();
+        assert_eq!(get_str(last, "edit_set_state"), Some("refused"), "{tag}");
+    }
+}
+
+/// History fields (WP-295, D-C): every round records the movers and stayers its
+/// basis gives and the stay set by first rule; the summary records the pins added
+/// and the budget (2% of round 1's movers, rounded up). `--max-pins` stops the run
+/// with `max_pins` before the pins in force pass it.
+#[test]
+fn migrate_run_records_movers_and_enforces_max_pins() {
+    let root = test_root("max-pins");
+    let (summary, _, _) = r_loop_case(&root, "");
+    let rounds = rounds_of(&summary);
+    // Round 1: `m` and `u`'s block... `s` stays by policy (S3), `m` moves.
+    assert_eq!(get_u64(&rounds[0], "movers"), Some(1), "{summary:?}");
+    assert_eq!(get_u64(&rounds[0], "stayers"), Some(1), "{summary:?}");
+    assert_eq!(get_u64(&rounds[1], "movers"), Some(0), "{summary:?}");
+    assert_eq!(get_u64(&rounds[1], "stayers"), Some(2), "{summary:?}");
+    let Some(Value::Object(seeds)) = get_field(&rounds[1], "stay_seeds_by_rule") else {
+        panic!("no seeds: {summary:?}")
+    };
+    let total: u64 =
+        seeds.iter().map(|(_, n)| if let Value::Int(n) = n { *n as u64 } else { 0 }).sum();
+    assert_eq!(total, get_u64(&rounds[1], "stay_set_size").unwrap(), "{summary:?}");
+    assert_eq!(get_u64(&summary, "pin_budget"), Some(1));
+    assert_eq!(get_field(&summary, "pins_over_budget"), Some(&Value::Bool(false)));
+
+    // The same run with `--max-pins 0`: round 1's new pin passes it.
+    let capped = test_root("max-pins-0");
+    let src = root.join("src");
+    let mut args: Vec<OsString> = os(&["migrate", "run", "--db"]);
+    args.push(src.join("compile_commands.json").into());
+    args.extend(os(&["--from", "legacy", "--to", "acme", "--owned"]));
+    args.push(src.into());
+    for (flag, path) in [
+        ("--policy", root.join("policy.txt")),
+        ("--store", capped.join("store")),
+        ("--summary", capped.join("summary.json")),
+    ] {
+        args.push(flag.into());
+        args.push(path.into());
+    }
+    args.extend(os(&["--max-pins", "0", "-j", "1"]));
+    let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
+    let summary = json::parse(&fs::read(capped.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(get_str(&summary, "stop_reason"), Some("max_pins"), "{summary:?}");
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(1));
+    assert_eq!(get_field(&summary, "overlay"), Some(&Value::Null));
+}

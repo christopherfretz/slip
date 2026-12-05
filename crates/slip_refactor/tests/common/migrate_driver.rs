@@ -953,6 +953,7 @@ fn run_pipeline(
             .map_err(|e| format!("reduce: {e}"))?;
     drop(scratch);
     let edit_set = reduced.edits;
+    wd4_contested_sites_pin(&edit_set)?;
     let edit_set_bytes = edit_set.to_bytes();
     let edit_set_id = slip_model::formats::content_id(&edit_set_bytes)
         .map_err(|e| format!("edit_set content_id: {e}"))?;
@@ -1037,6 +1038,27 @@ fn run_pipeline(
         reduce_edts_bytes: edit_set_bytes.len() as u64,
         applied_files,
     })
+}
+
+/// WD4 over every driven case (WP-295, D-A): a `contested` site pins the
+/// movers its `replace` names (`spec/migrate.md` §8.3, §11.8), never `pin none`.
+fn wd4_contested_sites_pin(edit_set: &EditSet) -> Result<(), String> {
+    for r in &edit_set.refusals {
+        let Some(file) = r.file else { continue };
+        if r.cause != Cause::Contested {
+            continue;
+        }
+        let site = PinSite::Range(Place { file, lo: r.lo, hi: r.hi });
+        if edit_set.pins_of(site).is_none_or(<[_]>::is_empty) {
+            return Err(format!(
+                "WD4: contested site {}:{}..{} pins none",
+                String::from_utf8_lossy(&edit_set.files[file as usize].path),
+                r.lo,
+                r.hi
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn render_refusals(

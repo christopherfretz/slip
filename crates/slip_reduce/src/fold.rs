@@ -634,7 +634,9 @@ pub struct FoldOutput {
     /// `m4.fold.macro_name`; WP-252: `m4.fold.stay_not_honoured` (root openings refused
     /// by rule H-F) and `m4.fold.mixed_roots` (root openings whose disposition is
     /// `Mixed`; under `Wraps::Unwired` the two are equal); WP-254:
-    /// `m4.fold.generated_held` and `m4.fold.unlisted_root_files`.
+    /// `m4.fold.generated_held` and `m4.fold.unlisted_root_files`; WP-295: `m4.fold.movers`
+    /// and `m4.fold.stayers` (owned units under `--from` the stay set does not, resp. does,
+    /// hold).
     pub counters: Vec<Counter>,
 }
 
@@ -1890,14 +1892,31 @@ fn fold_from_summary(
     // class) is not. The extract's completeness check is the first line (`spec/migrate.md`
     // §2.2, kind 3); this is the second.
     let checked = |info: &EntityInfo| info.ever_owned && info.ever_unit;
+    // WP-295 (D-C): the owned units under `--from`, split by the stay set, for the pin
+    // budget and the convergence history (`m4.fold.movers`, `m4.fold.stayers`).
+    let (mut movers, mut stayers) = (0u64, 0u64);
     for (key, info) in &entities {
-        if checked(info) && !stay_set.contains_key(key) && !all_member_units.contains(key) {
+        if !checked(info) {
+            continue;
+        }
+        if stay_set.contains_key(key) {
+            stayers += 1;
+        } else if all_member_units.contains(key) {
+            movers += 1;
+        } else {
             return Err(FoldError::MoverUnknown { key: *key, name: Some(info.name.clone()) });
         }
     }
     for ((raw_key, file), info) in &local_entities {
+        if !checked(info) {
+            continue;
+        }
         let scoped = local_unit_key(raw_key, file);
-        if checked(info) && !stay_set.contains_key(&scoped) && !all_member_units.contains(&scoped) {
+        if stay_set.contains_key(&scoped) {
+            stayers += 1;
+        } else if all_member_units.contains(&scoped) {
+            movers += 1;
+        } else {
             return Err(FoldError::MoverUnknown { key: scoped, name: Some(info.name.clone()) });
         }
     }
@@ -2782,6 +2801,8 @@ fn fold_from_summary(
                 value: stay_not_honoured_roots,
             },
             Counter { name: "m4.fold.mixed_roots".to_owned(), value: mixed_roots },
+            Counter { name: "m4.fold.movers".to_owned(), value: movers },
+            Counter { name: "m4.fold.stayers".to_owned(), value: stayers },
         ],
     })
 }

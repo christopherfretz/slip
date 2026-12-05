@@ -476,6 +476,9 @@ pub struct MigrateRunArgs {
     pub unlisted_readonly: bool,
     pub policy: Option<PathBuf>,
     pub max_rounds: u64,
+    /// `--max-pins`: stop with `max_pins` before the pins in force pass it (design
+    /// 09 §11.3; WP-295). Absent, the harness measures past the budget.
+    pub max_pins: Option<u64>,
     pub patch: Option<PathBuf>,
     pub vfs: Option<PathBuf>,
     pub declared: Option<PathBuf>,
@@ -1447,6 +1450,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--unlisted-readonly",
         "--policy",
         "--max-rounds",
+        "--max-pins",
         "--patch",
         "--vfs",
         "--declared",
@@ -1478,6 +1482,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let unlisted_readonly = values.flag("--unlisted-readonly");
     let policy = values.one("--policy").map(PathBuf::from);
     let max_rounds = values.number("--max-rounds", 1)?.unwrap_or(DEFAULT_MIGRATE_MAX_ROUNDS);
+    let max_pins = values.number("--max-pins", 0)?;
     let patch = values.one("--patch").map(PathBuf::from);
     let vfs = values.one("--vfs").map(PathBuf::from);
     let declared = values.one("--declared").map(PathBuf::from);
@@ -1494,6 +1499,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         unlisted_readonly,
         policy,
         max_rounds,
+        max_pins,
         patch,
         vfs,
         declared,

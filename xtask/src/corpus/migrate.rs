@@ -1096,7 +1096,7 @@ fn execute_run(
     write_file_atomic(&res_path, res_text.as_bytes())?;
     say(out, &format!("result {}", res_path.strip_prefix(repo).unwrap_or(&res_path).display()));
 
-    let history = vec![
+    let mut history = vec![
         ("rounds", u64_val(summary.rounds_run)),
         ("stop_reason", Value::Str(summary.stop_reason)),
         ("status", Value::Str(status.to_owned())),
@@ -1108,6 +1108,7 @@ fn execute_run(
         ("peak_rss_max", u64_val(rss.max)),
         ("peak_rss_sum", u64_val(rss.sum)),
     ];
+    history.extend(summary.pins.fields());
 
     if fold_failed {
         say(out, "corpus migrate: FAILED (fold_error)");
@@ -1645,6 +1646,10 @@ struct MigrateSummary {
     plan_id: String,
     rounds_run: u64,
     stop_reason: String,
+    /// WP-295 (D-C): the pins every round added, the run's pin budget (design 09
+    /// §11.3) and whether the pins passed it; the last round's movers, stayers and
+    /// stay set by first rule.
+    pins: PinRecord,
     overlay_id: Option<String>,
     changed_files: Vec<String>,
     rounds_raw: Value,
@@ -1653,6 +1658,59 @@ struct MigrateSummary {
     apply: PhaseMetrics,
     coordinator: PhaseMetrics,
     units: Vec<SummaryUnit>,
+}
+
+/// The pin and stay-set fields of a convergence point (WP-295, D-C).
+struct PinRecord {
+    pins_added: u64,
+    pin_budget: u64,
+    pins_over_budget: bool,
+    movers: u64,
+    stayers: u64,
+    stay_seeds_by_rule: Value,
+}
+
+impl PinRecord {
+    /// Reads the run's pin fields from summary `v` and the stay-set fields from its
+    /// last round (none, all zero: a run that planned no round).
+    fn parse(v: &Value, last: Option<&Value>) -> Result<Self, String> {
+        let (movers, stayers, stay_seeds_by_rule) = match last {
+            None => (0, 0, Value::Object(Vec::new())),
+            Some(round) => (
+                summary_number(round, "movers")?,
+                summary_number(round, "stayers")?,
+                required(
+                    get_field(round, "stay_seeds_by_rule").filter(|seeds| {
+                        matches!(seeds, Value::Object(fields) if fields.iter().all(|(_, n)| {
+                            matches!(n, Value::Int(n) if u64::try_from(*n).is_ok())
+                        }))
+                    }),
+                    "stay_seeds_by_rule",
+                    "an object of non-negative counts",
+                )?
+                .clone(),
+            ),
+        };
+        Ok(PinRecord {
+            pins_added: summary_number(v, "pins_added")?,
+            pin_budget: summary_number(v, "pin_budget")?,
+            pins_over_budget: summary_bool(v, "pins_over_budget")?,
+            movers,
+            stayers,
+            stay_seeds_by_rule,
+        })
+    }
+
+    fn fields(&self) -> [(&'static str, Value); 6] {
+        [
+            ("movers", u64_val(self.movers)),
+            ("stayers", u64_val(self.stayers)),
+            ("stay_seeds_by_rule", self.stay_seeds_by_rule.clone()),
+            ("pins_added", u64_val(self.pins_added)),
+            ("pin_budget", u64_val(self.pin_budget)),
+            ("pins_over_budget", Value::Bool(self.pins_over_budget)),
+        ]
+    }
 }
 
 fn required<T>(value: Option<T>, field: &str, kind: &str) -> Result<T, String> {
@@ -1716,6 +1774,7 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
     if members(&rounds_raw).is_none_or(|rounds| rounds.len() as u64 != rounds_run) {
         return Err("migration summary `rounds_run` does not match `rounds`".to_owned());
     }
+    let pins = PinRecord::parse(v, members(&rounds_raw).and_then(<[Value]>::last))?;
     let phases = required(
         get_field(v, "phases").filter(|value| matches!(value, Value::Object(_))),
         "phases",
@@ -1774,6 +1833,7 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
         plan_id,
         rounds_run,
         stop_reason,
+        pins,
         overlay_id,
         changed_files,
         rounds_raw,

@@ -7,8 +7,9 @@
 //! 1. Round 0 survey map (`migrate_survey::round0_shards`), collecting raw facts.
 //! 2. Round loop (`1..=max_rounds`): fold -> publish basis -> map with
 //!    `slip_refactor::relocate::harness::plan_unit_for_harness` -> `verify_basis`
-//!    -> `reduce_round` -> collect refusal pins -> next round until refusal-free,
-//!    `pin none`, fixed-point stuck, or `max_rounds`.
+//!    -> `reduce_round` -> collect refusal pins -> next round until refusal-free, or
+//!    a round that offers no new pin (`pin none` when one of its refusals has none,
+//!    else fixed-point stuck), `--max-pins` or `max_rounds` (R-loop, WP-295).
 //! 3. Writes per-round JSON records (when `--rounds-dir` is set), final round's
 //!    unified patch (`--patch`), clang VFS overlay JSON (`--vfs`), `DECL`
 //!    container (`--declared`), and run summary JSON (`--summary`).
@@ -40,7 +41,7 @@ use slip_reduce::fold::{
     BasisCheckOutcome, Derived, FoldOptions, FoldOutput, Wraps, fold, verify_basis,
 };
 use slip_refactor::relocate::harness::{
-    collect_refusal_pins, count_edit_set_refusals, require_harness_gate,
+    RefusalPins, collect_refusal_pins, count_edit_set_refusals, require_harness_gate,
 };
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 
@@ -76,7 +77,7 @@ struct PhaseMetrics {
 }
 
 /// One round's recorded outcome for `--rounds-dir` and `--summary`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct RoundSummary {
     round: u64,
     stop_reason: String,
@@ -89,6 +90,14 @@ struct RoundSummary {
     basis_verified: bool,
     stay_set_size: u64,
     pins_added: u64,
+    /// The pins in force after this round (WP-295, D-C).
+    pins_total: u64,
+    /// Owned units under `--from` the round's basis moves, resp. keeps
+    /// (`m4.fold.movers`, `m4.fold.stayers`; WP-295, D-C).
+    movers: u64,
+    stayers: u64,
+    /// The stay set's entries by their first rule (`S2`, `S7`, ...; WP-295, D-C).
+    stay_seeds_by_rule: BTreeMap<String, u64>,
     block_refusals: BTreeMap<String, u64>,
     requalify_refusals: BTreeMap<String, u64>,
     contested: BTreeMap<String, u64>,
@@ -339,6 +348,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     basis_verified: false,
                     stay_set_size: 0,
                     pins_added: 0,
+                    pins_total: pins.len() as u64,
+                    movers: 0,
+                    stayers: 0,
+                    stay_seeds_by_rule: BTreeMap::new(),
                     block_refusals: BTreeMap::from([(reason.clone(), tracks.len() as u64)]),
                     requalify_refusals: BTreeMap::new(),
                     contested: BTreeMap::new(),
@@ -550,29 +563,24 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         let refusal_pins = collect_refusal_pins(&edit_set);
         let mut pins_added = 0u64;
-        let stop_reason = if !refusal_pins.has_blocking_refusal {
-            if unparsed > 0 {
-                "map_incomplete"
-            } else if counts.requalify_refusals.contains_key("rq_unemitted") {
-                "rq_unemitted"
-            } else {
-                "refusal_free"
-            }
-            .to_owned()
-        } else if refusal_pins.has_pin_none {
-            "pin_none".to_owned()
-        } else {
-            let new_pins: Vec<Digest> = refusal_pins.pin_keys.difference(&pins).copied().collect();
-            if new_pins.is_empty() {
-                "stuck".to_owned()
-            } else if round == a.max_rounds {
-                "max_rounds".to_owned()
-            } else {
+        let step = next_step(
+            &refusal_pins,
+            &pins,
+            unparsed,
+            counts.requalify_refusals.contains_key("rq_unemitted"),
+            round == a.max_rounds,
+            a.max_pins,
+        );
+        let stop_reason = match step {
+            Step::Stop(reason) => reason.to_owned(),
+            Step::Continue(new_pins) => {
                 pins_added = new_pins.len() as u64;
                 pins.extend(new_pins);
                 "continue".to_owned()
             }
         };
+        let fold_count =
+            |name: &str| fold_out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value);
 
         let rs = RoundSummary {
             round,
@@ -586,6 +594,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             basis_verified: unparsed == 0,
             stay_set_size: fold_out.stay_set.entries.len() as u64,
             pins_added,
+            pins_total: pins.len() as u64,
+            movers: fold_count("m4.fold.movers"),
+            stayers: fold_count("m4.fold.stayers"),
+            stay_seeds_by_rule: stay_seeds_by_rule(&fold_out.stay_set),
             block_refusals: counts.block_refusals,
             requalify_refusals: counts.requalify_refusals,
             contested: counts.contested,
@@ -718,6 +730,102 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         changed_files.len()
     );
     Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
+}
+
+/// What the pin loop does after a round (design 09 §11.3, R-loop; WP-295).
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    /// The run stops for this reason.
+    Stop(&'static str),
+    /// The run joins these pins (none of them in force yet) and plans again.
+    Continue(Vec<Digest>),
+}
+
+/// R-loop (WP-295; design 09 §11.3, `spec/migrate.md` §8.3): a round with
+/// blocking refusals joins every pin its refusals offer and runs again. It
+/// stops with `pin_none` only when no pin is new and some refusal is `pin none`,
+/// with `stuck` when no pin is new and none is, with `max_pins` when `max_pins`
+/// is given and the new pins would take the pins in force past it, and with
+/// `max_rounds` in the last round. A stop with a blocking refusal never applies
+/// the set: only an accepted set is applied.
+fn next_step(
+    refusal_pins: &RefusalPins,
+    pins: &BTreeSet<Digest>,
+    unparsed: u64,
+    rq_unemitted: bool,
+    last_round: bool,
+    max_pins: Option<u64>,
+) -> Step {
+    if !refusal_pins.has_blocking_refusal {
+        return Step::Stop(if unparsed > 0 {
+            "map_incomplete"
+        } else if rq_unemitted {
+            "rq_unemitted"
+        } else {
+            "refusal_free"
+        });
+    }
+    let new_pins: Vec<Digest> = refusal_pins.pin_keys.difference(pins).copied().collect();
+    if new_pins.is_empty() {
+        return Step::Stop(if refusal_pins.has_pin_none { "pin_none" } else { "stuck" });
+    }
+    if max_pins.is_some_and(|m| (pins.len() + new_pins.len()) as u64 > m) {
+        return Step::Stop("max_pins");
+    }
+    if last_round {
+        return Step::Stop("max_rounds");
+    }
+    Step::Continue(new_pins)
+}
+
+/// The pin budget of a run (design 09 §11.3: `--max-pins` defaults to 2% of the
+/// movers; WP-295, D-C): the harness records it and keeps measuring past it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PinBudget {
+    /// The pins every round added.
+    pins_added: u64,
+    /// 2% of round 1's movers, rounded up.
+    budget: u64,
+}
+
+impl PinBudget {
+    fn of(rounds: &[RoundSummary]) -> Self {
+        let movers = rounds.first().map_or(0, |r| r.movers);
+        PinBudget {
+            pins_added: rounds.iter().map(|r| r.pins_added).sum(),
+            budget: movers.div_ceil(50),
+        }
+    }
+
+    const fn over(self) -> bool {
+        self.pins_added > self.budget
+    }
+}
+
+/// The stay set's entries counted once each, by their first (lowest) rule.
+fn stay_seeds_by_rule(stay_set: &slip_model::migrate::StaySetPart) -> BTreeMap<String, u64> {
+    let mut out: BTreeMap<String, u64> = BTreeMap::new();
+    for e in &stay_set.entries {
+        if let Some(&r) = e.reasons.first() {
+            *out.entry(stay_rule_name(r).to_owned()).or_insert(0) += 1;
+        }
+    }
+    out
+}
+
+/// The rule's name in the history (`spec/migrate.md` §4.3).
+const fn stay_rule_name(r: slip_model::migrate::StayReason) -> &'static str {
+    use slip_model::migrate::StayReason;
+    match r {
+        StayReason::S1Dependency => "S1",
+        StayReason::S2DeclaredOnly => "S2",
+        StayReason::S3Policy => "S3",
+        StayReason::S4Adl => "S4",
+        StayReason::S5Collision => "S5",
+        StayReason::S6Pin => "S6",
+        StayReason::S7Primary => "S7",
+        StayReason::S1gGenerated => "S1g",
+    }
 }
 
 /// Runs one round >= 1 map pool under `basis_id` and `transform_id`.
@@ -1013,6 +1121,10 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("basis_verified", Value::Bool(rs.basis_verified)),
         ("stay_set_size", json_u64(rs.stay_set_size)),
         ("pins_added", json_u64(rs.pins_added)),
+        ("pins_total", json_u64(rs.pins_total)),
+        ("movers", json_u64(rs.movers)),
+        ("stayers", json_u64(rs.stayers)),
+        ("stay_seeds_by_rule", map_to_json(&rs.stay_seeds_by_rule)),
         ("block_refusals", map_to_json(&rs.block_refusals)),
         ("requalify_refusals", map_to_json(&rs.requalify_refusals)),
         ("contested", map_to_json(&rs.contested)),
@@ -1062,6 +1174,7 @@ fn render_summary_json(
         ])
     };
 
+    let budget = PinBudget::of(rounds);
     json_obj(vec![
         ("plan", Value::Str(plan_id.to_string())),
         ("tool_slip", Value::Str(tool.slip.clone())),
@@ -1071,6 +1184,9 @@ fn render_summary_json(
         ("max_rounds", json_u64(max_rounds)),
         ("rounds_run", json_u64(rounds.len() as u64)),
         ("stop_reason", Value::Str(stop_reason.to_owned())),
+        ("pins_added", json_u64(budget.pins_added)),
+        ("pin_budget", json_u64(budget.budget)),
+        ("pins_over_budget", Value::Bool(budget.over())),
         ("overlay", opt_str(overlay_id.map(|d| d.to_string()).as_deref())),
         ("changed_files", Value::Array(changed_json)),
         (
@@ -1260,5 +1376,73 @@ mod tests {
                 ])
             );
         }
+    }
+
+    fn refusals(blocking: bool, pin_none: bool, keys: &[&[u8]]) -> RefusalPins {
+        RefusalPins {
+            has_blocking_refusal: blocking,
+            has_pin_none: pin_none,
+            pin_keys: keys.iter().map(|k| content_digest(k)).collect(),
+        }
+    }
+
+    /// R-loop (WP-295): a `pin none` site does not stop a round that still
+    /// offers a new pin; the loop joins the new pins only.
+    #[test]
+    fn next_step_continues_past_pin_none_with_new_pins() {
+        let pins: BTreeSet<Digest> = [content_digest(b"m")].into_iter().collect();
+        let r = refusals(true, true, &[b"m", b"n"]);
+        assert_eq!(
+            next_step(&r, &pins, 0, false, false, None),
+            Step::Continue(vec![content_digest(b"n")])
+        );
+    }
+
+    /// R-loop (WP-295): no new pin stops `pin_none` if some site is `pin none`,
+    /// `stuck` if none is.
+    #[test]
+    fn next_step_stops_pin_none_or_stuck_without_new_pins() {
+        let pins: BTreeSet<Digest> = [content_digest(b"m")].into_iter().collect();
+        assert_eq!(
+            next_step(&refusals(true, true, &[b"m"]), &pins, 0, false, false, None),
+            Step::Stop("pin_none")
+        );
+        assert_eq!(
+            next_step(&refusals(true, true, &[]), &pins, 0, false, false, None),
+            Step::Stop("pin_none")
+        );
+        assert_eq!(
+            next_step(&refusals(true, false, &[b"m"]), &pins, 0, false, false, None),
+            Step::Stop("stuck")
+        );
+    }
+
+    /// The refusal-free stops keep their order: an unparsed unit, then
+    /// `rq_unemitted`, then `refusal_free`; and the round cap and `--max-pins`.
+    #[test]
+    fn next_step_other_stops() {
+        let none = BTreeSet::new();
+        let free = refusals(false, false, &[]);
+        assert_eq!(next_step(&free, &none, 1, true, false, None), Step::Stop("map_incomplete"));
+        assert_eq!(next_step(&free, &none, 0, true, false, None), Step::Stop("rq_unemitted"));
+        assert_eq!(next_step(&free, &none, 0, false, true, Some(0)), Step::Stop("refusal_free"));
+        let two = refusals(true, false, &[b"a", b"b"]);
+        assert_eq!(next_step(&two, &none, 0, false, true, None), Step::Stop("max_rounds"));
+        assert_eq!(next_step(&two, &none, 0, false, false, Some(1)), Step::Stop("max_pins"));
+        let mut both = vec![content_digest(b"a"), content_digest(b"b")];
+        both.sort();
+        assert_eq!(next_step(&two, &none, 0, false, false, Some(2)), Step::Continue(both));
+    }
+
+    /// D-C (WP-295): the budget is 2% of round 1's movers, rounded up; over it
+    /// only when the pins added pass it.
+    #[test]
+    fn pin_budget_is_two_percent_of_round_one_movers() {
+        let r = |movers, pins_added| RoundSummary { pins_added, movers, ..RoundSummary::default() };
+        let b = PinBudget::of(&[r(101, 2), r(99, 1)]);
+        assert_eq!(b, PinBudget { pins_added: 3, budget: 3 });
+        assert!(!b.over());
+        assert!(PinBudget::of(&[r(50, 2)]).over());
+        assert_eq!(PinBudget::of(&[]), PinBudget { pins_added: 0, budget: 0 });
     }
 }

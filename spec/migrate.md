@@ -2451,6 +2451,9 @@ combines their pin sets per site as a commutative, associative join:
   the reduce (the run files' `ClaimVal`), never part of a shard or EDTS
   payload.
 
+A `pin none` site does not end the pin loop while other sites of the round
+still offer new pins (WP-295, R-loop; design 09 §11.3).
+
 ## 9. Map-phase block dispositions and renames (M1–M6)
 
 Under a folded `BasisRoot` (`§5`), `slip_refactor::relocate::blocks::plan_blocks`
@@ -3613,7 +3616,12 @@ One claim per claim site: refuse over replace over keep, pins unioned; two
 different `replace`s at one site fail the map. A `keep` at a site the block
 plan already claims adds nothing; a `replace` there fails the map. A
 `replace` is only made at the claim site of a class D or N row whose P0
-proposes an edit (§11.4). A refusal names its pins as its subjects.
+proposes an edit (§11.4). A refusal names its pins as its subjects. A
+`replace` names as its subjects the pins a refusal of the same name would
+have by §11.9: the movers among the units of its holder and found
+declarations, else the movers declaring a name it looked up (WP-295, D-A).
+A `contested` site therefore pins them (§8.3): staying them takes the
+`replace` away in the next round, and the site is kept.
 
 ### 11.9 Reasons and pins
 

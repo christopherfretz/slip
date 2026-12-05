@@ -1696,10 +1696,28 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   `SLIP_HARNESS=1` with an error naming N-D2. It runs round 0 survey and then
   rounds `1..=--max-rounds` (default `4`): fold, the product `plan_unit` claim builder with
   `requalify::survey` attached, `verify_basis`, `reduce`, refusal-pin collection, and
-  the next round, stopping at a refusal-free round, `pin none`, a fixed-point
-  stall, or `--max-rounds`. It writes each round's JSON record plus the final
-  round's unified patch, clang VFS overlay JSON (in §6.5's shape), `DECL`
-  container, and summary JSON.
+  the next round (R-loop, WP-295; design 09 §11.3):
+  - a round with blocking refusals joins every pin set its refusals offer and
+    runs again;
+  - it stops with `pin_none` when the round's refusals include a `pin none`
+    site and the round offers no pin that is not already in force;
+  - it stops with `stuck` when no refusal is `pin none` and no pin is new;
+  - it stops with `max_pins` when `--max-pins <n>` is given and the new pins
+    would take the pins in force past `n`, and with `max_rounds` in round
+    `--max-rounds`;
+  - a set with a blocking refusal is never applied.
+
+  It writes each round's JSON record plus the final round's unified patch,
+  clang VFS overlay JSON (in §6.5's shape), `DECL` container, and summary
+  JSON. Each round records `pins_added`, `pins_total` (the pins in force),
+  `movers` and `stayers` (the owned units under `--from` its basis moves and
+  keeps, the fold's `m4.fold.movers` and `m4.fold.stayers`) and
+  `stay_seeds_by_rule` (the stay set's entries, each counted once under its
+  lowest rule: `S1` … `S7`, `S1g`). The summary records `pins_added` over
+  every round, `pin_budget` (design 09 §11.3's default `--max-pins`: 2% of
+  round 1's movers, rounded up) and `pins_over_budget` (`pins_added` above
+  it). The harness passes no `--max-pins`: the budget is recorded and the
+  run keeps measuring past it (WP-295, D-C).
 - **Defaults and read-only corpus trees.** Relative paths given to `--owned`,
   `--readonly`, and `--rebuilt` resolve under `<corpus>` (`$SLIP_CORPUS_DIR`
   or `.corpus/<corpus>/`). For `llvm`, defaults match Design 195-Ka §6.2:
@@ -1833,7 +1851,11 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `merge=union`. Each run appends one locked write containing a compact JSON
     line and its newline. Every point carries UTC date, commit, Kiln pin,
     Slip digest, `from`/`to`, selection, rounds, stop reason, status, totals,
-    top causes, wall time, and both RSS peaks over the phases. `peak_rss`
+    top causes, wall time, and both RSS peaks over the phases; from WP-295 a
+    completed run's point also carries `movers`, `stayers` and
+    `stay_seeds_by_rule` of the last round and the summary's `pins_added`,
+    `pin_budget` and `pins_over_budget`, and a summary missing any of them is
+    a failed run. `peak_rss`
     retains the individual process maximum for existing plots. Failed runs
     record `status: "error"` and exit nonzero. The plot requires every total
     and rejects counts whose sum differs from the denominator. It omits

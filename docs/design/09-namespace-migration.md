@@ -945,9 +945,13 @@ A refused site leaves the run in one of two states, by `--on-refusal`:
   round plans with those units staying. Pins are monotone (a round
   only adds), so the rounds reach a fixed point; the run stops with an
   error if pins pass `--max-pins` (default 2% of movers): a cascade
-  means a cause that a person should fix at its root. A refusal with
-  no pin set (`pin none`, below) stops the run after its round, as
-  `report` does: no pin repairs it.
+  means a cause that a person should fix at its root. A round with
+  blocking refusals joins every pin set its refusals offer and runs
+  again. The run stops with `pin_none` when a round's refusals include
+  a `pin none` site (below) and the round offers no pin that is not
+  already in the stay set. It stops with `stuck` when no refusal is
+  `pin none` and no pin is new. A set with a blocking refusal is never
+  applied (WP-295, R-loop).
 
 **The pin set** of a refusal is the smallest set of units whose staying
 makes the site **need no edit, or an edit the rules can write**
