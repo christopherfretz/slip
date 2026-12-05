@@ -69,7 +69,7 @@ Steps, in order. A failing step stops the gate unless `--keep-going`.
 | `preflight` | host toolchain & tool prerequisite checks (WP-240) | no |
 | `lint` | §3 | yes |
 | `fmt` | `cargo fmt --all --check` | yes |
-| `clippy` | `cargo clippy --all-targets -- -D warnings` over the selected crates | yes |
+| `clippy` | `cargo clippy --all-targets --message-format=json-render-diagnostics -- -D warnings` over the selected crates | yes |
 | `test` | `cargo test` over the selected crates | yes |
 | `kiln` | the same clippy and test over the crates that link Kiln | no |
 | `transform` | transform tests (§6) | no |
@@ -199,9 +199,10 @@ nothing runs.
   (`cargo test -p <package> --test <target>`). Today:
   `slip_refactor/relocate_render`, whose every case `slip_cli`'s
   `relocate_render_verify` runs with `slip verify` added (WP-220).
-- `transform` runs this `xtask` executable itself, `transform` (§6.3),
-  started directly, not through cargo, over every transform
-  test and fails if any outcome is `FAIL`, `XPASS`, `ERROR` or `KILLED`.
+- `transform` builds `slip` and invokes this `xtask` executable directly
+  as `transform --slip <path>` (§6.3), using the executable path Cargo
+  reported. It fails if any transform test reports `FAIL`, `XPASS`,
+  `ERROR` or `KILLED`.
   Until the runner exists it prints
   `transform: no transform tests yet (spec/harness.md §6)` and passes.
 - `clang-lint` runs this `xtask` executable itself, `transform --clang-lint`
@@ -259,7 +260,10 @@ select a compiler through `build.rustc` or `CARGO_BUILD_RUSTC` and a
 target directory through `build.target-dir`, `CARGO_BUILD_TARGET_DIR`
 or `CARGO_TARGET_DIR`. The `host:` line’s `rustc=` field names `$RUSTC`
 or the `rustc` on `PATH`. The line omits Cargo flags, wrappers, profiles
-and patches. Each test step names its runner in its header. (3) An `[env]`
+and patches. **Compiler selection limit.** The hosted jobs pin the
+toolchain and wrapper inputs in their environment. The local gate permits
+Cargo's compiler selection and `RUSTC_WRAPPER`, which can be sccache.
+Each test step names its runner in its header. (3) An `[env]`
 entry named like a variable cargo or rustup sets itself is not seen by
 the entry check, and neither is a plain (not forced) `[env]` entry
 `CARGO_TARGET_<TRIPLE>_RUNNER`, because the check sets that variable
@@ -347,7 +351,9 @@ ends. The `test` and `kiln` steps build with
 `cargo test --no-run --message-format=json-render-diagnostics`, cross-check
 discovered executables against `cargo metadata --no-deps --format-version 1`
 (skipping `test: true` targets whose `required-features` are not enabled and
-printing a note naming them), run the binaries concurrently with
+printing a note naming them), verify the effective profiles reported
+in every `compiler-artifact` message (see Build settings), and run the binaries
+concurrently with
 `--show-output` and `SLIP_REQUIRE_ALL=1` (§1 principle 3, stripping verbose
 passing-test output while surfacing every skip line into the gate log), and
 run doc tests via `cargo test --doc` with `SLIP_REQUIRE_ALL=1`. The `transform` and `clang-lint` steps run without `SLIP_REQUIRE_ALL` (their
@@ -380,7 +386,10 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   `capped-run.sh`: a grandchild whose parent exited (a double fork) leaves
   the tree, so neither its memory nor the kill reaches it; only a cgroup
   per binary would.
-- **Build settings.** The gate sets `CARGO_PROFILE_DEV_DEBUG=0` and
+- **Build settings.** Before starting any step, the gate checks the initiating
+  `xtask` executable's debug assertions and uses a runtime overflow witness
+  under panic unwinding. Missing checks fail with `ci: FAILED (xtask-profile)`.
+  The gate sets `CARGO_PROFILE_DEV_DEBUG=0` and
   `CARGO_INCREMENTAL=0` in its environment unless the caller sets them (a
   caller's value passes through): no debug info, which made tests that
   start `slip` many times up to ten times slower on a hosted runner
@@ -394,14 +403,37 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   Each gate Cargo build sets `debug-assertions=true`, `overflow-checks=true`,
   `opt-level=0` and `panic="unwind"` for the `dev` and `test` profiles using
   `cargo --config`. These profile settings take precedence over the same
-  keys in the manifest, Cargo configuration files and environment. Cargo
-  always uses unwinding for the test harness. `preflight` refuses these
+  keys in the manifest, Cargo configuration files and environment.
+  Per-package profile tables can still change individual targets.
+  The default and Kiln Clippy and test builds and the
+  `cargo build -p slip_cli` dev build used for the Kiln toolchain probe and
+  `transform --slip` require `profile.debug_assertions=true` and
+  `profile.overflow_checks=true` on every compiler artifact, including
+  dependencies, build scripts and procedural macros. They also require
+  `profile.opt_level="0"` on workspace artifacts other than build scripts
+  and procedural macros. Cargo metadata identifies workspace crates. An
+  absent or different required value names the crate and fails the check.
+  Clippy's stream must contain compiler artifacts and a successful
+  completion record. Its test-mode artifacts can have null executable
+  paths. Doc tests and the Cargo environment probe use the profile pins
+  without inspecting their artifacts. The release check exercises the
+  release profile.
+  **Workspace build-dependency limit.** The gate requires opt-level zero
+  for a workspace library used solely as a build dependency, even when
+  Cargo's build override optimizes it. The artifact identifies it as a
+  library and carries no host marker. No Slip workspace crate uses that
+  shape today.
+  Cargo always uses unwinding for the test harness. `preflight` refuses these
   codegen options (including `-O` for `opt-level`) in `RUSTFLAGS`,
   `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS` and
   `CARGO_TARGET_*_RUSTFLAGS`, and in `RUSTDOCFLAGS`,
   `CARGO_ENCODED_RUSTDOCFLAGS` and `CARGO_BUILD_RUSTDOCFLAGS`. Such flags can
   override the compiler options Cargo picks, including for doctests.
-  Linker flags remain available.
+  The gate supplies empty `RUSTFLAGS` and `RUSTDOCFLAGS` when absent
+  from the caller's environment. Those values shadow `[build]`
+  rustflags and rustdocflags and `[target.'cfg(..)']` rustflags from
+  Cargo configuration files. Caller flags, including linker flags,
+  remain subject to the existing preflight checks.
 - On `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT`, all live child process groups
   are killed and reaped, all held jobserver tokens are returned, and active
   scratch directories are removed; stale `xtask-ci-out-<dead pid>-*`
@@ -495,7 +527,8 @@ not; `ci_github::no_compile_time_read_of_cargo_target_dir`).
 
 **GitHub Actions.** `.github/workflows/ci.yml` runs the gate on every push
 to `main`, every pull request and on `workflow_dispatch`, with a read-only
-token (`permissions: contents: read`) and no secrets. Concurrency: a pull
+token (`permissions: contents: read`, with `actions: read` also granted
+to the `check` job) and no separate secrets. Concurrency: a pull
 request's runs share a group (`ci-<ref>`, `cancel-in-progress`), so a
 newer push cancels the older run; every other run's group is its commit's
 own (`ci-<sha>`), so no run of `main` is cancelled by another push.
@@ -537,7 +570,28 @@ run with `--shard K/N` must appear once per slice 1..N with a common N.
 The `host` object is diagnostic and can differ between records. A job
 whose gate never ran writes no record, and the absence of a record is
 never a pass. The record format stays small; Design 258r2's test-step
-accounting extends it. The jobs run in Debian 13
+accounting extends it.
+
+After the verdict steps, `check` reads Actions timing through the
+workflow token's read-only API access on successful and failed runs
+while the job is active. The `runner-timing` artifact contains
+`runner-timing.json` with the `run_id`, `run_attempt`, and three UTC
+timestamps. The original run's `created_at` anchors push-to-check time,
+`run_started_at` anchors the current attempt, and `observed_at` is
+when `check` collected the timing. `elapsed_seconds` runs from original
+workflow-run creation to that observation. Each entry in
+`jobs` has `id`, `name`, `created_at`, `runner_started_at` (the first
+step's start time), and `completed_at`. The running `check` job's
+`completed_at` is null at observation time. A first step starting
+before the current attempt's `run_started_at` marks its row as
+`reused: true`. The row retains its raw API timestamps and has a
+null `queue_wait_seconds`. Fresh started jobs report the nonnegative
+difference between pickup and creation in seconds. Unstarted jobs
+and fresh jobs with inconsistent timestamps carry a null wait.
+A timing API or upload failure is logged and leaves the check verdict
+unchanged.
+
+The jobs run in Debian 13
 (`buildpack-deps:trixie-scm`, pinned by digest) on `ubuntu-24.04-arm`, the
 development host's system, with `CARGO_BUILD_JOBS=4`,
 `RUST_TEST_THREADS=4`, the development host's

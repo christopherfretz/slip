@@ -380,8 +380,7 @@ fn workflow_kiln_shards() -> Vec<usize> {
     list.split(',').map(|s| s.trim().parse().unwrap()).collect()
 }
 
-/// Like Kiln's `ci_tests::workflows_default_to_a_read_only_token`: a
-/// read-only token at top level, and no job raises its own.
+/// A read-only token at top level. Check can also read Actions timing.
 #[test]
 fn workflow_defaults_to_a_read_only_token() {
     let (yml, jobs) = workflow();
@@ -394,9 +393,18 @@ fn workflow_defaults_to_a_read_only_token() {
     let more = block.lines().skip(1).take_while(|l| l.starts_with("  ")).count();
     assert_eq!(more, 0, "the token grants more than contents: read");
     for (name, b) in &jobs {
-        assert!(!b.contains("permissions:"), "job `{name}` raises its token");
+        if name == "check" {
+            let permissions = b.split_once("\n    permissions:\n").expect("check permissions").1;
+            let permissions: Vec<_> =
+                permissions.lines().take_while(|l| l.starts_with("      ")).collect();
+            assert_eq!(permissions, ["      contents: read", "      actions: read"]);
+            assert_eq!(b.matches("permissions:").count(), 1, "{b}");
+        } else {
+            assert!(!b.contains("permissions:"), "job `{name}` raises its token");
+        }
     }
     assert!(!yml.contains("secrets."), "the workflow reads a secret");
+    assert_eq!(yml.matches("GITHUB_TOKEN:").count(), 1);
     assert!(!yml.contains("pull_request_target"));
 }
 
@@ -451,14 +459,17 @@ fn pull_request_runs_share_a_group_and_every_other_run_has_its_own() {
     assert_eq!(yml.matches("cancel-in-progress:").count(), 1, "one concurrency rule");
 }
 
-/// `continue-on-error` turns a failed job into `needs.<job>.result ==
-/// "success"`, so `check` would pass without a verdict (review SF-1, R1).
+/// A waived failure belongs only to the two advisory timing steps.
 #[test]
-fn no_continue_on_error_anywhere() {
-    let (yml, _) = workflow();
+fn only_runner_timing_steps_continue_on_error() {
+    let (yml, jobs) = workflow();
     let action =
         std::fs::read_to_string(repo().join(".github/actions/slip-ci/action.yml")).unwrap();
-    assert!(!yml.contains("continue-on-error"), "ci.yml");
+    assert_eq!(yml.matches("continue-on-error:").count(), 2, "ci.yml");
+    let check = workflow_steps(job(&jobs, "check"));
+    for step in &check[4..] {
+        assert!(step.lines().any(|line| line == "        continue-on-error: true"), "{step}");
+    }
     assert!(!action.contains("continue-on-error"), "action.yml");
 }
 
@@ -964,6 +975,299 @@ fn write_record(dir: &Path, job: &str, args: &[String], status: i32) {
     std::fs::write(dir.join(format!("gate-{job}/record.json")), text).unwrap();
 }
 
+// Exercise the Python entry point with the REST boundary and clock replaced.
+// The rerun has a different start time from the original workflow creation.
+const TIMING_API_FIXTURE: &str = r"
+import datetime
+import io
+import json
+import runpy
+import sys
+import urllib.error
+import urllib.request
+
+script, output, mode = sys.argv[1:]
+run = 'https://api.example.invalid/repos/fixture/slip/actions/runs/42'
+page = run + '/attempts/2/jobs?per_page=100&page='
+test = {
+    'id': 50, 'name': 'test', 'created_at': '2026-12-04T20:19:35Z',
+    'started_at': '2026-12-04T20:19:41Z', 'completed_at': '2026-12-04T20:19:54Z',
+    'steps': [
+        {'number': 2, 'started_at': '2026-12-04T20:19:44Z'},
+        {'number': 1, 'started_at': '2026-12-04T20:19:42Z'},
+    ],
+}
+check = {
+    'id': 52, 'name': 'check', 'created_at': '2026-12-04T20:19:55Z',
+    'started_at': '2026-12-04T20:19:57Z', 'completed_at': '2026-12-04T20:20:05Z',
+    'steps': [{'number': 1, 'started_at': '2026-12-04T20:19:58Z'}],
+}
+other_jobs = [{**test, 'id': i, 'name': f'test-{i}'} for i in range(100, 200)]
+other_jobs[-1]['steps'] = [{'number': 1, 'started_at': '2026-12-04T20:19:35Z'}]
+responses = {
+    run: {'created_at': '2026-12-04T20:19:29Z', 'run_started_at': '2026-12-04T20:19:35Z'},
+    page + '1': {'total_count': 102, 'jobs': [test, *other_jobs[:-1]]},
+    page + '2': {'total_count': 102, 'jobs': [other_jobs[-1], check]},
+}
+if mode == 'no-check':
+    responses[page + '1']['total_count'] = 100
+elif mode == 'changing-total':
+    responses[page + '2'] = {'total_count': 101, 'jobs': [check]}
+elif mode == 'overlapping-pages':
+    responses[page + '2']['jobs'][0] = other_jobs[-2]
+elif mode == 'only-check-rerun':
+    responses[run] = {
+        'created_at': '2026-12-05T01:53:21Z', 'run_started_at': '2026-12-05T02:14:29Z',
+    }
+    # Reused transform and fresh check rows from hosted run 47464183042,
+    # attempt 2. Keep a reused control with its original creation time too.
+    reused = {
+        'id': 145503912091, 'name': 'transform', 'run_attempt': 2,
+        'created_at': '2026-12-05T02:14:31Z', 'started_at': '2026-12-05T01:53:41Z',
+        'completed_at': '2026-12-05T01:58:27Z',
+        'steps': [{'number': 1, 'started_at': '2026-12-05T01:53:42Z'}],
+    }
+    original_creation = {
+        **reused, 'id': 145503943928, 'name': 'test',
+        'created_at': '2026-12-05T01:53:37Z',
+        'completed_at': '2026-12-05T01:59:01Z',
+        'steps': [{'number': 1, 'started_at': '2026-12-05T01:53:41Z'}],
+    }
+    fresh_check = {
+        'id': 145508832706, 'name': 'check', 'run_attempt': 2,
+        'created_at': '2026-12-05T02:29:09Z', 'started_at': '2026-12-05T02:29:14Z',
+        'completed_at': '2026-12-05T02:29:21Z',
+        'steps': [{'number': 1, 'started_at': '2026-12-05T02:29:15Z'}],
+    }
+    responses[page + '1'] = {'total_count': 3, 'jobs': [reused, original_creation, fresh_check]}
+    del responses[page + '2']
+elif mode == 'unstarted':
+    test['steps'] = [test['steps'][0], {'number': 1, 'started_at': None}]
+    test['completed_at'] = None
+    other_jobs[0]['steps'] = []
+    other_jobs[0]['completed_at'] = None
+
+
+def urlopen(request, *, timeout):
+    assert request.get_method() == 'GET'
+    assert request.get_header('Authorization') == 'Bearer fixture-token'
+    assert 0 < timeout <= 10
+    response = responses.pop(request.full_url)
+    if mode == 'denied':
+        raise urllib.error.HTTPError(request.full_url, 403, 'fixture denied', {}, None)
+    if mode == 'malformed':
+        return io.BytesIO(b'{')
+    return io.BytesIO(json.dumps(response).encode())
+
+
+class FixedClock(datetime.datetime):
+    @classmethod
+    def now(cls, tz):
+        if mode == 'only-check-rerun':
+            return cls(2026, 12, 5, 2, 29, 19, tzinfo=tz)
+        return cls(2026, 12, 4, 20, 20, 10, 250000, tzinfo=tz)
+
+
+urllib.request.urlopen = urlopen
+datetime.datetime = FixedClock
+sys.argv = [script, output]
+runpy.run_path(script, run_name='__main__')
+assert not responses, responses
+";
+
+fn runner_timing(fixture: &Fixture, mode: &str, output: &Path) -> std::process::Output {
+    workflow_script(Command::new("python3"), fixture.root(), path_with(&fixture.path("bin")))
+        .args(["-I", "-c", TIMING_API_FIXTURE])
+        .arg(repo().join(".github/scripts/runner-timing.py"))
+        .arg(output)
+        .arg(mode)
+        .envs([
+            ("GITHUB_API_URL", "https://api.example.invalid"),
+            ("GITHUB_REPOSITORY", "fixture/slip"),
+            ("GITHUB_RUN_ID", "42"),
+            ("GITHUB_RUN_ATTEMPT", "2"),
+            ("GITHUB_JOB", "check"),
+            ("GITHUB_TOKEN", "fixture-token"),
+        ])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn runner_timing_uses_the_first_step_and_observes_check_before_completion() {
+    use slip_model::json::{Value, parse};
+
+    let fixture = Fixture::empty("runner-timing");
+    let path = fixture.path("timing/runner-timing.json");
+    let out = runner_timing(&fixture, "ok", &path);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let timing = parse(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(timing.get("run_id"), Some(&Value::Int(42)));
+    assert_eq!(timing.get("run_attempt"), Some(&Value::Int(2)));
+    assert_eq!(timing.get("created_at").and_then(Value::as_str), Some("2026-12-04T20:19:29Z"));
+    assert_eq!(timing.get("run_started_at").and_then(Value::as_str), Some("2026-12-04T20:19:35Z"));
+    assert_eq!(
+        timing.get("observed_at").and_then(Value::as_str),
+        Some("2026-12-04T20:20:10.250000Z")
+    );
+    assert_eq!(timing.get("elapsed_seconds"), Some(&Value::Float(41.25)));
+    let jobs = timing.get("jobs").and_then(Value::as_array).unwrap();
+    assert_eq!(jobs.len(), 102);
+    let ids: BTreeSet<_> =
+        jobs.iter().map(|job| job.get("id").unwrap().as_u64().unwrap()).collect();
+    assert_eq!(ids, (100..200).chain([50, 52]).collect());
+    assert!(jobs.iter().all(|job| job.get("reused") == Some(&Value::Bool(false))));
+    assert!(jobs.iter().all(|job| matches!(job.get("queue_wait_seconds"), Some(Value::Float(_)))));
+    let test = &jobs[0];
+    let boundary = &jobs[jobs.len() - 2];
+    let check = jobs.last().unwrap();
+    let stamp = |job: &Value, field| job.get(field).and_then(Value::as_str).map(str::to_owned);
+    assert_eq!(stamp(test, "name").as_deref(), Some("test"));
+    assert_eq!(stamp(test, "created_at").as_deref(), Some("2026-12-04T20:19:35Z"));
+    assert_eq!(stamp(test, "runner_started_at").as_deref(), Some("2026-12-04T20:19:42Z"));
+    assert_eq!(stamp(test, "completed_at").as_deref(), Some("2026-12-04T20:19:54Z"));
+    assert_eq!(test.get("queue_wait_seconds"), Some(&Value::Float(7.0)));
+    assert_eq!(stamp(boundary, "runner_started_at").as_deref(), Some("2026-12-04T20:19:35Z"));
+    assert_eq!(boundary.get("queue_wait_seconds"), Some(&Value::Float(0.0)));
+    assert_eq!(stamp(check, "name").as_deref(), Some("check"));
+    assert_eq!(stamp(check, "runner_started_at").as_deref(), Some("2026-12-04T20:19:58Z"));
+    assert_eq!(check.get("queue_wait_seconds"), Some(&Value::Float(3.0)));
+    assert_eq!(check.get("completed_at"), Some(&Value::Null));
+}
+
+#[test]
+fn runner_timing_leaves_reused_jobs_without_queue_waits_on_a_check_only_rerun() {
+    use slip_model::json::{Value, parse};
+
+    let fixture = Fixture::empty("runner-timing-reused");
+    let path = fixture.path("runner-timing.json");
+    let out = runner_timing(&fixture, "only-check-rerun", &path);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let timing = parse(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(timing.get("run_started_at").and_then(Value::as_str), Some("2026-12-05T02:14:29Z"));
+    let jobs = timing.get("jobs").and_then(Value::as_array).unwrap();
+    let [transform, test, check] = jobs else { panic!("expected one fresh job: {jobs:?}") };
+    assert_eq!(transform.get("created_at").and_then(Value::as_str), Some("2026-12-05T02:14:31Z"));
+    assert_eq!(test.get("created_at").and_then(Value::as_str), Some("2026-12-05T01:53:37Z"));
+    for (job, start, completion) in [
+        (transform, "2026-12-05T01:53:42Z", "2026-12-05T01:58:27Z"),
+        (test, "2026-12-05T01:53:41Z", "2026-12-05T01:59:01Z"),
+    ] {
+        assert_eq!(job.get("runner_started_at").and_then(Value::as_str), Some(start));
+        assert_eq!(job.get("completed_at").and_then(Value::as_str), Some(completion));
+        assert_eq!(job.get("reused"), Some(&Value::Bool(true)));
+        assert_eq!(job.get("queue_wait_seconds"), Some(&Value::Null));
+    }
+    assert_eq!(check.get("reused"), Some(&Value::Bool(false)));
+    assert_eq!(check.get("queue_wait_seconds"), Some(&Value::Float(6.0)));
+    assert_eq!(check.get("completed_at"), Some(&Value::Null));
+}
+
+#[test]
+fn runner_timing_leaves_unstarted_jobs_without_queue_waits() {
+    use slip_model::json::{Value, parse};
+
+    let fixture = Fixture::empty("runner-timing-unstarted");
+    let path = fixture.path("runner-timing.json");
+    let out = runner_timing(&fixture, "unstarted", &path);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let timing = parse(&std::fs::read(path).unwrap()).unwrap();
+    let jobs = timing.get("jobs").and_then(Value::as_array).unwrap();
+    // The first job has a null first step, while the second has no steps.
+    for job in &jobs[..2] {
+        assert_eq!(job.get("runner_started_at"), Some(&Value::Null));
+        assert_eq!(job.get("completed_at"), Some(&Value::Null));
+        assert_eq!(job.get("reused"), Some(&Value::Bool(false)));
+        assert_eq!(job.get("queue_wait_seconds"), Some(&Value::Null));
+    }
+}
+
+#[test]
+fn runner_timing_reports_api_and_output_errors() {
+    let fixture = Fixture::empty("runner-timing-errors");
+    let path = fixture.path("runner-timing.json");
+    for (mode, message) in [
+        ("malformed", "Expecting property name"),
+        ("no-check", "current job 'check' is missing"),
+        ("changing-total", "job count changed across pages"),
+        ("overlapping-pages", "duplicate job IDs"),
+    ] {
+        let out = runner_timing(&fixture, mode, &path);
+        assert_eq!(out.status.code(), Some(1));
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(error.starts_with("runner-timing: ") && error.contains(message), "{error}");
+        assert!(!error.contains("fixture-token"), "{error}");
+        assert!(!path.exists(), "failed collection left an uploadable file");
+    }
+    let out = runner_timing(&fixture, "ok", fixture.root());
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("runner-timing: "));
+}
+
+#[test]
+fn runner_timing_failures_leave_the_gate_record_verdict_in_charge() {
+    let (_, jobs) = workflow();
+    let check = workflow_steps(job(&jobs, "check"));
+    let continues =
+        |step: usize| check[step].lines().any(|l| l == "        continue-on-error: true");
+    let fixture = Fixture::empty("check-with-runner-timing");
+    let needs_script = check[1].split_once("        run: |\n").unwrap().1;
+    let needs_script = needs_script.lines().map(|line| line.strip_prefix("          ").unwrap());
+    let failed_needs =
+        workflow_script(Command::new("bash"), fixture.root(), path_with(&fixture.path("bin")))
+            .args(["-e", "-c", &needs_script.collect::<Vec<_>>().join("\n")])
+            .env("RESULTS", r#"{"test":{"result":"failure"}}"#)
+            .output()
+            .unwrap();
+    assert_eq!(failed_needs.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&failed_needs.stderr).contains("not every job succeeded"));
+
+    let records = fixture.path("records");
+    for (job, args) in rest_of_the_gate(&[]) {
+        write_record(&records, &job, &args, 0);
+    }
+    let (passing_verdict, error) = check_records(&records);
+    assert!(passing_verdict, "{error}");
+    write_record(&records, "test", &steps_args(&["test"]), 1);
+    let (failing_verdict, error) = check_records(&records);
+    assert!(!failing_verdict && error.contains("gate-test/record.json"), "{error}");
+
+    let path = fixture.path("runner-timing.json");
+    let denied = runner_timing(&fixture, "denied", &path);
+    assert_eq!(denied.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&denied.stderr);
+    assert!(error.starts_with("runner-timing: ") && error.contains("HTTP Error 403"), "{error}");
+    assert!(!error.contains("fixture-token") && !path.exists(), "{error}");
+    assert!(
+        check[4].lines().any(|line| line == "        if: ${{ !cancelled() }}"),
+        "the timing step is skipped after a failed records verdict:\n{}",
+        check[4]
+    );
+    let successful = runner_timing(&fixture, "ok", &path);
+    assert!(successful.status.success(), "{}", String::from_utf8_lossy(&successful.stderr));
+    assert!(path.is_file(), "the failed gate still records timing");
+
+    for (needs_pass, records_pass, timing_passes, upload_passes) in [
+        (true, passing_verdict, denied.status.success(), false),
+        (true, passing_verdict, successful.status.success(), false),
+        (true, failing_verdict, successful.status.success(), true),
+        // A failed dependency verdict skips the records verdict.
+        (failed_needs.status.success(), true, successful.status.success(), true),
+    ] {
+        // On a run that hasn't been cancelled, upload depends on the raw
+        // timing outcome. GitHub retains a failed required step.
+        let check_passes = (needs_pass || continues(1))
+            && (records_pass || continues(3))
+            && (timing_passes || continues(4))
+            && (!timing_passes || upload_passes || continues(5));
+        assert_eq!(
+            check_passes,
+            needs_pass && records_pass,
+            "needs={needs_pass}, records={records_pass}, timing={timing_passes}"
+        );
+    }
+}
+
 /// An edit of a fixture record set.
 type Edit = fn(&Path);
 
@@ -1129,20 +1433,19 @@ fn every_gate_step_runs_preflight() {
     }
 }
 
-/// §2.1, FR3 SF-1b. The four check steps must all execute with the
-/// job's shell and working directory.
+/// The four required check steps run with the job's shell and working directory.
 #[test]
-fn no_step_of_check_has_a_condition() {
+fn no_required_step_of_check_has_a_condition() {
     let (_, jobs) = workflow();
     let check = workflow_steps(job(&jobs, "check"));
     let expected = [
-        "name: every job succeeded",
         "uses: actions/checkout@",
+        "name: every job succeeded",
         "uses: actions/download-artifact@",
         "name: every slice of the gate ran and passed",
     ];
-    assert_eq!(check.len(), expected.len());
-    for (step, expected) in check.iter().zip(expected) {
+    assert_eq!(check.len(), expected.len() + 2);
+    for (step, expected) in check[..expected.len()].iter().zip(expected) {
         let first = step.lines().next().and_then(|line| line.strip_prefix("      - "));
         assert!(first.is_some_and(|line| line.starts_with(expected)), "{step}");
         for line in step.lines() {
@@ -1152,6 +1455,49 @@ fn no_step_of_check_has_a_condition() {
             }
         }
     }
+}
+
+#[test]
+fn runner_timing_and_its_pinned_upload_follow_the_verdict() {
+    let (_, jobs) = workflow();
+    let check_job = job(&jobs, "check");
+    assert!(check_job.lines().any(|line| line == "    timeout-minutes: 8"));
+    let check = workflow_steps(check_job);
+    assert_eq!(
+        check[3],
+        concat!(
+            "      - name: every slice of the gate ran and passed\n",
+            "        run: python3 -I .github/scripts/check-records.py .build/records\n",
+        )
+    );
+    assert_eq!(
+        check[4],
+        concat!(
+            "      - name: record runner timing\n",
+            "        id: runner_timing\n",
+            "        if: ${{ !cancelled() }}\n",
+            "        continue-on-error: true\n",
+            "        timeout-minutes: 1\n",
+            "        env:\n",
+            "          GITHUB_TOKEN: ${{ github.token }}\n",
+            "        run: python3 -I .github/scripts/runner-timing.py .build/check-out/runner-timing.json\n",
+        )
+    );
+    assert_eq!(
+        check[5],
+        concat!(
+            "      - name: upload runner timing\n",
+            "        if: ${{ !cancelled() && steps.runner_timing.outcome == 'success' }}\n",
+            "        continue-on-error: true\n",
+            "        timeout-minutes: 1\n",
+            "        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2\n",
+            "        with:\n",
+            "          name: runner-timing\n",
+            "          path: .build/check-out/runner-timing.json\n",
+            "          retention-days: 30\n",
+            "          if-no-files-found: error\n",
+        )
+    );
 }
 
 /// Reads environment key groups in the workflow's existing block and
@@ -1215,6 +1561,7 @@ fn hosted_gate_has_only_the_reviewed_environment_and_linker_flags() {
             vec!["SLIP_CI_REQUIRE_NO_SKIPS"],
             vec!["SLIP_CI_REQUIRE_NO_SKIPS"],
             vec!["RESULTS"],
+            vec!["GITHUB_TOKEN"],
         ]
     );
     assert_eq!(environment_groups(&action), [vec!["RUSTUP_INIT_SKIP_SUDO_CHECK"]]);
@@ -1323,8 +1670,8 @@ fn only_the_reviewed_line_writes_the_job_environment() {
     let (yml, _) = workflow();
     let action =
         std::fs::read_to_string(repo().join(".github/actions/slip-ci/action.yml")).unwrap();
-    for file in [".github/workflows/ci.yml", ".github/actions/slip-ci/action.yml"] {
-        let text = if file.ends_with("ci.yml") { &yml } else { &action };
+    let timing = std::fs::read_to_string(repo().join(".github/scripts/runner-timing.py")).unwrap();
+    for (file, text) in [("ci.yml", yml), ("action.yml", action), ("runner-timing.py", timing)] {
         let code: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.starts_with('#')).collect();
         let env_lines: Vec<_> = code.iter().copied().filter(|l| l.contains("GITHUB_ENV")).collect();
         let path_lines: Vec<_> =

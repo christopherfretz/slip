@@ -1,0 +1,6 @@
+# WP-207 (SF3 / K4): `I<n::S>`'s virtual member key changes; `Mid<n::S>` does
+# not override `g`; `VS<n::S>`'s member key is unchanged, and only its indirect
+# override list changes (`[]` vs `[I<n::S>::g]`).
+derived-changed I<n::S>::<definition>
+derived-changed VS<n::S>::<definition>
+derived-changed VS<n::S>::g(Base::X *) const

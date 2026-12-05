@@ -748,6 +748,7 @@ mod tests {
             &snippet,
             &slip_kiln::snippet::Extra::default(),
             |p| {
+                assert_eq!(p.errors, 0, "parse errors: {}", p.diagnostics);
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
                 let input = Input {
                     ast: p.ast,
@@ -849,6 +850,7 @@ mod tests {
             &snippet,
             &slip_kiln::snippet::Extra::default(),
             |p| {
+                assert_eq!(p.errors, 0, "parse errors: {}", p.diagnostics);
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
                 let input = Input {
                     ast: p.ast,
