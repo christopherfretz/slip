@@ -154,26 +154,25 @@ fn using_decl_dependent_base() {
 }
 
 /// The third N-8 shape (an alias of an alias): `A1`'s operand unit rejects
-/// the wrong image. Kiln's account (`unlinked_alias`) refuses the match's
-/// unit on every image; the control verified in form A, so its refusal is
-/// reported under design 267r2 §3.2 and asserted only for the pre and the
-/// wrong image here.
+/// the wrong image. Kiln's account (`unlinked_alias=1`, 0 keyed rows)
+/// refuses the match's unit on every image, the relocation control
+/// included. The control verified in form A; the coordinator's ruling on
+/// fix round 3's stop (design 267r2 §3.2) puts it on the exemption list
+/// beside `n8_alias_underlying`, with its refusal pinned exactly, until
+/// §4's `Alias` units.
 #[test]
 fn nested_alias_underlying() {
     let source = r1!("nested_alias_underlying");
-    let [pre, wrong, _] = images(source, &proof_rename_rule());
+    let [pre, wrong, control] = images(source, &proof_rename_rule());
     assert_eq!(pre.1.unaccounted, [Some(1)], "{:?}", pre.1);
     assert_eq!(pre.1.keyed_rows, 0, "{:?}", pre.1);
-    for (out, _) in [&pre, &wrong] {
-        let causes = substitution_causes(out);
-        assert!(
-            causes.iter().any(|(unit, cause)| {
-                unit.starts_with(UNIT_NAME)
-                    && *cause == Cause::Unaccounted("substitution/unaccounted")
-            }),
-            "{causes:?}"
-        );
-    }
+    assert_eq!(control.1.unaccounted, [Some(1)], "{:?}", control.1);
+    refused_images(
+        "nested_alias_underlying",
+        [&pre, &wrong, &control],
+        "substitution/unaccounted",
+        &[],
+    );
     let verdict = compare(&pre.0, &wrong.0);
     assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
     assert!(
@@ -364,11 +363,19 @@ fn member_alias_dependent_outer_refused_until_alias_units() {
     refused("member_alias_dependent_outer", source, "substitution/unaccounted", &[Slots], operands);
 }
 
-/// A macro-written argument of a member partial: Kiln's account leaves two
-/// lookups out (not a `SpecMiss`).
+/// A macro-written argument of a member partial. Kiln's per-key census at
+/// `07530ba1e` gives `unaccounted=2`, made of `misses=1` and
+/// `silent=type:1`, with no unlinked delegation (`unlinked_alias=0`).
+/// Without the macro (`void_t<typename T::X>`), the key is whole with one
+/// row. So both counts belong to the macro-written argument, and Kiln
+/// WP-4456 alone owns them. WP-4456 is on Kiln main `7b78a6365`, so a pin
+/// move may flip this case.
 #[test]
 fn macro_member_partial_refused_until_kiln_wp4456() {
     let source = r2!("macro_member_partial");
+    let pre = proof_image(source, "PRE_IMAGE", &RuleTable::empty());
+    assert_eq!(pre.1.unaccounted, [Some(2)], "{:?}", pre.1);
+    assert_eq!(pre.1.keyed_rows, 0, "{:?}", pre.1);
     refused("macro_member_partial", source, "substitution/unaccounted", &[Slots], None);
 }
 

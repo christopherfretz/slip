@@ -139,7 +139,8 @@ binding_proof!(r_alignof_in_bound, "r_alignof_in_bound", [Slots, Rows], Type, "X
 
 /// A case Kiln's account refuses on every image (form B, design 267r2
 /// §3.2: `r_designator`, `r_ttp_default_in_qualifier` and
-/// `n8_alias_underlying` are the three controls form A verified).
+/// `n8_alias_underlying` are the three controls form A verified; fix
+/// round 3's stop ruling adds `recheck_cases::nested_alias_underlying`).
 pub(super) fn account_refused(fixture: &str, carried: &[Section]) {
     let pre = proof_image(fixture, "PRE_IMAGE", &RuleTable::empty());
     let wrong = proof_image(fixture, "B", &proof_rename_rule());
