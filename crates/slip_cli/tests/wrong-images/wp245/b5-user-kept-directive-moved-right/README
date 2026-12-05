@@ -1,0 +1,2 @@
+WP-245 control for b5-user-kept-directive-moved: the same split with DU-1's R4
+(`::ext::h(1)`). clang++-19 -std=c++20: pre and post compile, `s()` returns 1 in both.

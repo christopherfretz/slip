@@ -15,6 +15,8 @@
 
 mod common;
 
+use common::{oracle, proc};
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_kiln::ParseOptions;
@@ -43,27 +45,49 @@ fn rule() -> MigrateRule {
 }
 
 fn check_clang_syntax(root: &std::path::Path, main: &str, extra_args: &[&str]) {
-    let clang = std::env::var("SLIP_CLANGXX").unwrap_or_else(|_| "clang++-19".to_owned());
-    let run = |bin: &str| {
-        std::process::Command::new(bin)
-            .arg("-std=c++20")
-            .arg("-fsyntax-only")
-            .arg(format!("-I{}", root.display()))
-            .args(extra_args)
-            .arg(root.join(main))
-            .output()
-    };
-    let out = match run(&clang) {
-        Ok(o) => o,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && clang == "clang++-19" => {
-            run("clang++").unwrap_or_else(|e2| panic!("failed to run clang++-19 or clang++: {e2}"))
-        }
-        Err(e) => panic!("failed to run {clang}: {e}"),
-    };
+    let out = oracle::oracle()
+        .compile()
+        .arg("-std=c++20")
+        .arg("-fsyntax-only")
+        .arg(format!("-I{}", root.display()))
+        .args(extra_args)
+        .arg(root.join(main))
+        .output()
+        .expect("run the identified clang++-19");
     assert!(
         out.status.success(),
-        "{clang} -std=c++20 -fsyntax-only failed on `{main}`:\n{}",
+        "clang++-19 -std=c++20 -fsyntax-only failed on `{main}`:\n{}",
         String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn wp283_survey_verdict_ignores_direct_compiler_override() {
+    const CHILD_ROOT: &str = "SLIP_WP283_SURVEY_CHILD_ROOT";
+    if let Some(root) = std::env::var_os(CHILD_ROOT) {
+        check_clang_syntax(std::path::Path::new(&root), "identified.cpp", &[]);
+        println!("identified Clang checked the survey fixture");
+        return;
+    }
+    let parent =
+        case_scratch::Scratch::from_root(common::work_root, "wp283-survey-oracle").unwrap();
+    let fixture = Tree::new(
+        &parent,
+        "fixture",
+        &[("identified.cpp", b"static_assert(__clang_major__ == 19);\n")],
+    )
+    .unwrap();
+    let output = proc::program(std::env::current_exe().unwrap())
+        .args(["--exact", "wp283_survey_verdict_ignores_direct_compiler_override", "--nocapture"])
+        .env(CHILD_ROOT, fixture.root())
+        .env("SLIP_CLANGXX", fixture.root().join("bogus-clang"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("identified Clang checked the survey fixture"),
+        "{output:?}"
     );
 }
 
@@ -1537,6 +1561,51 @@ template<class T> int dep_use(T t) { return t.z() + a(t); }
     assert!(table.entries.iter().any(|e| matches!(e.class, DirectiveTokenClass::Reference(_))));
     assert!(table.entries.iter().any(|e| e.class == DirectiveTokenClass::Dependent));
     assert!(table.entries.iter().any(|e| e.tier == TokenTier::Tier0));
+}
+
+/// WP-245 (M6 killer): kind 21 credits EVERY directive on Kiln's using-directive path
+/// (`udir_path`, entry first), not only the innermost link. `f()` in `u()` is found through
+/// `using namespace legacy::c;` -> `c`'s `using namespace b;` -> `b`'s `using namespace a;`,
+/// so all three directives reach `f`. A second fixture uses only a namespace name (`deep::g`)
+/// found through the same chain: a namespace referent with a path is credited as unkeyed
+/// reach on every link (it was skipped before WP-245).
+#[test]
+fn survey_directives_reach_chain_of_three() {
+    let chain = r"namespace legacy {
+  namespace a { int f(); namespace deep { int g(); } }
+  namespace b { using namespace a; }
+  namespace c { using namespace b; }
+}
+";
+    let files_f = format!("{chain}using namespace legacy::c;\nint u() {{ return f(); }}\n");
+    let fx = SurveyFixture::build(
+        "wp245-chain3",
+        &[("a.cpp", files_f.as_str())],
+        &[("a.cpp", &[])],
+        false,
+    );
+    let dirs = fx.directives(0, "a.cpp");
+    assert_eq!(dirs.entries.len(), 3, "three directives: {dirs:#?}");
+    let key_f = key_of_entity(&fx, 0, "a.cpp", "legacy::a::f()");
+    for (i, d) in dirs.entries.iter().enumerate() {
+        assert!(d.reached.contains(&key_f), "directive {i} of the chain must reach f: {d:?}");
+    }
+
+    let files_ns = format!("{chain}using namespace legacy::c;\nint w() {{ return deep::g(); }}\n");
+    let fx = SurveyFixture::build(
+        "wp245-chain3-ns",
+        &[("a.cpp", files_ns.as_str())],
+        &[("a.cpp", &[])],
+        false,
+    );
+    let dirs = fx.directives(0, "a.cpp");
+    assert_eq!(dirs.entries.len(), 3, "three directives: {dirs:#?}");
+    for (i, d) in dirs.entries.iter().enumerate() {
+        assert!(
+            d.reached_unkeyed,
+            "directive {i} reaches the namespace name `deep` through the path: {d:?}"
+        );
+    }
 }
 
 /// Kind 23 (`macro_names`) row-level tests and variant probes (SF2):

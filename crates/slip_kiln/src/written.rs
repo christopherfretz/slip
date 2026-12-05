@@ -74,8 +74,8 @@ use crate::kiln::ast::names::{DeclNameKind as NameKind, DeclNameView};
 use crate::kiln::ast::templates::SpecKind;
 use crate::kiln::ast::types::{Nns, TemplateName, TypeView};
 use crate::kiln::ast::written_refs::{
-    QualLink, REF_BUILTIN, REF_DEPENDENT, REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED,
-    WrittenRef as Entry, WrittenRefId, WrittenRefs,
+    QualLink, REF_BUILTIN, REF_DEPENDENT, REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED, RefUdirPath,
+    UdirPath, WrittenRef as Entry, WrittenRefId, WrittenRefs,
 };
 use crate::kiln::ast::{Ast, DeclId, QualType};
 use crate::kiln::lex::{LexMode, LexOptions, Lexer, Punct, TokKind};
@@ -333,8 +333,11 @@ pub struct DetailedRef {
     pub global: bool,
     /// How lookup found the name (`entry.how`, Kiln `spec/ast.md` §18.7.2).
     pub how: Lookup,
-    /// The using-directive the name was found through, if any (Kiln §18.7.3).
-    pub using_directive: Option<DeclId>,
+    /// The using-directives the name was found through: Kiln's first verified path
+    /// and its status (Kiln `spec/ast.md` §18.16.4, WP-4004), entry directive first
+    /// ([`DirectivePath::directives`]). Kiln's innermost link (`using_directive`,
+    /// §18.7.3) is not read for decisions (WP-245, DU-1).
+    pub udir_path: DirectivePath,
     /// The scope in which the name was found (namespace or local scope).
     pub found_in: FoundScope,
     /// For a name found through a using-declaration or `using enum`, the
@@ -361,6 +364,54 @@ pub struct DetailedRef {
     /// Whether an operator was selected via a reversed synthesized candidate
     /// (`REF_REVERSED`, Kiln §18.13).
     pub reversed: bool,
+}
+
+/// A row's using-directive path as Kiln records it (Kiln `spec/ast.md` §18.16.4,
+/// WP-4004; WP-245, DU-1): its status, and Kiln's handle to the directives. The
+/// directives are Kiln's slice, entry directive first and the directive nominating the
+/// namespace that holds `found` last ([`DirectivePath::directives`]); nothing here
+/// rebuilds a path from Kiln's innermost link, extends a `FailClosed` path or runs a
+/// lookup. A mirror of Kiln's `RefUdirPath` that is `Hash` (an operator callee is).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DirectivePath {
+    /// Lookup found the name through no using-directive.
+    #[default]
+    Absent,
+    /// One complete, verified path (Kiln's handle; [`DirectivePath::directives`]).
+    Complete(UdirPath),
+    /// Lookup reached the name through a directive, but Kiln could not verify the
+    /// whole path: no directive is known. A consumer fails closed (never "no
+    /// directive").
+    FailClosed,
+}
+
+impl DirectivePath {
+    /// The path of Kiln's status record (`Ast::udir_path_status`,
+    /// `Ast::spec_udir_path_status`, `Ast::subst_udir_path_status`).
+    #[must_use]
+    pub fn from_kiln(p: RefUdirPath) -> Self {
+        match p {
+            RefUdirPath::Absent => DirectivePath::Absent,
+            RefUdirPath::Complete(path) => DirectivePath::Complete(path),
+            RefUdirPath::FailClosed => DirectivePath::FailClosed,
+        }
+    }
+
+    /// The directives, entry first (Kiln's slice; empty for `Absent` and
+    /// `FailClosed`, which [`DirectivePath::is_fail_closed`] tells apart).
+    #[must_use]
+    pub fn directives<'a>(&'a self, ast: &'a Ast) -> &'a [DeclId] {
+        match self {
+            DirectivePath::Complete(p) => ast.written_refs.udir_path(p),
+            DirectivePath::Absent | DirectivePath::FailClosed => &[],
+        }
+    }
+
+    /// Whether Kiln could not verify the path (`RefUdirPath::FailClosed`).
+    #[must_use]
+    pub fn is_fail_closed(&self) -> bool {
+        matches!(self, DirectivePath::FailClosed)
+    }
 }
 
 impl DetailedRef {
@@ -614,7 +665,7 @@ fn all_written_refs_in(
         let (first, lead) = first_of(table, id, e);
         let global = matches!(lead, Lead::Global(_));
         let using_shadow = using_shadow_of(ast, e.found);
-        let using_directive = table.using_directive(id);
+        let udir_path = DirectivePath::from_kiln(ast.udir_path_status(id));
         let found_in = found_scope_of(ast, table, id, e, referent);
         let adl = table.adl_set(id).map(AssocSet::from_kiln);
         let close = table.lead(id).map(|l| l.close).filter(|l| l.is_valid());
@@ -630,7 +681,7 @@ fn all_written_refs_in(
             enclosing: e.enclosing,
             global,
             how: e.how,
-            using_directive,
+            udir_path,
             found_in,
             using_shadow,
             adl,

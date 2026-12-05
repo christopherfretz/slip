@@ -4,7 +4,7 @@ use std::fs::{self, File, Permissions};
 use std::io::{self, Read};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -41,7 +41,7 @@ fn publish(path: &Path, mut contents: impl Read, create_new: bool) -> io::Result
         // the test can inherit pipe descriptors, but never the file writer.
         // Wait for cat to exit and close the descriptor before publishing the
         // complete executable under its final name.
-        let mut child = Command::new("sh")
+        let mut child = super::proc::tool("sh")
             .args(["-c", "exec cat > \"$1\"", "write-executable"])
             .arg(&staged)
             .stdin(Stdio::piped())

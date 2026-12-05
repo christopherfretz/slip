@@ -77,9 +77,16 @@ fn hold_rows_golden(done: &Done) -> Vec<String> {
                                 format!("adl_ns({f}, [{}])", bs.join(", "))
                             }
                             HoldRouteKind::OrdNs => format!("ord_ns({f})"),
-                            HoldRouteKind::OrdUdir { directive } => {
-                                format!("ord_udir({f}, {})", fmt_uref(&by_key, *directive))
-                            }
+                            // One directive prints as before WP-245; a chain prints
+                            // its directive units as a list.
+                            HoldRouteKind::OrdUdir { directives } => match &directives[..] {
+                                [d] => format!("ord_udir({f}, {})", fmt_uref(&by_key, *d)),
+                                ds => {
+                                    let ds: Vec<String> =
+                                        ds.iter().map(|&d| fmt_uref(&by_key, d)).collect();
+                                    format!("ord_udir({f}, [{}])", ds.join(", "))
+                                }
+                            },
                         }
                     })
                     .collect();
@@ -141,11 +148,11 @@ fn run_full_expect_verify_rejected(
         }
         posts.push(format!("--- {rel}\n{post}"));
     }
-    let cc = compiler();
+    let cc = oracle::oracle();
     for &(main, args) in obs {
-        let (ok, diag) = clang(&cc, &pre_dir, main, args);
+        let (ok, diag) = clang(cc, &pre_dir, main, args);
         assert!(ok, "{tag}: pre image of {main} failed to compile:\n{diag}");
-        let (ok, diag) = clang(&cc, &post_dir, main, args);
+        let (ok, diag) = clang(cc, &post_dir, main, args);
         assert!(ok, "{tag}: post image of {main} failed to compile:\n{diag}\n{}", posts.join("\n"));
     }
     link_run(tag, &done, mains);
@@ -206,10 +213,11 @@ fn run_full_rule(
 /// Verifies with `nm -C` on the post-image executable (compiled with `-O0` so moved non-inline
 /// functions remain visible symbols) that every `expected` demangled symbol substring is present.
 fn assert_nm_post(tag: &str, done: &Done, mains: &[&str], expected: &[&str]) {
-    let cc = compiler();
+    let cc = oracle::oracle();
     let post_dir = done.fx.tree.root().join("zz_post");
     let bin = post_dir.join("nm_check.out");
-    let st = std::process::Command::new(&cc)
+    let st = cc
+        .link()
         .args(["-std=c++20", "-O0", "-Wno-everything"])
         .arg(format!("-I{}", post_dir.display()))
         .arg(format!("-I{}/dep", post_dir.display()))
@@ -223,7 +231,10 @@ fn assert_nm_post(tag: &str, done: &Done, mains: &[&str], expected: &[&str]) {
         "{tag}: nm_check compile failed:\n{}",
         String::from_utf8_lossy(&st.stderr)
     );
-    let nm = std::process::Command::new("nm").args(["-C"]).arg(&bin).output().expect("run nm -C");
+    // `llvm-nm` of the oracle's own installation (beside the real file of
+    // the identified `clang++-19`, its `InstalledDir:`), not an `nm` from
+    // `PATH` (WP-283 fix round 1, N-2).
+    let nm = cc.tool(oracle::LlvmTool::Nm).arg("-C").arg(&bin).output().expect("run llvm-nm -C");
     assert!(nm.status.success(), "{tag}: nm failed");
     let syms = String::from_utf8_lossy(&nm.stdout);
     for needle in expected {
@@ -1051,19 +1062,39 @@ fn adl_hold_v4_defaulted_cmp_ordinary() {
     );
 }
 
-/// `v5` (UDIR 2-hop chain; kills mutant 9): two-hop explicit using-directive chain fails
-/// closed with `lookup_unknown:` (Design 227r §7 item 4b).
+/// `v5` (UDIR 2-hop chain), WP-245: was `adl_hold_v5_udir_chain_fails_closed` (Design 227r
+/// §7 item 4b: `lookup_unknown`, a route of more than one directive). Kiln's full path
+/// (WP-4004) lets kind 7 hold the whole route. In `b`, `operator|` is found through
+/// `using namespace c;` then `c`'s `using namespace a;` (both content-keyed: `pinned`). In
+/// `H::v`, through the block-scope `using namespace c;` (held by `H`) then `c`'s directive
+/// (`pinned`): the route lists both units (kills WP-245 mutant M7, holding only the first).
 #[test]
-fn adl_hold_v5_udir_chain_fails_closed() {
+fn holds_two_directive_route() {
     let x = "namespace ext { enum E : unsigned { ex = 1, ey = 2 }; namespace ops { constexpr E operator|(E, E) { return E(0); } } }\n\
              namespace legacy { namespace a { using ::ext::ops::operator|; } namespace c { using namespace a; }\n\
-             namespace b { using namespace c; struct H { int v = int(unsigned(ext::ex | ext::ey)); }; } struct K { int v; }; }\n";
-    let m = "#include \"x.h\"\nint main() { return legacy::b::H{}.v + legacy::K{}.v; }\n";
-    let (_tree, _scratch, err) =
-        Fixture::try_build("adl_hold_v5", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"))
-            .err()
-            .expect("2-hop using-directive chain must fail closed");
-    assert!(err.starts_with("lookup_unknown:"), "expected lookup_unknown, got: {err}");
+             namespace b { using namespace c; struct G { int v = int(unsigned(ext::ex | ext::ey)); }; }\n\
+             struct H { int v() { using namespace c; return int(unsigned(ext::ex | ext::ey)); } }; struct K { int v; }; }\n";
+    let m = "#include \"x.h\"\nint main() { return $(legacy::b::G){}.v + $(legacy::H){}.v() + $(legacy::K){}.v; }\n";
+    let r = run_full(
+        "adl_hold_v5",
+        &[("x.h", x), ("m.cpp", m)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "stay legacy::K\n",
+    );
+    assert_hold_golden(
+        "adl_hold_v5",
+        &r,
+        &[
+            "x.h h_op holder=legacy::H routes=[ord_udir(legacy::a::operator|, [legacy::H, pinned])]",
+            "x.h h_op holder=legacy::b::G routes=[ord_udir(legacy::a::operator|, pinned)]",
+        ],
+    );
+    assert!(
+        stays_either(&r, "legacy::a::operator|") && stays_either(&r, "legacy::b::G"),
+        "{}",
+        r.summary()
+    );
 }
 
 /// `v6`, `v6m`, `v6n` (Design 227r §2.4 bold test, all three ways; kills mutants 6 & 7):
@@ -1392,7 +1423,7 @@ fn adl_hold_f1() {
     assert!(r.reasons("legacy::operator|").contains(&StayReason::S4Adl), "{}", r.summary());
     assert!(!stays_either(&r, "legacy::K"), "K over-stays:\n{}", r.summary());
 
-    let cc = compiler();
+    let cc = oracle::oracle();
     let bad_dir = r.fx.tree.root().join("bad_post");
     std::fs::create_dir_all(&bad_dir).unwrap();
     let bad_x = "namespace acme {\nnamespace detail {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
@@ -1402,7 +1433,8 @@ fn adl_hold_f1() {
     std::fs::write(bad_dir.join("x.h"), bad_x).unwrap();
     std::fs::write(bad_dir.join("m.cpp"), bad_m).unwrap();
     let bin = bad_dir.join("bad.out");
-    let st = std::process::Command::new(&cc)
+    let st = cc
+        .link()
         .args(["-std=c++20", "-I"])
         .arg(&bad_dir)
         .arg(bad_dir.join("m.cpp"))
@@ -1411,7 +1443,7 @@ fn adl_hold_f1() {
         .status()
         .expect("compile bad image");
     assert!(st.success(), "wrong split image should compile");
-    let run_st = std::process::Command::new(&bin).status().expect("run bad.out");
+    let run_st = proc::built(&bin).status().expect("run bad.out");
     assert_eq!(run_st.code(), Some(1), "wrong split image must exit 1");
 }
 
@@ -2296,10 +2328,11 @@ fn adl_hold_f1_var1_extern_c_variable() {
             std::fs::write(d.join(rel), text).unwrap();
         }
     }
-    let cc = compiler();
+    let cc = oracle::oracle();
     let run_exe = |dir: &Path| -> i32 {
         let bin = dir.join("p.out");
-        let o = std::process::Command::new(&cc)
+        let o = cc
+            .link()
             .args(["-std=c++20", "-O0", "-Wno-everything"])
             .arg(format!("-I{}", dir.display()))
             .arg(format!("-I{}/dep", dir.display()))
@@ -2309,7 +2342,7 @@ fn adl_hold_f1_var1_extern_c_variable() {
             .output()
             .expect("compile var1b");
         assert!(o.status.success(), "compile failed:\n{}", String::from_utf8_lossy(&o.stderr));
-        std::process::Command::new(&bin).status().expect("run var1b").code().unwrap_or(-1)
+        proc::built(&bin).status().expect("run var1b").code().unwrap_or(-1)
     };
     assert_eq!(run_exe(&pre_dir), 0, "pre must exit 0");
     assert_eq!(run_exe(&bad_dir), 2, "un-requalified post silently picks shadow::cv == 2");

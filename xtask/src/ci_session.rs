@@ -569,7 +569,21 @@ mod tests {
         assert_eq!(Reply::parse(&reply), Some(Reply::Pass));
         let state = session.finish();
         assert!(state.records.contains_key(&0) && state.violations.is_empty(), "{state:?}");
-        let gone = connect_abstract(name.as_bytes()).unwrap_err();
+        // `finish` closed the listener, but another test in this process
+        // may be spawning a child: between its clone and its exec the
+        // child holds a copy of every fd, the CLOEXEC listener included,
+        // so the name answers until that exec. Poll until refused, with a
+        // deadline; the name must still be refused in the end.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let gone = loop {
+            match connect_abstract(name.as_bytes()) {
+                Err(e) => break e,
+                Ok(_) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Ok(c) => panic!("the name still answers 5 s after `finish`: {c:?}"),
+            }
+        };
         assert_eq!(gone.kind(), std::io::ErrorKind::ConnectionRefused, "{gone}");
         drop(b);
     }

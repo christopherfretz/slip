@@ -327,7 +327,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
                 HoldRoute { found: UnitRef::Keyed(d(2)), kind: RouteKind::OrdNs },
                 HoldRoute {
                     found: UnitRef::Keyed(d(2)),
-                    kind: RouteKind::OrdUdir { directive: UnitRef::Fixed },
+                    kind: RouteKind::OrdUdir { directives: vec![UnitRef::Fixed] },
                 },
             ],
         },
@@ -1141,7 +1141,7 @@ fn lookup_holds_round_trip_and_reader_guards() {
             holder: Some(UnitRef::Keyed(d(7))),
             routes: vec![HoldRoute {
                 found: UnitRef::Pinned,
-                kind: RouteKind::OrdUdir { directive: UnitRef::Keyed(d(8)) },
+                kind: RouteKind::OrdUdir { directives: vec![UnitRef::Keyed(d(8))] },
             }],
         },
         HoldRow {
@@ -1170,7 +1170,7 @@ fn lookup_holds_round_trip_and_reader_guards() {
     let r_ord = HoldRoute { found: UnitRef::Keyed(d(1)), kind: RouteKind::OrdNs };
     let r_udir = HoldRoute {
         found: UnitRef::Keyed(d(1)),
-        kind: RouteKind::OrdUdir { directive: UnitRef::Keyed(d(1)) },
+        kind: RouteKind::OrdUdir { directives: vec![UnitRef::Keyed(d(1))] },
     };
     assert!(r_adl < r_ord && r_ord < r_udir);
 
@@ -1222,8 +1222,8 @@ fn lookup_holds_round_trip_and_reader_guards() {
         );
     }
 
-    // Reader guard 6: unlisted RouteKind tag (0, 4) rejected.
-    for bad_kind in [0u64, 4] {
+    // Reader guard 6: unlisted RouteKind tag (0, 5) and the retired tag 3 (WP-245) rejected.
+    for bad_kind in [0u64, 3, 5] {
         let mut e = Encoder::new();
         e.count(1).uv(1).uv(10).u8(0).count(1).uv(2).uv(bad_kind);
         assert_eq!(
@@ -1283,8 +1283,69 @@ fn lookup_holds_round_trip_and_reader_guards() {
     assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
     // OrdUdir with holder = None rejected too.
     let mut e = Encoder::new();
-    e.count(1).uv(1).uv(10).u8(0).count(1).uv(2).uv(3).uv(3);
+    e.count(1).uv(1).uv(10).u8(0).count(1).uv(2).uv(4).count(1).uv(3);
     assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+
+    // WP-245: `ord_udir` (tag 4) holds every directive of the path as a non-empty,
+    // strictly ascending list; the single-directive tag 3 is retired, so a blob written
+    // before WP-245 fails to decode instead of being read as a list.
+    let holder_fixed = |e: &mut Encoder| {
+        e.count(1).uv(1).uv(10).u8(1).uv(3).count(1).uv(2);
+    };
+    let mut e = Encoder::new();
+    holder_fixed(&mut e);
+    e.uv(3).uv(2);
+    let err = LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Malformed, "retired tag 3: {err:?}");
+    let mut e = Encoder::new();
+    holder_fixed(&mut e);
+    e.uv(4).count(0);
+    assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    let mut e = Encoder::new();
+    holder_fixed(&mut e);
+    e.uv(4).count(2).uv(3).uv(2); // fixed, pinned: not ascending
+    assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    let mut e = Encoder::new();
+    holder_fixed(&mut e);
+    e.uv(4).count(2).uv(2).uv(2); // pinned twice: not strictly ascending
+    assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    let mut e = Encoder::new();
+    holder_fixed(&mut e);
+    e.uv(4).count(2).uv(2).uv(3);
+    let two = LookupHoldsFact::from_bytes(e.as_bytes()).unwrap();
+    assert_eq!(
+        two.rows[0].routes[0].kind,
+        RouteKind::OrdUdir { directives: vec![UnitRef::Pinned, UnitRef::Fixed] }
+    );
+    assert_eq!(two.to_bytes(), e.as_bytes());
+    let empty = HoldRow {
+        class: HoldClass::HOp,
+        site: 0,
+        holder: Some(UnitRef::Fixed),
+        routes: vec![HoldRoute {
+            found: UnitRef::Pinned,
+            kind: RouteKind::OrdUdir { directives: Vec::new() },
+        }],
+    };
+    assert!(empty.validate().is_err());
+    assert!(LookupHoldsFact::from_rows(vec![empty]).is_err());
+    // `from_rows` canonicalises a path's units to a set (sorted, deduplicated).
+    let chain = LookupHoldsFact::from_rows(vec![HoldRow {
+        class: HoldClass::HOp,
+        site: 0,
+        holder: Some(UnitRef::Keyed(d(5))),
+        routes: vec![HoldRoute {
+            found: UnitRef::Keyed(d(4)),
+            kind: RouteKind::OrdUdir {
+                directives: vec![UnitRef::Pinned, UnitRef::Keyed(d(9)), UnitRef::Pinned],
+            },
+        }],
+    }])
+    .unwrap();
+    assert_eq!(
+        chain.rows[0].routes[0].kind,
+        RouteKind::OrdUdir { directives: vec![UnitRef::Keyed(d(9)), UnitRef::Pinned] }
+    );
 
     // Reader guard 11: ADL-only row with holder = Some(...) rejected.
     let mut e = Encoder::new();
@@ -1352,9 +1413,9 @@ fn lookup_holds_from_rows_dedup_precedence() {
     let a12 = RouteKind::AdlNs { bringers: vec![UnitRef::Keyed(d(1)), UnitRef::Keyed(d(2))] };
     let a2 = RouteKind::AdlNs { bringers: vec![UnitRef::Keyed(d(2))] };
     let ord = RouteKind::OrdNs;
-    let u1 = RouteKind::OrdUdir { directive: UnitRef::Keyed(d(1)) };
-    let up = RouteKind::OrdUdir { directive: UnitRef::Pinned };
-    let uf = RouteKind::OrdUdir { directive: UnitRef::Fixed };
+    let u1 = RouteKind::OrdUdir { directives: vec![UnitRef::Keyed(d(1))] };
+    let up = RouteKind::OrdUdir { directives: vec![UnitRef::Pinned] };
+    let uf = RouteKind::OrdUdir { directives: vec![UnitRef::Fixed] };
     assert!(a1 < a12 && a12 < a2 && a2 < ord && ord < u1 && u1 < up && up < uf);
 
     // Per-blob dedup precedence: same (routes, holder) keeps least HoldClass code first

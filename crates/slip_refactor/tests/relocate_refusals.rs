@@ -11,6 +11,8 @@
 
 mod common;
 
+use common::{oracle, proc};
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use common::migrate_driver::{CaseError, CaseResult, run_inline_case, run_inline_case_wraps};
@@ -309,7 +311,8 @@ fn compile_with(
     };
     let compiled = (|| {
         for (tu, flags) in tus {
-            let out = std::process::Command::new("clang++-19")
+            let out = oracle::oracle()
+                .compile()
                 .args(["-std=c++20", "-fsyntax-only"])
                 .args(extra)
                 .arg(format!("-I{}", root.display()))
@@ -989,7 +992,7 @@ fn assert_harness_plan_parity(
 fn migration_harness_uses_the_product_plan() {
     const CHILD: &str = "SLIP_PLAN_PARITY_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let output = proc::program(std::env::current_exe().unwrap())
             .args(["--exact", "migration_harness_uses_the_product_plan"])
             .env(CHILD, "1")
             .env("SLIP_HARNESS", "1")

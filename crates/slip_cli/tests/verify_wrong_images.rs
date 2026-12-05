@@ -65,11 +65,15 @@
 //! host's jobserver (`spec/harness.md` §5).
 
 mod common;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::fmt::Write as _;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use slip_model::json::{self, Value};
@@ -129,7 +133,7 @@ fn wait_bounded(child: &mut Child) -> Result<ExitStatus, String> {
 
 /// `slip <args>` in `dir`, bounded by [`BOUND`].
 fn slip(dir: &Path, args: &[&str]) -> Out {
-    let mut cmd = Command::new(SLIP);
+    let mut cmd = proc::program(SLIP);
     cmd.args(args).current_dir(dir);
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = slip_exec::process::spawn_retry_etxtbsy(&mut cmd)
@@ -900,6 +904,11 @@ wrong_images! {
     wp261_w09_hidden_swapped_kinds => "wp261/w09-hidden-swapped-kinds";
     wp261_w10_type_visibility_swapped => "wp261/w10-type-visibility-swapped";
     wp261_w11_hidden_outer_swapped => "wp261/w11-hidden-outer-swapped";
+    wp245_b5_user_kept_directive_moved => "wp245/b5-user-kept-directive-moved";
+    wp245_b5_user_kept_directive_moved_right => "wp245/b5-user-kept-directive-moved-right";
+    wp245_n3_type_kept => "wp245/n3-type-kept";
+    wp245_n3_type_kept_right => "wp245/n3-type-kept-right";
+    wp245_chain_inner_link_only_tied => "wp245/chain-inner-link-only-tied";
 }
 
 /// WP-238 (FD-1) and WP-241 (Kiln WP-4018, #1079, pin `647e2d61f`):

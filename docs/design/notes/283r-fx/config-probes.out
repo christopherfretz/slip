@@ -1,0 +1,23 @@
+P1 /usr/bin/clang++-19 -v:
+InstalledDir: /usr/lib/llvm-19/bin;
+P2 farm/clang++ -v (a link to the driver; clang takes its installation from the real path):
+InstalledDir: /usr/lib/llvm-19/bin;
+P3 farm/clang++ -no-canonical-prefixes -v:
+InstalledDir: farm;Configuration file: farm/clang++.cfg;a.cpp:3:2: error: a default configuration file was read;
+P4 P3 with --no-default-config first:
+InstalledDir: farm;
+P5 P3 with CLANG_NO_DEFAULT_CONFIG=1 in the environment:
+InstalledDir: farm;
+P6 --no-default-config --config=<work>/farm/clang++.cfg (a named file is still read):
+InstalledDir: /usr/lib/llvm-19/bin;Configuration file: <work>/farm/clang++.cfg;a.cpp:3:2: error: a default configuration file was read;
+P7 --config-user-dir=<work>/farm:
+InstalledDir: /usr/lib/llvm-19/bin;Configuration file: <work>/farm/clang++.cfg;a.cpp:3:2: error: a default configuration file was read;
+P8 P7 with CLANG_NO_DEFAULT_CONFIG=1:
+InstalledDir: /usr/lib/llvm-19/bin;
+K kiln++ --no-default-config -fsyntax-only ok.cpp: exit 1 kiln++: error: unknown argument: '--no-default-config'
+K kiln++ -no-canonical-prefixes -fsyntax-only ok.cpp: exit 1 kiln++: error: unknown argument: '-no-canonical-prefixes'
+K kiln++ --config=<work>/farm/clang++.cfg -fsyntax-only ok.cpp: exit 1 kiln++: error: unknown argument: '--config=<work>/farm/clang++.cfg'
+K kiln++ --config-user-dir=<work>/farm -fsyntax-only ok.cpp: exit 1 kiln++: error: unknown argument: '--config-user-dir=<work>/farm'
+K kiln++ --config-system-dir=<work>/farm -fsyntax-only ok.cpp: exit 1 kiln++: error: unknown argument: '--config-system-dir=<work>/farm'
+K kiln++ -B<work>/farm -fsyntax-only ok.cpp: exit 0 
+K kiln++ -fuse-ld=lld -fsyntax-only ok.cpp: exit 0 

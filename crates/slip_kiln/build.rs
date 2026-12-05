@@ -3,6 +3,10 @@
 //! distinguishes builds across Kiln pin moves even when `kiln_driver`'s semver
 //! (`MAJOR.MINOR.PATCH`) does not change.
 #![forbid(unsafe_code)]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "the build script queries Git for the pinned Kiln revision"
+)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
