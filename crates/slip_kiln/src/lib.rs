@@ -76,6 +76,7 @@ pub mod ranges;
 /// packages reading them call Kiln's functions and take no Kiln
 /// dependency of their own (`docs/wp/WP-101.md`).
 pub mod kiln {
+    pub use kiln_abi as abi;
     pub use kiln_ast as ast;
     pub use kiln_lex as lex;
     pub use kiln_oven as oven;

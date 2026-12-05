@@ -234,26 +234,38 @@ WP-217 fix round 2). A function defaulted on its first declaration is not
 user-provided and is emitted with every use, so it counts as defined whatever
 governs it. Where Kiln's record does not answer (a function instantiated from a
 pattern with no template link), the extract refuses (`kiln/explicit-inst`).
+An implicit instantiation of a function template, or a member of an implicit
+instantiation, that Kiln's emission query answers `OnUse(ImplicitInstantiation)`
+(`fn_emission`, Kiln WP-3867: every translation unit that uses it emits it from
+its pattern's body), with that body in an owned file, is recorded in neither
+`defined` nor `declared_only_members`, whether this translation unit instantiated
+it or not (WP-295, D-B): its definition moves with its template, and a unit's
+discardable copy does not provide the symbol to another observer that needs it
+from elsewhere (W-5). Under an explicit instantiation declaration the answer is
+`Elsewhere(ExplicitInstDeclaration)`, and with no pattern body here
+`Elsewhere(NoDefinition)`: declared only, as above. An `Unknown(…)` answer for an
+instantiation fails the extract (`unit_unknown: kiln/emission: <reason>`).
 A class's own symbols (its vtable group: vtable, VTT, construction vtables and
-typeinfo) are recorded through the class (WP-217-I, ledger row 43): a class
-template specialisation or a member class of one whose own explicit instantiation
-kind (Kiln's `Ast::spec_info`, `Ast::member_spec_info`, on its first declaration)
-is a definition (`template struct TM<int>;`) has its key in `defined`; one whose
-own kind is a declaration (`extern template struct TM<int>;`) is a
+typeinfo) are recorded through the class, by Kiln's `vtable_emission` on its first
+declaration (WP-295, D-B; ledger row 43; WP-217-I read only the class's own
+explicit instantiation kind and over-pinned a class with no vtable):
+`Always(WeakOdr)` (an explicit instantiation definition, `template struct
+TM<int>;`) puts its key in `defined`; `Elsewhere(ExplicitInstDeclaration)`
+(`extern template struct TM<int>;`, itself or an enclosing class) makes it a
 `DeclaredOnlyMember` of its primary template's unit (or enclosing class's unit)
 with `is_virtual` set, so that unit stays unless some observer records the class
-`defined`. Whether the class is dynamic is not read, so a class with no vtable is
-over-pinned; Kiln's emission query (`vtable_emission`, Kiln WP-3867) replaces the
-predicate. A class under an explicit instantiation declaration that has no key,
-or whose unit has none, fails the extract (`unit_unknown: class_key`); one under a
-definition with no key records nothing (a missing `defined` record can only hold
-more). A function with external linkage
+`defined`; `Unknown(…)` fails the extract (`unit_unknown: kiln/emission`); any
+other answer, a class with no vtable included, records nothing (a vtable whose key
+function is defined elsewhere is held by that function's own record). A class
+under an explicit instantiation declaration that has no key, or whose unit has
+none, fails the extract (`unit_unknown: class_key`); one under a definition with no
+key records nothing (a missing `defined` record can only hold more). A function with external linkage
 under `from`, declared in an owned file with `gnu_inline` on any declaration,
 fails the extract (`unit_unknown: kiln/emission: gnu_inline: <name>`): its
 definition is not emitted here. Open (ledger row 43): a pure function counts as
-defined even when its body is in a library the plan does not rebuild (WA-3), and
-an implicit instantiation's definition counts as providing the symbol to every
-observer, though observers are not one link unit (W-5).
+defined even when its body is in a library the plan does not rebuild (WA-3).
+W-5 (an implicit instantiation's definition counted as providing the symbol to
+every observer, though observers are not one link unit) is closed by WP-295.
 Open (ledger row 44, G-1): no record ties a unit to the symbols whose mangled
 names mention it, so a unit named in the signature of a function or static data
 member defined in no plan translation unit (`int g(legacy::X);` with `g`'s body in
@@ -848,6 +860,23 @@ declaration), per translation unit (WP-217; fix round 1):
   extract fails closed (`unit_unknown: use_unplaced`), naming the member. A
   virtual member is exempt (it holds its class anyway), and so is a
   translation unit whose use record is already incomplete.
+A dependent member access (`CXXDependentScopeMemberExpr`, which Kiln builds
+type-dependent: it is in an uninstantiated template pattern) is no use: its
+instantiations resolve it and are scanned. Its name, an identifier, still marks
+the declared-only members of that name used (an over-pin); any other name
+(`P.operator->()`) marks nothing and does not make the use record incomplete
+(WP-295, D-B; before, it did, and every declared-only member the observer saw
+counted as used). An incomplete use record comes from the translation unit as a
+whole (incomplete preprocessing, errors, an invalid owned declaration), where no
+member can be classified. A silent substitution failure is not an invalid owned
+declaration in this sense: an invalid declaration Kiln marks
+`DeclArena::subst_failed` (made under a SFINAE trap, no error printed) is overload
+resolution discarding a candidate, and leaves the record complete (WP-295 B2; on LLVM
+`lib/Support` such candidates in `STLFunctionalExtras.h`, `raw_ostream.h`,
+`Hashing.h` and `StringRef.h` made 119 of 151 records incomplete). Kiln's invariant
+is that without a diagnosed error every invalid declaration carries the mark, so any
+other invalid owned declaration comes with an error.
+
 - **The scan found a use and Kiln does not mark it** (an unevaluated
   operand, a template never instantiated, a dependent name matched by
   spelling, a constant-expression read of a static data member, an overload
@@ -2451,6 +2480,9 @@ combines their pin sets per site as a commutative, associative join:
   the reduce (the run files' `ClaimVal`), never part of a shard or EDTS
   payload.
 
+A `pin none` site does not end the pin loop while other sites of the round
+still offer new pins (WP-295, R-loop; design 09 §11.3).
+
 ## 9. Map-phase block dispositions and renames (M1–M6)
 
 Under a folded `BasisRoot` (`§5`), `slip_refactor::relocate::blocks::plan_blocks`
@@ -3613,7 +3645,12 @@ One claim per claim site: refuse over replace over keep, pins unioned; two
 different `replace`s at one site fail the map. A `keep` at a site the block
 plan already claims adds nothing; a `replace` there fails the map. A
 `replace` is only made at the claim site of a class D or N row whose P0
-proposes an edit (§11.4). A refusal names its pins as its subjects.
+proposes an edit (§11.4). A refusal names its pins as its subjects. A
+`replace` names as its subjects the pins a refusal of the same name would
+have by §11.9: the movers among the units of its holder and found
+declarations, else the movers declaring a name it looked up (WP-295, D-A).
+A `contested` site therefore pins them (§8.3): staying them takes the
+`replace` away in the next round, and the site is kept.
 
 ### 11.9 Reasons and pins
 

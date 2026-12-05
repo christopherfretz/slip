@@ -387,6 +387,9 @@ impl MigrateFixture {
             ("max_rounds".to_owned(), Value::Int(4)),
             ("rounds_run".to_owned(), Value::Int(2)),
             ("stop_reason".to_owned(), Value::Str("refusal_free".to_owned())),
+            ("pins_added".to_owned(), Value::Int(3)),
+            ("pin_budget".to_owned(), Value::Int(1)),
+            ("pins_over_budget".to_owned(), Value::Bool(true)),
             ("overlay".to_owned(), ov_id.map_or(Value::Null, |id| Value::Str(id.to_string()))),
             (
                 "changed_files".to_owned(),
@@ -444,11 +447,47 @@ impl MigrateFixture {
                         ("round".to_owned(), Value::Int(1)),
                         ("stop_reason".to_owned(), Value::Str("continue".to_owned())),
                         ("stay_not_honoured".to_owned(), Value::Int(1)),
+                        ("movers".to_owned(), Value::Int(40)),
+                        ("stayers".to_owned(), Value::Int(2)),
+                        (
+                            "stay_seeds_by_rule".to_owned(),
+                            Value::Object(vec![("S2".to_owned(), Value::Int(2))]),
+                        ),
+                        (
+                            "sites_by_reason".to_owned(),
+                            Value::Object(vec![
+                                ("macro_body".to_owned(), Value::Int(2)),
+                                ("stay_not_honoured".to_owned(), Value::Int(1)),
+                            ]),
+                        ),
+                        (
+                            "pin_none_by_reason".to_owned(),
+                            Value::Object(vec![("macro_body".to_owned(), Value::Int(1))]),
+                        ),
+                        ("pin_none_files".to_owned(), Value::Int(1)),
+                        ("pins_per_use".to_owned(), Value::Int(1)),
+                        ("pins_hf_only".to_owned(), Value::Int(2)),
+                        ("hf_roots".to_owned(), Value::Int(1)),
                     ]),
                     Value::Object(vec![
                         ("round".to_owned(), Value::Int(2)),
                         ("stop_reason".to_owned(), Value::Str("refusal_free".to_owned())),
                         ("stay_not_honoured".to_owned(), Value::Int(0)),
+                        ("movers".to_owned(), Value::Int(37)),
+                        ("stayers".to_owned(), Value::Int(5)),
+                        (
+                            "stay_seeds_by_rule".to_owned(),
+                            Value::Object(vec![
+                                ("S2".to_owned(), Value::Int(2)),
+                                ("S6".to_owned(), Value::Int(3)),
+                            ]),
+                        ),
+                        ("sites_by_reason".to_owned(), Value::Object(Vec::new())),
+                        ("pin_none_by_reason".to_owned(), Value::Object(Vec::new())),
+                        ("pin_none_files".to_owned(), Value::Int(0)),
+                        ("pins_per_use".to_owned(), Value::Int(0)),
+                        ("pins_hf_only".to_owned(), Value::Int(0)),
+                        ("hf_roots".to_owned(), Value::Int(0)),
                     ]),
                 ]),
             ),
@@ -1394,6 +1433,8 @@ fn llvm_defaults_and_parse_args_validation() {
     let (corpus, opts) = parse_args(&strs(&["llvm", "--from", "llvm", "--to", "acme"])).unwrap();
     assert_eq!(corpus, "llvm");
     assert_eq!(opts.max_rounds, DEFAULT_MAX_ROUNDS);
+    // WP-295 (conv-plan-2 §2): the harness runs to a fixed point.
+    assert_eq!(DEFAULT_MAX_ROUNDS, 8);
     assert_eq!(opts.verify_timeout.as_secs(), 900);
     assert_eq!(opts.only, ["llvm/lib/Support/"]);
     let (_, explicit) =
@@ -1882,6 +1923,130 @@ fn fold_errors_record_blocked_observers_except_unlisted_files() {
     assert_eq!(get_u64(&point, "blocked_by_fold"), Some(6));
 }
 
+/// WP-295 (D-C): the history point carries the last round's movers, stayers and stay
+/// set by first rule, the pins every round added, the run's pin budget and whether the
+/// pins passed it; the harness keeps measuring past the budget (the fixture's run is
+/// `ok` with its pins over budget). A last round without the stay-set fields is a bad
+/// summary.
+#[test]
+fn history_records_movers_and_budget() {
+    let fx = MigrateFixture::new(false);
+    assert!(run_fixture(&fx, &fx.env()).unwrap());
+    let point = read_json(&history_path(&fx.repo, "mini"));
+    assert_eq!(get_field(&point, "status").and_then(Value::as_str), Some("ok"));
+    assert_eq!(get_u64(&point, "movers"), Some(37));
+    assert_eq!(get_u64(&point, "stayers"), Some(5));
+    assert_eq!(
+        get_field(&point, "stay_seeds_by_rule"),
+        Some(&object(&[("S2", Value::Int(2)), ("S6", Value::Int(3))]))
+    );
+    assert_eq!(get_u64(&point, "pins_added"), Some(3));
+    assert_eq!(get_u64(&point, "pin_budget"), Some(1));
+    assert_eq!(get_field(&point, "pins_over_budget"), Some(&Value::Bool(true)));
+
+    let path = fx.stage.join("summary.json");
+    let original = read_json(&path);
+    for key in ["movers", "stayers", "stay_seeds_by_rule"] {
+        let mut summary = original.clone();
+        let Value::Array(rounds) = edit_field(&mut summary, "rounds") else { unreachable!() };
+        let Value::Object(fields) = rounds.last_mut().unwrap() else { unreachable!() };
+        fields.retain(|(name, _)| name != key);
+        write_json(&path, &summary);
+        assert!(
+            matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg)) if msg.contains(key)),
+            "accepted a last round without {key}"
+        );
+        assert_error_point(&fx);
+    }
+}
+
+/// WP-295 (conv-plan-2 §2): the history point carries round 1's movers, stay set by
+/// first rule and refused sites by class; the movers of the last round and the loss;
+/// the floor (the last round's `pin none` sites by class, their sum and files); the pin
+/// split per round (per-use, H-F-only, H-F roots); and `judged`, the units whose image
+/// both judges saw. A run stopped by `max_rounds` is `unfinished`, not a result, and
+/// does not fail the command. Each per-round field is required of every round.
+#[test]
+fn history_records_floor_sites_and_pin_split() {
+    let fx = MigrateFixture::new(false);
+    assert!(run_fixture(&fx, &fx.env()).unwrap());
+    let point = read_json(&history_path(&fx.repo, "mini"));
+    let counts = |items: &[(&str, i128)]| {
+        object(&items.iter().map(|(k, n)| (*k, Value::Int(*n))).collect::<Vec<_>>())
+    };
+    let per_round = |items: &[i128]| Value::Array(items.iter().map(|n| Value::Int(*n)).collect());
+    let expect = [
+        ("status", Value::Str("ok".to_owned())),
+        ("rounds", Value::Int(2)),
+        ("stop_reason", Value::Str("refusal_free".to_owned())),
+        ("judged", Value::Int(4)),
+        ("movers_round1", Value::Int(40)),
+        ("movers_final", Value::Int(37)),
+        ("loss", Value::Int(3)),
+        ("stay_seeds_round1", counts(&[("S2", 2)])),
+        ("sites_round1", counts(&[("macro_body", 2), ("stay_not_honoured", 1)])),
+        ("floor", counts(&[])),
+        ("floor_sites", Value::Int(0)),
+        ("floor_files", Value::Int(0)),
+        ("pins_per_use", per_round(&[1, 0])),
+        ("pins_hf_only", per_round(&[2, 0])),
+        ("hf_roots", per_round(&[1, 0])),
+    ];
+    for (key, value) in &expect {
+        assert_eq!(get_field(&point, key), Some(value), "{key}: {point:?}");
+    }
+
+    // The same summary stopped by `max_rounds` on a floor of three sites in two files.
+    let path = fx.stage.join("summary.json");
+    let original = read_json(&path);
+    let mut summary = original.clone();
+    *edit_field(&mut summary, "stop_reason") = Value::Str("max_rounds".to_owned());
+    {
+        let Value::Array(rounds) = edit_field(&mut summary, "rounds") else { unreachable!() };
+        let last = rounds.last_mut().unwrap();
+        *edit_field(last, "pin_none_by_reason") = counts(&[("macro_body", 2), ("route_unseen", 1)]);
+        *edit_field(last, "pin_none_files") = Value::Int(2);
+    }
+    write_json(&path, &summary);
+    assert!(run_fixture(&fx, &fx.env()).unwrap(), "an unfinished run is not a failure");
+    let history = fs::read_to_string(history_path(&fx.repo, "mini")).unwrap();
+    let point = json::parse(history.lines().last().unwrap().as_bytes()).unwrap();
+    assert_eq!(get_field(&point, "status").and_then(Value::as_str), Some("unfinished"));
+    assert_eq!(
+        get_field(&fixture_result(&fx), "status").and_then(Value::as_str),
+        Some("unfinished")
+    );
+    assert_eq!(
+        get_field(&point, "floor"),
+        Some(&counts(&[("macro_body", 2), ("route_unseen", 1)]))
+    );
+    assert_eq!(get_u64(&point, "floor_sites"), Some(3));
+    assert_eq!(get_u64(&point, "floor_files"), Some(2));
+
+    for key in [
+        "sites_by_reason",
+        "pin_none_by_reason",
+        "pin_none_files",
+        "pins_per_use",
+        "pins_hf_only",
+        "hf_roots",
+    ] {
+        for at in 0..2 {
+            let mut summary = original.clone();
+            let Value::Array(rounds) = edit_field(&mut summary, "rounds") else { unreachable!() };
+            let Value::Object(fields) = &mut rounds[at] else { unreachable!() };
+            fields.retain(|(name, _)| name != key);
+            write_json(&path, &summary);
+            assert!(
+                matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg)) if msg.contains(key)),
+                "accepted round {} without {key}",
+                at + 1
+            );
+            assert_error_point(&fx);
+        }
+    }
+}
+
 fn row_named<'a>(value: &'a Value, field: &str, file: &str) -> &'a Value {
     get_field(value, "units")
         .and_then(Value::as_array)
@@ -1948,6 +2113,9 @@ fn malformed_migration_summary_cannot_default_to_evidence() {
         (None, "overlay", Some(Value::Bool(false))),
         (None, "changed_files", Some(Value::Array(vec![Value::Int(2)]))),
         (None, "phases", Some(Value::Array(Vec::new()))),
+        (None, "pins_added", None),
+        (None, "pin_budget", Some(Value::Str("1".into()))),
+        (None, "pins_over_budget", Some(Value::Int(1))),
     ] {
         let mut summary = original.clone();
         let at = match file {
