@@ -8,6 +8,7 @@ use slip_kiln::kiln::ast::expr::{
     StringKind, UnaryOp,
 };
 use slip_kiln::kiln::ast::names::OverloadedOperator;
+use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::ast::{ArgListId, ConstValueId, DeclId, ExprId, ListId, StringLitId};
 use slip_model::keys::KeyKind;
 
@@ -394,18 +395,37 @@ pub(crate) fn paren(s: &mut Stream, n: &Node, out: &mut Vec<Item>) {
 // ---------------------------------------------------------------------
 // Calls.
 
-/// `CallExpr`: the flag word (`assume-ignored`; `member-syntax` and `adl` are
-/// `out`), `a` the callee, `b` the arguments.
-pub(crate) fn call(w: &Walk<'_>, s: &mut Stream, n: &Node, out: &mut Vec<Item>) {
+/// `CallExpr`: the flag word, `a` the callee and `b` the arguments.
+pub(crate) fn call(w: &Walk<'_>, s: &mut Stream, e: ExprId, n: &Node, out: &mut Vec<Item>) {
     check_bits(
         s,
         n,
-        bit(ExprFlags::MEMBER_SYNTAX) | bit(ExprFlags::ADL) | bit(ExprFlags::ASSUME_IGNORED),
+        bit(ExprFlags::MEMBER_SYNTAX)
+            | bit(ExprFlags::ADL)
+            | bit(ExprFlags::ASSUME_IGNORED)
+            | bit(ExprFlags::DEPENDENT_CALLEE_LOOKUP),
         Cause::Unaccounted("ExprNode/CallExpr.bits"),
     );
-    out.push(Item::Flags(FlagWord::new().bit(has(n, ExprFlags::ASSUME_IGNORED))));
+    out.push(Item::Flags(call_flags(w, e)));
     child(out, n.a, Cause::Unaccounted("ExprNode/CallExpr.a"));
     child_list(w, s, out, n.b, Cause::Unaccounted("ExprNode/CallExpr.b"));
+}
+
+/// Call flags shared by the digest and the tree. A type is memoised across
+/// units, so its call cannot use the holder of the stream that first reads it.
+pub(crate) fn call_flags(w: &Walk<'_>, e: ExprId) -> FlagWord {
+    let ast = w.ast;
+    let n = ast.exprs.get(e);
+    let flags = FlagWord::new().bit(n.has(ExprFlags::ASSUME_IGNORED));
+    let dependent = n.has(ExprFlags::DEPENDENT_CALLEE_LOOKUP) && {
+        let owner = w.unit.local.holder.filter(|_| w.type_nesting == 0 && w.in_key == 0);
+        let owner = owner.and_then(|d| {
+            let d = ast.template_info(d).and_then(|info| info.pattern).unwrap_or(d);
+            ast.decls.get(d).kind().is_function().then_some(d)
+        });
+        slip_kiln::kiln::abi::call_spelling_uses_dependent_lookup(ast, e, owner, ast.clang_compat())
+    };
+    flags.bit(dependent)
 }
 
 /// `CXXMemberCallExpr`: `a` the callee, `b` the arguments.

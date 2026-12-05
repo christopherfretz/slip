@@ -756,7 +756,7 @@ fn dispatch(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, n: &Node, out: &mut Vec
         ExprKind::BinaryConditionalOperator => core::binary_conditional(w, s, n, out),
         ExprKind::ArraySubscriptExpr => core::array_subscript(s, n, out),
         ExprKind::ParenExpr => core::paren(s, n, out),
-        ExprKind::CallExpr => core::call(w, s, n, out),
+        ExprKind::CallExpr => core::call(w, s, e, n, out),
         ExprKind::CXXMemberCallExpr => core::member_call(w, s, n, out),
         ExprKind::CXXOperatorCallExpr => core::operator_call(w, s, n, out),
         ExprKind::ImplicitCastExpr => core::cast(s, n, true, out),

@@ -4045,6 +4045,7 @@ Rules the rows refer to:
 | `CallExpr.bits-member-syntax` | location | out | - | bit 4: call of an explicit-object member function written with member syntax (`s.f(x)`, `p->f(x)`; Kiln WP-3691, `kiln_ast/src/expr.rs:302`); read only by `Ast::begin_loc` and `WrittenExtents`, not code generation or Oven |
 | `CallExpr.bits-adl` | bookkeeping | out | - | bit 5: found by argument-dependent lookup; the callee is the fact (digest §6). Only Kiln's dump reads it, not instantiation or code generation |
 | `CallExpr.bits-assume-ignored` | flag | in | bit | bit 6 |
+| `CallExpr.bits-dependent-callee-lookup` | ABI evidence | in | bit | bit 7, normalized through `kiln_abi::call_spelling_uses_dependent_lookup` (WP-4544). Uses the current function or template pattern when known, or Kiln's conservative unknown-owner answer for a shared type or key. |
 | `CallExpr.a` | child | in | child | the callee |
 | `CallExpr.b` | child | in | child* |  |
 | `CXXMemberCallExpr.a` | child | in | child | the callee: a `MemberExpr` or a pointer-to-member operator |

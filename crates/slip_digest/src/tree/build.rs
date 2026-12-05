@@ -3350,7 +3350,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             }
             // --- Calls (resolved callee directly in container shallow + synthetic ArgList) ---
             ExprKind::CallExpr => {
-                s.flags(FlagWord::new().bit(has_flag(ExprFlags::ASSUME_IGNORED)));
+                s.flags(crate::expr_core::call_flags(self.w, e));
                 let callee_expr = ExprId::try_new(a);
                 let resolved = callee_expr.and_then(|ce| resolve_call_callee(ast, ce));
                 self.write_tree_ref_opt(&mut s, resolved);

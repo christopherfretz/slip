@@ -3112,6 +3112,7 @@ pub(crate) mod expr_node {
         ("CallExpr.bits-member-syntax", Decision::Out),
         ("CallExpr.bits-adl", Decision::Out),
         ("CallExpr.bits-assume-ignored", Decision::In),
+        ("CallExpr.bits-dependent-callee-lookup", Decision::In),
         ("CallExpr.a", Decision::In),
         ("CallExpr.b", Decision::In),
         ("CXXMemberCallExpr.a", Decision::In),

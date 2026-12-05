@@ -33,7 +33,7 @@ use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, FriendTarget, NamespaceData};
-use slip_kiln::kiln::ast::friend_form::{FriendBindingRule, FriendFormFlags};
+use slip_kiln::kiln::ast::friend_form::{FriendBindingRule, FriendBindingStatus, FriendFormFlags};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
 use slip_kiln::kiln::ast::templates::SpecKind;
@@ -943,6 +943,9 @@ pub(super) fn friend_ties(
         }
 
         let Some(bound) = binding.bound else {
+            if binding.status() == FriendBindingStatus::DeferredToInstantiation {
+                continue;
+            }
             let form = ast.decls.friend_form_row(d);
             let dependent_form =
                 form.is_some_and(|row| row.flags.contains(FriendFormFlags::DEPENDENT));
