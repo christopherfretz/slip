@@ -42,7 +42,7 @@ use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::hash::content_digest;
 use slip_model::keys::RuleTable;
-use slip_model::migrate::{FactBlob, FactRow, Facts, MigrateRule};
+use slip_model::migrate::{FactBlob, FactRow, Facts, MigrateRule, PrimariesFact, PrimaryLink};
 use slip_model::transform::{FileClass, Ownership, is_file_path};
 
 /// Sink for publishing content-addressed [`FactBlob`]s.
@@ -263,6 +263,13 @@ pub fn extract_facts_from_digest(
     }
     for (file, fact) in pri_rows {
         by_file.entry(file).or_default().push(fact.into_row());
+    }
+    let mut physical_by_file = BTreeMap::<_, Vec<_>>::new();
+    for (dependent, primary, file) in ties.physical_links {
+        physical_by_file.entry(file).or_default().push(PrimaryLink { dependent, primary });
+    }
+    for (file, links) in physical_by_file {
+        by_file.entry(file).or_default().push(PrimariesFact { links }.into_physical_friends_row());
     }
     for (file, fact) in ex_rows {
         by_file.entry(file).or_default().push(fact.into_row());
@@ -840,6 +847,8 @@ impl<'a> FileCache<'a> {
 pub(super) struct FriendTies {
     /// `(tied entity's unit key, writing unit's key, file of the declaration)`.
     pub links: BTreeSet<(Digest, Digest, Vec<u8>)>,
+    /// Links in `links` backed by a definition inside the class's text.
+    physical_links: BTreeSet<(Digest, Digest, Vec<u8>)>,
     /// Writing unit key (the class, or the block declaration's function's unit) -> the
     /// tied unit keys its text writes.
     pub by_class: HashMap<Digest, BTreeSet<Digest>>,
@@ -913,16 +922,29 @@ pub(super) fn friend_ties(
             FriendTarget::Decl(target) => {
                 let decl =
                     ast.template_info(target).and_then(|info| info.pattern).unwrap_or(target);
-                (ast.decls.get(decl).misc().friend() == FriendKind::Undeclared
-                    && ast.decls.lexical_ctx(decl) == Some(class))
-                .then_some(target)
+                let owner = ast.decls.lexical_ctx(d);
+                let definition = owner
+                    .filter(|owner| ast.decls.lexical_ctx(decl) == Some(*owner))
+                    .and_then(|_| written_friend_definition(ast, unit.sm(), decl));
+                (definition.is_some()
+                    || (ast.decls.get(decl).misc().friend() == FriendKind::Undeclared
+                        && ast.decls.lexical_ctx(decl) == Some(class)))
+                .then_some((target, definition))
             }
-            FriendTarget::Type { owned_tag, .. } => owned_tag,
+            FriendTarget::Type { owned_tag, .. } => owned_tag.map(|tag| (tag, None)),
         };
-        if let Some(member) = written_member {
+        if let Some((member, definition)) = written_member {
             let member = ast.described_template(member).unwrap_or(member);
             let member_ent = namespace_scope_unit(ast, keys, member);
-            record_friend_unit(unit, keys, file_cache, &mut out, None, member_ent, class_ent);
+            record_friend_unit(
+                unit,
+                keys,
+                file_cache,
+                &mut out,
+                FriendPlacement::Written(definition),
+                member_ent,
+                class_ent,
+            );
         }
 
         let Some(bound) = binding.bound else {
@@ -951,7 +973,7 @@ pub(super) fn friend_ties(
                 keys,
                 file_cache,
                 &mut out,
-                Some(node.loc()),
+                FriendPlacement::Binding(node.loc()),
                 friend_ent,
                 class_ent,
             );
@@ -978,14 +1000,36 @@ pub(super) fn friend_ties(
     Ok(out)
 }
 
-/// Records a friend unit at the class's span, or an S7 edge to the
-/// unit Kiln bound at `tie_at`.
+/// Returns the location of the friend definition written inside the class. A
+/// substituted friend has no extent of its own, so use Kiln's written pattern.
+fn written_friend_definition(ast: &Ast, sm: &SourceManager, decl: DeclId) -> Option<Loc> {
+    let written = ast.function_pattern(decl);
+    let function = ast.decls.function(written)?;
+    if ast.definition(written) != Some(written) && !function.spec.is_deleted() {
+        return None;
+    }
+    let class = ast.decls.lexical_ctx(written)?;
+    ast.decls.record(class)?;
+    let extent = ast.decl_extent(written)?.full;
+    let (file, lo, hi) = members::file_span_offsets(sm, extent)?;
+    let (class_file, class_lo, class_hi) =
+        members::file_span_offsets(sm, ast.decl_extent(class)?.body)?;
+    (class_file == file && class_lo <= lo && hi <= class_hi).then_some(extent.lo)
+}
+
+enum FriendPlacement {
+    Written(Option<Loc>),
+    Binding(Loc),
+}
+
+/// Records a written member and its physical definition, or a binding edge
+/// to a separate declaration selected by Kiln.
 fn record_friend_unit(
     unit: &Unit<'_>,
     keys: &mut Keys<'_>,
     file_cache: &mut FileCache<'_>,
     out: &mut FriendTies,
-    tie_at: Option<Loc>,
+    placement: FriendPlacement,
     friend_ent: DeclId,
     class_ent: DeclId,
 ) {
@@ -1019,15 +1063,23 @@ fn record_friend_unit(
     if fk == ck {
         return;
     }
-    if let Some(loc) = tie_at {
-        let Some((file, _)) = file_cache.expansion_file(sm, loc) else { return };
-        out.links.insert((fk, ck, file));
-        out.endpoints.entry(fk).or_insert(friend_ent);
-        out.endpoints.entry(ck).or_insert(class_ent);
-    } else {
-        out.by_class.entry(ck).or_default().insert(fk);
-        out.endpoints.entry(fk).or_insert(friend_ent);
+    let loc = match placement {
+        FriendPlacement::Written(definition) => {
+            out.by_class.entry(ck).or_default().insert(fk);
+            out.endpoints.entry(fk).or_insert(friend_ent);
+            let Some(loc) = definition else { return };
+            loc
+        }
+        FriendPlacement::Binding(loc) => loc,
+    };
+    let Some((file, _)) = file_cache.expansion_file(sm, loc) else { return };
+    let link = (fk, ck, file);
+    if matches!(placement, FriendPlacement::Written(_)) {
+        out.physical_links.insert(link.clone());
     }
+    out.links.insert(link);
+    out.endpoints.entry(fk).or_insert(friend_ent);
+    out.endpoints.entry(ck).or_insert(class_ent);
 }
 
 /// MF-H1 (FR8, WH1): ties every block-scope `extern` variable and block-scope function

@@ -1495,19 +1495,35 @@ fn fold_wp304_unrelated_overload_does_not_keep_a_hidden_friend_class() {
 /// A friend defined in the class contributes a member span, but has
 /// no separate namespace redeclaration to tie to the class.
 #[test]
-fn fold_wp304_hidden_friend_without_redeclaration_has_no_s7_link() {
-    let source = "namespace legacy { struct C { friend int f(C) { return 3; } }; }
-                  int g() { return f(legacy::C{}); }
-";
-    let (_scratch, _tree, result) =
-        try_extract("wp304_hidden_friend_without_redecl", &[("a.cpp", source)], "a.cpp");
-    let facts = result.expect("the hidden friend is recorded at its class's span");
-    assert!(
-        facts.blobs.values().all(|(blob, _)| {
-            blob.rows.iter().all(|row| row.kind != slip_model::migrate::FACT_KIND_PRIMARIES)
-        }),
-        "the hidden friend has no external declaration requiring an S7 link"
-    );
+fn fold_wp304_hidden_definition_follows_the_class_without_an_s7_stay() {
+    let source = "namespace legacy { struct C { friend int f(C) { return 3; } }; }\n\
+                  int g() { return f(legacy::C{}); }\n";
+    let fx = Fixture::build("wp304_hidden_definition", &[("a.cpp", source)], &[("a.cpp", &[])]);
+    let class = fx.key_named("legacy::C");
+    let friend = fx.key_named("legacy::f");
+    let moving = fx.fold_default();
+    assert!(!moving.stay_set.contains(&class) && !moving.stay_set.contains(&friend));
+    assert_eq!(moving.physical_friend_links, 1);
+
+    let mut opts = fx.opts();
+    opts.policy = Policy::parse("stay legacy::C\n").unwrap();
+    let staying = fx.fold_with(&mut opts).unwrap();
+    assert_eq!(staying.stay_set.get(&class), Some([StayReason::S3Policy].as_slice()));
+    assert_eq!(staying.stay_set.get(&friend), Some([StayReason::PhysicalFriend].as_slice()));
+    assert_eq!(staying.physical_friend_links, 1);
+}
+
+#[test]
+fn fold_wp304_friend_declaration_with_an_external_definition_has_only_an_s7_link() {
+    let source = "namespace legacy { struct C { friend int f(C); }; }\n\
+                  namespace legacy { int f(C) { return 3; } }\n";
+    let fx = Fixture::build("wp304_friend_declaration", &[("a.cpp", source)], &[("a.cpp", &[])]);
+    let friend = fx.key_named("legacy::f");
+    let mut opts = fx.opts();
+    opts.policy = Policy::parse("stay legacy::C\n").unwrap();
+    let out = fx.fold_with(&mut opts).unwrap();
+    assert_eq!(out.stay_set.get(&friend), Some([StayReason::S7Primary].as_slice()));
+    assert_eq!(out.physical_friend_links, 0);
 }
 
 /// Review N-1, follow-up "unselected overloads": `h.update(s)` selects `update(S)`
@@ -6453,7 +6469,7 @@ fn fold_name_target_using_declarations() {
 }
 
 /// Row 100 (`224r` §1.3 & §6): hidden friend (`how == FriendFirst`) binds by name target
-/// `stay legacy::tget` and pulls its befriending class into the stay set via S7.
+/// `stay legacy::tget` and keeps the class that physically writes its definition.
 #[test]
 fn fold_name_target_hidden_friend() {
     let fx = Fixture::build(
@@ -6478,7 +6494,7 @@ fn fold_name_target_hidden_friend() {
     let out = fx.fold_with(&mut opts).unwrap();
     assert_eq!(out.bindings[0].form, PolicyTargetForm::Name);
     assert_eq!(out.bindings[0].units.len(), 1);
-    assert!(out.stay_set.contains(&k_box), "S7 must pull Box when hidden friend tget stays");
+    assert_eq!(out.stay_set.get(&k_box), Some([StayReason::PhysicalFriend].as_slice()));
 }
 
 /// Row 100 (`224r` §1.2 row 7 & §6): unnamed class named by typedef (`typedef struct {} TdS;`)

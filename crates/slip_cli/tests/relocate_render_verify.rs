@@ -179,6 +179,37 @@ fn wp304_split_friend_changes_instantiated_access() {
     );
 }
 
+/// The edge-drop migration emitted this qualified friend definition from a
+/// previously well-formed definition. Keep the observer's parsing refusal exact.
+#[test]
+fn wp304_checks_the_edge_drop_image_with_a_qualified_friend_definition() {
+    let pre = "namespace legacy { int f(); }\n\
+               namespace legacy {\n\
+               class C {\n\
+                 static constexpr int x = 7;\n\
+                 friend int f() { return C::x; }\n\
+               };\n\
+               }\n\
+               namespace legacy { struct Other {}; }\n\
+               int main() { return legacy::f() == 7 ? 0 : 1; }\n";
+    let post = pre
+        .replace("namespace legacy {\nclass C", "namespace acme {\nclass C")
+        .replace("friend int f()", "friend int ::legacy::f()")
+        .replace("namespace legacy { struct Other", "namespace acme { struct Other");
+    let root = tree("wp304-qualified-definition", pre, &post);
+    let obs = &[("a.cpp", &[][..])];
+    let exit = cases::clang_image_exit(&root.join("pre"), &root.join("objs-pre"), obs);
+    assert_eq!(exit, Some(0));
+    let (ok, diag) = cases::clang_main_syntax(&root.join("post"), "a.cpp");
+    assert!(!ok && diag.contains("friend function definition cannot be qualified"), "{diag}");
+    let rejection = rejected(verify(&root, obs, ""));
+    assert_eq!(
+        rejection.lines,
+        sig(&["observers not_parsed=1", "verdict not_verified"]).lines,
+        "{rejection:?}"
+    );
+}
+
 /// The signature of [`POST_WRONG`].
 const WRONG: &str = "verdict not_verified | observers mismatch=1 | finding changed 1 legacy::f()";
 

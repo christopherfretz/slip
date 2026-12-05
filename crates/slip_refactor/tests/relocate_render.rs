@@ -428,6 +428,11 @@ fn clang(cc: &Path, dir: &Path, main: &str, args: &[&str]) -> (bool, String) {
     (o.status.success(), String::from_utf8_lossy(&o.stderr).into_owned())
 }
 
+#[allow(dead_code, reason = "used by the CLI verifier fixture")]
+pub(crate) fn clang_main_syntax(dir: &Path, main: &str) -> (bool, String) {
+    clang(&compiler(), dir, main, &[])
+}
+
 /// One object's external symbols (WP-249 FR3, SF-1): each demangled name and its
 /// `llvm-nm` type letter, upper case for a defined symbol (`T`, `D`, `B`, `R`, `W`,
 /// `V`, …), `U`, `w` or `v` for an undefined one ([`is_undefined`]), `u` for a
@@ -3179,6 +3184,37 @@ fn wp304_non_dependent_friend_with_no_entity_refuses() {
     let (ok, diag) = clang(&cc, tree.root(), "a.cpp", &[]);
     assert!(ok, "{diag}");
     assert_eq!(error, "unit_unknown: friend of legacy::C under --from has no recorded binding");
+}
+
+/// Kiln WP-4560: these templates defer lookup without recording that fact
+/// on the pattern. The instantiated row does not excuse an unknown pattern.
+#[test]
+fn wp304_missing_friend_deferral_record_refuses() {
+    for (tag, source) in [
+        (
+            "wp304_deferred_function_without_record",
+            "namespace legacy {\n\
+             template<class T> struct C { friend int f(); private: int p = 3; };\n\
+             inline int f() { return C<int>{}.p; }\n\
+             }\nint main() { return legacy::f() != 3; }\n",
+        ),
+        (
+            "wp304_deferred_class_template_without_record",
+            "namespace legacy {\n\
+             template<class T> struct C { template<class U> friend struct F; private: int p = 3; };\n\
+             template<class U> struct F { int get() { return C<int>{}.p; } };\n\
+             }\nint main() { return legacy::F<long>{}.get() != 3; }\n",
+        ),
+    ] {
+        let Err((tree, _scratch, error)) =
+            Fixture::try_build(tag, &[("a.cpp", source)], &one("a.cpp"))
+        else {
+            panic!("{tag}: the pattern without a deferral record produced a plan input");
+        };
+        let (ok, diag) = clang(&compiler(), tree.root(), "a.cpp", &[]);
+        assert!(ok, "{tag}: {diag}");
+        assert_eq!(error, "unit_unknown: friend of legacy::C under --from has no recorded binding");
+    }
 }
 
 /// C2: a hidden friend of a read-only class template (the review's reduction). The

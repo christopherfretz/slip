@@ -96,6 +96,8 @@ struct RoundSummary {
     /// (`m4.fold.movers`, `m4.fold.stayers`; WP-295, D-C).
     movers: u64,
     stayers: u64,
+    /// Distinct pairs tied by the physical text of a friend declaration (WP-304).
+    physical_friend_links: u64,
     /// The stay set's entries by their first rule (`S2`, `S7`, ...; WP-295, D-C).
     stay_seeds_by_rule: BTreeMap<String, u64>,
     /// The round's blocking refused sites by class (a site refusal's reason, any
@@ -362,6 +364,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     pins_total: pins.len() as u64,
                     movers: 0,
                     stayers: 0,
+                    physical_friend_links: 0,
                     stay_seeds_by_rule: BTreeMap::new(),
                     sites_by_reason: BTreeMap::new(),
                     pin_none_by_reason: BTreeMap::new(),
@@ -626,6 +629,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             pins_total: pins.len() as u64,
             movers: fold_count("m4.fold.movers"),
             stayers: fold_count("m4.fold.stayers"),
+            physical_friend_links: fold_out.physical_friend_links,
             stay_seeds_by_rule: stay_seeds_by_rule(&fold_out.stay_set),
             sites_by_reason: by_class.classes.iter().map(|(c, e)| (c.clone(), e.0)).collect(),
             pin_none_by_reason: by_class
@@ -990,6 +994,7 @@ const fn stay_rule_name(r: slip_model::migrate::StayReason) -> &'static str {
         StayReason::S6Pin => "S6",
         StayReason::S7Primary => "S7",
         StayReason::S1gGenerated => "S1g",
+        StayReason::PhysicalFriend => "PhysicalFriend",
     }
 }
 
@@ -1274,7 +1279,7 @@ fn write_round_record(rounds_dir: Option<&Path>, rs: &RoundSummary) -> Result<()
 }
 
 fn round_to_json(rs: &RoundSummary) -> Value {
-    json_obj(vec![
+    let mut fields = vec![
         ("round", json_u64(rs.round)),
         ("stop_reason", Value::Str(rs.stop_reason.clone())),
         ("planned", json_u64(rs.planned)),
@@ -1308,7 +1313,11 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("wall_ns", json_u64(rs.wall_ns)),
         ("peak_rss_max", json_u64(rs.peaks.max)),
         ("peak_rss_sum", json_u64(rs.peaks.sum)),
-    ])
+    ];
+    if rs.physical_friend_links > 0 {
+        fields.push(("physical_friend_links", json_u64(rs.physical_friend_links)));
+    }
+    json_obj(fields)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1489,6 +1498,29 @@ mod tests {
             survey_indeterminate: BTreeMap::new(),
             rounds: vec![UnitRound { round: 1, ..UnitRound::default() }],
         }
+    }
+
+    #[test]
+    fn wp304_round_summary_reports_physical_friend_holds_separately() {
+        use slip_model::migrate::{StayEntry, StayReason, StaySetPart};
+
+        let mut round = RoundSummary::default();
+        assert!(round_to_json(&round).get("physical_friend_links").is_none());
+        let stay_set = StaySetPart {
+            entries: vec![StayEntry {
+                key: content_digest(b"class"),
+                reasons: vec![StayReason::PhysicalFriend],
+            }],
+            kept: Vec::new(),
+            local_kept: Vec::new(),
+        };
+        round.physical_friend_links = 2;
+        round.stay_seeds_by_rule = stay_seeds_by_rule(&stay_set);
+        let report = round_to_json(&round);
+        assert_eq!(report.get("physical_friend_links").and_then(Value::as_u64), Some(2));
+        let seeds = report.get("stay_seeds_by_rule").unwrap();
+        assert_eq!(seeds.get("PhysicalFriend").and_then(Value::as_u64), Some(1));
+        assert!(seeds.get("S7").is_none());
     }
 
     #[test]
