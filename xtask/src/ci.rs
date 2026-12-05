@@ -3813,9 +3813,8 @@ fn snapshot_reentry(
     env: &StepEnv,
     out: &mut dyn Write,
 ) -> Result<Option<(test_runner::ScratchDirGuard, PathBuf)>, ()> {
-    let needs_wrapper = opts.steps.iter().any(|&step| matches!(step, "test" | "kiln"))
-        && wrapper_path(xtask).is_ok();
-    let needs_reentry = needs_wrapper
+    let runs_tests = opts.steps.iter().any(|&step| matches!(step, "test" | "kiln"));
+    let needs_reentry = (runs_tests && wrapper_path(xtask).is_ok())
         || opts.steps.contains(&"clang-lint")
         || opts.steps.contains(&"transform")
             && crate::transform::discover(root).is_ok_and(|tests| !tests.is_empty());
@@ -3824,7 +3823,9 @@ fn snapshot_reentry(
     }
 
     let copy = || -> Result<_, String> {
-        let base = match (&env.test_root, &env.cargo_target_dir) {
+        // Cargo build scripts can clear the per-run test scratch root.
+        let test_root = env.test_root.as_ref().filter(|_| !runs_tests);
+        let base = match (test_root, &env.cargo_target_dir) {
             (Some(base), _) => base.clone(),
             (None, Some(base)) => root.join(base),
             (None, None) => {

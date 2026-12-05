@@ -517,9 +517,11 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   Before the Cargo environment probe, the gate preserves the checked
   executable for transform tests, `clang-lint`, and the `test` and `kiln`
   steps' Cargo wrapper. Cargo can replace the public target path during
-  the probe and subsequent builds. Re-entry uses the registered scratch
-  copy under the test root or Cargo's target directory. Failure to
-  preserve it fails the gate with `ci: FAILED (xtask-reentry)`.
+  the probe and subsequent builds. A run that selects `test` or `kiln`
+  keeps the copy in Cargo's target directory, where it survives a build
+  script clearing a separate test scratch root. Other re-entry uses the
+  test root when set and Cargo's target directory otherwise. Failure to
+  preserve the copy fails the gate with `ci: FAILED (xtask-reentry)`.
   The gate sets `CARGO_PROFILE_DEV_DEBUG=0` and
   `CARGO_INCREMENTAL=0` in its environment unless the caller sets them (a
   caller's value passes through): no debug info, which made tests that

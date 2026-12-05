@@ -6222,8 +6222,7 @@ fn wp290_cargo_test_wrapper_uses_the_checked_entry_copy() {
     let parent = fixture.path("target/debug/xtask");
     assert_eq!(wp290_profile_witness(&parent).trim(), WP290_CHECKED_ENTRY);
     let mut env = ci::StepEnv::from_vars(wp281_fixture_vars(&fixture), None, 4);
-    let scratch = fixture.path("scratch");
-    env.test_root = Some(scratch.clone());
+    env.test_root = Some(fixture.path("scratch"));
     env.probe_runner = Some(parent.clone());
     let opts = Options { steps: vec!["test"], ..Options::default() };
     let mut out = Vec::new();
@@ -6239,7 +6238,7 @@ fn wp290_cargo_test_wrapper_uses_the_checked_entry_copy() {
         let (profile, path) = line.split_once(" from ").expect(line);
         assert_eq!(profile, WP290_CHECKED_ENTRY, "{line}");
         let copy = Path::new(path).parent().unwrap();
-        assert_eq!(copy.parent(), Some(scratch.as_path()), "{line}");
+        assert_eq!(copy.parent(), Some(fixture.path("target").as_path()), "{line}");
         assert!(copy.file_name().unwrap().to_string_lossy().starts_with("xtask-ci-out-"), "{line}");
         assert!(!copy.exists(), "{} was retained after the gate", copy.display());
     }
