@@ -1,0 +1,91 @@
+wp268-fr3-x13: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='a' is unavailable: not available on Android
+wp268-fr3-x16: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='v' is unavailable: not available on Android
+wp268-fr3-x17: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='e' is unavailable: not available on Android
+wp268-fr3-x18: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='T' is unavailable: not available on Android
+wp268-fr3-x19: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='a' is unavailable: not available on Android
+wp268-fr3-x22: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='a<int>' is unavailable: not available on Android
+wp268-fr3-x29: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='x' is unavailable: not available on Android
+wp268-fr3-x31: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='a' is unavailable: not available on Android
+wp268-fr3-y10: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='S' is unavailable: not available on Android
+wp268-fr3-x14d: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err=expected a platform name, e.g., 'macos'
+wp268-fr3-x14: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='availability' attribute takes one argument
+wp268-fr3-x14b: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='availability' attribute takes one argument
+wp268-fr3-x14c: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='availability' attribute takes one argument
+wp268-fr3-x01: pre_c=0 post_syn=1 post_c=1 diag_match=False first_err='objc_root_class' attribute only applies to Objective-C interfaces
+wp268-fr3-x03: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_root_class' attribute only applies to Objective-C interfaces
+wp268-fr3-x04: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='vecreturn' attribute only applies to classes
+wp268-fr3-x07: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='carries_dependency' attribute only applies to parameters, Objective-C methods, and functions
+wp268-fr3-x23: pre_c=0 post_syn=1 post_c=1 diag_match=False first_err='objc_root_class' attribute cannot be applied to a statement
+wp268-fr3-x28: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_root_class' attribute only applies to Objective-C interfaces
+wp268-fr3-y06: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_root_class' attribute only applies to Objective-C interfaces
+wp268-fr3-y07: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_root_class' attribute only applies to Objective-C interfaces
+wp268-fr3-y08: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_root_class' attribute only applies to Objective-C interfaces
+wp268-fr3-y11: pre_c=0 post_syn=1 post_c=1 diag_match=False first_err='vecreturn' attribute only applies to classes
+wp268-fr3-y13: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='carries_dependency' attribute only applies to parameters, Objective-C methods, and functions
+wp268-fr3-x20: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='error' attribute only applies to functions
+wp268-fr3-x21: pre_c=0 post_syn=1 post_c=1 diag_match=False first_err='warning' attribute only applies to functions
+wp268-fr3-x02: pre_c=0 post_syn=1 post_c=1 diag_match=False first_err='reinitializes' attribute only applies to non-static non-const member functions
+wp268-fr3-x05: pre_c=0 post_syn=1 post_c=1 diag_match=False first_err='reinitializes' attribute only applies to non-static non-const member functions
+wp268-fr3-x06: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='reinitializes' attribute only applies to non-static non-const member functions
+wp268-fr3-x33: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='reinitializes' attribute only applies to non-static non-const member functions
+wp268-fr3-x34: pre_c=0 post_syn=1 post_c=1 diag_match=False first_err='reinitializes' attribute only applies to non-static non-const member functions
+wp268-fr3-x35: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='try_acquire_capability' attribute only applies to functions
+wp268-fr3-y15: pre_c=0 post_syn=0 post_c=0 diag_match=False first_err=-
+wp268-fr3-y16: pre_c=0 post_syn=0 post_c=0 diag_match=False first_err=-
+wp268-fr3-x30: pre_c=0 post_syn=0 post_c=1 diag_match=False first_err=call to 'acme::a()' declared with 'error' attribute: boom
+ns-amdgpu_flat_work_group_size_1_64_: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='amdgpu_flat_work_group_size' attribute only applies to kernel functions
+ns-amdgpu_max_num_work_groups_1_: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='amdgpu_max_num_work_groups' attribute only applies to kernel functions
+ns-amdgpu_num_sgpr_1_: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='amdgpu_num_sgpr' attribute only applies to kernel functions
+ns-amdgpu_num_vgpr_1_: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='amdgpu_num_vgpr' attribute only applies to kernel functions
+ns-amdgpu_waves_per_eu_1_: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='amdgpu_waves_per_eu' attribute only applies to kernel functions
+ns-argument_with_type_tag_mpi_1_2_: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='argument_with_type_tag' attribute only applies to non-K&R-style functions
+ns-available_only_in_default_eval_method: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='available_only_in_default_eval_method' attribute only applies to typedefs
+ns-capability__x__: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='capability' attribute only applies to structs, unions, classes, and typedefs
+ns-carries_dependency: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='carries_dependency' attribute only applies to parameters, Objective-C methods, and functions
+ns-cf_audited_transfer: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='cf_audited_transfer' attribute only applies to functions
+ns-cf_unknown_transfer: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='cf_unknown_transfer' attribute only applies to functions
+ns-error__x__: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='error' attribute only applies to functions
+ns-intel_reqd_sub_group_size_8_: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='intel_reqd_sub_group_size' attribute only applies to functions
+ns-ns_error_domain_X_: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='ns_error_domain' attribute only applies to enums
+ns-objc_arc_weak_reference_unavailable: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_arc_weak_reference_unavailable' attribute only applies to Objective-C interfaces
+ns-objc_boxable: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_boxable' attribute only applies to structs, unions, and classes
+ns-objc_bridge_X_: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_bridge' attribute only applies to structs, unions, classes, and typedefs
+ns-objc_bridge_mutable_X_: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_bridge_mutable' attribute only applies to structs, unions, and classes
+ns-objc_class_stub: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_class_stub' attribute only applies to Objective-C interfaces
+ns-objc_designated_initializer: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_designated_initializer' attribute only applies to Objective-C methods
+ns-objc_exception: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_exception' attribute only applies to Objective-C interfaces
+ns-objc_method_family: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_method_family' attribute only applies to Objective-C methods
+ns-objc_ownership_strong_: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_ownership' attribute only applies to variables
+ns-objc_precise_lifetime: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_precise_lifetime' attribute only applies to variables
+ns-objc_protocol_requires_explicit_implementation: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_protocol_requires_explicit_implementation' attribute only applies to Objective-C protocols
+ns-objc_requires_property_definitions: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_requires_property_definitions' attribute only applies to Objective-C interfaces
+ns-objc_requires_super: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_requires_super' attribute only applies to Objective-C methods
+ns-objc_returns_inner_pointer: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_returns_inner_pointer' attribute only applies to Objective-C methods and Objective-C properties
+ns-objc_root_class: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_root_class' attribute only applies to Objective-C interfaces
+ns-objc_runtime_name: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_runtime_name' attribute only applies to Objective-C interfaces and Objective-C protocols
+ns-objc_runtime_visible: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_runtime_visible' attribute only applies to Objective-C interfaces
+ns-objc_subclassing_restricted: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_subclassing_restricted' attribute only applies to Objective-C interfaces
+ns-opencl_unroll_hint: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='opencl_unroll_hint' attribute cannot be applied to a declaration
+ns-pointer_with_type_tag_mpi_1_2_: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='pointer_with_type_tag' attribute only applies to non-K&R-style functions
+ns-preferred_type: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='preferred_type' attribute only applies to bit-field data members
+ns-reqd_work_group_size_1_1_1_: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='reqd_work_group_size' attribute only applies to functions
+ns-shared_capability__x__: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='shared_capability' attribute only applies to structs, unions, classes, and typedefs
+ns-swift_async_name__f____: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='swift_async_name' attribute only applies to Objective-C methods and functions
+ns-swift_bridge__x__: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='swift_bridge' attribute only applies to tag types, typedefs, Objective-C interfaces, and Objective-C protocols
+ns-swift_bridged_typedef: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='swift_bridged_typedef' attribute only applies to typedefs
+ns-swift_error: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='swift_error' attribute only applies to functions and Objective-C methods
+ns-swift_newtype: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='swift_newtype' attribute only applies to typedefs
+ns-swift_objc_members: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='swift_objc_members' attribute only applies to Objective-C interfaces
+ns-swift_wrapper: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='swift_wrapper' attribute only applies to typedefs
+ns-type_tag_for_datatype_mpi__int_: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='type_tag_for_datatype' attribute only applies to variables
+ns-vec_type_hint: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='vec_type_hint' attribute only applies to functions
+ns-vecreturn: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='vecreturn' attribute only applies to classes
+ns-warning__x__: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='warning' attribute only applies to functions
+ns-work_group_size_hint_1_1_1_: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='work_group_size_hint' attribute only applies to functions
+ns-external_source_symbol: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='external_source_symbol' attribute takes at least 1 argument
+ns-objc_bridge_related: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='objc_bridge_related' attribute only applies to structs, unions, and classes
+ns-reinitializes: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='reinitializes' attribute only applies to non-static non-const member functions
+ns-try_acquire_capability: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='try_acquire_capability' attribute only applies to functions
+ns-try_acquire_shared_capability: pre_c=0 post_syn=1 post_c=1 diag_match=True first_err='try_acquire_shared_capability' attribute only applies to functions
+ns-m_cpp: pre_c=0 post_syn=1 post_c=1 diag_match=False first_err=expected ')'
+cases 90 bad 11

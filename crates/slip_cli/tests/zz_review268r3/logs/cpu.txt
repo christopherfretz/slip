@@ -1,0 +1,9 @@
+head run1 wall=7.467 user=14.085 sys=4.233
+head run1 test result: ok. 116 passed; 0 failed; 27 ignored; 0 measured; 0 filtered out; finished in 7.35s
+main run1 wall=7.637 user=14.075 sys=3.974
+main run1 test result: ok. 90 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.51s
+head run2 wall=7.228 user=14.075 sys=4.186
+head run2 test result: ok. 116 passed; 0 failed; 27 ignored; 0 measured; 0 filtered out; finished in 7.12s
+main run2 wall=7.296 user=13.938 sys=3.676
+main run2 test result: ok. 90 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.10s
+done

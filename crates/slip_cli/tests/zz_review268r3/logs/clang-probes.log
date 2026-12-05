@@ -1,0 +1,65 @@
+[k01-weak-extern-fn] pre:syn=0,c=0 post:syn=0,c=0 SYMS=DIFF :: 
+[k02-weak-import-linux] pre:syn=0,c=0 post:syn=0,c=0 SYMS=DIFF :: 
+[k03-gnu-weak-extern-var] pre:syn=0,c=0 post:syn=0,c=0 SYMS=DIFF :: 
+[k04-weak-redecl-after-use] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[k05-android-unavail-redecl-after-use] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[k06-android-future-redecl-after-use] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[k07-weak-definition] pre:syn=0,c=0 post:syn=0,c=0 SYMS=DIFF :: 
+[k08-error-redecl-after-use] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'error' attribute does not appear on the first declaration
+[k09-android-future-redecl-before-use] pre:syn=0,c=0 post:syn=0,c=0 SYMS=DIFF :: 
+[k10-android-future-fn-defined] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[k11-android-future-weak-import-ns] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[p01-pragma-objcroot-fn] pre:syn=0,c=0 post:syn=1,c=1 :: error: attribute 'objc_root_class' can't be applied to 'function'
+[p02-pragma-android-any-fn-var] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a' is unavailable: not available on Android
+[p03-pragma-android-global-var] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'v' is unavailable: not available on Android
+[p04-pragma-android-record] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'S' is unavailable: not available on Android
+[p05-pragma-weak-fn] pre:syn=0,c=0 post:syn=0,c=0 SYMS=DIFF :: 
+[p06-pragma-android-future-fn] pre:syn=0,c=0 post:syn=0,c=0 SYMS=DIFF :: 
+[p07-pragma-cxx11-error-fn] pre:syn=0,c=0 post:syn=0,c=1 :: error: call to 'acme::a()' declared with 'error' attribute: boom
+[p08-pragma-weak-extern-c] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: warning: weak identifier 'a' never declared
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+[w01-win-dllimport-fn] pre:syn=0,c=0 post:syn=0,c=0 SYMS=DIFF :: 
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+[w02-win-selectany-fn] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'selectany' can only be applied to data items with external linkage
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+[w03-win-dllimport-def] pre:syn=0,c=0 post:syn=1,c=1 :: error: dllimport cannot be applied to non-inline function definition
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+[w04-win-deprecated-werror] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a' is deprecated [-Werror,-Wdeprecated-declarations]
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+[w05-win-dllexport-ns] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: warning: 'dllexport' attribute only applies to functions, variables, classes, and Objective-C interf
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+[w06-win-dllimport-var] pre:syn=0,c=0 post:syn=0,c=0 SYMS=DIFF :: 
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+[w07-win-noinline] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[w08-linux-dllimport-gnu] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: warning: unknown attribute 'dllimport' ignored [-Wunknown-attributes]
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+[z01-ios-unavailable-fn] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a' is unavailable: not available on iOS
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+[z02-macos-future-extern-fn] pre:syn=0,c=0 post:syn=0,c=0 SYMS=DIFF :: warning: 'a' is only available on macOS 12 or newer [-Wunguarded-availability-new]
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+[z03-macos-strict-future-fn] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a' is unavailable: introduced in macOS 12 unknown
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+[z04-ios-unavailable-ns] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'acme' is unavailable: not available on iOS
+[z05-macos-unavailable-on-linux] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+[z06-macos-weak-import-explicit] pre:syn=0,c=0 post:syn=0,c=0 SYMS=DIFF :: 
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+[z07-ios-cxx11-clang-availability-fn] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'a' is unavailable: not available on iOS
+readelf: Error: Not an ELF file - it has the wrong magic bytes at the start
+[z08-macos-unavailable-var] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'v' is unavailable: not available on macOS
+[c01-m03] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[c02-m24] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[c03-a04] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[c04-vecreturn-class] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[c05-uncalled-error] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[c06-uncalled-gnu-error] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[c07-y17] pre:syn=0,c=0 post:syn=0,c=0 SYMS=SAME :: 
+[q01-mfp-pointer-with-type-tag] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'pointer_with_type_tag' attribute only applies to non-K&R-style functions
+[q02-try-acquire-fn-var] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'try_acquire_capability' attribute only applies to functions
+[q03-cxx11-try-acquire-class] pre:syn=0,c=0 post:syn=1,c=1 :: error: 'try_acquire_capability' attribute only applies to functions
