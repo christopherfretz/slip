@@ -14,6 +14,8 @@ mod raw_c;
 mod raw_d;
 #[path = "raw_e.rs"]
 mod raw_e;
+#[path = "raw_policy.rs"]
+mod raw_policy;
 
 type RuleNames = (&'static str, &'static str);
 
