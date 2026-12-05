@@ -200,7 +200,8 @@ pub fn write_proxy_slip_cli(repo: &Path) {
                  let args: Vec<String> = std::env::args().skip(1).collect();\n\
                  if args.first().map(String::as_str) == Some(\"toolchain\") \
                      && args.get(1).map(String::as_str) == Some(\"--json\") {{\n\
-                     println!(\"{{}}\", r####\"{json}\"####);\n\
+                     let toolchain = r####\"{json}\"####;\n\
+                     println!(\"{{toolchain}}\");\n\
                      return;\n\
                  }}\n\
                  std::process::exit(2);\n\
