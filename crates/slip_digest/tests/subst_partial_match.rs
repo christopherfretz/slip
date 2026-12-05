@@ -1362,6 +1362,7 @@ fn fail_closed_unaccounted() {
 /// check. The edited table reproduces the older account state.
 #[test]
 fn fail_closed_missing_account_reached_through_alias() {
+    use slip_kiln::kiln::ast::RawId;
     use slip_kiln::kiln::ast::decl::DeclKind;
 
     for (leaf_account, refuses) in [(SUBST_NO_ACCOUNT, true), (0, false)] {
