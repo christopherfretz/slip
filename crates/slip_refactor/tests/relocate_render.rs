@@ -6618,6 +6618,30 @@ fn link_run(tag: &str, done: &Done, mains: &[&str]) {
     }
 }
 
+/// WP-249 fix round 4 (own mutant `exits_pre_twice`, class "a claim of a check wider
+/// than what it can see"): [`link_exits`] links and runs each image from its own files.
+/// No other case's post image exits differently from its pre image, so the post
+/// image's check was never seen to be its own. A post `main` returning 3 exits 3, and
+/// a post image that does not link fails the check.
+#[test]
+fn link_exits_reads_each_image() {
+    let x = "#pragma once\nnamespace legacy { inline int f() { return 0; } }\n";
+    let m = "#include \"x.h\"\nint main() { return $(legacy::f)(); }\n";
+    let r = run("lx_each", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), "");
+    assert_eq!(link_exits("lx_each", &r, &["m.cpp"]), [Some(0), Some(0)], "{}", r.summary());
+    let post = r.fx.tree.root().join("zz_post/m.cpp");
+    let text = std::fs::read_to_string(&post).unwrap();
+    assert!(text.contains("int main() { return acme::f(); }"), "{text}");
+    let three = text.replace("int main() { return ", "int main() { return 3 + ");
+    std::fs::write(&post, three).unwrap();
+    assert_eq!(link_exits("lx_each_3", &r, &["m.cpp"]), [Some(0), Some(3)]);
+    let unlinked = format!("{text}int undefined_here();\nint use_it() {{ return undefined_here(); }}\n");
+    std::fs::write(&post, unlinked).unwrap();
+    let r = std::panic::AssertUnwindSafe(&r);
+    let broken = std::panic::catch_unwind(|| link_exits("lx_each_undef", *r, &["m.cpp"]));
+    assert!(broken.is_err(), "a post image that does not link passes: {broken:?}");
+}
+
 /// Runs one case under each policy `(name, policy)`, with the observers `mains` in their
 /// order and reversed: converged, the images compiled, linked and run; then
 /// `check(policy name, result)`.
