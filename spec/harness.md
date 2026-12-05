@@ -3294,7 +3294,8 @@ such tests prints which kind each root is, and fails in the same case.
   (`wp265_cargo_states_the_crate_root_and_the_extern_names`). With the
   exact-count tests of `slip_digest`
   (`rules::wp180_fr3_from_record_is_not_quadratic_g2_g3`, `wp235_mf1_*`,
-  `wp235_mf2_*`) and of `slip_kiln`
+  `wp235_mf2_*`, `local::tests::wp265_scope_list_reads_are_counted`) and
+  of `slip_kiln`
   (`inclusions::tests::wp265_view_accessors_cost_what_they_hand_out`).
 - `xtask/tests/ci.rs` — §2: step selection, order, output lines, exit status,
   with fake `cargo`; §2.1 slices end to end.
