@@ -1210,7 +1210,10 @@ test crates, clang is started only through `tests/common/oracle.rs`
 (WP-283): `oracle::command` gives the same shape (absolute program,
 cleared environment holding `TMPDIR` only, `--no-default-config` first,
 then `-fno-crash-diagnostics`) and `oracle::link` adds `-fuse-ld=lld`
-for a test that links, since no `PATH` finds `ld`; `oracle::clangxx()`
+for a test that links, since no `PATH` finds `ld`;
+`oracle::command_reading_config` leaves out `--no-default-config` for a
+test whose subject is clang's own reading of configuration files, never
+for a verdict a test relies on; `oracle::clangxx()`
 is the `clang++-19` on `PATH`, the one the gate's `test` and `kiln` steps
 identify (§2). When a
 compiler is selected, `xtask transform`
