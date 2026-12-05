@@ -16,13 +16,14 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The first file named `name` in an absolute directory of `path`.
+/// The first executable file named `name` in an absolute directory of
+/// `path` (a file with an execute bit, as the gate looks it up).
 #[allow(dead_code, reason = "not every test binary searches its own names")]
 pub fn find_on(path: Option<&OsStr>, name: &str) -> Option<PathBuf> {
-    std::env::split_paths(path?)
-        .filter(|d| d.is_absolute())
-        .map(|d| d.join(name))
-        .find(|p| p.is_file())
+    use std::os::unix::fs::PermissionsExt;
+    std::env::split_paths(path?).filter(|d| d.is_absolute()).map(|d| d.join(name)).find(|p| {
+        std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    })
 }
 
 /// The first of `names` found on the test's `PATH` (see [`find_on`]).
@@ -56,12 +57,12 @@ pub fn command(clang: &Path) -> Command {
     cmd
 }
 
-/// [`command`] without `--no-default-config`: only for a test whose subject
-/// is clang's own reading of configuration files (a premise such as "clang
-/// reads `<dir>/clang++.cfg` under `--config-user-dir=<dir>`"), never for a
-/// verdict a test relies on.
-#[allow(dead_code, reason = "only the configuration-file premises use it")]
-pub fn command_reading_config(clang: &Path) -> Command {
+/// [`command`] without `--no-default-config`, for the one premise "clang
+/// reads `<dir>/clang++.cfg` under `--config-user-dir=<dir>`" (g1's
+/// `config_dirs_refused`; the `oracle-spawn` lint refuses it anywhere
+/// else), never for a verdict a test relies on.
+#[allow(dead_code, reason = "only the configuration-file premise uses it")]
+pub fn user_config_premise(clang: &Path) -> Command {
     let program = std::path::absolute(clang).unwrap_or_else(|_| clang.to_path_buf());
     let mut cmd = Command::new(program);
     cmd.env_clear().env("TMPDIR", std::env::temp_dir()).arg("-fno-crash-diagnostics");
@@ -76,4 +77,25 @@ pub fn link(clang: &Path) -> Command {
     let mut cmd = command(clang);
     cmd.arg("-fuse-ld=lld");
     cmd
+}
+
+/// A compiler a test examines that is not the oracle (a `g++`, another
+/// clang: the test's subject, never its verdict): the program made absolute,
+/// an empty environment but `TMPDIR`, and nothing else; the caller adds
+/// every argument. The gate identifies none of these.
+#[allow(dead_code, reason = "only tests whose subjects are other compilers use it")]
+pub fn subject(compiler: &Path) -> Command {
+    let program = std::path::absolute(compiler).unwrap_or_else(|_| compiler.to_path_buf());
+    let mut cmd = Command::new(program);
+    cmd.env_clear().env("TMPDIR", std::env::temp_dir());
+    cmd
+}
+
+/// A process that is not a C or C++ compiler (the test's own binaries, a
+/// program a test built), in a file that also holds a compiler's path: the
+/// caller's claim, written where the `oracle-spawn` lint and a reviewer see
+/// it. The environment is the test's own.
+#[allow(dead_code, reason = "only files that also find a compiler use it")]
+pub fn non_compiler(program: impl AsRef<OsStr>) -> Command {
+    Command::new(program)
 }

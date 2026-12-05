@@ -804,12 +804,12 @@ fn config_dirs_refused() {
     fs::write(root.join("d/clang++.cfg"), format!("-fmodule-file={}/dq.pcm\n", root.display()))
         .unwrap();
     // The premise is clang reading `d/clang++.cfg`, so this run is the one
-    // that may read configuration files (`oracle::command_reading_config`).
+    // that may read configuration files (`oracle::user_config_premise`).
     let syntax = |extra: &[&str]| {
         let mut a = vec!["-std=c++20", "-fsyntax-only", "-I."];
         a.extend_from_slice(extra);
         a.push("mid.cc");
-        oracle::command_reading_config(&oracle::clangxx())
+        oracle::user_config_premise(&oracle::clangxx())
             .current_dir(&root)
             .args(&a)
             .output()

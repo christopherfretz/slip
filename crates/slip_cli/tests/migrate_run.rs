@@ -63,7 +63,7 @@ fn write_cdb(dir: &Path, compiler: &Path, files: &[&str]) -> PathBuf {
 }
 
 fn run_slip_env(args: &[OsString], harness: Option<&str>) -> (i32, String, String) {
-    let mut cmd = Command::new(slip_bin());
+    let mut cmd = oracle::non_compiler(slip_bin());
     cmd.args(args);
     cmd.env_remove("SLIP_HARNESS");
     if let Some(v) = harness {

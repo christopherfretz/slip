@@ -361,9 +361,15 @@ preflight, the following remain outside what the gate checks:
 - **L8, `--quick`.** The commit tier's `test` step identifies no oracle
   (above); a test binary's clang is then whatever `clang++-19` is first
   on `PATH`.
-- **L9, the test crates' spawns.** The `oracle-spawn` lint (§3) sees a
-  `Command::new` whose argument names a compiler; a compiler reached
-  under another name, or started another way, is not seen. `InstalledDir:`
+- **L9, the test crates' spawns.** The `oracle-spawn` lint (§3) is a
+  tripwire over names, not a dataflow proof: it sees the shapes §3.2
+  lists (a compiler named in or bound to a `Command::new` argument, a
+  launcher naming one, any unproven spawn in a file that finds a
+  compiler, a test script naming one outside quotes); a compiler reached
+  through a helper of another file, or quoted inside a script's `$(…)`,
+  is not seen. Compilers a test examines rather than asks for a verdict
+  (`crates/slip_script/tests/header.rs`'s `g++` and other clangs) are
+  started by `oracle::subject` and are not identified. `InstalledDir:`
   is checked for the four probe commands, not for each test's own flags
   (L4): a test passing `-no-canonical-prefixes` to a link elsewhere is not
   seen. `xtask`'s own tests start stand-ins and clang as the subjects of
@@ -650,7 +656,7 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
 | `metered` | The metered views behind the digest and inclusion cost guards cannot be bypassed: `crates/slip_digest/src/units.rs` (`mod chain_list`), `crates/slip_digest/src/walk.rs` (`mod metered`) and `crates/slip_kiln/src/inclusions.rs` (`mod metered`) keep their module, read none of its guarded fields outside it, implement no borrowing trait for a metered list and define no `as_slice` (WP-235). |
 | `retired-causes` | No digest cause deleted from the code (the table `RETIRED` of `xtask/src/lint/retired_causes.rs`) is named in a listed file under `spec/`, `docs/` or `crates/*/src/`, except the dated records `spec/landed/`, `docs/wp/` and `docs/design/notes/` (WP-231). |
-| `oracle-spawn` | No `.rs` file under `crates/*/tests/` or `tests/common/` but `tests/common/oracle.rs` starts a compiler with `Command::new` (WP-283, §2, §6.4). |
+| `oracle-spawn` | No `.rs` file under `crates/*/tests/` or `tests/common/` but `tests/common/oracle.rs` starts a compiler with `Command::new`, nor a process of a file that holds a compiler's path but through a constructor; no test script starts a compiler itself (a tripwire; WP-283, §2, §6.4). |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -804,19 +810,46 @@ in both places.
   lint's own tests may spell the causes. A retired cause left in a spec, a
   ledger row or a request reads as a guard that still fails closed (WP-231
   re-check c N1); reviving one means taking it off the table.
-- **`oracle-spawn`.** Each listed `.rs` file under `crates/<crate>/tests/`
-  or `tests/common/`, but `tests/common/oracle.rs`, is read as Rust
-  tokens (comments skipped, string literals whole). A `Command::new(…)`,
-  where the type is any identifier ending in `Command`, is a violation
-  at its line when its argument holds a string literal naming a compiler
-  (containing `clang`, `gcc` or `g++`, or exactly `cc`, `c++` or `cxx`, in
-  any case), an identifier with a `_`-separated part that is `cc`, `cxx`,
-  `gcc`, `gxx`, `compiler` or `compilers` or starts with `clang`, or a
-  name the file binds with `const`, `static` or `let` directly to such a
-  literal: ``spawns a compiler with `Command::new`; build the process with
-  `tests/common/oracle.rs` (`oracle::command`, `oracle::link`), the
-  constructor whose clang the gate identifies (spec/harness.md §2)``. A
-  compiler reached under another name is not seen (§2, L9).
+- **`oracle-spawn`.** A tripwire over names, not a dataflow proof: it
+  catches the shapes below and nothing reached another way (§2, L9).
+  Each listed `.rs` file under `crates/<crate>/tests/` or `tests/common/`,
+  but `tests/common/oracle.rs`, is read as Rust tokens (comments skipped,
+  string literals whole). A `Command::new(…)`, where the type is any
+  identifier ending in `Command` or a name a `use … Command as <name>`
+  gives it, is a violation at its line when
+  - its argument holds a string literal naming a compiler (containing
+    `clang`, `gcc` or `g++`, or exactly `cc`, `c++` or `cxx`, in any
+    case), an identifier with a `_`-separated part that is `cc`, `cxx`,
+    `gcc`, `gxx`, `compiler` or `compilers` or starts with `clang`, a
+    call of `oracle::find`, `oracle::find_on` or `oracle::clangxx`, or a
+    name the file binds with `const`, `static` or `let` to an expression
+    holding such a literal or call;
+  - its argument is a launcher literal (`env`, `sh`, `bash`, `dash`,
+    `zsh`, `exec`, `nice`, `timeout`, `xargs`) and a string literal of the
+    same statement names a compiler;
+  - the file calls `oracle::find`, `oracle::find_on` or `oracle::clangxx`
+    and the argument is anything but what cannot be a compiler: a string
+    literal naming none, `env!(…)` or a `const`/`static` bound to it, or
+    `std::env::current_exe()`. Other processes of such a file go through
+    `oracle::subject` (a compiler a test examines) or
+    `oracle::non_compiler` (anything else).
+
+  The message is ``spawns a compiler with `Command::new`, or a process
+  with it in a file that holds a compiler's path; build the process with
+  `tests/common/oracle.rs` (`oracle::command`, `oracle::link`,
+  `oracle::subject`, `oracle::non_compiler`), whose clang the gate
+  identifies (spec/harness.md §2)``. A use of
+  `oracle::user_config_premise` anywhere but in `config_dirs_refused` of
+  `crates/slip_cli/tests/g1.rs` is a violation too. Each script under
+  `crates/<crate>/tests/` (`.sh`, `.bash`, `.zsh`, `.py`, `.pl`) is read
+  as words: a line is a violation when a word outside quotes and `#`
+  comments names a compiler (after its last `/`; a word after `-x` is a
+  language), or when it holds `sh -c` or `eval ` and any of its text
+  names one: ``a test script starts a compiler; pass it the oracle's path
+  from `oracle::clangxx()` and run that in the constructor's shape (`env
+  -i TMPDIR=…`, `--no-default-config`, `-fno-crash-diagnostics`;
+  spec/harness.md §6.4)``. A compiler inside a quoted `$(…)` is not
+  seen.
 
 ## 4. Work packages
 
@@ -1211,11 +1244,19 @@ test crates, clang is started only through `tests/common/oracle.rs`
 cleared environment holding `TMPDIR` only, `--no-default-config` first,
 then `-fno-crash-diagnostics`) and `oracle::link` adds `-fuse-ld=lld`
 for a test that links, since no `PATH` finds `ld`;
-`oracle::command_reading_config` leaves out `--no-default-config` for a
-test whose subject is clang's own reading of configuration files, never
-for a verdict a test relies on; `oracle::clangxx()`
-is the `clang++-19` on `PATH`, the one the gate's `test` and `kiln` steps
-identify (§2). When a
+`oracle::user_config_premise` leaves out `--no-default-config` for the
+one premise "clang reads `<dir>/clang++.cfg` under
+`--config-user-dir=<dir>`" (g1's `config_dirs_refused`, the only place
+the lint allows it), never for a verdict a test relies on;
+`oracle::subject` starts a compiler a test examines that is not the
+oracle (absolute program, cleared environment holding `TMPDIR` only, no
+arguments); `oracle::non_compiler` marks any other process of a file
+that also holds a compiler's path; `oracle::clangxx()` is the first
+executable `clang++-19` on `PATH` (`oracle::find_on` requires an execute
+bit, as the gate's lookup does), the one the gate's `test` and `kiln`
+steps identify (§2). A test script is handed that path and runs it in
+the same shape (`env -i TMPDIR=…`, `--no-default-config`,
+`-fno-crash-diagnostics`; `prove-clang.sh` of `slip_digest`'s K7 proofs). When a
 compiler is selected, `xtask transform`
 (normal runs and `--clang-lint`) prints
 `clang: <resolved-abs-path> (<--version>)`, the path resolved as on the
@@ -1311,13 +1352,21 @@ checks, in order:
    clang rejects in `llvm`, §8.7, must be rejected with status 1 the
    same way). Before any of it, the drivers the plan's commands use (and
    only those) are resolved on `PATH` and identified as `corpus migrate`'s
-   judge does (§6.6): each the same real file as Kiln's `clangxx`, and
-   each command, run with its own arguments and `-###`, reporting that
-   file's directory as `InstalledDir:`;
-5. with `--build`: the patch is applied to a copy of the source
-   directory under the corpus's build directory; the copy is configured
-   and generated as the corpus is (§8.3) and built with clang (`all`);
-   the build succeeds;
+   judge does (§6.6); each verdict run adds `-v` and counts only if that
+   run reports the directory of `realpath(kiln.clangxx)` as
+   `InstalledDir:`;
+5. with `--build`: before anything is configured, both CMake drivers
+   (`c_compiler` and `cxx_compiler`: the build compiles C files with the
+   C driver whatever the plan judged) are resolved and identified as in
+   check 4, with or without `--accept`; the patch is applied to a copy of
+   the source directory under the corpus's build directory; the copy is
+   configured and generated as the corpus is (§8.3) and built with clang
+   (`all`), `cmake` and `make` running with a cleared environment holding
+   only `PATH` (the one the tools were found in), `TMPDIR`
+   (`rename/build-tmp`, removed afterwards), `PYTHONDONTWRITEBYTECODE=1`
+   and the caller's `MAKEFLAGS` (the jobserver), so no variable of the
+   caller's (`CC`, `CPATH`, `CCC_*`, …) changes what the identified
+   drivers compile; the build succeeds;
 6. with `--build`, **back**: the inverse rename over the copy's database,
    with `--write`, leaves every file of the copy byte-identical to the
    corpus's source.
@@ -1557,11 +1606,17 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     canonical path equals Kiln's selected `clang++`
     (`realpath(judge) == realpath(kiln.clangxx)`, Design 257r §2 D3 —
     refusing wrappers, copies, and other drivers before spawning; a failed
-    or malformed query, or no `clangxx`, refuses too), runs each TU's
-    command with its own arguments and `-###` through the same constructor
-    and requires `InstalledDir:` to be the directory of
-    `realpath(kiln.clangxx)` (WP-283: `-no-canonical-prefixes` with a link
-    elsewhere would read another installation), and spawns each TU's compile command strictly through
+    or malformed query, or no `clangxx`, refuses too), then probes each
+    as the gate probes `clang++-19` (the four `-v` probe commands of
+    Design 257r D4, through the same constructor) and requires the
+    gate's own oracle checks (`ci::oracle_identity_failures`, the check
+    every gate step runs, §2: the oracle's LLVM major is 19 and Kiln's
+    `llvm_major` equals it, `InstalledDir:` of every probe is the
+    directory of `realpath(kiln.clangxx)`, and the search lists match
+    Kiln's), adds `-v` to each TU's verdict run and counts its verdict
+    only when that same run reports that `InstalledDir:` (whatever its
+    exit status; WP-283: `-no-canonical-prefixes` with a link elsewhere
+    would read another installation), and spawns each TU's compile command strictly through
     `oracles::clang_command` (Design 257r §2 D1: `env_clear()`, `TMPDIR` only,
     `--no-default-config` first, `-fsyntax-only`, `-fno-crash-diagnostics`,
     plus `-ivfsoverlay <vfs>`), bounded by the jobserver and `-j`, matching

@@ -1,10 +1,22 @@
 #!/usr/bin/env bash
 # Prove each fixture inside its own namespace, with its own proof declarations
 # and macro state. The manifest is independent of the emitted cohort source.
+#
+# Usage: prove-clang.sh <proof dir> <expected count> <oracle>
+# <oracle> is the clang 19 the gate identified (`oracle::clangxx()` in
+# tests/common/oracle.rs); `oracle` below runs it in that constructor's shape
+# (spec/harness.md §6.4): an empty environment but TMPDIR,
+# `--no-default-config` first, `-fno-crash-diagnostics`.
 set -euo pipefail
 export LC_ALL=C
 cd "$1"
 expected_count=$2
+oracle_path=$3
+oracle_tmp="$PWD/.oracle-tmp"
+mkdir -p "$oracle_tmp"
+oracle() {
+    env -i TMPDIR="$oracle_tmp" "$oracle_path" --no-default-config -fno-crash-diagnostics "$@"
+}
 
 check_diagnostics() {
     local mode=$1
@@ -58,10 +70,10 @@ check_macros() {
     shift
     local baseline="macros-${mode}.baseline"
     if (( first_cohort )); then
-        clang++-19 -std=c++20 -E -dM -x c++ "$@" /dev/null >"$baseline"
+        oracle -std=c++20 -E -dM -x c++ "$@" /dev/null >"$baseline"
     fi
-    if ! clang++-19 -std=c++20 -E -dM -x c++ "$@" cohort.cpp >macros.log 2>macro-diagnostics.log; then
-        printf '%s: clang++-19 macro dump failed\n' "$mode" >&2
+    if ! oracle -std=c++20 -E -dM -x c++ "$@" cohort.cpp >macros.log 2>macro-diagnostics.log; then
+        printf '%s: the oracle macro dump failed\n' "$mode" >&2
         cat macro-diagnostics.log >&2
         return 1
     fi
@@ -85,12 +97,12 @@ compile_mode() {
     shift 2
     # A short template backtrace avoids Clang 19 crashing while rendering
     # the variable-template binding failures. It leaves the error intact.
-    clang++-19 -std=c++20 -fsyntax-only -ferror-limit=0 -ftemplate-backtrace-limit=1 \
+    oracle -std=c++20 -fsyntax-only -ferror-limit=0 -ftemplate-backtrace-limit=1 \
         -fno-caret-diagnostics \
         -fno-color-diagnostics -fno-diagnostics-show-option -Werror=macro-redefined \
         "$@" cohort.cpp >diagnostics.log 2>&1 || status=$?
     if (( status != wanted )); then
-        printf '%s: clang++-19 exit %s, expected %s\n' "$mode" "$status" "$wanted" >&2
+        printf '%s: the oracle exit %s, expected %s\n' "$mode" "$status" "$wanted" >&2
         cat diagnostics.log >&2
         exit 1
     fi
@@ -173,4 +185,4 @@ done
 if (( ${#cohort[@]} )); then
     run_cohort "${cohort[@]}"
 fi
-printf 'clang++-19 proved %s changed bindings\n' "$expected_count"
+printf 'the oracle proved %s changed bindings\n' "$expected_count"

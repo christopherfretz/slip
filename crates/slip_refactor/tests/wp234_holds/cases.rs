@@ -223,7 +223,17 @@ fn assert_nm_post(tag: &str, done: &Done, mains: &[&str], expected: &[&str]) {
         "{tag}: nm_check compile failed:\n{}",
         String::from_utf8_lossy(&st.stderr)
     );
-    let nm = std::process::Command::new("nm").args(["-C"]).arg(&bin).output().expect("run nm -C");
+    // `llvm-nm` of the oracle's own installation (beside the real file of
+    // the identified `clang++-19`, its `InstalledDir:`), not an `nm` from
+    // `PATH` (WP-283 fix round 1, N-2).
+    let real = std::fs::canonicalize(&cc).expect("the oracle's real file");
+    let llvm_nm = real.with_file_name("llvm-nm");
+    let nm = oracle::non_compiler(&llvm_nm)
+        .env_clear()
+        .arg("-C")
+        .arg(&bin)
+        .output()
+        .expect("run llvm-nm -C");
     assert!(nm.status.success(), "{tag}: nm failed");
     let syms = String::from_utf8_lossy(&nm.stdout);
     for needle in expected {

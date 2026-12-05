@@ -3287,11 +3287,21 @@ fn wp283_judge_refuses_a_unit_whose_flags_move_the_installation() {
         host_slip_exe(),
         &[link.as_path()],
         path.as_deref(),
+        &f.path("work"),
         "accept",
     )
     .expect("the link is Kiln's clang++");
-    let timeout = std::time::Duration::from_secs(30);
-    let err = id.check_unit(&link, &moved, &src, &tmp, timeout, "t.cpp").unwrap_err();
+    // A verdict run as the judges make it: the unit's arguments plus `-v`,
+    // whose own report is checked.
+    let verdict = |driver: &Path, args: &[&std::ffi::OsStr]| {
+        let mut a: Vec<&std::ffi::OsStr> = args.to_vec();
+        a.insert(a.len() - 1, std::ffi::OsStr::new(xtask::corpus::judge::VERBOSE));
+        let out = xtask::transform::oracles::clang_command(driver, &a, &src, &tmp, None)
+            .output()
+            .unwrap();
+        id.check_run(driver, &String::from_utf8_lossy(&out.stderr), "t.cpp")
+    };
+    let err = verdict(&link, &moved).unwrap_err();
     let link_dir = link.parent().unwrap();
     assert_eq!(
         err,
@@ -3304,9 +3314,8 @@ fn wp283_judge_refuses_a_unit_whose_flags_move_the_installation() {
             real_dir.display()
         )
     );
-    id.check_unit(&link, &plain, &src, &tmp, timeout, "t.cpp").expect("the link alone passes");
-    id.check_unit(&real, &moved, &src, &tmp, timeout, "t.cpp")
-        .expect("Kiln's own driver with the flag passes");
+    verdict(&link, &plain).expect("the link alone passes");
+    verdict(&real, &moved).expect("Kiln's own driver with the flag passes");
 }
 
 /// Item 3 (N-1): each step that runs the oracle repeats preflight's two
@@ -3408,4 +3417,56 @@ fn wp283_installed_dir_line_shapes() {
     ] {
         assert_eq!(ok(bad), None, "{bad:?}");
     }
+}
+
+/// Fix round 1, WA-1 (review probe
+/// `zz_review283_judge_accepts_kiln_selecting_another_llvm`): Kiln selects a
+/// fake LLVM 22 prefix (its `llvm-config` first on the judge's `PATH`) whose
+/// `bin/clang++` is a link to the real clang 19 and whose libc++ is its own.
+/// The judge's `clang++-19` is the same real file and reports the same
+/// `InstalledDir:`, so realpath and `InstalledDir:` alone identified it; the
+/// gate's identity (`ci::oracle_identity_failures`, which `judge::identify`
+/// now runs) refuses it by Kiln's LLVM major and the search lists. On the
+/// unchanged host the same call identifies the driver.
+#[test]
+fn wp283_judge_refuses_kiln_selecting_another_llvm() {
+    let f = Fixture::empty("wp283-judge-major");
+    let prefix = make_fake_llvm_prefix(&f, "llvm-22", 22, "22.1.0");
+    let real = std::fs::canonicalize(host_kiln_clangxx()).unwrap();
+    std::fs::remove_file(prefix.join("bin/clang++")).unwrap();
+    std::os::unix::fs::symlink(&real, prefix.join("bin/clang++")).unwrap();
+    let sys = std::env::var_os("PATH").unwrap_or_default();
+    let path: OsString = std::env::join_paths(
+        std::iter::once(prefix.join("bin")).chain(std::env::split_paths(&sys)),
+    )
+    .unwrap();
+    let tc = ci::query_kiln_toolchain(host_slip_exe(), Some(&path)).unwrap();
+    // The premise: Kiln selected the prefix, LLVM 22, and its own libc++.
+    assert_eq!(tc.llvm_major, Some(22), "{tc:?}");
+    assert_eq!(tc.clangxx.as_deref(), Some(prefix.join("bin/clang++").as_path()), "{tc:?}");
+    let driver = xtask::corpus::find_tool("clang++-19", Some(&path)).unwrap();
+    let err = xtask::corpus::judge::identify(
+        host_slip_exe(),
+        &[driver.as_path()],
+        Some(&path),
+        &f.path("work"),
+        "corpus migrate",
+    )
+    .unwrap_err();
+    assert!(err.contains("corpus migrate: Kiln selected LLVM 22"), "{err}");
+    assert!(err.contains("search list"), "{err}");
+    // The control: the host's own selection identifies the same driver.
+    let driver = xtask::corpus::find_tool("clang++-19", Some(&sys)).unwrap();
+    xtask::corpus::judge::identify(
+        host_slip_exe(),
+        &[driver.as_path()],
+        Some(&sys),
+        &f.path("work"),
+        "corpus migrate",
+    )
+    .expect("the host's clang++-19 is Kiln's");
+    assert!(
+        std::fs::read_dir(f.path("work")).unwrap().next().is_none(),
+        "the identity probes left their scratch"
+    );
 }

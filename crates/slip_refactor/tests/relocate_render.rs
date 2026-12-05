@@ -5480,8 +5480,7 @@ fn link_run(tag: &str, done: &Done, mains: &[&str]) {
     link(tag, done, mains);
     let root = done.fx.tree.root();
     for img in ["zz_pre", "zz_post"] {
-        let st =
-            std::process::Command::new(root.join(img).join("a.out")).status().expect("run a.out");
+        let st = oracle::non_compiler(root.join(img).join("a.out")).status().expect("run a.out");
         assert!(st.success(), "{tag}: the {img} program exits {st}:\n{}", done.summary());
     }
 }
@@ -6537,7 +6536,7 @@ fn render_fr12_keyless_unheld_fails_closed() {
             .output()
             .expect("run clang++");
         assert!(o.status.success(), "{exe}: {}", String::from_utf8_lossy(&o.stderr));
-        let st = std::process::Command::new(dir.join(exe)).status().expect("run");
+        let st = oracle::non_compiler(dir.join(exe)).status().expect("run");
         assert!(st.success(), "{exe} exits {st}");
     }
 }

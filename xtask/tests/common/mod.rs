@@ -151,3 +151,115 @@ impl Drop for Fixture {
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }
+
+/// The four probe flag sets of Design 257r D4, in the order `slip toolchain
+/// --json` reports its search table.
+pub const PROBE_FLAGS: [&[&str]; 4] =
+    [&[], &["-nobuiltininc"], &["-stdlib=libc++"], &["-stdlib=libc++", "-nobuiltininc"]];
+
+/// The `#include <...>` lists the corpus tests' stand-in clangs report for an
+/// identity probe (one per [`PROBE_FLAGS`] entry; `-nobuiltininc` removes the
+/// one builtin directory), and their stand-in `slip toolchain --json` reports
+/// as Kiln's, so the judges' full identity check (WP-283 fix round 1, WA-1)
+/// passes against a stand-in exactly when it reports these.
+pub const STANDIN_ANGLED: [&[&str]; 4] = [
+    &["/opt/fake-std", "/opt/fake-res/include", "/opt/fake-sys"],
+    &["/opt/fake-std", "/opt/fake-sys"],
+    &["/opt/fake-llvm/include/c++/v1", "/opt/fake-res/include", "/opt/fake-sys"],
+    &["/opt/fake-llvm/include/c++/v1", "/opt/fake-sys"],
+];
+
+fn search_json(angled: &[Vec<String>]) -> String {
+    use slip_model::json::{self, Value};
+    let strs = |v: &[String]| Value::Array(v.iter().cloned().map(Value::Str).collect());
+    let table = PROBE_FLAGS
+        .iter()
+        .zip(angled)
+        .map(|(flags, angled)| {
+            let flags: Vec<String> = flags.iter().map(|s| (*s).to_owned()).collect();
+            Value::Object(vec![
+                ("flags".to_owned(), strs(&flags)),
+                ("quote".to_owned(), Value::Array(Vec::new())),
+                ("angled".to_owned(), strs(angled)),
+            ])
+        })
+        .collect();
+    json::write_compact(&Value::Array(table)).unwrap()
+}
+
+/// [`STANDIN_ANGLED`] as the `search` array of `slip toolchain --json`.
+pub fn standin_search_json() -> String {
+    let angled: Vec<Vec<String>> =
+        STANDIN_ANGLED.iter().map(|l| l.iter().map(|s| (*s).to_owned()).collect()).collect();
+    search_json(&angled)
+}
+
+/// What a stand-in clang prints on standard error after `InstalledDir:` for
+/// an identity probe with (`libcxx`, `nobuiltin`): the search lists of
+/// [`STANDIN_ANGLED`] in clang's `-v` shape.
+pub fn standin_probe_report(libcxx: bool, nobuiltin: bool) -> String {
+    let list = STANDIN_ANGLED[usize::from(libcxx) * 2 + usize::from(nobuiltin)];
+    let mut out =
+        String::from("#include \"...\" search starts here:\n#include <...> search starts here:\n");
+    for dir in list {
+        out.push(' ');
+        out.push_str(dir);
+        out.push('\n');
+    }
+    out.push_str("End of search list.\n");
+    out
+}
+
+/// A `sh` fragment printing [`standin_probe_report`] on standard error for
+/// the shell variables `$libcxx` and `$nobuiltin` (empty or `1`).
+pub fn standin_probe_sh() -> String {
+    use std::fmt::Write as _;
+    let mut out = String::from("case \"${libcxx:-0}${nobuiltin:-0}\" in\n");
+    for (key, libcxx, nobuiltin) in
+        [("00", false, false), ("01", false, true), ("10", true, false), ("11", true, true)]
+    {
+        let report = standin_probe_report(libcxx, nobuiltin);
+        let _ = writeln!(out, "  {key}) printf '%s' '{report}' >&2 ;;");
+    }
+    out.push_str("esac\n");
+    out
+}
+
+/// The real search table of the clang at `clang` (its own `-v` lists, probed
+/// as the judges probe it), as the `search` array of `slip toolchain --json`:
+/// what a stand-in `slip` reports as Kiln's when a test's judge is the real
+/// clang (the gate's preflight holds Kiln's and clang's lists equal on the
+/// host). Probed once per driver per test process.
+pub fn real_search_json(clang: &Path) -> String {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<Vec<(PathBuf, String)>>> = OnceLock::new();
+    let key = std::fs::canonicalize(clang).unwrap();
+    let mut cache = CACHE.get_or_init(|| Mutex::new(Vec::new())).lock().unwrap();
+    if let Some((_, json)) = cache.iter().find(|(k, _)| *k == key) {
+        return json.clone();
+    }
+    let tc = xtask::ci::KilnToolchain {
+        target: String::new(),
+        kiln_pin: "000000000".to_owned(),
+        clang_compat: 19,
+        llvm_dir: None,
+        llvm_major: Some(19),
+        clangxx: Some(key.clone()),
+        libcxx_include_base: None,
+        libcxx_include_dirs: Vec::new(),
+        gcc: None,
+        libstdcxx_include_dirs: Vec::new(),
+        resource_dir: PathBuf::new(),
+        search: Vec::new(),
+    };
+    let work = Fixture::empty("real-search");
+    let info = xtask::ci::probe_oracle(&key, &tc, work.root());
+    let search = info.oracle_search.unwrap_or_else(|| {
+        panic!("cannot probe {}'s search lists: {:?}", key.display(), info.oracle_probe_error)
+    });
+    let angled: Vec<Vec<String>> =
+        search.iter().map(|s| s.angled.iter().map(|p| p.display().to_string()).collect()).collect();
+    let json = search_json(&angled);
+    cache.push((key, json.clone()));
+    json
+}

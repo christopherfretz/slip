@@ -3228,72 +3228,97 @@ fn cargo_ok_with_env(
 /// that spawns it (`test` and `kiln`, whose binaries spawn it through
 /// `tests/common/oracle.rs`, `transform` and `clang-lint`), so step-selected
 /// runs never pass with an unidentified wrapper or mismatched toolchain even
-/// when `preflight` was not selected (WP-278 FU-1, WP-283): its LLVM major
-/// and Kiln's (N-1), `realpath` identity with `kiln.clangxx`, each probe's
-/// `InstalledDir:` (FU-1, FU-2) and the search lists.
+/// when `preflight` was not selected (WP-278 FU-1, WP-283): prints each of
+/// [`oracle_identity_failures`] and passes when there is none.
 fn verify_step_oracle_identity(step_name: &str, host_info: &HostInfo, out: &mut dyn Write) -> bool {
-    if let Some(err) = &host_info.oracle_probe_error {
-        let _ = writeln!(out, "{step_name}: {err}");
-        return false;
+    let failures = oracle_identity_failures(step_name, host_info);
+    for msg in &failures {
+        let _ = writeln!(out, "{msg}");
+    }
+    failures.is_empty()
+}
+
+/// The one identity check of a clang oracle against Kiln's selection, shared
+/// by every gate step that runs the oracle and both corpus judges
+/// (`corpus::judge`; WP-283 and its fix round 1, WA-1): from `info` (the
+/// gate's [`probe_host`], or a judge's [`probe_oracle`] of its driver) the
+/// oracle's LLVM major and Kiln's (N-1), `realpath` identity with
+/// `kiln.clangxx` (D3), each probe's `InstalledDir:` (FU-1, FU-2) and the
+/// search lists (D4 checks 1-3 and the host labels). Each failure is one
+/// message prefixed with `context`; none: identified.
+pub fn oracle_identity_failures(context: &str, info: &HostInfo) -> Vec<String> {
+    if let Some(err) = &info.oracle_probe_error {
+        return vec![format!("{context}: {err}")];
     }
     let (Some(oracle_path), Some(_)) =
-        (host_info.clang_pp_19_path.as_deref(), host_info.clang_pp_19.as_deref())
+        (info.clang_pp_19_path.as_deref(), info.clang_pp_19.as_deref())
     else {
-        let _ = writeln!(
-            out,
-            "{step_name}: cannot verify clang oracle: `clang++-19` is missing from PATH"
-        );
-        return false;
+        return vec![format!(
+            "{context}: cannot verify clang oracle: `clang++-19` is missing from PATH"
+        )];
     };
-    let tc = match &host_info.kiln_toolchain {
+    let tc = match &info.kiln_toolchain {
         KilnToolchainProbe::NotQueried => {
-            let _ = writeln!(
-                out,
-                "{step_name}: cannot verify clang oracle identity: Kiln toolchain was not \
+            return vec![format!(
+                "{context}: cannot verify clang oracle identity: Kiln toolchain was not \
                  queried via `slip toolchain --json`"
-            );
-            return false;
+            )];
         }
         KilnToolchainProbe::Failed(err) => {
-            let _ = writeln!(
-                out,
-                "{step_name}: cannot verify clang oracle identity: failed to query Kiln \
+            return vec![format!(
+                "{context}: cannot verify clang oracle identity: failed to query Kiln \
                  toolchain via `slip toolchain --json`: {err}"
-            );
-            return false;
+            )];
         }
         KilnToolchainProbe::Ok(tc) => tc,
     };
     let Some(kiln_clangxx) = tc.clangxx.as_deref() else {
-        let _ = writeln!(
-            out,
-            "{step_name}: cannot verify clang oracle identity: Kiln selected no LLVM \
+        return vec![format!(
+            "{context}: cannot verify clang oracle identity: Kiln selected no LLVM \
              installation (no clang++ driver)"
-        );
-        return false;
+        )];
     };
     let mut failures = Vec::new();
     let clang_desc = oracle_path.display().to_string();
-    failures.extend(oracle_major_failure(host_info, step_name));
-    failures.extend(kiln_major_failure(host_info, tc, step_name));
-    if let Err(msg) = verify_clang_identity(oracle_path, kiln_clangxx, &clang_desc, step_name) {
+    failures.extend(oracle_major_failure(info, context));
+    failures.extend(kiln_major_failure(info, tc, context));
+    if let Err(msg) = verify_clang_identity(oracle_path, kiln_clangxx, &clang_desc, context) {
         failures.push(msg);
     } else {
-        failures.extend(installed_dir_failures(host_info, kiln_clangxx, step_name));
+        failures.extend(installed_dir_failures(info, kiln_clangxx, context));
     }
     let mut list_failures = Vec::new();
-    check_preflight_search_lists(host_info, tc, &clang_desc, &mut list_failures);
+    check_preflight_search_lists(info, tc, &clang_desc, &mut list_failures);
     for msg in list_failures {
         let body = msg.strip_prefix("preflight: ").unwrap_or(&msg);
-        failures.push(format!("{step_name}: {body}"));
+        failures.push(format!("{context}: {body}"));
     }
-    if failures.is_empty() {
-        return true;
+    failures
+}
+
+/// A corpus judge's driver probed as the gate probes `clang++-19`
+/// ([`probe_host`]): its `-v` probes through
+/// [`crate::transform::oracles::clang_command`] with the flags of Kiln's
+/// search table `tc` (the four expected sets when it has other ones), in a
+/// scratch directory under `work_base`, and `tc` as Kiln's selection; the
+/// input of [`oracle_identity_failures`] (WP-283 fix round 1, WA-1).
+pub fn probe_oracle(driver: &Path, tc: &KilnToolchain, work_base: &Path) -> HostInfo {
+    let probe_flags = if search_table_matches_expected(&tc.search) {
+        tc.search.iter().map(|s| s.flags.clone()).collect()
+    } else {
+        default_probe_flag_vecs()
+    };
+    let oracle = probe_clang_oracle_toolchain(driver, &probe_flags, work_base);
+    HostInfo {
+        clang_pp_19: oracle.version,
+        clang_pp_19_path: Some(driver.to_path_buf()),
+        oracle_search: oracle.search,
+        oracle_gcc: oracle.gcc,
+        oracle_probe_error: oracle.probe_error,
+        oracle_installed_dirs: oracle.installed_dirs,
+        kiln_toolchain: KilnToolchainProbe::Ok(Box::new(tc.clone())),
+        ..HostInfo::default()
     }
-    for msg in &failures {
-        let _ = writeln!(out, "{msg}");
-    }
-    false
 }
 
 /// Verifies that `transform` or `clang-lint` printed a single

@@ -795,13 +795,19 @@ fn execute_run(
             })
             .collect();
         let judges: Vec<&Path> = drivers.values().map(PathBuf::as_path).collect();
-        let identified = judge::identify(slip, &judges, env.path.as_deref(), "corpus migrate")?;
+        let clang_tmp = work_dir.join("clang-tmp");
+        let identified =
+            judge::identify(slip, &judges, env.path.as_deref(), &clang_tmp, "corpus migrate");
+        let identified = match identified {
+            Ok(id) => id,
+            Err(e) => {
+                let _ = fs::remove_dir_all(&clang_tmp);
+                return Err(e.into());
+            }
+        };
         let pool = Pool::from_env();
         let max_jobs = opts.jobs.unwrap_or_else(|| pool.jobs()).max(1);
         let pool = pool.with_jobs(max_jobs);
-        let clang_tmp = work_dir.join("clang-tmp");
-        fs::create_dir_all(&clang_tmp)
-            .map_err(|e| format!("cannot create {}: {e}", clang_tmp.display()))?;
         say(
             out,
             &format!(
@@ -1238,10 +1244,10 @@ fn run_one_clang(
     let mut args: Vec<OsString> =
         job.command.argv.iter().skip(1).map(|a| OsStr::from_bytes(a).to_owned()).collect();
     let dir = Path::new(OsStr::from_bytes(&job.command.directory));
-    let own: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
-    identified.check_unit(&job.compiler, &own, dir, tmp, CLANG_TIMEOUT, &job.main)?;
     args.push(OsString::from("-ivfsoverlay"));
     args.push(vfs.as_os_str().to_owned());
+    // Its own installation on standard error (`judge::Identified::check_run`).
+    args.push(OsString::from(judge::VERBOSE));
     // D1 (`spec/harness.md` §6.6, Design 257r §2): `env_clear()`, `TMPDIR` only,
     // `--no-default-config` first, `-fsyntax-only`, `-fno-crash-diagnostics`,
     // absolute compiler path.
@@ -1250,23 +1256,25 @@ fn run_one_clang(
     match run_sampled(cmd, Some(CLANG_TIMEOUT), |pid| sample.sample(pid)) {
         Ok(f) => {
             let err = String::from_utf8_lossy(&f.stderr);
+            identified.check_run(&job.compiler, &err, &job.main)?;
             if rename::has_crash_text(&err) {
                 return Err(format!(
                     "clang crashed on {} (exit {:?}): {}",
                     job.main,
                     f.status.code(),
-                    first_error_line(&err)
+                    judge::first_error_line(&err)
                 ));
             }
             match f.status.code() {
                 Some(0) => Ok((ClangVerdict::Accepted, f.peak_rss)),
-                Some(1) => {
-                    Ok((ClangVerdict::Rejected { detail: first_error_line(&err) }, f.peak_rss))
-                }
+                Some(1) => Ok((
+                    ClangVerdict::Rejected { detail: judge::first_error_line(&err) },
+                    f.peak_rss,
+                )),
                 Some(other) => Err(format!(
                     "clang abnormal exit {other} on {}: {}",
                     job.main,
-                    first_error_line(&err)
+                    judge::first_error_line(&err)
                 )),
                 None => Err(format!("clang killed by signal on {}", job.main)),
             }
@@ -1276,18 +1284,6 @@ fn run_one_clang(
         }
         Err(Bounded::Spawn(e)) => Err(format!("cannot run {}: {e}", job.compiler.display())),
     }
-}
-
-fn first_error_line(stderr: &str) -> String {
-    stderr
-        .lines()
-        .find(|l| rename::CRASH_MARKERS.iter().any(|m| l.contains(m)))
-        .or_else(|| stderr.lines().find(|l| l.contains("error:")))
-        .or_else(|| stderr.lines().find(|l| l.contains("error")))
-        .or_else(|| stderr.lines().next())
-        .unwrap_or("")
-        .trim()
-        .to_owned()
 }
 
 fn run_clang_judge(

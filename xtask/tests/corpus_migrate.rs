@@ -49,14 +49,19 @@ fn find_clangxx() -> (PathBuf, String) {
     panic!("clang++-19 or clang++ not found on PATH");
 }
 
-/// A stand-in judge script: answers `-###` with its real directory as
-/// `InstalledDir:` (as clang does; WP-283's per-unit identity check), else
-/// runs `body`.
+/// A stand-in judge script: with `-v` (every judge run has it) reports a
+/// version 19 banner and its real directory as `InstalledDir:` (as clang
+/// does; WP-283's identity check), answers an identity probe (`empty.cpp`)
+/// with [`common::standin_probe_report`]'s lists, else runs `body`.
 fn judge_script(body: &str) -> String {
     format!(
-        "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = '-###' ]; then\n    \
-         printf 'InstalledDir: %s\\n' \"$(dirname \"$(readlink -f \"$0\")\")\" >&2\n    exit 0\n  \
-         fi\ndone\n{body}"
+        "#!/bin/sh\nverbose=; libcxx=; nobuiltin=; probe=\nfor a in \"$@\"; do\n  case \"$a\" in\n    \
+         -v) verbose=1 ;;\n    -stdlib=libc++) libcxx=1 ;;\n    -nobuiltininc) nobuiltin=1 ;;\n    \
+         */empty.cpp) probe=1 ;;\n  esac\ndone\nif [ -n \"$verbose\" ]; then\n  \
+         echo 'clang version 19.1.7 (stand-in)' >&2\n  \
+         printf 'InstalledDir: %s\\n' \"$(dirname \"$(readlink -f \"$0\")\")\" >&2\nfi\n\
+         if [ -n \"$probe\" ]; then\n{}  exit 0\nfi\n{body}",
+        common::standin_probe_sh()
     )
 }
 
@@ -117,7 +122,16 @@ fn add_unsupported_compiler_entry(entries: &mut Vec<Value>, dir: &Path) -> Exclu
     }
 }
 
+/// Writes the stand-in `slip toolchain --json` answer naming `clangxx`, with
+/// its search table: the real clang's lists when `clangxx` is the real clang,
+/// else the stand-in judges' ([`common::standin_search_json`]).
 fn write_toolchain_json(stage: &Path, clangxx: &Path) {
+    let real = fs::canonicalize(find_clangxx().0).unwrap();
+    let search = if fs::canonicalize(clangxx).is_ok_and(|c| c == real) {
+        common::real_search_json(&real)
+    } else {
+        common::standin_search_json()
+    };
     let doc = Value::Object(vec![
         ("target".to_owned(), Value::Str("aarch64-unknown-linux-gnu".to_owned())),
         ("kiln_pin".to_owned(), Value::Str("89a60edbe".to_owned())),
@@ -130,7 +144,7 @@ fn write_toolchain_json(stage: &Path, clangxx: &Path) {
         ("gcc".to_owned(), Value::Null),
         ("libstdcxx_include_dirs".to_owned(), Value::Array(Vec::new())),
         ("resource_dir".to_owned(), Value::Str("/usr/lib/llvm-19/lib/clang/19".to_owned())),
-        ("search".to_owned(), Value::Array(Vec::new())),
+        ("search".to_owned(), json::parse(search.as_bytes()).unwrap()),
     ]);
     fs::write(stage.join("toolchain.json"), json::write_pretty(&doc).unwrap()).unwrap();
 }
@@ -1058,7 +1072,7 @@ fn corpus_migrate_clang_judge_uses_d1_env_clear_and_no_default_config() {
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fake-cargo"), &standin).unwrap();
         let mut cfg_path = standin.as_os_str().to_os_string();
         cfg_path.push(".cfg");
-        // It answers `-###` with its real directory, as clang does (WP-283).
+        // It answers `-v` with its real directory, as clang does (WP-283).
         let standin_dir = fs::canonicalize(&standin).unwrap().parent().unwrap().to_owned();
         fs::write(
             PathBuf::from(cfg_path),
@@ -1103,8 +1117,8 @@ fn corpus_migrate_clang_judge_uses_d1_env_clear_and_no_default_config() {
         .unwrap();
         assert!(ok, "stand-in run failed:\n{}", String::from_utf8_lossy(&out));
 
-        // Each edited unit: the `-###` identity run (WP-283), then the
-        // verdict run with the overlay; both D1-shaped.
+        // The driver's 4 identity probes (`-v` on `empty.cpp`), then one
+        // verdict run per edited unit with the overlay and `-v`; all D1-shaped.
         let mut count = 0usize;
         while dumps.join(format!("judge-{count}.env")).is_file() {
             let idx = count;
@@ -1133,13 +1147,15 @@ fn corpus_migrate_clang_judge_uses_d1_env_clear_and_no_default_config() {
                 Some("--no-default-config"),
                 "first arg of judge clang {idx} must be --no-default-config (D1): {argv:?}"
             );
+            let probe = argv.iter().any(|a| a.ends_with("/empty.cpp"));
+            assert!(argv.iter().any(|a| a == "-v"), "judge clang {idx} must pass -v: {argv:?}");
             assert_eq!(
-                (argv.iter().any(|a| a == "-###"), argv.iter().any(|a| a == "-ivfsoverlay")),
-                (idx.is_multiple_of(2), !idx.is_multiple_of(2)),
-                "judge clang {idx}: expected `-###` then the verdict run, got {argv:?}"
+                (probe, argv.iter().any(|a| a == "-ivfsoverlay")),
+                (idx < 4, idx >= 4),
+                "judge clang {idx}: expected 4 probes, then the verdict runs, got {argv:?}"
             );
         }
-        assert!(count >= 2 && count.is_multiple_of(2), "judge spawns: {count}");
+        assert!(count >= 5, "judge spawns: {count}");
     }
 
     // (b) End-to-end subprocess with real `clang++` and poisoned caller environment
@@ -2623,11 +2639,19 @@ fn migration_records_judge_worker_and_coordinator_peaks() {
 #include <string.h>
 #include <unistd.h>
 int main(int argc, char **argv) {
+    int verbose = 0, libcxx = 0, nobuiltin = 0, probe = 0;
     for (int i = 1; i < argc; ++i) {
-        if (strcmp(argv[i], "-###") == 0) {
-            fprintf(stderr, "InstalledDir: @INSTALLED_DIR@\n");
-            return 0;
-        }
+        size_t n = strlen(argv[i]);
+        if (strcmp(argv[i], "-v") == 0) verbose = 1;
+        if (strcmp(argv[i], "-stdlib=libc++") == 0) libcxx = 1;
+        if (strcmp(argv[i], "-nobuiltininc") == 0) nobuiltin = 1;
+        if (n >= 10 && strcmp(argv[i] + n - 10, "/empty.cpp") == 0) probe = 1;
+    }
+    if (verbose) fprintf(stderr, "clang version 19.1.7 (stand-in)\nInstalledDir: @INSTALLED_DIR@\n");
+    if (probe) {
+        const char *report[4] = {@REPORTS@};
+        fputs(report[libcxx * 2 + nobuiltin], stderr);
+        return 0;
     }
     size_t bytes = 16 * 1024 * 1024;
     volatile char *memory = malloc(bytes);
@@ -2657,7 +2681,13 @@ int main(int argc, char **argv) {
     return 5;
 }
 "#
-        .replace("@INSTALLED_DIR@", &fs::canonicalize(&bin).unwrap().display().to_string()),
+        .replace("@INSTALLED_DIR@", &fs::canonicalize(&bin).unwrap().display().to_string())
+        .replace("@REPORTS@", &{
+            let c_literal = |s: String| format!("\"{}\"", s.replace('"', "\\\"").replace('\n', "\\n"));
+            [(false, false), (false, true), (true, false), (true, true)]
+                .map(|(l, n)| c_literal(common::standin_probe_report(l, n)))
+                .join(", ")
+        }),
     )
     .unwrap();
     let compile = Command::new(&fx.clangxx)
@@ -2962,4 +2992,101 @@ fn wp283_migrate_unresolvable_relative_kiln_clangxx_refuses() {
             if m.contains("cannot resolve real path of Kiln's selected clang++")),
         "{r:?}\n{out}"
     );
+}
+
+/// A stand-in judge that passes the identity probes as Kiln's `clang++`
+/// (its real directory as `InstalledDir:`, the stand-in lists) and runs
+/// `verdict` for every verdict run (after its `-v` banner).
+fn probe_passing_judge(verdict: &str) -> String {
+    format!(
+        "#!/bin/sh\nlibcxx=; nobuiltin=; probe=\nfor a in \"$@\"; do\n  case \"$a\" in\n    \
+         -stdlib=libc++) libcxx=1 ;;\n    -nobuiltininc) nobuiltin=1 ;;\n    \
+         */empty.cpp) probe=1 ;;\n  esac\ndone\n\
+         echo 'clang version 19.1.7 (stand-in)' >&2\n\
+         here=$(dirname \"$(readlink -f \"$0\")\")\n\
+         if [ -n \"$probe\" ]; then\n  printf 'InstalledDir: %s\\n' \"$here\" >&2\n{}  exit 0\nfi\n{verdict}",
+        common::standin_probe_sh()
+    )
+}
+
+/// Fix round 1, SF-2 (the review's R-MIG-IGN and R-STATUS): a verdict run
+/// counts only when that very run reports the identified `InstalledDir:`,
+/// whatever its exit status. A judge that passes identity but whose verdict
+/// run reports another directory (exit 0), or none (exit 1), refuses the
+/// migration naming the unit; the same judge reporting its own directory
+/// gives verdicts.
+#[test]
+fn wp283_migrate_refuses_a_verdict_run_reporting_another_installation() {
+    for (tag, verdict, needle) in [
+        (
+            "wrong",
+            "printf 'InstalledDir: /opt/elsewhere/bin\\n' >&2\nexit 0\n",
+            Some("reports InstalledDir /opt/elsewhere/bin"),
+        ),
+        (
+            "none",
+            "echo 'clang: error: no installation' >&2\nexit 1\n",
+            Some("reported no single `InstalledDir:` line"),
+        ),
+        ("control", "printf 'InstalledDir: %s\\n' \"$here\" >&2\nexit 0\n", None),
+    ] {
+        let fx = MigrateFixture::one_edit();
+        let bin = fx.repo.join(format!("judge-{tag}"));
+        fs::create_dir_all(&bin).unwrap();
+        let judge = bin.join(&fx.clangxx_name);
+        common::write_executable(&judge, probe_passing_judge(verdict)).unwrap();
+        let env = compiler_env(&fx, &bin, &judge);
+        let (r, out) = run_with_slip(&fx, &env, &fx.slip);
+        match needle {
+            Some(needle) => assert!(
+                matches!(&r, Err(Failure::Error(m))
+                    if m.contains(&format!("corpus migrate: clang oracle ({})", judge.display()))
+                        && m.contains("run with the arguments of ")
+                        && m.contains("ok_tu.cpp")
+                        && m.contains(needle)),
+                "{tag}: {r:?}\n{out}"
+            ),
+            None => assert!(r.is_ok(), "{tag}: {r:?}\n{out}"),
+        }
+    }
+}
+
+/// Fix round 1, WA-1 (the bug class: a verdict computed by a compiler
+/// identified less strictly than the gate does): the judge's identity is the
+/// gate's (`ci::oracle_identity_failures`), not the realpath alone. The real
+/// clang, the very file Kiln names, is refused when Kiln reports another
+/// LLVM major or other search lists than the clang's own; unchanged, it
+/// passes.
+#[test]
+fn wp283_migrate_judge_identity_is_the_gates() {
+    for (tag, needle) in [
+        ("kiln-major-22", Some("Kiln selected LLVM 22")),
+        ("search-lists", Some("search list")),
+        ("control", None),
+    ] {
+        let fx = MigrateFixture::one_edit();
+        let path = fx.stage.join("toolchain.json");
+        let mut doc = json::parse(&fs::read(&path).unwrap()).unwrap();
+        let Value::Object(fields) = &mut doc else { panic!("toolchain JSON object") };
+        for (k, v) in fields.iter_mut() {
+            match (tag, k.as_str()) {
+                ("kiln-major-22", "llvm_major") => *v = Value::Int(22),
+                ("kiln-major-22", "llvm_dir") => *v = Value::Str("/usr/lib/llvm-22".to_owned()),
+                ("search-lists", "search") => {
+                    *v = json::parse(common::standin_search_json().as_bytes()).unwrap();
+                }
+                _ => {}
+            }
+        }
+        fs::write(&path, json::write_pretty(&doc).unwrap()).unwrap();
+        let (r, out) = run_with_slip(&fx, &fx.env(), &fx.slip);
+        match needle {
+            Some(needle) => assert!(
+                matches!(&r, Err(Failure::Error(m))
+                    if m.starts_with("corpus migrate: ") && m.contains(needle)),
+                "{tag}: {r:?}\n{out}"
+            ),
+            None => assert!(matches!(r, Ok(true)), "{tag}: {r:?}\n{out}"),
+        }
+    }
 }

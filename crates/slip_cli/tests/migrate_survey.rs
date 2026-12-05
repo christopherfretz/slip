@@ -14,7 +14,6 @@ mod oracle;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use slip_exec::store::{Access, Store};
 use slip_model::json;
@@ -49,7 +48,7 @@ fn write_cdb(dir: &Path, files: &[&str]) -> PathBuf {
 }
 
 fn run_slip(args: &[OsString]) -> (i32, String, String) {
-    let out = Command::new(slip_bin()).args(args).output().unwrap();
+    let out = oracle::non_compiler(slip_bin()).args(args).output().unwrap();
     (
         out.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&out.stdout).into_owned(),
