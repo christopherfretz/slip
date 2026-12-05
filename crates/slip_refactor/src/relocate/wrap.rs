@@ -73,8 +73,7 @@ impl OpeningsAt {
     /// depth there (one text read twice).
     fn innermost(&self, unit: &Unit<'_>, file: FileId, offset: u64) -> Result<Option<DeclId>, ()> {
         let Some(cands) = self.at.get(&(file, offset)) else { return Ok(None) };
-        let depth =
-            |d: DeclId| unit.ast().namespace_def(d).map_or(0, |def| def.component_index);
+        let depth = |d: DeclId| unit.ast().namespace_def(d).map_or(0, |def| def.component_index);
         let deepest = cands.iter().map(|&d| depth(d)).max().unwrap_or(0);
         let mut it = cands.iter().copied().filter(|&d| depth(d) == deepest);
         let first = it.next();
@@ -198,8 +197,14 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
                 Ok(c) => c,
                 Err(note) => return refuse(note),
             };
-            halves.push((root.file, insert_claim(run.lo, Side::Before, cert.lead, &lead_pieces, &pins)));
-            halves.push((root.file, insert_claim(run.hi, Side::After, cert.trail, &trail_pieces, &pins)));
+            halves.push((
+                root.file,
+                insert_claim(run.lo, Side::Before, cert.lead, &lead_pieces, &pins),
+            ));
+            halves.push((
+                root.file,
+                insert_claim(run.hi, Side::After, cert.trail, &trail_pieces, &pins),
+            ));
             runs.push((run.lo, run.hi));
         }
     }

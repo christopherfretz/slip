@@ -378,12 +378,14 @@ impl<'u> World<'u> {
     /// The side of `d` under a root renamed with wraps (WP-300): that of the segment
     /// holding its carrier, the declaration on its lexical chain written directly in a
     /// namespace opening (a nested opening is its own carrier), at the span its
-    /// member row is recorded at (`members.rs`'s `file_span_offsets`). Text in no
-    /// segment of the root's file (an `#include`d header, a macro expansion) is in no
-    /// run: `M`. A carrier across a segment boundary is `Out`, which H reports.
+    /// member row is recorded at (`members.rs`'s `file_span_offsets`). A using-shadow
+    /// is written by its using-declaration (Kiln's `shadow_using`), whose span its
+    /// unit shares (`members.rs`'s `shadow_units`). Text in no segment of the root's
+    /// file (an `#include`d header, a macro expansion) is in no run: `M`. A carrier
+    /// across a segment boundary is `Out`, which H reports.
     fn segment_side(&self, segs: &RootSegments, d: DeclId) -> Side {
         let ast = self.ast;
-        let mut carrier = d;
+        let mut carrier = ast.shadow_using(d).unwrap_or(d);
         for _ in 0..MAX_CTX {
             let Some(lex) = ast.decls.lexical_ctx(carrier) else { return Side::M };
             if ast.decls.get(carrier).kind() == DeclKind::Namespace

@@ -33,8 +33,8 @@ use slip_kiln::openings::{self, WrittenInline};
 use slip_kiln::ranges;
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
 use slip_model::edits::{
-    Claim, Edits, InsertClaim, MacroSite, Piece, PinEntry, PinSite, Place, Reason, Role, SCHEME,
-    Stance, Subject, tiers,
+    Claim, Edits, InsertClaim, MacroSite, Piece, PinEntry, PinSite, Place, Reason, Report, Role,
+    SCHEME, Severity, Stance, Subject, tiers,
 };
 use slip_model::editset::InsertSite;
 use slip_model::migrate::{
@@ -163,6 +163,9 @@ pub struct MigrateClaimBuilder {
     counters: BTreeMap<String, u64>,
     /// The segments of every root opening the plan renames with wraps (WP-300).
     segments: BTreeMap<DeclId, RootSegments>,
+    /// `note` reports `(file, lo, hi, message)`: the cause of each wrap refusal
+    /// (design 194r §2.6), carried to the edit set for the census.
+    reports: Vec<(FileId, u64, u64, Vec<u8>)>,
     /// WP-248 census only: `Some(n)` when basis refusals this package does not plan
     /// leave their block unclaimed instead of failing the run (n of them so far).
     unplanned_waived: Option<u64>,
@@ -179,6 +182,7 @@ impl MigrateClaimBuilder {
             pins: BTreeMap::new(),
             counters: BTreeMap::new(),
             segments: BTreeMap::new(),
+            reports: Vec::new(),
             unplanned_waived: None,
         }
     }
@@ -391,6 +395,12 @@ impl MigrateClaimBuilder {
         }
     }
 
+    /// Records a `note` report at `[lo, hi)` of `file` (the file must already hold a
+    /// claim of this builder).
+    pub fn push_note(&mut self, file: FileId, lo: u64, hi: u64, message: Vec<u8>) {
+        self.reports.push((file, lo, hi, message));
+    }
+
     /// Records the segments of root opening `root`, which the plan renames with
     /// wraps (WP-300): the world reads them.
     pub fn set_root_segments(&mut self, root: DeclId, segs: RootSegments) {
@@ -455,6 +465,18 @@ impl MigrateClaimBuilder {
             .collect();
 
         let subjects: Vec<Subject> = self.subjects.into_values().collect();
+        let mut reports: Vec<Report> = self
+            .reports
+            .into_iter()
+            .map(|(fid, lo, hi, message)| Report {
+                place: Some(Place { file: file_idx(fid), lo, hi }),
+                severity: Severity::Note,
+                message,
+                attached: false,
+            })
+            .collect();
+        reports.sort();
+        reports.dedup();
 
         // Remap pin entries to indexed `files` before moving `files` into `Edits`,
         // merging any duplicate FileIds that resolved to the same real path (with
@@ -496,7 +518,7 @@ impl MigrateClaimBuilder {
             links: Vec::new(),
             claims,
             groups: Vec::new(),
-            reports: Vec::new(),
+            reports,
             changed: Vec::new(),
             renamed: Vec::new(),
             instances: Vec::new(),
@@ -881,20 +903,23 @@ pub fn plan_blocks<L: BasisPartLoader>(
                     // refusal, and then nothing of the root is written (RA).
                     if decision.disposition == BlockDisposition::Mixed {
                         let at = openings_at.get_or_insert_with(|| OpeningsAt::new(unit));
-                        let root = WrapRoot { decl: d, file: open_file, path: &file_path, open_offset };
+                        let root =
+                            WrapRoot { decl: d, file: open_file, path: &file_path, open_offset };
                         match plan_root_wraps(unit, at, &root, (old_ident, &new_tail[0]), basis)? {
                             WrapPlan::Refuse { note, pins } => {
                                 for &k in &pins {
-                                    let disp = movers.get(&k).cloned().unwrap_or_else(|| format!("{k}"));
+                                    let disp =
+                                        movers.get(&k).cloned().unwrap_or_else(|| format!("{k}"));
                                     builder.ensure_subject(k, disp);
                                 }
-                                let (anc_file, anc_lo, anc_hi, anc_tier, anc_macro) = opening_anchor(
-                                    unit,
-                                    ext.full.lo,
-                                    open_file,
-                                    open_offset,
-                                    close_offset,
-                                );
+                                let (anc_file, anc_lo, anc_hi, anc_tier, anc_macro) =
+                                    opening_anchor(
+                                        unit,
+                                        ext.full.lo,
+                                        open_file,
+                                        open_offset,
+                                        close_offset,
+                                    );
                                 builder.push_refuse(
                                     anc_file,
                                     anc_lo,
@@ -906,14 +931,21 @@ pub fn plan_blocks<L: BasisPartLoader>(
                                     anc_macro,
                                     files,
                                 )?;
-                                builder.note_last_claim(note.into_bytes());
+                                builder.note_last_claim(note.clone().into_bytes());
+                                builder.push_note(
+                                    anc_file,
+                                    anc_lo,
+                                    anc_hi,
+                                    format!("stay_not_honoured: {note}").into_bytes(),
+                                );
                                 refused += 1;
                                 wrap_refused += 1;
                                 continue;
                             }
                             WrapPlan::Wrap { halves, runs, pins } => {
                                 for &k in &pins {
-                                    let disp = movers.get(&k).cloned().unwrap_or_else(|| format!("{k}"));
+                                    let disp =
+                                        movers.get(&k).cloned().unwrap_or_else(|| format!("{k}"));
                                     builder.ensure_subject(k, disp);
                                 }
                                 for (file, claim) in halves {

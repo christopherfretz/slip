@@ -24,11 +24,10 @@ use slip_model::migrate::{
     HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact,
     MigrateRule, NamespaceOpening, OpeningRole, OwnershipFact, PinsPart, Policy, PolicyEntry,
     PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RootMoverSet, RootMovers,
-    RouteKind, StayEntry,
-    StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact,
-    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
-    consult_resident_local_key, consult_root_ext_key, consult_stay_key, is_wildcard_target,
-    local_unit_key, normalise_signature, parse_namespace_path,
+    RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit,
+    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
+    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
+    is_wildcard_target, local_unit_key, normalise_signature, parse_namespace_path,
 };
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::unit_ref::{self, Resolution};
@@ -3938,7 +3937,7 @@ fn nesting_split_roots(
 }
 
 /// Computes the stayer runs of one `Mixed` namespace opening from its member rows only
-/// (design 194r §2.3, `spec/migrate.md` §4.3): no file byte is read.
+/// (design 194r §2.3, `spec/migrate.md` §4.4): no file byte is read.
 ///
 /// A run is a maximal sequence of consecutive stayer rows with, between them, no mover
 /// row, no nested opening, no keyless or unnamed unit row, and no barrier row other than
@@ -3959,8 +3958,13 @@ fn compute_stayer_runs(
     let ending = |b: &&MemberBarrier| b.kind != BarrierKind::Directive;
     // Stayers a run may hold: not refused, and in no run-ending barrier's span.
     let barrier_spans: Vec<(u64, u64)> = {
-        let mut v: Vec<(u64, u64)> =
-            acc.barriers.iter().filter(ending).filter(|b| b.lo < b.hi).map(|b| (b.lo, b.hi)).collect();
+        let mut v: Vec<(u64, u64)> = acc
+            .barriers
+            .iter()
+            .filter(ending)
+            .filter(|b| b.lo < b.hi)
+            .map(|b| (b.lo, b.hi))
+            .collect();
         v.sort_unstable();
         merge_spans(v)
     };

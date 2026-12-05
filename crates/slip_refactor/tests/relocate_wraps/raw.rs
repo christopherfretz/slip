@@ -39,7 +39,8 @@ fn pin_with_bound(variant: &Variant<'_>, names: Option<RuleNames>, policy: &str)
     let bound = Variant { name: &name, policy, ..*variant };
     let observed = observe_variant(&bound, names);
     assert!(
-        matches!(observed.split('\t').nth(2), Some("rename-owner" | "refuse-cure")),
+        // From WP-300 a twin can also wrap (`e6x`): planned, and pinned row by row.
+        matches!(observed.split('\t').nth(2), Some("rename-owner" | "refuse-cure" | "wrap")),
         "{name}: the spelling twin must reach planning, got {observed}"
     );
     assert_pin(&bound, &observed);

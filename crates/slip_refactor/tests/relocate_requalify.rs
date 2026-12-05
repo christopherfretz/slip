@@ -18,7 +18,8 @@ use slip_kiln::tree::Tree;
 use slip_model::edits::{Piece, PinSite, Reason, Stance, tiers};
 use slip_model::hash::content_digest;
 use slip_model::migrate::{
-    BasisLookup, BlockRefusal, BlockRefusalKind, FileBasisPart, MigrateRule, Policy,
+    BasisLookup, BasisRoot, BlockDisposition, BlockRefusal, BlockRefusalKind, FileBasisPart,
+    MigrateRule, Policy,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Phase};
@@ -233,11 +234,15 @@ struct Case<'a> {
     /// at the first `sub` inside the first `needle` (FR2 R1). A needle written
     /// `KEEP:<needle>` plants a `keep` there instead (FR3, M20).
     plants: &'a [(&'a str, &'a str)],
-    /// The fold's wraps mode (WP-252). Every K1 case folds `Wired` with no wrap writer:
-    /// a mixed root is renamed whole, the plan these tests were written against (design
-    /// 195-Ka §11 names `rq_world_mixed_run_unwired_is_m` and `rq_world_h_violation_fails_map`).
-    /// Production folds `Unwired` until K6a, where a mixed root refuses `stay_not_honoured`.
+    /// The fold's wraps mode (WP-252). K1 cases fold `Wired`, as production does from
+    /// WP-300: a mixed root is renamed with the plain wrap of its runs, or refused.
     wraps: Wraps,
+    /// Every `Mixed` block of every basis part is patched to `AllMovers` with no run
+    /// and no refusal: a mixed root renamed whole, the plan main had before WP-300
+    /// (design 195-Ka §11 names `rq_world_mixed_run_unwired_is_m` and
+    /// `rq_world_h_violation_fails_map`). A broken basis (RQ-1): the cases that read
+    /// H's breaks (π `M`, σ `S`) are written against it.
+    whole: bool,
     /// Written names (`<line>:<text>`, as [`RowView`] shows them) whose claim the
     /// requalifier declines by hand (WP-249 FU-1: `write_claims_declining`).
     decline: &'a [&'a str],
@@ -273,7 +278,7 @@ fn written_text(unit: &Unit<'_>, id: WrittenRefId) -> String {
     }
 }
 
-type Basis = (slip_model::migrate::BasisRoot, BTreeMap<Digest, Vec<u8>>);
+type Basis = (BasisRoot, BTreeMap<Digest, Vec<u8>>);
 
 /// What a test sees of a unit whose survey fails (`Seen::survey_error`).
 fn failed_survey(e: String) -> Seen {
@@ -642,6 +647,27 @@ fn facts(unit: &Unit<'_>, id: WrittenRefId) -> String {
     )
 }
 
+/// `Case::whole`: every `Mixed` block of every part becomes `AllMovers` with no run and
+/// no `stay_not_honoured` refusal (a mixed root renamed whole, a broken basis).
+fn rename_mixed_whole(root_part: &mut BasisRoot, parts: &mut BTreeMap<Digest, Vec<u8>>) {
+    for slot in &mut root_part.files {
+        let mut part = FileBasisPart::from_bytes(&parts[&slot.part]).unwrap();
+        if !part.blocks.iter().any(|b| b.disposition == BlockDisposition::Mixed) {
+            continue;
+        }
+        for b in &mut part.blocks {
+            if b.disposition == BlockDisposition::Mixed {
+                b.disposition = BlockDisposition::AllMovers;
+                b.runs.clear();
+                b.refusals.retain(|r| r.kind != BlockRefusalKind::StayNotHonoured);
+            }
+        }
+        let bytes = part.to_bytes();
+        slot.part = content_digest(&bytes);
+        parts.insert(slot.part, bytes);
+    }
+}
+
 /// Folds the case (round 0) and runs K1 on every main file (round 1).
 fn run(c: &Case<'_>) -> Vec<Seen> {
     let file_pairs: Vec<(&str, &[u8])> = c.files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
@@ -705,6 +731,9 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
         slot.part = content_digest(&bytes);
         parts.insert(slot.part, bytes);
     }
+    if c.whole {
+        rename_mixed_whole(&mut root_part, &mut parts);
+    }
     let basis = std::sync::Arc::new((root_part, parts));
     let fixture = std::sync::Arc::new((tree, tree_parent));
 
@@ -736,6 +765,21 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
 }
 
 fn one(name: &str, files: &[(&str, &str)], readonly: Option<&str>, policy: &str) -> Seen {
+    one_as(name, files, readonly, policy, false)
+}
+
+/// [`one`] on the basis patched to rename every mixed root whole (`Case::whole`).
+fn one_whole(name: &str, files: &[(&str, &str)], readonly: Option<&str>, policy: &str) -> Seen {
+    one_as(name, files, readonly, policy, true)
+}
+
+fn one_as(
+    name: &str,
+    files: &[(&str, &str)],
+    readonly: Option<&str>,
+    policy: &str,
+    whole: bool,
+) -> Seen {
     let main = files[files.len() - 1].0;
     run(&Case {
         name,
@@ -748,6 +792,7 @@ fn one(name: &str, files: &[(&str, &str)], readonly: Option<&str>, policy: &str)
         rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
+        whole,
         decline: &[],
     })
     .pop()
@@ -800,6 +845,28 @@ fn many(
     policy: &str,
     mains: &[&str],
 ) -> Vec<Seen> {
+    many_as(name, files, readonly, policy, mains, false)
+}
+
+/// [`many`] on the basis patched to rename every mixed root whole (`Case::whole`).
+fn many_whole(
+    name: &str,
+    files: &[(&str, &str)],
+    readonly: Option<&str>,
+    policy: &str,
+    mains: &[&str],
+) -> Vec<Seen> {
+    many_as(name, files, readonly, policy, mains, true)
+}
+
+fn many_as(
+    name: &str,
+    files: &[(&str, &str)],
+    readonly: Option<&str>,
+    policy: &str,
+    mains: &[&str],
+    whole: bool,
+) -> Vec<Seen> {
     run(&Case {
         name,
         files,
@@ -811,6 +878,7 @@ fn many(
         rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
+        whole,
         decline: &[],
     })
 }
@@ -907,10 +975,11 @@ fn rq_world_all_movers_block() {
 
 #[test]
 fn rq_world_mixed_run_unwired_is_m() {
-    // A mixed block on main is renamed whole (no wrap claim before WP-194): π of the
-    // stayer is M, read from the plan's `replace` at the opening, not from the stay
-    // set (RQ-1); the stay set says S, and that break of H is reported.
-    let s = one(
+    // A mixed block renamed whole (the plan main had before WP-300, here a patched
+    // basis, `Case::whole`): π of the stayer is M, read from the plan's `replace` at
+    // the opening, not from the stay set (RQ-1); the stay set says S, and that break
+    // of H is reported.
+    let s = one_whole(
         "rq-mixed-unwired",
         &[("a.cpp", "namespace legacy {\nint s() { return 1; }\nint m() { return 2; }\n}\n")],
         None,
@@ -921,9 +990,33 @@ fn rq_world_mixed_run_unwired_is_m() {
     assert_eq!(s.h_violations, vec!["legacy::s()".to_owned()]);
 }
 
+/// WP-300 (194r §2.4): the same block folded `Wired` is renamed with the plain wrap
+/// of its run: π reads the root's segments, so the stayer in the run is `S`, the
+/// movers around it `M`, and H holds.
+#[test]
+fn rq_world_mixed_run_wrapped_is_s() {
+    let s = one(
+        "rq-mixed-wrapped",
+        &[(
+            "a.cpp",
+            "namespace legacy {\nint m0() { return 0; }\nint s() { return 1; }\nint m() { return 2; }\n}\n",
+        )],
+        None,
+        "stay legacy::s()\n",
+    );
+    assert_eq!(s.side("legacy::m0()", 2), Side::M, "{:#?}", s.decls);
+    assert_eq!(s.side("legacy::s()", 3), Side::S, "{:#?}", s.decls);
+    assert_eq!(s.side("legacy::m()", 4), Side::M, "{:#?}", s.decls);
+    assert!(s.h_violations.is_empty(), "{:?}", s.h_violations);
+    assert_eq!(s.counters["m4.rq.h_violation"], 0);
+    assert!(s.census.is_ok(), "{:?}", s.census);
+}
+
+/// RQ-1 over a basis that renames a mixed root whole (`Case::whole`): the break of
+/// H fails the map. Kills WP-300's M21 (the census passes an H break).
 #[test]
 fn rq_world_h_violation_fails_map() {
-    let s = one(
+    let s = one_whole(
         "rq-h-fails",
         &[("a.cpp", "namespace legacy {\nint s() { return 1; }\nint m() { return 2; }\n}\n")],
         None,
@@ -944,7 +1037,9 @@ fn rq_world_h_violation_fails_map() {
 
 #[test]
 fn rq_world_linkage_block_member() {
-    let s = one(
+    // On a root renamed whole (`Case::whole`): folded `Wired`, the stayer in the
+    // linkage block is in a barrier, in no run, and the root refuses (194r §2.3).
+    let s = one_whole(
         "rq-linkage",
         &[(
             "a.cpp",
@@ -983,9 +1078,10 @@ fn rq_world_nested_opening() {
 #[test]
 fn rq_world_out_of_line_member_takes_its_opening() {
     // `195k-cxx/ol1_*`: an out-of-line member definition is a member of the opening
-    // it is written in. The class's opening is renamed (it also holds a mover); the
-    // definitions' opening holds only `C`'s units, which stay, and is kept.
-    let s = one(
+    // it is written in. The class's opening is renamed whole (`Case::whole`; it also
+    // holds a mover); the definitions' opening holds only `C`'s units, which stay,
+    // and is kept.
+    let s = one_whole(
         "rq-ol1",
         &[(
             "a.cpp",
@@ -1162,7 +1258,7 @@ fn rq_row_class_named() {
         "rq-class-n",
         &[(
             "a.cpp",
-            "namespace legacy {\nstruct C {};\ntemplate <class T> struct Q {};\ntemplate <class T> concept K = true;\nint f();\nint g() { return f(); }\n}\nlegacy::C c;\nlegacy::Q<int> q;\ntemplate <legacy::K T> void h(T) {}\nint i = legacy::f();\n",
+            "namespace legacy {\nstruct C {};\ntemplate <class T> struct Q {};\ntemplate <class T> concept K = true;\nint f() { return 0; }\nint g() { return f(); }\n}\nlegacy::C c;\nlegacy::Q<int> q;\ntemplate <legacy::K T> void h(T) {}\nint i = legacy::f();\n",
         )],
         None,
         "",
@@ -1189,9 +1285,10 @@ fn rq_row_class_c_linkage_found_decl_side() {
     // read-only dependency, called unqualified from moved code. The found
     // declaration is the dependency's (S), the holder moves (M): P0 spells it toward
     // the S view. Since WP-234 the call holds `g` (σ S); the block also holds a
-    // mover `m`, so on `main` (no wrap) it is renamed whole and `g` is placed `M`
-    // all the same (an H break the census counts), which is the shape P0 judges.
-    let c1 = one(
+    // mover `m`; renamed whole (`Case::whole`, the plan before WP-300) `g` is placed
+    // `M` all the same (an H break the census counts), which is the shape P0 judges.
+    // Folded `Wired` (WP-300), `g` is in a run, `S`.
+    let c1 = one_whole(
         "rq-c1",
         &[
             (
@@ -1215,8 +1312,8 @@ fn rq_row_class_c_linkage_found_decl_side() {
     // `c1b`: the same C entity is also declared by an owned block that moves, and
     // lookup finds that declaration (M): kept (`g`'s block holds a mover too, as
     // in `c1`). The entity (the dependency's first
-    // declaration, S) would spell it (RQ-4).
-    let c1b = one(
+    // declaration, S) would spell it (RQ-4). Renamed whole (`Case::whole`).
+    let c1b = one_whole(
         "rq-c1b",
         &[
             ("dep/dep.h", "namespace legacy { extern \"C\" int cf(int); }\n"),
@@ -1293,6 +1390,7 @@ fn rq_survey_waives_unplanned_refusal_census_does_not() {
         rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
+        whole: false,
         decline: &[],
     })
     .pop()
@@ -1337,6 +1435,7 @@ fn rq_counters_and_shared_header_tally() {
         rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
+        whole: false,
         decline: &[],
     });
     let mut tally = ContestTally::default();
@@ -1410,13 +1509,14 @@ fn rq_row_class_order_l_x_o() {
     assert_eq!(s.row(11, "h").class, RowClass::A, "{d}");
 }
 
-/// F2: an insertion claim (a wrap) fails `World::build` (§11.2).
+/// F2, then WP-300: an insertion claim in no renamed root's wrap segments fails
+/// `World::build` (§11.2): π of that text is not read.
 #[test]
 fn rq_world_insertion_fails_build() {
     let s =
         one("rq-insert", &[("a.cpp", "namespace legacy {\nint f() { return 1; }\n}\n")], None, "");
     let e = s.insertion_build.expect_err("an insertion claim fails the world");
-    assert!(e.contains("insertion claim"), "{e}");
+    assert!(e.contains("in no renamed root's segments"), "{e}");
 }
 
 /// F3: the holder's side in `side_text` is lexical (§11.1). A definition written at
@@ -1478,6 +1578,7 @@ fn rq_name_anchor_include_order() {
             rebuilt: None,
             plants: &[],
             wraps: Wraps::Wired,
+            whole: false,
             decline: &[],
         })
     };
@@ -1546,6 +1647,8 @@ fn rq_contest_from_h_violating_forward_decl() {
             rebuilt: None,
             plants: &[],
             wraps: Wraps::Wired,
+            // `fwd.h`'s mixed root renamed whole: its `S` breaks H.
+            whole: true,
             decline: &[],
         });
         let mut tally = ContestTally::default();
@@ -1631,6 +1734,7 @@ fn rq_world_unplaced_replace_fails_closed() {
         rebuilt: None,
         plants: &[("namespace NSNAME {", "NSNAME")],
         wraps: Wraps::Wired,
+        whole: false,
         decline: &[],
     })
     .pop()
@@ -1659,6 +1763,7 @@ fn rq_world_unplaced_replace_fails_closed() {
             ("namespace legacy {", "legacy"),
         ],
         wraps: Wraps::Wired,
+        whole: false,
         decline: &[],
     })
     .pop()
@@ -1763,7 +1868,8 @@ fn rq_contested_h_is_any_observer() {
     let d = dumps(&seen);
     let t = tally(&seen);
     assert_eq!((t.contested(), t.contested_h()), (1, 0), "{d}");
-    let seen = many("rq-ch-abc", &files, Some("dep"), "", &["a.cpp", "b.cpp", "c.cpp"]);
+    // a's break of H needs `fwd.h`'s mixed root renamed whole (`Case::whole`).
+    let seen = many_whole("rq-ch-abc", &files, Some("dep"), "", &["a.cpp", "b.cpp", "c.cpp"]);
     let d = dumps(&seen);
     assert!(!seen[0].h_violations.is_empty(), "a breaks H: {d}");
     let t = tally(&seen);
@@ -1863,7 +1969,9 @@ fn rq_found_breaks_h_per_observer() {
             "#include \"fwd.h\"\n#include \"s.h\"\n#include \"use.h\"\nint b() { return legacy::t(); }\n",
         ),
     ];
-    let seen = many("rq-breaks-h-obs", &files, None, "stay legacy::S\n", &["a.cpp", "b.cpp"]);
+    // `fwd.h`'s mixed root renamed whole (`Case::whole`): π M for the forward
+    // declaration.
+    let seen = many_whole("rq-breaks-h-obs", &files, None, "stay legacy::S\n", &["a.cpp", "b.cpp"]);
     let d = dumps(&seen);
     // The `S` of `S x;` in use.h.
     let flags: Vec<bool> = seen
@@ -1928,6 +2036,7 @@ fn rq_side_text_two_component_rule() {
         rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
+        whole: false,
         decline: &[],
     })
     .pop()
@@ -1960,6 +2069,7 @@ fn rq_row_class_rebuilt_file() {
         rebuilt: Some("gen"),
         plants: &[],
         wraps: Wraps::Wired,
+        whole: false,
         decline: &[],
     })
     .pop()
@@ -1985,6 +2095,7 @@ fn case(name: &str, files: &[(&str, &str)], from: &str, plants: &[(&str, &str)])
         rebuilt: None,
         plants,
         wraps: Wraps::Wired,
+        whole: false,
         decline: &[],
     })
     .pop()
@@ -3139,7 +3250,7 @@ fn rq_row_class_x_macro_mid_qualifier() {
 
 /// WP-248 re-check e N2 (E12): H skips implicit and invalid members
 /// (`is_synthetic_or_invalid`, §11.2). A class template argument deduction in a
-/// root renamed whole (π `M`) whose `Box` stays (σ `S`): one violation, `Box`'s.
+/// root renamed whole (`Case::whole`; π `M`) whose `Box` stays (σ `S`): one violation, `Box`'s.
 /// A namespace-scope anonymous union puts implicit members in the namespace:
 /// its variable and an `IndirectField` per member, whose unit is the union's
 /// (`namespace_scope_unit`). With the union staying (`stay legacy::au`) in a
@@ -3147,7 +3258,7 @@ fn rq_row_class_x_macro_mid_qualifier() {
 /// violation, not four (the mutant E12 gives four).
 #[test]
 fn rq_world_h_skips_implicit_members() {
-    let u = one(
+    let u = one_whole(
         "rq-h-implicit-union",
         &[(
             "a.cpp",
@@ -3158,7 +3269,7 @@ fn rq_world_h_skips_implicit_members() {
     );
     assert_eq!(u.h_violations, ["legacy::(anonymous union)"], "{}", dump(&u));
     assert_eq!(u.counters["m4.rq.h_violation"], 1);
-    let s = one(
+    let s = one_whole(
         "rq-h-implicit",
         &[(
             "a.cpp",
@@ -3186,6 +3297,7 @@ fn unwired(name: &str, files: &[(&str, &str)], mains: &[&str]) -> Vec<Seen> {
         rebuilt: None,
         plants: &[],
         wraps: Wraps::Unwired,
+        whole: false,
         decline: &[],
     })
 }
@@ -3830,6 +3942,7 @@ fn rq_waived_root_contest_not_refusal_free() {
         rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
+        whole: false,
         decline: &[],
     });
     let d = dumps(&seen);
@@ -5431,6 +5544,7 @@ fn one_declining(
         rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
+        whole: false,
         decline,
     })
     .pop()
@@ -5650,6 +5764,7 @@ fn rq_x_rebuilt_reference_refuses_rebuilt() {
         rebuilt: Some("gen"),
         plants: &[],
         wraps: Wraps::Wired,
+        whole: false,
         decline: &[],
     })
     .pop()
@@ -5737,6 +5852,7 @@ fn rq_r4_inline_root_the_name_passes_refuses() {
             rebuilt: None,
             plants: &[],
             wraps: Wraps::Wired,
+            whole: false,
             decline: &[],
         })
         .pop()
