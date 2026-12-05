@@ -945,11 +945,6 @@ impl<'a> Walk<'a> {
     }
 
     #[inline]
-    pub(crate) fn bump_expr_steps(&self, n: u64) {
-        self.digest_work.expr.add(n);
-    }
-
-    #[inline]
     pub(crate) fn bump_stmt_steps(&self, n: u64) {
         self.digest_work.stmt.add(n);
     }
