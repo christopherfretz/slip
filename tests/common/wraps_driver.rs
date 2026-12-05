@@ -420,7 +420,7 @@ fn pre_image(files: Files<'_>) -> BTreeMap<String, Vec<u8>> {
     files.iter().map(|&(name, body)| (name.to_owned(), body.as_bytes().to_vec())).collect()
 }
 
-fn default_views<'a>(files: Files<'a>) -> Vec<(&'a str, &'a [&'a str])> {
+fn default_views(files: Files<'_>) -> Vec<(&str, &[&str])> {
     files
         .iter()
         .filter(|(name, _)| {
