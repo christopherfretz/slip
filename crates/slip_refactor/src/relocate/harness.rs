@@ -268,7 +268,14 @@ pub struct RoundRefusalCounts {
     pub stay_not_honoured: u64,
     /// Number of accepted wrap insertions (`edit_set.insertions.edits.len()`).
     pub wraps: u64,
+    /// The cause notes of the round's wrap refusals (design 194r §2.6, WP-300): the
+    /// `note` reports `stay_not_honoured: <cause>`, by cause, one per refused root
+    /// opening.
+    pub wrap_causes: BTreeMap<String, u64>,
 }
+
+/// The prefix of the `note` report a wrap refusal carries (`spec/migrate.md` §9.2).
+pub const WRAP_CAUSE_PREFIX: &str = "stay_not_honoured: ";
 
 fn record_site_refusal(
     edit_set: &EditSet,
@@ -322,6 +329,11 @@ pub fn count_edit_set_refusals(edit_set: &EditSet) -> RoundRefusalCounts {
             rank: r.rank,
         }));
         record_site_refusal(edit_set, r.cause, r.reason, site, &mut out);
+    }
+    for rep in &edit_set.reports {
+        if let Some(cause) = rep.report.message.strip_prefix(WRAP_CAUSE_PREFIX.as_bytes()) {
+            *out.wrap_causes.entry(String::from_utf8_lossy(cause).into_owned()).or_insert(0) += 1;
+        }
     }
     out
 }

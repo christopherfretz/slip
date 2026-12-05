@@ -375,11 +375,11 @@ fn move_two_observers_one_claim() {
 #[test]
 fn move_mixed_block_header_renamed() {
     // SF5 until WP-252: M3's rename half renamed a mixed block's header to `acme` with the
-    // stayer unwrapped (the stayer's wrap belongs to WP-194), a post-image placing
-    // `legacy::stayer()` in `acme`; this test pinned it `xfail`. From WP-252 (design 195-Ka
-    // §2.2, rule H-F) production folds `Unwired`, where no stayer is covered: the `Mixed`
-    // root refuses `stay_not_honoured` at its extent, pinning its subtree movers, and the
-    // map renames nothing. The rename half is reachable again only under `Wired` (K6a).
+    // stayer unwrapped, a post-image placing `legacy::stayer()` in `acme` (`xfail`). From
+    // WP-252 to WP-300 production folded `Unwired` and the root refused
+    // `stay_not_honoured`. From WP-300 (design 194r) the root is renamed with the plain
+    // wrap of its one run: the stayer stays in `legacy`, the mover moves, and nothing is
+    // refused or pinned.
     let res = run_inline_case(
         "mixed-header-renamed",
         rule(),
@@ -388,38 +388,20 @@ fn move_mixed_block_header_renamed() {
             "a.cpp",
             "namespace legacy {\nint stayer() { return 1; }\nint mover() { return 2; }\n}\n",
         )],
+        &[(
+            "a.cpp",
+            "namespace acme {\n} namespace legacy {\nint stayer() { return 1; }\n} namespace acme {\nint mover() { return 2; }\n}\n",
+        )],
+        "verified",
         &[],
-        "refused",
-        &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::mover()"],
         None,
     )
     .unwrap();
     assert!(res.passed, "{}", res.summary());
     let set = res.edit_set.as_ref().unwrap();
-    assert_eq!(set.state, SetState::Refused);
-    let site_refusals: Vec<_> =
-        set.refusals.iter().filter(|r| r.cause == Cause::SiteRefused).collect();
-    assert_eq!(site_refusals.len(), 1, "{:?}", set.refusals);
-    assert_eq!(site_refusals[0].reason, Reason::StayNotHonoured);
-    assert_eq!(set.pins.len(), 1);
-    assert_eq!(set.pins[0].reasons, vec![Reason::StayNotHonoured]);
-    assert!(
-        set.edits
-            .iter()
-            .all(|e| e.pieces.iter().all(
-                |p| !matches!(p, Piece::Identifier { text, .. } if text.as_slice() == b"acme")
-            )),
-        "a refused root is never renamed: {:?}",
-        set.edits
-    );
-    // Pins are the movers only, never the stayer (kills N5).
-    assert_eq!(set.pins.len(), 1);
-    let pin_names: BTreeSet<&str> = set.pins[0]
-        .pins
-        .iter()
-        .map(|k| set.subjects.iter().find(|s| s.id == *k).unwrap().display.as_str())
-        .collect();
-    assert_eq!(pin_names, BTreeSet::from(["legacy::mover()"]));
+    assert_eq!(set.state, SetState::Accepted);
+    assert!(set.refusals.is_empty(), "{:?}", set.refusals);
+    assert!(set.pins.is_empty(), "{:?}", set.pins);
 }
 
 #[test]

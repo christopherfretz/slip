@@ -70,6 +70,9 @@ struct At {
 struct Pins {
     units: Vec<DeclId>,
     names: Vec<Symbol>,
+    /// The route declarations [`route_pins`] leaves out because they are no unit
+    /// (a namespace): the members fact keys no unit for them.
+    non_units: Vec<DeclId>,
 }
 
 /// One claim before it is written.
@@ -370,6 +373,26 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     &mut movers_by_name,
                 )?;
                 if keys_pinned.is_empty() {
+                    // WP-300: a refusal whose only movers on its routes are no unit
+                    // (a namespace) has no pin the fold can key; a named map error,
+                    // never a silent `pin none`.
+                    if !pins.non_units.is_empty()
+                        && !movers(
+                            unit,
+                            &mut world,
+                            keys,
+                            basis,
+                            &mut file_cache,
+                            pins.non_units.iter().copied(),
+                        )?
+                        .is_empty()
+                    {
+                        return Err(format!(
+                            "requalify: route_pins_empty: a `{}` refusal at {file:?}+{lo}..{hi} \
+                             finds only namespaces to pin",
+                            reason.name()
+                        ));
+                    }
                     *counters.entry("m4.rq.pin_none".to_owned()).or_default() += 1;
                 }
                 for &(k, ref disp) in &keys_pinned {
@@ -562,13 +585,18 @@ fn anchor_name(ast: &Ast, anchor: WrittenRefId) -> Option<Symbol> {
 /// §11.9 (1) for `shadow_dead`, `step_disagree` (253r2 §2.6) and
 /// `inline_view` (WP-249 FR1): the units of every declaration on the routes
 /// the walk read ([`Row::route_decls`]) and the holder's.
+///
+/// Only units are pins (WP-300): a namespace on a route is no unit of the members
+/// fact, so it is left out (`non_units`), never pinned.
 fn route_pins(ast: &Ast, keys: &Keys<'_>, row: &Row) -> Pins {
     let mut units: Vec<DeclId> =
         row.route_decls.iter().map(|&d| namespace_scope_unit(ast, keys, d)).collect();
     if let Some(hd) = ast.written_refs.get(row.id).enclosing {
         units.push(namespace_scope_unit(ast, keys, hd));
     }
-    Pins { units, names: row_names(ast, row.id) }
+    let (units, non_units) =
+        units.into_iter().partition(|&u| ast.decls.get(u).kind() != DeclKind::Namespace);
+    Pins { units, names: row_names(ast, row.id), non_units }
 }
 
 /// §11.9 (1): the holder's unit (unless `rooted`: 195-Ka §4, `mb1`) and the
@@ -590,7 +618,7 @@ fn holder_and_found(
     if !rooted && let Some(h) = r.enclosing {
         units.push(namespace_scope_unit(ast, keys, h));
     }
-    Pins { units, names: row_names(ast, row.id) }
+    Pins { units, names: row_names(ast, row.id), non_units: Vec::new() }
 }
 
 /// The pin set of a refusal (§11.9, RQ-11): the movers among the units of (1);

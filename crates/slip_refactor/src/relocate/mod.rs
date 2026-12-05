@@ -23,8 +23,11 @@ mod survey_adl;
 mod survey_directives;
 mod survey_names;
 mod survey_pp;
+mod wrap;
 
-pub use blocks::{MigrateClaimBuilder, MigratePlan, plan_blocks, plan_unit};
+pub use blocks::{
+    MigrateClaimBuilder, MigratePlan, RootSegment, RootSegments, plan_blocks, plan_unit,
+};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

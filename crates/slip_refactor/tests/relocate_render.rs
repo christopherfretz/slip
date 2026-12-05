@@ -2286,7 +2286,11 @@ fn render_mf1_wb1_file_scope_and_nested_views() {
     );
     assert!(r.refused(0, "x.h", IS), "{}", r.summary());
     assert!(r.stays("legacy::Y") && r.stays("legacy::legacy::Y"), "{}", r.summary());
-    assert!(!r.stays("legacy::Mine"), "{}", r.summary());
+    // WP-300 (194r §2.3): the pinned `legacy::legacy::Y` is the included text, in an
+    // `Include` barrier and so in no run: `m.cpp`'s root refuses `stay_not_honoured`
+    // in round 2 and `Mine` is pinned (it moved when an `#include` was a run).
+    assert!(r.refused(1, "m.cpp", BlockRefusalKind::StayNotHonoured), "{}", r.summary());
+    assert!(r.stays("legacy::Mine"), "{}", r.summary());
     assert_eq!(r.dispositions("x.h"), [STAY], "{}", r.summary());
 }
 
@@ -2427,8 +2431,12 @@ fn render_mf1_variants() {
             &one("m.cpp"),
             "",
         );
-        // Two member texts, one per branch: the block splits, no refusal is needed.
-        assert!(r.stays("legacy::sfn") && !r.stays("legacy::Y"), "{tag}: {}", r.summary());
+        // Two member texts, one per branch. WP-300 (194r §2.3): the stayer `sfn` lies in
+        // the other inclusion's skipped group (a `SkippedGroup` barrier), in no run, so
+        // the root refuses `stay_not_honoured` and `Y` is pinned (it moved when the
+        // block split by its bytes).
+        assert!(r.refused(0, "x.h", BlockRefusalKind::StayNotHonoured), "{tag}: {}", r.summary());
+        assert!(r.stays("legacy::sfn") && r.stays("legacy::Y"), "{tag}: {}", r.summary());
     }
 }
 
@@ -3387,7 +3395,9 @@ fn render_sf1_macro_member_explicit_instantiation() {
 }
 
 /// An explicit instantiation of a member two includes below a member-level `#include`:
-/// it belongs to the includer's block and stays with its pinned primary `P`.
+/// it belongs to the includer's block and stays with its pinned primary `P`. WP-300
+/// (194r §2.3): it is the included text, in no run, so the root refuses and `Z` is
+/// pinned (it moved when an `#include` was a run of its own).
 #[test]
 fn render_sf1_two_level_member_explicit_instantiation() {
     let r = run(
@@ -3404,8 +3414,9 @@ fn render_sf1_two_level_member_explicit_instantiation() {
         &one("m.cpp"),
         "stay legacy::P\n",
     );
-    assert!(!r.stays("legacy::Z"), "{}", r.summary());
-    assert_eq!(r.dispositions("m.cpp"), [BlockDisposition::Mixed], "{}", r.summary());
+    assert!(r.refused(0, "m.cpp", BlockRefusalKind::StayNotHonoured), "{}", r.summary());
+    assert!(r.stays("legacy::Z"), "{}", r.summary());
+    assert_eq!(r.dispositions("m.cpp"), [BlockDisposition::AllStayers], "{}", r.summary());
 }
 
 // ===================================================================================
@@ -4918,7 +4929,11 @@ fn render_sfg1_linkage_blocks_in_the_root() {
         ] {
             let tag = format!("sfg1_included_{lk}_{pn}");
             let r = run(&tag, &[("blk.h", &blk), ("x.h", x), ("a.cpp", &a)], &one("a.cpp"), pol);
-            assert!(!r.stays("legacy::B"), "{tag}: {}", r.summary());
+            // WP-300 (194r §2.3): a stayer in the included block is in no run; the root
+            // refuses and `B` is pinned.
+            let inside = pn == "stay_inside";
+            assert_eq!(hf_kept_whole(&r, "x.h"), inside, "{tag}: {}", r.summary());
+            assert_eq!(r.stays("legacy::B"), inside, "{tag}: {}", r.summary());
         }
     }
     // Unbraced, on a function (the re-check's `extern "C++" inline int cf()`) and a variable.
@@ -8798,10 +8813,15 @@ fn render_wp228_controls() {
         let t = format!("wp228_ctrl_ext_{pn}");
         let r = run(&t, &[("x.h", x_ext), ("m.cpp", m_ext)], &one("m.cpp"), pol);
         let s = r.summary();
-        assert!(!r.refused_any(0, "x.h"), "{pn}:\n{s}");
-        assert_eq!(stays_either(&r, "legacy::A"), pn == "stay_A", "{pn}:\n{s}");
-        assert_eq!(stays_either(&r, "legacy::J"), pn == "stay_J", "{pn}:\n{s}");
-        assert_eq!(stays_either(&r, "legacy::K"), pn == "stay_K", "{pn}:\n{s}");
+        // No macro tie refuses. WP-300 (194r §2.3): a staying `A` is macro-written, in a
+        // `MacroExpansion` barrier and so in no run: the root refuses `stay_not_honoured`
+        // and `J` and `K` are pinned (they moved before W1).
+        let a = pn == "stay_A";
+        assert!(!r.refused(0, "x.h", BlockRefusalKind::MacroBody), "{pn}:\n{s}");
+        assert_eq!(hf_kept_whole(&r, "x.h"), a, "{pn}:\n{s}");
+        assert_eq!(stays_either(&r, "legacy::A"), a, "{pn}:\n{s}");
+        assert_eq!(stays_either(&r, "legacy::J"), pn == "stay_J" || a, "{pn}:\n{s}");
+        assert_eq!(stays_either(&r, "legacy::K"), pn == "stay_K" || a, "{pn}:\n{s}");
     }
 }
 
@@ -9147,13 +9167,15 @@ fn render_wp228_extra_variants() {
         &["legacy::A", "legacy::inner::I"],
         |pn, r| {
             let s = r.summary();
-            assert!(!r.refused_any(0, "x.h"), "{pn}:\n{s}");
-            assert_eq!(stays_either(r, "legacy::A"), pn == "stay_legacy_A", "{pn}:\n{s}");
-            assert_eq!(
-                stays_either(r, "legacy::inner::I"),
-                pn == "stay_legacy_inner_I",
-                "{pn}:\n{s}"
-            );
+            // WP-300 (194r §2.3): `USE_INNER;` follows `inner`; staying with `I`, it is
+            // macro-written, in no run, and the root refuses `stay_not_honoured`,
+            // pinning `A`, `J` and `K` (no refusal and `A` moving before W1).
+            let i = pn == "stay_legacy_inner_I";
+            assert!(!r.refused(0, "x.h", BlockRefusalKind::MacroBody), "{pn}:\n{s}");
+            assert_eq!(r.refused_any(0, "x.h"), i, "{pn}:\n{s}");
+            assert_eq!(hf_kept_whole(r, "x.h"), i, "{pn}:\n{s}");
+            assert_eq!(stays_either(r, "legacy::A"), pn == "stay_legacy_A" || i, "{pn}:\n{s}");
+            assert_eq!(stays_either(r, "legacy::inner::I"), i, "{pn}:\n{s}");
         },
     );
 
@@ -9442,11 +9464,12 @@ fn render_wp228_global_qualifier_distinction() {
         "stay legacy::A\n",
     );
     assert!(stays_either(&r, "legacy::A"), "{}", r.summary());
-    assert!(
-        !stays_either(&r, "legacy::inner::E"),
-        "global using enum over-pinned inner::E:\n{}",
-        r.summary()
-    );
+    // Untied: no `macro_body` refusal pins `inner::E`. WP-300 (194r §2.3): the staying
+    // `A` is macro-written, in no run, so the root refuses `stay_not_honoured` and
+    // every mover of its subtree is pinned, `inner::E` with them (it moved before W1).
+    assert!(!r.refused(0, "x.h", BlockRefusalKind::MacroBody), "{}", r.summary());
+    assert!(hf_kept_whole(&r, "x.h"), "{}", r.summary());
+    assert!(stays_either(&r, "legacy::inner::E"), "{}", r.summary());
 }
 
 /// Asserts that every unit key at `alias` (in `alias_file`) is also recorded at `inv` (in
@@ -9975,10 +9998,13 @@ fn stay_of_a_using_declaration_keeps_its_shadow() {
         let shadows: Vec<&Digest> = at.iter().filter(|&&k| k != using).collect();
         assert!(at.contains(&using), "{name}: {at:?} {names:?}");
         assert_eq!(shadows.len(), 1, "{name}: the using-shadow's row: {at:?} {names:?}");
-        assert_eq!(r.rounds.len(), 1, "{name}: {:?}", r.rounds);
+        // WP-300 (194r §2.3): an `#include`d using-declaration is in no run; the root
+        // refuses once and `h` is pinned. The others converge in one round.
+        let included = tag == "included";
+        assert_eq!(r.rounds.len(), if included { 2 } else { 1 }, "{name}: {:?}", r.rounds);
         let kept = &r.out.stay_set.kept;
         assert!(kept.contains(&using) && kept.contains(shadows[0]), "{name}: {kept:?}");
-        assert!(!kept.contains(&h), "{name}: `h` moves: {kept:?}");
+        assert_eq!(kept.contains(&h), included, "{name}: `h`: {kept:?}");
     }
 }
 
@@ -10531,7 +10557,10 @@ fn render_wp232_variant_udir_global_vs_namespace() {
         &one("m.cpp"),
         "stay legacy::S\n",
     );
-    assert!(r.stays("legacy::S") && !r.stays("legacy::moved_fn()"), "{}", r.summary());
+    // WP-300 (194r §2.3): the staying `M(S);` is macro-written, in no run: the root
+    // refuses and `moved_fn` is pinned (it moved before W1).
+    assert!(hf_kept_whole(&r, "x.h"), "{}", r.summary());
+    assert!(r.stays("legacy::S") && r.stays("legacy::moved_fn()"), "{}", r.summary());
 }
 
 /// WP-232 variant 2: nested blocks holding unnamed units (`using namespace`, anonymous
@@ -10607,8 +10636,11 @@ fn render_wp232_variant_nested_blocks() {
         &one("m.cpp"),
         "stay legacy::sub::S\n",
     );
+    // WP-300 (194r §2.3): the staying `MS(S);` is macro-written, in no run: the root
+    // refuses and `M` and `moved_fn` are pinned (they moved before W1).
+    assert!(hf_kept_whole(&r, "x.h"), "{}", r.summary());
     assert!(
-        r.stays("legacy::sub::S") && !r.stays("legacy::sub::M") && !r.stays("legacy::moved_fn()"),
+        r.stays("legacy::sub::S") && r.stays("legacy::sub::M") && r.stays("legacy::moved_fn()"),
         "{}",
         r.summary()
     );
@@ -11099,7 +11131,10 @@ fn render_wp232_collision_static_assert_split_blocks() {
 /// the span-mover variant of `b2`): a macro writes the same `using namespace ::ext;`
 /// twice inside one `Mixed` block, once in a stayer run (`MM(S)`) and once with a mover
 /// (`MM(T)`), beside an unrelated mover. Pinning `T` at its span (fix round 1) would keep
-/// the moving copy of a directive: the fold fails `content_key_split` instead.
+/// the moving copy of a directive: the fold failed `content_key_split` instead. From
+/// WP-300 (194r §2.3) the staying `MM(S)` is macro-written, in no run: rule H-F refuses
+/// the root in round 1, pinning `T` and `moved_fn` with it, and nothing collides
+/// (`render_wp232_collision_static_assert_split_blocks` keeps the split covered).
 #[test]
 fn render_wp232_collision_macro_udir_mixed() {
     let x = "#pragma once\n\
@@ -11114,10 +11149,10 @@ fn render_wp232_collision_macro_udir_mixed() {
              int use() { return $(legacy::S){{1}}.x.e + $(legacy::T){{2}}.x.e \
              + $(legacy::moved_fn)(); }\n";
     let files = [("x.h", x), ("m.cpp", m)];
-    let (staying, moving) =
-        content_key_split_error("wp232_coll_macro", &files, &one("m.cpp"), "stay legacy::S\n");
-    assert_eq!(staying, ("x.h".to_owned(), nth_offset(x, "MM(S)", 0)));
-    assert_eq!(moving, ("x.h".to_owned(), nth_offset(x, "MM(T)", 0)));
+    assert_eq!(
+        fold_rounds("wp232_coll_macro", &files, &one("m.cpp"), "stay legacy::S\n"),
+        vec![Round::Refused(vec![BlockRefusalKind::StayNotHonoured]), Round::Refused(vec![])]
+    );
 }
 
 /// WP-232 FR1 (port of review probe `zz232_two_anon_unions_split`): two anonymous unions
@@ -12411,8 +12446,8 @@ fn render_wp232r_du_cross_root_s7() {
 
 /// Review 232c WA 1 through a span pin (WP-234 Ruling #2 × WP-243): round 0 refuses
 /// `UnkeyedUnit` on `N`'s directive root (pinning `N`) and holds `k()` via `S4Adl`; round 1
-/// keeps the `SA(N)` macro span (`static_assert` + `N`) while `Other` moves, with no
-/// collision, and verifies cleanly.
+/// keeps the `SA(N)` macro span (`static_assert` + `N`), with no collision. Until WP-300
+/// `Other` moved; the macro span is in no run, so round 1 refuses and pins it.
 #[test]
 fn render_wp232r_du_cross_root_span_pin() {
     let x = "#pragma once\n\
@@ -12433,7 +12468,11 @@ fn render_wp232r_du_cross_root_span_pin() {
             &one("m.cpp"),
             "stay legacy::S\n",
         ),
-        vec![Round::Refused(vec![BlockRefusalKind::UnkeyedUnit]), Round::Refused(vec![])]
+        vec![
+            Round::Refused(vec![BlockRefusalKind::UnkeyedUnit]),
+            Round::Refused(vec![BlockRefusalKind::StayNotHonoured]),
+            Round::Refused(vec![])
+        ]
     );
     let r = run(
         "wp232r_du_cross_root_span_pin",
@@ -12446,7 +12485,9 @@ fn render_wp232r_du_cross_root_span_pin() {
         "{}",
         r.summary()
     );
-    assert!(!r.stays("legacy::Other"), "Other still moves:\n{}", r.summary());
+    // WP-300 (194r §2.3): the kept `SA(N)` span is macro-written, in no run: its root
+    // refuses in round 1 and `Other` is pinned (it moved before W1).
+    assert!(r.stays("legacy::Other"), "{}", r.summary());
 }
 
 /// Review 232c WA 1 across two files (WP-234 Ruling #2 × WP-243): round 0 refuses
@@ -14684,7 +14725,9 @@ fn rq_link_oracle_variants() {
 /// changed (0 → 1). Now the engine refuses (`inline_view`, pins in
 /// `relocate_requalify`'s `rq_r4_route_moves_refuses_inline_view`); the controls
 /// without `inline` are spelled, exit as the pre image and, in the verify target,
-/// verify.
+/// verify. The directive's refusal finds only namespaces to pin, so the engine
+/// stops with the named map error `route_pins_empty` (WP-300 fix 3; its text is
+/// checked there): no image.
 #[test]
 fn rq_r4_route_moves_refuses_controls_verify() {
     let alias = "namespace other { inline namespace v1 { inline int f() { return 1; } } }\nnamespace third { inline int f() { return 2; } }\nnamespace AL = ::third;\nnamespace legacy { namespace AL = ::other; }\nnamespace legacy { inline int g() { return AL::f(); } }\nint main() { return legacy::g() - 1; }\n";
@@ -14713,6 +14756,10 @@ fn rq_r4_route_moves_refuses_controls_verify() {
     ];
     for (tag, text, policy, spelled) in cases {
         let done = converge(tag, &[("m.cpp", &text)], &one("m.cpp"), policy);
+        if tag == "rq_r4_directive_abs_moves" {
+            assert!(done.engine.is_none(), "{tag}: route_pins_empty gives no image");
+            continue;
+        }
         let e = engine(&done);
         match spelled {
             None => {
@@ -14750,7 +14797,9 @@ fn rq_r4_route_moves_refuses_controls_verify() {
 /// changes: each is refused, or its image is rejected by clang (listed, never
 /// silent), or it compiles and exits as the pre image (and, in the verify target,
 /// nothing verify accepts differs: `engine_oracle` and `engine_exits` assert that
-/// on every case). One line per case on stderr.
+/// on every case). One line per case on stderr. `rq_r4v_directive_stayer` finds
+/// only namespaces to pin: the engine stops with `route_pins_empty` (WP-300 fix 3),
+/// no image.
 #[test]
 fn rq_r4_route_variants() {
     let alias = "namespace other { inline namespace v1 { inline int f() { return 1; } } }\nnamespace third { inline int f() { return 2; } }\nnamespace AL = ::third;\nnamespace legacy { namespace AL = ::other; }\nnamespace legacy { inline int g() { return AL::f(); } }\nint main() { return legacy::g() - 1; }\n";
@@ -14776,6 +14825,10 @@ fn rq_r4_route_variants() {
     let mut bad = Vec::new();
     for &(tag, text, policy) in cases {
         let done = converge(tag, &[("m.cpp", text)], &one("m.cpp"), policy);
+        if tag == "rq_r4v_directive_stayer" {
+            assert!(done.engine.is_none(), "{tag}: route_pins_empty gives no image");
+            continue;
+        }
         let e = engine(&done);
         let (pre, post) = case_exits(&done, &["m.cpp"]);
         let post = post.filter(|_| e.accepted);

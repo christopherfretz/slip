@@ -1022,7 +1022,9 @@ fn migration_harness_uses_the_product_plan() {
 }
 
 /// §6.6, MF-1. The reduced set supplies the pin loop with its refusal and
-/// pins. The subsequent clean set no longer reports those refusals.
+/// pins. The subsequent clean set no longer reports those refusals. The stayer
+/// `anchor` is spelled by a macro expansion, so no run covers it and the root
+/// refuses (WP-300, 194r §2.3: written plainly it would wrap).
 #[test]
 fn migration_harness_counts_the_reduced_sets_refusals_and_pins() {
     use slip_refactor::relocate::harness::{collect_refusal_pins, count_edit_set_refusals};
@@ -1030,7 +1032,8 @@ fn migration_harness_counts_the_reduced_sets_refusals_and_pins() {
         ("dep/keep.h", "namespace legacy { int anchor(); }"),
         (
             "a.cpp",
-            "#include \"dep/keep.h\"\nnamespace legacy { int anchor(); int mover() { return 1; } }",
+            "#include \"dep/keep.h\"\n#define DECL int anchor();\n\
+             namespace legacy { DECL int mover() { return 1; } }",
         ),
     ];
     let run = |name, policy| {
@@ -7571,10 +7574,8 @@ fn wp250_reopened_nested_first_opening_renamed_later_kept() {
 ///
 /// WP-252: round 1 pins `x()`, which `h.h`'s opening inside the second root then
 /// holds. Under `Unwired` (production) that root refuses `stay_not_honoured` in round
-/// 2 pinning `m()`, and round 3 keeps every file (WP-250's 2 rounds became 3). Under
-/// `Wired` the stayer lies in a run, so round 2 renames the root and the loop ends in
-/// 2 rounds as WP-250 pinned; the map writes no wrap until K6a, so that image is not
-/// asserted.
+/// 2 pinning `m()`, and round 3 keeps every file (WP-250's 2 rounds became 3). From
+/// WP-300 `Wired` does the same: `x` is the included text, in no run (194r §2.3).
 #[test]
 fn wp250_nested_opening_decision_reopened_cpp17_nested_component() {
     let h = "namespace a::b {\ninline int x() { return 0; }\n}\n";
@@ -7625,22 +7626,19 @@ fn wp250_nested_opening_decision_reopened_cpp17_nested_component() {
     assert_eq!(post(&lp, "a.cpp"), a.replacen("namespace legacy {", "namespace acme {", 1));
     image_compiles("wp250-site2-loop", &lp, None);
 
-    // Wired: round 2 renames the second opening with `x` (pinned, included in it)
-    // inside, so `x` moves against its stay. Before WP-249 that plan converged
-    // silently; the requalifier's world (RQ-1, run by `plan_unit` from WP-249)
-    // fails it closed as a broken basis.
+    // Wired: before WP-300 round 2 renamed the second opening with `x` (pinned,
+    // included in it) inside, so `x` moved against its stay, and the requalifier's
+    // world (RQ-1, WP-249) failed it closed as a broken basis. From WP-300 (194r
+    // §2.3) `x` lies in an `Include` barrier, in no run: H-F refuses the root as
+    // `Unwired` does, and the loop is the one above.
     let lp = pin_loop_wraps("wp250-site2-wired", &rule(), "", &files, None, Wraps::Wired);
+    let r2 = BTreeSet::from(["refuse(stay_not_honoured) a.cpp:5:1 pin legacy::m()".to_owned()]);
     assert_eq!(
         (&lp.end, lp.rounds, &lp.refusals[..]),
-        (
-            &End::PlanError(
-                "h_violation: broken basis (RQ-1): legacy::a::b::x() (π m, σ s)".to_owned()
-            ),
-            2,
-            &[r1][..]
-        ),
+        (&End::Converged, 3, &[r1, r2, BTreeSet::new()][..]),
         "wp250-site2-wired"
     );
+    assert_eq!(post(&lp, "a.cpp"), a.replacen("namespace legacy {", "namespace acme {", 1));
 }
 
 /// WP-250 adversarial variant 1: 3-level nested reopened namespace (`legacy::a::b`),

@@ -201,11 +201,13 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     fs::write(&unchanged_tu, "namespace other {\nint untouched() { return 2; }\n}\n").unwrap();
 
     // 3. `refused`: Mixed root (read-only stayer `dep_anchor` + owned mover `local_mover`)
-    //    -> refused `stay_not_honoured` in round 1, pinned in round 2 -> unedited with refusal.
+    //    whose stayer is spelled by a macro expansion, so no stayer run covers it
+    //    (WP-300, 194r §2.3: a plain stayer would wrap) -> refused
+    //    `stay_not_honoured` in round 1, pinned in round 2 -> unedited with refusal.
     let refused_tu = src.join("refused_tu.cpp");
     fs::write(
         &refused_tu,
-        "#include \"dep/keep.h\"\nnamespace legacy {\nint dep_anchor();\nint local_mover() { return 3; }\n}\n",
+        "#include \"dep/keep.h\"\n#define DECL(n) int n();\nnamespace legacy {\nDECL(dep_anchor)\nint local_mover() { return 3; }\n}\n",
     )
     .unwrap();
 
@@ -539,9 +541,11 @@ fn migrate_run_respects_max_rounds_cap() {
 
     fs::write(dep.join("keep.h"), "#pragma once\nnamespace legacy {\nint dep_anchor();\n}\n")
         .unwrap();
+    // The stayer is spelled by a macro expansion, so the root cannot wrap
+    // (WP-300) and round 1 refuses: a second round is needed and the cap stops it.
     fs::write(
         src.join("mixed.cpp"),
-        "#include \"dep/keep.h\"\nnamespace legacy {\nint dep_anchor();\nint local_mover() { return 1; }\n}\n",
+        "#include \"dep/keep.h\"\n#define DECL(n) int n();\nnamespace legacy {\nDECL(dep_anchor)\nint local_mover() { return 1; }\n}\n",
     )
     .unwrap();
     let clangxx = oracle::oracle();
