@@ -391,9 +391,10 @@ pub enum FoldError {
     /// WP-193 package K1: `--to` writes more than one component past the parent
     /// of `--from` (`legacy => acme::v2`). Whether an opening can take such a tail
     /// (`inline namespace a::b` and `namespace [[attr]] a::b` are ill-formed) is a
-    /// question of the opening's header, which Kiln does not record yet (ask K-F):
-    /// refused at the rule, before any edit (`to_tail`, cause
-    /// `kiln/opening-header`).
+    /// question of the opening's header: refused at the rule, before any edit
+    /// (`to_tail`, cause `kiln/opening-header`). Kiln records the header now
+    /// (`NamespaceDef`, WP-298's `openings::plain_opening`); lifting the refusal on
+    /// it is Slip debt (ex-ledger row 38).
     ToTail { tail: String },
     /// WP-193 K2 (`spec/migrate.md` §4.3): a reading the fold must account for has no
     /// record. An owned input of `observer`'s shard has no blob with a `ReadingFact`
@@ -2819,7 +2820,7 @@ fn fold_from_summary(
     // its collisions, read by the same logic, are only recorded
     // (`FoldOutput::provisional_collisions`, which the survey reports, review 243 SF-2):
     // the driver adds the pins and folds again, and the first round with no block refusal
-    // is checked. A refusal the map writes (`inline_mismatch`, `inline_unknown`) is no
+    // is checked. A refusal the map writes (`inline_mismatch`) is no
     // block refusal, so such a round is still checked: it fails closed (review 243 SF-1).
     let collisions = unnamed_collisions(&pending_files);
     let provisional_collisions = if round_refuses(&pending_files) {

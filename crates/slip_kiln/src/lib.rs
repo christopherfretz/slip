@@ -29,8 +29,9 @@
 //!   written-reference and declaration-extent tables (`spec/edits.md`
 //!   §9.7), whose types name Kiln's spans and declarations;
 //! - the module [`openings`]: a namespace opening as Kiln's records tell
-//!   it (written `inline`, macro names), with a fail-closed `Unknown`
-//!   naming the Kiln query that would answer (WP-193 package K1);
+//!   it (whether it is plain, written `inline`, macro names, where a paste
+//!   is admissible), failing closed where no record answers (WP-193
+//!   package K1, WP-298);
 //! - the module [`readings`]: each reading (inclusion instance) of each
 //!   file of a unit, its skipped groups and the instance of a location, from
 //!   Kiln's preprocessing record, failing closed to opaque (WP-193 package
