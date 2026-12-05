@@ -1,5 +1,7 @@
 //! Run archived wrap fixtures on the current planner, Clang, and Slip verify.
 
+#![allow(dead_code, reason = "the independent fixture binaries use different entry points")]
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -199,6 +201,10 @@ pub fn cure_loop_with(
     let mut rounds: Vec<CaseResult> = Vec::new();
     for round in 0..MAX_ROUNDS {
         let r = run_once_with(rule, &format!("{name}-r{round}"), &policy, files, views);
+        if r.input_refusal.is_some() {
+            rounds.push(r);
+            return (rounds, policy);
+        }
         assert!(r.fold_error.is_none(), "{name}: fold error {:?}", r.fold_error);
         for refusal in &r.rendered_refusals {
             assert!(
@@ -342,6 +348,17 @@ pub fn observe_with(v: &Variant<'_>, rule: &MigrateRule, check: Option<&str>) ->
     }
     let (rounds, policy) = cure_loop_with(rule, v.name, v.policy, v.files, v.views);
     let result = rounds.last().unwrap();
+    if let Some(refusal) = &result.input_refusal {
+        assert_eq!(result.actual_post, pre, "{}: a fold refusal wrote edits", v.name);
+        let preceding: Vec<_> =
+            rounds[..rounds.len() - 1].iter().map(|round| &round.rendered_refusals).collect();
+        return format!(
+            "{}\t{}\tfold-refused\t{preceding:?}\t{refusal:?}\t{}",
+            v.class,
+            v.name,
+            image_digest(&pre)
+        );
+    }
     assert!(converged(result), "{}: {}", v.name, result.summary());
     let defaults: Vec<_> = v
         .files
@@ -372,17 +389,16 @@ pub fn observe_with(v: &Variant<'_>, rule: &MigrateRule, check: Option<&str>) ->
         let pre_result = clang_check(&format!("{tag}-pre"), &pre, flags, &include);
         let post_result = clang_check(&format!("{tag}-post"), &result.actual_post, flags, &include);
         let moved_ns = if result.actual_post == pre { "legacy" } else { "acme" };
-        let named_check = if let Some(check) = check {
-            clang_check(&format!("{tag}-names"), &result.actual_post, &[], check)
-        } else if v.checks.is_empty() {
+        let named_check = if check.is_none() && v.checks.is_empty() {
             "unchecked".to_owned()
         } else {
-            clang_check(
-                &format!("{tag}-names"),
-                &result.actual_post,
-                flags,
-                &check_tu(v, flags, &stays, moved_ns),
-            )
+            let mut source = if v.checks.is_empty() {
+                String::new()
+            } else {
+                check_tu(v, flags, &stays, moved_ns)
+            };
+            source.push_str(check.unwrap_or(""));
+            clang_check(&format!("{tag}-names"), &result.actual_post, flags, &source)
         };
         clang.push((name, pre_result, post_result, named_check));
     }
