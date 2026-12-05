@@ -1071,6 +1071,7 @@ fn runner_timing_uses_the_first_step_and_observes_check_before_completion() {
     assert_eq!(timing.get("run_id"), Some(&Value::Int(42)));
     assert_eq!(timing.get("run_attempt"), Some(&Value::Int(2)));
     assert_eq!(timing.get("created_at").and_then(Value::as_str), Some("2026-12-04T20:19:29Z"));
+    assert_eq!(timing.get("run_started_at").and_then(Value::as_str), Some("2026-12-04T20:19:35Z"));
     assert_eq!(
         timing.get("observed_at").and_then(Value::as_str),
         Some("2026-12-04T20:20:10.250000Z")
@@ -1122,6 +1123,17 @@ fn runner_timing_failures_leave_the_gate_record_verdict_in_charge() {
     let continues =
         |step: usize| check[step].lines().any(|l| l == "        continue-on-error: true");
     let fixture = Fixture::empty("check-with-runner-timing");
+    let needs_script = check[1].split_once("        run: |\n").unwrap().1;
+    let needs_script = needs_script.lines().map(|line| line.strip_prefix("          ").unwrap());
+    let failed_needs =
+        workflow_script(Command::new("bash"), fixture.root(), path_with(&fixture.path("bin")))
+            .args(["-e", "-c", &needs_script.collect::<Vec<_>>().join("\n")])
+            .env("RESULTS", r#"{"test":{"result":"failure"}}"#)
+            .output()
+            .unwrap();
+    assert_eq!(failed_needs.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&failed_needs.stderr).contains("not every job succeeded"));
+
     let records = fixture.path("records");
     for (job, args) in rest_of_the_gate(&[]) {
         write_record(&records, &job, &args, 0);
@@ -1138,20 +1150,33 @@ fn runner_timing_failures_leave_the_gate_record_verdict_in_charge() {
     let error = String::from_utf8_lossy(&denied.stderr);
     assert!(error.starts_with("runner-timing: ") && error.contains("HTTP Error 403"), "{error}");
     assert!(!error.contains("fixture-token") && !path.exists(), "{error}");
+    assert!(
+        check[4].lines().any(|line| line == "        if: ${{ !cancelled() }}"),
+        "the timing step is skipped after a failed records verdict:\n{}",
+        check[4]
+    );
     let successful = runner_timing(&fixture, "ok", &path);
     assert!(successful.status.success(), "{}", String::from_utf8_lossy(&successful.stderr));
+    assert!(path.is_file(), "the failed gate still records timing");
 
-    for (records_pass, timing_passes, upload_passes) in [
-        (passing_verdict, denied.status.success(), false),
-        (passing_verdict, successful.status.success(), false),
-        (failing_verdict, successful.status.success(), true),
+    for (needs_pass, records_pass, timing_passes, upload_passes) in [
+        (true, passing_verdict, denied.status.success(), false),
+        (true, passing_verdict, successful.status.success(), false),
+        (true, failing_verdict, successful.status.success(), true),
+        // A failed dependency verdict skips the records verdict.
+        (failed_needs.status.success(), true, successful.status.success(), true),
     ] {
-        // GitHub retains a failed required step. The upload runs only when
-        // the timing step's raw outcome is success.
-        let check_passes = (records_pass || continues(3))
+        // On a run that hasn't been cancelled, upload depends on the raw
+        // timing outcome. GitHub retains a failed required step.
+        let check_passes = (needs_pass || continues(1))
+            && (records_pass || continues(3))
             && (timing_passes || continues(4))
             && (!timing_passes || upload_passes || continues(5));
-        assert_eq!(check_passes, records_pass, "records={records_pass}, timing={timing_passes}");
+        assert_eq!(
+            check_passes,
+            needs_pass && records_pass,
+            "needs={needs_pass}, records={records_pass}, timing={timing_passes}"
+        );
     }
 }
 
@@ -1326,8 +1351,8 @@ fn no_required_step_of_check_has_a_condition() {
     let (_, jobs) = workflow();
     let check = workflow_steps(job(&jobs, "check"));
     let expected = [
-        "name: every job succeeded",
         "uses: actions/checkout@",
+        "name: every job succeeded",
         "uses: actions/download-artifact@",
         "name: every slice of the gate ran and passed",
     ];
@@ -1362,6 +1387,7 @@ fn runner_timing_and_its_pinned_upload_follow_the_verdict() {
         concat!(
             "      - name: record runner timing\n",
             "        id: runner_timing\n",
+            "        if: ${{ !cancelled() }}\n",
             "        continue-on-error: true\n",
             "        timeout-minutes: 1\n",
             "        env:\n",
@@ -1373,7 +1399,7 @@ fn runner_timing_and_its_pinned_upload_follow_the_verdict() {
         check[5],
         concat!(
             "      - name: upload runner timing\n",
-            "        if: ${{ steps.runner_timing.outcome == 'success' }}\n",
+            "        if: ${{ !cancelled() && steps.runner_timing.outcome == 'success' }}\n",
             "        continue-on-error: true\n",
             "        timeout-minutes: 1\n",
             "        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2\n",

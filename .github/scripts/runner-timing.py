@@ -82,6 +82,7 @@ def collect():
         "run_id": run_id,
         "run_attempt": attempt,
         "created_at": created_at,
+        "run_started_at": run["run_started_at"],
         "observed_at": observed.isoformat().replace("+00:00", "Z"),
         "elapsed_seconds": elapsed,
         "jobs": jobs,

@@ -180,7 +180,8 @@ impl TestArtifact {
 pub struct ParsedBuild {
     pub tests: Vec<TestArtifact>,
     /// Compiler artifacts whose effective profile differs from the gate's
-    /// required settings. The gate checks these against workspace metadata.
+    /// required settings. Workspace metadata determines whether to require
+    /// an unoptimized artifact in addition to the two compiler checks.
     profile_violations: Vec<ArtifactProfileViolation>,
     /// `(package_id, bin_name) -> executable`, used to populate
     /// `CARGO_BIN_EXE_<bin_name>` for integration tests in that package. A
@@ -199,21 +200,35 @@ pub struct ParsedBuild {
 struct ArtifactProfileViolation {
     package_id: String,
     target_name: String,
-    required: Vec<&'static str>,
+    required_checks: Vec<&'static str>,
+    opt_level_unpinned: bool,
 }
 
 impl ParsedBuild {
-    /// Checks the effective profiles Cargo reported for workspace crates.
-    /// `metadata --no-deps` identifies the workspace packages.
-    pub fn verify_workspace_profiles(&self, meta: &WorkspaceMeta) -> Result<(), String> {
-        if let Some((package, violation)) = self.profile_violations.iter().find_map(|violation| {
-            meta.packages.get(&violation.package_id).map(|package| (package, violation))
-        }) {
+    /// Requires debug assertions and overflow checks on every compiler
+    /// artifact, and opt-level 0 on workspace targets other than custom
+    /// builds and proc macros. `metadata --no-deps` identifies workspace
+    /// packages.
+    pub fn verify_gate_profiles(&self, meta: &WorkspaceMeta) -> Result<(), String> {
+        for violation in &self.profile_violations {
+            let workspace = meta.packages.get(&violation.package_id);
+            let opt_level_unpinned = workspace.is_some() && violation.opt_level_unpinned;
+            if violation.required_checks.is_empty() && !opt_level_unpinned {
+                continue;
+            }
+
+            let package = workspace.map_or_else(
+                || format!("dependency package `{}`", violation.package_id),
+                |package| format!("workspace crate `{}`", package.name),
+            );
+            let mut required = violation.required_checks.clone();
+            if opt_level_unpinned {
+                required.push("opt_level=0");
+            }
             return Err(format!(
-                "workspace crate `{}` artifact `{}` has an unpinned build profile. Required: {}",
-                package.name,
+                "{package} artifact `{}` has an unpinned build profile. Required: {}",
                 violation.target_name,
-                violation.required.join(", "),
+                required.join(", "),
             ));
         }
         Ok(())
@@ -558,7 +573,7 @@ pub fn tested_build_run<'a>(
     }
 }
 
-fn unpinned_profile_settings(profile: &Value) -> Vec<&'static str> {
+fn unpinned_profile_checks(profile: &Value) -> Vec<&'static str> {
     [
         (
             "debug_assertions=true",
@@ -568,7 +583,6 @@ fn unpinned_profile_settings(profile: &Value) -> Vec<&'static str> {
             "overflow_checks=true",
             profile.get("overflow_checks").and_then(Value::as_bool) == Some(true),
         ),
-        ("opt_level=0", profile.get("opt_level").and_then(Value::as_str) == Some("0")),
     ]
     .into_iter()
     .filter_map(|(setting, matches)| (!matches).then_some(setting))
@@ -623,12 +637,15 @@ fn parse_compiler_artifact_message(
             "cargo JSON stream line {lineno}: compiler-artifact missing boolean `profile.test`"
         ));
     };
-    let required = unpinned_profile_settings(profile);
-    if !required.is_empty() {
+    let required_checks = unpinned_profile_checks(profile);
+    let opt_level_unpinned = profile.get("opt_level").and_then(Value::as_str) != Some("0")
+        && !target_kind.iter().any(|kind| matches!(kind.as_str(), "custom-build" | "proc-macro"));
+    if !required_checks.is_empty() || opt_level_unpinned {
         parsed.profile_violations.push(ArtifactProfileViolation {
             package_id: package_id.to_owned(),
             target_name: target_name.to_owned(),
-            required,
+            required_checks,
+            opt_level_unpinned,
         });
     }
 

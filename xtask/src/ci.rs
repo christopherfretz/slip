@@ -1976,8 +1976,8 @@ fn run_cmd_capture(
 }
 
 /// Builds `slip` with the exact [`crate::transform::BUILD_SLIP_ARGS`] command
-/// `xtask transform` uses and returns the `slip` executable path Cargo reports
-/// via [`crate::transform::slip_from_cargo_messages`] (WP-256 / WP-257 MF-1).
+/// `xtask transform` uses, verifies its effective build profiles, and
+/// returns the executable path Cargo reports (WP-256 / WP-257 MF-1).
 fn build_slip_for_probe(cargo: &OsStr, root: &Path, env: &StepEnv) -> Result<PathBuf, String> {
     let args = crate::transform::BUILD_SLIP_ARGS;
     let desc = format!("{} {}", cargo.to_string_lossy(), args.join(" "));
@@ -1991,7 +1991,10 @@ fn build_slip_for_probe(cargo: &OsStr, root: &Path, env: &StepEnv) -> Result<Pat
     }
     let stream =
         String::from_utf8(stdout).map_err(|_| format!("`{desc}`: standard output is not UTF-8"))?;
-    crate::transform::slip_from_cargo_messages(&stream)
+    let parsed = test_runner::parse_cargo_messages(&stream)?;
+    let meta = query_metadata(cargo, root, env)?;
+    parsed.verify_gate_profiles(&meta)?;
+    crate::transform::slip_from_parsed_build(&parsed)
 }
 
 /// Builds `slip` with [`crate::transform::BUILD_SLIP_ARGS`] and spawns the
@@ -2501,7 +2504,7 @@ fn run_test_step(
         Err(e) => return step_error(out, &e),
     };
 
-    if let Err(error) = parsed.verify_workspace_profiles(&meta) {
+    if let Err(error) = parsed.verify_gate_profiles(&meta) {
         return step_error(out, &error);
     }
 

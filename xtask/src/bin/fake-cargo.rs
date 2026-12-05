@@ -14,6 +14,7 @@
 //!   `build -p slip_cli --message-format=json-render-diagnostics`.
 //! - `slip_build_stdout=<escaped>`: emit exact bytes for `build -p slip_cli`.
 //! - `slip_build_exit=<code>`: exit `build -p slip_cli` with `<code>`.
+//!   A standalone Slip build also supplies matching no-deps metadata.
 //! - `dump_env_slip_build=<path>`: write NUL-terminated env for `build -p slip_cli`.
 //! - `slip_toolchain_json=<path>`: emit file contents for `slip toolchain --json`
 //!   (also causes `build -p slip_cli` to report `<argv[0]>` as `slip` when
@@ -39,6 +40,9 @@ use std::ffi::OsString;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+
+const SLIP_PACKAGE_ID: &str = "path+file:///fake/crates/slip_cli#0.0.0";
+const SLIP_MANIFEST: &str = "/fake/crates/slip_cli/Cargo.toml";
 
 fn write_nul_env(out: &mut dyn std::io::Write) -> std::io::Result<()> {
     for (k, v) in std::env::vars_os() {
@@ -184,6 +188,21 @@ struct Config {
 }
 
 impl Config {
+    fn stubs_slip_toolchain(&self) -> bool {
+        self.slip_toolchain_json.is_some()
+            || self.slip_toolchain_stdout.is_some()
+            || self.slip_toolchain_exit.is_some()
+            || self.dump_env_slip_toolchain.is_some()
+    }
+
+    fn has_standalone_slip_build(&self) -> bool {
+        self.exec_path.is_none()
+            && !self.exec_argv
+            && (self.slip_bin.is_some()
+                || self.slip_build_stdout.is_some()
+                || self.stubs_slip_toolchain())
+    }
+
     fn parse(cfg_text: &str) -> Self {
         let mut cfg = Self::default();
         for line in cfg_text.lines() {
@@ -348,11 +367,7 @@ fn run_slip_build(cfg: &Config, argv0: &OsString) -> ExitCode {
     }
     let exe = if let Some(ref p) = cfg.slip_bin {
         p.clone()
-    } else if cfg.slip_toolchain_json.is_some()
-        || cfg.slip_toolchain_stdout.is_some()
-        || cfg.slip_toolchain_exit.is_some()
-        || cfg.dump_env_slip_toolchain.is_some()
-    {
+    } else if cfg.stubs_slip_toolchain() {
         PathBuf::from(argv0)
     } else {
         eprintln!("fake-cargo: build -p slip_cli not configured");
@@ -360,7 +375,7 @@ fn run_slip_build(cfg: &Config, argv0: &OsString) -> ExitCode {
     };
     let exe_escaped = json_escape(&exe.to_string_lossy());
     let stream = format!(
-        "{{\"reason\":\"compiler-artifact\",\"package_id\":\"path+file:///fake/crates/slip_cli#0.0.0\",\"manifest_path\":\"/fake/crates/slip_cli/Cargo.toml\",\"target\":{{\"kind\":[\"bin\"],\"name\":\"slip\",\"src_path\":\"/fake/crates/slip_cli/src/main.rs\"}},\"profile\":{{\"test\":false,\"debug_assertions\":true,\"overflow_checks\":true,\"opt_level\":\"0\"}},\"executable\":\"{exe_escaped}\",\"fresh\":true}}\n{{\"reason\":\"build-finished\",\"success\":true}}\n"
+        "{{\"reason\":\"compiler-artifact\",\"package_id\":\"{SLIP_PACKAGE_ID}\",\"manifest_path\":\"{SLIP_MANIFEST}\",\"target\":{{\"kind\":[\"bin\"],\"name\":\"slip\",\"src_path\":\"/fake/crates/slip_cli/src/main.rs\"}},\"profile\":{{\"test\":false,\"debug_assertions\":true,\"overflow_checks\":true,\"opt_level\":\"0\"}},\"executable\":\"{exe_escaped}\",\"fresh\":true}}\n{{\"reason\":\"build-finished\",\"success\":true}}\n"
     );
     let stdout = std::io::stdout();
     let mut handle = stdout.lock();
@@ -518,6 +533,15 @@ fn main() -> ExitCode {
     if let Err(e) = maybe_dump_envs(&cfg, &str_args) {
         eprintln!("{e}");
         return ExitCode::from(1);
+    }
+
+    if str_args == ["metadata", "--no-deps", "--format-version", "1"]
+        && cfg.has_standalone_slip_build()
+    {
+        println!(
+            r#"{{"workspace_default_members":["{SLIP_PACKAGE_ID}"],"packages":[{{"id":"{SLIP_PACKAGE_ID}","name":"slip_cli","version":"0.0.0","manifest_path":"{SLIP_MANIFEST}","targets":[]}}]}}"#,
+        );
+        return ExitCode::SUCCESS;
     }
 
     if cfg.exec_argv {

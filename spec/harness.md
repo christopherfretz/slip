@@ -260,7 +260,10 @@ select a compiler through `build.rustc` or `CARGO_BUILD_RUSTC` and a
 target directory through `build.target-dir`, `CARGO_BUILD_TARGET_DIR`
 or `CARGO_TARGET_DIR`. The `host:` line’s `rustc=` field names `$RUSTC`
 or the `rustc` on `PATH`. The line omits Cargo flags, wrappers, profiles
-and patches. Each test step names its runner in its header. (3) An `[env]`
+and patches. **Compiler selection limit.** The hosted jobs pin the
+toolchain and wrapper inputs in their environment. The local gate permits
+Cargo's compiler selection and `RUSTC_WRAPPER`, which can be sccache.
+Each test step names its runner in its header. (3) An `[env]`
 entry named like a variable cargo or rustup sets itself is not seen by
 the entry check, and neither is a plain (not forced) `[env]` entry
 `CARGO_TARGET_<TRIPLE>_RUNNER`, because the check sets that variable
@@ -349,7 +352,7 @@ ends. The `test` and `kiln` steps build with
 discovered executables against `cargo metadata --no-deps --format-version 1`
 (skipping `test: true` targets whose `required-features` are not enabled and
 printing a note naming them), verify the effective profiles reported
-in all workspace `compiler-artifact` messages, and run the binaries
+in every `compiler-artifact` message (see Build settings), and run the binaries
 concurrently with
 `--show-output` and `SLIP_REQUIRE_ALL=1` (§1 principle 3, stripping verbose
 passing-test output while surfacing every skip line into the gate log), and
@@ -399,11 +402,17 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   `cargo --config`. These profile settings take precedence over the same
   keys in the manifest, Cargo configuration files and environment.
   Per-package profile tables can still change individual targets.
-  The `test` and `kiln` steps require `profile.debug_assertions=true`,
-  `profile.overflow_checks=true`, and `profile.opt_level="0"` in
-  Cargo's report for each workspace artifact, including libraries and
-  build scripts. An absent or different value fails the step and
-  names the crate before a test binary runs.
+  The `test` and `kiln` test builds and the `cargo build -p slip_cli`
+  dev build used for the Kiln toolchain probe and `transform --slip`
+  require `profile.debug_assertions=true` and `profile.overflow_checks=true`
+  on every compiler artifact, including dependencies, build scripts
+  and procedural macros. They also require `profile.opt_level="0"`
+  on workspace artifacts other than build scripts and procedural macros.
+  Cargo metadata identifies workspace crates. An absent or different required
+  value names the crate and fails the check before the executable runs.
+  Clippy, doc tests and the Cargo environment probe use the profile pins
+  without inspecting compiler artifact profiles. The release check
+  exercises the release profile.
   Cargo always uses unwinding for the test harness. `preflight` refuses these
   codegen options (including `-O` for `opt-level`) in `RUSTFLAGS`,
   `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS` and
@@ -508,7 +517,8 @@ not; `ci_github::no_compile_time_read_of_cargo_target_dir`).
 
 **GitHub Actions.** `.github/workflows/ci.yml` runs the gate on every push
 to `main`, every pull request and on `workflow_dispatch`, with a read-only
-token (`permissions: contents: read`) and no secrets. Concurrency: a pull
+token (`permissions: contents: read`, with `actions: read` also granted
+to the `check` job) and no separate secrets. Concurrency: a pull
 request's runs share a group (`ci-<ref>`, `cancel-in-progress`), so a
 newer push cancels the older run; every other run's group is its commit's
 own (`ci-<sha>`), so no run of `main` is cancelled by another push.
@@ -552,15 +562,18 @@ whose gate never ran writes no record, and the absence of a record is
 never a pass. The record format stays small; Design 258r2's test-step
 accounting extends it.
 
-After the record verdict, `check` reads Actions timing through the
-workflow token's read-only API access. The `runner-timing` artifact
-contains `runner-timing.json` with the `run_id`, `run_attempt`,
-`created_at` and `observed_at` UTC timestamps, and `elapsed_seconds`
-from workflow-run creation to the telemetry step. Each entry in
+After the verdict steps, `check` reads Actions timing through the
+workflow token's read-only API access on successful and failed runs
+while the job is active. The `runner-timing` artifact contains
+`runner-timing.json` with the `run_id`, `run_attempt`, and three UTC
+timestamps. The original run's `created_at` anchors push-to-check time,
+`run_started_at` anchors the current attempt, and `observed_at` is
+when `check` collected the timing. `elapsed_seconds` runs from original
+workflow-run creation to that observation. Each entry in
 `jobs` has `id`, `name`, `created_at`, `runner_started_at` (the first
 step's start time), and `completed_at`. The running `check` job's
 `completed_at` is null at observation time. A timing API or upload
-failure is logged and leaves the record verdict in charge.
+failure is logged and leaves the check verdict unchanged.
 
 The jobs run in Debian 13
 (`buildpack-deps:trixie-scm`, pinned by digest) on `ubuntu-24.04-arm`, the
