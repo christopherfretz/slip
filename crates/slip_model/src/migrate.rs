@@ -2200,8 +2200,11 @@ pub enum RouteKind {
     AdlNs { bringers: Vec<UnitRef> },
     /// Ordinary namespace-scope lookup (`σ(found) = σ(holder)`).
     OrdNs,
-    /// Ordinary lookup through a using-directive (`σ(found) = σ(directive) = σ(holder)`).
-    OrdUdir { directive: UnitRef },
+    /// Ordinary lookup through using-directives: the units of every directive of the
+    /// route's path (Kiln `route_udirs`, entry first), as a set
+    /// (`σ(found) = σ(d) = σ(holder)` for every `d`; WP-245). Non-empty and strictly
+    /// ascending. Wire tag 4 (tag 3, the single-directive form, is retired).
+    OrdUdir { directives: Vec<UnitRef> },
 }
 
 impl RouteKind {
@@ -2211,13 +2214,24 @@ impl RouteKind {
     }
 
     fn validate(&self) -> Result<(), &'static str> {
-        if let RouteKind::AdlNs { bringers } = self {
-            if bringers.is_empty() {
-                return Err("AdlNs route has no bringers");
+        match self {
+            RouteKind::AdlNs { bringers } => {
+                if bringers.is_empty() {
+                    return Err("AdlNs route has no bringers");
+                }
+                if bringers.windows(2).any(|w| w[0] >= w[1]) {
+                    return Err("AdlNs bringers are not strictly ascending");
+                }
             }
-            if bringers.windows(2).any(|w| w[0] >= w[1]) {
-                return Err("AdlNs bringers are not strictly ascending");
+            RouteKind::OrdUdir { directives } => {
+                if directives.is_empty() {
+                    return Err("OrdUdir route has no directives");
+                }
+                if directives.windows(2).any(|w| w[0] >= w[1]) {
+                    return Err("OrdUdir directives are not strictly ascending");
+                }
             }
+            RouteKind::OrdNs => {}
         }
         Ok(())
     }
@@ -2233,9 +2247,11 @@ impl RouteKind {
             RouteKind::OrdNs => {
                 e.uv(2);
             }
-            RouteKind::OrdUdir { directive } => {
-                e.uv(3);
-                directive.encode(e);
+            RouteKind::OrdUdir { directives } => {
+                e.uv(4).count(directives.len());
+                for &d in directives {
+                    d.encode(e);
+                }
             }
         }
     }
@@ -2264,9 +2280,26 @@ impl RouteKind {
                 Ok(RouteKind::AdlNs { bringers })
             }
             2 => Ok(RouteKind::OrdNs),
-            3 => {
-                let directive = UnitRef::decode(d)?;
-                Ok(RouteKind::OrdUdir { directive })
+            3 => Err(malformed(at, "retired RouteKind tag 3 (single-directive ord_udir, WP-245)")),
+            4 => {
+                let count_at = d.offset();
+                let n = d.count()?;
+                if n == 0 {
+                    return Err(malformed(count_at, "OrdUdir route has no directives"));
+                }
+                let mut directives = Vec::with_capacity(n.min(64));
+                for i in 0..n {
+                    let item_at = d.offset();
+                    let u = UnitRef::decode(d)?;
+                    if i > 0 && directives[i - 1] >= u {
+                        return Err(malformed(
+                            item_at,
+                            "OrdUdir directives are not strictly ascending",
+                        ));
+                    }
+                    directives.push(u);
+                }
+                Ok(RouteKind::OrdUdir { directives })
             }
             _ => Err(malformed(at, "unlisted RouteKind tag")),
         }
@@ -2416,7 +2449,7 @@ impl LookupHoldsFact {
     /// Canonicalises and deduplicates `rows` into a valid `LookupHoldsFact`
     /// (`spec/migrate.md` §2.2 kind 7).
     ///
-    /// Within each row, `bringers` and `routes` are sorted and deduplicated. Rows sharing
+    /// Within each row, `bringers`, `directives` and `routes` are sorted and deduplicated. Rows sharing
     /// `(routes, holder)` are deduplicated by keeping the row with the **least `(class, site)`**
     /// (least [`HoldClass`] wire code first, so mandatory hold classes `h_op..=h_ent` take
     /// precedence over `h_named`, then least `site` offset). The resulting rows are strictly
@@ -2433,12 +2466,22 @@ impl LookupHoldsFact {
             }
             let mut has_ord = false;
             for route in &mut row.routes {
-                if let RouteKind::AdlNs { bringers } = &mut route.kind {
-                    if bringers.is_empty() {
-                        return Err("AdlNs route has no bringers");
+                match &mut route.kind {
+                    RouteKind::AdlNs { bringers } => {
+                        if bringers.is_empty() {
+                            return Err("AdlNs route has no bringers");
+                        }
+                        bringers.sort();
+                        bringers.dedup();
                     }
-                    bringers.sort();
-                    bringers.dedup();
+                    RouteKind::OrdUdir { directives } => {
+                        if directives.is_empty() {
+                            return Err("OrdUdir route has no directives");
+                        }
+                        directives.sort();
+                        directives.dedup();
+                    }
+                    RouteKind::OrdNs => {}
                 }
                 has_ord |= route.needs_holder();
             }

@@ -640,7 +640,7 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   lookup (alone or with ordinary lookup), or qualified with a relative
   outermost component (unresolved, a namespace strictly inside `from`, or a
   namespace alias declared under `from`; a leading `::`, a class or the
-  `from` root itself finds the same entity from anywhere). A use whose Kiln row has a lookup-route set (`spec/ast.md` §18.16: an unqualified call, an operator, a literal operator, a token-less selection) is **not** tied here: its hold row (kind 7) names the keyless unit as `found: pinned`, and the fold keeps one bringer or the holder with it. WJ2 ties the holders of the other uses (names that are not functions, relatively qualified names) as before. A closure type, which is no unit, is held by the declaration
+  `from` root itself finds the same entity from anywhere). A use whose Kiln row has a lookup-route set (`spec/ast.md` §18.16: an unqualified call, an operator, a literal operator, a token-less selection) is **not** tied here: its hold row (kind 7) names the keyless unit as `found: pinned`, and the fold keeps one bringer or the holder with it. WJ2 ties the holders of the other uses (names that are not functions, relatively qualified names) as before, and, for a use found through using-directives, the unit of every directive of its path under `from` (WP-245); a use whose path is `FailClosed` names no directive to tie and fails the extract closed (`unit_unknown`). A closure type, which is no unit, is held by the declaration
   owning its lambda (`inline auto mk = [] {...};`, `using L =
   decltype([] {...});`: fix round 12, WK1), through closure owners as for a
   reference's holder (past a requires-expression's body at namespace scope,
@@ -661,8 +661,9 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   a using-directive's nominated name is not tied here: the directive is,
   below. The
   using-declaration (or
-  using-enum) through which the name was found; the using-directive ordinary
-  lookup took. A reference that no declaration holds
+  using-enum) through which the name was found; **every** using-directive on
+  the path ordinary lookup took (Kiln's `udir_path`, `spec/ast.md` §18.16.4;
+  WP-245, not only its innermost link). A reference that no declaration holds
   (an opening's own text, such as an explicit instantiation of a function) is
   an `UnkeyedUnit` entry at the innermost member span holding its location.
 - **WJ3:** a friend function or function template first declared in a class
@@ -693,6 +694,14 @@ re-declarations; the fields are WP-192's):
   rows with the same `reached`. This holds for every
   alias U3 decides, also one outside `from` (`namespace GL = legacy::in;`
   at file scope);
+- reach through a using-directive is credited to **every** directive on the
+  use's path (Kiln's `udir_path`, `spec_udir_path` for a per-specialisation
+  row; `spec/ast.md` §18.16.4; WP-245), a namespace-name referent included
+  (its unit is unkeyed, so it sets `reached_unkeyed`); a row whose path is
+  `FailClosed` (a path exists but Kiln could not verify it) credits nothing,
+  and fails the extract closed (`lookup_unknown`) only when the unit writes a
+  using-directive under `from` (the fact's `udir_decls` is non-empty): with
+  none, no fact is written and nothing reads the reach;
 - the `directives` fact (kind 21) **must** carry `reached_unkeyed`, set
   when any unit reached through the directive has no unit key, and
   `before_unkeyed`, set when a member of the nominated namespace declared
@@ -908,7 +917,8 @@ HoldRoute       := found: UnitRef          unit of the declaration lookup found 
 
 RouteKind       := adl_ns   = 1, bringers: list<UnitRef>   non-empty; strictly ascending
                  | ord_ns   = 2
-                 | ord_udir = 3, directive: UnitRef
+                 | ord_udir = 4, directives: list<UnitRef>   non-empty; strictly ascending
+                                           (tag 3, one `directive`, retired by WP-245)
 
 UnitRef         := keyed    = 1, key: digest               raw KeyId (program-wide) or local_unit_key (TU-local)
                  | pinned   = 2                            keyless unit under `from` (always stays: σ = S)
@@ -924,10 +934,10 @@ Total orders used for canonical sorting and validation:
   order, and `keyed(_) < pinned < fixed` (matching wire tags `1 < 2 < 3`).
 - `opt<UnitRef>` (`holder`): absent (`None`, wire byte `0`) `<` present
   (`Some(u)`, wire byte `1`, ordered by `UnitRef`).
-- `RouteKind`: `adl_ns` (tag `1`) `< ord_ns` (tag `2`) `< ord_udir` (tag `3`).
+- `RouteKind`: `adl_ns` (tag `1`) `< ord_ns` (tag `2`) `< ord_udir` (tag `4`).
   Within `adl_ns`, `bringers` lists compare lexicographically element-by-element
-  under `UnitRef` order (shorter prefix first). Within `ord_udir`, `directive`
-  compares by `UnitRef` order.
+  under `UnitRef` order (shorter prefix first). Within `ord_udir`, `directives`
+  lists compare the same way.
 - `HoldRoute`: ordered by `(kind, found)` (so all `adl_ns` routes precede
   `ord_ns` routes, which precede `ord_udir` routes).
 - `HoldClass`: ordered by wire code `h_op (1) < h_imp (2) < h_dep (3) < h_ro (4)
@@ -948,17 +958,19 @@ Invariants checked by `LookupHoldsFact::from_bytes` and `LookupHoldsFact::valida
   per-blob deduplication by `(routes, holder)`).
 - Every `HoldRow` has a non-empty `routes` list strictly ascending by
   `(kind, found)` (so `adl_ns` routes precede `ord_ns` and `ord_udir` routes).
-- Every `adl_ns` route has a non-empty, strictly ascending `bringers` list.
+- Every `adl_ns` route has a non-empty, strictly ascending `bringers` list, and
+  every `ord_udir` route a non-empty, strictly ascending `directives` list.
 - `holder` is present (`Some`) iff at least one route in `routes` is `ord_ns`
   or `ord_udir`; an ADL-only row carries `holder = None`.
 - Wire tags outside the listed values (`HoldClass` `1..=6`, `UnitRef` `1..=3`,
-  `RouteKind` `1..=3`, `holder` flag `0..=1`) fail decoding with `Malformed`.
+  `RouteKind` `1`, `2`, `4`, `holder` flag `0..=1`) fail decoding with `Malformed`;
+  the retired tag `3` is one of them.
 
 **Extraction (WP-P1, design 227r).** The extract writes kind 7 from Kiln's written-reference tables only: entries, per-specialisation rows (`specs()`), substitution rows and token-less selections, each with its route set (`routes`, `spec_routes`, `subst_routes`, `token_less_routes`; `spec/ast.md` §18.16) and its ADL set's bringers. It performs no lookup and reads no definition-context found set.
 
 - *Rows.* A row whose route set is complete and non-empty gets a hold unless it is a named call in editable text outside a macro body, `how` `Unqualified` or `Both`, every route's `found` a declaration of the entity itself (otherwise failing closed with `lookup_unknown`), and the entity a keyed fold unit under `from` (`09` R2–R6a and R9 decide it). A `c_linkage`-keyed entity under `from` that is not owned has no fold entity (and no requalifier currently rewrites calls to it), so `uref` treats it as `pinned` and the row is classified `h_ent` (fail closed; narrowed back when the requalification engine handles `c_linkage` rows). Classes: `h_op` (role `Operator`, `UdSuffix`), `h_imp` (token-less), `h_ro` (read-only text or a macro body), `h_ent` (a route found a using-shadow, or the entity is keyless, a hidden friend, an unowned `c_linkage` entity, or outside `from`), `h_dep` (a per-specialisation or substitution row found by `Adl` alone), `h_named` (an entry found by `Adl` alone); the first that applies.
 - *Units.* `found` is the unit of the declaration lookup returned (a using-shadow's using-declaration); bringers are `AdlSet::bringers(ns)`; the holder is the entry's (`holders`, `enclosing`), the pattern entry's for a per-specialisation or substitution row, and the token-less row's `holder`. A declaration outside `from` is `fixed`, a keyless unit or an unowned declaration under `from` with no fold entity (a dependency `c_linkage` entity, using-declaration, or namespace alias) is `pinned`, a content-keyed holder `pinned` with an `unkeyed` entry at the site (when the row has an `adl_ns` route its ordinary routes are dropped instead and it has no holder). An explicit namespace-scope using-directive under `from` is content-keyed and recorded `pinned` with an `unkeyed` entry at its span (dropping its ordinary route when an `adl_ns` route is present); an implicit using-directive of an unnamed namespace (`DeclFlags::IMPLICIT`) has no separate declaration and is translated as `ord_ns`.
-- *Routes.* `AdlFriend` and a block-scope `Ordinary` route are always alive. `AdlNamespace { ns }` is `adl_ns(found, bringers)`. `Ordinary { scope, udir }` is `ord_ns(found, holder)` or `ord_udir(found, directive, holder)`; when `found` is `fixed` it is always alive iff `scope` is the translation unit or a namespace whose path is `to` or a proper prefix of it, and with a directive it is then `ord_ns(directive, holder)`. A route whose units are all constant (`fixed`, `pinned`) or all one unit is always alive, as is an `adl_ns` route whose `found` is one of its bringers. A row with an always-alive route is not written.
+- *Routes.* `AdlFriend` and a block-scope `Ordinary` route are always alive. `AdlNamespace { ns }` is `adl_ns(found, bringers)`. `Ordinary { scope, udir }` is `ord_ns(found, holder)` or `ord_udir(found, directives, holder)`, `directives` the units of **every** directive on the route's using-directive path (`route_udirs`, Kiln `spec/ast.md` §18.16.4; WP-245: a path of more than one directive no longer fails closed), deduplicated and ascending; when `found` is `fixed` it is always alive iff `scope` is the translation unit or a namespace whose path is `to` or a proper prefix of it, and with directives it is then `ord_ns(directive, holder)` when the path has exactly one directive (counted **before** deduplication: two directives of one unit give `ord_udir(d, {d}, holder)`), else `ord_udir(d, directives, holder)` with `d` the least directive unit standing in for `found`. A route whose units are all constant (`fixed`, `pinned`) or all one unit is always alive, as is an `adl_ns` route whose `found` is one of its bringers. A row with an always-alive route is not written.
 - *Fail closed* (`lookup_unknown`): (1) a route set that is not complete; (2) `how` `Adl` or `Both` with no route set; (3) a call (an ADL set is recorded) not found as a member or by a qualified name, with no route set; (4) an `Operator` or `UdSuffix` row selecting a non-member function, not qualified, with no route set; (5) a token-less row needing a holder that Kiln does not give; (6) an associated namespace with no bringer, or a bringer, found declaration or directive that no declaration holds; (7) a non-shadow route `found` that is not a declaration of the row's `entity`.
 - *Boundary.* A template that no observer instantiates (or whose only instantiations select built-ins) has no row; because `slip_digest` digests the pattern's definition-context found set, verify reports `changed` on the template pattern when a declaration in that found set moves away from the staying pattern.
 
@@ -1665,7 +1677,7 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
      - **Pre-fixpoint unit check (WP-226 FR1 F1):** before the fixed-point loop
        begins, all ingested `(file, HoldRow)` entries are sorted canonically by
        `(file, site, class, routes, holder)` and every `UnitRef::Keyed(k)` in
-       `holder`, `found`, `ord_udir.directive` and `adl_ns.bringers` (using
+       `holder`, `found`, `ord_udir.directives` and `adl_ns.bringers` (using
        `local_unit_key` for TU-local units) is verified to name a known fold
        unit: either recorded in `all_member_units` (and not marked
        `ever_unit == false` in `ownership`), or an all-observer dependency unit
@@ -1680,16 +1692,16 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
        - `adl_ns(B)`: `σ(found) ∈ σ(B)` (the found declaration stays on the side
          of at least one bringer — a disjunction, not an iff);
        - `ord_ns`: `σ(found) = σ(holder)`;
-       - `ord_udir(D)`: `σ(found) = σ(D) = σ(holder)` (sufficient; U1 pairing is
-         not credited).
+       - `ord_udir(D₁…Dₙ)`: `σ(found) = σ(Dᵢ) = σ(holder)` for **every** directive
+         `Dᵢ` of the path (sufficient; WP-245).
      - **Batched per-step repair:** a row with no live route under the step's
        snapshot `σ` is violated. Each route's smallest repair (deduplicated,
        sorted list of moving keyed units to add to the stay set) is:
        - `adl_ns`: if `found` moves and all of `B` stay, `[found]`; if `found`
          stays and all of `B` move, `[min(B)]` (least key);
        - `ord_ns`: `[mover]` (the moving end of `{found, holder}`);
-       - `ord_udir(D)`: every mover among `{found, D, holder}` (deduplicated,
-         ascending).
+       - `ord_udir(D₁…Dₙ)`: every mover among `{found, D₁…Dₙ, holder}`
+         (deduplicated, ascending).
        For each violated row, choose the repair minimising
        `(repair.len(), route_kind_rank, repair)` — **fewest units**, then
        **route order (ADL first: `adl_ns` < `ord_ns` < `ord_udir`)**, then
@@ -3698,6 +3710,39 @@ place, so nothing asks `placement_admissible`. The floor check (design
 | `m4.rq.x_refused_p0` | Class X refusals of a P0 edit (195-Ka §4) |
 | `m4.rq.pin_none` | Refusals with no pin (always present; on the suite only `inline_view` refusals whose route and holder all stay, WP-249 FR1, until KR-5) |
 | `m4.rq.uncertified` | 1 under `Judge::Deferred` |
+
+### 11.12 DU-1: names found through a using-directive path (WP-245, design 232r §3.4)
+
+`slip_refactor::relocate::directives::directive_keep(path, name, referent_post,
+capture) -> {Keep, R4, R3, Split, FailClosed}` decides one name whose Kiln row has a
+using-directive path (`udir_path_status`, `spec_udir_path_status`; `spec/ast.md`
+§18.16.4). It reads only the path's links (each link's side, the namespace it
+inhabits and the one it nominates, both post-image), the name's context
+(its side, form, writability and first identifier), the referent's post-image
+namespace and the capture set; it calls no lookup and rebuilds no link.
+
+- `Absent` (no directive on the way): `Keep`, DU-1 does not apply.
+- `FailClosed` (a path exists that Kiln could not verify): `FailClosed`, a
+  refusal with its own cause `path_fail_closed` (as the requalifier's, §11.3),
+  never kept and never requalified on its strength.
+- `Complete(D₁…Dₙ)`: the name is **kept** iff
+  1. every link under the rule root ends on the side of the name's context
+     (232r Rule C, positional: a directive stays iff its text stays; a link above
+     the root is not relocated and always applies);
+  2. `Dₙ` nominates, post-image, the referent's post-image namespace;
+  3. each `Dᵢ`'s nominee post-image is the namespace `Dᵢ₊₁` inhabits post-image
+     (the chain still holds; stricter than 232r §3.4, which leaves it implicit);
+  4. the first identifier is not in capture(F) (a declaration of that name in a
+     namespace enclosing the context post-image would be found first).
+- Otherwise `R4` (an unqualified name: written whole from the global namespace),
+  `R3` (a qualified name whose scope holds the directive), or `Split` for an
+  operator or a name that cannot be written (a macro body, a referent with no
+  spellable name), which is a refusal with the cause `operator_split`
+  (`DirectiveKeep::refusal`).
+
+The reference render (`relocate_render.rs`) applies it to every unmarked name
+with a path. No engine path calls it yet: it is the R2(c) arm design 195-K's
+requalifier is to call.
 
 ## Tests
 

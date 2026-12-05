@@ -33,6 +33,7 @@ use slip_kiln::kiln::ast::written_refs::{
     QualLink, REF_BUILTIN, RefLookup, RefQualifier, RefRole, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::source::Loc;
+use slip_kiln::written::DirectivePath;
 use slip_model::Digest;
 use slip_model::transform::FileClass;
 
@@ -217,7 +218,8 @@ struct Use {
     entity: DeclId,
     found: Option<DeclId>,
     how: RefLookup,
-    udir: Option<DeclId>,
+    /// Kiln's using-directive path of the row (`spec/ast.md` §18.16.4; WP-245).
+    udir: DirectivePath,
     /// True iff the Kiln row carries a lookup-route set (`spec/ast.md` §18.16).
     /// Such rows are held by `holds.rs` (fact kind 7) instead of WJ2's holder tie.
     has_routes: bool,
@@ -225,9 +227,10 @@ struct Use {
 
 /// Every resolved written reference, as relocate reads it: each main-table entry with
 /// an entity (not a built-in candidate) and each specialization's row, with its lookup
-/// kind (the default one when Kiln left it `None`), its using-directive, and whether
-/// Kiln recorded a lookup-route set on the row.
-fn written_uses(refs: &WrittenRefs) -> impl Iterator<Item = Use> + '_ {
+/// kind (the default one when Kiln left it `None`), its using-directive path, and
+/// whether Kiln recorded a lookup-route set on the row.
+fn written_uses(ast: &Ast) -> impl Iterator<Item = Use> + '_ {
+    let refs = &ast.written_refs;
     let entries = refs.iter().filter_map(move |(id, e)| {
         let entity = e.entity?;
         if e.flags & REF_BUILTIN != 0 {
@@ -239,7 +242,7 @@ fn written_uses(refs: &WrittenRefs) -> impl Iterator<Item = Use> + '_ {
             entity,
             found: e.found,
             how,
-            udir: refs.using_directive(id),
+            udir: DirectivePath::from_kiln(ast.udir_path_status(id)),
             has_routes: refs.route_set_id(id).is_some(),
         })
     });
@@ -252,7 +255,7 @@ fn written_uses(refs: &WrittenRefs) -> impl Iterator<Item = Use> + '_ {
             entity,
             found: row.found,
             how,
-            udir: row.udir,
+            udir: DirectivePath::from_kiln(ast.spec_udir_path_status(row)),
             has_routes: row.routes.is_some(),
         })
     });
@@ -310,7 +313,7 @@ pub(super) fn use_ties(
         r
     };
     let mut uses: Vec<(DeclId, Use)> = Vec::new();
-    for u in written_uses(refs) {
+    for u in written_uses(ast) {
         let Some(r) = keyless_of(keys, ns_cache, file_cache, out, u.entity) else { continue };
         uses.push((r, u));
     }
@@ -332,7 +335,14 @@ pub(super) fn use_ties(
             let found = (fd.found != fd.decl).then_some(fd.found);
             uses.push((
                 r,
-                Use { entry: id, entity: fd.decl, found, how, udir: None, has_routes: false },
+                Use {
+                    entry: id,
+                    entity: fd.decl,
+                    found,
+                    how,
+                    udir: DirectivePath::Absent,
+                    has_routes: false,
+                },
             ));
         }
     }
@@ -416,14 +426,23 @@ fn use_tie(
             }
         }
     }
-    // Found through a using-directive on a row without lookup routes: the directive
-    // must stay with it.
-    if let Some(ud) = u.udir
-        && ns_cache.under_from(ast, ud)
-    {
-        let uu = namespace_scope_unit(ast, keys, ud);
-        if uu != r {
-            tie_unit(ast, sm, keys, file_cache, out, r, uu);
+    // Found through using-directives on a row without lookup routes: every directive
+    // of Kiln's path must stay with it, not only the innermost link (WP-245, DU-1). A
+    // path Kiln could not verify names no directive to tie: fail closed.
+    if u.udir.is_fail_closed() {
+        return Err(format!(
+            "unit_unknown: a use of {} (under --from, no unit key) was found through a \
+             using-directive path Kiln could not verify (`FailClosed`), so the directives \
+             that must stay with it are unknown (`spec/migrate.md` §4.4)",
+            name()
+        ));
+    }
+    for &ud in u.udir.directives(ast) {
+        if ns_cache.under_from(ast, ud) {
+            let uu = namespace_scope_unit(ast, keys, ud);
+            if uu != r {
+                tie_unit(ast, sm, keys, file_cache, out, r, uu);
+            }
         }
     }
     Ok(())

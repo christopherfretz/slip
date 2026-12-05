@@ -1,0 +1,5 @@
+WP-245 (DU-1, design 232r b5, the silent 1->2): `legacy::s()` stays and keeps `h(1)` as
+written while the directive `using namespace ::ext;` that found `ext::h(int)` moves to
+`acme` with `M`. Post-image `h(1)` finds `::h(long)`: `s()` returns 2, not 1.
+clang++-19 -std=c++20: pre and post both compile (a silent change).
+slip verify (WP-245): `not_verified`, observer `mismatch`, `changed legacy::s()`.

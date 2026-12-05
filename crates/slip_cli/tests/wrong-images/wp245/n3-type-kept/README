@@ -1,0 +1,4 @@
+WP-245 (DU-1, design 232r b4, N-3 with a type): `legacy::in::S` stays and keeps `E x;` as
+written while `in`'s `using namespace ::ext;` moves to `acme::in`. Post-image `E` finds
+nothing. clang++-19 -std=c++20: pre compiles; post: `unknown type name 'E'`.
+slip verify (WP-245): `not_verified`, observer `not_parsed`.
