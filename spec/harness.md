@@ -200,13 +200,13 @@ nothing runs.
   (`cargo test -p <package> --test <target>`). Today:
   `slip_refactor/relocate_render`, whose every case `slip_cli`'s
   `relocate_render_verify` runs with `slip verify` added (WP-220).
-- `transform` builds `slip` and invokes this `xtask` executable directly
+- `transform` builds `slip` and invokes the checked `xtask` executable directly
   as `transform --slip <path>` (§6.3), using the executable path Cargo
   reported. It fails if any transform test reports `FAIL`, `XPASS`,
   `ERROR` or `KILLED`.
   Until the runner exists it prints
   `transform: no transform tests yet (spec/harness.md §6)` and passes.
-- `clang-lint` runs this `xtask` executable itself, `transform --clang-lint`
+- `clang-lint` runs the checked `xtask` executable as `transform --clang-lint`
   (§6.3, §6.4), started directly, not through cargo,
   over the `migrate` fixtures and fails if clang is absent, no `migrate`
   fixture is found, or any fixture's `pre/` or expected `post/` is
@@ -296,7 +296,7 @@ with `docs/design/notes/258r2-test-step-accounting.md` §8 applied):
 | R2 | `SLIP_REQUIRE_ALL=1` in cargo's environment (so rustc and build scripts see it too). | Same in A0, B, the plain run and the reference; no Slip build reads it. |
 | R3′ | A record is run later, by the gate, in parallel, longest first, after the doc tests, as a child of the gate. Every test process reads `/dev/null`. | Argv, cwd and environment are cargo's (the program name is passed verbatim to the OS after `chdir`, never pre-resolved). stdin is the same in both modes and in the reference. |
 | R4′ | A test binary is recognised by byte equality with a member of `E`, in the gate. | A miss runs in place, and then `R ≠ E` sends the step to plain mode. |
-| R5 | The gate executable path `P` must be in the safe byte set (ASCII alphanumeric or `/ . _ - +`). | Otherwise plain mode. |
+| R5 | The initiating executable and its preserved wrapper path `P` must be in the safe byte set (ASCII alphanumeric or `/ . _ - +`). | Otherwise plain mode. |
 | R6′ | A relative runner program voids the attempt. | The gate never resolves it; cargo does, in the plain run. |
 | R7 | `NOT_IN_GATE` records are not run (deferred mode only; in plain mode cargo runs them). | Deliberate and printed. The one place the gate can say `ok` where `cargo test` fails; the covering target runs in the same step. |
 | R8′ | Add-only failures: `E` empty; two members with one key; a protocol violation; a ledger error; a lost capture; `--require-no-skips`; any void attempt or plain mode under `--shard N>1`; an in-place wrapper that cannot reach the gate (its plan names no listening gate). | They can only turn `ok` into `FAILED`. Each has a named test. |
@@ -354,7 +354,7 @@ ends. For the `test` and `kiln` steps
 (`docs/design/notes/258r-test-step-from-cargo.md` §4 as replaced by
 `docs/design/notes/258r2-test-step-accounting.md` §4), let `SEL` be the
 step's `-p` arguments (none for `test`), `ENV` be the gate environment plus
-`SLIP_REQUIRE_ALL=1`, and `P` be the gate's own executable path. Every
+`SLIP_REQUIRE_ALL=1`, and `P` be the gate's preserved executable path. Every
 process the step starts reads `/dev/null` on stdin: A0, B, the plain run,
 each replayed record and each `--list`; the gate's own stdin never reaches
 a test.
@@ -514,6 +514,14 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
 - **Build settings.** Before starting any step, the gate checks the initiating
   `xtask` executable's debug assertions and uses a runtime overflow witness
   under panic unwinding. Missing checks fail with `ci: FAILED (xtask-profile)`.
+  Before the Cargo environment probe, the gate preserves the checked
+  executable for transform tests, `clang-lint`, and the `test` and `kiln`
+  steps' Cargo wrapper. Cargo can replace the public target path during
+  the probe and subsequent builds. A run that selects `test` or `kiln`
+  keeps the copy in Cargo's target directory, where it survives a build
+  script clearing a separate test scratch root. Other re-entry uses the
+  test root when set and Cargo's target directory otherwise. Failure to
+  preserve the copy fails the gate with `ci: FAILED (xtask-reentry)`.
   The gate sets `CARGO_PROFILE_DEV_DEBUG=0` and
   `CARGO_INCREMENTAL=0` in its environment unless the caller sets them (a
   caller's value passes through): no debug info, which made tests that
@@ -543,6 +551,16 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   paths. Doc tests and the Cargo environment probe use the profile pins
   without inspecting their artifacts. The release check exercises the
   release profile.
+  **Dev-only dependency-profile limit.** Standalone `lint`, `fmt`, `test`
+  and `release` steps lack a checked dev build. `test` checks the test
+  profile and the initiating executable. Any Cargo environment probe
+  runs without inspecting its dev artifacts. A dev-only override on
+  `slip_model`, `slip_exec` or `slip_verify` is caught when a checked
+  dev build includes that crate in the same invocation, for example through
+  `preflight`, `clippy` or the Kiln toolchain probe. Artifact refusals tell the caller
+  to remove the Cargo profile override or unset the profile environment
+  variable. An initiating-executable refusal also suggests building
+  `xtask` with the dev profile.
   **Workspace build-dependency limit.** The gate requires opt-level zero
   for a workspace library used solely as a build dependency, even when
   Cargo's build override optimizes it. The artifact identifies it as a
@@ -757,6 +775,10 @@ before the current attempt's `run_started_at` marks its row as
 null `queue_wait_seconds`. Fresh started jobs report the nonnegative
 difference between pickup and creation in seconds. Unstarted jobs
 and fresh jobs with inconsistent timestamps carry a null wait.
+**Runner clock-skew margin.** A fresh job's first step tolerates a lag
+up to the delay between the attempt start and the first step. A
+larger lag places the first-step timestamp before the attempt start.
+That row is marked reused and carries a null wait, even for a fresh job.
 A timing API or upload failure is logged and leaves the check verdict
 unchanged.
 

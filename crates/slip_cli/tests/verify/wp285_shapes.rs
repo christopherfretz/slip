@@ -4,6 +4,8 @@
 use super::{EVERYWHERE, MEMBER_POINTERS, Shape, TARGETS, cross};
 use std::collections::BTreeMap;
 
+#[path = "wp285_review_followups.rs"]
+mod review_followups;
 #[path = "wp285_review_neighbours.rs"]
 mod review_neighbours;
 
@@ -21,6 +23,8 @@ const TEMPLATE_POSITIONS: &[&str] = &[
     "ctspec-def",
     "ctsm-first",
     "ctsm-def",
+    "ctsm-redb",
+    "ctsm-uncalled",
 ];
 const SPECIALIZATIONS: &[&str] = &["fnspec-first", "fnspec-uncalled"];
 const REINIT_MEMBERS: &[&str] = &["mstatic-def", "mconst-def", "mplain-def"];
@@ -315,7 +319,7 @@ fn wp285_pins_cover_the_regenerated_evidence() {
     assert_eq!(legacy_seen, known_legacy.len(), "retain every WP-268 pin");
     assert_eq!(
         scoped_diagnostics,
-        BTreeMap::from([("WP-4370", 28), ("WP-4415", 36), ("WP-4450", 16), ("WP-4467", 64)]),
+        BTreeMap::from([("WP-4370", 28), ("WP-4415", 44), ("WP-4450", 16), ("WP-4467", 80)]),
         "expect scoped names for the compatibility-22 C++ attribute diagnostics"
     );
     for (field, computed) in [("sources-fnv1a64", source_hash), ("records-fnv1a64", evidence_hash)]
@@ -367,7 +371,14 @@ fn expect_changed(
     out: &super::Out,
     report: &slip_model::json::Value,
 ) -> Result<(), String> {
-    let expected = changed_groups(shape);
+    expect_changed_groups(out, report, changed_groups(shape))
+}
+
+fn expect_changed_groups(
+    out: &super::Out,
+    report: &slip_model::json::Value,
+    expected: &[(&str, &str)],
+) -> Result<(), String> {
     let findings = super::groups(report);
     if out.code() == Some(1)
         && super::str_at(report, "verdict") == "not_verified"
@@ -382,10 +393,12 @@ fn expect_changed(
     }
 }
 
+const MEMBER_SURROGATE: &str = "err-gnu-ctmem-def-aa";
+
 /// A real attribute change produces the primary and derived groups on this pin.
 #[test]
 fn wp285_changed_group_rejects_another_specialization_or_extra_finding() {
-    let shape = Shape::parse("err-gnu-ctmem-def-aa");
+    let shape = Shape::parse(MEMBER_SURROGATE);
     for (label, argument, free_result, expected) in [
         ("exact", "int", 1, true),
         ("other-specialization", "char", 1, false),
@@ -409,6 +422,45 @@ fn wp285_changed_group_rejects_another_specialization_or_extra_finding() {
         assert_eq!(out.code(), Some(1), "{label}: {out:?}");
         assert_eq!(super::str_at(&report, "verdict"), "not_verified", "{label}");
         assert_eq!(expect_changed(&shape, &out, &report).is_ok(), expected, "{label}: {report:?}");
+    }
+}
+
+/// WP-293 N-2. The class-template member test above and these neighbours
+/// cover every entity in the classification-dependent pins.
+#[test]
+fn wp293_each_classification_entity_reports_exact_groups() {
+    use std::collections::BTreeSet;
+
+    let keys = [
+        "err-gnu-ctsm-def-aa",
+        "err-gnu-fn-def-aa",
+        "err-gnu-fntmpl-def-aa",
+        "err-gnu-mplain-def-aa",
+        "err-gnu-mstatic-def-aa",
+        "fut-gnu-var-first-aa",
+    ];
+    let covered: BTreeSet<_> =
+        keys.into_iter().chain([MEMBER_SURROGATE]).map(|key| Shape::parse(key).entity).collect();
+    let required: BTreeSet<_> = records()
+        .map(Evidence::parse)
+        .filter(|e| matches!(e.owner, "WP-4306+AVAILABILITY" | "WP-4308+ERROR"))
+        .map(|e| Shape::parse(e.key).entity)
+        .collect();
+    assert_eq!(covered, required, "each classified entity needs a running surrogate");
+    assert_eq!(covered.len(), keys.len() + 1, "one surrogate per entity");
+
+    for key in keys {
+        let shape = Shape::parse(key);
+        let pre = shape.source("legacy", false);
+        let post = shape.source("acme", true).replace(shape.attribute(), "deprecated");
+        let (out, report) = super::wp261_run(
+            &format!("wp293-surrogate-{key}"),
+            &[("m.cpp", &pre, &post)],
+            &[("m.cpp", &format!("--target={}", shape.triple()))],
+            "relocate legacy => :: acme",
+            None,
+        );
+        expect_changed(&shape, &out, &report).unwrap_or_else(|err| panic!("{key}: {err}"));
     }
 }
 
