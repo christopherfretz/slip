@@ -16,7 +16,10 @@ use slip_model::editset::{Cause, EditSet, InsertSite, SetState};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, BasisRoot, MigrateRule};
 use slip_model::transform::Ownership;
 
-use super::blocks::{MigratePlan, build_unit_plan, finish_unit_plan, unit_plan_input};
+use super::blocks::{
+    MigrateClaimBuilder, MigratePlan, finish_unit_plan, plan_blocks, unit_plan_input,
+    write_requalify_claims,
+};
 use super::requalify::{self, Survey};
 
 /// Environment variable that unlocks the harness-only migration path (`spec/migrate.md`
@@ -38,9 +41,10 @@ pub fn require_harness_gate() -> Result<(), String> {
     }
 }
 
-/// Runs the product claim builder followed by [`requalify::survey`] in one pass over
-/// `unit`, returning both the [`MigratePlan`] (edits, pins, consulted, counters) and
-/// the K1 requalification [`Survey`] (`h_violations`, `sites`, `m4.rq.*` counters).
+/// Runs the product claim writers, [`requalify::survey`] reading the block plan
+/// before the requalifier's claims join it, in one pass over `unit`, returning
+/// both the [`MigratePlan`] (edits, pins, consulted, counters) and the K1
+/// requalification [`Survey`] (`h_violations`, `sites`, `m4.rq.*` counters).
 ///
 /// Gated by [`require_harness_gate`] (`spec/migrate.md` §9 N-D2). Zero new planning
 /// logic: every claim comes from the shared product planner.
@@ -65,8 +69,11 @@ pub fn plan_unit_for_harness<L: BasisPartLoader>(
     let mut basis = BasisLookup::new(basis_root, part_loader);
     let sites = slip_kiln::sites::Sites::new(unit, ownership);
     let files = |f| sites.file_ref(f);
-    let builder =
-        build_unit_plan(unit, rule, ownership, &mut keys, &mut basis, &files, subject_path)?;
+    // The product plan's claim writers in the product's order, with the survey
+    // reading the block plan between them (it reads the block plan alone; the
+    // requalifier's claims are not a block plan's, WP-249).
+    let mut builder = MigrateClaimBuilder::new();
+    plan_blocks(unit, rule, ownership, &mut keys, &mut basis, &files, subject_path, &mut builder)?;
     let mut survey_basis = BasisLookup::new(basis_root, part_loader);
     let rq = requalify::survey(
         unit,
@@ -76,6 +83,16 @@ pub fn plan_unit_for_harness<L: BasisPartLoader>(
         &mut survey_basis,
         &builder,
         subject_path,
+    )?;
+    write_requalify_claims(
+        unit,
+        rule,
+        ownership,
+        &mut keys,
+        &mut basis,
+        &files,
+        subject_path,
+        &mut builder,
     )?;
     Ok((finish_unit_plan(builder, transform_id, basis), rq))
 }

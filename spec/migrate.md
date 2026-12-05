@@ -3040,10 +3040,24 @@ work with `unclassified row (RQ-2): role <role> at <file>+<offset>`.
 | O operators, literal suffixes | role `operator` or `ud-suffix` (token-less selections are class O too, and are not rows) | `RefRole` |
 | A ADL | `how == Adl`; a dependent row whose definition's found set allows ADL; a row with a `SpecRef` whose `how == Adl` | `how`, found set flags, specialisation rows |
 | T declaring tags | role `elaborated` that is not a friend declarator (`struct S;` naming an existing `S`, an opaque enumeration redeclaration). Kiln's `ElaboratedOutcome` (`Found(E)` where every declaration of `E` is a moved elaborated use) is not readable yet: such a row is role `type` and is classed N (WP-248 handback) | `RefRole`, `enclosing` |
-| D declarative | roles `using-directive`, `ns-alias`, `using-decl`, `redecl` (qualified declarator-ids), `base`, `spec-target`; role `elaborated` held by the class granting friendship (Kiln §18.3) or by a friend declaration | `RefRole`, `enclosing` |
+| D declarative | roles `using-directive`, `ns-alias`, `using-decl`, `redecl` (a declarator-id, qualified or not), `base`, `spec-target`; role `elaborated` held by the class granting friendship (Kiln §18.3) or by a friend declaration | `RefRole`, `enclosing` |
 | N named references | roles `expr`, `member`, `type`, `template`, `nns`, `mem-init`, `concept` | `RefRole` |
 
 A `designator` or `label` row that is not class L fits no class.
+
+An unqualified declarator-id is class D like a qualified one (WP-249 fix
+round 4). Kiln WP-4215 records unqualified redeclarations as `redecl` rows
+(`void [f]() {}` after `void f();`). P0 reads such a row like any other
+(RQ-3). When its found declaration moves with it, P0 keeps it, and so the
+claim is `keep` (`rq_unqualified_redecl_with_its_declaration_kept`). When P0
+proposes a spelling, the `replace` writes a qualified declarator-id. That id
+names a namespace that does not enclose the declaration, which is
+ill-formed, so clang 19 rejects the image and the plan fails closed (J0,
+§11.4). An example is a moved `inline int cf(int)` that redeclares a
+dependency's `extern "C"` `legacy::cf`: the image is `inline int
+::legacy::cf(int)` inside `namespace acme`
+(`rq_c1b_clinkage_unqualified_redecl_rejected`). No unqualified `redecl`
+edit is ever accepted silently.
 
 Each row is classed by the table on its own; a written name then takes one
 class (RQ-14), in this order: L when its anchor is L (nothing of it is
@@ -3455,6 +3469,187 @@ The `contested*`, `shared_sites` and `x.*` counters are the census tool's
 of their order), and so are the across-observer values of the `round`
 counters; every census output carries the `round` counters, zero or not; K1 writes no claim, so `reduce` has nothing of
 them to compare until package K5 designs a wire form (design §2.9).
+
+### 11.4 P0's outcome as a claim, and the ladder (K2, WP-249)
+
+`plan_unit` runs the requalifier after `plan_blocks`
+(`requalify::write_claims`, behind `Judge::Deferred`). The world π is built
+from `plan_blocks`' claims before any requalifier claim is added (§11.2), and
+a unit that breaks H fails the map (RQ-1). The rows are §11.3's; P0 is frozen
+(RQ-3): this section reads each name's outcome at its anchor and the shape of
+the name, nothing else.
+
+- **RQ-5** Only classes D and N are ever edited; a class T row never.
+
+For the anchor of a class D or N name with a claim site:
+
+| P0 outcome | Claim |
+|---|---|
+| `keep`, `none` | `keep` over the claim site |
+| `reroot` | `replace`: the root's own components written as `--to` (rung 1) |
+| `spell`, the name written qualified (an entry link or `::`) | `replace` at rung 1 |
+| `spell`, the name written unqualified | `replace` at rung 3 |
+| `unseen` | `refuse(route_unseen)` |
+| `split` | `refuse(found_split)` |
+| `view_split` | `refuse(view_split)`: no order of the found set picks a view (Kiln §18.12.3) |
+
+Under J0 (design 195-K §2.6) rung 1 writes the view's path from the first
+component the name wrote below a namespace that is not the view's (the leader
+`::` kept if written), and rung 3 writes `::` and the view's whole path. The
+plan is uncertified (`m4.rq.uncertified`); clang 19 and `slip verify` judge the
+applied image. A spelling §11.5 does not admit is `refuse` with §11.5's reason.
+
+Class X (195-Ka §4): an owned name whose P0 is `spell` or `reroot` is
+`refuse(macro_body)` (tier 2), `refuse(rebuilt)` or `refuse(crossing)`, by the
+first component whose token `Sites::name_token` refuses, anchored at the
+outermost invocation when the name came from an expansion, else at the range
+the site check gave; a name in a read-only file is the fold's (`h_ro`).
+Counted `m4.rq.x_refused_p0`. Class T: P0's edit is `refuse(tag_declares)`.
+Classes L, O and A are never edited and take no claim under J0.
+
+**A-applied** (RQ-24, 253r3 §4). A name whose walk trusted a using-shadow
+because its using-declarator's edit would be written is
+`refuse(shadow_declined)` when that declarator's claim is a refusal; a refused
+name that is itself a using-declarator declines in turn, to a fixed point, in
+the same round.
+
+**The harness's link check** (WP-249 item 6). This is test code in
+`relocate_render`, not a judge of the product. The harness treats a
+rejection by this check as clang rejecting the image. It compiles each
+observer to an object and reads each object's external symbols with
+`llvm-nm-19`. It judges an image only where the pre image's objects link as
+a shared object (undefined symbols allowed). The post image's objects must
+hold the pre image's symbols one for one, in the same objects with the same
+types, each either as it was or with the rule applied. The rule may be
+applied only to a name that a pre object defines and that no `stay` target
+names. An image that passes has the pre image's symbols relabelled, so it
+links where the pre image does; it is not linked again. A symbol table says
+which names an object defines and references, never which reference binds
+to which definition. So the check finds:
+
+- a definition renamed apart from a reference (a split);
+- a reference to a name that no object referenced before;
+- two names that became one (a fold).
+
+It is blind to the following, and these are named limits: `slip verify`
+judges each shape and rejects it
+(`rq_link_oracle_blind_to_rebinding_verify_rejects`).
+
+- A reference rebound to a symbol the object already references elsewhere.
+  The table is the same before and after.
+- Whose definition an inline (COMDAT) symbol is. A dependency's inline
+  function emitted in an owned object counts as defined there, so its name
+  is mapped.
+- A type rebound inside a defined name. A moved function's parameter that
+  named a dependency's `legacy::DepT` and now names its `acme::DepT` reads
+  as the rule applied.
+
+The check reads no relocations and no debug information.
+
+**Named limit: a requalified dependent operand can change another
+template's mangling (Kiln WP-4464).** clang uniques structurally equal
+dependent types per translation unit, and the first spelling wins the
+mangling. Requalifying `Y::g` in one template's `decltype(Y::g(T{}))` as
+`legacy::Y::g` can therefore change another template's symbol, one that
+writes the same type later, in that translation unit only. The result is an
+ODR split when another translation unit instantiates that template too.
+verify judges bindings, not manglings, so it does not see the split. The
+product refuses these shapes today (`refuse(spell_rejected)` at the `Y::g`
+site, `rq_wp4464_dependent_operand_refused`) only because Kiln records no
+found entity for an unresolved call. If Kiln records one, that refusal
+goes, and nothing in Slip would reject the split. The harness's link check
+fails closed on the shape
+(`rq_link_oracle_wp4464_first_spelling_fails_closed`). Removal: Kiln
+WP-4464 (the spelling the mangler used for each dependent operand).
+
+### 11.5 Admissibility and the written identifiers
+
+- **RQ-6** A written identifier comes from Kiln (11.5), as structured pieces covering the whole name.
+
+A `replace` covers the anchor's whole written name (its claim site), as
+pieces: `Literal("::")` where the rung writes it, one `Identifier` (no key)
+and `Literal("::")` per namespace component, and `Spelled { key, text }` for
+the anchor, `key` the key id of Kiln's `written::origin` of the anchor's
+entity (with none, an `Identifier` with no key, counted
+`m4.rq.edits.unkeyed`). A verify obligation is answered by the reference
+ending at the site's end (`spec/verify.md` §10.2).
+
+Until Kiln's KR-5 (the spelling of a view, design 195-K §5), the view's path is
+read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
+`resolve_ns_path` (ledger rows 111 and 112):
+
+- an inline namespace on the view's path the name did not write is never
+  written and never written past: a spelling that would pass one is
+  `refuse(inline_view)`, always, decided from Kiln's `is_inline` alone.
+  Whether the name as written, or a shorter spelling, still names the same
+  set is lookup (195-K §5 KR-5), never decided from the sides: the route the
+  name binds through (an alias, a directive, a using-declaration) can move
+  with the root (WP-249 fix round 1). Until KR-5 the refusal pins every
+  declaration on the name's recorded routes and its holder, as
+  `shadow_dead` (§11.9);
+- a view through an unnamed namespace is `refuse(unnamed_view)`, never a
+  dropped component (195-K §2.5 R4);
+- a path `resolve_ns_path` does not resolve to the view (counterfactually for
+  a moved view: `--to` and the names below the root) is
+  `refuse(spell_rejected)`;
+- the anchor's token must be the file token `Sites::name_token` locates at
+  tier 0 (`anchor_piece`); a middle component written by a macro makes the
+  name class X (§11.4);
+- the claim site must hold only the name's recorded tokens (each
+  component's `range`, and the leading `::`) with exactly a `::` between
+  them: anything else (a comment, a blank, a line break or splice) is
+  `refuse(comment_in_name)`, since a respelling of the whole site would drop
+  it. Kiln records no trivia of a qualified name, so until it does (Kiln
+  WP-4309, `RequalReason::TriviaInExtent`) each gap between Kiln's token
+  ranges must be 2 bytes long, the leading gap 2 with a leading `::` and 0
+  without (ledger row 110). The gaps' bytes are never read; no token
+  boundary is decided by Slip.
+
+No byte of the image is read to decide a spelling (no second reader).
+
+### 11.8 Claims, votes and subjects
+
+One claim per claim site: refuse over replace over keep, pins unioned; two
+different `replace`s at one site fail the map. A `keep` at a site the block
+plan already claims adds nothing; a `replace` there fails the map. A
+`replace` is only made at the claim site of a class D or N row whose P0
+proposes an edit (§11.4). A refusal names its pins as its subjects.
+
+### 11.9 Reasons and pins
+
+Reasons 40 to 48 (`spec/edits.md` §4.2): `route_unseen`, `found_split`,
+`view_split`, `tag_declares`, `spell_rejected`, `inline_view`,
+`unnamed_view`, `shadow_declined`, `comment_in_name`.
+
+- **RQ-11** A refusal pins by 11.9 in order; `pin none` is reported with the verdict.
+
+Pins are movers only (a unit inside the root, π not `Out`, the basis does not
+keep), in this order until non-empty: (1) the unit holding the name and the
+units of its found declarations (for a name rooted by its spelling in a macro
+body, the found units only, 195-Ka §4; for `shadow_dead`, `step_disagree`
+and `inline_view`, the units of every declaration on the routes read, and
+the holder, 253r2 §2.6); (2) the `post` side of a `Changed` verdict (K3; none
+under J0); (3) every mover of the unit declaring a name the written name looked
+up (Kiln's `lookup_names` of each component, from the anchor to the leader;
+name equality, no lookup); (4) `pin none`, counted `m4.rq.pin_none`.
+
+### 11.10 Floor and placement
+
+The requalifier writes no insertion: every `replace` is at a written name in
+place, so nothing asks `placement_admissible`. The floor check (design
+195-K §2.7, C-B) lands with the judge (K3).
+
+### 11.11 Counters (K2)
+
+| Counter | Definition |
+|---|---|
+| `m4.rq.keep` | `keep` claims written (always present) |
+| `m4.rq.edits.rung1`, `m4.rq.edits.rung3` | `replace` claims by rung (always present) |
+| `m4.rq.edits.unkeyed` | `replace` claims whose anchor piece carries no key |
+| `m4.rq.refused.<reason>` | Requalifier refusals by reason |
+| `m4.rq.x_refused_p0` | Class X refusals of a P0 edit (195-Ka §4) |
+| `m4.rq.pin_none` | Refusals with no pin (always present; on the suite only `inline_view` refusals whose route and holder all stay, WP-249 FR1, until KR-5) |
+| `m4.rq.uncertified` | 1 under `Judge::Deferred` |
 
 ## Tests
 
