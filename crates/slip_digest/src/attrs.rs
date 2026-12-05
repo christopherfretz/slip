@@ -1596,9 +1596,8 @@ mod tests {
         assert!(kiln.len() > 140, "the AttrKind constants were not found");
         let mut unaccounted = Vec::new();
         for (name, n) in &kiln {
-            let row = KINDS
-                .iter()
-                .find(|r| r.name.strip_prefix("AttrKind/") == Some(name.as_str()));
+            let row =
+                KINDS.iter().find(|r| r.name.strip_prefix("AttrKind/") == Some(name.as_str()));
             if let Some(row) = row {
                 assert_eq!(row.kind, AttrKind(*n), "AttrKind::{name}");
             } else {
