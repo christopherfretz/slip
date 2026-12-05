@@ -158,17 +158,22 @@ while [ $# -gt 0 ]; do
     -v) verbose=1 ;;
     -stdlib=libc++) libcxx=1 ;;
     -nobuiltininc) nobuiltin=1 ;;
-    *.c|*.cpp) file=$(basename "$1") ;;
+    *.c|*.cpp) file=${1##*/} ;;
   esac
   shift
 done
 [ -n "$syntax" ] || exit 8
+# Missing case files select no units. Skip grep in that common case.
+listed() {
+  [ -f "$D/$1" ] && grep -qx "$file" "$D/$1" 2>/dev/null
+}
 case "$file" in
   build-probe.c|build-probe.cpp)
     [ -n "$verbose" ] && [ -z "$no_default_config" ] && [ "$CLANG_NO_DEFAULT_CONFIG" = 1 ] || exit 11
-    printf 'InstalledDir: %s\n' "$(dirname "$(readlink -f "$0")")" >&2
+    driver=$(readlink -f "$0")
+    printf 'InstalledDir: %s\n' "${driver%/*}" >&2
     printf '%s\n' "$file" >> "$D/build-probe.log"
-    if grep -qx "$file" "$D/build.config" 2>/dev/null; then
+    if listed build.config; then
       printf 'Configuration file: /x/clang++.cfg\n' >&2
     fi
     exit 0 ;;
@@ -176,16 +181,17 @@ esac
 [ -n "$no_crash" ] || exit 9
 if [ -n "$verbose" ]; then
   echo "clang version 19.1.7 (stand-in)" >&2
-  if grep -qx "$file" "$D/installed.none" 2>/dev/null; then
+  if listed installed.none; then
     echo "clang: error: no installation" >&2
     exit 1
   fi
-  inst=$(dirname "$(readlink -f "$0")")
-  if [ -e "$D/installed.wrong" ] && grep -qx "$file" "$D/installed.wrong.units" 2>/dev/null; then
+  driver=$(readlink -f "$0")
+  inst=${driver%/*}
+  if [ -e "$D/installed.wrong" ] && listed installed.wrong.units; then
     inst=$(cat "$D/installed.wrong")
   fi
   printf 'InstalledDir: %s\n' "$inst" >&2
-  if grep -qx "$file" "$D/config.units" 2>/dev/null; then
+  if listed config.units; then
     printf 'Configuration file: /x/clang++.cfg\n' >&2
   fi
 fi
@@ -201,31 +207,31 @@ esac
 : > "$TMPDIR/touched-$file"
 [ -n "$vfs" ] && [ ! -f "$vfs" ] && exit 7
 echo "$file ${vfs:+post}" >> "$D/clang.log"
-if grep -qx "$file" "$D/crash" 2>/dev/null; then
+if listed crash; then
   echo "clang: error: clang frontend command failed with exit code 139" >&2
   exit 139
 fi
-if [ -z "$vfs" ] && grep -qx "$file" "$D/crash.before" 2>/dev/null; then
+if [ -z "$vfs" ] && listed crash.before; then
   echo "clang: error: clang frontend command failed with exit code 139" >&2
   exit 139
 fi
-if [ -n "$vfs" ] && grep -qx "$file" "$D/crash.after" 2>/dev/null; then
+if [ -n "$vfs" ] && listed crash.after; then
   echo "clang: error: clang frontend command failed with exit code 139" >&2
   exit 139
 fi
-if grep -qx "$file" "$D/crash.text" 2>/dev/null; then
+if listed crash.text; then
   echo "PLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/" >&2
   exit 1
 fi
-if grep -qx "$file" "$D/crash.signal_text" 2>/dev/null; then
+if listed crash.signal_text; then
   echo "clang: error: clang frontend command failed due to signal" >&2
   exit 1
 fi
-if grep -qx "$file" "$D/crash.signal" 2>/dev/null; then
+if listed crash.signal; then
   kill -SEGV $$
 fi
-if grep -qx "$file" "$D/reject" 2>/dev/null; then echo "$file:1:1: error: always" >&2; exit 1; fi
-if [ -n "$vfs" ] && grep -qx "$file" "$D/reject.after" 2>/dev/null; then
+if listed reject; then echo "$file:1:1: error: always" >&2; exit 1; fi
+if [ -n "$vfs" ] && listed reject.after; then
   echo "$file:2:5: error: use of undeclared identifier 'h'" >&2; exit 1
 fi
 exit 0
