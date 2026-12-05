@@ -63,17 +63,15 @@ fn shard_parses_k_of_n() {
     }
 }
 
+/// Every `[split]` name being a real binary of one of the steps is
+/// checked by `check`, on the slices' accounting files
+/// (`.github/scripts/check-step-lists.py` condition 5): listing the `kiln`
+/// step's binaries here built the Kiln crates' tests in the `test` job
+/// (WP-258 fix round 4, cost ruling (a)).
 #[test]
 fn the_checked_in_cost_table_parses_and_names_real_binaries() {
     let t = CostTable::load(&repo()).unwrap();
     assert!(t.default > 0.0);
-    let mut real = BTreeSet::new();
-    for step in ["test", "kiln"] {
-        real.extend(list_binaries(step));
-    }
-    for b in &t.split {
-        assert!(real.contains(b), "[split] names `{b}`, which no step runs");
-    }
     for k in t.tests.keys() {
         assert!(t.split.iter().any(|b| k.starts_with(&format!("{b}::"))), "[tests] `{k}`");
     }
@@ -191,53 +189,54 @@ fn partition_balances_by_the_table() {
     assert_eq!(of("concurrency = 3\n"), (4, 26));
 }
 
-fn list_binaries(step: &str) -> Vec<String> {
-    let env = ci::StepEnv::from_process();
-    ci::list_binaries(step, &repo(), &env.cargo(), &env).unwrap()
-}
-
-/// The union of all slices is the unsharded step, on the real workspace's
-/// binaries (`ci --list-binaries`) and the checked-in table, for every N
-/// up to 12 and the workflow's N; the tests of each split binary (which a
-/// run lists from the built binary) are stood in for here.
+/// The union of all slices is the unsharded step, with the checked-in
+/// table, for every N up to 12 and the workflow's N, for both steps, on a
+/// synthetic list: every binary the table names (a split one with the
+/// tests the table names and 40 more) and 60 it does not. The real lists'
+/// size, order and contents are `check-step-lists.py`'s (conditions 1 to
+/// 4, on the accounting files `check` downloads), and the real cover at
+/// the workflow's N is `check-accounting.py`'s, on every run (WP-258 fix
+/// round 4 cost ruling (a); fix round 5, re-check e Q4: this binary runs
+/// no A0, so the `test` job does not build the workspace's tests twice).
 #[test]
-fn the_real_steps_slices_cover_them() {
+fn the_checked_in_table_slices_cover_both_steps() {
     let t = CostTable::load(&repo()).unwrap();
     let wf_n = workflow_kiln_shards().len();
+    let mut binaries: Vec<String> = t.binaries.keys().chain(&t.split).cloned().collect();
+    binaries.extend((0..60).map(|i| format!("synthetic::test::b{i:02}")));
+    binaries.sort();
+    binaries.dedup();
+    let tests: BTreeMap<String, Vec<String>> = t
+        .split
+        .iter()
+        .map(|b| {
+            let prefix = format!("{b}::");
+            let named = t.tests.keys().filter_map(|k| k.strip_prefix(&prefix)).map(str::to_owned);
+            (b.clone(), named.chain((0..40).map(|i| format!("m::t{i}"))).collect())
+        })
+        .collect();
+    let items = ci_shard::items(&binaries, &t, &tests);
+    assert!(items.len() > binaries.len(), "a split binary is split: {items:?}");
     for step in ["test", "kiln"] {
-        let binaries = list_binaries(step);
-        assert!(binaries.len() > 10, "{step}: {binaries:?}");
-        let sorted = {
-            let mut b = binaries.clone();
-            b.sort();
-            b.dedup();
-            b
-        };
-        assert_eq!(binaries, sorted, "{step}: --list-binaries is sorted and unique");
-        let tests: BTreeMap<String, Vec<String>> = binaries
-            .iter()
-            .filter(|b| t.split.contains(*b))
-            .map(|b| (b.clone(), (0..40).map(|i| format!("m::t{i}")).collect()))
-            .collect();
-        let items = ci_shard::items(&binaries, &t, &tests);
         for n in (1..=12).chain([wf_n]) {
-            assert_exact_cover(&items, &ci_shard::partition(&items, &t, step, n), step);
+            let slices = ci_shard::partition(&items, &t, step, n);
+            assert_eq!(slices.len(), n, "{step} n={n}");
+            assert_exact_cover(&items, &slices, &format!("{step} n={n}"));
         }
     }
 }
 
+/// `--list-binaries` takes the two test steps only. Which binaries the real
+/// steps list is checked in `check`, on the accounting files
+/// (`check-step-lists.py` conditions 1, 3 and 4; WP-258 fix round 4 cost
+/// ruling (a) and fix round 5, re-check e Q4).
 #[test]
-fn list_binaries_names_the_steps() {
-    let test = list_binaries("test");
-    let kiln = list_binaries("kiln");
-    assert!(test.iter().any(|b| b == "xtask::test::ci_github"), "{test:?}");
-    assert!(kiln.iter().any(|b| b.starts_with("slip_kiln::")), "{kiln:?}");
-    assert!(test.iter().all(|b| !kiln.contains(b)));
-    for (p, t) in ci::NOT_IN_GATE {
-        assert!(!kiln.iter().any(|b| b == &format!("{p}::test::{t}")), "{p}/{t} is listed");
-    }
+fn list_binaries_takes_only_the_test_steps() {
     let env = ci::StepEnv::from_process();
-    assert!(ci::list_binaries("lint", &repo(), &env.cargo(), &env).is_err());
+    for step in ["lint", "clippy", "fmt", "", "tests"] {
+        let err = ci::list_binaries(step, &repo(), &env.cargo(), &env).unwrap_err();
+        assert!(err.contains("takes `test` or `kiln`"), "{step}: {err}");
+    }
 }
 
 #[test]
@@ -276,7 +275,10 @@ fn spec(key: &str) -> BinarySpec {
         args: vec!["--show-output".into()],
         cwd: None,
         env: Vec::new(),
+        replace_env: false,
+        has_runner: false,
         expected_tests: None,
+        member: 0,
     }
 }
 
@@ -304,10 +306,12 @@ fn selections_run_each_binary_and_each_test_once() {
                 let args: Vec<String> =
                     s.args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
                 assert!(!args.iter().any(|a| a == "--skip"), "{args:?}");
-                assert_eq!(args.last().map(String::as_str), Some("--show-output"), "{args:?}");
-                if args[0] == "--exact" {
+                // The record's argv first; a part appends `--exact` and
+                // its names (Design 258r2, WP-275 contract change 2).
+                assert_eq!(args.first().map(String::as_str), Some("--show-output"), "{args:?}");
+                if args.get(1).is_some_and(|a| a == "--exact") {
                     assert!(s.timing_key.starts_with("p::test::big#"), "{}", s.timing_key);
-                    exact.extend(args[1..args.len() - 1].iter().cloned());
+                    exact.extend(args[2..].iter().cloned());
                 } else {
                     assert_eq!(args, vec!["--show-output"]);
                     whole.push(s.timing_key);
@@ -436,7 +440,7 @@ fn check_needs_every_other_job_and_runs_always() {
         .find("run: python3 -I .github/scripts/check-records.py .build/records\n")
         .expect("check runs check-records.py on the records");
     assert!(check.find("RESULTS").unwrap() < download && download < verify, "{check}");
-    assert!(check.contains("sparse-checkout: .github/scripts"), "{check}");
+    assert!(check.contains("sparse-checkout: |\n            .github/scripts\n"), "{check}");
 }
 
 /// A pull request's runs share a group, so a newer push cancels the older
@@ -467,7 +471,7 @@ fn only_runner_timing_steps_continue_on_error() {
         std::fs::read_to_string(repo().join(".github/actions/slip-ci/action.yml")).unwrap();
     assert_eq!(yml.matches("continue-on-error:").count(), 2, "ci.yml");
     let check = workflow_steps(job(&jobs, "check"));
-    for step in &check[4..] {
+    for step in &check[6..] {
         assert!(step.lines().any(|line| line == "        continue-on-error: true"), "{step}");
     }
     assert!(!action.contains("continue-on-error"), "action.yml");
@@ -1271,9 +1275,9 @@ fn runner_timing_failures_leave_the_gate_record_verdict_in_charge() {
     assert!(error.starts_with("runner-timing: ") && error.contains("HTTP Error 403"), "{error}");
     assert!(!error.contains("fixture-token") && !path.exists(), "{error}");
     assert!(
-        check[4].lines().any(|line| line == "        if: ${{ !cancelled() }}"),
+        check[6].lines().any(|line| line == "        if: ${{ !cancelled() }}"),
         "the timing step is skipped after a failed records verdict:\n{}",
-        check[4]
+        check[6]
     );
     let successful = runner_timing(&fixture, "ok", &path);
     assert!(successful.status.success(), "{}", String::from_utf8_lossy(&successful.stderr));
@@ -1290,8 +1294,8 @@ fn runner_timing_failures_leave_the_gate_record_verdict_in_charge() {
         // timing outcome. GitHub retains a failed required step.
         let check_passes = (needs_pass || continues(1))
             && (records_pass || continues(3))
-            && (timing_passes || continues(4))
-            && (!timing_passes || upload_passes || continues(5));
+            && (timing_passes || continues(6))
+            && (!timing_passes || upload_passes || continues(7));
         assert_eq!(
             check_passes,
             needs_pass && records_pass,
@@ -1465,7 +1469,7 @@ fn every_gate_step_runs_preflight() {
     }
 }
 
-/// The four required check steps run with the job's shell and working directory.
+/// The required check steps run with the job's shell and working directory.
 #[test]
 fn no_required_step_of_check_has_a_condition() {
     let (_, jobs) = workflow();
@@ -1475,6 +1479,8 @@ fn no_required_step_of_check_has_a_condition() {
         "name: every job succeeded",
         "uses: actions/download-artifact@",
         "name: every slice of the gate ran and passed",
+        "name: every item of the test steps ran in exactly one slice",
+        "name: the test steps list the binaries the tests expect",
     ];
     assert_eq!(check.len(), expected.len() + 2);
     for (step, expected) in check[..expected.len()].iter().zip(expected) {
@@ -1503,7 +1509,7 @@ fn runner_timing_and_its_pinned_upload_follow_the_verdict() {
         )
     );
     assert_eq!(
-        check[4],
+        check[6],
         concat!(
             "      - name: record runner timing\n",
             "        id: runner_timing\n",
@@ -1516,7 +1522,7 @@ fn runner_timing_and_its_pinned_upload_follow_the_verdict() {
         )
     );
     assert_eq!(
-        check[5],
+        check[7],
         concat!(
             "      - name: upload runner timing\n",
             "        if: ${{ !cancelled() && steps.runner_timing.outcome == 'success' }}\n",
@@ -1785,4 +1791,443 @@ fn gate_slice_leaves_nothing_outside_its_fixture() {
     assert_eq!(code, 0, "{record}");
     assert!(record.contains(r#""lint": 1.0"#), "{record}");
     assert!(!parent.path("target-slice").exists());
+}
+
+/// One accounting file (`docs/design/notes/258r2-test-step-accounting.md`
+/// §6) as `xtask ci --accounting` writes it.
+#[derive(Clone)]
+struct Acc {
+    step: &'static str,
+    k: usize,
+    n: usize,
+    mode: &'static str,
+    ok: bool,
+    items: Vec<&'static str>,
+    ran: Vec<(&'static str, bool)>,
+    not_in_gate: Vec<&'static str>,
+    once: Vec<&'static str>,
+}
+
+impl Acc {
+    fn json(&self) -> String {
+        let strs = |v: &[&str]| v.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(", ");
+        let ran: Vec<String> =
+            self.ran.iter().map(|(i, ok)| format!("{{\"item\": \"{i}\", \"ok\": {ok}}}")).collect();
+        format!(
+            "{{\"schema\": 1, \"step\": \"{}\", \"shard\": {{\"k\": {}, \"n\": {}}}, \
+             \"mode\": \"{}\", \"b_ok\": true, \"ok\": {}, \"items\": [{}], \"ran\": [{}], \
+             \"not_in_gate\": [{}], \"once\": [{}]}}\n",
+            self.step,
+            self.k,
+            self.n,
+            self.mode,
+            self.ok,
+            strs(&self.items),
+            ran.join(", "),
+            strs(&self.not_in_gate),
+            strs(&self.once)
+        )
+    }
+}
+
+/// A complete, passing set: `test` unsliced, `kiln` in three slices with
+/// a split binary's tests spread over two of them and clippy in slice 1.
+fn complete_accounting() -> Vec<Acc> {
+    let kiln_items = vec!["k::test::a", "k::test::b", "k::test::s::t1", "k::test::s::t2"];
+    let kiln = |k: usize, ran: Vec<(&'static str, bool)>, once: Vec<&'static str>| Acc {
+        step: "kiln",
+        k,
+        n: 3,
+        mode: "deferred",
+        ok: true,
+        items: kiln_items.clone(),
+        ran,
+        not_in_gate: vec!["k::test::render"],
+        once,
+    };
+    vec![
+        Acc {
+            step: "test",
+            k: 1,
+            n: 1,
+            mode: "deferred",
+            ok: true,
+            items: vec!["x::test::one", "x::test::two"],
+            ran: vec![("x::test::one", true), ("x::test::two", true)],
+            not_in_gate: Vec::new(),
+            once: Vec::new(),
+        },
+        kiln(1, vec![("k::test::a", true), ("k::test::s::t1", true)], vec!["clippy"]),
+        kiln(2, vec![("k::test::b", true), ("k::test::s::t2", true)], Vec::new()),
+        kiln(3, Vec::new(), Vec::new()),
+    ]
+}
+
+/// Writes `files` as the downloaded artifacts (`gate-<step>-<k>/accounting/`)
+/// and runs `check-accounting.py --step test --step kiln` on them.
+fn check_accounting(tag: &str, files: &[Acc]) -> (bool, String) {
+    check_accounting_edited(tag, files, &|_, json| json)
+}
+
+/// [`check_accounting`] with each file's JSON passed through `edit` (its
+/// index in `files`, its text) before it is written.
+fn check_accounting_edited(
+    tag: &str,
+    files: &[Acc],
+    edit: &dyn Fn(usize, String) -> String,
+) -> (bool, String) {
+    let f = Fixture::empty(&format!("ci-github-acc-{tag}"));
+    let dir = f.path("records");
+    for (i, a) in files.iter().enumerate() {
+        let sub = dir.join(format!("gate-{}-{i}/accounting", a.step));
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join(format!("{}.{}-of-{}.json", a.step, a.k, a.n)), edit(i, a.json()))
+            .unwrap();
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let out = workflow_script(Command::new("python3"), f.root(), path)
+        .arg("-I")
+        .arg(repo().join(".github/scripts/check-accounting.py"))
+        .args(["--step", "test", "--step", "kiln"])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    let text =
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    (out.status.success(), text)
+}
+
+/// Note 258r2 §6: a complete set of accounting files passes the script.
+#[test]
+fn accounting_check_a_complete_set_passes() {
+    let (pass, text) = check_accounting("complete", &complete_accounting());
+    assert!(pass, "{text}");
+    assert!(text.contains("every item ran in exactly one slice"), "{text}");
+}
+
+/// Note 258r2 §6, D4: each way slices can lose, double or disagree about an
+/// item, or a slice can claim what it did not do, fails the script.
+#[test]
+fn accounting_check_fails_each_broken_set() {
+    type Break = fn(&mut Vec<Acc>);
+    let cases: &[(&str, Break, &str)] = &[
+        ("missing-slice", |v| drop(v.remove(2)), "are not 1..3"),
+        ("two-files-one-k", |v| v[2].k = 1, "are not 1..3"),
+        ("differing-n", |v| v[3].n = 4, "disagree on n"),
+        ("differing-items", |v| v[2].items.push("k::test::c"), "items differ"),
+        (
+            "item-in-no-ran",
+            |v| {
+                v[2].ran.pop();
+            },
+            "`k::test::s::t2` ran in 0 slices",
+        ),
+        ("item-in-two", |v| v[3].ran.push(("k::test::a", true)), "`k::test::a` ran in 2 slices"),
+        ("ran-not-ok", |v| v[1].ran[0].1 = false, "`k::test::a` did not pass"),
+        ("ran-outside-items", |v| v[3].ran.push(("k::test::z", true)), "ran but is not an item"),
+        ("plain-file", |v| v[0].mode = "plain", "not deferred"),
+        ("step-with-no-file", |v| drop(v.remove(0)), "test: no accounting file"),
+        ("once-in-two", |v| v[2].once.push("clippy"), "`clippy` ran once in 2 slices"),
+        ("file-not-ok", |v| v[3].ok = false, "the slice did not pass"),
+        ("not-in-gate-differs", |v| v[3].not_in_gate.clear(), "not_in_gate differs"),
+        ("item-twice", |v| v[0].items.push("x::test::one"), "an item listed twice"),
+    ];
+    for (tag, brk, want) in cases {
+        let mut files = complete_accounting();
+        brk(&mut files);
+        let (pass, text) = check_accounting(tag, &files);
+        assert!(!pass, "{tag} passed:\n{text}");
+        assert!(text.contains(want), "{tag}: wanted `{want}`:\n{text}");
+    }
+    // No directory at all, and an empty one: never a pass.
+    let (pass, text) = check_accounting("empty", &[]);
+    assert!(!pass && text.contains("no accounting file"), "{text}");
+}
+
+/// WP-258 fix round 5 (re-check e SF1): the slice numbers are compared as
+/// integers. A complete, passing set at N = 10 and N = 12 passes (the
+/// partition is tested up to 12, and the workflow's N is the constant to
+/// retune); the set at N = 10 without slice 10 names the slices in
+/// integer order; a `k` or `n` that is not an integer (JSON `true` and
+/// `1.0`, which Python compares equal to 1, or a string) fails.
+#[test]
+fn accounting_check_passes_ten_slices() {
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let set = |n: usize| -> Vec<Acc> {
+        let items: Vec<&'static str> = (1..=n).map(|k| leak(format!("k::test::t{k:02}"))).collect();
+        let mut files = complete_accounting();
+        files.truncate(1);
+        assert_eq!(files[0].step, "test");
+        files.extend((1..=n).map(|k| Acc {
+            step: "kiln",
+            k,
+            n,
+            mode: "deferred",
+            ok: true,
+            items: items.clone(),
+            ran: vec![(items[k - 1], true)],
+            not_in_gate: Vec::new(),
+            once: if k == 1 { vec!["clippy"] } else { Vec::new() },
+        }));
+        files
+    };
+    for n in [10, 12] {
+        let (pass, text) = check_accounting(&format!("n{n}"), &set(n));
+        assert!(pass, "N = {n}:\n{text}");
+    }
+    let mut missing = set(10);
+    missing.pop();
+    let (pass, text) = check_accounting("n10-missing", &missing);
+    assert!(!pass, "{text}");
+    assert!(text.contains("kiln: slices [1, 2, 3, 4, 5, 6, 7, 8, 9] are not 1..10"), "{text}");
+    // Index 0 is the `test` file (1/1), index 1 kiln's slice 1 of 10.
+    let cases: &[(&str, usize, &str, &str)] = &[
+        ("k-true", 1, "\"k\": 1,", "\"k\": true,"),
+        ("k-float", 1, "\"k\": 1,", "\"k\": 1.0,"),
+        ("k-string", 1, "\"k\": 1,", "\"k\": \"1\","),
+        ("n-true", 0, "\"n\": 1}", "\"n\": true}"),
+        ("n-float", 2, "\"n\": 10}", "\"n\": 10.0}"),
+    ];
+    for &(tag, at, from, to) in cases {
+        let edit = |i: usize, json: String| {
+            if i == at {
+                assert!(json.contains(from), "{tag}: {json}");
+                json.replace(from, to)
+            } else {
+                json
+            }
+        };
+        let (pass, text) = check_accounting_edited(tag, &set(10), &edit);
+        assert!(!pass, "{tag} passed:\n{text}");
+        assert!(text.contains("is not a pair of integers"), "{tag}:\n{text}");
+    }
+}
+
+/// `check` keeps the accounting step after the records, and the gate's
+/// slices write the files it reads (`gate-slice.sh` passes `--accounting`
+/// into the uploaded `.build/ci-out`).
+#[test]
+fn check_runs_the_accounting_step() {
+    let (_, jobs) = workflow();
+    let check = job(&jobs, "check");
+    let records = check
+        .find("run: python3 -I .github/scripts/check-records.py .build/records\n")
+        .expect("check runs check-records.py");
+    let acc = check
+        .find(
+            "run: python3 -I .github/scripts/check-accounting.py --step test --step kiln \
+             .build/records\n",
+        )
+        .expect("check runs check-accounting.py on both test steps");
+    assert!(records < acc, "{check}");
+    let script = std::fs::read_to_string(repo().join(".github/scripts/gate-slice.sh")).unwrap();
+    assert!(script.contains("cargo xtask ci --accounting \"$out/accounting\" \"$@\""), "{script}");
+    assert!(script.contains("out=.build/ci-out"), "{script}");
+}
+
+// --- `check-step-lists.py` (WP-258 fix round 4, cost ruling (a)) --------
+
+/// Writes one unsliced accounting file per step (`test` and `kiln`, only
+/// the fields `check-step-lists.py` reads), and the cost table with the
+/// `[split]` names `split`, and runs the script on them.
+fn check_step_lists(
+    tag: &str,
+    steps: &[(&str, &[String], &[&str])],
+    split: &[&str],
+) -> (bool, String) {
+    let f = Fixture::empty(&format!("ci-github-lists-{tag}"));
+    let dir = f.path("records");
+    let strs = |v: &mut dyn Iterator<Item = &str>| {
+        v.map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(", ")
+    };
+    for (step, items, not_in_gate) in steps {
+        let sub = dir.join(format!("gate-{step}/accounting"));
+        std::fs::create_dir_all(&sub).unwrap();
+        let json = format!(
+            "{{\"schema\": 1, \"step\": \"{step}\", \"items\": [{}], \"not_in_gate\": [{}]}}\n",
+            strs(&mut items.iter().map(String::as_str)),
+            strs(&mut not_in_gate.iter().copied()),
+        );
+        std::fs::write(sub.join(format!("{step}.1-of-1.json")), json).unwrap();
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    let names: Vec<String> = split.iter().map(|b| format!("\"{b}\" = true\n")).collect();
+    let toml = format!("default = 1\n[split]\n{}", names.concat());
+    let table = f.path("ci-shards.toml");
+    std::fs::write(&table, toml).unwrap();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let out = workflow_script(Command::new("python3"), f.root(), path)
+        .arg("-I")
+        .arg(repo().join(".github/scripts/check-step-lists.py"))
+        .arg(&table)
+        .arg(&dir)
+        .output()
+        .unwrap();
+    let said =
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    (out.status.success(), said)
+}
+
+/// A passing pair: `test` with 11 binaries, `xtask::test::ci_github` one
+/// of them, `kiln` with 11 binaries (each exactly one over the bound), one
+/// of them split into two tests.
+fn step_lists() -> (Vec<String>, Vec<String>) {
+    let mut test: Vec<String> = (0..10).map(|i| format!("x::test::t{i:02}")).collect();
+    test.push("xtask::test::ci_github".to_owned());
+    test.sort();
+    let mut kiln: Vec<String> = (0..10).map(|i| format!("slip_kiln::test::k{i:02}")).collect();
+    kiln.extend(["slip_kiln::test::s::m::t1".to_owned(), "slip_kiln::test::s::m::t2".to_owned()]);
+    kiln.sort();
+    (test, kiln)
+}
+
+const LISTS_NOT_IN_GATE: &[&str] = &["slip_refactor::test::render"];
+
+/// The `test` step's `not_in_gate` in the broken lists (the passing pair's
+/// `test` step drops nothing).
+const TEST_NOT_IN_GATE: &[&str] = &["xtask::test::zz_render"];
+
+/// The moved checks pass on lists that hold them; a `[split]` name of
+/// either step, and a split binary known only by its tests, count as real.
+#[test]
+fn check_step_lists_passes_lists_that_hold_the_checks() {
+    let (test, kiln) = step_lists();
+    let steps: &[(&str, &[String], &[&str])] =
+        &[("test", &test, &[]), ("kiln", &kiln, LISTS_NOT_IN_GATE)];
+    let (pass, said) = check_step_lists("pass", steps, &["slip_kiln::test::s", "x::test::t01"]);
+    assert!(pass, "{said}");
+    assert!(said.contains("test 11 and kiln 11 binaries"), "{said}");
+}
+
+/// Each moved assertion fails the script on its own (WP-258 fix round 4,
+/// the mutants of `check-step-lists.py`), and a step without a file is
+/// never a pass.
+#[test]
+fn check_step_lists_fails_each_broken_list() {
+    type Break = fn(&mut Vec<String>, &mut Vec<String>, &mut Vec<&'static str>);
+    let cases: &[(&str, Break, &str)] = &[
+        ("ten-binaries", |_, k, _| drop(k.remove(0)), "kiln: 10 binaries, not more than 10"),
+        // Fix round 5 (re-check e Q4): the `test` halves, moved from the
+        // real-workspace tests of this binary.
+        ("test-ten-binaries", |t, _, _| drop(t.remove(0)), "test: 10 binaries, not more than 10"),
+        (
+            "no-ci-github",
+            |t, _, _| {
+                t.retain(|i| i != "xtask::test::ci_github");
+                t.push("xtask::test::ci_gitlab".to_owned());
+            },
+            "test: no `xtask::test::ci_github` binary",
+        ),
+        (
+            "test-not-in-gate-listed",
+            |t, _, _| t.push("xtask::test::zz_render".to_owned()),
+            "test: `xtask::test::zz_render` is not in the gate",
+        ),
+        (
+            "no-slip-kiln",
+            |_, k, _| {
+                for i in k.iter_mut() {
+                    *i = i.replace("slip_kiln::", "slip_cli::");
+                }
+            },
+            "no `slip_kiln::` binary",
+        ),
+        ("unsorted", |_, k, _| k.swap(0, 1), "kiln: its items are not sorted and unique"),
+        (
+            "duplicate",
+            |t, _, _| t.push("xtask::test::ci_github".to_owned()),
+            "test: its items are not sorted and unique",
+        ),
+        ("in-both", |t, _, _| t.insert(0, "slip_kiln::test::k00".to_owned()), "is in both steps"),
+        (
+            "not-in-gate-listed",
+            |_, k, _| {
+                k.push("slip_refactor::test::render::m::t".to_owned());
+                k.sort();
+            },
+            "is not in the gate",
+        ),
+        ("split-unknown", |_, _, s| s.push("slip_kiln::test::gone"), "which no step runs"),
+    ];
+    for (tag, brk, want) in cases {
+        let (mut test, mut kiln) = step_lists();
+        let mut split = vec!["slip_kiln::test::s"];
+        brk(&mut test, &mut kiln, &mut split);
+        let steps: &[(&str, &[String], &[&str])] =
+            &[("test", &test, TEST_NOT_IN_GATE), ("kiln", &kiln, LISTS_NOT_IN_GATE)];
+        let (pass, said) = check_step_lists(tag, steps, &split);
+        assert!(!pass, "{tag} passed:\n{said}");
+        assert!(said.contains(want), "{tag}: wanted `{want}`:\n{said}");
+    }
+    let (_, kiln) = step_lists();
+    let (pass, said) = check_step_lists("no-test", &[("kiln", &kiln, &[])], &[]);
+    assert!(!pass && said.contains("test: no accounting file"), "{said}");
+}
+
+/// The script reads the checked-in cost table's `[split]` as `CostTable`
+/// does: lists that hold exactly its names pass, and each name is needed.
+#[test]
+fn check_step_lists_reads_the_real_cost_table() {
+    let t = CostTable::load(&repo()).unwrap();
+    assert!(!t.split.is_empty());
+    let (test, base) = step_lists();
+    let mut kiln = base.clone();
+    kiln.extend(t.split.iter().map(|b| format!("{b}::m::t")));
+    kiln.sort();
+    let real = repo().join("bench/ci-shards.toml");
+    let run = |tag: &str, kiln: &[String]| {
+        let f = Fixture::empty(&format!("ci-github-lists-real-{tag}"));
+        let dir = f.path("records");
+        for (step, items) in [("test", &test[..]), ("kiln", kiln)] {
+            let sub = dir.join(format!("gate-{step}/accounting"));
+            std::fs::create_dir_all(&sub).unwrap();
+            let list: Vec<String> = items.iter().map(|s| format!("\"{s}\"")).collect();
+            std::fs::write(
+                sub.join(format!("{step}.1-of-1.json")),
+                format!("{{\"items\": [{}], \"not_in_gate\": []}}\n", list.join(", ")),
+            )
+            .unwrap();
+        }
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let out = workflow_script(Command::new("python3"), f.root(), path)
+            .arg("-I")
+            .arg(repo().join(".github/scripts/check-step-lists.py"))
+            .arg(&real)
+            .arg(&dir)
+            .output()
+            .unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (pass, said) = run("all", &kiln);
+    assert!(pass, "{said}");
+    let gone = t.split.iter().next().unwrap();
+    let without: Vec<String> =
+        kiln.iter().filter(|i| !i.starts_with(&format!("{gone}::"))).cloned().collect();
+    let (pass, said) = run("one-gone", &without);
+    assert!(!pass && said.contains(&format!("[split] names `{gone}`")), "{said}");
+}
+
+/// `check` runs the moved checks after the accounting proof, on the same
+/// artifacts, with the cost table in its sparse checkout.
+#[test]
+fn check_runs_the_step_lists_step() {
+    let (_, jobs) = workflow();
+    let check = job(&jobs, "check");
+    let acc = check
+        .find("run: python3 -I .github/scripts/check-accounting.py --step test --step kiln")
+        .expect("check runs check-accounting.py");
+    let lists = check
+        .find(
+            "run: python3 -I .github/scripts/check-step-lists.py bench/ci-shards.toml \
+             .build/records\n",
+        )
+        .expect("check runs check-step-lists.py");
+    assert!(acc < lists, "{check}");
+    assert!(
+        check.contains(
+            "          sparse-checkout: |\n            .github/scripts\n            bench\n"
+        ),
+        "{check}"
+    );
 }

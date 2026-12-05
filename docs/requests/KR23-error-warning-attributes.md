@@ -69,3 +69,29 @@ gives the same text for all of them (scoped `'gnu::error'` in C++11
 syntax). The pins are in `crates/slip_cli/tests/verify/wp268_neighbours.rs`. The pragma
 forms on a non-function and the uncalled C++11 `c06` control already
 behave at the pin (`not_verified`, and `verified` respectively).
+
+## WP-285 template, macro and pragma-rule neighbours
+
+[The regenerated WP-285 evidence](evidence/wp285-attr-shapes.tsv) adds
+368 hard-diagnostic cases under Kiln WP-4308 and 192 error calls under
+WP-4308 plus Slip's `ERROR` classification. The call cases pass
+Clang syntax checking and fail object emission. Both Kiln
+compatibility levels match that split.
+
+The 96 explicit function-template-specialization cases belong to
+**Kiln WP-4450**. They cover 48 `error` and 48 `warning` cases across
+call and uncalled forms, four targets, and every effective spelling
+in the cross. Clang requires the attribute on the first declaration.
+Kiln emits a call-site error for the called `error` cases and
+accepts the uncalled ones. Its `warning` cases compile. These pins
+require the first-declaration diagnostic, including on the uncalled
+specialization.
+
+The same template replay found 320 index-validation cases. They
+belong to **Kiln WP-4467**, documented in
+[KR24](KR24-attribute-subject-diagnostics.md). They use type-tag
+attributes.
+
+Out-of-line class-template member definitions also exposed 36 Android
+availability cases with the diagnosis missing from the instantiated
+member. **Kiln WP-4468** owns that propagation gap.

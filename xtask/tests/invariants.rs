@@ -228,12 +228,14 @@ fn executable(f: &Fixture, rel: &str, text: &str) -> PathBuf {
     p
 }
 
-// §9: `--slip`, else `$CARGO_TARGET_DIR` or `target` in the repository,
-// then `release/slip`; missing says to build it; the result is absolute.
+// §9 / WP-258: `--slip` validates the explicit executable; without `--slip`,
+// `find_slip` builds `slip_cli` via Cargo and takes Cargo's JSON `executable`
+// (honouring `CARGO_TARGET_DIR`, `[build] target-dir`, and never picking up a
+// stale `<repo>/target/release/slip` decoy).
 #[test]
 fn s9_find_slip() {
     let f = Fixture::empty("inv-find");
-    let repo = f.root().to_path_buf();
+    let repo = f.root().canonicalize().unwrap();
     let given = executable(&f, "bin/slip", "#!/bin/sh\n");
     assert_eq!(slip_run::find_slip(&repo, Some(&given), None), Ok(given.clone()));
     // `--slip` wins over the target directory.
@@ -248,25 +250,111 @@ fn s9_find_slip() {
     let e = slip_run::find_slip(&repo, Some(&f.path("bin")), None).unwrap_err();
     assert!(e.ends_with("bin is not a file"), "{e}");
 
-    // The default: `target/release/slip` in the repository.
+    // Without `--slip`, a directory without `Cargo.toml` fails cleanly.
     let e = slip_run::find_slip(&repo, None, None).unwrap_err();
-    assert_eq!(
-        e,
-        format!(
-            "{} does not exist: run `cargo build --release -p slip_cli`",
-            repo.join("target/release/slip").display()
-        )
+    assert!(e.contains(slip_run::BUILD) && e.contains("failed"), "{e}");
+
+    // Real-cargo workspace with a `slip_cli` crate (`bin = "slip"`).
+    f.write("ws/Cargo.toml", "[workspace]\nmembers = [\"crates/slip_cli\"]\nresolver = \"2\"\n");
+    f.write(
+        "ws/crates/slip_cli/Cargo.toml",
+        "[package]\nname = \"slip_cli\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+         [[bin]]\nname = \"slip\"\npath = \"src/main.rs\"\n",
     );
-    let in_repo = executable(&f, "target/release/slip", "#!/bin/sh\n");
-    assert_eq!(slip_run::find_slip(&repo, None, None), Ok(in_repo.clone()));
-    assert_eq!(slip_run::find_slip(&repo, None, Some(&OsString::new())), Ok(in_repo));
-    // `$CARGO_TARGET_DIR` replaces `target`.
-    let td = OsString::from(f.path("t"));
-    let e = slip_run::find_slip(&repo, None, Some(&td)).unwrap_err();
-    assert!(e.starts_with(&f.path("t/release/slip").display().to_string()), "{e}");
-    assert!(e.ends_with(": run `cargo build --release -p slip_cli`"), "{e}");
-    let in_td = executable(&f, "t/release/slip", "#!/bin/sh\n");
-    assert_eq!(slip_run::find_slip(&repo, None, Some(&td)), Ok(in_td));
+    f.write("ws/crates/slip_cli/src/main.rs", "fn main() { println!(\"fresh-slip-ok\"); }\n");
+    let ws = f.path("ws").canonicalize().unwrap();
+
+    // Plant a stale decoy at `<ws>/target/release/slip` that exits 99.
+    let decoy = executable(&f, "ws/target/release/slip", "#!/bin/sh\necho STALE_DECOY\nexit 99\n");
+
+    // 1. Custom `CARGO_TARGET_DIR` builds there and ignores the stale decoy.
+    let custom_td = f.path("custom-target");
+    std::fs::create_dir_all(&custom_td).unwrap();
+    let built_td = slip_run::find_slip(&ws, None, Some(custom_td.as_os_str())).unwrap();
+    assert_ne!(built_td, decoy.canonicalize().unwrap(), "must never pick stale decoy");
+    assert!(built_td.starts_with(custom_td.canonicalize().unwrap()), "{}", built_td.display());
+    let ran = slip_run::run(&built_td, &[]).unwrap();
+    assert_eq!(ran.status, 0);
+    assert_eq!(ran.stdout.trim(), "fresh-slip-ok");
+
+    // 2. Second call (Cargo fresh=true cache hit) still returns the exact binary.
+    let built_td_again = slip_run::find_slip(&ws, None, Some(custom_td.as_os_str())).unwrap();
+    assert_eq!(built_td_again, built_td);
+
+    // 3. `[build] target-dir` in `.cargo/config.toml` with `target_dir = None`
+    //    (and stale decoy in `<ws>/target/release/slip`) returns Cargo's
+    //    configured target-dir binary, NEVER the stale decoy (kills mutant M5).
+    f.write("ws/.cargo/config.toml", "[build]\ntarget-dir = \"alt-target\"\n");
+    let built_cfg = slip_run::find_slip(&ws, None, None).unwrap();
+    let alt_dir = ws.join("alt-target").canonicalize().unwrap();
+    assert_ne!(built_cfg, decoy.canonicalize().unwrap(), "must never pick stale decoy");
+    assert!(
+        built_cfg.starts_with(&alt_dir),
+        "expected executable under {}, got {}",
+        alt_dir.display(),
+        built_cfg.display()
+    );
+    let ran_cfg = slip_run::run(&built_cfg, &[]).unwrap();
+    assert_eq!(ran_cfg.status, 0);
+    assert_eq!(ran_cfg.stdout.trim(), "fresh-slip-ok");
+
+    // 4. Empty `target_dir` treats `CARGO_TARGET_DIR` as unset (uses `[build] target-dir`).
+    let built_empty = slip_run::find_slip(&ws, None, Some(&OsString::new())).unwrap();
+    assert_eq!(built_empty, built_cfg);
+}
+
+// WP-258: `parse_slip_build_output` fails closed on malformed JSON, missing or
+// failed `build-finished`, and 0 or >1 `slip` executables.
+#[test]
+fn wp258_parse_slip_build_output_fails_closed() {
+    let art = |pkg: &str, name: &str, exe: &str| {
+        format!(
+            r#"{{"reason":"compiler-artifact","package_id":"{pkg}","manifest_path":"/ws/Cargo.toml","target":{{"kind":["bin"],"name":"{name}","src_path":"/ws/src/main.rs"}},"profile":{{"test":false}},"executable":"{exe}"}}"#
+        )
+    };
+    let ok_done = r#"{"reason":"build-finished","success":true}"#;
+    let fail_done = r#"{"reason":"build-finished","success":false}"#;
+
+    let valid = format!("{}\n{}\n", art("slip_cli#0.1.0", "slip", "/alt/release/slip"), ok_done);
+    assert_eq!(slip_run::parse_slip_build_output(&valid), Ok(PathBuf::from("/alt/release/slip")));
+
+    assert!(slip_run::parse_slip_build_output("{bad json\n").is_err());
+    assert!(
+        slip_run::parse_slip_build_output(&format!(
+            "{}\n",
+            art("slip_cli#0.1.0", "slip", "/alt/release/slip")
+        ))
+        .is_err(),
+        "missing build-finished must fail closed"
+    );
+    assert!(
+        slip_run::parse_slip_build_output(&format!(
+            "{}\n{}\n",
+            art("slip_cli#0.1.0", "slip", "/alt/release/slip"),
+            fail_done
+        ))
+        .is_err(),
+        "build-finished success=false must fail closed"
+    );
+    assert!(
+        slip_run::parse_slip_build_output(&format!(
+            "{}\n{}\n",
+            art("other#0.1.0", "other", "/alt/release/other"),
+            ok_done
+        ))
+        .is_err(),
+        "0 slip executables must fail closed"
+    );
+    assert!(
+        slip_run::parse_slip_build_output(&format!(
+            "{}\n{}\n{}\n",
+            art("a#0.1.0", "slip", "/a/slip"),
+            art("b#0.1.0", "slip", "/b/slip"),
+            ok_done
+        ))
+        .is_err(),
+        "multiple slip executables must fail closed"
+    );
 }
 
 // §9.4: `run` reads standard output and returns any status; `line` is the
@@ -1084,7 +1172,7 @@ fn s9_not_configured() {
     let mut out = Vec::new();
     let r = invariants::run(&w.f.path("repo"), &["a".into(), "tiny".into()], &w.env(), &mut out);
     assert!(
-        matches!(&r, Err(Failure::Error(e)) if e.ends_with("does not exist: run `cargo build --release -p slip_cli`")),
+        matches!(&r, Err(Failure::Error(e)) if e.contains(slip_run::BUILD) && e.contains("failed")),
         "{r:?}"
     );
 }

@@ -5,8 +5,11 @@
 //! A slice is a selection, never a filter: every binary of the step (and
 //! every test of a split binary, as its `--list` names it) is an item, and
 //! [`partition`] puts each item in exactly one of the `N` slices. A split
-//! binary's tests in one slice run as one process with `--exact` and their
-//! names; no `--skip` and no substring filter is ever passed.
+//! binary's tests in one slice run as one process, its record's argv with
+//! `--exact` and their names appended; no `--skip` and no substring filter
+//! is ever passed. Selection is among the records the gate holds
+//! (`docs/design/notes/258r2-test-step-accounting.md` §6): `--shard`
+//! never reaches a cargo command line.
 //!
 //! The slices are weighted by the checked-in cost table [`COST_TABLE`]
 //! (expected seconds on the CI runner). The partition is a pure function
@@ -63,7 +66,8 @@ pub struct CostTable {
     /// default 1, a plain sum). [`partition`] uses it.
     pub concurrency: f64,
     /// `step -> seconds` of the step's work outside its test binaries (the
-    /// `kiln` step's clippy, the doc tests), which slice 1 runs.
+    /// `kiln` step's clippy), which slice 1 runs. The doc tests run in every
+    /// slice's B, so they are not here.
     pub fixed: BTreeMap<String, f64>,
     /// `binary key -> seconds` (the key is `<package>::<kind>::<target>`,
     /// the test runner's `timing_key`).
@@ -176,6 +180,24 @@ pub enum Item {
     Binary(String),
     /// One test of a split binary: the binary's key and the test's name.
     Test(String, String),
+}
+
+impl Item {
+    /// The binary's key.
+    pub fn binary(&self) -> &str {
+        match self {
+            Item::Binary(b) | Item::Test(b, _) => b,
+        }
+    }
+
+    /// The item's name in an accounting file: the key, or
+    /// `<key>::<test>`.
+    pub fn name(&self) -> String {
+        match self {
+            Item::Binary(b) => b.clone(),
+            Item::Test(b, t) => format!("{b}::{t}"),
+        }
+    }
 }
 
 /// The items of a step: every binary of `binaries` whole, except a split
@@ -321,27 +343,13 @@ pub fn parse_libtest_list(text: &str) -> Result<Vec<String>, String> {
     }
 }
 
-/// Runs `spec --list` as the step would run the binary (runner, cwd,
-/// environment) and parses it.
-fn list_tests(
-    spec: &BinarySpec,
-    runner: Option<&[OsString]>,
-    base_env: &[(OsString, OsString)],
-) -> Result<Vec<String>, String> {
-    let mut cmd = match runner {
-        Some([program, args @ ..]) => {
-            let mut c = test_runner::command_with_env(program, base_env);
-            c.args(args).arg(&spec.executable);
-            c
-        }
-        _ => test_runner::command_with_env(&spec.executable, base_env),
-    };
-    cmd.arg("--list");
+/// Runs the record's argv with `--list` appended, in the record's cwd
+/// and environment and nothing else, stdin `/dev/null`, and parses it.
+fn list_tests(spec: &BinarySpec) -> Result<Vec<String>, String> {
+    let mut cmd = test_runner::command_with_env(&spec.executable, &spec.env);
+    cmd.args(&spec.args).arg("--list");
     if let Some(cwd) = &spec.cwd {
         cmd.current_dir(cwd);
-    }
-    for (k, v) in &spec.env {
-        cmd.env(k, v);
     }
     cmd.stdin(Stdio::null());
     let out = cmd.output().map_err(|e| format!("cannot run `{} --list`: {e}", spec.name))?;
@@ -357,14 +365,18 @@ fn list_tests(
 #[derive(Debug)]
 pub struct Selection {
     /// The binaries to run: whole ones unchanged, a split binary's part
-    /// with `--exact <names>` in front of its arguments.
+    /// with `--exact <names>` after its arguments.
     pub specs: Vec<BinarySpec>,
     /// Lines for the step's log: which items the slice holds.
     pub notes: Vec<String>,
+    /// Every item of the step, sorted.
+    pub items: Vec<Item>,
+    /// The partition: slice `k` is `slices[k - 1]`.
+    pub slices: Vec<Vec<Item>>,
 }
 
-/// Selects slice `shard` of `specs` (the step's binaries after the
-/// `cargo metadata` cross-check), listing each split binary's tests
+/// Selects slice `shard` of `specs` (the specs of the step's records,
+/// after the `NOT_IN_GATE` drop), listing each split binary's tests
 /// through `list` (in tests a fake).
 pub fn select_with(
     specs: Vec<BinarySpec>,
@@ -381,7 +393,8 @@ pub fn select_with(
         }
     }
     let all = items(&keys, table, &tests_of);
-    let slice = partition(&all, table, step, shard.n).swap_remove(shard.k - 1);
+    let slices = partition(&all, table, step, shard.n);
+    let slice = slices[shard.k - 1].clone();
     // Expected seconds per binary of the slice (a part: its tests'), so the
     // slice starts its heaviest first, as the step does from recorded times.
     let mut cost: BTreeMap<&str, f64> = BTreeMap::new();
@@ -423,10 +436,9 @@ pub fn select_with(
                 spec.timing_key,
                 names.len()
             ));
-            let mut args: Vec<OsString> = vec!["--exact".into()];
-            args.extend(names.iter().map(OsString::from));
-            args.append(&mut spec.args);
-            spec.args = args;
+            // Appended: the record's argv begins with the runner's words.
+            spec.args.push("--exact".into());
+            spec.args.extend(names.iter().map(OsString::from));
             spec.expected_tests = Some(names.len());
             spec.display_path = format!("{} [shard {shard}]", spec.display_path);
             spec.timing_key = format!("{}#{shard}", spec.timing_key);
@@ -434,17 +446,21 @@ pub fn select_with(
         }
     }
     selected.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.timing_key.cmp(&b.1.timing_key)));
-    Ok(Selection { specs: selected.into_iter().map(|(_, s)| s).collect(), notes })
+    Ok(Selection {
+        specs: selected.into_iter().map(|(_, s)| s).collect(),
+        notes,
+        items: all,
+        slices,
+    })
 }
 
-/// [`select_with`], listing split binaries by running them.
+/// [`select_with`], listing a split binary by running its record with
+/// `--list`.
 pub fn select(
     specs: Vec<BinarySpec>,
     shard: Shard,
     step: &str,
     table: &CostTable,
-    runner: Option<&[OsString]>,
-    base_env: &[(OsString, OsString)],
 ) -> Result<Selection, String> {
-    select_with(specs, shard, step, table, &|s| list_tests(s, runner, base_env))
+    select_with(specs, shard, step, table, &list_tests)
 }

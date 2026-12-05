@@ -27,7 +27,8 @@ tests are specified in `spec/pitfalls.md` §1.
    locally and in any CI system; CI configuration only chooses slices.
 2. **Lints run first** and need no build of anything but `xtask`.
 3. **Nothing is skipped silently.** `cargo xtask ci` sets `SLIP_REQUIRE_ALL=1`
-   on every `test`, `kiln`, and doc-test (`cargo test --doc`) run, and checks
+   in the environment of every `test` and `kiln` cargo invocation (reaching
+   every test binary and doc test), and checks
    host toolchain and tool prerequisites in `preflight` before running tests.
    Gate prerequisites — the tools and headers `preflight` checks, plus
    build-order requirements such as the `slip` binary in `verify_cli_part2` —
@@ -70,7 +71,7 @@ Steps, in order. A failing step stops the gate unless `--keep-going`.
 | `lint` | §3 | yes |
 | `fmt` | `cargo fmt --all --check` | yes |
 | `clippy` | `cargo clippy --all-targets --message-format=json-render-diagnostics -- -D warnings` over the selected crates | yes |
-| `test` | `cargo test` over the selected crates | yes |
+| `test` | `cargo test --no-fail-fast -- --show-output` over the selected crates | yes |
 | `kiln` | the same clippy and test over the crates that link Kiln | no |
 | `transform` | transform tests (§6) | no |
 | `clang-lint` | this `xtask` executable itself, `transform --clang-lint` over `migrate` fixtures (§6.4), started directly, not through cargo | no |
@@ -230,9 +231,12 @@ runs, whatever the caller exports and whatever value it has.
 | can only add a failure | `SLIP_CI_REQUIRE_NO_SKIPS`, `SLIP_TEST_VOLUME` |
 | work directories | `SLIP_TEST_ROOT` |
 
-The gate itself sets `SLIP_REQUIRE_ALL=1` for the test binaries and the
-doc tests (the `transform` and `clang-lint` steps run without it), the
-`CARGO_*` and `OUT_DIR` values cargo would give each test binary, and
+The gate itself sets `SLIP_REQUIRE_ALL=1` in the environment of every cargo
+command of the `test` and `kiln` steps (the `transform` and `clang-lint` steps
+run without it), runs postponed test binaries verbatim with cargo's exact
+`(argv, cwd, restored env)` captured via `xtask ci-run-test` (which removes
+`SLIP_CI_TEST_PLAN` and restores every rewritten `CARGO_TARGET_*_RUNNER`
+variable byte for byte before recording or `exec`ing), and sets
 `CARGO_MANIFEST_DIR` for the `xtask` it starts. So the tool overrides
 (`SLIP_CLANG`, `SLIP_CLANGXX`, `SLIP_BIN`, `KILN_RESOURCE_DIR`,
 `CCC_OVERRIDE_OPTIONS`), the compile-time defaults (`KILN_DEFAULT_GCC`,
@@ -279,31 +283,30 @@ canary of §6.4 fails an oracle that cannot reject. (5) The clang oracle is
 `clang++-19` while Kiln parses at its default `-fclang-compat` level
 (recorded on `host:` as `kiln.clang_compat=22`), so `__clang_major__`
 and clang-22 compatibility predefines/extensions differ between Slip and
-the oracle; a later package decides whether to align them. (6) Unless
-the target triple's `CARGO_TARGET_<TRIPLE>_RUNNER` is set, the `test`
-step's runner is resolved from cargo's configuration files by xtask
-itself, not asked of cargo, and can differ from the one cargo uses: a
-home `[target.<triple>]` runner against the repository's
-`[target.'cfg(all())']` one (cargo takes the first, the gate the
-second), a `cfg(target_pointer_width = …)` runner (the gate runs none),
-a relative runner path in a parent directory's configuration (cargo
-resolves it against that directory, the gate against the repository), a
-`cfg` predicate the gate does not evaluate (`debug_assertions`,
-`target_feature`: the gate runs none). The step's header names the
-gate's runner, and the binaries are still the ones cargo built
-(`docs/wp/WP-258.md`; pinned by
-`wp256_residue_test_runner_diverges_from_cargo`). (7) The gate does not
-guess which build-script run a test belongs to: when cargo runs the
-build script of a package whose tests the step runs more than once
-(resolver 2: the package is also a build dependency with other features;
-an explicit `build.target`: once for host and once for the target),
-cargo's messages do not say which run its tests belong to, and their
-order varies from run to run. The `test` step then fails with
-``error: package `<id>` ran its build script <n> times; cargo's messages
-do not say which run its tests belong to`` before any test runs; a
-dependency whose tests are not run may have several (pinned by
-`wp256_real_cargo_two_build_script_runs_fail_the_test_step` and
-`wp256_two_build_script_runs_of_a_tested_package_are_refused`).
+the oracle; a later package decides whether to align them. (6) The `test` and `kiln` steps run
+`SLIP_REQUIRE_ALL=1 cargo test --no-fail-fast [-p <crate>]… -- --show-output`
+and hold no model of cargo (no selection flags, no config files, no triple,
+no runner split, no environment construction); the only decisions remaining in
+the step are the postponement residue (`docs/design/notes/258r-test-step-from-cargo.md` §8
+with `docs/design/notes/258r2-test-step-accounting.md` §8 applied):
+
+| # | Decision | Why it is safe |
+|---|---|---|
+| R1 | The command line: `--no-fail-fast`, `-- --show-output`, the `kiln` step's `-p` list. No selection flag. | It is the definition of the step; the differential compares against the same line. `--no-fail-fast` does not change the exit status. |
+| R2 | `SLIP_REQUIRE_ALL=1` in cargo's environment (so rustc and build scripts see it too). | Same in A0, B, the plain run and the reference; no Slip build reads it. |
+| R3′ | A record is run later, by the gate, in parallel, longest first, after the doc tests, as a child of the gate. Every test process reads `/dev/null`. | Argv, cwd and environment are cargo's (the program name is passed verbatim to the OS after `chdir`, never pre-resolved). stdin is the same in both modes and in the reference. |
+| R4′ | A test binary is recognised by byte equality with a member of `E`, in the gate. | A miss runs in place, and then `R ≠ E` sends the step to plain mode. |
+| R5 | The gate executable path `P` must be in the safe byte set (ASCII alphanumeric or `/ . _ - +`). | Otherwise plain mode. |
+| R6′ | A relative runner program voids the attempt. | The gate never resolves it; cargo does, in the plain run. |
+| R7 | `NOT_IN_GATE` records are not run (deferred mode only; in plain mode cargo runs them). | Deliberate and printed. The one place the gate can say `ok` where `cargo test` fails; the covering target runs in the same step. |
+| R8′ | Add-only failures: `E` empty; two members with one key; a protocol violation; a ledger error; a lost capture; `--require-no-skips`; any void attempt or plain mode under `--shard N>1`; an in-place wrapper that cannot reach the gate (its plan names no listening gate). | They can only turn `ok` into `FAILED`. Each has a named test. |
+| R9 | Variables named `CARGO_TARGET_*_RUNNER` are rewritten whether or not cargo reads them, and restored before anything runs. | A variable cargo ignores is restored unseen. A runner cargo takes from elsewhere is used by cargo directly, and then `R ≠ E`. |
+| R10 | The sentinel key holds a per-run nonce (`cfg(not(slip_ci_<nonce>))`). | A file cannot hold the same key; any other matching `cfg` runner makes cargo refuse B, and the gate goes plain. |
+| R11 | The session defends against evidence that is lost, deleted, swept or truncated, not against workspace code or same-uid processes that target the gate. | A hostile build script can hold the plan, start an impostor listener, forge one record per binary with the real token, and redirect cargo's own requests through `cargo:rustc-env` (WP-258 re-check f N1, `review-probes/258f` `zz_review258f_impostor_plus_forge`): the gate then says `ok` where `cargo test` fails. Such code can already subvert the reference `cargo test`; forging without diverting cargo's requests makes a duplicate and FAILS. |
+| R11 | Phase B rebuilds nothing (same command and environment as A0 but for runner settings, which are not in cargo's fingerprints). | If it did rebuild, the new binary is not in `E` and runs in place. |
+| R12 | `R ≠ E` discards the attempt and runs plain. | The plain run is the reference command. It costs a second run only for a runner cargo takes from a config file. |
+| R13 | Under `--shard`, a `[split]` binary runs as parts, each the record's argv plus `--exact <names>`; the names come from the record's argv plus `--list`. | A model of libtest, not of cargo, used only for binaries the table names. The list must parse, each part must count its names, and `check` proves the union. The local unsharded gate never splits. |
+| R14 | The slices' accounting files are compared by a script outside the gate. | It can only fail `check`. |
 
 **Gate-host prerequisite and toolchain preflight limits (Design 257r §7).**
 The gate host must have the `llvm-19` package installed (`opt`, `llc`,
@@ -347,16 +350,138 @@ A cargo that cannot be started fails the step with
 
 Each step prints `==> <name>` when it starts and `<name>: ok (<seconds>s)`
 (seconds with one decimal, `fmt: ok (8.4s)`) or `<name>: FAILED` when it
-ends. The `test` and `kiln` steps build with
-`cargo test --no-run --message-format=json-render-diagnostics`, cross-check
-discovered executables against `cargo metadata --no-deps --format-version 1`
-(skipping `test: true` targets whose `required-features` are not enabled and
-printing a note naming them), verify the effective profiles reported
-in every `compiler-artifact` message (see Build settings), and run the binaries
-concurrently with
-`--show-output` and `SLIP_REQUIRE_ALL=1` (§1 principle 3, stripping verbose
-passing-test output while surfacing every skip line into the gate log), and
-run doc tests via `cargo test --doc` with `SLIP_REQUIRE_ALL=1`. The `transform` and `clang-lint` steps run without `SLIP_REQUIRE_ALL` (their
+ends. For the `test` and `kiln` steps
+(`docs/design/notes/258r-test-step-from-cargo.md` §4 as replaced by
+`docs/design/notes/258r2-test-step-accounting.md` §4), let `SEL` be the
+step's `-p` arguments (none for `test`), `ENV` be the gate environment plus
+`SLIP_REQUIRE_ALL=1`, and `P` be the gate's own executable path. Every
+process the step starts reads `/dev/null` on stdin: A0, B, the plain run,
+each replayed record and each `--list`; the gate's own stdin never reaches
+a test.
+- **A0, build and list.** Run `cargo test --no-run --message-format=json-render-diagnostics SEL`
+  in `ENV` with nothing overridden. Failure fails the step. `E` is the set of
+  `executable` paths of `compiler-artifact` messages with `profile.test == true`;
+  an empty `E` fails the step (`cargo test --no-run reported 0 test
+  executables`), and so do two members with one timing key
+  (`<package>::<kind>::<target>`). `cargo metadata --no-deps --format-version 1`
+  is read only for `target_directory` and package-id-to-name lookup (timing
+  keys, `NOT_IN_GATE` and which crates are the workspace's). A0 verifies the
+  effective profiles reported in every `compiler-artifact` message (see Build
+  settings); a violation fails the step.
+- **Session.** Deferred mode requires: (1) `P` is non-empty UTF-8 whose every
+  byte is ASCII alphanumeric or one of `/ . _ - +`; (2) a listening Unix
+  socket at the new abstract address `slip-ci-s-<16 hex>` (Linux's abstract
+  namespace: no file, so its length depends on no path and no test that
+  removes files can take it away; a bind that fails, or a host without
+  abstract addresses, is a reason); (3) a token of 32 hex digits, new per
+  step run. Any process in the network namespace can connect: a request
+  without the token is a violation, never a record. Otherwise the step runs in **plain mode**, printing
+  `<step>: note: running through cargo, serially (<reason>)`. The session
+  state lives in the gate's memory only: the records (a map from a member of
+  `E` to its record), `in_place` (a count), `void` (a reason or none) and
+  `violations`. One thread serves connections one at a time, each with a 30 s
+  read timeout and a 64 MiB limit. Nothing of the session is a file: no
+  socket, no plan, no records directory, no `fallback` file.
+- **B, run.** `cargo test --no-fail-fast SEL OVERRIDES -- --show-output` in
+  `ENV + OVERRIDE_ENV`, where every non-empty UTF-8 `CARGO_TARGET_*_RUNNER`
+  variable in `ENV` gets `<P> ci-run-test ` in front, `SLIP_CI_TEST_PLAN` is
+  `<abstract name>:<token>`, and `OVERRIDES` is `--config
+  "target.'cfg(not(slip_ci_<nonce>))'.runner=['<P>','ci-run-test']"`
+  (`<nonce>` 16 random hex digits per step run). The gate keeps the original
+  value of every variable it rewrote (the restore list) in memory. Cargo's
+  output streams to the gate log and every line goes through the skip-line
+  parser. `B_ok` is `status.success()`. When cargo has exited the gate closes
+  the listener (which frees the name) and takes the session state; an
+  accept thread that ended with an error or a panic is a violation. There is
+  no dry run: a `cfg` runner in a config file makes cargo refuse B at once.
+- **The wrapper**, `xtask ci-run-test <arg>…`, decides nothing and reads no
+  file. It splits `SLIP_CI_TEST_PLAN` at its last `:` into the socket's
+  abstract name and token (missing or malformed: exit 2), connects to that
+  abstract address and sends one request (magic
+  `SLIPRUN2\0`, the token, then cargo's argv, the current directory and the
+  whole environment in `SLIPCAP1`'s length-prefixed encoding; any error: exit
+  2) and reads the reply to end of file: exactly `P` exits 0; `F` exits 3;
+  `R` and a well-formed restore list removes `SLIP_CI_TEST_PLAN`, sets each
+  listed variable back and `exec`s `<arg 1>` with `<arg 2…>` (a failed `exec`
+  exits 127); anything else, an empty reply or a timeout exits 2. It cannot
+  exit 0 without the gate's `P`.
+- **The gate's answer** to one request, first match wins:
+
+  | # | Condition | Reply | State |
+  |---|---|---|---|
+  | 1 | request malformed, truncated, over the limit or timed out | none (close) | violation |
+  | 2 | token differs | `F` | violation |
+  | 3 | `<arg 1>` contains `/` and does not start with `/` | `F` | `void = "relative runner path"` |
+  | 4 | exactly one `<arg>` is byte-equal to a member of `E`, and that member has a record | `F` | violation (duplicate) |
+  | 5 | exactly one `<arg>` is byte-equal to a member of `E` | `P` | the record (environment restored, `SLIP_CI_TEST_PLAN` removed) is stored, then the reply is sent |
+  | 6 | otherwise (no member of `E`, or more than one) | `R` + the restore list | `in_place += 1` |
+
+  Doc tests take row 6: they run in place under cargo, and `B_ok` carries
+  their status.
+- **After B**, in this order (`next_after_b`): violations fail the step
+  (`error: test accounting: <first violation>`), with no rerun; a `void`
+  reason, or record keys that are not exactly `E`, make the attempt void
+  (under `--shard K/N` with `N > 1` the step fails, `cannot slice:
+  <reason>`; otherwise it prints the note above and runs plain, and the
+  reason is `relative runner path` or `no record of <n − r> of <n> test
+  binaries: cargo ran them itself or their wrapper did not reach the gate`,
+  the two causes the gate cannot tell apart); otherwise (`R = E`) the gate
+  replays.
+- **Plain.** `cargo test --no-fail-fast SEL -- --show-output` in `ENV`. The
+  verdict is its `status.success()` and the add-only checks
+  (`--require-no-skips`). Nothing of a void attempt is used: not `B_ok`, not
+  a record, not a skip line.
+- **Replay.** For each member of `E`, in `E`'s order, the gate holds one
+  record. It drops the `NOT_IN_GATE` ones with the note above, under
+  `--shard` selects the slice's items (§2.1), orders the rest longest first
+  using `<target>/slip-ci-times.json`, prints the deferred header (`runner=`
+  from the words before the `E` element in the records: `none`, exact joined
+  words, or `mixed`) and runs every record verbatim (`argv[0]`, `argv[1..]`,
+  cwd, restored environment only, `/dev/null` on stdin, with `argv[0]`
+  passed unchanged to the OS so `PATH` lookup happens in the record's
+  working directory and preserves `argv[0]`, stripping verbose passing-test
+  `--show-output` blocks while surfacing every skip line). The gate keeps
+  each binary's two capture files open and reads them back through its own
+  handles; a read error fails that binary.
+- **Ledger and verdict.** The ledger is total over `E` and matches results by
+  the member of `E` (its index), never by a display name. Each member is
+  exactly one of `Passed` (selected, ran, passed), `Failed(<reason>)`
+  (selected, ran or could not be started), `NotInGate` (dropped by name) or
+  `OtherSlice(<k>)` (under `--shard`); a selected member with no result or
+  with two, or a result for no selected member, fails the step. A process
+  passed if and only if `ExitStatus::success()` is true (it exited with
+  status 0): a signal death, a non-zero status, a spawn error and a wait
+  error are failures, and that one predicate is the only reader the verdict
+  has (the failure reasons are display). The step passes iff `B_ok`, every
+  outcome is `Passed`, `NotInGate` or `OtherSlice`, and the add-only checks
+  pass. Before its result line the step prints `<step>: accounted <n>/<n>
+  (run <a>, not in gate <b>[, other slices <c>])`. Deferred mode prints
+  `<step>: ok (<s>s; <n> binaries, longest <name> <s>s)`; plain mode prints
+  `<step>: ok (<s>s; cargo test)`.
+
+How each lost or extra piece of evidence ends (Design 258r2 §5):
+
+| Event | What happens | Result |
+|---|---|---|
+| Missing record (a wrapper never reached the gate, or cargo used its own runner for that binary) | `R ≠ E` | void, plain run; under `--shard`, FAILED |
+| No record at all (config-file triple runner; cargo refused the sentinel; every wrapper's plan names no listening gate, e.g. a forced `[env]` `SLIP_CI_TEST_PLAN`) | `R ≠ E` | the same |
+| Extra record (an argv naming no member of `E`) | cannot be stored: row 6 runs it in place | cargo's status, in `B_ok` |
+| Duplicate record | row 4 | FAILED |
+| Truncated or malformed request | row 1; the wrapper also exits 2, so cargo fails | FAILED |
+| Scratch swept | the socket is abstract, so wrappers still reach the gate; the records are in memory | replay; the verdict is cargo's |
+| Capture files swept during the replay | the gate reads through handles it kept open | the output is still read; a read error is `Failed` |
+| Wrapper killed before the answer | cargo sees a failed runner, `B_ok` is false; no record | void, plain run |
+| Wrapper killed after the answer | the record is held, `B_ok` is false | replay, then FAILED |
+| Cargo killed during B | `B_ok` is false | FAILED after the replay, or void and plain |
+| The gate's accept thread dies | violation | FAILED |
+| A replayed binary has no result, or two | ledger error | FAILED |
+| Forged request with the right token for a member of `E` | cargo's own request for it is then a duplicate (row 4), or came first | FAILED |
+
+Not defended: a process of the same user that reads the token from the
+gate's environment and speaks the protocol can add violations (a failure)
+but cannot remove a record or make one pass; a process that can write the
+gate's memory, or replace the test executables between A0 and the replay.
+The `transform` and `clang-lint` steps run without `SLIP_REQUIRE_ALL` (their
 `require:` checks are host properties such as `case-insensitive`, while
 `clang++-19` is already enforced by `preflight` and by `transform`/`clang-lint`
 themselves), and any emitted `SKIP …` lines still feed into the gate's skip
@@ -389,11 +514,12 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
 - **Build settings.** Before starting any step, the gate checks the initiating
   `xtask` executable's debug assertions and uses a runtime overflow witness
   under panic unwinding. Missing checks fail with `ci: FAILED (xtask-profile)`.
-  If the gate will run transform tests or `clang-lint`, it copies the checked
-  executable into its registered scratch directory before the Cargo
-  environment probe. Cargo can replace the public target path during
-  that probe. Both steps re-enter the preserved executable. Failure
-  to preserve it fails the gate with `ci: FAILED (xtask-reentry)`.
+  Before the Cargo environment probe, the gate preserves the checked
+  executable for transform tests, `clang-lint`, and the `test` and `kiln`
+  steps' Cargo wrapper. Cargo can replace the public target path during
+  the probe and subsequent builds. Re-entry uses the registered scratch
+  copy under the test root or Cargo's target directory. Failure to
+  preserve it fails the gate with `ci: FAILED (xtask-reentry)`.
   The gate sets `CARGO_PROFILE_DEV_DEBUG=0` and
   `CARGO_INCREMENTAL=0` in its environment unless the caller sets them (a
   caller's value passes through): no debug info, which made tests that
@@ -451,8 +577,9 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   remain subject to the existing preflight checks.
 - On `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT`, all live child process groups
   are killed and reaped, all held jobserver tokens are returned, and active
-  scratch directories are removed; stale `xtask-ci-out-<dead pid>-*`
-  directories are swept at step start.
+  scratch directories and the session directory are removed; stale
+  `xtask-ci-out-<dead pid>-*` directories are swept at step start (the
+  sweeper can make a binary fail, never a missing record pass).
 The gate's exit status is 0 only if every step that ran passed, else
 1; the last line is `ci: ok` or `ci: FAILED (<steps>)`, the failed steps
 joined by `, ` in gate order.
@@ -479,11 +606,15 @@ entry after a fix with a permanent regression test has merged.
 run slice `K` of `N`; the other steps named with it run whole. A slice is
 a selection, never a filter (`xtask/src/ci_shard.rs`):
 
-- The step builds and cross-checks every test target as above, so every
-  slice checks the whole step's build against `cargo metadata`. Then each
-  binary is one *item*, except a binary named in the cost table's
-  `[split]`: the step runs it with `--list` (through the runner, in the
-  binary's environment and directory) and each test it names is an item.
+- Selection is among the session's records, never among cargo's targets:
+  `--shard` never reaches a cargo command line. Every slice runs the same
+  A0 and B (the whole step, doc tests included) and must reach `R = E` by
+  itself; a slice in plain mode or with a void attempt fails (`cannot
+  slice: <reason>`). The items are the members of `E` after the
+  `NOT_IN_GATE` drop, one per binary, except a binary named in the cost
+  table's `[split]`: the step runs its record's argv with `--list` appended
+  (in the record's directory and environment, stdin `/dev/null`) and each
+  test it names is an item.
   The list must be libtest's (`<name>: test` lines and a `<n> tests, <m>
   benchmarks` line whose count matches, no name twice), or the step fails.
   A split binary that lists no test is one item, whole.
@@ -496,12 +627,13 @@ a selection, never a filter (`xtask/src/ci_shard.rs`):
   `[fixed]` seconds. Every item is in exactly one slice, and the partition depends
   only on the item list and the table, never on the host or
   `slip-ci-times.json`, so the `N` slices of one run agree.
-- Slice `K` runs its whole binaries unchanged and, per split binary with
-  tests in it, one process with `--exact` and those names before its
-  other arguments; no `--skip` and no substring filter is passed. The
+- Slice `K` replays its whole binaries' records unchanged and, per split
+  binary with tests in it, one process: the record's argv followed by
+  `--exact` and those names (appended: the argv begins with the user's
+  runner words); no `--skip` and no substring filter is passed. The
   step's header is preceded by `<step>: shard K/N: <a> of <b> binaries
   whole, parts of <c> split (bench/ci-shards.toml)` and a line per split
-  part. The expected set of the after-run check is the slice's binaries.
+  part. The ledger marks every item of another slice `OtherSlice(k)`.
   The slice starts them heaviest first by the table (a part weighs its
   tests; ties by key) instead of by `slip-ci-times.json`, so a fresh
   runner without recorded times does not start a long binary last.
@@ -509,9 +641,19 @@ a selection, never a filter (`xtask/src/ci_shard.rs`):
   and measured counts of its libtest `test result:` lines must add up to
   the number of `--exact` names, or the part fails with `ran <n> tests,
   but was given <m> names (--exact)` (or `printed no test summary, …`).
-- The `kiln` step's clippy and the step's doc tests run in slice 1 only.
+- The step's doc tests run in every slice, inside B (no cargo flag means
+  "everything but doc tests"), and each slice's own `B_ok` covers them. The
+  `kiln` step's clippy, a separate cargo command, runs in slice 1 only.
 - A slice that holds no binary prints `<step>: note: this slice holds no
-  binary` and passes.
+  binary` and passes, once `R = E` held.
+- With `--accounting <dir>` the `test` and `kiln` steps write
+  `<dir>/<step>.<K>-of-<N>.json` (`1-of-1` unsharded): `schema` 1, `step`,
+  `shard` (`k`, `n`), `mode` (`deferred` or `plain`), `b_ok`, `ok`, `items`
+  (the step's complete sorted item list as this slice computed it, a split
+  binary's tests as `<key>::<test>`; none in plain mode), `ran` (this
+  slice's items, each with `ok`), `not_in_gate` and `once` (`["clippy"]`
+  in the `kiln` step's slice 1). Any other step, or no step that writes
+  one, is not an error.
 - `--shard 1/1` is the whole step. `--shard` given twice, with a malformed
   value, or without the `test` or `kiln` step selected is a usage error.
 
@@ -526,8 +668,9 @@ their binary's seconds leave, at least 0.1 s each). Comments start with
 step. Only the balance depends on the numbers.
 
 `cargo xtask ci --list-binaries test|kiln` prints the step's binaries,
-keyed as above and sorted, from `cargo metadata` without `NOT_IN_GATE`:
-what `--shard` partitions. Any other argument is a usage error.
+keyed as above and sorted, from A0's `E` (`cargo test --no-run`; `cargo
+metadata` only for package names) without `NOT_IN_GATE`: what `--shard`
+partitions, before `[split]`. Any other argument is a usage error.
 
 **Host independence.** The gate assumes nothing of the development host:
 without `MAKEFLAGS` it runs no jobserver (the FIFO of §5 is that host's);
@@ -582,10 +725,37 @@ seconds for each `--step` it was given. The steps of all records together
 must match `GATE_STEPS`, which `ci_github` keeps equal to `STEPS`. A step
 run with `--shard K/N` must appear once per slice 1..N with a common N.
 `check` rejects a whole run of a step that also ran in shards. Every other step but `preflight` runs in exactly one record.
+`check` then proves the slices' union (Design 258r2 §6, WP-275 contract
+change 7): it checks out the repository (no submodules,
+`persist-credentials: false`) and runs `python3 -I
+.github/scripts/check-accounting.py --step test --step kiln <dir>` on the
+downloaded artifacts, whose accounting files `gate-slice.sh` writes with
+`--accounting .build/ci-out/accounting`. It fails unless, for each named
+step: (1) at least one file exists, and every file has `ok: true` and
+`mode: "deferred"`; (2) every `k` and `n` is an integer (not a
+boolean or a float), all files agree on `n`, and their `k` values are
+exactly `1..n`, each once, compared as integers; (3) all files hold the same `items` and the
+same `not_in_gate`; (4) every item is in exactly one file's `ran`, with
+`ok: true`, and no `ran` entry is outside `items`; (5) every name in any
+`once` appears in exactly one file. The script compares sets and holds no
+model of the gate; it catches two slices that disagree about the item
+list, which the partition's own tests cannot see.
+Then, on the same files and the cost table (`bench` is in the sparse
+checkout), `python3 -I .github/scripts/check-step-lists.py
+bench/ci-shards.toml <dir>` checks the real lists, a binary being an
+item's first three `::` parts: the `kiln` step has more than 10
+binaries, one of them `slip_kiln::…`, and the `test` step more than 10,
+one of them `xtask::test::ci_github`; each step's items are sorted and
+unique; no binary is in both steps; no item belongs to a binary in its
+step's `not_in_gate`; and every `[split]` name is a binary of one of the
+steps. These were `ci_github`'s real-workspace tests, moved here so the
+`test` job neither builds the Kiln crates' tests (WP-258 fix round 4, cost
+ruling (a)) nor lists its own step a second time (fix round 5); the exact
+cover of the slices stays in `ci_github`, on synthetic lists.
 The `host` object is diagnostic and can differ between records. A job
 whose gate never ran writes no record, and the absence of a record is
-never a pass. The record format stays small; Design 258r2's test-step
-accounting extends it.
+never a pass. The record format stays small; the test-step accounting is
+a file of its own.
 
 After the verdict steps, `check` reads Actions timing through the
 workflow token's read-only API access on successful and failed runs
@@ -1579,9 +1749,15 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     copies the final `OVLY` and its changed blobs into that store, and runs
     `slip verify --declared <decl> --overlay <id> --report <file>`. It
     passes the exact edited observer IDs via the harness-only
-    `--harness-selection <file>` (one hex ID per line). Acceptance requires
-    the matching report selection and count, a positive state, and no
-    applicable per-observer or run-wide failure. `--verify-timeout <seconds>`
+    `--harness-selection <file>` (one hex ID per line). A parsed report must
+    be an object with tag `slip.verify.v1`. Its plan, round, overlay and
+    declared container id must match the judge invocation, its
+    `observers.plan` must equal the stored plan's observer count, and its
+    `run` path bytes must match the path decoded from the child's run line.
+    A non-object or a missing or mismatched identity field fails the run.
+    Acceptance requires the matching report selection and count, a
+    positive state, and no applicable per-observer or run-wide failure.
+    `--verify-timeout <seconds>`
     sets the deadline for each of `slip parse` and `slip verify`, with a
     default of 900 seconds (15 minutes). Parse finishes at status 0 or 1
     (`spec/exec.md` §8.5). Status 1 completes the parse with an exclusion
@@ -1591,12 +1767,28 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     Each judged child must print exactly one `run <path>` line identifying
     a readable, valid worker run record. The path uses the line escaping
     rule of `spec/verify.md` §7.1. The map record must name the plan from
-    parse's single `plan <id>` line and round 0. The verify record must
-    name the plan and round passed to verify (round 1). A missing or
-    repeated line, an unreadable or invalid record, or a mismatch in
-    plan, round or phase fails the run before counting the record's RSS.
-    A readable report that does not establish a consistent verdict gives
-    `indeterminate:verify_report`.
+    parse's single `plan <id>` line and round 0. Its jobs must cover
+    exactly the observers selected from that plan by the parse invocation
+    (respecting `--only`), including unsuccessful attempts and allowing
+    retries. The verify record must name the plan and round
+    passed to verify (round 1). Its jobs must cover exactly the edited
+    observers sent to that invocation, under the same attempt rules.
+    Each path must resolve beneath
+    `<verify-store>/runs/<plan>/`, and the record's start time must be at
+    least the wall-clock sample taken immediately before the child was
+    spawned. A missing or repeated line, an unreadable or invalid record,
+    or a mismatch in provenance, plan, round, phase or job coverage fails
+    the run before counting the record's RSS. Syntactically malformed JSON
+    or an identity-matched report that does not establish a consistent
+    verdict gives `indeterminate:verify_report`.
+  - **Limit `verify-report-detail`.** The harness checks report identity
+    and the consistency of the report's own verdict evidence. It trusts
+    `slip verify` to report each observer's acceptance accurately. The
+    harness does not cross-check acceptance against the run record's job
+    ends. A `Crashed` attempt with no shard and an accepting report still
+    counts as verified if the other checks pass. The derived rules id, image
+    mappings, presentation limits, finding details and unused diagnostic
+    counters also remain the producer's responsibility.
 - **Mutually exclusive outcomes.** Every selected TU receives **exactly one**
   of seven outcomes (their sum equals the selected TU count):
   - `verified`: `clang` and `verify` accept, and this unit's final map
@@ -2224,10 +2416,12 @@ cargo xtask invariants b <corpus> [--slip <path>] [--only <substring>]… [--lim
 
 - The corpus must be configured (§8.3); otherwise the command fails with
   one line saying to run `cargo xtask corpus configure <corpus>`.
-- `--slip` is the `slip` executable. Without it: `$CARGO_TARGET_DIR`, or
-  `target` in the repository, then `release/slip`; if that file does not
-  exist the command fails saying to run `cargo build --release -p
-  slip_cli`. xtask does not build it.
+- `--slip` is the `slip` executable. Without it, xtask runs
+  `cargo build --release --package slip_cli --bin slip --message-format=json-render-diagnostics`
+  (passing `$CARGO_TARGET_DIR` when set and non-empty, else unsetting it so
+  cargo's own configuration decides the target directory) and uses the
+  canonicalized `executable` path reported by cargo's `compiler-artifact` JSON
+  message (`docs/wp/WP-258.md`).
 - `--only`, `--limit` and `-j` are passed to `slip` unchanged. A run over
   a selection says so in its last line (`… (selection)`), and is not the
   invariant on the corpus.
@@ -2950,7 +3144,8 @@ such tests prints which kind each root is, and fails in the same case.
   with fake `cargo`; §2.1 slices end to end.
 - `xtask/tests/ci_github.rs` — §2.1: `--shard` parsing, the cost table, the
   partition (every item in exactly one slice, a binary or test added later
-  too, on synthetic lists and on the real workspace's `--list-binaries`),
+  too, on synthetic lists and the checked-in table), the `check` scripts on
+  fixture artifacts,
   the selection's `--exact` parts, libtest's list format, and the shape of
   `.github/workflows/ci.yml`.
 - `xtask/tests/wp.rs` — §4.
