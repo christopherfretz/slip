@@ -1567,12 +1567,15 @@ template<class T> int dep_use(T t) { return t.z() + a(t); }
 /// (`udir_path`, entry first), not only the innermost link. `f()` in `u()` is found through
 /// `using namespace legacy::c;` -> `c`'s `using namespace b;` -> `b`'s `using namespace a;`,
 /// so all three directives reach `f`. A second fixture uses only a namespace name (`deep::g`)
-/// found through the same chain: a namespace referent with a path is credited as unkeyed
-/// reach on every link (it was skipped before WP-245).
+/// found through the same chain: since WP-305 (U1) the qualifier `deep` is reached by what
+/// the name it qualifies reaches, `g`, on every link (WP-245 credited it as unkeyed reach;
+/// it was skipped before WP-245). A third: the chain finds `deep` in a using-directive's
+/// own target (`using namespace deep::in;`), whose reach (`h`) is then every link's
+/// (WP-305: a qualifier of a directive's target is credited like the target itself).
 #[test]
 fn survey_directives_reach_chain_of_three() {
     let chain = r"namespace legacy {
-  namespace a { int f(); namespace deep { int g(); } }
+  namespace a { int f(); namespace deep { int g(); namespace in { int h(); } } }
   namespace b { using namespace a; }
   namespace c { using namespace b; }
 }
@@ -1600,11 +1603,28 @@ fn survey_directives_reach_chain_of_three() {
     );
     let dirs = fx.directives(0, "a.cpp");
     assert_eq!(dirs.entries.len(), 3, "three directives: {dirs:#?}");
+    let key_g = key_of_entity(&fx, 0, "a.cpp", "legacy::a::deep::g()");
     for (i, d) in dirs.entries.iter().enumerate() {
         assert!(
-            d.reached_unkeyed,
-            "directive {i} reaches the namespace name `deep` through the path: {d:?}"
+            d.reached.contains(&key_g) && !d.reached_unkeyed,
+            "directive {i} reaches `g` through the qualifier `deep`: {d:?}"
         );
+    }
+
+    let files_t = format!(
+        "{chain}using namespace legacy::c;\nusing namespace deep::in;\nint v() {{ return h(); }}\n"
+    );
+    let fx = SurveyFixture::build(
+        "wp305-chain3-target",
+        &[("a.cpp", files_t.as_str())],
+        &[("a.cpp", &[])],
+        false,
+    );
+    let dirs = fx.directives(0, "a.cpp");
+    assert_eq!(dirs.entries.len(), 4, "four directives: {dirs:#?}");
+    let key_h = key_of_entity(&fx, 0, "a.cpp", "legacy::a::deep::in::h()");
+    for (i, d) in dirs.entries.iter().enumerate() {
+        assert!(d.reached.contains(&key_h), "directive {i} reaches `h`: {d:?}");
     }
 }
 

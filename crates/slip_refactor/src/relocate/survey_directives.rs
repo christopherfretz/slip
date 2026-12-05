@@ -248,6 +248,27 @@ pub(super) fn collect(
         // its innermost link; a path Kiln could not verify is noted (fails closed below).
         let path = r.udir_path.directives(ast);
         let has_path = !path.is_empty() || r.udir_path.is_fail_closed();
+        if is_namespace_like(ast, r.referent) && !is_qualifier.contains(&r.id) {
+            // WP-305 (U1): the directives that found this name or any of its qualifiers
+            // (`deep` in `using namespace deep::in;`); a qualifier row itself is
+            // credited by the name it qualifies (`credit_qualifier_paths`).
+            let mut links = path.to_vec();
+            credit_qualifier_paths(ast, r.id, &mut |udir| links.push(udir));
+            if !links.is_empty()
+                && !route_namespace_target(
+                    ast,
+                    &redecls,
+                    r.id,
+                    &links,
+                    &mut udir_edges,
+                    &mut alias_edges,
+                )
+            {
+                for &udir in &links {
+                    reached_by_udir.entry(udir).or_default().record(None);
+                }
+            }
+        }
         let Some(unit_opt) = resolve_reached(keys, &mut params, file_cache, r.referent, has_path)
         else {
             continue;
@@ -255,23 +276,10 @@ pub(super) fn collect(
         if r.udir_path.is_fail_closed() {
             path_unknown.note(ast, r.referent);
         }
-        let namespace_row = unit_opt.is_none() && is_namespace_like(ast, r.referent);
-        let routed = namespace_row
-            && route_namespace_row(
-                ast,
-                &redecls,
-                r.id,
-                path,
-                &is_qualifier,
-                &mut udir_edges,
-                &mut alias_edges,
-            );
-        if !routed {
+        if !is_namespace_like(ast, r.referent) {
             for &udir in path {
                 reached_by_udir.entry(udir).or_default().record(unit_opt);
             }
-        }
-        if !namespace_row {
             credit_qualifier_paths(ast, r.id, &mut |udir| {
                 reached_by_udir.entry(udir).or_default().record(unit_opt);
             });
@@ -661,37 +669,29 @@ fn is_namespace_like(ast: &Ast, d: DeclId) -> bool {
     )
 }
 
-/// WP-305 (U1): where the reach of a namespace or alias row found through the
-/// directives `path` goes, instead of an unkeyed unit of its own. A row that
-/// qualifies another row: nowhere here (that row's name credits its unit along the
-/// chain, [`credit_qualifier_paths`]). A using-directive's or namespace alias's own
-/// target name: an edge from it to `path` (its reach is theirs,
-/// [`propagate_target_reach`]). Any other row is not routed (`false`): it stays an
-/// unkeyed reach, as WP-245 credits it.
-fn route_namespace_row(
+/// WP-305 (U1): where the reach of a namespace or alias row that qualifies no
+/// other row goes, when the directives `links` found it or one of its qualifiers.
+/// A using-directive's or namespace alias's own target name: an edge from it to
+/// `links` (its reach is theirs, [`propagate_target_reach`]), `true`. Any other
+/// row is not routed (`false`): it is an unkeyed reach of `links`, as WP-245
+/// credits it.
+fn route_namespace_target(
     ast: &Ast,
     redecls: &AliasRedecls,
     id: WrittenRefId,
-    path: &[DeclId],
-    is_qualifier: &HashSet<WrittenRefId>,
+    links: &[DeclId],
     udir_edges: &mut Vec<(DeclId, Vec<DeclId>)>,
     alias_edges: &mut Vec<(DeclId, Vec<DeclId>)>,
 ) -> bool {
-    if is_qualifier.contains(&id) {
-        return true;
-    }
-    if path.is_empty() {
-        return false;
-    }
     let e = ast.written_refs.get(id);
     let Some(enc) = e.enclosing else { return false };
     match (e.role, ast.decls.get(enc).kind()) {
         (RefRole::UsingDirective, DeclKind::UsingDirective) => {
-            udir_edges.push((enc, path.to_vec()));
+            udir_edges.push((enc, links.to_vec()));
             true
         }
         (RefRole::NamespaceAlias, DeclKind::NamespaceAlias) => {
-            alias_edges.push((redecls.canon(enc), path.to_vec()));
+            alias_edges.push((redecls.canon(enc), links.to_vec()));
             true
         }
         _ => false,

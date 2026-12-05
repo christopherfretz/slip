@@ -1403,10 +1403,13 @@ fn rq_world_insertion_fails_build() {
     assert!(e.contains("insertion claim"), "{e}");
 }
 
-/// F3: the holder's side in `side_text` is lexical (§11.1). A definition written at
-/// file scope is `Out` whatever namespace its entity is in, so an unqualified name
-/// in it that finds a mover is spelled toward `M`. Variants: an out-of-line member
-/// function, and a lambda inside such a definition (a holder nested in a holder).
+/// F3: the holder's side in `side_text` is lexical (§11.1), except, since WP-305
+/// (F2's null-move invariant), an out-of-line definition at file scope: its body's
+/// unqualified lookup is in its entity's namespace (the definition is rerooted with
+/// it), so the holder takes the entity's side. All moving here: an unqualified name
+/// that finds a mover keeps (before WP-305, `Out`: `spell_m legacy`; with all
+/// pinned, `spell_s` with nothing moving). Variants: an out-of-line member function,
+/// and a lambda inside such a definition (a holder nested in a holder).
 #[test]
 fn rq_row_side_text_lexical_holder() {
     let s = one(
@@ -1422,7 +1425,7 @@ fn rq_row_side_text_lexical_holder() {
     for line in [6, 7, 12] {
         let r = s.row(line, "f");
         assert_eq!(r.class, RowClass::N, "line {line}: {d}");
-        assert_eq!(r.proposal_text, "spell_m legacy", "line {line}: {d}");
+        assert_eq!(r.proposal_text, "keep", "line {line}: {d}");
     }
 }
 
@@ -1774,22 +1777,24 @@ fn t_ref(seen: &[Seen]) -> (u64, u64, u64) {
 /// WP-4142 K-b, `30462365c`) has the directive as a step: `need(Out)` holds,
 /// the directive denotes `S` as written, and `f` needs `M`: dead, spelled
 /// directly, `spell_m legacy` (FR1: `unseen`). Variant: `::legacy::f` starts at
-/// `Out`, enters the root by its name and needs `M`: `reroot`.
+/// `Out`, enters the root by its name and needs `M`: `reroot`. (WP-305: the
+/// directive is written in a macro body, which U1 keeps, so the per-use walk is
+/// what this checks; a plain one is retargeted, `rq_route_global_qualifier_through_directive`.)
 #[test]
 fn rq_side_text_global_qualifier() {
     let s = one(
         "rq-global-qual",
         &[(
             "a.cpp",
-            "namespace legacy { inline int f() { return 1; } }\nusing namespace legacy;\nnamespace legacy { inline int g() { return ::f() + ::legacy::f(); } }\n",
+            "#define UL using namespace legacy;\nnamespace legacy { inline int f() { return 1; } }\nUL\nnamespace legacy { inline int g() { return ::f() + ::legacy::f(); } }\n",
         )],
         None,
         "",
     );
     let d = dump(&s);
-    assert!(s.row(3, "::f").facts.ends_with("udir=legacy"), "{d}");
-    assert_eq!(s.row(3, "::f").proposal_text, "spell_m legacy", "{d}");
-    assert_eq!(s.row(3, "::legacy::f").proposal_text, "reroot", "{d}");
+    assert!(s.row(4, "::f").facts.ends_with("udir=legacy"), "{d}");
+    assert_eq!(s.row(4, "::f").proposal_text, "spell_m legacy", "{d}");
+    assert_eq!(s.row(4, "::legacy::f").proposal_text, "reroot", "{d}");
 }
 
 /// FR2 R4 (M18): class L reads the found declaration before the entity: a
@@ -1980,7 +1985,9 @@ fn case(name: &str, files: &[(&str, &str)], from: &str, plants: &[(&str, &str)])
 /// dependent call (a closed set, no ADL: class N) whose set holds `legacy::a::f(int)`
 /// and `legacy::b::f(long)` is `ViewSplit`, whichever namespace is declared
 /// first: clang 19 binds `w<int>` to `legacy::a::f(int)`, and a spell toward
-/// `legacy::b` would bind `f(long)` (review-248 c, `cxx/view.cpp`).
+/// `legacy::b` would bind `f(long)` (review-248 c, `cxx/view.cpp`). The
+/// directives are written in a macro body: U1 (WP-305) keeps them, so P0 walks
+/// them as written (plain ones, all moving, are retargeted and `f` keeps).
 #[test]
 fn rq_spell_view_split_across_namespaces() {
     for (name, first, second) in [
@@ -1996,7 +2003,7 @@ fn rq_spell_view_split_across_namespaces() {
         ),
     ] {
         let text = format!(
-            "namespace legacy::{first}\nnamespace legacy::{second}\nusing namespace legacy::a;\nusing namespace legacy::b;\ntemplate <class T> int w(T x) {{ return (f)(x); }}\nint u() {{ return w(1); }}\n"
+            "namespace legacy::{first}\nnamespace legacy::{second}\n#define UAB using namespace legacy::a; using namespace legacy::b;\nUAB\ntemplate <class T> int w(T x) {{ return (f)(x); }}\nint u() {{ return w(1); }}\n"
         );
         let s = case(name, &[("a.cpp", &text)], "legacy", &[]);
         let d = dump(&s);
@@ -2014,17 +2021,18 @@ fn rq_spell_view_split_across_namespaces() {
 
 /// FR3 F2, the control: one namespace holds every found declaration, also when
 /// they sit in two openings of it, so the view is that namespace (Kiln's
-/// `enclosing_namespace`, a reopened namespace's first declaration).
+/// `enclosing_namespace`, a reopened namespace's first declaration). The
+/// directives are in macro bodies (WP-305: kept, walked as written).
 #[test]
 fn rq_spell_view_one_namespace() {
     for (name, text) in [
         (
             "rq-view-one",
-            "namespace legacy::a { inline int f(int) { return 1; } inline int f(long) { return 2; } }\nnamespace legacy::b { inline int g() { return 3; } }\nusing namespace legacy::a;\nusing namespace legacy::b;\ntemplate <class T> int w(T x) { return (f)(x); }\nint u() { return w(1); }\n",
+            "namespace legacy::a { inline int f(int) { return 1; } inline int f(long) { return 2; } }\nnamespace legacy::b { inline int g() { return 3; } }\n#define UAB using namespace legacy::a; using namespace legacy::b;\nUAB\ntemplate <class T> int w(T x) { return (f)(x); }\nint u() { return w(1); }\n",
         ),
         (
             "rq-view-one-reopened",
-            "namespace legacy::a { inline int f(int) { return 1; } }\nnamespace legacy::a { inline int f(long) { return 2; } }\nusing namespace legacy::a;\nnamespace legacy::b { inline int g() { return 3; } }\ntemplate <class T> int w(T x) { return (f)(x); }\nint u() { return w(1); }\n",
+            "namespace legacy::a { inline int f(int) { return 1; } }\n#define UA using namespace legacy::a;\nnamespace legacy::a { inline int f(long) { return 2; } } UA\nnamespace legacy::b { inline int g() { return 3; } }\ntemplate <class T> int w(T x) { return (f)(x); }\nint u() { return w(1); }\n",
         ),
     ] {
         let s = case(name, &[("a.cpp", text)], "legacy", &[]);
@@ -3604,14 +3612,15 @@ fn rq_contest_inline_namespace_true_split() {
 /// shared header's unqualified `f()` finds a global `f` in one unit (`need(Out)`,
 /// `keep`) and a mover through a file-scope `using namespace legacy;` in the
 /// other (`need(M)`, `spell_m legacy`): the contest is `contested_split`, not a
-/// contest of no kind.
+/// contest of no kind. The directive is in a macro body (WP-305: kept, walked
+/// as written; a plain one, all moving, is retargeted and both observers keep).
 #[test]
 fn rq_contest_out_vs_m_is_split() {
     let files = [
         ("g.h", "#pragma once\ninline int f() { return 0; }\n"),
         (
             "legacy.h",
-            "#pragma once\nnamespace legacy { inline int f() { return 1; } }\nusing namespace legacy;\n",
+            "#pragma once\nnamespace legacy { inline int f() { return 1; } }\n#define UL using namespace legacy;\nUL\n",
         ),
         ("u.h", "#pragma once\ninline int u() { return f(); }\n"),
         ("a.cpp", "#include \"g.h\"\n#include \"u.h\"\nint a() { return u(); }\n"),
@@ -3884,7 +3893,15 @@ fn rq_walk_route_declaration_variants() {
             "v8-block-udir",
             "namespace legacy { inline int f() { return 1; } }\nint u() { using namespace legacy; return f(); }\n",
             "",
-            &[(2, "f", "spell_m legacy")],
+            // WP-305 (U1): everything it reaches moves, retargeted: `keep`.
+            &[(2, "f", "keep")],
+        ),
+        (
+            "v8m-block-udir-macro",
+            "#define UL using namespace legacy;\nnamespace legacy { inline int f() { return 1; } }\nint u() { UL return f(); }\n",
+            "",
+            // In a macro body U1 keeps it, walked as written.
+            &[(3, "f", "spell_m legacy")],
         ),
         (
             "v13-unnamed",
@@ -4680,17 +4697,31 @@ fn rq_route_unnamed_namespace_step_transparent() {
 /// Design 253r §5 K-b's repro, `f` moving: `::f()` found through a file-scope
 /// `using namespace legacy;` is a `Qualified` route in the translation unit
 /// with one directive step. The directive holds (`Out`) and enters `legacy`
-/// as written (`S`); `f` needs `M`: `spell_m legacy`.
+/// as written (`S`); `f` needs `M`: `spell_m legacy`. Since WP-305 (U1) that is
+/// the directive written in a macro body (kept, per-use fallback); written
+/// plainly, everything it reaches moves, so U1 retargets it and P0 walks the
+/// after-image directive into `M`: `keep`.
 #[test]
 fn rq_route_global_qualifier_through_directive() {
-    let files = [(
-        "a.cpp",
-        "namespace legacy { inline int f() { return 1; } }\nusing namespace legacy;\nint u() { return ::f(); }\n",
-    )];
-    let s = one("rq-route-glob", &files, None, "");
-    let d = dump(&s);
-    let f = s.row(3, "::f");
-    assert_eq!((f.proposal_text.as_str(), f.unseen), ("spell_m legacy", None), "{d}");
+    for (name, text, line, want) in [
+        (
+            "rq-route-glob",
+            "namespace legacy { inline int f() { return 1; } }\nusing namespace legacy;\nint u() { return ::f(); }\n",
+            3,
+            "keep",
+        ),
+        (
+            "rq-route-glob-macro",
+            "#define UL using namespace legacy;\nnamespace legacy { inline int f() { return 1; } }\nUL\nint u() { return ::f(); }\n",
+            4,
+            "spell_m legacy",
+        ),
+    ] {
+        let s = one(name, &[("a.cpp", text)], None, "");
+        let d = dump(&s);
+        let f = s.row(line, "::f");
+        assert_eq!((f.proposal_text.as_str(), f.unseen), (want, None), "{name}: {d}");
+    }
 }
 
 /// Design 253r §6 (Kiln's cycle test): directives that nominate each other
@@ -5908,10 +5939,11 @@ fn rq_a_applied_fixed_point_cycle_terminates() {
 /// `refuse(view_split)` with pins. A non-dependent call has Kiln's selected
 /// overload instead and is spelled (`relocate_render`'s
 /// `rq_v_two_directive_views_call_selects_one*`). Mutant `vskeep` (`ViewSplit` →
-/// keep) fails here.
+/// keep) fails here. The directives are in a macro body (WP-305: kept, walked
+/// as written).
 #[test]
 fn rq_view_split_claim_refuses_dependent_set() {
-    let text = "namespace legacy::a { inline int f(int) { return 1; } }\nnamespace legacy::b { inline int f(long) { return 2; } }\nusing namespace legacy::a;\nusing namespace legacy::b;\ntemplate <class T> int w(T x) { return (f)(x); }\nint u() { return w(1); }\n";
+    let text = "namespace legacy::a { inline int f(int) { return 1; } }\nnamespace legacy::b { inline int f(long) { return 2; } }\n#define UAB using namespace legacy::a; using namespace legacy::b;\nUAB\ntemplate <class T> int w(T x) { return (f)(x); }\nint u() { return w(1); }\n";
     let s = one("rq-view-split-claim", &[("a.cpp", text)], None, "");
     assert_refused_pins(
         &s,

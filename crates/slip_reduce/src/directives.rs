@@ -24,6 +24,7 @@
 //! - `pair` when some reached unit moves and a stayer is reached or has a view
 //!   before it, with the movers' view in every observer. Its subjects are the
 //!   moving units reached through it (the image directive serves them).
+//! - A reached or sampled key the fold does not know counts as a stayer.
 //! - `keep` otherwise, and whenever observers disagree on the nominated namespace, or
 //!   the destination already holds entities (a resident could be found through the
 //!   image directive: a reach limit, `SF-1` of the WP-245 review).
@@ -33,7 +34,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use slip_model::Digest;
 use slip_model::migrate::{
     BASIS_EXT_DIRECTIVES, DirectiveAfter, DirectiveDecision, DirectiveDecisions, DirectivesFact,
-    FACT_KIND_DIRECTIVES, FactRow, StayReason,
+    FACT_KIND_DIRECTIVES, FactRow, StayReason, local_unit_key,
 };
 
 use crate::fold::{FoldContext, FoldRule};
@@ -57,6 +58,9 @@ pub struct U1Directives {
     /// The namespace paths stayers are declared in (the converged stay set and
     /// dependency entities), made once per fold at the first `finish_file`.
     stayer_paths: Option<BTreeSet<Vec<Vec<u8>>>>,
+    /// The scoped keys (`local_unit_key`) of the internal-linkage units the fold
+    /// knows, made with `stayer_paths`.
+    local_keys: Option<BTreeSet<Digest>>,
 }
 
 impl U1Directives {
@@ -136,6 +140,7 @@ impl FoldRule for U1Directives {
     fn reset(&mut self) {
         self.seen.clear();
         self.stayer_paths = None;
+        self.local_keys = None;
     }
 
     fn ingest(
@@ -170,7 +175,16 @@ impl FoldRule for U1Directives {
     fn finish_file(&mut self, file: &[u8], ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> {
         let Some(by_offset) = self.seen.get(file) else { return Ok(Vec::new()) };
         let residents = !ctx.residents.is_empty() || !ctx.local_residents.is_empty();
-        let stays = |k: &Digest| ctx.stay_set.contains_key(k);
+        let local_keys = self.local_keys.get_or_insert_with(|| {
+            ctx.local_entities.keys().map(|(k, f)| local_unit_key(k, f)).collect()
+        });
+        // A key the fold does not know (no members fact declares it; e.g. a C-linkage
+        // function declared in a dependency's namespace) is never shown to move: it
+        // counts as a stayer (fail closed, as the fold's WA3).
+        let stays = |k: &Digest| {
+            ctx.stay_set.contains_key(k)
+                || !(ctx.entities.contains_key(k) || local_keys.contains(k))
+        };
         let paths = self.stayer_paths.get_or_insert_with(|| {
             let local = ctx.local_entities.iter().map(|((k, _), e)| (k, e));
             ctx.entities
