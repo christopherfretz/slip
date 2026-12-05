@@ -1,0 +1,16 @@
+head head_coverage wall=21.87 times=0m0.000s 0m0.005s 0m10.769s 0m1.564s  rc=0
+main head_coverage wall=7.31 times=0m0.000s 0m0.004s 0m1.527s 0m0.305s  rc=0
+head tables wall=4.69 times=0m0.002s 0m0.001s 0m0.133s 0m0.134s  rc=0
+main tables wall=4.19 times=0m0.002s 0m0.001s 0m0.133s 0m0.197s  rc=0
+head k7_partial_clang wall=7.64 times=0m0.003s 0m0.000s 0m2.163s 0m2.273s  rc=0
+head head_coverage wall=12.5 times=0m0.000s 0m0.003s 0m10.429s 0m1.495s  rc=0
+main head_coverage wall=4.3 times=0m0.000s 0m0.003s 0m1.503s 0m0.320s  rc=0
+head tables wall=3.59 times=0m0.002s 0m0.001s 0m0.116s 0m0.140s  rc=0
+main tables wall=0.58 times=0m0.003s 0m0.000s 0m0.120s 0m0.137s  rc=0
+head k7_partial_clang wall=7.76 times=0m0.001s 0m0.002s 0m2.289s 0m2.294s  rc=0
+head head_coverage wall=13.46 times=0m0.001s 0m0.002s 0m11.443s 0m1.569s  rc=0
+main head_coverage wall=4.65 times=0m0.003s 0m0.000s 0m1.791s 0m0.327s  rc=0
+head tables wall=3.92 times=0m0.002s 0m0.002s 0m0.137s 0m0.168s  rc=0
+main tables wall=4.01 times=0m0.001s 0m0.002s 0m0.143s 0m0.175s  rc=0
+head k7_partial_clang wall=16.75 times=0m0.001s 0m0.004s 0m2.222s 0m2.315s  rc=0
+DONE

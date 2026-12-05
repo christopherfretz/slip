@@ -1,0 +1,721 @@
+# FR4 derived host cell, kiln-d3d1d6964, kiln-07530ba1e, literal; clang per cell for verifying cells
+ExplicitSpecClassOut-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-Plain-ObjectLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-Plain-FunctionLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-Plain-Nested (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+ExplicitSpecClassOut-Plain-Paste (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-Plain-NameObj (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-Plain-Three (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-Plain-Indirect (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-Plain-FnAlias (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+ExplicitSpecClassOut-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-Plain-QualifierArgument (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-FnPtr-Plain PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-FnPtr-ObjectLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-FnPtr-FunctionLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-FnPtr-Nested PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-FnPtr-PartialQualifier PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-FnPtr-WholeType PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-FnPtr-Paste PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-FnPtr-NameObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-FnPtr-TypenameOnly PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-FnPtr-Three PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-FnPtr-Indirect PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-FnPtr-FnAlias PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-FnPtr-WholeTypeObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-FnPtr-OpenBracket PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecClassOut-FnPtr-QualifierArgument PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-Plain-ObjectLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-Plain-FunctionLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-Plain-Nested (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+ExplicitSpecHost-Plain-Paste (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-Plain-NameObj (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-Plain-Three (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-Plain-Indirect (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-Plain-FnAlias (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+ExplicitSpecHost-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-Plain-QualifierArgument (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-FnPtr-Plain PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-FnPtr-ObjectLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-FnPtr-FunctionLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-FnPtr-Nested PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-FnPtr-PartialQualifier PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-FnPtr-WholeType PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-FnPtr-Paste PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-FnPtr-NameObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-FnPtr-TypenameOnly PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-FnPtr-Three PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-FnPtr-Indirect PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-FnPtr-FnAlias PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-FnPtr-WholeTypeObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-FnPtr-OpenBracket PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecHost-FnPtr-QualifierArgument PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-Plain-ObjectLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-Plain-FunctionLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-Plain-Nested (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+ExplicitSpecVar-Plain-Paste (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-Plain-NameObj (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-Plain-Three (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-Plain-Indirect (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-Plain-FnAlias (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+ExplicitSpecVar-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-Plain-QualifierArgument (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-FnPtr-Plain PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-FnPtr-ObjectLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-FnPtr-FunctionLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-FnPtr-Nested PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-FnPtr-PartialQualifier PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-FnPtr-WholeType PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-FnPtr-Paste PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-FnPtr-NameObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-FnPtr-TypenameOnly PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-FnPtr-Three PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-FnPtr-Indirect PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-FnPtr-FnAlias PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-FnPtr-WholeTypeObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-FnPtr-OpenBracket PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVar-FnPtr-QualifierArgument PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-Plain-ObjectLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-Plain-FunctionLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-Plain-Nested (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+ExplicitSpecVarOut-Plain-Paste (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-Plain-NameObj (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-Plain-Three (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-Plain-Indirect (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-Plain-FnAlias (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+ExplicitSpecVarOut-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-Plain-QualifierArgument (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-FnPtr-Plain PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-FnPtr-ObjectLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-FnPtr-FunctionLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-FnPtr-Nested PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-FnPtr-PartialQualifier PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-FnPtr-WholeType PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-FnPtr-Paste PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-FnPtr-NameObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-FnPtr-TypenameOnly PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-FnPtr-Three PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-FnPtr-Indirect PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-FnPtr-FnAlias PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-FnPtr-WholeTypeObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-FnPtr-OpenBracket PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+ExplicitSpecVarOut-FnPtr-QualifierArgument PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-Plain-ObjectLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-Plain-FunctionLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-Plain-Nested (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+LocalUse-Plain-Paste (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-Plain-NameObj (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-Plain-Three (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-Plain-Indirect (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-Plain-FnAlias (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+LocalUse-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-Plain-QualifierArgument (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-FnPtr-Plain PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-FnPtr-ObjectLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-FnPtr-FunctionLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-FnPtr-Nested PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-FnPtr-PartialQualifier PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-FnPtr-WholeType PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-FnPtr-Paste PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-FnPtr-NameObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-FnPtr-TypenameOnly PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-FnPtr-Three PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-FnPtr-Indirect PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-FnPtr-FnAlias PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-FnPtr-WholeTypeObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-FnPtr-OpenBracket PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+LocalUse-FnPtr-QualifierArgument PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+MemberVar-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+MemberVar-Plain-ObjectLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-Plain-FunctionLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-Plain-Nested (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+MemberVar-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-Plain-Paste (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-Plain-NameObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+MemberVar-Plain-Three (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-Plain-Indirect (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-Plain-FnAlias (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+MemberVar-Plain-QualifierArgument (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-FnPtr-Plain PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-FnPtr-ObjectLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-FnPtr-FunctionLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-FnPtr-Nested PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-FnPtr-PartialQualifier PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-FnPtr-WholeType PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-FnPtr-Paste PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-FnPtr-NameObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-FnPtr-TypenameOnly PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-FnPtr-Three PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-FnPtr-Indirect PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-FnPtr-FnAlias PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-FnPtr-WholeTypeObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-FnPtr-OpenBracket PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVar-FnPtr-QualifierArgument PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+MemberVarOut-Plain-ObjectLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-Plain-FunctionLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-Plain-Nested (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+MemberVarOut-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-Plain-Paste (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-Plain-NameObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+MemberVarOut-Plain-Three (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-Plain-Indirect (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-Plain-FnAlias (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+MemberVarOut-Plain-QualifierArgument (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-FnPtr-Plain PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-FnPtr-ObjectLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-FnPtr-FunctionLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-FnPtr-Nested PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-FnPtr-PartialQualifier PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-FnPtr-WholeType PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-FnPtr-Paste PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-FnPtr-NameObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-FnPtr-TypenameOnly PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-FnPtr-Three PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-FnPtr-Indirect PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-FnPtr-FnAlias PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-FnPtr-WholeTypeObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-FnPtr-OpenBracket PANIC (Mismatch,0,1) (Mismatch,0,1) 
+MemberVarOut-FnPtr-QualifierArgument PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NestedPartialClassOut-Plain-ObjectLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-Plain-FunctionLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-Plain-Nested (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NestedPartialClassOut-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-Plain-Paste (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-Plain-NameObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NestedPartialClassOut-Plain-Three (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-Plain-Indirect (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-Plain-FnAlias (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NestedPartialClassOut-Plain-QualifierArgument (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-FnPtr-Plain PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-FnPtr-ObjectLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-FnPtr-FunctionLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-FnPtr-Nested PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-FnPtr-PartialQualifier PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-FnPtr-WholeType PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-FnPtr-Paste PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-FnPtr-NameObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-FnPtr-TypenameOnly PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-FnPtr-Three PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-FnPtr-Indirect PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-FnPtr-FnAlias PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-FnPtr-WholeTypeObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-FnPtr-OpenBracket PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialClassOut-FnPtr-QualifierArgument PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NestedPartialVar-Plain-ObjectLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-Plain-FunctionLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-Plain-Nested (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NestedPartialVar-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-Plain-Paste (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-Plain-NameObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NestedPartialVar-Plain-Three (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-Plain-Indirect (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-Plain-FnAlias (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NestedPartialVar-Plain-QualifierArgument (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-FnPtr-Plain PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-FnPtr-ObjectLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-FnPtr-FunctionLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-FnPtr-Nested PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-FnPtr-PartialQualifier PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-FnPtr-WholeType PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-FnPtr-Paste PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-FnPtr-NameObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-FnPtr-TypenameOnly PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-FnPtr-Three PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-FnPtr-Indirect PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-FnPtr-FnAlias PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-FnPtr-WholeTypeObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-FnPtr-OpenBracket PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVar-FnPtr-QualifierArgument PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NestedPartialVarOut-Plain-ObjectLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-Plain-FunctionLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-Plain-Nested (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NestedPartialVarOut-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-Plain-Paste (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-Plain-NameObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NestedPartialVarOut-Plain-Three (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-Plain-Indirect (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-Plain-FnAlias (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NestedPartialVarOut-Plain-QualifierArgument (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-FnPtr-Plain PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-FnPtr-ObjectLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-FnPtr-FunctionLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-FnPtr-Nested PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-FnPtr-PartialQualifier PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-FnPtr-WholeType PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-FnPtr-Paste PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-FnPtr-NameObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-FnPtr-TypenameOnly PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-FnPtr-Three PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-FnPtr-Indirect PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-FnPtr-FnAlias PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-FnPtr-WholeTypeObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-FnPtr-OpenBracket PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NestedPartialVarOut-FnPtr-QualifierArgument PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInNt-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-Plain-ObjectLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-Plain-FunctionLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-Plain-Nested (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInNt-Plain-Paste (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-Plain-NameObj (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-Plain-Three (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-Plain-Indirect (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-Plain-FnAlias (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInNt-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-Plain-QualifierArgument (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-FnPtr-Plain PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-FnPtr-ObjectLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-FnPtr-FunctionLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-FnPtr-Nested PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-FnPtr-PartialQualifier PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-FnPtr-WholeType PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-FnPtr-Paste PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-FnPtr-NameObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-FnPtr-TypenameOnly PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-FnPtr-Three PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-FnPtr-Indirect PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-FnPtr-FnAlias PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-FnPtr-WholeTypeObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-FnPtr-OpenBracket PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNt-FnPtr-QualifierArgument PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-Plain-ObjectLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-Plain-FunctionLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-Plain-Nested (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInNtClassOut-Plain-Paste (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-Plain-NameObj (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-Plain-Three (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-Plain-Indirect (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-Plain-FnAlias (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInNtClassOut-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-Plain-QualifierArgument (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-FnPtr-Plain PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-FnPtr-ObjectLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-FnPtr-FunctionLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-FnPtr-Nested PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-FnPtr-PartialQualifier PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-FnPtr-WholeType PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-FnPtr-Paste PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-FnPtr-NameObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-FnPtr-TypenameOnly PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-FnPtr-Three PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-FnPtr-Indirect PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-FnPtr-FnAlias PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-FnPtr-WholeTypeObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-FnPtr-OpenBracket PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtClassOut-FnPtr-QualifierArgument PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-Plain-ObjectLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-Plain-FunctionLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-Plain-Nested (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInNtVar-Plain-Paste (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-Plain-NameObj (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-Plain-Three (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-Plain-Indirect (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-Plain-FnAlias (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInNtVar-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-Plain-QualifierArgument (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-FnPtr-Plain PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-FnPtr-ObjectLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-FnPtr-FunctionLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-FnPtr-Nested PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-FnPtr-PartialQualifier PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-FnPtr-WholeType PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-FnPtr-Paste PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-FnPtr-NameObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-FnPtr-TypenameOnly PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-FnPtr-Three PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-FnPtr-Indirect PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-FnPtr-FnAlias PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-FnPtr-WholeTypeObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-FnPtr-OpenBracket PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVar-FnPtr-QualifierArgument PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-Plain-ObjectLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-Plain-FunctionLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-Plain-Nested (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInNtVarOut-Plain-Paste (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-Plain-NameObj (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-Plain-Three (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-Plain-Indirect (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-Plain-FnAlias (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInNtVarOut-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-Plain-QualifierArgument (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-FnPtr-Plain PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-FnPtr-ObjectLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-FnPtr-FunctionLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-FnPtr-Nested PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-FnPtr-PartialQualifier PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-FnPtr-WholeType PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-FnPtr-Paste PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-FnPtr-NameObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-FnPtr-TypenameOnly PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-FnPtr-Three PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-FnPtr-Indirect PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-FnPtr-FnAlias PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-FnPtr-WholeTypeObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-FnPtr-OpenBracket PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInNtVarOut-FnPtr-QualifierArgument PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInTmpl-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInTmpl-Plain-ObjectLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-Plain-FunctionLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-Plain-Nested (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInTmpl-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-Plain-Paste (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-Plain-NameObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInTmpl-Plain-Three (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-Plain-Indirect (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-Plain-FnAlias (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInTmpl-Plain-QualifierArgument (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-FnPtr-Plain PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-FnPtr-ObjectLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-FnPtr-FunctionLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-FnPtr-Nested PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-FnPtr-PartialQualifier PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-FnPtr-WholeType PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-FnPtr-Paste PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-FnPtr-NameObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-FnPtr-TypenameOnly PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-FnPtr-Three PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-FnPtr-Indirect PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-FnPtr-FnAlias PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-FnPtr-WholeTypeObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-FnPtr-OpenBracket PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmpl-FnPtr-QualifierArgument PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInTmplClassOut-Plain-ObjectLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-Plain-FunctionLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-Plain-Nested (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInTmplClassOut-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-Plain-Paste (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-Plain-NameObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInTmplClassOut-Plain-Three (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-Plain-Indirect (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-Plain-FnAlias (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInTmplClassOut-Plain-QualifierArgument (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-FnPtr-Plain PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-FnPtr-ObjectLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-FnPtr-FunctionLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-FnPtr-Nested PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-FnPtr-PartialQualifier PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-FnPtr-WholeType PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-FnPtr-Paste PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-FnPtr-NameObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-FnPtr-TypenameOnly PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-FnPtr-Three PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-FnPtr-Indirect PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-FnPtr-FnAlias PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-FnPtr-WholeTypeObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-FnPtr-OpenBracket PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplClassOut-FnPtr-QualifierArgument PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInTmplVar-Plain-ObjectLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-Plain-FunctionLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-Plain-Nested (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInTmplVar-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-Plain-Paste (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-Plain-NameObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInTmplVar-Plain-Three (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-Plain-Indirect (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-Plain-FnAlias (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInTmplVar-Plain-QualifierArgument (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-FnPtr-Plain PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-FnPtr-ObjectLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-FnPtr-FunctionLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-FnPtr-Nested PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-FnPtr-PartialQualifier PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-FnPtr-WholeType PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-FnPtr-Paste PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-FnPtr-NameObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-FnPtr-TypenameOnly PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-FnPtr-Three PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-FnPtr-Indirect PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-FnPtr-FnAlias PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-FnPtr-WholeTypeObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-FnPtr-OpenBracket PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVar-FnPtr-QualifierArgument PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInTmplVarOut-Plain-ObjectLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-Plain-FunctionLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-Plain-Nested (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInTmplVarOut-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-Plain-Paste (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-Plain-NameObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInTmplVarOut-Plain-Three (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-Plain-Indirect (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-Plain-FnAlias (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtInTmplVarOut-Plain-QualifierArgument (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-FnPtr-Plain PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-FnPtr-ObjectLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-FnPtr-FunctionLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-FnPtr-Nested PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-FnPtr-PartialQualifier PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-FnPtr-WholeType PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-FnPtr-Paste PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-FnPtr-NameObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-FnPtr-TypenameOnly PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-FnPtr-Three PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-FnPtr-Indirect PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-FnPtr-FnAlias PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-FnPtr-WholeTypeObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-FnPtr-OpenBracket PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtInTmplVarOut-FnPtr-QualifierArgument PANIC (Mismatch,0,1) (Mismatch,0,1) 
+NtOutClass-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-Plain-ObjectLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-Plain-FunctionLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-Plain-Nested (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtOutClass-Plain-Paste (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-Plain-NameObj (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-Plain-Three (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-Plain-Indirect (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-Plain-FnAlias (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtOutClass-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-Plain-QualifierArgument (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-FnPtr-Plain PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-FnPtr-ObjectLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-FnPtr-FunctionLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-FnPtr-Nested PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-FnPtr-PartialQualifier PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-FnPtr-WholeType PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-FnPtr-Paste PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-FnPtr-NameObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-FnPtr-TypenameOnly PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-FnPtr-Three PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-FnPtr-Indirect PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-FnPtr-FnAlias PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-FnPtr-WholeTypeObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-FnPtr-OpenBracket PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutClass-FnPtr-QualifierArgument PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-Plain-ObjectLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-Plain-FunctionLike (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-Plain-Nested (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtOutVar-Plain-Paste (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-Plain-NameObj (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-Plain-Three (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-Plain-Indirect (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-Plain-FnAlias (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+NtOutVar-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-Plain-QualifierArgument (Mismatch,0,1) (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-FnPtr-Plain PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-FnPtr-ObjectLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-FnPtr-FunctionLike PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-FnPtr-Nested PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-FnPtr-PartialQualifier PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-FnPtr-WholeType PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-FnPtr-Paste PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-FnPtr-NameObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-FnPtr-TypenameOnly PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-FnPtr-Three PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-FnPtr-Indirect PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-FnPtr-FnAlias PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-FnPtr-WholeTypeObj PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-FnPtr-OpenBracket PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+NtOutVar-FnPtr-QualifierArgument PANIC (Verified,0,0) (Verified,0,0) ok ok ok diag
+TmplInNt-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+TmplInNt-Plain-ObjectLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-Plain-FunctionLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-Plain-Nested (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+TmplInNt-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-Plain-Paste (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-Plain-NameObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+TmplInNt-Plain-Three (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-Plain-Indirect (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-Plain-FnAlias (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+TmplInNt-Plain-QualifierArgument (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-FnPtr-Plain PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-FnPtr-ObjectLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-FnPtr-FunctionLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-FnPtr-Nested PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-FnPtr-PartialQualifier PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-FnPtr-WholeType PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-FnPtr-Paste PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-FnPtr-NameObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-FnPtr-TypenameOnly PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-FnPtr-Three PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-FnPtr-Indirect PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-FnPtr-FnAlias PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-FnPtr-WholeTypeObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-FnPtr-OpenBracket PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNt-FnPtr-QualifierArgument PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+TmplInNtClassOut-Plain-ObjectLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-Plain-FunctionLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-Plain-Nested (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+TmplInNtClassOut-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-Plain-Paste (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-Plain-NameObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+TmplInNtClassOut-Plain-Three (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-Plain-Indirect (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-Plain-FnAlias (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+TmplInNtClassOut-Plain-QualifierArgument (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-FnPtr-Plain PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-FnPtr-ObjectLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-FnPtr-FunctionLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-FnPtr-Nested PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-FnPtr-PartialQualifier PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-FnPtr-WholeType PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-FnPtr-Paste PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-FnPtr-NameObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-FnPtr-TypenameOnly PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-FnPtr-Three PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-FnPtr-Indirect PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-FnPtr-FnAlias PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-FnPtr-WholeTypeObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-FnPtr-OpenBracket PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtClassOut-FnPtr-QualifierArgument PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+TmplInNtVar-Plain-ObjectLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-Plain-FunctionLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-Plain-Nested (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+TmplInNtVar-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-Plain-Paste (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-Plain-NameObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+TmplInNtVar-Plain-Three (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-Plain-Indirect (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-Plain-FnAlias (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+TmplInNtVar-Plain-QualifierArgument (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-FnPtr-Plain PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-FnPtr-ObjectLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-FnPtr-FunctionLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-FnPtr-Nested PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-FnPtr-PartialQualifier PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-FnPtr-WholeType PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-FnPtr-Paste PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-FnPtr-NameObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-FnPtr-TypenameOnly PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-FnPtr-Three PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-FnPtr-Indirect PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-FnPtr-FnAlias PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-FnPtr-WholeTypeObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-FnPtr-OpenBracket PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVar-FnPtr-QualifierArgument PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-Plain-Plain (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+TmplInNtVarOut-Plain-ObjectLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-Plain-FunctionLike (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-Plain-Nested (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-Plain-PartialQualifier (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+TmplInNtVarOut-Plain-WholeType (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-Plain-Paste (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-Plain-NameObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-Plain-TypenameOnly (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+TmplInNtVarOut-Plain-Three (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-Plain-Indirect (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-Plain-FnAlias (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-Plain-WholeTypeObj (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-Plain-OpenBracket (Verified,0,0) (Verified,0,0) (Verified,0,0) ok ok ok diag
+TmplInNtVarOut-Plain-QualifierArgument (Mismatch,0,1) (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-FnPtr-Plain PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-FnPtr-ObjectLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-FnPtr-FunctionLike PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-FnPtr-Nested PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-FnPtr-PartialQualifier PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-FnPtr-WholeType PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-FnPtr-Paste PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-FnPtr-NameObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-FnPtr-TypenameOnly PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-FnPtr-Three PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-FnPtr-Indirect PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-FnPtr-FnAlias PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-FnPtr-WholeTypeObj PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-FnPtr-OpenBracket PANIC (Mismatch,0,1) (Mismatch,0,1) 
+TmplInNtVarOut-FnPtr-QualifierArgument PANIC (Mismatch,0,1) (Mismatch,0,1) 

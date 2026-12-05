@@ -1,0 +1,12 @@
+drop-derived-host head_coverage rc=101 fail=test k7_partial_host_wrapper_form_matrix ... FAILED|thread 'k7_partial_host_wrapper_form_matrix' (2850799) panicked at crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs:392:5:|test result: FAILED. 26 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.20s|
+drop-derived-host sha 5c4d892f554df504 -> 342837ad2747306f -> 5c4d892f554df504
+flip-V-to-M head_coverage rc=101 fail=test k7_partial_host_wrapper_form_matrix ... FAILED|thread 'k7_partial_host_wrapper_form_matrix' (2852160) panicked at crates/slip_digest/tests/head_coverage.rs:396:9:|test result: FAILED. 26 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.11s|
+flip-V-to-M sha 5c4d892f554df504 -> 4cd0b71119c2898d -> 5c4d892f554df504
+flip-M-to-V head_coverage rc=101 fail=test k7_partial_host_wrapper_form_matrix ... FAILED|thread 'k7_partial_host_wrapper_form_matrix' (2856490) panicked at crates/slip_digest/tests/head_coverage.rs:396:9:|test result: FAILED. 26 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.78s|
+flip-M-to-V sha 5c4d892f554df504 -> fd6a52269f221a86 -> 5c4d892f554df504
+drop-single head_coverage rc=101 fail=test k7_partial_fixed_fixture_inventory ... FAILED|thread 'k7_partial_fixed_fixture_inventory' (2861598) panicked at crates/slip_digest/tests/head_coverage.rs:419:5:|test result: FAILED. 26 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.76s|
+drop-single sha e6b1bfdc4c816e68 -> 844ce6f95e3ceeb5 -> e6b1bfdc4c816e68
+drop-single-full head_coverage rc=0 fail=
+drop-single-full k7_partial_clang rc=101 fail=test k7_partial_wrong_images_rebind_in_clang19 ... FAILED|thread 'k7_partial_wrong_images_rebind_in_clang19' (2873137) panicked at crates/slip_digest/tests/k7_partial_clang.rs:73:5:|test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s|
+drop-single-full sha e6b1bfdc4c816e68 -> 844ce6f95e3ceeb5 -> e6b1bfdc4c816e68
+DONE
