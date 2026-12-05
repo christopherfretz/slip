@@ -1,0 +1,19 @@
+# The manifest shapes of re-check 2 (SF-1, SF-2a) and one more (a
+# dependency whose library is named `std`), for `check.py`: what cargo
+# itself says about each.
+[workspace]
+resolver = "3"
+members = [
+    "ok",
+    "root_table",
+    "root_quoted",
+    "root_inline",
+    "root_dotted",
+    "dep_rename",
+    "dep_libname",
+    "dep_prelude",
+    "dep_optional",
+    "evil",
+    "evil_lib",
+    "helper",
+]

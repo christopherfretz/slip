@@ -1,0 +1,6 @@
+lib = { path = "src/zz_lib.rs" }
+
+[package]
+name = "root_inline"
+version = "0.0.0"
+edition = "2024"
