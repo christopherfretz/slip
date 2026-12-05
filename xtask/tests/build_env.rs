@@ -1,4 +1,4 @@
-//! The corpus build environment through real CMake, GNU make and Clang.
+//! The corpus build environment through real `CMake`, GNU make and Clang.
 
 #![cfg(target_os = "linux")]
 
