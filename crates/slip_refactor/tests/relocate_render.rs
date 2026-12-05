@@ -1852,8 +1852,12 @@ fn engine_exit(cc: &Path, done: &Done) -> Option<i32> {
 
 /// Build and run one image with the same Clang lane as the render checks.
 #[allow(dead_code, reason = "used by the CLI verifier fixture")]
-pub(crate) fn clang_image_exit(dir: &Path, objs: &Path, obs: &[(&str, &[&str])]) -> Option<i32> {
-    image_exit(&compiler(), dir, objs, &owned_observers(obs))
+pub(crate) fn clang_image_exit(
+    dir: &Path,
+    object_dir: &Path,
+    observers: &[(&str, &[&str])],
+) -> Option<i32> {
+    image_exit(&compiler(), dir, object_dir, &owned_observers(observers))
 }
 
 /// The exit statuses of a case's pre image and of its engine's image, run as the
