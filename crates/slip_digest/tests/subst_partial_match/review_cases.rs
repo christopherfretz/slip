@@ -290,6 +290,48 @@ fn n8_alias_underlying() {
     );
 }
 
+/// Kiln WP-4497. Both local accounts are zero, but the Alias delegates to
+/// a default argument whose account still names one unbound template.
+#[test]
+fn match_refuses_a_default_account_reached_through_an_alias() {
+    let source = "template<class T> struct O {\n\
+        template<class U, class W = typename T::template R<typename U::X>>\n\
+        struct I { using type = W; };\n\
+        };\n\
+        struct A { template<class> using R = void; };\n\
+        struct B { using X = int; };\n\
+        template<class T> using A1 = typename O<T>::template I<B>::type;\n\
+        template<class T, class = void> struct P { static constexpr int v = 0; };\n\
+        template<class T> struct P<T, A1<T>> { static constexpr int v = 1; };\n\
+        static_assert(P<A>::v == 1);\n";
+    let (out, table) = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
+        let refs = &ast.written_refs;
+        let (mut id, partial) = refs
+            .subst_keys()
+            .find(|(_, key)| key.kind == SubstKind::PartialMatch)
+            .expect("partial match key");
+        assert_eq!(partial.unaccounted(), Some(0));
+        for (kind, expected) in [(SubstKind::Alias, 0), (SubstKind::DefaultArg, 1)] {
+            let [edge] = refs.subst_delegations(id) else {
+                panic!("expected exactly one recorded {kind:?} delegation");
+            };
+            assert_eq!(edge.kind, kind);
+            id = refs.subst_delegation_key(*edge).expect("committed target");
+            assert_eq!(refs.subst_key(id).unaccounted(), Some(expected));
+        }
+    });
+    assert_eq!(table.keys, [0, 1, 0, 1, 1]);
+    let names = unit_names(&out);
+    let [unit] = names.as_slice() else { panic!("expected the partial match unit: {names:?}") };
+    let causes = substitution_causes(&out);
+    assert!(
+        causes.contains(&((*unit).to_owned(), Cause::Unaccounted("substitution/unaccounted"))),
+        "the match must fail closed through its delegated default: {causes:?}"
+    );
+    assert_eq!(counter(&out, "digest.substitution.unaccounted"), 1);
+    assert_eq!(counter(&out, "digest.substitution.unaccounted.none"), 0);
+}
+
 #[test]
 fn n8_member_typedef_underlying() {
     let source =

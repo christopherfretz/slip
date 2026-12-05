@@ -877,8 +877,9 @@ cases not covered are named limits:
   even when the parent's rows omit those bindings. Form A refuses the
   unread key through `substitution/kind`, including a binding-preserving
   relocation. `subst_partial_match::review_cases::n8_alias_underlying`
-  pins that refusal. The addendum will define how the unit follows the
-  delegation and compares the delegated bindings.
+  pins that refusal. The account check follows the recorded delegations
+  transitively (§2.5). The addendum will define how to compare the
+  delegated bindings.
 
 **Trust boundary.** These records prove that every substitution Kiln
 performed is compared. They do not prove that Kiln performed every
@@ -1095,13 +1096,14 @@ is `void`.
 
 **The key's account.** Kiln states for each committed key whether its
 rows and its recorded delegations are everything the substitution bound
-(`SubstKey::unaccounted()`, Kiln §18.14.11). Only a present zero says
-so. A positive count or an absent account makes the unit indeterminate
-(`substitution/unaccounted`). The count includes a sub-substitution Kiln
-delegated and has no key for: an alias template's type-id, a default
-template argument, a constraint. So a match that binds a name through
-one of those is refused, not read as a match that bound nothing. A
-`SpecMiss` for the key's template still gives `substitution/row-miss`.
+(`SubstKey::unaccounted()`, Kiln §18.14.11). The match requires a present
+zero on its own key and on every key reached through recorded delegations.
+A positive or absent account makes the match indeterminate
+(`substitution/unaccounted`), even when the match itself has a zero
+account. A delegation without a key also refuses unless Kiln reports
+the delegation as trivial. The unread-kind sentinel still applies to
+linked Alias, DefaultArg and Satisfaction keys. A `SpecMiss` for the
+match's template still gives `substitution/row-miss`.
 
 **What a slot holds (Kiln's limit).** An `Args` slot holds each
 argument as the substitution built it, before its conversion to the
@@ -3623,8 +3625,8 @@ comparison of unit sets (`verify.md`).
 | `digest.substitution.rows.expanded`, `.rows.dependent`, `.rows.builtin` | alias-expansion, dependent and built-in rows |
 | `digest.substitution.row_namespace` | units refused for a row whose entity is a namespace (`substitution/row-namespace`) |
 | `digest.substitution.row_miss`, `.head_operand`, `.folded` | units with each refusal in §2.5 |
-| `digest.substitution.unaccounted` | keys with a missing or nonzero completeness account |
-| `digest.substitution.unaccounted.none` | of those, keys whose account is absent |
+| `digest.substitution.unaccounted` | units whose own or delegated account fails the completeness check |
+| `digest.substitution.unaccounted.none` | of those, units whose own account is absent |
 | `digest.operands.units` | operand units (§2.4, WP-156). Present only when not 0, as each `digest.operands` counter |
 | `digest.operands.site.<n>` | written operands of site `n` (1, 2, 3, 4, 6, 8; §2.4), nested ones included; site 9, the written names no stream walked (§2.4 site 9) |
 | `digest.operands.unreferenced` | operands of sites 1, 2, 4 and 6 not written because their walk wrote no reference (§2.4 "What is written") |
