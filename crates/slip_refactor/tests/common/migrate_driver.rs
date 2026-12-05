@@ -146,8 +146,9 @@ pub struct TestConfig {
     pub post_none: bool,
     pub xfail: Option<String>,
     /// The fold's wraps mode (design 195-Ka §2.2). Production, and every fixture,
-    /// folds [`Wraps::Unwired`]; a test pinning the member-refusal path WP-194 (K6a)
-    /// reopens runs [`Wraps::Wired`] through [`run_inline_case_wraps`].
+    /// folds [`Wraps::Wired`] (WP-300: the map writes the plain wrap or refuses);
+    /// a test of the plan before wraps folds [`Wraps::Unwired`] through
+    /// [`run_inline_case_wraps`].
     pub wraps: Wraps,
 }
 
@@ -420,7 +421,7 @@ fn run_case_with(
 }
 
 /// Runs a self-contained inline case (for unit/integration tests that do not
-/// live under `tests/transform/migrate/`), folding [`Wraps::Unwired`] as
+/// live under `tests/transform/migrate/`), folding [`Wraps::Wired`] as
 /// production does.
 #[allow(clippy::too_many_arguments)]
 pub fn run_inline_case(
@@ -442,15 +443,14 @@ pub fn run_inline_case(
         expected_state,
         expected_refusals,
         observers,
-        Wraps::Unwired,
+        Wraps::Wired,
         &[],
     )
 }
 
 /// [`run_inline_case`] folding (and verifying the basis) under `wraps`. Under
-/// [`Wraps::Wired`] the map still writes no wrap (WP-194, K6a): what such a run
-/// shows is the fold's answer and the map's refusal paths, never a right image.
-/// Rebuilt paths come from the fixture's stated ownership.
+/// [`Wraps::Unwired`] the fold refuses every `Mixed` root, as main did before
+/// WP-300. Rebuilt paths come from the fixture's stated ownership.
 #[allow(clippy::too_many_arguments)]
 pub fn run_inline_case_wraps(
     name: &str,
@@ -1414,7 +1414,7 @@ fn parse_test_txt(path: &Path) -> Result<TestConfig, String> {
         policy,
         post_none,
         xfail,
-        wraps: Wraps::Unwired,
+        wraps: Wraps::Wired,
     })
 }
 

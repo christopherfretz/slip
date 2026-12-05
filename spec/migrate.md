@@ -432,8 +432,8 @@ MembersFact      := openings: list<NamespaceOpening>   strictly ascending by (op
 NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non-empty, no NUL
                     flags:             u8              bit 0 `is_inline`; bit 1 `owned_macro`; bit 2 `name` present; bit 3 `unnamed` present; bits 4..7 zero (malformed otherwise)
                     open_offset:       uv              file byte offset of opening start
-                    body_lo:           uv              byte offset immediately after `{`
-                    body_hi:           uv              byte offset of `}`
+                    body_lo:           uv              byte offset immediately after the `{` token
+                    body_hi:           uv              byte offset of the `}` token
                     close_offset:      uv              byte offset immediately after `}`
                     name:              (uv, uv)        iff flags bit 2: [name_lo, name_hi) of the name token; name_lo <= name_hi
                     members:           list<MemberUnit>      strictly ascending by (lo, hi, key)
@@ -453,6 +453,14 @@ BarrierKind   := directive = 1 | include = 2 | macro_expansion = 3 | unrecognise
 ```
 
 Offsets must satisfy `open_offset <= body_lo <= body_hi <= close_offset`.
+The brace tokens are Kiln's (`NamespaceDef::lbrace`, `rbrace`): `body_lo` is
+the end of the `{` token (`Unit::token_end`) and `body_hi` the start of the
+`}` token, so a digraph `<%` / `%>` is a brace like any other (WP-300). A
+brace that is not a token of this file at the body's bound (written by a
+macro) leaves that bound at the body's range as mapped to the file
+(`body_lo` at the range's start, `body_hi` at its end), which the fold reads
+as macro-written braces (§4.4). No byte of the file is read to find a
+brace.
 
 `owned_macro` (WP-175 fix round 9, N3): some of the opening's tokens (its name,
 its braces) are written by a macro, and every such token is spelled in an owned
@@ -1821,7 +1829,7 @@ second line:
 the extract's completeness check (§2.2, kind 3) fails a translation unit
 closed first, for units of every kind.
 
-### 4.4 Block dispositions (M1–M3), refusals and file-byte runs
+### 4.4 Block dispositions (M1–M3), refusals and stayer runs
 
 For each owned namespace opening `(file, open_offset)` merged across all
 observers (union of `members`, union of `barriers`, union of `unkeyed`, and
@@ -2006,37 +2014,74 @@ included inside another namespace) is not a block of the migration and has no
   fact merged over every observer and reading) whose unit stays: `m` is
   **covered** iff `FoldOptions::wraps` is `Wired`, `B` is not refused, and a
   stayer run of `B` itself holds `m`'s extent (`run.lo <= m.lo && m.hi <=
-  run.hi`). If some such `m` is not covered, `R` refuses `stay_not_honoured`
-  (`BlockRefusalKind` 7) at `(open_offset, close_offset)`, pinning `R`'s
-  subtree movers across every view (read from the members fact, never from
-  one observer's parse), and no block of `R`'s subtree has runs. The pins are
-  never empty (after D-skip a root with a stayer and no mover is
+  run.hi`). The cover is literal (design 194r §2.3, WP-300): a stayer in a
+  barrier row's span (an `#include`d file's text, a macro invocation, a
+  skipped group another observer reads, a foreign opening), at a member span
+  already refused (`include_split`, `macro_body`), or in a refused block is
+  in no run, so it is not covered. (FR6's ruling that counted a refused span
+  as covered is reverted.) If some such `m` is not covered, `R` refuses
+  `stay_not_honoured` (`BlockRefusalKind` 7) at `(open_offset, close_offset)`,
+  pinning `R`'s subtree movers across every view (read from the members fact,
+  never from one observer's parse), and no block of `R`'s subtree has runs.
+  The pins are never empty (after D-skip a root with a stayer and no mover is
   `AllStayers`), and staying them makes `R` `AllStayers` next round, so the
   refusal cures in one round. It is recorded beside any other refusal of `R`
   (a site refused for two reasons says both). `wraps` has no default: every
-  caller names `Unwired` or `Wired`, and production (`slip migrate`, the
-  survey) passes `Unwired` until the map writes wraps (WP-194, K6a). Under
-  `Unwired` no run is computed and no stayer is covered, so the rule reduces
-  to **every `Mixed` root refuses `stay_not_honoured`**. Under `Wired` it
-  refuses a root with a stayer in a refused member span, in a refused block,
-  or between runs. Counters (`FoldOutput::counters`):
-  `m4.fold.stay_not_honoured` (roots refused by H-F) and
-  `m4.fold.mixed_roots` (root openings whose disposition is `Mixed`; equal
-  under `Unwired`). (195r S2 designed this rule and it was not built; until
-  WP-252 the map renamed every `Mixed` root whole, its stayers with it.)
+  caller names `Unwired` or `Wired`. Production (`slip migrate run`, the
+  survey) passes `Wired` from WP-300, when the map writes wraps (§9.2).
+  `Unwired` stays for tests: no run is computed and no stayer is covered, so
+  the rule reduces to **every `Mixed` root refuses `stay_not_honoured`**.
+  Counters (`FoldOutput::counters`): `m4.fold.stay_not_honoured` (roots
+  refused by H-F) and `m4.fold.mixed_roots` (root openings whose disposition
+  is `Mixed`; equal under `Unwired`). (195r S2 designed this rule and it was
+  not built; until WP-252 the map renamed every `Mixed` root whole, its
+  stayers with it.)
 
-Pre-image file bytes are read **only** for files containing at least one `Mixed`
-block, and are mandatory for every such file (missing file bytes fail closed
-with `FoldError::FileRead`). Under `Wraps::Wired`, for each `Mixed` opening
-that is not refused, its direct stayers outside refused member spans,
-sorted by `(lo, hi, key)`, are grouped into maximal `StayerRun`s in
-`O((S + M + B) log(M + B))`; under `Unwired` no run is recorded. Two
-consecutive stayers merge into one run iff:
+**Stayer runs (design 194r §2.3, WP-300).** The fold reads **no file bytes**:
+runs are decided from member rows only (`FoldOptions` still carries a file
+source, which the fold no longer reads; `FoldError::FileRead` is never
+returned). Under `Wraps::Wired`, for each `Mixed` opening that is not
+refused, its direct member rows (the members fact merged over every observer
+and reading: units, unnamed units, unkeyed units, barriers and nested
+openings) are sorted by offset, and a **run** is a maximal sequence of
+consecutive stayer unit rows of that one opening, in its one file, with
+between them and at their ends:
 
-1. No direct mover lies in `[cur_hi, next_lo)`,
-2. No barrier or nested opening span lies in `[cur_hi, next_lo)`, and
-3. The pre-image file slice `bytes[cur_hi..next_lo]` consists solely of ASCII
-   whitespace and C++ comments (`//…` and `/*…*/`).
+1. no mover row and no nested opening (each ends a run; a nested opening's
+   stayers have runs of their own, in its own block);
+2. no unnamed or unkeyed unit row (each ends a run);
+3. no barrier row of kind `Include`, `MacroExpansion`, `Unrecognised`,
+   `SkippedGroup` or `ForeignOpening` (each ends a run and is never inside
+   one; a stayer inside such a span is in no run);
+4. `Directive` barrier rows may lie inside a run (a `#define` between two
+   stayers); conditional balance is certified at map (§9.2, P-cond).
+
+Two adjacent stayers are one run because no row lies between them, not
+because the bytes between them are blank: the same rows give the same runs
+whatever the bytes between them. Stayer rows at one range, or overlapping,
+are one run. A run's `lo` is its first row's `lo` and its `hi` its last row's
+`hi` (Kiln's `decl_extents.full` offsets as the members fact records them);
+its keys are its stayers', strictly ascending. Runs are computed in
+`O((S + M + B) log(M + B))`; under `Unwired` no run is recorded.
+
+**Root movers (file extension 41, `BASIS_FILE_EXT_ROOT_MOVERS`, WP-300).**
+After H-F, for every root opening of a file one of whose subtree's blocks has
+runs, the fold writes one `RootMoverSet` into the file's extension row 41:
+
+```
+RootMovers   := roots: list<RootMoverSet>   non-empty; strictly ascending by `open_offset`
+RootMoverSet := open_offset: uv             the root opening's (its BlockDecision's)
+                movers: list<digest>        the root's subtree movers over every observer;
+                                            non-empty, strictly ascending
+                blocks: list<uv>            the `open_offset`s of the root's subtree's
+                                            blocks in this file with runs (the root's own
+                                            included); non-empty, strictly ascending
+```
+
+It is written before any pluggable rule's file rows (a rule that also emits
+kind 41 is the fold error `duplicate extension row kind 41`) and omitted for
+a file with no runs. It is the pin set of the map's one wrap refusal (§9.2):
+a function of the basis and the root only, equal in every observer.
 
 ### 4.5 Pluggable fold rules
 
@@ -2607,10 +2652,12 @@ lookup into shard section 41 (`consulted`):
 - **No user CLI caller before WP-194 (N-D2):** `plan_unit` must not get a user
   CLI caller until WP-194's wraps land. Until WP-252 a `Mixed` block was renamed
   whole (the rename half of M3), which moved a closure holder WP-175 ties to a
-  stayer (`d6-closure-holder`: the image did not compile). From WP-252 the
-  fold folds with `Wraps::Unwired` and rule H-F (§4.4) refuses every `Mixed`
-  root `stay_not_honoured` with its subtree movers, so the map writes that
-  refusal by the basis rule above and never renames a `Mixed` root.
+  stayer (`d6-closure-holder`: the image did not compile). From WP-252 to
+  WP-300 the fold folded with `Wraps::Unwired` and rule H-F (§4.4) refused
+  every `Mixed` root `stay_not_honoured`. From WP-300 the fold folds `Wired`:
+  a `Mixed` root every stayer of which lies in a run is renamed and its runs
+  are wrapped (§9.2); any other `Mixed` root refuses, by H-F at the fold or by
+  §9.2's one refusal at map, so no stayer is ever renamed.
   **One harness exception (WP-272):** the hidden subcommand `slip migrate run`
   is permitted strictly for the migration harness (`cargo xtask corpus migrate`,
   `spec/harness.md` §6.6). It does not appear in `--help`, never accepts
@@ -2631,10 +2678,9 @@ lookup into shard section 41 (`consulted`):
   two paths) is planned instead, at the nested opening's anchor with its basis
   pins, the claim an observer reading the opening as a root writes too. Inside
   a root that is refused or kept, nothing moves in the round and nothing is
-  checked. M4-M1b (WP-194) consumes (a) and (b) when it writes wraps. Under
-  `Wraps::Unwired` (WP-252) (a) and (b) are unreachable for a member-level
-  refusal over one stayer of the root: the root is `Mixed`, which rule H-F
-  refuses at the root. They stay reachable for a member-level refusal that
+  checked. (a) and (b) are unreachable for a member-level refusal over one
+  stayer of the root: a stayer at a refused span is in no run (§4.4, literal
+  from WP-300), so rule H-F refuses the root. They stay reachable for a member-level refusal that
   disagrees across views (`include_split` of a header whose nested opening one
   observer reads under the root and another under a different path, so the
   unit is a stayer in neither of this root's views): that root is `AllMovers`
@@ -2655,9 +2701,11 @@ lookup into shard section 41 (`consulted`):
 - **M2 (`BlockDisposition::AllStayers`)**: emits no replacement, and emits a
   `keep` vote at the root name token (`09` §3.4).
 - **M3 rename half (`BlockDisposition::Mixed`)**: renames the root opening's
-  name token exactly as M1; stayer wraps are planned separately by M4-M1b
-  (WP-194). Under `Wraps::Unwired` (WP-252) every `Mixed` root carries the
-  fold's `stay_not_honoured` refusal, so it is refused, never renamed.
+  name token exactly as M1, and wraps its runs (§9.2) in the same plan. A root
+  refused by H-F at the fold, or by §9.2's refusal in this observer, gets no
+  rename and no half (RA). Under `Wraps::Unwired` (tests only) every `Mixed`
+  root carries the fold's `stay_not_honoured` refusal, so it is refused,
+  never renamed.
 - **M5 and M6**: out-of-line declarations at another scope (`void
   legacy::C::f() {}` at global scope) receive no block wrap or block rename
   (their qualifier is rewritten by R3 / M4-R1a). Directives, using-declarations,
@@ -2714,6 +2762,102 @@ here per `spec/model.md` §8):
 | `m4.m1a.kept` | `keep` votes emitted (tier-0 M2 `AllStayers`, empty-mover unrecorded openings, empty-local-mover uneditable block names, and empty-local-mover openings refused `inline_mismatch` here, voted at the name token or owned macro body token) |
 | `m4.m1a.macro_votes` | Tier-2 `replace` or `keep` votes emitted at owned macro-body tokens |
 | `m4.m1a.refused` | `refuse` claims emitted by `plan_blocks` (basis block refusals at root and nested openings, unrecorded `include_split`, `nested_opening`, `inline_mismatch`, and read-only/crossing block-name refusals) |
+
+### 9.2 Wraps: the plain wrap (W1; design 194r §2.2 to §2.6, WP-300)
+
+For a `Mixed` root opening the basis leaves to the map (no refusal; every
+stayer of its subtree in a run, §4.4), the map renames the root (M3) and
+writes two **halves** around every run of the root's subtree, or refuses the
+root once. The runs and the pin set come from the basis: the root's
+`RootMoverSet` in file extension 41 (§4.4) lists the blocks with runs and
+the root's subtree movers. The map fails closed, with an error and no
+refusal, when the row is missing or malformed, when it lists a block with no
+decision or no run, and when its movers are empty:
+
+```
+wrap_pins_empty: the root movers of <path>+<open_offset> are empty; the one wrap refusal must pin something (design 194r §2.6, never `pin none`)
+```
+
+**The certificate.** For each listed block `o` (in this observer: the
+innermost opening that starts at the block's `open_offset`) and each of its
+runs, in order, stopping at the first failure:
+
+- **P-open**: the chain from the root to `o` is plain
+  (`slip_kiln::openings::plain_chain`, design 194r §2.2): each opening has
+  Kiln's `NamespaceDef`, no `inline` (written or the entity's), no
+  attribute, nothing in its header not spelled in its file, a name, keyword
+  and braces at file locations of one inclusion instance of one file, and a
+  namespace or the translation unit as **immediate** lexical parent. A
+  linkage specification or `export` block further out is not P-open's: P-place
+  refuses it (`inside_linkage_or_export`). A comment, a line splice or a
+  digraph in a header does not matter: no header is copied.
+- **P-name**: no macro of the unit (`PpRecord::defs()`, anywhere in the
+  unit; a record gap is a failure) is named `namespace`, a component name a
+  half writes, or the `--from` and `--to` root components
+  (`openings::macro_clear`). (A macro named the `--to` component is also the
+  fold's `to_ambiguous`, §4.6, which refuses first.)
+- **P-place**: Kiln certifies a paste at the run's `lo` and at its `hi`
+  (`Unit::placement_admissible`), both in `o`; the run's first row is the
+  first member after the paste at `lo` and its last row the last member
+  before the paste at `hi`, ending in a `;` or `}` token (`DeclEnd::Semi`, or
+  `DeclEnd::Brace` with `Unit::token_end` at its last byte).
+- **P-cond**: every conditional directive of the run (`PpRecord::conds_in`
+  over the run's span) has its whole chain, opener to `#endif`, inside the
+  run.
+- **P-row**: the observer's own members of a root's segments are the
+  basis' (rule H-M of §11.2 over `RootSegments`, the tiling of the root body
+  by the runs); a failure is a map **error**, never a refusal.
+
+An observer that does not read the run's file writes nothing for it. An
+observer that reads the file but has no opening at the block (a group it
+skips) fails P-place there.
+
+**The halves.** For a run in `o` with plain chain `c_0` (the root) … `c_n =
+o`, written with brace openings `b_0 … b_k` (a nested-name opening is one
+brace for all its components), the leading half, inserted before the run's
+first token at `run.lo`, is `}` (k+1 times) then, per brace opening
+outermost first, ` namespace <names> {`, with the root component spelled
+`--from`'s; the trailing half, inserted after the run's last token at
+`run.hi`, is the same with the root component spelled `--to`'s. `<names>`
+are the components' AST names joined by `::` (identifiers, never the
+source's spelling). Each half is an `insert` claim (`spec/edits.md`), tier
+0, with the run's bound token, whose subjects are the root's movers; the
+apply puts each half on its own line. A run at the very start or end of an
+opening still gets both halves (W1 has no M4 omission): the image can hold
+an empty `namespace acme { }`, correct and untidy. A comment directly above
+a run's first stayer stays above the leading half.
+
+**The one refusal.** Any failed premise refuses the root once:
+`stay_not_honoured` at the root's anchor, pinning the root's movers from
+extension 41 (the basis' movers over every observer, never this observer's;
+equal in every observer, so one stay set cures every observer in one round),
+and this observer writes nothing else of the root: no rename and no half
+(RA). The refusal claim carries one **cause note**:
+
+| Note | Premise |
+|---|---|
+| `not_plain:<why>` | P-open (`inline`, `attrs`, `not_spelled`, `anonymous`, `macro_brace`, `split`, `parent`, `no_record`) |
+| `macro_name:<name>` | P-name |
+| `placement:<reason>` | P-place: Kiln's reason (`not_in_unit`, `not_editable`, `multiple_instances`, `outside_include_guard`, `skipped_group`, `inside_macro_invocation`, `inside_directive`, `inside_comment`, `not_member_boundary`, `inside_linkage_or_export`, `opening_spans_files`, `unknown_text`, `no_record`) |
+| `placement:opening_mismatch` | P-place: the paste is admissible in another opening than `o`, or this observer has no opening at the block |
+| `placement:bound_token` | P-place: the run's first or last row is not the member next to the paste, or the last row does not end in `;` or `}` |
+| `cond_imbalance` | P-cond |
+
+Design 09 §5.3's wrap reasons are these notes. The edit set's refusals carry
+no notes, so the map also writes each one as a `note` report at the root's
+anchor, with the message `stay_not_honoured: <note>`; the census counts them
+by note (`wrap_causes`, `spec/harness.md` §6.6). A refusal by the fold (H-F,
+§4.4) has no cause note.
+
+Counters (registered per `spec/model.md` §8; written only when nonzero, so a
+unit with no `Mixed` root keeps the counters it had); `m4.m1a.refused` counts
+the refusal too (§9.1):
+
+| Counter | Definition |
+|---|---|
+| `m4.w1.wraps` | Runs this observer wrapped |
+| `m4.w1.insertions` | Halves written (two per wrapped run) |
+| `m4.w1.refused` | Roots this observer refused by the one wrap refusal |
 
 ## 10. `slip migrate survey` and the survey report (M4-S0, WP-192)
 
@@ -3005,11 +3149,19 @@ Normative rules of this section:
 π is defined for every declaration of the unit:
 
 1. A root opening's side is `M` if the plan holds a `replace` claim at its name
-   token (`plan_blocks`, §9), and it is in no wrap run that a wrap claim is
-   emitted for; otherwise `S`. (No wrap claim is emitted on `main` before
-   WP-194: a mixed block is renamed whole, so all of its members are `M`. A
-   plan that holds an insertion claim fails the census closed until package K6
-   reads wrap runs. So does a plan holding a `replace` that is not at the
+   token (`plan_blocks`, §9), and a declaration under it is `M` unless it lies
+   in a run the plan wraps (§9.2); otherwise `S`. The plan records, for each
+   root it renames with wraps, the root's **segments** (`RootSegments`): the
+   tiling of its body `[body_lo, body_hi)` by the wrapped runs, each segment
+   `S` (a run) or `M` (between runs); a declaration whose extent lies in an
+   `S` segment is `S` (WP-300). A using-shadow has no extent of its own: it is
+   read at its using-declaration (Kiln's `Ast::shadow_using`), whose span its
+   unit shares (§4.4). The census fails closed (an error, not a
+   refusal) when the plan records segments for a root it does not rename,
+   when segments do not tile the body, and when an insertion claim lies in no
+   renamed root's segments: π cannot place that wrap. (Before WP-300 no wrap
+   claim was emitted and a plan holding an insertion claim failed closed.) So
+   does a plan holding a `replace` that is not at the
    tier-0 name token of a root opening of the unit: every `replace` must rename
    a root opening π reads as `M`. A rename in a macro body (tier 2, 193-G2), at
    a macro argument (tier 1) or at a macro invocation fails closed; on `main`

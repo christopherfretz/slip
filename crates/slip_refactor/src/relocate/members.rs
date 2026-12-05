@@ -229,6 +229,7 @@ pub(super) fn collect(
             component: (0, 1),
         };
         let outcome = opening_candidate(
+            unit,
             ast,
             sm,
             ns_cache,
@@ -1343,6 +1344,7 @@ pub(super) struct RoleCand {
 /// the candidate is built from.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines, reason = "one opening's reads")]
 fn opening_candidate(
+    unit: &Unit<'_>,
     ast: &Ast,
     sm: &SourceManager,
     ns_cache: &mut NsCache<'_>,
@@ -1444,19 +1446,26 @@ fn opening_candidate(
         return decline(role, RoleGap::NoPath);
     };
 
-    let text = sm.text(file).as_bytes();
-    let body_lo = if (brace_lo as usize) < text.len() && text[brace_lo as usize] == b'{' {
-        brace_lo + 1
-    } else {
-        brace_lo
-    };
-    let body_hi =
-        if brace_hi > 0 && (brace_hi as usize) <= text.len() && text[brace_hi as usize - 1] == b'}'
-        {
-            brace_hi - 1
-        } else {
-            brace_hi
-        };
+    // The body's interior: from the end of the `{` token to the start of the `}` token,
+    // both Kiln's (`NamespaceDef::lbrace`/`rbrace` and `Unit::token_end`; a digraph
+    // `<%`/`%>` is a brace too, WP-300). A brace that is no token of this file at the
+    // body's bound (macro-written) leaves that bound at the body's range, which N3 at
+    // the fold reads as macro-written braces.
+    let def = ast.namespace_def(d);
+    let at = |l: Loc| sm.offset_of(l).filter(|&(f, _)| f == file).map(|(_, o)| u64::from(o));
+    let body_lo = def
+        .map(|n| n.lbrace)
+        .filter(|&l| !l.is_macro() && at(l) == Some(brace_lo))
+        .and_then(|l| unit.token_end(l))
+        .and_then(at)
+        .filter(|&e| brace_lo < e && e <= brace_hi)
+        .unwrap_or(brace_lo);
+    let body_hi = def
+        .and_then(|n| n.rbrace)
+        .filter(|&l| !l.is_macro() && unit.token_end(l).and_then(at) == Some(brace_hi))
+        .and_then(at)
+        .filter(|&o| body_lo <= o && o < brace_hi)
+        .unwrap_or(brace_hi);
     if !(open_offset <= body_lo && body_lo <= body_hi && body_hi <= close_offset) {
         return decline(role, RoleGap::Bounds);
     }

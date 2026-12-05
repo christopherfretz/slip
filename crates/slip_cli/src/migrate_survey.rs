@@ -118,7 +118,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
     // Fold raw facts (`1..=6`, `16..=28`, `32`, `33`) into `basis.0`.
     let handle = SurveyHandle::new();
     let mut fold_opts =
-        FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Unwired, Derived::Unwired);
+        FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
     fold_opts.unlisted_readonly = a.unlisted_readonly;
     fold_opts.policy = policy;
     fold_opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));

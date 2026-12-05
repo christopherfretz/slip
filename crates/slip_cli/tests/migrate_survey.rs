@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use slip_exec::store::{Access, Store};
 use slip_model::json;
-use slip_model::migrate::{BasisRoot, BlockDisposition, BlockRefusalKind, FileBasisPart};
+use slip_model::migrate::{BasisRoot, BlockDisposition, FileBasisPart};
 use slip_model::{Phase, Plan, Shard};
 use slip_reduce::survey::{CENSUS_JSON_FORMAT, SURVEY_JSON_FORMAT};
 
@@ -160,17 +160,18 @@ int use_all() {
     let basis2_bytes = fs::read(store_dir.join("basis.0")).unwrap();
     let basis2 = BasisRoot::from_bytes(&basis2_bytes).unwrap();
     assert_ne!(basis1.stay_set, basis2.stay_set, "policy must change stay_set in basis.0");
-    assert_production_folds_unwired(&store_dir, &basis1, &basis2);
+    assert_production_folds_wired(&store_dir, &basis1, &basis2);
 
     assert_policy_errors(&root, &args1);
     let _ = fs::remove_dir_all(&root);
 }
 
-/// WP-252 (design 195-Ka §2.2, rule H-F): production folds `Wraps::Unwired`. Run 2 stays
-/// `legacy::pin_me()`, so `a.cpp`'s root opening is `Mixed`: it refuses `stay_not_honoured`
-/// pinning its subtree movers, and holds no run. Run 1 (no policy) has nothing to refuse.
-/// Kills "a production call site passes `Wired`" (it would write a run, no refusal).
-fn assert_production_folds_unwired(store_dir: &Path, basis1: &BasisRoot, basis2: &BasisRoot) {
+/// WP-300 (194r §2.3, W1): production folds `Wraps::Wired`. Run 2 stays
+/// `legacy::pin_me()`, so `a.cpp`'s root opening is `Mixed`: the stayer is one
+/// stayer run (keyed, inside the body) and the root refuses nothing. Run 1 (no
+/// policy) has nothing to wrap. Kills "a production call site passes `Unwired`"
+/// (it would write no run and refuse `stay_not_honoured`; WP-252's old assertion).
+fn assert_production_folds_wired(store_dir: &Path, basis1: &BasisRoot, basis2: &BasisRoot) {
     let store = Store::open(store_dir, Access::Shared).unwrap();
     let root_of = |basis: &BasisRoot| {
         let part_ref = basis
@@ -185,15 +186,14 @@ fn assert_production_folds_unwired(store_dir: &Path, basis1: &BasisRoot, basis2:
     let b1 = root_of(basis1);
     assert_eq!(b1.disposition, BlockDisposition::AllMovers, "{b1:?}");
     assert!(b1.refusals.is_empty(), "{b1:?}");
+    assert!(b1.runs.is_empty(), "{b1:?}");
     let b2 = root_of(basis2);
     assert_eq!(b2.disposition, BlockDisposition::Mixed, "{b2:?}");
-    assert!(b2.runs.is_empty(), "Unwired writes no run: {b2:?}");
-    assert!(
-        b2.refusals.iter().any(|r| r.kind == BlockRefusalKind::StayNotHonoured
-            && (r.lo, r.hi) == (b2.open_offset, b2.close_offset)
-            && !r.pins.is_empty()),
-        "{b2:?}"
-    );
+    assert!(b2.refusals.is_empty(), "Wired refuses nothing here: {b2:?}");
+    assert_eq!(b2.runs.len(), 1, "Wired writes the stayer run: {b2:?}");
+    let run = &b2.runs[0];
+    assert_eq!(run.keys.len(), 1, "{b2:?}");
+    assert!(b2.body_lo <= run.lo && run.lo < run.hi && run.hi <= b2.body_hi, "{b2:?}");
 }
 
 fn assert_round0_shard_counters(store_dir: &Path) -> (PathBuf, std::time::SystemTime) {

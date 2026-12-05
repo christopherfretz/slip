@@ -33,8 +33,8 @@ use slip_kiln::openings::{self, WrittenInline};
 use slip_kiln::ranges;
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
 use slip_model::edits::{
-    Claim, Edits, InsertClaim, MacroSite, Piece, PinEntry, PinSite, Place, Reason, Role, SCHEME,
-    Stance, Subject, tiers,
+    Claim, Edits, InsertClaim, MacroSite, Piece, PinEntry, PinSite, Place, Reason, Report, Role,
+    SCHEME, Severity, Stance, Subject, tiers,
 };
 use slip_model::editset::InsertSite;
 use slip_model::migrate::{
@@ -44,10 +44,69 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, FileRef};
 
+use super::requalify::Side as WorldSide;
+use super::wrap::{OpeningsAt, WrapPlan, WrapRoot, plan_root_wraps};
 use super::{
     FileCache, FriendTies, NsCache, friend_ties, is_synthetic_or_invalid, namespace_scope_unit,
     unit_key,
 };
+
+/// One contiguous byte segment `[lo, hi)` of a root opening's body and the side
+/// the plan places the declarations in it on (design 194r §2.4; carried from
+/// WP-194 fix round 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RootSegment {
+    pub lo: u64,
+    pub hi: u64,
+    pub side: WorldSide,
+}
+
+/// The tiling of a renamed root opening's body `[body_lo, body_hi)` in `file` by
+/// the runs its wraps keep (`S`) and the text between them (`M`), recorded by the
+/// plan and read by the requalification world (never inferred from the stay set).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RootSegments {
+    pub file: FileId,
+    pub body_lo: u64,
+    pub body_hi: u64,
+    pub segments: Vec<RootSegment>,
+}
+
+/// Tiles `[body_lo, body_hi)` by the disjoint, ascending runs `s_runs` (`S`) and
+/// the gaps between them (`M`). A run outside the body is a broken plan.
+///
+/// # Errors
+///
+/// A run that is empty, not inside the body, or overlapping or before the one
+/// before it.
+pub(super) fn build_root_segments(
+    file: FileId,
+    body_lo: u64,
+    body_hi: u64,
+    s_runs: &[(u64, u64)],
+) -> Result<RootSegments, String> {
+    let mut sorted = s_runs.to_vec();
+    sorted.sort_unstable();
+    let mut segments = Vec::with_capacity(sorted.len() * 2 + 1);
+    let mut cursor = body_lo;
+    for (lo, hi) in sorted {
+        if lo >= hi || lo < cursor || hi > body_hi {
+            return Err(format!(
+                "plan_wraps: run {lo}..{hi} is empty, overlaps another or lies outside the \
+                 root body {body_lo}..{body_hi}"
+            ));
+        }
+        if cursor < lo {
+            segments.push(RootSegment { lo: cursor, hi: lo, side: WorldSide::M });
+        }
+        segments.push(RootSegment { lo, hi, side: WorldSide::S });
+        cursor = hi;
+    }
+    if cursor < body_hi || segments.is_empty() {
+        segments.push(RootSegment { lo: cursor, hi: body_hi, side: WorldSide::M });
+    }
+    Ok(RootSegments { file, body_lo, body_hi, segments })
+}
 
 /// Result of planning one translation unit under a migration basis.
 #[derive(Clone, Debug)]
@@ -102,6 +161,11 @@ pub struct MigrateClaimBuilder {
     insertions: Vec<RawInsertClaim>,
     pins: BTreeMap<RawPinSite, (BTreeSet<Digest>, BTreeSet<Reason>)>,
     counters: BTreeMap<String, u64>,
+    /// The segments of every root opening the plan renames with wraps (WP-300).
+    segments: BTreeMap<DeclId, RootSegments>,
+    /// `note` reports `(file, lo, hi, message)`: the cause of each wrap refusal
+    /// (design 194r §2.6), carried to the edit set for the census.
+    reports: Vec<(FileId, u64, u64, Vec<u8>)>,
     /// WP-248 census only: `Some(n)` when basis refusals this package does not plan
     /// leave their block unclaimed instead of failing the run (n of them so far).
     unplanned_waived: Option<u64>,
@@ -117,6 +181,8 @@ impl MigrateClaimBuilder {
             insertions: Vec::new(),
             pins: BTreeMap::new(),
             counters: BTreeMap::new(),
+            segments: BTreeMap::new(),
+            reports: Vec::new(),
             unplanned_waived: None,
         }
     }
@@ -309,9 +375,46 @@ impl MigrateClaimBuilder {
         self.claims.iter().filter(|c| c.stance == Stance::Refuse).map(|c| (c.file, c.lo, c.hi))
     }
 
-    /// Whether any insertion claim (a wrap, WP-194) has been recorded.
+    /// Whether any insertion claim (a wrap, WP-300) has been recorded.
     pub fn has_insertions(&self) -> bool {
         !self.insertions.is_empty()
+    }
+
+    /// The `(file, at)` of every insertion claim recorded so far.
+    pub fn insertion_sites(&self) -> impl Iterator<Item = (FileId, u64)> + '_ {
+        self.insertions.iter().map(|ic| (ic.file, ic.claim.at))
+    }
+
+    /// Adds `note` to the last claim pushed (a refusal's cause, design 194r §2.6),
+    /// keeping the notes sorted and distinct.
+    pub fn note_last_claim(&mut self, note: Vec<u8>) {
+        if let Some(c) = self.claims.last_mut()
+            && let Err(i) = c.notes.binary_search(&note)
+        {
+            c.notes.insert(i, note);
+        }
+    }
+
+    /// Records a `note` report at `[lo, hi)` of `file` (the file must already hold a
+    /// claim of this builder).
+    pub fn push_note(&mut self, file: FileId, lo: u64, hi: u64, message: Vec<u8>) {
+        self.reports.push((file, lo, hi, message));
+    }
+
+    /// Records the segments of root opening `root`, which the plan renames with
+    /// wraps (WP-300): the world reads them.
+    pub fn set_root_segments(&mut self, root: DeclId, segs: RootSegments) {
+        self.segments.insert(root, segs);
+    }
+
+    /// The segments recorded for root opening `root`, if it is renamed with wraps.
+    pub fn root_segments(&self, root: DeclId) -> Option<&RootSegments> {
+        self.segments.get(&root)
+    }
+
+    /// Every root opening with recorded segments.
+    pub fn segment_roots(&self) -> impl Iterator<Item = DeclId> + '_ {
+        self.segments.keys().copied()
     }
 
     /// Increments a shard counter by `delta`.
@@ -362,6 +465,18 @@ impl MigrateClaimBuilder {
             .collect();
 
         let subjects: Vec<Subject> = self.subjects.into_values().collect();
+        let mut reports: Vec<Report> = self
+            .reports
+            .into_iter()
+            .map(|(fid, lo, hi, message)| Report {
+                place: Some(Place { file: file_idx(fid), lo, hi }),
+                severity: Severity::Note,
+                message,
+                attached: false,
+            })
+            .collect();
+        reports.sort();
+        reports.dedup();
 
         // Remap pin entries to indexed `files` before moving `files` into `Edits`,
         // merging any duplicate FileIds that resolved to the same real path (with
@@ -403,7 +518,7 @@ impl MigrateClaimBuilder {
             links: Vec::new(),
             claims,
             groups: Vec::new(),
-            reports: Vec::new(),
+            reports,
             changed: Vec::new(),
             renamed: Vec::new(),
             instances: Vec::new(),
@@ -492,6 +607,12 @@ pub fn plan_blocks<L: BasisPartLoader>(
     let mut kept = 0u64;
     let mut macro_votes = 0u64;
     let mut refused = 0u64;
+    let mut wraps = 0u64;
+    let mut wrap_halves = 0u64;
+    let mut wrap_refused = 0u64;
+    // W1 (WP-300): the unit's openings by where they start, built at the first
+    // `Mixed` root this unit renames.
+    let mut openings_at: Option<OpeningsAt> = None;
     // The destination root extension (kind 32), read at the first opening that
     // needs rename so the lookup is recorded in `consulted` only when it matters.
     let mut destination: Option<Option<DestinationExtension>> = None;
@@ -776,6 +897,72 @@ pub fn plan_blocks<L: BasisPartLoader>(
                         }
                         return Err(unplanned_refusal(sm, open_file, &file_path, rf));
                     }
+                    // W1 (design 194r §2.4 to §2.6, WP-300): a `Mixed` root the fold
+                    // left to the map is renamed only with the wraps of every run of its
+                    // subtree, each certified from Kiln's records; any failure is the one
+                    // refusal, and then nothing of the root is written (RA).
+                    if decision.disposition == BlockDisposition::Mixed {
+                        let at = openings_at.get_or_insert_with(|| OpeningsAt::new(unit));
+                        let root =
+                            WrapRoot { decl: d, file: open_file, path: &file_path, open_offset };
+                        match plan_root_wraps(unit, at, &root, (old_ident, &new_tail[0]), basis)? {
+                            WrapPlan::Refuse { note, pins } => {
+                                for &k in &pins {
+                                    let disp =
+                                        movers.get(&k).cloned().unwrap_or_else(|| format!("{k}"));
+                                    builder.ensure_subject(k, disp);
+                                }
+                                let (anc_file, anc_lo, anc_hi, anc_tier, anc_macro) =
+                                    opening_anchor(
+                                        unit,
+                                        ext.full.lo,
+                                        open_file,
+                                        open_offset,
+                                        close_offset,
+                                    );
+                                builder.push_refuse(
+                                    anc_file,
+                                    anc_lo,
+                                    anc_hi,
+                                    Reason::StayNotHonoured,
+                                    pins.clone(),
+                                    pins,
+                                    anc_tier,
+                                    anc_macro,
+                                    files,
+                                )?;
+                                builder.note_last_claim(note.clone().into_bytes());
+                                builder.push_note(
+                                    anc_file,
+                                    anc_lo,
+                                    anc_hi,
+                                    format!("stay_not_honoured: {note}").into_bytes(),
+                                );
+                                refused += 1;
+                                wrap_refused += 1;
+                                continue;
+                            }
+                            WrapPlan::Wrap { halves, runs, pins } => {
+                                for &k in &pins {
+                                    let disp =
+                                        movers.get(&k).cloned().unwrap_or_else(|| format!("{k}"));
+                                    builder.ensure_subject(k, disp);
+                                }
+                                for (file, claim) in halves {
+                                    builder.push_insertion(file, claim, None, files)?;
+                                    wrap_halves += 1;
+                                }
+                                wraps += runs.len() as u64;
+                                let segs = build_root_segments(
+                                    open_file,
+                                    decision.body_lo,
+                                    decision.body_hi,
+                                    &runs,
+                                )?;
+                                builder.set_root_segments(d, segs);
+                            }
+                        }
+                    }
                     renamed_roots.insert(d);
                     builder.push_replace(
                         name_file,
@@ -974,6 +1161,15 @@ pub fn plan_blocks<L: BasisPartLoader>(
     builder.add_counter("m4.m1a.kept", kept);
     builder.add_counter("m4.m1a.macro_votes", macro_votes);
     builder.add_counter("m4.m1a.refused", refused);
+    // W1's counters only when it wrote or refused something, so a unit with no
+    // `Mixed` root keeps the counters it had.
+    for (name, n) in
+        [("m4.w1.wraps", wraps), ("m4.w1.insertions", wrap_halves), ("m4.w1.refused", wrap_refused)]
+    {
+        if n > 0 {
+            builder.add_counter(name, n);
+        }
+    }
 
     Ok(())
 }
