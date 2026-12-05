@@ -4,7 +4,5 @@
 mod common;
 #[path = "../../slip_refactor/tests/relocate_wraps/disk.rs"]
 mod disk;
-#[path = "../../../tests/common/scratch.rs"]
-mod scratch;
 #[path = "../../../tests/common/wraps_driver.rs"]
 mod wraps_driver;

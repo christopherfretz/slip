@@ -11,10 +11,10 @@ use slip_model::migrate::MigrateRule;
 use slip_reduce::fold::Wraps;
 
 use crate::common::{
+    case_scratch::Scratch,
     migrate_driver::{CaseResult, run_inline_case_wraps},
     verify_cli::{self, Image, Outcome},
 };
-use crate::scratch::Scratch;
 use slip_model::migrate::{Policy, PolicyKind};
 
 pub fn rule() -> MigrateRule {
