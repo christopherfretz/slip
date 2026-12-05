@@ -1,7 +1,8 @@
 # WP-156 fix round 3 (L3 to L5).
+# Kiln WP-4236 attaches the enum qualifier row to the UsingEnum declaration.
 exact derived
 removed lib::make(lib::X)
-derived-changed <order>::<operands>
+derived-changed <using_enum QE<4>::E>::<operands>
 derived-changed O<4>::I::s::<operands>
 derived-changed Pl::s::<operands>
 derived-changed Q2<int>::s::<operands>

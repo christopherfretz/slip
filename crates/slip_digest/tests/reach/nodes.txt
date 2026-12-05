@@ -894,11 +894,9 @@ read_elsewhere sema_resolved_lookup differ/_/operands-iife-bound-rebinds (A) mai
 read_elsewhere sema_resolved_lookup differ/_/operands-iife-bound-rebinds (B) main.cpp:12:28 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/operands-iife-bound-rebinds (B) main.cpp:13:72 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/operands-iife-bound-rebinds (B) main.cpp:14:30 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup differ/_/operands-inst-more (A) main.cpp:18:32 DependentScopeDeclRefExpr
 read_elsewhere sema_resolved_lookup differ/_/operands-inst-more (A) main.cpp:21:19 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/operands-inst-more (A) main.cpp:23:19 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/operands-inst-more (A) main.cpp:25:12 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup differ/_/operands-inst-more (B) main.cpp:18:32 DependentScopeDeclRefExpr
 read_elsewhere sema_resolved_lookup differ/_/operands-inst-more (B) main.cpp:21:19 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/operands-inst-more (B) main.cpp:23:19 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/operands-inst-more (B) main.cpp:25:12 UnresolvedLookupExpr
