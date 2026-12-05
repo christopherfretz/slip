@@ -98,7 +98,7 @@ nothing runs.
   separated by `; `, in this order:
   `host: rustc=<ver>; clang++-19=<ver>; clang++-19.path=<path>; clang-19=<ver>; clang-19.path=<path>; kiln=<pin>`
   followed, whenever a selected step queries or runs Kiln (`preflight`,
-  `kiln` or `transform`), by the toolchain Kiln selected for the host
+  `kiln`, `transform` or `clang-lint`), by the toolchain Kiln selected for the host
   (built with `cargo build -p slip_cli --message-format=json-render-diagnostics`
   and queried by spawning the reported `slip` executable directly with
   `toolchain --json` in the gate environment — no `cargo run`, no target

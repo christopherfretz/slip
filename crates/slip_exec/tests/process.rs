@@ -121,9 +121,12 @@ impl Sampler for Fixed {
 fn s4_child_leads_its_own_group() {
     for limits in [Limits::default(), Limits { address_space: Some(4 << 30), ..Limits::default() }]
     {
-        let mut c = Child::spawn(&sh("exec sleep 30"), Io::null(), &limits).unwrap();
+        let mut c = Child::spawn(&sh("printf w; exec sleep 30"), stdout_only(), &limits).unwrap();
+        let mut out = c.take_stdout().unwrap();
+        let mut ready = [0u8; 1];
+        out.read_exact(&mut ready).expect("the child starts and signals readiness");
+        assert_eq!(ready, *b"w");
         let pid = c.id();
-        eventually("the child to start", || stat(pid).is_some());
         let (pgrp, _) = stat(pid).unwrap();
         assert_eq!(pgrp, pid, "{limits:?}");
         assert_ne!(pgrp, stat(std::process::id()).unwrap().0);
@@ -211,7 +214,11 @@ fn s4_rss_cap_on_sampled_values() {
 #[test]
 fn s4_proc_sampler_reads_the_child() {
     let limits = Limits { address_space: Some(4 << 30), ..Limits::default() };
-    let mut c = Child::spawn(&sh("exec sleep 30"), Io::null(), &limits).unwrap();
+    let mut c = Child::spawn(&sh("printf w; exec sleep 30"), stdout_only(), &limits).unwrap();
+    let mut out = c.take_stdout().unwrap();
+    let mut ready = [0u8; 1];
+    out.read_exact(&mut ready).expect("the child starts and signals readiness");
+    assert_eq!(ready, *b"w");
     eventually("a sample", || {
         let s = c.sample(&ProcSampler);
         s.rss > 0 && s.hwm >= s.rss
