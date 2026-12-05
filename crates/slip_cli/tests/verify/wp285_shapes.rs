@@ -4,6 +4,9 @@
 use super::{EVERYWHERE, MEMBER_POINTERS, Shape, TARGETS, cross};
 use std::collections::BTreeMap;
 
+#[path = "wp285_review_neighbours.rs"]
+mod review_neighbours;
+
 const FAMILIES: &[&str] =
     &["unav", "sfut", "fut", "bare", "err", "warn", "reinit", "tacq", "tacqs", "ptt", "att", "obs"];
 const DIRECT: &[&str] = &["gnu", "cxxgnu", "cxxclang", "pragma"];
@@ -201,13 +204,15 @@ impl<'a> Evidence<'a> {
         matches!(self.clang, "SR" | "SC" | "SD") && self.slip == "V"
     }
 
-    fn expected_diagnostic(&self) -> &str {
+    fn expected_diagnostic(&self, shape: &Shape<'_>) -> String {
         if self.owner == "WP-284" && self.kiln19 == "SR" {
-            self.kiln19_error
-        } else if self.owner != "WP-4450" && self.kiln22 == "SR" {
-            self.kiln22_error
+            self.kiln19_error.to_owned()
+        } else if self.kiln22 == "SR" {
+            self.kiln22_error.to_owned()
         } else {
-            self.clang_error
+            let attribute = shape.attribute().split('(').next().unwrap();
+            let shown = super::shown(shape, attribute);
+            self.clang_error.replacen(&format!("'{attribute}'"), &format!("'{shown}'"), 1)
         }
     }
 }
@@ -261,6 +266,7 @@ fn wp285_pins_cover_the_regenerated_evidence() {
     let mut evidence_hash = 0xcbf2_9ce4_8422_2325;
     let mut owners = BTreeMap::new();
     let mut legacy_seen = 0;
+    let mut scoped_diagnostics = BTreeMap::new();
     for (data, evidence) in observations {
         let shape = Shape::parse(evidence.key);
         for source in [evidence.key, &shape.source("legacy", false), &shape.source("acme", true)] {
@@ -282,12 +288,16 @@ fn wp285_pins_cover_the_regenerated_evidence() {
                 );
                 *owners.entry(evidence.owner).or_insert(0_u32) += 1;
                 if evidence.clang == "SR" {
-                    assert_ne!(
-                        evidence.expected_diagnostic(),
-                        "-",
-                        "{} needs a diagnostic",
-                        evidence.key
-                    );
+                    let diagnostic = evidence.expected_diagnostic(&shape);
+                    assert_ne!(diagnostic, "-", "{} needs a diagnostic", evidence.key);
+                    if matches!(evidence.owner, "WP-4370" | "WP-4415" | "WP-4450" | "WP-4467")
+                        && matches!(shape.spelling, "cxxclang" | "cxxgnu")
+                    {
+                        let scope =
+                            if shape.spelling == "cxxclang" { "'clang::" } else { "'gnu::" };
+                        assert!(diagnostic.contains(scope), "{}: {diagnostic}", evidence.key);
+                        *scoped_diagnostics.entry(evidence.owner).or_insert(0) += 1;
+                    }
                 }
             }
             (false, true) => {
@@ -303,6 +313,11 @@ fn wp285_pins_cover_the_regenerated_evidence() {
         }
     }
     assert_eq!(legacy_seen, known_legacy.len(), "retain every WP-268 pin");
+    assert_eq!(
+        scoped_diagnostics,
+        BTreeMap::from([("WP-4370", 28), ("WP-4415", 36), ("WP-4450", 16), ("WP-4467", 64)]),
+        "expect scoped names for the compatibility-22 C++ attribute diagnostics"
+    );
     for (field, computed) in [("sources-fnv1a64", source_hash), ("records-fnv1a64", evidence_hash)]
     {
         let expected = EVIDENCE.lines().find_map(|line| line.strip_prefix(&format!("# {field} ")));
@@ -323,27 +338,78 @@ fn run_pin(owner: &str) {
         let evidence = &pins[shape.key];
         let (out, report) = shape.verify();
         if evidence.clang == "SR" {
-            return super::wp268_not_parsed(&out, &report, evidence.expected_diagnostic());
+            return super::wp268_not_parsed(&out, &report, &evidence.expected_diagnostic(shape));
         }
-        let changed_name = if shape.entity == "var" { "v" } else { "a" };
-        let findings = super::groups(&report);
-        if out.code() == Some(1)
-            && super::str_at(&report, "verdict") == "not_verified"
-            && findings.iter().any(|(kind, name)| {
-                let decl = name.rsplit("::").next().unwrap_or(name);
-                let matches_decl = if changed_name == "v" {
-                    decl == "v"
-                } else {
-                    decl.starts_with("a(") || decl.starts_with("a<")
-                };
-                kind == "changed" && name.starts_with("legacy::") && matches_decl
-            })
-        {
-            Ok(())
-        } else {
-            Err(format!("expected a changed {changed_name} declaration, got {findings:?}, {out:?}"))
-        }
+        expect_changed(shape, &out, &report)
     });
+}
+
+/// Both the primary and its called specialisation are observed in the template
+/// cases. A finding for a different overload or an extra finding fails the pin.
+fn changed_groups(shape: &Shape<'_>) -> &'static [(&'static str, &'static str)] {
+    match (shape.entity, shape.position) {
+        ("ctmem" | "ctsm", "first" | "def") => {
+            &[("changed", "legacy::X::a()"), ("derived_changed", "legacy::X<int>::a()")]
+        }
+        ("fntmpl", "first" | "def") => &[
+            ("changed", "template <class> int legacy::a()"),
+            ("derived_changed", "legacy::a<int>()"),
+        ],
+        ("fn", _) => &[("changed", "legacy::a()")],
+        ("mplain" | "mstatic", "def") => &[("changed", "legacy::X::a()")],
+        ("var", _) => &[("changed", "legacy::v")],
+        _ => panic!("no changed group expected for {}", shape.key),
+    }
+}
+
+fn expect_changed(
+    shape: &Shape<'_>,
+    out: &super::Out,
+    report: &slip_model::json::Value,
+) -> Result<(), String> {
+    let expected = changed_groups(shape);
+    let findings = super::groups(report);
+    if out.code() == Some(1)
+        && super::str_at(report, "verdict") == "not_verified"
+        && findings
+            .iter()
+            .map(|(kind, name)| (kind.as_str(), name.as_str()))
+            .eq(expected.iter().copied())
+    {
+        Ok(())
+    } else {
+        Err(format!("expected groups {expected:?}, got {findings:?}, {out:?}"))
+    }
+}
+
+/// A real attribute change produces the primary and derived groups on this pin.
+#[test]
+fn wp285_changed_group_rejects_another_specialization_or_extra_finding() {
+    let shape = Shape::parse("err-gnu-ctmem-def-aa");
+    for (label, argument, free_result, expected) in [
+        ("exact", "int", 1, true),
+        ("other-specialization", "char", 1, false),
+        ("extra", "int", 2, false),
+    ] {
+        let source = |ns, attr, result| {
+            format!(
+                "namespace {ns} {{ template<class T> struct X {{ {attr}int a() {{ return 1; }} }}; \
+                 int a() {{ return {result}; }} }}\nint u() {{ return {ns}::X<{argument}>().a(); }}\n"
+            )
+        };
+        let pre = source("legacy", "", 1);
+        let post = source("acme", "__attribute__((deprecated)) ", free_result);
+        let (out, report) = super::wp261_run(
+            &format!("wp285-changed-{label}"),
+            &[("m.cpp", &pre, &post)],
+            &[("m.cpp", &format!("--target={}", shape.triple()))],
+            "relocate legacy => :: acme",
+            None,
+        );
+        assert_eq!(out.code(), Some(1), "{label}: {out:?}");
+        assert_eq!(super::str_at(&report, "verdict"), "not_verified", "{label}");
+        assert_eq!(expect_changed(&shape, &out, &report).is_ok(), expected, "{label}: {report:?}");
+    }
 }
 
 macro_rules! owner_pins {
@@ -414,7 +480,7 @@ fn wp285_first_declaration_and_valid_index() {
         ("first-decl", r#"template<class T> __attribute__((error("boom"))) int a();"#, "return 1;"),
         (
             "valid-index",
-            "template<class T> struct X {              __attribute__((pointer_with_type_tag(mpi,2,3))) int a(void*, int); };",
+            "template<class T> struct X { __attribute__((pointer_with_type_tag(mpi,2,3))) int a(void*, int); };",
             "return NS::X<int>().a(nullptr, 0);",
         ),
     ];
