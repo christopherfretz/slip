@@ -1,6 +1,6 @@
 //! The fixture tables from `relocate_wraps_fr6.rs` at `624f011ed`.
 
-use crate::wraps_driver::{Variant, f, f_if};
+use crate::wraps_driver::{Chk, Variant, f, f_if};
 
 const O_H: &str =
     "#pragma once\nnamespace legacy { inline namespace v1 { inline int s() { return 1; } } }\n";
@@ -837,7 +837,27 @@ const REBUILT: &[RebuiltFixture] = &[
     }),
 ];
 
+// The repeated typedefs are well-formed and leave a movable declaration in
+// the header. Both policies see both inclusions of the same root.
+const PLACEMENT_MULTI_INST_TYPES: Variant<'_> = Variant {
+    class: "placement",
+    name: "fr6-placement-multi-inst-types",
+    policy: "stay legacy::s\n",
+    files: &[
+        ("h.h", "namespace legacy {\ntypedef int m;\ntypedef long s;\n}\n"),
+        ("a.cpp", "#include \"h.h\"\n#include \"h.h\"\n"),
+    ],
+    views: None,
+    include: &["h.h"],
+    checks: &[
+        Chk { display: "legacy::m", rel: "m", ty: true, only_with: None },
+        Chk { display: "legacy::s", rel: "s", ty: true, only_with: None },
+    ],
+    pre_ill_formed: false,
+};
+
 const PLACEMENT: &[Variant] = &[
+    // The original repeated definitions stop at the input error.
     Variant {
         class: "placement",
         name: "fr6-placement-multi-inst",
@@ -852,7 +872,13 @@ const PLACEMENT: &[Variant] = &[
         views: None,
         include: &[],
         checks: &[],
-        pre_ill_formed: false,
+        pre_ill_formed: true,
+    },
+    PLACEMENT_MULTI_INST_TYPES,
+    Variant {
+        name: "fr6-placement-multi-inst-types-no-policy",
+        policy: "",
+        ..PLACEMENT_MULTI_INST_TYPES
     },
     Variant {
         class: "placement",

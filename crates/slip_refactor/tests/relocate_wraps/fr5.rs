@@ -539,7 +539,8 @@ const READ_WITHOUT_EDIT: Variant<'static> = Variant {
 };
 
 /// The three W2 inline-root and observer cases replayed with the default
-/// one-component destination, as in re-check 1's W2 probe. Vary only the
+/// one-component destination. This carries re-check 1's
+/// `zz_w2_shapes_under_single_component_rule`. Vary only the
 /// destination rule and fixture label; the archived policy, files, and views
 /// are shared with the multi-component control.
 pub(super) fn w2_single_component_rows() -> impl Iterator<Item = String> {

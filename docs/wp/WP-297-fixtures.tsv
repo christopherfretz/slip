@@ -224,7 +224,7 @@ fr6	RA	fr6-ra5-m4-first-partial	refuse-cure	refuse-cure	verified	archive.tsv:223
 fr6	RA	fr6-ra6-pass1a-inline	refuse-cure	refuse-cure	verified	archive.tsv:224
 fr6	RA	fr6-ra7-blocks-refusal	refuse-cure	refuse-cure	verified	archive.tsv:225
 fr6	RA	fr6-ra8-skipped-group	refuse-cure	refuse-cure	verified	archive.tsv:226
-fr6	placement	fr6-placement-multi-inst	refuse-cure	fold-refused	no-image	archive.tsv:227
+fr6	placement	fr6-placement-multi-inst	input-refused	input-refused	no-image	archive.tsv:227
 fr6	placement	fr6-placement-no-rec	refuse-cure	refuse-cure	verified	archive.tsv:228
 fr6	placement	fr6-placement-not-in-unit	rename-owner	rename-owner	verified	archive.tsv:229
 fr6	placement	fr6-placement-outside-guard	refuse-cure	refuse-cure	verified	archive.tsv:230
@@ -473,3 +473,5 @@ fr5	W2	w2b-attr-in-one-view-single	refuse-cure	rename-owner	verified	archive.tsv
 fr5	W2	w2c-two-inline-roots-one-file-single	refuse-cure	rename-owner	verified	archive.tsv:267
 raw-e	raw-e	w2a-inline-root-mixed-pinned-single-component	refuse-cure	rename-owner	verified	raw.tsv:172
 raw-e	raw-e	w2b-attr-in-one-view-pinned-single-component	refuse-cure	rename-owner	verified	raw.tsv:173
+fr6	placement	fr6-placement-multi-inst-types	refuse-cure (placement:MultipleInstances)	refuse-cure	verified	archive.tsv:268
+fr6	placement	fr6-placement-multi-inst-types-no-policy	rename-owner	rename-owner	verified	archive.tsv:269

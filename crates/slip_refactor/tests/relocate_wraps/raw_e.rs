@@ -278,6 +278,8 @@ fn wp194_e_w2b_attr_in_one_view_pinned() {
     );
 }
 
+/// Carries the pinned W2a case from re-check 1's
+/// `zz_w2_shapes_under_single_component_rule`.
 #[test]
 fn wp194_e_w2a_inline_root_mixed_pinned_single_component() {
     pin(
@@ -301,6 +303,8 @@ fn wp194_e_w2a_inline_root_mixed_pinned_single_component() {
     );
 }
 
+/// Carries the pinned W2b case from re-check 1's
+/// `zz_w2_shapes_under_single_component_rule`.
 #[test]
 fn wp194_e_w2b_attr_in_one_view_pinned_single_component() {
     pin(
