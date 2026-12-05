@@ -3087,12 +3087,22 @@ fn run_steps_recording(
     let opts = Options { steps, quick, keep_going: false, ..Options::default() };
     let mut out = Vec::new();
     let ok = ci::run(&opts, repo_root(), fake_cargo.as_os_str(), &xtask, env, &mut out);
-    let mut recorded: Vec<String> = std::fs::read_dir(&calls)
+    (ok, String::from_utf8(out).unwrap(), step_cargo_calls(&calls), marker.exists())
+}
+
+/// The cargo calls a `dump_env_cargo_dir` fake recorded in `dir`, sorted,
+/// without the host probe's `metadata --no-deps` (WP-281's check of the
+/// `slip` build that answers `slip toolchain --json`, made before any step).
+/// A step's own `metadata` query always follows another cargo call of that
+/// step (clippy, `test --no-run`), so a step that ran still shows.
+fn step_cargo_calls(dir: &Path) -> Vec<String> {
+    let mut recorded: Vec<String> = std::fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name != "cargo-metadata---no-deps.env")
         .collect();
     recorded.sort();
-    (ok, String::from_utf8(out).unwrap(), recorded, marker.exists())
+    recorded
 }
 
 /// Item 1 (SF-2): the `kiln` and `test` steps run test binaries that spawn
@@ -3367,7 +3377,7 @@ fn wp283_each_step_repeats_the_major_checks() {
             let ok =
                 ci::run(&opts, host.f.root(), host.fake_cargo.as_os_str(), &xtask, &env, &mut out);
             let text = String::from_utf8(out).unwrap();
-            let ran = marker.exists() || std::fs::read_dir(&calls).unwrap().next().is_some();
+            let ran = marker.exists() || !step_cargo_calls(&calls).is_empty();
             let kiln_msg = format!("{step}: Kiln selected LLVM 18 (");
             let oracle_msg = format!("{step}: `clang++-19` oracle at ");
             match case {
