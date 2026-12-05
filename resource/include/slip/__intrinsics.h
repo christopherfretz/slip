@@ -78,6 +78,17 @@ enum : unsigned {
   __op_callee_reference_of = 50,
   __op_arguments_as_written = 51,
 
+  // Provisional operation numbers for WP-181 (API-T1: written tree).
+  __op_syntax_of = 52,
+  __op_operator_of = 53,
+  __op_parent_node_of = 54,
+  __op_part_of = 55,
+  __op_child_of = 56,
+  __op_children_of_part = 57,
+  __op_children_of = 58,
+  __op_nodes_of = 59,
+  __op_enclosing_declaration_of = 60,
+
   __op_code_text = 64,
   __op_code_spell = 65,
   __op_code_copy = 66,

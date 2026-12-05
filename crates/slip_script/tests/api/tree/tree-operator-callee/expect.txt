@@ -1,0 +1,12 @@
+transform <id>
+report - note "binary ba && bb op=&& callee=builtin"
+report - note "binary ia == ib op=== callee=builtin"
+report - note "binary la && lb op=&& callee=operator&&(Logic, Logic)"
+report - note "binary na != nb op=!= callee=Num::operator==(const Num &) const"
+report - note "binary na == nb op=== callee=Num::operator==(const Num &) const"
+report - note "binary p->v + qp->v op=other callee=builtin"
+report - note "binary ra != rb op=!= callee=Rel::operator!=(const Rel &) const"
+report - note "member p->v obj=p callee=Ptr::operator->() const"
+report - note "member qp->v obj=qp callee=builtin"
+report - note "subscript vec[1] obj=vec arg0=1 callee=Vec::operator[](int) const"
+report - note "unary !ba op=! callee=builtin"

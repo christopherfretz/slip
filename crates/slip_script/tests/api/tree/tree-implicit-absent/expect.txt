@@ -1,0 +1,8 @@
+transform <id>
+report - note "casts=0"
+report - note "d init=name i"
+report - note "empty init=null"
+report - note "k init=name b"
+report - note "read: this=0 member_access=0 name=1"
+report - note "sink_box argc=1 arg0=literal 7"
+report - note "sink_double argc=1 arg0=name i"

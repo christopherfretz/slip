@@ -4,8 +4,8 @@
 // and the definition, one of them in a header; for a namespace, each of its
 // bodies. Empty for an entity with no written declaration (the
 // specialisation `tf<int>` a call resolves to, §5.5). Throws `wrong_kind`
-// for a declaration and `unsupported` for a parameter. Each declaration is
-// reported at its name with its position in the answer.
+// for a declaration; a written parameter round-trips to its declaration.
+// Each declaration is reported at its name with its position in the answer.
 #include <slip/meta.h>
 
 using namespace slip;

@@ -31,6 +31,17 @@ pub const OP_CALLEE_OF: u32 = 49;
 pub const OP_CALLEE_REFERENCE_OF: u32 = 50;
 pub const OP_ARGUMENTS_AS_WRITTEN: u32 = 51;
 
+// Written tree (§6.9; provisional operation numbers for WP-181).
+pub const OP_SYNTAX_OF: u32 = 52;
+pub const OP_OPERATOR_OF: u32 = 53;
+pub const OP_PARENT_NODE_OF: u32 = 54;
+pub const OP_PART_OF: u32 = 55;
+pub const OP_CHILD_OF: u32 = 56;
+pub const OP_CHILDREN_OF_PART: u32 = 57;
+pub const OP_CHILDREN_OF: u32 = 58;
+pub const OP_NODES_OF: u32 = 59;
+pub const OP_ENCLOSING_DECLARATION_OF: u32 = 60;
+
 pub const OP_CODE_TEXT: u32 = 64;
 pub const OP_CODE_SPELL: u32 = 65;
 pub const OP_CODE_COPY: u32 = 66;
@@ -272,6 +283,15 @@ pub const OPERATIONS: &[Operation] = &[
     row(OP_CALLEE_OF, "callee_of", 1, false, V),
     row(OP_CALLEE_REFERENCE_OF, "callee_reference_of", 1, false, V),
     row(OP_ARGUMENTS_AS_WRITTEN, "arguments_as_written", 1, false, B),
+    row(OP_SYNTAX_OF, "syntax_of", 1, false, V),
+    row(OP_OPERATOR_OF, "operator_of", 1, false, V),
+    row(OP_PARENT_NODE_OF, "parent_node_of", 1, false, V),
+    row(OP_PART_OF, "part_of", 1, false, V),
+    row(OP_CHILD_OF, "child_of", 2, false, V),
+    row(OP_CHILDREN_OF_PART, "children_of_part", 2, false, B),
+    row(OP_CHILDREN_OF, "children_of", 1, false, B),
+    row(OP_NODES_OF, "nodes_of", 2, false, B),
+    row(OP_ENCLOSING_DECLARATION_OF, "enclosing_declaration_of", 1, false, V),
     row(OP_CODE_TEXT, "code_text", 0, true, V),
     row(OP_CODE_SPELL, "code_spell", 1, false, V),
     row(OP_CODE_COPY, "code_copy", 2, false, V),

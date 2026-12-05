@@ -71,7 +71,7 @@ pub(super) fn function_kind(k: DeclKind) -> bool {
 }
 
 /// A template parameter.
-fn template_parm_kind(k: DeclKind) -> bool {
+pub(super) fn template_parm_kind(k: DeclKind) -> bool {
     matches!(
         k,
         DeclKind::TemplateTypeParm | DeclKind::NonTypeTemplateParm | DeclKind::TemplateTemplateParm
@@ -138,15 +138,37 @@ impl<'u> KilnSubject<'u> {
     }
 
     /// A live declaration: written, of a value kind, not a template's
-    /// pattern (the template declaration stands for it), not the
-    /// translation unit (the global namespace has no written declaration)
-    /// and not a function parameter (§6.4 rule 3: `declarations_of` a
-    /// parameter is `unsupported`, so no query yields one).
+    /// pattern (the template declaration stands for it in v0; a pattern is
+    /// also live as a written-tree node), and not the translation unit (the
+    /// global namespace has no written declaration). Written function and
+    /// template parameters are declarations so `declarations_of(entity_of(p))`
+    /// round-trips (WP-181 SF4).
     pub(super) fn is_declaration(&self, d: DeclId) -> bool {
         let k = self.kind(d);
+        if k == DeclKind::ParmVar {
+            return !self.instantiated_or_implicit(d)
+                && self.ast.decls.get(d).ctx().is_some_and(|c| {
+                    let ck = self.kind(c);
+                    let owns_params = function_kind(ck)
+                        || ck == DeclKind::CXXDeductionGuide
+                        || ck == DeclKind::RequiresExprBody;
+                    owns_params
+                        && !self.instantiated(c)
+                        && (self.ast.call_op_lambda(c).is_some()
+                            || !self.ast.decls.get(c).has(DeclFlags::IMPLICIT))
+                });
+        }
+        if template_parm_kind(k) {
+            return !self.instantiated_or_implicit(d)
+                && self.ast.decls.get(d).ctx().is_none_or(|c| {
+                    c == self.ast.tu
+                        || (!self.instantiated(c)
+                            && (self.ast.call_op_lambda(c).is_some()
+                                || !self.ast.decls.get(c).has(DeclFlags::IMPLICIT)))
+                });
+        }
         value_kind(k)
             && k != DeclKind::TranslationUnit
-            && k != DeclKind::ParmVar
             && self.as_written(d) == d
             && self.written(d)
     }
@@ -191,6 +213,10 @@ impl<'u> KilnSubject<'u> {
     /// The written declarations of entity `e`, in unit order.
     pub(super) fn written_declarations(&self, e: DeclId) -> Vec<DeclId> {
         let ast = self.ast;
+        let k = self.kind(e);
+        if k == DeclKind::ParmVar || template_parm_kind(k) {
+            return if self.is_declaration(e) { vec![e] } else { Vec::new() };
+        }
         let mut out: Vec<DeclId> = match ast.template_info(e).and_then(|t| t.pattern) {
             // A template's redeclarations are its pattern's.
             Some(p) => ast.redecls_of(p).map(|x| self.as_written(x)).collect(),

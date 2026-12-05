@@ -1,0 +1,6 @@
+transform <id>
+report - note "disjoint-parts: ok"
+report - note "identity: ok"
+report - note "nodes>=2000: yes"
+report - note "unique: yes"
+counter api.tree_built 1

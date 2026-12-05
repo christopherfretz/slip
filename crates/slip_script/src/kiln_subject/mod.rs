@@ -32,6 +32,7 @@ use slip_model::keys::Rule;
 use crate::subject::{
     Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Unqualified, Value,
 };
+use crate::tree::{Op, Part, Syntax};
 use crate::wire::{self, Errc};
 
 mod calls;
@@ -39,10 +40,12 @@ mod entities;
 mod keys;
 mod lookup;
 mod references;
+mod tree;
 
 pub use calls::{CallSite, ExtentCensus, NoExtent};
 pub use keys::{Keyed, Why};
 pub use references::name_token;
+pub use tree::{NODE_ENTRY_BYTES, try_pack_value};
 
 /// Unit order (§1): `slip_kiln::ranges`' comparator (WP-084), which
 /// replaced WP-083's own, except that an invalid location (a declaration
@@ -95,6 +98,13 @@ pub struct KilnSubject<'u> {
     calls: OnceLock<calls::Index>,
     /// The tiers of each extent of a live expression (`calls.rs`).
     call_tiers: OnceLock<HashMap<Range, [bool; 2]>>,
+    /// Pure-AST written expression token locations (`kiln_ast::expr_extent::WrittenExtents`),
+    /// built lazily on first written-tree build (no lexer calls; avoids Kiln 3802).
+    written_extents: OnceLock<slip_kiln::kiln::ast::expr_extent::WrittenExtents<'u>>,
+    /// The written tree parent map, built lazily on first tree query (`tree.rs`).
+    tree: OnceLock<Result<tree::Tree, Errc>>,
+    /// The tiers of each extent of a written-tree expression (`tree.rs`).
+    tree_tiers: OnceLock<HashMap<Range, [bool; 2]>>,
     /// The running key server, inside `with_keys` (`keys.rs`).
     keys: Mutex<Option<keys::Link>>,
     /// What the holder of a reference reads of Kiln's tables (`keys.rs`).
@@ -172,6 +182,9 @@ impl<'u> KilnSubject<'u> {
             ref_names: OnceLock::new(),
             calls: OnceLock::new(),
             call_tiers: OnceLock::new(),
+            written_extents: OnceLock::new(),
+            tree: OnceLock::new(),
+            tree_tiers: OnceLock::new(),
             keys: Mutex::new(None),
             key_tables: OnceLock::new(),
             key_state: keys::KeyState::default(),
@@ -244,13 +257,21 @@ impl<'u> KilnSubject<'u> {
 
 impl Subject for KilnSubject<'_> {
     fn is_live(&self, v: Value) -> bool {
+        // Tree-only handles (template patterns, non-entity declarations,
+        // non-call expressions) are only ever handed out after `self.tree` has
+        // been built; checking `self.tree.get()` keeps `is_live` lazy without
+        // letting any valid handle be rejected (handles cannot be forged).
         match v {
             Value::Entity(Entity(n)) => self.decl(n).is_some_and(|d| self.is_entity(d)),
             Value::Declaration(Declaration(n)) => {
-                self.decl(n).is_some_and(|d| self.is_declaration(d))
+                self.tree.get().and_then(|r| r.as_ref().ok()).is_some_and(|t| t.has_decl(n))
+                    || self.decl(n).is_some_and(|d| self.is_declaration(d))
             }
             Value::Reference(r) => self.reference_is_live(r),
-            Value::Expression(Expression(n)) => self.expression_live(n),
+            Value::Expression(Expression(n)) => {
+                self.tree.get().and_then(|r| r.as_ref().ok()).is_some_and(|t| t.has_expr(n))
+                    || self.expression_live(n)
+            }
         }
     }
 
@@ -333,9 +354,6 @@ impl Subject for KilnSubject<'_> {
 
     fn declarations(&self, e: Entity) -> Result<Vec<Declaration>, Errc> {
         let Some(d) = self.decl(e.0) else { return Ok(Vec::new()) };
-        if self.entity_kinds(d) & wire::KIND_PARAMETER != 0 {
-            return Err(Errc::Unsupported);
-        }
         Ok(self.written_declarations(d).into_iter().map(|x| Declaration(x.index())).collect())
     }
 
@@ -502,5 +520,57 @@ impl Subject for KilnSubject<'_> {
                 content: slip_model::hash::content_digest(&[]),
             },
         }
+    }
+
+    fn entity_of_opt(&self, d: Declaration) -> Option<Entity> {
+        self.tree_entity_of_opt(d)
+    }
+
+    fn callee_or_operator(&self, x: Expression) -> Result<Option<Entity>, Errc> {
+        self.tree_callee_or_operator(x)
+    }
+
+    fn tree_built(&self) -> u64 {
+        self.is_tree_built()
+    }
+
+    fn tree_check(&self) -> Result<(), Errc> {
+        self.try_tree().map(|_| ())
+    }
+
+    fn syntax_of(&self, v: Value) -> Syntax {
+        self.tree_syntax_of(v)
+    }
+
+    fn operator_of(&self, x: Expression) -> Op {
+        self.tree_operator_of(x)
+    }
+
+    fn parent_node_of(&self, v: Value) -> Option<Value> {
+        self.tree_parent_node_of(v)
+    }
+
+    fn part_of(&self, v: Value) -> Part {
+        self.tree_part_of(v)
+    }
+
+    fn child_of(&self, v: Value, part: Part) -> Option<Value> {
+        self.tree_child_of(v, part)
+    }
+
+    fn children_of_part(&self, v: Value, part: Part) -> Vec<Value> {
+        self.tree_children_of_part(v, part)
+    }
+
+    fn children_of(&self, v: Value) -> Vec<Value> {
+        self.tree_children_of(v)
+    }
+
+    fn nodes_of(&self, syntax: Syntax, within: Option<Value>) -> Vec<Value> {
+        self.tree_nodes_of(syntax, within)
+    }
+
+    fn enclosing_declaration_of(&self, v: Value) -> Option<Declaration> {
+        self.tree_enclosing_declaration_of(v)
     }
 }

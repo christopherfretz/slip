@@ -1,0 +1,6 @@
+transform <id>
+report - note "((1 + 2)) -> parenthesized (1 + 2) parent=other"
+report - note "(1 + 2) -> binary 1 + 2 parent=parenthesized"
+report - note "(1) -> literal 1 parent=other"
+report - note "(f) -> name f parent=call"
+report - note "parens=4"

@@ -1,0 +1,12 @@
+transform <id>
+report - note "aliases=2"
+report - note "chain: local -> ctor(fn) -> Widget -> outer -> null"
+report - note "class Widget members=2 enclosing=outer"
+report - note "ctor params=1 param0=a param0_init=4 mem_inits=1"
+report - note "enum Color enumerators=2 first=Red=1"
+report - note "namespace outer members=6 parent=null"
+report - note "ns_alias=1"
+report - note "static_assert=1 cond=true msg=\"ok\" entity=null"
+report - note "template id tparams=1 pattern=fn params=1"
+report - note "using_decl=1"
+report - note "using_dir=1 entity=null"

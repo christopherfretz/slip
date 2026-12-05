@@ -22,6 +22,7 @@
 
 #include <slip/__intrinsics.h>
 
+#include <compare>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,6 +35,7 @@
 #define __slip_lib_meta_edits 202611L     // replace, groups, reports, declared changes
 #define __slip_lib_meta_scope_lookup 202611L  // lookup(info scope, identifier)
 #define __slip_lib_meta_identifier 202611L    // identifier(name), a piece of code
+#define __slip_lib_meta_tree 202611L          // the written tree: syntax, part, op, parent map
 
 namespace slip {
 inline namespace v0 {
@@ -82,6 +84,7 @@ class info {
  public:
   constexpr info() noexcept = default;
   friend constexpr bool operator==(info, info) noexcept = default;
+  friend constexpr std::strong_ordering operator<=>(info, info) noexcept = default;
   constexpr explicit operator bool() const noexcept { return __h != 0; }
 };
 
@@ -221,6 +224,184 @@ consteval info callee_reference_of(info __call);
 // The argument expressions between the parentheses of a call, as written:
 // no defaulted argument, no object expression.
 consteval std::vector<info> arguments_as_written(info __call);
+
+// ---------------------------------------------------------------------------
+// The written tree (spec/api.md §6.9). Feature macro: __slip_lib_meta_tree.
+
+// The syntactic kind of a written-tree node. Open: later packages implement
+// the statement, clause and written-type enumerators (returning no nodes
+// until then).
+enum class syntax : unsigned {
+  none = 0,
+
+  // Expressions (1..=20)
+  name = 1,
+  member_access = 2,
+  call = 3,
+  construction = 4,
+  literal = 5,
+  unary = 6,
+  binary = 7,
+  assignment = 8,
+  conditional = 9,
+  cast = 10,
+  subscript = 11,
+  lambda = 12,
+  parenthesized = 13,
+  braced_list = 14,
+  new_expression = 15,
+  delete_expression = 16,
+  this_expression = 17,
+  throw_expression = 18,
+  size_query = 19,
+  other_expression = 20,
+
+  // Statements (21..=39; API-T2)
+  compound = 21,
+  if_statement = 22,
+  switch_statement = 23,
+  case_label = 24,
+  while_statement = 25,
+  do_statement = 26,
+  for_statement = 27,
+  range_for_statement = 28,
+  return_statement = 29,
+  break_statement = 30,
+  continue_statement = 31,
+  goto_statement = 32,
+  label = 33,
+  expression_statement = 34,
+  declaration_statement = 35,
+  try_block = 36,
+  handler = 37,
+  null_statement = 38,
+  other_statement = 39,
+
+  // Declarations (40..=53)
+  namespace_definition = 40,
+  function_declaration = 41,
+  variable_declaration = 42,
+  member_declaration = 43,
+  class_definition = 44,
+  enum_definition = 45,
+  alias_declaration = 46,
+  using_declaration = 47,
+  using_directive = 48,
+  namespace_alias = 49,
+  template_declaration = 50,
+  parameter_declaration = 51,
+  enumerator = 52,
+  other_declaration = 53,
+
+  // Clauses (54..=58; API-T3)
+  member_initializer = 54,
+  base_specifier = 55,
+  capture = 56,
+  template_argument = 57,
+  attribute = 58,
+
+  // Written types and declarators (59..=65; API-T4)
+  type_specifier = 59,
+  type_id = 60,
+  pointer_declarator = 61,
+  reference_declarator = 62,
+  array_declarator = 63,
+  function_declarator = 64,
+  name_declarator = 65,
+};
+
+// Which slot of its parent a node fills.
+enum class part : unsigned {
+  none = 0,
+
+  // Singular parts (1..=17)
+  condition = 1,
+  then_branch = 2,
+  else_branch = 3,
+  body = 4,
+  init = 5,
+  increment = 6,
+  callee = 7,
+  object = 8,
+  left = 9,
+  right = 10,
+  operand = 11,
+  initializer = 12,
+  target = 13,
+  name = 14,
+  type = 15,
+  inner = 16,
+  return_type = 17,
+
+  // List parts (18..=31)
+  arguments = 18,
+  parameters = 19,
+  statements = 20,
+  members = 21,
+  bases = 22,
+  member_initializers = 23,
+  enumerators = 24,
+  captures = 25,
+  template_arguments = 26,
+  template_parameters = 27,
+  declarators = 28,
+  specifiers = 29,
+  qualifiers = 30,
+  attributes = 31,
+
+  // Singular part for a template declaration's wrapped pattern (32).
+  pattern = 32,
+};
+
+// The operator written on an operator expression (`none` for what has none).
+enum class op : unsigned {
+  none = 0,
+  logical_not = 1,
+  logical_and = 2,
+  logical_or = 3,
+  equal = 4,
+  not_equal = 5,
+  address_of = 6,
+  dereference = 7,
+  comma = 8,
+  assign = 9,
+  other = 10,
+};
+
+// The syntactic kind of a written-tree node (`syntax::none` for a reference).
+consteval syntax syntax_of(info __node);
+
+// The operator as written on an expression (`op::none` for what has none).
+consteval op operator_of(info __expression);
+
+// The parent node of a written-tree node, or null for a root declaration.
+consteval info parent_node_of(info __node);
+
+// Which part of its parent a node fills (`part::none` for a root).
+consteval part part_of(info __node);
+
+// The child in a singular part of `node`, or null when that part is absent
+// (including when `syntax_of(node)` does not have that singular part).
+// Fails with `invalid_argument` for `part::none`, an unknown enumerator, or
+// a list part.
+consteval info child_of(info __node, part __part);
+
+// The children in a list part of `node`, in source order of first written
+// token (empty when absent or when `syntax_of(node)` does not have that list
+// part). Fails with `invalid_argument` for `part::none`, an unknown
+// enumerator, or a singular part.
+consteval std::vector<info> children_of(info __node, part __list);
+
+// Every child of `node` across all parts, in source order of first written
+// token.
+consteval std::vector<info> children_of(info __node);
+
+// Every node of this syntax inside `within` (inclusive), or in the whole unit
+// when `within` is null; in source order of first written token.
+consteval std::vector<info> nodes_of(syntax __kind, info __within = {});
+
+// The nearest enclosing written declaration strictly above `node`, or null.
+consteval info enclosing_declaration_of(info __node);
 
 // ---------------------------------------------------------------------------
 // Code values (spec/api.md §7.1). PROVISIONAL names: __slip_lib_meta_code.
@@ -505,6 +686,45 @@ consteval info callee_reference_of(info __call) {
 
 consteval std::vector<info> arguments_as_written(info __call) {
   return __impl::__infos1(__l0::__op_arguments_as_written, __call);
+}
+
+consteval syntax syntax_of(info __node) {
+  return static_cast<syntax>(__impl::__v1(__l0::__op_syntax_of, __access::__raw(__node)));
+}
+
+consteval op operator_of(info __expression) {
+  return static_cast<op>(__impl::__v1(__l0::__op_operator_of, __access::__raw(__expression)));
+}
+
+consteval info parent_node_of(info __node) {
+  return __impl::__info1(__l0::__op_parent_node_of, __node);
+}
+
+consteval part part_of(info __node) {
+  return static_cast<part>(__impl::__v1(__l0::__op_part_of, __access::__raw(__node)));
+}
+
+consteval info child_of(info __node, part __part) {
+  __l0::__u64 __in[2] = {__access::__raw(__node), static_cast<__l0::__u64>(__part)};
+  return __access::__info(__impl::__v(__l0::__op_child_of, __in, 2));
+}
+
+consteval std::vector<info> children_of(info __node, part __list) {
+  __l0::__u64 __in[2] = {__access::__raw(__node), static_cast<__l0::__u64>(__list)};
+  return __impl::__infos(__l0::__op_children_of_part, __in, 2);
+}
+
+consteval std::vector<info> children_of(info __node) {
+  return __impl::__infos1(__l0::__op_children_of, __node);
+}
+
+consteval std::vector<info> nodes_of(syntax __kind, info __within) {
+  __l0::__u64 __in[2] = {static_cast<__l0::__u64>(__kind), __access::__raw(__within)};
+  return __impl::__infos(__l0::__op_nodes_of, __in, 2);
+}
+
+consteval info enclosing_declaration_of(info __node) {
+  return __impl::__info1(__l0::__op_enclosing_declaration_of, __node);
 }
 
 consteval code text(std::string_view __s) {

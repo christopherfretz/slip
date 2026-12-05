@@ -582,6 +582,21 @@ impl KilnSubject<'_> {
         self.reference(r).is_some()
     }
 
+    /// Number of live references in this subject unit (`tree.rs`).
+    pub(super) fn reference_count(&self) -> usize {
+        self.names().refs.len()
+    }
+
+    /// First and end `Loc` of live reference `r` (`tree.rs`).
+    pub(super) fn reference_locs(&self, r: Reference) -> (Loc, Loc) {
+        self.reference(r).map_or((Loc::INVALID, Loc::INVALID), |x| (x.first, x.end))
+    }
+
+    /// `(reference_id, first_entry_idx)` for every live reference (`tree.rs`).
+    pub(super) fn reference_first_entries(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.names().refs.iter().enumerate().map(|(i, r)| (i as u32, r.entry))
+    }
+
     pub(super) fn reference_identifier(&self, r: Reference) -> Vec<u8> {
         self.reference(r).map(|x| self.identifier_of(x.referent)).unwrap_or_default()
     }
@@ -637,7 +652,12 @@ impl KilnSubject<'_> {
 
     /// §6.6 rule 1 of a declaration.
     pub(super) fn declaration_name_range(&self, d: DeclId) -> Option<Range> {
-        self.names().decls.get(&d.index()).and_then(|p| p.name).map(|g| g.0)
+        self.names()
+            .decls
+            .get(&d.index())
+            .or_else(|| self.names().decls.get(&self.as_written(d).index()))
+            .and_then(|p| p.name)
+            .map(|g| g.0)
     }
 
     /// §6.6 rules 2 and 4 of a reference.

@@ -1,0 +1,6 @@
+transform <id>
+report - note "all-literals: 2,1,10,20,30"
+report - note "first_fn calls: h(g(10), g(20)) | g(10) | g(20)"
+report - note "if_stmts=0 clauses=0 types=0"
+report - note "second_fn calls: s.m1().m2(30) | s.m1()"
+report - note "self-included: 3"

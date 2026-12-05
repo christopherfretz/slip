@@ -1,0 +1,5 @@
+transform <id>
+report - note "binary walked=yes extent=<null>"
+report - note "binary walked=yes extent=PARTIAL_PLUS 2"
+report - note "binary walked=yes extent=r1 + r2"
+report - note "summary: total=3 null=1 non_null=2"
