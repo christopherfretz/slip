@@ -416,6 +416,50 @@ pub fn observe_with_declare_failure(v: &Variant<'_>, rule: &MigrateRule, error: 
     observe_case(v, rule, None, Observation::DeclareFailure(error), &[])
 }
 
+fn pre_image(files: Files<'_>) -> BTreeMap<String, Vec<u8>> {
+    files.iter().map(|&(name, body)| (name.to_owned(), body.as_bytes().to_vec())).collect()
+}
+
+fn default_views<'a>(files: Files<'a>) -> Vec<(&'a str, &'a [&'a str])> {
+    files
+        .iter()
+        .filter(|(name, _)| {
+            std::path::Path::new(name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("cpp"))
+                && !name.starts_with("dep/")
+        })
+        .map(|(name, _)| (*name, &[][..]))
+        .collect()
+}
+
+/// Check the input on paths that return before the image comparison.
+pub(super) fn assert_pre_clang(v: &Variant<'_>) {
+    let pre = pre_image(v.files);
+    let defaults = default_views(v.files);
+    let views = v.views.unwrap_or(&defaults);
+    let failures: Vec<_> = views
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &(name, flags))| {
+            let result = clang_check(
+                &format!("{}-{index}-pre", v.name),
+                &pre,
+                flags,
+                &format!("#include \"{name}\"\n"),
+            );
+            (result != "ok").then_some((name, flags, result))
+        })
+        .collect();
+    assert_eq!(
+        !failures.is_empty(),
+        v.pre_ill_formed,
+        "{}: pre-image Clang with pre_ill_formed={}: {failures:?}",
+        v.name,
+        v.pre_ill_formed,
+    );
+}
+
 fn observe_case(
     v: &Variant<'_>,
     rule: &MigrateRule,
@@ -423,9 +467,9 @@ fn observe_case(
     expected: Observation<'_>,
     rebuilt: &[&str],
 ) -> String {
-    let pre: BTreeMap<String, Vec<u8>> =
-        v.files.iter().map(|&(name, body)| (name.to_owned(), body.as_bytes().to_vec())).collect();
+    let pre = pre_image(v.files);
     if v.pre_ill_formed {
+        assert_pre_clang(v);
         let run = run_once_with_rebuilt(rule, v.name, v.policy, v.files, v.views, rebuilt);
         let refusal = run.input_refusal.as_ref().unwrap_or_else(|| panic!("{}", run.summary()));
         assert_eq!(run.actual_post, pre, "{}: an ill-formed input was edited", v.name);
@@ -443,6 +487,7 @@ fn observe_case(
     let (rounds, policy) = cure_until(rule, v.name, v.policy, v.files, v.views, terminal, rebuilt);
     let result = rounds.last().unwrap();
     if let Some(refusal) = &result.input_refusal {
+        assert_pre_clang(v);
         assert_eq!(result.actual_post, pre, "{}: a fold refusal wrote edits", v.name);
         let preceding: Vec<_> =
             rounds[..rounds.len() - 1].iter().map(|round| &round.rendered_refusals).collect();
@@ -459,17 +504,7 @@ fn observe_case(
     } else {
         assert!(converged(result), "{}: {}", v.name, result.summary());
     }
-    let defaults: Vec<_> = v
-        .files
-        .iter()
-        .filter(|(name, _)| {
-            std::path::Path::new(name)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("cpp"))
-                && !name.starts_with("dep/")
-        })
-        .map(|(name, _)| (*name, &[][..]))
-        .collect();
+    let defaults = default_views(v.files);
     let views = v.views.unwrap_or(&defaults);
     let policy_record = Policy::parse(&policy).unwrap();
     let stays: Vec<_> = policy_record

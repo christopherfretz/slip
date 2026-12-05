@@ -213,6 +213,7 @@ pub(super) fn rows() -> impl Iterator<Item = String> {
 }
 
 fn unjudged_row(case: &Variant<'_>, rebuilt: &[&str]) -> String {
+    crate::wraps_driver::assert_pre_clang(case);
     let error = crate::common::migrate_driver::run_inline_case_wraps(
         case.name,
         crate::wraps_driver::rule(),
