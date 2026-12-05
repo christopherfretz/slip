@@ -1,0 +1,10 @@
+# Batched clang proof mutants (review 276 r3), run on a proof root rebuilt from the
+# 755 Verified cross cells + 34 Verified fixtures (same layout as k7_partial_clang.rs).
+B1 non-wrong image: Global-Plain-FunctionLike MX(typename T::X) -> MX(int): exit 1, "PROOF+B: expected one binding error for Global-Plain-FunctionLike, found 0" (killed)
+B2 drop a registration (dir kept): exit 1, "expected 789 proof inputs, found 788 registered and 789 on disk" (killed)
+B2b drop registration + dir, count 788: exit 0 (script-level survivor; the Rust side's 755/34 counts kill it)
+B3 unrelated compile error in Var-Pack-Three: exit 1, mode A, error attributed to ./Var-Pack-Three/main.cpp (killed)
+B4 leaked macro: Global-Plain-Nested gains '#define LEAKMX(x) x' (a name outside fixture_macros),
+   Global-Plain-Three uses LEAKMX(typename T::X) without defining it: batch exit 0 "proved 789";
+   per-cell Global-Plain-Three: err err err err  -> SURVIVES (batch weaker than per-cell)
+B5 clang++-19 absent: "A: clang++-19 exit 127, expected 0", exit 1 (fails closed)
