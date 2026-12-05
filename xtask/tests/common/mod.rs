@@ -48,13 +48,20 @@ pub fn set_fixture_env(
     env.push((key.to_os_string(), val.as_ref().to_os_string()));
 }
 
-/// Sets the gate's build settings (`ci::GATE_BUILD_DEFAULTS`) in `env`, as
+/// Sets the gate's build settings (`ci::GATE_BUILD_DEFAULTS`, and
+/// `ci::GATE_FLAG_DEFAULTS` when absent) in `env`, as
 /// `scripts/env.sh` and the workflow do: a reference `cargo test` that
 /// compares itself with the gate builds and runs with what the gate's cargo
 /// gets (the gate keeps a caller's value, WP-275).
 pub fn set_gate_build_settings(env: &mut Vec<(OsString, OsString)>) {
     for (k, v) in xtask::ci::GATE_BUILD_DEFAULTS {
         set_fixture_env(env, k, v);
+    }
+    // And the empty flag variables the gate supplies when absent (WP-281).
+    for k in xtask::ci::GATE_FLAG_DEFAULTS {
+        if !env.iter().any(|(key, _)| key == k) {
+            set_fixture_env(env, k, "");
+        }
     }
 }
 

@@ -846,8 +846,32 @@ cases not covered are named limits:
   the match, but what the match binds is read only as the match's
   outcome (`partial-match-outcome-only` above), so an image that changes
   what it names while the same partial matches verifies (ledger row
-  100). Pinned by
-  `head_coverage::k7_partial_pins_verify_until_partial_match_units`.
+  100). `head_coverage::k7_partial_pins_verify_until_partial_match_units`
+  pins `k7_partial_class` and `k7_partial_var`.
+  `head_coverage::k7_partial_macro_variants_verify_until_partial_match_units`
+  pins each with two and three macro-written occurrences, and
+  `head_coverage::c4_written_several_times` also pins the plain repeats.
+  Since Kiln WP-4224, an operand-writing macro in the `Plain`,
+  `EnableIf`, `BoxArg`, `TwoOps` and `Pack` wrappers keeps the
+  keys-off miss exactly when the partial's enclosing scope is
+  templated. For a member template this is its semantic class
+  scope, including an enclosing template around a non-template
+  nested class. An out-of-class definition retains that scope. An
+  explicit specialization declares a concrete class scope.
+  Default arguments, aliasing an instantiation and explicit
+  instantiation preserve the template scope of its pattern.
+  The whole-type forms `WholeType` and `WholeTypeObj` keep the
+  miss in those five wrappers in every tested host. Plain operands,
+  partial-qualifier expansions, typename-only macros and opening-only
+  macros already verified in those wrappers at the previous pin.
+  `Decltype`, `FnPtr` and `Concept` have separate cell outcomes.
+  `head_coverage::k7_partial_host_wrapper_form_matrix` pins the
+  full cross and the derived class, placement and member-kind
+  combinations. The earlier head-context matrix covers distinct
+  NTTP slots, default arguments, template-template parameters and
+  the included-header case. The fixed cases and controls are in
+  `k7_partial_neighbours_verify_until_partial_match_units`.
+  WP-267 requires correct comparison across the class.
   The other CWG 1558 positions (a non-type parameter's type, a
   `noexcept` operand, a constructor template's `explicit`) are rowed
   since Kiln WP-4191 (`head_coverage::k7_rejected_by_rows_since_kiln_wp4191`).
@@ -2916,8 +2940,9 @@ whole reading toward a part or routes through the dependency view (zero
 existing fixtures changed from a difference to equal).
 
 WP-207 writes a sorted virtual-overrides list into every class's
-definition (`RecordData` after `bases`, and the empty form in the own
-unit of a class in the definition class, `digest-kinds.md` §5.5, §11.9).
+definition (`RecordData` `members-virtual-overrides`, after `bases`, and
+the empty form in the own unit of a class in the definition class,
+`digest-kinds.md` §5.5, §11.9).
 It changes the streams of classes and instantiated classes' `<definition>`
 units, closing wrong equals where an instantiated class's virtual member
 changes whether or what it overrides through a one-sided derived member

@@ -1524,7 +1524,8 @@ fn wp258_query_metadata_sets_slip_require_all() {
             "{{\"reason\":\"compiler-artifact\",\"package_id\":\"pkg-a\",\
               \"manifest_path\":\"{}/a/Cargo.toml\",\
               \"target\":{{\"kind\":[\"lib\"],\"name\":\"a\",\"src_path\":\"{}/a/src/lib.rs\"}},\
-              \"profile\":{{\"test\":true}},\"executable\":\"{}\"}}\n\
+              \"profile\":{{\"test\":true,\"debug_assertions\":true,\
+              \"overflow_checks\":true,\"opt_level\":\"0\"}},\"executable\":\"{}\"}}\n\
               {{\"reason\":\"build-finished\",\"success\":true}}\n",
             outer.display(),
             outer.display(),
@@ -1543,8 +1544,11 @@ fn wp258_query_metadata_sets_slip_require_all() {
              fi\n\
              if [ \"$1\" = metadata ]; then\n\
                printf 'metadata SLIP_REQUIRE_ALL=%s\\n' \"${{SLIP_REQUIRE_ALL-unset}}\" >> '{}'\n\
-               [ \"${{SLIP_REQUIRE_ALL-}}\" = 1 ] || {{ echo 'missing SLIP_REQUIRE_ALL on metadata' >&2; exit 77; }}\n\
                cat '{}'\n\
+               exit 0\n\
+             fi\n\
+             if [ \"$1\" = clippy ]; then\n\
+               cat '{artifacts}'\n\
                exit 0\n\
              fi\n\
              if [ \"$1\" = test ] && [ \"$2\" = --no-run ] && [ \"$3\" = --message-format=json-render-diagnostics ]; then\n\
@@ -1555,7 +1559,8 @@ fn wp258_query_metadata_sets_slip_require_all() {
             env!("CARGO_BIN_EXE_xtask"),
             seen_log.display(),
             meta_json.display(),
-            artifacts_json.display()
+            artifacts_json.display(),
+            artifacts = artifacts_json.display(),
         ),
     );
 
@@ -1578,7 +1583,15 @@ fn wp258_query_metadata_sets_slip_require_all() {
     let hits: Vec<&str> = log.lines().collect();
     assert_eq!(
         hits,
-        vec!["metadata SLIP_REQUIRE_ALL=1", "metadata SLIP_REQUIRE_ALL=1"],
+        // The Kiln toolchain probe's build of `slip` and the kiln step's
+        // clippy (WP-281 reads their workspace crates; neither is a test
+        // process), and the test and kiln steps' own.
+        vec![
+            "metadata SLIP_REQUIRE_ALL=unset",
+            "metadata SLIP_REQUIRE_ALL=1",
+            "metadata SLIP_REQUIRE_ALL=unset",
+            "metadata SLIP_REQUIRE_ALL=1"
+        ],
         "both test and kiln must pass SLIP_REQUIRE_ALL=1 to cargo metadata: {log}"
     );
 }

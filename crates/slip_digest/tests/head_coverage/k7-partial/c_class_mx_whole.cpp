@@ -1,0 +1,4 @@
+#define MX(a) a
+template <class T, class Q, void *P> struct W {};
+template <class T, MX(void_t<typename T::X>) *P> struct W<T, int, P> { static constexpr int v = 1; };
+int u = W<n::S, int, nullptr>::v;

@@ -194,6 +194,13 @@ pub fn line<'a>(stdout: &'a str, key: &str) -> Option<&'a str> {
     stdout.lines().find_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix(' ')))
 }
 
+/// Reads the escaped path printed in a `run` line without losing non-UTF-8 path bytes.
+pub fn decode_path(encoded: &[u8]) -> Result<PathBuf, String> {
+    use std::os::unix::ffi::OsStringExt;
+    let bytes = slip_model::text_escape::unescape(encoded).map_err(str::to_owned)?;
+    Ok(PathBuf::from(OsString::from_vec(bytes)))
+}
+
 /// Removes `dir` and everything in it, without following a symbolic link
 /// (a link is removed, not what it points to); a `dir` that does not exist
 /// is not an error.

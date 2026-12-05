@@ -717,6 +717,12 @@ pub const BUILD_SLIP_ARGS: [&str; 4] =
 /// than one is an error.
 pub fn slip_from_cargo_messages(stream: &str) -> Result<PathBuf, String> {
     let parsed = crate::test_runner::parse_cargo_messages(stream)?;
+    slip_from_parsed_build(&parsed)
+}
+
+pub(crate) fn slip_from_parsed_build(
+    parsed: &crate::test_runner::ParsedBuild,
+) -> Result<PathBuf, String> {
     let mut slips =
         parsed.bin_exes.iter().filter(|((_, name), _)| name == "slip").map(|(_, exe)| exe);
     match (slips.next(), slips.next()) {

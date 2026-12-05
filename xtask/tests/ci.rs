@@ -1,8 +1,8 @@
 //! `cargo xtask ci` (spec/harness.md §2), with a fake `cargo`: a shell
 //! script that logs its arguments, fails when they contain the word in
-//! `FAKE_CARGO_FAIL`, and serves fixture `metadata` and `test --no-run` JSON
-//! streams pointing at real stub test executables. Neither the real `kiln`
-//! step nor the full gate runs here.
+//! `FAKE_CARGO_FAIL`, and serves fixture JSON streams for `metadata`,
+//! `clippy`, and `test --no-run`. The test build stream points at stub
+//! executables. Dedicated fixtures exercise real Cargo builds.
 
 #![cfg(unix)]
 
@@ -35,6 +35,13 @@ const FAKE: &str = "#!/bin/sh\n\
       fi\n\
       exit 1\n\
     fi\n\
+    if [ \"$1\" = clippy ]; then\n\
+      case \" $* \" in\n\
+        *\" -p slip_kiln \"*) dump_file \"$FAKE_CARGO_KILN_CLIPPY_JSON\" ;;\n\
+        *) dump_file \"$FAKE_CARGO_CLIPPY_JSON\" ;;\n\
+      esac\n\
+      exit 0\n\
+    fi\n\
     if [ \"$1\" = test ] && ( ( [ \"$2\" = --no-run ] && [ \"$3\" = --message-format=json-render-diagnostics ] ) || [ \"$2\" = --no-fail-fast ] ); then\n\
       case \" $* \" in\n\
         *\" -p slip_kiln \"*)\n\
@@ -47,6 +54,15 @@ const FAKE: &str = "#!/bin/sh\n\
       exit 0\n\
     fi\n\
     exit 0\n";
+
+// Clippy checks test targets but does not link their executables.
+fn clippy_stream(package: &str, debug_assertions: bool) -> String {
+    format!(
+        r#"{{"reason":"compiler-artifact","package_id":"path+file:///fake/crates/{package}#0.0.0","manifest_path":"/fake/crates/{package}/Cargo.toml","target":{{"kind":["lib"],"name":"{package}","src_path":"/fake/crates/{package}/src/lib.rs"}},"profile":{{"test":true,"debug_assertions":{debug_assertions},"overflow_checks":true,"opt_level":"0"}},"executable":null}}
+{{"reason":"build-finished","success":true}}
+"#
+    )
+}
 
 struct FakeEnv {
     f: Fixture,
@@ -103,7 +119,7 @@ impl FakeEnv {
                 json_escape(&src.to_string_lossy())
             ));
             test_lines.push(format!(
-                r#"{{"reason":"compiler-artifact","package_id":"{def_id}","manifest_path":"{}","target":{{"kind":["test"],"name":"{tname}","src_path":"{}"}},"profile":{{"test":true}},"executable":"{}"}}"#,
+                r#"{{"reason":"compiler-artifact","package_id":"{def_id}","manifest_path":"{}","target":{{"kind":["test"],"name":"{tname}","src_path":"{}"}},"profile":{{"test":true,"debug_assertions":true,"overflow_checks":true,"opt_level":"0"}},"executable":"{}"}}"#,
                 json_escape(&def_manifest.to_string_lossy()),
                 json_escape(&src.to_string_lossy()),
                 json_escape(&exe.to_string_lossy()),
@@ -125,7 +141,7 @@ impl FakeEnv {
                 json_escape(&target_dir.join("out").to_string_lossy())
             ),
             format!(
-                r#"{{"reason":"compiler-artifact","package_id":"{kiln_id}","manifest_path":"{}","target":{{"kind":["test"],"name":"kiln_check","src_path":"{}"}},"profile":{{"test":true}},"executable":"{}"}}"#,
+                r#"{{"reason":"compiler-artifact","package_id":"{kiln_id}","manifest_path":"{}","target":{{"kind":["test"],"name":"kiln_check","src_path":"{}"}},"profile":{{"test":true,"debug_assertions":true,"overflow_checks":true,"opt_level":"0"}},"executable":"{}"}}"#,
                 json_escape(&kiln_manifest.to_string_lossy()),
                 json_escape(&kiln_src.to_string_lossy()),
                 json_escape(&kiln_exe.to_string_lossy()),
@@ -165,6 +181,8 @@ impl FakeEnv {
         f.write("meta.json", &meta_text);
         f.write("test.jsonl", &(test_lines.join("\n") + "\n"));
         f.write("kiln.jsonl", &(kiln_lines.join("\n") + "\n"));
+        f.write("clippy.jsonl", &clippy_stream("fake_default", true));
+        f.write("kiln-clippy.jsonl", &clippy_stream("slip_kiln", true));
         let toolchain_json = target_dir.join("toolchain.json");
         // Replace the repo's local resource_dir path with a portable path so
         // `FakeEnv` tests running `lint` (`local-paths`) on a non-git dir pass.
@@ -206,7 +224,10 @@ impl FakeEnv {
     }
 
     fn xtask_cmd(&self, a: &[&str], fail: &str) -> Command {
-        let wrap = self.wrapped(fail);
+        self.xtask_cmd_with_cargo(a, &self.wrapped(fail))
+    }
+
+    fn xtask_cmd_with_cargo(&self, a: &[&str], cargo: &Path) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_xtask"));
         // Strip ambient `SLIP_*` and `KILN_*` vars so tests are hermetic
         // regardless of caller shell exports (e.g. `SLIP_TEST_THREADS=1`).
@@ -221,7 +242,7 @@ impl FakeEnv {
         }
         cmd.arg("ci")
             .args(a)
-            .env("CARGO", &wrap)
+            .env("CARGO", cargo)
             .env("CARGO_HOME", &self.cargo_home)
             .env("CARGO_TARGET_DIR", &self.target_dir)
             .env("SLIP_TEST_ROOT", self.f.root())
@@ -231,6 +252,10 @@ impl FakeEnv {
     }
 
     fn wrapped(&self, fail: &str) -> PathBuf {
+        self.wrapped_with_config(fail, "")
+    }
+
+    fn wrapped_with_config(&self, fail: &str, config: &str) -> PathBuf {
         write_fake_cargo(
             &self.f,
             "bin/wrap",
@@ -243,7 +268,9 @@ impl FakeEnv {
                  env.FAKE_CARGO_FAIL={fail}\n\
                  env.FAKE_CARGO_META={}\n\
                  env.FAKE_CARGO_TEST_JSON={}\n\
-                 env.FAKE_CARGO_KILN_JSON={}\n",
+                 env.FAKE_CARGO_KILN_JSON={}\n\
+                 env.FAKE_CARGO_CLIPPY_JSON={}\n\
+                 env.FAKE_CARGO_KILN_CLIPPY_JSON={}\n{config}",
                 env!("CARGO_BIN_EXE_xtask"),
                 self.toolchain_json.display(),
                 self.cargo.display(),
@@ -251,7 +278,20 @@ impl FakeEnv {
                 self.meta.display(),
                 self.test_json.display(),
                 self.kiln_json.display(),
+                self.f.path("clippy.jsonl").display(),
+                self.f.path("kiln-clippy.jsonl").display(),
             ),
+        )
+    }
+
+    fn clippy_dispatch(&self) -> String {
+        format!(
+            "if [ \"$1\" = clippy ]; then\n\
+               case \" $* \" in *\" -p slip_kiln \"*) cat '{kiln}' ;; *) cat '{default}' ;; esac\n\
+               exit 0\n\
+             fi",
+            kiln = self.f.path("kiln-clippy.jsonl").display(),
+            default = self.f.path("clippy.jsonl").display(),
         )
     }
 
@@ -423,7 +463,8 @@ fn s2_binary_runs_cargo_steps() {
     assert_eq!(
         normalise_cargo_log(&log),
         "fmt --all --check\n\
-         clippy --all-targets -- -D warnings\n\
+         clippy --all-targets --message-format=json-render-diagnostics -- -D warnings\n\
+         metadata --no-deps --format-version 1\n\
          test --no-run --message-format=json-render-diagnostics\n\
          metadata --no-deps --format-version 1\n\
          test --no-fail-fast --config <SENTINEL> -- --show-output\n"
@@ -461,7 +502,10 @@ fn s2_failure_stops_the_gate() {
         normalise_gate_lines(&out),
         ["==> fmt", "fmt: ok (Ts)", "==> clippy", "clippy: FAILED", "ci: FAILED (clippy)"]
     );
-    assert_eq!(log, "fmt --all --check\nclippy --all-targets -- -D warnings\n");
+    assert_eq!(
+        log,
+        "fmt --all --check\nclippy --all-targets --message-format=json-render-diagnostics -- -D warnings\n"
+    );
 }
 
 // §2: `--keep-going` runs every step and names every failure.
@@ -500,12 +544,63 @@ fn s2_keep_going() {
     );
 }
 
+// Read the stand-in's original argv, before it consumes Cargo's flags.
+fn assert_pinned_cargo_invocations(log: &Path) -> Vec<Vec<String>> {
+    use slip_model::json;
+    let expected = [
+        "profile.dev.debug-assertions=true",
+        "profile.dev.overflow-checks=true",
+        "profile.dev.opt-level=0",
+        "profile.dev.panic=\"unwind\"",
+        "profile.test.debug-assertions=true",
+        "profile.test.overflow-checks=true",
+        "profile.test.opt-level=0",
+        "profile.test.panic=\"unwind\"",
+    ];
+    let mut compiling = Vec::new();
+    for line in std::fs::read_to_string(log).unwrap().lines() {
+        let row = json::parse(line.as_bytes()).unwrap();
+        let args: Vec<_> =
+            row.as_array().unwrap().iter().map(|arg| arg.as_str().unwrap()).collect();
+        let mut iter = args.iter().copied();
+        let Some(sub) = iter.next() else { continue };
+        if !matches!(sub, "build" | "check" | "clippy" | "run" | "test") {
+            assert!(!args.contains(&"--config"), "{args:?}");
+            continue;
+        }
+        let mut bare = vec![sub];
+        let mut pins = Vec::new();
+        while let Some(arg) = iter.next() {
+            match arg {
+                "--" => {
+                    bare.push(arg);
+                    bare.extend(iter);
+                    break;
+                }
+                // The test step's runner sentinel (note 258r2 §4) is B's own
+                // `--config`, not a profile pin.
+                "--config" => match iter.next().expect("value after --config") {
+                    v if v.starts_with("target.'cfg(not(slip_ci_") => {
+                        bare.extend(["--config", "<SENTINEL>"]);
+                    }
+                    v => pins.push(v),
+                },
+                _ => bare.push(arg),
+            }
+        }
+        assert_eq!(pins, expected, "{args:?}");
+        compiling.push(bare.into_iter().map(str::to_owned).collect());
+    }
+    compiling
+}
+
 // §2: the full gate, over a fixture so the `lint` step is deterministic:
 // the order of all nine steps, cargo's commands, and direct xtask spawn.
 #[test]
 fn s2_full_gate_order() {
     let env = FakeEnv::new("full", &[("alpha", "echo alpha-ok")]);
-    let wrap = env.wrapped("");
+    let cargo_argv = env.f.path("cargo-argv.jsonl");
+    let wrap = env.wrapped_with_config("", &format!("log_argv={}\n", cargo_argv.display()));
     let xtask = env.fake_xtask("");
     let opts = ci::parse_args(&[]).unwrap();
     let step_env = env.step_env();
@@ -543,12 +638,15 @@ fn s2_full_gate_order() {
     assert_eq!(
         normalise_cargo_log(&std::fs::read_to_string(&env.log).unwrap()),
         format!(
-            "fmt --all --check\n\
-             clippy --all-targets -- -D warnings\n\
+            "metadata --no-deps --format-version 1\n\
+             fmt --all --check\n\
+             clippy --all-targets --message-format=json-render-diagnostics -- -D warnings\n\
+             metadata --no-deps --format-version 1\n\
              test --no-run --message-format=json-render-diagnostics\n\
              metadata --no-deps --format-version 1\n\
              test --no-fail-fast --config <SENTINEL> -- --show-output\n\
-             clippy {k} --all-targets -- -D warnings\n\
+             clippy {k} --all-targets --message-format=json-render-diagnostics -- -D warnings\n\
+             metadata --no-deps --format-version 1\n\
              test --no-run --message-format=json-render-diagnostics {k}\n\
              metadata --no-deps --format-version 1\n\
              test --no-fail-fast {k} --config <SENTINEL> -- --show-output\n\
@@ -556,6 +654,15 @@ fn s2_full_gate_order() {
         )
     );
     assert_eq!(std::fs::read_to_string(&env.xtask_log).unwrap(), "transform --clang-lint\n");
+    let calls = assert_pinned_cargo_invocations(&cargo_argv);
+    let bare: Vec<_> = calls.iter().map(|args| args.join(" ")).collect();
+    assert_eq!(bare.len(), 9, "{bare:?}");
+    assert!(bare.iter().any(|args| args == "run --quiet --package xtask -- ci-env"), "{bare:?}");
+    assert!(
+        bare.iter()
+            .any(|args| args == "build -p slip_cli --message-format=json-render-diagnostics"),
+        "{bare:?}"
+    );
 }
 
 // §2 and §3: the `lint` step reports the violations and fails the gate.
@@ -641,7 +748,7 @@ fn s2_transform_step_without_tests() {
     let xtask = env.fake_xtask("");
     let opts = Options { steps: vec!["transform"], keep_going: false, ..Options::default() };
     let step_env = env.step_env();
-    for _ in 0..2 {
+    for run_count in 1..=2 {
         let mut out = Vec::new();
         assert!(ci::run(&opts, env.f.root(), wrap.as_os_str(), &xtask, &step_env, &mut out));
         assert_eq!(
@@ -653,7 +760,10 @@ fn s2_transform_step_without_tests() {
                 "ci: ok"
             ]
         );
-        assert!(!env.log.exists());
+        assert_eq!(
+            std::fs::read_to_string(&env.log).unwrap(),
+            "metadata --no-deps --format-version 1\n".repeat(run_count),
+        );
         assert!(!env.xtask_log.exists());
         std::fs::create_dir_all(env.f.path("tests/transform/rename")).unwrap();
     }
@@ -679,7 +789,11 @@ fn s2_transform_step_with_a_test() {
         std::fs::read_to_string(&env.xtask_log).unwrap(),
         format!("transform --slip {}\n", wrap.display()),
     );
-    assert!(!env.log.exists(), "cargo must not run `xtask transform`");
+    assert_eq!(
+        std::fs::read_to_string(&env.log).unwrap(),
+        "metadata --no-deps --format-version 1\n",
+        "Cargo only supplies the workspace metadata for the Slip build",
+    );
     let fail_xtask = env.fake_xtask("transform");
     let mut out = Vec::new();
     assert!(!ci::run(&opts, env.f.root(), wrap.as_os_str(), &fail_xtask, &step_env, &mut out));
@@ -705,7 +819,11 @@ fn s2_clang_lint_step() {
         ["==> clang-lint", "clang-lint: ok (Ts)", "ci: ok"]
     );
     assert_eq!(std::fs::read_to_string(&env.xtask_log).unwrap(), "transform --clang-lint\n");
-    assert!(!env.log.exists(), "cargo must not run `xtask transform --clang-lint`");
+    assert_eq!(
+        std::fs::read_to_string(&env.log).unwrap(),
+        "metadata --no-deps --format-version 1\n",
+        "Cargo only supplies the workspace metadata for the Slip build",
+    );
     let fail_xtask = env.fake_xtask("--clang-lint");
     let mut out = Vec::new();
     assert!(!ci::run(&opts, env.f.root(), wrap.as_os_str(), &fail_xtask, &step_env, &mut out));
@@ -1730,7 +1848,8 @@ fn doc_tests_get_slip_require_all(caller: Option<&str>) {
         &env.f,
         "bin/cargo-doc-env",
         &format!(
-            "if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
+            "{clippy}\n\
+             if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
              if [ \"$1\" = test ] && [ \"$2\" = --no-run ] && [ \"$3\" = --message-format=json-render-diagnostics ]; then\n\
                echo \"A0 $1 $2 REQUIRE_ALL=${{SLIP_REQUIRE_ALL-unset}}\" >> '{log}'\n\
                case \" $* \" in\n\
@@ -1748,6 +1867,7 @@ fn doc_tests_get_slip_require_all(caller: Option<&str>) {
                exit 0\n\
              fi\n\
              exit 0\n",
+            clippy = env.clippy_dispatch(),
             meta = env.meta.display(),
             kiln = env.kiln_json.display(),
             test = env.test_json.display(),
@@ -1900,6 +2020,7 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
                if [ -n \"$val\" ]; then echo \"CARGO_LEAKED $v=$val on $*\" >&2; exit 44; fi\n\
              done\n\
              echo \"$*\" >> '{seen}'\n\
+             {clippy}\n\
              if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
              if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then\n\
                case \" $* \" in\n\
@@ -1910,6 +2031,7 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
              fi\n\
              exit 0\n",
             seen = cargo_seen.display(),
+            clippy = env_strip.clippy_dispatch(),
             meta = env_strip.meta.display(),
             kiln = env_strip.kiln_json.display(),
             test = env_strip.test_json.display(),
@@ -1962,7 +2084,7 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
     let seen = std::fs::read_to_string(&cargo_seen).unwrap_or_default();
     for expected_sub in [
         "fmt --all --check",
-        "clippy --all-targets -- -D warnings",
+        "clippy --all-targets --message-format=json-render-diagnostics -- -D warnings",
         "test --no-fail-fast",
         "check --workspace --release --all-targets",
     ] {
@@ -2072,7 +2194,17 @@ fn wp246_slip_clang_never_reaches_transform_and_clang_lint() {
     let f = Fixture::empty("wp246-xform-os-env");
     let root = f.root().canonicalize().unwrap();
     write_minimal_clang_lint_workspace(&f);
-    let fake_cargo = write_cargo_script(&f, "bin/cargo-ci-env", "exit 0\n");
+    let toolchain = f.path("toolchain.json");
+    f.write("toolchain.json", host_slip_toolchain_json());
+    let fake_cargo = write_fake_cargo(
+        &f,
+        "bin/cargo-ci-env",
+        &format!(
+            "real_xtask={}\nslip_toolchain_json={}\n",
+            env!("CARGO_BIN_EXE_xtask"),
+            toolchain.display()
+        ),
+    );
     let mut os_cmd = Command::new(env!("CARGO_BIN_EXE_xtask"));
     for (k, _) in std::env::vars_os() {
         if let Some(ks) = k.to_str()
@@ -2135,6 +2267,7 @@ fn wp246_tool_overrides_never_reach_any_cargo_command_or_test_binary() {
             "bin/cargo-tools",
             &format!(
                 "echo \"$1 $2 {WP246_SEEN}\" >> '{seen}'\n\
+                 {clippy}\n\
                  if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
                  if [ \"$1\" = test ] && ( ( [ \"$2\" = --no-run ] && [ \"$3\" = --message-format=json-render-diagnostics ] ) || [ \"$2\" = --no-fail-fast ] ); then\n\
                    case \" $* \" in\n\
@@ -2144,6 +2277,7 @@ fn wp246_tool_overrides_never_reach_any_cargo_command_or_test_binary() {
                  fi\n\
                  exit 0\n",
                 seen = seen.display(),
+                clippy = env.clippy_dispatch(),
                 meta = env.meta.display(),
                 kiln = env.kiln_json.display(),
                 test = env.test_json.display(),
@@ -2460,6 +2594,7 @@ fn wp246_only_the_gate_environment_reaches_children() {
         "bin/cargo-dump-all.sh",
         &format!(
             "echo \"$*\" >> '{seq}'\n\
+             {clippy}\n\
              if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
              if [ \"$1\" = test ] && ( ( [ \"$2\" = --no-run ] && [ \"$3\" = --message-format=json-render-diagnostics ] ) || [ \"$2\" = --no-fail-fast ] ); then\n\
                case \" $* \" in\n\
@@ -2469,6 +2604,7 @@ fn wp246_only_the_gate_environment_reaches_children() {
              fi\n\
              exit 0\n",
             seq = cargo_seq.display(),
+            clippy = env.clippy_dispatch(),
             meta = env.meta.display(),
             kiln = env.kiln_json.display(),
             test = env.test_json.display(),
@@ -3314,6 +3450,7 @@ fn wp246_g4_kiln_default_gcc_never_reaches_the_build() {
                    if [ -n \"$set\" ]; then echo \"LEAKED $v on $*\" >&2; exit 47; fi\n\
                  done\n\
                  echo \"$1 $2\" >> '{log}'\n\
+                 {clippy}\n\
                  if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
                  if [ \"$1\" = test ] && ( ( [ \"$2\" = --no-run ] && [ \"$3\" = --message-format=json-render-diagnostics ] ) || [ \"$2\" = --no-fail-fast ] ); then\n\
                    case \" $* \" in\n\
@@ -3323,6 +3460,7 @@ fn wp246_g4_kiln_default_gcc_never_reaches_the_build() {
                  fi\n\
                  exit 0\n",
                 log = build_log.display(),
+                clippy = env.clippy_dispatch(),
                 meta = env.meta.display(),
                 kiln = env.kiln_json.display(),
                 test = env.test_json.display(),
@@ -3653,10 +3791,12 @@ fn wp246_residue_cargo_configuration_passes_through() {
         "bin/cargo-r2",
         &format!(
             "echo \"$1 RUSTFLAGS=${{RUSTFLAGS-unset}} DEV_DEBUG=${{CARGO_PROFILE_DEV_DEBUG-unset}}\" >> '{seen}'\n\
+             {clippy}\n\
              if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
              if [ \"$1\" = test ] && ( ( [ \"$2\" = --no-run ] && [ \"$3\" = --message-format=json-render-diagnostics ] ) || [ \"$2\" = --no-fail-fast ] ); then cat '{test}'; exit 0; fi\n\
              exit 0\n",
             seen = seen.display(),
+            clippy = env.clippy_dispatch(),
             meta = env.meta.display(),
             test = env.test_json.display(),
         ),
@@ -4703,6 +4843,31 @@ fn wp256_nc_path_cargo_children_see_is_not_recorded() {
     assert!(!host.contains(&*evil.to_string_lossy()), "the host: line names <evil>: {host}");
 }
 
+fn assert_shard_cargo_invocations(log: &Path, step: &str, shard: usize) {
+    let calls = assert_pinned_cargo_invocations(log);
+    let args: Vec<_> = calls.iter().map(|args| args.join(" ")).collect();
+    let expected: &[&str] = match (step, shard) {
+        // B runs whole in every slice (note 258r2 §6), so the doc tests do.
+        (_, 0) => panic!("slices count from 1"),
+        ("test", _) => &["run --quiet", "test --no-run", "test --no-fail-fast"],
+        ("kiln", 1) => {
+            &["build -p slip_cli", "run --quiet", "test --no-run", "test --no-fail-fast", "clippy"]
+        }
+        ("kiln", _) => {
+            &["build -p slip_cli", "run --quiet", "test --no-run", "test --no-fail-fast"]
+        }
+        _ => panic!("unexpected shard step {step}"),
+    };
+    assert_eq!(args.len(), expected.len(), "{step} slice {shard}: {args:?}");
+    for prefix in expected {
+        assert_eq!(
+            args.iter().filter(|args| args.starts_with(prefix)).count(),
+            1,
+            "{step} slice {shard}, expected {prefix}: {args:?}"
+        );
+    }
+}
+
 // WP-275 (spec/harness.md §2.1), on records (note 258r2 §6, D4):
 // `--shard K/N` end to end with the fake cargo and a target runner set.
 // Every slice runs B whole (so the doc tests run in every slice), and
@@ -4739,9 +4904,12 @@ fn wp275_shards_run_each_binary_once() {
     );
     let runner_var = test_runner::runner_env_var(&host_target_triple());
     let accounting = env.f.path("accounting");
+    let cargo_argv = env.f.path("cargo-argv.jsonl");
+    let wrap = env.wrapped_with_config("", &format!("log_argv={}\n", cargo_argv.display()));
     let slice = |step: &str, k: usize, n: usize| {
+        std::fs::write(&cargo_argv, "").unwrap();
         let out = env
-            .xtask_cmd(&["--step", step, "--shard", &format!("{k}/{n}")], "")
+            .xtask_cmd_with_cargo(&["--step", step, "--shard", &format!("{k}/{n}")], &wrap)
             .arg("--accounting")
             .arg(accounting.join(format!("gate-{step}-{k}")))
             .env(&runner_var, &runner)
@@ -4753,6 +4921,7 @@ fn wp275_shards_run_each_binary_once() {
         assert_eq!(out.status.code(), Some(0), "{stdout}");
         assert!(stdout.contains(&format!("{step}: shard {k}/{n}: ")), "{stdout}");
         assert!(!stdout.contains("running through cargo"), "{stdout}");
+        assert_shard_cargo_invocations(&cargo_argv, step, k);
         stdout
     };
     let n = 3;
@@ -4825,6 +4994,25 @@ fn wp275_shards_run_each_binary_once() {
         said.contains("test: 3 accounting file(s)") && said.contains("kiln: 3 accounting file(s)"),
         "{said}"
     );
+    // Note 258r2 §6: each file's `items` is the sorted list (the split
+    // binary's tests sort among the whole binaries; check-step-lists.py
+    // condition 2 reads the order).
+    for (step, k) in (1..=n).flat_map(|k| [("test", k), ("kiln", k)]) {
+        let file = accounting.join(format!("gate-{step}-{k}/{step}.{k}-of-{n}.json"));
+        let text = std::fs::read_to_string(&file).unwrap();
+        let value = slip_model::json::parse(text.as_bytes()).unwrap();
+        let items: Vec<&str> = value
+            .get("items")
+            .and_then(|v| v.as_array())
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        let mut sorted = items.clone();
+        sorted.sort_unstable();
+        assert_eq!(items, sorted, "{}", file.display());
+        assert!(step == "kiln" || items.iter().any(|i| i.contains("::big::")), "{items:?}");
+    }
 }
 
 /// A fake split binary's libtest summary: one test passed per name it was
@@ -4890,10 +5078,12 @@ fn wp275_the_gate_owns_its_build_settings_and_applies_the_cap() {
         "bin/cargo-defaults",
         &format!(
             "echo \"$1 DEV_DEBUG=${{CARGO_PROFILE_DEV_DEBUG-unset}} INCREMENTAL=${{CARGO_INCREMENTAL-unset}}\" >> '{seen}'\n\
+             {clippy}\n\
              if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
              if [ \"$1\" = test ]; then cat '{test}'; exit 0; fi\n\
              exit 0\n",
             seen = seen.display(),
+            clippy = env.clippy_dispatch(),
             meta = env.meta.display(),
             test = env.test_json.display(),
         ),
@@ -5134,8 +5324,18 @@ fn wp275_preflight_fails_on_a_profile_setting_that_changes_the_tests() {
     assert!(text.contains("preflight: CARGO_PROFILE_DEV_OPT_LEVEL is set: "), "{text}");
 }
 
-fn write_profile_precedence_fixture(f: &Fixture) {
-    f.write("xtask/Cargo.toml", "[package]\nname = \"xtask\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[dependencies]\nprofile_fixture = { path = \"../profile_fixture\" }\n");
+fn write_profile_precedence_fixture(f: &Fixture, check_probe_profile: bool) {
+    let dependencies = if check_probe_profile {
+        "[dependencies]\nprofile_fixture = { path = \"../profile_fixture\" }\n"
+    } else {
+        ""
+    };
+    f.write(
+        "xtask/Cargo.toml",
+        &format!(
+            "[package]\nname = \"xtask\"\nversion = \"0.0.0\"\nedition = \"2024\"\n{dependencies}"
+        ),
+    );
     f.write(
         "profile_fixture/Cargo.toml",
         "[package]\nname = \"profile_fixture\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
@@ -5148,6 +5348,9 @@ fn write_profile_precedence_fixture(f: &Fixture) {
     );
     f.write("profile_fixture/src/lib.rs", r#"
 /// ```
+/// assert!(cfg!(debug_assertions), "doctest compiled without debug assertions");
+/// let x = std::hint::black_box(u8::MAX);
+/// assert!(std::panic::catch_unwind(|| x + 1).is_err(), "doctest wrapped on overflow");
 /// profile_fixture::assert_profile();
 /// ```
 pub fn assert_profile() {
@@ -5159,20 +5362,23 @@ pub fn assert_profile() {
 #[test]
 fn test_profile_is_pinned() { assert_profile(); }
 "#);
+    let assert_probe =
+        if check_probe_profile { "    profile_fixture::assert_profile();\n" } else { "" };
     f.write(
         "xtask/src/main.rs",
-        r#"fn main() {
+        &format!(
+            r#"fn main() {{
     use std::io::Write;
     use std::os::unix::ffi::OsStrExt;
-    profile_fixture::assert_profile();
-    let mut stdout = std::io::stdout().lock();
-    for (key, value) in std::env::vars_os() {
+{assert_probe}    let mut stdout = std::io::stdout().lock();
+    for (key, value) in std::env::vars_os() {{
         stdout.write_all(key.as_bytes()).unwrap();
         stdout.write_all(b"=").unwrap();
         stdout.write_all(value.as_bytes()).unwrap();
         stdout.write_all(b"\0").unwrap();
-    }
-}"#,
+    }}
+}}"#
+        ),
     );
 }
 
@@ -5182,7 +5388,7 @@ fn test_profile_is_pinned() { assert_profile(); }
 fn wp275_gate_pins_the_profile_against_cargo_overrides() {
     let f = Fixture::empty("wp275-profile-precedence");
     let manifest = "[workspace]\nmembers = [\"xtask\", \"profile_fixture\"]\ndefault-members = [\"profile_fixture\"]\nresolver = \"3\"\n";
-    write_profile_precedence_fixture(&f);
+    write_profile_precedence_fixture(&f, true);
     let profiles = ["dev", "test"]
         .map(|profile| {
             format!(
@@ -5359,6 +5565,525 @@ fn wp258_wrapper_exits_zero_only_on_p() {
             assert_eq!(r.token, b"0123456789abcdef", "{tag}");
             assert_eq!(r.invocation.executable, program, "{tag}");
             assert_eq!(r.invocation.args, vec![OsString::from("an arg")], "{tag}");
+        }
+    }
+}
+
+const WP281_MANIFEST: &str = "[workspace]\nmembers = [\"xtask\", \"profile_fixture\"]\ndefault-members = [\"profile_fixture\"]\nresolver = \"3\"\n";
+
+fn wp281_profile_fixture(name: &str) -> Fixture {
+    let fixture = Fixture::empty(name);
+    // The ci-env probe is independent of the tested crate. The configured
+    // override must reach the build-report check, even for the dev profile.
+    write_profile_precedence_fixture(&fixture, false);
+    std::fs::create_dir_all(fixture.path("scratch")).unwrap();
+    fixture
+}
+
+fn wp281_run_fixture(fixture: &Fixture, source: &str, text: &str) -> (bool, String) {
+    let manifest = format!("{WP281_MANIFEST}\n{text}");
+    fixture.write("Cargo.toml", if source == "Cargo.toml" { &manifest } else { WP281_MANIFEST });
+    for path in [".cargo/config.toml", "cargo-home/config.toml"] {
+        fixture.write(path, if source == path { text } else { "" });
+    }
+
+    wp281_run_gate(fixture, "test", Path::new(env!("CARGO_BIN_EXE_xtask")))
+}
+
+fn wp281_fixture_vars(fixture: &Fixture) -> impl Iterator<Item = (OsString, OsString)> {
+    ["PATH", "HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "RUSTC"]
+        .into_iter()
+        .filter_map(|name| std::env::var_os(name).map(|value| (name.into(), value)))
+        .chain([("CARGO_HOME".into(), fixture.path("cargo-home").into_os_string())])
+}
+
+fn wp281_run_gate(fixture: &Fixture, step: &'static str, xtask: &Path) -> (bool, String) {
+    let mut env = ci::StepEnv::from_vars(wp281_fixture_vars(fixture), None, 4);
+    env.test_root = Some(fixture.path("scratch"));
+    env.probe_runner = Some(PathBuf::from(env!("CARGO_BIN_EXE_xtask")));
+    let opts = Options { steps: vec![step], ..Options::default() };
+    let cargo = ci::cargo();
+    let mut out = Vec::new();
+    let ok = ci::run(&opts, fixture.root(), &cargo, xtask, &env, &mut out);
+    (ok, String::from_utf8(out).unwrap())
+}
+
+#[test]
+fn wp281_control_fixture_passes_the_gate() {
+    let fixture = wp281_profile_fixture("wp281-profile-control");
+    let (ok, out) = wp281_run_fixture(&fixture, "", "");
+    assert!(ok && out.contains("test: ok") && out.contains("ci: ok"), "{out}");
+}
+
+#[test]
+fn wp281_initial_gate_witness_checks_its_compiled_profile() {
+    let fixture = Fixture::empty("wp281-witness");
+    fixture.write("ci_profile.rs", include_str!("../src/ci_profile.rs"));
+    fixture.write(
+        "witness.rs",
+        "mod ci_profile;\nfn main() { println!(\"{}\", ci_profile::refusal().unwrap_or(\"pinned\")); }\n",
+    );
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    for (name, debug, overflow, panic, required) in [
+        ("pinned", "yes", "yes", "unwind", "pinned"),
+        ("debug-off", "no", "yes", "unwind", "debug assertions"),
+        ("overflow-off", "yes", "no", "unwind", "overflow checks"),
+        ("panic-abort", "yes", "yes", "abort", "needs unwinding"),
+    ] {
+        let exe = fixture.path(name);
+        let compile = Command::new(&rustc)
+            .current_dir(fixture.root())
+            .arg("witness.rs")
+            .arg("--edition=2024")
+            .args(["-C", &format!("panic={panic}"), "-C", "opt-level=0"])
+            .args(["-C", &format!("debug-assertions={debug}")])
+            .args(["-C", &format!("overflow-checks={overflow}")])
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(compile.status.success(), "{name}: {}", String::from_utf8_lossy(&compile.stderr));
+        let output = Command::new(exe).output().unwrap();
+        let out = String::from_utf8_lossy(&output.stdout);
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success() && out.contains(required), "{name}: {out}\n{err}");
+        assert!(err.is_empty(), "{name}: {err}");
+    }
+}
+
+#[test]
+fn wp281_clippy_refuses_a_dev_override_that_hides_a_lint() {
+    let fixture = wp281_profile_fixture("wp281-clippy-profile");
+    fixture.write("Cargo.toml", WP281_MANIFEST);
+    let clippy = || {
+        Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["ci", "--step", "clippy"])
+            .env_clear()
+            .envs(wp281_fixture_vars(&fixture))
+            .env("CARGO", ci::cargo())
+            .env("CARGO_MANIFEST_DIR", fixture.path("xtask"))
+            .env("SLIP_TEST_ROOT", fixture.path("scratch"))
+            .current_dir(fixture.root())
+            .output()
+            .unwrap()
+    };
+    let clean = clippy();
+    let out = String::from_utf8_lossy(&clean.stdout);
+    let err = String::from_utf8_lossy(&clean.stderr);
+    assert!(clean.status.success() && out.contains("clippy: ok"), "{out}\n{err}");
+
+    let lib = std::fs::read_to_string(fixture.path("profile_fixture/src/lib.rs")).unwrap();
+    fixture.write("profile_fixture/src/lib.rs", &format!("pub mod extra;\n{lib}"));
+    fixture.write(
+        "profile_fixture/src/extra.rs",
+        "#[cfg(debug_assertions)]\npub fn hidden() -> u32 { let x: u32 = 1; x.clone() }\n",
+    );
+    let visible = clippy();
+    let out = String::from_utf8_lossy(&visible.stdout);
+    let err = String::from_utf8_lossy(&visible.stderr);
+    assert_eq!(visible.status.code(), Some(1), "{out}\n{err}");
+    assert!(
+        out.contains("clippy: FAILED") && err.contains("clippy::clone_on_copy"),
+        "{out}\n{err}"
+    );
+
+    fixture.write(
+        "Cargo.toml",
+        &format!(
+            "{WP281_MANIFEST}\n[profile.dev.package.profile_fixture]\ndebug-assertions = false\n\
+             [profile.test.package.profile_fixture]\ndebug-assertions = true\n"
+        ),
+    );
+    let hidden = clippy();
+    let out = String::from_utf8_lossy(&hidden.stdout);
+    let err = String::from_utf8_lossy(&hidden.stderr);
+    assert_eq!(hidden.status.code(), Some(1), "{out}\n{err}");
+    assert!(out.contains("clippy: FAILED"), "{out}\n{err}");
+    assert!(out.contains("workspace crate `profile_fixture`"), "{out}\n{err}");
+    assert!(out.contains("debug_assertions=true"), "{out}\n{err}");
+    assert!(!err.contains("clippy::clone_on_copy"), "{out}\n{err}");
+}
+
+#[test]
+fn wp281_gate_pins_the_profile_against_package_overrides() {
+    let fixture = wp281_profile_fixture("wp281-package-overrides");
+    for source in ["Cargo.toml", ".cargo/config.toml", "cargo-home/config.toml"] {
+        for profile in ["dev", "test"] {
+            for (override_setting, required) in [
+                ("debug-assertions = false", "debug_assertions=true"),
+                ("overflow-checks = false", "overflow_checks=true"),
+                ("opt-level = 3", "opt_level=0"),
+            ] {
+                let text =
+                    format!("[profile.{profile}.package.profile_fixture]\n{override_setting}\n");
+                let (ok, out) = wp281_run_fixture(&fixture, source, &text);
+                assert!(
+                    !ok && out.contains("workspace crate `profile_fixture`")
+                        && out.contains("has an unpinned build profile")
+                        && out.contains(required),
+                    "{source} {profile} {override_setting}: {out}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn wp281_gate_ignores_config_file_rust_flags() {
+    let fixture = wp281_profile_fixture("wp281-config-flags");
+    for (source, text) in [
+        (".cargo/config.toml", "[build]\nrustflags = [\"-O\"]\n"),
+        ("cargo-home/config.toml", "[build]\nrustflags = [\"-O\"]\n"),
+        (
+            ".cargo/config.toml",
+            "[target.'cfg(all())']\nrustflags = [\"-C\", \"debug-assertions=off\"]\n",
+        ),
+        (".cargo/config.toml", "[build]\nrustdocflags = [\"-C\", \"opt-level=3\"]\n"),
+        ("cargo-home/config.toml", "[build]\nrustdocflags = [\"-C\", \"debug-assertions=off\"]\n"),
+    ] {
+        let (ok, out) = wp281_run_fixture(&fixture, source, text);
+        assert!(ok && out.contains("ci: ok"), "{source} {text:?}: {out}");
+    }
+}
+
+#[test]
+fn wp281_gate_preserves_explicit_rust_and_rustdoc_flags() {
+    for key in ["RUSTFLAGS", "RUSTDOCFLAGS"] {
+        let env = ci::StepEnv::from_vars([(key.into(), "--cfg allowed_fixture".into())], None, 4);
+        let actual = env.gate_env.iter().find(|(name, _)| name == key).unwrap();
+        assert_eq!(actual.1, "--cfg allowed_fixture");
+    }
+}
+
+const WP281_REPORTED_ARTIFACT_PROFILES: &[(&str, &str, &str, Option<&str>)] = &[
+    (
+        "fake_default",
+        "lib",
+        r#"{"test":false, "debug_assertions":false, "overflow_checks":true, "opt_level":"0"}"#,
+        Some("debug_assertions=true"),
+    ),
+    (
+        "fake_default",
+        "lib",
+        r#"{"test":false, "debug_assertions":true, "overflow_checks":false, "opt_level":"0"}"#,
+        Some("overflow_checks=true"),
+    ),
+    (
+        "fake_default",
+        "lib",
+        r#"{"test":false, "debug_assertions":true, "overflow_checks":true, "opt_level":3}"#,
+        Some("opt_level=0"),
+    ),
+    (
+        "fake_default",
+        "lib",
+        r#"{"test":false, "debug_assertions":true, "overflow_checks":true}"#,
+        Some("opt_level=0"),
+    ),
+    (
+        "outside",
+        "lib",
+        r#"{"test":false, "debug_assertions":false, "overflow_checks":true, "opt_level":"0"}"#,
+        Some("debug_assertions=true"),
+    ),
+    (
+        "outside",
+        "lib",
+        r#"{"test":false, "debug_assertions":true, "overflow_checks":false, "opt_level":"0"}"#,
+        Some("overflow_checks=true"),
+    ),
+    (
+        "outside",
+        "lib",
+        r#"{"test":false, "overflow_checks":true, "opt_level":"0"}"#,
+        Some("debug_assertions=true"),
+    ),
+    (
+        "outside",
+        "lib",
+        r#"{"test":false, "debug_assertions":true, "opt_level":"0"}"#,
+        Some("overflow_checks=true"),
+    ),
+    (
+        "outside",
+        "lib",
+        r#"{"test":false, "debug_assertions":true, "overflow_checks":true, "opt_level":"3"}"#,
+        None,
+    ),
+    (
+        "fake_default",
+        "lib",
+        r#"{"test":false, "debug_assertions":true, "overflow_checks":true, "opt_level":"0"}"#,
+        None,
+    ),
+    (
+        "fake_default",
+        "proc-macro",
+        r#"{"test":false, "debug_assertions":true, "overflow_checks":true, "opt_level":"3"}"#,
+        None,
+    ),
+    (
+        "fake_default",
+        "proc-macro",
+        r#"{"test":false, "debug_assertions":true, "overflow_checks":false, "opt_level":"3"}"#,
+        Some("overflow_checks=true"),
+    ),
+];
+
+#[test]
+fn wp281_workspace_non_test_profiles_are_checked() {
+    for &(namespace, kind, profile, expected) in WP281_REPORTED_ARTIFACT_PROFILES {
+        let fixture = FakeEnv::new("wp281-artifact-profile", &[("alpha", "echo alpha-ok")]);
+        let existing = std::fs::read_to_string(&fixture.test_json).unwrap();
+        let package_id = format!("path+file:///fake/crates/{namespace}#0.0.0");
+        let library = format!(
+            r#"{{"reason":"compiler-artifact","package_id":"{package_id}","manifest_path":"/fake/crates/{namespace}/Cargo.toml","target":{{"kind":["{kind}"],"name":"check_me"}},"profile":{profile},"executable":null}}"#
+        );
+        std::fs::write(&fixture.test_json, format!("{library}\n{existing}")).unwrap();
+        let opts = Options { steps: vec!["test"], ..Options::default() };
+        let mut out = Vec::new();
+        let ok = ci::run(
+            &opts,
+            fixture.f.root(),
+            fixture.wrapped("").as_os_str(),
+            Path::new(env!("CARGO_BIN_EXE_xtask")),
+            &fixture.step_env(),
+            &mut out,
+        );
+        let out = String::from_utf8(out).unwrap();
+        if let Some(need) = expected {
+            let package = if namespace == "fake_default" {
+                format!("workspace crate `{namespace}`")
+            } else {
+                format!("dependency package `{package_id}`")
+            };
+            assert!(
+                !ok && out.contains(&format!("{package} artifact `check_me`"))
+                    && out.contains(need),
+                "{namespace} {kind} {profile}: {out}"
+            );
+            assert!(!fixture.markers.join("alpha").exists(), "{out}");
+        } else {
+            assert!(ok && fixture.markers.join("alpha").is_file(), "{namespace}: {out}");
+        }
+    }
+}
+
+/// A package's tested profile can match the pins while its dev profile still
+/// produces a different executable for the gate's transform step.
+#[test]
+fn wp281_gate_checks_the_real_dev_build_of_slip() {
+    let fixture = wp281_profile_fixture("wp281-slip-build-profile");
+    fixture.write(
+        "slip_cli/Cargo.toml",
+        "[package]\nname = \"slip_cli\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+         [[bin]]\nname = \"slip\"\npath = \"src/main.rs\"\n",
+    );
+    fixture.write("slip_cli/toolchain.json", host_slip_toolchain_json());
+    fixture.write(
+        "slip_cli/src/main.rs",
+        r#"fn main() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    assert_eq!(args, ["toolchain", "--json"]);
+    std::fs::write("slip-started", "").unwrap();
+    print!("{}", include_str!("../toolchain.json"));
+}
+
+#[test]
+fn uses_the_test_profile() {
+    assert!(cfg!(debug_assertions));
+    assert!(std::panic::catch_unwind(|| std::hint::black_box(u8::MAX) + 1).is_err());
+}
+"#,
+    );
+    fixture.write("tests/transform/rename/one/test.txt", "spec: edits §9\n");
+    let oracle = host_clang_oracle_line().replace('\'', "'\\''");
+    let transform = write_script(
+        &fixture,
+        "bin/transform",
+        &format!("printf '%s\\n' \"$*\" > transform-started\nprintf '%s\\n' '{oracle}'\n"),
+    );
+    let workspace = "[workspace]\nmembers = [\"xtask\", \"slip_cli\", \"profile_fixture\"]\n\
+                     default-members = [\"slip_cli\", \"profile_fixture\"]\nresolver = \"3\"\n";
+    let split = "[profile.dev.package.slip_cli]\noverflow-checks = false\ndebug-assertions = false\n\
+                 [profile.test.package.slip_cli]\noverflow-checks = true\ndebug-assertions = true\n";
+    fixture.write("Cargo.toml", &format!("{workspace}\n{split}"));
+    let real_xtask = Path::new(env!("CARGO_BIN_EXE_xtask"));
+    let (ok, out) = wp281_run_gate(&fixture, "test", real_xtask);
+    assert!(
+        ok && out.contains("test uses_the_test_profile ... ok") && out.contains("test: ok"),
+        "{out}"
+    );
+
+    let (ok, out) = wp281_run_gate(&fixture, "transform", &transform);
+    assert!(
+        !ok && out.contains("workspace crate `slip_cli` artifact `slip`")
+            && out.contains("overflow_checks=true")
+            && out.contains("debug_assertions=true")
+            && out.contains("transform: FAILED"),
+        "{out}"
+    );
+    assert!(!fixture.path("slip-started").exists(), "{out}");
+    assert!(!fixture.path("transform-started").exists(), "{out}");
+
+    fixture.write("Cargo.toml", workspace);
+    let (ok, out) = wp281_run_gate(&fixture, "transform", &transform);
+    assert!(ok && out.contains("transform: ok") && out.contains("ci: ok"), "{out}");
+    assert!(fixture.path("slip-started").is_file(), "{out}");
+    let args = std::fs::read_to_string(fixture.path("transform-started")).unwrap();
+    let reported = args.trim().strip_prefix("transform --slip ").expect(&args);
+    assert!(Path::new(reported).is_file() && reported.ends_with("/slip"), "{args}");
+}
+
+/// The excluded path dependency is present in Cargo's artifacts but absent
+/// from `metadata --no-deps`. Optimizing it is allowed if both checks hold.
+#[test]
+fn wp281_gate_checks_real_nonworkspace_dependency_profiles() {
+    let fixture = wp281_profile_fixture("wp281-dependency-profile");
+    let manifest = "[workspace]\nmembers = [\"xtask\", \"profile_fixture\"]\nexclude = [\"dep\"]\n\
+                    default-members = [\"profile_fixture\"]\nresolver = \"3\"\n";
+    fixture.write(
+        "dep/Cargo.toml",
+        "[package]\nname = \"dep\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    );
+    fixture.write(
+        "dep/src/lib.rs",
+        "pub fn next(x: u8) -> u8 { x + 1 }\npub fn checked() -> bool { cfg!(debug_assertions) }\n",
+    );
+    fixture.write(
+        "profile_fixture/Cargo.toml",
+        "[package]\nname = \"profile_fixture\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+         [dependencies]\ndep = { path = \"../dep\" }\n",
+    );
+    fixture.write(
+        "profile_fixture/src/lib.rs",
+        r#"#[test]
+fn observes_dependency_profile() {
+    std::fs::write("dependency-test-started", "").unwrap();
+    assert!(dep::checked());
+    assert!(std::panic::catch_unwind(|| dep::next(std::hint::black_box(u8::MAX))).is_err());
+}
+"#,
+    );
+    let mark = fixture.path("profile_fixture/dependency-test-started");
+    for (setting, required) in [
+        ("overflow-checks = false", Some("overflow_checks=true")),
+        ("debug-assertions = false", Some("debug_assertions=true")),
+        ("opt-level = 3", None),
+    ] {
+        fixture
+            .write("Cargo.toml", &format!("{manifest}\n[profile.dev.package.\"*\"]\n{setting}\n"));
+        let (ok, out) = wp281_run_gate(&fixture, "test", Path::new(env!("CARGO_BIN_EXE_xtask")));
+        if let Some(required) = required {
+            assert!(
+                !ok && out.contains("artifact `dep`") && out.contains(required),
+                "{setting}: {out}"
+            );
+            assert!(!mark.exists(), "{setting}: {out}");
+        } else {
+            assert!(ok && out.contains("test: ok") && mark.exists(), "{setting}: {out}");
+        }
+    }
+}
+
+#[test]
+fn wp281_gate_accepts_optimized_build_scripts_with_checks() {
+    let fixture = wp281_profile_fixture("wp281-build-override");
+    for (setting, required) in [
+        ("opt-level = 3", None),
+        ("opt-level = 3\noverflow-checks = false", Some("overflow_checks=true")),
+    ] {
+        let (ok, out) = wp281_run_fixture(
+            &fixture,
+            "cargo-home/config.toml",
+            &format!("[profile.dev.build-override]\n{setting}\n"),
+        );
+        if let Some(required) = required {
+            assert!(
+                !ok && out.contains("artifact `build-script-build`") && out.contains(required),
+                "{setting}: {out}"
+            );
+        } else {
+            assert!(ok && out.contains("test: ok") && out.contains("ci: ok"), "{out}");
+        }
+    }
+}
+
+#[test]
+fn wp281_kiln_step_checks_workspace_profiles() {
+    let fixture = FakeEnv::new("wp281-kiln-profile", &[]);
+    let existing = std::fs::read_to_string(&fixture.kiln_json).unwrap();
+    let opts = Options { steps: vec!["kiln"], ..Options::default() };
+    let cargo = fixture.wrapped("");
+    for overflow in [false, true] {
+        let library = format!(
+            r#"{{"reason":"compiler-artifact","package_id":"path+file:///fake/crates/slip_kiln#0.0.0","manifest_path":"/fake/crates/slip_kiln/Cargo.toml","target":{{"kind":["lib"],"name":"slip_kiln"}},"profile":{{"test":false,"debug_assertions":true,"overflow_checks":{overflow},"opt_level":"0"}},"executable":null}}"#,
+        );
+        std::fs::write(&fixture.kiln_json, format!("{library}\n{existing}")).unwrap();
+        let mut out = Vec::new();
+        let ok = ci::run(
+            &opts,
+            fixture.f.root(),
+            cargo.as_os_str(),
+            Path::new(env!("CARGO_BIN_EXE_xtask")),
+            &fixture.step_env(),
+            &mut out,
+        );
+        let out = String::from_utf8(out).unwrap();
+        let mark = fixture.markers.join("kiln_check");
+        if overflow {
+            assert!(ok && out.contains("kiln: ok") && mark.is_file(), "{out}");
+        } else {
+            assert!(
+                !ok && out.contains("workspace crate `slip_kiln` artifact `slip_kiln`")
+                    && out.contains("overflow_checks=true"),
+                "{out}"
+            );
+            assert!(!mark.exists(), "{out}");
+        }
+    }
+}
+
+#[test]
+fn wp281_clippy_checks_test_targets_without_executables() {
+    let fixture = FakeEnv::new("wp281-clippy-artifacts", &[("alpha", "")]);
+    fixture.f.write("bench/ci-shards.toml", "default = 1\n");
+    for (step, args, path, package) in [
+        ("clippy", &["--step", "clippy"][..], "clippy.jsonl", "fake_default"),
+        ("kiln", &["--step", "kiln", "--shard", "1/2"][..], "kiln-clippy.jsonl", "slip_kiln"),
+    ] {
+        let unpinned = clippy_stream(package, false);
+        let pinned = clippy_stream(package, true);
+        let (artifact, finished) = pinned.split_once('\n').unwrap();
+        for (case, stream, diagnostic) in [
+            ("unpinned", unpinned.as_str(), Some("debug_assertions=true")),
+            ("empty", "", Some("must report compiler-artifact and build-finished")),
+            ("no artifacts", finished, Some("must report compiler-artifact and build-finished")),
+            ("no completion", artifact, Some("must report compiler-artifact and build-finished")),
+            ("well formed", pinned.as_str(), None),
+        ] {
+            fixture.f.write(path, stream);
+            let out = fixture
+                .xtask_cmd(args, "")
+                .env("CARGO_MANIFEST_DIR", fixture.f.path("xtask"))
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            let err = String::from_utf8_lossy(&out.stderr);
+            if let Some(diagnostic) = diagnostic {
+                assert_eq!(out.status.code(), Some(1), "{step} {case}: {text}\n{err}");
+                assert!(
+                    text.contains(&format!("{step}: FAILED")) && text.contains(diagnostic),
+                    "{step} {case}: {text}\n{err}"
+                );
+                assert!(!fixture.markers.join("kiln_check").exists(), "{step} {case}: {text}");
+            } else {
+                assert!(
+                    out.status.success() && text.contains(&format!("{step}: ok")),
+                    "{step} {case}: {text}\n{err}"
+                );
+                assert_eq!(fixture.markers.join("kiln_check").exists(), step == "kiln", "{text}");
+            }
         }
     }
 }
