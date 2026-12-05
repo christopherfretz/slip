@@ -80,22 +80,21 @@ impl ProbeCache {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/common/scratch.rs"]
+mod test_scratch;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt as _;
     use std::process::ExitStatus;
-    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
-    fn copy_of_clang() -> (super::super::PreflightScratchGuard, PathBuf) {
+    fn copy_of_clang() -> (test_scratch::Scratch, PathBuf) {
         let path = std::env::var_os("PATH");
         let driver = crate::corpus::find_tool("clang++-19", path.as_deref()).unwrap();
-        let seq = super::super::PREFLIGHT_ORACLE_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("wp283-probe-cache-{}-{seq}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
-        let guard = super::super::PreflightScratchGuard(dir.clone());
-        let file = dir.join("clang++");
+        let guard = test_scratch::Scratch::in_temp("wp283-probe-cache").unwrap();
+        let file = guard.join("clang++");
         fs::copy(driver, &file).unwrap();
         (guard, file)
     }

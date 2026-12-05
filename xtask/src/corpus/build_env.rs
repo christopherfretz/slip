@@ -102,11 +102,8 @@ mod tests {
 
     #[test]
     fn wp283_jobserver_fifo_path_shapes() {
-        let root = std::env::var_os("SLIP_TEST_ROOT")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .unwrap_or_else(std::env::temp_dir);
-        let scratch = test_scratch::Scratch::new(&root, "xtask-build-env").unwrap();
+        let scratch =
+            test_scratch::Scratch::in_absolute_test_root_or_temp("xtask-build-env", "").unwrap();
         let root = scratch.path();
         let fifo = |name: &OsStr| {
             let path = root.join(name);
