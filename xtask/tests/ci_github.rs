@@ -1666,3 +1666,6 @@ fn gate_slice_leaves_nothing_outside_its_fixture() {
     assert!(record.contains(r#""lint": 1.0"#), "{record}");
     assert!(!parent.path("target-slice").exists());
 }
+
+include!("zz_review281_github.rs");
+include!("zz_review281r1_github.rs");
