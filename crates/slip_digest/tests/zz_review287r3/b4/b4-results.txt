@@ -1,0 +1,16 @@
+== orig
+clang++-19 proved 2 changed bindings
+exit 0
+== b4
+A: clang++-19 exit 1, expected 0
+Global-Plain-Nested/macro-boundary:2:2: error: k7-proof-macro-leak LEAKMX
+Global-Plain-Nested/entered:1:9: warning: k7-proof-entered
+Global-Plain-Three/macro-boundary:2:2: error: k7-proof-macro-leak LEAKMX
+Global-Plain-Three/entered:1:9: warning: k7-proof-entered
+exit 1
+== b4u
+A: clang++-19 exit 1, expected 0
+Global-Plain-Nested/macro-boundary:2:2: error: k7-proof-macro-leak LEAKMX
+Global-Plain-Nested/entered:1:9: warning: k7-proof-entered
+Global-Plain-Three/entered:1:9: warning: k7-proof-entered
+exit 1

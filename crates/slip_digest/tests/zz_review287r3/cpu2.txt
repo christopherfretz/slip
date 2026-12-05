@@ -1,0 +1,9 @@
+main k7_partial_clang wall/user/sys 7.162 2.563 2.789 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 6.89s 
+head k7_partial_clang wall/user/sys 9.846 2.914 3.636 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 8.22s 
+head k7_partial_clang wall/user/sys 10.107 3.190 4.227 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 8.87s 
+main k7_partial_clang wall/user/sys 7.949 2.663 3.158 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 7.35s 
+main k7_partial_clang wall/user/sys 7.894 2.839 3.364 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 7.26s 
+head k7_partial_clang wall/user/sys 10.382 2.940 4.192 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 9.97s 
+head k7_partial_clang wall/user/sys 15.988 3.314 4.785 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 15.09s 
+main k7_partial_clang wall/user/sys 6.281 2.744 2.893 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 6.05s 
+finished

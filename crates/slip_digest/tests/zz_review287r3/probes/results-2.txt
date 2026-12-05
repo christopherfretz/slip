@@ -1,0 +1,46 @@
+== v6v cohort (A1
+A2)
+clang++-19 proved 2 changed bindings
+exit 0
+== v6v A2 alone
+A: clang++-19 exit 1, expected 0
+In file included from cohort.cpp:21:
+./Leak-A2/main.cpp:5:46: error: expected '(' for function-style cast or type construction
+./Leak-A2/main.cpp:5:70: error: conversion from 'int *' to 'void *' is not allowed in a converted constant expression
+exit 1
+== v11 cohort (A1
+A2)
+clang++-19 proved 2 changed bindings
+exit 0
+== v11 A2 alone
+A: clang++-19 exit 1, expected 0
+In file included from cohort.cpp:21:
+In file included from ./Leak-A2/main.cpp:2:
+./Leak-A2/once.h:3:15: error: static assertion failed due to requirement 'sizeof(int) == 0': k7 only when included alone
+exit 1
+== v12 cohort (A1
+A2)
+clang++-19 proved 2 changed bindings
+exit 0
+== v12 A2 alone
+A: clang++-19 exit 1, expected 0
+In file included from cohort.cpp:21:
+./Leak-A2/main.cpp:2:46: error: expected '(' for function-style cast or type construction
+./Leak-A2/main.cpp:2:70: error: conversion from 'int *' to 'void *' is not allowed in a converted constant expression
+exit 1
+== v12d cohort (A1
+A2)
+A: clang++-19 exit 1, expected 0
+Leak-A1/entered:1:9: warning: k7-proof-entered
+In file included from Leak-A1/entered:21:
+./Leak-A2/main.cpp:2:46: error: expected '(' for function-style cast or type construction
+./Leak-A2/main.cpp:2:70: error: conversion from 'int *' to 'void *' is not allowed in a converted constant expression
+./Leak-A2/main.cpp:3:15: error: no member named 'v' in 'k7_case_1::W<k7_case_1::n::S, int, nullptr>'; did you mean 'k7_case_0::W<S, int, nullptr>::v'?
+Leak-A2/entered:1:9: warning: k7-proof-entered
+exit 1
+== v12d A2 alone
+A: clang++-19 exit 1, expected 0
+In file included from cohort.cpp:21:
+./Leak-A2/main.cpp:2:46: error: expected '(' for function-style cast or type construction
+./Leak-A2/main.cpp:2:70: error: conversion from 'int *' to 'void *' is not allowed in a converted constant expression
+exit 1

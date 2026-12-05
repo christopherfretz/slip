@@ -1,0 +1,174 @@
+== v1 cohort (A1
+A2)
+A: missing macro: #define __clang_minor__ 1
+exit 1
+== v1 A2 alone
+A: clang++-19 exit 1, expected 0
+In file included from cohort.cpp:21:
+./Leak-A2/main.cpp:5:46: error: expected '(' for function-style cast or type construction
+./Leak-A2/main.cpp:5:70: error: conversion from 'int *' to 'void *' is not allowed in a converted constant expression
+exit 1
+== v1r cohort (A1
+A2)
+A: clang++-19 exit 1, expected 0
+Leak-A1/macro-boundary:2:2: error: k7-proof-macro-leak __clang_minor__
+Leak-A1/entered:1:9: warning: k7-proof-entered
+In file included from Leak-A1/entered:21:
+./Leak-A2/main.cpp:5:46: error: expected '(' for function-style cast or type construction
+./Leak-A2/main.cpp:5:70: error: conversion from 'int *' to 'void *' is not allowed in a converted constant expression
+./Leak-A2/main.cpp:6:15: error: no member named 'v' in 'k7_case_1::W<k7_case_1::n::S, int, nullptr>'; did you mean 'k7_case_0::W<S, int, nullptr>::v'?
+Leak-A2/entered:1:9: warning: k7-proof-entered
+exit 1
+== v1r A2 alone
+A: clang++-19 exit 1, expected 0
+In file included from cohort.cpp:21:
+./Leak-A2/main.cpp:5:46: error: expected '(' for function-style cast or type construction
+./Leak-A2/main.cpp:5:70: error: conversion from 'int *' to 'void *' is not allowed in a converted constant expression
+exit 1
+== v2 cohort (A1
+A2)
+clang++-19 proved 2 changed bindings
+exit 0
+== v2 A2 alone
+clang++-19 proved 1 changed bindings
+exit 0
+== v3a cohort (A1
+A2)
+A: clang++-19 exit 1, expected 0
+Leak-A1/macro-boundary:4:9: error: '__DBL_MIN_EXP__' macro redefined
+Leak-A1/entered:1:9: warning: k7-proof-entered
+Leak-A2/entered:1:9: warning: k7-proof-entered
+exit 1
+== v3a A2 alone
+clang++-19 proved 1 changed bindings
+exit 0
+== v3b cohort (A1
+A2)
+clang++-19 proved 2 changed bindings
+exit 0
+== v3b A2 alone
+clang++-19 proved 1 changed bindings
+exit 0
+== v5 cohort (A1
+A2)
+A: clang++-19 macro definition dump failed
+In file included from cohort.cpp:21:
+./Leak-A1/main.cpp:1:8: error: undefining builtin macro [-Werror,-Wbuiltin-macro-redefined]
+    1 | #undef __has_feature
+      |        ^
+Leak-A1/entered:1:9: warning: k7-proof-entered [-W#pragma-messages]
+    1 | #pragma message("k7-proof-entered")
+      |         ^
+Leak-A2/entered:1:9: warning: k7-proof-entered [-W#pragma-messages]
+    1 | #pragma message("k7-proof-entered")
+exit 1
+== v5 A2 alone
+A: clang++-19 macro definition dump failed
+In file included from cohort.cpp:21:
+./Leak-A2/main.cpp:8:8: error: undefining builtin macro [-Werror,-Wbuiltin-macro-redefined]
+    8 | #undef __has_feature
+exit 1
+== v5i cohort (A1
+A2)
+A: clang++-19 macro definition dump failed
+In file included from cohort.cpp:21:
+./Leak-A1/main.cpp:1:8: error: undefining builtin macro [-Werror,-Wbuiltin-macro-redefined]
+    1 | #undef __has_include
+      |        ^
+Leak-A1/entered:1:9: warning: k7-proof-entered [-W#pragma-messages]
+    1 | #pragma message("k7-proof-entered")
+      |         ^
+Leak-A2/entered:1:9: warning: k7-proof-entered [-W#pragma-messages]
+    1 | #pragma message("k7-proof-entered")
+exit 1
+== v5i A2 alone
+A: clang++-19 macro definition dump failed
+In file included from cohort.cpp:21:
+./Leak-A2/main.cpp:8:8: error: undefining builtin macro [-Werror,-Wbuiltin-macro-redefined]
+    8 | #undef __has_include
+exit 1
+== v6 cohort (A1
+A2)
+A: clang++-19 macro definition dump failed
+In file included from cohort.cpp:21:
+./Leak-A1/main.cpp:1:8: error: undefining builtin macro [-Werror,-Wbuiltin-macro-redefined]
+    1 | #undef __COUNTER__
+      |        ^
+Leak-A1/entered:1:9: warning: k7-proof-entered [-W#pragma-messages]
+    1 | #pragma message("k7-proof-entered")
+      |         ^
+Leak-A2/entered:1:9: warning: k7-proof-entered [-W#pragma-messages]
+    1 | #pragma message("k7-proof-entered")
+exit 1
+== v6 A2 alone
+A: clang++-19 macro definition dump failed
+In file included from cohort.cpp:21:
+./Leak-A2/main.cpp:8:8: error: undefining builtin macro [-Werror,-Wbuiltin-macro-redefined]
+    8 | #undef __COUNTER__
+exit 1
+== v6v cohort (A1
+A2)
+clang++-19 proved 2 changed bindings
+exit 0
+== v6v A2 alone
+A: clang++-19 exit 1, expected 0
+In file included from cohort.cpp:21:
+./Leak-A2/main.cpp:5:46: error: expected '(' for function-style cast or type construction
+./Leak-A2/main.cpp:5:70: error: conversion from 'int *' to 'void *' is not allowed in a converted constant expression
+exit 1
+== v7 cohort (A1
+A2)
+PROOF: clang++-19 exit 1, expected 0
+Leak-A1/macro-boundary:4:9: error: 'PROOF' macro redefined
+Leak-A1/entered:1:9: warning: k7-proof-entered
+In file included from Leak-A1/entered:21:
+./Leak-A2/main.cpp:3:46: error: expected '(' for function-style cast or type construction
+./Leak-A2/main.cpp:3:70: error: conversion from 'int *' to 'void *' is not allowed in a converted constant expression
+./Leak-A2/main.cpp:4:15: error: no member named 'v' in 'k7_case_1::W<k7_case_1::n::S, int, nullptr>'; did you mean 'k7_case_0::W<S, int, nullptr>::v'?
+Leak-A2/entered:1:9: warning: k7-proof-entered
+exit 1
+== v7 A2 alone
+PROOF: clang++-19 exit 1, expected 0
+In file included from cohort.cpp:21:
+./Leak-A2/main.cpp:3:46: error: expected '(' for function-style cast or type construction
+./Leak-A2/main.cpp:3:70: error: conversion from 'int *' to 'void *' is not allowed in a converted constant expression
+exit 1
+== v8 cohort (A1
+A2)
+A: clang++-19 exit 1, expected 0
+Leak-A1/entered:1:9: warning: k7-proof-entered
+Leak-A2/macro-boundary:4:9: error: '__clang_minor__' macro redefined
+Leak-A2/entered:1:9: warning: k7-proof-entered
+exit 1
+== v8 A2 alone
+A: clang++-19 exit 1, expected 0
+Leak-A2/macro-boundary:4:9: error: '__clang_minor__' macro redefined
+Leak-A2/entered:1:9: warning: k7-proof-entered
+exit 1
+== v9 cohort (A1
+A2)
+A: clang++-19 exit 1, expected 0
+Leak-A1/macro-boundary:4:9: error: '__cplusplus' macro redefined
+Leak-A1/entered:1:9: warning: k7-proof-entered
+In file included from Leak-A1/entered:21:
+./Leak-A2/main.cpp:5:46: error: expected '(' for function-style cast or type construction
+./Leak-A2/main.cpp:5:70: error: conversion from 'int *' to 'void *' is not allowed in a converted constant expression
+./Leak-A2/main.cpp:6:15: error: no member named 'v' in 'k7_case_1::W<k7_case_1::n::S, int, nullptr>'; did you mean 'k7_case_0::W<S, int, nullptr>::v'?
+Leak-A2/entered:1:9: warning: k7-proof-entered
+exit 1
+== v9 A2 alone
+A: clang++-19 macro definition dump failed
+In file included from cohort.cpp:21:
+./Leak-A2/main.cpp:8:9: error: redefining builtin macro [-Werror,-Wbuiltin-macro-redefined]
+    8 | #define __cplusplus 202002L
+exit 1
+== v10 cohort (A1
+A2)
+A: unexpected macro: #define __FILE_NAME__(x) x
+exit 1
+== v10 A2 alone
+A: clang++-19 exit 1, expected 0
+In file included from cohort.cpp:21:
+./Leak-A2/main.cpp:2:54: error: expected '(' for function-style cast or type construction
+./Leak-A2/main.cpp:2:78: error: conversion from 'int *' to 'void *' is not allowed in a converted constant expression
+exit 1
