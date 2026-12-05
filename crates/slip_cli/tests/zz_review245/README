@@ -1,0 +1,10 @@
+Review 245 WA hunt (zz, not wired into a test target). Each `cases/<name>/` is an end-to-end
+`slip migrate run` fixture (src/*.cpp owned, src/dep read-only, optional policy.txt), judged
+by `python3 -I zz_judge.py <slip> cases/<name>`: clang++-19 compile+run pre and post (via the
+VFS overlay), `slip parse` + `slip verify` on the edited units; a unit is WA when verify
+accepts and the post exit code differs from the pre one. Head 49d6c1461: no WA in 37 cases.
+
+Fold liveness (kind 7 `ord_udir`, every link): with `route_is_alive`'s `all` mutated to
+`any` (R2), `t10_block_chain_capture` and `x2_dest_directive_capture_chain` are edited and
+miscompile (pre 15 / post 39, pre 1 / post 2); only `slip verify` rejects them (mismatch).
+No cargo test kills R2 except `slip_reduce` `zz_review245_ord_udir_two_directives_every_link_held`.

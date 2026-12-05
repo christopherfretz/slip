@@ -8535,3 +8535,7 @@ fn own_g_fold_longest_match_precedence_all_permutations() {
     assert_eq!(o.class(b"/build2/gen.h"), FileClass::ReadOnly);
     assert!(!o.is_listed(b"/build2/gen.h"));
 }
+
+/// Review 245 probe (zz).
+#[path = "zz_review245_fold.rs"]
+mod zz_review245_fold;
