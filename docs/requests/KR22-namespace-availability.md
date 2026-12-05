@@ -142,10 +142,10 @@ cases `x14`, `x14b`, and `x14c` track WP-4415 under [KR24](KR24-attribute-subjec
 
 ### Non-strict Android availability and symbol binding
 
-The fresh Clang 19.1.7 replay (`fresh-clang-proof.tsv`) accepted both
+The fresh Clang 19.1.7 replay ([`evidence/wp268-clang19-r2-probes.tsv`](evidence/wp268-clang19-r2-probes.tsv), regenerated in WP-268 FR4) accepted both
 images of `y15`–`y17` on `aarch64-linux-android30` with
 `-fsyntax-only` and `-c`. The added attribute is
-`availability(android, introduced=31)`. `readelf -Ws` on the objects
+`availability(android, introduced=31)`. `llvm-readelf -sW` on the objects
 reported the following undefined symbols. [Review fixtures](https://github.com/christopherfretz/slip/tree/0a630a5e70bc7e4149d39e31071816db31729418/crates/slip_cli/tests/zz_review268r2)
 
 | Pin | Pre-image symbol | Post-image symbol | Expected after Slip classifies `AVAILABILITY` and accounts for `EXTERN_WEAK` |
@@ -157,8 +157,8 @@ reported the following undefined symbols. [Review fixtures](https://github.com/c
 Both images also compile on Linux without an Android deployment target
 (`aarch64-linux-gnu`) and on Android API 31
 (`aarch64-linux-android31`). All three symbol bindings stay `GLOBAL`
-on both sides on those targets (`target-neighbours.tsv`). The same
-archive has the target controls for `x16`, `x22`, and `x31`, which
+on both sides on those targets ([`evidence/wp268-clang19-target-neighbours.tsv`](evidence/wp268-clang19-target-neighbours.tsv)). The same
+file has the target controls for `x16`, `x22`, and `x31`, which
 reject the Android post-image and accept both Linux images.
 
 All three `y15`–`y17` probes verified at the current Slip pin.
@@ -197,3 +197,22 @@ The `y09` namespace/member-class reorder also compiled in the fresh
 Clang run. The current-pin reviewer report had `added acme::T`. The fresh
 WP-4306 r1 replay reported `indeterminate acme::T`.
 [Clang reviewer controls](https://github.com/christopherfretz/slip/blob/0a630a5e70bc7e4149d39e31071816db31729418/crates/slip_cli/tests/zz_review268r2/logs/clang-all.log)
+
+### WP-268 FR4 neighbours
+
+FR4 crossed the Android `availability` forms with every spelling
+(GNU, GNU C++11, Clang C++11, `#pragma clang attribute`), position
+(first declaration, redeclaration before and after the use, definition),
+entity (function, variable, record, enumerator, namespace) and target
+(x86_64 and aarch64, Linux and Android 30). [`evidence/wp268-fr4-neighbours.tsv`](evidence/wp268-fr4-neighbours.tsv) records Clang 19.1.7,
+Kiln main `889e6a2a0` and Slip at `d3d1d6964` for each shape.
+The 144 `unavailable` and `strict` shapes Clang rejects before the use
+are pinned in `crates/slip_cli/tests/verify/wp268_neighbours.rs` (`android_availability_neighbours`, WP-4306); Kiln main
+gives the same text for all of them. The 24 non-strict future shapes that
+turn the undefined symbol WEAK are pinned as `changed`
+(`android_future_weak_import_neighbours`, WP-4306, requires Slip
+classification of `AVAILABILITY`). A redeclaration after the use is
+accepted by Clang and stays unpinned. The pragma subject sets
+`any(function, variable)`, `variable(is_global)` and `record` (`p02`–`p04`)
+and the pragma and redeclared weak imports (`p06`, `k09`) are pinned in
+`wp268_attributes.rs`.

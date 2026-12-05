@@ -43,6 +43,22 @@ fn assert_changed(image: &Image, unit: &str) {
     assert_eq!(groups(&report), [("changed".to_owned(), unit.to_owned())], "{out:?}");
 }
 
+/// [`assert_changed`] for every image, reporting every failure.
+fn assert_all_changed(images: &[(Image, &str)]) {
+    let failures: Vec<_> = images
+        .iter()
+        .filter_map(|(image, unit)| {
+            let (out, report) = image.verify();
+            let got = groups(&report);
+            let ok = out.code() == Some(1)
+                && super::str_at(&report, "verdict") == "not_verified"
+                && got == [("changed".to_owned(), (*unit).to_owned())];
+            (!ok).then(|| format!("{}: expected changed {unit}, got {got:?}, {out:?}", image.name))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{} images:\n{}", failures.len(), failures.join("\n"));
+}
+
 const ANDROID_AVAILABILITY_SUBJECTS: &[(Image, &str)] = &[
         (
             Image {
@@ -160,6 +176,50 @@ int u() { acme::S s; return s.x; }
         ),
         (
             Image {
+                name: "wp268-fr4-p02",
+                args: "--target=aarch64-linux-android30",
+                pre: WP268_AVAILABILITY_PRE,
+                post: "#pragma clang attribute push(__attribute__((availability(android, unavailable))), apply_to = any(function, variable))
+namespace acme { int a(); }
+#pragma clang attribute pop
+namespace acme { int a() { return 1; } }
+int u() { return acme::a(); }
+",
+            },
+            "'a' is unavailable: not available on Android",
+        ),
+        (
+            Image {
+                name: "wp268-fr4-p03",
+                args: "--target=aarch64-linux-android30",
+                pre: "namespace legacy { extern int v; }
+int u() { return legacy::v; }
+",
+                post: "#pragma clang attribute push(__attribute__((availability(android, unavailable))), apply_to = variable(is_global))
+namespace acme { extern int v; }
+#pragma clang attribute pop
+int u() { return acme::v; }
+",
+            },
+            "'v' is unavailable: not available on Android",
+        ),
+        (
+            Image {
+                name: "wp268-fr4-p04",
+                args: "--target=aarch64-linux-android30",
+                pre: "namespace legacy { struct S { int x; }; }
+int u() { legacy::S s{1}; return s.x; }
+",
+                post: "#pragma clang attribute push(__attribute__((availability(android, unavailable))), apply_to = record)
+namespace acme { struct S { int x; }; }
+#pragma clang attribute pop
+int u() { acme::S s{1}; return s.x; }
+",
+            },
+            "'S' is unavailable: not available on Android",
+        ),
+        (
+            Image {
                 name: "wp268-fr3-x14d",
                 args: "--target=x86_64-unknown-linux-gnu",
                 pre: WP268_AVAILABILITY_PRE,
@@ -207,6 +267,17 @@ int u() { return acme::a(); }
             Image {
                 name: "wp268-fr3-x14c",
                 args: "--target=x86_64-unknown-linux-gnu",
+                pre: WP268_AVAILABILITY_PRE,
+                post: "namespace acme { __attribute__((availability)) int a() { return 1; } }
+int u() { return acme::a(); }
+",
+            },
+            "'availability' attribute takes one argument",
+        ),
+        (
+            Image {
+                name: "wp268-fr4-sf3-x14c-android31",
+                args: "--target=aarch64-linux-android31",
                 pre: WP268_AVAILABILITY_PRE,
                 post: "namespace acme { __attribute__((availability)) int a() { return 1; } }
 int u() { return acme::a(); }
@@ -450,6 +521,26 @@ int u() { return acme::a(); }
         ),
         (
             Image {
+                name: "wp268-fr4-sf3-x34-aarch64",
+                args: "--target=aarch64-linux-gnu",
+                pre: WP268_AVAILABILITY_PRE,
+                post: "namespace [[clang::reinitializes]] acme { int a() { return 1; } }
+int u() { return acme::a(); }
+",
+            },
+            "'clang::reinitializes' attribute only applies to non-static non-const member functions",
+        ),
+    ]);
+}
+
+// Clang 19 rejects these subjects and clang 22 accepts them with a warning.
+// Kiln follows clang 22 at its default `-fclang-compat=22`, which Slip uses,
+// so no Kiln WP flips them. Kiln main `889e6a2a0` at `-fclang-compat=19`
+// gives exactly these clang 19 diagnostics, which name the attribute
+// unscoped in every spelling.
+const COMPAT_LEVEL_SUBJECTS: &[(Image, &str)] = &[
+        (
+            Image {
                 name: "wp268-fr3-x35",
                 args: "--target=x86_64-unknown-linux-gnu",
                 pre: WP268_AVAILABILITY_PRE,
@@ -459,7 +550,86 @@ int u() { return acme::a(); }
             },
             "'try_acquire_capability' attribute only applies to functions",
         ),
-    ]);
+        (
+            Image {
+                name: "wp268-fr4-ns-try-acquire",
+                args: "--target=x86_64-unknown-linux-gnu",
+                pre: WP268_AVAILABILITY_PRE,
+                post: "namespace acme __attribute__((try_acquire_capability)) { int a() { return 1; } }
+int u() { return acme::a(); }
+",
+            },
+            "'try_acquire_capability' attribute only applies to functions",
+        ),
+        (
+            Image {
+                name: "wp268-fr4-ns-try-acquire-shared",
+                args: "--target=x86_64-unknown-linux-gnu",
+                pre: WP268_AVAILABILITY_PRE,
+                post: "namespace acme __attribute__((try_acquire_shared_capability)) { int a() { return 1; } }
+int u() { return acme::a(); }
+",
+            },
+            "'try_acquire_shared_capability' attribute only applies to functions",
+        ),
+        (
+            Image {
+                name: "wp268-fr4-q01",
+                args: "--target=x86_64-unknown-linux-gnu",
+                pre: "struct S;
+namespace legacy { int (S::*p)(void*, int); }
+int u() { return legacy::p != nullptr; }
+",
+                post: "struct S;
+namespace acme { int (S::*p)(void*, int) __attribute__((pointer_with_type_tag(mpi,1,2))); }
+int u() { return acme::p != nullptr; }
+",
+            },
+            "'pointer_with_type_tag' attribute only applies to non-K&R-style functions",
+        ),
+        (
+            Image {
+                name: "wp268-fr4-q02",
+                args: "--target=x86_64-unknown-linux-gnu",
+                pre: "namespace legacy { int v = 1; int a() { return v; } }
+int u() { return legacy::a(); }
+",
+                post: "namespace acme { __attribute__((try_acquire_capability(true))) int v = 1; int a() { return v; } }
+int u() { return acme::a(); }
+",
+            },
+            "'try_acquire_capability' attribute only applies to functions",
+        ),
+        (
+            Image {
+                name: "wp268-fr4-q03",
+                args: "--target=x86_64-unknown-linux-gnu",
+                pre: "namespace legacy { struct S { int x; }; }
+int u() { legacy::S s{1}; return s.x; }
+",
+                post: "namespace acme { struct [[clang::try_acquire_capability(true)]] S { int x; }; }
+int u() { acme::S s{1}; return s.x; }
+",
+            },
+            "'try_acquire_capability' attribute only applies to functions",
+        ),
+        (
+            Image {
+                name: "wp268-fr4-sf3-x35-android31",
+                args: "--target=aarch64-linux-android31",
+                pre: WP268_AVAILABILITY_PRE,
+                post: "namespace acme __attribute__((try_acquire_capability(true))) { int a() { return 1; } }
+int u() { return acme::a(); }
+",
+            },
+            "'try_acquire_capability' attribute only applies to functions",
+        ),
+];
+
+#[test]
+#[ignore = "design 257r limit 5 / WP-284 (compat level; Slip will run Kiln at the compile command compiler's level)"]
+fn compat_level_subjects() {
+    assert_diagnosed(COMPAT_LEVEL_SUBJECTS);
 }
 
 #[test]
@@ -499,22 +669,97 @@ int u() { return acme::v; }
     );
 }
 
+// Kiln-helper confirmed (2026-12-04) that WP-4306 on Kiln main gives both
+// a weak undefined `_ZN4acme1aEv`, as clang 19 does.
+#[test]
+#[ignore = "Kiln WP-4306, requires Slip classification of AVAILABILITY"]
+fn android_future_weak_import_by_pragma_and_redeclaration() {
+    assert_all_changed(&[
+        (
+            Image {
+                name: "wp268-fr4-p06",
+                args: "--target=aarch64-linux-android30",
+                pre: "namespace legacy { int a(); }
+int u() { return legacy::a(); }
+",
+                post: "#pragma clang attribute push(__attribute__((availability(android, introduced=31))), apply_to = function)
+namespace acme { int a(); }
+#pragma clang attribute pop
+int u() { return acme::a(); }
+",
+            },
+            "legacy::a()",
+        ),
+        (
+            Image {
+                name: "wp268-fr4-k09",
+                args: "--target=aarch64-linux-android30",
+                pre: "namespace legacy { int a(); }
+int u() { return legacy::a(); }
+",
+                post: "namespace acme { int a(); int a() __attribute__((availability(android, introduced=31))); }
+int u() { return acme::a(); }
+",
+            },
+            "legacy::a()",
+        ),
+    ]);
+}
+
 #[test]
 #[ignore = "Kiln WP-4308 (KR23), requires Slip classification of ERROR"]
 fn gnu_error_on_called_function_changes_the_digest() {
-    assert_changed(
-        &Image {
-            name: "wp268-fr3-x30",
+    assert_all_changed(&[
+        (
+            Image {
+                name: "wp268-fr3-x30",
+                args: "--target=x86_64-unknown-linux-gnu",
+                pre: "namespace legacy { int a(); }
+int u() { return legacy::a(); }
+",
+                post: r#"namespace acme { [[gnu::error("boom")]] int a(); }
+int u() { return acme::a(); }
+"#,
+            },
+            "legacy::a()",
+        ),
+        (
+            Image {
+                name: "wp268-fr4-p07",
+                args: "--target=x86_64-unknown-linux-gnu",
+                pre: "namespace legacy { int a(); }
+int u() { return legacy::a(); }
+",
+                post: r#"#pragma clang attribute push([[gnu::error("boom")]], apply_to = function)
+namespace acme { int a(); }
+#pragma clang attribute pop
+int u() { return acme::a(); }
+"#,
+            },
+            "legacy::a()",
+        ),
+    ]);
+}
+
+// Clang rejects the attribute on a redeclaration after the call. Kiln main
+// `889e6a2a0` gives exactly this diagnostic.
+#[test]
+#[ignore = "Kiln WP-4308"]
+fn error_on_a_redeclaration_after_the_call() {
+    assert_diagnosed(&[(
+        Image {
+            name: "wp268-fr4-k08",
             args: "--target=x86_64-unknown-linux-gnu",
             pre: "namespace legacy { int a(); }
 int u() { return legacy::a(); }
 ",
-            post: r#"namespace acme { [[gnu::error("boom")]] int a(); }
+            post: r#"namespace acme { int a(); }
 int u() { return acme::a(); }
+namespace acme { __attribute__((error("boom"))) int a(); }
 "#,
         },
-        "legacy::a()",
-    );
+        "'error' attribute does not appear on the first declaration",
+    )]);
 }
 
 // Clang emits the same GLOBAL symbol for both images. This verifies at the

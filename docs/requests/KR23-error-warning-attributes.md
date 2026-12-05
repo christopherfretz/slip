@@ -27,8 +27,8 @@ int u() { return acme::a(); }
 WP-4308 adds the wrong-subject diagnostic and records both spellings
 on function declarations with `AttrKind::ERROR`. The warning form
 sets `ERROR_IS_WARNING`. The namespace pins require `not_verified`
-with exactly one `not_parsed` observer. The FR3 Clang proof archive
-(`fresh-clang-proof.tsv`) also confirms that `x20` (GNU `error` on a
+with exactly one `not_parsed` observer. The Clang 19.1.7 replay of the
+review probes ([`evidence/wp268-clang19-r2-probes.tsv`](evidence/wp268-clang19-r2-probes.tsv), regenerated in WP-268 FR4) also confirms that `x20` (GNU `error` on a
 variable) and `x21` (GNU C++11 `warning` on a class) accept the pre-image
 and reject the post-image. The FR3 replay at WP-4307 r1 (`1ff41c089`), which includes WP-4308,
 recorded the corresponding function-only diagnostics.
@@ -39,8 +39,8 @@ recorded the corresponding function-only diagnostics.
 | Called `error("boom")`, GNU and GNU C++11 (`x30`) | Both images pass `-fsyntax-only`. The call in the post-image fails `-c`. | `not_verified` once Kiln emits the `ERROR` node. The FR3 replay reports `indeterminate legacy::a()` while the kind is unclassified. The pin requires the single group `changed legacy::a()` after Slip classifies `ERROR`. |
 | Uncalled `error("boom")` on both images (`c05`) | Both images pass syntax checking and object emission. | The running control verifies at the current pin and is expected to flip to `not_verified` when WP-4308 reaches Slip. The FR3 replay observed `indeterminate legacy::a()` on the unclassified `ERROR` node. |
 
-The called C++11 and uncalled cases in the fresh Clang proof archive
-both have syntax status 0 on each side. The reviewer Clang log records
+The called C++11 (`x30`) and uncalled (`c05`) cases in that replay
+both have syntax status 0 on each side; `x30` fails `-c` on the post-image only. The reviewer Clang log records
 their code-generation outcomes. Both forms reported
 `function unaccounted AttrNode/kind` at `1ff41c089`. The uncalled
 case reported it on both images.
@@ -54,3 +54,18 @@ with `call to acme::a() marked "dontcall-error": boom`.
 The three previously grouped `objc_ownership`, `type_tag_for_datatype`,
 and `opencl_unroll_hint` subject pins track WP-4307 under
 [KR24](KR24-attribute-subject-diagnostics.md).
+
+## WP-268 FR4 neighbours
+
+[`evidence/wp268-fr4-neighbours.tsv`](evidence/wp268-fr4-neighbours.tsv) records Clang 19.1.7, Kiln main `889e6a2a0` and Slip at `d3d1d6964`
+for `error("boom")` and `warning("boom")` in every spelling, position,
+entity and target of the FR4 hunt. Clang rejects the attribute on any
+redeclaration, before or after the use, with `'error' attribute does not
+appear on the first declaration` (48 shapes, including the pragma form
+and `k08`); on a variable, record, enumerator or namespace with the
+function-only diagnostic (192 shapes); and the call to an `error` function
+in code generation (24 shapes, including the pragma form `p07`). Kiln main
+gives the same text for all of them (scoped `'gnu::error'` in C++11
+syntax). The pins are in `crates/slip_cli/tests/verify/wp268_neighbours.rs`. The pragma
+forms on a non-function and the uncalled C++11 `c06` control already
+behave at the pin (`not_verified`, and `verified` respectively).

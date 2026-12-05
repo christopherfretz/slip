@@ -17,6 +17,8 @@ mod common;
 
 #[path = "verify/wp268_attributes.rs"]
 mod wp268_attributes;
+#[path = "verify/wp268_neighbours.rs"]
+mod wp268_neighbours;
 
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
@@ -5048,6 +5050,15 @@ fn wp268_fr2_kr23_uncalled_error_function_verifies() {
     wp261_verifies("wp268-fr2-kr23-uncalled-fn", pre, post, None);
 }
 
+// The C++11 GNU spelling of the control above (review 268r3 `c06`). It also
+// flips to not_verified at the pin move until Slip classifies ERROR.
+#[test]
+fn wp268_fr4_c06_uncalled_cxx11_gnu_error_function_verifies() {
+    let pre = "namespace legacy { [[gnu::error(\"boom\")]] int a(); }\nint u() { return 1; }\n";
+    let post = "namespace acme { [[gnu::error(\"boom\")]] int a(); }\nint u() { return 1; }\n";
+    wp261_verifies("wp268-fr4-c06-uncalled-cxx11-fn", pre, post, None);
+}
+
 // Each row runs its own parse, declare and verify so one diagnostic cannot
 // hide another. The namespace sources stay identical across both Kiln WPs.
 macro_rules! wp268_namespace_subjects {
@@ -5213,8 +5224,11 @@ fn wp268_fr3_wp4307_attribute_subject_matrix() {
     wp268_subject_matrix(&[WP4307_NAMESPACE_SUBJECTS, &[on_function]].concat());
 }
 
-// These five rows still verify at `1ff41c089`. The strings pin the Clang
-// diagnostics that the pending Kiln subject and argument checks must provide.
+// These three rows still verify at `1ff41c089`, and Kiln main `889e6a2a0`
+// still accepts them.
+// The strings pin Kiln's -fclang-compat=22 text for the pending Kiln subject
+// and argument checks. The two `try_acquire*` rows moved to
+// `wp268_attributes::compat_level_subjects` (WP-268 FR4 MF-3).
 #[test]
 #[ignore = "Kiln WP-4370 (KR24)"]
 fn wp268_fr3_wp4370_attribute_subject_matrix() {
@@ -5227,11 +5241,6 @@ fn wp268_fr3_wp4370_attribute_subject_matrix() {
         (
             "reinitializes",
             "'reinitializes' attribute only applies to non-static non-const member functions"
-        ),
-        ("try_acquire_capability", "'try_acquire_capability' attribute only applies to functions"),
-        (
-            "try_acquire_shared_capability",
-            "'try_acquire_shared_capability' attribute only applies to functions"
         ),
     ]);
 }
