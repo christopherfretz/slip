@@ -899,7 +899,10 @@ fn wp289_test_scratch_rejects_review_variants() {
         (100, SCRATCH_PID),
         (100, SCRATCH_ROOT),
     ];
-    assert_eq!(scratch_lint(&f), expected.map(|(line, message)| scratch_diagnostic(path, line, message)));
+    assert_eq!(
+        scratch_lint(&f),
+        expected.map(|(line, message)| scratch_diagnostic(path, line, message))
+    );
 }
 
 #[test]
@@ -929,7 +932,10 @@ fn wp289_test_scratch_rejects_recheck_source_variants() {
         (74, SCRATCH_CARGO),
         (77, SCRATCH_ENV),
     ];
-    assert_eq!(scratch_lint(&f), expected.map(|(line, message)| scratch_diagnostic(path, line, message)));
+    assert_eq!(
+        scratch_lint(&f),
+        expected.map(|(line, message)| scratch_diagnostic(path, line, message))
+    );
 }
 
 #[test]
@@ -1245,7 +1251,10 @@ fn false_atomic() {
 }
 ",
     );
-    assert_eq!(scratch_lint(&f), [6, 10, 12, 17].map(|line| scratch_diagnostic(path, line, SCRATCH_ROOT)));
+    assert_eq!(
+        scratch_lint(&f),
+        [6, 10, 12, 17].map(|line| scratch_diagnostic(path, line, SCRATCH_ROOT))
+    );
 }
 
 use common::case_scratch as retention_scratch;
