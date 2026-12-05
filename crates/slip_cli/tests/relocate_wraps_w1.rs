@@ -458,3 +458,36 @@ fn wrap_using_shadow_found_stays() {
         "#include \"x.h\"\nint main() { return legacy::g() + acme::h() - 1; }\n"
     );
 }
+
+/// The run's rows read in a nested opening by one observer and in the root by the
+/// other (M10's shape: P-place's `opening == o` would fail in the first observer).
+/// The fold refuses the root first, `include_split` and `stay_not_honoured`, with no
+/// cause note, so no map compares the openings; the refusal cures in one round.
+#[test]
+fn view_dependent_nesting_refuses_at_fold() {
+    let c = run_checked(
+        &case(
+            "w1-view-nesting",
+            "stay legacy::s()\n",
+            &[(
+                "a.cpp",
+                "namespace legacy {\nint m0() { return 0; }\n#ifdef A\nnamespace v1 {\n#endif\nint s() { return 1; }\nint m() { return 2; }\n#ifdef A\n}\n#endif\n}\n",
+            )],
+            Some(&[("a.cpp", &["-DA"]), ("a.cpp", &[])]),
+        ),
+        &rule(),
+    );
+    assert_eq!(c.rounds.len(), 2, "{:?}", c.refusals(0));
+    assert!(causes(&c, 0).is_empty(), "{:?}", causes(&c, 0));
+    let pins = "pin legacy::m0(), legacy::v1::s(), legacy::m(), legacy::v1::m()";
+    assert_eq!(
+        c.refusals(0),
+        [
+            format!("refuse(include_split) a.cpp:1:1 {pins}"),
+            format!("refuse(stay_not_honoured) a.cpp:1:1 {pins}"),
+        ]
+    );
+    assert!(c.refusals(1).is_empty(), "{:?}", c.refusals(1));
+    c.assert_clang_ok();
+    assert_eq!(c.verify, "verified");
+}
