@@ -357,13 +357,14 @@ mod tests {
         fn work(n: usize) -> u64 {
             let src = format!("{}int x = 1;\n", "extern int x;\n".repeat(n));
             with_walk(&src, |w| {
-                w.digest_work.reset();
+                // Counters only grow: the work is the difference.
+                let before = w.digest_work.snapshot();
                 let mut out = Vec::new();
                 let mut s = Stream::new();
                 super::collect(w, &mut s, w.ast.tu, 0, &mut out);
                 assert_eq!(out.len(), 1);
                 let dw = w.digest_work.snapshot();
-                dw.order_steps.saturating_add(dw.chain_steps)
+                (dw.order_steps - before.order_steps) + (dw.chain_steps - before.chain_steps)
             })
         }
         let small = work(200);

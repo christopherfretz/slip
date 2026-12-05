@@ -56,6 +56,7 @@ mod check;
 pub mod inclusions;
 mod lookups;
 mod main_file;
+mod metered_record;
 mod parse;
 pub mod ranges;
 
@@ -95,6 +96,8 @@ mod written_ops;
 
 pub use check::KilnCheck;
 pub use lookups::Lookups;
+#[doc(hidden)]
+pub use parse::parse_observer_with_pre;
 pub use parse::{ParseOptions, Tokens, Unit, parse_observer, parse_observer_with};
 pub use toolchain::{GccInstallInfo, HostToolchain, PROBE_FLAG_SETS, SearchProbe, host_toolchain};
 

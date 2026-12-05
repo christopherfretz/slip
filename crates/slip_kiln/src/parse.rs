@@ -696,9 +696,25 @@ fn main_exposure_of(
     crate::main_file::exposed_by(&paths, crate::main_file::main_kind(fe.ast))
 }
 
+/// [`parse_observer_with`] with a zero-argument hook run on the front-end
+/// thread immediately after parsing and before input collection and `f`
+/// (used by CPU-backstop tests to burn pre-callback CPU on `kiln-front-end`
+/// without exposing Kiln's `FrontEnd`; WP-265 N-2).
+#[doc(hidden)]
+pub fn parse_observer_with_pre<R: Send>(
+    observer: &Observer,
+    phase: Phase,
+    round: u64,
+    options: ParseOptions<'_>,
+    f: impl FnOnce(&Unit<'_>) -> R + Send,
+    pre: impl FnOnce() + Send,
+) -> Result<(Shard, Option<R>), String> {
+    parse_observer_hooked(observer, phase, round, options, f, |_fe| pre())
+}
+
 /// [`parse_observer_with`] with a hook run on the finished front end
-/// immediately before [`collect_inputs`] (used by tests to mutate a file
-/// between parsing and input collection).
+/// immediately before [`collect_inputs`] (used by unit tests in this module
+/// to mutate a file between parsing and input collection).
 fn parse_observer_hooked<R: Send>(
     observer: &Observer,
     phase: Phase,

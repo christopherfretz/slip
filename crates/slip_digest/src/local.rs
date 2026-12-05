@@ -125,7 +125,7 @@ impl Numbering {
 }
 
 /// The record a numbering builds while it walks; its owner is the mode.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Record {
     owner: Option<DeclId>,
     types: WorkStack<DeclId>,
@@ -133,6 +133,22 @@ struct Record {
     params: WorkStack<DeclId>,
     others: WorkStack<DeclId>,
     objects_seen: HashSet<DeclId>,
+}
+
+/// A work stack prints its length: its elements are read only through its
+/// metered methods (kernel A, `spec/harness.md` §3.3).
+impl std::fmt::Debug for Record {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Record { owner, types, seen, params, others, objects_seen } = self;
+        f.debug_struct("Record")
+            .field("owner", owner)
+            .field("types.len", &types.len())
+            .field("seen", seen)
+            .field("params.len", &params.len())
+            .field("others.len", &others.len())
+            .field("objects_seen", objects_seen)
+            .finish()
+    }
 }
 
 /// The walk's state for local entities: the memo of numberings and what
@@ -172,7 +188,7 @@ pub(crate) struct LocalState {
 
 /// The local state of the stream being written, put aside with the unit
 /// (`Walk::take_unit`).
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct UnitLocals {
     /// The unit whose stream this is (`Ref::outer`): `None` for a stream
     /// that is no unit's own (a content digest).
@@ -193,6 +209,22 @@ pub(crate) struct UnitLocals {
     pub generic: u32,
     /// The state above is put aside ([`detached`]).
     pub detached: bool,
+}
+
+/// `scopes` prints its length, as [`Record`] does.
+impl std::fmt::Debug for UnitLocals {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let UnitLocals { holder, content, written, next, scopes, generic, detached } = self;
+        f.debug_struct("UnitLocals")
+            .field("holder", holder)
+            .field("content", content)
+            .field("written", written)
+            .field("next", next)
+            .field("scopes.len", &scopes.len())
+            .field("generic", generic)
+            .field("detached", detached)
+            .finish()
+    }
 }
 
 impl UnitLocals {
@@ -690,16 +722,12 @@ fn compute(w: &mut Walk<'_>, owner: DeclId) -> Numbering {
     w.node_aborts = node_aborts;
     w.bytes = bytes;
     let mut n = Numbering { cut, ..Numbering::default() };
+    record.types.bind(w.digest_work.local());
+    record.params.bind(w.digest_work.local());
+    record.others.bind(w.digest_work.local());
     for (i, &t) in record.types.iter().enumerate() {
         n.type_index.insert(t, i as u64);
     }
-    w.bump_local_steps(
-        record
-            .types
-            .take_visits()
-            .saturating_add(record.params.take_visits())
-            .saturating_add(record.others.take_visits()),
-    );
     n.types = record.types.into_vec();
     for d in inits.into_iter().chain(record.params.into_vec()).chain(record.others.into_vec()) {
         w.bump_local_steps(1);
@@ -996,11 +1024,11 @@ fn local_type(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     w.bump_local_steps(1);
     let t = w.ast.first(d);
     if numbering_mode(w) {
+        w.local.record.types.bind(w.digest_work.local());
         #[cfg(test)]
         if tests::RESCAN_TYPES.with(std::cell::Cell::get) {
             std::hint::black_box(w.local.record.types.iter().any(|&x| x == t));
         }
-        w.bump_local_steps(w.local.record.types.take_visits());
         if !w.local.record.seen.insert(t) {
             return;
         }
@@ -1053,8 +1081,8 @@ fn local_type(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     w.decl_stream(s, from, t);
     w.in_constant = in_constant;
     if named {
+        w.unit.local.scopes.bind(w.digest_work.local());
         w.unit.local.scopes.pop();
-        w.bump_local_steps(w.unit.local.scopes.take_visits());
     }
 }
 
@@ -1107,8 +1135,8 @@ pub(crate) fn write_scope_names(w: &mut Walk<'_>, s: &mut Stream) {
         c = ast.decls.get(x).ctx();
     }
     around.reverse();
+    w.unit.local.scopes.bind(w.digest_work.local());
     let all: Vec<DeclId> = around.into_iter().chain(w.unit.local.scopes.iter().copied()).collect();
-    w.bump_local_steps(w.unit.local.scopes.take_visits());
     s.count(all.len());
     for t in all {
         w.write_name(s, t);
@@ -2918,5 +2946,87 @@ mod tests {
             x2_small.local_steps,
             x2_large.local_steps,
         );
+    }
+
+    /// The counters of one counted digest of `src` (a `main.cpp` of its own).
+    fn counted_work(src: &str) -> crate::DigestWork {
+        let files = [("main.cpp", src)];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let path = |_| Vec::new();
+                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: None };
+                let rules = RuleTable::empty();
+                let opts = Options {
+                    rules: &rules,
+                    read_only: crate::ReadOnly::NO_FILE,
+                    existing: &[],
+                    existing_local: &[],
+                    existing_openings: &[],
+                    detail: Detail::All,
+                    names: true,
+                    rule_use: false,
+                    reach_net: false,
+                    owned_lists: false,
+                };
+                crate::digest_counted(&input, &opts).1
+            },
+        )
+        .expect("parses")
+    }
+
+    /// WP-265 FR3 (mutant NO-bind-scopes-both, a meter that can be
+    /// bypassed): the `scopes` list of the named local types written in
+    /// place counts into `local_steps`. Its reads are one `pop` per named
+    /// local type (`local_type`) and one per scope a name a program reads
+    /// prints (`write_scope_names`); a closure is not a named scope. With
+    /// the list's two `bind`s deleted, each count below drops by its
+    /// "scopes" share and nothing else fails. Exact counts: a change here
+    /// is a change of what the walk reads.
+    #[test]
+    fn wp265_scope_list_reads_are_counted() {
+        let cases: [(&str, &str, u64, u64); 5] = [
+            // (name, source, local_steps, of which the scopes list's)
+            (
+                "one named type",
+                "int f() { struct A { int g() { return 1; } }; return A().g(); }\n",
+                4,
+                1,
+            ),
+            (
+                "four named types",
+                "int f() { struct A { int g() { return 1; } }; struct B {}; struct C {}; \
+                 struct D {}; return A().g(); }\n",
+                16,
+                4,
+            ),
+            (
+                "__func__ in one",
+                "const char* f() { struct A { const char* g() { return __func__; } }; \
+                 return A().g(); }\n",
+                5,
+                2,
+            ),
+            (
+                "__PRETTY_FUNCTION__ in two",
+                "const char* f() { struct A { const char* g() { struct B { const char* h() { \
+                 return __PRETTY_FUNCTION__; } }; return B().h(); } }; return A().g(); }\n",
+                10,
+                4,
+            ),
+            ("a closure", "int f() { auto l = [] { return 1; }; return l(); }\n", 4, 0),
+        ];
+        let got: Vec<(&str, u64)> =
+            cases.iter().map(|&(name, src, _, _)| (name, counted_work(src).local_steps)).collect();
+        let want: Vec<(&str, u64)> = cases.iter().map(|&(name, _, n, _)| (name, n)).collect();
+        assert_eq!(got, want, "scopes' share: {:?}", cases.map(|c| (c.0, c.3)));
     }
 }

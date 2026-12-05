@@ -670,10 +670,12 @@ fn s2_full_gate_order() {
     );
 }
 
-// §2 and §3: the `lint` step reports the violations and fails the gate.
+// §2 and §3: the `lint` step reports the violations and fails the gate. It
+// asks the gate's cargo (`metered`, §3.2 clauses 6 and 7), here one that
+// cannot be started.
 #[test]
 fn s2_lint_step_fails_on_violations() {
-    let f = Fixture::new("lintstep");
+    let f = Fixture::with_kernels("lintstep");
     f.write("docs/x.md", "[a](missing.md)\n");
     let opts = Options { steps: vec!["lint"], keep_going: false, ..Options::default() };
     let step_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
@@ -691,8 +693,9 @@ fn s2_lint_step_fails_on_violations() {
     assert!(first.starts_with("host: "), "{out}");
     assert_eq!(
         rest,
-        "==> lint\ndocs/x.md:1: doc-links: link `missing.md` points at no file\nlint: FAILED\n\
-         skips: none\nci: FAILED (lint)\n"
+        "==> lint\ndocs/x.md:1: doc-links: link `missing.md` points at no file\n\
+         Cargo.toml: metered: cargo metadata failed: No such file or directory (os error 2)\n\
+         lint: FAILED\nskips: none\nci: FAILED (lint)\n"
     );
 }
 

@@ -57,16 +57,15 @@ pub(crate) fn child_opt(w: &mut Walk<'_>, s: &mut Stream, st: Option<StmtId>) {
 
 /// `child*` of statements, in stored order.
 fn children(w: &mut Walk<'_>, s: &mut Stream, sts: &WorkStack<StmtId>) {
+    sts.bind(w.digest_work.stmt());
     s.count(sts.len());
     for &st in sts {
         #[cfg(test)]
         if tests::RESCAN_STMTS.with(std::cell::Cell::get) {
             std::hint::black_box(sts.iter().any(|&x| x == st));
         }
-        w.bump_stmt_steps(sts.take_visits());
         child(w, s, st);
     }
-    w.bump_stmt_steps(sts.take_visits());
 }
 
 /// `decl?`.

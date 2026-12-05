@@ -77,6 +77,29 @@ pub struct Fixture {
     pub root: PathBuf,
 }
 
+/// Kernel A of `metered` (`crates/slip_digest/src/metered.rs`), as committed.
+pub const KERNEL_A: &str = include_str!("../../../crates/slip_digest/src/metered.rs");
+/// Kernel B of `metered` (`crates/slip_kiln/src/metered_record.rs`), as committed.
+pub const KERNEL_B: &str = include_str!("../../../crates/slip_kiln/src/metered_record.rs");
+
+/// The kernel crates' roots, their mounts and the kernels of `metered`
+/// (spec/harness.md §3.3), as committed: [`Fixture::with_kernels`] adds
+/// them to [`BASE`], which passes every lint with them too (the pins match
+/// the committed kernels). [`BASE`] lists neither crate root, so `metered`
+/// skips both kernels there: every other lint test runs without hashing
+/// and tokenising them (WP-265 FR3, the lint test's CPU).
+pub const KERNEL_FILES: &[(&str, &str)] = &[
+    (
+        "crates/slip_kiln/src/lib.rs",
+        "//! Adapter.\n\n#![forbid(unsafe_code)]\n\nmod inclusions;\nmod metered_record;\n",
+    ),
+    ("crates/slip_kiln/src/inclusions.rs", "// stub\n"),
+    ("crates/slip_kiln/src/metered_record.rs", KERNEL_B),
+    ("crates/slip_digest/src/lib.rs", "#![forbid(unsafe_code)]\n\nmod walk;\nmod metered;\n"),
+    ("crates/slip_digest/src/walk.rs", "// stub\n"),
+    ("crates/slip_digest/src/metered.rs", KERNEL_A),
+];
+
 /// The files of the passing fixture.
 pub const BASE: &[(&str, &str)] = &[
     (
@@ -91,12 +114,10 @@ pub const BASE: &[(&str, &str)] = &[
         "[package]\nname = \"slip_kiln\"\n\n[dependencies]\nslip_model.workspace = true\n\
          kiln_ast.workspace = true\n",
     ),
-    ("crates/slip_kiln/src/lib.rs", "//! Adapter.\n\n#![forbid(unsafe_code)]\n"),
     (
         "crates/slip_digest/Cargo.toml",
         "[package]\nname = \"slip_digest\"\n\n[dependencies]\nslip_kiln = { workspace = true }\n",
     ),
-    ("crates/slip_digest/src/lib.rs", "#![forbid(unsafe_code)]\n"),
     (
         "crates/slip_model/Cargo.toml",
         "[package]\nname = \"slip_model\"\n\n[dependencies]\n\n[dev-dependencies]\n",
@@ -163,6 +184,16 @@ impl Fixture {
     pub fn new(tag: &str) -> Fixture {
         let f = Fixture::empty(tag);
         for (path, text) in BASE {
+            f.write(path, text);
+        }
+        f
+    }
+
+    /// The passing fixture with the kernel crates of `metered`
+    /// ([`KERNEL_FILES`]).
+    pub fn with_kernels(tag: &str) -> Fixture {
+        let f = Fixture::new(tag);
+        for (path, text) in KERNEL_FILES {
             f.write(path, text);
         }
         f

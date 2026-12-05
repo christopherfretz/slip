@@ -2392,7 +2392,7 @@ fn run_step(
             }
             StepOutcome::plain(failures.is_empty())
         }
-        "lint" => StepOutcome::plain(match lint::run(root) {
+        "lint" => StepOutcome::plain(match lint::run_gate_with(root, cargo, &env.gate_env) {
             Ok(v) => {
                 for v in &v {
                     let _ = writeln!(out, "{v}");

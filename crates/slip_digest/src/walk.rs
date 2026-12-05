@@ -674,20 +674,25 @@ pub(crate) struct Walk<'a> {
     /// Each field is its own `Cell<u64>` so bumps mutate one counter in place
     /// without copying the whole struct (WP-235 N-7).
     pub(crate) digest_work: DigestWorkCells,
+    /// The buffer `chain`'s list keeps its elements in, lent for each call and
+    /// given back by `ChainList::finish` (design 265r2).
+    pub(crate) chain_buf: std::cell::Cell<Vec<DeclId>>,
 }
 
-/// Per-field `Cell<u64>` storage backing [`Walk::digest_work`] (WP-235 N-7).
+/// Per-field counters backing [`Walk::digest_work`] (WP-235 N-7). Each is a
+/// kernel-A [`Steps`] (`spec/harness.md` §3.3), which only grows; the four
+/// list domains are also what their metered lists are bound to (design 265r2).
 #[derive(Default)]
 pub(crate) struct DigestWorkCells {
-    expr: std::cell::Cell<u64>,
-    stmt: std::cell::Cell<u64>,
-    local: std::cell::Cell<u64>,
-    type_: std::cell::Cell<u64>,
-    value: std::cell::Cell<u64>,
-    chain: std::cell::Cell<u64>,
-    order: std::cell::Cell<u64>,
-    unit: std::cell::Cell<u64>,
-    macro_: std::cell::Cell<u64>,
+    expr: Steps,
+    stmt: Steps,
+    local: Steps,
+    type_: Steps,
+    value: Steps,
+    chain: Steps,
+    order: Steps,
+    unit: Steps,
+    macro_: Steps,
 }
 
 impl DigestWorkCells {
@@ -706,160 +711,34 @@ impl DigestWorkCells {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn reset(&self) {
-        self.expr.set(0);
-        self.stmt.set(0);
-        self.local.set(0);
-        self.type_.set(0);
-        self.value.set(0);
-        self.chain.set(0);
-        self.order.set(0);
-        self.unit.set(0);
-        self.macro_.set(0);
-    }
-}
-
-/// The metered views of the walk (WP-235 MF-1, FR2 FU-3): a private module, so
-/// their fields are out of reach of the rest of the crate, which can only read
-/// through the metered methods.
-mod metered {
-    /// Metered work stack / vector (WP-235 MF-1): counts every `pop` and every
-    /// element visited by `.iter()` (including `.iter().any(...)`, `.find(...)`,
-    /// `for x in &stack`) so any per-item rescan over the stack is observed by
-    /// the walk's deterministic work counters.
-    ///
-    /// **Never give it `as_slice`, `Deref`, `Index`, `AsRef` or `Borrow`**, nor any
-    /// other way to borrow the elements but [`WorkStack::iter`] (WP-235 FR2
-    /// FU-3): each one is a loop the counters cannot see, so a quadratic rescan
-    /// through it passes every cost guard. Its fields are private to this
-    /// module, and `cargo xtask lint` (`metered`) refuses such an impl or method.
-    /// [`WorkStack::into_vec`] ends the metering: it is for a list whose walk is
-    /// over (the numbering's final tables).
-    #[derive(Debug)]
-    pub(crate) struct WorkStack<T> {
-        buf: Vec<T>,
-        visits: std::cell::Cell<u64>,
-    }
-
-    impl<T> Default for WorkStack<T> {
-        fn default() -> Self {
-            Self::empty()
-        }
-    }
-
-    impl<T> WorkStack<T> {
-        #[inline]
-        pub(crate) fn empty() -> Self {
-            Self { buf: Vec::new(), visits: std::cell::Cell::new(0) }
-        }
-
-        #[inline]
-        pub(crate) fn with_capacity(cap: usize) -> Self {
-            Self { buf: Vec::with_capacity(cap), visits: std::cell::Cell::new(0) }
-        }
-
-        #[inline]
-        pub(crate) fn new(first: T) -> Self {
-            Self { buf: vec![first], visits: std::cell::Cell::new(0) }
-        }
-
-        #[inline]
-        pub(crate) fn push(&mut self, item: T) {
-            self.buf.push(item);
-        }
-
-        #[inline]
-        pub(crate) fn pop(&mut self) -> Option<T> {
-            let item = self.buf.pop()?;
-            self.visits.set(self.visits.get().saturating_add(1));
-            Some(item)
-        }
-
-        #[inline]
-        pub(crate) fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
-            self.buf.extend(iter);
-        }
-
-        #[inline]
-        pub(crate) fn clear(&mut self) {
-            self.buf.clear();
-            self.visits.set(0);
-        }
-
-        #[inline]
-        pub(crate) fn len(&self) -> usize {
-            self.buf.len()
-        }
-
-        #[cfg(test)]
-        #[inline]
-        pub(crate) fn is_empty(&self) -> bool {
-            self.buf.is_empty()
-        }
-
-        #[inline]
-        pub(crate) fn capacity(&self) -> usize {
-            self.buf.capacity()
-        }
-
-        #[inline]
-        pub(crate) fn iter(&self) -> WorkIter<'_, T> {
-            WorkIter { inner: self.buf.iter(), visits: &self.visits }
-        }
-
-        #[inline]
-        pub(crate) fn take_visits(&self) -> u64 {
-            self.visits.replace(0)
-        }
-
-        #[inline]
-        pub(crate) fn into_vec(self) -> Vec<T> {
-            self.buf
-        }
-    }
-
-    /// Metered iterator returned by [`WorkStack::iter`]: implements only `next` so
-    /// every iterator combinator (`.any`, `.find`, `.count`, `for` loops) counts
-    /// every visited element.
-    pub(crate) struct WorkIter<'a, T> {
-        inner: std::slice::Iter<'a, T>,
-        visits: &'a std::cell::Cell<u64>,
-    }
-
-    impl<'a, T> Iterator for WorkIter<'a, T> {
-        type Item = &'a T;
-
-        #[inline]
-        fn next(&mut self) -> Option<Self::Item> {
-            let item = self.inner.next()?;
-            self.visits.set(self.visits.get().saturating_add(1));
-            Some(item)
-        }
-    }
-
-    impl<'a, T> IntoIterator for &'a WorkStack<T> {
-        type Item = &'a T;
-        type IntoIter = WorkIter<'a, T>;
-
-        #[inline]
-        fn into_iter(self) -> Self::IntoIter {
-            self.iter()
-        }
-    }
-
-    /// A metered iterator over `slice` that adds each element it visits to
-    /// `visits`, for a metered list kept elsewhere (`units.rs`'s chain list).
+    /// The counter the expression walk's stacks are bound to.
     #[inline]
-    pub(crate) fn metered_iter<'a, T>(
-        slice: &'a [T],
-        visits: &'a std::cell::Cell<u64>,
-    ) -> WorkIter<'a, T> {
-        WorkIter { inner: slice.iter(), visits }
+    pub(crate) fn expr(&self) -> &Steps {
+        &self.expr
+    }
+
+    /// The counter the statement walk's stacks are bound to.
+    #[inline]
+    pub(crate) fn stmt(&self) -> &Steps {
+        &self.stmt
+    }
+
+    /// The counter the local-entity stacks are bound to.
+    #[inline]
+    pub(crate) fn local(&self) -> &Steps {
+        &self.local
+    }
+
+    /// The counter `chain`'s list is made with.
+    #[inline]
+    pub(crate) fn chain(&self) -> &Steps {
+        &self.chain
     }
 }
 
-pub(crate) use metered::{WorkIter, WorkStack, metered_iter};
+/// The walk's metered work stack lives in kernel A (`crate::metered`,
+/// `spec/harness.md` §3.3).
+pub(crate) use crate::metered::{Steps, WorkStack};
 
 /// Exact per-subsystem work counters recorded during a digest walk
 /// (test and diagnostic use only, WP-235).
@@ -961,6 +840,7 @@ impl std::fmt::Debug for Walk<'_> {
 }
 
 impl<'a> Walk<'a> {
+    #[allow(clippy::too_many_lines, reason = "one line per field of `Walk`")]
     pub(crate) fn new(input: &Input<'a>, rules: &'a RuleTable) -> Walk<'a> {
         Walk {
             ast: input.ast,
@@ -1061,6 +941,7 @@ impl<'a> Walk<'a> {
             content_relaxed: FastMap::default(),
             work_steps: std::cell::Cell::new(0),
             digest_work: DigestWorkCells::default(),
+            chain_buf: std::cell::Cell::new(Vec::new()),
         }
     }
 
@@ -1071,53 +952,43 @@ impl<'a> Walk<'a> {
     }
 
     #[inline]
-    fn bump_cell(c: &std::cell::Cell<u64>, n: u64) {
-        c.set(c.get().saturating_add(n));
-    }
-
-    #[inline]
-    pub(crate) fn bump_expr_steps(&self, n: u64) {
-        Self::bump_cell(&self.digest_work.expr, n);
-    }
-
-    #[inline]
     pub(crate) fn bump_stmt_steps(&self, n: u64) {
-        Self::bump_cell(&self.digest_work.stmt, n);
+        self.digest_work.stmt.add(n);
     }
 
     #[inline]
     pub(crate) fn bump_local_steps(&self, n: u64) {
-        Self::bump_cell(&self.digest_work.local, n);
+        self.digest_work.local.add(n);
     }
 
     #[inline]
     pub(crate) fn bump_type_steps(&self, n: u64) {
-        Self::bump_cell(&self.digest_work.type_, n);
+        self.digest_work.type_.add(n);
     }
 
     #[inline]
     pub(crate) fn bump_value_steps(&self, n: u64) {
-        Self::bump_cell(&self.digest_work.value, n);
+        self.digest_work.value.add(n);
     }
 
     #[inline]
     pub(crate) fn bump_chain_steps(&self, n: u64) {
-        Self::bump_cell(&self.digest_work.chain, n);
+        self.digest_work.chain.add(n);
     }
 
     #[inline]
     pub(crate) fn bump_order_steps(&self, n: u64) {
-        Self::bump_cell(&self.digest_work.order, n);
+        self.digest_work.order.add(n);
     }
 
     #[inline]
     pub(crate) fn bump_unit_steps(&self, n: u64) {
-        Self::bump_cell(&self.digest_work.unit, n);
+        self.digest_work.unit.add(n);
     }
 
     #[inline]
     pub(crate) fn bump_macro_steps(&self, n: u64) {
-        Self::bump_cell(&self.digest_work.macro_, n);
+        self.digest_work.macro_.add(n);
     }
 
     /// Encodes `key` once into a reused scratch buffer, adds its byte length

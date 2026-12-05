@@ -1,7 +1,7 @@
 //! `swallowed-result` (`spec/harness.md` §3): no `.rs` file under `crates/` or
 //! `xtask/` discards the `Result` of a callback-catching parse helper
 //! (`snippet::{parse, parse_with, parse_with_tables, preprocess}`,
-//! `parse_observer_with`,
+//! `parse_observer_with`, `parse_observer_with_pre`,
 //! `common::{with_side, digest_side, digest_side_with, skip_unparsed}`).
 
 use std::path::Path;
@@ -437,6 +437,7 @@ fn target_call_at(toks: &[Token<'_>], i: usize) -> Option<(&'static str, usize)>
             "parse_with" => return Some(("parse_with", open)),
             "parse_with_tables" => return Some(("parse_with_tables", open)),
             "parse_observer_with" => return Some(("parse_observer_with", open)),
+            "parse_observer_with_pre" => return Some(("parse_observer_with_pre", open)),
             _ => {}
         }
     }

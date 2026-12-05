@@ -187,6 +187,7 @@ type BetweenReads = Box<dyn FnOnce(u32) + Send>;
 /// released by a sample whose recorded facts are the wrapper's.
 struct FakeSampler {
     mode: Mode,
+    calls: AtomicUsize,
     seen: Mutex<HashMap<u32, (String, Vec<u8>)>>,
     barrier: Mutex<BarrierState>,
     between_reads: Mutex<Option<BetweenReads>>,
@@ -196,6 +197,7 @@ impl FakeSampler {
     fn new(mode: Mode) -> Arc<Self> {
         Arc::new(Self {
             mode,
+            calls: AtomicUsize::new(0),
             seen: Mutex::new(HashMap::new()),
             barrier: Mutex::new(BarrierState::default()),
             between_reads: Mutex::new(None),
@@ -209,17 +211,24 @@ impl FakeSampler {
         *self.between_reads.lock().unwrap() = Some(Box::new(hook));
     }
 
+    /// Total number of [`Sampler::sample`] calls received (whether or not a
+    /// worker sample was recorded; WP-265 / WP-266 carry-over).
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::Relaxed)
+    }
+
     /// The fake workers with a recorded sample.
     fn pids(&self) -> usize {
         self.seen.lock().unwrap().len()
     }
 }
 
-impl Sampler for FakeSampler {
-    fn sample(&self, pid: u32) -> Sample {
-        // The image first, then the reads, then the same image again: a check
-        // made after the reads could vouch for an `exec` that happened
-        // between them (WP-266).
+impl FakeSampler {
+    /// Whether `pid` is a worker after its `exec`, recording its limits and
+    /// environment if so. The image first, then the reads, then the same
+    /// image again: a check made after the reads could vouch for an `exec`
+    /// that happened between them (WP-266).
+    fn record_worker(&self, pid: u32) -> bool {
         let image = worker_image(pid);
         let limits = fs::read_to_string(format!("/proc/{pid}/limits")).unwrap_or_default();
         let environ = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
@@ -234,6 +243,14 @@ impl Sampler for FakeSampler {
         if worker {
             self.seen.lock().unwrap().insert(pid, (limits, environ));
         }
+        worker
+    }
+}
+
+impl Sampler for FakeSampler {
+    fn sample(&self, pid: u32) -> Sample {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        let worker = self.record_worker(pid);
         match &self.mode {
             Mode::Real => slip_exec::process::ProcSampler.sample(pid),
             Mode::Constant(v) => Sample { rss: *v, hwm: *v },
@@ -723,7 +740,7 @@ fn s5_2_run_with_refuses_what_the_task_refuses() {
     // `run` is `run_with` with neither field.
     let r = run_bounded_round_phase(store, &obs, Phase::Verify, &opts, &sampler);
     assert!(matches!(r.result, Err(PoolError::Refused(_))), "{:?}", r.result);
-    assert_eq!(sampler.pids(), 0, "no worker was started");
+    assert_eq!(sampler.calls(), 0, "no worker was started");
     for sub in ["runs", "logs", "shards"] {
         let d = r.store.root().join(sub).join(PLAN.to_string());
         assert!(!d.exists(), "{} exists", d.display());
@@ -1123,12 +1140,129 @@ fn s6_address_space_cap_and_env_remove() {
     let cap = 2 * 100 * MIB + STACK + GIB;
     let line = limits.lines().find(|l| l.starts_with("Max address space")).unwrap();
     assert!(line.contains(&format!(" {cap} ")), "{line} (want {cap})");
+    assert!(!environ.is_empty(), "recorded environ must be non-empty");
     let vars: Vec<&[u8]> = environ.split(|&b| b == 0).collect();
-    assert!(!vars.is_empty());
     assert!(
         !vars.iter().any(|v| v.starts_with(format!("{var}=").as_bytes())),
         "{var} was inherited"
     );
+}
+
+/// WP-265 (carried from WP-266 review, `review-probes/266`): the worker dies
+/// inside the sample after the reads; the second `worker_image` check must
+/// reject the sample whether the process is already reaped (`reap == true`) or
+/// still a zombie (`reap == false`). Kills mutant C (dropping the second
+/// `worker_image` check after the reads), and for `!reap` keeps the child
+/// unreaped across `sampler.sample` so the second `worker_image` genuinely sees
+/// state `'Z'` (killing a mutant that drops the zombie check too).
+fn sampler_rejects_exit_between_reads(reap: bool) {
+    let worker = fake_worker(1);
+    let mut child = Command::new(&worker.program)
+        .args(&worker.args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let mut first = [0u8; 1];
+    child.stdout.as_mut().unwrap().read_exact(&mut first).expect("Ready");
+    assert!(worker_image(pid).is_some());
+    // Held by the test until after `sampler.sample(pid)` returns, so `!reap`
+    // stays a zombie across the second `worker_image(pid)` check instead of
+    // being reaped when the `between_reads` closure drops.
+    let probe = Arc::new(Mutex::new(Probe(Some(child))));
+    let probe_hook = Arc::clone(&probe);
+    let sampler = FakeSampler::new(Mode::Constant(MIB));
+    sampler.between_reads(move |pid| {
+        let mut guard = probe_hook.lock().unwrap();
+        let start = Instant::now();
+        if reap {
+            let mut c = guard.0.take().unwrap();
+            c.kill().unwrap();
+            c.wait().unwrap();
+            assert!(!PathBuf::from(format!("/proc/{pid}")).exists());
+        } else {
+            let c = guard.0.as_mut().unwrap();
+            c.kill().unwrap();
+            while !fs::read_to_string(format!("/proc/{pid}/stat"))
+                .unwrap()
+                .rsplit_once(')')
+                .unwrap()
+                .1
+                .trim_start()
+                .starts_with('Z')
+            {
+                assert!(start.elapsed() < DEADLINE, "never a zombie");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(worker_image(pid).is_none(), "a zombie is not the image");
+        }
+    });
+    sampler.sample(pid);
+    if !reap {
+        assert!(
+            fs::read_to_string(format!("/proc/{pid}/stat"))
+                .unwrap()
+                .rsplit_once(')')
+                .unwrap()
+                .1
+                .trim_start()
+                .starts_with('Z'),
+            "process must still be an unreaped zombie during the second worker_image check"
+        );
+    }
+    drop(probe);
+    assert_eq!(sampler.calls(), 1);
+    assert_eq!(sampler.pids(), 0, "reads of a process that died mid-sample were recorded");
+}
+
+#[test]
+fn s6_sampler_rejects_reaped_between_reads() {
+    sampler_rejects_exit_between_reads(true);
+}
+
+#[test]
+fn s6_sampler_rejects_zombie_between_reads() {
+    sampler_rejects_exit_between_reads(false);
+}
+
+/// WP-265 (carried from WP-266 review): a fake worker with an empty
+/// `/proc/<pid>/environ` passes both `worker_image` checks and has non-empty
+/// `limits`, yet must NOT be recorded or release a barrier gate. Kills mutant
+/// E (dropping `!environ.is_empty()` from
+/// [`FakeSampler::record_worker`]).
+#[test]
+fn s6_sampler_rejects_empty_environ() {
+    let dir = scratch("empty-env");
+    let gate = dir.join("release.gate");
+    let worker = fake_worker(1);
+    let mut child = Command::new(&worker.program)
+        .args(&worker.args)
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let mut first = [0u8; 1];
+    child.stdout.as_mut().unwrap().read_exact(&mut first).expect("Ready");
+    let _probe = Probe(Some(child));
+    assert!(worker_image(pid).is_some(), "fake worker image is live");
+    assert!(
+        fs::read(format!("/proc/{pid}/environ")).unwrap().is_empty(),
+        "env_clear child must have empty /proc/<pid>/environ"
+    );
+    let sampler = FakeSampler::new(Mode::ReleaseAfterSamples {
+        gates: vec![gate.clone()],
+        rss: Some(MIB),
+        want_worker_exec: true,
+    });
+    sampler.sample(pid);
+    assert_eq!(sampler.calls(), 1, "sampler.sample was invoked once");
+    assert_eq!(sampler.pids(), 0, "sample with empty environ must not be recorded");
+    assert!(!gate.exists(), "sample with empty environ must not release the gate");
 }
 
 /// WP-266: [`FakeSampler`] records a process's `limits` and `environ`, and

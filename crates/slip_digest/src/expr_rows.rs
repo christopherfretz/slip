@@ -577,7 +577,7 @@ fn opaque_values_are_numbered() {
         let mut want = Stream::new();
         want.uv(0).opt(false);
         assert_eq!(got.as_bytes(), want.as_bytes());
-        assert!(stack.is_empty());
+        assert_eq!(stack.len(), 0);
     })
     .expect("parses");
 }
