@@ -3302,7 +3302,7 @@ fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
 }
 
 /// WP-231: the WP-220 re-check d (N1) `<type_traits>` repro (`aligned_storage_t`
-/// is unused) reaches only the Alias and DefaultArg keys now recorded by
+/// is unused) reaches only the Alias and `DefaultArg` keys now recorded by
 /// Kiln WP-4479 and WP-4481. The relocation itself has no changed group.
 #[test]
 fn wp231_type_traits_repro_refuses_unread_substitution_keys() {
@@ -4152,7 +4152,7 @@ fn wp261_libstdcxx_relocate_std_initializer_list() {
 
 /// WP-261 r2 (design s-r2): the same with `<compare>`. No finding on a namespace: what is
 /// left is libstdc++'s three known `spelling/using-enum` indeterminates and the
-/// unread Alias and DefaultArg keys from Kiln WP-4479 and WP-4481. WP-231 removed
+/// unread Alias and `DefaultArg` keys from Kiln WP-4479 and WP-4481. WP-231 removed
 /// `std::aligned_storage_t::<operands>` (the retired template-head guard on the unused
 /// alias template's dependent default, WP-231's own `<type_traits>` repro).
 #[test]
