@@ -379,6 +379,24 @@ fn rows_keep_their_order() {
         rows.uv(entry as u64).uv(RefRole::Type as u64).uv(0).uv(1).uv(1).digest(&key).uv(0);
     }
     assert!(trace.stream.ends_with(rows.as_bytes()), "encoded rows differ: {trace:?}");
+    let names_before_rows: Vec<_> = trace.refs[..trace.refs.len() - 2]
+        .iter()
+        .map(|r| names.iter().find(|(key, _)| *key == r.key).unwrap().1.as_str())
+        .collect();
+    assert_eq!(names_before_rows, ["S::Z", "S::A"], "frozen root names");
+}
+
+#[test]
+fn frozen_root_names_read_the_typedef_qualifier() {
+    let source = "template<class> struct E { using type = void; };
+        struct S { struct X {}; };
+        template<class T, class = void> struct P;
+        template<class T> struct P<T, typename E<typename T::X>::type> {};
+        P<S> selected;";
+    let (trace, names) = substitution_trace(source);
+    let before_rows = &trace.refs[..trace.refs.len() - 2];
+    let key = names.iter().find(|(_, name)| name == "S::X").unwrap().0;
+    assert!(before_rows.iter().any(|r| r.key == key), "frozen qualifier name missing");
 }
 
 #[test]
@@ -404,47 +422,48 @@ fn rows_found_shadow() {
 
 #[test]
 fn every_position_binds() {
-    const HEAD: &str = "struct Zero { using type = void; static constexpr int value = 0; };
-        template<class...> using void_t = void;
-        template<class...> struct E : Zero {};
-        template<template<class> class> struct FT : Zero {};
-        template<auto> struct Value {};
-        struct Base { struct X { template<class> struct Z {}; }; static constexpr int k = 0; };
-        namespace n { struct S : Base {
-#ifndef B
-            struct X { template<class> struct Z {}; };
-            static constexpr int k = 0;
-#else
-            struct h { template<class> struct Z {}; };
-            static constexpr int h7 = 0;
-#endif
-        }; }
-        template<class T, class = void> struct P { static constexpr int v = 0; };";
-    let constructions: &[(&str, RefRole, &[&str])] = &[
-        ("typename T::X", RefRole::Type, &["X"]),
-        ("char[sizeof(typename T::X)]", RefRole::Type, &["X"]),
-        ("void (*)(typename T::X)", RefRole::Type, &["X"]),
-        ("void (*)() noexcept(noexcept(typename T::X()))", RefRole::Type, &["X"]),
-        ("typename FT<T::X::template Z>::type", RefRole::Template, &["X", "Z"]),
-        ("FT<T::X::template Z>", RefRole::Template, &["X", "Z"]),
-        ("Value<T::k>", RefRole::Expr, &["k"]),
-        ("char[1 + T::k]", RefRole::Expr, &["k"]),
-        ("decltype(T::k)", RefRole::Expr, &["k"]),
-    ];
-    for &(ty, role, member) in constructions {
-        for slot in [
-            format!("void_t<{ty}>"),
-            format!("typename E<{ty}>::type"),
-            format!("void_t<decltype(sizeof(E<{ty}>) * 0)>"),
-            format!("typename E<void, {ty}>::type"),
-        ] {
+    let head = include_str!("../../../../docs/design/notes/267r-cxx/positions-head.h");
+    let constructions = include_str!("../../../../docs/design/notes/267r-cxx/positions.tsv");
+    let wrappers = include_str!("../../../../docs/design/notes/267r-cxx/positions-wrappers.txt");
+    let mut cases = 0;
+    for row in constructions.lines() {
+        let [role, member, ty] = row.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        let role = RefRole::ALL.into_iter().find(|r| r.spelling() == role).unwrap();
+        let path = ["n", "S"].into_iter().chain(member.split("::")).collect::<Vec<_>>();
+        for wrapper in wrappers.lines() {
+            let slot = wrapper.replace("{type}", ty);
             let source = format!(
-                "{HEAD}\n
+                "{head}\n
                 template<class T> struct P<T, {slot}> {{ static constexpr int v = 1; }};
                 static_assert(P<n::S>::v == 1);"
             );
-            let path = [&["n", "S"][..], member].concat();
             proof_case(&source, role, &path);
+            cases += 1;
+        }
+    }
+    assert_eq!(cases, 36);
+}
+
+#[test]
+fn reference_collapse_keeps_the_caller_out_of_the_rows() {
+    let head = "template<class...> using V = void;
+        template<class T, class = void> struct L;
+        template<class T> struct L<T, V<T&>> {};
+        template<class T, class = void> struct R;
+        template<class T> struct R<T, V<T&&>> {};
+        namespace n { struct S {}; }";
+    for helper in ["L", "R"] {
+        for (ty, unexplained) in [("n::S", 0), ("n::S&", 1), ("n::S&&", 1)] {
+            let source = format!("{head}\n{helper}<{ty}> use;");
+            let (pre, table) = digest_cpp(&source, &RuleTable::empty(), &[]);
+            assert_eq!(table.unaccounted, [Some(0)]);
+            assert_eq!(table.keyed_rows, 0);
+            // Reference collapsing strips Kiln's replacement marker
+            // from the result. The class is a caller argument, with
+            // no dependent name in the pattern to account for.
+            assert_eq!(counter(&pre, "digest.substitution.names_unexplained"), unexplained);
+            let (post, _) = proof_image(&source, "n=m", &relocate_rule());
+            assert_eq!(compare(&pre, &post).kind, VerdictKind::Verified);
         }
     }
 }
