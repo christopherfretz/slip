@@ -71,9 +71,11 @@ fn wp283_survey_verdict_ignores_direct_compiler_override() {
         println!("identified Clang checked the survey fixture");
         return;
     }
+    let parent =
+        common::case_scratch::Scratch::from_root(common::work_root, "wp283-survey-oracle").unwrap();
     let fixture = Tree::new(
-        &common::work_root(),
-        "wp283-survey-oracle",
+        &parent,
+        "fixture",
         &[("identified.cpp", b"static_assert(__clang_major__ == 19);\n")],
     )
     .unwrap();

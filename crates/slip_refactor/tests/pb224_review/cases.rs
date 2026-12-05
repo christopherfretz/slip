@@ -40,7 +40,7 @@ fn checker(done: &Done, inc: &str, expr: &str) -> [Result<i32, String>; 2] {
         if !o.status.success() {
             return Err(String::from_utf8_lossy(&o.stderr).lines().take(3).collect::<Vec<_>>().join(" / "));
         }
-        Ok(std::process::Command::new(&exe).status().unwrap().code().unwrap_or(-1))
+        Ok(proc::built(&exe).status().unwrap().code().unwrap_or(-1))
     })
 }
 

@@ -1416,7 +1416,7 @@ fn adl_hold_f1() {
         .status()
         .expect("compile bad image");
     assert!(st.success(), "wrong split image should compile");
-    let run_st = std::process::Command::new(&bin).status().expect("run bad.out");
+    let run_st = proc::built(&bin).status().expect("run bad.out");
     assert_eq!(run_st.code(), Some(1), "wrong split image must exit 1");
 }
 
@@ -2315,7 +2315,7 @@ fn adl_hold_f1_var1_extern_c_variable() {
             .output()
             .expect("compile var1b");
         assert!(o.status.success(), "compile failed:\n{}", String::from_utf8_lossy(&o.stderr));
-        std::process::Command::new(&bin).status().expect("run var1b").code().unwrap_or(-1)
+        proc::built(&bin).status().expect("run var1b").code().unwrap_or(-1)
     };
     assert_eq!(run_exe(&pre_dir), 0, "pre must exit 0");
     assert_eq!(run_exe(&bad_dir), 2, "un-requalified post silently picks shadow::cv == 2");
