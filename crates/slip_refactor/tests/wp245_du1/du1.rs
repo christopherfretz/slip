@@ -7,7 +7,8 @@
 //! render places each directive and the use on their side (positional, 232r Rule C: the
 //! side the reference render's own M1/M3 edits put the text on) and asks `directive_keep`
 //! whether the name is kept; R4 and R3 write it qualified from the global namespace, and
-//! `Split` (`operator_split`) leaves it as written and is reported.
+//! `Split` (`operator_split`) and `FailClosed` (`path_fail_closed`) leave it as written and
+//! are reported.
 //!
 //! Nothing here reads text for `using namespace` or re-runs lookup: positions, nominees,
 //! paths and referents are Kiln's.

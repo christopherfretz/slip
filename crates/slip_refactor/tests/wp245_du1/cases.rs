@@ -9,7 +9,7 @@ use super::*;
 use slip_refactor::relocate::directives::DirectiveKeep;
 
 /// The render's DU-1 decisions in `rel`, as `(name text, "Keep" | "R4 <text>" | "R3 <text>"
-/// | "Split")` in source order.
+/// | "Split" | "path_fail_closed")` in source order.
 pub(super) fn du_of(done: &Done, rel: &str) -> Vec<(String, String)> {
     let (_, pre, marks) = done.fx.sources.iter().find(|(r, _, _)| r == rel).expect("source");
     let mut ds = du1::decisions(done, &done.fx.path(rel), marks);
@@ -24,6 +24,7 @@ pub(super) fn du_of(done: &Done, rel: &str) -> Vec<(String, String)> {
             let what = match (d.keep, d.text) {
                 (DirectiveKeep::Keep, _) => "Keep".to_owned(),
                 (DirectiveKeep::Split, _) => "Split".to_owned(),
+                (DirectiveKeep::FailClosed, _) => "path_fail_closed".to_owned(),
                 (DirectiveKeep::R4, Some(t)) => format!("R4 {t}"),
                 (DirectiveKeep::R3, Some(t)) => format!("R3 {t}"),
                 (k, None) => format!("{k:?} (no text)"),
@@ -272,7 +273,8 @@ fn render_wp245_operator_held() {
 
 /// Probe "a `FailClosed` path" (kills M3, reading it as `Absent`): Kiln records no
 /// unverified path in any shape Slip can write yet, so the row of `render_wp245_type` is
-/// marked `FailClosed`: never kept, never requalified on its strength.
+/// marked `FailClosed`: never kept, never requalified on its strength, refused with its
+/// own cause `path_fail_closed` (review 245 SF-2; was reported as `operator_split`).
 #[test]
 fn render_wp245_failclosed_path_refused() {
     let x = frame("", "", "using namespace ::ext;", "E* p = nullptr;");
@@ -280,7 +282,7 @@ fn render_wp245_failclosed_path_refused() {
     let mut r = converge("wp245_failclosed", &[("x.h", &x), ("m.cpp", &m)], &one("m.cpp"), STAY_S);
     let rows = std::mem::take(&mut r.fx.du.rows);
     r.fx.du.rows = rows.into_iter().map(|row| du1::UdirRow { fail_closed: true, ..row }).collect();
-    assert_du(&r, "x.h", &[("E", "Split")]);
+    assert_du(&r, "x.h", &[("E", "path_fail_closed")]);
     // A use on the same side as its directive is not kept either.
     let x2 = frame("", "", "", "").replace(
         "struct N { int n; };",
@@ -290,7 +292,7 @@ fn render_wp245_failclosed_path_refused() {
         converge("wp245_failclosed_2", &[("x.h", &x2), ("m.cpp", &m)], &one("m.cpp"), STAY_S);
     let rows = std::mem::take(&mut r2.fx.du.rows);
     r2.fx.du.rows = rows.into_iter().map(|row| du1::UdirRow { fail_closed: true, ..row }).collect();
-    assert_du(&r2, "x.h", &[("E", "Split")]);
+    assert_du(&r2, "x.h", &[("E", "path_fail_closed")]);
 }
 
 /// Probe "two directives nominating the same namespace": `::ext` is nominated above the
