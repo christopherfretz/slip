@@ -15089,3 +15089,62 @@ fn rq_variants() {
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+
+/// WP-291: a sibling rename preserves the value of the variable-template
+/// specialization and access from the qualified friend.
+#[test]
+fn wp291_render_inline_sibling_template_qualifiers() {
+    const PRE: &str =
+        include_str!("../../slip_cli/tests/verify_wrong_images/wp291_inline_sibling.cpp");
+    let expected =
+        PRE.replace("inline namespace I {", "inline namespace J {").replace("I::", "J::");
+    let tag = "wp291-render-inline-sibling";
+    let rule = MigrateRule::parse("N::I", "N::J").unwrap();
+    let obs = one("m.cpp");
+    let done = converge_fx(tag, Fixture::build_rule(tag, &rule, &[("m.cpp", PRE)], &obs), "");
+    let image = engine(&done);
+    assert!(image.accepted && image.edited && image.clang_ok, "{}", done.summary());
+    assert_eq!(std::fs::read_to_string(image.dir.join("m.cpp")).unwrap(), expected);
+    assert_eq!(engine_exit(oracle::oracle(), &done), Some(0));
+    if verify_target() {
+        assert_eq!(image.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// WP-291: Kiln WP-4290 resolves the injected member of the anonymous union.
+/// The writer keeps that qualifier. Verify must reject the image with the
+/// same missing-namespace diagnostic as Clang.
+#[test]
+fn wp291_render_qualified_anonymous_union_member_is_not_parsed() {
+    const PRE: &str =
+        include_str!("../../slip_cli/tests/verify_wrong_images/wp291_anonymous_union.cpp");
+    let expected = PRE.replace("namespace legacy", "namespace acme");
+    let done = converge("wp291-render-anonymous-union", &[("m.cpp", PRE)], &one("m.cpp"), "");
+    let image = engine(&done);
+    assert!(image.accepted && image.edited && !image.clang_ok, "{}", done.summary());
+    assert_eq!(std::fs::read_to_string(image.dir.join("m.cpp")).unwrap(), expected);
+    let shared = image.shared.as_ref().unwrap();
+    let [(false, diagnostic)] = shared.compiles.as_slice() else {
+        panic!("expected one Clang rejection: {:?}", shared.compiles);
+    };
+    assert!(
+        diagnostic.contains("m.cpp:3:18: error: use of undeclared identifier 'legacy'"),
+        "{diagnostic}"
+    );
+    if verify_target() {
+        let Some((verify_cli::Outcome::Rejected(rejection), work)) = &shared.outcome else {
+            panic!("expected one verify rejection: {:?}", shared.outcome);
+        };
+        assert_eq!(rejection.lines, ["observers not_parsed=1", "verdict not_verified"]);
+        let report =
+            slip_model::json::parse(&std::fs::read(work.join("rep.json")).unwrap()).unwrap();
+        let [row] = report.get("not_verified").and_then(slip_model::json::Value::as_array).unwrap()
+        else {
+            panic!("expected one observer rejection: {report:?}");
+        };
+        assert_eq!(
+            row.get("message").and_then(slip_model::json::Value::as_str),
+            Some("m.cpp:3:18: use of undeclared identifier 'legacy'")
+        );
+    }
+}

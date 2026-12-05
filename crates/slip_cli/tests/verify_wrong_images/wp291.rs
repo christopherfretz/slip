@@ -235,6 +235,7 @@ fn migrate_namespace(work: &Path, source_dir: &Path, from: &str, to: &str) -> Va
 /// Its generated image retains the variable value and the friend access.
 /// The independent verifier accepts it with Kiln WP-4544's `CallExpr` ABI fact.
 #[test]
+#[ignore = "full CLI replay; the normal render suite checks the emitted image and verification"]
 fn wp291_inline_sibling_migration_preserves_template_qualifiers() {
     let work = Scratch::from_root(common::work_root, "wp291-inline-sibling-migration")
         .unwrap()
@@ -277,6 +278,7 @@ fn wp291_inline_sibling_migration_preserves_template_qualifiers() {
 /// Kiln WP-4290 supplies the class L route through the anonymous union.
 /// The writer leaves that use as spelled, so both parsers reject the emitted image.
 #[test]
+#[ignore = "full CLI replay; the normal render suite checks the emitted image and verification"]
 fn wp291_qualified_anonymous_union_member_in_emitted_image_is_not_parsed() {
     let work = Scratch::from_root(common::work_root, "wp291-anonymous-union-image")
         .unwrap()
@@ -285,10 +287,7 @@ fn wp291_qualified_anonymous_union_member_in_emitted_image_is_not_parsed() {
     let source_dir = work.join("src");
     fs::create_dir(&source_dir).unwrap();
     let source = source_dir.join("m.cpp");
-    let pre = "namespace legacy { static union { int au; }; }\n\
-               namespace client { using namespace legacy; }\n\
-               int a() { return legacy::au; }\n\
-               int b() { return client::au; }\n";
+    let pre = include_str!("wp291_anonymous_union.cpp");
     fs::write(&source, pre).unwrap();
     let clang = oracle::oracle();
     let pre_check = clang

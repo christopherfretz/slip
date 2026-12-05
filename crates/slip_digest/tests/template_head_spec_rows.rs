@@ -744,7 +744,7 @@ int u() { return acme::m(); }
 /// type, default template argument of class/alias/function templates, and
 /// guide/constructor `explicit(expr)`):
 /// - good relocation verifies unless Kiln records unread Alias (WP-4479),
-///   DefaultArg (WP-4481) or Satisfaction (WP-4483) keys;
+///   `DefaultArg` (WP-4481) or Satisfaction (WP-4483) keys;
 /// - the wrong image rebinds a dependent head entry and must keep its
 ///   independent `DerivedChanged` operand finding beside any unread keys.
 ///
@@ -996,7 +996,7 @@ Al<acme::S> a;
 /// defined inside a class template, out-of-line member template, and member
 /// class / alias / var / fn templates) now emit per-specialisation `SpecRef`
 /// rows. Each wrong image still has a changed operand alongside any unread
-/// Alias (WP-4479) or DefaultArg (WP-4481) key.
+/// Alias (WP-4479) or `DefaultArg` (WP-4481) key.
 #[test]
 fn wp231_wp3919_member_templates_reject_changed_bindings() {
     let rename_x = rename_member_rule("n", "S", "h", "X");

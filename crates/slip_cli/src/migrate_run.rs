@@ -1364,8 +1364,6 @@ fn render_summary_json(
         ("max_rounds", json_u64(max_rounds)),
         ("rounds_run", json_u64(rounds.len() as u64)),
         ("stop_reason", Value::Str(stop_reason.to_owned())),
-        // Preserve the summary field for corpus comparisons after WP-291 retired the fallback.
-        ("ft1_unbound_pattern_fallback", json_u64(0)),
         ("pins_added", json_u64(budget.pins_added)),
         ("pin_budget", json_u64(budget.budget)),
         ("pins_over_budget", Value::Bool(budget.over())),
