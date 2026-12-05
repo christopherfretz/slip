@@ -183,6 +183,7 @@ fn assert_ownership_oracle(
 
 struct CaseResult {
     tree: Tree,
+    _scratch: case_scratch::Scratch,
     fold: FoldOutput,
     extracted: Vec<ObserverFacts>,
 }
@@ -315,7 +316,7 @@ fn run_fold_case(
     let fold_out = fold(&VecShards(shard_items), &store.0, &files_map, &mut opts)
         .unwrap_or_else(|e| panic!("{name}: fold failed: {e}"));
 
-    CaseResult { tree, fold: fold_out, extracted }
+    CaseResult { tree, _scratch: tree_parent, fold: fold_out, extracted }
 }
 
 /// Checks that `post_files` compiles under `clang++-19` AND matches `pre_files` under
@@ -1690,7 +1691,7 @@ fn extract_with_rebuilt_and_oracle(
     name: &str,
     pre_files: &[(&str, &str)],
     main_file: &str,
-) -> (Tree, ObserverFacts) {
+) -> (case_scratch::Scratch, Tree, ObserverFacts) {
     let bytes: Vec<(&str, &[u8])> = pre_files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(&tree_parent, name, &bytes).expect("create rebuilt tree");
@@ -1754,7 +1755,7 @@ fn extract_with_rebuilt_and_oracle(
         .1
         .expect("unit")
         .unwrap_or_else(|e| panic!("{name}: extract failed: {e}"));
-    (tree, facts)
+    (tree_parent, tree, facts)
 }
 
 fn ownership_by_file(facts: &ObserverFacts) -> Vec<(String, OwnershipEntry)> {
@@ -1887,7 +1888,7 @@ int use_all() {
        + legacy::pure_opens_only();
 }
 ";
-    let (_tree, facts) = extract_with_rebuilt_and_oracle(
+    let (_scratch, _tree, facts) = extract_with_rebuilt_and_oracle(
         "wp222_merge_wp192_two_decls_or",
         &[
             ("gen/opens_first.inc", opens_first),

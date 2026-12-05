@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// A scratch directory owned by one fixture invocation.
+#[derive(Debug)]
 pub struct Scratch(PathBuf);
 
 #[allow(dead_code, reason = "each test target uses a subset of the scratch constructors")]

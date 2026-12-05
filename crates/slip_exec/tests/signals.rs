@@ -142,7 +142,7 @@ struct Outcome {
 
 /// Kills and reaps the probe and any stub still running on every exit path
 /// of a test (they are all processes this test started, directly or
-/// through the probe), then removes the directory.
+/// through the probe).
 struct Guard {
     probe: Option<std::process::Child>,
     dir: PathBuf,
@@ -160,7 +160,6 @@ impl Drop for Guard {
                 let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).status();
             }
         }
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -211,7 +210,7 @@ fn has_thread(pid: u32, name: &str) -> bool {
         .any(|t| std::fs::read_to_string(t.path().join("comm")).is_ok_and(|c| c.trim_end() == name))
 }
 
-fn run(case: &Case) -> Outcome {
+fn run(case: &Case) -> (case_scratch::Scratch, Outcome) {
     let tag = format!(
         "{}-{}{}{}",
         case.phase,
@@ -222,8 +221,6 @@ fn run(case: &Case) -> Outcome {
     let dir =
         case_scratch::Scratch::from_root(common::work_root, &format!("slip-exec-signal-{tag}"))
             .unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
     let mut g = Guard { probe: None, dir: dir.to_path_buf() };
     let fifo = dir.join("fifo");
     assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success(), "mkfifo");
@@ -305,7 +302,7 @@ fn run(case: &Case) -> Outcome {
     assert_eq!(jobserver::status(&fifo).unwrap(), POOL, "pool after {} ({stderr})", case.phase);
     let cleanup = std::fs::read_to_string(dir.join("cleanup")).ok();
     drop(holder);
-    Outcome { status, stderr, cleanup }
+    (dir, Outcome { status, stderr, cleanup })
 }
 
 fn killed_by(o: &Outcome, sig: i32) {
@@ -316,7 +313,7 @@ fn killed_by(o: &Outcome, sig: i32) {
 /// which sees the pool whole), one line, the signal's default action.
 #[test]
 fn s7_sigterm_while_jobs_run() {
-    let o = run(&Case { phase: "jobs", signal: SIGTERM, ..Case::default() });
+    let (_scratch, o) = run(&Case { phase: "jobs", signal: SIGTERM, ..Case::default() });
     killed_by(&o, SIGTERM);
     assert_eq!(o.cleanup.as_deref(), Some("4"), "the callback ran after the tokens came back");
     let lines: Vec<&str> = o.stderr.lines().filter(|l| l.starts_with("slip:")).collect();
@@ -330,7 +327,7 @@ fn s7_sigterm_while_jobs_run() {
 
 #[test]
 fn s7_sigint_while_jobs_run() {
-    let o = run(&Case { phase: "jobs", signal: SIGINT, ..Case::default() });
+    let (_scratch, o) = run(&Case { phase: "jobs", signal: SIGINT, ..Case::default() });
     killed_by(&o, SIGINT);
     assert_eq!(o.cleanup.as_deref(), Some("4"));
 }
@@ -339,14 +336,16 @@ fn s7_sigint_while_jobs_run() {
 /// exit" (Kiln's WP-1436 hang: EPIPE on the message).
 #[test]
 fn s7_sigterm_with_stderr_reader_gone() {
-    let o = run(&Case { phase: "jobs", signal: SIGTERM, dead_reader: true, ..Case::default() });
+    let (_scratch, o) =
+        run(&Case { phase: "jobs", signal: SIGTERM, dead_reader: true, ..Case::default() });
     killed_by(&o, SIGTERM);
     assert_eq!(o.cleanup.as_deref(), Some("4"));
 }
 
 #[test]
 fn s7_sigint_with_stderr_reader_gone() {
-    let o = run(&Case { phase: "jobs", signal: SIGINT, dead_reader: true, ..Case::default() });
+    let (_scratch, o) =
+        run(&Case { phase: "jobs", signal: SIGINT, dead_reader: true, ..Case::default() });
     killed_by(&o, SIGINT);
 }
 
@@ -354,14 +353,14 @@ fn s7_sigint_with_stderr_reader_gone() {
 /// during a spawn: the late child is killed, later spawns fail.
 #[test]
 fn s7_sigterm_between_spawns() {
-    let o = run(&Case { phase: "between", signal: SIGTERM, ..Case::default() });
+    let (_scratch, o) = run(&Case { phase: "between", signal: SIGTERM, ..Case::default() });
     killed_by(&o, SIGTERM);
 }
 
 /// §7: a panicking callback does not stop the exit or the line.
 #[test]
 fn s7_panicking_callback_still_exits() {
-    let o = run(&Case { phase: "panicking", signal: SIGTERM, ..Case::default() });
+    let (_scratch, o) = run(&Case { phase: "panicking", signal: SIGTERM, ..Case::default() });
     killed_by(&o, SIGTERM);
     assert!(o.stderr.contains("the cleanup callback panicked"), "{}", o.stderr);
 }
@@ -370,7 +369,7 @@ fn s7_panicking_callback_still_exits() {
 /// once, with the cleanup stuck (120 s bound > 60 s `DEADLINE`).
 #[test]
 fn s7_second_signal_exits_at_once() {
-    let o = run(&Case {
+    let (_scratch, o) = run(&Case {
         phase: "stuck",
         signal: SIGTERM,
         timing: Some((10_000, 120_000, 500)),
@@ -386,7 +385,7 @@ fn s7_second_signal_exits_at_once() {
 /// backstop proves it did not wait out the 10-minute stuck callback).
 #[test]
 fn s7_stuck_cleanup_is_bounded() {
-    let o = run(&Case {
+    let (_scratch, o) = run(&Case {
         phase: "stuck",
         signal: SIGINT,
         timing: Some((10_000, 1_000, 500)),

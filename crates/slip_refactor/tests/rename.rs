@@ -206,7 +206,7 @@ fn with_unit<R: Send>(
     files: &[(String, Vec<u8>)],
     args: &[String],
     f: impl FnOnce(&Unit<'_>, &mut Keys<'_>, &str) -> R + Send,
-) -> Option<R> {
+) -> (case_scratch::Scratch, Tree, Option<R>) {
     let refs: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(&tree_parent, name, &refs).unwrap();
@@ -232,11 +232,11 @@ fn with_unit<R: Send>(
         "{name}: {:?}",
         shard.outcome
     );
-    r.expect("a parse happened")
+    (tree_parent, tree, r.expect("a parse happened"))
 }
 
-fn run_case(case: &Case) -> Ran {
-    let out = with_unit(&case.name, &case.files, &case.args, |u, keys, root| {
+fn run_case(case: &Case) -> (case_scratch::Scratch, Tree, Ran) {
+    let (scratch, tree, out) = with_unit(&case.name, &case.files, &case.args, |u, keys, root| {
         let t = transform(case, root);
         let ownership = t.ownership.clone();
         let sites = slip_kiln::sites::Sites::new(u, &ownership);
@@ -252,7 +252,7 @@ fn run_case(case: &Case) -> Ran {
         }
         edits
     });
-    out.map_or(Ran::Diagnosed, |e| Ran::Edits(Box::new(e)))
+    (scratch, tree, out.map_or(Ran::Diagnosed, |e| Ran::Edits(Box::new(e))))
 }
 
 /// §4.7 through the shard's own check, and the rename's own promises
@@ -473,7 +473,8 @@ fn directories() {
     assert!(!all.is_empty());
     let mut pending = Vec::new();
     for case in &all {
-        let got = render(case, &run_case(case));
+        let (_scratch, _tree, ran) = run_case(case);
+        let got = render(case, &ran);
         let path = case.dir.join("expect.txt");
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         // `# pending` (as `crates/slip_digest/tests` mark them): the
@@ -524,7 +525,9 @@ fn directories() {
 #[test]
 fn run_is_a_function_of_the_unit() {
     for case in cases() {
-        let (Ran::Edits(a), Ran::Edits(mut b)) = (run_case(&case), run_case(&case)) else {
+        let ((_a_scratch, _a_tree, Ran::Edits(a)), (_b_scratch, _b_tree, Ran::Edits(mut b))) =
+            (run_case(&case), run_case(&case))
+        else {
             continue;
         };
         b.transform = a.transform;
@@ -546,7 +549,7 @@ fn rules_give_the_ids_in_the_post_image() {
         if is_pending(&case) {
             continue;
         }
-        let Ran::Edits(e) = run_case(&case) else { continue };
+        let (_scratch, _tree, Ran::Edits(e)) = run_case(&case) else { continue };
         // A run with a flagged subject is refused (§5.2): nothing of it is
         // applied, so there is no post-image to ask.
         let applicable = e.subjects.iter().all(|s| s.flags == 0)
@@ -572,57 +575,64 @@ fn rules_give_the_ids_in_the_post_image() {
         let files = post_image(&case, &e);
         let name = format!("{}-post", case.name);
         let new_name = case.new_name.clone();
-        let got = with_unit(&name, &files, &case.args, |u, _, root| {
-            let prefix = format!("{root}/");
-            let subject = |p: &[u8]| p.strip_prefix(prefix.as_bytes()).unwrap_or(p).to_vec();
-            slip_digest::map::with_input(u, &subject, |input| {
-                // Every file owned: a run with a subject declared in a
-                // read-only file is flagged `read_only` and skipped above.
-                let mut keys =
-                    Keys::with_rules(input, &table, slip_digest::ReadOnly::NO_FILE, &[], &[], &[]);
-                let mut ids = BTreeSet::new();
-                let mut insert = |keys: &mut Keys<'_>, e: DeclId| match keys.key_id(e) {
-                    Ok(id) => {
-                        ids.insert(id);
-                    }
-                    Err(NoKey::Indeterminate(c)) => {
-                        panic!("{name}: a declaration's key is indeterminate: {c:?}")
-                    }
-                    Err(_) => {}
-                };
-                let ast = u.ast();
-                for d in written::decl_names(u) {
-                    let e = written::origin(u, d.decl);
-                    if named(u, e, &new_name) {
-                        insert(&mut keys, e);
-                        // The followers that have no name token of their
-                        // own (WP-072): a using-declaration's shadows, and
-                        // an unnamed class or enumeration the declaration
-                        // names.
-                        for s in ast.using_shadows(d.decl) {
-                            insert(&mut keys, s);
+        let (_post_scratch, _post_tree, got) =
+            with_unit(&name, &files, &case.args, |u, _, root| {
+                let prefix = format!("{root}/");
+                let subject = |p: &[u8]| p.strip_prefix(prefix.as_bytes()).unwrap_or(p).to_vec();
+                slip_digest::map::with_input(u, &subject, |input| {
+                    // Every file owned: a run with a subject declared in a
+                    // read-only file is flagged `read_only` and skipped above.
+                    let mut keys = Keys::with_rules(
+                        input,
+                        &table,
+                        slip_digest::ReadOnly::NO_FILE,
+                        &[],
+                        &[],
+                        &[],
+                    );
+                    let mut ids = BTreeSet::new();
+                    let mut insert = |keys: &mut Keys<'_>, e: DeclId| match keys.key_id(e) {
+                        Ok(id) => {
+                            ids.insert(id);
                         }
-                        if let Some(t) = ast.decls.get(e).ty().and_then(|q| unnamed_tag(u, q)) {
-                            insert(&mut keys, t);
+                        Err(NoKey::Indeterminate(c)) => {
+                            panic!("{name}: a declaration's key is indeterminate: {c:?}")
+                        }
+                        Err(_) => {}
+                    };
+                    let ast = u.ast();
+                    for d in written::decl_names(u) {
+                        let e = written::origin(u, d.decl);
+                        if named(u, e, &new_name) {
+                            insert(&mut keys, e);
+                            // The followers that have no name token of their
+                            // own (WP-072): a using-declaration's shadows, and
+                            // an unnamed class or enumeration the declaration
+                            // names.
+                            for s in ast.using_shadows(d.decl) {
+                                insert(&mut keys, s);
+                            }
+                            if let Some(t) = ast.decls.get(e).ty().and_then(|q| unnamed_tag(u, q)) {
+                                insert(&mut keys, t);
+                            }
                         }
                     }
-                }
-                // The followers no written name stands for: the members
-                // of instantiated specialisations (`docs/wp/WP-119.md`
-                // item 4: no longer flagged, so their rules are asked
-                // here, under which their keys must be determinate and
-                // their ids those of the post-image).
-                for d in ast.decls.ids() {
-                    if named(u, d, &new_name) {
-                        let e = keys.entity(d);
-                        insert(&mut keys, e);
+                    // The followers no written name stands for: the members
+                    // of instantiated specialisations (`docs/wp/WP-119.md`
+                    // item 4: no longer flagged, so their rules are asked
+                    // here, under which their keys must be determinate and
+                    // their ids those of the post-image).
+                    for d in ast.decls.ids() {
+                        if named(u, d, &new_name) {
+                            let e = keys.entity(d);
+                            insert(&mut keys, e);
+                        }
                     }
-                }
-                ids
-            })
-            .expect("with_input")
-        })
-        .unwrap_or_else(|| panic!("{}: the post-image has errors", case.name));
+                    ids
+                })
+                .expect("with_input")
+            });
+        let got = got.unwrap_or_else(|| panic!("{}: the post-image has errors", case.name));
         for id in &want {
             assert!(
                 got.contains(id),
@@ -874,16 +884,16 @@ fn requests_the_rename_does_not_run() {
 #[test]
 fn a_rule_maps_the_new_name_to_the_old() {
     let case = read_case(&cases_dir().join("s9_3-declaration"));
-    let Ran::Edits(e) = run_case(&case) else { panic!("diagnosed") };
+    let (_scratch, _tree, Ran::Edits(e)) = run_case(&case) else { panic!("diagnosed") };
     let rule = e.subjects[0].rule.as_ref().expect("a rule");
     assert_eq!(rule.name, Name::Identifier(case.new_name.clone()));
     assert_eq!(rule.to_name, Name::Identifier(case.target.last().unwrap().clone()));
 }
 
-fn edits_of(dir: &str) -> Edits {
+fn edits_of(dir: &str) -> (case_scratch::Scratch, Tree, Edits) {
     let case = read_case(&cases_dir().join(dir));
-    let Ran::Edits(e) = run_case(&case) else { panic!("{dir}: diagnosed") };
-    *e
+    let (scratch, tree, Ran::Edits(e)) = run_case(&case) else { panic!("{dir}: diagnosed") };
+    (scratch, tree, *e)
 }
 
 /// Review of WP-071, A4 (`spec/digest.md` §3.4): a friend declaration that
@@ -901,8 +911,10 @@ fn a_friend_that_does_not_define_gives_one_piece() {
             .expect("a claim in use.h");
         (c.lo, c.hi, c.stance, c.pieces.clone(), c.subjects.clone())
     };
-    let before = edits_of("wp103-friend-not-defining-instantiated-before-use");
-    let after = edits_of("wp103-friend-not-defining-instantiated-after-use");
+    let (_before_scratch, _before_tree, before) =
+        edits_of("wp103-friend-not-defining-instantiated-before-use");
+    let (_after_scratch, _after_tree, after) =
+        edits_of("wp103-friend-not-defining-instantiated-after-use");
     assert_eq!(at(&before), at(&after));
     let seed = before.subjects.iter().find(|s| s.role == Role::Seed).unwrap().id;
     assert!(matches!(&at(&before).3[..], [Piece::Spelled { key, .. }] if *key == seed));
@@ -917,8 +929,10 @@ fn a_friend_that_does_not_define_gives_one_piece() {
 #[test]
 fn a_seed_rule_does_not_depend_on_instantiation() {
     let seed = |e: &Edits| e.subjects.iter().find(|s| s.role == Role::Seed).unwrap().clone();
-    let inst = seed(&edits_of("wp103-friend-defining-instantiated"));
-    let not = seed(&edits_of("wp103-friend-defining-not-instantiated"));
+    let (_inst_scratch, _inst_tree, inst) = edits_of("wp103-friend-defining-instantiated");
+    let inst = seed(&inst);
+    let (_not_scratch, _not_tree, not) = edits_of("wp103-friend-defining-not-instantiated");
+    let not = seed(&not);
     assert_eq!(inst.id, not.id);
     assert!(inst.rule.is_some());
     assert_eq!(inst.rule, not.rule);
@@ -938,7 +952,7 @@ fn f3_explicit_instantiation_after_specialisation_verifies() {
         .into_iter()
         .find(|c| c.name == "s9_3-member-explicit-instantiation-after-specialisation")
         .expect("the F3 directory");
-    let Ran::Edits(e) = run_case(&case) else { panic!("F3 diagnosed") };
+    let (_scratch, _tree, Ran::Edits(e)) = run_case(&case) else { panic!("F3 diagnosed") };
     assert!(e.subjects.iter().all(|s| s.flags == 0), "{:?}", e.subjects);
     let files = post_image(&case, &e);
     let main = &files.iter().find(|(p, _)| p == "main.cpp").unwrap().1;
@@ -975,7 +989,7 @@ fn followers_of_class_template_members_map_with_their_seed() {
         {
             continue;
         }
-        let Ran::Edits(e) = run_case(&case) else { continue };
+        let (_scratch, _tree, Ran::Edits(e)) = run_case(&case) else { continue };
         let followers: Vec<_> = e.subjects.iter().filter(|s| s.role == Role::Follower).collect();
         let only_this_flag = !followers.is_empty()
             && e.subjects.iter().all(|s| s.flags == 0)
@@ -996,7 +1010,7 @@ fn followers_of_class_template_members_map_with_their_seed() {
         let new_name = case.new_name.clone();
         let walk = |table: RuleTable, tag: &str| {
             let name = format!("{}-{tag}", case.name);
-            with_unit(&name, &files, &case.args, |u, _, root| {
+            let (scratch, tree, result) = with_unit(&name, &files, &case.args, |u, _, root| {
                 let prefix = format!("{root}/");
                 let subject = |p: &[u8]| p.strip_prefix(prefix.as_bytes()).unwrap_or(p).to_vec();
                 slip_digest::map::with_input(u, &subject, |input| {
@@ -1035,8 +1049,10 @@ fn followers_of_class_template_members_map_with_their_seed() {
                     (ids, causes)
                 })
                 .expect("with_input")
-            })
-            .unwrap_or_else(|| panic!("{}: the post-image has errors", case.name))
+            });
+            let result =
+                result.unwrap_or_else(|| panic!("{}: the post-image has errors", case.name));
+            (scratch, tree, result)
         };
         // Where the seed is itself an instantiated member (a friend the
         // class template defines, redeclared at namespace scope: F4), the
@@ -1044,7 +1060,7 @@ fn followers_of_class_template_members_map_with_their_seed() {
         // on its pattern: indeterminate, as it should be, only for that
         // cause and only on such a friend; the pattern's rule (a
         // follower's) beside it, below, makes it the key following gives.
-        let (ids, causes) = walk(rules(false), "seeds");
+        let (_post_scratch, _post_tree, (ids, causes)) = walk(rules(false), "seeds");
         if causes.is_empty() {
             for s in &e.subjects {
                 assert!(ids.contains(&s.id), "{}: no declaration has {}", case.name, short(&s.id));
@@ -1059,7 +1075,7 @@ fn followers_of_class_template_members_map_with_their_seed() {
                 case.name
             );
         }
-        let (ids, causes) = walk(rules(true), "all");
+        let (_post_scratch, _post_tree, (ids, causes)) = walk(rules(true), "all");
         assert!(
             causes.is_empty(),
             "{}: indeterminate under every subject's rule: {causes:?}",
@@ -1083,8 +1099,8 @@ fn followers_of_class_template_members_map_with_their_seed() {
 /// instantiates the class; the followers come only where it does.
 #[test]
 fn a_class_template_member_seed_does_not_depend_on_instantiation() {
-    let inst = edits_of("s9_2-class-template-member-function");
-    let not = edits_of("s9_2-class-template-member-not-instantiated");
+    let (_inst_scratch, _inst_tree, inst) = edits_of("s9_2-class-template-member-function");
+    let (_not_scratch, _not_tree, not) = edits_of("s9_2-class-template-member-not-instantiated");
     let seed = |e: &Edits| e.subjects.iter().find(|s| s.role == Role::Seed).unwrap().clone();
     let (a, b) = (seed(&inst), seed(&not));
     assert_eq!((a.id, &a.rule, a.flags), (b.id, &b.rule, b.flags));
@@ -1106,23 +1122,22 @@ fn map_shards(
     mains: &[&str],
     std: &str,
     t: &dyn Fn(&str) -> Transform,
-) -> (Transform, Vec<slip_model::Shard>) {
-    {
-        let scratch = case_scratch::Scratch::from_root(common::work_root, name).unwrap();
-        map_shards_in(&scratch, name, files, mains, std, t)
-    }
+) -> (case_scratch::Scratch, Tree, Transform, Vec<slip_model::Shard>) {
+    let scratch = case_scratch::Scratch::from_root(common::work_root, name).unwrap();
+    let (tree, transform, shards) = map_shards_in(&scratch, name, files, mains, std, t);
+    (scratch, tree, transform, shards)
 }
 
 /// `map_shards` with the tree under `base`: the folding root for a test
 /// about spelling on a volume that folds (`common::folding_root`).
 fn map_shards_in(
-    base: &Path,
+    base: &case_scratch::Scratch,
     name: &str,
     files: &[(&str, &[u8])],
     mains: &[&str],
     std: &str,
     t: &dyn Fn(&str) -> Transform,
-) -> (Transform, Vec<slip_model::Shard>) {
+) -> (Tree, Transform, Vec<slip_model::Shard>) {
     let tree = Tree::new(base, name, files).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
     let t = t(&root);
@@ -1146,7 +1161,7 @@ fn map_shards_in(
         shard.edits = Some(r.expect("parsed"));
         shards.push(shard);
     }
-    (t, shards)
+    (tree, t, shards)
 }
 
 /// The shards in plan order (`slip_reduce::Shards`).
@@ -1165,22 +1180,32 @@ impl slip_reduce::Shards for Plan {
 }
 
 /// Reduces the shards of `t`.
-fn reduced(name: &str, t: &Transform, shards: Vec<slip_model::Shard>) -> slip_reduce::Reduced {
+fn reduced(
+    name: &str,
+    t: &Transform,
+    shards: Vec<slip_model::Shard>,
+) -> (case_scratch::Scratch, slip_reduce::Reduced) {
     let id = slip_model::formats::content_id(&t.to_bytes()).unwrap();
     let scratch =
         case_scratch::Scratch::from_root(common::work_root, &format!("{name}-scratch")).unwrap();
-    std::fs::create_dir_all(&scratch).unwrap();
     let options = slip_reduce::Options::new(scratch.to_path_buf());
     let r = slip_reduce::reduce(t, id, Digest([0x50; 32]), 1, &Plan(shards), &options)
         .unwrap_or_else(|e| panic!("{name}: {e}"));
-    let _ = std::fs::remove_dir_all(&scratch);
-    r
+    (scratch, r)
 }
 
 /// Two observers that share only the base class: one sees the seed
 /// `D1::f` overriding `B::f`, the other `D2::f` overriding `B::f` and an
 /// unrelated `X::f`. The request names `n::D1::f`.
-fn family_over_two_observers(name: &str) -> (Vec<slip_model::Shard>, slip_reduce::Reduced) {
+fn family_over_two_observers(
+    name: &str,
+) -> (
+    case_scratch::Scratch,
+    Tree,
+    case_scratch::Scratch,
+    Vec<slip_model::Shard>,
+    slip_reduce::Reduced,
+) {
     let files: [(&str, &[u8]); 3] = [
         ("base.h", b"namespace n { struct B { virtual void f(); }; }\n"),
         ("a.cpp", b"#include \"base.h\"\nnamespace n { struct D1 : B { void f() override; }; }\nvoid ha(n::D1& d) { d.f(); }\n"),
@@ -1199,9 +1224,10 @@ fn family_over_two_observers(name: &str) -> (Vec<slip_model::Shard>, slip_reduce
         };
         transform(&c, root)
     };
-    let (t, shards) = map_shards(name, &files, &["a.cpp", "b.cpp"], "c++20", &case);
-    let r = reduced(name, &t, shards.clone());
-    (shards, r)
+    let (map_scratch, tree, t, shards) =
+        map_shards(name, &files, &["a.cpp", "b.cpp"], "c++20", &case);
+    let (reduce_scratch, r) = reduced(name, &t, shards.clone());
+    (map_scratch, tree, reduce_scratch, shards, r)
 }
 
 /// The subject of `shard` displayed as `display`.
@@ -1215,7 +1241,8 @@ fn subject_named(shard: &slip_model::Shard, display: &str) -> slip_model::edits:
 /// link. Every declaration of the three is edited.
 #[test]
 fn a_family_split_over_two_observers_is_selected_whole() {
-    let (shards, r) = family_over_two_observers("family-two-observers-whole");
+    let (_map_scratch, _tree, _reduce_scratch, shards, r) =
+        family_over_two_observers("family-two-observers-whole");
     let (a, b) = (&shards[0], &shards[1]);
     let d1 = subject_named(a, "n::D1::f()");
     let base = subject_named(a, "n::B::f()");
@@ -1245,7 +1272,8 @@ fn a_family_split_over_two_observers_is_selected_whole() {
 /// `keep`s of the edit set and nothing of it is edited or ruled.
 #[test]
 fn an_unrelated_family_is_not_selected_and_kept() {
-    let (shards, r) = family_over_two_observers("family-two-observers-unrelated");
+    let (_map_scratch, _tree, _reduce_scratch, shards, r) =
+        family_over_two_observers("family-two-observers-unrelated");
     let b = &shards[1];
     let x = subject_named(b, "n::X::f()");
     assert_eq!(x.role, Role::Candidate);
@@ -1280,6 +1308,8 @@ fn an_unrelated_family_is_not_selected_and_kept() {
 /// What one end-to-end run gave.
 #[derive(Debug)]
 struct EndToEnd {
+    _trees: Vec<(Tree, case_scratch::Scratch)>,
+    _reduce_scratch: case_scratch::Scratch,
     /// Reduce's refusals of subjects (`cause display`) and of sites
     /// (`cause`), sorted.
     refusals: Vec<String>,
@@ -1378,8 +1408,8 @@ fn end_to_end_kind(
         };
         transform(&c, root)
     };
-    let (t, shards) = map_shards(name, files, mains, std, &request);
-    let r = reduced(name, &t, shards);
+    let (map_scratch, tree, t, shards) = map_shards(name, files, mains, std, &request);
+    let (reduce_scratch, r) = reduced(name, &t, shards);
     let set = &r.edits;
     let display = |id: &Digest| {
         set.subjects.iter().find(|s| s.id == *id).map_or_else(|| short(id), |s| s.display.clone())
@@ -1434,6 +1464,8 @@ fn end_to_end_kind(
     let exempt: BTreeSet<Digest> =
         set.changed.iter().filter(|c| c.in_force).map(|c| c.key).collect();
     let mut out = EndToEnd {
+        _trees: vec![(tree, map_scratch)],
+        _reduce_scratch: reduce_scratch,
         refusals,
         differences: Vec::new(),
         edits,
@@ -1455,8 +1487,11 @@ fn end_to_end_kind(
         files.iter().map(|(p, b)| ((*p).to_owned(), b.to_vec())).collect();
     let mut differences = Vec::new();
     for main in mains {
-        let (a, _) = digest_units(&format!("{name}-pre"), &pre, main, std, &none);
-        let (b, uses) = digest_units(&format!("{name}-post"), &post, main, std, &table);
+        let (pre_scratch, pre_tree, (a, _)) =
+            digest_units(&format!("{name}-pre"), &pre, main, std, &none);
+        let (post_scratch, post_tree, (b, uses)) =
+            digest_units(&format!("{name}-post"), &post, main, std, &table);
+        out._trees.extend([(pre_tree, pre_scratch), (post_tree, post_scratch)]);
         for u in uses.iter().filter(|u| u.direct != 0) {
             let rule = &table.rules()[usize::try_from(u.rule).unwrap()];
             if rule.kind != slip_model::keys::KeyKind::Namespace {
@@ -1498,7 +1533,7 @@ fn digest_units(
     main: &str,
     std: &str,
     rules: &RuleTable,
-) -> (Units, Vec<slip_model::agreement::Use>) {
+) -> (case_scratch::Scratch, Tree, (Units, Vec<slip_model::agreement::Use>)) {
     let refs: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(&tree_parent, name, &refs).unwrap();
@@ -1539,7 +1574,7 @@ fn digest_units(
             .expect("with_input")
         })
         .unwrap();
-    r.expect("parsed")
+    (tree_parent, tree, r.expect("parsed"))
 }
 
 /// The post-image: every accepted edit of `set` spliced into its file.
@@ -3847,7 +3882,10 @@ fn volume_folds(test: &str) -> bool {
 /// `n::f` renamed to `h` under a request owning the tree with `dep/`
 /// read-only; `f` is declared in `dep/x.h`, which `a.cpp` includes as
 /// `include`.
-fn rename_of_a_dependency(name: &str, include: &str) -> (String, slip_reduce::Reduced) {
+fn rename_of_a_dependency(
+    name: &str,
+    include: &str,
+) -> (case_scratch::Scratch, Tree, case_scratch::Scratch, String, slip_reduce::Reduced) {
     let main = format!("#include \"{include}\"\nvoid g() {{ n::f(); }}\n");
     let files: [(&str, &[u8]); 2] =
         [("dep/x.h", b"namespace n { void f(); }\n"), ("a.cpp", main.as_bytes())];
@@ -3872,9 +3910,9 @@ fn rename_of_a_dependency(name: &str, include: &str) -> (String, slip_reduce::Re
         }
     };
     let scratch = case_scratch::Scratch::from_root(common::folding_root, name).unwrap();
-    let (t, shards) = map_shards_in(&scratch, name, &files, &["a.cpp"], "c++20", &t);
-    let r = reduced(name, &t, shards);
-    (root.into_inner(), r)
+    let (tree, t, shards) = map_shards_in(&scratch, name, &files, &["a.cpp"], "c++20", &t);
+    let (reduce_scratch, r) = reduced(name, &t, shards);
+    (scratch, tree, reduce_scratch, root.into_inner(), r)
 }
 
 /// The edit set's files under `<root>/dep`, in any case (on this volume,
@@ -3896,7 +3934,8 @@ fn s2_1_rename_of_a_dependency_by_its_spelling() {
     if !volume_folds("s2_1_rename_of_a_dependency_by_its_spelling") {
         return;
     }
-    let (root, r) = rename_of_a_dependency("one-spelling-dep", "dep/x.h");
+    let (_map_scratch, _tree, _reduce_scratch, root, r) =
+        rename_of_a_dependency("one-spelling-dep", "dep/x.h");
     assert_eq!(read_only_edited(&root, &r), Vec::<String>::new(), "{:?}", r.edits.refusals);
 }
 
@@ -3909,7 +3948,8 @@ fn s2_1_rename_of_a_dependency_through_another_case() {
     if !volume_folds("s2_1_rename_of_a_dependency_through_another_case") {
         return;
     }
-    let (root, r) = rename_of_a_dependency("one-spelling-dep-case", "Dep/x.h");
+    let (_map_scratch, _tree, _reduce_scratch, root, r) =
+        rename_of_a_dependency("one-spelling-dep-case", "Dep/x.h");
     assert_eq!(read_only_edited(&root, &r), Vec::<String>::new(), "{:?}", r.edits.state);
 }
 
@@ -3947,8 +3987,9 @@ fn s5_1_one_header_under_two_spellings_is_one_file_of_the_edit_set() {
     };
     let name = "one-spelling-two";
     let scratch = case_scratch::Scratch::from_root(common::folding_root, name).unwrap();
-    let (t, shards) = map_shards_in(&scratch, name, &files, &["a.cpp", "b.cpp"], "c++20", &t);
-    let r = reduced(name, &t, shards);
+    let (_tree, t, shards) =
+        map_shards_in(&scratch, name, &files, &["a.cpp", "b.cpp"], "c++20", &t);
+    let (_reduce_scratch, r) = reduced(name, &t, shards);
     let files: Vec<String> =
         r.edits.files.iter().map(|f| String::from_utf8_lossy(&f.path).into_owned()).collect();
     let headers: Vec<&String> =
@@ -4329,8 +4370,9 @@ fn check_elaborated_friend_in_class_template_row(row: &FriendInTemplateRow<'_>) 
         };
         transform(&c, root)
     };
-    let (t, shards) = map_shards(row.name, &files, &["main.cpp"], "c++20", &req);
-    let red = reduced(row.name, &t, shards);
+    let (_map_scratch, _tree, t, shards) =
+        map_shards(row.name, &files, &["main.cpp"], "c++20", &req);
+    let (_reduce_scratch, red) = reduced(row.name, &t, shards);
     assert_eq!(
         red.edits.state,
         slip_model::editset::SetState::Accepted,
@@ -4507,8 +4549,9 @@ fn check_elaborated_friend_spelling_holds() {
         };
         transform(&c, root)
     };
-    let (t, shards) = map_shards("wp149-elab-spell", &files, &["main.cpp"], "c++20", &req);
-    let red = reduced("wp149-elab-spell", &t, shards);
+    let (_map_scratch, _tree, t, shards) =
+        map_shards("wp149-elab-spell", &files, &["main.cpp"], "c++20", &req);
+    let (_reduce_scratch, red) = reduced("wp149-elab-spell", &t, shards);
     let set = &red.edits;
     assert_eq!(set.state, slip_model::editset::SetState::Accepted);
     let spelled: Vec<_> = set
@@ -4876,8 +4919,9 @@ fn wp149_unserved_roles_refused_naming_role_and_place() {
             };
             transform(&c, root)
         };
-        let (t, shards) = map_shards(&name, &files, &["main.cpp"], "c++20", &request);
-        let reduced = reduced(&name, &t, shards);
+        let (_map_scratch, _tree, t, shards) =
+            map_shards(&name, &files, &["main.cpp"], "c++20", &request);
+        let (_reduce_scratch, reduced) = reduced(&name, &t, shards);
         let set = &reduced.edits;
         assert_eq!(set.state, slip_model::editset::SetState::Refused, "{}", case.tag);
         let site_refusal = set.refusals.iter().find(|r| {

@@ -76,16 +76,23 @@ impl Out {
 
 impl Fixture {
     fn new(name: &str) -> Fixture {
-        Fixture::new_in(common::work_root, name)
+        Self::new_in(Self::scratch(name))
     }
 
-    /// A fixture under `base`: the work root, or the folding root for a
-    /// test about spelling on a volume that folds (`common::folding_root`).
-    fn new_in(base: impl FnOnce() -> PathBuf, name: &str) -> Fixture {
-        let root = case_scratch::Scratch::from_root(base, &format!("wp053-{name}"))
-            .unwrap()
-            .canonicalized()
-            .unwrap();
+    fn scratch(name: &str) -> case_scratch::Scratch {
+        case_scratch::Scratch::from_root(common::work_root, &format!("wp053-{name}")).unwrap()
+    }
+
+    fn folding_scratch(name: &str) -> case_scratch::Scratch {
+        case_scratch::Scratch::from_root(common::folding_root, &format!("wp053-{name}")).unwrap()
+    }
+
+    fn new_folding(name: &str) -> Self {
+        Self::new_in(Self::folding_scratch(name))
+    }
+
+    fn new_in(scratch: case_scratch::Scratch) -> Fixture {
+        let root = scratch.canonicalized().unwrap();
         std::fs::create_dir_all(root.join("s")).unwrap();
         std::fs::create_dir_all(root.join("post")).unwrap();
         Fixture { root }
@@ -318,12 +325,12 @@ const U1: &str = "#include \"a.h\"\nint f1() { return h(2) + old::e2; }\n";
 
 /// Two observers over a shared header, the same in both trees.
 fn two_units(name: &str) -> Fixture {
-    two_units_in(common::work_root, name)
+    two_units_in(Fixture::scratch(name))
 }
 
-/// [`two_units`] under `base`.
-fn two_units_in(base: impl FnOnce() -> PathBuf, name: &str) -> Fixture {
-    let f = Fixture::new_in(base, name);
+/// [`two_units`] using the supplied scratch.
+fn two_units_in(scratch: case_scratch::Scratch) -> Fixture {
+    let f = Fixture::new_in(scratch);
     f.both("a.h", HEADER);
     f.both("u0.cpp", U0);
     f.both("u1.cpp", U1);
@@ -2437,7 +2444,7 @@ fn golden(name: &str, actual: &str) {
 /// (status 0): a read-only file's entity mapped by rule.
 #[test]
 fn s2_1_readonly_in_another_case_is_read_only() {
-    let f = Fixture::new_in(common::folding_root, "declare-readonly-case");
+    let f = Fixture::new_folding("declare-readonly-case");
     f.both("a.h", "#pragma once\nstruct S { int v; };\n");
     f.both("u0.cpp", "#include \"a.h\"\nint f0() { return S{1}.v; }\n");
     f.db(&["u0.cpp"]);
@@ -2461,7 +2468,7 @@ fn s2_1_readonly_in_another_case_is_read_only() {
 /// found no defect here; item 2's normalisation must keep it passing.
 #[test]
 fn s5_1_roots_in_another_case() {
-    let f = two_units_in(common::folding_root, "roots-case");
+    let f = two_units_in(Fixture::folding_scratch("roots-case"));
     if common::folding_volume("s5_1_roots_in_another_case").is_none() {
         return;
     }
@@ -2486,7 +2493,7 @@ fn s11_5_work_root() {
 /// `real_dir` through `slip_spelling::real_path`). On the folding root.
 #[test]
 fn s5_1_report_names_the_roots_as_on_disk() {
-    let f = two_units_in(common::folding_root, "roots-case-report");
+    let f = two_units_in(Fixture::folding_scratch("roots-case-report"));
     if common::folding_volume("s5_1_report_names_the_roots_as_on_disk").is_none() {
         return;
     }
@@ -2508,7 +2515,7 @@ fn s5_1_report_names_the_roots_as_on_disk() {
 /// folding root.
 #[test]
 fn s5_1_a_job_whose_roots_are_in_another_case_is_refused() {
-    let f = two_units_in(common::folding_root, "job-roots-case");
+    let f = two_units_in(Fixture::folding_scratch("job-roots-case"));
     if common::folding_volume("s5_1_a_job_whose_roots_are_in_another_case_is_refused").is_none() {
         return;
     }
@@ -2536,7 +2543,7 @@ fn s5_1_a_job_whose_roots_are_in_another_case_is_refused() {
 #[test]
 fn s2_1_declared_files_spelled_on_disk() {
     use slip_model::keys::{KeyKind, Name, Parent, Rule};
-    let f = two_units_in(common::folding_root, "declared-files-spelling");
+    let f = two_units_in(Fixture::folding_scratch("declared-files-spelling"));
     f.both("dep/x.h", "int x;\n");
     f.both("caf\u{e9}/y.h", "int y;\n");
     let plan = f.parse();

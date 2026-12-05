@@ -144,6 +144,8 @@ fn extract_with_oracle(
 }
 
 struct Case {
+    _tree: Tree,
+    _scratch: case_scratch::Scratch,
     fold: Result<FoldOutput, String>,
     oracles: Vec<(String, wp222_oracle::Oracle)>,
 }
@@ -185,7 +187,7 @@ fn run(
     let mut opts = FoldOptions::new(rule, own, Wraps::Unwired, Derived::Unwired);
     opts.policy = Policy::parse(policy).unwrap();
     let fold = fold(&VecShards(items), &store.0, &fm, &mut opts).map_err(|e| e.to_string());
-    Case { fold, oracles }
+    Case { _tree: tree, _scratch: tree_parent, fold, oracles }
 }
 
 fn check_oracle(name: &str, c: &Case) {

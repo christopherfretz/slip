@@ -213,8 +213,16 @@ fn burn_cpu(ticks: u64) {
     }
 }
 
+#[derive(Debug)]
+struct CaseEvidence {
+    _tree: Tree,
+    _tree_parent: case_scratch::Scratch,
+    _reduction: Option<case_scratch::Scratch>,
+}
+
 #[derive(Clone, Debug)]
 pub struct CaseResult {
+    _evidence: Option<std::sync::Arc<CaseEvidence>>,
     pub case: String,
     pub passed: bool,
     pub expected_state: String,
@@ -321,6 +329,7 @@ fn run_case_with(case_dir: &Path, stay_everything: bool, burn: u64) -> Result<Ca
         Err(e) => {
             // Policy parse error (e.g. `state: input` cases like `migrate-policy-unknown-entry`).
             return Ok(CaseResult {
+                _evidence: None,
                 case: case_name,
                 passed: cfg.state == "input",
                 expected_state: cfg.state,
@@ -682,6 +691,11 @@ fn run_pipeline(
                 let coord_dt = coord_cpu0.zip(thread_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
                 let total_cpu = coord_dt.zip(worker_cpu_ticks).map(|(a, b)| a.saturating_add(b));
                 return Ok(CaseResult {
+                    _evidence: Some(std::sync::Arc::new(CaseEvidence {
+                        _tree: tree,
+                        _tree_parent: tree_parent,
+                        _reduction: None,
+                    })),
                     case: case_name.to_owned(),
                     passed: cfg.state == "input",
                     expected_state: cfg.state.clone(),
@@ -770,6 +784,11 @@ fn run_pipeline(
             let coord_dt = coord_cpu0.zip(thread_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
             let total_cpu = coord_dt.zip(worker_cpu_ticks).map(|(a, b)| a.saturating_add(b));
             return Ok(CaseResult {
+                _evidence: Some(std::sync::Arc::new(CaseEvidence {
+                    _tree: tree,
+                    _tree_parent: tree_parent,
+                    _reduction: None,
+                })),
                 case: case_name.to_owned(),
                 passed: cfg.state == "input" && is_input,
                 expected_state: cfg.state.clone(),
@@ -948,7 +967,6 @@ fn run_pipeline(
         &ReduceOptions::new(scratch.to_path_buf()),
     )
     .map_err(|e| format!("reduce: {e}"))?;
-    drop(scratch);
     let edit_set = reduced.edits;
     let edit_set_bytes = edit_set.to_bytes();
     let edit_set_id = slip_model::formats::content_id(&edit_set_bytes)
@@ -1014,6 +1032,11 @@ fn run_pipeline(
     let coord_dt = coord_cpu0.zip(thread_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
     let total_cpu = coord_dt.zip(worker_cpu_ticks).map(|(a, b)| a.saturating_add(b));
     Ok(CaseResult {
+        _evidence: Some(std::sync::Arc::new(CaseEvidence {
+            _tree: tree,
+            _tree_parent: tree_parent,
+            _reduction: Some(scratch),
+        })),
         case: case_name.to_owned(),
         passed,
         expected_state: cfg.state.clone(),
@@ -1458,7 +1481,7 @@ pub struct EngineImage {
 
 /// Runs round 1 of a migration on `observers` under a converged `basis` (its parts
 /// `parts`), then reduce and apply, over `files` (absolute path to bytes). `tag`
-/// identifies the reduction plan.
+/// identifies the reduction plan; the caller owns the reduction scratch.
 ///
 /// # Errors
 ///
@@ -1477,6 +1500,7 @@ pub fn engine_image(
     parts: &BTreeMap<Digest, Vec<u8>>,
     files: &BTreeMap<Vec<u8>, Vec<u8>>,
     root: &str,
+    scratch: &case_scratch::Scratch,
 ) -> Result<EngineImage, String> {
     let request = Transform {
         kind: TransformKind::Script,
@@ -1540,8 +1564,6 @@ pub fn engine_image(
         shard.counters = plan.counters;
         shards.push((obs.id, shard.to_bytes(), String::new()));
     }
-    let scratch = case_scratch::Scratch::from_root(work_root, "engine-reduce")
-        .map_err(|e| format!("mkdir scratch: {e}"))?;
     let table = MemShards { items: shards };
     let reduced = reduce(
         &request,
@@ -1551,7 +1573,6 @@ pub fn engine_image(
         &table,
         &ReduceOptions::new(scratch.to_path_buf()),
     );
-    drop(scratch);
     let edit_set = reduced.map_err(|e| format!("reduce: {e}"))?.edits;
     let mut refusals = Vec::new();
     for r in &edit_set.refusals {

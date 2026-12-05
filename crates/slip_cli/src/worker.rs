@@ -1127,7 +1127,7 @@ mod tests {
         name: &str,
         files: &[(&str, &str)],
         argv: &[&str],
-    ) -> Result<slip_model::Shard, String> {
+    ) -> (super::case_scratch::Scratch, Result<slip_model::Shard, String>) {
         let dir =
             super::case_scratch::Scratch::in_test_root_or_temp(&format!("slip-cli-map-{name}"))
                 .unwrap()
@@ -1149,8 +1149,7 @@ mod tests {
             origins: vec![Origin { configuration: 0, entry: 0 }],
         };
         let shard = map_observer(&observer, 2, true);
-        let _ = std::fs::remove_dir_all(&dir);
-        shard
+        (dir, shard)
     }
 
     fn names(shard: &slip_model::Shard) -> Vec<&str> {
@@ -1161,8 +1160,9 @@ mod tests {
     // parse task's counters with the walk's, sorted by name.
     #[test]
     fn s8_5_ok_shard_has_digests_and_counters() {
-        let shard =
-            map_in("ok", &[("a.cpp", "int f() { return 1; }\n")], &["c++", "a.cpp"]).unwrap();
+        let (_scratch, shard) =
+            map_in("ok", &[("a.cpp", "int f() { return 1; }\n")], &["c++", "a.cpp"]);
+        let shard = shard.unwrap();
         shard.validate().unwrap();
         assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
         assert_eq!(shard.round, 2);
@@ -1179,8 +1179,9 @@ mod tests {
     // parse task's (`diagnosed`, no `digests`, no digest counter).
     #[test]
     fn s8_5_walk_skipped_on_a_unit_with_errors() {
-        let shard =
-            map_in("diag", &[("a.cpp", "int f() { return nope; }\n")], &["c++", "a.cpp"]).unwrap();
+        let (_scratch, shard) =
+            map_in("diag", &[("a.cpp", "int f() { return nope; }\n")], &["c++", "a.cpp"]);
+        let shard = shard.unwrap();
         assert_eq!(shard.outcome.status, Status::Diagnosed, "{:?}", shard.outcome);
         assert!(shard.digests.is_none());
         assert_eq!(names(&shard), ["inputs.bytes", "inputs.files", "pp.tokens"]);
@@ -1191,12 +1192,12 @@ mod tests {
     // task's, `diagnosed` (review F2).
     #[test]
     fn s8_5_unit_with_errors_and_too_little_stack_is_diagnosed() {
-        let shard = map_in(
+        let (_scratch, shard) = map_in(
             "diag-stack",
             &[("a.cpp", "int f() { return nope; }\n")],
             &["c++", "-fkiln-stack-size=8M", "a.cpp"],
-        )
-        .unwrap();
+        );
+        let shard = shard.unwrap();
         assert_eq!(shard.outcome.status, Status::Diagnosed, "{:?}", shard.outcome);
         assert!(shard.digests.is_none());
     }
@@ -1204,9 +1205,9 @@ mod tests {
     // §8.5 "The stack": a walk that reports an error fails the job.
     #[test]
     fn s8_5_too_little_stack_fails_the_job() {
-        let e =
-            map_in("stack", &[("a.cpp", "int x;\n")], &["c++", "-fkiln-stack-size=8M", "a.cpp"])
-                .unwrap_err();
+        let (_scratch, shard) =
+            map_in("stack", &[("a.cpp", "int x;\n")], &["c++", "-fkiln-stack-size=8M", "a.cpp"]);
+        let e = shard.unwrap_err();
         assert!(e.starts_with("the front end's thread has "), "{e}");
     }
 

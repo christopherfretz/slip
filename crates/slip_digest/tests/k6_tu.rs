@@ -46,7 +46,12 @@ int use() { return p3.first + std::get<0>(t2) + v[0].second + o->first; }
 /// Digests `PLAIN` (with `extra` appended) under `std` and `stdlib`, and
 /// returns (the number of units, the number with any cause, the number
 /// with a cause that names K6).
-fn run(name: &str, std: &str, libcxx: bool, extra: &str) -> (usize, usize, usize) {
+fn run(
+    name: &str,
+    std: &str,
+    libcxx: bool,
+    extra: &str,
+) -> (case_scratch::Scratch, (usize, usize, usize)) {
     let dir = case_scratch::Scratch::from_root(common::work_root, &format!("k6-tu-{name}"))
         .unwrap()
         .canonicalized()
@@ -113,8 +118,7 @@ fn run(name: &str, std: &str, libcxx: bool, extra: &str) -> (usize, usize, usize
         v.dedup();
         v.len()
     };
-    let _ = std::fs::remove_dir_all(&dir);
-    (units, keys(false), keys(true))
+    (dir, (units, keys(false), keys(true)))
 }
 
 #[test]
@@ -125,10 +129,10 @@ fn wp218_k6_tu_standard_headers_not_refused() {
     );
     for (std, lib) in [("c++17", false), ("c++20", false), ("c++17", true), ("c++20", true)] {
         let tag = format!("{std}-{}", if lib { "libcxx" } else { "libstdcxx" });
-        let (units, plain_any, k6) = run(&format!("{tag}-plain"), std, lib, "");
+        let (_plain_scratch, (units, plain_any, k6)) = run(&format!("{tag}-plain"), std, lib, "");
         assert!(units > 1000, "{tag}: the standard headers were digested: {units}");
         assert_eq!(k6, 0, "{tag}: no K6 cause");
-        let (units, any, k6) = run(&format!("{tag}-site"), std, lib, SITE);
+        let (_site_scratch, (units, any, k6)) = run(&format!("{tag}-site"), std, lib, SITE);
         assert_eq!(k6, 0, "{tag}: a copy-initialization CTAD site names no K6 cause");
         assert!(any < units, "{tag}: the site does not refuse the TU whole: {any} of {units}");
         eprintln!(

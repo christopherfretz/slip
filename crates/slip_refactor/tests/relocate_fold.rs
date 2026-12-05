@@ -135,8 +135,10 @@ fn extract_observer_as(
     (shard, facts.expect("unit produced"))
 }
 
+type Extracted = (case_scratch::Scratch, Tree, Result<ObserverFacts, String>);
+
 /// The tree of `files` with every file owned, and the extract of its observer `main`.
-fn try_extract(name: &str, files: &[(&str, &str)], main: &str) -> Result<ObserverFacts, String> {
+fn try_extract(name: &str, files: &[(&str, &str)], main: &str) -> Extracted {
     try_extract_as(name, files, main, false)
 }
 
@@ -146,7 +148,7 @@ fn try_extract_as(
     files: &[(&str, &str)],
     main: &str,
     main_as_stdin: bool,
-) -> Result<ObserverFacts, String> {
+) -> Extracted {
     let bytes: Vec<(&str, &[u8])> = files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(&tree_parent, name, &bytes).expect("create tree");
@@ -154,7 +156,8 @@ fn try_extract_as(
     let ownership =
         Ownership { owned: vec![root.into_bytes()], readonly: Vec::new(), rebuilt: Vec::new() };
     let obs = tree.observer(main, "c++20", &[]);
-    extract_observer_as(&obs, &rule(), &ownership, main_as_stdin).1
+    let facts = extract_observer_as(&obs, &rule(), &ownership, main_as_stdin).1;
+    (tree_parent, tree, facts)
 }
 
 impl Fixture {
@@ -1126,8 +1129,9 @@ const M_DTOR_DECLARED: &str = "namespace legacy { struct M { M() {} ~M(); }; }\n
 #[test]
 fn fold_wp217_used_unplaced_attributed() {
     let u = "#include \"h.h\"\nvoid f() { legacy::M *p = new legacy::M[2]; (void)p; }\n";
-    let f = try_extract("wp217_unplaced", &[("h.h", M_DTOR_DECLARED), ("u.cpp", u)], "u.cpp")
-        .expect("the extract does not refuse");
+    let (_f_scratch, _f_tree, f) =
+        try_extract("wp217_unplaced", &[("h.h", M_DTOR_DECLARED), ("u.cpp", u)], "u.cpp");
+    let f = f.expect("the extract does not refuse");
     assert_eq!(f.used_attributed, 1);
     assert_eq!(f.used_unconfirmed, 0);
     assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 1, false)], "recorded in the main file");
@@ -1143,8 +1147,9 @@ fn fold_wp217_used_unplaced_attributed() {
         &[("u.cpp", &[]), ("m.cpp", &[])]
     ));
     let placed = "#include \"h.h\"\nvoid f() { legacy::M *p = new legacy::M[2]; delete[] p; }\n";
-    let f = try_extract("wp217_placed", &[("h.h", M_DTOR_DECLARED), ("u.cpp", placed)], "u.cpp")
-        .expect("extract");
+    let (_f_scratch, _f_tree, f) =
+        try_extract("wp217_placed", &[("h.h", M_DTOR_DECLARED), ("u.cpp", placed)], "u.cpp");
+    let f = f.expect("extract");
     assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0));
     assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 1, false)]);
 }
@@ -1183,7 +1188,8 @@ fn fold_wp217_mf1_out_of_line_holder_dtor_shapes() {
         let h = format!("{M_DTOR_DECLARED}{holder}");
         let u = format!("#include \"h.h\"\n{def}");
         let files = [("h.h", h.as_str()), ("u.cpp", u.as_str())];
-        let f = try_extract(&format!("wp217_mf1_{tag}"), &files, "u.cpp").expect(tag);
+        let (_f_scratch, _f_tree, f) = try_extract(&format!("wp217_mf1_{tag}"), &files, "u.cpp");
+        let f = f.expect(tag);
         assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0), "{tag}");
         assert_eq!(used_rows(&f), [("h.h".to_owned(), 1, false)], "{tag}");
         assert!(m_stays(&format!("wp217_mf1_{tag}_fold"), &files, &[("u.cpp", &[])]), "{tag}");
@@ -1202,17 +1208,19 @@ fn fold_wp217_incomplete_record_not_attributed() {
         ("missing_include", "#include \"missing.h\"\n"),
     ] {
         let u = format!("{use_}{tail}");
-        let f = try_extract(
+        let (_f_scratch, _f_tree, f) = try_extract(
             &format!("wp217_x6_{tag}"),
             &[("h.h", M_DTOR_DECLARED), ("u.cpp", &u)],
             "u.cpp",
-        )
-        .unwrap_or_else(|e| panic!("{tag}: an incomplete use record does not refuse: {e}"));
+        );
+        let f =
+            f.unwrap_or_else(|e| panic!("{tag}: an incomplete use record does not refuse: {e}"));
         assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0), "{tag}");
         assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 0, true)], "{tag}");
     }
-    let f = try_extract("wp217_x6_control", &[("h.h", M_DTOR_DECLARED), ("u.cpp", use_)], "u.cpp")
-        .expect("extract");
+    let (_f_scratch, _f_tree, f) =
+        try_extract("wp217_x6_control", &[("h.h", M_DTOR_DECLARED), ("u.cpp", use_)], "u.cpp");
+    let f = f.expect("extract");
     assert_eq!(f.used_attributed, 1);
 }
 
@@ -1400,8 +1408,9 @@ fn fold_wp217_fr1_implicit_use_variants() {
     ];
     for (tag, h, body, want, attributed) in cases {
         let u = format!("#include \"h.h\"\n{body}");
-        let f = try_extract(&format!("wp217v_{tag}"), &[("h.h", &h), ("u.cpp", &u)], "u.cpp")
-            .unwrap_or_else(|e| panic!("{tag}: {e}"));
+        let (_f_scratch, _f_tree, f) =
+            try_extract(&format!("wp217v_{tag}"), &[("h.h", &h), ("u.cpp", &u)], "u.cpp");
+        let f = f.unwrap_or_else(|e| panic!("{tag}: {e}"));
         let want: Vec<(String, usize, bool)> =
             want.iter().map(|&(n, k)| (n.to_owned(), k, false)).collect();
         assert_eq!(used_rows(&f), want, "{tag}");
@@ -1425,12 +1434,12 @@ fn fold_wp217_fr1_holder_dtor_in_another_header() {
         ),
         ("unused", "#include \"h.h\"\ninline H::~H() {}\n", "#include \"d.h\"\n"),
     ] {
-        let f = try_extract(
+        let (_f_scratch, _f_tree, f) = try_extract(
             &format!("wp217_dh_{tag}"),
             &[("h.h", &h), ("d.h", d), ("u.cpp", u)],
             "u.cpp",
-        )
-        .unwrap_or_else(|e| panic!("{tag}: {e}"));
+        );
+        let f = f.unwrap_or_else(|e| panic!("{tag}: {e}"));
         assert_eq!(used_rows(&f), [("h.h".to_owned(), 1, false)], "{tag}");
         assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0), "{tag}");
     }
@@ -1444,7 +1453,8 @@ fn fold_wp217_fr1_holder_dtor_in_another_header() {
 fn fold_wp217_n1_followup_constant_static_read() {
     let h = "namespace legacy { struct M { static const int K = 3; }; }\n";
     let u = "#include \"h.h\"\nint f() { return legacy::M::K; }\n";
-    let f = try_extract("wp217_n1_k", &[("h.h", h), ("u.cpp", u)], "u.cpp").expect("extract");
+    let (_f_scratch, _f_tree, f) = try_extract("wp217_n1_k", &[("h.h", h), ("u.cpp", u)], "u.cpp");
+    let f = f.expect("extract");
     assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 1));
     assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 1, false)]);
     assert!(m_stays("wp217_n1_k_fold", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])]));
@@ -1460,7 +1470,8 @@ fn fold_wp217_n1_followup_unselected_overload() {
     let h = "namespace legacy { struct A { A(const unsigned char *); };\nstruct S { S(const char *); };\n\
              struct M { M() {} void update(A); void update(S) {} }; }\n";
     let u = "#include \"h.h\"\nvoid k(legacy::S s) { legacy::M h; h.update(s); }\n";
-    let f = try_extract("wp217_n1_ov", &[("h.h", h), ("u.cpp", u)], "u.cpp").expect("extract");
+    let (_f_scratch, _f_tree, f) = try_extract("wp217_n1_ov", &[("h.h", h), ("u.cpp", u)], "u.cpp");
+    let f = f.expect("extract");
     assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 1));
     assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 1, false)]);
     assert!(m_stays("wp217_n1_ov_fold", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])]));
@@ -1473,10 +1484,14 @@ fn fold_wp217_used_unconfirmed_counted() {
     let h = "namespace legacy { struct M { static int s; }; }\n";
     let count = |tag: &str, body: &str| {
         let u = format!("#include \"h.h\"\nint f() {{ return {body}; }}\n");
-        try_extract(tag, &[("h.h", h), ("u.cpp", &u)], "u.cpp").map(|f| f.used_unconfirmed)
+        let (scratch, tree, facts) = try_extract(tag, &[("h.h", h), ("u.cpp", &u)], "u.cpp");
+        (scratch, tree, facts.map(|f| f.used_unconfirmed))
     };
-    assert_eq!(count("wp217_unevaluated", "sizeof(legacy::M::s)"), Ok(1));
-    assert_eq!(count("wp217_evaluated", "legacy::M::s"), Ok(0));
+    let (_uneval_scratch, _uneval_tree, uneval) =
+        count("wp217_unevaluated", "sizeof(legacy::M::s)");
+    assert_eq!(uneval, Ok(1));
+    let (_eval_scratch, _eval_tree, eval) = count("wp217_evaluated", "legacy::M::s");
+    assert_eq!(eval, Ok(0));
 }
 
 // ---------------------------------------------------------------------------
@@ -1526,7 +1541,8 @@ fn fold_wp217_fr2_extern_template_in_class_member_stays() {
         let files = [("h.h", h), ("u.cpp", u)];
         // `extern_tmpl_inline_member`: the use is recorded where it is written, and
         // nothing is attributed (the scan places it).
-        let f = try_extract(&format!("wp217_fr2_{tag}"), &files, "u.cpp").expect(tag);
+        let (_f_scratch, _f_tree, f) = try_extract(&format!("wp217_fr2_{tag}"), &files, "u.cpp");
+        let f = f.expect(tag);
         assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 1, false)], "{tag}");
         assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0), "{tag}");
         assert_eq!(
@@ -1715,7 +1731,8 @@ fn fold_wp217_fr2_extern_template_emitted_here_moves() {
         // answer, which this test is about, is read from the extract: the class is the
         // only declared-only member, so every member function is recorded `defined`.
         let overpinned = body.contains(et) && pre.is_empty();
-        let f = try_extract(&format!("wp217_fr2_mx_{tag}"), &files, "u.cpp").expect(tag);
+        let (_f_scratch, _f_tree, f) = try_extract(&format!("wp217_fr2_mx_{tag}"), &files, "u.cpp");
+        let f = f.expect(tag);
         assert_eq!(declared_only_members(&f), usize::from(overpinned), "{tag}");
         assert_eq!(
             stay_of(&format!("wp217_fr2_m_{tag}"), &files, &[("u.cpp", &[])], "legacy::TM"),
@@ -1744,14 +1761,15 @@ fn declared_only_members(f: &ObserverFacts) -> usize {
 fn fold_wp217_fr2_no_main_file_refuses() {
     let u = "#include \"h.h\"\nvoid f() { auto *p = new legacy::M[2]; (void)p; }\n";
     let files = [("h.h", M_DTOR_DECLARED), ("u.cpp", u)];
-    let r = try_extract_as("wp217_fr2_nomain", &files, "u.cpp", true);
+    let (_r_scratch, _r_tree, r) = try_extract_as("wp217_fr2_nomain", &files, "u.cpp", true);
     assert!(
         matches!(&r, Err(e) if e.starts_with("unit_unknown: use_unplaced: legacy::M::~M()")),
         "{:?}",
         r.as_ref().map(|f| (used_rows(f), f.used_attributed))
     );
     // The same translation unit with its main file named attributes the use.
-    let f = try_extract_as("wp217_fr2_nomain_named", &files, "u.cpp", false).expect("extract");
+    let (_f_scratch, _f_tree, f) = try_extract_as("wp217_fr2_nomain_named", &files, "u.cpp", false);
+    let f = f.expect("extract");
     assert_eq!(f.used_attributed, 1);
 }
 
@@ -1776,7 +1794,8 @@ fn fold_wp217_fr2_deleting_dtor_shapes() {
         ),
     ] {
         let files = [("h.h", h), ("u.cpp", u)];
-        let f = try_extract(&format!("wp217_fr2_dd_{tag}"), &files, "u.cpp").expect(tag);
+        let (_f_scratch, _f_tree, f) = try_extract(&format!("wp217_fr2_dd_{tag}"), &files, "u.cpp");
+        let f = f.expect(tag);
         assert_eq!(f.used_attributed, 1, "{tag}");
         assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 1, false)], "{tag}");
         assert!(m_stays(&format!("wp217_fr2_dd_{tag}_fold"), &files, &[("u.cpp", &[])]), "{tag}");
@@ -1798,7 +1817,9 @@ fn fold_wp217_fr2_throw_use_in_header_blob() {
     ] {
         let u = "#include \"t.h\"\n";
         let files = [("h.h", M_DTOR_DECLARED), ("t.h", t), ("u.cpp", u)];
-        let f = try_extract(&format!("wp217_fr2_throw_{tag}"), &files, "u.cpp").expect(tag);
+        let (_f_scratch, _f_tree, f) =
+            try_extract(&format!("wp217_fr2_throw_{tag}"), &files, "u.cpp");
+        let f = f.expect(tag);
         assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0), "{tag}");
         assert_eq!(used_rows(&f), [("t.h".to_owned(), 1, false)], "{tag}");
         assert!(
@@ -2176,13 +2197,14 @@ fn fold_wp217_fr3_gnu_inline_refuses() {
             "legacy::S::f",
         ),
     ] {
-        let r = try_extract(&format!("wp217_fr3_gnu_{tag}"), &[("h.h", h), ("u.cpp", u)], "u.cpp");
+        let (_r_scratch, _r_tree, r) =
+            try_extract(&format!("wp217_fr3_gnu_{tag}"), &[("h.h", h), ("u.cpp", u)], "u.cpp");
         let e = r.err().unwrap_or_else(|| panic!("{tag}: the extract must refuse"));
         assert!(e.starts_with("unit_unknown: kiln/emission: gnu_inline: "), "{tag}: {e}");
         assert!(e.contains(name), "{tag}: {e}");
     }
     // The definition in another header than the first declaration.
-    let r = try_extract(
+    let (_r_scratch, _r_tree, r) = try_extract(
         "wp217_fr3_gnu_otherhdr",
         &[
             ("h.h", "#pragma once\nnamespace legacy { int gi(); }\n"),
@@ -2211,12 +2233,14 @@ fn fold_wp217_fr3_keyless_class_declaration_refuses() {
               virtual ~C() = default; };\n";
     let u = "#include \"h.h\"\nint f() { legacy::C<int> x; (void)x; return 0; }\n";
     let h = format!("namespace legacy {{\n{kc}extern template struct C<int>;\n}}\n");
-    let r = try_extract("wp217_fr3_keyless_eid", &[("h.h", &h), ("u.cpp", u)], "u.cpp");
+    let (_r_scratch, _r_tree, r) =
+        try_extract("wp217_fr3_keyless_eid", &[("h.h", &h), ("u.cpp", u)], "u.cpp");
     let e = r.expect_err("the extract must refuse");
     assert!(e.starts_with("unit_unknown: class_key: legacy::C<int>"), "{e}");
     let h = format!("namespace legacy {{\n{kc}template struct C<int>;\n}}\n");
-    try_extract("wp217_fr3_keyless_eidef", &[("h.h", &h), ("u.cpp", u)], "u.cpp")
-        .expect("a definition records nothing and does not refuse");
+    let (_def_scratch, _def_tree, facts) =
+        try_extract("wp217_fr3_keyless_eidef", &[("h.h", &h), ("u.cpp", u)], "u.cpp");
+    facts.expect("a definition records nothing and does not refuse");
 }
 
 /// W-5 (design revisit 217r §1.4), with the explicit instantiation declaration of the

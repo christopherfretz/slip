@@ -421,12 +421,11 @@ fn run_stdlib_tu(
     main_src: &str,
     extra_files: &[(&str, &str)],
     written: bool,
-) -> StdlibSummary {
+) -> (case_scratch::Scratch, StdlibSummary) {
     let dir = case_scratch::Scratch::from_root(common::work_root, &format!("reach-stdlib-{tag}"))
+        .unwrap()
+        .canonicalized()
         .unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
     for &(name, body) in extra_files {
         std::fs::write(dir.join(name), body).unwrap();
     }
@@ -519,9 +518,8 @@ fn run_stdlib_tu(
         })
     })
     .unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
-    res.expect("parse ran")
+    (dir, res.expect("parse ran"))
 }
 
 #[test]
@@ -543,8 +541,10 @@ template <class T> void g(T x) { f(x); }
 int main() { B<int> b; b.m(); B<long> c(1); n::S s{1}; g(s); std::vector<std::string> v; \
 v.push_back(\"x\"); Der d(1); return M(b.t); }
 ";
-    let small = run_stdlib_tu("written-on-off", main_small, &[("h.h", header)], true);
-    let small_off = run_stdlib_tu("written-off-m1", main_small, &[("h.h", header)], false);
+    let (_small_scratch, small) =
+        run_stdlib_tu("written-on-off", main_small, &[("h.h", header)], true);
+    let (_small_off_scratch, small_off) =
+        run_stdlib_tu("written-off-m1", main_small, &[("h.h", header)], false);
     eprintln!(
         "=== M1 TABLES ON vs OFF (libstdc++ <vector>,<string>): tables_on refusals={}/{} (tu_wide={}, unowned={}), tables_off refusals={}/{} (tu_wide={}, unowned={}) ===",
         small.net_refusals.len(),
@@ -584,7 +584,7 @@ int main() {
     return fn(m[\"a\"]);
 }
 ";
-    let broad = run_stdlib_tu("broad", main_broad, &[], true);
+    let (_broad_scratch, broad) = run_stdlib_tu("broad", main_broad, &[], true);
 
     for (label, s) in [("small (<vector>,<string>)", &small), ("broad (6 headers)", &broad)] {
         assert_stdlib_exact_kiln2(label, s);

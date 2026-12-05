@@ -64,9 +64,11 @@ impl Fixture {
     }
 
     /// What the parse task of WP-010 gave the same observer.
-    fn old(&self, dir: &str, argv: &[&str]) -> Shard {
+    fn old(&self, dir: &str, argv: &[&str]) -> (case_scratch::Scratch, Shard) {
         let o = self.observer(dir, argv);
-        support::oracle::old_shard(&o, Phase::Map, 3, &self.oracle).expect("the oracle")
+        let scratch = case_scratch::Scratch::new(&self.oracle, "oracle").unwrap();
+        let shard = support::oracle::old_shard(&o, Phase::Map, 3, &scratch).expect("the oracle");
+        (scratch, shard)
     }
 
     /// The root's entries, recursively, sorted.
@@ -352,7 +354,8 @@ fn s8_4_inputs_standard_library_headers() {
         assert_eq!(std::fs::canonicalize(p).unwrap(), PathBuf::from(p), "real path");
     }
     // And the list is the one `-MD` gave (the parity of §8.4 "Inputs").
-    assert_eq!(without_tokens(&s), f.old(".", &argv));
+    let (_oracle_scratch, old) = f.old(".", &argv);
+    assert_eq!(without_tokens(&s), old);
 }
 
 // §8.4 the run: Kiln's stack guard is installed on the front end's
@@ -413,7 +416,7 @@ enum Documented {
 /// for field, except `pp.tokens` and the documented difference `expect`.
 fn assert_parity(f: &Fixture, dir: &str, argv: &[&str], expect: Documented) -> Shard {
     let new = f.parse(dir, argv);
-    let old = f.old(dir, argv);
+    let (_oracle_scratch, old) = f.old(dir, argv);
     let mut got = without_tokens(&new);
     match expect {
         Documented::None => {}

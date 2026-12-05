@@ -125,7 +125,7 @@ fn strip_marks(src: &str) -> (String, Vec<Mark>) {
 /// Per `(file, open_offset)`: the views `(namespace_path, in_included_root)` observed.
 type Views = BTreeMap<(Vec<u8>, u64), BTreeSet<(Vec<Vec<u8>>, bool)>>;
 
-struct Fixture {
+pub(crate) struct Fixture {
     tree: Tree,
     store: Store,
     shards: BuiltShards,
@@ -1258,9 +1258,10 @@ pub(crate) fn planner_kept(
     files: &[(&str, &str)],
     obs: &[(&str, &[&str])],
     policy: &str,
-) -> Vec<Digest> {
+) -> (Fixture, Vec<Digest>) {
     let done = converge(tag, files, obs, policy);
-    stayer_unit_ids(&done.out.stay_set, done.fx.tree.root(), done.fx.tree.root())
+    let kept = stayer_unit_ids(&done.out.stay_set, done.fx.tree.root(), done.fx.tree.root());
+    (done.fx, kept)
 }
 
 /// [`planner_kept`] for hand-made image trees: the planner's stayers as a function of an
@@ -1275,8 +1276,11 @@ pub(crate) fn planner_kept_for(
     policy: &str,
 ) -> impl Fn(&Path) -> Vec<Digest> {
     let done = converge(tag, files, obs, policy);
-    let (st, root) = (done.out.stay_set.clone(), done.fx.tree.root().to_path_buf());
-    move |image| stayer_unit_ids(&st, &root, image)
+    let (fixture, stay) = (done.fx, done.out.stay_set);
+    move |image| {
+        let fixture = &fixture;
+        stayer_unit_ids(&stay, fixture.tree.root(), image)
+    }
 }
 
 /// What the fold binds each policy entry to (`FoldOutput::bindings`: the target as
@@ -1290,11 +1294,12 @@ pub(crate) fn with_planner_bindings<R>(
     obs: &[(&str, &[&str])],
     policy: &str,
     f: impl FnOnce(&Path, &[(String, Vec<Digest>)]) -> R,
-) -> R {
+) -> (Fixture, R) {
     let done = converge(tag, files, obs, policy);
     let bound: Vec<(String, Vec<Digest>)> =
         done.out.bindings.iter().map(|b| (b.entry.target.clone(), b.units.clone())).collect();
-    f(done.fx.tree.root(), &bound)
+    let result = f(done.fx.tree.root(), &bound);
+    (done.fx, result)
 }
 
 /// The planner's stayers as unit ids (`spec/model.md` §3.1, design 224r §2, §5): the
@@ -1517,6 +1522,7 @@ fn reusable<'a>(
 /// The engine's run of a case (WP-249 item 6): where its image is, and what clang and
 /// verify said of it.
 struct EngineRun {
+    _reduction: case_scratch::Scratch,
     /// `zz_engine` under the fixture's root (its pre image is `zz_epre`).
     dir: PathBuf,
     /// The edit set was accepted (else `dir` holds the pre image).
@@ -1584,6 +1590,13 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         .values()
         .any(|p| p.blocks.iter().any(|b| b.disposition == BlockDisposition::Mixed));
     let label = if mixed { "mixed (K6a) " } else { "" };
+    let reduction = match case_scratch::Scratch::from_root(common::work_root, "engine-reduce") {
+        Ok(dir) => dir,
+        Err(e) => {
+            oracle_record(tag, &format!("{label}error mkdir scratch: {e}"));
+            return None;
+        }
+    };
     let img = match common::migrate_driver::engine_image(
         tag,
         &observers,
@@ -1593,6 +1606,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         &done.out.parts_bytes,
         &fx.files_map,
         &root_s,
+        &reduction,
     ) {
         Ok(img) => img,
         Err(e) => {
@@ -1625,6 +1639,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
     if img.state != slip_model::editset::SetState::Accepted {
         oracle_record(tag, &format!("{label}refused [{}] {counts}", refusals.join("; ")));
         return Some(EngineRun {
+            _reduction: reduction,
             dir,
             accepted: false,
             refusals,
@@ -1660,6 +1675,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
     if !pre_ok {
         oracle_record(tag, &format!("{label}pre image rejected by clang 19: not judged"));
         return Some(EngineRun {
+            _reduction: reduction,
             dir,
             accepted: true,
             refusals,
@@ -1778,6 +1794,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         outcome,
     };
     Some(EngineRun {
+        _reduction: reduction,
         dir,
         accepted: true,
         refusals,

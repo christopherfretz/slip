@@ -949,6 +949,7 @@ fn own_g_rebuilt_root_kept_differential_variants() {
 /// What the real pipeline (`migrate_driver::run_case`: fold, plan with H-M, reduce,
 /// apply) did with a case, and clang's verdict on its applied post image.
 struct Pipeline {
+    _scratch: case_scratch::Scratch,
     post: BTreeMap<String, Vec<u8>>,
     fold_error: Option<String>,
     accepted: Option<bool>,
@@ -1035,16 +1036,15 @@ fn pipeline_with(
         post_ok &= ok;
         report.push_str(&d);
     }
-    let p = Pipeline {
+    Pipeline {
+        _scratch: case,
         post: r.actual_post.clone(),
         fold_error: r.fold_error.clone(),
         accepted: r.edit_set.as_ref().map(|e| e.state == slip_model::editset::SetState::Accepted),
         refusals: r.rendered_refusals.iter().cloned().collect(),
         post_ok,
         report,
-    };
-    let _ = std::fs::remove_dir_all(&case);
-    p
+    }
 }
 
 /// `files` with every `$(spelled|name)` mark replaced by its spelling, for

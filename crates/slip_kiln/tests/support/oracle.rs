@@ -22,12 +22,12 @@ use slip_model::{Counter, FileRef, Observer, Outcome, Phase, Shard, Status};
 use super::depfile;
 
 /// The shard the parse task of WP-010 gave `observer`. The dependency
-/// file is made in `scratch` and removed.
+/// file is kept in the caller’s `scratch`.
 pub fn old_shard(
     observer: &Observer,
     phase: Phase,
     round: u64,
-    scratch: &Path,
+    scratch: &case_scratch::Scratch,
 ) -> Result<Shard, String> {
     let words: Vec<String> = observer
         .command
@@ -37,8 +37,7 @@ pub fn old_shard(
         .collect::<Result<_, _>>()?;
     let (argv0, rest) = words.split_first().ok_or("no argv[0]")?;
     let directory = PathBuf::from(String::from_utf8(observer.command.directory.clone()).unwrap());
-    let allocated = case_scratch::Scratch::new(scratch, "oracle").map_err(|e| e.to_string())?;
-    let dep = allocated.join("oracle.d");
+    let dep = scratch.join("oracle.d");
     std::fs::write(&dep, b"").map_err(|e| e.to_string())?;
 
     let dir_arg = directory.to_str().ok_or("directory is not UTF-8")?.to_owned();
@@ -70,7 +69,6 @@ pub fn old_shard(
     };
 
     let text = std::fs::read_to_string(&dep).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(&dep);
     let inputs = if outcome.status == Status::Rejected || text.is_empty() {
         if outcome.status == Status::Ok {
             return Err("the front end succeeded but wrote no dependency file".into());

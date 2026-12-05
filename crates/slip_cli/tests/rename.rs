@@ -34,16 +34,20 @@ struct Tree {
 
 impl Tree {
     fn new(name: &str) -> Tree {
-        Tree::new_in(common::work_root, name)
+        Self::new_in(
+            case_scratch::Scratch::from_root(common::work_root, &format!("wp076-{name}")).unwrap(),
+        )
     }
 
-    /// A tree under `base`: the work root, or the folding root for a test
-    /// about spelling on a volume that folds (`common::folding_root`).
-    fn new_in(base: impl FnOnce() -> PathBuf, name: &str) -> Tree {
-        let root = case_scratch::Scratch::from_root(base, &format!("wp076-{name}"))
-            .unwrap()
-            .canonicalized()
-            .unwrap();
+    fn new_folding(name: &str) -> Self {
+        Self::new_in(
+            case_scratch::Scratch::from_root(common::folding_root, &format!("wp076-{name}"))
+                .unwrap(),
+        )
+    }
+
+    fn new_in(scratch: case_scratch::Scratch) -> Tree {
+        let root = scratch.canonicalized().unwrap();
         Tree { root }
     }
 
@@ -1310,7 +1314,7 @@ fn s10_6_rename_interrupted_after_its_verify_phase() {
 fn unchanged_by_identity(name: &str, spelled: &str, link: bool) -> Option<TransformResult> {
     // A hard link only under the work root; another case only where the
     // volume folds (the folding root, which never holds a link).
-    let t = if link { Tree::new(name) } else { Tree::new_in(common::folding_root, name) };
+    let t = if link { Tree::new(name) } else { Tree::new_folding(name) };
     let h = "#pragma once\n#ifdef B_SIDE\ninline int k() { return 1; }\n#endif\n";
     t.write("src/h.h", h);
     if link {
@@ -2028,7 +2032,7 @@ fn case_insensitive(t: &Tree, test: &str) -> bool {
 // writes nothing.
 #[test]
 fn s8_2_case_spelling_is_not_unchanged() {
-    let t = Tree::new_in(common::folding_root, "case-spelling");
+    let t = Tree::new_folding("case-spelling");
     let h = "#pragma once\nint f(int);\n#ifdef B_SIDE\ninline int k() { return 1; }\n#endif\n";
     t.write("src/h.h", h);
     if !case_insensitive(&t, "s8_2_case_spelling_is_not_unchanged") {
@@ -2087,7 +2091,7 @@ fn s8_2_case_spelling_is_not_unchanged() {
 // WP-151.)
 #[test]
 fn s8_1_one_file_under_two_spellings_in_the_set() {
-    let t = Tree::new_in(common::folding_root, "case-two-spellings");
+    let t = Tree::new_folding("case-two-spellings");
     t.write("src/h.h", "#pragma once\nint f(int);\n");
     if !case_insensitive(&t, "s8_1_one_file_under_two_spellings_in_the_set") {
         return;
@@ -2241,7 +2245,7 @@ fn s10_1_rename_dependent_default_leaves_the_name() {
 // another case than on disk still strips the prefix from detail lines.
 #[test]
 fn s2_1_rename_relative_to_in_another_case() {
-    let t = Tree::new_in(common::folding_root, "rename-rel-case");
+    let t = Tree::new_folding("rename-rel-case");
     t.write(
         "src/main.cpp",
         "namespace m { struct A {}; int h(A) { return 1; } }\ntemplate <class T> int call(T t) { \

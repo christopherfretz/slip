@@ -686,7 +686,7 @@ fn policy_stay_other_overload_kept_by_planner_verifies() {
     let pre = "namespace legacy {\nint f(int) { return 0; }\ntemplate <class T> int f(T *) { return 1; }\n\
                int m() { return 2; }\n}\n\
                int u() { int i = 0; return legacy::f(1) + legacy::f(&i) + legacy::m(); }\n";
-    let kept = cases::planner_kept(
+    let (_fixture, kept) = cases::planner_kept(
         "fr4_kept_relief",
         &[("a.cpp", pre)],
         &[("a.cpp", &[])],
@@ -813,7 +813,8 @@ fn dep_stay_image(name: &str, pre: &str, post: &str, stays: &[&str]) -> (Outcome
 fn dep_stay_image_planned(name: &str, pre: &str, post: &str, stays: &[&str]) -> (Outcome, String) {
     let policy: String = stays.iter().flat_map(|t| ["stay ", *t, "\n"]).collect();
     let files = [("dep/d.h", USING_DEP), ("a.cpp", pre)];
-    let kept = cases::planner_kept(&name.replace('-', "_"), &files, &[("a.cpp", &[])], &policy);
+    let (_fixture, kept) =
+        cases::planner_kept(&name.replace('-', "_"), &files, &[("a.cpp", &[])], &policy);
     dep_stay_image_kept(name, pre, post, stays, &kept)
 }
 
@@ -1106,7 +1107,8 @@ fn units_name_lists_what_the_fold_binds() {
         "legacy::(anonymous namespace)::loc",
         "legacy::ud",
     ];
-    let fold = assert_units_name_parity("pb_units_name_fold", &files, &obs, &targets);
+    let (_pre, (_post, fold)) =
+        assert_units_name_parity("pb_units_name_fold", &files, &obs, &targets);
     // The set binds more than one unit where the shape has more than one.
     let count = |t: &str| fold.iter().find(|(f, _)| f == t).map_or(0, |(_, u)| u.len());
     assert_eq!(count("legacy::f"), 2, "f(int) and the template: {fold:?}");
@@ -1167,7 +1169,8 @@ fn units_name_lists_what_the_fold_binds() {
         "legacy::op",
         "legacy::tdf",
     ];
-    let fold = assert_units_name_parity("pb_units_name_tu_local_hdr", &files, &obs, &targets);
+    let (_pre, (_post, fold)) =
+        assert_units_name_parity("pb_units_name_tu_local_hdr", &files, &obs, &targets);
     let count = |t: &str| fold.iter().find(|(f, _)| f == t).map_or(0, |(_, u)| u.len());
     for (t, n) in [
         ("legacy::sf", 1),
@@ -1210,7 +1213,7 @@ fn units_name_parity_explicit_fn_spec() {
              int cb() { return legacy::f(X{}); }\n";
     let files = [("h.h", h), ("a.cpp", a), ("b.cpp", b)];
     let obs: [(&str, &[&str]); 2] = [("a.cpp", &[]), ("b.cpp", &[])];
-    let fold =
+    let (_pre, (_post, fold)) =
         assert_units_name_parity("wp233_units_tu_local_fn_spec", &files, &obs, &["legacy::f"]);
     assert_eq!(count(&fold), 3, "the template and a.cpp's and b.cpp's f<X> (WP-3996): {fold:?}");
 
@@ -1219,7 +1222,8 @@ fn units_name_parity_explicit_fn_spec() {
              int ca() { return legacy::f(Y{}) + legacy::m(); }\n";
     let files = [("h.h", h), ("a.cpp", a)];
     let obs: [(&str, &[&str]); 1] = [("a.cpp", &[])];
-    let fold = assert_units_name_parity("wp233_units_public_fn_spec", &files, &obs, &["legacy::f"]);
+    let (_pre, (_post, fold)) =
+        assert_units_name_parity("wp233_units_public_fn_spec", &files, &obs, &["legacy::f"]);
     assert_eq!(count(&fold), 2, "the template and f<Y>: {fold:?}");
 }
 
@@ -1232,7 +1236,7 @@ fn assert_units_name_parity(
     files: &[(&str, &str)],
     obs: &[(&str, &[&str])],
     targets: &[&str],
-) -> Vec<(String, Vec<slip_model::Digest>)> {
+) -> (cases::Fixture, (case_scratch::Scratch, Vec<(String, Vec<slip_model::Digest>)>)) {
     let policy: String = targets.iter().flat_map(|t| ["stay ", *t, "\n"]).collect();
     cases::with_planner_bindings(tag, files, obs, &policy, |root, fold| {
         let base = case_scratch::Scratch::from_root(
@@ -1274,8 +1278,7 @@ fn assert_units_name_parity(
             };
             assert_eq!(got, want, "{t}");
         }
-        let _ = std::fs::remove_dir_all(&base);
-        fold.to_vec()
+        (base, fold.to_vec())
     })
 }
 
@@ -1334,7 +1337,7 @@ const C1_PRE: &str = "namespace legacy {\nint f(int) { return 0; }\nextern \"C\"
 /// the planner's own keys (no policy line is given to the hook).
 #[test]
 fn planner_c_linkage_stayer_is_rejected() {
-    let kept = cases::planner_kept(
+    let (_fixture, kept) = cases::planner_kept(
         "fr4_c1_planner",
         &[("a.cpp", C1_PRE)],
         &[("a.cpp", &[])],

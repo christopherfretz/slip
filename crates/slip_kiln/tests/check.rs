@@ -25,7 +25,7 @@ fn check(args: &[&str]) -> Result<Language, Rejection> {
 
 /// Parses `args` in a fresh directory where each relative argument that
 /// does not start with `-` is an empty file.
-fn parse_in_fixture(args: &[&str]) -> Shard {
+fn parse_in_fixture(args: &[&str]) -> (case_scratch::Scratch, Shard) {
     let dir = case_scratch::Scratch::in_temp("slip-kiln-check").unwrap().canonicalized().unwrap();
     for a in &args[1..] {
         let p = Path::new(a);
@@ -47,8 +47,7 @@ fn parse_in_fixture(args: &[&str]) -> Shard {
         origins: vec![Origin { configuration: 0, entry: 0 }],
     };
     let shard = parse_observer(&o, Phase::Map, 0);
-    let _ = std::fs::remove_dir_all(&dir);
-    shard.expect("parse_observer")
+    (dir, shard.expect("parse_observer"))
 }
 
 /// The parse refused the command for a reason of §6.2 rejection 3: what
@@ -65,7 +64,7 @@ fn refused_by_entry(shard: &Shard) -> bool {
 /// reason of rejection 3.
 fn agree(args: &[&str], result: &Result<Language, Rejection>) {
     if result.is_ok() {
-        let shard = parse_in_fixture(args);
+        let (_scratch, shard) = parse_in_fixture(args);
         assert!(!refused_by_entry(&shard), "KilnCheck accepts {args:?}: {:?}", shard.outcome);
     }
 }
@@ -368,7 +367,7 @@ fn s6_2_rejection_3_front_end_refusals() {
             // No input: the entry says `NotSyntaxOnly` before it counts.
             continue;
         }
-        let shard = parse_in_fixture(argv);
+        let (_scratch, shard) = parse_in_fixture(argv);
         assert!(refused_by_entry(&shard), "{argv:?}: {:?}", shard.outcome);
     }
     // What the parse used to rely on and no longer does is accepted: the
@@ -464,7 +463,7 @@ fn s6_2_kiln_fba458ceb_unmodelled_flags_refused_by_check_and_parse() {
             Err(Rejection::UnsupportedFlag(flag.into())),
             "{argv:?}"
         );
-        let shard = parse_in_fixture(&argv);
+        let (_scratch, shard) = parse_in_fixture(&argv);
         assert_eq!(shard.outcome.status, Status::Rejected, "{argv:?}: {:?}", shard.outcome);
         assert!(
             shard.outcome.message.contains(flag),

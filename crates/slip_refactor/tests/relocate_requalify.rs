@@ -113,6 +113,7 @@ struct DeclView {
 /// What one observer's round-1 pass returns.
 #[derive(Debug)]
 struct Seen {
+    _fixture: Option<std::sync::Arc<(Tree, case_scratch::Scratch)>>,
     rows: Vec<RowView>,
     decls: Vec<DeclView>,
     h_violations: Vec<String>,
@@ -277,6 +278,7 @@ type Basis = (slip_model::migrate::BasisRoot, BTreeMap<Digest, Vec<u8>>);
 /// What a test sees of a unit whose survey fails (`Seen::survey_error`).
 fn failed_survey(e: String) -> Seen {
     Seen {
+        _fixture: None,
         rows: Vec::new(),
         decls: Vec::new(),
         h_violations: Vec::new(),
@@ -389,6 +391,7 @@ fn observe(
         })
         .collect();
     Seen {
+        _fixture: None,
         rows,
         decls,
         h_violations: survey.h_violations.iter().map(|v| v.unit.clone()).collect(),
@@ -728,6 +731,10 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
             .unwrap();
         out.push(seen.expect("the unit parsed"));
     }
+    let fixture = std::sync::Arc::new((tree, tree_parent));
+    for seen in &mut out {
+        seen._fixture = Some(fixture.clone());
+    }
     out
 }
 
@@ -752,7 +759,11 @@ fn one(name: &str, files: &[(&str, &str)], readonly: Option<&str>, policy: &str)
 
 /// The extraction refusal of a one-observer case (its last file the main), or
 /// `None` when the facts extract.
-fn extract_error(name: &str, files: &[(&str, &str)], readonly: Option<&str>) -> Option<String> {
+fn extract_error(
+    name: &str,
+    files: &[(&str, &str)],
+    readonly: Option<&str>,
+) -> (case_scratch::Scratch, Tree, Option<String>) {
     let file_pairs: Vec<(&str, &[u8])> = files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(&tree_parent, name, &file_pairs).unwrap();
@@ -764,7 +775,7 @@ fn extract_error(name: &str, files: &[(&str, &str)], readonly: Option<&str>) -> 
     };
     let inc = format!("-I{root}");
     let obs = tree.observer(files[files.len() - 1].0, "c++20", &[&inc]);
-    std::thread::Builder::new()
+    let result = std::thread::Builder::new()
         .stack_size(slip_digest::STACK_SIZE)
         .spawn(move || {
             let mut opts = ParseOptions::default();
@@ -780,7 +791,8 @@ fn extract_error(name: &str, files: &[(&str, &str)], readonly: Option<&str>) -> 
         .unwrap()
         .unwrap()
         .1
-        .flatten()
+        .flatten();
+    (tree_parent, tree, result)
 }
 
 /// Runs the case on several observers with the default rule.
@@ -4269,7 +4281,8 @@ fn rq_unqualified_udir_outer_link_calls_not_keep() {
     let g1 = [("dep/d.h", dep), ("a.cpp", a)];
     let g2 = [("a.cpp", a2)];
     for (name, files, readonly) in [("rq-g1", &g1[..], Some("dep")), ("rq-g2", &g2[..], None)] {
-        let e = extract_error(name, files, readonly).unwrap_or_default();
+        let (_e_scratch, _e_tree, e) = extract_error(name, files, readonly);
+        let e = e.unwrap_or_default();
         assert!(
             e.starts_with(
                 "lookup_unknown: x::f(int) is reached through a 2-hop using-directive chain"

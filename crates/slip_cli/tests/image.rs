@@ -32,16 +32,14 @@ struct Dir(case_scratch::Scratch);
 
 impl Dir {
     fn new(name: &str) -> Dir {
-        Dir::new_in(common::work_root, name)
+        Self::new_in(
+            case_scratch::Scratch::from_root(common::work_root, &format!("wp052-image-{name}"))
+                .unwrap(),
+        )
     }
 
-    /// A directory under `root`: the work root, or the folding root for a
-    /// test about spelling on a volume that folds (`common::folding_root`).
-    fn new_in(root: impl FnOnce() -> PathBuf, name: &str) -> Dir {
-        let base = case_scratch::Scratch::from_root(root, &format!("wp052-image-{name}"))
-            .unwrap()
-            .canonicalized()
-            .unwrap();
+    fn new_in(scratch: case_scratch::Scratch) -> Dir {
+        let base = scratch.canonicalized().unwrap();
         Dir(base)
     }
 
@@ -627,7 +625,9 @@ fn g5_command_prefix_maps() {
 // is not under the subject; another spelling of the subject root is.
 #[test]
 fn s5_1_under_subject_by_identity() {
-    let dir = Dir::new_in(common::folding_root, "identity");
+    let dir = Dir::new_in(
+        case_scratch::Scratch::from_root(common::folding_root, "wp052-image-identity").unwrap(),
+    );
     let s = dir.mkdir("s");
     let p = dir.mkdir("s/post");
     dir.mkdir("s/inc");

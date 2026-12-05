@@ -43,22 +43,22 @@ impl Tree {
     /// A tree whose subject is `<base>/<subject>` and post tree
     /// `<base>/<post>`.
     fn new_in(name: &str, subject: &str, post: &str, files: &[(&str, &str)]) -> Tree {
-        Tree::new_under(common::work_root, name, subject, post, files)
+        Tree::new_under(
+            case_scratch::Scratch::from_root(common::work_root, &format!("wp052-{name}")).unwrap(),
+            subject,
+            post,
+            files,
+        )
     }
 
-    /// `new_in` under `root`: the work root, or the folding root for a test
-    /// about spelling on a volume that folds (`common::folding_root`).
+    /// A tree using the supplied scratch.
     fn new_under(
-        root: impl FnOnce() -> PathBuf,
-        name: &str,
+        scratch: case_scratch::Scratch,
         subject: &str,
         post: &str,
         files: &[(&str, &str)],
     ) -> Tree {
-        let base = case_scratch::Scratch::from_root(root, &format!("wp052-{name}"))
-            .unwrap()
-            .canonicalized()
-            .unwrap();
+        let base = scratch.canonicalized().unwrap();
         let subject = base.join(subject);
         let post = base.join(post);
         std::fs::create_dir_all(&subject).unwrap();
@@ -1381,8 +1381,7 @@ fn image_word(tree: &Tree, word: &str) -> String {
 #[test]
 fn f3_case_insensitive_spelling() {
     let tree = Tree::new_under(
-        common::folding_root,
-        "f3",
+        case_scratch::Scratch::from_root(common::folding_root, "wp052-f3").unwrap(),
         "s",
         "post-tree",
         &[("a.cpp", "#include <h.h>\nint f() { return k; }\n"), ("inc/h.h", "const int k = 1;\n")],
@@ -4310,8 +4309,7 @@ fn s2_1_still_there_and_as_recorded_on_folding_volume() {
         return;
     };
     let tree = Tree::new_under(
-        || root.clone(),
-        "wp164-still-there",
+        case_scratch::Scratch::new(&root, "wp052-wp164-still-there").unwrap(),
         "s",
         "post-tree",
         &[("a.cpp", "int f() { return 1; }\n")],
@@ -4375,8 +4373,7 @@ fn s2_1_negatives_record_on_folding_volume() {
         return;
     };
     let tree = Tree::new_under(
-        || root.clone(),
-        "wp164-neg-record",
+        case_scratch::Scratch::new(&root, "wp052-wp164-neg-record").unwrap(),
         "s",
         "post-tree",
         &[("a.cpp", "int f() { return 0; }\n")],
@@ -4406,8 +4403,7 @@ fn s2_1_negatives_walk_on_folding_volume() {
         return;
     };
     let tree = Tree::new_under(
-        || root.clone(),
-        "wp164-neg-walk",
+        case_scratch::Scratch::new(&root, "wp052-wp164-neg-walk").unwrap(),
         "s",
         "post-tree",
         &[("a.cpp", "int f() { return 0; }\n")],
