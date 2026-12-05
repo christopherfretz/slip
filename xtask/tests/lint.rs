@@ -842,6 +842,15 @@ fn s3_retired_causes() {
     );
 }
 
+fn scratch_lint(f: &Fixture) -> Vec<String> {
+    xtask::lint::run(f.root())
+        .unwrap()
+        .iter()
+        .filter(|violation| violation.lint == "test-scratch")
+        .map(ToString::to_string)
+        .collect()
+}
+
 fn scratch_diagnostic(path: &str, line: usize, message: &str) -> String {
     format!(
         "{path}:{line}: test-scratch: {message}; use Scratch or justify with `// test-scratch: <reason>` above"
@@ -857,7 +866,7 @@ const SCRATCH_PROVIDER: &str = "refers to a shared test work-root provider";
 
 #[test]
 fn wp289_test_scratch_rejects_review_variants() {
-    let f = Fixture::new("test-scratch-review");
+    let f = Fixture::empty("test-scratch-review");
     let path = "crates/slip_cli/tests/scratch_probe.rs";
     f.write(path, include_str!("fixtures/test-scratch/review-evasions.txt"));
     // The unchanged review fixture's e10 absolute path is outside the source rule.
@@ -890,12 +899,12 @@ fn wp289_test_scratch_rejects_review_variants() {
         (100, SCRATCH_PID),
         (100, SCRATCH_ROOT),
     ];
-    assert_eq!(lint(&f), expected.map(|(line, message)| scratch_diagnostic(path, line, message)));
+    assert_eq!(scratch_lint(&f), expected.map(|(line, message)| scratch_diagnostic(path, line, message)));
 }
 
 #[test]
 fn wp289_test_scratch_rejects_recheck_source_variants() {
-    let f = Fixture::new("test-scratch-recheck-sources");
+    let f = Fixture::empty("test-scratch-recheck-sources");
     let path = "crates/slip_cli/tests/scratch_recheck.rs";
     f.write(path, include_str!("fixtures/test-scratch/recheck-sources.txt"));
     let expected = [
@@ -920,12 +929,12 @@ fn wp289_test_scratch_rejects_recheck_source_variants() {
         (74, SCRATCH_CARGO),
         (77, SCRATCH_ENV),
     ];
-    assert_eq!(lint(&f), expected.map(|(line, message)| scratch_diagnostic(path, line, message)));
+    assert_eq!(scratch_lint(&f), expected.map(|(line, message)| scratch_diagnostic(path, line, message)));
 }
 
 #[test]
 fn wp289_test_scratch_reports_one_source_per_use_tree_binding() {
-    let f = Fixture::new("test-scratch-use-tree");
+    let f = Fixture::empty("test-scratch-use-tree");
     let path = "xtask/tests/scratch_imports.rs";
     f.write(
         path,
@@ -941,7 +950,7 @@ fn wp289_test_scratch_reports_one_source_per_use_tree_binding() {
          use common::work_root::work_root;\n",
     );
     assert_eq!(
-        lint(&f),
+        scratch_lint(&f),
         [
             (1, SCRATCH_PID),
             (1, SCRATCH_TEMP),
@@ -963,7 +972,7 @@ fn wp289_test_scratch_reports_one_source_per_use_tree_binding() {
 
 #[test]
 fn wp289_test_scratch_allows_only_direct_provider_paths() {
-    let f = Fixture::new("test-scratch-provider-path");
+    let f = Fixture::empty("test-scratch-provider-path");
     let path = "xtask/tests/scratch_providers.rs";
     f.write(
         path,
@@ -982,7 +991,7 @@ fn forms() {
 "#,
     );
     assert_eq!(
-        lint(&f),
+        scratch_lint(&f),
         [
             (7, SCRATCH_PROVIDER),
             (8, SCRATCH_ROOT),
@@ -996,7 +1005,7 @@ fn forms() {
 
 #[test]
 fn wp289_test_scratch_env_literal_exception_is_only_the_command_key() {
-    let f = Fixture::new("test-scratch-env-literals");
+    let f = Fixture::empty("test-scratch-env-literals");
     let path = "xtask/tests/scratch_env_literals.rs";
     f.write(
         path,
@@ -1015,14 +1024,14 @@ fn wp289_test_scratch_env_literal_exception_is_only_the_command_key() {
 "##,
     );
     assert_eq!(
-        lint(&f),
+        scratch_lint(&f),
         [4, 5, 6, 7, 8, 9, 10].map(|line| scratch_diagnostic(path, line, SCRATCH_ENV))
     );
 }
 
 #[test]
 fn wp289_test_scratch_recognizes_cooked_source_literals() {
-    let f = Fixture::new("test-scratch-cooked-literals");
+    let f = Fixture::empty("test-scratch-cooked-literals");
     let path = "xtask/tests/scratch_cooked_literals.rs";
     let fully_escaped = "xtask/tests/scratch_fully_escaped.rs";
     f.write(
@@ -1046,7 +1055,7 @@ fn wp289_test_scratch_recognizes_cooked_source_literals() {
     );
     f.write(fully_escaped, r#"const KEY: &str = "\x53LIP_TEST_\u{005_2}OOT";"#);
     assert_eq!(
-        lint(&f),
+        scratch_lint(&f),
         [
             scratch_diagnostic(path, 2, SCRATCH_CARGO),
             scratch_diagnostic(path, 4, SCRATCH_ENV),
@@ -1059,7 +1068,7 @@ fn wp289_test_scratch_recognizes_cooked_source_literals() {
 
 #[test]
 fn wp289_test_scratch_checks_lexed_markers_and_new_reasons() {
-    let f = Fixture::new("test-scratch-marker-shapes");
+    let f = Fixture::empty("test-scratch-marker-shapes");
     let path = "xtask/tests/scratch_markers.rs";
     f.write(
         path,
@@ -1088,7 +1097,7 @@ fn wp289_test_scratch_checks_lexed_markers_and_new_reasons() {
 "#,
     );
     assert_eq!(
-        lint(&f),
+        scratch_lint(&f),
         [
             (4, SCRATCH_ROOT),
             (7, SCRATCH_ROOT),
@@ -1104,7 +1113,7 @@ fn wp289_test_scratch_checks_lexed_markers_and_new_reasons() {
 
 #[test]
 fn wp289_test_scratch_reports_each_source_and_one_work_root_fallback() {
-    let f = Fixture::new("test-scratch-sources");
+    let f = Fixture::empty("test-scratch-sources");
     let path = "xtask/benches/scratch_probe.rs";
     f.write(
         path,
@@ -1123,7 +1132,7 @@ use std::process::{r#id as raw_id};
 "#,
     );
     assert_eq!(
-        lint(&f),
+        scratch_lint(&f),
         [
             (1, SCRATCH_PID),
             (1, SCRATCH_TEMP),
@@ -1141,7 +1150,7 @@ use std::process::{r#id as raw_id};
 
 #[test]
 fn wp289_test_scratch_limits_matches_to_test_code_and_real_tokens() {
-    let f = Fixture::new("test-scratch-boundaries");
+    let f = Fixture::empty("test-scratch-boundaries");
     let path = "xtask/src/scratch_probe.rs";
     f.write(
         path,
@@ -1165,12 +1174,12 @@ mod tests {
 fn production_again() { let _ = std::process::id(); }
 "##,
     );
-    assert_eq!(lint(&f), [scratch_diagnostic(path, 12, SCRATCH_CARGO)]);
+    assert_eq!(scratch_lint(&f), [scratch_diagnostic(path, 12, SCRATCH_CARGO)]);
 }
 
 #[test]
 fn wp289_test_scratch_follows_test_configurations_and_out_of_line_modules() {
-    let f = Fixture::new("test-scratch-configurations");
+    let f = Fixture::empty("test-scratch-configurations");
     let dir = "xtask/src/";
     f.write(&format!("{dir}scopes.rs"), "#[cfg(test)]\nmod tests;\nmod any;\nmod inner;\n");
     f.write(
@@ -1191,7 +1200,7 @@ fn wp289_test_scratch_follows_test_configurations_and_out_of_line_modules() {
     );
     f.write(&format!("{dir}relative.rs"), "fn shared() { work_root(); }\n");
     assert_eq!(
-        lint(&f),
+        scratch_lint(&f),
         [
             ("relative.rs", 1, SCRATCH_ROOT),
             ("scopes/any.rs", 3, SCRATCH_TEMP),
@@ -1212,7 +1221,7 @@ fn wp289_test_scratch_follows_test_configurations_and_out_of_line_modules() {
 
 #[test]
 fn wp289_test_scratch_markers_cover_exactly_one_source_in_their_case() {
-    let f = Fixture::new("test-scratch-markers");
+    let f = Fixture::empty("test-scratch-markers");
     let path = "xtask/tests/scratch_reasons.rs";
     f.write(
         path,
@@ -1236,7 +1245,7 @@ fn false_atomic() {
 }
 ",
     );
-    assert_eq!(lint(&f), [6, 10, 12, 17].map(|line| scratch_diagnostic(path, line, SCRATCH_ROOT)));
+    assert_eq!(scratch_lint(&f), [6, 10, 12, 17].map(|line| scratch_diagnostic(path, line, SCRATCH_ROOT)));
 }
 
 use common::case_scratch as retention_scratch;
