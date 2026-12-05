@@ -124,7 +124,7 @@ def historical_pins(path):
 def new_owner(row):
     family, _, entity, position, _ = row["key"].split("-")
     clang = row["clang"]
-    if family in ("unav", "sfut", "obs") and (entity, position) == ("ctmem", "redb"):
+    if family in ("unav", "sfut", "obs") and entity in ("ctmem", "ctsm") and position == "redb":
         return "WP-4468"
     if family in ("unav", "sfut", "obs", "fut"):
         return "WP-4306+AVAILABILITY" if clang["post"] == "D" else "WP-4306"
