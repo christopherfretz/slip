@@ -126,6 +126,11 @@ pub struct Trace {
     pub marks: Vec<Mark>,
     /// Ascending by offset, not overlapping.
     pub refs: Vec<RefAt>,
+    /// A substitution unit's sections (`spec/digest.md` §2.5, design
+    /// 267r2 §3 step 6): each label and the offset where it begins, in
+    /// order; empty for every other unit. Trace only: not hashed, and no
+    /// mark, so a place is never a section's.
+    pub sections: Vec<(&'static str, u64)>,
 }
 
 /// What [`trace`] gives.
@@ -182,6 +187,9 @@ fn traces_into(w: &mut Walk<'_>, written: &[Written], keys: &[Digest], out: &mut
             continue;
         }
         let again = match (u.entity, u.owner()) {
+            // A substitution unit (`subst.rs`): its root walked again; a
+            // sentinel has no trace.
+            _ if u.kind == KeyKind::Substitution => crate::subst::again(w, u),
             (None, Some(_)) if u.operands.is_some() => Some(crate::operands::order_again(w)),
             (None, _) => Some(order(w)),
             (Some(e), Some(parent))
@@ -243,7 +251,7 @@ fn entity_again(w: &mut Walk<'_>, u: &Written, e: DeclId, operands: bool) -> Rec
     let rec = if operands {
         let _ = s.finish(UNIT_TAG);
         let _ = crate::operands::finish(w);
-        Recording { bytes: Vec::new(), marks: Vec::new(), digests: Vec::new() }
+        Recording::default()
     } else {
         s.into_recording()
     };
@@ -278,7 +286,7 @@ fn content_again(w: &mut Walk<'_>, e: DeclId, operands: bool) -> Recording {
     let rec = if operands {
         let _ = s.finish(UNIT_TAG);
         let _ = crate::operands::finish(w);
-        Recording { bytes: Vec::new(), marks: Vec::new(), digests: Vec::new() }
+        Recording::default()
     } else {
         s.into_recording()
     };
@@ -441,7 +449,7 @@ fn made(
             unit_keys.contains(&key).then_some(RefAt { offset, len: 32, key })
         })
         .collect();
-    Trace { key: u.key, digest: u.digest, stream: rec.bytes, marks, refs }
+    Trace { key: u.key, digest: u.digest, stream: rec.bytes, marks, refs, sections: rec.sections }
 }
 
 /// A unit's place (§6.1): the location of the first declaration of its

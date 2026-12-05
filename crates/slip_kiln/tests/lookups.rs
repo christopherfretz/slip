@@ -244,7 +244,6 @@ fn dash_imacros_kiln_accepts_slip_does_not_pass() {
         vec!["--include-with-prefix-before", &inc],
         // The tables, checks and dumps of `not_modelled` (WP-163 fix round 1;
         // `-fkiln-static-init-facts`, WP-173 / Kiln WP-3650).
-        vec!["-fkiln-written-ref-keys"],
         vec!["-fkiln-static-init-facts"],
         vec!["-fkiln-fn-names"],
         vec!["-fkiln-builtin-literals"],

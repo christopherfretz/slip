@@ -661,7 +661,8 @@ pub(super) fn json_name(n: &Name) -> Value {
         | Name::Local(x)
         | Name::UnnamedOrdinal(x)
         | Name::Property(x)
-        | Name::Parameter(x) => json_uv(*x),
+        | Name::Parameter(x)
+        | Name::Substitution(x) => json_uv(*x),
         Name::UnnamedBy(inner) => json_name(inner),
         Name::Constructor
         | Name::Destructor
@@ -686,6 +687,7 @@ fn has_value(form: &str) -> bool {
             | "unnamed_ordinal"
             | "property"
             | "parameter"
+            | "substitution"
     )
 }
 
@@ -740,6 +742,7 @@ fn read_name_at(v: &Value, at: &At<'_>, wrappers: usize) -> JResult<Name> {
                 "unnamed_ordinal" => Name::UnnamedOrdinal(read_uv(value, &here)?),
                 "property" => Name::Property(read_uv(value, &here)?),
                 "parameter" => Name::Parameter(read_uv(value, &here)?),
+                "substitution" => Name::Substitution(read_uv(value, &here)?),
                 _ => unreachable!("has_value lists every form with a value"),
             })
         }
