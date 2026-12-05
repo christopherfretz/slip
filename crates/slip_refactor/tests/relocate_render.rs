@@ -8250,7 +8250,7 @@ fn render_wp221_adl_through_using_declaration_split() {
 /// holds `LLVM_MARK_AS_BITMASK_ENUM(B)`) compile. The body references
 /// `::legacy::BitmaskEnumDetail` are tier 2 (`09` §9.2), marked.
 ///
-/// The image refuses until WP-267 §4's Alias and DefaultArg units read
+/// The image refuses until WP-267 §4's Alias and `DefaultArg` units read
 /// the recorded keys. The real pre image and the verifier pin witness
 /// both causes.
 #[test]
@@ -8266,13 +8266,13 @@ fn render_wp221_llvm_bitmask_model_refused_until_alias_units() {
 /// `overlapping_members` before), so the finding now reaches LLVM.
 ///
 /// Refused like [`render_wp221_llvm_bitmask_model_refused_until_alias_units`],
-/// until WP-267 §4's Alias and DefaultArg units.
+/// until WP-267 §4's Alias and `DefaultArg` units.
 #[test]
 fn render_wp221_llvm_bitmask_stay_enum_adl_split_refused_until_alias_units() {
     wp221_llvm_bitmask("stay_fpclasstest", "stay legacy::FPClassTest\n");
 }
 
-/// Check the recorded unread-kind causes in the actual BitmaskEnum
+/// Check the recorded unread-kind causes in the actual `BitmaskEnum`
 /// observer, using its original files and compile command.
 fn assert_bitmask_match_refused_until_alias_units(fx: &Fixture) {
     let observer = fx.tree.observer("m.cpp", &fx.std, &[]);
