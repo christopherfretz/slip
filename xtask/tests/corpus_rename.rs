@@ -41,8 +41,10 @@ use slip_model::{
     Observer, Origin, Outcome as ShardOutcome, Phase, Plan, Reason as PlanReason, Run, RunRecord,
     Shard, Status, formats,
 };
+use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use xtask::corpus::build_env::{BuildEnv, Jobserver};
 use xtask::corpus::rename::{self, Env};
 use xtask::corpus::rows::{self, ExpectedExcluded, ExpectedUnparsed};
 use xtask::corpus::{self, Layout};
@@ -2931,6 +2933,13 @@ fn wp283_build_identifies_the_c_driver_the_plan_does_not_judge() {
     w.records(&Run1::of(State::Verified));
     let (r, out) = w.run(&["--accept", "--build", "-j", "2"]);
     assert!(matches!(r, Ok(true)), "{r:?}\n{out}");
+    let progress = "no jobserver fifo: make runs one job";
+    assert!(out.contains(&format!("step generate: started ({progress};")), "{out}");
+    assert!(out.contains(&format!("step build: started (make all; {progress};")), "{out}");
+    for tool in ["make-gen", "make-all"] {
+        let vars = build_fixture::recorded(&w.f.path(&format!("fake/{tool}.env")));
+        assert!(!vars.contains_key(OsStr::new("MAKEFLAGS")), "{tool}: {vars:?}");
+    }
     let log = w.log();
     assert!(
         log.contains(&format!("-DCMAKE_C_COMPILER={}", w.f.path("bin/fakecc").display())),
@@ -2974,58 +2983,61 @@ fn wp283_build_without_accept_identifies_both_drivers() {
     }
 }
 
-/// Re-check 1 WA-1: only the FIFO survives the caller's make option language.
+/// Re-check 1 WA-1: make options without a FIFO leave the build environment
+/// at its base list.
+#[test]
+fn wp283_hostile_makeflags_do_not_enter_build_env() {
+    let path = OsStr::new("/bin:/usr/bin");
+    let tmp = Path::new("/tmp");
+    let expected = build_fixture::expected(path, tmp, None);
+    let cases = [
+        "n",
+        "i",
+        "t",
+        "k",
+        "--ignore-errors",
+        "-- X=1",
+        "-B",
+        "-o a.cpp",
+        "-W a.cpp",
+        "--eval=all: ; true",
+        "-f /absent.mk",
+        "-C /absent",
+        "-e -- CXX=wrong",
+    ];
+    for flags in cases {
+        let jobs = Jobserver::of_caller(Some(OsStr::new(flags)))
+            .unwrap_or_else(|error| panic!("{flags:?}: {error}"));
+        assert_eq!(jobs, Jobserver::None, "{flags:?}");
+        let build_env = BuildEnv::new(path, tmp, &jobs).unwrap();
+        assert_eq!(build_env.vars(), &expected, "{flags:?}");
+    }
+}
+
+/// Both make conductors receive one literal FIFO authorization word.
 #[test]
 fn wp283_build_makeflags_is_the_fifo_word_only() {
-    let cases = [
-        Some("n"),
-        Some("i"),
-        Some("t"),
-        Some("k"),
-        Some("--ignore-errors"),
-        Some("-- X=1"),
-        Some("-B"),
-        Some("-o a.cpp"),
-        Some("-W a.cpp"),
-        Some("--eval=all: ; true"),
-        Some("-f /absent.mk"),
-        Some("-C /absent"),
-        Some("-e -- CXX=wrong"),
-        None,
-    ];
-    for case in cases {
-        let w = World::new("wp283-build-makeflags");
-        w.records(&Run1::of(State::Verified));
-        let (makeflags, want) = if let Some(flags) = case {
-            (flags.to_owned(), None)
-        } else {
-            let fifo = w.f.path("jobs");
-            assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
-            let auth = format!("--jobserver-auth=fifo:{}", fifo.display());
-            (format!("ni -j2 {auth} -- CXX_FLAGS=-no-canonical-prefixes"), Some(auth.into()))
-        };
-        let result = w.run_build_cli(std::collections::BTreeMap::from([(
-            "MAKEFLAGS".into(),
-            makeflags.into(),
-        )]));
-        assert!(result.status.success(), "{case:?}: {result:?}");
-        let out = String::from_utf8(result.stdout).unwrap();
-        for tool in ["make-gen", "make-all"] {
-            let vars = build_fixture::recorded(&w.f.path(&format!("fake/{tool}.env")));
-            assert_eq!(
-                vars.get(std::ffi::OsStr::new("MAKEFLAGS")),
-                want.as_ref(),
-                "{case:?} {tool}"
-            );
-        }
-        let progress = if want.is_some() {
-            "jobs from the MAKEFLAGS jobserver fifo"
-        } else {
-            "no jobserver fifo: make runs one job"
-        };
-        assert!(out.contains(&format!("step generate: started ({progress};")), "{out}");
-        assert!(out.contains(&format!("step build: started (make all; {progress};")), "{out}");
+    let w = World::new("wp283-build-makeflags");
+    w.records(&Run1::of(State::Verified));
+    let fifo = w.f.path("jobs");
+    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let auth = format!("--jobserver-auth=fifo:{}", fifo.display());
+    let makeflags = format!("ni -j2 {auth} -- CXX_FLAGS=-no-canonical-prefixes");
+    let result =
+        w.run_build_cli(std::collections::BTreeMap::from([("MAKEFLAGS".into(), makeflags.into())]));
+    assert!(result.status.success(), "{result:?}");
+    let out = String::from_utf8(result.stdout).unwrap();
+    for tool in ["make-gen", "make-all"] {
+        let vars = build_fixture::recorded(&w.f.path(&format!("fake/{tool}.env")));
+        assert_eq!(
+            vars.get(OsStr::new("MAKEFLAGS")).map(OsString::as_os_str),
+            Some(OsStr::new(&auth)),
+            "{tool}"
+        );
     }
+    let progress = "jobs from the MAKEFLAGS jobserver fifo";
+    assert!(out.contains(&format!("step generate: started ({progress};")), "{out}");
+    assert!(out.contains(&format!("step build: started (make all; {progress};")), "{out}");
 }
 
 /// The tool wrappers record the environment of the shell at exec, before
