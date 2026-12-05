@@ -3408,7 +3408,7 @@ template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
 }
 
 /// WP-231: an alias template with a dependent default argument used with an
-/// owned type has unread Alias (Kiln WP-4479) and DefaultArg (Kiln WP-4481)
+/// owned type has unread Alias (Kiln WP-4479) and `DefaultArg` (Kiln WP-4481)
 /// substitutions. The wrong image also changes `Al::<operands>` determinately.
 #[test]
 fn wp231_used_alias_template_good_and_wrong() {

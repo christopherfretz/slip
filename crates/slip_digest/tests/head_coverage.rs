@@ -241,7 +241,7 @@ fn pin_keyed_case(
 const UNINSTANTIATED: &str = "g1_uninstantiated";
 
 /// The seven V1/row-78 shapes retain their WP-4189 row. Batch 56 also
-/// records Alias (WP-4479/WP-4480), DefaultArg (WP-4481), and
+/// records Alias (WP-4479/WP-4480), `DefaultArg` (WP-4481), and
 /// Satisfaction (WP-4483) keys. Slip refuses those unread kinds.
 #[test]
 fn alias_ctad_rejected_by_rows_since_kiln_wp4189() {
@@ -287,7 +287,7 @@ fn alias_ctad_rejected_by_rows_since_kiln_wp4189() {
 
 /// Alias CTAD at every placeholder site, including a C++17 extension
 /// and macro uses. The instantiated sites retain the WP-4189 row
-/// beside the unread Alias and DefaultArg records.
+/// beside the unread Alias and `DefaultArg` records.
 #[test]
 fn alias_ctad_sites_rejected_by_rows_since_kiln_wp4189() {
     for c in ALIAS_CTAD_SITES.iter().filter(|c| c.name != UNINSTANTIATED && c.name != "g1_return") {
@@ -635,7 +635,7 @@ fn v3_partial_match_pins() {
 
 /// Kiln WP-4193 first rejected the macro-written partial argument
 /// through an unkeyed miss. WP-4433 now supplies one fully accounted
-/// PartialMatch row, and the change in that match alone rejects the image.
+/// `PartialMatch` row, and the change in that match alone rejects the image.
 #[test]
 fn ps_macro_rejected_by_keyed_match_since_kiln_wp4433() {
     let c = case(PARTIAL, "ps_macro");
