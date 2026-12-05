@@ -145,7 +145,7 @@ fn r_designator_rows_since_kiln_wp4256() {
 }
 
 /// Kiln WP-4465 links the default of the template template parameter.
-/// The DefaultArg unit from WP-267 §4 is still needed to read that key.
+/// The `DefaultArg` unit from WP-267 §4 is still needed to read that key.
 #[test]
 fn r_ttp_default_in_qualifier_refused_until_default_arg_units() {
     let source =

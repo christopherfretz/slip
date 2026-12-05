@@ -8,7 +8,7 @@
 //! At Kiln `07530ba1e`, the enclosing match's incomplete account
 //! refused the in-match cases, while plain cases verified without keys.
 //! WP-4432 and WP-4479 supply Alias keys, WP-4465 and WP-4481 supply
-//! DefaultArg keys, and WP-4483 supplies Satisfaction keys. At
+//! `DefaultArg` keys, and WP-4483 supplies Satisfaction keys. At
 //! `cc449f4ed`, the parent match accounts are complete. Slip refuses
 //! the unread keys through one `substitution/kind` sentinel per kind
 //! until WP-267 §4 gives each kind a reader.

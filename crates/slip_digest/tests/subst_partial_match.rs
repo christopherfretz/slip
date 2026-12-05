@@ -1356,7 +1356,7 @@ fn fail_closed_unaccounted() {
     }
 }
 
-/// Kiln WP-4497. Replay a recorded PartialMatch → Alias → DefaultArg chain
+/// Kiln WP-4497. Replay a recorded `PartialMatch` → Alias → `DefaultArg` chain
 /// whose two local accounts were zero. The leaf's missing account still
 /// refuses the match. A numeric zero on that same leaf passes the account
 /// check. The edited table reproduces the older account state.
