@@ -1196,3 +1196,144 @@ fn migrate_run_writes_stay_explanation() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+/// P13 (review of WP-295, WA-0; owned by WP-311): `V`'s out-of-line member `get` is
+/// defined in the read-only `dep/impl.h`, and the fold moves `V` anyway. The
+/// post-image does not compile (`dep/impl.h:2:43: error: no template named 'V'`).
+/// This pins today's outcome through the whole pipeline: the run accepts and
+/// applies the set, clang rejects the post-image and `slip verify` reports the
+/// unit `not_parsed`, so the harness counts it `clang_rejected`, never `verified`.
+/// WP-311 makes `V` stay; this test then changes to the unedited outcome.
+#[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end migrate + clang + verify of one shape")]
+fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
+    let root = test_root("p13");
+    let src = root.join("src");
+    let dep = src.join("dep");
+    fs::create_dir_all(&dep).unwrap();
+    fs::write(
+        src.join("h.h"),
+        "#pragma once\nnamespace legacy { template <class T> struct V { int get(); \
+         int k() { return 2; } }; }\n#include \"dep/impl.h\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dep.join("impl.h"),
+        "#pragma once\nnamespace legacy { template <class T> int V<T>::get() { return 1; } }\n",
+    )
+    .unwrap();
+    let u = src.join("u.cpp");
+    fs::write(&u, "#include \"h.h\"\nint f() { legacy::V<int> v; return v.get() + v.k(); }\n")
+        .unwrap();
+    let clangxx = find_clangxx();
+    let cdb = write_cdb(&src, &clangxx, &["u.cpp"]);
+    let migrate_store = root.join("migrate-store");
+    let verify_store = root.join("verify-store");
+    let summary_path = root.join("summary.json");
+    let vfs_path = root.join("vfs.json");
+    let decl_path = root.join("declared.decl");
+    let report_path = root.join("verify-report.json");
+    let mut args: Vec<OsString> = os(&["migrate", "run", "--db"]);
+    args.push(cdb.clone().into());
+    args.extend(os(&["--from", "legacy", "--to", "acme", "--owned"]));
+    args.push(src.clone().into());
+    for (flag, path) in [
+        ("--readonly", dep.clone()),
+        ("--store", migrate_store.clone()),
+        ("--summary", summary_path.clone()),
+        ("--vfs", vfs_path.clone()),
+        ("--declared", decl_path.clone()),
+    ] {
+        args.push(flag.into());
+        args.push(path.into());
+    }
+    args.extend(os(&["-j", "1"]));
+    let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
+    let summary = json::parse(&fs::read(&summary_path).unwrap()).unwrap();
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let ov_hex = get_str(&summary, "overlay").expect("P13: the set is accepted today");
+    let ov_id = Digest::from_hex(ov_hex).unwrap();
+    assert_eq!(get_field(unit(&summary, "/u.cpp"), "edited"), Some(&Value::Bool(true)));
+
+    let clang = Command::new(&clangxx)
+        .args(["-std=c++20", "-fsyntax-only", "-fno-crash-diagnostics"])
+        .arg(format!("-I{}", src.display()))
+        .arg("-ivfsoverlay")
+        .arg(&vfs_path)
+        .arg(&u)
+        .output()
+        .unwrap();
+    let clang_err = String::from_utf8_lossy(&clang.stderr);
+    assert_eq!(clang.status.code(), Some(1), "P13: clang must reject the post-image: {clang_err}");
+    assert!(clang_err.contains("impl.h:2:43: error: no template named 'V'"), "{clang_err}");
+
+    let (p_code, p_out, p_err) = run_slip_env(
+        &[
+            "parse".into(),
+            "--db".into(),
+            cdb.into(),
+            "--store".into(),
+            verify_store.clone().into(),
+            "--owned".into(),
+            src.clone().into(),
+            "--readonly".into(),
+            dep.into(),
+            "-j".into(),
+            "1".into(),
+        ],
+        None,
+    );
+    assert_eq!(p_code, 0, "slip parse failed: out={p_out} err={p_err}");
+    let plan_line = p_out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim().to_owned();
+    {
+        let mstore = Store::open(&migrate_store, Access::Shared).unwrap();
+        let ov_bytes = mstore.read_object(Object::Overlay, &ov_id).unwrap().unwrap();
+        let ov = Overlay::from_bytes(&ov_bytes).unwrap();
+        let vstore = Store::open(&verify_store, Access::Exclusive).unwrap();
+        for f in &ov.files {
+            if f.post.content != f.pre.content {
+                let blob = mstore.read_blob(&f.post.content).unwrap().unwrap();
+                vstore.publish_blob(&blob).unwrap();
+            }
+        }
+        vstore.publish_object(Object::Overlay, &ov_bytes).unwrap();
+    }
+    let observer = get_str(unit(&summary, "/u.cpp"), "observer").unwrap().to_owned();
+    let selection = root.join("verify-observers");
+    fs::write(&selection, &observer).unwrap();
+    let (v_code, v_out, v_err) = run_slip_env(
+        &[
+            "verify".into(),
+            "--plan".into(),
+            plan_line.into(),
+            "--round".into(),
+            "1".into(),
+            "--store".into(),
+            verify_store.into(),
+            "--declared".into(),
+            decl_path.into(),
+            "--overlay".into(),
+            ov_id.to_string().into(),
+            "--harness-selection".into(),
+            selection.into(),
+            "--report".into(),
+            report_path.clone().into(),
+            "-j".into(),
+            "1".into(),
+        ],
+        Some("1"),
+    );
+    assert_eq!(v_code, 1, "P13: verify must not accept: out={v_out} err={v_err}");
+    let rep = json::parse(&fs::read(&report_path).unwrap()).unwrap();
+    assert_eq!(get_str(&rep, "verdict"), Some("not_verified"));
+    assert!(strs(&rep, "accepting_observers").is_empty(), "{rep:?}");
+    let Some(Value::Array(not_verified)) = get_field(&rep, "not_verified") else {
+        panic!("no not_verified: {rep:?}")
+    };
+    let states: Vec<(&str, &str)> = not_verified
+        .iter()
+        .map(|e| (get_str(e, "observer").unwrap(), get_str(e, "state").unwrap()))
+        .collect();
+    assert_eq!(states, [(observer.as_str(), "not_parsed")], "{rep:?}");
+}
