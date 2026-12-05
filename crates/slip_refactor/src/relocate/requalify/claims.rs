@@ -39,7 +39,9 @@ use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
-use slip_model::edits::{MacroSite, Piece, Reason, tiers};
+use slip_model::edits::{
+    InsertClaim, InsertStance, MacroSite, Piece, Reason, Side as InsertSide, TokenRange, tiers,
+};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule};
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, FileRef};
@@ -48,7 +50,7 @@ use super::propose::{self, Decision, Judge};
 use super::rows::{Cause, Classifier, Proposal, Row, RowClass, RowsOut};
 use super::spell::{self, Ask};
 use super::world::{Side, World};
-use super::{MAX_NS_DEPTH, rows_error};
+use super::{MAX_NS_DEPTH, udir};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
 use crate::relocate::{FileCache, NsCache, namespace_scope_unit, unit_key};
 
@@ -177,9 +179,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         return Err(format!("h_violation: broken basis (RQ-1): {}", names.join(", ")));
     }
     let mut ns_cache = NsCache::new(rule);
-    let classifier = Classifier::new(unit, rule);
-    let RowsOut { rows, .. } =
-        classifier.rows(&mut world, &mut file_cache, &mut ns_cache).map_err(rows_error)?;
+    // U1 (WP-305): the rows are walked with the after-image directive set, whose
+    // edits are written last (an insertion after every claim of the world's).
+    let (classifier, RowsOut { rows, .. }, after_image, udir_counters) =
+        udir::classify(unit, rule, basis, &mut world, &mut file_cache, &mut ns_cache)?;
     let sites = Sites::new(unit, ownership);
     let main = unit.main_file().ok_or("unit has no main file")?;
 
@@ -391,11 +394,75 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             }
         }
     }
+    write_directive_edits(&after_image, builder, files, &mut counters)?;
+    for (name, n) in udir_counters {
+        *counters.entry(name.to_owned()).or_default() += n;
+    }
     for name in ["m4.rq.keep", "m4.rq.edits.rung1", "m4.rq.edits.rung3", "m4.rq.pin_none"] {
         counters.entry(name.to_owned()).or_default();
     }
     for (name, n) in counters {
         builder.add_counter(&name, n);
+    }
+    Ok(())
+}
+
+/// U1's directive edits (WP-305, [`udir`]), in declaration order: a `retarget` is a
+/// `replace` of the target's root components; a `pair` is an insertion after the
+/// directive's `;`, bound to it, rank 2 (design 09 §7). A `retarget` whose range the
+/// plan already claims fails closed.
+fn write_directive_edits(
+    after_image: &udir::AfterImage,
+    builder: &mut MigrateClaimBuilder,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+    counters: &mut BTreeMap<String, u64>,
+) -> Result<(), String> {
+    let mut edits: Vec<(&DeclId, &udir::Applied)> = after_image.iter().collect();
+    edits.sort_unstable_by_key(|(d, _)| **d);
+    for (_, applied) in edits {
+        match &applied.edit {
+            udir::UdirEdit::Retarget { file, lo, hi, pieces } => {
+                if !builder.stances_at(*file, *lo, *hi).is_empty() {
+                    return Err(format!(
+                        "requalify: a directive retarget at {file:?}+{lo}..{hi} meets a claim \
+                         of the plan (fail closed)"
+                    ));
+                }
+                builder.push_replace(
+                    *file,
+                    *lo,
+                    *hi,
+                    pieces.clone(),
+                    Vec::new(),
+                    tiers::T0,
+                    None,
+                    files,
+                )?;
+                *counters.entry("m4.rq.udir.edits.retarget".to_owned()).or_default() += 1;
+            }
+            udir::UdirEdit::Pair { file, at, semi_lo, pieces, subjects } => {
+                for (k, name) in subjects {
+                    builder.ensure_subject(*k, name.clone());
+                }
+                let claim = InsertClaim {
+                    file: 0,
+                    at: *at,
+                    side: InsertSide::After,
+                    rank: 2,
+                    stance: InsertStance::Insert,
+                    token: Some(TokenRange { lo: *semi_lo, hi: *at }),
+                    pieces: pieces.clone(),
+                    subjects: subjects.iter().map(|(k, _)| *k).collect(),
+                    reason: Reason::None,
+                    tiers: tiers::T0,
+                    macro_site: None,
+                    votes: 1,
+                    notes: Vec::new(),
+                };
+                builder.push_insertion(*file, claim, None, files)?;
+                *counters.entry("m4.rq.udir.edits.pair".to_owned()).or_default() += 1;
+            }
+        }
     }
     Ok(())
 }

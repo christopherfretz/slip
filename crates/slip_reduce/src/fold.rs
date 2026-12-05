@@ -35,6 +35,7 @@ use slip_model::unit_ref::{self, Resolution};
 use slip_model::{Counter, Phase, Shard, Status};
 
 use crate::Shards;
+use crate::directives::U1Directives;
 
 /// Default maximum number of iterations permitted for the stay-set fixed-point
 /// loop before failing closed with [`FoldError::FixedPointLimit`].
@@ -265,13 +266,13 @@ impl fmt::Debug for FoldOptions {
 impl FoldOptions {
     /// Creates options for the run's `rule`, `ownership`, `wraps` mode and `derived` mode,
     /// with no policy, no pins, strict unlisted-file checking (`unlisted_readonly: false`)
-    /// and the default built-in rules ([`S4Adl`]).
+    /// and the default built-in rules ([`S4Adl`], [`U1Directives`]).
     pub fn new(rule: MigrateRule, ownership: Ownership, wraps: Wraps, derived: Derived) -> Self {
         FoldOptions {
             rule,
             policy: Policy::empty(),
             pins: Vec::new(),
-            rules: vec![Box::new(S4Adl::new())],
+            rules: vec![Box::new(S4Adl::new()), Box::new(U1Directives::new())],
             max_fixed_point_steps: DEFAULT_MAX_FIXED_POINT_STEPS,
             ownership,
             wraps,
