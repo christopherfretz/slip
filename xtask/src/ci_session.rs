@@ -428,6 +428,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::unnecessary_wraps, reason = "`decide` takes the parsed request")]
     fn req(token: &str, argv: &[&str]) -> Result<Request, String> {
         Ok(Request { token: token.as_bytes().to_vec(), invocation: inv(argv) })
     }

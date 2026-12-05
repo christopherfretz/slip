@@ -344,8 +344,6 @@ pub struct StepEnv {
     pub test_root: Option<PathBuf>,
     /// `CARGO_TARGET_DIR` fallback when `cargo metadata` has no `target_directory`.
     pub cargo_target_dir: Option<PathBuf>,
-    /// Resolved `CARGO_HOME` (or `$HOME/.cargo`) from the caller environment, if set.
-    pub cargo_home: Option<PathBuf>,
     /// The allow-listed gate environment passed to every process the gate
     /// starts and consulted by host probes (Design 246r §2.1).
     pub gate_env: Vec<(OsString, OsString)>,
@@ -410,10 +408,6 @@ impl StepEnv {
         let lookup_str =
             |name: &str| -> Option<String> { lookup_os(name).and_then(|v| v.into_string().ok()) };
 
-        let cargo_home =
-            lookup_os("CARGO_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| {
-                lookup_os("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".cargo"))
-            });
         let require_no_skips =
             parse_require_no_skips_env(lookup_str(REQUIRE_NO_SKIPS_ENV).as_deref());
 
@@ -429,7 +423,6 @@ impl StepEnv {
             cargo_target_dir: lookup_os("CARGO_TARGET_DIR")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
-            cargo_home,
             gate_env,
             dropped_slip_kiln_vars: dropped.into_iter().collect(),
             require_no_skips,
@@ -2323,6 +2316,27 @@ impl StepOutcome {
     }
 }
 
+/// The `kiln` step: its clippy, then its tests. Sliced, the clippy runs in
+/// slice 1 only and is accounted there as `once` (spec/harness.md §2.1).
+#[allow(clippy::too_many_arguments, reason = "explicit gate step inputs with no ambient env reads")]
+fn run_kiln_step(
+    clippy: &[&str],
+    shard: Option<ci_shard::Shard>,
+    root: &Path,
+    cargo: &OsStr,
+    xtask: &Path,
+    env: &StepEnv,
+    accounting: Option<&Path>,
+    out: &mut dyn Write,
+) -> StepOutcome {
+    let first = shard.is_none_or(|s| s.k == 1);
+    if first && !cargo_ok(cargo, root, clippy, env, out) {
+        return StepOutcome::failed();
+    }
+    let once: &[&str] = if first { &["clippy"] } else { &[] };
+    run_test_step("kiln", shard, root, cargo, xtask, KILN_CRATES, env, accounting, once, out)
+}
+
 #[allow(clippy::too_many_arguments, reason = "explicit gate step inputs with no ambient env reads")]
 fn run_step(
     name: &str,
@@ -2370,26 +2384,9 @@ fn run_step(
             out,
         )),
         "test" => run_test_step("test", shard, root, cargo, xtask, &[], env, accounting, &[], out),
-        // Sliced, the clippy runs in slice 1 only (spec/harness.md §2.1).
         "kiln" => {
             let clippy = [&["clippy"][..], &kiln_packages, &clippy_tail].concat();
-            let first = shard.is_none_or(|s| s.k == 1);
-            if first && !cargo_ok(cargo, root, &clippy, env, out) {
-                return StepOutcome::failed();
-            }
-            let once: &[&str] = if first { &["clippy"] } else { &[] };
-            run_test_step(
-                "kiln",
-                shard,
-                root,
-                cargo,
-                xtask,
-                KILN_CRATES,
-                env,
-                accounting,
-                once,
-                out,
-            )
+            run_kiln_step(&clippy, shard, root, cargo, xtask, env, accounting, out)
         }
         // spec/harness.md §2: direct spawn of `<xtask> transform` over the
         // tests of `tests/transform/`, and today's line while there are none.
@@ -4195,10 +4192,10 @@ mod wp258_tests {
     /// no violation reaches the replay, whatever `B_ok` is.
     #[test]
     fn wp258_after_b_table() {
-        let v = vec!["bad token".to_owned()];
-        let none: Vec<String> = Vec::new();
         // (violations, void, R, |E|) and the expected AfterB per shard.
         type Row<'a> = (&'a [String], Option<&'a str>, &'a [usize], usize, &'a str);
+        let v = vec!["bad token".to_owned()];
+        let none: Vec<String> = Vec::new();
         let rows: &[Row<'_>] = &[
             (&v, None, &[0, 1, 2], 3, "violation"),
             (&v, Some("relative runner path"), &[], 3, "violation"),
@@ -4340,7 +4337,7 @@ mod wp258_tests {
             ("137", Ok(exited(137)), false),
             ("SIGABRT", Ok(killed(6)), false),
             ("SIGKILL", Ok(killed(9)), false),
-            ("SIGSEGV core", Ok(ExitStatus::from_raw(11 | 0x80)), false),
+            ("SIGSEGV core", Ok(ExitStatus::from_raw(0xb | 0x80)), false),
             ("spawn error", Err("No such file or directory".to_owned()), false),
         ];
         for (what, status, pass) in cases {

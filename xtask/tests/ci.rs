@@ -4712,6 +4712,7 @@ fn wp256_nc_path_cargo_children_see_is_not_recorded() {
 // `kiln` step's clippy runs once; a slice that holds no binary passes; and
 // the slices' accounting files pass `check-accounting.py`.
 #[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end slices of both steps and their accounting")]
 fn wp275_shards_run_each_binary_once() {
     let logged = |name: &str| format!("echo \"$*\" >> \"$(dirname \"$0\")/../markers/{name}.log\"");
     let split_body = format!(
@@ -5251,6 +5252,10 @@ fn wp275_gate_pins_the_profile_against_cargo_overrides() {
     }
 }
 
+/// A case of [`wp258_wrapper_exits_zero_only_on_p`]: its name, the gate,
+/// `SLIP_CI_TEST_PLAN`, the expected exit code and the expected output.
+type WrapperCase<'a> = (&'a str, Gate<'a>, Option<&'a str>, Option<i32>, &'a str);
+
 /// What a listener the test owns does with one connection.
 #[derive(Clone, Copy)]
 enum Gate<'a> {
@@ -5331,7 +5336,7 @@ fn wp258_wrapper_exits_zero_only_on_p() {
         Reply::Restore(vec![(OsString::from("FOO"), OsString::from("back"))]).encode().unwrap();
     let truncated = &restore[..restore.len() - 1];
     let plan = Some("{socket}:{token}");
-    let cases: Vec<(&str, Gate<'_>, Option<&str>, Option<i32>, &str)> = vec![
+    let cases: Vec<WrapperCase<'_>> = vec![
         ("no-socket", Gate::Absent, plan, Some(2), ""),
         ("closes", Gate::Closes, plan, Some(2), ""),
         ("empty", Gate::Says(b""), plan, Some(2), ""),

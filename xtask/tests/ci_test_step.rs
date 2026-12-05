@@ -49,6 +49,7 @@ fn plain_cargo_test(repo: &Path, cargo_home: &Path, target_dir: &Path) -> std::p
     common::set_fixture_env(&mut base, "CARGO_HOME", cargo_home);
     common::set_fixture_env(&mut base, "CARGO_TARGET_DIR", target_dir);
     common::remove_fixture_env(&mut base, "CARGO_BUILD_TARGET");
+    common::set_gate_build_settings(&mut base);
     Command::new(ci::cargo()).arg("test").current_dir(repo).env_clear().envs(base).output().unwrap()
 }
 
@@ -278,6 +279,7 @@ fn wp258_config_runners_are_cargos() {
         common::set_fixture_env(&mut base, "HOME", &empty_home);
         common::set_fixture_env(&mut base, "CARGO_TARGET_DIR", &target_dir);
         common::set_fixture_env(&mut base, "SLIP_TEST_ROOT", &dir);
+        common::set_gate_build_settings(&mut base);
 
         let _ = std::fs::remove_file(&log);
         let mut ref_env = base.clone();
@@ -313,7 +315,20 @@ fn wp258_config_runners_are_cargos() {
         );
         assert!(ref_out.status.success(), "{case}: expected passing reference");
         assert!(gate_stdout.contains("ci: ok\n"), "{case}:\n{gate_stdout}");
-        assert_eq!(gate_tags, ref_tags, "{case}: gate must run cargo's exact runner");
+        // Design 258r2 §4 and §11 item 1: a triple runner from a config
+        // file beats the gate's override, so cargo runs every binary itself
+        // in B (`R = ∅`), the attempt is void and the plain run runs each
+        // once more; a `cfg` runner in a file makes cargo refuse B at once.
+        if matches!(case, "R1" | "R3") {
+            let twice: Vec<String> = ref_tags.iter().chain(&ref_tags).cloned().collect();
+            assert_eq!(gate_tags, twice, "{case}: B and the plain run use cargo's exact runner");
+            assert!(
+                gate_stdout.contains("cargo ran 1 of 1 test binaries itself"),
+                "{case}: {gate_stdout}"
+            );
+        } else {
+            assert_eq!(gate_tags, ref_tags, "{case}: gate must run cargo's exact runner");
+        }
         if case != "R4-neon" {
             assert!(!gate_tags.is_empty(), "{case}: printing runner must have executed");
         }
@@ -323,7 +338,8 @@ fn wp258_config_runners_are_cargos() {
     // exporting `CARGO_TARGET_<T>_RUNNER` gives `ci: ok`, runs deferred, names
     // the variable's runner in the header, and only the variable's runner wraps
     // test binaries.
-    let dir = outer.join("env-beats-config");
+    // A short name: the session socket path must fit a socket address.
+    let dir = outer.join("ebc");
     let cargo_home = dir.join("cargo_home");
     let log = dir.join("runner.log");
     std::fs::create_dir_all(&cargo_home).unwrap();
@@ -694,6 +710,7 @@ fn wp258_vpa_build_script_env_does_not_override_cargo_pkg() {
     common::set_fixture_env(&mut base, "CARGO_HOME", &cargo_home);
     common::set_fixture_env(&mut base, "CARGO_TARGET_DIR", &target_dir);
     common::set_fixture_env(&mut base, "SLIP_TEST_ROOT", &outer);
+    common::set_gate_build_settings(&mut base);
     let mut ref_env = base.clone();
     common::set_fixture_env(&mut ref_env, ci::REQUIRE_ALL, "1");
     let ct = Command::new(ci::cargo())
@@ -1249,6 +1266,7 @@ fn wp258_test_processes_see_what_cargo_gives() {
         common::set_fixture_env(&mut base, "CARGO_TARGET_DIR", &target_dir);
         common::set_fixture_env(&mut base, "SLIP_TEST_ROOT", &outer);
         common::remove_fixture_env(&mut base, "CARGO_BUILD_TARGET");
+        common::set_gate_build_settings(&mut base);
         for (k, v) in &extra {
             common::set_fixture_env(&mut base, k, v);
         }
@@ -1825,10 +1843,16 @@ fn wp258_variant_program_name_resolution() {
     );
 }
 
+/// The functions of `xtask/src` that may split words: WP-275's, which split
+/// libtest's `test result:` line and `/proc/<pid>/task/<tid>/children`.
+const SPLIT_OK: &[(&str, &str)] =
+    &[("test_runner.rs", "libtest_counted"), ("test_runner.rs", "sample")];
+
 /// WP-258 (Design 258r §9 C1 + FR3 WA-1 removal pins): source greps over
 /// `xtask/src` proving the test step holds no model of Cargo AND no custom
 /// `PATH` search / `which`-like executable resolution.
 #[test]
+#[allow(clippy::too_many_lines, reason = "one source pin per removed cargo model")]
 fn wp258_test_step_holds_no_model_of_cargo() {
     let root = xtask::repo_root();
     let src_dir = root.join("xtask/src");
@@ -1867,12 +1891,30 @@ fn wp258_test_step_holds_no_model_of_cargo() {
         }
     }
 
-    // 2. Zero `split_ascii_whitespace` or `split_whitespace` in ci.rs / test_runner.rs / ci_env_exec.rs.
+    // 2. No runner is split into words: zero `split_ascii_whitespace` or
+    // `split_whitespace` in ci.rs / test_runner.rs / ci_env_exec.rs, except
+    // in the two functions WP-275 brought from main, which split libtest's
+    // `test result:` line (`libtest_counted`) and `/proc/<pid>/task/<tid>/
+    // children` (`TreeSampler::sample`), never a runner or a path.
     for (name, text) in
         [("ci.rs", &ci_rs), ("test_runner.rs", &tr_rs), ("ci_env_exec.rs", &exec_rs)]
     {
-        for pat in ["split_ascii_whitespace", "split_whitespace"] {
-            assert!(!text.contains(pat), "{name} must not contain `{pat}`");
+        let mut current_fn = "";
+        for line in text.lines() {
+            if let Some(i) = line.find("fn ") {
+                let rest = &line[i + 3..];
+                if let Some(end) = rest.find(['(', '<']) {
+                    current_fn = rest[..end].trim();
+                }
+            }
+            for pat in ["split_ascii_whitespace", "split_whitespace"] {
+                if line.contains(pat) {
+                    assert!(
+                        SPLIT_OK.contains(&(name, current_fn)),
+                        "{name} ({current_fn}) must not contain `{pat}`: {line}"
+                    );
+                }
+            }
         }
     }
 
@@ -2018,4 +2060,231 @@ fn wp258_fixtures_use_the_toolchain_base() {
             }
         }
     }
+}
+
+/// A workspace at `<outer>/repo` with one package `p` (`files` under it)
+/// and `config` in `.cargo/config.toml`; returns (repo, target, cargo
+/// home, empty home).
+fn p_workspace(outer: &Path, files: &[(&str, &str)], config: &str) -> [PathBuf; 4] {
+    let repo = outer.join("repo");
+    let dirs = [repo.clone(), outer.join("target"), outer.join("cargo_home"), outer.join("home")];
+    for d in &dirs[2..] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let mut all: Vec<(&str, &str)> =
+        vec![("Cargo.toml", "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")];
+    all.extend_from_slice(files);
+    wp258_real_workspace(&repo, &[("p", &all)], config);
+    dirs
+}
+
+/// The reference and the gate of the `test` step on `dirs`, scratch
+/// `scratch`, with `extra_env`.
+fn ref_and_gate(
+    dirs: &[PathBuf; 4],
+    scratch: &Path,
+    extra_env: &[(&str, OsString)],
+) -> (std::process::Output, std::process::Output, String) {
+    let [repo, target, cargo_home, home] = dirs;
+    let (r, g) = wp258_run_ref_and_gate(
+        repo,
+        cargo_home,
+        home,
+        target,
+        scratch,
+        Path::new(env!("CARGO_BIN_EXE_xtask")),
+        "test",
+        &[],
+        extra_env,
+        None,
+    );
+    let text = format!(
+        "--- gate stdout ---\n{}\n--- gate stderr ---\n{}\n--- reference stderr ---\n{}",
+        String::from_utf8_lossy(&g.stdout),
+        String::from_utf8_lossy(&g.stderr),
+        String::from_utf8_lossy(&r.stderr)
+    );
+    (r, g, text)
+}
+
+/// WP-258 round 4 (re-check d finding 1, D1): a doc test removes every
+/// file it can reach under `SLIP_TEST_ROOT`, the session directory and its
+/// socket included. A record already acknowledged is in the gate's memory,
+/// so a failing unit test still fails the gate as it fails `cargo test`;
+/// with a passing unit test both pass. With a second doc test (whose
+/// wrapper may find no socket) the gate may fail where cargo passes, never
+/// pass where cargo fails: a test that destroys the socket can fail the
+/// gate, never pass it.
+#[test]
+fn wp258_lost_record_is_not_green() {
+    let f = Fixture::empty("wp258-lost-record");
+    let outer = f.root().canonicalize().unwrap();
+    let scratch = outer.join("scratch");
+    let sweep = format!(
+        "/// ```\n/// let _ = std::fs::remove_dir_all({:?});\n/// ```\npub fn sweep() {{}}\n",
+        scratch.display().to_string()
+    );
+    let second = "/// ```\n/// assert_eq!(1 + 1, 2);\n/// ```\npub fn second() {}\n";
+    let cases: [(&str, &str, &str, bool); 4] = [
+        ("failing", "#[test]\nfn bad() { panic!(\"fails\") }\n", "", false),
+        ("passing", "#[test]\nfn good() {}\n", "", true),
+        ("failing-two-doc-tests", "#[test]\nfn bad() { panic!(\"fails\") }\n", second, false),
+        ("passing-two-doc-tests", "#[test]\nfn good() {}\n", second, true),
+    ];
+    for (tag, unit, more, passes) in cases {
+        let outer = outer.join(tag);
+        let lib = format!("{sweep}{more}{unit}");
+        let dirs = p_workspace(&outer, &[("src/lib.rs", &lib)], "");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let (r, g, text) = ref_and_gate(&dirs, &scratch, &[]);
+        assert_eq!(r.status.success(), passes, "{tag}: the reference\n{text}");
+        if !passes {
+            assert_eq!(r.status.code(), Some(101), "{tag}\n{text}");
+            assert_eq!(g.status.code(), Some(1), "{tag}: green where cargo failed\n{text}");
+            assert!(String::from_utf8_lossy(&g.stdout).contains("ci: FAILED (test)\n"), "{tag}");
+        } else if more.is_empty() {
+            assert_eq!(g.status.code(), Some(0), "{tag}\n{text}");
+        }
+    }
+}
+
+/// WP-258 round 4 (note 258r2 §11 item 1, D2): a `[target.<triple>]
+/// runner` in a configuration file wins over the gate's `cfg` runner, so
+/// cargo runs every binary itself in B (`R = ∅`). The gate says so, runs
+/// plain once more, and its verdict is the reference's; the printing
+/// runner shows each binary ran under the user's runner in B and again in
+/// the plain run (and once in the reference).
+#[test]
+fn wp258_config_file_runner_runs_plain_once() {
+    let f = Fixture::empty("wp258-config-runner");
+    let outer = f.root().canonicalize().unwrap();
+    let log = outer.join("runner.log");
+    let runner = outer.join("bin/printing-runner");
+    make_script(&runner, &format!("echo \"RUN $1\" >> '{}'\nexec \"$@\"\n", log.display()));
+    let config = format!(
+        "[target.{}]\nrunner = [{:?}]\n",
+        host_target_triple(),
+        runner.display().to_string()
+    );
+    for (tag, it_body, passes) in [
+        ("passing", "#[test]\nfn it() {}\n", true),
+        ("failing", "#[test]\nfn it() { panic!(\"fails\") }\n", false),
+    ] {
+        let outer = outer.join(tag);
+        let dirs = p_workspace(
+            &outer,
+            &[("src/lib.rs", "#[test]\nfn unit() {}\n"), ("tests/it.rs", it_body)],
+            &config,
+        );
+        let _ = std::fs::remove_file(&log);
+        let (r, g, text) = ref_and_gate(&dirs, &outer, &[]);
+        let stdout = String::from_utf8_lossy(&g.stdout);
+        assert_eq!(r.status.success(), passes, "{tag}\n{text}");
+        assert_eq!(g.status.success(), passes, "{tag}: the verdict is the reference's\n{text}");
+        assert!(
+            stdout.contains(
+                "test: note: running through cargo, serially (cargo ran 2 of 2 test binaries itself)"
+            ),
+            "{tag}\n{text}"
+        );
+        let runs = std::fs::read_to_string(&log).unwrap_or_default();
+        for bin in ["/deps/p-", "/deps/it-"] {
+            let n = runs.lines().filter(|l| l.contains(bin)).count();
+            assert_eq!(n, 3, "{tag}: `{bin}` ran {n} times, not reference + B + plain\n{runs}");
+        }
+    }
+}
+
+/// WP-258 round 4 (note 258r2 §4.1): a scratch base so long that the
+/// session's socket path is over what a socket address holds. The note
+/// names the reason, the step runs plain, and the verdict is the
+/// reference's.
+#[test]
+fn wp258_long_scratch_path_runs_plain() {
+    let f = Fixture::empty("wp258-long-scratch");
+    let outer = f.root().canonicalize().unwrap();
+    let scratch = outer.join("s".repeat(120));
+    std::fs::create_dir_all(&scratch).unwrap();
+    for (tag, unit, passes) in [
+        ("passing", "#[test]\nfn good() {}\n", true),
+        ("failing", "#[test]\nfn bad() { panic!(\"fails\") }\n", false),
+    ] {
+        let dirs = p_workspace(&outer.join(tag), &[("src/lib.rs", unit)], "");
+        let (r, g, text) = ref_and_gate(&dirs, &scratch, &[]);
+        let stdout = String::from_utf8_lossy(&g.stdout);
+        assert_eq!(r.status.success(), passes, "{tag}\n{text}");
+        assert_eq!(g.status.success(), passes, "{tag}\n{text}");
+        assert!(
+            stdout
+                .contains("test: note: running through cargo, serially (the session socket path `"),
+            "{tag}\n{text}"
+        );
+        assert!(stdout.contains("over the 10"), "{tag}\n{text}");
+        assert_eq!(stdout.contains("; cargo test)"), passes, "{tag}\n{text}");
+    }
+}
+
+/// WP-258 round 4 (re-check d's passing probe, kept as a pin): a runner
+/// variable for the host triple that holds only whitespace is cargo's to
+/// judge; the gate's verdict is the reference's.
+#[test]
+fn wp258_whitespace_only_runner_var_is_cargos() {
+    let f = Fixture::empty("wp258-ws-runner");
+    let outer = f.root().canonicalize().unwrap();
+    let dirs = p_workspace(&outer, &[("src/lib.rs", "#[test]\nfn ok() {}\n")], "");
+    let runner_var = test_runner::runner_env_var(&host_target_triple());
+    for val in ["   ", "\t", "\u{a0}"] {
+        let (r, g, text) = ref_and_gate(&dirs, &outer, &[(&runner_var, OsString::from(val))]);
+        assert_eq!(g.status.success(), r.status.success(), "runner {val:?}\n{text}");
+    }
+}
+
+/// WP-258 round 4 (WP-275 contract change 5, D4): under `--shard 1/2` a
+/// slice that cannot defer (here: the gate's executable is at a path with
+/// a space, outside the wrapper's safe byte set) fails; it never runs a
+/// plain `cargo test`, which has no share to run.
+#[test]
+fn wp258_slice_cannot_run_plain() {
+    let f = Fixture::empty("wp258-slice-plain");
+    let outer = f.root().canonicalize().unwrap();
+    let [repo, target, cargo_home, home] =
+        p_workspace(&outer, &[("src/lib.rs", "#[test]\nfn ok() {}\n")], "");
+    let spaced = outer.join("with space/xtask");
+    std::fs::create_dir_all(spaced.parent().unwrap()).unwrap();
+    common::copy_executable(Path::new(env!("CARGO_BIN_EXE_xtask")), &spaced).unwrap();
+    let mut base = common::gate_fixture_env();
+    common::set_fixture_env(&mut base, "CARGO", ci::cargo());
+    common::set_fixture_env(&mut base, "CARGO_HOME", &cargo_home);
+    common::set_fixture_env(&mut base, "HOME", &home);
+    common::set_fixture_env(&mut base, "CARGO_TARGET_DIR", &target);
+    common::set_fixture_env(&mut base, "SLIP_TEST_ROOT", &outer);
+    common::set_fixture_env(&mut base, "CARGO_MANIFEST_DIR", repo.join("xtask"));
+    common::remove_fixture_env(&mut base, "CARGO_BUILD_TARGET");
+    for shard in ["1/2", "2/2"] {
+        let out = Command::new(&spaced)
+            .args(["ci", "--step", "test", "--shard", shard])
+            .current_dir(&repo)
+            .env_clear()
+            .envs(base.clone())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "{shard}\n{stdout}");
+        assert!(stdout.contains("error: cannot slice: xtask path `"), "{shard}\n{stdout}");
+        assert!(!stdout.contains("running through cargo"), "{shard}\n{stdout}");
+        assert!(stdout.contains("ci: FAILED (test)\n"), "{shard}\n{stdout}");
+    }
+    // The neighbour: unsharded, the same gate runs plain and passes.
+    let out = Command::new(&spaced)
+        .args(["ci", "--step", "test"])
+        .current_dir(&repo)
+        .env_clear()
+        .envs(base)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("running through cargo, serially (xtask path `"), "{stdout}");
 }

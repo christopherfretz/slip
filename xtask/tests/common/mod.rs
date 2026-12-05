@@ -33,6 +33,9 @@ pub fn gate_fixture_env() -> Vec<(OsString, OsString)> {
     env
 }
 
+/// An environment list built from [`gate_fixture_env`].
+pub type FixtureEnv = Vec<(OsString, OsString)>;
+
 /// Inserts or replaces `key` in a mutable environment list built from
 /// [`gate_fixture_env`].
 pub fn set_fixture_env(
@@ -43,6 +46,16 @@ pub fn set_fixture_env(
     let key = key.as_ref();
     env.retain(|(k, _)| k.as_os_str() != key);
     env.push((key.to_os_string(), val.as_ref().to_os_string()));
+}
+
+/// Sets the gate's build settings (`ci::GATE_BUILD_DEFAULTS`) in `env`, as
+/// `scripts/env.sh` and the workflow do: a reference `cargo test` that
+/// compares itself with the gate builds and runs with what the gate's cargo
+/// gets (the gate keeps a caller's value, WP-275).
+pub fn set_gate_build_settings(env: &mut Vec<(OsString, OsString)>) {
+    for (k, v) in xtask::ci::GATE_BUILD_DEFAULTS {
+        set_fixture_env(env, k, v);
+    }
 }
 
 /// Removes `key` from a mutable environment list built from [`gate_fixture_env`].
@@ -276,23 +289,20 @@ pub enum PathAdj<'a> {
     Unset,
 }
 
-/// Runs the Design 258r reference command (`SLIP_REQUIRE_ALL=1 cargo test
-/// --no-fail-fast [pkg_args…] -- --show-output`) and the gate (`xtask ci
-/// --step <step>`) in the exact same base environment built from
-/// [`gate_fixture_env`].
+/// The environments of the Design 258r reference command and of the gate
+/// (`ref_env`, `gate_env`), both built from [`gate_fixture_env`]: the gate's
+/// is the reference's without `SLIP_REQUIRE_ALL` and with
+/// `CARGO_MANIFEST_DIR=<repo>/xtask`.
 #[allow(clippy::too_many_arguments, reason = "explicit differential harness inputs")]
-pub fn wp258_run_ref_and_gate_path(
+pub fn wp258_ref_and_gate_envs(
     repo: &Path,
     cargo_home: &Path,
     empty_home: &Path,
     target_dir: &Path,
     scratch: &Path,
-    xtask_bin: &Path,
-    step_name: &str,
-    pkg_args: &[&str],
     extra_env: &[(&str, OsString)],
     path_adj: PathAdj<'_>,
-) -> (std::process::Output, std::process::Output) {
+) -> (FixtureEnv, FixtureEnv) {
     let real_cargo = xtask::ci::cargo();
     let mut base = gate_fixture_env();
     set_fixture_env(&mut base, "CARGO", &real_cargo);
@@ -301,6 +311,7 @@ pub fn wp258_run_ref_and_gate_path(
     set_fixture_env(&mut base, "CARGO_TARGET_DIR", target_dir);
     set_fixture_env(&mut base, "SLIP_TEST_ROOT", scratch);
     remove_fixture_env(&mut base, "CARGO_BUILD_TARGET");
+    set_gate_build_settings(&mut base);
     match path_adj {
         PathAdj::Keep => {}
         PathAdj::PrependDir(dir) => {
@@ -326,9 +337,34 @@ pub fn wp258_run_ref_and_gate_path(
     for (k, v) in extra_env {
         set_fixture_env(&mut base, k, v);
     }
-
     let mut ref_env = base.clone();
     set_fixture_env(&mut ref_env, xtask::ci::REQUIRE_ALL, "1");
+    let mut gate_env = base;
+    set_fixture_env(&mut gate_env, "CARGO_MANIFEST_DIR", repo.join("xtask"));
+    (ref_env, gate_env)
+}
+
+/// Runs the Design 258r reference command (`SLIP_REQUIRE_ALL=1 cargo test
+/// --no-fail-fast [pkg_args…] -- --show-output`) and the gate (`xtask ci
+/// --step <step>`) in the exact same base environment built from
+/// [`gate_fixture_env`] ([`wp258_ref_and_gate_envs`]).
+#[allow(clippy::too_many_arguments, reason = "explicit differential harness inputs")]
+pub fn wp258_run_ref_and_gate_path(
+    repo: &Path,
+    cargo_home: &Path,
+    empty_home: &Path,
+    target_dir: &Path,
+    scratch: &Path,
+    xtask_bin: &Path,
+    step_name: &str,
+    pkg_args: &[&str],
+    extra_env: &[(&str, OsString)],
+    path_adj: PathAdj<'_>,
+) -> (std::process::Output, std::process::Output) {
+    let real_cargo = xtask::ci::cargo();
+    let (ref_env, gate_env) = wp258_ref_and_gate_envs(
+        repo, cargo_home, empty_home, target_dir, scratch, extra_env, path_adj,
+    );
     let mut ref_args: Vec<&str> = vec!["test", "--no-fail-fast"];
     ref_args.extend_from_slice(pkg_args);
     ref_args.extend_from_slice(&["--", "--show-output"]);
@@ -340,8 +376,6 @@ pub fn wp258_run_ref_and_gate_path(
         .output()
         .unwrap();
 
-    let mut gate_env = base;
-    set_fixture_env(&mut gate_env, "CARGO_MANIFEST_DIR", repo.join("xtask"));
     let gate_out = std::process::Command::new(xtask_bin)
         .args(["ci", "--step", step_name])
         .current_dir(repo)
