@@ -1,0 +1,25 @@
+head k7_partial_clang wall/user/sys 4.162 2.194 1.782 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.39s 
+main k7_partial_clang wall/user/sys 4.641 2.255 2.112 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.44s 
+main k7_partial_clang wall/user/sys 4.455 2.110 2.169 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.33s 
+head k7_partial_clang wall/user/sys 3.608 1.717 1.738 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.49s 
+head k7_partial_clang wall/user/sys 3.755 1.843 1.714 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.62s 
+main k7_partial_clang wall/user/sys 4.781 2.239 2.248 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.65s 
+main k7_partial_clang wall/user/sys 4.369 2.104 2.083 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.23s 
+head k7_partial_clang wall/user/sys 3.285 1.643 1.527 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.17s 
+head k7_partial_clang wall/user/sys 3.110 1.538 1.477 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.02s 
+main k7_partial_clang wall/user/sys 3.912 1.960 1.817 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.82s 
+main k7_partial_clang wall/user/sys 3.980 2.020 1.822 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.89s 
+head k7_partial_clang wall/user/sys 3.681 1.777 1.733 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.59s 
+head head_coverage wall/user/sys 8.450 9.415 1.297 test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.32s 
+main head_coverage wall/user/sys 10.652 11.539 1.430 test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.53s 
+main head_coverage wall/user/sys 10.755 11.423 1.436 test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.66s 
+head head_coverage wall/user/sys 8.758 9.802 1.336 test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.60s 
+head head_coverage wall/user/sys 8.526 9.550 1.343 test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.37s 
+main head_coverage wall/user/sys 11.138 11.869 1.619 test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.01s 
+main head_coverage wall/user/sys 12.271 12.983 1.621 test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.14s 
+head head_coverage wall/user/sys 8.733 9.704 1.347 test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.58s 
+head head_coverage wall/user/sys 8.529 9.470 1.248 test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.39s 
+main head_coverage wall/user/sys 11.955 12.540 1.633 test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.79s 
+main head_coverage wall/user/sys 11.727 12.264 1.598 test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.43s 
+head head_coverage wall/user/sys 8.623 9.517 1.268 test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.34s 
+finished

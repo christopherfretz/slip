@@ -1,0 +1,13 @@
+--- a/crates/slip_digest/tests/head_coverage/k7-partial/fixtures.rs
++++ b/crates/slip_digest/tests/head_coverage/k7-partial/fixtures.rs
+@@ -21 +20,0 @@
+-    fixture!("d_member_x2_mx", Mismatch, 0, 1),
+--- a/crates/slip_digest/tests/head_coverage/k7-partial/d_member_x2_mx.cpp
++++ /dev/null
+@@ -1,6 +0,0 @@
+-#define MX(a) a
+-template <class Q> struct Host {
+-  template <class T, class Z, void *P> struct W {};
+-  template <class T, void_t<MX(typename T::X), MX(typename T::X)> *P> struct W<T, int, P> { static constexpr int v = 1; };
+-};
+-int u = Host<int>::W<n::S, int, nullptr>::v;

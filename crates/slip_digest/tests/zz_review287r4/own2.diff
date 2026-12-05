@@ -1,0 +1,13 @@
+--- a/crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
++++ b/crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
+@@ -40 +39,0 @@
+-    ("NtInTmplVar", Host::Member(Scope::OrdinaryInTemplate, Placement::Inside, Kind::Variable)),
+@@ -164,5 +162,0 @@
+-        "NtInTmplVar",
+-        [V, M, M, M, V, M, M, M, V, M, M, M, M, V, M],
+-        [M, M, M, M, M, M, M, M, M, M, M, M, M, M, M],
+-    ),
+-    (
+@@ -181 +175 @@
+-    assert_eq!(DERIVED_HOSTS.len(), 7, "K7 derived host representatives");
++    assert_eq!(DERIVED_HOSTS.len(), 6, "K7 derived host representatives");

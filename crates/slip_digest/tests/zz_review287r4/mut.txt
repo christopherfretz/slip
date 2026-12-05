@@ -1,0 +1,84 @@
+== N3
+before:
+e6b1bfdc4c816e68718b4e63c4365284712a4ba6167554555e9d74912a1bee26  crates/slip_digest/tests/head_coverage/k7-partial/fixtures.rs
+b39f14a3a54a495adc0b38e125b54aa120d6e4a30f73c655831309275ce78716  crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
+8f3c106a6250a37b7aa0dcdccf885e6233ece93339b4a9a6b57aa76eeff1d113  crates/slip_digest/tests/head_coverage/k7-partial/d_member_x2_mx.cpp
+mutated:
+1a2e195a0e43cdd747d56797c9738ef2b1121d2b8aafea06645d350a51922eb2  crates/slip_digest/tests/head_coverage/k7-partial/fixtures.rs
+b39f14a3a54a495adc0b38e125b54aa120d6e4a30f73c655831309275ce78716  crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
+absent  crates/slip_digest/tests/head_coverage/k7-partial/d_member_x2_mx.cpp
+exit 101
+test k7_partial_fixed_fixture_inventory ... FAILED
+test result: FAILED. 27 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.30s
+restored:
+e6b1bfdc4c816e68718b4e63c4365284712a4ba6167554555e9d74912a1bee26  crates/slip_digest/tests/head_coverage/k7-partial/fixtures.rs
+b39f14a3a54a495adc0b38e125b54aa120d6e4a30f73c655831309275ce78716  crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
+8f3c106a6250a37b7aa0dcdccf885e6233ece93339b4a9a6b57aa76eeff1d113  crates/slip_digest/tests/head_coverage/k7-partial/d_member_x2_mx.cpp
+== droprep
+before:
+e6b1bfdc4c816e68718b4e63c4365284712a4ba6167554555e9d74912a1bee26  crates/slip_digest/tests/head_coverage/k7-partial/fixtures.rs
+b39f14a3a54a495adc0b38e125b54aa120d6e4a30f73c655831309275ce78716  crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
+8f3c106a6250a37b7aa0dcdccf885e6233ece93339b4a9a6b57aa76eeff1d113  crates/slip_digest/tests/head_coverage/k7-partial/d_member_x2_mx.cpp
+mutated:
+e6b1bfdc4c816e68718b4e63c4365284712a4ba6167554555e9d74912a1bee26  crates/slip_digest/tests/head_coverage/k7-partial/fixtures.rs
+82a3fa56386d0db3970d39434877c4af0227177c3c460537ecdb6c7724259422  crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
+8f3c106a6250a37b7aa0dcdccf885e6233ece93339b4a9a6b57aa76eeff1d113  crates/slip_digest/tests/head_coverage/k7-partial/d_member_x2_mx.cpp
+exit 101
+test k7_partial_cross::hosts::k7_derived_host_sources_match_their_names ... FAILED
+test k7_partial_host_wrapper_form_matrix ... FAILED
+test result: FAILED. 26 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.46s
+restored:
+e6b1bfdc4c816e68718b4e63c4365284712a4ba6167554555e9d74912a1bee26  crates/slip_digest/tests/head_coverage/k7-partial/fixtures.rs
+b39f14a3a54a495adc0b38e125b54aa120d6e4a30f73c655831309275ce78716  crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
+8f3c106a6250a37b7aa0dcdccf885e6233ece93339b4a9a6b57aa76eeff1d113  crates/slip_digest/tests/head_coverage/k7-partial/d_member_x2_mx.cpp
+== hostswap
+before:
+e6b1bfdc4c816e68718b4e63c4365284712a4ba6167554555e9d74912a1bee26  crates/slip_digest/tests/head_coverage/k7-partial/fixtures.rs
+b39f14a3a54a495adc0b38e125b54aa120d6e4a30f73c655831309275ce78716  crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
+8f3c106a6250a37b7aa0dcdccf885e6233ece93339b4a9a6b57aa76eeff1d113  crates/slip_digest/tests/head_coverage/k7-partial/d_member_x2_mx.cpp
+mutated:
+e6b1bfdc4c816e68718b4e63c4365284712a4ba6167554555e9d74912a1bee26  crates/slip_digest/tests/head_coverage/k7-partial/fixtures.rs
+49ff5f08723d9b0b4098dcf94b5aeeb0d555e68ee88a23d0158557bb3409579c  crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
+8f3c106a6250a37b7aa0dcdccf885e6233ece93339b4a9a6b57aa76eeff1d113  crates/slip_digest/tests/head_coverage/k7-partial/d_member_x2_mx.cpp
+exit 101
+test k7_partial_cross::hosts::k7_derived_host_sources_match_their_names ... FAILED
+test result: FAILED. 27 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.43s
+restored:
+e6b1bfdc4c816e68718b4e63c4365284712a4ba6167554555e9d74912a1bee26  crates/slip_digest/tests/head_coverage/k7-partial/fixtures.rs
+b39f14a3a54a495adc0b38e125b54aa120d6e4a30f73c655831309275ce78716  crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
+8f3c106a6250a37b7aa0dcdccf885e6233ece93339b4a9a6b57aa76eeff1d113  crates/slip_digest/tests/head_coverage/k7-partial/d_member_x2_mx.cpp
+== own1
+before:
+e6b1bfdc4c816e68718b4e63c4365284712a4ba6167554555e9d74912a1bee26  crates/slip_digest/tests/head_coverage/k7-partial/fixtures.rs
+b39f14a3a54a495adc0b38e125b54aa120d6e4a30f73c655831309275ce78716  crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
+8f3c106a6250a37b7aa0dcdccf885e6233ece93339b4a9a6b57aa76eeff1d113  crates/slip_digest/tests/head_coverage/k7-partial/d_member_x2_mx.cpp
+mutated:
+e6b1bfdc4c816e68718b4e63c4365284712a4ba6167554555e9d74912a1bee26  crates/slip_digest/tests/head_coverage/k7-partial/fixtures.rs
+74cedcebbbd424dbce4b785d055efca16ff8c9258ef4f661729bca5a54084b7a  crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
+8f3c106a6250a37b7aa0dcdccf885e6233ece93339b4a9a6b57aa76eeff1d113  crates/slip_digest/tests/head_coverage/k7-partial/d_member_x2_mx.cpp
+exit 101
+test k7_partial_cross::hosts::k7_derived_host_sources_match_their_names ... FAILED
+test result: FAILED. 27 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.60s
+restored:
+e6b1bfdc4c816e68718b4e63c4365284712a4ba6167554555e9d74912a1bee26  crates/slip_digest/tests/head_coverage/k7-partial/fixtures.rs
+b39f14a3a54a495adc0b38e125b54aa120d6e4a30f73c655831309275ce78716  crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
+8f3c106a6250a37b7aa0dcdccf885e6233ece93339b4a9a6b57aa76eeff1d113  crates/slip_digest/tests/head_coverage/k7-partial/d_member_x2_mx.cpp
+== own2
+before:
+e6b1bfdc4c816e68718b4e63c4365284712a4ba6167554555e9d74912a1bee26  crates/slip_digest/tests/head_coverage/k7-partial/fixtures.rs
+b39f14a3a54a495adc0b38e125b54aa120d6e4a30f73c655831309275ce78716  crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
+8f3c106a6250a37b7aa0dcdccf885e6233ece93339b4a9a6b57aa76eeff1d113  crates/slip_digest/tests/head_coverage/k7-partial/d_member_x2_mx.cpp
+mutated:
+e6b1bfdc4c816e68718b4e63c4365284712a4ba6167554555e9d74912a1bee26  crates/slip_digest/tests/head_coverage/k7-partial/fixtures.rs
+104744e60190a21c355a027d60de576bdf0072ee9e5deb54ad109709a32568ea  crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
+8f3c106a6250a37b7aa0dcdccf885e6233ece93339b4a9a6b57aa76eeff1d113  crates/slip_digest/tests/head_coverage/k7-partial/d_member_x2_mx.cpp
+exit 101
+test k7_partial_cross::hosts::k7_derived_host_sources_match_their_names ... FAILED
+test result: FAILED. 27 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.10s
+restored:
+e6b1bfdc4c816e68718b4e63c4365284712a4ba6167554555e9d74912a1bee26  crates/slip_digest/tests/head_coverage/k7-partial/fixtures.rs
+b39f14a3a54a495adc0b38e125b54aa120d6e4a30f73c655831309275ce78716  crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
+8f3c106a6250a37b7aa0dcdccf885e6233ece93339b4a9a6b57aa76eeff1d113  crates/slip_digest/tests/head_coverage/k7-partial/d_member_x2_mx.cpp
+== restored run exit 0
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.64s
+DONE

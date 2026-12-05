@@ -1,0 +1,5 @@
+--- a/crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
++++ b/crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
+@@ -39 +39 @@
+-    ("NtInTmpl", Host::Member(Scope::OrdinaryInTemplate, Placement::Inside, Kind::Class)),
++    ("NtInTmpl", Host::Member(Scope::Template, Placement::Inside, Kind::Class)),

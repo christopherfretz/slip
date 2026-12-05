@@ -1,0 +1,5 @@
+--- a/crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
++++ b/crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
+@@ -38 +38 @@
+-    ("MemberVarOut", Host::Member(Scope::Template, Placement::Outside, Kind::Variable)),
++    ("MemberVarOut", Host::Member(Scope::Template, Placement::Inside, Kind::Variable)),

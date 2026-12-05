@@ -1,0 +1,10 @@
+--- a/crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
++++ b/crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs
+@@ -41 +40,0 @@
+-    ("NtOutClass", Host::Member(Scope::Ordinary, Placement::Outside, Kind::Class)),
+@@ -169,5 +167,0 @@
+-        "NtOutClass",
+-        [V, V, V, V, V, M, V, V, V, V, V, V, M, V, V],
+-        [V, V, V, V, V, V, V, V, V, V, V, V, V, V, V],
+-    ),
+-    (
