@@ -1,0 +1,12 @@
+In file included from Global-Plain-Nested/macro-region:1:
+./Global-Plain-Nested/proof.h:12:21: error: static assertion failed due to requirement '!__is_same(k7_case_0::Base::X, k7_case_0::Base::X)': binds Base::X
+./Global-Plain-Nested/proof.h:15:23: note: in instantiation of template class 'k7_case_0::Chk<k7_case_0::Base::X>' requested here
+./Global-Plain-Nested/main.cpp:4:48: note: (skipping 4 contexts in backtrace; use -ftemplate-backtrace-limit=0 to see all)
+./Global-Plain-Nested/main.cpp:5:38: error: no member named 'v' in 'k7_case_0::W<k7_case_0::n::S, int, nullptr>'
+Global-Plain-Nested/entered:1:9: warning: k7-proof-entered
+In file included from Global-Plain-Three/macro-region:1:
+./Global-Plain-Three/proof.h:12:21: error: static assertion failed due to requirement '!__is_same(k7_case_1::Base::X, k7_case_1::Base::X)': binds Base::X
+./Global-Plain-Three/proof.h:15:23: note: in instantiation of template class 'k7_case_1::Chk<k7_case_1::Base::X>' requested here
+./Global-Plain-Three/main.cpp:5:48: note: (skipping 4 contexts in backtrace; use -ftemplate-backtrace-limit=0 to see all)
+./Global-Plain-Three/main.cpp:6:38: error: no member named 'v' in 'k7_case_1::W<k7_case_1::n::S, int, nullptr>'
+Global-Plain-Three/entered:1:9: warning: k7-proof-entered

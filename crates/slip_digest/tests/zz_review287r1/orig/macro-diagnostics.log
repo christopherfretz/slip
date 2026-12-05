@@ -1,0 +1,7 @@
+Global-Plain-Nested/entered:1:9: warning: k7-proof-entered [-W#pragma-messages]
+    1 | #pragma message("k7-proof-entered")
+      |         ^
+Global-Plain-Three/entered:1:9: warning: k7-proof-entered [-W#pragma-messages]
+    1 | #pragma message("k7-proof-entered")
+      |         ^
+2 warnings generated.

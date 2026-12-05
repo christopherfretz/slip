@@ -1,0 +1,14 @@
+poison test=k7_partial_clang [clang_proof_] exit=101 test result: FAILED. 5 passed; 5 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.66s 
+  poison crates/slip_digest/tests/head_coverage/k7-partial/prove-clang.sh before=9729b57fe0c3d42e86f2db9b24f15bb67780fea4ba1c1be4e81e784e6583dc3d mutated=4a510070b14d829988928641ea3ef9fe882c99cecfd382626c5db54daf4ed77e after=9729b57fe0c3d42e86f2db9b24f15bb67780fea4ba1c1be4e81e784e6583dc3d
+nttmpl test=head_coverage [k7_derived_host_sources_match_their_names k7_partial_host_wrapper_form_matrix] exit=101 test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 26 filtered out; finished in 9.92s 
+  nttmpl crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs before=b39f14a3a54a495adc0b38e125b54aa120d6e4a30f73c655831309275ce78716 mutated=49ff5f08723d9b0b4098dcf94b5aeeb0d555e68ee88a23d0158557bb3409579c after=b39f14a3a54a495adc0b38e125b54aa120d6e4a30f73c655831309275ce78716
+swapvar test=head_coverage [k7_derived_host_sources_match_their_names k7_partial_host_wrapper_form_matrix] exit=101 test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 26 filtered out; finished in 10.33s 
+  swapvar crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs before=b39f14a3a54a495adc0b38e125b54aa120d6e4a30f73c655831309275ce78716 mutated=c4e8d4ad313b5507155501b492c5026674fbadadd0aff66567ed3ca3c5c9db9a after=b39f14a3a54a495adc0b38e125b54aa120d6e4a30f73c655831309275ce78716
+swapkind test=head_coverage [k7_derived_host_sources_match_their_names k7_partial_host_wrapper_form_matrix] exit=101 test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 26 filtered out; finished in 10.86s 
+  swapkind crates/slip_digest/tests/head_coverage/k7-partial/hosts.rs before=b39f14a3a54a495adc0b38e125b54aa120d6e4a30f73c655831309275ce78716 mutated=c9ebecd50004da651a1cf93f8c3d9f98555736a6bcddb7222f9ff66f7c5760ae after=b39f14a3a54a495adc0b38e125b54aa120d6e4a30f73c655831309275ce78716
+notrail test=k7_partial_clang [] exit=101 test result: FAILED. 7 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s 
+  notrail crates/slip_digest/tests/head_coverage/k7-partial/prove-clang.sh before=9729b57fe0c3d42e86f2db9b24f15bb67780fea4ba1c1be4e81e784e6583dc3d mutated=67712460565c309aa514f1913e3ca0838fd42cdc234f6d5f6b732642f492ee5d after=9729b57fe0c3d42e86f2db9b24f15bb67780fea4ba1c1be4e81e784e6583dc3d
+noend test=k7_partial_clang [clang_proof_] exit=0 test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.51s 
+  noend crates/slip_digest/tests/head_coverage/k7-partial/prove-clang.sh before=9729b57fe0c3d42e86f2db9b24f15bb67780fea4ba1c1be4e81e784e6583dc3d mutated=980eb64636b0c5ef960826d85c25e96b0569a09cd3afa54bf63492ff455bbdb1 after=9729b57fe0c3d42e86f2db9b24f15bb67780fea4ba1c1be4e81e784e6583dc3d
+?? crates/slip_digest/tests/zz_review287r1.rs
+finished
