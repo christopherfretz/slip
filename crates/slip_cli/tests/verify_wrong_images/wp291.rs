@@ -5,7 +5,8 @@ use std::path::Path;
 use std::process::Command;
 
 use super::{
-    Run, case_scratch::Scratch, common, fixtures, json_string, oracle, path_str, proc, run, slip,
+    Out, Run, case_scratch::Scratch, common, fixtures, json_string, oracle, path_str, proc, run,
+    slip,
 };
 use slip_model::json::{self, Value};
 
@@ -126,7 +127,7 @@ fn wp291_wp4527_qualified_friend_parent_private_access_is_not_parsed() {
     assert!(message.contains("'secret' is a private member of 'S'"), "{message}");
 }
 
-fn assert_sibling_verification(work: &Path, source_dir: &Path, overlay: &str) {
+fn verify_overlay(work: &Path, source_dir: &Path, overlay: &str) -> (Out, Value) {
     let parsed = slip(
         work,
         &[
@@ -152,7 +153,7 @@ fn assert_sibling_verification(work: &Path, source_dir: &Path, overlay: &str) {
             "--store",
             "store",
             "--declared",
-            "sibling.decl",
+            "image.decl",
             "--overlay",
             overlay,
             "--round",
@@ -165,8 +166,13 @@ fn assert_sibling_verification(work: &Path, source_dir: &Path, overlay: &str) {
             "1",
         ],
     );
-    assert_eq!(verdict.code(), Some(0), "{}\n{}", verdict.stdout, verdict.stderr);
     let report = json::parse(&fs::read(work.join("verify.json")).unwrap()).unwrap();
+    (verdict, report)
+}
+
+fn assert_sibling_verification(work: &Path, source_dir: &Path, overlay: &str) {
+    let (verdict, report) = verify_overlay(work, source_dir, overlay);
+    assert_eq!(verdict.code(), Some(0), "{}\n{}", verdict.stdout, verdict.stderr);
     assert_eq!(report.get("verdict").and_then(Value::as_str), Some("verified"), "{report:?}");
     let observers = report.get("observers").unwrap();
     for count in ["selected", "verified"] {
@@ -175,6 +181,54 @@ fn assert_sibling_verification(work: &Path, source_dir: &Path, overlay: &str) {
     let findings = report.get("findings").unwrap();
     assert_eq!(findings.get("total").and_then(Value::as_u64), Some(0), "{report:?}");
     assert!(findings.get("groups").and_then(Value::as_array).unwrap().is_empty(), "{report:?}");
+}
+
+fn migrate_namespace(work: &Path, source_dir: &Path, from: &str, to: &str) -> Value {
+    let clang = oracle::oracle();
+    let cdb = format!(
+        "[{{\"directory\": {}, \"file\": \"m.cpp\", \"arguments\": [{}, \"--no-default-config\", \"-std=c++20\", \"-c\", \"m.cpp\"]}}]\n",
+        json_string(path_str(source_dir)),
+        json_string(path_str(clang.as_command_word()))
+    );
+    fs::write(work.join("cdb.json"), cdb).unwrap();
+    let out = slip(
+        work,
+        &[
+            "migrate",
+            "run",
+            "--db",
+            "cdb.json",
+            "--from",
+            from,
+            "--to",
+            to,
+            "--owned",
+            path_str(source_dir),
+            "--store",
+            "store",
+            "--relative-to",
+            path_str(source_dir),
+            "--patch",
+            "image.patch",
+            "--vfs",
+            "image.vfs",
+            "--declared",
+            "image.decl",
+            "--summary",
+            "summary.json",
+            "-j",
+            "1",
+        ],
+    );
+    assert_eq!(out.code(), Some(0), "{}\n{}", out.stdout, out.stderr);
+    let summary = json::parse(&fs::read(work.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(summary.get("rounds_run").and_then(Value::as_u64), Some(1), "{summary:?}");
+    assert_eq!(
+        summary.get("stop_reason").and_then(Value::as_str),
+        Some("refusal_free"),
+        "{summary:?}"
+    );
+    summary
 }
 
 /// The supported sibling rename rewrites both qualified declarations to J.
@@ -194,52 +248,9 @@ fn wp291_inline_sibling_migration_preserves_template_qualifiers() {
     let clang = oracle::oracle();
     link_run(clang.link().env("TMPDIR", &*work), &source, &work.join("pre"), 0);
 
-    let cdb = format!(
-        "[{{\"directory\": {}, \"file\": \"m.cpp\", \"arguments\": [{}, \"--no-default-config\", \"-std=c++20\", \"-c\", \"m.cpp\"]}}]\n",
-        json_string(path_str(&source_dir)),
-        json_string(path_str(clang.as_command_word()))
-    );
-    fs::write(work.join("cdb.json"), cdb).unwrap();
-    let out = slip(
-        &work,
-        &[
-            "migrate",
-            "run",
-            "--db",
-            "cdb.json",
-            "--from",
-            "N::I",
-            "--to",
-            "N::J",
-            "--owned",
-            path_str(&source_dir),
-            "--store",
-            "store",
-            "--relative-to",
-            path_str(&source_dir),
-            "--patch",
-            "sibling.patch",
-            "--vfs",
-            "sibling.vfs",
-            "--declared",
-            "sibling.decl",
-            "--summary",
-            "summary.json",
-            "-j",
-            "1",
-        ],
-    );
-    assert_eq!(out.code(), Some(0), "{}\n{}", out.stdout, out.stderr);
+    let summary = migrate_namespace(&work, &source_dir, "N::I", "N::J");
     assert_eq!(fs::read_to_string(&source).unwrap(), pre);
-
-    let summary = json::parse(&fs::read(work.join("summary.json")).unwrap()).unwrap();
-    assert_eq!(summary.get("rounds_run").and_then(Value::as_u64), Some(1), "{summary:?}");
-    assert_eq!(
-        summary.get("stop_reason").and_then(Value::as_str),
-        Some("refusal_free"),
-        "{summary:?}"
-    );
-    let patch = fs::read_to_string(work.join("sibling.patch")).unwrap();
+    let patch = fs::read_to_string(work.join("image.patch")).unwrap();
     assert!(patch.starts_with("--- m.cpp\n+++ m.cpp\n"), "{patch}");
     let added: Vec<_> = patch.lines().skip(2).filter_map(|line| line.strip_prefix('+')).collect();
     assert_eq!(
@@ -254,11 +265,78 @@ fn wp291_inline_sibling_migration_preserves_template_qualifiers() {
         "{patch}"
     );
     link_run(
-        clang.link().env("TMPDIR", &*work).arg("-ivfsoverlay").arg(work.join("sibling.vfs")),
+        clang.link().env("TMPDIR", &*work).arg("-ivfsoverlay").arg(work.join("image.vfs")),
         &source,
         &work.join("sibling"),
         0,
     );
     let overlay = summary.get("overlay").and_then(Value::as_str).expect("the emitted overlay");
     assert_sibling_verification(&work, &source_dir, overlay);
+}
+
+/// Kiln WP-4290 supplies the class L route through the anonymous union.
+/// The writer leaves that use as spelled, so both parsers reject the emitted image.
+#[test]
+fn wp291_qualified_anonymous_union_member_in_emitted_image_is_not_parsed() {
+    let work = Scratch::from_root(common::work_root, "wp291-anonymous-union-image")
+        .unwrap()
+        .canonicalized()
+        .unwrap();
+    let source_dir = work.join("src");
+    fs::create_dir(&source_dir).unwrap();
+    let source = source_dir.join("m.cpp");
+    let pre = "namespace legacy { static union { int au; }; }\n\
+               namespace client { using namespace legacy; }\n\
+               int a() { return legacy::au; }\n\
+               int b() { return client::au; }\n";
+    fs::write(&source, pre).unwrap();
+    let clang = oracle::oracle();
+    let pre_check = clang
+        .compile()
+        .env("TMPDIR", &*work)
+        .args(["-std=c++20", "-fsyntax-only"])
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert_eq!(pre_check.status.code(), Some(0), "{pre_check:?}");
+
+    let summary = migrate_namespace(&work, &source_dir, "legacy", "acme");
+    assert_eq!(fs::read_to_string(&source).unwrap(), pre);
+    let patch = fs::read_to_string(work.join("image.patch")).unwrap();
+    let added: Vec<_> = patch.lines().skip(2).filter_map(|line| line.strip_prefix('+')).collect();
+    assert_eq!(
+        added,
+        [
+            "namespace acme { static union { int au; }; }",
+            "namespace client { using namespace acme; }"
+        ],
+        "{patch}"
+    );
+    let post = clang
+        .compile()
+        .env("TMPDIR", &*work)
+        .args(["-std=c++20", "-fsyntax-only", "-ivfsoverlay"])
+        .arg(work.join("image.vfs"))
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert_eq!(post.status.code(), Some(1), "{post:?}");
+    let stderr = String::from_utf8_lossy(&post.stderr);
+    assert!(
+        stderr.contains("m.cpp:3:18: error: use of undeclared identifier 'legacy'"),
+        "{stderr}"
+    );
+    let overlay = summary.get("overlay").and_then(Value::as_str).expect("the emitted overlay");
+    let (verdict, report) = verify_overlay(&work, &source_dir, overlay);
+    assert_eq!(verdict.code(), Some(1), "{}\n{}", verdict.stdout, verdict.stderr);
+    assert_eq!(report.get("verdict").and_then(Value::as_str), Some("not_verified"), "{report:?}");
+    let [rejection] = report.get("not_verified").and_then(Value::as_array).unwrap() else {
+        panic!("expected one rejection: {report:?}");
+    };
+    assert_eq!(rejection.get("state").and_then(Value::as_str), Some("not_parsed"), "{report:?}");
+    assert_eq!(
+        rejection.get("message").and_then(Value::as_str),
+        Some("m.cpp:3:18: use of undeclared identifier 'legacy'"),
+        "{report:?}"
+    );
 }
