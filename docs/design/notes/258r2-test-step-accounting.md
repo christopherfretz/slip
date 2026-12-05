@@ -283,6 +283,7 @@ If a limit cannot be met, the handback names the tests that dominate with their 
 3. **The sweeper's PID-namespace weakness** (§5) is a follow-up package.
 4. **Whether `check` should require the accounting proof for `test`** when `test` is a single job (`1/1`): the script handles it and I ask for it, but it adds nothing over the job's own verdict until `test` is sliced.
 5. **`NOT_IN_GATE` in plain mode** still runs the target (258r §10 item 4).
+6. **The threat model** (re-check f N1, Q2): the session defends against lost or destroyed evidence, not against workspace code or same-uid processes that target the gate (`spec/harness.md` R11). No `SO_PEERCRED` or parent-pid check.
 
 ## Fix round 4 contract
 
