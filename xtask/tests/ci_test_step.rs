@@ -1587,10 +1587,12 @@ fn wp258_query_metadata_sets_slip_require_all() {
     let hits: Vec<&str> = log.lines().collect();
     assert_eq!(
         hits,
-        // The Kiln toolchain probe's build of `slip` and the kiln step's
-        // clippy (WP-281 reads their workspace crates; neither is a test
-        // process), and the test and kiln steps' own.
+        // The re-entry snapshot resolves its location before any step.
+        // The Kiln toolchain probe and kiln Clippy each read workspace
+        // metadata outside the test build. Test and kiln then query it
+        // with their own test environment.
         vec![
+            "metadata SLIP_REQUIRE_ALL=unset",
             "metadata SLIP_REQUIRE_ALL=unset",
             "metadata SLIP_REQUIRE_ALL=1",
             "metadata SLIP_REQUIRE_ALL=unset",

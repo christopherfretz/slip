@@ -272,7 +272,7 @@ impl ParsedBuild {
                 required.push("opt_level=0");
             }
             return Err(format!(
-                "{package} artifact `{}` has an unpinned build profile. Required: {}",
+                "{package} artifact `{}` has an unpinned build profile. Required: {}. Remove the Cargo profile override or unset the profile environment variable",
                 violation.target_name,
                 required.join(", "),
             ));
@@ -1316,12 +1316,15 @@ pub fn sweep_stale_scratch_dirs(base: &Path) -> usize {
 }
 
 #[derive(Debug)]
-struct ScratchDirGuard {
+pub(crate) struct ScratchDirGuard {
     dir: PathBuf,
 }
 
 impl ScratchDirGuard {
-    fn create(base: Option<&Path>, base_env: &[(OsString, OsString)]) -> std::io::Result<Self> {
+    pub(crate) fn create(
+        base: Option<&Path>,
+        base_env: &[(OsString, OsString)],
+    ) -> std::io::Result<Self> {
         let lookup = |name: &str| {
             base_env
                 .iter()
@@ -1345,7 +1348,7 @@ impl ScratchDirGuard {
         Ok(Self { dir })
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.dir
     }
 }
