@@ -1561,6 +1561,32 @@ fn pitfalls() {
     assert!(!bad, "the pitfalls suite has a FAIL, XPASS or ERROR:\n{text}");
 }
 
+/// `spec/pitfalls.md` §2 N25 (WP-276, Kiln WP-4375): pin the current
+/// failure of the right image while the unqualified friend lacks its row.
+#[test]
+fn wp276_kr25_right_image_has_one_changed_operand() {
+    let dir = manifest().join("../slip_verify/tests/pitfalls/n25-friend-of-dependency-function");
+    let row = read_row(&dir).expect("read N25");
+    let subject = row.subjects.iter().find(|s| s.name == "pre-4").expect("N25 pre-4");
+    let tree = subject.trees.iter().find(|t| t.name == "good-4").expect("N25 good-4");
+    let work = work_dir("wp276-kr25");
+    let env = Env::from_process();
+    let parsed = parse_subject(subject, &work, "c++20", &["main.cpp".to_owned()], &env)
+        .expect("parse N25 pre-4");
+    let result = run_tree(&row, &parsed, tree, 1, &env, Places::Mandatory);
+    assert_eq!(result.outcome, Outcome::Xfail, "{result:?}");
+    assert_eq!(
+        result.found,
+        concat!(
+            "verdict not_verified, mismatch, 1 group(s): ",
+            "[derived_changed legacy::peek<acme::Mine>(const acme::Mine &)",
+            "::<definition>::<operands> @ dep/dep.h:2]"
+        ),
+        "{result:?}"
+    );
+    std::fs::remove_dir_all(work).expect("remove N25 work directory");
+}
+
 // ----- the runner's own cases (spec/pitfalls.md "Tests") --------------------------------
 
 /// A row's name, its files and the message it must give.
@@ -2163,24 +2189,12 @@ fn xfail_covers_a_declare_refusal_only_when_it_quotes_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Writes an executable shell script and probes once with `--probe` via the
-/// shared [`slip_exec::process::wait_executable`] `ETXTBSY` retry helper to
-/// wait out any sibling thread's forked child that transiently inherited the
-/// write descriptor before `exec`.
-fn write_executable_script(dir: &Path, name: &str, body: &str) -> PathBuf {
-    use std::io::Write as _;
-    use std::os::unix::fs::PermissionsExt as _;
+#[path = "../../../tests/common/executable.rs"]
+mod executable;
 
+fn write_executable_script(dir: &Path, name: &str, body: &str) -> PathBuf {
     let final_path = dir.join(name);
-    {
-        let mut f = std::fs::File::create(&final_path).unwrap();
-        f.write_all(b"#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n").unwrap();
-        f.write_all(body.as_bytes()).unwrap();
-    }
-    std::fs::set_permissions(&final_path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let st = slip_exec::process::wait_executable(&final_path)
-        .unwrap_or_else(|e| panic!("{}: {e}", final_path.display()));
-    assert!(st.success(), "{}: {st}", final_path.display());
+    executable::write_executable(&final_path, format!("#!/bin/sh\n{body}")).unwrap();
     final_path
 }
 

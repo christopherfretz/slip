@@ -1,0 +1,4 @@
+# WP-268 N-1 (review-probes/261 p11): the read-only opening of legacy carries
+# __type_visibility__("default") (libc++'s _LIBCPP_TYPE_VISIBILITY_DEFAULT shape),
+# the owned one nothing. Equal; killed by mutant M6.
+use 1 via 1 direct 0

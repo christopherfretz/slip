@@ -1,0 +1,4 @@
+#include "../head.h"
+template <class T, class U = VT(typename T::X)> using AD = int;
+template <class T> struct O { void f() noexcept(sizeof(AD<T>) > 0) {} };
+bool b = noexcept(O<n::S>{}.f());

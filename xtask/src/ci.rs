@@ -51,6 +51,7 @@
 //! against the `host:` line's `clang++-19.path` and `clang++-19` fields.
 //! With `SLIP_BLESS` set (even empty), no step runs and the gate fails.
 
+use crate::ci_shard;
 use crate::lint;
 use crate::test_runner::{self, WorkspaceMeta};
 use slip_exec::jobserver;
@@ -128,7 +129,8 @@ pub const STEPS: &[Step] = &[
     Step { name: "release", quick: false },
 ];
 
-const USAGE: &str = "usage: cargo xtask ci [--quick] [--step <name>]… [--keep-going] [--require-no-skips <reason>]…\n\
+const USAGE: &str = "usage: cargo xtask ci [--quick] [--step <name>]… [--shard K/N] [--keep-going] [--require-no-skips <reason>]…\n\
+                     \x20      cargo xtask ci --list-binaries test|kiln\n\
                      steps: preflight, lint, fmt, clippy, test, kiln, transform, clang-lint, release";
 
 /// Environment variable asserting that missing gate prerequisites are errors
@@ -148,6 +150,9 @@ pub struct Options {
     pub keep_going: bool,
     /// Skip reason substrings that must not occur during this gate run (WP-240).
     pub require_no_skips: Vec<String>,
+    /// `--shard K/N`: the `test` and `kiln` steps run slice `K` of `N`
+    /// ([`ci_shard`]); `None` (or `1/1`) runs them whole.
+    pub shard: Option<ci_shard::Shard>,
 }
 
 /// Parses the arguments after `ci`; `Err` is the usage error's message.
@@ -156,6 +161,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut keep_going = false;
     let mut named: Vec<&str> = Vec::new();
     let mut require_no_skips: Vec<String> = Vec::new();
+    let mut shard = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -164,6 +170,12 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
             "--step" => {
                 let Some(name) = it.next() else { return Err("`--step` needs a name".into()) };
                 named.push(name);
+            }
+            "--shard" => {
+                let Some(s) = it.next() else { return Err("`--shard` needs K/N".into()) };
+                if shard.replace(ci_shard::Shard::parse(s)?).is_some() {
+                    return Err("`--shard` given twice".into());
+                }
             }
             "--require-no-skips" => {
                 let Some(reason) = it.next() else {
@@ -200,8 +212,12 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         .iter()
         .filter(|s| if named.is_empty() { !quick || s.quick } else { named.contains(&s.name) })
         .map(|s| s.name)
-        .collect();
-    Ok(Options { steps, keep_going, require_no_skips })
+        .collect::<Vec<_>>();
+    if shard.is_some() && !steps.iter().any(|s| matches!(*s, "test" | "kiln")) {
+        return Err("`--shard` slices the `test` and `kiln` steps; neither is selected".into());
+    }
+    let shard = shard.filter(|s| s.n > 1);
+    Ok(Options { steps, keep_going, require_no_skips, shard })
 }
 
 /// Exact environment variable names passed unchanged from the caller into the
@@ -246,6 +262,14 @@ pub const GATE_ENV_EXACT: &[&str] = &[
 /// the gate environment when set (`spec/harness.md` §2, Design 246r §2.1).
 /// Never add `SLIP_` or `KILN_` here.
 pub const GATE_ENV_PREFIXES: &[&str] = &["CARGO_", "RUSTUP_"];
+
+/// Variables the gate sets in its environment when the caller does not
+/// (`spec/harness.md` §2 "Build settings"). Debug info made the heaviest
+/// tests about ten times slower on a hosted runner (WP-275: one test over
+/// 82 minutes against 460 s), and no run reuses incremental state. A
+/// caller's value passes through unchanged (WP-246 R2).
+pub const GATE_BUILD_DEFAULTS: &[(&str, &str)] =
+    &[("CARGO_PROFILE_DEV_DEBUG", "0"), ("CARGO_INCREMENTAL", "0")];
 
 /// Whether `name` is on the gate environment's allow-list.
 pub fn is_gate_env_var(name: &OsStr) -> bool {
@@ -360,6 +384,13 @@ impl StepEnv {
             }
         }
 
+        // The gate's own build settings, unless the caller set them
+        // (spec/harness.md §2: "Build settings"): no debug info and no
+        // incremental state, so a run without scripts/env.sh (a hosted
+        // runner) builds what the development host builds.
+        for (k, v) in GATE_BUILD_DEFAULTS {
+            allowed.entry(OsString::from(k)).or_insert_with(|| OsString::from(v));
+        }
         let gate_env: Vec<(OsString, OsString)> = allowed.into_iter().collect();
         let lookup_os = |name: &str| -> Option<OsString> {
             gate_env.iter().rev().find(|(k, _)| k == OsStr::new(name)).map(|(_, v)| v.clone())
@@ -510,12 +541,22 @@ pub struct HostInfo {
     /// Oracle `clang++-19`'s `Selected GCC installation:` path from its default
     /// probe invocation, if reported.
     pub oracle_gcc: Option<PathBuf>,
+    /// When `clang++-19` was found on `PATH` but one of its `-v` probes failed
+    /// to spawn, exited non-zero, or could not set up scratch, records that
+    /// exact failure (naming the probe, its flags, and its status) so
+    /// preflight and oracle steps report it instead of claiming `clang++-19`
+    /// is missing (WP-278 SF-1).
+    pub oracle_probe_error: Option<String>,
     pub kiln_pin: Option<String>,
     /// Exact `slip` executable path built via [`crate::transform::BUILD_SLIP_ARGS`]
     /// and directly spawned for `slip toolchain --json` (WP-257 MF-1 / N-e).
     pub slip_exe: Option<PathBuf>,
     /// Kiln's own host toolchain selection (`slip toolchain --json`).
     pub kiln_toolchain: KilnToolchainProbe,
+    /// This process's `/proc/self/status`, where readable: `preflight`
+    /// requires its `VmRSS` line when the memory cap is on
+    /// ([`rss_cap_preflight`]).
+    pub own_status: Option<String>,
 }
 
 impl HostInfo {
@@ -588,31 +629,36 @@ fn probe_host_inner(root: &Path, cargo: Option<&OsStr>, env: &StepEnv) -> HostIn
         });
         (oracle, slip_exe, pin, ktc)
     } else {
-        // Even without cargo (e.g. `--step clang-lint`), observe `clang++-19`
+        // When the caller supplies no cargo, observe `clang++-19`
         // only through `oracles::clang_command` (Design 257r §2 D2).
         let oracle = clang_pp_19_resolved.as_deref().map_or_else(OracleToolchain::default, |p| {
             probe_clang_oracle_toolchain(p, &[Vec::new()], &work_base)
         });
         (
-            OracleToolchain { version: oracle.version, search: None, gcc: oracle.gcc },
+            OracleToolchain {
+                version: oracle.version,
+                search: None,
+                gcc: oracle.gcc,
+                probe_error: oracle.probe_error,
+            },
             None,
             probe_kiln_pin(root, env.lookup_env("SLIP_KILN_PIN").as_deref(), env),
             KilnToolchainProbe::NotQueried,
         )
     };
-    let clang_pp_19 = oracle.version;
-    let clang_pp_19_path = if clang_pp_19.is_some() { clang_pp_19_resolved } else { None };
     HostInfo {
         rustc,
-        clang_pp_19,
-        clang_pp_19_path,
+        clang_pp_19: oracle.version,
+        clang_pp_19_path: clang_pp_19_resolved,
         clang_19,
         clang_19_path,
         oracle_search: oracle.search,
         oracle_gcc: oracle.gcc,
+        oracle_probe_error: oracle.probe_error,
         kiln_pin,
         slip_exe,
         kiln_toolchain,
+        own_status: std::fs::read_to_string("/proc/self/status").ok(),
     }
 }
 
@@ -814,6 +860,130 @@ pub fn parse_clang_major(version_line: &str) -> Option<u32> {
     if digits.is_empty() { None } else { digits.parse().ok() }
 }
 
+/// The per-binary memory cap can be measured here: with
+/// `SLIP_TEST_RSS_CAP_KB` above 0, this process's own `/proc/self/status`
+/// (`own_status`) must have a `VmRSS` line, or the cap would read every
+/// binary as 0 bytes and never fire (WP-275 re-check FU). `None` when the
+/// cap is off or measurable.
+pub fn rss_cap_preflight(cap_kb: Option<&str>, own_status: Option<&str>) -> Option<String> {
+    let cap = cap_kb?.trim().parse::<u64>().ok()?;
+    if cap == 0 {
+        return None;
+    }
+    let measurable = own_status.is_some_and(|t| {
+        t.lines().any(|l| l.strip_prefix("VmRSS:").is_some_and(|v| v.trim().ends_with("kB")))
+    });
+    (!measurable).then(|| {
+        format!(
+            "preflight: SLIP_TEST_RSS_CAP_KB={cap} is set, but this host's /proc/self/status has \
+             no VmRSS line, so the cap cannot measure a test binary; unset it or run where /proc \
+             is mounted"
+        )
+    })
+}
+
+/// Cargo profile settings a caller may pass to the gate: they change how
+/// long a build takes or how large it is, not what the tests check.
+pub const CARGO_PROFILE_SPEED_ONLY: &[&str] =
+    &["_DEBUG", "_INCREMENTAL", "_CODEGEN_UNITS", "_SPLIT_DEBUGINFO", "_STRIP"];
+
+/// Refuses the other `CARGO_PROFILE_*` settings in the gate environment
+/// (`gate_env`): an opt-level, debug assertions, overflow checks or a panic
+/// strategy change what the tests check, and the `host:` line does not
+/// record them, so a verdict under one would not be the gate's (WP-275
+/// re-check N). One message per variable, sorted.
+pub fn cargo_profile_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String> {
+    let mut refused: Vec<String> = gate_env
+        .iter()
+        .filter_map(|(k, _)| k.to_str())
+        .filter(|k| k.starts_with("CARGO_PROFILE_"))
+        .filter(|k| !CARGO_PROFILE_SPEED_ONLY.iter().any(|s| k.ends_with(s)))
+        .map(|k| {
+            format!(
+                "preflight: {k} is set: a cargo profile setting that can change what the tests \
+                 check, which the gate does not take from its caller (only {}); unset it",
+                CARGO_PROFILE_SPEED_ONLY
+                    .iter()
+                    .map(|s| format!("CARGO_PROFILE_*{s}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })
+        .collect();
+    refused.sort();
+    refused
+}
+
+/// Reports verdict-changing rustc and rustdoc switches passed through
+/// Cargo's flags environment variables. Linker arguments remain usable.
+fn rustflags_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String> {
+    let mut refused = Vec::new();
+    for (name, value) in gate_env {
+        let Some(name) = name.to_str() else { continue };
+        let encoded = matches!(name, "CARGO_ENCODED_RUSTFLAGS" | "CARGO_ENCODED_RUSTDOCFLAGS");
+        let target = name
+            .strip_prefix("CARGO_TARGET_")
+            .and_then(|name| name.strip_suffix("_RUSTFLAGS"))
+            .is_some_and(|target| !target.is_empty());
+        if !encoded
+            && !target
+            && !matches!(
+                name,
+                "RUSTFLAGS" | "CARGO_BUILD_RUSTFLAGS" | "RUSTDOCFLAGS" | "CARGO_BUILD_RUSTDOCFLAGS"
+            )
+        {
+            continue;
+        }
+
+        let value = value.to_string_lossy();
+        let mut args = value
+            .split(|c: char| if encoded { c == '\x1f' } else { c.is_ascii_whitespace() })
+            .filter(|arg| !arg.is_empty());
+        let mut keys = BTreeSet::new();
+        while let Some(arg) = args.next() {
+            if arg == "--" {
+                break;
+            }
+            // rustc accepts combined valueless short switches, including
+            // `-gO` and `-gCopt-level=3`. Stop at a switch that takes a value.
+            let short = arg
+                .strip_prefix('-')
+                .filter(|arg| !arg.starts_with('-'))
+                .map(|arg| arg.trim_start_matches(['g', 'v', 'V', 'h']));
+            let option = match (arg, short) {
+                (_, Some(short)) if short.starts_with('O') => {
+                    keys.insert("opt-level".to_owned());
+                    continue;
+                }
+                ("--codegen", _) | (_, Some("C")) => args.next(),
+                (_, Some("L" | "l" | "o" | "A" | "W" | "D" | "F" | "Z")) => {
+                    args.next();
+                    None
+                }
+                (arg, short) => arg.strip_prefix("--codegen=").or_else(|| short?.strip_prefix('C')),
+            };
+            if let Some(option) = option {
+                let name = option.split('=').next().unwrap_or_default().replace('_', "-");
+                if matches!(
+                    name.as_str(),
+                    "debug-assertions" | "overflow-checks" | "opt-level" | "panic"
+                ) {
+                    keys.insert(name);
+                }
+            }
+        }
+        if !keys.is_empty() {
+            let keys: Vec<_> = keys.into_iter().collect();
+            refused.push(format!(
+                "preflight: {name} sets codegen options that can change what the tests check: {}; unset them",
+                keys.join(", ")
+            ));
+        }
+    }
+    refused.sort();
+    refused
+}
+
 /// Checks every gate prerequisite (WP-240, WP-257) and returns one actionable
 /// failure message per missing or mismatched prerequisite.
 pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
@@ -821,8 +991,13 @@ pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
     let mut missing = Vec::new();
 
     check_preflight_path_entries(path_env.as_deref(), &mut missing);
+    missing.extend(rss_cap_preflight(env.rss_cap_kb.as_deref(), info.own_status.as_deref()));
+    missing.extend(cargo_profile_preflight(&env.gate_env));
+    missing.extend(rustflags_preflight(&env.gate_env));
 
-    if info.clang_pp_19.is_none() {
+    if let Some(err) = &info.oracle_probe_error {
+        missing.push(format!("preflight: {err}"));
+    } else if info.clang_pp_19.is_none() {
         missing.push(
             "preflight: missing `clang++-19` on PATH; install apt packages: clang-19 lld-19 \
              (or run scripts/provision.sh --full)"
@@ -993,6 +1168,60 @@ fn extract_builtin_marked_list(
     Ok(marked)
 }
 
+/// Verifies that `oracle_path` resolves to the exact same canonical executable
+/// as Kiln's selected `kiln_clangxx` (`realpath(oracle) == realpath(kiln.clangxx)`,
+/// Design 257r §2 D3). Refuses wrappers, copies, and other drivers.
+pub fn verify_clang_identity(
+    oracle_path: &Path,
+    kiln_clangxx: &Path,
+    oracle_desc: &str,
+    context: &str,
+) -> Result<(), String> {
+    let oracle_real = std::fs::canonicalize(oracle_path);
+    let kiln_real = std::fs::canonicalize(kiln_clangxx);
+    match (oracle_real, kiln_real) {
+        (Ok(o), Ok(k)) if o == k => Ok(()),
+        (Ok(o), Ok(k)) => Err(format!(
+            "{context}: clang oracle ({oracle_desc} -> {}) is not the clang++ of Kiln's \
+             selected LLVM ({} -> {}); wrappers, copies, and other drivers are refused",
+            o.display(),
+            kiln_clangxx.display(),
+            k.display(),
+        )),
+        (Err(e), _) => {
+            Err(format!("{context}: cannot resolve real path of clang oracle ({oracle_desc}): {e}"))
+        }
+        (_, Err(e)) => Err(format!(
+            "{context}: cannot resolve real path of Kiln's selected clang++ ({}): {e}",
+            kiln_clangxx.display(),
+        )),
+    }
+}
+
+/// Runs `slip toolchain --json` on an existing `slip` executable and parses
+/// Kiln's resolved host toolchain (`spec/exec.md` §8.15, Design 257r §3).
+/// Uses the corpus command's current directory and optional PATH override.
+pub fn query_kiln_toolchain(
+    slip: &Path,
+    path_env: Option<&OsStr>,
+) -> Result<KilnToolchain, String> {
+    let desc = format!("{} toolchain --json", slip.display());
+    let caller_env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    let mut cmd = test_runner::command_with_env(slip, &caller_env);
+    cmd.args(["toolchain", "--json"]).stdin(Stdio::null());
+    if let Some(path) = path_env {
+        cmd.env("PATH", path);
+    }
+    let (stdout, stderr_bytes, status) = run_cmd_capture(&cmd, &desc)?;
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes);
+        let detail =
+            if stderr.trim().is_empty() { String::new() } else { format!(": {}", stderr.trim()) };
+        return Err(format!("`{desc}` failed ({status}){detail}"));
+    }
+    parse_kiln_toolchain_json(&stdout).map_err(|e| format!("malformed toolchain JSON: {e}"))
+}
+
 fn check_preflight_oracle_identity(
     info: &HostInfo,
     tc: &KilnToolchain,
@@ -1004,30 +1233,8 @@ fn check_preflight_oracle_identity(
     else {
         return;
     };
-    let oracle_real = std::fs::canonicalize(oracle_path);
-    let kiln_real = std::fs::canonicalize(kiln_clangxx);
-    match (oracle_real, kiln_real) {
-        (Ok(o), Ok(k)) if o == k => {}
-        (Ok(o), Ok(k)) => {
-            missing.push(format!(
-                "preflight: clang oracle ({clang_desc} -> {}) is not the clang++ of Kiln's \
-                 selected LLVM ({} -> {}); wrappers, copies, and other drivers are refused",
-                o.display(),
-                kiln_clangxx.display(),
-                k.display(),
-            ));
-        }
-        (Err(e), _) => {
-            missing.push(format!(
-                "preflight: cannot resolve real path of clang oracle ({clang_desc}): {e}"
-            ));
-        }
-        (_, Err(e)) => {
-            missing.push(format!(
-                "preflight: cannot resolve real path of Kiln's selected clang++ ({}): {e}",
-                kiln_clangxx.display(),
-            ));
-        }
+    if let Err(e) = verify_clang_identity(oracle_path, kiln_clangxx, clang_desc, "preflight") {
+        missing.push(e);
     }
 }
 
@@ -1105,7 +1312,7 @@ fn check_preflight_search_lists(
         missing.push(e.clone());
     }
 
-    if info.clang_pp_19.is_none() {
+    if info.clang_pp_19.is_none() || info.oracle_probe_error.is_some() {
         return;
     }
 
@@ -1350,7 +1557,8 @@ fn probe_rustc(rustc_env: Option<&OsStr>, env: &StepEnv) -> Option<String> {
 
 fn resolve_on_path(name: &str, root: &Path, env: &StepEnv) -> Option<PathBuf> {
     let path_env = env.lookup_env("PATH");
-    let prog = find_on_path(name, path_env.as_deref())?;
+    let prog =
+        crate::transform::find_executable_on_path(Path::new(name), root, path_env.as_deref())?;
     Some(crate::transform::resolve_clang_path(&prog, root, path_env.as_deref()))
 }
 
@@ -1372,16 +1580,20 @@ fn probe_on_path_with_resolved(
 }
 
 /// Strictly parses clang `-v` stderr's search-list block (Design 257r §4):
-/// requires `#include "..." search starts here:`, `#include <...> search starts here:`,
-/// and `End of search list.` in order, and requires every directory line to begin
-/// with exactly one ASCII space followed by a non-empty path without a
-/// `(framework directory)` suffix. Fails closed (`None`) on any other shape.
-fn parse_clang_v_search_lists(stderr: &str) -> Option<(Vec<PathBuf>, Vec<PathBuf>)> {
+/// The quote, angled and end markers appear in order. Clang omits the angled
+/// marker for an empty angled list. A directory line begins with one ASCII
+/// space and has a non-empty path without a `(framework directory)` suffix.
+/// Ordinary diagnostics outside the block are allowed.
+pub fn parse_clang_v_search_lists(stderr: &str) -> Option<(Vec<PathBuf>, Vec<PathBuf>)> {
     enum State {
         Before,
         InQuote,
         InAngled,
+        Done,
     }
+    const QUOTE: &str = r#"#include "..." search starts here:"#;
+    const ANGLED: &str = "#include <...> search starts here:";
+    const END: &str = "End of search list.";
     let parse_entry = |line: &str| -> Option<PathBuf> {
         let rest = line.strip_prefix(' ')?;
         if rest.is_empty()
@@ -1400,35 +1612,39 @@ fn parse_clang_v_search_lists(stderr: &str) -> Option<(Vec<PathBuf>, Vec<PathBuf
         let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
         match state {
             State::Before => {
-                if line == r#"#include "..." search starts here:"# {
+                if line == QUOTE {
                     state = State::InQuote;
-                } else if line == "#include <...> search starts here:"
-                    || line == "End of search list."
-                {
+                } else if matches!(line, ANGLED | END) {
                     return None;
                 }
             }
             State::InQuote => {
-                if line == "#include <...> search starts here:" {
+                if line == ANGLED {
                     state = State::InAngled;
-                } else if line == "End of search list." {
+                } else if line == END {
                     // Clang omits `#include <...> search starts here:` when the
                     // angled search list is completely empty (e.g. `--sysroot=<empty>
                     // -nobuiltininc`).
-                    return Some((quote, Vec::new()));
+                    state = State::Done;
                 } else {
                     quote.push(parse_entry(line)?);
                 }
             }
             State::InAngled => {
-                if line == "End of search list." {
-                    return Some((quote, angled));
+                if line == END {
+                    state = State::Done;
+                } else {
+                    angled.push(parse_entry(line)?);
                 }
-                angled.push(parse_entry(line)?);
+            }
+            State::Done => {
+                if matches!(line, QUOTE | ANGLED | END) {
+                    return None;
+                }
             }
         }
     }
-    None
+    matches!(state, State::Done).then_some((quote, angled))
 }
 
 /// Parses `Selected GCC installation: <path>` from clang `-v` stderr output.
@@ -1449,6 +1665,7 @@ struct OracleToolchain {
     version: Option<String>,
     search: Option<Vec<SearchListReport>>,
     gcc: Option<PathBuf>,
+    probe_error: Option<String>,
 }
 
 static PREFLIGHT_ORACLE_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -1467,71 +1684,88 @@ impl Drop for PreflightScratchGuard {
 ///
 /// Captures the version banner and `Selected GCC installation:` from the first
 /// probe's stderr and parses the `#include "..."` and `#include <...>` search
-/// lists from every probe in `probe_flags`. Fails closed (`search: None`) if
-/// any probe fails to spawn, exits non-zero, or fails strict `-v` parsing.
+/// lists from every probe in `probe_flags`. Records the failing probe, its
+/// flags, and its exit status/error in `probe_error` when setup or execution
+/// fails, or a successful probe has missing or malformed data (WP-278 SF-1).
 fn probe_clang_oracle_toolchain(
     clang_pp_19: &Path,
     probe_flags: &[Vec<String>],
     work_base: &Path,
 ) -> OracleToolchain {
-    if probe_flags.is_empty() {
-        return OracleToolchain::default();
-    }
+    let Some(first_flags) = probe_flags.first() else { return OracleToolchain::default() };
+    let probe_name = |flags: &[String]| {
+        format!("`clang++-19` oracle ({}) `-v` probe {flags:?}", clang_pp_19.display())
+    };
     let seq = PREFLIGHT_ORACLE_SEQ.fetch_add(1, Ordering::Relaxed);
     let dir = work_base.join(format!(".preflight-oracle-{}-{seq}", std::process::id()));
     let tmp = dir.join("tmp");
     let _guard = PreflightScratchGuard(dir.clone());
-    if std::fs::create_dir_all(&tmp).is_err() {
-        return OracleToolchain::default();
-    }
     let src = dir.join("empty.cpp");
-    if std::fs::OpenOptions::new().create_new(true).write(true).open(&src).is_err() {
-        return OracleToolchain::default();
+    let scratch = std::fs::create_dir_all(&tmp).and_then(|()| {
+        std::fs::OpenOptions::new().create_new(true).write(true).open(&src).map(drop)
+    });
+    if let Err(e) = scratch {
+        return OracleToolchain {
+            probe_error: Some(format!("{} scratch setup failed: {e}", probe_name(first_flags))),
+            ..OracleToolchain::default()
+        };
     }
 
-    let mut version = None;
-    let mut gcc = None;
+    let mut oracle = OracleToolchain::default();
     let mut reports = Vec::with_capacity(probe_flags.len());
-    let mut search_ok = true;
-
     for (idx, flags) in probe_flags.iter().enumerate() {
         let mut args: Vec<&OsStr> = flags.iter().map(OsStr::new).collect();
         args.extend([OsStr::new("-x"), OsStr::new("c++"), OsStr::new("-v"), src.as_os_str()]);
         let mut cmd =
             crate::transform::oracles::clang_command(clang_pp_19, &args, &dir, &tmp, None);
         cmd.stdin(Stdio::null());
-        let Ok(out) = cmd.output() else {
-            return if idx == 0 {
-                OracleToolchain::default()
-            } else {
-                OracleToolchain { version, search: None, gcc }
-            };
-        };
-        if !out.status.success() {
-            return if idx == 0 {
-                OracleToolchain::default()
-            } else {
-                OracleToolchain { version, search: None, gcc }
-            };
-        }
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        if idx == 0 {
-            version = stderr.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned);
-            gcc = parse_clang_selected_gcc(&stderr);
-        }
-        match parse_clang_v_search_lists(&stderr) {
-            Some((quote, angled)) => {
-                reports.push(SearchListReport { flags: flags.clone(), quote, angled });
+        let out = match cmd.output() {
+            Ok(out) => out,
+            Err(e) => {
+                oracle.probe_error = Some(format!("{} failed to run: {e}", probe_name(flags)));
+                return oracle;
             }
-            None => search_ok = false,
+        };
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if !out.status.success() {
+            let detail = stderr
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .map_or_else(String::new, |l| format!(": {l}"));
+            oracle.probe_error =
+                Some(format!("{} failed ({}){detail}", probe_name(flags), out.status));
+            return oracle;
         }
+        if idx == 0 {
+            oracle.version = stderr
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .filter(|l| parse_clang_major(l).is_some())
+                .map(str::to_owned);
+            if oracle.version.is_none() {
+                oracle.probe_error = Some(format!(
+                    "{} did not report a clang version ({})",
+                    probe_name(flags),
+                    out.status
+                ));
+                return oracle;
+            }
+            oracle.gcc = parse_clang_selected_gcc(&stderr);
+        }
+        let Some((quote, angled)) = parse_clang_v_search_lists(&stderr) else {
+            oracle.probe_error = Some(format!(
+                "{} search lists could not be probed or parsed ({})",
+                probe_name(flags),
+                out.status
+            ));
+            return oracle;
+        };
+        reports.push(SearchListReport { flags: flags.clone(), quote, angled });
     }
-
-    OracleToolchain {
-        version,
-        search: if search_ok && reports.len() == probe_flags.len() { Some(reports) } else { None },
-        gcc,
-    }
+    oracle.search = Some(reports);
+    oracle
 }
 
 fn json_req_str(obj: &slip_model::json::Value, key: &str) -> Result<String, String> {
@@ -1904,7 +2138,7 @@ pub fn run(
         return false;
     }
     let needs_kiln_toolchain =
-        opts.steps.iter().any(|&s| matches!(s, "preflight" | "kiln" | "transform"));
+        opts.steps.iter().any(|&s| matches!(s, "preflight" | "kiln" | "transform" | "clang-lint"));
     let needs_cargo_probe = opts.steps.iter().any(|&s| s != "lint");
 
     // Check cargo `[env]` BEFORE building and spawning `slip toolchain --json`
@@ -1944,7 +2178,8 @@ pub fn run(
         let _ = writeln!(out, "==> {name}");
         let _ = out.flush();
         let start = Instant::now();
-        let outcome = run_step(name, root, cargo, xtask, env, &host_info, &host_line, out);
+        let outcome =
+            run_step(name, opts.shard, root, cargo, xtask, env, &host_info, &host_line, out);
         all_skips.extend(outcome.skips);
         if outcome.ok {
             let secs = start.elapsed().as_secs_f64();
@@ -2060,6 +2295,7 @@ impl StepOutcome {
 #[allow(clippy::too_many_arguments, reason = "explicit gate step inputs with no ambient env reads")]
 fn run_step(
     name: &str,
+    shard: Option<ci_shard::Shard>,
     root: &Path,
     cargo: &OsStr,
     xtask: &Path,
@@ -2101,13 +2337,14 @@ fn run_step(
             env,
             out,
         )),
-        "test" => run_test_step("test", root, cargo, &[], env, out),
+        "test" => run_test_step("test", shard, root, cargo, &[], env, out),
+        // Sliced, the clippy runs in slice 1 only (spec/harness.md §2.1).
         "kiln" => {
             let clippy = [&["clippy"][..], &kiln_packages, &clippy_tail].concat();
-            if !cargo_ok(cargo, root, &clippy, env, out) {
+            if shard.is_none_or(|s| s.k == 1) && !cargo_ok(cargo, root, &clippy, env, out) {
                 return StepOutcome::failed();
             }
-            run_test_step("kiln", root, cargo, KILN_CRATES, env, out)
+            run_test_step("kiln", shard, root, cargo, KILN_CRATES, env, out)
         }
         // spec/harness.md §2: direct spawn of `<xtask> transform` over the
         // tests of `tests/transform/`, and today's line while there are none.
@@ -2117,11 +2354,17 @@ fn run_step(
                 StepOutcome::plain(true)
             }
             Ok(_) => {
+                if !verify_step_oracle_identity("transform", host_info, out) {
+                    return StepOutcome::failed();
+                }
+                let Some(slip) = host_info.slip_exe.as_deref().and_then(Path::to_str) else {
+                    return step_error(out, "transform requires the gate's build of slip");
+                };
                 let (ok, skips) = xtask_ok_collect_skips(
                     "transform",
                     xtask,
                     root,
-                    &["transform"],
+                    &["transform", "--slip", slip],
                     env,
                     host_line,
                     out,
@@ -2134,6 +2377,9 @@ fn run_step(
             }
         },
         "clang-lint" => {
+            if !verify_step_oracle_identity("clang-lint", host_info, out) {
+                return StepOutcome::failed();
+            }
             let (ok, skips) = xtask_ok_collect_skips(
                 "clang-lint",
                 xtask,
@@ -2163,12 +2409,67 @@ fn step_error(out: &mut dyn Write, e: &str) -> StepOutcome {
     StepOutcome::failed()
 }
 
+/// The binaries of slice `shard` of a step (spec/harness.md §2.1), after
+/// printing the selection's notes.
+fn slice_of(
+    specs: Vec<test_runner::BinarySpec>,
+    shard: ci_shard::Shard,
+    step_name: &str,
+    root: &Path,
+    runner: Option<&[OsString]>,
+    env: &StepEnv,
+    out: &mut dyn Write,
+) -> Result<Vec<test_runner::BinarySpec>, String> {
+    let table = ci_shard::CostTable::load(root)?;
+    let selection = ci_shard::select(specs, shard, step_name, &table, runner, &env.gate_env)?;
+    for note in &selection.notes {
+        let _ = writeln!(out, "{note}");
+    }
+    Ok(selection.specs)
+}
+
+/// Runs the step's (or slice's) binaries and checks the results against the
+/// expected set: the summary and whether the check passed. An empty slice
+/// runs nothing and passes; a whole step never is empty (the cross-check
+/// refuses 0 binaries).
+fn run_and_count(
+    specs: Vec<test_runner::BinarySpec>,
+    sliced: bool,
+    step_name: &str,
+    (pool, run_opts): (&jobserver::Pool, &test_runner::RunOptions<'_>),
+    expected: &BTreeSet<test_runner::TargetKey>,
+    out: &mut dyn Write,
+) -> (test_runner::RunSummary, bool) {
+    if sliced && specs.is_empty() {
+        let _ = writeln!(out, "{step_name}: note: this slice holds no binary");
+        let summary = test_runner::RunSummary {
+            ok: true,
+            binaries_run: 0,
+            longest: None,
+            results: Vec::new(),
+            failures: Vec::new(),
+            skips: Vec::new(),
+        };
+        return (summary, true);
+    }
+    let summary = test_runner::run_binaries_with_options(specs, pool, run_opts, out);
+    match test_runner::verify_results_match_expected(&summary, expected) {
+        Ok(()) => (summary, true),
+        Err(e) => {
+            let _ = writeln!(out, "error: {e}");
+            let _ = out.flush();
+            (summary, false)
+        }
+    }
+}
+
 /// Builds the test binaries with `cargo test --no-run --message-format=json-render-diagnostics`,
 /// verifies them against `cargo metadata`, runs the collected executables
 /// concurrently, writes `<target>/slip-ci-times.json`, and runs doc tests via
 /// `cargo test --doc`.
 fn run_test_step(
     step_name: &str,
+    shard: Option<ci_shard::Shard>,
     root: &Path,
     cargo: &OsStr,
     selected_packages: &[&str],
@@ -2239,12 +2540,19 @@ fn run_test_step(
 
     let (pool, max_parallel, limit, runner) = match resolve_step_runtime(root, env) {
         Ok(rt) => rt,
-        Err(e) => {
-            let _ = writeln!(out, "error: {e}");
-            let _ = out.flush();
-            return StepOutcome::failed();
-        }
+        Err(e) => return step_error(out, &e),
     };
+
+    // A slice runs its binaries (spec/harness.md §2.1): the cross-check
+    // above covered the whole step; the expected set becomes the slice's.
+    if let Some(shard) = shard {
+        specs = match slice_of(specs, shard, step_name, root, runner.as_deref(), env, out) {
+            Ok(s) => s,
+            Err(e) => return step_error(out, &e),
+        };
+        expected_targets.expected = specs.iter().filter_map(|s| s.target_key.clone()).collect();
+    }
+    let doc_tests = shard.is_none_or(|s| s.k == 1);
 
     let header =
         test_runner::format_step_header(step_name, specs.len(), limit, &pool, runner.as_deref());
@@ -2256,20 +2564,23 @@ fn run_test_step(
     run_opts.scratch_base = Some(&scratch_base);
     run_opts.filter_show_output = true;
     run_opts.base_env = &env.gate_env;
-    let summary = test_runner::run_binaries_with_options(specs, &pool, &run_opts, out);
-
-    let mut count_ok = true;
-    if let Err(e) = test_runner::verify_results_match_expected(&summary, &expected_targets.expected)
-    {
-        let _ = writeln!(out, "error: {e}");
-        let _ = out.flush();
-        count_ok = false;
-    }
+    // Validated by `resolve_concurrency` above; 0 is no cap.
+    run_opts.rss_cap_kb = env.rss_cap_kb.as_deref().and_then(|v| v.trim().parse::<u64>().ok());
+    let (summary, count_ok) = run_and_count(
+        specs,
+        shard.is_some(),
+        step_name,
+        (&pool, &run_opts),
+        &expected_targets.expected,
+        out,
+    );
 
     save_step_times(&summary, &target_dir, &times_path);
 
+    // Sliced, the doc tests run in slice 1 only (spec/harness.md §2.1).
     let doc_args = [&["test", "--doc"][..], &pkg_args].concat();
-    let doc_ok = cargo_ok_with_env(cargo, root, &doc_args, env, &[(REQUIRE_ALL, "1")], out);
+    let doc_ok =
+        !doc_tests || cargo_ok_with_env(cargo, root, &doc_args, env, &[(REQUIRE_ALL, "1")], out);
     if !doc_ok {
         let _ = writeln!(out, "error: doc tests failed");
         let _ = out.flush();
@@ -2604,7 +2915,8 @@ fn probe_cargo_env(cargo: &OsStr, root: &Path, env: &StepEnv, out: &mut dyn Writ
     let args = ["run", "--quiet", "--package", "xtask", "--", "ci-env"];
     let probe_env = ci_env_probe_env(env);
     let mut cmd = test_runner::command_with_env(cargo, &probe_env);
-    cmd.args(args).current_dir(root);
+    gate_cargo_args(&mut cmd, &args);
+    cmd.current_dir(root);
     let io = Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::piped() };
     let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
         Ok(c) => c,
@@ -2704,8 +3016,27 @@ fn probe_cargo_env(cargo: &OsStr, root: &Path, env: &StepEnv, out: &mut dyn Writ
 
 fn cargo_command(cargo: &OsStr, root: &Path, args: &[&str], env: &StepEnv) -> Command {
     let mut cmd = test_runner::command_with_env(cargo, &env.gate_env);
-    cmd.args(args).current_dir(root);
+    gate_cargo_args(&mut cmd, args);
+    cmd.current_dir(root);
     cmd
+}
+
+fn gate_cargo_args(cmd: &mut Command, args: &[&str]) {
+    let separator = args.iter().position(|arg| *arg == "--").unwrap_or(args.len());
+    cmd.args(&args[..separator]);
+    if matches!(args.first(), Some(&("build" | "check" | "clippy" | "run" | "test"))) {
+        for profile in ["dev", "test"] {
+            for (key, value) in [
+                ("debug-assertions", "true"),
+                ("overflow-checks", "true"),
+                ("opt-level", "0"),
+                ("panic", "\"unwind\""),
+            ] {
+                cmd.arg("--config").arg(format!("profile.{profile}.{key}={value}"));
+            }
+        }
+    }
+    cmd.args(&args[separator..]);
 }
 
 fn xtask_command(xtask: &Path, root: &Path, args: &[&str], env: &StepEnv) -> Command {
@@ -2752,6 +3083,72 @@ fn cargo_ok_with_env(
             false
         }
     }
+}
+
+/// Verifies oracle identity and search-list agreement from the run's probed
+/// [`HostInfo`] before any step that spawns the clang oracle (`transform` or
+/// `clang-lint`), so step-selected runs (`--step transform`, `--step clang-lint`)
+/// never pass with an unidentified wrapper or mismatched toolchain even when
+/// `preflight` was not selected (WP-278 FU-1).
+fn verify_step_oracle_identity(step_name: &str, host_info: &HostInfo, out: &mut dyn Write) -> bool {
+    if let Some(err) = &host_info.oracle_probe_error {
+        let _ = writeln!(out, "{step_name}: {err}");
+        return false;
+    }
+    let (Some(oracle_path), Some(_)) =
+        (host_info.clang_pp_19_path.as_deref(), host_info.clang_pp_19.as_deref())
+    else {
+        let _ = writeln!(
+            out,
+            "{step_name}: cannot verify clang oracle: `clang++-19` is missing from PATH"
+        );
+        return false;
+    };
+    let tc = match &host_info.kiln_toolchain {
+        KilnToolchainProbe::NotQueried => {
+            let _ = writeln!(
+                out,
+                "{step_name}: cannot verify clang oracle identity: Kiln toolchain was not \
+                 queried via `slip toolchain --json`"
+            );
+            return false;
+        }
+        KilnToolchainProbe::Failed(err) => {
+            let _ = writeln!(
+                out,
+                "{step_name}: cannot verify clang oracle identity: failed to query Kiln \
+                 toolchain via `slip toolchain --json`: {err}"
+            );
+            return false;
+        }
+        KilnToolchainProbe::Ok(tc) => tc,
+    };
+    let Some(kiln_clangxx) = tc.clangxx.as_deref() else {
+        let _ = writeln!(
+            out,
+            "{step_name}: cannot verify clang oracle identity: Kiln selected no LLVM \
+             installation (no clang++ driver)"
+        );
+        return false;
+    };
+    let mut failures = Vec::new();
+    let clang_desc = oracle_path.display().to_string();
+    if let Err(msg) = verify_clang_identity(oracle_path, kiln_clangxx, &clang_desc, step_name) {
+        failures.push(msg);
+    }
+    let mut list_failures = Vec::new();
+    check_preflight_search_lists(host_info, tc, &clang_desc, &mut list_failures);
+    for msg in list_failures {
+        let body = msg.strip_prefix("preflight: ").unwrap_or(&msg);
+        failures.push(format!("{step_name}: {body}"));
+    }
+    if failures.is_empty() {
+        return true;
+    }
+    for msg in &failures {
+        let _ = writeln!(out, "{msg}");
+    }
+    false
 }
 
 /// Verifies that `transform` or `clang-lint` printed a single
@@ -2950,8 +3347,56 @@ fn cargo_stdout(
 }
 
 /// `cargo xtask ci …`.
+/// `ci --list-binaries <step>`: the keys (`<package>::<kind>::<target>`)
+/// of the binaries the `test` or `kiln` step runs, sorted, from `cargo
+/// metadata` (without [`NOT_IN_GATE`]): what `--shard` partitions.
+pub fn list_binaries(
+    step: &str,
+    root: &Path,
+    cargo: &OsStr,
+    env: &StepEnv,
+) -> Result<Vec<String>, String> {
+    let selected: &[&str] = match step {
+        "test" => &[],
+        "kiln" => KILN_CRATES,
+        _ => return Err(format!("`--list-binaries` takes `test` or `kiln`, not `{step}`")),
+    };
+    let meta = query_metadata(cargo, root, env)?;
+    let expected = test_runner::expected_test_targets(&meta, selected)?.expected;
+    let mut keys: Vec<String> = expected
+        .iter()
+        .filter_map(|k| {
+            let pkg = meta.packages.get(&k.package_id)?.name.as_str();
+            let skipped = NOT_IN_GATE.iter().any(|(p, t)| *p == pkg && *t == k.name);
+            let kind = k.kind.first().map_or("test", String::as_str);
+            (!skipped).then(|| format!("{pkg}::{kind}::{}", k.name))
+        })
+        .collect();
+    keys.sort();
+    Ok(keys)
+}
+
 pub fn main(root: &Path, args: &[String]) -> ExitCode {
     test_runner::install_signal_handlers();
+    if args.first().is_some_and(|a| a == "--list-binaries") {
+        let [_, step] = args else {
+            eprintln!("xtask ci: `--list-binaries` takes one step and nothing else\n{USAGE}");
+            return signals::finish(ExitCode::from(2));
+        };
+        let env = StepEnv::from_process();
+        return match list_binaries(step, root, &env.cargo(), &env) {
+            Ok(keys) => {
+                for k in keys {
+                    println!("{k}");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("xtask ci: {e}");
+                ExitCode::from(1)
+            }
+        };
+    }
     let opts = match parse_args(args) {
         Ok(o) => o,
         Err(e) => {

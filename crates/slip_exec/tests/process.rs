@@ -5,6 +5,8 @@
 #![cfg(target_os = "linux")]
 
 mod common;
+#[path = "../../../tests/common/executable.rs"]
+mod executable;
 
 use slip_exec::process::{
     self, Child, Io, Killed, Limits, ProcSampler, SAMPLE_INTERVAL, Sample, Sampler,
@@ -119,9 +121,12 @@ impl Sampler for Fixed {
 fn s4_child_leads_its_own_group() {
     for limits in [Limits::default(), Limits { address_space: Some(4 << 30), ..Limits::default() }]
     {
-        let mut c = Child::spawn(&sh("exec sleep 30"), Io::null(), &limits).unwrap();
+        let mut c = Child::spawn(&sh("printf w; exec sleep 30"), stdout_only(), &limits).unwrap();
+        let mut out = c.take_stdout().unwrap();
+        let mut ready = [0u8; 1];
+        out.read_exact(&mut ready).expect("the child starts and signals readiness");
+        assert_eq!(ready, *b"w");
         let pid = c.id();
-        eventually("the child to start", || stat(pid).is_some());
         let (pgrp, _) = stat(pid).unwrap();
         assert_eq!(pgrp, pid, "{limits:?}");
         assert_ne!(pgrp, stat(std::process::id()).unwrap().0);
@@ -209,7 +214,11 @@ fn s4_rss_cap_on_sampled_values() {
 #[test]
 fn s4_proc_sampler_reads_the_child() {
     let limits = Limits { address_space: Some(4 << 30), ..Limits::default() };
-    let mut c = Child::spawn(&sh("exec sleep 30"), Io::null(), &limits).unwrap();
+    let mut c = Child::spawn(&sh("printf w; exec sleep 30"), stdout_only(), &limits).unwrap();
+    let mut out = c.take_stdout().unwrap();
+    let mut ready = [0u8; 1];
+    out.read_exact(&mut ready).expect("the child starts and signals readiness");
+    assert_eq!(ready, *b"w");
     eventually("a sample", || {
         let s = c.sample(&ProcSampler);
         s.rss > 0 && s.hwm >= s.rss
@@ -320,15 +329,9 @@ fn s4_failed_spawn_is_an_error() {
 }
 
 /// Shared `ETXTBSY` spawn-retry helper: retries transient `ETXTBSY` with
-/// backoff, returns non-`ETXTBSY` errors immediately, and rides out concurrent
-/// fork-inherited write fds on freshly written scripts.
+/// backoff, returns other errors immediately, and retries a real busy inode.
 #[test]
 fn etxtbsy_spawn_retry_helper() {
-    use std::io::Write as _;
-    use std::os::unix::fs::PermissionsExt as _;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
     // 1. Synthetic transient ETXTBSY (3 failures then Ok).
     let mut attempts = 0usize;
     let val = process::retry_etxtbsy(|| {
@@ -349,31 +352,24 @@ fn etxtbsy_spawn_retry_helper() {
     assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
     assert_eq!(err_attempts, 1);
 
-    // 3. Real concurrent fork + script-write + exec stress test.
-    let dir = common::work_root().join(format!("slip-exec-etxtbsy-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_bg = Arc::clone(&stop);
-    let forker = std::thread::spawn(move || {
-        while !stop_bg.load(Ordering::Relaxed) {
-            let _ = Command::new("true").status();
+    // 3. Hold a real writer through the first exec attempt. Its error releases
+    // the writer, so the retry sees an executable inode at a known point.
+    let dir = scratch("etxtbsy");
+    let script = dir.join("probe");
+    executable::write_executable(&script, "#!/bin/sh\necho ok\n").unwrap();
+    let mut writer = Some(std::fs::OpenOptions::new().write(true).open(&script).unwrap());
+    let mut observed_busy = false;
+    let out = process::retry_etxtbsy(|| {
+        let result = Command::new(&script).output();
+        if let Err(err) = &result {
+            assert!(process::is_etxtbsy(err), "{err}");
+            observed_busy = true;
+            drop(writer.take());
         }
-    });
-    for i in 0..30 {
-        let script = dir.join(format!("s-{i}.sh"));
-        {
-            let mut f = std::fs::File::create(&script).unwrap();
-            f.write_all(b"#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho ok\n").unwrap();
-        }
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let probe = process::wait_executable(&script).unwrap();
-        assert!(probe.success());
-        let out = process::output_retry_etxtbsy(&mut Command::new(&script)).unwrap();
-        assert!(out.status.success());
-        assert_eq!(out.stdout, b"ok\n");
-    }
-    stop.store(true, Ordering::Relaxed);
-    forker.join().unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
+        result
+    })
+    .unwrap();
+    assert!(observed_busy);
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"ok\n");
 }

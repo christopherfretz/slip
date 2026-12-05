@@ -5281,19 +5281,65 @@ fn rq_found_side_definition_in_enclosing_opening() {
 /// 253r3 §5 (proof `p5`): `int f();` at block scope in a moving `g`, with
 /// `legacy::f` staying. **The fold holds this fixture**: the block-scope
 /// redeclaration ties `g` to `legacy::f` (`slip_reduce` fold, the friend-first
-/// and block-scope tie), so `g` stays and everything is `S`: `f` (class L,
-/// found in a local scope) and `legacy::g` keep, which is right (clang 19:
-/// `legacy::f()` 1). The θ rule for a block-scope redeclaration (its `prev`'s
-/// side, `S`, so `need(S)` from a mover dies) is carried by the hand world of
-/// `rows::tests::rq_found_side_chain_rule`.
+/// and block-scope tie), so `g` stays. The redeclaration (class D, recorded
+/// since Kiln WP-4215), local call (class L), and `legacy::g` all keep
+/// (clang 19: `legacy::f()` 1). The θ rule for a block-scope redeclaration
+/// (its `prev`'s side, `S`, so `need(S)` from a mover dies) is carried by the
+/// hand world of `rows::tests::rq_found_side_chain_rule`.
 #[test]
 fn rq_found_side_block_scope_redeclaration() {
     let p5 = "namespace legacy { inline int f() { return 1; } }\nnamespace legacy { inline int g() { int f(); return f(); } }\nint main() { return legacy::g(); }\n";
     let s = one("rq-p5", &[("a.cpp", p5)], None, "stay legacy::f\n");
     let d = dump(&s);
     assert_eq!(got(&s, 3, "legacy::g"), "keep", "the fold holds g with legacy::f: {d}");
-    assert_eq!(got(&s, 2, "f"), "keep", "{d}");
-    assert_eq!(s.row(2, "f").class, RowClass::L, "{d}");
+    let mut rows: Vec<_> = s
+        .rows
+        .iter()
+        .filter(|r| r.line == 2 && r.text == "f")
+        .map(|r| (r.role, r.class, r.proposal_text.as_str(), r.unseen))
+        .collect();
+    rows.sort_unstable_by_key(|r| r.0);
+    assert_eq!(
+        rows,
+        [("expr", RowClass::L, "keep", None), ("redecl", RowClass::D, "keep", None)],
+        "{d}"
+    );
+}
+
+/// Kiln WP-4236 records `using enum` as a declarative `using-decl` row.
+/// Pin the proposals for moving, staying and read-only enum targets.
+#[test]
+fn wp276_using_enum_declarative_rows() {
+    let local = "namespace legacy { enum class Color { r = 1 }; }\n\
+                 namespace legacy { int g() { using enum Color; return (int)r; } }\n\
+                 int main() { return legacy::g(); }\n";
+    let dep = "#pragma once\n\
+               namespace legacy { enum class Color { r = 1 }; enum Plain { p = 2 }; }\n";
+    let main = "#include \"d.h\"\n\
+                namespace legacy { int g() { using enum Color; return (int)r; } }\n\
+                namespace legacy { int k() { using enum legacy::Plain; return p; } }\n\
+                namespace legacy { struct H { using enum Color; }; }\n\
+                int main() { return legacy::g() + legacy::k() + (int)legacy::H::r; }\n";
+    let check = |s: &Seen, line, text, proposal| {
+        let row = s.row(line, text);
+        assert_eq!(
+            (row.role, row.class, row.proposal_text.as_str(), row.unseen),
+            ("using-decl", RowClass::D, proposal, None),
+            "{}",
+            dump(s)
+        );
+    };
+
+    for (tag, policy, proposal) in
+        [("ue-all", "", "keep"), ("ue-stay", "stay legacy::Color\n", "spell_s legacy")]
+    {
+        let s = one(tag, &[("a.cpp", local)], None, policy);
+        check(&s, 2, "Color", proposal);
+    }
+    let s = one("ue-dep", &[("dep/d.h", dep), ("a.cpp", main)], Some("dep"), "");
+    check(&s, 2, "Color", "spell_s legacy");
+    check(&s, 3, "legacy::Plain", "keep");
+    check(&s, 4, "Color", "spell_s legacy");
 }
 
 /// 253r3 §5 (proof `p7`): a template and a class defined at file scope as

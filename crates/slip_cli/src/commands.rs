@@ -22,6 +22,7 @@ use slip_exec::process::ProcSampler;
 use slip_exec::signals;
 use slip_exec::store::{Access, Store, StoreError};
 use slip_kiln::{HostToolchain, KilnCheck};
+use slip_model::text_escape::escape;
 use slip_model::{Digest, End, Observer, Phase, Plan, Reason, Status, formats, json};
 
 use crate::args::{self, Db, Invocation, ParseArgs, PlanArgs, PlanSource, RunArgs};
@@ -65,6 +66,7 @@ pub fn dispatch(invocation: Invocation, out: &mut dyn Write, err: &mut dyn Write
         Invocation::Check(a) => crate::transform::check::main(&a, out, err),
         Invocation::Apply(a) => crate::transform::apply::main(&a, out, err),
         Invocation::MigrateSurvey(a) => crate::migrate_survey::main(&a, out, err),
+        Invocation::MigrateRun(a) => crate::migrate_run::main(&a, out, err),
         Invocation::Panic => panic!("slip __panic: a deliberate panic"),
         Invocation::Worker(_) => unreachable!("the worker is run by `run`, not dispatched"),
     };
@@ -307,24 +309,25 @@ fn print_summary(summary: &Summary, selected: &[Observer], out: &mut dyn Write) 
     for e in End::ALL {
         let _ = writeln!(out, "job {} {}", e.name(), summary.ends[e as usize]);
     }
+    print_run(summary, selected, out);
+    let _ = out.flush();
+}
+
+/// Prints the shared `wall`, `peak_rss` and `run` lines of parse and verify.
+pub(crate) fn print_run(summary: &Summary, selected: &[Observer], out: &mut dyn Write) {
     let (wall, peak) = wall_and_peak(summary, selected);
     let _ = writeln!(out, "wall {wall}");
     if let Some((bytes, main)) = peak {
-        let _ = write!(out, "peak_rss {bytes} ");
-        let _ = out.write_all(main);
-        let _ = writeln!(out);
+        let _ = writeln!(out, "peak_rss {bytes} {}", escape(main));
     }
-    let _ = out.write_all(b"run ");
-    let _ = out.write_all(&args::os_bytes(summary.run_path.as_os_str()));
-    let _ = writeln!(out);
-    let _ = out.flush();
+    let _ = writeln!(out, "run {}", escape(&args::os_bytes(summary.run_path.as_os_str())));
 }
 
 /// `wall` (the run record's `wall_ns` in seconds, truncated to
 /// milliseconds) and `peak_rss` (the largest `peak_rss` of the run
 /// record's jobs, the first such job on a tie, and its observer's main
 /// file; `None` when every job's is 0 or there is no job) of §8.2.
-pub(crate) fn wall_and_peak<'a>(
+fn wall_and_peak<'a>(
     summary: &Summary,
     selected: &'a [Observer],
 ) -> (String, Option<(u64, &'a [u8])>) {
