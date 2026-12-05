@@ -23,8 +23,8 @@ use std::collections::BTreeMap;
 use slip_digest::{Cause, Detail, Input, Options, Output, ReadOnly, digest};
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::written_refs::{
-    RootSlot, SPEC_BUILTIN, SUBST_EXPANDED, SpecMiss, SubstAccountCommit, SubstKind, SubstOutcome,
-    SubstRef, Unrecorded,
+    RootSlot, SPEC_BUILTIN, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SpecMiss, SubstAccountCommit,
+    SubstKind, SubstOutcome, SubstRef, Unrecorded,
 };
 use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use slip_model::Digest;
@@ -225,7 +225,6 @@ fn case(name: &str, body: &str, units: usize, rows: usize) {
     );
     assert_eq!(table.keyed_rows, rows, "{name}: {table:?}");
     assert_row_count(&pre, &table);
-    assert_eq!(counter(&pre, "digest.substitution.names_unexplained"), 0, "{name}");
     assert_eq!(table.other_keys, 0, "{name}: keys of another kind (§2.5, pin moves): {table:?}");
     let bad: Vec<_> = causes(&pre)
         .into_iter()
@@ -254,7 +253,7 @@ fn case(name: &str, body: &str, units: usize, rows: usize) {
 
 /// These macro-written argument spellings retain an explicit miss on this
 /// pin. A later Kiln pin with keyed rows must flip the relocation verdict.
-fn macro_written_argument_miss(body: &str, unaccounted: u16, unexplained: u64) {
+fn macro_written_argument_miss(body: &str, unaccounted: u16) {
     let (pre, pre_table) = digest_cpp(&source(body, "n", "X"), &RuleTable::empty(), &[]);
     let (wrong, wrong_table) = digest_cpp(&source(body, "n", "h"), &rename_rule(), &[]);
     let (control, control_table) = digest_cpp(&source(body, "m", "X"), &relocate_rule(), &[]);
@@ -263,7 +262,7 @@ fn macro_written_argument_miss(body: &str, unaccounted: u16, unexplained: u64) {
         assert_eq!(table.keyed_rows, 0, "{table:?}");
         assert_eq!(table.unaccounted, [Some(unaccounted)], "{table:?}");
         assert_row_count(out, &table);
-        assert_eq!(counter(out, "digest.substitution.names_unexplained"), unexplained);
+        assert_eq!(counter(out, "digest.substitution.unaccounted"), 1);
         let causes = causes(out);
         assert!(
             causes.iter().any(|(name, cause)| {
@@ -399,7 +398,6 @@ fn ps_macro_verifies_once_kiln_wp4456_lands() {
          template <class T> struct PS<T, void_t<MX(typename T::X)>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
         2,
-        1,
     );
 }
 
@@ -410,7 +408,6 @@ fn ps_macro_twice_verifies_once_kiln_wp4456_lands() {
          template <class T> struct PS3<T, void_t<MX(typename T::X)>, void_t<MX(typename T::X)>> { static constexpr int v = 0; };\n\
          int u = PS3<NS::S>::v;\n",
         4,
-        2,
     );
 }
 
@@ -460,7 +457,6 @@ fn probe_pm1_verifies_once_kiln_wp4456_lands() {
          template <class T> struct PS<T, void_t<MX(typename T::X)>, void_t<MX(typename T::X)>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
         4,
-        2,
     );
 }
 
@@ -471,7 +467,6 @@ fn probe_pm2_verifies_once_kiln_wp4456_lands() {
          template <class T> struct PS<T, void_t<TX(T)>, void_t<TX(T) *>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
         4,
-        2,
     );
 }
 
@@ -554,7 +549,6 @@ fn variant_macro_whole_name_verifies_once_kiln_wp4456_lands() {
          template <class T> struct PS<T, void_t<TX(T)>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
         2,
-        1,
     );
 }
 
@@ -1072,6 +1066,16 @@ fn commit_under_primary(a: &mut Ast, root: &[RootSlot], deduced: bool) {
 }
 
 fn commit_rows_under_primary(a: &mut Ast, root: &[RootSlot], rows: &[SubstRef], deduced: bool) {
+    commit_primary_with_account(a, root, rows, deduced, 0);
+}
+
+fn commit_primary_with_account(
+    a: &mut Ast,
+    root: &[RootSlot],
+    rows: &[SubstRef],
+    deduced: bool,
+    unaccounted: u16,
+) {
     let k = first_key(a);
     let other = a
         .decls
@@ -1090,9 +1094,23 @@ fn commit_rows_under_primary(a: &mut Ast, root: &[RootSlot], rows: &[SubstRef], 
             if deduced { k.extra } else { 0 },
             rows,
             root,
-            SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+            SubstAccountCommit { unaccounted, ..SubstAccountCommit::default() },
         )
         .expect("committed");
+}
+
+#[test]
+fn fail_closed_unaccounted() {
+    for (account, refuses) in [(0, false), (1, true), (SUBST_NO_ACCOUNT, true)] {
+        let causes = fail_closed(&|a, _| {
+            let (id, _) = a.written_refs.subst_keys().next().expect("a key");
+            let rows = a.written_refs.subst_rows(id).to_vec();
+            let root = a.written_refs.subst_root(id).to_vec();
+            commit_primary_with_account(a, &root, &rows, true, account);
+        });
+        assert_eq!(causes.len(), usize::from(refuses), "{account}: {causes:?}");
+        assert_eq!(has(&causes, "substitution/unaccounted"), refuses, "{account}: {causes:?}");
+    }
 }
 
 #[test]

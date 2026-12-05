@@ -620,10 +620,6 @@ pub(crate) struct Walk<'a> {
     pub subst_counts: crate::subst::Counts,
     /// The operand scan is walking a substitution root (§2.5).
     pub in_root: bool,
-    /// While a substitution unit's root is walked (`subst::root`): the
-    /// declarations the names in its types' sugar bind, in walk order
-    /// (`operands::consume`, Layer S `Slot::Names`). `None` otherwise.
-    pub subst_names: Option<Vec<DeclId>>,
     /// The operand unit of the entity's unit `units::write` wrote last,
     /// taken by `run_kept`.
     pub pending_operands: Option<Hashed>,
@@ -965,7 +961,6 @@ impl std::fmt::Debug for Walk<'_> {
 }
 
 impl<'a> Walk<'a> {
-    #[allow(clippy::too_many_lines, reason = "form A initializes both root-walk states")]
     pub(crate) fn new(input: &Input<'a>, rules: &'a RuleTable) -> Walk<'a> {
         Walk {
             ast: input.ast,
@@ -1047,7 +1042,6 @@ impl<'a> Walk<'a> {
             op_counts: crate::operands::Counts::default(),
             subst_counts: crate::subst::Counts::default(),
             in_root: false,
-            subst_names: None,
             pending_operands: None,
             part_operands: Vec::new(),
             content_operands: FastMap::default(),

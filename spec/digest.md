@@ -994,18 +994,16 @@ conversion, an implicit step. The unit reads each for what it holds (design
 267r). Neither replaces the other.
 
 ```text
-stream := k: uv 1, form: uv 3, outcome: uv, deduced: list<ArgView>,
+stream := k: uv 1, form: uv 4, outcome: uv, deduced: list<ArgView>,
           slots: list<Slot>, rows: list<Row>
 Slot   := 0 not reached | 1 failed | 2 list<Root>
-Root   := 1 expression: the expression as a child (§6), operands, names
-        | 2 type: the type's digest, operands, names
+Root   := 1 expression: the expression as a child (§6), operands
+        | 2 type: the type's digest, operands
         | 3 template: ArgView
         | 4 value: ArgView
         | 5 pack: indeterminate (substitution/pack-root)
 operands := count, then each entry as an operand unit writes it (§2.4);
             a bound in a root is an entry of site 3
-names  := list<ref>: the declarations the names written in the root's
-          types bind, in walk order (a workaround, below)
 Row    := entry: uv, role: uv, flags: uv, what
 what   := 1, ref (the entity), then 0 or 1 and a ref (what lookup found,
              when it is not the entity: a using-shadow, a template)
@@ -1063,24 +1061,13 @@ specialisation in a slot (`void_t<typename T::X>`) are read: the
 binding of `T::X` is in the unit even though the slot's canonical type
 is `void`.
 
-**The names a root's sugar binds (a workaround,
-`docs/requests/kiln-workarounds.md`).** Until Kiln accounts, per key, for
-every dependent name the match substitutes (KR-267r-1), a lookup that Kiln
-gives neither a row nor a miss would be silent. So each expression or type
-root still ends with `names`: what Layer S gives as `Slot::Names` (a
-typedef-name's typedef, a using-declaration's shadow, a class or
-enumeration, a template parameter) for every written type the root's walk
-reads, stopping where §2.4's walk stops. The list is frozen: no position is
-added to it, and a binding it does not read is closed by a row or reported
-to Kiln. A qualifier's namespace or namespace alias is not a name (so
-`void_t<…>` and `::acme::void_t<…>` give the same names), nor is an alias
-template's own name. The branch `substitution/sugar-depth` is defensive: the
-walk's own depth bound (`walk/depth`) fires first
-(`sugar_depth_is_walk_depth`). The counter
-`digest.substitution.names_unexplained` counts a name in this list that is
-neither the entity or found declaration of a row of the key nor of a
-non-dependent entry `D` holds; it is expected to be 0, and a non-zero count
-is a row Kiln did not record.
+**The key's account.** Kiln exposes `SubstKey::unaccounted()` through
+its per-key completeness account (Kiln §18.14.11, WP-4245). Only a
+present zero certifies full coverage. A positive count or an absent
+account makes the substitution unit indeterminate
+(`substitution/unaccounted`). Kiln accounts for slots it marks as
+not reached separately from the keyed lookup rows. A `SpecMiss`
+for the partial still gives `substitution/row-miss`.
 
 **What a slot holds (Kiln's limit).** An `Args` slot holds each
 argument as the substitution built it, before its conversion to the
@@ -1164,11 +1151,6 @@ probe completes both. WP-136's pairs
 verify: their only difference is one-sided substitution units.
 
 **Limits.**
-- `substitution-names-by-kiln-rows`: what a name in a matched partial's
-  arguments bound is as complete as Kiln's keyed rows. A covered site gives
-  a row or a miss (Kiln §18.9.1); a lookup at no recording site gives
-  neither until KR-267r-1. The frozen `names` walk and the
-  `names_unexplained` census stand in for it meanwhile.
 - `substitution-rows-not-read-by-relocate`: relocate's class-A test
   (`requalify/rows.rs` `is_adl`) reads `specs()` rows and not a key's
   rows (`SubstRef`). A name found by argument-dependent lookup only in a
@@ -3596,7 +3578,7 @@ comparison of unit sets (`verify.md`).
 | `digest.substitution.rows` and `.rows.role.<role>` | keyed rows written, and the same rows by Kiln role |
 | `digest.substitution.rows.expanded`, `.rows.dependent`, `.rows.builtin`, `.rows.namespace` | alias-expansion, dependent, built-in and skipped namespace rows |
 | `digest.substitution.row_miss`, `.head_operand`, `.folded` | units with each refusal in §2.5 |
-| `digest.substitution.names_unexplained` | root names with neither keyed nor main-table evidence under the frozen names walk |
+| `digest.substitution.unaccounted` | keys with a missing or nonzero completeness account |
 | `digest.operands.units` | operand units (§2.4, WP-156). Present only when not 0, as each `digest.operands` counter |
 | `digest.operands.site.<n>` | written operands of site `n` (1, 2, 3, 4, 6, 8; §2.4), nested ones included; site 9, the written names no stream walked (§2.4 site 9) |
 | `digest.operands.unreferenced` | operands of sites 1, 2, 4 and 6 not written because their walk wrote no reference (§2.4 "What is written") |

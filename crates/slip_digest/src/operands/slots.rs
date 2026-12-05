@@ -13,7 +13,7 @@
 use slip_kiln::kiln::ast::types::{
     ArgView, ExcSpec, ExprOperand, Nns, TypeAttrKind, TypeContext, TypeOfOperand, TypeView,
 };
-use slip_kiln::kiln::ast::{ArgListId, DeclId, ExprId, NnsId, QualType};
+use slip_kiln::kiln::ast::{ArgListId, ExprId, NnsId, QualType};
 
 use super::{BIT_INT, DECLTYPE, EXPR_ARG, NOEXCEPT, TYPEOF};
 use crate::Cause;
@@ -61,16 +61,6 @@ pub(crate) enum Slot {
     Unkept(Cause),
     /// What a name denotes or Kiln computed: never descended.
     Denotes(&'static str),
-    /// The declaration a name written in the type binds: a typedef-name's
-    /// typedef, a using-declaration's shadow, a class or enumeration, a
-    /// template parameter. Not a qualifier's namespace: it binds nothing
-    /// the type keeps, only scopes the lookup of the next component,
-    /// whose binding is written (a requalified name, as relocate writes
-    /// it, is the same type).
-    /// What the type's written names bind is the ledger's (L3), except in
-    /// a substitution unit's root, which has no rows (WP-267,
-    /// `spec/digest.md` §2.5): `subst.rs` writes these.
-    Names(&'static str, DeclId),
     /// A declaration, keyword, flag or index that is no written syntax.
     Plain(&'static str),
 }
@@ -156,9 +146,9 @@ pub(crate) fn slots(types: &TypeContext, q: QualType, f: &mut impl FnMut(Slot)) 
             plain(f, "Function.info", p.info());
             exc_spec_slots(types, types.exc_spec(&p), f);
         }
-        TypeView::Record(d) => f(Slot::Names("Record", d)),
-        TypeView::Enum(d) => f(Slot::Names("Enum", d)),
-        TypeView::UnresolvedUsing(d) => f(Slot::Names("UnresolvedUsing", d)),
+        TypeView::Record(d) => plain(f, "Record", d),
+        TypeView::Enum(d) => plain(f, "Enum", d),
+        TypeView::UnresolvedUsing(d) => plain(f, "UnresolvedUsing", d),
         TypeView::Vector { elem, count, kind, size_expr } => {
             inner(f, elem);
             // As `BitInt`: the count stays folded (T3), and the size or
@@ -186,11 +176,11 @@ pub(crate) fn slots(types: &TypeContext, q: QualType, f: &mut impl FnMut(Slot)) 
             f(Slot::Bound(space));
         }
         TypeView::Typedef { decl, underlying } => {
-            f(Slot::Names("Typedef.decl", decl));
+            plain(f, "Typedef.decl", decl);
             denotes(f, "Typedef.underlying", underlying);
         }
         TypeView::Using { shadow, underlying } => {
-            f(Slot::Names("Using.shadow", shadow));
+            plain(f, "Using.shadow", shadow);
             denotes(f, "Using.underlying", underlying);
         }
         TypeView::Elaborated { keyword, nns, named } => {
@@ -204,9 +194,7 @@ pub(crate) fn slots(types: &TypeContext, q: QualType, f: &mut impl FnMut(Slot)) 
             plain(f, "QualifiedArray.quals", quals);
             inner(f, QualType::unqual(base));
         }
-        // A root from concrete arguments holds no unsubstituted parameter.
-        // Omitting this name is an equivalent mutant (WP-267 re-check 1 N-7).
-        TypeView::TemplateTypeParm(d) => f(Slot::Names("TemplateTypeParm", d)),
+        TypeView::TemplateTypeParm(d) => plain(f, "TemplateTypeParm", d),
         TypeView::CanonTemplateTypeParm { depth, index, pack } => {
             plain(f, "CanonTemplateTypeParm", (depth, index, pack));
         }
@@ -224,7 +212,7 @@ pub(crate) fn slots(types: &TypeContext, q: QualType, f: &mut impl FnMut(Slot)) 
             denotes(f, "TemplateSpecialization.underlying", underlying);
         }
         TypeView::InjectedClassName { pattern, injected } => {
-            f(Slot::Names("InjectedClassName.pattern", pattern));
+            plain(f, "InjectedClassName.pattern", pattern);
             denotes(f, "InjectedClassName.injected", injected);
         }
         TypeView::DependentName { keyword, nns, name } => {
@@ -413,7 +401,6 @@ mod tests {
             Slot::Splice => "splice".to_owned(),
             Slot::Unkept(c) => format!("unkept:{c:?}"),
             Slot::Denotes(w) => format!("denotes:{w}"),
-            Slot::Names(w, _) => format!("names:{w}"),
             Slot::Plain(w) => format!("plain:{w}"),
         }
     }
@@ -572,22 +559,22 @@ DependentSizedArray: bound type
 DependentTemplateSpecialization: args nns plain:DependentTemplateSpecialization
 DependentVector: bound plain:DependentVector.kind type
 Elaborated: nns plain:Elaborated.keyword type
-Enum: names:Enum
+Enum: plain:Enum
 ExtQual: folded:ExtQual.word type
 Function: denotes:ExcSpec::Deferred denotes:ExcSpec::NoexceptExpr.value operand6 plain:ExcSpec plain:Function.info type:Param type:Result
 IncompleteArray: type
-InjectedClassName: denotes:InjectedClassName.injected names:InjectedClassName.pattern
+InjectedClassName: denotes:InjectedClassName.injected plain:InjectedClassName.pattern
 LValueRef: type
 MemberPointer: type
 PackExpansion: plain:PackExpansion.num_expansions type
 Pointer: type
 RValueRef: type
-Record: names:Record
+Record: plain:Record
 SubstTemplateTypeParm: denotes:SubstTemplateTypeParm.replacement plain:SubstTemplateTypeParm
 TemplateSpecialization: alias-args args denotes:TemplateSpecialization.underlying plain:TemplateSpecialization.name
-TemplateTypeParm: names:TemplateTypeParm
+TemplateTypeParm: plain:TemplateTypeParm
 TypeOf: denotes:TypeOf.underlying operand2 plain:TypeOf.unqual type
-Typedef: denotes:Typedef.underlying names:Typedef.decl
+Typedef: denotes:Typedef.underlying plain:Typedef.decl
 UnaryTransform: denotes:UnaryTransform.result plain:UnaryTransform.kind type
 Vector: bound folded:Vector.count plain:Vector.kind type
 "#;

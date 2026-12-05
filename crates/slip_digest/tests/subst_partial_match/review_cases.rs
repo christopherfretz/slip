@@ -55,7 +55,6 @@ fn proof_case(source: &str, kind: RefRole, path: &[&str]) {
         assert_bound_row(ast, kind, path);
     });
     assert_row_count(&pre, &table);
-    assert_eq!(counter(&pre, "digest.substitution.names_unexplained"), 0);
     assert!(!causes(&pre).iter().any(|(name, _)| name.starts_with(UNIT_NAME)));
     let (post, post_table) = proof_image(source, "B", &proof_rename_rule());
     assert_row_count(&post, &post_table);
