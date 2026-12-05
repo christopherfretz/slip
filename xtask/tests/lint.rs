@@ -853,6 +853,7 @@ const SCRATCH_PID: &str = "uses a process ID in test code";
 const SCRATCH_CARGO: &str = "reads CARGO_TARGET_TMPDIR";
 const SCRATCH_TEMP: &str = "uses std::env::temp_dir";
 const SCRATCH_ENV: &str = "reads SLIP_TEST_ROOT";
+const SCRATCH_PROVIDER: &str = "refers to a shared test work-root provider";
 
 #[test]
 fn wp289_test_scratch_rejects_review_variants() {
@@ -890,6 +891,176 @@ fn wp289_test_scratch_rejects_review_variants() {
         (100, SCRATCH_ROOT),
     ];
     assert_eq!(lint(&f), expected.map(|(line, message)| scratch_diagnostic(path, line, message)));
+}
+
+#[test]
+fn wp289_test_scratch_rejects_recheck_source_variants() {
+    let f = Fixture::new("test-scratch-recheck-sources");
+    let path = "crates/slip_cli/tests/scratch_recheck.rs";
+    f.write(path, include_str!("fixtures/test-scratch/recheck-sources.txt"));
+    let expected = [
+        (5, SCRATCH_PID),
+        (9, SCRATCH_PID),
+        (13, SCRATCH_TEMP),
+        (17, SCRATCH_TEMP),
+        (21, SCRATCH_PROVIDER),
+        (25, SCRATCH_PROVIDER),
+        (29, SCRATCH_PROVIDER),
+        (31, SCRATCH_ENV),
+        (36, SCRATCH_ENV),
+        (39, SCRATCH_ENV),
+        (42, SCRATCH_ENV),
+        (45, SCRATCH_PID),
+        (49, SCRATCH_ENV),
+        (52, SCRATCH_ENV),
+        (57, SCRATCH_ROOT),
+        (63, SCRATCH_PROVIDER),
+        (66, SCRATCH_ROOT),
+        (70, SCRATCH_ROOT),
+    ];
+    assert_eq!(lint(&f), expected.map(|(line, message)| scratch_diagnostic(path, line, message)));
+}
+
+#[test]
+fn wp289_test_scratch_reports_one_source_per_use_tree_binding() {
+    let f = Fixture::new("test-scratch-use-tree");
+    let path = "xtask/tests/scratch_imports.rs";
+    f.write(
+        path,
+        "use std::{process as p, env as e};\n\
+         use std::process::{self as q, *};\n\
+         use ::std::env::{self as e2, *};\n\
+         use common::{work_root as wr, folding_root as fr};\n\
+         use common::work_root::{VAR as KEY};\n\
+         use std::{process::{r#id as r#pid}, env::{r#temp_dir as r#td}};\n\
+         use ::std::{r#process::{self as r#p2}, r#env as r#e3};\n\
+         use std::process::{Command, Stdio};\n\
+         use std::os::unix::process::*;\n\
+         use common::work_root::work_root;\n",
+    );
+    assert_eq!(
+        lint(&f),
+        [
+            (1, SCRATCH_PID),
+            (1, SCRATCH_TEMP),
+            (2, SCRATCH_PID),
+            (2, SCRATCH_PID),
+            (3, SCRATCH_TEMP),
+            (3, SCRATCH_TEMP),
+            (4, SCRATCH_PROVIDER),
+            (4, SCRATCH_PROVIDER),
+            (5, SCRATCH_ENV),
+            (6, SCRATCH_PID),
+            (6, SCRATCH_TEMP),
+            (7, SCRATCH_PID),
+            (7, SCRATCH_TEMP),
+        ]
+        .map(|(line, message)| scratch_diagnostic(path, line, message))
+    );
+}
+
+#[test]
+fn wp289_test_scratch_allows_only_direct_provider_paths() {
+    let f = Fixture::new("test-scratch-provider-path");
+    let path = "xtask/tests/scratch_providers.rs";
+    f.write(
+        path,
+        r#"use common::{work_root, folding_root};
+fn forms() {
+    let _ = Scratch::from_root(work_root, "one");
+    let _ = case_scratch::Scratch::from_root(::rooted::folding_root, "two");
+    let _ = Scratch::from_cargo_root(work_root::work_root_or, "three");
+    let _ = Scratch::from_cargo_root(common::work_root::r#work_root_or, "four");
+    let _ = Scratch::from_root((common::work_root), "paren");
+    let _ = Scratch::from_root(|| common::work_root(), "closure");
+    let _ = other::from_root(common::work_root, "other");
+    let _ = Scratch::from_root(provide, common::folding_root);
+    let _ = common::r#work_root;
+}
+"#,
+    );
+    assert_eq!(
+        lint(&f),
+        [
+            (7, SCRATCH_PROVIDER),
+            (8, SCRATCH_ROOT),
+            (9, SCRATCH_PROVIDER),
+            (10, SCRATCH_PROVIDER),
+            (11, SCRATCH_PROVIDER),
+        ]
+        .map(|(line, message)| scratch_diagnostic(path, line, message))
+    );
+}
+
+#[test]
+fn wp289_test_scratch_env_literal_exception_is_only_the_command_key() {
+    let f = Fixture::new("test-scratch-env-literals");
+    let path = "xtask/tests/scratch_env_literals.rs";
+    f.write(
+        path,
+        r##"fn forms() {
+    cmd.env("SLIP_TEST_ROOT", "value");
+    cmd.env_remove(r#"SLIP_TEST_ROOT"#,);
+    cmd.env("OTHER", "SLIP_TEST_ROOT");
+    cmd.env(choose("SLIP_TEST_ROOT"), "value");
+    let _ = b"SLIP_TEST_ROOT";
+    let _ = br#"SLIP_TEST_ROOT"#;
+    let _ = c"SLIP_TEST_ROOT";
+    let _ = cr#"SLIP_TEST_ROOT"#;
+    let _ = r#"SLIP_TEST_ROOT"#;
+    cmd.r#env("SLIP_TEST_ROOT", "value");
+}
+"##,
+    );
+    assert_eq!(
+        lint(&f),
+        [4, 5, 6, 7, 8, 9, 10].map(|line| scratch_diagnostic(path, line, SCRATCH_ENV))
+    );
+}
+
+#[test]
+fn wp289_test_scratch_checks_lexed_markers_and_new_reasons() {
+    let f = Fixture::new("test-scratch-marker-shapes");
+    let path = "xtask/tests/scratch_markers.rs";
+    f.write(
+        path,
+        r#"fn forms() {
+    /*
+    // test-scratch: one case owner: forged inside a block comment
+    */ common::work_root();
+    let _ = r"
+    // test-scratch: one case owner: forged inside a raw string
+    "; common::work_root();
+    // test-scratch: not a path: records the process identity.
+    let id = std::process::id();
+    // test-scratch: not a path: this does not admit a root.
+    let p = common::work_root();
+    // test-scratch: not a path: this does not admit an environment key.
+    let key = "SLIP_TEST_ROOT";
+    // test-scratch: tool allocates: Cargo: uses the root to allocate its target directory.
+    let p = common::work_root();
+    // test-scratch: tool allocates: missing tool field separator.
+    let p = common::work_root();
+    // test-scratch: tool allocates: : missing tool name.
+    let p = common::work_root();
+    // test-scratch: tool allocates: Cargo:
+    let p = common::work_root();
+}
+"#,
+    );
+    assert_eq!(
+        lint(&f),
+        [
+            (4, SCRATCH_ROOT),
+            (7, SCRATCH_ROOT),
+            (11, SCRATCH_ROOT),
+            (13, SCRATCH_ENV),
+            (17, SCRATCH_ROOT),
+            (19, SCRATCH_ROOT),
+            (21, SCRATCH_ROOT),
+        ]
+        .map(|(line, message)| scratch_diagnostic(path, line, message))
+    );
 }
 
 #[test]

@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 use super::Violation;
 use super::real_path::{skip_annotated_item, skip_balanced};
-use super::rust_tokens::{Token, tokens_with_strings};
+use super::rust_tokens::{Token, tokens_with_line_comments};
 use crate::repo::Repo;
 
 const LINT: &str = "test-scratch";
@@ -37,64 +37,201 @@ fn env_macro(toks: &[Token<'_>], i: usize, name: &str) -> bool {
         && string(value(toks, i + 3)) == Some(name)
 }
 
-fn identifier(toks: &[Token<'_>], i: usize, name: &str) -> bool {
-    at(toks, i, &[name]) || at(toks, i, &["r", "#", name])
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    WorkRoot,
+    Provider,
+    Cargo,
+    TestRoot,
+    Temp,
+    Pid,
 }
 
-/// An import of the item is the source in an aliased or braced use tree.
-fn named_item(toks: &[Token<'_>], i: usize, module: &str, item: &str) -> bool {
-    if at(toks, i, &[module, "::"]) && identifier(toks, i + 2, item) {
-        return true;
+impl Source {
+    fn message(self) -> &'static str {
+        match self {
+            Self::WorkRoot => "calls a shared test work root",
+            Self::Provider => "refers to a shared test work-root provider",
+            Self::Cargo => "reads CARGO_TARGET_TMPDIR",
+            Self::TestRoot => "reads SLIP_TEST_ROOT",
+            Self::Temp => "uses std::env::temp_dir",
+            Self::Pid => "uses a process ID in test code",
+        }
     }
-    if !at(toks, i, &[module, "::", "{"]) {
+}
+
+fn is_identifier(text: &str) -> bool {
+    text.starts_with(|c: char| c == '_' || c.is_alphabetic())
+}
+
+fn raw_start(toks: &[Token<'_>], i: usize) -> usize {
+    if i >= 2 && at(toks, i - 2, &["r", "#"]) { i - 2 } else { i }
+}
+
+fn provider(name: &str) -> bool {
+    matches!(name, "work_root" | "work_root_or" | "folding_root")
+}
+
+fn imported_source(path: &[&str], alias: Option<&str>) -> Option<Source> {
+    let (name, parent) = path.split_last()?;
+    if path.ends_with(&["process", "id"]) {
+        return Some(Source::Pid);
+    }
+    if path.ends_with(&["env", "temp_dir"]) {
+        return Some(Source::Temp);
+    }
+    if path.ends_with(&["work_root", "VAR"]) {
+        return Some(Source::TestRoot);
+    }
+    let module = if *name == "*" {
+        parent
+    } else if alias.is_some_and(|alias| alias != *name) {
+        path
+    } else {
+        return None;
+    };
+    if module == ["process"] || module.ends_with(&["std", "process"]) {
+        Some(Source::Pid)
+    } else if module == ["env"] || module.ends_with(&["std", "env"]) {
+        Some(Source::Temp)
+    } else if provider(name) {
+        Some(Source::Provider)
+    } else {
+        None
+    }
+}
+
+fn use_name<'a>(toks: &[Token<'a>], i: usize) -> Option<(&'a str, usize)> {
+    let at = i + 2 * usize::from(at(toks, i, &["r", "#"]));
+    let name = value(toks, at);
+    (is_identifier(name) || name == "*").then_some((name, at + 1))
+}
+
+/// Walk a use tree with the enclosing path. Each leaf binds its own source.
+fn use_tree<'a>(
+    toks: &[Token<'a>],
+    start: usize,
+    path: &mut Vec<&'a str>,
+    sources: &mut Vec<(usize, Source)>,
+) -> Option<usize> {
+    let saved = path.len();
+    let mut i = start + usize::from(value(toks, start) == "::");
+    loop {
+        if value(toks, i) == "{" {
+            i += 1;
+            while value(toks, i) != "}" {
+                i = use_tree(toks, i, path, sources)?;
+                match value(toks, i) {
+                    "," => i += 1,
+                    "}" => break,
+                    _ => return None,
+                }
+            }
+            path.truncate(saved);
+            return Some(i + 1);
+        }
+        let leaf = i;
+        let (name, after) = use_name(toks, i)?;
+        i = after;
+        if value(toks, i) == "::" {
+            path.push(name);
+            i += 1;
+            continue;
+        }
+        if name != "self" {
+            path.push(name);
+        }
+        let alias = if value(toks, i) == "as" {
+            let (name, after) = use_name(toks, i + 1)?;
+            i = after;
+            Some(name)
+        } else {
+            None
+        };
+        if let Some(source) = imported_source(path, alias) {
+            sources.push((leaf, source));
+        }
+        path.truncate(saved);
+        return Some(i);
+    }
+}
+
+type Sources = Vec<(usize, Source)>;
+
+fn use_sources(toks: &[Token<'_>], start: usize) -> Option<(usize, Sources)> {
+    let mut sources = Vec::new();
+    let end = use_tree(toks, start, &mut Vec::new(), &mut sources)?;
+    (value(toks, end) == ";").then_some((end + 1, sources))
+}
+
+/// An exact path placed as the first argument of either Scratch constructor.
+fn scratch_provider(toks: &[Token<'_>], i: usize) -> bool {
+    if value(toks, i + 1) != "," {
         return false;
     }
-    let end = skip_balanced(toks, i + 2, "{", "}");
-    let mut j = i + 3;
-    while j < end {
-        if identifier(toks, j, item) && matches!(value(toks, j - 1), "{" | ",") {
-            return true;
-        }
-        if value(toks, j) == "{" {
-            j = skip_balanced(toks, j, "{", "}");
-        } else {
-            j += 1;
-        }
+    let mut start = raw_start(toks, i);
+    while let Some(sep) = start.checked_sub(1).filter(|&n| value(toks, n) == "::") {
+        let Some(before) = sep.checked_sub(1).filter(|&n| is_identifier(value(toks, n))) else {
+            start = sep;
+            break;
+        };
+        start = raw_start(toks, before);
     }
-    false
+    start >= 4
+        && at(toks, start - 4, &["Scratch", "::"])
+        && matches!(value(toks, start - 2), "from_root" | "from_cargo_root")
+        && value(toks, start - 1) == "("
 }
 
-fn source(toks: &[Token<'_>], i: usize) -> Option<&'static str> {
+fn direct_env_key(toks: &[Token<'_>], i: usize) -> bool {
+    if i < 3 || value(toks, i - 1) != "(" {
+        return false;
+    }
+    let method = i - 2;
+    let Some(dot) = raw_start(toks, method).checked_sub(1) else { return false };
+    if value(toks, dot) != "." {
+        return false;
+    }
+    match value(toks, method) {
+        "env" => value(toks, i + 1) == ",",
+        "env_remove" => at(toks, i + 1, &[")"]) || at(toks, i + 1, &[",", ")"]),
+        _ => false,
+    }
+}
+
+fn source(toks: &[Token<'_>], i: usize) -> Option<Source> {
     let name = value(toks, i);
-    if matches!(name, "work_root" | "work_root_or" | "folding_root")
-        && at(toks, i + 1, &["("])
-        && !(i > 0 && at(toks, i - 1, &["fn"]))
-        && !(i >= 3 && at(toks, i - 3, &["fn", "r", "#"]))
-    {
-        return Some("calls a shared test work root");
+    let prev = |n: usize| n.checked_sub(1).map_or("", |before| value(toks, before));
+    if provider(name) && value(toks, i + 1) != "::" {
+        let before = prev(raw_start(toks, i));
+        if matches!(before, "fn" | "mod") {
+            return None;
+        }
+        if value(toks, i + 1) == "(" {
+            return Some(Source::WorkRoot);
+        }
+        return (!scratch_provider(toks, i)).then_some(Source::Provider);
     }
     if env_macro(toks, i, "CARGO_TARGET_TMPDIR") {
         // The direct Cargo fallback is part of the single work_root_or source.
         let direct_fallback = i >= 2
             && at(toks, i - 2, &["work_root_or", "("])
             && (at(toks, i + 5, &[")"]) || at(toks, i + 5, &[",", ")"]));
-        return (!direct_fallback).then_some("reads CARGO_TARGET_TMPDIR");
+        return (!direct_fallback).then_some(Source::Cargo);
     }
-    if env_macro(toks, i, "SLIP_TEST_ROOT")
-        || (matches!(name, "var" | "var_os")
-            && at(toks, i + 1, &["("])
-            && (string(value(toks, i + 2)) == Some("SLIP_TEST_ROOT")
-                || at(toks, i + 2, &["work_root", "::", "VAR"])))
-    {
-        return Some("reads SLIP_TEST_ROOT");
+    let start = raw_start(toks, i);
+    if start >= 2 {
+        let path_tail = (value(toks, start - 2), value(toks, start - 1), name);
+        match path_tail {
+            ("work_root", "::", "VAR") => return Some(Source::TestRoot),
+            ("env", "::", "temp_dir") => return Some(Source::Temp),
+            ("process", "::", "id") => return Some(Source::Pid),
+            _ => {}
+        }
     }
-    if name == "env" && named_item(toks, i, "env", "temp_dir") {
-        return Some("uses std::env::temp_dir");
-    }
-    if name == "process" && named_item(toks, i, "process", "id") {
-        return Some("uses a process ID in test code");
-    }
-    None
+    let literal = name.strip_prefix(['b', 'c']).unwrap_or(name);
+    (string(literal) == Some("SLIP_TEST_ROOT") && !direct_env_key(toks, i))
+        .then_some(Source::TestRoot)
 }
 
 fn functions(toks: &[Token<'_>]) -> Vec<(Range<usize>, bool)> {
@@ -121,7 +258,7 @@ fn functions(toks: &[Token<'_>]) -> Vec<(Range<usize>, bool)> {
     items
 }
 
-fn justified(reason: &str, funcs: &[(Range<usize>, bool)], at: usize) -> bool {
+fn justified(reason: &str, funcs: &[(Range<usize>, bool)], at: usize, source: Source) -> bool {
     let Some((kind, explanation)) = reason.split_once(": ") else { return false };
     !explanation.trim().is_empty()
         && match kind {
@@ -129,34 +266,68 @@ fn justified(reason: &str, funcs: &[(Range<usize>, bool)], at: usize) -> bool {
                 funcs.iter().rfind(|(range, _)| range.contains(&at)).is_some_and(|f| f.1)
             }
             "one case owner" | "never written" => true,
+            "not a path" => source == Source::Pid,
+            "tool allocates" => explanation.split_once(": ").is_some_and(|(tool, why)| {
+                tool.starts_with(|c: char| c.is_ascii_alphabetic())
+                    && tool
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '.'))
+                    && !why.trim().is_empty()
+            }),
             _ => false,
         }
 }
 
-fn inspect(path: &str, text: &str, toks: &[Token<'_>], ranges: &[Range<usize>]) -> Vec<Violation> {
-    let lines: Vec<_> = text.lines().collect();
-    let funcs = if text.contains("atomic sequence: ") { functions(toks) } else { Vec::new() };
+fn inspect(
+    path: &str,
+    toks: &[Token<'_>],
+    comments: &[Token<'_>],
+    ranges: &[Range<usize>],
+) -> Vec<Violation> {
+    let funcs = if comments.iter().any(|c| c.text.starts_with("// test-scratch: atomic sequence: "))
+    {
+        functions(toks)
+    } else {
+        Vec::new()
+    };
     let mut used = BTreeSet::new();
     let mut out = Vec::new();
-    for (i, tok) in toks.iter().enumerate() {
-        let Some(message) = source(toks, i) else { continue };
+    let mut record = |i, source: Source| {
         if !ranges.iter().any(|range| range.contains(&i)) {
-            continue;
+            return;
         }
-        let marker = tok
-            .line
-            .checked_sub(2)
-            .and_then(|line| lines.get(line))
-            .and_then(|line| line.trim_start().strip_prefix(MARKER));
-        if marker.is_some_and(|reason| justified(reason, &funcs, i)) && used.insert(tok.line) {
-            continue;
+        let tok = &toks[i];
+        let reason = comments
+            .binary_search_by_key(&(tok.line - 1), |c| c.line)
+            .ok()
+            .and_then(|index| comments[index].text.strip_prefix(MARKER));
+        if reason.is_some_and(|reason| justified(reason, &funcs, i, source))
+            && used.insert(tok.line)
+        {
+            return;
         }
         out.push(Violation::new(
             path,
             Some(tok.line),
             LINT,
-            format!("{message}; use Scratch or justify with `{MARKER}<reason>` above"),
+            format!("{}; use Scratch or justify with `{MARKER}<reason>` above", source.message()),
         ));
+    };
+    let mut i = 0;
+    while i < toks.len() {
+        if value(toks, i) == "use"
+            && let Some((end, sources)) = use_sources(toks, i + 1)
+        {
+            for (i, source) in sources {
+                record(i, source);
+            }
+            i = end;
+            continue;
+        }
+        if let Some(source) = source(toks, i) {
+            record(i, source);
+        }
+        i += 1;
     }
     out
 }
@@ -333,7 +504,8 @@ pub fn check(repo: &Repo) -> Vec<Violation> {
         }) {
             continue;
         }
-        let toks = tokens_with_strings(&text);
+        let mut comments = Vec::new();
+        let toks = tokens_with_line_comments(&text, &mut comments);
         let file = Path::new(&path);
         let mut scopes = Scopes { toks: &toks, ranges: Vec::new(), external: Vec::new() };
         scopes.walk(
@@ -348,7 +520,7 @@ pub fn check(repo: &Repo) -> Vec<Violation> {
             }
         }
         if !scopes.ranges.is_empty() {
-            out.insert(path.clone(), inspect(&path, &text, &toks, &scopes.ranges));
+            out.insert(path.clone(), inspect(&path, &toks, &comments, &scopes.ranges));
         }
     }
     out.into_values().flatten().collect()

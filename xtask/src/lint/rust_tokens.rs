@@ -18,16 +18,22 @@ pub struct Token<'a> {
 
 /// The tokens of `src`, in order.
 pub fn tokens(src: &str) -> Vec<Token<'_>> {
-    lex(src, false)
+    lex(src, false, None)
 }
 
-/// The same lexical stream, retaining string tokens for lints that need
-/// to recognize literal method arguments.
-pub fn tokens_with_strings(src: &str) -> Vec<Token<'_>> {
-    lex(src, true)
+/// Retain strings and report standalone line comments separately from code.
+pub fn tokens_with_line_comments<'a>(
+    src: &'a str,
+    comments: &mut Vec<Token<'a>>,
+) -> Vec<Token<'a>> {
+    lex(src, true, Some(comments))
 }
 
-fn lex(src: &str, retain_strings: bool) -> Vec<Token<'_>> {
+fn lex<'a>(
+    src: &'a str,
+    retain_strings: bool,
+    mut comments: Option<&mut Vec<Token<'a>>>,
+) -> Vec<Token<'a>> {
     let b = src.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -41,8 +47,17 @@ fn lex(src: &str, retain_strings: bool) -> Vec<Token<'_>> {
                 i += 1;
             }
             b'/' if b.get(i + 1) == Some(&b'/') => {
+                let start = i;
                 while i < b.len() && b[i] != b'\n' {
                     i += 1;
+                }
+                if let Some(comments) = &mut comments
+                    && src[..start]
+                        .rsplit('\n')
+                        .next()
+                        .is_some_and(|before| before.trim().is_empty())
+                {
+                    comments.push(Token { text: &src[start..i], line });
                 }
             }
             b'/' if b.get(i + 1) == Some(&b'*') => {
