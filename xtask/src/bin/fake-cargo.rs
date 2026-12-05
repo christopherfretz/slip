@@ -14,6 +14,7 @@
 //!   `build -p slip_cli --message-format=json-render-diagnostics`.
 //! - `slip_build_stdout=<escaped>`: emit exact bytes for `build -p slip_cli`.
 //! - `slip_build_exit=<code>`: exit `build -p slip_cli` with `<code>`.
+//!   A standalone Slip build also supplies matching no-deps metadata.
 //! - `dump_env_slip_build=<path>`: write NUL-terminated env for `build -p slip_cli`.
 //! - `slip_toolchain_json=<path>`: emit file contents for `slip toolchain --json`
 //!   (also causes `build -p slip_cli` to report `<argv[0]>` as `slip` when
@@ -21,6 +22,8 @@
 //! - `slip_toolchain_stdout=<escaped>`: emit exact bytes for `slip toolchain --json`.
 //! - `slip_toolchain_exit=<code>`: exit `slip toolchain --json` with `<code>`.
 //! - `dump_env_slip_toolchain=<path>`: write NUL-terminated env for `slip toolchain --json`.
+//! - `log_argv=<path>`: append the original invocation as a JSON array before
+//!   consuming Cargo profile options or delegating.
 //! - `dump_env=<path>`: write this process's own NUL-terminated env to `<path>`
 //!   before running `exec`.
 //! - `dump_env_cargo_dir=<dir>`: write `<dir>/<cargo-tag>.env` (for non-`ci-env`
@@ -37,6 +40,9 @@ use std::ffi::OsString;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+
+const SLIP_PACKAGE_ID: &str = "path+file:///fake/crates/slip_cli#0.0.0";
+const SLIP_MANIFEST: &str = "/fake/crates/slip_cli/Cargo.toml";
 
 fn write_nul_env(out: &mut dyn std::io::Write) -> std::io::Result<()> {
     for (k, v) in std::env::vars_os() {
@@ -170,6 +176,7 @@ struct Config {
     slip_toolchain_stdout: Option<String>,
     slip_toolchain_exit: Option<u8>,
     dump_env_slip_toolchain: Option<PathBuf>,
+    log_argv: Option<PathBuf>,
     dump_env: Option<PathBuf>,
     dump_env_cargo_dir: Option<PathBuf>,
     dump_env_by_arg1: Vec<(PathBuf, String, String)>,
@@ -181,6 +188,21 @@ struct Config {
 }
 
 impl Config {
+    fn stubs_slip_toolchain(&self) -> bool {
+        self.slip_toolchain_json.is_some()
+            || self.slip_toolchain_stdout.is_some()
+            || self.slip_toolchain_exit.is_some()
+            || self.dump_env_slip_toolchain.is_some()
+    }
+
+    fn has_standalone_slip_build(&self) -> bool {
+        self.exec_path.is_none()
+            && !self.exec_argv
+            && (self.slip_bin.is_some()
+                || self.slip_build_stdout.is_some()
+                || self.stubs_slip_toolchain())
+    }
+
     fn parse(cfg_text: &str) -> Self {
         let mut cfg = Self::default();
         for line in cfg_text.lines() {
@@ -200,6 +222,7 @@ impl Config {
                 "slip_toolchain_stdout" => cfg.slip_toolchain_stdout = Some(v.to_owned()),
                 "slip_toolchain_exit" => cfg.slip_toolchain_exit = v.parse().ok(),
                 "dump_env_slip_toolchain" => cfg.dump_env_slip_toolchain = Some(PathBuf::from(v)),
+                "log_argv" => cfg.log_argv = Some(PathBuf::from(v)),
                 "dump_env" => cfg.dump_env = Some(PathBuf::from(v)),
                 "dump_env_cargo_dir" => cfg.dump_env_cargo_dir = Some(PathBuf::from(v)),
                 "dump_env_by_arg1" => {
@@ -344,11 +367,7 @@ fn run_slip_build(cfg: &Config, argv0: &OsString) -> ExitCode {
     }
     let exe = if let Some(ref p) = cfg.slip_bin {
         p.clone()
-    } else if cfg.slip_toolchain_json.is_some()
-        || cfg.slip_toolchain_stdout.is_some()
-        || cfg.slip_toolchain_exit.is_some()
-        || cfg.dump_env_slip_toolchain.is_some()
-    {
+    } else if cfg.stubs_slip_toolchain() {
         PathBuf::from(argv0)
     } else {
         eprintln!("fake-cargo: build -p slip_cli not configured");
@@ -356,7 +375,7 @@ fn run_slip_build(cfg: &Config, argv0: &OsString) -> ExitCode {
     };
     let exe_escaped = json_escape(&exe.to_string_lossy());
     let stream = format!(
-        "{{\"reason\":\"compiler-artifact\",\"package_id\":\"path+file:///fake/crates/slip_cli#0.0.0\",\"manifest_path\":\"/fake/crates/slip_cli/Cargo.toml\",\"target\":{{\"kind\":[\"bin\"],\"name\":\"slip\",\"src_path\":\"/fake/crates/slip_cli/src/main.rs\"}},\"profile\":{{\"test\":false}},\"executable\":\"{exe_escaped}\",\"fresh\":true}}\n{{\"reason\":\"build-finished\",\"success\":true}}\n"
+        "{{\"reason\":\"compiler-artifact\",\"package_id\":\"{SLIP_PACKAGE_ID}\",\"manifest_path\":\"{SLIP_MANIFEST}\",\"target\":{{\"kind\":[\"bin\"],\"name\":\"slip\",\"src_path\":\"/fake/crates/slip_cli/src/main.rs\"}},\"profile\":{{\"test\":false,\"debug_assertions\":true,\"overflow_checks\":true,\"opt_level\":\"0\"}},\"executable\":\"{exe_escaped}\",\"fresh\":true}}\n{{\"reason\":\"build-finished\",\"success\":true}}\n"
     );
     let stdout = std::io::stdout();
     let mut handle = stdout.lock();
@@ -407,13 +426,46 @@ fn run_slip_toolchain(cfg: &Config) -> ExitCode {
     ExitCode::from(1)
 }
 
+/// Cargo consumes the gate's profile overrides. Omit them from the argv
+/// that this stand-in recognises or delegates to other test fixtures.
+fn cargo_fixture_args(mut args: impl Iterator<Item = OsString>) -> Vec<OsString> {
+    let Some(subcommand) = args.next() else { return Vec::new() };
+    let is_compile = subcommand
+        .to_str()
+        .is_some_and(|s| matches!(s, "build" | "check" | "clippy" | "run" | "test"));
+    let mut fixture_args = vec![subcommand];
+    if !is_compile {
+        fixture_args.extend(args);
+        return fixture_args;
+    }
+    let mut args = args.peekable();
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            fixture_args.push(arg);
+            fixture_args.extend(args);
+            break;
+        }
+        if arg == "--config"
+            && args
+                .peek()
+                .and_then(|a| a.to_str())
+                .is_some_and(|s| s.starts_with("profile.dev.") || s.starts_with("profile.test."))
+        {
+            args.next();
+        } else {
+            fixture_args.push(arg);
+        }
+    }
+    fixture_args
+}
+
 fn main() -> ExitCode {
     let mut args_iter = std::env::args_os();
     let Some(argv0) = args_iter.next() else {
         return ExitCode::from(2);
     };
-    let args: Vec<OsString> = args_iter.collect();
-    if args.len() == 1 && args[0] == "--probe" {
+    let raw_args: Vec<_> = args_iter.collect();
+    if raw_args.len() == 1 && raw_args[0] == "--probe" {
         return ExitCode::SUCCESS;
     }
 
@@ -427,7 +479,25 @@ fn main() -> ExitCode {
         }
     };
     let cfg = Config::parse(&cfg_text);
-
+    if let Some(path) = &cfg.log_argv {
+        let args = slip_model::json::Value::Array(
+            raw_args
+                .iter()
+                .map(|arg| slip_model::json::Value::Str(arg.to_string_lossy().into_owned()))
+                .collect(),
+        );
+        let line = format!("{}\n", slip_model::json::write_compact(&args).expect("serialize argv"));
+        let written = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut file| file.write_all(line.as_bytes()));
+        if let Err(error) = written {
+            eprintln!("fake-cargo: cannot log argv to {}: {error}", path.display());
+            return ExitCode::from(1);
+        }
+    }
+    let args = cargo_fixture_args(raw_args.into_iter());
     let str_args: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
     let is_ci_env = str_args.len() == 6
         && str_args[0] == "run"
@@ -463,6 +533,15 @@ fn main() -> ExitCode {
     if let Err(e) = maybe_dump_envs(&cfg, &str_args) {
         eprintln!("{e}");
         return ExitCode::from(1);
+    }
+
+    if str_args == ["metadata", "--no-deps", "--format-version", "1"]
+        && cfg.has_standalone_slip_build()
+    {
+        println!(
+            r#"{{"workspace_default_members":["{SLIP_PACKAGE_ID}"],"packages":[{{"id":"{SLIP_PACKAGE_ID}","name":"slip_cli","version":"0.0.0","manifest_path":"{SLIP_MANIFEST}","targets":[]}}]}}"#,
+        );
+        return ExitCode::SUCCESS;
     }
 
     if cfg.exec_argv {

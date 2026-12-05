@@ -3,3 +3,5 @@ removed template <class> decltype(S(t)) f(type-parameter-0-0)
 changed template <class> void g(type-parameter-0-0)
 added template <class> decltype(AS(t)) k(type-parameter-0-0)
 removed template <class> decltype(S(t)) k(type-parameter-0-0)
+# WP-231 merge round: G1 is deleted (Kiln WP-4189 rows the alias's deducibility
+# check), so `<order>` is no longer indeterminate here.

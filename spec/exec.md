@@ -1338,7 +1338,8 @@ run <path of the run record>
 `wall` is the run record's `wall_ns`, truncated to milliseconds.
 `peak_rss` is the largest `peak_rss` of the run record's jobs (the first
 such job on a tie) and its observer's main file; it is omitted when every
-job's is 0, or there is no job. Paths are written as their bytes.
+job's is 0, or there is no job. The `peak_rss` main-file path and the
+`run` record path use the escaping of `spec/verify.md` §7.1.
 
 After that summary, on standard error, one line per observer whose shard is
 not `ok`, in plan order: `slip: <status>: <main file>: <first line of the
@@ -2028,13 +2029,16 @@ to standard output, exiting with status 0.
   `clang_compat` (integer: Kiln's default `-fclang-compat` major),
   `llvm_dir` (string or null), `llvm_major` (integer or null), `clangxx`
   (string or null: `clang++` of Kiln's selected LLVM installation),
-  `libcxx_include_base` (string or null; the canonicalized libc++
-  include base from `system_include_specs`), `libcxx_include_dirs`
-  (ordered array of canonicalized existing libc++ include directories,
+  `libcxx_include_base` (string or null; `<base>/c++/v1` from Kiln
+  WP-4157's `Toolchain::libcxx_include_base()` accessor, canonicalized
+  when present on disk — not derived from `system_include_specs`),
+  `libcxx_include_dirs` (ordered array of canonicalized existing libc++
+  include directories from Kiln WP-4157's `Toolchain::cxx_stdlib_dirs`,
   including any per-target directory), `gcc` (null or object with
   `path`, `triple`, `version`), `libstdcxx_include_dirs` (ordered array
-  of canonicalized existing libstdc++ include directories),
-  `resource_dir` (string), and `search` (ordered array of four objects
+  of canonicalized existing libstdc++ include directories from
+  `Toolchain::cxx_stdlib_dirs`), `resource_dir` (string), and `search`
+  (ordered array of four objects
   `{"flags":[...],"quote":[...],"angled":[...]}` for the probe flag sets
   `[]`, `["-nobuiltininc"]`, `["-stdlib=libc++"]`, and
   `["-stdlib=libc++","-nobuiltininc"]`, taken verbatim from Kiln's
@@ -2046,6 +2050,10 @@ to standard output, exiting with status 0.
   `missing` when absent.
 - Any unknown option, repeated `--json`, or positional argument is a
   usage error (status 2).
+- If Kiln's toolchain query or lookup-log search probe fails (for example,
+  an invalid `KILN_LLVM_DIR`, missing `KILN_RESOURCE_DIR` predefines, or
+  an unusable probe scratch directory), `slip toolchain` reports the
+  error on standard error and exits with status 3.
 
 ## Tests
 

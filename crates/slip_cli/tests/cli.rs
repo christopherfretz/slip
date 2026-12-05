@@ -5,14 +5,22 @@
 //! Each test has its own directory and store. Every wait on a child
 //! process or a condition is bounded; none is a fixed sleep.
 
+#[path = "../../../tests/common/executable.rs"]
+mod executable;
+
+use std::ffi::OsStr;
 use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use slip_exec::worker::{FRAME_MAX, PROTOCOL, ToCoordinator, read_frame};
-use slip_model::{Digest, End, Plan, RunRecord, Shard, Status, formats, json};
+use slip_model::text_escape::{escape, unescape};
+use slip_model::{
+    Digest, End, Excluded, Phase, Plan, Reason, RunRecord, Shard, Status, formats, json,
+};
 
 const SLIP: &str = env!("CARGO_BIN_EXE_slip");
 
@@ -104,16 +112,7 @@ impl Drop for Fixture {
 }
 
 fn json_string(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
+    json::write_compact(&json::Value::Str(s.to_owned())).unwrap()
 }
 
 /// What a finished `slip` did.
@@ -244,11 +243,64 @@ fn assert_summary(out: &Out, selected: u64, shards: [u64; 4], jobs: [u64; 5]) {
 /// The run record of `out` validates and accounts for `selected` observers;
 /// `slip parse` runs round 0 and its record says so (`spec/model.md` §9).
 fn run_record(out: &Out) -> RunRecord {
-    let bytes = std::fs::read(out.value("run").unwrap()).unwrap();
+    let path = unescape(out.value("run").unwrap().as_bytes()).expect("escaped run path");
+    let bytes = std::fs::read(Path::new(OsStr::from_bytes(&path))).unwrap();
     let record = RunRecord::from_bytes(&bytes).expect("the run record validates");
     record.validate().unwrap();
     assert_eq!(record.run.round, 0);
     record
+}
+
+#[test]
+fn parse_escapes_paths_and_publishes_a_run_despite_an_excluded_compiler() {
+    let f = Fixture::new("escaped-run");
+    let main = "main\nrun source.cpp";
+    let store = r"store\records";
+    let main_path = f.write(main, "int f() { return 1; }\n");
+    f.write("excluded.cpp", "int excluded() { return 2; }\n");
+    let file = json_string(main);
+    let dir = json_string(f.root.to_str().unwrap());
+    f.write(
+        "cdb.json",
+        &format!(
+            r#"[
+  {{"directory":{dir},"file":{file},"arguments":["clang++","-std=c++20","-c",{file}]}},
+  {{"directory":{dir},"file":"excluded.cpp","arguments":["cl","/c","excluded.cpp"]}}
+]"#
+        ),
+    );
+    let out = f.slip(&["parse", "--db", "cdb.json", "--store", store, "-j", "1"]);
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert_eq!(out.value("excluded unsupported_compiler"), Some("1"));
+    assert_eq!(out.value("shard ok"), Some("1"));
+    assert_eq!(out.lines().iter().filter(|line| line.starts_with("run ")).count(), 1, "{out:?}");
+    let id = out.plan_id();
+    let root = escape(f.root.as_os_str().as_encoded_bytes());
+    let run = out.value("run").expect("run path");
+    let (prefix, _) = run.rsplit_once('/').expect("run record file");
+    assert_eq!(prefix, format!(r"{root}/store\x5crecords/runs/{id}"), "{out:?}");
+    let record = run_record(&out);
+    assert_eq!(record.run.plan, Digest::from_hex(&id).unwrap());
+    assert_eq!(record.run.phase, Phase::Map);
+
+    let (peak, path) = out.value("peak_rss").unwrap().split_once(' ').unwrap();
+    let peak = peak.parse::<u64>().unwrap();
+    assert!(peak > 0);
+    assert_eq!(record.jobs[0].peak_rss, peak);
+    assert_eq!(path, format!(r"{root}/main\x0arun source.cpp"));
+    assert_eq!(unescape(path.as_bytes()).unwrap(), main_path.as_os_str().as_encoded_bytes());
+
+    let plan = plan_in_store(&f.path(store), &id);
+    assert_eq!(
+        plan.excluded,
+        [Excluded {
+            configuration: 0,
+            entry: 1,
+            file: b"excluded.cpp".to_vec(),
+            reason: Reason::UnsupportedCompiler,
+            detail: "`cl` is not a GCC/clang-style compiler".to_owned(),
+        }]
+    );
 }
 
 // ----- plan (§8.1) --------------------------------------------------------------
@@ -858,8 +910,6 @@ fn model_s8_5_parse_diagnosed_shard_has_no_digests() {
     reason = "tests both host JSON/text output and fake LLVM 22 override"
 )]
 fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
-    use std::os::unix::fs::PermissionsExt;
-
     struct Cleanup(PathBuf);
     impl Drop for Cleanup {
         fn drop(&mut self) {
@@ -919,23 +969,18 @@ fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
     std::fs::create_dir_all(fake_llvm22.join("include/c++/v1")).unwrap();
     for tool in ["opt", "llc", "clang++"] {
         let p = fake_llvm22.join("bin").join(tool);
-        std::fs::write(&p, "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\nexit 0\n").unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(slip_exec::process::wait_executable(&p).unwrap().success());
+        executable::write_executable(&p, "#!/bin/sh\nexit 0\n").unwrap();
     }
     let llvm_cfg = fake_llvm22.join("bin/llvm-config");
-    std::fs::write(
+    executable::write_executable(
         &llvm_cfg,
         format!(
             "#!/bin/sh\n\
-             [ \"$1\" = --probe ] && exit 0\n\
              case \"$1\" in --version) echo 22.1.0;; --prefix) echo '{}';; *) exit 0;; esac\n",
             fake_llvm22.display()
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&llvm_cfg, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(slip_exec::process::wait_executable(&llvm_cfg).unwrap().success());
 
     let real_res = Path::new(
         val.get("resource_dir")

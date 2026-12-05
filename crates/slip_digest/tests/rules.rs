@@ -134,6 +134,8 @@
 //!   run in `expect.txt`'s form.
 
 mod common;
+#[path = "../../../tests/common/scratch.rs"]
+mod scratch;
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -5085,12 +5087,16 @@ fn wp180_fr3_case(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
     if root.exists() {
         std::fs::remove_dir_all(&root).unwrap();
     }
+    wp180_write_case(&root, files);
+    root
+}
+
+fn wp180_write_case(root: &Path, files: &[(&str, &str)]) {
     std::fs::create_dir_all(root.join("own")).unwrap();
     std::fs::create_dir_all(root.join("dep")).unwrap();
     for (path, text) in files {
         std::fs::write(root.join(path), text).unwrap();
     }
-    root
 }
 
 /// WP-180 fix round 3, SF-C1 (review C probes K1, K2, K3) and the
@@ -9662,6 +9668,21 @@ fn r180_whole(
     r180_linked(name, dep, extra, main, argv, &[])
 }
 
+fn r180_scratch(name: &str, files: &[(&str, &str)]) -> scratch::Scratch {
+    let scratch = scratch::Scratch::new(&common::work_root(), &format!("wp180r-{name}")).unwrap();
+    wp180_write_case(scratch.path(), files);
+    scratch
+}
+
+#[test]
+fn wp180_review_fixtures_keep_reused_case_labels_separate() {
+    let first = r180_scratch("c2", &[("main.cpp", "int first;")]);
+    let second = r180_scratch("c2", &[("main.cpp", "int second;")]);
+    assert_ne!(first.path(), second.path());
+    assert_eq!(std::fs::read(first.path().join("main.cpp")).unwrap(), b"int first;");
+    assert_eq!(std::fs::read(second.path().join("main.cpp")).unwrap(), b"int second;");
+}
+
 /// As [`r180_whole`], with symlinks `(path, target)` made after the files.
 fn r180_linked(
     name: &str,
@@ -9674,11 +9695,12 @@ fn r180_linked(
     let mut files: Vec<(&str, &str)> =
         vec![("own/own.h", R180_OWN), ("dep/dep.h", dep), ("main.cpp", main.unwrap_or(R180_MAIN))];
     files.extend_from_slice(extra);
-    let root = wp180_fr3_case(&format!("wp180r-{name}"), &files);
+    let scratch = r180_scratch(name, &files);
+    let root = scratch.path();
     for (path, target) in links {
         std::os::unix::fs::symlink(target, root.join(path)).unwrap();
     }
-    let (out, ok) = wp180_disk_digest(&root, "main.cpp", argv, |_| {});
+    let (out, ok) = wp180_disk_digest(root, "main.cpp", argv, |_| {});
     let wa1 = Cause::Unsupported("ownership/skipped-group-reads-owned-macro");
     let refused = out.causes.iter().any(|(k, c)| *k == ok && *c == wa1);
     let sites = out

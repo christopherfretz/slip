@@ -1550,3 +1550,46 @@ fn s3_metered_real_sources_clean() {
         .collect();
     assert!(got.is_empty(), "real sources produced metered violations: {got:?}");
 }
+
+// §3 `retired-causes` (WP-231 re-check c N1): a cause deleted from the code
+// is not named in the living spec, docs or code. The ledger header of
+// re-check c (a deleted cause in `docs/requests/`), a crate's source, and
+// the places it may stay: the dated records, tests and other directories.
+#[test]
+fn s3_retired_causes() {
+    let f = Fixture::new("retired");
+    let alias = "kiln/alias-guide-explicit-spec-rows";
+    let head = "kiln/template-head-spec-rows";
+    f.write(
+        "docs/requests/kiln-workarounds.md",
+        &format!(
+            "- WP-231 added a guard (`{alias}`) and rows 94-98.\nrow 78\n{head} and {alias}\n"
+        ),
+    );
+    f.write("crates/slip_digest/src/operands.rs", &format!("const C: &str = \"{head}\";\n"));
+    // Not read: the dated records, tests, xtask, other directories.
+    f.write("docs/design/notes/231r.md", &format!("delete `{alias}`\n"));
+    f.write("crates/slip_digest/tests/a.rs", &format!("// was `{alias}`\n"));
+    f.write("xtask/src/x.rs", &format!("// `{alias}`\n"));
+    f.write("other/x.md", &format!("`{alias}`\n"));
+    let by_g1 = "a cause retired by WP-231 fix round 1 (design 231r G1: \
+                 `kiln/alias-ctad-deducibility`)";
+    let by_rows = "a cause retired by WP-231 (Kiln's rows and `kiln/spec-row-miss`)";
+    assert_eq!(
+        lint(&f),
+        [
+            format!(
+                "crates/slip_digest/src/operands.rs:1: retired-causes: names `{head}`, {by_rows}"
+            ),
+            format!(
+                "docs/requests/kiln-workarounds.md:1: retired-causes: names `{alias}`, {by_g1}"
+            ),
+            format!(
+                "docs/requests/kiln-workarounds.md:3: retired-causes: names `{alias}`, {by_g1}"
+            ),
+            format!(
+                "docs/requests/kiln-workarounds.md:3: retired-causes: names `{head}`, {by_rows}"
+            ),
+        ]
+    );
+}

@@ -14,7 +14,7 @@
 
 use slip_exec::admission;
 use slip_exec::jobserver::{self, Pool, Token};
-use slip_exec::process::{Child, Io, Limits};
+use slip_exec::process::{Child, Io, Killed, Limits, ProcSampler, Sample, Sampler};
 use slip_exec::signals;
 use slip_model::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -179,6 +179,10 @@ impl TestArtifact {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedBuild {
     pub tests: Vec<TestArtifact>,
+    /// Compiler artifacts whose effective profile differs from the gate's
+    /// required settings. Workspace metadata determines whether to require
+    /// an unoptimized artifact in addition to the two compiler checks.
+    profile_violations: Vec<ArtifactProfileViolation>,
     /// `(package_id, bin_name) -> executable`, used to populate
     /// `CARGO_BIN_EXE_<bin_name>` for integration tests in that package. A
     /// second artifact for one key is an error of [`parse_cargo_messages`].
@@ -189,6 +193,46 @@ pub struct ParsedBuild {
     /// messages do not say which run a test belongs to, so [`build_specs`]
     /// refuses a tested package with more than one distinct run.
     pub build_runs: BTreeMap<String, Vec<BuildScriptRun>>,
+}
+
+/// A target's nonconforming or missing profile settings in Cargo's report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ArtifactProfileViolation {
+    package_id: String,
+    target_name: String,
+    required_checks: Vec<&'static str>,
+    opt_level_unpinned: bool,
+}
+
+impl ParsedBuild {
+    /// Requires debug assertions and overflow checks on every compiler
+    /// artifact, and opt-level 0 on workspace targets other than custom
+    /// builds and proc macros. `metadata --no-deps` identifies workspace
+    /// packages.
+    pub fn verify_gate_profiles(&self, meta: &WorkspaceMeta) -> Result<(), String> {
+        for violation in &self.profile_violations {
+            let workspace = meta.packages.get(&violation.package_id);
+            let opt_level_unpinned = workspace.is_some() && violation.opt_level_unpinned;
+            if violation.required_checks.is_empty() && !opt_level_unpinned {
+                continue;
+            }
+
+            let package = workspace.map_or_else(
+                || format!("dependency package `{}`", violation.package_id),
+                |package| format!("workspace crate `{}`", package.name),
+            );
+            let mut required = violation.required_checks.clone();
+            if opt_level_unpinned {
+                required.push("opt_level=0");
+            }
+            return Err(format!(
+                "{package} artifact `{}` has an unpinned build profile. Required: {}",
+                violation.target_name,
+                required.join(", "),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// One `build-script-executed` message: its `out_dir` and its `env` entries.
@@ -265,6 +309,11 @@ pub struct BinarySpec {
     pub args: Vec<OsString>,
     pub cwd: Option<PathBuf>,
     pub env: Vec<(OsString, OsString)>,
+    /// For a part of a split binary (spec/harness.md §2.1): the number of
+    /// `--exact` names it was given. Its libtest summary must count exactly
+    /// that many tests (passed + failed + ignored + measured), or it fails
+    /// ([`FailureReason::TestCount`]).
+    pub expected_tests: Option<usize>,
 }
 
 /// Why a test binary failed.
@@ -279,6 +328,18 @@ pub enum FailureReason {
         signal: i32,
     },
     Spawn(String),
+    /// The gate's resident-memory cap killed it (spec/harness.md §2.1): the
+    /// binary and its descendants held `rss_kb` KiB, over `cap_kb`.
+    RssCap {
+        rss_kb: u64,
+        cap_kb: u64,
+    },
+    /// A split part's libtest summary did not count the tests it was given
+    /// (`ran` is `None` when it printed no summary).
+    TestCount {
+        expected: usize,
+        ran: Option<usize>,
+    },
     Unknown,
 }
 
@@ -295,6 +356,17 @@ impl fmt::Display for FailureReason {
                 None => write!(f, "killed by signal {signal} (runner exit {code})"),
             },
             FailureReason::Spawn(err) => write!(f, "failed to run: {err}"),
+            FailureReason::TestCount { expected, ran: Some(ran) } => {
+                write!(f, "ran {ran} test(s), but was given {expected} name(s) (--exact)")
+            }
+            FailureReason::TestCount { expected, ran: None } => {
+                write!(f, "printed no test summary, but was given {expected} name(s) (--exact)")
+            }
+            FailureReason::RssCap { rss_kb, cap_kb } => write!(
+                f,
+                "killed: it and its children held {rss_kb} KiB resident, over \
+                 SLIP_TEST_RSS_CAP_KB={cap_kb}"
+            ),
             FailureReason::Unknown => write!(f, "failed with unknown status"),
         }
     }
@@ -358,6 +430,11 @@ pub struct RunOptions<'a> {
     /// `env_clear()` (WP-246 FR2 / Design 246r §2.1). Per-binary [`BinarySpec::env`]
     /// entries are layered on top.
     pub base_env: &'a [(OsString, OsString)],
+    /// The per-binary resident-memory cap in KiB (`SLIP_TEST_RSS_CAP_KB`;
+    /// `None` or 0: none). A binary whose resident memory, summed with its
+    /// descendants', passes it is killed and fails ([`FailureReason::RssCap`]);
+    /// `xtask`'s own binaries are exempt (spec/harness.md §2.1).
+    pub rss_cap_kb: Option<u64>,
 }
 
 impl<'a> RunOptions<'a> {
@@ -369,6 +446,7 @@ impl<'a> RunOptions<'a> {
             heartbeat: DEFAULT_HEARTBEAT,
             filter_show_output: false,
             base_env: &[],
+            rss_cap_kb: None,
         }
     }
 }
@@ -386,7 +464,19 @@ impl<'a> RunOptions<'a> {
 ///   malformed `env` entry;
 /// - any `build-finished` with `success == false`.
 pub fn parse_cargo_messages(stream: &str) -> Result<ParsedBuild, String> {
+    parse_cargo_output(stream, false)
+}
+
+/// Reads compiler profiles from a Cargo check-mode stream. Check-mode
+/// test artifacts have profiles but no runnable test or binary paths.
+pub(crate) fn parse_cargo_check_messages(stream: &str) -> Result<ParsedBuild, String> {
+    parse_cargo_output(stream, true)
+}
+
+fn parse_cargo_output(stream: &str, check_only: bool) -> Result<ParsedBuild, String> {
     let mut parsed = ParsedBuild::default();
+    let mut has_artifacts = false;
+    let mut finished = false;
 
     for (idx, line) in stream.lines().enumerate() {
         let lineno = idx + 1;
@@ -404,18 +494,31 @@ pub fn parse_cargo_messages(stream: &str) -> Result<ParsedBuild, String> {
         };
         match reason {
             "build-script-executed" => parse_build_script_message(&value, lineno, &mut parsed)?,
-            "compiler-artifact" => parse_compiler_artifact_message(&value, lineno, &mut parsed)?,
+            "compiler-artifact" => {
+                parse_compiler_artifact_message(&value, lineno, &mut parsed, check_only)?;
+                has_artifacts = true;
+            }
             "build-finished" => {
-                if value.get("success").and_then(Value::as_bool) == Some(false) {
+                let success = value.get("success").and_then(Value::as_bool);
+                if success == Some(false) {
                     return Err(format!(
                         "cargo JSON stream line {lineno}: build-finished reported success=false"
                     ));
                 }
+                if check_only && (finished || success != Some(true)) {
+                    return Err(format!(
+                        "cargo JSON stream line {lineno}: invalid or repeated build-finished record"
+                    ));
+                }
+                finished = true;
             }
             _ => {}
         }
     }
 
+    if check_only && !(has_artifacts && finished) {
+        return Err("cargo check-mode JSON must report compiler-artifact and build-finished".into());
+    }
     Ok(parsed)
 }
 
@@ -495,10 +598,27 @@ pub fn tested_build_run<'a>(
     }
 }
 
+fn unpinned_profile_checks(profile: &Value) -> Vec<&'static str> {
+    [
+        (
+            "debug_assertions=true",
+            profile.get("debug_assertions").and_then(Value::as_bool) == Some(true),
+        ),
+        (
+            "overflow_checks=true",
+            profile.get("overflow_checks").and_then(Value::as_bool) == Some(true),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(setting, matches)| (!matches).then_some(setting))
+    .collect()
+}
+
 fn parse_compiler_artifact_message(
     value: &Value,
     lineno: usize,
     parsed: &mut ParsedBuild,
+    check_only: bool,
 ) -> Result<(), String> {
     let Some(package_id) =
         value.get("package_id").and_then(Value::as_str).filter(|s| !s.is_empty())
@@ -537,13 +657,27 @@ fn parse_compiler_artifact_message(
         };
         target_kind.push(k.to_owned());
     }
-    let Some(is_test) = value.get("profile").and_then(|p| p.get("test")).and_then(Value::as_bool)
-    else {
+    let profile = value.get("profile").unwrap_or(&Value::Null);
+    let Some(is_test) = profile.get("test").and_then(Value::as_bool) else {
         return Err(format!(
             "cargo JSON stream line {lineno}: compiler-artifact missing boolean `profile.test`"
         ));
     };
+    let required_checks = unpinned_profile_checks(profile);
+    let opt_level_unpinned = profile.get("opt_level").and_then(Value::as_str) != Some("0")
+        && !target_kind.iter().any(|kind| matches!(kind.as_str(), "custom-build" | "proc-macro"));
+    if !required_checks.is_empty() || opt_level_unpinned {
+        parsed.profile_violations.push(ArtifactProfileViolation {
+            package_id: package_id.to_owned(),
+            target_name: target_name.to_owned(),
+            required_checks,
+            opt_level_unpinned,
+        });
+    }
 
+    if check_only {
+        return Ok(());
+    }
     let exe = value.get("executable").and_then(Value::as_str).filter(|s| !s.is_empty());
 
     if is_test {
@@ -1100,6 +1234,7 @@ pub fn build_specs(
                 args: Vec::new(),
                 cwd: manifest_dir,
                 env,
+                expected_tests: None,
             }
         })
         .collect())
@@ -2267,6 +2402,7 @@ fn run_scheduler_loop(
                         let tx_done = tx.clone();
                         let runner = opts.runner;
                         let base_env = opts.base_env;
+                        let cap = opts.rss_cap_kb;
                         scope.spawn(move || {
                             run_worker(
                                 job_id,
@@ -2274,8 +2410,7 @@ fn run_scheduler_loop(
                                 spec,
                                 started,
                                 tx_done,
-                                runner,
-                                base_env,
+                                (runner, base_env, cap),
                                 scratch_path,
                             );
                         });
@@ -2303,6 +2438,11 @@ fn run_scheduler_loop(
     });
 }
 
+/// What every test binary runs with: the runner prefix, the base environment
+/// and the resident-memory cap in KiB (`SLIP_TEST_RSS_CAP_KB`; `None` or `0`
+/// for none).
+type WorkerContext<'a> = (Option<&'a [OsString]>, &'a [(OsString, OsString)], Option<u64>);
+
 #[allow(clippy::too_many_arguments, reason = "worker thread payload from run_scheduler_loop")]
 fn run_worker(
     job_id: usize,
@@ -2310,8 +2450,7 @@ fn run_worker(
     spec: BinarySpec,
     started: Instant,
     tx_done: mpsc::Sender<Event>,
-    runner: Option<&[OsString]>,
-    base_env: &[(OsString, OsString)],
+    (runner, base_env, rss_cap_kb): WorkerContext<'_>,
     scratch_path: &Path,
 ) {
     let guard = WorkerGuard {
@@ -2326,7 +2465,8 @@ fn run_worker(
             started,
         )),
     };
-    let (stdout, stderr, failure) = execute_one(&spec, runner, base_env, scratch_path, job_id);
+    let (stdout, stderr, failure) =
+        execute_one(&spec, (runner, base_env, rss_cap_kb), scratch_path, job_id);
     let result = BinaryResult {
         name: spec.name,
         timing_key: spec.timing_key,
@@ -2388,8 +2528,7 @@ fn write_heartbeat(
 
 fn execute_one(
     spec: &BinarySpec,
-    runner: Option<&[OsString]>,
-    base_env: &[(OsString, OsString)],
+    (runner, base_env, rss_cap_kb): WorkerContext<'_>,
     scratch_dir: &Path,
     job_id: usize,
 ) -> (Vec<u8>, Vec<u8>, Option<FailureReason>) {
@@ -2425,7 +2564,9 @@ fn execute_one(
 
     let io =
         Io { stdin: Stdio::null(), stdout: Stdio::from(out_file), stderr: Stdio::from(err_file) };
-    let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
+    let cap_kb = rss_cap_kb.filter(|&c| c > 0 && !rss_cap_exempt(&spec.executable));
+    let limits = Limits { rss_cap: cap_kb.map(|c| c.saturating_mul(1024)), ..Limits::default() };
+    let mut child = match Child::spawn(&cmd, io, &limits) {
         Ok(c) => c,
         Err(err) => {
             let _ = std::fs::remove_file(&out_path);
@@ -2434,19 +2575,141 @@ fn execute_one(
         }
     };
 
-    let status = child.wait();
+    let (status, over) = match cap_kb {
+        None => (child.wait(), None),
+        Some(cap_kb) => match child.wait_supervised(
+            &TreeSampler { cap: cap_kb.saturating_mul(1024), env: base_env },
+            RSS_SAMPLE_INTERVAL,
+        ) {
+            Ok(exit) if exit.killed == Some(Killed::Memory) => (
+                Ok(exit.status),
+                Some(FailureReason::RssCap { rss_kb: exit.peak.rss / 1024, cap_kb }),
+            ),
+            Ok(exit) => (Ok(exit.status), None),
+            Err(err) => (Err(err), None),
+        },
+    };
     let stdout = std::fs::read(&out_path).unwrap_or_default();
     let stderr = std::fs::read(&err_path).unwrap_or_default();
     let _ = std::fs::remove_file(&out_path);
     let _ = std::fs::remove_file(&err_path);
 
     match status {
+        Ok(_) if over.is_some() => (stdout, stderr, over),
         Ok(status) => {
-            let failure =
-                if status.success() { None } else { Some(status_failure(status, has_runner)) };
+            let failure = if !status.success() {
+                Some(status_failure(status, has_runner))
+            } else if let Some(expected) = spec.expected_tests
+                && let ran = libtest_counted(&stdout)
+                && ran != Some(expected)
+            {
+                Some(FailureReason::TestCount { expected, ran })
+            } else {
+                None
+            };
             (stdout, stderr, failure)
         }
         Err(err) => (stdout, stderr, Some(FailureReason::Spawn(format!("wait failed: {err}")))),
+    }
+}
+
+/// The tests libtest's `test result:` lines in `stdout` count (passed +
+/// failed + ignored + measured, summed over the lines); `None` without one.
+pub fn libtest_counted(stdout: &[u8]) -> Option<usize> {
+    let text = String::from_utf8_lossy(stdout);
+    let mut total = None;
+    for line in text.lines() {
+        let Some(rest) = line.trim().strip_prefix("test result: ") else { continue };
+        let mut n = 0;
+        for part in rest.split(';') {
+            let mut words = part.split_whitespace().rev();
+            let (Some(what), Some(count)) = (words.next(), words.next()) else { continue };
+            if matches!(what, "passed" | "failed" | "ignored" | "measured")
+                && let Ok(c) = count.parse::<usize>()
+            {
+                n += c;
+            }
+        }
+        total = Some(total.unwrap_or(0) + n);
+    }
+    total
+}
+
+/// How often the gate samples a capped binary's resident memory: twice a
+/// second, as `capped-run.sh` did.
+const RSS_SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
+
+/// `xtask`'s own binaries (`xtask`, `xtask-<hash>`) are exempt from the
+/// resident-memory cap: the build driver, not a test, which starts `slip`,
+/// whose workers carry the product's own limits.
+fn rss_cap_exempt(executable: &Path) -> bool {
+    executable
+        .file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|n| n == "xtask" || n.starts_with("xtask-"))
+}
+
+/// A process's resident memory summed with all its descendants' (through
+/// `/proc/<pid>/task/<tid>/children`), so a test binary cannot pass the cap
+/// by doing its work in a child. 0 where `/proc` cannot be read (preflight
+/// fails then, `ci::rss_cap_preflight`).
+///
+/// When the sum is over `cap` (bytes), it sends `SIGKILL` to every process
+/// of the tree it just read before returning the sample, as
+/// `scripts/capped-run.sh` does: the supervisor's own kill that follows
+/// reaches only the binary's process group, and a descendant in a group or
+/// session of its own (`setsid`, `setpgid`; `slip`'s workers) would keep
+/// its memory (WP-275 re-check SF-3). The pids are fresh: the binary is not
+/// reaped yet, and a descendant that left it is killed moments after it was
+/// read. A grandchild re-parented away from the tree (a double fork) is
+/// neither counted nor killed; closing that needs a cgroup per binary
+/// (`spec/harness.md` §2.1, residue).
+struct TreeSampler<'a> {
+    cap: u64,
+    /// The gate environment, for the `kill` it starts.
+    env: &'a [(OsString, OsString)],
+}
+
+impl Sampler for TreeSampler<'_> {
+    fn sample(&self, pid: u32) -> Sample {
+        let mut total = Sample::default();
+        let mut seen = BTreeSet::new();
+        let mut todo = vec![pid];
+        while let Some(p) = todo.pop() {
+            if !seen.insert(p) {
+                continue;
+            }
+            let one = ProcSampler.sample(p);
+            total.rss = total.rss.saturating_add(one.rss);
+            total.hwm = total.hwm.saturating_add(one.hwm);
+            let Ok(tasks) = std::fs::read_dir(format!("/proc/{p}/task")) else { continue };
+            for task in tasks.flatten() {
+                if let Ok(kids) = std::fs::read_to_string(task.path().join("children")) {
+                    todo.extend(kids.split_whitespace().filter_map(|k| k.parse::<u32>().ok()));
+                }
+            }
+        }
+        if total.rss > self.cap {
+            kill_all(&seen, self.env);
+        }
+        total
+    }
+}
+
+/// `SIGKILL` to each of `pids`, through the `kill` executable (as
+/// `slip_exec`'s group kill), else the shell's builtin.
+fn kill_all(pids: &BTreeSet<u32>, env: &[(OsString, OsString)]) {
+    if pids.is_empty() {
+        return;
+    }
+    let list: Vec<String> = pids.iter().map(u32::to_string).collect();
+    let quiet = |c: &mut Command| {
+        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status()
+    };
+    if quiet(command_with_env("kill", env).arg("-KILL").args(&list)).is_err() {
+        let _ = quiet(
+            command_with_env("sh", env).arg("-c").arg(format!("kill -KILL {}", list.join(" "))),
+        );
     }
 }
 

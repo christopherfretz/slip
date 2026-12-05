@@ -1704,6 +1704,52 @@ pub(crate) const UNHELD: Cause = Cause::Unaccounted("digest/instantiation-unheld
 /// `unsupported` by `spec/digest-kinds.md` §10.9; WP-270 round 2).
 pub(crate) const DEPENDENT_LIBRARIES: Cause = Cause::Unsupported("Ast/dependent_libraries");
 
+/// Compile-time `&str` equality for generated-table lookups.
+const fn str_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Looks up `name` in a generated `ROWS` slice at compile time. Panics if
+/// `name` appears more than once; returns `None` when absent.
+const fn lookup_table_row(
+    rows: &[(&str, crate::tables::Decision)],
+    name: &str,
+) -> Option<crate::tables::Decision> {
+    let mut i = 0;
+    let mut found = None;
+    while i < rows.len() {
+        let (row, d) = rows[i];
+        if str_eq(row, name) {
+            assert!(found.is_none(), "duplicate row in generated table");
+            found = Some(d);
+        }
+        i += 1;
+    }
+    found
+}
+
+/// The spec decision for `kiln_ast::ast::Ast::dependent_libraries`, resolved
+/// from [`crate::tables::ast::ROWS`] at compile time (WP-279 N-5). If the row
+/// is renamed or removed in `spec/digest-kinds.md` and `src/tables.rs` is
+/// re-blessed, compilation fails loudly instead of silently treating the field
+/// as `out`.
+const DEPENDENT_LIBRARIES_DECISION: crate::tables::Decision =
+    match lookup_table_row(crate::tables::ast::ROWS, "dependent_libraries") {
+        Some(d) => d,
+        None => panic!("missing `dependent_libraries` row in `tables::ast::ROWS`"),
+    };
+
 /// Whether `<order>` is indeterminate under [`DEPENDENT_LIBRARIES`]: Kiln
 /// recorded a `#pragma comment(lib, "...")` (WP-4111) and the row is
 /// `unsupported`. The libraries are a request to the linker (on ELF,
@@ -1712,12 +1758,12 @@ pub(crate) const DEPENDENT_LIBRARIES: Cause = Cause::Unsupported("Ast/dependent_
 /// holds the request, so no unit's stream can carry it, and the order
 /// unit, the unit of the top level (`spec/digest.md` §10, "No unit
 /// vanishes"), fails closed instead. An empty list changes nothing. The
-/// row's decision is read from the table, so the spec decides.
+/// row's decision is read from the table at compile time
+/// ([`DEPENDENT_LIBRARIES_DECISION`]), so the spec decides and a renamed row
+/// fails the build rather than falling back to `out`.
 fn dependent_libraries_refused(ast: &Ast) -> bool {
     !ast.dependent_libraries.is_empty()
-        && crate::tables::ast::ROWS.iter().any(|&(row, d)| {
-            row == "dependent_libraries" && d == crate::tables::Decision::Unsupported
-        })
+        && matches!(DEPENDENT_LIBRARIES_DECISION, crate::tables::Decision::Unsupported)
 }
 
 /// The cause of every unit of a translation unit where Kiln typed an
@@ -2376,4 +2422,18 @@ fn build_decl_presence(ast: &Ast) -> Vec<u8> {
     mark_ids(&mut df, &dc.compound_literal, DECL_COLD);
     mark_ids(&mut df, &dc.init_fp, DECL_COLD);
     df
+}
+
+#[cfg(test)]
+mod dependent_libraries_row_tests {
+    use super::{DEPENDENT_LIBRARIES_DECISION, lookup_table_row};
+    use crate::tables::{Decision, ast};
+
+    #[test]
+    fn wp279_n5_dependent_libraries_row_lookup() {
+        assert_eq!(DEPENDENT_LIBRARIES_DECISION, Decision::Unsupported);
+        assert_eq!(lookup_table_row(ast::ROWS, "dependent_libraries"), Some(Decision::Unsupported));
+        let renamed = &[("dependent_libs", Decision::Unsupported)];
+        assert_eq!(lookup_table_row(renamed, "dependent_libraries"), None);
+    }
 }

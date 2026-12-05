@@ -1,0 +1,8 @@
+== normal: |E|=2 |R|=2 R==E:True inplace=2 poison=[] B_exit=0 ref_exit=101 order=EEdd
+   replay statuses=[0, 101] gate_ok=False
+== docrm: |E|=2 |R|=2 R==E:True inplace=2 poison=[] B_exit=0 ref_exit=101 order=EEdd
+   replay statuses=[0, 101] gate_ok=False
+== unlinked: |E|=2 |R|=0 R==E:False inplace=0 poison=[] B_exit=101 ref_exit=101 order=
+   attempt void or poisoned: plain rerun; verdict = cargo exit 101
+== badtoken: |E|=2 |R|=0 R==E:False inplace=0 poison=['token', 'token', 'token', 'token'] B_exit=101 ref_exit=101 order=
+   attempt void or poisoned: FAILED (poison)

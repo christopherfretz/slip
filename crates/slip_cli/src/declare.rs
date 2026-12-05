@@ -1199,7 +1199,7 @@ fn record_existing_local(
 
 /// Resolves one `existing <entity>` line in `pre` (`spec/verify.md` §2.3,
 /// WP-144), checking `Refused` (unnamed namespace, non-namespace parent such
-/// as a class member, mixed local/program-wide across units, local files
+/// as a class member or a parent with no pre-image record, mixed local/program-wide across units, local files
 /// missing or non-canonical), `DependencyEntity`, and `Duplicate`.
 /// Target-namespace conflict against `relocate` rules is checked in
 /// [`finish_existing`] once all rules are known so the earliest failing line
@@ -1247,7 +1247,7 @@ fn resolve_existing(
     if k.kind != KeyKind::Namespace {
         match k.parent {
             Parent::Unit(pid) => {
-                if pre.keys.get(&pid).is_some_and(|pk| pk.kind != KeyKind::Namespace) {
+                if pre.keys.get(&pid).is_none_or(|pk| pk.kind != KeyKind::Namespace) {
                     return Err(error(
                         n,
                         ErrorKind::Refused,
@@ -1260,6 +1260,7 @@ fn resolve_existing(
             }
             Parent::Root | Parent::CLinkage | Parent::Builtin => {
                 let why = match k.parent {
+                    Parent::Root if k.kind == KeyKind::Order => "is the order unit, not an entity",
                     Parent::Root => "is at global scope (not in a namespace)",
                     Parent::CLinkage => {
                         "has C language linkage (its key's parent is C linkage, not a namespace)"
@@ -1334,8 +1335,8 @@ fn resolve_members(
 
 /// Resolves one `unlisted <entity>` line in `pre` (`spec/verify.md` §2.3,
 /// WP-172): a namespace or direct member of a namespace; non-namespace members
-/// (such as class members, enumerators, global-scope, C-linkage, or builtin
-/// entities) are `Refused` (WP-172 Stage 2 S1 F5); duplicates are `Duplicate`.
+/// (such as class members, enumerators, entities whose parent has no pre-image
+/// record, global-scope, C-linkage, or builtin entities) are `Refused` (WP-172 Stage 2 S1 F5); duplicates are `Duplicate`.
 /// Records the enclosing namespace of any non-namespace entity so enumeration
 /// expands that namespace instead of listing it whole.
 fn resolve_unlisted(
@@ -1351,7 +1352,7 @@ fn resolve_unlisted(
     if k.kind != KeyKind::Namespace {
         match k.parent {
             Parent::Unit(pid) => {
-                if pre.keys.get(&pid).is_some_and(|pk| pk.kind != KeyKind::Namespace) {
+                if pre.keys.get(&pid).is_none_or(|pk| pk.kind != KeyKind::Namespace) {
                     return Err(error(
                         n,
                         ErrorKind::Refused,
@@ -1364,6 +1365,7 @@ fn resolve_unlisted(
             }
             Parent::Root | Parent::CLinkage | Parent::Builtin => {
                 let why = match k.parent {
+                    Parent::Root if k.kind == KeyKind::Order => "is the order unit, not an entity",
                     Parent::Root => "is at global scope (not in a namespace)",
                     Parent::CLinkage => {
                         "has C language linkage (its key's parent is C linkage, not a namespace)"
@@ -1932,12 +1934,29 @@ impl InProcess {
         only: &[Vec<u8>],
         limit: Option<u64>,
     ) -> commands::Result<InProcess> {
+        Self::open_with_overlay(command, plan, image, None, store, only, limit)
+    }
+
+    pub(crate) fn open_with_overlay(
+        command: &str,
+        plan: &OsString,
+        image: &ImageArgs,
+        overlay: Option<Digest>,
+        store: &Path,
+        only: &[Vec<u8>],
+        limit: Option<u64>,
+    ) -> commands::Result<InProcess> {
         let store = commands::open_store(&absolute(store)?, Access::Shared)?;
         // A plan given as a file is read here, before any parse changes the
         // current directory.
         let (plan, plan_id) = commands::load_plan_for_kiln(&store, plan)?;
-        let image =
-            Image::from_args(image).map_err(|e| Failure::Input(format!("{command}: {e}")))?;
+        let image = match overlay {
+            Some(ov_id) => Image::from_post(&store, &slip_exec::worker::PostImage::Overlay(ov_id))
+                .map_err(|e| Failure::Input(format!("{command}: {e}")))?,
+            None => {
+                Image::from_args(image).map_err(|e| Failure::Input(format!("{command}: {e}")))?
+            }
+        };
         let observers = commands::select(&plan.observers, only, limit);
         if observers.is_empty() || observers.len() > MAX_SELECTED {
             return Err(Failure::Input(format!(
@@ -2145,7 +2164,9 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
         return Err(Failure::Usage("a relocate line needs the run's files: --owned".to_owned()));
     }
     let files = commands::ownership(&a.owned, &a.readonly, &a.rebuilt)?;
-    let run = InProcess::open("declare", &a.plan, &a.image, &a.store, &a.only, a.limit)?;
+    let run = InProcess::open_with_overlay(
+        "declare", &a.plan, &a.image, a.overlay, &a.store, &a.only, a.limit,
+    )?;
     let need = needs(&lines);
 
     // The images with no rules: every pre-image; the post-images when a

@@ -1,2 +1,3 @@
 changed S::S<T>()
 derived-changed S<T1>::S()::<definition>
+# Kiln WP-4147 records the mem-initializer's dependent base occurrence.
