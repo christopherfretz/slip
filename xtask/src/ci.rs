@@ -2169,7 +2169,8 @@ pub fn run(
     let Ok(reentry) = snapshot_reentry(opts, root, cargo, xtask, env, out) else {
         return false;
     };
-    let xtask = reentry.as_ref().map_or(Path::new(""), |(_, path)| path.as_path());
+    let preserved = reentry.as_ref().map_or(Path::new(""), |(_, path)| path.as_path());
+    let entry = GateEntry { initiating: xtask, preserved };
 
     // Check cargo `[env]` BEFORE building and spawning `slip toolchain --json`
     // so a poisoned `[env]` (such as `KILN_LLVM_DIR` or `KILN_DEFAULT_GCC`)
@@ -2208,7 +2209,7 @@ pub fn run(
         let _ = writeln!(out, "==> {name}");
         let _ = out.flush();
         let start = Instant::now();
-        let outcome = run_step(name, opts, root, cargo, xtask, env, &host_info, &host_line, out);
+        let outcome = run_step(name, opts, root, cargo, &entry, env, &host_info, &host_line, out);
         all_skips.extend(outcome.skips);
         if outcome.ok {
             write_step_ok(name, start, outcome.test_stats, out);
@@ -2341,6 +2342,11 @@ impl StepOutcome {
     }
 }
 
+struct GateEntry<'a> {
+    initiating: &'a Path,
+    preserved: &'a Path,
+}
+
 /// The `kiln` step: its clippy, then its tests. Sliced, the clippy runs in
 /// slice 1 only and is accounted there as `once` (spec/harness.md §2.1).
 #[allow(clippy::too_many_arguments, reason = "explicit gate step inputs with no ambient env reads")]
@@ -2349,7 +2355,7 @@ fn run_kiln_step(
     shard: Option<ci_shard::Shard>,
     root: &Path,
     cargo: &OsStr,
-    xtask: &Path,
+    xtask: &GateEntry<'_>,
     env: &StepEnv,
     accounting: Option<&Path>,
     out: &mut dyn Write,
@@ -2368,7 +2374,7 @@ fn run_step(
     opts: &Options,
     root: &Path,
     cargo: &OsStr,
-    xtask: &Path,
+    xtask: &GateEntry<'_>,
     env: &StepEnv,
     host_info: &HostInfo,
     host_line: &str,
@@ -2426,7 +2432,7 @@ fn run_step(
                 };
                 let (ok, skips) = xtask_ok_collect_skips(
                     "transform",
-                    xtask,
+                    xtask.preserved,
                     root,
                     &["transform", "--slip", slip],
                     env,
@@ -2446,7 +2452,7 @@ fn run_step(
             }
             let (ok, skips) = xtask_ok_collect_skips(
                 "clang-lint",
-                xtask,
+                xtask.preserved,
                 root,
                 &["transform", "--clang-lint"],
                 env,
@@ -3023,7 +3029,7 @@ fn run_test_step(
     shard: Option<ci_shard::Shard>,
     root: &Path,
     cargo: &OsStr,
-    xtask: &Path,
+    xtask: &GateEntry<'_>,
     selected_packages: &[&str],
     env: &StepEnv,
     accounting: Option<&Path>,
@@ -3068,7 +3074,9 @@ fn run_test_step(
     };
 
     // The session: a safe `P`, a listening socket, a token.
-    let opened = wrapper_path(xtask).and_then(|w| Ok((w, ci_session::open()?)));
+    let opened = wrapper_path(xtask.initiating)
+        .and_then(|_| wrapper_path(xtask.preserved))
+        .and_then(|w| Ok((w, ci_session::open()?)));
     let (wrapper, listening) = match opened {
         Ok(v) => v,
         Err(reason) => {
@@ -3123,8 +3131,8 @@ fn run_test_step(
     )
 }
 
-/// `P`, the preserved executable in the safe byte set (258r §4), or the
-/// reason the step runs plain.
+/// Validates the path for the Cargo runner byte set (258r §4). Both the
+/// initiating path and the preserved `P` must qualify for deferred runs.
 fn wrapper_path(xtask: &Path) -> Result<&str, String> {
     if xtask.as_os_str().is_empty() {
         return Err("xtask executable path unavailable".to_owned());
@@ -3805,10 +3813,12 @@ fn snapshot_reentry(
     env: &StepEnv,
     out: &mut dyn Write,
 ) -> Result<Option<(test_runner::ScratchDirGuard, PathBuf)>, ()> {
-    let needs_reentry =
-        opts.steps.iter().any(|&step| matches!(step, "clang-lint" | "test" | "kiln"))
-            || opts.steps.contains(&"transform")
-                && crate::transform::discover(root).is_ok_and(|tests| !tests.is_empty());
+    let needs_wrapper = opts.steps.iter().any(|&step| matches!(step, "test" | "kiln"))
+        && wrapper_path(xtask).is_ok();
+    let needs_reentry = needs_wrapper
+        || opts.steps.contains(&"clang-lint")
+        || opts.steps.contains(&"transform")
+            && crate::transform::discover(root).is_ok_and(|tests| !tests.is_empty());
     if !needs_reentry || xtask.as_os_str().is_empty() {
         return Ok(None);
     }

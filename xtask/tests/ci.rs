@@ -6233,13 +6233,16 @@ fn wp290_cargo_test_wrapper_uses_the_checked_entry_copy() {
     assert_eq!(wp290_profile_witness(&parent).trim(), WP290_UNCHECKED_ENTRY);
     let wrapper =
         std::fs::read_to_string(fixture.path("wrapper.log")).expect("Cargo ran the wrapper");
-    let (profile, path) = wrapper.trim().split_once(" from ").expect(&wrapper);
-    assert_eq!(profile, WP290_CHECKED_ENTRY, "{wrapper}");
-    let executable = Path::new(path);
-    let copy = executable.parent().unwrap();
-    assert_eq!(copy.parent(), Some(scratch.as_path()), "{wrapper}");
-    assert!(copy.file_name().unwrap().to_string_lossy().starts_with("xtask-ci-out-"), "{wrapper}");
-    assert!(!copy.exists(), "{} was retained after the gate", copy.display());
+    // Cargo hands both the unit test and doctest to the wrapper.
+    assert_eq!(wrapper.lines().count(), 2, "{wrapper}");
+    for line in wrapper.lines() {
+        let (profile, path) = line.split_once(" from ").expect(line);
+        assert_eq!(profile, WP290_CHECKED_ENTRY, "{line}");
+        let copy = Path::new(path).parent().unwrap();
+        assert_eq!(copy.parent(), Some(scratch.as_path()), "{line}");
+        assert!(copy.file_name().unwrap().to_string_lossy().starts_with("xtask-ci-out-"), "{line}");
+        assert!(!copy.exists(), "{} was retained after the gate", copy.display());
+    }
 }
 
 #[test]
