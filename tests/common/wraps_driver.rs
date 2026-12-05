@@ -190,7 +190,7 @@ fn run_once_with_rebuilt(
         "verified",
         &[],
         views,
-        Wraps::Unwired,
+        Wraps::Wired,
         rebuilt,
     )
     .unwrap_or_else(|e| panic!("{name}: driver error {e}"))
@@ -508,12 +508,14 @@ fn observe_case(
         .filter(|entry| entry.kind == PolicyKind::Stay)
         .map(|entry| entry.target.as_str())
         .collect();
-    let classification = if terminal.is_some() {
-        "terminal-refused"
-    } else if rounds.len() > 1 {
-        "refuse-cure"
-    } else {
-        "rename-owner"
+    // WP-300 (design 194r §4.3): a plan that writes insertions wraps stayer runs.
+    let wrapped = result.edit_set.as_ref().is_some_and(|set| !set.insertions.edits.is_empty());
+    let classification = match (terminal.is_some(), rounds.len() > 1, wrapped) {
+        (true, _, _) => "terminal-refused",
+        (false, true, false) => "refuse-cure",
+        (false, true, true) => "refuse-cure-wrap",
+        (false, false, true) => "wrap",
+        (false, false, false) => "rename-owner",
     };
     let states = rounds
         .iter()
@@ -547,6 +549,75 @@ fn observe_case(
         v.name,
         image_digest(&result.actual_post)
     )
+}
+
+/// What [`run_checked`] observed for a case that plans (WP-300 W1 tests).
+pub struct Checked<'a> {
+    /// Every round of the cure loop; the last converged.
+    pub rounds: Vec<CaseResult>,
+    /// The policy of the last round (the input's plus each round's pins).
+    pub policy: String,
+    /// The post-image of the last round.
+    pub post: BTreeMap<String, Vec<u8>>,
+    /// Per observer: `(main, pre, post, names)` Clang results.
+    pub clang: Vec<(&'a str, String, String, String)>,
+    /// `verified`, or the verifier's rejection lines.
+    pub verify: String,
+}
+
+impl Checked<'_> {
+    /// The post-image of `name`, as text.
+    pub fn post_of(&self, name: &str) -> &str {
+        std::str::from_utf8(&self.post[name]).unwrap()
+    }
+
+    /// The rendered refusals of round `i`.
+    pub fn refusals(&self, i: usize) -> Vec<String> {
+        self.rounds[i].rendered_refusals.iter().cloned().collect()
+    }
+
+    /// Every Clang result is `ok` (pre, post and the named checks).
+    pub fn assert_clang_ok(&self) {
+        for (name, pre, post, names) in &self.clang {
+            assert_eq!(pre, "ok", "{name}: pre-image");
+            assert_eq!(post, "ok", "{name}: post-image");
+            assert!(names == "ok" || names == "unchecked", "{name}: names {names}");
+        }
+    }
+}
+
+/// Runs `v` under `rule` through the cure loop to a converged plan, then Clang
+/// over every observer (pre, post and `v.checks`) and `slip verify` on the
+/// image. Panics when the case does not plan.
+pub fn run_checked<'a>(v: &Variant<'a>, rule: &MigrateRule) -> Checked<'a> {
+    let pre: BTreeMap<String, Vec<u8>> =
+        v.files.iter().map(|&(name, body)| (name.to_owned(), body.as_bytes().to_vec())).collect();
+    let (rounds, policy) = cure_until(rule, v.name, v.policy, v.files, v.views, None, &[]);
+    let result = rounds.last().unwrap();
+    assert!(result.input_refusal.is_none(), "{}: {:?}", v.name, result.input_refusal);
+    assert!(converged(result), "{}: {}", v.name, result.summary());
+    let defaults = default_views(v.files);
+    let views: Views<'a> = match v.views {
+        Some(views) => views,
+        None => Box::leak(defaults.into_boxed_slice()),
+    };
+    let policy_record = Policy::parse(&policy).unwrap();
+    let stays: Vec<_> = policy_record
+        .entries
+        .iter()
+        .filter(|entry| entry.kind == PolicyKind::Stay)
+        .map(|entry| entry.target.as_str())
+        .collect();
+    let clang = clang_observers(v, &pre, &result.actual_post, views, &stays, None);
+    let verify = match verify_check(v.name, v.files, result, views, rule, &policy, &[]) {
+        Outcome::Verified => "verified".to_owned(),
+        Outcome::Rejected(rejection) => format!("{:?}", rejection.lines),
+        outcome @ Outcome::Failed(_) => {
+            panic!("{}: unexpected verification outcome {outcome:?}", v.name)
+        }
+    };
+    let post = result.actual_post.clone();
+    Checked { rounds, policy, post, clang, verify }
 }
 
 pub(super) fn clang_observers<'a>(

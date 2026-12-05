@@ -1221,8 +1221,9 @@ fn own_g_rebuilt_unqualified_instantiation_in_rebuilt_root_stays_s1g() {
 
 /// `cxx/d06`: a rebuilt fragment `int legacy::S::m() {}` included inside an owned
 /// opening. The opening's name is owned, but the fragment's own `legacy::` is rebuilt
-/// text: `S` stays `S1g` (a move needs every binding token editable), `mv` moves, and
-/// the owned block splits around the `#include`.
+/// text: `S` stays `S1g` (a move needs every binding token editable). Until WP-300 `mv`
+/// moved and the owned block split around the `#include`; W1 wraps no `#include`, so
+/// the root refuses and `mv` is pinned (194r §2.3).
 #[test]
 fn own_g_rebuilt_fragment_qualified_through_from_in_owned_opening_stays_s1g() {
     let api = "#pragma once\nnamespace legacy { struct S { int m(); }; int mv(); }\n";
@@ -1231,9 +1232,12 @@ fn own_g_rebuilt_fragment_qualified_through_from_in_owned_opening_stays_s1g() {
              int main() { return $(legacy::S|legacy::S){}.m() + $(legacy::mv|legacy::mv)(); }\n";
     let files = [("api.h", api), ("gen/frag.inc", frag), ("a.cpp", a)];
     let r = run("own_g_fr3_d06", &files, &one("a.cpp"), "");
-    assert_no_refusal(&r);
+    // WP-300 (194r §2.3): `S::m`'s definition is the included text, in an `Include`
+    // barrier and so in no run: the root refuses `stay_not_honoured` once and `mv`
+    // is pinned (it moved when an `#include` was a run of its own).
+    assert_eq!(r.rounds.len(), 2, "{}", r.summary());
     assert_s1g_released(&r, "legacy::S");
-    assert!(!r.stays("legacy::mv()"), "{}", r.summary());
+    assert!(r.stays("legacy::mv()"), "{}", r.summary());
     assert_eq!(post(&r, "gen/frag.inc"), frag);
 }
 
@@ -1533,7 +1537,9 @@ fn plan(fx: &Fixture, main: &str, args: &[&str], out: &FoldOutput) -> Result<(),
 /// But `a.cpp`'s opening holds `h2`'s definition beside the mover `mv` and is renamed:
 /// the definition moves to `acme` away from `legacy::h2`'s declaration (a link error
 /// the compile-only check missed). From WP-249 `plan_unit` runs the requalifier, whose
-/// world fails that plan closed as a broken basis (RQ-1), and the pipeline with it.
+/// world failed that plan closed as a broken basis (RQ-1), and the pipeline with it.
+/// From WP-300 the opening is renamed with the plain wrap of `h2`'s run: the plan
+/// holds, `h2`'s definition stays in `legacy` beside its declaration.
 fn rebuilt_file_opening_named_by(tag: &str, mac_file: &str, lists: &str) {
     let macro_text = "#pragma once\n#define LNAME legacy\n";
     let g = format!("#pragma once\n#include \"{mac_file}\"\nnamespace LNAME {{ int h2(); }}\n");
@@ -1553,11 +1559,16 @@ fn rebuilt_file_opening_named_by(tag: &str, mac_file: &str, lists: &str) {
     assert!(!r.stays("legacy::mv()"), "{}", r.summary());
     assert_eq!(post(&r, "gen/x.h"), g);
     assert_eq!(post(&r, mac_file), macro_text);
-    let err = plan(&r.fx, "a.cpp", &[], &r.out).unwrap_err();
-    assert_eq!(err, "h_violation: broken basis (RQ-1): legacy::h2() (π m, σ s)", "{tag}");
+    plan(&r.fx, "a.cpp", &[], &r.out).unwrap_or_else(|e| panic!("{tag}: {e}"));
     let p = plain(&files);
     let d = pipeline(tag, &as_refs(&p), lists, &["a.cpp"]);
-    assert!(d.closed(), "{tag}: {}", d.why());
+    assert!(d.fold_error.is_none() && d.accepted == Some(true) && d.post_ok, "{tag}: {}", d.why());
+    assert_eq!(
+        d.post("a.cpp"),
+        "#include \"gen/x.h\"\nnamespace acme {\n} namespace legacy {\n int h2() { return 1; }\n} \
+         namespace acme {\n int mv() { return 2; } }\nint main() { return legacy::h2() + acme::mv(); }\n",
+        "{tag}"
+    );
 }
 
 #[test]

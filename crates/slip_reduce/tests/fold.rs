@@ -1349,8 +1349,8 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
         .filter(|fp| fp.blocks[0].disposition == BlockDisposition::Mixed)
         .count();
     assert_eq!(mixed_count, COST_NUM_BLOBS / 10);
-    // SF3: `read_file` was called ONLY for the 300 mixed files, NEVER for the 2,700 AllMovers files!
-    assert_eq!(syn_files.reads.load(std::sync::atomic::Ordering::Relaxed), mixed_count);
+    // WP-300 (design 194r §2.3): the fold reads no file, mixed or not.
+    assert_eq!(syn_files.reads.load(std::sync::atomic::Ordering::Relaxed), 0);
 
     // Measure peak RSS directly via `/proc/self/status` VmHWM (must be < 2 GiB).
     let peak_mib = peak_rss_kib().map(|kib| {
@@ -2182,14 +2182,13 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
     assert_eq!(to_remap, vec![d(1), d(2), d(3), d(4), d(5), d(6), d(8)]);
 }
 
-/// SF3 & M10: missing file bytes fail closed on a Mixed block, non-Mixed blocks
-/// NEVER call `read_file`, and runs split on mover, point barrier, token, and unclosed `/*`.
+/// WP-300 (design 194r §2.3; was SF3 & M10): the fold reads no file bytes. A `Mixed`
+/// block folds with no file at all, its runs are decided from member rows only (no
+/// gap scan: a stray `;` or an unclosed `/*` between two rows changes nothing), and a
+/// point `Directive` row between two stayers lies inside their run.
 #[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "tests SF3 missing-file failure, lazy reads and run split guards"
-)]
-fn fold_mixed_missing_file_fails_and_run_split_guards() {
+#[allow(clippy::too_many_lines, reason = "two fixtures, five byte variants")]
+fn fold_mixed_needs_no_file_and_runs_from_rows() {
     let mut store = BTreeMap::new();
     let (ks1, ks2, km) = (d(1), d(2), d(3));
     let b_mixed = put_blob(
@@ -2269,59 +2268,43 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
     let shards =
         VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b_mixed])))] };
 
-    // Missing file bytes on Mixed block MUST fail closed (SF3).
-    let err = fold(
-        &shards,
-        &store,
-        &NoFiles,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired),
-    )
-    .unwrap_err();
-    assert!(matches!(err, FoldError::FileRead { .. }), "expected FileRead error, got {err:?}");
+    let fold_with =
+        |shards: &VecShards, store: &BTreeMap<Digest, Vec<u8>>, files: &dyn FileSource| {
+            fold(
+                shards,
+                store,
+                files,
+                &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired),
+            )
+            .unwrap()
+        };
 
-    // Gap with unclosed block comment `/* ...` MUST split runs (not merge!).
-    let mut bad_comment_bytes = vec![b' '; 90];
-    bad_comment_bytes[32..36].copy_from_slice(b"/* x");
-    let mut files_bad_comment = BTreeMap::new();
-    files_bad_comment.insert(b"/src/m.h".to_vec(), bad_comment_bytes);
-    let out_split = fold(
-        &shards,
-        &store,
-        &files_bad_comment,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired),
-    )
-    .unwrap();
-    assert_eq!(out_split.file_parts[b"/src/m.h".as_slice()].blocks[0].runs.len(), 2);
+    // No file bytes at all: the `Mixed` block folds, one run over both stayers.
+    let out = fold_with(&shards, &store, &NoFiles);
+    assert_eq!(out.file_parts[b"/src/m.h".as_slice()].blocks[0].runs.len(), 1);
+    let digest = out.root_digest;
 
-    // Gap with stray token `;` MUST split runs!
-    let mut stray_tok_bytes = vec![b' '; 90];
-    stray_tok_bytes[35] = b';';
-    let mut files_tok = BTreeMap::new();
-    files_tok.insert(b"/src/m.h".to_vec(), stray_tok_bytes);
-    let out_tok = fold(
-        &shards,
-        &store,
-        &files_tok,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired),
-    )
-    .unwrap();
-    assert_eq!(out_tok.file_parts[b"/src/m.h".as_slice()].blocks[0].runs.len(), 2);
+    // Whatever the bytes between the rows, the same runs and the same basis; and
+    // `read_file` is never called.
+    let mut blank = vec![b' '; 90];
+    blank[32..40].copy_from_slice(b"/* ok */");
+    let mut token = vec![b' '; 90];
+    token[35] = b';';
+    let mut open_comment = vec![b' '; 90];
+    open_comment[32..36].copy_from_slice(b"/* x");
+    for bytes in [blank, token, open_comment] {
+        let mut files = BTreeMap::new();
+        files.insert(b"/src/m.h".to_vec(), bytes);
+        let out = fold_with(&shards, &store, &files);
+        assert_eq!(out.file_parts[b"/src/m.h".as_slice()].blocks[0].runs.len(), 1);
+        assert_eq!(out.root_digest, digest);
+    }
+    let counter = CountingSyntheticFiles { reads: std::sync::atomic::AtomicUsize::new(0) };
+    let out = fold_with(&shards, &store, &counter);
+    assert_eq!(out.root_digest, digest);
+    assert_eq!(counter.reads.load(std::sync::atomic::Ordering::Relaxed), 0);
 
-    // Clean whitespace + closed comment gap merges into 1 run.
-    let mut clean_bytes = vec![b' '; 90];
-    clean_bytes[32..40].copy_from_slice(b"/* ok */");
-    let mut files_clean = BTreeMap::new();
-    files_clean.insert(b"/src/m.h".to_vec(), clean_bytes.clone());
-    let out_merged = fold(
-        &shards,
-        &store,
-        &files_clean,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired),
-    )
-    .unwrap();
-    assert_eq!(out_merged.file_parts[b"/src/m.h".as_slice()].blocks[0].runs.len(), 1);
-
-    // Point barrier (`lo == hi`) in clean gap splits runs!
+    // A point `Directive` row between the stayers (a `#define`) stays inside the run.
     let b_point = put_blob(
         &mut store,
         &FactBlob::new(
@@ -2402,75 +2385,8 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
     );
     let shards_pt =
         VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b_point])))] };
-    let out_pt = fold(
-        &shards_pt,
-        &store,
-        &files_clean,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired),
-    )
-    .unwrap();
-    assert_eq!(out_pt.file_parts[b"/src/m.h".as_slice()].blocks[0].runs.len(), 2);
-
-    // Non-mixed (`AllStayers`) block MUST NOT call `read_file`!
-    let b_all_stayers = put_blob(
-        &mut store,
-        &FactBlob::new(
-            b"/src/s.h".to_vec(),
-            vec![
-                OwnershipFact {
-                    entities: vec![OwnershipEntry {
-                        key: ks1,
-                        kind: KeyKind::Class,
-                        dependency: true,
-                        rebuilt_opening: false,
-                        is_unit: true,
-                        unit: None,
-                        designator: None,
-                        designator_known: true,
-                        name: "legacy::S1".to_owned(),
-                        namespace_path: vec![b"legacy".to_vec()],
-                    }],
-                    local: Vec::new(),
-                }
-                .into_row(),
-                MembersFact {
-                    outside: Vec::new(),
-                    openings: vec![NamespaceOpening {
-                        namespace_path: vec![b"legacy".to_vec()],
-                        is_inline: false,
-                        owned_macro: false,
-                        open_offset: 0,
-                        body_lo: 18,
-                        body_hi: 40,
-                        close_offset: 41,
-                        name: None,
-                        members: vec![MemberUnit { lo: 20, hi: 35, key: ks1 }],
-                        barriers: Vec::new(),
-                        has_skipped_group: false,
-                        in_included_root: false,
-                        unkeyed: Vec::new(),
-                        unnamed: Vec::new(),
-                    }],
-                }
-                .into_row(),
-            ],
-        ),
-    );
-    let shards_all_stayers =
-        VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b_all_stayers])))] };
-    let counter = CountingSyntheticFiles { reads: std::sync::atomic::AtomicUsize::new(0) };
-    let out_all_stayers = fold(
-        &shards_all_stayers,
-        &store,
-        &counter,
-        &mut FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired),
-    )
-    .unwrap();
-    assert_eq!(
-        out_all_stayers.file_parts[b"/src/s.h".as_slice()].blocks[0].disposition,
-        BlockDisposition::AllStayers
-    );
-    assert_eq!(counter.reads.load(std::sync::atomic::Ordering::Relaxed), 0);
+    let out_pt = fold_with(&shards_pt, &store, &NoFiles);
+    assert_eq!(out_pt.file_parts[b"/src/m.h".as_slice()].blocks[0].runs.len(), 1);
 }
 
 /// SF1 & M11: an entity that is a dependency entity in every observer is excluded

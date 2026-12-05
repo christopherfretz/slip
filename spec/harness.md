@@ -1944,7 +1944,11 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   `pins_per_use`, the keys some class other than rule H-F's
   (`stay_not_honoured`) pins, `pins_hf_only`, the keys only H-F pins, and
   `hf_roots`, H-F's refused sites. A round that joins its pins adds
-  `pins_per_use + pins_hf_only` of them.
+  `pins_per_use + pins_hf_only` of them. From WP-300 each round also records
+  `wraps`, the wrap halves its edit set accepts, and `wrap_causes`, its wrap
+  refusals by cause note (`spec/migrate.md` §9.2: each `note` report whose
+  message starts `stay_not_honoured: `, counted under the rest of the
+  message, an object from note to count).
   Each round also writes the stay explanation `stay-explain.<round>` into
   its store (kept with `--keep`; diagnostic, read by nothing): a line
   `incomplete_use TAB <file>` per file whose use record is incomplete, then
