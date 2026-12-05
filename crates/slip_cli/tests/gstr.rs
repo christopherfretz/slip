@@ -11,7 +11,6 @@ mod common;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use slip_cli::image::{Image, RootMap};
 use slip_cli::verify_job::{Params, verify};
@@ -89,32 +88,19 @@ impl slip_apply::Files for Disk {
 /// Self-contained test fixture with a subject directory, optional post tree,
 /// and store.
 struct Fx {
-    base: PathBuf,
+    _scratch: case_scratch::Scratch,
     subject: PathBuf,
     post: PathBuf,
     store: Store,
     plan_id: Digest,
 }
 
-impl Drop for Fx {
-    fn drop(&mut self) {
-        for _ in 0..3 {
-            if std::fs::remove_dir_all(&self.base).is_ok() || !self.base.exists() {
-                return;
-            }
-        }
-    }
-}
-
 impl Fx {
     fn new(name: &str, files: &[(&str, &str)]) -> Fx {
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let n = N.fetch_add(1, Ordering::SeqCst);
-        // test-scratch: The per-call atomic sequence separates fixtures in this process.
-        let base = common::work_root().join(format!("wp188-{name}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        let base = std::fs::canonicalize(&base).unwrap();
+        let base = case_scratch::Scratch::from_root(common::work_root, &format!("wp188-{name}"))
+            .unwrap()
+            .canonicalized()
+            .unwrap();
         let subject = base.join("s");
         let post = base.join("p");
         std::fs::create_dir_all(&subject).unwrap();
@@ -132,7 +118,7 @@ impl Fx {
             std::fs::write(&pp, text).unwrap();
         }
         let store = Store::open(&base.join("store"), Access::Shared).unwrap();
-        Fx { base, subject, post, store, plan_id: Digest([0x18; 32]) }
+        Fx { _scratch: base, subject, post, store, plan_id: Digest([0x18; 32]) }
     }
 
     fn path(&self, rel: &str) -> Vec<u8> {
@@ -3944,3 +3930,6 @@ void check() {
         assert_eq!(rep.strings_changed(), 0);
     }
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

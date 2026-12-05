@@ -90,7 +90,7 @@ fn resource() -> PathBuf {
 }
 
 fn transform_file() -> (scratch::Scratch, PathBuf) {
-    let dir = scratch::Scratch::new(&common::work_root(), "wp132-identifier").unwrap();
+    let dir = scratch::Scratch::from_root(common::work_root, "wp132-identifier").unwrap();
     let path = std::fs::canonicalize(dir.path()).unwrap().join("transform.cpp");
     std::fs::write(&path, TRANSFORM).unwrap();
     (dir, path)

@@ -1749,21 +1749,23 @@ mod disk {
         }
     }
 
-    pub fn root(name: &str) -> PathBuf {
-        root_in(&common::work_root(), name)
+    pub fn root(name: &str) -> case_scratch::Scratch {
+        let scratch =
+            case_scratch::Scratch::from_root(common::work_root, &format!("wp063-write-{name}"))
+                .unwrap();
+        prepare_root(scratch)
     }
 
-    /// `root` under `base`: the folding root for a test about spelling on
-    /// a volume that folds (`common::folding_root`).
-    pub fn root_in(base: &Path, name: &str) -> PathBuf {
-        // test-scratch: Each caller uses a distinct case label within this binary.
-        let d = base.join(format!("wp063-write-{name}-{}", std::process::id()));
-        if d.exists() {
-            common::remove_tree(&d);
-        }
-        std::fs::create_dir_all(d.join("tree/sub")).unwrap();
-        std::fs::create_dir_all(d.join("store")).unwrap();
-        std::fs::canonicalize(&d).unwrap()
+    /// Root for a test about spelling on a volume that folds.
+    pub fn root_in(base: &Path, name: &str) -> case_scratch::Scratch {
+        let scratch = case_scratch::Scratch::new(base, &format!("wp063-write-{name}")).unwrap();
+        prepare_root(scratch)
+    }
+
+    fn prepare_root(scratch: case_scratch::Scratch) -> case_scratch::Scratch {
+        std::fs::create_dir_all(scratch.join("tree/sub")).unwrap();
+        std::fs::create_dir_all(scratch.join("store")).unwrap();
+        scratch.canonicalized().unwrap()
     }
 
     pub fn bytes(p: &Path) -> Vec<u8> {
@@ -2900,5 +2902,8 @@ fn s7_3_recover_reports_a_path_the_walk_finds_missing() {
 /// says which kind each root is.
 #[test]
 fn s11_5_folding_root() {
-    common::work_root::folding_guard(env!("CARGO_TARGET_TMPDIR"));
+    common::work_root::assert_folding_root();
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

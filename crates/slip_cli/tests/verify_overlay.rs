@@ -11,9 +11,7 @@
 mod common;
 
 use std::io::Read;
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use slip_exec::store::{Access, Store};
@@ -25,21 +23,20 @@ use slip_model::{Digest, Phase, RunRecord, Shard};
 const SLIP: &str = env!("CARGO_BIN_EXE_slip");
 
 struct Tree {
-    root: PathBuf,
+    root: case_scratch::Scratch,
 }
 
 impl Tree {
     /// `f` declared in `h.h`, defined in `a.cpp`, called in `b.cpp`; `c.cpp`
     /// includes nothing of it.
     fn new(name: &str) -> Tree {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let root =
-            // test-scratch: The per-call atomic sequence separates fixtures in this process.
-            common::work_root().join(format!("wp076-overlay-{}-{n}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+            case_scratch::Scratch::from_root(common::work_root, &format!("wp076-overlay-{name}"))
+                .unwrap()
+                .canonicalized()
+                .unwrap();
         std::fs::create_dir_all(root.join("src")).unwrap();
-        let t = Tree { root: std::fs::canonicalize(&root).unwrap() };
+        let t = Tree { root };
         t.write("src/h.h", "#pragma once\nint f(int);\n");
         t.write("src/a.cpp", "#include \"h.h\"\nint f(int x) { return x + 1; }\n");
         t.write("src/b.cpp", "#include \"h.h\"\nint g() { return f(2); }\n");
@@ -97,12 +94,6 @@ impl Tree {
 
     fn store(&self) -> Store {
         Store::open(&self.root.join("store"), Access::Shared).unwrap()
-    }
-}
-
-impl Drop for Tree {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 
@@ -223,3 +214,6 @@ fn s8_2_without_rules_an_observer_reading_no_overlay_file_is_unchanged() {
     assert!(!jobs.contains(&c_id));
     assert!(store.read_shard(&plan_id, Phase::Verify, 1, &c_id).unwrap().is_none());
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

@@ -2699,7 +2699,7 @@ const JOINS: &[Join] = &[
 /// no effect, with a message; `main.cpp` and a header are accepted.
 #[test]
 fn readonly_txt_refuses_lines_with_no_effect() {
-    let dir = scratch::Scratch::new(&common::work_root(), "rules-readonly-txt").unwrap();
+    let dir = scratch::Scratch::from_root(common::work_root, "rules-readonly-txt").unwrap();
     for (name, text) in [("a.cpp", ""), ("b.cpp", ""), ("dep.h", ""), ("rules.txt", "")] {
         std::fs::write(dir.join(name), text).unwrap();
     }
@@ -3110,7 +3110,7 @@ fn wp180_symlink_and_path_spelling_match() {
     use slip_model::keys::{Key, KeyKind, Name, Parent, Rule};
     use slip_model::{Command, FileRef, Language, Observer, Phase};
 
-    let root = scratch::Scratch::new(&common::work_root(), "wp180-symlink-spelling").unwrap();
+    let root = scratch::Scratch::from_root(common::work_root, "wp180-symlink-spelling").unwrap();
     std::fs::create_dir_all(root.join("own")).unwrap();
     std::fs::create_dir_all(root.join("dep")).unwrap();
     std::fs::create_dir_all(root.join("sub")).unwrap();
@@ -3848,7 +3848,7 @@ fn wp180_fr2_mf2_header_unit_import_probe_d() {
     use slip_digest::FixedAs;
     use slip_kiln::inclusions::InclusionOutcome;
 
-    let root = scratch::Scratch::new(&common::work_root(), "wp180-mf2-probe-d").unwrap();
+    let root = scratch::Scratch::from_root(common::work_root, "wp180-mf2-probe-d").unwrap();
     std::fs::create_dir_all(root.join("own")).unwrap();
     std::fs::create_dir_all(root.join("dep")).unwrap();
     std::fs::write(
@@ -4208,7 +4208,7 @@ fn wp180_fr2_m1_q14_and_e1_e2_probes() {
     assert_eq!(out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c), w1, "q14 inc");
 
     // E1 (-include) & E2 (#include_next in skipped group) on real disk.
-    let root = scratch::Scratch::new(&common::work_root(), "wp180-e1-e2").unwrap();
+    let root = scratch::Scratch::from_root(common::work_root, "wp180-e1-e2").unwrap();
     std::fs::create_dir_all(root.join("inc1")).unwrap();
     std::fs::create_dir_all(root.join("inc2")).unwrap();
     std::fs::create_dir_all(root.join("dep")).unwrap();
@@ -4311,7 +4311,7 @@ fn wp180_sweep_axis1_transitive_files() {
     assert_eq!(out.skipped_group_opener, Some((b"/case/mid2.h".to_vec(), 1, 1)), "V1c opener");
 
     // V1d: `-include own/pre.h` defining owned macro read by RO `dep/dep.h`.
-    let root = scratch::Scratch::new(&common::work_root(), "wp180-sweep-v1d").unwrap();
+    let root = scratch::Scratch::from_root(common::work_root, "wp180-sweep-v1d").unwrap();
     std::fs::create_dir_all(root.join("own")).unwrap();
     std::fs::create_dir_all(root.join("dep")).unwrap();
     std::fs::write(root.join("own/pre.h"), "#define PRE_OWN 1\n").unwrap();
@@ -4443,7 +4443,7 @@ fn wp180_sweep_axis2_macro_expansion() {
     assert_eq!(cause(&out, ok), wa1, "V2d_redef_undef: {:?}", out.causes);
 
     // V2d_cmd: `-DDEP_WANTS_Y=1` on command line, owned `#undef DEP_WANTS_Y`.
-    let root = scratch::Scratch::new(&common::work_root(), "wp180-sweep-v2d-cmd").unwrap();
+    let root = scratch::Scratch::from_root(common::work_root, "wp180-sweep-v2d-cmd").unwrap();
     std::fs::create_dir_all(root.join("own")).unwrap();
     std::fs::create_dir_all(root.join("dep")).unwrap();
     std::fs::write(root.join("own/y.h"), y_h).unwrap();
@@ -4945,7 +4945,8 @@ fn wp180_sweep_axis6_both_orders_and_mf2() {
     }
 
     // V6c.1 (MF2): header-unit import ONLY from dep/dep.h (no direct #include in main.cpp).
-    let root = scratch::Scratch::new(&common::work_root(), "wp180-sweep-v6c-import-only").unwrap();
+    let root =
+        scratch::Scratch::from_root(common::work_root, "wp180-sweep-v6c-import-only").unwrap();
     std::fs::create_dir_all(root.join("own")).unwrap();
     std::fs::create_dir_all(root.join("dep")).unwrap();
     std::fs::write(
@@ -5064,7 +5065,7 @@ fn wp180_sweep_axis6_mf2_tainted_import_site() {
 /// A fresh real-disk case with `own/` and `dep/` (read-only
 /// under [`wp180_disk_digest`]).
 fn wp180_disk_case(name: &str, files: &[(&str, &str)]) -> scratch::Scratch {
-    let scratch = scratch::Scratch::new(&common::work_root(), name).unwrap();
+    let scratch = scratch::Scratch::from_root(common::work_root, name).unwrap();
     wp180_write_case(scratch.path(), files);
     scratch
 }
@@ -5725,7 +5726,7 @@ const WP216_R4_CXX11_SHAPES: &[(&str, &str)] = &[
 
 /// One [`WP216_R4_CXX11_SHAPES`] case: the `<order>` cause, the predefine
 /// count and whether `acme::T` is `made`.
-fn wp216_r4_cxx11(name: &str, head: &str) -> (Option<Cause>, u64, bool) {
+fn wp216_r4_cxx11(name: &str, head: &str) -> (scratch::Scratch, (Option<Cause>, u64, bool)) {
     let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
     let main =
         "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
@@ -5742,7 +5743,7 @@ fn wp216_r4_cxx11(name: &str, head: &str) -> (Option<Cause>, u64, bool) {
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[], |_| {});
     assert!(out.cmdline_skipped_groups.is_empty(), "{name}: {:?}", out.cmdline_skipped_groups);
     let cause = out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
-    (cause, out.predefine_skipped_includes, out.made.iter().any(|m| m.name == "acme::T"))
+    (root, (cause, out.predefine_skipped_includes, out.made.iter().any(|m| m.name == "acme::T")))
 }
 
 /// KNOWN LIMIT, pinned (WP-216 round 4, operator option B; ledger row 86;
@@ -5761,7 +5762,8 @@ fn wp216_r4_cxx11(name: &str, head: &str) -> (Option<Cause>, u64, bool) {
 #[test]
 fn known_limit_wp216_r4_predefine_skipped_include_counted() {
     for &(name, head) in WP216_R4_CXX11_SHAPES {
-        assert_eq!(wp216_r4_cxx11(name, head), (None, 1, true), "{name}");
+        let (_scratch, result) = wp216_r4_cxx11(name, head);
+        assert_eq!(result, (None, 1, true), "{name}");
     }
 }
 
@@ -5775,7 +5777,8 @@ fn wp216_r4_predefine_skipped_include_exact() {
     let iii = Some(Cause::Unsupported("kiln/skipped-include-rows"));
     let want = [None, iii, iii];
     for (&(name, head), want) in WP216_R4_CXX11_SHAPES.iter().zip(want) {
-        assert_eq!(wp216_r4_cxx11(name, head).0, want, "{name}");
+        let (_scratch, result) = wp216_r4_cxx11(name, head);
+        assert_eq!(result.0, want, "{name}");
     }
 }
 
@@ -9615,7 +9618,7 @@ fn r180_pop(n: &str) -> String {
 /// The outcome of one case: whether `<order>` was refused by rule (2), and
 /// the counted sites `(file tail, line, count, macros)`.
 struct R180 {
-    scratch_path: std::path::PathBuf,
+    scratch: scratch::Scratch,
     refused: bool,
     sites: Vec<(String, u64, u64, Vec<String>)>,
     /// The refusal's opener `(file tail, line)`, when one was recorded.
@@ -9648,7 +9651,8 @@ fn r180_whole(
 }
 
 fn r180_scratch(name: &str, files: &[(&str, &str)]) -> scratch::Scratch {
-    let scratch = scratch::Scratch::new(&common::work_root(), &format!("wp180r-{name}")).unwrap();
+    let scratch =
+        scratch::Scratch::from_root(common::work_root, &format!("wp180r-{name}")).unwrap();
     wp180_write_case(scratch.path(), files);
     scratch
 }
@@ -9658,16 +9662,19 @@ fn wp180_review_fixtures_keep_reused_case_labels_separate() {
     let make = || r180_linked("c2", "#pragma once\n", &[], None, &[], &[]);
     let first = make();
     let second = make();
-    assert_ne!(first.scratch_path, second.scratch_path);
-    assert!(!first.scratch_path.exists());
-    assert!(!second.scratch_path.exists());
+    let first_path = first.scratch.path().to_owned();
+    let second_path = second.scratch.path().to_owned();
+    assert_ne!(first_path, second_path);
+    drop((first, second));
+    assert!(!first_path.exists());
+    assert!(!second_path.exists());
 }
 
 #[test]
 fn scratch_retains_a_panicking_case_and_cleans_up_a_passing_case() {
     let mut kept = None;
     let fail = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let scratch = scratch::Scratch::new(&common::work_root(), "scratch-panic").unwrap();
+        let scratch = scratch::Scratch::from_root(common::work_root, "scratch-panic").unwrap();
         let evidence = scratch.join("evidence.txt");
         std::fs::write(&evidence, "fixture evidence").unwrap();
         kept = Some(evidence);
@@ -9678,7 +9685,7 @@ fn scratch_retains_a_panicking_case_and_cleans_up_a_passing_case() {
     assert_eq!(std::fs::read_to_string(&evidence).unwrap(), "fixture evidence");
     std::fs::remove_dir_all(evidence.parent().unwrap()).unwrap();
 
-    let scratch = scratch::Scratch::new(&common::work_root(), "scratch-pass").unwrap();
+    let scratch = scratch::Scratch::from_root(common::work_root, "scratch-pass").unwrap();
     let path = scratch.to_path_buf();
     drop(scratch);
     assert!(!path.exists());
@@ -9717,13 +9724,7 @@ fn r180_linked(
         let f = String::from_utf8_lossy(f);
         (f.rsplit('/').next().unwrap_or(&f).to_owned(), *line)
     });
-    R180 {
-        scratch_path: root.to_path_buf(),
-        refused,
-        sites,
-        opener,
-        cmdline_skips: out.cmdline_once_guard_skips,
-    }
+    R180 { scratch, refused, sites, opener, cmdline_skips: out.cmdline_once_guard_skips }
 }
 
 /// The line of a head's last line (the conditional whose group the tail closes).

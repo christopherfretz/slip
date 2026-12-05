@@ -18,8 +18,9 @@ use slip_model::{Digest, Status, digests::Unit};
 /// parsed as C++14, and the translation unit's count of site-1 operands
 /// (`digest.operands.site.1`; 0 when absent).
 fn unit_of(label: &str, source: &str, name: &str) -> (Digest, bool, u64) {
-    let tree = Tree::new(&common::work_root(), label, &[("main.cpp", source.as_bytes())])
-        .expect("the tree");
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree =
+        Tree::new(&tree_parent, label, &[("main.cpp", source.as_bytes())]).expect("the tree");
     let observer = tree.observer("main.cpp", "c++14", &[]);
     // Every digested parse records the written-reference table (L0).
     let mut parse = ParseOptions::default();
@@ -111,3 +112,6 @@ fn a5_a_dynamic_exception_specification_holds_its_operands() {
     assert_eq!(a.0, again.0, "the same binding twice");
     assert_eq!((a.2, b.2), (1, 1), "the dynamic specification's operand is read (site 1)");
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

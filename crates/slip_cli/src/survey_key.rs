@@ -326,7 +326,6 @@ impl fmt::Debug for KeyedShards<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
 
     use slip_exec::store::Access;
     use slip_model::migrate::Facts;
@@ -335,28 +334,17 @@ mod tests {
     use super::*;
 
     struct TestStore {
-        dir: PathBuf,
         store: Store,
+        _scratch: case_scratch::Scratch,
     }
 
     impl TestStore {
         fn new(tag: &str) -> TestStore {
-            // Read at run time (WP-275): `SLIP_TEST_ROOT`, else the system's
-            // temporary directory.
-            let root =
-                std::env::var_os("SLIP_TEST_ROOT").map_or_else(std::env::temp_dir, PathBuf::from);
-            // test-scratch: Each caller uses a distinct case label within this binary.
-            let dir = root.join(format!("wp254-survey-key-{tag}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
-            fs::create_dir_all(&dir).unwrap();
-            let store = Store::open(&dir, Access::Exclusive).unwrap();
-            TestStore { dir, store }
-        }
-    }
-
-    impl Drop for TestStore {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.dir);
+            let scratch =
+                case_scratch::Scratch::in_test_root_or_temp(&format!("wp254-survey-key-{tag}"))
+                    .unwrap();
+            let store = Store::open(&scratch, Access::Exclusive).unwrap();
+            TestStore { store, _scratch: scratch }
         }
     }
 
@@ -643,3 +631,7 @@ mod tests {
         assert_eq!(keyed(&s, &k, &o.id), Err(Stale::NoFacts));
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

@@ -11,7 +11,6 @@ mod common;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use slip_cli::image::Image;
 use slip_cli::transform::reduce::reduce_round;
@@ -81,42 +80,27 @@ impl slip_apply::Files for Disk {
 /// A tree `s/` and a store in a directory of their own, removed on drop.
 /// The plan has one observer per main file.
 struct Tree {
-    base: PathBuf,
+    base: case_scratch::Scratch,
     subject: PathBuf,
     store: Store,
     plan: Plan,
     plan_id: Digest,
 }
 
-impl Drop for Tree {
-    fn drop(&mut self) {
-        // The bind mount sometimes answers ENOTEMPTY for a directory just
-        // emptied: try again, as the other tests do.
-        for _ in 0..3 {
-            if std::fs::remove_dir_all(&self.base).is_ok() || !self.base.exists() {
-                return;
-            }
-        }
-    }
-}
-
 const MAINS: [&str; 4] = ["a.cpp", "b.cpp", "e.cpp", "c.cpp"];
 
 impl Tree {
     fn new(name: &str) -> Tree {
-        Tree::new_in(&common::work_root(), name)
+        Tree::new_in(common::work_root, name)
     }
 
     /// A tree under `root`: the work root, or the folding root for a test
     /// about spelling on a volume that folds (`common::folding_root`).
-    fn new_in(root: &Path, name: &str) -> Tree {
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let n = N.fetch_add(1, Ordering::SeqCst);
-        // test-scratch: The per-call atomic sequence separates fixtures in this process.
-        let base = root.join(format!("wp074-{name}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        let base = std::fs::canonicalize(&base).unwrap();
+    fn new_in(root: impl FnOnce() -> PathBuf, name: &str) -> Tree {
+        let base = case_scratch::Scratch::from_root(root, &format!("wp074-{name}"))
+            .unwrap()
+            .canonicalized()
+            .unwrap();
         let subject = base.join("s");
         std::fs::create_dir_all(&subject).unwrap();
         for (rel, text) in FILES {
@@ -1044,7 +1028,7 @@ fn s5_1_two_entries_of_one_file_in_two_cases_fail_the_job() {
     else {
         return;
     };
-    let tree = Tree::new_in(&base, "two-entries-case");
+    let tree = Tree::new_in(|| base.clone(), "two-entries-case");
     let dir = tree.subject.clone();
     let upper = dir.join("W.h");
     let lower = std::fs::metadata(dir.join("w.h")).unwrap();
@@ -1377,7 +1361,7 @@ fn s8_1_the_map_job_refuses_an_entry_not_spelled_on_disk() {
     else {
         return;
     };
-    let tree = Tree::new_in(&base, "t1-map-case");
+    let tree = Tree::new_in(|| base.clone(), "t1-map-case");
     with_dependencies(&tree);
     assert!(std::fs::metadata(tree.subject.join("DEP")).is_ok(), "the folding root does not fold");
     let o = tree.observer("a.cpp");
@@ -1397,8 +1381,9 @@ fn s8_1_the_map_job_refuses_an_entry_not_spelled_on_disk() {
 #[test]
 fn s5_1_the_verify_job_checks_the_declared_files() {
     let (folding, folds) = common::folding_checked("s5_1_the_verify_job_checks_the_declared_files");
+    // test-scratch: one case owner: this test compares work and folding volumes.
     for (root, folds) in [(common::work_root(), false), (folding, folds)] {
-        let tree = Tree::new_in(&root, "t1-verify");
+        let tree = Tree::new_in(|| root, "t1-verify");
         with_dependencies(&tree);
         let r = tree.map_and_reduce();
         let (overlay, _) = tree.publish_overlay(&r.set, r.set_id);
@@ -1485,3 +1470,6 @@ fn s7_1_two_hard_links_refused_by_the_overlay_builder() {
     assert!(matches!(&err, slip_apply::ApplyError::Invalid(m) if m.contains(&both)), "{err:?}");
     assert_eq!(sunk, 0, "nothing handed to the sink");
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

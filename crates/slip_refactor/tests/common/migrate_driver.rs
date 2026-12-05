@@ -569,7 +569,8 @@ fn run_pipeline(
 ) -> Result<CaseResult, String> {
     let file_pairs: Vec<(&str, &[u8])> =
         pre_files.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
-    let tree = Tree::new(&work_root(), &format!("drv-{case_name}"), &file_pairs)
+    let tree_parent = case_scratch::Scratch::from_root(work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, &format!("drv-{case_name}"), &file_pairs)
         .map_err(|e| format!("create temp tree for {case_name}: {e}"))?;
     dirlinks(tree.root(), pre_files);
     let root_str = tree.root().to_string_lossy().into_owned();
@@ -935,24 +936,18 @@ fn run_pipeline(
     // Reduce round-1 shards into EditSet (checks EDTS section 3 round-trip!).
     // One directory per call with an RAII Drop guard so concurrent threads
     // never collide and early errors never leak scratch directories (WP-229).
-    struct ScratchGuard(PathBuf);
-    impl Drop for ScratchGuard {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let scratch = ScratchGuard(
-        // test-scratch: The per-call atomic sequence separates fixtures in this process.
-        work_root().join(format!("drv-reduce-{case_name}-{}-{call}", std::process::id())),
-    );
-    let _ = fs::remove_dir_all(&scratch.0);
-    fs::create_dir_all(&scratch.0).map_err(|e| format!("mkdir scratch: {e}"))?;
+    let scratch = case_scratch::Scratch::from_root(work_root, &format!("drv-reduce-{case_name}"))
+        .map_err(|e| format!("mkdir scratch: {e}"))?;
     let plan_id = content_digest(case_name.as_bytes());
-    let reduced =
-        reduce(&request, request_id, plan_id, 1, &r1_table, &ReduceOptions::new(scratch.0.clone()))
-            .map_err(|e| format!("reduce: {e}"))?;
+    let reduced = reduce(
+        &request,
+        request_id,
+        plan_id,
+        1,
+        &r1_table,
+        &ReduceOptions::new(scratch.to_path_buf()),
+    )
+    .map_err(|e| format!("reduce: {e}"))?;
     drop(scratch);
     let edit_set = reduced.edits;
     let edit_set_bytes = edit_set.to_bytes();
@@ -1442,3 +1437,6 @@ pub fn dirlinks(root: &Path, files: &BTreeMap<String, Vec<u8>>) {
         }
     }
 }
+
+#[path = "../../../../tests/common/scratch.rs"]
+mod case_scratch;

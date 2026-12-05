@@ -28,13 +28,11 @@ use slip_model::json::{self, Value};
 use slip_model::overlay::Overlay;
 use slip_model::{Digest, Phase, RunRecord};
 
-fn test_root(name: &str) -> PathBuf {
-    let base = std::env::var_os("SLIP_TEST_ROOT").map_or_else(std::env::temp_dir, PathBuf::from);
-    // test-scratch: Each caller uses a distinct case label within this binary.
-    let dir = base.join(format!("slip-cli-wp272-{}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    slip_spelling::real_path(&dir).unwrap()
+fn test_root(name: &str) -> case_scratch::Scratch {
+    case_scratch::Scratch::in_test_root_or_temp(&format!("slip-cli-wp272-{name}"))
+        .unwrap()
+        .canonicalized()
+        .unwrap()
 }
 
 fn slip_bin() -> PathBuf {
@@ -819,3 +817,6 @@ fn migration_run_distinguishes_unlisted_declarations_from_other_fold_errors() {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

@@ -147,7 +147,8 @@ fn try_extract_as(
     main_as_stdin: bool,
 ) -> Result<ObserverFacts, String> {
     let bytes: Vec<(&str, &[u8])> = files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
-    let tree = Tree::new(&common::work_root(), name, &bytes).expect("create tree");
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, name, &bytes).expect("create tree");
     let root = tree.root().to_string_lossy().into_owned();
     let ownership =
         Ownership { owned: vec![root.into_bytes()], readonly: Vec::new(), rebuilt: Vec::new() };
@@ -159,7 +160,9 @@ impl Fixture {
     fn build(name: &str, files: &[(&str, &str)], observers: &[(&str, &[&str])]) -> Fixture {
         let owned_files: Vec<(&str, &[u8])> =
             files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
-        let tree = Tree::new(&common::work_root(), name, &owned_files).expect("create tree");
+        let tree_parent =
+            case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+        let tree = Tree::new(&tree_parent, name, &owned_files).expect("create tree");
         let root_str = tree.root().to_string_lossy().into_owned();
         let ownership = Ownership {
             owned: vec![root_str.as_bytes().to_vec()],
@@ -2475,7 +2478,9 @@ fn mf2_perf_benchmark_std_headers_and_openings() {
                 "namespace legacy {{\nstruct S_{i} {{ int v = {i}; }};\nvoid fn_{i}(const S_{i} &) {{}}\n}}"
             );
         }
-        let tree = Tree::new(&common::work_root(), label, &[("unit.cpp", src.as_bytes())]).unwrap();
+        let tree_parent =
+            case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+        let tree = Tree::new(&tree_parent, label, &[("unit.cpp", src.as_bytes())]).unwrap();
         let root_str = tree.root().to_string_lossy().into_owned();
         let ownership = Ownership {
             owned: vec![root_str.as_bytes().to_vec()],
@@ -3444,7 +3449,9 @@ impl GrowthWorker {
     fn spawn(tag: &str, src: &str) -> Self {
         use slip_refactor::relocate::ExtractWork;
 
-        let tree = Tree::new(&common::work_root(), tag, &[("a.cpp", src.as_bytes())]).unwrap();
+        let tree_parent =
+            case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+        let tree = Tree::new(&tree_parent, tag, &[("a.cpp", src.as_bytes())]).unwrap();
         let root_str = tree.root().to_string_lossy().into_owned();
         let ownership = Ownership {
             owned: vec![root_str.as_bytes().to_vec()],
@@ -6845,7 +6852,9 @@ impl Fixture {
     ) -> Fixture {
         let owned_files: Vec<(&str, &[u8])> =
             files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
-        let tree = Tree::new(&common::work_root(), name, &owned_files).expect("create tree");
+        let tree_parent =
+            case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+        let tree = Tree::new(&tree_parent, name, &owned_files).expect("create tree");
         let root_str = tree.root().to_string_lossy().into_owned();
         let resolve = |dirs: &[&str]| -> Vec<Vec<u8>> {
             let mut v: Vec<Vec<u8>> = dirs
@@ -7360,7 +7369,8 @@ fn own_g_probe_sites_classifies_rebuilt_reference_file() {
         ("gen/req.inc", b"inline int call_target() { return legacy::target(); }\n"),
         ("src/a.cpp", b"#include \"src/api.h\"\n#include \"gen/req.inc\"\n"),
     ];
-    let tree = Tree::new(&common::work_root(), "own_g_probe_rebuilt_site", &files).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, "own_g_probe_rebuilt_site", &files).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
     let own = Ownership {
         owned: vec![format!("{root_str}/src").into_bytes()],
@@ -7671,3 +7681,6 @@ fn own_g_unlisted_macro_made_decl_names_spelling_file() {
         other => panic!("expected UnlistedDeclaringFiles, got {other:?}"),
     }
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

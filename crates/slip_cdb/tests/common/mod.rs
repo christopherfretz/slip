@@ -3,25 +3,16 @@
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// A fresh directory under `std::env::temp_dir()`, removed when dropped.
 pub struct TempDir {
-    path: PathBuf,
+    path: case_scratch::Scratch,
 }
 
 impl TempDir {
     pub fn new(tag: &str) -> TempDir {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir()
-            // test-scratch: The per-call atomic sequence separates fixtures in this process.
-            .join(format!("slip_cdb-test-{tag}-{}-{nanos}-{n}", std::process::id()));
-        std::fs::create_dir_all(&path).expect("create temporary directory");
+        let path = case_scratch::Scratch::in_temp(&format!("slip_cdb-test-{tag}"))
+            .expect("create temporary directory");
         TempDir { path }
     }
 
@@ -50,12 +41,9 @@ impl TempDir {
     }
 }
 
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
-
 pub fn strings(words: &[&str]) -> Vec<String> {
     words.iter().map(|w| (*w).to_owned()).collect()
 }
+
+#[path = "../../../../tests/common/scratch.rs"]
+mod case_scratch;

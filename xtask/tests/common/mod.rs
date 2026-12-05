@@ -11,12 +11,10 @@ mod executable;
 pub use executable::{copy_executable, write_executable, write_new_executable};
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 pub struct Fixture {
     pub root: PathBuf,
+    _scratch: case_scratch::Scratch,
 }
 
 /// The files of the passing fixture.
@@ -113,19 +111,12 @@ impl Fixture {
     /// An empty new directory, under `$SLIP_TEST_ROOT/xtask` when
     /// `SLIP_TEST_ROOT` is set and absolute (else `std::env::temp_dir()`).
     pub fn empty(tag: &str) -> Fixture {
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let base = std::env::var_os("SLIP_TEST_ROOT")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .map_or_else(std::env::temp_dir, |p| p.join("xtask"));
-        // test-scratch: The per-call atomic sequence separates fixtures in this process.
-        let root = base.join(format!("slip-xtask-{tag}-{}-{n}", std::process::id()));
-        if root.exists() {
-            std::fs::remove_dir_all(&root).unwrap();
-        }
-        std::fs::create_dir_all(&root).unwrap();
-        Fixture { root }
+        let scratch = case_scratch::Scratch::in_absolute_test_root_or_temp(
+            &format!("slip-xtask-{tag}"),
+            "xtask",
+        )
+        .unwrap();
+        Fixture { root: scratch.to_path_buf(), _scratch: scratch }
     }
 
     pub fn write(&self, rel: &str, text: &str) {
@@ -147,8 +138,5 @@ impl Fixture {
     }
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

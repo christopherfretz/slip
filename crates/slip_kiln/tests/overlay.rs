@@ -22,20 +22,19 @@ type Entry = (Vec<u8>, Arc<[u8]>);
 /// A tree `a/` under the work root and, for the reference, its copy
 /// `b/`; removed on drop.
 struct Tree {
-    base: PathBuf,
+    base: case_scratch::Scratch,
 }
 
 impl Tree {
     fn new(name: &str) -> Tree {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let base = common::work_root()
-            // test-scratch: The per-call atomic sequence separates fixtures in this process.
-            .join(format!("slip-kiln-overlay-{}-{n}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = case_scratch::Scratch::from_root(
+            common::work_root,
+            &format!("slip-kiln-overlay-{name}"),
+        )
+        .unwrap()
+        .canonicalized()
+        .unwrap();
         std::fs::create_dir_all(base.join("a")).unwrap();
-        let base = std::fs::canonicalize(&base).unwrap();
         Tree { base }
     }
 
@@ -86,12 +85,6 @@ impl Tree {
         for (rel, text) in replaced {
             std::fs::write(self.b().join(rel), text).unwrap();
         }
-    }
-}
-
-impl Drop for Tree {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.base);
     }
 }
 
@@ -365,3 +358,6 @@ fn overlay_with_written_references() {
         "the call's name at its offset in the overlay's bytes: {spans:?}"
     );
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

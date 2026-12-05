@@ -2050,7 +2050,7 @@ const CLEANUP_TOKEN_ENV: &str = "SLIP_TRANSFORM_CLEANUP_TOKEN";
 fn next_cleanup_token(tag: &str) -> String {
     static NEXT_TOKEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let seq = NEXT_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    // test-scratch: The process marker includes a per-call atomic sequence.
+    // test-scratch: atomic sequence: this process marker includes the invocation counter.
     format!("{tag}-{}-{seq}", std::process::id())
 }
 
@@ -2296,7 +2296,7 @@ impl FallbackTokenCleanup {
 
 impl Drop for FallbackTokenCleanup {
     fn drop(&mut self) {
-        // test-scratch: The PID identifies a process or group in a signal or liveness check.
+        // test-scratch: one case owner: the PID identifies the process or group this case checks.
         let own_pg = proc_state_and_pgrp(&std::process::id().to_string()).map(|(_, pg)| pg);
         let Ok(rd) = std::fs::read_dir("/proc") else {
             return;
@@ -5961,6 +5961,7 @@ fn wp246_transform_prints_resolved_clang_oracle_line() {
     let resolved =
         xtask::transform::resolve_clang_path(&clang, Path::new("/"), path_env.as_deref());
     let cwd = std::env::current_dir().unwrap();
+    // test-scratch: never written: the version invocation performs no compilation.
     let ver = xtask::transform::probe_clang_version(&resolved, &cwd, &std::env::temp_dir())
         .expect("clang --version");
     let expected = xtask::transform::format_clang_oracle(&resolved, &ver);
@@ -6445,3 +6446,6 @@ fn wp256_slip_from_cargo_messages_refuses_two_slips_of_one_package() {
         Ok(PathBuf::from("/t/x86_64-unknown-linux-gnu/debug/slip"))
     );
 }
+
+#[path = "../../tests/common/scratch.rs"]
+mod case_scratch;

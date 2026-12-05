@@ -944,21 +944,8 @@ fn decode_record(buf: &[u8], list_meta: &[ListMeta], out: &mut PartStreams) -> R
 mod tests {
     use super::*;
 
-    fn scratch_dir(name: &str) -> PathBuf {
-        static N: AtomicU64 = AtomicU64::new(0);
-        // Read at run time (WP-275): `SLIP_TEST_ROOT`, else the system's
-        // temporary directory.
-        let root =
-            std::env::var_os("SLIP_TEST_ROOT").map_or_else(std::env::temp_dir, PathBuf::from);
-        let dir = root.join(format!(
-            "wp150-part-{name}-{}-{}",
-            // test-scratch: The per-call atomic sequence separates fixtures in this process.
-            std::process::id(),
-            N.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch_dir(name: &str) -> case_scratch::Scratch {
+        case_scratch::Scratch::in_test_root_or_temp(&format!("wp150-part-{name}")).unwrap()
     }
 
     fn made_record(key: Digest, list_id: u64, rule: u64, file: &[u8]) -> Vec<u8> {
@@ -1105,3 +1092,7 @@ mod tests {
         assert_eq!(key_slice(&d, 255, 1), 0b1);
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

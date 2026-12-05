@@ -7,32 +7,22 @@
 mod common;
 
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::Path;
 
 use slip_kiln::{Lookups, ParseOptions, parse_observer_with};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
 
 struct Dir {
-    root: PathBuf,
-}
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
+    root: case_scratch::Scratch,
 }
 
 impl Dir {
     fn new(name: &str) -> Dir {
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let n = N.fetch_add(1, Ordering::SeqCst);
         let root =
-            // test-scratch: The per-call atomic sequence separates fixtures in this process.
-            common::work_root().join(format!("wp052-lookups-{name}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let root = std::fs::canonicalize(&root).unwrap();
+            case_scratch::Scratch::from_root(common::work_root, &format!("wp052-lookups-{name}"))
+                .unwrap()
+                .canonicalized()
+                .unwrap();
         Dir { root }
     }
 
@@ -807,3 +797,6 @@ fn wp191_include_and_embed_same_file_read_set_exact() {
     let count = l.read.iter().filter(|p| *p == &both).count();
     assert_eq!(count, 1, "expected `both.h` exactly once in Lookups::read: {:?}", l.read);
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

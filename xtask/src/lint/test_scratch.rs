@@ -1,19 +1,23 @@
-//! Reject process IDs and literal children of shared roots in test scratch
-//! paths. Test code that uses either safely documents the reason at the site.
+//! Flag shared scratch sources in tests before any path is constructed.
 
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeSet, VecDeque};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
 
 use super::Violation;
-use super::real_path::{is_cfg_test, skip_annotated_item, skip_balanced};
+use super::real_path::{skip_annotated_item, skip_balanced};
 use super::rust_tokens::{Token, tokens_with_strings};
 use crate::repo::Repo;
 
 const LINT: &str = "test-scratch";
-const REASON: &str = "// test-scratch: ";
+const MARKER: &str = "// test-scratch: ";
 
 fn at(toks: &[Token<'_>], i: usize, want: &[&str]) -> bool {
     toks.get(i..i + want.len()).is_some_and(|ts| ts.iter().zip(want).all(|(t, w)| t.text == *w))
+}
+
+fn value<'a>(toks: &[Token<'a>], i: usize) -> &'a str {
+    toks.get(i).map_or("", |t| t.text)
 }
 
 fn string(token: &str) -> Option<&str> {
@@ -25,205 +29,302 @@ fn string(token: &str) -> Option<&str> {
     }
 }
 
-/// The opening parenthesis of a call or grouping ending at `close`.
-fn open_paren(toks: &[Token<'_>], close: usize) -> Option<usize> {
-    let mut depth = 0;
-    for i in (0..close).rev() {
-        match toks[i].text {
-            ")" => depth += 1,
-            "(" if depth == 0 => return Some(i),
-            "(" => depth -= 1,
-            _ => {}
-        }
-    }
-    None
+fn env_macro(toks: &[Token<'_>], i: usize, name: &str) -> bool {
+    matches!(value(toks, i), "env" | "option_env")
+        && at(toks, i + 1, &["!"])
+        && matches!(value(toks, i + 2), "(" | "[" | "{")
+        && string(value(toks, i + 3)) == Some(name)
 }
 
-fn cargo_tmpdir(toks: &[Token<'_>]) -> bool {
-    let [name, bang, open, value, close] = toks else { return false };
-    name.text == "env"
-        && bang.text == "!"
-        && open.text == "("
-        && close.text == ")"
-        && string(value.text) == Some("CARGO_TARGET_TMPDIR")
-}
-
-fn root_call(toks: &[Token<'_>], open: usize, close: usize) -> bool {
-    let args = &toks[open + 1..close];
-    let callee = open.checked_sub(1).and_then(|i| toks.get(i)).map(|t| t.text);
-    match callee {
-        Some("work_root") => args.is_empty(),
-        Some("work_root_or") => true,
-        Some("new" | "from") if open >= 3 => {
-            cargo_tmpdir(args)
-                && (at(toks, open - 3, &["Path", "::"]) || at(toks, open - 3, &["PathBuf", "::"]))
-        }
-        _ => false,
-    }
-}
-
-type Roots<'a> = BTreeMap<&'a str, bool>;
-
-fn shared_root(toks: &[Token<'_>], last: usize, scope: &[Roots<'_>]) -> bool {
-    if toks[last].text == ")" {
-        return open_paren(toks, last).is_some_and(|open| root_call(toks, open, last));
-    }
-    if last > 0 && matches!(toks[last - 1].text, "." | "::") {
-        return false;
-    }
-    scope.iter().rev().find_map(|s| s.get(toks[last].text)).copied().unwrap_or(false)
-}
-
-/// The path receiver may be one local binding of a shared root. Stop at
-/// the initializer's first semicolon and remember only a recognized root,
-/// so an ordinary scratch path shadowing a shared root remains valid.
-fn root_binding<'a>(
-    toks: &[Token<'a>],
-    start: usize,
-    scopes: &[Roots<'a>],
-) -> Option<(usize, &'a str, bool)> {
-    let start = start + usize::from(at(toks, start, &["mut"]));
-    let name = toks.get(start)?.text;
-    if !name.starts_with(|c: char| c == '_' || c.is_alphabetic()) {
-        return None;
-    }
-    let mut eq = start + 1;
-    if at(toks, eq, &[":"]) {
-        eq += toks[eq + 1..].iter().position(|t| matches!(t.text, "=" | ";"))? + 1;
-    }
-    if !at(toks, eq, &["="]) {
-        return None;
-    }
-    let init = &toks[eq + 1..];
-    let end = init.iter().position(|t| matches!(t.text, ";" | "{" | "}"))?;
-    let is_root = end > 0
-        && init[end].text == ";"
-        && shared_root(&init[..end], end - 1, scopes)
-        && !init[..end].iter().any(|t| t.text == ".");
-    // Install the binding after its simple initializer, which may still
-    // use a root with the same name from an outer binding.
-    Some((eq + 1 + end, name, is_root))
-}
-
-fn literal_join(toks: &[Token<'_>], i: usize) -> bool {
-    at(toks, i, &[".", "join", "("])
-        && toks.get(i + 3).and_then(|t| string(t.text)).is_some()
-        && (at(toks, i + 4, &[")"]) || at(toks, i + 4, &[",", ")"]))
-}
-
-fn justified(lines: &[&str], line: usize) -> bool {
-    line.checked_sub(2)
-        .and_then(|i| lines.get(i))
-        .and_then(|l| l.trim_start().strip_prefix(REASON))
-        .is_some_and(|reason| !reason.trim().is_empty())
-}
-
-fn inspect(path: &str, lines: &[&str], toks: &[Token<'_>], out: &mut Vec<Violation>) {
-    let mut scopes = vec![Roots::new()];
-    let mut pending = BTreeMap::new();
-    for (i, tok) in toks.iter().enumerate() {
-        if let Some((name, is_root)) = pending.remove(&i) {
-            scopes.last_mut().expect("outer scope").insert(name, is_root);
-        }
-        match tok.text {
-            "{" => scopes.push(Roots::new()),
-            "}" if scopes.len() > 1 => {
-                scopes.pop();
-            }
-            "let" => {
-                if let Some((end, name, is_root)) = root_binding(toks, i + 1, &scopes)
-                    && (is_root || scopes.iter().any(|scope| scope.contains_key(name)))
-                {
-                    pending.insert(end, (name, is_root));
-                }
-            }
-            _ => {}
-        }
-        let violation = if at(toks, i, &["process", "::", "id"]) {
-            "uses a process ID in test code"
-        } else if i > 0 && literal_join(toks, i) && shared_root(toks, i - 1, &scopes) {
-            "joins a literal child to a shared test work root"
-        } else {
-            continue;
-        };
-        if !justified(lines, tok.line) {
-            out.push(Violation::new(
-                path,
-                Some(tok.line),
-                LINT,
-                format!("{violation}; use Scratch or justify with `{REASON}<reason>` above"),
-            ));
-        }
-    }
-}
-
-fn test_attr(toks: &[Token<'_>], i: usize) -> bool {
-    if is_cfg_test(toks, i) || at(toks, i, &["#", "[", "test", "]"]) {
+/// An import of the item is the source in an aliased or braced use tree.
+fn named_item(toks: &[Token<'_>], i: usize, module: &str, item: &str) -> bool {
+    if at(toks, i, &[module, "::", item]) {
         return true;
     }
-    if !at(toks, i, &["#", "[", "cfg", "(", "all", "("]) {
+    if !at(toks, i, &[module, "::", "{"]) {
         return false;
     }
-    let mut j = i + 6;
-    while let Some(t) = toks.get(j) {
-        match t.text {
-            ")" | "]" => return false,
-            "(" => j = skip_balanced(toks, j, "(", ")"),
-            "test" if matches!(toks.get(j + 1).map(|t| t.text), Some("," | ")")) => {
-                return true;
-            }
-            _ => j += 1,
+    let end = skip_balanced(toks, i + 2, "{", "}");
+    let mut j = i + 3;
+    while j < end {
+        if value(toks, j) == item && matches!(value(toks, j - 1), "{" | ",") {
+            return true;
+        }
+        if value(toks, j) == "{" {
+            j = skip_balanced(toks, j, "{", "}");
+        } else {
+            j += 1;
         }
     }
     false
 }
 
-/// Return whether the file contains only tests, or skip non-Rust and non-code paths.
+fn source(toks: &[Token<'_>], i: usize) -> Option<&'static str> {
+    let name = value(toks, i);
+    if matches!(name, "work_root" | "work_root_or" | "folding_root")
+        && at(toks, i + 1, &["("])
+        && !(i > 0 && at(toks, i - 1, &["fn"]))
+    {
+        return Some("calls a shared test work root");
+    }
+    if env_macro(toks, i, "CARGO_TARGET_TMPDIR") {
+        // The direct Cargo fallback is part of the single work_root_or source.
+        let direct_fallback = i >= 2
+            && at(toks, i - 2, &["work_root_or", "("])
+            && (at(toks, i + 5, &[")"]) || at(toks, i + 5, &[",", ")"]));
+        return (!direct_fallback).then_some("reads CARGO_TARGET_TMPDIR");
+    }
+    if env_macro(toks, i, "SLIP_TEST_ROOT")
+        || (matches!(name, "var" | "var_os")
+            && at(toks, i + 1, &["("])
+            && (string(value(toks, i + 2)) == Some("SLIP_TEST_ROOT")
+                || at(toks, i + 2, &["work_root", "::", "VAR"])))
+    {
+        return Some("reads SLIP_TEST_ROOT");
+    }
+    if name == "env" && named_item(toks, i, "env", "temp_dir") {
+        return Some("uses std::env::temp_dir");
+    }
+    if name == "process" && named_item(toks, i, "process", "id") {
+        return Some("uses a process ID in test code");
+    }
+    None
+}
+
+fn functions(toks: &[Token<'_>]) -> Vec<(Range<usize>, bool)> {
+    let mut items: Vec<(Range<usize>, bool)> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    for (i, t) in toks.iter().enumerate() {
+        while open.last().is_some_and(|&index| items[index].0.end <= i) {
+            open.pop();
+        }
+        if t.text == "fn"
+            && value(toks, i + 1).starts_with(|c: char| c == '_' || c.is_alphabetic())
+            && matches!(value(toks, i + 2), "(" | "<")
+        {
+            let end = skip_annotated_item(toks, i);
+            open.push(items.len());
+            items.push((i..end, false));
+        }
+        if at(toks, i, &[".", "fetch_add", "("])
+            && let Some(&index) = open.last()
+        {
+            items[index].1 = true;
+        }
+    }
+    items
+}
+
+fn justified(reason: &str, funcs: &[(Range<usize>, bool)], at: usize) -> bool {
+    let Some((kind, explanation)) = reason.split_once(": ") else { return false };
+    !explanation.trim().is_empty()
+        && match kind {
+            "atomic sequence" => {
+                funcs.iter().rfind(|(range, _)| range.contains(&at)).is_some_and(|f| f.1)
+            }
+            "one case owner" | "never written" => true,
+            _ => false,
+        }
+}
+
+fn inspect(path: &str, text: &str, toks: &[Token<'_>], ranges: &[Range<usize>]) -> Vec<Violation> {
+    let lines: Vec<_> = text.lines().collect();
+    let funcs = if text.contains("atomic sequence: ") { functions(toks) } else { Vec::new() };
+    let mut used = BTreeSet::new();
+    let mut out = Vec::new();
+    for (i, tok) in toks.iter().enumerate() {
+        let Some(message) = source(toks, i) else { continue };
+        if !ranges.iter().any(|range| range.contains(&i)) {
+            continue;
+        }
+        let marker = tok
+            .line
+            .checked_sub(2)
+            .and_then(|line| lines.get(line))
+            .and_then(|line| line.trim_start().strip_prefix(MARKER));
+        if marker.is_some_and(|reason| justified(reason, &funcs, i)) && used.insert(tok.line) {
+            continue;
+        }
+        out.push(Violation::new(
+            path,
+            Some(tok.line),
+            LINT,
+            format!("{message}; use Scratch or justify with `{MARKER}<reason>` above"),
+        ));
+    }
+    out
+}
+
+/// A test predicate in an `all` or `any` condition still gates test code.
+/// Negations are tracked so `cfg(not(test))` stays outside the rule.
+fn test_predicate(toks: &[Token<'_>], negated: bool) -> bool {
+    let mut i = 0;
+    while i < toks.len() {
+        if at(toks, i, &["not", "("]) {
+            let end = skip_balanced(toks, i + 1, "(", ")");
+            if test_predicate(&toks[i + 2..end.saturating_sub(1).max(i + 2)], !negated) {
+                return true;
+            }
+            i = end;
+        } else {
+            if !negated && value(toks, i) == "test" {
+                return true;
+            }
+            i += 1;
+        }
+    }
+    false
+}
+
+fn attribute(toks: &[Token<'_>], start: usize) -> Option<(Range<usize>, bool)> {
+    let inner = at(toks, start, &["#", "!", "["]);
+    if !inner && !at(toks, start, &["#", "["]) {
+        return None;
+    }
+    let open = start + 1 + usize::from(inner);
+    let end = skip_balanced(toks, open, "[", "]");
+    Some((open + 1..end.saturating_sub(1).max(open + 1), inner))
+}
+
+fn test_attribute(toks: &[Token<'_>]) -> bool {
+    at(toks, 0, &["test"]) || (at(toks, 0, &["cfg", "("]) && test_predicate(&toks[2..], false))
+}
+
+struct Scopes<'a> {
+    toks: &'a [Token<'a>],
+    ranges: Vec<Range<usize>>,
+    external: Vec<PathBuf>,
+}
+
+impl Scopes<'_> {
+    fn walk(&mut self, body: Range<usize>, dir: &Path, file_dir: &Path, inherited: bool) {
+        let mut i = body.start;
+        let mut all = inherited;
+        // Inner attributes can follow any other inner attributes on the file
+        // or module. They apply to the whole body.
+        while let Some((attr, true)) = attribute(self.toks, i) {
+            all |= test_attribute(&self.toks[attr.clone()]);
+            i = attr.end + 1;
+        }
+        if all {
+            self.ranges.push(body.clone());
+        }
+        while i < body.end {
+            let start = i;
+            let mut marked = false;
+            let mut path = None;
+            while let Some((attr, false)) = attribute(self.toks, i) {
+                let t = &self.toks[attr.clone()];
+                marked |= test_attribute(t);
+                if at(t, 0, &["path", "="]) {
+                    path = string(value(t, 2));
+                }
+                i = attr.end + 1;
+            }
+            let mut item = i;
+            if at(self.toks, item, &["pub"]) {
+                item += 1;
+                if at(self.toks, item, &["("]) {
+                    item = skip_balanced(self.toks, item, "(", ")");
+                }
+            }
+            if at(self.toks, item, &["mod"]) {
+                let name = value(self.toks, item + 1);
+                match value(self.toks, item + 2) {
+                    "{" => {
+                        let end = skip_balanced(self.toks, item + 2, "{", "}");
+                        let child = dir.join(path.unwrap_or(name));
+                        self.walk(item + 3..end.saturating_sub(1), &child, &child, all || marked);
+                        i = end;
+                        continue;
+                    }
+                    ";" if all || marked => {
+                        if let Some(path) = path {
+                            self.external.push(file_dir.join(path));
+                        } else {
+                            self.external.push(dir.join(format!("{name}.rs")));
+                            self.external.push(dir.join(name).join("mod.rs"));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if marked && !all {
+                let end = skip_annotated_item(self.toks, i);
+                self.ranges.push(start..end);
+                i = end.max(start + 1);
+            } else {
+                i = i.max(start) + 1;
+            }
+        }
+    }
+}
+
 fn test_file(path: &str) -> Option<bool> {
-    if Path::new(path).extension().is_none_or(|ext| ext != "rs")
+    if !path.ends_with(".rs")
         || matches!(path, "tests/common/scratch.rs" | "crates/slip_kiln/tests/common/work_root.rs")
     {
         return None;
     }
-    if path.starts_with("tests/") {
-        return Some(true);
-    }
-    let local = if let Some(rest) = path.strip_prefix("crates/") {
-        rest.split_once('/')?.1
-    } else {
-        path.strip_prefix("xtask/")?
+    let inside = match path.strip_prefix("crates/") {
+        Some(rest) => rest.split_once('/')?.1,
+        None => path.strip_prefix("xtask/").unwrap_or(path),
     };
-    match local.split_once('/')?.0 {
-        "tests" => Some(true),
+    match inside.split_once('/')?.0 {
+        "tests" | "benches" => Some(true),
         "src" => Some(false),
         _ => None,
     }
 }
 
+fn module_dir(path: &Path) -> PathBuf {
+    let parent = path.parent().expect("Rust source parent");
+    let stem = path.file_stem().expect("Rust source name");
+    if stem == "lib" || stem == "main" || stem == "mod" || parent.ends_with("src/bin") {
+        parent.to_owned()
+    } else {
+        parent.join(stem)
+    }
+}
+
 pub fn check(repo: &Repo) -> Vec<Violation> {
-    let mut out = Vec::new();
-    for path in repo.files() {
-        let Some(whole_file) = test_file(path) else { continue };
-        let Some(text) = repo.read(path) else { continue };
-        if !["process", "work_root", "CARGO_TARGET_TMPDIR"].iter().any(|s| text.contains(s)) {
+    let mut pending: VecDeque<_> = repo
+        .files()
+        .filter_map(|path| test_file(path).map(|whole| (path.to_owned(), whole)))
+        .collect();
+    let mut scanned = BTreeSet::new();
+    let mut out = std::collections::BTreeMap::new();
+    while let Some((path, whole)) = pending.pop_front() {
+        if !scanned.insert((path.clone(), whole)) || (whole && test_file(&path).is_none()) {
+            continue;
+        }
+        let Some(text) = repo.read(&path) else { continue };
+        if !(if whole {
+            ["process", "env", "work_root", "folding_root", "SLIP_TEST_ROOT", "mod"]
+                .iter()
+                .any(|s| text.contains(s))
+        } else {
+            text.contains("test")
+        }) {
             continue;
         }
         let toks = tokens_with_strings(&text);
-        let lines: Vec<_> = text.lines().collect();
-        if whole_file || at(&toks, 0, &["#", "!", "[", "cfg", "(", "test", ")", "]"]) {
-            inspect(path, &lines, &toks, &mut out);
-        } else {
-            let mut i = 0;
-            while i < toks.len() {
-                if test_attr(&toks, i) {
-                    let end = skip_annotated_item(&toks, i);
-                    inspect(path, &lines, &toks[i..end], &mut out);
-                    i = end;
-                } else {
-                    i += 1;
-                }
+        let file = Path::new(&path);
+        let mut scopes = Scopes { toks: &toks, ranges: Vec::new(), external: Vec::new() };
+        scopes.walk(
+            0..toks.len(),
+            &module_dir(file),
+            file.parent().expect("Rust source parent"),
+            whole,
+        );
+        for child in scopes.external.iter().filter_map(|p| p.to_str()) {
+            if repo.is_file(child) {
+                pending.push_back((child.to_owned(), true));
             }
         }
+        if !scopes.ranges.is_empty() {
+            out.insert(path.clone(), inspect(&path, &text, &toks, &scopes.ranges));
+        }
     }
-    out
+    out.into_values().flatten().collect()
 }

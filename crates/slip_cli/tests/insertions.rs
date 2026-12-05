@@ -15,7 +15,6 @@ mod common;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
 use std::process::Command;
 
 use slip_apply::{Files, build};
@@ -76,12 +75,8 @@ fn d(b: u8) -> Digest {
     Digest([b; 32])
 }
 
-fn scratch(name: &str) -> PathBuf {
-    // test-scratch: Each caller uses a distinct case label within this binary.
-    let dir = common::work_root().join(format!("wp174-cli-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
+fn scratch(name: &str) -> case_scratch::Scratch {
+    case_scratch::Scratch::from_root(common::work_root, &format!("wp174-cli-{name}")).unwrap()
 }
 
 /// Parses `src` with Kiln and finds the pre-image `KeyId` of the unit whose
@@ -271,8 +266,9 @@ fn insert_spelled_obligation_holds() {
     };
     let shard = map_shard(d(1), req_id, fref.clone(), vec![], vec![ins]);
     let shards = VecShards(vec![(d(1), shard.to_bytes())]);
+    let scratch_case = scratch("spelled_holds");
     let reduced =
-        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch("spelled_holds"))).unwrap();
+        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(reduced.edits.state, SetState::Accepted);
 
     let set_id = content_id(&reduced.edits.to_bytes()).unwrap();
@@ -337,8 +333,10 @@ fn insert_spelled_obligation_holds() {
     };
     let bad_shard = map_shard(d(1), req_id, fref, vec![], vec![bad_ins]);
     let bad_shards = VecShards(vec![(d(1), bad_shard.to_bytes())]);
+    let scratch_case = scratch("spelled_bad");
     let bad_reduced =
-        reduce(&req, req_id, d(9), 1, &bad_shards, &Options::new(scratch("spelled_bad"))).unwrap();
+        reduce(&req, req_id, d(9), 1, &bad_shards, &Options::new(scratch_case.to_path_buf()))
+            .unwrap();
     let bad_set_id = content_id(&bad_reduced.edits.to_bytes()).unwrap();
     let bad_built = build(&bad_reduced.edits, bad_set_id, &mem).unwrap();
     let bad_post = String::from_utf8(bad_built.blobs[0].1.clone()).unwrap();
@@ -669,8 +667,9 @@ fn insert_spelled_carried_by_copy_obligation_holds() {
     };
     let shard = map_shard(d(1), req_id, fref, vec![del_a, move_a], vec![ins]);
     let shards = VecShards(vec![(d(1), shard.to_bytes())]);
+    let scratch_case = scratch("carried_spelled");
     let reduced =
-        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch("carried_spelled"))).unwrap();
+        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(reduced.edits.state, SetState::Accepted);
 
     let set_id = content_id(&reduced.edits.to_bytes()).unwrap();
@@ -873,3 +872,6 @@ fn insert_at_directive_refused_by_slip_check() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

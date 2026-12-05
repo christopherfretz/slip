@@ -19,17 +19,16 @@ mod cases;
 #[path = "../../../tests/common/executable.rs"]
 mod executable;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use cases::common::{self, verify_cli};
 use slip_model::json;
 use verify_cli::{Class, Image, Outcome, Pin, Rejection};
 
 /// A tree `pre/a.cpp`, `post/a.cpp` under the work root.
-fn tree(name: &str, pre: &str, post: &str) -> PathBuf {
-    // test-scratch: The fixed component groups children with distinct case names.
-    let root = common::work_root().join("verify-hook").join(name);
-    let _ = std::fs::remove_dir_all(&root);
+fn tree(name: &str, pre: &str, post: &str) -> case_scratch::Scratch {
+    let root = case_scratch::Scratch::from_root(common::work_root, &format!("verify-hook-{name}"))
+        .unwrap();
     for (d, t) in [("pre", pre), ("post", post)] {
         std::fs::create_dir_all(root.join(d)).unwrap();
         std::fs::write(root.join(d).join("a.cpp"), t).unwrap();
@@ -44,10 +43,9 @@ const POST_WRONG: &str = "namespace acme { constexpr int f() { return 2; } }\n\
                           constexpr int g() { return acme::f(); }\n";
 
 /// Writes `files` under `<work root>/verify-hook/<name>/{pre,post}`.
-fn trees(name: &str, pre: &[(&str, &str)], post: &[(&str, &str)]) -> PathBuf {
-    // test-scratch: The fixed component groups children with distinct case names.
-    let root = common::work_root().join("verify-hook").join(name);
-    let _ = std::fs::remove_dir_all(&root);
+fn trees(name: &str, pre: &[(&str, &str)], post: &[(&str, &str)]) -> case_scratch::Scratch {
+    let root = case_scratch::Scratch::from_root(common::work_root, &format!("verify-hook-{name}"))
+        .unwrap();
     for (side, files) in [("pre", pre), ("post", post)] {
         for (rel, text) in files {
             let p = root.join(side).join(rel);
@@ -1237,9 +1235,11 @@ fn assert_units_name_parity(
 ) -> Vec<(String, Vec<slip_model::Digest>)> {
     let policy: String = targets.iter().flat_map(|t| ["stay ", *t, "\n"]).collect();
     cases::with_planner_bindings(tag, files, obs, &policy, |root, fold| {
-        // test-scratch: The fixed component groups children with distinct case names.
-        let base = common::work_root().join("verify-hook").join(tag.replace('_', "-"));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = case_scratch::Scratch::from_root(
+            common::work_root,
+            &format!("verify-hook-{}", tag.replace('_', "-")),
+        )
+        .unwrap();
         // The post-image: a tree with none of the target's units.
         let post = base.join("post");
         std::fs::create_dir_all(&post).unwrap();
@@ -1395,8 +1395,7 @@ fn planner_c_linkage_stayer_is_rejected() {
 /// passes, and the decoy never ran.
 #[test]
 fn slip_is_never_taken_from_path() {
-    // test-scratch: This directory has one case owner in the binary.
-    let root = common::work_root().join("verify-hook").join("decoy");
+    let root = case_scratch::Scratch::from_root(common::work_root, "verify-hook-decoy").unwrap();
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let (decoy, marker) = (root.join("slip"), root.join("ran"));
@@ -1406,7 +1405,7 @@ fn slip_is_never_taken_from_path() {
     )
     .unwrap();
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let mut dirs = vec![root.clone()];
+    let mut dirs = vec![root.to_path_buf()];
     dirs.extend(std::env::split_paths(&path));
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "hook_sees_a_mismatch", "--test-threads", "1"])
@@ -1553,3 +1552,6 @@ fn wp232_udir_wrong_images() {
 /// The review of P-b, landed as permanent tests (its fix round).
 #[path = "pb224_review/probes.rs"]
 mod pb224_review;
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

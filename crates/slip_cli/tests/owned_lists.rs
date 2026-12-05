@@ -7,7 +7,6 @@ mod common;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use slip_cli::worker::MapTask;
 use slip_exec::store::{Access, Store};
@@ -21,19 +20,16 @@ use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
 const SLIP: &str = env!("CARGO_BIN_EXE_slip");
 
 struct Fixture {
-    root: PathBuf,
+    root: case_scratch::Scratch,
 }
 
 impl Fixture {
     fn new(name: &str) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let root =
-            // test-scratch: The per-call atomic sequence separates fixtures in this process.
-            common::work_root().join(format!("slip-cli-wp172-{}-{n}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let root = std::fs::canonicalize(&root).unwrap();
+            case_scratch::Scratch::from_root(common::work_root, &format!("slip-cli-wp172-{name}"))
+                .unwrap()
+                .canonicalized()
+                .unwrap();
         Self { root }
     }
 
@@ -65,12 +61,6 @@ impl Fixture {
 
     fn slip(&self, args: &[&str]) -> Output {
         Command::new(SLIP).args(args).current_dir(&self.root).output().unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 
@@ -652,3 +642,6 @@ fn owned_lists_are_complete(fx: &Fixture, name: &str, cause: &str) {
     }
     assert_eq!(seen.len(), 2);
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

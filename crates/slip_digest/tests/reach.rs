@@ -422,7 +422,8 @@ fn run_stdlib_tu(
     extra_files: &[(&str, &str)],
     written: bool,
 ) -> StdlibSummary {
-    let dir = common::work_root().join(format!("reach-stdlib-{tag}"));
+    let dir = case_scratch::Scratch::from_root(common::work_root, &format!("reach-stdlib-{tag}"))
+        .unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let dir = std::fs::canonicalize(&dir).unwrap();
@@ -634,8 +635,7 @@ fn assert_stdlib_exact_kiln2(label: &str, s: &StdlibSummary) {
 /// records for non-expression dependent names covered by WP-041's rules.
 #[test]
 fn wp122_item6_non_expression_written_refs() {
-    // test-scratch: This directory has one case owner in the binary.
-    let dir = common::work_root().join("reach-item6");
+    let dir = case_scratch::Scratch::from_root(common::work_root, "reach-item6").unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let dir = std::fs::canonicalize(&dir).unwrap();
@@ -714,3 +714,6 @@ struct S {
     assert!(rows.iter().any(|(l, _, _, dep, _, t)| *l == 9 && *dep && t == "type"));
     assert!(rows.iter().any(|(l, _, _, dep, _, t)| *l == 10 && *dep && t == "X"));
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

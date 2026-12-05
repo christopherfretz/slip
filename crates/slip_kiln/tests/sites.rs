@@ -173,7 +173,8 @@ fn with_tree<R: Send>(
     args: &[&str],
     f: impl FnOnce(&Unit<'_>, &Sites<'_, '_>, &str) -> R + Send,
 ) -> R {
-    let tree = Tree::new(&common::work_root(), name, files).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, name, files).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
     let ownership = Ownership {
         owned: vec![root.clone().into_bytes()],
@@ -913,8 +914,9 @@ fn s2_3_byte_order_mark() {
 fn file_ref_is_the_shard_input() {
     let h = "int foo = 0;\n";
     let src = "#include \"dep/h.h\"\nint bar = foo;\n";
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(
-        &common::work_root(),
+        &tree_parent,
         "fileref",
         &[("main.cpp", src.as_bytes()), ("dep/h.h", h.as_bytes())],
     )
@@ -961,8 +963,7 @@ fn file_ref_is_the_shard_input() {
 
 #[test]
 fn tree_directories_are_fresh_and_removed_on_drop() {
-    // test-scratch: This parent holds children allocated independently by Tree.
-    let base = common::work_root().join("trees");
+    let base = case_scratch::Scratch::from_root(common::work_root, "trees").unwrap();
     let a =
         Tree::new(&base, "same", &[("a/b/c.h", b"x"), ("a/d.h", b"y"), ("m.cpp", b"")]).unwrap();
     let b = Tree::new(&base, "same", &[("m.cpp", b"")]).unwrap();
@@ -978,8 +979,7 @@ fn tree_directories_are_fresh_and_removed_on_drop() {
 
 #[test]
 fn tree_refuses_paths_outside_it() {
-    // test-scratch: This parent holds children allocated independently by Tree.
-    let base = common::work_root().join("trees");
+    let base = case_scratch::Scratch::from_root(common::work_root, "trees").unwrap();
     for bad in ["/abs.h", "../up.h", "a/../b.h", "./a.h", ""] {
         let e = Tree::new(&base, "bad", &[(bad, b"")]).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{bad:?}");
@@ -991,8 +991,7 @@ fn tree_refuses_paths_outside_it() {
 // Review finding F7: a tree's name is one normal path component.
 #[test]
 fn tree_refuses_names_that_are_not_one_component() {
-    // test-scratch: This parent holds children allocated independently by Tree.
-    let base = common::work_root().join("trees");
+    let base = case_scratch::Scratch::from_root(common::work_root, "trees").unwrap();
     for bad in ["", ".", "..", "a/b", "/abs", "a/", "../x", "./a"] {
         let e = Tree::new(&base, bad, &[("m.cpp", b"")]).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{bad:?}");
@@ -1002,7 +1001,8 @@ fn tree_refuses_names_that_are_not_one_component() {
 
 #[test]
 fn tree_observer_is_the_default_command() {
-    let tree = Tree::new(&common::work_root(), "cmd", &[("m.cpp", b"int x;")]).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, "cmd", &[("m.cpp", b"int x;")]).unwrap();
     let root = tree.root().to_str().unwrap();
     let o = tree.observer("m.cpp", "c++23", &["-DX=1"]);
     let argv: Vec<String> =
@@ -1123,5 +1123,8 @@ fn s2_2_kf3_edge_rows() {
 // spec/harness.md §11.5: this crate's work directories follow the rule.
 #[test]
 fn s11_5_work_root() {
-    common::work_root::self_test(env!("CARGO_TARGET_TMPDIR"));
+    common::work_root::assert_work_root();
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

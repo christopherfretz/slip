@@ -996,9 +996,9 @@ fn pipeline_with(
     args: &[&str],
     policy: Option<&str>,
 ) -> Pipeline {
-    // test-scratch: Each caller uses a distinct case label within this binary.
-    let case = common::work_root().join(format!("own-g-pipeline-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&case);
+    let case =
+        case_scratch::Scratch::from_root(common::work_root, &format!("own-g-pipeline-{tag}"))
+            .unwrap();
     for (rel, text) in files {
         let p = case.join("pre").join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -2083,3 +2083,6 @@ fn own_g_h_unjudged_keyless_unit_in_rebuilt_root() {
         }
     }
 }
+
+#[path = "../../../../tests/common/scratch.rs"]
+mod case_scratch;

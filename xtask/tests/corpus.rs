@@ -443,7 +443,7 @@ fn lock() {
     let c = fake_corpus("", "\"gen\"");
     let fake = Fake::new("corpus-lock", &c);
     let l = fake.layout(&c);
-    // test-scratch: The PID says who holds the case-local lock.
+    // test-scratch: one case owner: the PID is lock-owner data in this case.
     std::fs::write(l.lock(), format!("{}\n", std::process::id())).unwrap();
     let e = fake.configure(&c).unwrap_err();
     assert!(e.contains("is held by process"), "{e}");

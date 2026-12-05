@@ -5,11 +5,5 @@
 
 pub mod work_root;
 
-use std::path::PathBuf;
-
-/// The directory under which a test makes its trees: under
-/// `$SLIP_TEST_ROOT` when set, else `CARGO_TARGET_TMPDIR`
-/// ([`work_root::work_root_or`]).
-pub fn work_root() -> PathBuf {
-    work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
-}
+#[allow(unused_imports, reason = "the test targets use a subset of the shared root adapters")]
+pub use work_root::work_root;

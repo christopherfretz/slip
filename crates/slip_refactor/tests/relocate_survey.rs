@@ -116,7 +116,9 @@ impl SurveyFixture {
     ) -> SurveyFixture {
         let owned_files: Vec<(&str, &[u8])> =
             files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
-        let tree = Tree::new(&common::work_root(), name, &owned_files).expect("create tree");
+        let tree_parent =
+            case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+        let tree = Tree::new(&tree_parent, name, &owned_files).expect("create tree");
         let root_str = tree.root().to_string_lossy().into_owned();
         let mut readonly = Vec::new();
         for d in readonly_dirs {
@@ -2764,3 +2766,6 @@ fn survey_provisional_collision_note_names_first_five() {
     }
     assert!(!note.contains(&all[5].id.to_string()), "{note}");
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

@@ -1113,8 +1113,7 @@ template <> void A::mt<int>(int x) {}
 #[test]
 fn review_f4_forced_include_orders_first() {
     use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase};
-    // test-scratch: This directory has one case owner in the binary.
-    let dir = common::work_root().join("wp083-forced-include");
+    let dir = case_scratch::Scratch::from_root(common::work_root, "wp083-forced-include").unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("main.cpp"), "namespace q { void h(int); }\n").unwrap();
     std::fs::write(dir.join("x.h"), "namespace q { void h(char); }\n").unwrap();
@@ -1553,3 +1552,6 @@ fn measure_lookup_absent() {
         println!("{l}");
     }
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

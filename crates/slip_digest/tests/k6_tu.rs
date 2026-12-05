@@ -47,11 +47,10 @@ int use() { return p3.first + std::get<0>(t2) + v[0].second + o->first; }
 /// returns (the number of units, the number with any cause, the number
 /// with a cause that names K6).
 fn run(name: &str, std: &str, libcxx: bool, extra: &str) -> (usize, usize, usize) {
-    // test-scratch: The fixed component groups children with distinct case names.
-    let dir = common::work_root().join("k6-tu").join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
+    let dir = case_scratch::Scratch::from_root(common::work_root, &format!("k6-tu-{name}"))
+        .unwrap()
+        .canonicalized()
+        .unwrap();
     std::fs::write(dir.join("main.cpp"), format!("{PLAIN}{extra}")).unwrap();
     let mut argv = vec!["clang++".to_owned(), format!("-std={std}")];
     if libcxx {
@@ -141,5 +140,8 @@ fn wp218_k6_tu_standard_headers_not_refused() {
 // spec/harness.md §11.5: this crate's work directories follow the rule.
 #[test]
 fn s11_5_work_root() {
-    common::work_root::self_test(env!("CARGO_TARGET_TMPDIR"));
+    common::work_root::assert_work_root();
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

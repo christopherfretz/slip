@@ -3641,14 +3641,13 @@ mod tests {
     use crate::{ParseOptions, parse_observer_with};
 
     fn with_unit<R: Send>(name: &str, src: &str, f: impl FnOnce(&Unit<'_>) -> R + Send) -> R {
-        let root = std::env::var_os("SLIP_TEST_ROOT").map_or_else(
-            || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp"),
-            PathBuf::from,
-        );
-        let dir = root.join("written_ops_unit").join(name);
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let dir = std::fs::canonicalize(&dir).unwrap();
+        let dir =
+            case_scratch::Scratch::in_test_root_or(&format!("written_ops_unit-{name}"), || {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp")
+            })
+            .unwrap()
+            .canonicalized()
+            .unwrap();
         std::fs::write(dir.join("main.cpp"), src).unwrap();
         let argv: Vec<String> =
             ["clang++", "-std=c++20", "main.cpp"].iter().map(|s| (*s).to_owned()).collect();
@@ -4323,3 +4322,7 @@ bool res = cmp(lib::A{1}, lib::A{2});
         });
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

@@ -456,7 +456,7 @@ const CONCURRENCY_RUN_ENV: &str = "SLIP_CONCURRENCY_RUN";
 fn next_concurrency_run_tag(tag: &str) -> String {
     static NEXT_RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let seq = NEXT_RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    // test-scratch: The process marker includes a per-call atomic sequence.
+    // test-scratch: atomic sequence: this process marker includes the invocation counter.
     format!("{tag}-{}-{seq}", std::process::id())
 }
 
@@ -1116,7 +1116,7 @@ impl Drop for SignalProbeCleanup {
             let _ = c.kill();
             let _ = c.wait();
         }
-        // test-scratch: The PID identifies a process or group in a signal or liveness check.
+        // test-scratch: one case owner: the PID identifies the process or group this case checks.
         let own_pgrp = pid_pgrp(std::process::id());
         let Ok(rd) = std::fs::read_dir(&self.pids_dir) else {
             return;
@@ -1935,7 +1935,7 @@ struct FallbackMarkerCleanup {
 
 impl Drop for FallbackMarkerCleanup {
     fn drop(&mut self) {
-        // test-scratch: The PID identifies a process or group in a signal or liveness check.
+        // test-scratch: one case owner: the PID identifies the process or group this case checks.
         let own_pg = pid_pgrp(std::process::id());
         let Ok(rd) = std::fs::read_dir("/proc") else {
             return;
@@ -1947,7 +1947,7 @@ impl Drop for FallbackMarkerCleanup {
                 continue;
             };
             if let Ok(pid) = pid_str.parse::<u32>()
-                // test-scratch: The PID identifies a process or group in a signal or liveness check.
+                // test-scratch: one case owner: the PID identifies the process or group this case checks.
                 && pid != std::process::id()
                 && pid_alive_with_marker(pid, &self.marker)
             {
@@ -2014,7 +2014,7 @@ impl Drop for HeartbeatCleanup {
             && let Ok(pid) = text.trim().parse::<u32>()
             && pid_alive_with_marker(pid, &self.marker)
         {
-            // test-scratch: The PID identifies a process or group in a signal or liveness check.
+            // test-scratch: one case owner: the PID identifies the process or group this case checks.
             let own_pg = pid_pgrp(std::process::id());
             if let Some(pg) = pid_pgrp(pid)
                 && Some(pg) != own_pg
@@ -2112,7 +2112,7 @@ fn spawn_marked_reader(marker: &str) -> std::process::Child {
 
 #[test]
 fn wp206_fallback_marker_spares_a_foreign_marker_with_our_pid_as_prefix() {
-    // test-scratch: The PID is part of a process marker used to target or spare a child.
+    // test-scratch: one case owner: this marker identifies a child controlled by this case.
     let ours = format!("slip-fr3-fallback-{}", std::process::id());
     let mut other = spawn_marked_reader(&format!("{ours}7"));
     let pid = other.id();
@@ -2124,7 +2124,7 @@ fn wp206_fallback_marker_spares_a_foreign_marker_with_our_pid_as_prefix() {
 #[test]
 fn wp206_heartbeat_cleanup_spares_a_recycled_pid_with_a_foreign_marker() {
     let f = Fixture::empty("heartbeat-recycled-marker");
-    // test-scratch: The PID is part of a process marker used to target or spare a child.
+    // test-scratch: one case owner: this marker identifies a child controlled by this case.
     let ours = format!("slip-fr3-heartbeat-{}", std::process::id());
     let mut other = spawn_marked_reader(&format!("{ours}3"));
     let pid = other.id();
@@ -2156,7 +2156,7 @@ fn run_heartbeat_case(
     let hb_pid_file = f.path(&format!("{tag}.pid"));
     let st = Command::new("mkfifo").arg(&hb_gate).status().unwrap();
     assert!(st.success(), "mkfifo {tag}.gate");
-    // test-scratch: The PID is part of a process marker used to target or spare a child.
+    // test-scratch: one case owner: this marker identifies a child controlled by this case.
     let marker = format!("sf4-hb-{tag}-{}", std::process::id());
     let slow = script(
         f,
@@ -2230,7 +2230,7 @@ fn wp206_file_output_no_pipe_stall_large_output_and_heartbeat() {
         let orphan_pid_file = f.path(&format!("orphan-{tag}.pid"));
         let st = Command::new("mkfifo").arg(&orphan_gate).status().unwrap();
         assert!(st.success(), "mkfifo orphan-{tag}.gate");
-        // test-scratch: The PID is part of a process marker used to target or spare a child.
+        // test-scratch: one case owner: this marker identifies a child controlled by this case.
         let orphan_marker = format!("sf4-orphan-{tag}-{}", std::process::id());
         let mut orphan_guard = OrphanCleanup {
             gate: orphan_gate.clone(),
@@ -2356,7 +2356,7 @@ fn wp206_heartbeat_cleanup_leaves_no_stray_process_on_unwind() {
     std::fs::create_dir_all(&scratch).unwrap();
     let gate_file = f.path("hb-unwind.gate");
     let pid_file = f.path("hb-unwind.pid");
-    // test-scratch: The PID is part of a process marker used to target or spare a child.
+    // test-scratch: one case owner: this marker identifies a child controlled by this case.
     let marker = format!("sf4-hb-hb-unwind-{}", std::process::id());
     // Independent fallback guard declared AFTER `f` so even if `HeartbeatCleanup`
     // is mutated to a no-op (R2-hb) or signal 0 (HB-sig0), zero `bin/slow`
@@ -2402,7 +2402,7 @@ fn wp206_heartbeat_cleanup_leaves_no_stray_process_on_unwind() {
     std::fs::write(&other_pid_file, other_pid.to_string()).unwrap();
     drop(HeartbeatCleanup {
         pid_file: other_pid_file,
-        // test-scratch: The PID is part of a process marker used to target or spare a child.
+        // test-scratch: one case owner: this marker identifies a child controlled by this case.
         marker: format!("unrelated-hb-marker-{}", std::process::id()),
         worker: None,
     });
@@ -2423,7 +2423,7 @@ fn wp206_fallback_cleanup_kills_stray_on_early_panic_before_assertion() {
     let gate = f.path("early.gate");
     let st = Command::new("mkfifo").arg(&gate).status().unwrap();
     assert!(st.success(), "mkfifo early.gate");
-    // test-scratch: The PID is part of a process marker used to target or spare a child.
+    // test-scratch: one case owner: this marker identifies a child controlled by this case.
     let marker = format!("sf4-early-unwrap-{}", std::process::id());
     let pid_file = f.path("early.pid");
     let child_script = script(
@@ -2479,7 +2479,7 @@ fn wp206_orphan_cleanup_kills_on_unwind_and_spares_unrelated() {
     let pid_file = f.path("orphan.pid");
     let st = Command::new("mkfifo").arg(&gate).status().unwrap();
     assert!(st.success(), "mkfifo orphan.gate");
-    // test-scratch: The PID is part of a process marker used to target or spare a child.
+    // test-scratch: one case owner: this marker identifies a child controlled by this case.
     let marker = format!("sf4-oc-unwind-{}", std::process::id());
     let _fallback = FallbackMarkerCleanup { gate: Some(gate.clone()), marker: marker.clone() };
     let orphan_script = script(
@@ -2550,7 +2550,7 @@ fn wp206_orphan_cleanup_kills_on_unwind_and_spares_unrelated() {
     drop(OrphanCleanup {
         gate,
         pid_file: other_pid_file,
-        // test-scratch: The PID is part of a process marker used to target or spare a child.
+        // test-scratch: one case owner: this marker identifies a child controlled by this case.
         marker: format!("unrelated-oc-marker-{}", std::process::id()),
         released: false,
     });
@@ -2637,7 +2637,7 @@ fn wp206_signal_probe_cleanup_kills_the_sleepers_children() {
     let f = Fixture::empty("fr2-f4-n2-inner");
     let pids_dir = f.path("pids");
     std::fs::create_dir_all(&pids_dir).unwrap();
-    // test-scratch: The PID is part of a process marker used to target or spare a child.
+    // test-scratch: one case owner: this marker identifies a child controlled by this case.
     let marker = format!("slip-fr2-f4-sleeper-{}", std::process::id());
     let sleeper = spawn_probe_sleeper(&f, &pids_dir, &marker);
     let group = sleeper.leader.id();
@@ -2686,7 +2686,7 @@ fn wp206_signal_probe_cleanup_spares_unrelated_pid() {
     std::fs::write(pids_dir.join("other.pid"), other_pid.to_string()).unwrap();
     drop(SignalProbeCleanup {
         pids_dir,
-        // test-scratch: The PID is part of a process marker used to target or spare a child.
+        // test-scratch: one case owner: this marker identifies a child controlled by this case.
         marker: format!("unrelated-sig-marker-{}", std::process::id()),
         child: None,
     });
@@ -2705,7 +2705,7 @@ fn wp206_wait_child_bounded_kills_child_and_sleepers_on_timeout() {
     let f = Fixture::empty("n2-wait-bounded");
     let pids_dir = f.path("pids");
     std::fs::create_dir_all(&pids_dir).unwrap();
-    // test-scratch: The PID is part of a process marker used to target or spare a child.
+    // test-scratch: one case owner: this marker identifies a child controlled by this case.
     let marker = format!("slip-n2-sleeper-{}", std::process::id());
     let sleeper = spawn_probe_sleeper(&f, &pids_dir, &marker);
     let sleeper_pid = sleeper.leader.id();
@@ -2714,7 +2714,7 @@ fn wp206_wait_child_bounded_kills_child_and_sleepers_on_timeout() {
     let stub_gate = f.path("stub.gate");
     let st = Command::new("mkfifo").arg(&stub_gate).status().unwrap();
     assert!(st.success(), "mkfifo stub.gate");
-    // test-scratch: The PID is part of a process marker used to target or spare a child.
+    // test-scratch: one case owner: this marker identifies a child controlled by this case.
     let stub_marker = format!("slip-n2-probe-{}", std::process::id());
     let stub = Command::new("sh")
         .args([
@@ -2926,7 +2926,7 @@ fn wp206_sfa_stale_scratch_sweep_removes_dead_keeps_live() {
     // Keep a live child running for the duration of the sweep.
     let mut live_child = Command::new("sleep").arg("30").spawn().unwrap();
     let live_pid = live_child.id();
-    // test-scratch: The PID identifies a process or group in a signal or liveness check.
+    // test-scratch: one case owner: the PID identifies the process or group this case checks.
     let my_pid = std::process::id();
 
     let stale = scratch.join(format!("xtask-ci-out-{dead_pid}-0"));

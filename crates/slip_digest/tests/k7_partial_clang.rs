@@ -11,7 +11,7 @@ mod work_root;
 
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Output},
 };
 
@@ -30,12 +30,9 @@ fn write_case(root: &Path, name: &str, body: &str, proof: &str, headers: &[(&str
     }
 }
 
-fn proof_root(name: &str) -> PathBuf {
-    let work = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"));
-    // test-scratch: Each caller supplies a different proof-case label.
-    let root = work.join(format!("k7-proof-{name}-{}", std::process::id()));
-    fs::create_dir(&root).expect("new Clang proof directory");
-    root
+fn proof_root(name: &str) -> case_scratch::Scratch {
+    case_scratch::Scratch::from_cargo_root(work_root::work_root_or, &format!("k7-proof-{name}"))
+        .expect("new Clang proof directory")
 }
 
 fn run_clang_proofs(root: &Path, names: &[String]) -> Output {
@@ -121,3 +118,6 @@ static_assert(W<n::S, int, nullptr>::v == 1);
     assert!(diagnostics.contains("A: unexpected macro: #define LEAKMX("), "{diagnostics}");
     fs::remove_dir_all(root).expect("remove completed proof directory");
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

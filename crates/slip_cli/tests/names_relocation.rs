@@ -436,7 +436,7 @@ fn demo1_names_report() {
     let corpus = corpora.join(&d.corpus);
     let cases = std::env::var("SLIP_NAMES_CASES").unwrap_or_else(|_| "01-relocate".to_owned());
     for case in cases.split(',').map(str::trim).filter(|c| !c.is_empty()) {
-        let scratch = scratch::Scratch::new(&common::work_root(), "wp112-demo1").unwrap();
+        let scratch = scratch::Scratch::from_root(common::work_root, "wp112-demo1").unwrap();
         let c = measure(&demo_dir, case, &corpus, &scratch.path().join("work"));
         print(case, &c);
     }
@@ -449,8 +449,7 @@ fn demo1_names_report() {
 /// passes on a string that does not change (no note).
 #[test]
 fn measure_on_a_small_corpus() {
-    // test-scratch: This directory has one case owner in the binary.
-    let base = common::work_root().join(format!("wp112-small-{}", std::process::id()));
+    let base = case_scratch::Scratch::from_root(common::work_root, "wp112-small").unwrap();
     let _ = std::fs::remove_dir_all(&base);
     let corpus = base.join("corpus");
     let src = corpus.join("src");
@@ -513,3 +512,6 @@ fn measure_on_a_small_corpus() {
     assert!(c.names.iter().any(|n| n.starts_with("g(")), "{:?}", c.names);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

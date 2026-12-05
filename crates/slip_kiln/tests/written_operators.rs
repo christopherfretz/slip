@@ -5,7 +5,7 @@
 mod common;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::names::OverloadedOperator as OO;
@@ -20,12 +20,11 @@ use slip_kiln::written::{
 use slip_kiln::{ParseOptions, Unit, parse_observer_with};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
 
-fn tree(name: &str) -> PathBuf {
-    // test-scratch: The fixed component groups children with distinct case names.
-    let dir = common::work_root().join("written_operators").join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::canonicalize(&dir).unwrap()
+fn tree(name: &str) -> case_scratch::Scratch {
+    case_scratch::Scratch::from_root(common::work_root, &format!("written_operators-{name}"))
+        .unwrap()
+        .canonicalized()
+        .unwrap()
 }
 
 fn observer(dir: &Path, argv: &[String]) -> Observer {
@@ -5886,3 +5885,6 @@ IA ia = {lib::A{}, lib::A{}};
         assert_eq!(got, want, "unknown {:#?}", unknown_entries(u));
     });
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

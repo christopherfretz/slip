@@ -339,7 +339,8 @@ fn a5_dynamic_exception_specification_cxx14() {
         "{}void fdyn() throw(Wr<decltype(make(x))>);\n",
         PRE.replace("template <class T, class U> concept Same = __is_same(T, U);\n", "")
     );
-    let tree = Tree::new(&common::work_root(), "wp156-ledger-a5", &[("main.cpp", src.as_bytes())])
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, "wp156-ledger-a5", &[("main.cpp", src.as_bytes())])
         .expect("the tree");
     let observer = tree.observer("main.cpp", "c++14", &[]);
     let mut options = ParseOptions::default();
@@ -630,3 +631,6 @@ struct C { friend constexpr int ::acme::g<>(C); private: int p = 1; };
         "since Kiln WP-4018 the friend owns its prototype ParmVar, got `{holder_ctx}`"
     );
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

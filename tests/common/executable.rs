@@ -31,7 +31,7 @@ fn publish(path: &Path, mut contents: impl Read, create_new: bool) -> io::Result
     let parent = path.parent().expect("executable fixture has a parent directory");
     fs::create_dir_all(parent)?;
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    // test-scratch: The per-call atomic sequence separates fixtures in this process.
+    // test-scratch: atomic sequence: the same-directory publication uses a unique invocation counter.
     let scratch = parent.join(format!(".write-executable-{}-{n}", std::process::id()));
     fs::DirBuilder::new().mode(0o700).create(&scratch)?;
 

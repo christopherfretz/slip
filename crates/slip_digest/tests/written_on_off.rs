@@ -80,8 +80,7 @@ fn run_once(
 
 #[test]
 fn wp067_written_changes_only_the_ledger_cause() {
-    // test-scratch: This directory has one case owner in the binary.
-    let dir = common::work_root().join("written-on-off");
+    let dir = case_scratch::Scratch::from_root(common::work_root, "written-on-off").unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let dir = std::fs::canonicalize(&dir).unwrap();
@@ -180,5 +179,8 @@ fn plain(o: &slip_digest::Output) -> Vec<([u8; 32], [u8; 32])> {
 // spec/harness.md §11.5: this crate's work directories follow the rule.
 #[test]
 fn s11_5_work_root() {
-    common::work_root::self_test(env!("CARGO_TARGET_TMPDIR"));
+    common::work_root::assert_work_root();
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

@@ -20,7 +20,6 @@ mod common;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -55,15 +54,9 @@ fn write(path: &Path, text: &str) {
 /// The trees of one test, removed on drop; the lock is held while it
 /// lives.
 struct Tree {
-    base: PathBuf,
+    base: case_scratch::Scratch,
     store: Store,
     _lock: MutexGuard<'static, ()>,
-}
-
-impl Drop for Tree {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.base);
-    }
 }
 
 /// How the post-image is given.
@@ -88,14 +81,11 @@ impl Tree {
     /// post tree's counterpart written). `{base}` in a text is replaced by
     /// the tree's directory.
     fn new(name: &str, pre: &[(&str, &str)], post: &[(&str, &str)]) -> Tree {
-        static N: AtomicUsize = AtomicUsize::new(0);
         let lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        let n = N.fetch_add(1, Ordering::SeqCst);
-        // test-scratch: The per-call atomic sequence separates fixtures in this process.
-        let base = common::work_root().join(format!("wp118-{name}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        let base = std::fs::canonicalize(&base).unwrap();
+        let base = case_scratch::Scratch::from_root(common::work_root, &format!("wp118-{name}"))
+            .unwrap()
+            .canonicalized()
+            .unwrap();
         for d in ["s", "b", "ps", "pb"] {
             std::fs::create_dir_all(base.join(d)).unwrap();
         }
@@ -1003,13 +993,7 @@ const BOUND: Duration = Duration::from_mins(3);
 
 /// A tree for the executable, removed on drop.
 struct Cli {
-    root: PathBuf,
-}
-
-impl Drop for Cli {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
+    root: case_scratch::Scratch,
 }
 
 #[derive(Debug)]
@@ -1021,13 +1005,12 @@ struct Out {
 
 impl Cli {
     fn new(name: &str) -> Cli {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        // test-scratch: The per-call atomic sequence separates fixtures in this process.
-        let root = common::work_root().join(format!("wp118-cli-{}-{n}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        Cli { root: std::fs::canonicalize(&root).unwrap() }
+        let root =
+            case_scratch::Scratch::from_root(common::work_root, &format!("wp118-cli-{name}"))
+                .unwrap()
+                .canonicalized()
+                .unwrap();
+        Cli { root }
     }
 
     fn path(&self, rel: &str) -> PathBuf {
@@ -2586,3 +2569,6 @@ fn read_only_cuts_unguarded_header_through_two_cutters() {
         assert!(n.iter().any(|l| l.contains(&at) && l.contains(&entered)), "{r}: {n:#?}");
     }
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

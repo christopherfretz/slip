@@ -673,7 +673,7 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
 | `metered` | The metered views behind the digest and inclusion cost guards cannot be bypassed: `crates/slip_digest/src/units.rs` (`mod chain_list`), `crates/slip_digest/src/walk.rs` (`mod metered`) and `crates/slip_kiln/src/inclusions.rs` (`mod metered`) keep their module, read none of its guarded fields outside it, implement no borrowing trait for a metered list and define no `as_slice` (WP-235). |
 | `retired-causes` | No digest cause deleted from the code (the table `RETIRED` of `xtask/src/lint/retired_causes.rs`) is named in a listed file under `spec/`, `docs/` or `crates/*/src/`, except the dated records `spec/landed/`, `docs/wp/` and `docs/design/notes/` (WP-231). |
-| `test-scratch` | Rust test code uses per-invocation scratch. A process ID or a literal join to a shared test work root requires a reason on the preceding line. |
+| `test-scratch` | Rust test code uses per-invocation scratch. A shared root source or process ID requires one of the documented reasons on the preceding line (§3.2). |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -828,16 +828,21 @@ in both places.
   ledger row or a request reads as a guard that still fails closed (WP-231
   re-check c N1); reviving one means taking it off the table.
 
-- **`test-scratch`.** Reads Rust tokens in the workspace's `tests/`
-  trees and test-only items in `src/`. It reports `process::id` at the
-  use, and literal `.join(…)` children of `work_root()`,
-  `work_root_or(…)` or a `Path`/`PathBuf` constructed from
-  `env!("CARGO_TARGET_TMPDIR")`, including simple local bindings of
-  those roots. The shared `Scratch` and `work_root` implementations
-  allocate their own unique paths. For another disjoint allocation
-  or a PID used as data, put `// test-scratch: <reason>` on the
-  preceding line. The lint checks textual Rust patterns and leaves
-  paths computed by arbitrary Rust expressions to review.
+- **`test-scratch`.** Reads Rust tokens under `tests/`, `benches/`
+  and `src/` test items, including an external module declared with
+  `#[cfg(test)]`. It reports each source of a potentially shared scratch
+  path, regardless of the expression that uses it. The sources are
+  `env!("CARGO_TARGET_TMPDIR")`, `std::env::temp_dir`, reads of
+  `SLIP_TEST_ROOT`, calls to `work_root`, `work_root_or` and `folding_root`,
+  and references or imports of `process::id`. A direct Cargo fallback
+  passed to `work_root_or` counts as part of that one call.
+  The shared `Scratch` and `work_root` implementations own the underlying
+  allocations. Hard-coded absolute paths in test code are left to review.
+
+  A `// test-scratch: <reason>: <explanation>` comment on the preceding
+  line covers one occurrence. The reason is `atomic sequence` when the
+  same function uses `fetch_add`, `one case owner` for a path exclusive
+  to one test case, or `never written` for a read-only use.
 
 ## 4. Work packages
 

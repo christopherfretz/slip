@@ -5362,7 +5362,7 @@ fn wp275_probe_host_reads_this_process_status() {
     let fixture = Fixture::empty("wp275-real-vmrss");
     let host = ci::probe_host(fixture.root(), &ci::StepEnv::default());
     let status = host.own_status.as_deref().expect("Linux /proc/self/status");
-    // test-scratch: The expected status text names this process.
+    // test-scratch: one case owner: this case asserts the process ID in the status text.
     let pid = format!("Pid:\t{}", std::process::id());
     assert!(status.lines().any(|line| line == pid), "not this process’s status:\n{status}");
     assert!(status.lines().any(|line| line.starts_with("VmRSS:")), "{status}");

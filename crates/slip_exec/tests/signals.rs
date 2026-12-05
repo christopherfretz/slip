@@ -213,18 +213,18 @@ fn has_thread(pid: u32, name: &str) -> bool {
 
 fn run(case: &Case) -> Outcome {
     let tag = format!(
-        "{}-{}-{}{}{}",
-        // test-scratch: The signal, phase and outcome tuple names a single test invocation.
-        std::process::id(),
+        "{}-{}{}{}",
         case.phase,
         case.signal,
         if case.dead_reader { "-dead" } else { "" },
         if case.twice { "-twice" } else { "" },
     );
-    let dir = common::work_root().join(format!("slip-exec-signal-{tag}"));
+    let dir =
+        case_scratch::Scratch::from_root(common::work_root, &format!("slip-exec-signal-{tag}"))
+            .unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let mut g = Guard { probe: None, dir: dir.clone() };
+    let mut g = Guard { probe: None, dir: dir.to_path_buf() };
     let fifo = dir.join("fifo");
     assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success(), "mkfifo");
     let mut holder = std::fs::OpenOptions::new().read(true).write(true).open(&fifo).unwrap();
@@ -233,7 +233,7 @@ fn run(case: &Case) -> Outcome {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
     cmd.args(["--exact", "probe", "--nocapture", "--test-threads=1", "-q"])
         .env(PROBE, case.phase)
-        .env(PROBE_DIR, &dir)
+        .env(PROBE_DIR, dir.path())
         .env_remove("MAKEFLAGS")
         .env_remove(PROBE_MS)
         .stdin(Stdio::null())
@@ -395,3 +395,6 @@ fn s7_stuck_cleanup_is_bounded() {
     killed_by(&o, SIGINT);
     assert!(o.stderr.contains("cleanup still running after 1.0s; exiting anyway"), "{}", o.stderr);
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

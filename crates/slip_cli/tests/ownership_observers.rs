@@ -23,7 +23,6 @@ mod common;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use slip_cli::image::{Image, RootMap};
 use slip_cli::ownership_fold::OwnershipFolder;
@@ -42,16 +41,10 @@ use slip_verify::run::{Header, MapShard, Report, RunVerdict};
 /// A subject tree `s/`, a post tree `post-tree/` and a store, in a
 /// directory of their own that is removed on drop.
 struct Tree {
-    base: PathBuf,
+    base: case_scratch::Scratch,
     subject: PathBuf,
     post: PathBuf,
     store: Store,
-}
-
-impl Drop for Tree {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.base);
-    }
 }
 
 fn bytes(p: &Path) -> Vec<u8> {
@@ -66,13 +59,10 @@ fn write(path: &Path, text: &str) {
 impl Tree {
     /// `pre` in both trees, then `post` over the post tree.
     fn new(name: &str, pre: &[(&str, &str)], post: &[(&str, &str)]) -> Tree {
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let n = N.fetch_add(1, Ordering::SeqCst);
-        // test-scratch: The per-call atomic sequence separates fixtures in this process.
-        let base = common::work_root().join(format!("wp146-{name}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        let base = std::fs::canonicalize(&base).unwrap();
+        let base = case_scratch::Scratch::from_root(common::work_root, &format!("wp146-{name}"))
+            .unwrap()
+            .canonicalized()
+            .unwrap();
         let subject = base.join("s");
         let post_dir = base.join("post-tree");
         std::fs::create_dir_all(&subject).unwrap();
@@ -2766,3 +2756,6 @@ fn wp216_r4_predefine_skipped_include_counted_not_pending() {
         assert!(!ran.text.contains(COUNTER), "rev={rev}: {}", ran.text);
     }
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

@@ -1145,49 +1145,18 @@ fn bytes_path(b: &[u8]) -> Result<PathBuf, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     use slip_model::hash::content_digest;
     use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
 
     use super::{ParseOptions, merge_inputs, parse_observer_hooked, path_bytes, read_consulted};
 
-    struct TempDir(PathBuf);
-
-    impl std::ops::Deref for TempDir {
-        type Target = std::path::Path;
-        fn deref(&self) -> &std::path::Path {
-            &self.0
-        }
-    }
-
-    impl AsRef<std::path::Path> for TempDir {
-        fn as_ref(&self) -> &std::path::Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn test_dir(name: &str) -> TempDir {
-        static N: AtomicU64 = AtomicU64::new(0);
-        let root =
-            std::env::var_os("SLIP_TEST_ROOT").map_or_else(std::env::temp_dir, PathBuf::from);
-        let dir = root.join(format!(
-            "slip-kiln-parse-unit-{name}-{}-{}",
-            // test-scratch: The per-call atomic sequence separates fixtures in this process.
-            std::process::id(),
-            N.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        TempDir(std::fs::canonicalize(&dir).unwrap())
+    fn test_dir(name: &str) -> super::case_scratch::Scratch {
+        super::case_scratch::Scratch::in_test_root_or_temp(&format!("slip-kiln-parse-unit-{name}"))
+            .unwrap()
+            .canonicalized()
+            .unwrap()
     }
 
     fn test_observer(dir: &std::path::Path, argv: &[&str]) -> Observer {
@@ -1226,10 +1195,11 @@ mod tests {
     // here (a directory, a file gone since Kiln read it) is `Err`.
     #[test]
     fn s8_4_inputs_unreadable_consulted_path_is_err() {
+        // test-scratch: never written: this checks a read failure on the directory itself.
         let dir = std::env::temp_dir();
         let e = read_consulted(&path_bytes(&dir), None).unwrap_err();
         assert!(e.starts_with("cannot read "), "{e}");
-        // test-scratch: The absent-path probe stays inside a case-local fixture.
+        // test-scratch: never written: this basename is used only to test a failed read.
         let gone = dir.join(format!("slip-kiln-gone-{}", std::process::id()));
         let e = read_consulted(&path_bytes(&gone), None).unwrap_err();
         assert!(e.starts_with("cannot read "), "{e}");
@@ -1637,3 +1607,7 @@ mod tests {
         assert!(bad.is_empty(), "{bad:#?}\n{table}");
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

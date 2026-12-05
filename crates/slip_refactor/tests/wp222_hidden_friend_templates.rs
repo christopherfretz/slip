@@ -223,7 +223,8 @@ fn run_fold_case(
     policy: Policy,
 ) -> CaseResult {
     let bytes: Vec<(&str, &[u8])> = pre_files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
-    let tree = Tree::new(&common::work_root(), name, &bytes).expect("create pre tree");
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, name, &bytes).expect("create pre tree");
     let root_str = tree.root().to_string_lossy().into_owned();
     let ownership = Ownership {
         owned: vec![root_str.as_bytes().to_vec()],
@@ -330,10 +331,14 @@ fn verify_migration(
     let pre_bytes: Vec<(&str, &[u8])> = pre_files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
     let post_bytes: Vec<(&str, &[u8])> =
         post_files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
+    let pre_tree_parent =
+        case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let pre_tree =
-        Tree::new(&common::work_root(), &format!("{name}_vpre"), &pre_bytes).expect("pre tree");
+        Tree::new(&pre_tree_parent, &format!("{name}_vpre"), &pre_bytes).expect("pre tree");
+    let post_tree_parent =
+        case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let post_tree =
-        Tree::new(&common::work_root(), &format!("{name}_vpost"), &post_bytes).expect("post tree");
+        Tree::new(&post_tree_parent, &format!("{name}_vpost"), &post_bytes).expect("post tree");
 
     // Verification maps post (`to`) back to pre (`from`) using the inverse rule.
     let inv = MigrateRule::parse(rule_to, rule_from).unwrap();
@@ -548,8 +553,9 @@ static_assert(true);
 void fn(int p) { (void)p; Dep d; Owned o; (void)d; (void)o; }
 }
 ";
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(
-        &common::work_root(),
+        &tree_parent,
         "wp222_fr1_f2_unkeyed",
         &[("dep/d.h", dep_h.as_bytes()), ("t.cpp", main_cpp.as_bytes())],
     )
@@ -1470,8 +1476,9 @@ int run() { return score(legacy::p1, 0) + score(legacy::p2, 0) + score(legacy::p
 fn wp222_n2_made_post_none_past_depth_limit_resolves_by_entity() {
     let opens_inc = "namespace legacy {\ninline int opens_fn() { return 2; }\n}\n";
     let main_cpp = "#include \"gen/opens.inc\"\nnamespace legacy {\ntemplate <class T> struct Q {\n  template <class U> friend int f(const Q &, U) { return 0; }\n};\ninline Q<int> a;\ninline Q<long> b;\nstruct Plain {};\n}\n";
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(
-        &common::work_root(),
+        &tree_parent,
         "wp222_n2_post_none",
         &[("gen/opens.inc", opens_inc.as_bytes()), ("t.cpp", main_cpp.as_bytes())],
     )
@@ -1685,7 +1692,8 @@ fn extract_with_rebuilt_and_oracle(
     main_file: &str,
 ) -> (Tree, ObserverFacts) {
     let bytes: Vec<(&str, &[u8])> = pre_files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
-    let tree = Tree::new(&common::work_root(), name, &bytes).expect("create rebuilt tree");
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, name, &bytes).expect("create rebuilt tree");
     let root_str = tree.root().to_string_lossy().into_owned();
     let ownership = Ownership {
         owned: vec![root_str.as_bytes().to_vec()],
@@ -1923,3 +1931,6 @@ int use_all() {
         "pure_opens_only in rebuilt root opening must be owned + rebuilt_opening (S1g): {pure_entry:?}"
     );
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

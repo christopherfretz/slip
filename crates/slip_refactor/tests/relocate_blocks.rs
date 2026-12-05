@@ -247,7 +247,8 @@ fn move_two_observers_one_claim() {
         ("b.cpp", "#include \"shared.h\"\nint b() { return 0; }\n"),
     ];
     let file_pairs: Vec<(&str, &[u8])> = files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
-    let tree = Tree::new(&common::work_root(), "m1a-two-obs", &file_pairs).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, "m1a-two-obs", &file_pairs).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
     let ownership = Ownership {
         owned: vec![root_str.as_bytes().to_vec()],
@@ -663,8 +664,8 @@ fn move_basis_lookups_recorded_as_consulted() {
     // in shard section 41 (`consulted`), and that `observers_to_remap` remaps the
     // observer when a mover is subsequently pinned!
     let src = "namespace legacy {\nint s() { return 1; }\nint m() { return 2; }\n}\n";
-    let tree =
-        Tree::new(&common::work_root(), "m1a-consulted", &[("a.cpp", src.as_bytes())]).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, "m1a-consulted", &[("a.cpp", src.as_bytes())]).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
     let abs_a = format!("{root_str}/a.cpp").into_bytes();
     let ownership = Ownership {
@@ -1003,7 +1004,8 @@ fn driver_cpu_backstop_counts_the_front_end_thread() {
 fn assert_post_compiles_cxx20(tag: &str, post_files: &BTreeMap<String, Vec<u8>>) {
     let pairs: Vec<(&str, &[u8])> =
         post_files.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
-    let tree = Tree::new(&common::work_root(), tag, &pairs).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, tag, &pairs).unwrap();
     let root = tree.root();
     let inc = format!("-I{}", root.display());
     for rel in post_files.keys() {
@@ -1603,3 +1605,6 @@ fn fr1_m11_two_configs_mover_only_in_one_config_agrees() {
     assert_eq!(set.edits[0].observers, 2);
     assert_post_compiles_cxx20("m11-cxx20", &res.actual_post);
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

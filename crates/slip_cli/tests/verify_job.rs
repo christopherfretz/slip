@@ -6,7 +6,7 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 
 use slip_cli::image::{Image, RootMap};
 use slip_cli::verify_job::{Params, verify};
@@ -25,16 +25,10 @@ use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Sh
 /// path spelled in either differs in length) and a store, in a directory
 /// of their own that is removed on drop.
 struct Tree {
-    base: PathBuf,
+    base: case_scratch::Scratch,
     subject: PathBuf,
     post: PathBuf,
     store: Store,
-}
-
-impl Drop for Tree {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.base);
-    }
 }
 
 fn bytes(p: &Path) -> Vec<u8> {
@@ -49,25 +43,22 @@ impl Tree {
     /// A tree whose subject is `<base>/<subject>` and post tree
     /// `<base>/<post>`.
     fn new_in(name: &str, subject: &str, post: &str, files: &[(&str, &str)]) -> Tree {
-        Tree::new_under(&common::work_root(), name, subject, post, files)
+        Tree::new_under(common::work_root, name, subject, post, files)
     }
 
     /// `new_in` under `root`: the work root, or the folding root for a test
     /// about spelling on a volume that folds (`common::folding_root`).
     fn new_under(
-        root: &Path,
+        root: impl FnOnce() -> PathBuf,
         name: &str,
         subject: &str,
         post: &str,
         files: &[(&str, &str)],
     ) -> Tree {
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let n = N.fetch_add(1, Ordering::SeqCst);
-        // test-scratch: The per-call atomic sequence separates fixtures in this process.
-        let base = root.join(format!("wp052-{name}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        let base = std::fs::canonicalize(&base).unwrap();
+        let base = case_scratch::Scratch::from_root(root, &format!("wp052-{name}"))
+            .unwrap()
+            .canonicalized()
+            .unwrap();
         let subject = base.join(subject);
         let post = base.join(post);
         std::fs::create_dir_all(&subject).unwrap();
@@ -883,7 +874,7 @@ fn g3_case(case: &str, one: &'static str, two: &'static str, under_rules: bool) 
     let o = tree.observer();
     tree.map(&o);
     let stop = Arc::new(AtomicBool::new(false));
-    let (dir, target, flag) = (tree.base.clone(), tree.post.join("f.h"), stop.clone());
+    let (dir, target, flag) = (tree.base.to_path_buf(), tree.post.join("f.h"), stop.clone());
     let writer = std::thread::spawn(move || {
         let mut n = 0u64;
         while !flag.load(Ordering::SeqCst) {
@@ -1390,7 +1381,7 @@ fn image_word(tree: &Tree, word: &str) -> String {
 #[test]
 fn f3_case_insensitive_spelling() {
     let tree = Tree::new_under(
-        &common::folding_root(),
+        common::folding_root,
         "f3",
         "s",
         "post-tree",
@@ -4319,7 +4310,7 @@ fn s2_1_still_there_and_as_recorded_on_folding_volume() {
         return;
     };
     let tree = Tree::new_under(
-        &root,
+        || root.clone(),
         "wp164-still-there",
         "s",
         "post-tree",
@@ -4384,7 +4375,7 @@ fn s2_1_negatives_record_on_folding_volume() {
         return;
     };
     let tree = Tree::new_under(
-        &root,
+        || root.clone(),
         "wp164-neg-record",
         "s",
         "post-tree",
@@ -4415,7 +4406,7 @@ fn s2_1_negatives_walk_on_folding_volume() {
         return;
     };
     let tree = Tree::new_under(
-        &root,
+        || root.clone(),
         "wp164-neg-walk",
         "s",
         "post-tree",
@@ -5994,3 +5985,6 @@ fn wp189_fr2_mf3_main_file_pattern_e2e() {
         assert_eq!(kind(&v), VerdictKind::Mismatch, "R1 in a header is refused");
     }
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

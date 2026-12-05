@@ -504,7 +504,8 @@ fn facts(unit: &Unit<'_>, id: WrittenRefId) -> String {
 /// Folds the case (round 0) and runs K1 on every main file (round 1).
 fn run(c: &Case<'_>) -> Vec<Seen> {
     let file_pairs: Vec<(&str, &[u8])> = c.files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
-    let tree = Tree::new(&common::work_root(), c.name, &file_pairs).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, c.name, &file_pairs).unwrap();
     let root = tree.root().to_string_lossy().into_owned();
     let ownership = Ownership {
         owned: vec![root.as_bytes().to_vec()],
@@ -612,7 +613,8 @@ fn one(name: &str, files: &[(&str, &str)], readonly: Option<&str>, policy: &str)
 /// `None` when the facts extract.
 fn extract_error(name: &str, files: &[(&str, &str)], readonly: Option<&str>) -> Option<String> {
     let file_pairs: Vec<(&str, &[u8])> = files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
-    let tree = Tree::new(&common::work_root(), name, &file_pairs).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, name, &file_pairs).unwrap();
     let root = tree.root().to_string_lossy().into_owned();
     let own = Ownership {
         owned: vec![root.as_bytes().to_vec()],
@@ -5239,3 +5241,6 @@ fn rq_contest_file_scope_definition_is_one_side() {
     let t = tally(&seen);
     assert_eq!(t.contested(), 0, "{t:?}\n{d}");
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

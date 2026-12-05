@@ -197,7 +197,9 @@ impl Fixture {
             .collect();
         let owned_files: Vec<(&str, &[u8])> =
             sources.iter().map(|(p, s, _)| (p.as_str(), s.as_bytes())).collect();
-        let tree = Tree::new(&common::work_root(), name, &owned_files).expect("create tree");
+        let tree_parent =
+            case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+        let tree = Tree::new(&tree_parent, name, &owned_files).expect("create tree");
         let root_str = tree.root().to_string_lossy().into_owned();
         let rebuilt = if tree.root().join("gen").is_dir() {
             vec![format!("{root_str}/gen").into_bytes()]
@@ -6520,8 +6522,9 @@ fn render_fr12_keyless_unheld_fails_closed() {
         "{e}"
     );
     let cc = compiler();
+    let t_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let t = Tree::new(
-        &common::work_root(),
+        &t_parent,
         "fr12_unheld_pre",
         &[
             ("x.h", x.as_bytes()),
@@ -9083,8 +9086,9 @@ fn render_wp232_friend_requalified_not_kept() {
     );
     // Confirm on a live Kiln parse that `FriendForm` in `legacy::FS`'s pattern already
     // records `entity = Some(first(fsp))` and `found = [first(fsp)]`.
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(
-        &common::work_root(),
+        &tree_parent,
         "wp232_kiln_friend_form",
         &[
             (
@@ -11857,3 +11861,6 @@ fn own_g_rebuilt_root_kitchen_sink_verify() {
     assert!(r.stays("legacy::kf()"), "{}", r.summary());
     assert!(!r.stays("legacy::mv()"), "{}", r.summary());
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

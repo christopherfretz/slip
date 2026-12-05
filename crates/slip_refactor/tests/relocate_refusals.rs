@@ -249,7 +249,8 @@ fn compile_with(
     extra: &[&str],
 ) -> Result<(), String> {
     let pairs: Vec<(&str, &[u8])> = post.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
-    let tree = Tree::new(&common::work_root(), &format!("{tag}-cxx"), &pairs).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, &format!("{tag}-cxx"), &pairs).unwrap();
     let root = tree.root();
     common::migrate_driver::dirlinks(root, post);
     let tus: Vec<(String, Vec<String>)> = match obs {
@@ -806,7 +807,8 @@ fn plan_observer_full(
     patch: impl FnOnce(&mut FileBasisPart),
 ) -> Result<MigratePlan, String> {
     let pairs: Vec<(&str, &[u8])> = files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
-    let tree = Tree::new(&common::work_root(), tag, &pairs).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, tag, &pairs).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
     let abs_a = format!("{root_str}/a.cpp").into_bytes();
     let tag_requires_harness = tag == "same-product-plan";
@@ -4921,8 +4923,7 @@ fn wa_j5_a_dependency_reopening_spelled_in_macro_arguments_refuses() {
 /// opening refuses `to_ambiguous`, end to end. Fix round 9 left this gap open.
 #[test]
 fn wa_j7_an_imported_record_refuses_to_ambiguous_end_to_end() {
-    // test-scratch: This directory has one case owner in the binary.
-    let dir = common::work_root().join("k1-j7-pcm");
+    let dir = case_scratch::Scratch::from_root(common::work_root, "k1-j7-pcm").unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     let src = dir.join("m.cppm");
     std::fs::write(&src, "export module m;\nexport int v = 42;\n").unwrap();
@@ -5131,7 +5132,8 @@ fn verify_wa_k1(
 ) -> common::verify_cli_part2::Outcome {
     let pre: BTreeMap<String, Vec<u8>> =
         files.iter().map(|(p, t)| ((*p).to_owned(), t.as_bytes().to_vec())).collect();
-    let root = common::work_root().join(format!("{tag}-verify"));
+    let root =
+        case_scratch::Scratch::from_root(common::work_root, &format!("{tag}-verify")).unwrap();
     let pre_dir = write_tree(&root, "pre", &pre);
     let post_dir = write_tree(&root, "post", post);
     let obs = cpp_observers(files);
@@ -6200,7 +6202,8 @@ fn verify_rule(
 ) -> common::verify_cli_part2::Outcome {
     let pre: BTreeMap<String, Vec<u8>> =
         files.iter().map(|(p, t)| ((*p).to_owned(), t.as_bytes().to_vec())).collect();
-    let root = common::work_root().join(format!("{tag}-verify"));
+    let root =
+        case_scratch::Scratch::from_root(common::work_root, &format!("{tag}-verify")).unwrap();
     let pre_dir = write_tree(&root, "pre", &pre);
     let post_dir = write_tree(&root, "post", post);
     let obs = cpp_observers(files);
@@ -7507,3 +7510,6 @@ fn wp250_two_view_three_level_member_refusal_in_a_reopened_nested_namespace() {
         assert_eq!(lp.rounds, 1, "{tag}");
     }
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

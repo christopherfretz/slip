@@ -1114,20 +1114,9 @@ mod tests {
     //! `spec/model.md` §8.5 "The walk" and "The shard": the map task's
     //! composition of the parse task and the walk.
 
-    use std::path::PathBuf;
-
     use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Status};
 
     use super::{checked_edits, map_observer};
-
-    /// The directory test files go under: `SLIP_TEST_ROOT` when set and not
-    /// empty (the host's build volume), else the system temporary directory
-    /// (WP-122 FR3 N3).
-    fn test_root() -> PathBuf {
-        std::env::var_os("SLIP_TEST_ROOT")
-            .filter(|v| !v.is_empty())
-            .map_or_else(std::env::temp_dir, PathBuf::from)
-    }
 
     /// Writes `files` to a directory of its own and returns the map shard
     /// of `argv` there.
@@ -1136,11 +1125,11 @@ mod tests {
         files: &[(&str, &str)],
         argv: &[&str],
     ) -> Result<slip_model::Shard, String> {
-        // test-scratch: Each caller uses a distinct case label within this binary.
-        let dir: PathBuf = test_root().join(format!("slip-cli-map-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let dir = std::fs::canonicalize(&dir).unwrap();
+        let dir =
+            super::case_scratch::Scratch::in_test_root_or_temp(&format!("slip-cli-map-{name}"))
+                .unwrap()
+                .canonicalized()
+                .unwrap();
         for (rel, text) in files {
             std::fs::write(dir.join(rel), text).unwrap();
         }
@@ -1334,10 +1323,7 @@ template <class T> struct P;
 template <class T> requires (sizeof(f(T())) == 1) struct P<T*>;
 template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
 ";
-        // test-scratch: This directory has one case owner in the binary.
-        let root = test_root().join(format!("slip-worker-m1-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let root = super::case_scratch::Scratch::in_test_root_or_temp("slip-worker-m1").unwrap();
         std::fs::write(root.join("a.cpp"), src).unwrap();
         let obs = Observer {
             id: Digest([7; 32]),
@@ -1399,10 +1385,8 @@ template <class T> requires (sizeof(f(T())) == 1) struct P<T*>;
 template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
 int use() { return hdr_a() + hdr_b(); }
 ";
-        // test-scratch: This directory has one case owner in the binary.
-        let root = test_root().join(format!("slip-worker-m1-adv-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let root =
+            super::case_scratch::Scratch::in_test_root_or_temp("slip-worker-m1-adv").unwrap();
         std::fs::write(root.join("hdr.h"), hdr).unwrap();
         std::fs::write(root.join("a.cpp"), main).unwrap();
         let obs = Observer {
@@ -1491,9 +1475,8 @@ int use() { return hdr_a() + hdr_b(); }
         use slip_model::keys::{Key, KeyKind, Name, Parent};
         use slip_model::owned_lists::{OwnedList, Space};
 
-        // test-scratch: This directory has one case owner in the binary.
-        let root = test_root().join(format!("slip-cli-wp172-pub-fail-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root =
+            super::case_scratch::Scratch::in_test_root_or_temp("slip-cli-wp172-pub-fail").unwrap();
         let store = Store::open(&root, Access::Exclusive).unwrap();
         // Replace `<store>/blobs` with a regular file so `publish_blob` fails
         // reliably even when running as root.
@@ -1588,3 +1571,7 @@ int use() { return hdr_a() + hdr_b(); }
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

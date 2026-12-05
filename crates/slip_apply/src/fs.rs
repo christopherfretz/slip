@@ -193,14 +193,11 @@ mod tests {
     /// A fresh directory under the target directory's `tmp` (what
     /// `CARGO_TARGET_TMPDIR` is for integration tests; unit tests are not
     /// given it): the test binary is `<target>/<profile>/deps/<name>`.
-    fn root(name: &str) -> PathBuf {
+    fn root(name: &str) -> super::case_scratch::Scratch {
         let exe = std::env::current_exe().unwrap();
         let target = exe.parent().and_then(|d| d.parent()).and_then(|d| d.parent()).unwrap();
-        // test-scratch: Each caller uses a distinct case label within this binary.
-        let r = target.join("tmp").join(format!("slip-apply-fs-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&r);
-        std::fs::create_dir_all(&r).unwrap();
-        r
+        super::case_scratch::Scratch::new(&target.join("tmp"), &format!("slip-apply-fs-{name}"))
+            .unwrap()
     }
 
     fn mode(p: &std::path::Path) -> u32 {
@@ -279,3 +276,7 @@ mod tests {
         std::fs::remove_dir_all(&r).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

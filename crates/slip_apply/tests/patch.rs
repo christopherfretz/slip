@@ -9,7 +9,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use common::{Mem, Rng};
@@ -168,14 +168,8 @@ fn s7_2_stale_pre_image_and_bad_blob() {
 // ---------------------------------------------------------------------------
 // The property, through the tools.
 
-fn scratch(name: &str) -> PathBuf {
-    // test-scratch: Each caller uses a distinct case label within this binary.
-    let d = common::work_root().join(format!("wp063-patch-{name}-{}", std::process::id()));
-    if d.exists() {
-        common::remove_tree(&d);
-    }
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn scratch(name: &str) -> case_scratch::Scratch {
+    case_scratch::Scratch::from_root(common::work_root, &format!("wp063-patch-{name}")).unwrap()
 }
 
 fn have(tool: &str) -> bool {
@@ -382,5 +376,8 @@ fn s7_2_large_files() {
 // spec/harness.md §11.5: this crate's work directories follow the rule.
 #[test]
 fn s11_5_work_root() {
-    common::work_root::self_test(env!("CARGO_TARGET_TMPDIR"));
+    common::work_root::assert_work_root();
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

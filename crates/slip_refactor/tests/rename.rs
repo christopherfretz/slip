@@ -208,7 +208,8 @@ fn with_unit<R: Send>(
     f: impl FnOnce(&Unit<'_>, &mut Keys<'_>, &str) -> R + Send,
 ) -> Option<R> {
     let refs: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
-    let tree = Tree::new(&common::work_root(), name, &refs).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, name, &refs).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let obs = tree.observer("main.cpp", "c++20", &args);
@@ -769,7 +770,8 @@ fn post_image(case: &Case, e: &Edits) -> Vec<(String, Vec<u8>)> {
 fn run_on_a_diagnosed_unit_does_not_panic() {
     let files =
         [("main.cpp", &b"namespace n { void f(); }\nvoid g() { n::f(); undeclared(); }\n"[..])];
-    let tree = Tree::new(&common::work_root(), "diagnosed-run", &files).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, "diagnosed-run", &files).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
     let obs = tree.observer("main.cpp", "c++20", &[]);
     let case = Case {
@@ -806,7 +808,8 @@ fn run_on_a_diagnosed_unit_does_not_panic() {
 #[test]
 fn requests_the_rename_does_not_run() {
     let files = [("main.cpp", &b"namespace n { void f(); }\n"[..])];
-    let tree = Tree::new(&common::work_root(), "requests", &files).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, "requests", &files).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
     let obs = tree.observer("main.cpp", "c++20", &[]);
     let case = |new: &[u8]| Case {
@@ -1095,7 +1098,10 @@ fn map_shards(
     std: &str,
     t: &dyn Fn(&str) -> Transform,
 ) -> (Transform, Vec<slip_model::Shard>) {
-    map_shards_in(&common::work_root(), name, files, mains, std, t)
+    {
+        let scratch = case_scratch::Scratch::from_root(common::work_root, name).unwrap();
+        map_shards_in(&scratch, name, files, mains, std, t)
+    }
 }
 
 /// `map_shards` with the tree under `base`: the folding root for a test
@@ -1151,14 +1157,11 @@ impl slip_reduce::Shards for Plan {
 
 /// Reduces the shards of `t`.
 fn reduced(name: &str, t: &Transform, shards: Vec<slip_model::Shard>) -> slip_reduce::Reduced {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static CALLS: AtomicU64 = AtomicU64::new(0);
-    let seq = CALLS.fetch_add(1, Ordering::Relaxed);
     let id = slip_model::formats::content_id(&t.to_bytes()).unwrap();
-    // test-scratch: The per-call atomic sequence separates fixtures in this process.
-    let scratch = common::work_root().join(format!("{name}-scratch-{}-{seq}", std::process::id()));
+    let scratch =
+        case_scratch::Scratch::from_root(common::work_root, &format!("{name}-scratch")).unwrap();
     std::fs::create_dir_all(&scratch).unwrap();
-    let options = slip_reduce::Options::new(scratch.clone());
+    let options = slip_reduce::Options::new(scratch.to_path_buf());
     let r = slip_reduce::reduce(t, id, Digest([0x50; 32]), 1, &Plan(shards), &options)
         .unwrap_or_else(|e| panic!("{name}: {e}"));
     let _ = std::fs::remove_dir_all(&scratch);
@@ -1488,7 +1491,8 @@ fn digest_units(
     rules: &RuleTable,
 ) -> (Units, Vec<slip_model::agreement::Use>) {
     let refs: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
-    let tree = Tree::new(&common::work_root(), name, &refs).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, name, &refs).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
     let obs = tree.observer(main, std, &[]);
     let (_, r) = tree
@@ -3783,7 +3787,8 @@ fn wp139_row_with_no_entity_is_no_evidence() {
     );
     let at = u64::try_from(text.find("t.f()").unwrap() + 2).unwrap();
     let files = [("main.cpp", text.as_bytes())];
-    let tree = Tree::new(&common::work_root(), "wp139-no-entity", &files).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, "wp139-no-entity", &files).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
     let obs = tree.observer("main.cpp", "c++20", &[]);
     let case = Case {
@@ -3857,7 +3862,8 @@ fn rename_of_a_dependency(name: &str, include: &str) -> (String, slip_reduce::Re
             script: None,
         }
     };
-    let (t, shards) = map_shards_in(&common::folding_root(), name, &files, &["a.cpp"], "c++20", &t);
+    let scratch = case_scratch::Scratch::from_root(common::folding_root, name).unwrap();
+    let (t, shards) = map_shards_in(&scratch, name, &files, &["a.cpp"], "c++20", &t);
     let r = reduced(name, &t, shards);
     (root.into_inner(), r)
 }
@@ -3931,8 +3937,8 @@ fn s5_1_one_header_under_two_spellings_is_one_file_of_the_edit_set() {
         script: None,
     };
     let name = "one-spelling-two";
-    let (t, shards) =
-        map_shards_in(&common::folding_root(), name, &files, &["a.cpp", "b.cpp"], "c++20", &t);
+    let scratch = case_scratch::Scratch::from_root(common::folding_root, name).unwrap();
+    let (t, shards) = map_shards_in(&scratch, name, &files, &["a.cpp", "b.cpp"], "c++20", &t);
     let r = reduced(name, &t, shards);
     let files: Vec<String> =
         r.edits.files.iter().map(|f| String::from_utf8_lossy(&f.path).into_owned()).collect();
@@ -4386,7 +4392,8 @@ fn check_elaborated_friend_in_class_template_row(row: &FriendInTemplateRow<'_>) 
 }
 
 fn assert_no_friend_name_indeterminate_causes(name: &str, files: &[(&str, &[u8])]) {
-    let tree = Tree::new(&common::work_root(), &format!("{name}-cause"), files).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, &format!("{name}-cause"), files).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
     let obs = tree.observer("main.cpp", "c++20", &[]);
     let (_, pre_causes) = tree
@@ -4509,7 +4516,8 @@ fn check_elaborated_friend_spelling_holds() {
     let table = RuleTable::new(rules).unwrap();
     let post_refs: Vec<(&str, &[u8])> =
         post.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
-    let tree = Tree::new(&common::work_root(), "wp149-elab-spell-post", &post_refs).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, "wp149-elab-spell-post", &post_refs).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
     let obs = tree.observer("main.cpp", "c++20", &[]);
     let (_, r) = tree
@@ -4893,7 +4901,7 @@ fn wp149_unserved_roles_refused_naming_role_and_place() {
 // spec/harness.md §11.5: this crate's work directories follow the rule.
 #[test]
 fn s11_5_work_root() {
-    common::work_root::self_test(env!("CARGO_TARGET_TMPDIR"));
+    common::work_root::assert_work_root();
 }
 
 /// The folding tests' guard (WP-151, `spec/harness.md` §11.5): fails when
@@ -4902,5 +4910,8 @@ fn s11_5_work_root() {
 /// says which kind each root is.
 #[test]
 fn s11_5_folding_root() {
-    common::work_root::folding_guard(env!("CARGO_TARGET_TMPDIR"));
+    common::work_root::assert_folding_root();
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

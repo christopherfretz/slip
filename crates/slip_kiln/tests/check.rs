@@ -2,7 +2,6 @@
 //! command-line parser as the authority on flags and language.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use slip_cdb::check::{ByExtension, FrontEndCheck, Rejection};
 use slip_kiln::{KilnCheck, parse_observer};
@@ -27,16 +26,7 @@ fn check(args: &[&str]) -> Result<Language, Rejection> {
 /// Parses `args` in a fresh directory where each relative argument that
 /// does not start with `-` is an empty file.
 fn parse_in_fixture(args: &[&str]) -> Shard {
-    static N: AtomicU32 = AtomicU32::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "slip-kiln-check-{}-{}",
-        // test-scratch: The per-call atomic sequence separates fixtures in this process.
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
+    let dir = case_scratch::Scratch::in_temp("slip-kiln-check").unwrap().canonicalized().unwrap();
     for a in &args[1..] {
         let p = Path::new(a);
         if a.starts_with('-') || p.is_absolute() || a.contains("..") || a.is_empty() {
@@ -421,8 +411,7 @@ fn s6_1_checked_line() {
 // `@` word without reading the response file.
 #[test]
 fn s6_2_unmodelled_flag_in_relative_rsp_is_refused() {
-    // test-scratch: This directory has one case owner in the binary.
-    let dir = std::env::temp_dir().join(format!("slip-kiln-check-rsp-{}", std::process::id()));
+    let dir = case_scratch::Scratch::in_temp("slip-kiln-check-rsp").unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let dir = std::fs::canonicalize(&dir).unwrap();
@@ -482,3 +471,6 @@ fn s6_2_kiln_fba458ceb_unmodelled_flags_refused_by_check_and_parse() {
     }
     assert_eq!(check(&["clang++", "-fkiln-pp-record=full", "a.cpp"]), Ok(Language::Cxx));
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

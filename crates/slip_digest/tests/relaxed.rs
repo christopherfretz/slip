@@ -285,10 +285,9 @@ fn string_literal_candidate_replaces_type_and_bytes_and_tracks_decay() {
 
     // Use a real PpRecord from Kiln so string tables are genuinely present.
     let run_one = |src: &str| {
-        let root = std::env::var_os("SLIP_TEST_ROOT")
-            .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
-        // test-scratch: The case keys files by input size and uses repeated keys serially.
-        let dir = root.join(format!("slip-wp187-str-{}-{}", std::process::id(), src.len()));
+        let dir =
+            case_scratch::Scratch::in_test_root_or_temp(&format!("slip-wp187-str-{}", src.len()))
+                .unwrap();
         let _ = std::fs::create_dir_all(&dir);
         let main_path = dir.join("main.cpp");
         std::fs::write(&main_path, src).expect("write cpp");
@@ -831,10 +830,7 @@ fn m4_marked_content_unmarked_stretch_is_length_prefixed() {
     "#;
     let rules = RuleTable::empty();
     let opts = default_opts(&rules, Detail::All);
-    let root = std::env::var_os("SLIP_TEST_ROOT")
-        .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
-    // test-scratch: This directory has one case owner in the binary.
-    let dir = root.join(format!("slip-wp187-m4-{}", std::process::id()));
+    let dir = case_scratch::Scratch::in_test_root_or_temp("slip-wp187-m4").unwrap();
     let _ = std::fs::create_dir_all(&dir);
     let main_path = dir.join("main.cpp");
     std::fs::write(&main_path, src).expect("write cpp");
@@ -959,10 +955,7 @@ fn m5_sel_encodes_per_site_row_count() {
 #[test]
 fn relax_tables_from_unit_checks_written_and_pp_record() {
     let src = "template <class T> void pat(T x) { f(x); }\n";
-    let root = std::env::var_os("SLIP_TEST_ROOT")
-        .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
-    // test-scratch: This directory has one case owner in the binary.
-    let dir = root.join(format!("slip-wp187-from-unit-{}", std::process::id()));
+    let dir = case_scratch::Scratch::in_test_root_or_temp("slip-wp187-from-unit").unwrap();
     let _ = std::fs::create_dir_all(&dir);
     let main_path = dir.join("main.cpp");
     std::fs::write(&main_path, src).expect("write cpp");
@@ -1030,10 +1023,7 @@ fn s1_marked_and_unmarked_parts_are_distinct() {
     "#;
     let rules = RuleTable::empty();
     let opts = default_opts(&rules, Detail::All);
-    let root = std::env::var_os("SLIP_TEST_ROOT")
-        .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
-    // test-scratch: This directory has one case owner in the binary.
-    let dir = root.join(format!("slip-wp188-s1-{}", std::process::id()));
+    let dir = case_scratch::Scratch::in_test_root_or_temp("slip-wp188-s1").unwrap();
     let _ = std::fs::create_dir_all(&dir);
     let main_path = dir.join("main.cpp");
     std::fs::write(&main_path, src).expect("write cpp");
@@ -1157,3 +1147,6 @@ fn n_a_set_site_elems_use_walk_encoded_refs_and_reject_mismatched_meta() {
         assert_eq!(counter_val(&out_bad, "digest.relax.sites.not_admitted"), 1);
     });
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

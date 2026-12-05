@@ -323,15 +323,11 @@ fn wp090_summary() {
 // Discovery, grouping, retirement.
 
 /// A new directory under the work root (`common::work_root()`).
-fn scratch(name: &str) -> PathBuf {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    // test-scratch: The per-call atomic sequence separates fixtures in this process.
-    let dir = common::work_root().join(format!("script-runner-{}-{n}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::canonicalize(&dir).unwrap()
+fn scratch(name: &str) -> case_scratch::Scratch {
+    case_scratch::Scratch::from_root(common::work_root, &format!("script-runner-{name}"))
+        .unwrap()
+        .canonicalized()
+        .unwrap()
 }
 
 fn write(root: &Path, rel: &str, text: &str) {
@@ -654,5 +650,8 @@ fn wp095_a_script_run_asks_every_key_of_its_own_server() {
 // spec/harness.md §11.5: this crate's work directories follow the rule.
 #[test]
 fn s11_5_work_root() {
-    common::work_root::self_test(env!("CARGO_TARGET_TMPDIR"));
+    common::work_root::assert_work_root();
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

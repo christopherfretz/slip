@@ -3021,20 +3021,13 @@ mod scratch_cleanup_tests {
     use super::*;
     use std::sync::Barrier;
 
-    fn test_base(tag: &str) -> PathBuf {
-        let root = std::env::var_os("SLIP_TEST_ROOT")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty()).map(PathBuf::from)
-            })
-            .unwrap_or_else(|| PathBuf::from("target"));
-        let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
-        // test-scratch: The per-call atomic sequence separates fixtures in this process.
-        let dir = root.join(format!("xtask-scratch-reg-{}-{tag}-{seq}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn test_base(tag: &str) -> case_scratch::Scratch {
+        case_scratch::Scratch::in_test_root_or(&format!("xtask-scratch-reg-{tag}"), || {
+            std::env::var_os("CARGO_TARGET_DIR")
+                .filter(|v| !v.is_empty())
+                .map_or_else(|| PathBuf::from("target"), PathBuf::from)
+        })
+        .unwrap()
     }
 
     #[test]
@@ -3130,3 +3123,7 @@ mod scratch_cleanup_tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/common/scratch.rs"]
+mod case_scratch;

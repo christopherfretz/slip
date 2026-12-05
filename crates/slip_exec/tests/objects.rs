@@ -10,7 +10,6 @@ mod common;
 use std::fs;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use slip_exec::store::{Access, Object, Store, StoreError};
 use slip_model::container::Writer;
@@ -23,29 +22,10 @@ use slip_model::{Digest, Phase, Run, RunRecord};
 // ---------------------------------------------------------------------------
 // Helpers
 
-struct Scratch(PathBuf);
-
-impl std::ops::Deref for Scratch {
-    type Target = Path;
-    fn deref(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use case_scratch::Scratch;
 
 fn scratch(tag: &str) -> Scratch {
-    static N: AtomicUsize = AtomicUsize::new(0);
-    let n = N.fetch_add(1, Ordering::SeqCst);
-    // test-scratch: The per-call atomic sequence separates fixtures in this process.
-    let d = common::work_root().join(format!("slip-exec-objects-{}-{tag}-{n}", std::process::id()));
-    let _ = fs::remove_dir_all(&d);
-    fs::create_dir_all(&d).unwrap();
-    Scratch(d)
+    Scratch::from_root(common::work_root, &format!("slip-exec-objects-{tag}")).unwrap()
 }
 
 fn d(n: u8) -> Digest {
@@ -715,3 +695,6 @@ fn s2_2_unfinished_write_display() {
          run `slip apply --recover`"
     );
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

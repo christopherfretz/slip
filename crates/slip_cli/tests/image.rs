@@ -5,7 +5,6 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use slip_cli::args::ImageArgs;
 use slip_cli::image::{Image, ImageError, RootMap, Side};
@@ -29,35 +28,27 @@ fn words(list: &[&str]) -> Vec<Vec<u8>> {
 }
 
 /// A directory of its own under the work root, removed on drop.
-struct Dir(PathBuf);
+struct Dir(case_scratch::Scratch);
 
 impl Dir {
     fn new(name: &str) -> Dir {
-        Dir::new_in(&common::work_root(), name)
+        Dir::new_in(common::work_root, name)
     }
 
     /// A directory under `root`: the work root, or the folding root for a
     /// test about spelling on a volume that folds (`common::folding_root`).
-    fn new_in(root: &Path, name: &str) -> Dir {
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let n = N.fetch_add(1, Ordering::SeqCst);
-        // test-scratch: The per-call atomic sequence separates fixtures in this process.
-        let base = root.join(format!("wp052-image-{name}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        Dir(std::fs::canonicalize(&base).unwrap())
+    fn new_in(root: impl FnOnce() -> PathBuf, name: &str) -> Dir {
+        let base = case_scratch::Scratch::from_root(root, &format!("wp052-image-{name}"))
+            .unwrap()
+            .canonicalized()
+            .unwrap();
+        Dir(base)
     }
 
     fn mkdir(&self, rel: &str) -> PathBuf {
         let p = self.0.join(rel);
         std::fs::create_dir_all(&p).unwrap();
         p
-    }
-}
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -636,7 +627,7 @@ fn g5_command_prefix_maps() {
 // is not under the subject; another spelling of the subject root is.
 #[test]
 fn s5_1_under_subject_by_identity() {
-    let dir = Dir::new_in(&common::folding_root(), "identity");
+    let dir = Dir::new_in(common::folding_root, "identity");
     let s = dir.mkdir("s");
     let p = dir.mkdir("s/post");
     dir.mkdir("s/inc");
@@ -651,3 +642,6 @@ fn s5_1_under_subject_by_identity() {
         assert!(image.under_subject(&bytes(&upper.join("inc/h.h"))));
     }
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

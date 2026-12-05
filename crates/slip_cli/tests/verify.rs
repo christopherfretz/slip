@@ -24,7 +24,6 @@ use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use slip_cli::image::Image;
@@ -45,13 +44,7 @@ const BOUND: Duration = Duration::from_mins(3);
 /// A subject tree `s/`, a post tree `post/`, a compilation database over
 /// `s/` and a store, in a directory of their own.
 struct Fixture {
-    root: PathBuf,
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
+    root: case_scratch::Scratch,
 }
 
 /// What a finished `slip` did.
@@ -83,20 +76,18 @@ impl Out {
 
 impl Fixture {
     fn new(name: &str) -> Fixture {
-        Fixture::new_in(&common::work_root(), name)
+        Fixture::new_in(common::work_root, name)
     }
 
     /// A fixture under `base`: the work root, or the folding root for a
     /// test about spelling on a volume that folds (`common::folding_root`).
-    fn new_in(base: &Path, name: &str) -> Fixture {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        // test-scratch: The per-call atomic sequence separates fixtures in this process.
-        let root = base.join(format!("wp053-{name}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+    fn new_in(base: impl FnOnce() -> PathBuf, name: &str) -> Fixture {
+        let root = case_scratch::Scratch::from_root(base, &format!("wp053-{name}"))
+            .unwrap()
+            .canonicalized()
+            .unwrap();
         std::fs::create_dir_all(root.join("s")).unwrap();
         std::fs::create_dir_all(root.join("post")).unwrap();
-        let root = std::fs::canonicalize(&root).unwrap();
         Fixture { root }
     }
 
@@ -327,11 +318,11 @@ const U1: &str = "#include \"a.h\"\nint f1() { return h(2) + old::e2; }\n";
 
 /// Two observers over a shared header, the same in both trees.
 fn two_units(name: &str) -> Fixture {
-    two_units_in(&common::work_root(), name)
+    two_units_in(common::work_root, name)
 }
 
 /// [`two_units`] under `base`.
-fn two_units_in(base: &Path, name: &str) -> Fixture {
+fn two_units_in(base: impl FnOnce() -> PathBuf, name: &str) -> Fixture {
     let f = Fixture::new_in(base, name);
     f.both("a.h", HEADER);
     f.both("u0.cpp", U0);
@@ -2446,7 +2437,7 @@ fn golden(name: &str, actual: &str) {
 /// (status 0): a read-only file's entity mapped by rule.
 #[test]
 fn s2_1_readonly_in_another_case_is_read_only() {
-    let f = Fixture::new_in(&common::folding_root(), "declare-readonly-case");
+    let f = Fixture::new_in(common::folding_root, "declare-readonly-case");
     f.both("a.h", "#pragma once\nstruct S { int v; };\n");
     f.both("u0.cpp", "#include \"a.h\"\nint f0() { return S{1}.v; }\n");
     f.db(&["u0.cpp"]);
@@ -2470,7 +2461,7 @@ fn s2_1_readonly_in_another_case_is_read_only() {
 /// found no defect here; item 2's normalisation must keep it passing.
 #[test]
 fn s5_1_roots_in_another_case() {
-    let f = two_units_in(&common::folding_root(), "roots-case");
+    let f = two_units_in(common::folding_root, "roots-case");
     if common::folding_volume("s5_1_roots_in_another_case").is_none() {
         return;
     }
@@ -2484,7 +2475,7 @@ fn s5_1_roots_in_another_case() {
 // spec/harness.md §11.5: this crate's work directories follow the rule.
 #[test]
 fn s11_5_work_root() {
-    common::work_root::self_test(env!("CARGO_TARGET_TMPDIR"));
+    common::work_root::assert_work_root();
 }
 
 // ----- WP-151: the image's roots (L3) and the declared files (T1) ------------------
@@ -2495,7 +2486,7 @@ fn s11_5_work_root() {
 /// `real_dir` through `slip_spelling::real_path`). On the folding root.
 #[test]
 fn s5_1_report_names_the_roots_as_on_disk() {
-    let f = two_units_in(&common::folding_root(), "roots-case-report");
+    let f = two_units_in(common::folding_root, "roots-case-report");
     if common::folding_volume("s5_1_report_names_the_roots_as_on_disk").is_none() {
         return;
     }
@@ -2517,7 +2508,7 @@ fn s5_1_report_names_the_roots_as_on_disk() {
 /// folding root.
 #[test]
 fn s5_1_a_job_whose_roots_are_in_another_case_is_refused() {
-    let f = two_units_in(&common::folding_root(), "job-roots-case");
+    let f = two_units_in(common::folding_root, "job-roots-case");
     if common::folding_volume("s5_1_a_job_whose_roots_are_in_another_case_is_refused").is_none() {
         return;
     }
@@ -2545,7 +2536,7 @@ fn s5_1_a_job_whose_roots_are_in_another_case_is_refused() {
 #[test]
 fn s2_1_declared_files_spelled_on_disk() {
     use slip_model::keys::{KeyKind, Name, Parent, Rule};
-    let f = two_units_in(&common::folding_root(), "declared-files-spelling");
+    let f = two_units_in(common::folding_root, "declared-files-spelling");
     f.both("dep/x.h", "int x;\n");
     f.both("caf\u{e9}/y.h", "int y;\n");
     let plan = f.parse();
@@ -5334,3 +5325,6 @@ fn wp279_dependent_libraries_pragma_renamed_by_macro_not_verified() {
     let (out, report) = wp261_one("wp279-mac", &pre, &post, Some(WP279_DEP));
     wp279_indeterminate_order(&out, &report);
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

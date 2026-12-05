@@ -449,9 +449,8 @@ fn insert_patch_form() {
         Command::new("patch").arg("--version").output().is_ok_and(|o| o.status.success()),
         "patch(1) is required (checked by `cargo xtask ci` preflight)"
     );
-    let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
-        // test-scratch: This directory has one case owner in the binary.
-        .join(format!("wp174-patch-{}", std::process::id()));
+    let dir =
+        case_scratch::Scratch::from_cargo_root(work_root::work_root_or, "wp174-patch").unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("a.h"), pre.as_bytes()).unwrap();
     std::fs::write(dir.join("ins.patch"), &diff).unwrap();
@@ -2524,10 +2523,11 @@ fn fr3_same(name: &str, pre: &[u8], inss: &[InsertEdit], wraps: &[Vec<Edit>]) ->
 /// `clang++-19 -fsyntax-only <args> <main>` over `files` written to a
 /// directory of their own accepts the program. Gate prerequisite (WP-240).
 fn fr3_clang(name: &str, files: &[(&str, &[u8])], args: &[&str]) {
-    let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
-        // test-scratch: The phase and case label distinguish the Clang scratch inputs.
-        .join(format!("wp174-fr3-{}", std::process::id()))
-        .join(name);
+    let dir = case_scratch::Scratch::from_cargo_root(
+        work_root::work_root_or,
+        &format!("wp174-fr3-{name}"),
+    )
+    .unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     for (path, bytes) in files {
         std::fs::write(dir.join(path), bytes).unwrap();
@@ -3162,10 +3162,11 @@ fn fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own() {
 
 /// `clang++-19 -E <args>` of `src` (gate prerequisite, WP-240).
 fn fr4_preprocess(name: &str, src: &[u8], args: &[&str]) -> String {
-    let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
-        // test-scratch: The phase and case label distinguish the Clang scratch inputs.
-        .join(format!("wp174-fr4-{}", std::process::id()))
-        .join(name);
+    let dir = case_scratch::Scratch::from_cargo_root(
+        work_root::work_root_or,
+        &format!("wp174-fr4-{name}"),
+    )
+    .unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("a.cc"), src).unwrap();
     let out = Command::new(CLANG)
@@ -7025,3 +7026,6 @@ fn i0_lone_cr_ends_a_header_name() {
         fr3_clang(&format!("i0-mn4-{}", text.len()), &[("a.cc", img.as_bytes())], &["-std=c++17"]);
     }
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;
