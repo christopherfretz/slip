@@ -1140,8 +1140,11 @@ A `PrefixKeys` gap names how many files the prefix holds (Kiln's file
 ids below that count): one sentinel per such file, by its path.
 
 Inside a unit, these make the unit indeterminate:
-- a root slot of a tag the walk does not know (`substitution/root-tag`);
-- an argument a root cannot hold (`substitution/root-argument`);
+- a root slot of an unknown tag, or a missing or extra root slot on an
+  Alias or DefaultArg key (`substitution/root-tag`);
+- an argument a root cannot hold, including a DefaultArg Args slot with
+  other than one argument (`substitution/root-argument`);
+- a DefaultArg parameter without a recorded position (`substitution/parameter`);
 - a root element that is a pack (`substitution/pack-root`). Kiln writes
   a pack expansion's elements flat in the slot's list, so none occurs at
   the pin.
@@ -1178,6 +1181,11 @@ probe completes both. WP-136's pairs
 verify: their only difference is one-sided substitution units.
 
 **Limits.**
+- `inherited-default-key-collision` (Kiln WP-4651). Inherited defaults
+  can have two committed keys for the same owner, prior arguments and
+  parameter position. Both are written and the shared key refuses through
+  a collision. A producer key with an absent account also remains
+  indeterminate.
 - `substitution-delegations-unkeyed`: a delegation without a key or
   Kiln's trivial-target proof refuses through `substitution/delegation-unlinked`.
   A linked target with a missing or nonzero account still gives

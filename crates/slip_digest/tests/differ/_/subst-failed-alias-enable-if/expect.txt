@@ -1,4 +1,3 @@
 changed Trait<int>::ok
 changed u()
 derived-added f<int>(int)
-indeterminate-b <substitution kind alias> (unaccounted substitution/kind)

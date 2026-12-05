@@ -1,0 +1,983 @@
+//! WP-313 reads the concrete `Alias`, `DefaultArg`, and `Satisfaction` keys.
+//! Each fixture pins Kiln's records independently of the digest and verdict.
+
+use std::collections::BTreeMap;
+
+use slip_digest::{Cause, Detail, Input, Options, Output, ReadOnly, digest, trace};
+use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::names::DeclNameView;
+use slip_kiln::kiln::ast::types::TemplateArg;
+use slip_kiln::kiln::ast::written_refs::{
+    RootSlot, RootTag, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstKind,
+    SubstOutcome, TokenLessRole,
+};
+use slip_kiln::kiln::ast::{Ast, DeclId};
+use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+use slip_model::Digest;
+use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
+use slip_model::verdict::{FindingKind, VerdictKind};
+use slip_verify::compare::{Exemptions, compare_groups, verdict};
+
+const HEAD: &str = "struct Base { struct X { int m; }; struct Y { int m; }; };\n\
+    namespace NS { struct S : Base { struct MEMBER { int m; }; }; }\n";
+
+const ALIAS: &str = "template<class T> using R = decltype(sizeof(typename T::X)); R<NS::S> v, w;";
+const DEFAULT: &str = "template<class T, int D = sizeof(typename T::X),\n\
+    int E = alignof(typename T::Y)> struct C {}; C<NS::S> v, w;";
+const SATISFACTION: &str = "template<class T> concept HasS = requires { typename T::X; };\n\
+    constexpr bool v = HasS<NS::S>;";
+
+const ALIAS_UNIT: &str = "bindings in alias R<n::S>";
+const DEFAULT_2: &str = "bindings in default argument 2 of C for <n::S>";
+const DEFAULT_3: &str = "bindings in default argument 3 of C for <n::S, 4>";
+const SATISFACTION_UNIT: &str = "bindings in the satisfaction of HasS<n::S>";
+
+fn ident(s: &str) -> Name {
+    Name::Identifier(s.as_bytes().to_vec())
+}
+
+/// The control maps namespace m to n. The wrong image maps the declaration
+/// h back to X, but the untouched pattern selects the inherited `Base::X`.
+fn rules() -> (RuleTable, RuleTable) {
+    let namespace =
+        Key { kind: KeyKind::Namespace, parent: Parent::Root, name: ident("n"), disc: None }.id();
+    let class =
+        Key { kind: KeyKind::Class, parent: Parent::Unit(namespace), name: ident("S"), disc: None }
+            .id();
+    let moved = Rule {
+        kind: KeyKind::Namespace,
+        parent: Parent::Root,
+        name: ident("m"),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: ident("n"),
+    };
+    let renamed = Rule {
+        kind: KeyKind::Class,
+        parent: Parent::Unit(class),
+        name: ident("h"),
+        disc: None,
+        to_parent: Parent::Unit(class),
+        to_name: ident("X"),
+    };
+    (
+        RuleTable::new(vec![moved]).expect("namespace rule"),
+        RuleTable::new(vec![renamed]).expect("member rule"),
+    )
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Fact {
+    kind: SubstKind,
+    parameter: Option<String>,
+    rows: usize,
+    account: Option<u16>,
+    outcome: SubstOutcome,
+    slots: Vec<RootTag>,
+}
+
+fn fact(
+    kind: SubstKind,
+    parameter: Option<&str>,
+    rows: usize,
+    outcome: SubstOutcome,
+    slots: &[RootTag],
+) -> Fact {
+    Fact {
+        kind,
+        parameter: parameter.map(str::to_owned),
+        rows,
+        account: Some(0),
+        outcome,
+        slots: slots.to_vec(),
+    }
+}
+
+fn declaration_name(ast: &Ast, d: DeclId) -> &str {
+    let DeclNameView::Identifier(s) = ast.names.view(ast.decls.get(d).name()) else {
+        panic!("unnamed declaration in the fixture");
+    };
+    ast.symbols().as_str(s)
+}
+
+fn census(ast: &Ast) -> Vec<Fact> {
+    let refs = &ast.written_refs;
+    let mut facts: Vec<_> = refs
+        .subst_keys()
+        .map(|(id, k)| Fact {
+            kind: k.kind,
+            parameter: k.parameter().map(|d| declaration_name(ast, d).to_owned()),
+            rows: refs.subst_rows(id).len(),
+            account: k.unaccounted(),
+            outcome: k.outcome,
+            slots: refs.subst_root(id).iter().map(|slot| slot.tag).collect(),
+        })
+        .collect();
+    facts.sort_unstable_by(|a, b| {
+        (a.kind as u8, a.parameter.as_deref()).cmp(&(b.kind as u8, b.parameter.as_deref()))
+    });
+    facts
+}
+
+type Sections = BTreeMap<&'static str, Vec<u8>>;
+
+struct Image {
+    output: Output,
+    facts: Vec<Fact>,
+    range_rows: [usize; 2],
+    sections: BTreeMap<Digest, Sections>,
+}
+
+fn image(src: &str, rules: &RuleTable, traces: bool) -> Image {
+    inspect(src, rules, traces, None)
+}
+
+fn inspect(src: &str, rules: &RuleTable, traces: bool, edit: Option<&dyn Fn(&mut Ast)>) -> Image {
+    let files = [("main.cpp", src)];
+    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+    parse_with_tables(&snippet, &Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "{}\n{src}", p.diagnostics);
+        let edited = edit.map(|edit| {
+            let bytes = slip_kiln::kiln::snap::to_bytes(p.ast);
+            let mut ast: Ast = slip_kiln::kiln::snap::from_bytes(&bytes).expect("decode AST");
+            ast.written_refs = p.ast.written_refs.clone();
+            edit(&mut ast);
+            ast
+        });
+        let ast = edited.as_ref().unwrap_or(p.ast);
+        let path = |f| p.sm.file_name(f).as_bytes().to_vec();
+        let input = Input { ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+        let opts = Options {
+            rules,
+            read_only: ReadOnly::new(&|_| false),
+            existing: &[],
+            existing_local: &[],
+            existing_openings: &[],
+            detail: Detail::All,
+            names: true,
+            rule_use: false,
+            reach_net: false,
+            owned_lists: false,
+        };
+        let output = digest(&input, &opts);
+        let sections = if traces { traced(&input, &opts, &output) } else { BTreeMap::new() };
+        let refs = &ast.written_refs;
+        let range_rows = [TokenLessRole::RangeBegin, TokenLessRole::RangeEnd]
+            .map(|role| refs.token_less_selections().filter(|row| row.role == role).count());
+        Image { output, facts: census(ast), range_rows, sections }
+    })
+    .expect("parsed and digested")
+}
+
+fn unit_keys(o: &Output) -> Vec<Digest> {
+    let mut keys: Vec<_> = o
+        .names
+        .iter()
+        .filter(|(_, name)| name.starts_with("bindings in "))
+        .map(|(key, _)| *key)
+        .collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}
+
+fn traced(input: &Input<'_>, opts: &Options<'_>, o: &Output) -> BTreeMap<Digest, Sections> {
+    let keys = unit_keys(o);
+    assert!(!keys.is_empty(), "expected a substitution unit");
+    let result = trace::trace(input, opts, &keys);
+    assert!(!result.panicked, "substitution tracing panicked");
+    assert_eq!(result.traces.len(), keys.len(), "every unit must trace");
+    result
+        .traces
+        .iter()
+        .map(|t| {
+            assert_eq!(
+                t.sections.iter().map(|&(label, _)| label).collect::<Vec<_>>(),
+                ["head", "slots", "rows", "edges"]
+            );
+            let sections = t
+                .sections
+                .iter()
+                .enumerate()
+                .map(|(i, &(label, start))| {
+                    let start = usize::try_from(start).expect("stream offset");
+                    let end = t.sections.get(i + 1).map_or(t.stream.len(), |&(_, end)| {
+                        usize::try_from(end).expect("stream offset")
+                    });
+                    (label, t.stream[start..end].to_vec())
+                })
+                .collect();
+            (t.key, sections)
+        })
+        .collect()
+}
+
+impl Image {
+    fn count(&self, name: &str) -> u64 {
+        let name = format!("digest.substitution.{name}");
+        self.output.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
+    }
+
+    fn assert_read(&self, word: &str, keys: u64, rows: u64, empty: u64) {
+        assert_eq!(self.output.causes, [], "unexpected indeterminate cause");
+        assert_eq!(self.count("keys"), keys);
+        assert_eq!(self.count("units"), keys);
+        assert_eq!(self.count(&format!("keys.{word}")), keys);
+        assert_eq!(self.count(&format!("units.{word}")), keys);
+        assert_eq!(self.count("rows"), rows);
+        assert_eq!(self.count("empty"), empty);
+    }
+}
+
+fn compare(pre: &Image, post: &Image) -> (VerdictKind, Vec<(FindingKind, String)>) {
+    let a: Vec<_> = pre.output.digests.groups.iter().collect();
+    let b: Vec<_> = post.output.digests.groups.iter().collect();
+    let cmp = compare_groups(&a, &b, &Exemptions::default()).expect("groups comparable");
+    let zero = Digest([0; 32]);
+    let v = verdict(cmp, zero, zero, 64);
+    let findings = v
+        .findings
+        .iter()
+        .map(|f| {
+            let name = pre
+                .output
+                .names
+                .iter()
+                .chain(&post.output.names)
+                .find_map(|(k, n)| (Some(*k) == f.key).then_some(n.as_str()))
+                .unwrap_or("?");
+            (f.kind, name.to_owned())
+        })
+        .collect();
+    (v.kind, findings)
+}
+
+fn assert_verdict(pre: &Image, post: &Image, kind: VerdictKind, findings: &[(FindingKind, &str)]) {
+    let actual = compare(pre, post);
+    assert_eq!(
+        (actual.0, actual.1.iter().map(|(kind, name)| (*kind, name.as_str())).collect::<Vec<_>>()),
+        (kind, findings.to_vec())
+    );
+}
+
+fn changes<'a>(pre: &'a Image, post: &Image) -> Vec<(&'a str, &'static str)> {
+    assert_eq!(
+        pre.sections.keys().collect::<Vec<_>>(),
+        post.sections.keys().collect::<Vec<_>>(),
+        "mapped unit identities"
+    );
+    let mut changes = Vec::new();
+    for (key, a) in &pre.sections {
+        let name = &pre.output.names.iter().find(|(k, _)| k == key).expect("unit name").1;
+        let b = &post.sections[key];
+        changes.extend(a.iter().filter_map(|(&section, bytes)| {
+            (bytes != &b[section]).then_some((name.as_str(), section))
+        }));
+    }
+    changes.sort_unstable();
+    changes
+}
+
+fn mapped_binding(body: &str) -> [Image; 3] {
+    let (moved, renamed) = rules();
+    let source = format!("{HEAD}{body}");
+    let pre = image(&source.replace("NS", "n").replace("MEMBER", "X"), &RuleTable::empty(), true);
+    let control = image(&source.replace("NS", "m").replace("MEMBER", "X"), &moved, true);
+    let wrong = image(&source.replace("NS", "n").replace("MEMBER", "h"), &renamed, true);
+    assert_verdict(&pre, &control, VerdictKind::Verified, &[]);
+    assert_eq!(changes(&pre, &control), []);
+    [pre, wrong, control]
+}
+
+#[test]
+fn alias_compares_each_binding_once() {
+    let [pre, wrong, control] = mapped_binding(ALIAS);
+    for i in [&pre, &wrong, &control] {
+        assert_eq!(
+            i.facts,
+            [fact(SubstKind::Alias, None, 1, SubstOutcome::Substituted, &[RootTag::Type])]
+        );
+        i.assert_read("alias", 1, 1, 0);
+    }
+    assert_verdict(
+        &pre,
+        &wrong,
+        VerdictKind::Mismatch,
+        &[
+            (FindingKind::DerivedChanged, "R::<operands>"),
+            (FindingKind::DerivedChanged, ALIAS_UNIT),
+        ],
+    );
+    assert_eq!(changes(&pre, &wrong), [(ALIAS_UNIT, "rows"), (ALIAS_UNIT, "slots")]);
+}
+
+#[test]
+fn default_argument_parameter_positions_distinguish_units() {
+    let [pre, wrong, control] = mapped_binding(DEFAULT);
+    for i in [&pre, &wrong, &control] {
+        assert_eq!(
+            i.facts,
+            [
+                fact(
+                    SubstKind::DefaultArg,
+                    Some("D"),
+                    1,
+                    SubstOutcome::Substituted,
+                    &[RootTag::Args]
+                ),
+                fact(
+                    SubstKind::DefaultArg,
+                    Some("E"),
+                    1,
+                    SubstOutcome::Substituted,
+                    &[RootTag::Args]
+                ),
+            ]
+        );
+        i.assert_read("default_arg", 2, 2, 2);
+    }
+    // Their prior arguments already differ, so a two-unit count alone does
+    // not prove the parameter's position participates in the discriminator.
+    let keys: BTreeMap<_, _> = pre
+        .output
+        .names
+        .iter()
+        .filter(|(_, name)| name.starts_with("bindings in default "))
+        .map(|(id, name)| (name.as_str(), id.to_string()))
+        .collect();
+    assert_eq!(
+        keys,
+        BTreeMap::from([
+            (
+                DEFAULT_2,
+                "252541488a2cb7ab1531e2bb39e691c9ef1e5cf9755881f989c38c063b47eeef".to_owned()
+            ),
+            (
+                DEFAULT_3,
+                "e6fb678aff58c3ee7c48df74bc59b7e254b70418771084417515630f110dcbc8".to_owned()
+            ),
+        ])
+    );
+    assert_verdict(
+        &pre,
+        &wrong,
+        VerdictKind::Mismatch,
+        &[(FindingKind::DerivedChanged, DEFAULT_2), (FindingKind::DerivedChanged, "C::<operands>")],
+    );
+    assert_eq!(changes(&pre, &wrong), [(DEFAULT_2, "rows")]);
+}
+
+/// Kiln WP-4651. The defaults inherited by a redeclaration have the
+/// same owner and prior arguments but different parameter handles.
+#[test]
+fn inherited_default_redeclaration_refuses_the_colliding_key() {
+    const SRC: &str = "struct S { using X = int; };
+        template<class T, class U = typename T::X> struct Box;
+        using Before = Box<S>;
+        template<class T, class U> struct Box {};
+        using After = Box<S>;";
+    const UNIT: &str = "bindings in default argument 2 of Box for <S>";
+    let image = inspect(
+        SRC,
+        &RuleTable::empty(),
+        false,
+        Some(&|ast| {
+            let refs = &ast.written_refs;
+            let keys: Vec<_> = refs.subst_keys().collect();
+            let [(first_id, first), (second_id, second)] = keys.as_slice() else {
+                panic!("expected the two pre-WP-4651 records: {keys:?}");
+            };
+            assert_eq!(first.kind, SubstKind::DefaultArg);
+            assert_eq!(first.kind, second.kind);
+            assert_eq!(first.template, second.template);
+            assert_eq!(first.args, second.args);
+            let first_param = first.parameter().expect("original parameter");
+            let second_param = second.parameter().expect("redeclared parameter");
+            assert_ne!(first_param, second_param);
+            assert_eq!(ast.template_parm(first_param).expect("parameter").index, 1);
+            assert_eq!(ast.template_parm(second_param).expect("parameter").index, 1);
+            assert_eq!((first.unaccounted(), second.unaccounted()), (Some(0), Some(0)));
+            assert_eq!(refs.subst_root(*first_id), refs.subst_root(*second_id));
+            assert_eq!(refs.subst_rows(*first_id).len(), 1);
+            assert_eq!(refs.subst_rows(*second_id).len(), 1);
+        }),
+    );
+    assert_eq!(image.count("keys.default_arg"), 2);
+    assert_eq!(image.count("units.default_arg"), 2);
+    assert_eq!(named_causes(&image), [(UNIT, Cause::Collision)]);
+    assert_verdict(
+        &image,
+        &image,
+        VerdictKind::Mismatch,
+        &[(FindingKind::DerivedIndeterminate, UNIT)],
+    );
+}
+
+#[test]
+fn satisfaction_compares_bindings_even_if_both_images_satisfy() {
+    let [pre, wrong, control] = mapped_binding(SATISFACTION);
+    for i in [&pre, &wrong, &control] {
+        assert_eq!(
+            i.facts,
+            [fact(SubstKind::Satisfaction, None, 1, SubstOutcome::Substituted, &[RootTag::Expr])]
+        );
+        i.assert_read("satisfaction", 1, 1, 1);
+    }
+    assert_verdict(
+        &pre,
+        &wrong,
+        VerdictKind::Mismatch,
+        &[
+            (FindingKind::DerivedChanged, SATISFACTION_UNIT),
+            (FindingKind::DerivedChanged, "HasS::<operands>"),
+        ],
+    );
+    assert_eq!(changes(&pre, &wrong), [(SATISFACTION_UNIT, "rows")]);
+}
+
+#[test]
+fn satisfaction_distinguishes_unreached_failed_and_evaluated_false() {
+    const PREFIX: &str = "struct X { static constexpr bool gate = GATE; };\n\
+         template<class T> concept HasS = T::gate && (ATOM);\n\
+         static_assert(!HasS<X>);";
+    const SAT: &str = "bindings in the satisfaction of HasS<X>";
+    for (atom, reached) in [
+        ("sizeof(T)==0", RootTag::Expr),
+        ("sizeof(int[(sizeof(T)==1) ? -1 : 1])==0", RootTag::Failed),
+    ] {
+        let text = PREFIX.replace("ATOM", atom);
+        let rules = RuleTable::empty();
+        let pre = image(&text.replace("GATE", "false"), &rules, true);
+        let post = image(&text.replace("GATE", "true"), &rules, true);
+        for (i, tag) in [(&pre, RootTag::NotReached), (&post, reached)] {
+            assert_eq!(
+                i.facts,
+                [fact(
+                    SubstKind::Satisfaction,
+                    None,
+                    1,
+                    SubstOutcome::Unsatisfied,
+                    &[RootTag::Expr, tag]
+                )]
+            );
+            i.assert_read("satisfaction", 1, 1, 0);
+        }
+        assert_verdict(
+            &pre,
+            &post,
+            VerdictKind::Mismatch,
+            &[
+                (FindingKind::Changed, "X::gate"),
+                (FindingKind::DerivedChanged, SAT),
+                (FindingKind::DerivedChanged, "X::gate::<value>"),
+            ],
+        );
+        assert_eq!(changes(&pre, &post), [(SAT, "slots")]);
+    }
+}
+
+#[test]
+fn satisfaction_compares_the_outcome_with_identical_slot_and_row() {
+    const TEXT: &str = "struct X { static constexpr bool gate = GATE; };\n\
+         template<class T> concept HasS = T::gate; constexpr bool x = HasS<X>;";
+    const SAT: &str = "bindings in the satisfaction of HasS<X>";
+    let rules = RuleTable::empty();
+    let pre = image(&TEXT.replace("GATE", "false"), &rules, true);
+    let post = image(&TEXT.replace("GATE", "true"), &rules, true);
+    for (i, outcome) in [(&pre, SubstOutcome::Unsatisfied), (&post, SubstOutcome::Substituted)] {
+        assert_eq!(i.facts, [fact(SubstKind::Satisfaction, None, 1, outcome, &[RootTag::Expr])]);
+        i.assert_read("satisfaction", 1, 1, 0);
+    }
+    assert_verdict(
+        &pre,
+        &post,
+        VerdictKind::Mismatch,
+        &[
+            (FindingKind::Changed, "X::gate"),
+            (FindingKind::Changed, "x"),
+            (FindingKind::DerivedChanged, SAT),
+            (FindingKind::DerivedChanged, "X::gate::<value>"),
+            (FindingKind::DerivedChanged, "x::<value>"),
+        ],
+    );
+    assert_eq!(changes(&pre, &post), [(SAT, "head")]);
+}
+
+/// Both atoms evaluate to true. Alter only the completed key's expression
+/// root so an unchanged outcome or row census cannot mask ignoring the slot.
+#[test]
+fn satisfaction_reads_the_reached_expression_root() {
+    const SRC: &str = "template<class T> concept HasS = true;
+        constexpr bool left = true;
+        constexpr bool right = (1 == 1);";
+    const UNIT: &str = "bindings in the satisfaction of HasS<const bool>";
+    let make = |atom| {
+        inspect(
+            SRC,
+            &RuleTable::empty(),
+            true,
+            Some(&|ast| {
+                let concept = ast
+                    .decls
+                    .ids()
+                    .find(|&d| ast.decls.get(d).kind() == DeclKind::Concept)
+                    .expect("concept");
+                let variable = ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        ast.decls.get(d).kind() == DeclKind::Var && declaration_name(ast, d) == atom
+                    })
+                    .expect("atom fixture");
+                let ty = ast.decls.get(variable).ty().expect("bool");
+                let expr = ast.decls.var(variable).and_then(|data| data.init).expect("initializer");
+                let args = ast.types.arg_list(&[TemplateArg::ty(ty)]);
+                ast.written_refs
+                    .commit_subst_with_account(
+                        SubstKind::Satisfaction,
+                        SubstOutcome::Substituted,
+                        concept,
+                        args,
+                        0,
+                        &[],
+                        &[RootSlot::expr(expr)],
+                        SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                    )
+                    .expect("completed synthetic key");
+            }),
+        )
+    };
+    let left = make("left");
+    let right = make("right");
+    for image in [&left, &right] {
+        image.assert_read("satisfaction", 1, 0, 1);
+        assert_eq!(
+            image.facts,
+            [fact(SubstKind::Satisfaction, None, 0, SubstOutcome::Substituted, &[RootTag::Expr])]
+        );
+    }
+    assert_verdict(&left, &right, VerdictKind::Mismatch, &[(FindingKind::DerivedChanged, UNIT)]);
+    assert_eq!(changes(&left, &right), [(UNIT, "slots")]);
+}
+
+#[test]
+fn completed_alias_with_empty_rows_still_has_a_unit() {
+    let src = "template<int N> struct Box {};\n\
+        template<class T> using R = Box<sizeof(T)>; R<int> v, w;";
+    let image = image(src, &RuleTable::empty(), true);
+    assert_eq!(
+        image.facts,
+        [fact(SubstKind::Alias, None, 0, SubstOutcome::Substituted, &[RootTag::Type])]
+    );
+    image.assert_read("alias", 1, 0, 0);
+    assert_verdict(&image, &image, VerdictKind::Verified, &[]);
+}
+
+fn named_causes(i: &Image) -> Vec<(&str, Cause)> {
+    let mut causes: Vec<_> = i
+        .output
+        .causes
+        .iter()
+        .map(|(key, cause)| {
+            let name = i.output.names.iter().find(|(k, _)| k == key).expect("cause name");
+            (name.1.as_str(), *cause)
+        })
+        .collect();
+    causes.sort_unstable_by_key(|&(name, _)| name);
+    causes
+}
+
+#[test]
+fn each_new_unkeyed_mark_refuses_even_on_identical_images() {
+    const UNKEYED: Cause = Cause::Unaccounted("substitution/unkeyed");
+    for (pattern, kind, unit, word) in [
+        (ALIAS, SpecUnkeyedKind::Alias, "<substitution unkeyed alias>", "alias"),
+        (DEFAULT, SpecUnkeyedKind::DefaultArg, "<substitution unkeyed default_arg>", "default_arg"),
+        (
+            SATISFACTION,
+            SpecUnkeyedKind::Satisfaction,
+            "<substitution unkeyed satisfaction>",
+            "satisfaction",
+        ),
+    ] {
+        let src = format!("{HEAD}{pattern}").replace("NS", "n").replace("MEMBER", "X");
+        let rules = RuleTable::empty();
+        let unmarked = image(&src, &rules, false);
+        assert_eq!(unmarked.output.causes, []);
+        assert_eq!(unmarked.count(&format!("unkeyed.{word}")), 0);
+        // The producer supplies the specialization row. Add only the mark
+        // through Kiln's public hook, leaving the row and key census intact.
+        let marked = inspect(
+            &src,
+            &rules,
+            false,
+            Some(&|ast| {
+                let refs = &mut ast.written_refs;
+                let (id, row) = refs.specs().find(|(_, r)| r.entity.is_some()).expect("row");
+                assert_eq!(row.unkeyed, 0);
+                let row = *row;
+                assert_eq!(
+                    refs.push_spec(slip_kiln::kiln::ast::written_refs::SpecRef {
+                        unkeyed: kind as u8,
+                        ..row
+                    }),
+                    id
+                );
+                assert_eq!(refs.specs().filter(|(_, r)| r.was_unkeyed(kind)).count(), 1);
+            }),
+        );
+        assert_eq!(marked.facts, unmarked.facts);
+        assert_eq!(marked.count(&format!("unkeyed.{word}")), 1);
+        assert_eq!(marked.count("sentinels"), 1);
+        assert_eq!(named_causes(&marked), [(unit, UNKEYED)]);
+        assert_verdict(
+            &marked,
+            &marked,
+            VerdictKind::Mismatch,
+            &[(FindingKind::DerivedIndeterminate, unit)],
+        );
+    }
+}
+
+#[test]
+fn two_partial_matches_share_one_changed_alias_key() {
+    let pre = include_str!("../../../docs/design/notes/267r2-cxx/move_alias_shared_pre.cpp");
+    let moved = include_str!("../../../docs/design/notes/267r2-cxx/move_alias_shared_post.cpp");
+    let control = include_str!("../../../docs/design/notes/267r2-cxx/move_alias_shared_ctl.cpp");
+    let wrong_rule = RuleTable::new(vec![class_move("n2", "n1", "A")]).expect("move A");
+    let renamed = RuleTable::new(vec![Rule {
+        kind: KeyKind::Namespace,
+        parent: Parent::Root,
+        name: ident("m1"),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: ident("n1"),
+    }])
+    .expect("namespace rule");
+
+    let [pre, wrong, control] = [
+        image(pre, &RuleTable::empty(), true),
+        image(moved, &wrong_rule, true),
+        image(control, &renamed, true),
+    ];
+    for i in [&pre, &wrong, &control] {
+        assert_eq!(i.output.causes, []);
+        assert_eq!(
+            i.facts.iter().map(|f| (f.kind, f.rows, f.account)).collect::<Vec<_>>(),
+            [(SubstKind::PartialMatch, 0, Some(0)); 6]
+                .into_iter()
+                .chain([(SubstKind::Alias, 2, Some(0)); 3])
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(i.count("units.alias"), 3);
+        assert_eq!(i.count("units.partial_match"), 6);
+        assert_eq!(i.count("edges.key.alias"), 6);
+        assert_eq!(i.count("rows"), 6);
+    }
+    assert_verdict(&pre, &control, VerdictKind::Verified, &[]);
+    assert_eq!(changes(&pre, &control), []);
+    let unit = "bindings in alias R<n1::A>";
+    assert_verdict(&pre, &wrong, VerdictKind::Mismatch, &[(FindingKind::DerivedChanged, unit)]);
+    assert_eq!(changes(&pre, &wrong), [(unit, "rows"), (unit, "slots")]);
+}
+
+fn ns_parent(name: &str) -> Parent {
+    Parent::Unit(
+        Key { kind: KeyKind::Namespace, parent: Parent::Root, name: ident(name), disc: None }.id(),
+    )
+}
+
+fn class_move(from: &str, to: &str, name: &str) -> Rule {
+    Rule {
+        kind: KeyKind::Class,
+        parent: ns_parent(from),
+        name: ident(name),
+        disc: None,
+        to_parent: ns_parent(to),
+        to_name: ident(name),
+    }
+}
+
+const OUTER_ALIASES: &str = "template<int N> struct Box {};\n\
+    template<class T> using R = Box<sizeof(T)>;\n\
+    template<class T> using U = Box<alignof(T)>;\n\
+    template<class T> using Outer = Box<sizeof(T)>;\n\
+    template<class T> using Missing = Box<sizeof(typename T::Y)>;\n\
+    R<int> r; U<int> u;";
+
+fn with_outer_edges(targets: &[&str]) -> Image {
+    inspect(
+        OUTER_ALIASES,
+        &RuleTable::empty(),
+        true,
+        Some(&|ast| {
+            let alias = |name| {
+                ast.decls
+                    .ids()
+                    .filter(|&d| ast.decls.get(d).kind() == DeclKind::TypeAliasTemplate)
+                    .find(|&d| declaration_name(ast, d) == name)
+                    .expect("declared alias template")
+            };
+            let template = alias("Outer");
+            let refs = &ast.written_refs;
+            let keys: Vec<_> = refs.subst_keys().collect();
+            assert_eq!(keys.len(), 2);
+            let (first, key) = keys[0];
+            let args = key.args;
+            let delegations: Vec<_> = targets
+                .iter()
+                .map(|&name| {
+                    let target = keys
+                        .iter()
+                        .map(|(_, key)| *key)
+                        .find(|k| declaration_name(ast, k.template) == name);
+                    let edge = SubstDelegation {
+                        kind: SubstKind::Alias,
+                        template: target.map_or_else(|| alias(name), |k| k.template),
+                        args,
+                        extra: 0,
+                    };
+                    if name == "Missing" {
+                        assert!(refs.subst_delegation_key(edge).is_none());
+                        assert!(!refs.is_delegation_trivial(ast, edge));
+                    } else {
+                        let target = refs.subst_delegation_key(edge).expect("committed target");
+                        assert_eq!(refs.subst_key(target).unaccounted(), Some(0));
+                    }
+                    edge
+                })
+                .collect();
+            let root = refs.subst_root(first).to_vec();
+            let refs = &mut ast.written_refs;
+            let outer = refs
+                .commit_subst_with_account(
+                    SubstKind::Alias,
+                    SubstOutcome::Substituted,
+                    template,
+                    args,
+                    0,
+                    &[],
+                    &root,
+                    SubstAccountCommit {
+                        unaccounted: 0,
+                        delegations: &delegations,
+                        ..SubstAccountCommit::default()
+                    },
+                )
+                .expect("new Outer key");
+            assert_eq!(refs.subst_key(outer).unaccounted(), Some(0));
+            assert_eq!(refs.subst_delegations(outer), delegations);
+        }),
+    )
+}
+
+#[test]
+fn delegation_order_and_duplicates_are_ignored_but_the_target_is_hashed() {
+    // Kiln's commit hook isolates the edges from the key's result. The two
+    // live target aliases both produce Box<4>. Only the edge list is edited.
+    let forward = with_outer_edges(&["R", "U"]);
+    let permuted = with_outer_edges(&["U", "R", "R"]);
+    let left = with_outer_edges(&["R"]);
+    let right = with_outer_edges(&["U"]);
+    for i in [&forward, &permuted, &left, &right] {
+        i.assert_read("alias", 3, 0, 0);
+    }
+    assert_eq!(forward.count("edges.key.alias"), 2);
+    assert_eq!(permuted.count("edges.key.alias"), 2);
+    assert_eq!(left.count("edges.key.alias"), 1);
+    assert_eq!(right.count("edges.key.alias"), 1);
+    assert_verdict(&forward, &permuted, VerdictKind::Verified, &[]);
+    assert_eq!(changes(&forward, &permuted), []);
+    let unit = "bindings in alias Outer<int>";
+    assert_verdict(&left, &right, VerdictKind::Mismatch, &[(FindingKind::DerivedChanged, unit)]);
+    assert_eq!(changes(&left, &right), [(unit, "edges")]);
+}
+
+#[test]
+fn edge_unlinked_refuses() {
+    const UNIT: &str = "bindings in alias Outer<int>";
+    let linked = with_outer_edges(&["R"]);
+    let unlinked = with_outer_edges(&["Missing"]);
+    linked.assert_read("alias", 3, 0, 0);
+    assert_eq!(unlinked.facts, linked.facts);
+    for i in [&linked, &unlinked] {
+        assert_eq!(i.count("edges"), 1);
+        assert_eq!(i.count("edges.trivial.alias"), 0);
+    }
+    assert_eq!(linked.count("edges.key.alias"), 1);
+    assert_eq!(linked.count("edges.unlinked.alias"), 0);
+    assert_eq!(linked.count("account_disagree"), 0);
+    assert_eq!(unlinked.count("edges.key.alias"), 0);
+    assert_eq!(unlinked.count("edges.unlinked.alias"), 1);
+    assert_eq!(unlinked.count("account_disagree"), 1);
+    assert_eq!(
+        named_causes(&unlinked),
+        [(UNIT, Cause::Unaccounted("substitution/delegation-unlinked"))]
+    );
+    for (i, tag) in [(&linked, 1), (&unlinked, 3)] {
+        let (key, _) = i.output.names.iter().find(|(_, name)| name == UNIT).expect("Outer unit");
+        assert!(i.sections[key]["edges"].starts_with(&[1, tag, SubstKind::Alias as u8]));
+    }
+    assert_eq!(changes(&linked, &unlinked), [(UNIT, "edges")]);
+    assert_verdict(&linked, &linked, VerdictKind::Verified, &[]);
+    assert_verdict(
+        &unlinked,
+        &unlinked,
+        VerdictKind::Mismatch,
+        &[(FindingKind::DerivedIndeterminate, UNIT)],
+    );
+}
+
+#[test]
+fn edge_trivial_is_not_a_key() {
+    const SRC: &str = "namespace NS { struct S { struct X {}; }; }\n\
+        template<class...> using void_t = void;\n\
+        template<class T, class = void> struct Probe { static constexpr int selected = 0; };\n\
+        template<class T> struct Probe<T, void_t<typename T::X>> { static constexpr int selected = 1; };\n\
+        static_assert(Probe<NS::S>::selected == 1);";
+    let audit = |ast: &mut Ast| {
+        let refs = &ast.written_refs;
+        let [(id, key)] = refs.subst_keys().collect::<Vec<_>>()[..] else {
+            panic!("expected exactly one committed key");
+        };
+        assert_eq!(key.kind, SubstKind::PartialMatch);
+        let [edge] = refs.subst_delegations(id) else {
+            panic!("expected exactly one delegation");
+        };
+        assert_eq!(edge.kind, SubstKind::Alias);
+        assert_eq!(declaration_name(ast, edge.template), "void_t");
+        assert!(refs.subst_delegation_key(*edge).is_none());
+        assert!(refs.is_delegation_trivial(ast, *edge));
+    };
+    let pre = inspect(&SRC.replace("NS", "n"), &RuleTable::empty(), true, Some(&audit));
+    let (moved, _) = rules();
+    let post = inspect(&SRC.replace("NS", "m"), &moved, true, Some(&audit));
+    for i in [&pre, &post] {
+        assert_eq!(i.output.causes, []);
+        assert_eq!(i.count("keys.partial_match"), 1);
+        assert_eq!(i.count("units.partial_match"), 1);
+        assert_eq!(i.count("keys.alias"), 0);
+        assert_eq!(i.count("units.alias"), 0);
+        assert_eq!(i.count("edges"), 1);
+        assert_eq!(i.count("edges.trivial.alias"), 1);
+        assert_eq!(i.count("edges.key.alias"), 0);
+        assert_eq!(i.count("edges.unlinked.alias"), 0);
+        let sections = i.sections.values().next().expect("the sole match unit trace");
+        assert!(sections["edges"].starts_with(&[1, 2, SubstKind::Alias as u8]));
+    }
+    assert_verdict(&pre, &post, VerdictKind::Verified, &[]);
+    assert_eq!(changes(&pre, &post), []);
+}
+
+// Pinned Kiln records six owner-wide begin/end selections but does not
+// attach those tokenless selections to the corresponding keys.
+const RANGE_HEAD: &str = "struct B {};
+    namespace n1 {
+        struct A : B {}; struct D : B {};
+        inline constexpr int seq[] = {1};
+        constexpr const int *begin(B) { return seq; }
+        constexpr const int *end(B) { return seq + 1; }
+    }
+    namespace n2 {
+        struct C : B {};
+        inline constexpr int seq[] = {1};
+        constexpr const int *begin(B) { return seq; }
+        constexpr const int *end(B) { return seq + 1; }
+    }
+    ";
+const RANGE_EXPR: &str = "[] { for (auto v : T{}) return v; return 0; }()";
+const RANGE_DEFAULT: &str = "template<class T, int N = RANGE>
+    struct X { static constexpr int value = N; };
+    X<n1::A> x;
+    X<n1::D> y;
+    X<n2::C> z;";
+const RANGE_SAT: &str = "template<class T> concept S = (RANGE == 1);
+    static_assert(S<n1::D>);
+    static_assert(S<n1::A>);
+    static_assert(S<n2::C>);";
+
+#[test]
+fn implicit_range_targets_refuse_in_both_default_and_satisfaction_roots() {
+    for (body, key, rows, root, parameter, word, unit, operands) in [
+        (
+            RANGE_DEFAULT,
+            SubstKind::DefaultArg,
+            1,
+            RootTag::Args,
+            Some("N"),
+            "default_arg",
+            "bindings in default argument 2 of X for ",
+            Some("X::<operands>"),
+        ),
+        (
+            RANGE_SAT,
+            SubstKind::Satisfaction,
+            2,
+            RootTag::Expr,
+            None,
+            "satisfaction",
+            "bindings in the satisfaction of S",
+            None,
+        ),
+    ] {
+        let source = format!("{RANGE_HEAD}{body}").replace("RANGE", RANGE_EXPR);
+        let wrong = source
+            .replace("struct A : B {}; ", "")
+            .replace("struct C : B {};", "struct A : B {}; struct C : B {};")
+            .replace("n1::A", "n2::A");
+        let namespace = Rule {
+            kind: KeyKind::Namespace,
+            parent: Parent::Root,
+            name: ident("m1"),
+            disc: None,
+            to_parent: Parent::Root,
+            to_name: ident("n1"),
+        };
+        let [pre, control, wrong] = [
+            image(&source, &RuleTable::empty(), false),
+            image(
+                &source.replace("n1", "m1"),
+                &RuleTable::new(vec![namespace]).expect("namespace rule"),
+                false,
+            ),
+            image(
+                &wrong,
+                &RuleTable::new(vec![class_move("n2", "n1", "A")]).expect("move A"),
+                false,
+            ),
+        ];
+        let names = ["n1::A", "n1::D", "n2::C"].map(|arg| format!("{unit}<{arg}>"));
+        let mut expected_findings: Vec<_> =
+            names.iter().map(|name| (FindingKind::DerivedIndeterminate, name.clone())).collect();
+        expected_findings
+            .extend(operands.map(|name| (FindingKind::DerivedIndeterminate, name.to_owned())));
+        expected_findings.sort_unstable();
+        for (i, args) in [
+            (&pre, ["n1::A", "n1::D", "n2::C"]),
+            (&control, ["m1::A", "m1::D", "n2::C"]),
+            (&wrong, ["n2::A", "n1::D", "n2::C"]),
+        ] {
+            assert_eq!(i.range_rows, [3, 3]);
+            assert_eq!(
+                i.facts,
+                vec![fact(key, parameter, rows, SubstOutcome::Substituted, &[root]); 3],
+            );
+            assert_eq!(i.count(&format!("keys.{word}")), 3);
+            assert_eq!(i.count(&format!("units.{word}")), 3);
+            assert_eq!(i.count("rows"), (3 * rows) as u64);
+            let actual = named_causes(i);
+            let names = args.map(|arg| format!("{unit}<{arg}>"));
+            let mut expected: Vec<_> =
+                names.iter().map(|name| (name.as_str(), Cause::UndeclaredLocal)).collect();
+            expected
+                .extend(operands.map(|name| (name, Cause::Unsupported("operands/unwalked-local"))));
+            expected.sort_unstable_by_key(|&(name, _)| name);
+            assert_eq!(actual, expected);
+        }
+        for i in [&control, &wrong] {
+            let (kind, mut findings) = compare(&pre, i);
+            findings.sort_unstable();
+            assert_eq!((kind, &findings), (VerdictKind::Mismatch, &expected_findings));
+        }
+    }
+}

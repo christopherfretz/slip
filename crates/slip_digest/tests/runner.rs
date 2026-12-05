@@ -46,9 +46,10 @@ fn d_changed(n: &str) -> Expect {
 /// The instantiation the `derived/*` and `demand/*` fixtures use.
 const G: &str = "g<int>()";
 
-// Since Kiln WP-4483, the prospective destructor's constraint records
-// Satisfaction keys. Slip refuses this kind until it reads them.
-const SATISFACTION_GAP: &str = "<substitution kind satisfaction> (unaccounted substitution/kind)";
+// Kiln WP-4483 records both sides of the prospective destructor's
+// constraint. Its own completeness account still requires a refusal.
+const DTOR_SATISFACTION: &str = "bindings in the satisfaction of X<int>::~X() requires c<T><int>";
+const SATISFACTION_GAP: &str = "bindings in the satisfaction of X<int>::~X() requires c<T><int> (unaccounted substitution/unaccounted)";
 
 fn satisfaction_gaps() -> [Expect; 2] {
     [
@@ -82,6 +83,7 @@ fn wp047_derived_differences() {
         set(&[
             d_changed("X<int>::~X()"),
             d_changed("X<int>::~X() requires c<T>"),
+            d_changed(DTOR_SATISFACTION),
             d_changed("c<int>::<definition>"),
             d_changed("c<int>::<value>"),
         ])
@@ -148,12 +150,14 @@ fn wp047_differ_derived_both_sides_changes() {
             definition.clone(),
             d_changed(x),
             d_changed("X<int>::~X() requires c<T>"),
+            d_changed(DTOR_SATISFACTION),
         ]);
         both.extend(satisfaction_gaps());
         assert!(ok(judge_differ(&both, exact, &a, &b)).is_empty());
         for wrong in [d_added(x), d_removed(x)] {
-            let mut lines = set(&[base.clone(), value.clone(), definition.clone(), wrong]);
-            lines.extend(satisfaction_gaps());
+            let mut lines = both.clone();
+            assert!(lines.remove(&d_changed(x)));
+            lines.insert(wrong);
             assert!(judge_differ(&lines, exact, &a, &b).is_err());
         }
     }
@@ -195,6 +199,7 @@ fn wp047_exact_derived_names_the_unnamed() {
         e,
         "expected but not seen: []\nseen but not expected: [DerivedChanged(\"X<int>::~X()\"), \
              DerivedChanged(\"X<int>::~X() requires c<T>\"), \
+             DerivedChanged(\"bindings in the satisfaction of X<int>::~X() requires c<T><int>\"), \
              DerivedChanged(\"c<int>::<definition>\"), \
              DerivedChanged(\"c<int>::<value>\")]"
     );
@@ -219,6 +224,7 @@ fn wp047_derived_changed_as_before() {
         changed("c"),
         d_changed("X<int>::~X()"),
         d_changed("X<int>::~X() requires c<T>"),
+        d_changed(DTOR_SATISFACTION),
         d_changed("c<int>::<definition>"),
         d_changed("c<int>::<value>"),
     ]);
@@ -234,8 +240,16 @@ fn wp047_derived_changed_as_before() {
 }
 
 #[test]
-fn wp291_runner_refuses_unread_satisfaction_on_each_side() {
+fn wp313_runner_refuses_unaccounted_satisfaction_on_each_side() {
     let (a, b) = sides("derived/changes");
+    for side in [&a, &b] {
+        for name in
+            ["digest.substitution.units.satisfaction", "digest.substitution.unaccounted.none"]
+        {
+            let count = side.output.counters.iter().find(|counter| counter.name == name);
+            assert_eq!(count.map(|counter| counter.value), Some(1), "{name}");
+        }
+    }
     let [gap_a, gap_b] = satisfaction_gaps();
     assert_eq!(
         err(judge_differ(&set(&[changed("c")]), false, &a, &b)),
@@ -513,17 +527,18 @@ fn wp047_report_mode() {
         "runner/file/differ-loose: unnamed derived-added g<int>() (written derived-changed)\n\
          runner/file/differ-report-changes: unnamed derived-changed X<int>::~X()\n\
          runner/file/differ-report-changes: unnamed derived-changed X<int>::~X() requires c<T>\n\
+         runner/file/differ-report-changes: unnamed derived-changed bindings in the satisfaction of X<int>::~X() requires c<T><int>\n\
          runner/file/differ-report-changes: unnamed derived-changed c<int>::<definition>\n\
          runner/file/differ-report-changes: unnamed derived-changed c<int>::<value>\n\
          report: 3 run, 0 skipped, 0 failed\n"
     );
     assert_eq!(
         report_summary(&outcome),
-        "SLIP_DIGEST_DERIVED=report: 5 unnamed derived differences in 2 directories\n\
+        "SLIP_DIGEST_DERIVED=report: 6 unnamed derived differences in 2 directories\n\
          \x20      1  derived-added (written derived-changed)\n\
-         \x20      4  derived-changed\n\
+         \x20      5  derived-changed\n\
          the directories with the most:\n\
-         \x20      4  runner/file/differ-report-changes\n\
+         \x20      5  runner/file/differ-report-changes\n\
          \x20      1  runner/file/differ-loose\n"
     );
     // Without report mode there are no notes.

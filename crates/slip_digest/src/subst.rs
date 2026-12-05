@@ -28,8 +28,8 @@
 //! The key's account (Kiln §18.14.11) decides whether the rows and the
 //! root are all the match bound: a unit whose key has no account, or a
 //! positive one, is indeterminate (`substitution/unaccounted`; design
-//! 267r2 §2 I-whole). A traced writing marks where `head`, `slots` and
-//! `rows` begin (`Trace::sections`), which no digest reads.
+//! 267r2 §2 I-whole). Traces mark `head`, `slots`, `rows` and `edges`
+//! (`Trace::sections`).
 //!
 //! `D` is Kiln's `SubstKey::template`. The discriminator is the key's
 //! canonical arguments as `spec_key` writes them, prefixed by the parameter
@@ -411,10 +411,10 @@ fn write_default_index(ast: &Ast, s: &mut Stream, parameter: Option<DeclId>) {
 /// The unit of substitution key `id` (WP-153 §3.3, §3.4).
 fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
     let key = *w.ast.written_refs.subst_key(id);
-    let d = w.entity(key.template);
+    let owner_decl = w.entity(key.template);
     let disc = disc(w, key);
-    let k = key.kind as u64;
-    let (parent, parent_kind, key_cause) = match w.key(d) {
+    let kind_tag = key.kind as u64;
+    let (parent, parent_kind, key_cause) = match w.key(owner_decl) {
         KeyRes::Key { id, kind, cause } => (Parent::Unit(id), Some(kind), cause),
         KeyRes::None(c) => (Parent::Root, None, Some(c.unwrap_or(NO_PARENT))),
     };
@@ -429,7 +429,7 @@ fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
     let unit_key = Key {
         kind: KeyKind::Substitution,
         parent,
-        name: Name::Substitution(k),
+        name: Name::Substitution(kind_tag),
         disc: Some(disc.digest),
     };
     let unit_key = w.map_rule(unit_key);
@@ -462,13 +462,13 @@ fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
         _ => None,
     };
     Written {
-        entity: Some(d),
-        read: Some(d),
+        entity: Some(owner_decl),
+        read: Some(owner_decl),
         key: key_id,
         kind: KeyKind::Substitution,
         digest: hashed.digest,
         class: GroupClass::Derived,
-        file: crate::units::origin_file(w, d),
+        file: crate::units::origin_file(w, owner_decl),
         collided: false,
         view: None,
         stays: false,
@@ -480,7 +480,7 @@ fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
             resolved: None,
             default_argument: None,
             substitution: Some(SubstPart {
-                k,
+                k: kind_tag,
                 disc: disc.digest,
                 key: Some(id),
                 parent_kind,
