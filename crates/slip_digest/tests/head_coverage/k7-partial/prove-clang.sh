@@ -80,6 +80,57 @@ check_macros() {
     ' "$baseline" macros.log
 }
 
+check_fixture_macros() {
+    local mode=$1
+    shift
+    if ! clang++-19 -std=c++20 -E -dD -x c++ "$@" cohort.cpp >macro-regions.log 2>macro-diagnostics.log; then
+        printf '%s: clang++-19 macro region dump failed\n' "$mode" >&2
+        cat macro-diagnostics.log >&2
+        return 1
+    fi
+    awk -v mode="$mode" -v isolated="${fixture_macros[*]}" '
+        function fail(message) {
+            print mode ": " message > "/dev/stderr"
+            failed = 1
+        }
+        BEGIN {
+            n = split(isolated, names, " ")
+            for (i = 1; i <= n; i++) protected[names[i]] = 1
+        }
+        FILENAME == ARGV[1] { expected[$0] = 1; next }
+        /^# 1 "[A-Za-z0-9_-]+\/macro-region"$/ {
+            split($3, path, "/")
+            name = substr(path[1], 2)
+            if (active != "" || !(name in expected) || ++entered[name] != 1)
+                fail("unexpected macro region for " name)
+            active = name
+        }
+        /^# 1 "[A-Za-z0-9_-]+\/entered"$/ {
+            split($3, path, "/")
+            name = substr(path[1], 2)
+            if (active != name || ++left[name] != 1)
+                fail("unexpected end of macro region for " name)
+            for (macro in defined) {
+                fail(name ": unexpected macro: " defined[macro])
+                delete defined[macro]
+            }
+            active = ""
+        }
+        active != "" && $1 == "#define" {
+            macro = $2
+            sub(/\(.*/, "", macro)
+            if (!(macro in protected)) defined[macro] = $0
+        }
+        active != "" && $1 == "#undef" { delete defined[$2] }
+        END {
+            for (name in expected)
+                if (entered[name] != 1 || left[name] != 1)
+                    fail("expected one complete macro region for " name)
+            exit failed
+        }
+    ' cohort.txt macro-regions.log
+}
+
 compile_mode() {
     local mode=$1 wanted=$2 status=0
     shift 2
@@ -95,6 +146,7 @@ compile_mode() {
         exit 1
     fi
     check_diagnostics "$mode"
+    check_fixture_macros "$mode" "$@"
     check_macros "$mode" "$@"
 }
 
@@ -108,7 +160,9 @@ write_case() {
     for macro in "${fixture_macros[@]}"; do
         printf '#pragma push_macro("%s")\n#undef %s\n' "$macro" "$macro"
     done
-    printf '#include "%s/proof.h"\n#include "%s/main.cpp"\n' "$name" "$name"
+    # Clang's entry and exit markers bracket the includes and their nested
+    # headers, so a later fixture cannot discharge this region's defines.
+    printf '#line 1 "%s/macro-region"\n#include "%s/proof.h"\n#include "%s/main.cpp"\n' "$name" "$name" "$name"
     for macro in "${fixture_macros[@]}"; do
         printf '#pragma pop_macro("%s")\n' "$macro"
     done

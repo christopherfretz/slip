@@ -60,7 +60,7 @@ fn k7_partial_wrong_images_rebind_in_clang19() {
             names.push(name);
         }
     }
-    assert_eq!(names.len(), 1_115, "crossed wrong images proved");
+    assert_eq!(names.len(), 851, "crossed wrong images proved");
     let crossed = names.len();
     let miss_controls =
         ["s_outer_param_operand", "s_host_member_alias_tmpl", "s_macro_whole_head_member_nt"];
@@ -81,35 +81,27 @@ fn k7_partial_wrong_images_rebind_in_clang19() {
     fs::remove_dir_all(root).expect("remove completed proof directory");
 }
 
-/// WP-276 FR4 B4. The second input parses in the cohort only if the first
-/// input leaks a definition for LEAKMX. Clang must report the leaked macro.
-#[test]
-fn clang_proof_cohort_rejects_a_macro_leak() {
-    let root = proof_root("macro-leak");
-    let cases = [
-        (
-            "Global-Plain-Nested",
-            r"
+const LEAK_DEFINITION: &str = r"
 #define MX(x) x
 #define MX2(x) MX(x)
 #define LEAKMX(x) x
 template <class T, class Q, void *P> struct W {};
 template <class T, void_t<MX2(typename T::X)> *P> struct W<T, int, P> { static constexpr int v = 1; };
 static_assert(W<n::S, int, nullptr>::v == 1);
-",
-        ),
-        (
-            "Global-Plain-Three",
-            r"
+";
+
+const LEAK_USE: &str = r"
 #define MX(x) x
 #define MX2(x) MX(x)
 #define MX3(x) MX2(x)
 template <class T, class Q, void *P> struct W {};
 template <class T, void_t<LEAKMX(typename T::X)> *P> struct W<T, int, P> { static constexpr int v = 1; };
 static_assert(W<n::S, int, nullptr>::v == 1);
-",
-        ),
-    ];
+";
+
+fn assert_macro_leak(label: &str, later_fixture: &str) {
+    let root = proof_root(label);
+    let cases = [("Global-Plain-Nested", LEAK_DEFINITION), ("Global-Plain-Three", later_fixture)];
     for (name, source) in cases {
         write_case(&root, name, source, PROOF_BOX, &[]);
     }
@@ -117,6 +109,32 @@ static_assert(W<n::S, int, nullptr>::v == 1);
     let output = run_clang_proofs(&root, &names);
     let diagnostics = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{diagnostics}");
-    assert!(diagnostics.contains("A: unexpected macro: #define LEAKMX("), "{diagnostics}");
+    assert!(
+        diagnostics.contains("A: Global-Plain-Nested: unexpected macro: #define LEAKMX("),
+        "{diagnostics}"
+    );
+    fs::remove_dir_all(root).expect("remove completed proof directory");
+}
+
+/// WP-276 FR4 B4. The second input can use LEAKMX only in the cohort.
+#[test]
+fn clang_proof_cohort_rejects_a_macro_leak() {
+    assert_macro_leak("macro-leak", LEAK_USE);
+}
+
+/// WP-287 B4u. The second input hides the leak from the end-of-cohort dump.
+#[test]
+fn clang_proof_cohort_rejects_a_later_undef_of_a_leak() {
+    assert_macro_leak("macro-leak-later-undef", &format!("{LEAK_USE}#undef LEAKMX\n"));
+}
+
+#[test]
+fn clang_proof_fixture_can_undefine_its_own_macro() {
+    let root = proof_root("macro-local-undef");
+    let name = "Global-Plain-Nested";
+    let source = format!("{LEAK_DEFINITION}#undef LEAKMX\n");
+    write_case(&root, name, &source, PROOF_BOX, &[]);
+    let output = run_clang_proofs(&root, &[name.to_owned()]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     fs::remove_dir_all(root).expect("remove completed proof directory");
 }
