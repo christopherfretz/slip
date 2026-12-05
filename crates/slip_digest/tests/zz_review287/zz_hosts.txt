@@ -1,0 +1,181 @@
+differ=60
+DIFF ExplicitSpecClassOut-Plain-WholeType
+  removed: Mismatch rows=0 misses=1 | pre: Host<int>::W<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<int>::W<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep NtOutClass-Plain-WholeType: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF ExplicitSpecClassOut-Plain-WholeTypeObj
+  removed: Mismatch rows=0 misses=1 | pre: Host<int>::W<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<int>::W<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep NtOutClass-Plain-WholeTypeObj: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF ExplicitSpecHost-Plain-WholeType
+  removed: Mismatch rows=0 misses=1 | pre: Host<int>::W<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<int>::W<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep NonTemplateHost-Plain-WholeType: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF ExplicitSpecHost-Plain-WholeTypeObj
+  removed: Mismatch rows=0 misses=1 | pre: Host<int>::W<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<int>::W<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep NonTemplateHost-Plain-WholeTypeObj: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF ExplicitSpecVar-Plain-WholeType
+  removed: Mismatch rows=0 misses=1 | pre: Host<int>::V<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<int>::V<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep NonTemplateVar-Plain-WholeType: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF ExplicitSpecVar-Plain-WholeTypeObj
+  removed: Mismatch rows=0 misses=1 | pre: Host<int>::V<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<int>::V<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep NonTemplateVar-Plain-WholeTypeObj: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF ExplicitSpecVarOut-Plain-WholeType
+  removed: Mismatch rows=0 misses=1 | pre: Host<int>::V<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<int>::V<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep NtOutVar-Plain-WholeType: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF ExplicitSpecVarOut-Plain-WholeTypeObj
+  removed: Mismatch rows=0 misses=1 | pre: Host<int>::V<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<int>::V<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep NtOutVar-Plain-WholeTypeObj: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-0-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-FnPtr-FnAlias
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-FnPtr-FnAlias: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-FnPtr-FunctionLike
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-FnPtr-FunctionLike: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-FnPtr-Indirect
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-FnPtr-Indirect: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-FnPtr-NameObj
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-FnPtr-NameObj: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-FnPtr-Nested
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-FnPtr-Nested: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-FnPtr-ObjectLike
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-FnPtr-ObjectLike: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-FnPtr-OpenBracket
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-FnPtr-OpenBracket: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-FnPtr-PartialQualifier
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-FnPtr-PartialQualifier: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-FnPtr-Paste
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-FnPtr-Paste: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-FnPtr-Plain
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-FnPtr-Plain: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-FnPtr-QualifierArgument
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-FnPtr-QualifierArgument: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-FnPtr-Three
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-FnPtr-Three: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-FnPtr-TypenameOnly
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-FnPtr-TypenameOnly: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-FnPtr-WholeType
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-FnPtr-WholeType: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-FnPtr-WholeTypeObj
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-FnPtr-WholeTypeObj: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-Plain-FnAlias
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-Plain-FnAlias: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-Plain-FunctionLike
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-Plain-FunctionLike: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-Plain-Indirect
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-Plain-Indirect: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-Plain-NameObj
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-Plain-NameObj: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-Plain-Nested
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-Plain-Nested: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-Plain-ObjectLike
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-Plain-ObjectLike: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-Plain-Paste
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-Plain-Paste: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-Plain-QualifierArgument
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-Plain-QualifierArgument: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-Plain-Three
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-Plain-Three: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-Plain-WholeType
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-Plain-WholeType: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialClassOut-Plain-WholeTypeObj
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep OutOfClass-Plain-WholeTypeObj: Mismatch rows=0 misses=1 | pre: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::W<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-FnPtr-FnAlias
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-FnPtr-FnAlias: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-FnPtr-FunctionLike
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-FnPtr-FunctionLike: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-FnPtr-Indirect
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-FnPtr-Indirect: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-FnPtr-NameObj
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-FnPtr-NameObj: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-FnPtr-Nested
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-FnPtr-Nested: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-FnPtr-ObjectLike
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-FnPtr-ObjectLike: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-FnPtr-OpenBracket
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-FnPtr-OpenBracket: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-FnPtr-PartialQualifier
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-FnPtr-PartialQualifier: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-FnPtr-Paste
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-FnPtr-Paste: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-FnPtr-Plain
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-FnPtr-Plain: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-FnPtr-QualifierArgument
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-FnPtr-QualifierArgument: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-FnPtr-Three
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-FnPtr-Three: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-FnPtr-TypenameOnly
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-FnPtr-TypenameOnly: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-FnPtr-WholeType
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-FnPtr-WholeType: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-FnPtr-WholeTypeObj
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-FnPtr-WholeTypeObj: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-Plain-FnAlias
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-Plain-FnAlias: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-Plain-FunctionLike
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-Plain-FunctionLike: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-Plain-Indirect
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-Plain-Indirect: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-Plain-NameObj
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-Plain-NameObj: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-Plain-Nested
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-Plain-Nested: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-Plain-ObjectLike
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-Plain-ObjectLike: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-Plain-Paste
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-Plain-Paste: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-Plain-QualifierArgument
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-Plain-QualifierArgument: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-Plain-Three
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-Plain-Three: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-Plain-WholeType
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-Plain-WholeType: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+DIFF NestedPartialVar-Plain-WholeTypeObj
+  removed: Mismatch rows=0 misses=1 | pre: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host<type-parameter-0-0 *>::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
+  rep MemberVar-Plain-WholeTypeObj: Mismatch rows=0 misses=1 | pre: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss") | post: Host::V<type-parameter-1-0, int, P>::<operands> Unsupported("kiln/spec-row-miss")
