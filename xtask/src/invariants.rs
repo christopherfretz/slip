@@ -795,11 +795,13 @@ impl Ctx<'_> {
         let printed = slip_run::line(&ran.stdout, "run")
             .ok_or_else(|| "`slip parse` printed no `run <path>` line".to_owned())?
             .to_owned();
+        let printed_path = slip_run::decode_path(printed.as_bytes())
+            .map_err(|error| format!("`slip parse` printed an invalid run path: {error}"))?;
         let path = latest_map_run(store, &plan)?.ok_or_else(|| {
             format!("{}: `slip parse` left no map run of plan {plan}", store.display())
         })?;
         let real = |p: &Path| std::fs::canonicalize(p).ok();
-        if real(Path::new(&printed)).is_none() || real(Path::new(&printed)) != real(&path) {
+        if real(&printed_path).is_none() || real(&printed_path) != real(&path) {
             return Err(format!(
                 "`slip parse` printed the run {printed}, but the store's latest map run is {}",
                 path.display()

@@ -35,6 +35,7 @@ use slip_model::declared::{Declared, ExistingLocal};
 use slip_model::json::Value;
 use slip_model::names::NameNote;
 use slip_model::relaxed::{CHANGED_EXPOSED, UnwitnessedPattern};
+use slip_model::text_escape::escape;
 use slip_model::verdict::{Finding, FindingKind, Site, Verdict, VerdictKind, Where};
 use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 
@@ -3901,31 +3902,6 @@ fn short(d: &Digest) -> String {
     let mut s = d.to_string();
     s.truncate(16);
     s
-}
-
-/// Bytes for the text form (`spec/verify.md` §7.1): each byte that is not
-/// UTF-8, each byte below 0x20, 0x7f, the backslash, and the bytes of a C1
-/// control character (U+0080 to U+009F) as `\xNN` (lower-case hexadecimal);
-/// every other character as it is. The result has no control character,
-/// and `\` in it always starts an escape, so it reads back unambiguously.
-fn escape(bytes: &[u8]) -> String {
-    let mut out = String::new();
-    for chunk in bytes.utf8_chunks() {
-        for c in chunk.valid().chars() {
-            if c.is_control() || c == '\\' {
-                let mut buf = [0; 4];
-                for b in c.encode_utf8(&mut buf).bytes() {
-                    let _ = write!(out, "\\x{b:02x}");
-                }
-            } else {
-                out.push(c);
-            }
-        }
-        for b in chunk.invalid() {
-            let _ = write!(out, "\\x{b:02x}");
-        }
-    }
-    out
 }
 
 fn path(bytes: &[u8]) -> String {

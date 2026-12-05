@@ -1338,7 +1338,8 @@ run <path of the run record>
 `wall` is the run record's `wall_ns`, truncated to milliseconds.
 `peak_rss` is the largest `peak_rss` of the run record's jobs (the first
 such job on a tie) and its observer's main file; it is omitted when every
-job's is 0, or there is no job. Paths are written as their bytes.
+job's is 0, or there is no job. The `peak_rss` main-file path and the
+`run` record path use the escaping of `spec/verify.md` §7.1.
 
 After that summary, on standard error, one line per observer whose shard is
 not `ok`, in plan order: `slip: <status>: <main file>: <first line of the
