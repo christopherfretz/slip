@@ -29,7 +29,7 @@ use slip_digest::{Cause, Detail, Input, Options, Output, ReadOnly, digest};
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::written_refs::{
     RootSlot, SPEC_BUILTIN, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SpecMiss, SubstAccountCommit,
-    SubstKind, SubstOutcome, SubstRef, Unrecorded,
+    SubstDelegation, SubstKind, SubstOutcome, SubstRef, Unrecorded,
 };
 use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use slip_model::Digest;
@@ -1290,7 +1290,13 @@ fn commit_under_primary(a: &mut Ast, root: &[RootSlot], deduced: bool) {
 }
 
 fn commit_rows_under_primary(a: &mut Ast, root: &[RootSlot], rows: &[SubstRef], deduced: bool) {
-    commit_primary_with_account(a, root, rows, deduced, 0);
+    commit_primary_with_account(
+        a,
+        root,
+        rows,
+        deduced,
+        SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+    );
 }
 
 fn commit_primary_with_account(
@@ -1298,7 +1304,7 @@ fn commit_primary_with_account(
     root: &[RootSlot],
     rows: &[SubstRef],
     deduced: bool,
-    unaccounted: u16,
+    account: SubstAccountCommit<'_>,
 ) {
     let k = first_key(a);
     let other = a
@@ -1318,7 +1324,7 @@ fn commit_primary_with_account(
             if deduced { k.extra } else { 0 },
             rows,
             root,
-            SubstAccountCommit { unaccounted, ..SubstAccountCommit::default() },
+            account,
         )
         .expect("committed");
 }
@@ -1330,7 +1336,13 @@ fn fail_closed_unaccounted() {
             let (id, _) = a.written_refs.subst_keys().next().expect("a key");
             let rows = a.written_refs.subst_rows(id).to_vec();
             let root = a.written_refs.subst_root(id).to_vec();
-            commit_primary_with_account(a, &root, &rows, true, account);
+            commit_primary_with_account(
+                a,
+                &root,
+                &rows,
+                true,
+                SubstAccountCommit { unaccounted: account, ..SubstAccountCommit::default() },
+            );
         });
         let causes = substitution_causes(&out);
         assert_eq!(causes.len(), usize::from(refuses), "{account}: {causes:?}");
@@ -1341,6 +1353,91 @@ fn fail_closed_unaccounted() {
             u64::from(account == SUBST_NO_ACCOUNT),
             "account {account}"
         );
+    }
+}
+
+/// Kiln WP-4497. Replay a recorded PartialMatch → Alias → DefaultArg chain
+/// whose two local accounts were zero. The leaf's missing account still
+/// refuses the match. A numeric zero on that same leaf passes the account
+/// check. The edited table reproduces the older account state.
+#[test]
+fn fail_closed_missing_account_reached_through_alias() {
+    use slip_kiln::kiln::ast::decl::DeclKind;
+
+    for (leaf_account, refuses) in [(SUBST_NO_ACCOUNT, true), (0, false)] {
+        let out = digest_after_edit(V3_FAIL_CLOSED_BODY, &|a, _| {
+            let (id, key) = a.written_refs.subst_keys().next().expect("the real partial match");
+            let key = *key;
+            let rows = a.written_refs.subst_rows(id).to_vec();
+            let root = a.written_refs.subst_root(id).to_vec();
+            let alias = a
+                .decls
+                .ids()
+                .find(|&d| a.decls.get(d).kind() == DeclKind::TypeAliasTemplate)
+                .expect("the void_t template");
+            let parameter = a
+                .decls
+                .ids()
+                .find(|&d| a.decls.get(d).kind() == DeclKind::TemplateTypeParm)
+                .expect("a type parameter");
+            let default = SubstDelegation {
+                kind: SubstKind::DefaultArg,
+                template: key.template,
+                args: key.args,
+                extra: parameter.raw(),
+            };
+            a.written_refs
+                .commit_subst_with_account(
+                    default.kind,
+                    SubstOutcome::Substituted,
+                    default.template,
+                    default.args,
+                    default.extra,
+                    &[],
+                    &[],
+                    SubstAccountCommit {
+                        unaccounted: leaf_account,
+                        ..SubstAccountCommit::default()
+                    },
+                )
+                .expect("committed DefaultArg");
+            let alias = SubstDelegation {
+                kind: SubstKind::Alias,
+                template: alias,
+                args: key.args,
+                extra: 0,
+            };
+            a.written_refs
+                .commit_subst_with_account(
+                    alias.kind,
+                    SubstOutcome::Substituted,
+                    alias.template,
+                    alias.args,
+                    alias.extra,
+                    &[],
+                    &[],
+                    SubstAccountCommit {
+                        unaccounted: 0,
+                        delegations: &[default],
+                        ..SubstAccountCommit::default()
+                    },
+                )
+                .expect("committed Alias");
+            commit_primary_with_account(
+                a,
+                &root,
+                &rows,
+                true,
+                SubstAccountCommit {
+                    unaccounted: 0,
+                    delegations: &[alias],
+                    ..SubstAccountCommit::default()
+                },
+            );
+        });
+        let causes = substitution_causes(&out);
+        assert_eq!(has(&causes, "substitution/unaccounted"), refuses, "{leaf_account}: {causes:?}");
+        assert_eq!(counter(&out, "digest.substitution.unaccounted"), u64::from(refuses));
     }
 }
 
