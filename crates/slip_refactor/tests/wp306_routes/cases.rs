@@ -18,7 +18,7 @@ fn verified_run(tag: &str, files: &[(&str, &str)]) -> Done {
     done
 }
 
-const INDIRECT_OPERATOR_DECLARATIONS: &str = r#"
+const INDIRECT_OPERATOR_DECLARATIONS: &str = r"
 namespace legacy {
 namespace detail {
 struct Number { int n; };
@@ -26,9 +26,9 @@ inline Number &operator+=(Number &a, int b) { a.n -= b; return a; }
 Number &operator+=(Number &, long);
 }
 }
-"#;
+";
 
-const INDIRECT_OPERATOR_BODY: &str = r#"
+const INDIRECT_OPERATOR_BODY: &str = r"
 Number &detail::operator+=(Number &a, long b) {
     a.n += int(b);
     return a;
@@ -38,7 +38,7 @@ int main() {
     int add = (a += 3L).n;
     return add == 4 && (a += 1).n == 3 ? 0 : 1;
 }
-"#;
+";
 
 const LOOKUP_DIRECTIVES: &str = "using namespace legacy;\nusing namespace detail;\n";
 
@@ -132,7 +132,7 @@ fn wp306_owned_directives_with_old_view_refuse_verification() {
 /// Optional.cpp's explicitly qualified operator declarator reroots.
 #[test]
 fn wp306_explicit_operator_declarator_id_reroots() {
-    let source = r#"
+    let source = r"
 namespace legacy {
 struct Stream { int n; };
 struct Optional { int n; };
@@ -146,7 +146,7 @@ int main() {
     legacy::Stream s{2};
     return (s << legacy::Optional{4}).n - 6;
 }
-"#;
+";
     let image = verified_image("wp306_optional_operator", source);
     assert!(
         image.contains("acme::Stream &acme::operator<<(acme::Stream &s, acme::Optional o)"),
@@ -158,11 +158,11 @@ int main() {
 /// inside the multi-token anchor.
 #[test]
 fn wp306_namespace_operator_anchor_with_trivia_refuses() {
-    let source = r#"
+    let source = r"
 namespace legacy { struct S {}; int operator<<(S, int); }
 int legacy::operator /*anchor comment*/ <<(S, int i) { return i; }
 int main() { return (legacy::S{} << 2) - 2; }
-"#;
+";
     let name = "legacy::operator /*anchor comment*/ <<";
     let lo = source.find(name).unwrap();
     let done = rq_case("wp306_operator_anchor_trivia", &[("m.cpp", source)], &["m.cpp"]);
@@ -180,7 +180,7 @@ int main() { return (legacy::S{} << 2) - 2; }
 /// qualified text while the root opening and the caller's type move.
 #[test]
 fn wp306_qualified_operator_in_moving_root_keeps_its_spelling() {
-    let source = r#"
+    let source = r"
 namespace legacy {
 namespace detail {
 struct Number { int n; };
@@ -197,7 +197,7 @@ int main() {
     int add = (a += 2).n;
     return add == 6 && (a += 1L).n == 5 ? 0 : 1;
 }
-"#;
+";
     let image = verified_image("wp306_qualified_operator_keep", source);
     assert!(image.contains("detail::Number &detail::operator+="), "{image}");
     assert!(image.contains("acme::detail::Number a{4};"), "{image}");
@@ -207,7 +207,7 @@ int main() {
 /// is its tail, including trivia that the namespace-operator writer refuses.
 #[test]
 fn wp306_member_operator_tail_preserves_its_spelling() {
-    let source = r#"
+    let source = r"
 namespace legacy {
 struct Counter { int n; Counter &operator+=(int); };
 }
@@ -219,28 +219,28 @@ int main() {
     legacy::Counter c{2};
     return (c += 3).n - 5;
 }
-"#;
+";
     let image = verified_image("wp306_member_operator_tail", source);
     assert!(image.contains("acme::Counter::operator /*member tail*/ +="), "{image}");
 }
 
 #[test]
 fn wp306_conversion_declarator_keeps_its_target_type() {
-    let source = r#"
+    let source = r"
 namespace legacy {
 struct Target { int n; };
 struct Handle { operator Target() const; };
 }
 legacy::Handle::operator legacy::Target() const { return {5}; }
 int main() { return static_cast<legacy::Target>(legacy::Handle{}).n - 5; }
-"#;
+";
     let image = verified_image("wp306_conversion_declarator", source);
     assert!(image.contains("acme::Handle::operator acme::Target() const"), "{image}");
 }
 
 #[test]
 fn wp306_cache_pruning_block_directive_uses_its_function_context() {
-    let source = r#"
+    let source = r"
 namespace clock_api {
 using seconds = long;
 inline namespace clocks {
@@ -253,7 +253,7 @@ int legacy::prune() {
     return seconds(2) + system_clock::now();
 }
 int main() { return legacy::prune() - 3; }
-"#;
+";
     let image = verified_image("wp306_cache_pruning", source);
     assert!(image.contains("int acme::prune()"), "{image}");
     assert!(image.contains("return seconds(2) + system_clock::now();"), "{image}");
@@ -261,7 +261,7 @@ int main() { return legacy::prune() - 3; }
 
 #[test]
 fn wp306_tar_writer_block_directive_retains_ordinary_and_adl_routes() {
-    let source = r#"
+    let source = r"
 namespace legacy {
 struct StringRef { int n; };
 namespace sys::fs {
@@ -278,7 +278,7 @@ int legacy::TarWriter::create(StringRef s) {
     return openFileForWrite(s, CD_CreateAlways, OF_None);
 }
 int main() { return legacy::TarWriter::create({4}) - 9; }
-"#;
+";
     let image = verified_image("wp306_tar_writer", source);
     assert!(image.contains("int acme::TarWriter::create(StringRef s)"), "{image}");
     assert!(image.contains("using namespace sys::fs;"), "{image}");
@@ -287,13 +287,13 @@ int main() { return legacy::TarWriter::create({4}) - 9; }
 
 #[test]
 fn wp306_resolved_type_qualifier_keeps_the_member_spelling() {
-    let source = r#"
+    let source = r"
 namespace legacy {
 template<bool B> struct Flag { static constexpr bool value = B; };
 constexpr Flag<true> get(int *) { return {}; }
 }
 int main() { return !decltype(legacy::get((int *)nullptr))::value; }
-"#;
+";
     let image = verified_image("wp306_type_qualifier", source);
     assert!(image.contains("!decltype(acme::get((int *)nullptr))::value"), "{image}");
 }
