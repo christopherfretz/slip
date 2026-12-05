@@ -1560,9 +1560,15 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     copies the final `OVLY` and its changed blobs into that store, and runs
     `slip verify --declared <decl> --overlay <id> --report <file>`. It
     passes the exact edited observer IDs via the harness-only
-    `--harness-selection <file>` (one hex ID per line). Acceptance requires
-    the matching report selection and count, a positive state, and no
-    applicable per-observer or run-wide failure. `--verify-timeout <seconds>`
+    `--harness-selection <file>` (one hex ID per line). A parsed report must
+    be an object with tag `slip.verify.v1`. Its plan, round, overlay and
+    declared container id must match the judge invocation, its
+    `observers.plan` must equal the stored plan's observer count, and its
+    `run` path bytes must match the path decoded from the child's run line.
+    A non-object or a missing or mismatched identity field fails the run.
+    Acceptance requires the matching report selection and count, a
+    positive state, and no applicable per-observer or run-wide failure.
+    `--verify-timeout <seconds>`
     sets the deadline for each of `slip parse` and `slip verify`, with a
     default of 900 seconds (15 minutes). Parse finishes at status 0 or 1
     (`spec/exec.md` §8.5). Status 1 completes the parse with an exclusion
@@ -1572,12 +1578,28 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     Each judged child must print exactly one `run <path>` line identifying
     a readable, valid worker run record. The path uses the line escaping
     rule of `spec/verify.md` §7.1. The map record must name the plan from
-    parse's single `plan <id>` line and round 0. The verify record must
-    name the plan and round passed to verify (round 1). A missing or
-    repeated line, an unreadable or invalid record, or a mismatch in
-    plan, round or phase fails the run before counting the record's RSS.
-    A readable report that does not establish a consistent verdict gives
-    `indeterminate:verify_report`.
+    parse's single `plan <id>` line and round 0. Its jobs must cover
+    exactly the observers selected from that plan by the parse invocation
+    (respecting `--only`), including unsuccessful attempts and allowing
+    retries. The verify record must name the plan and round
+    passed to verify (round 1). Its jobs must cover exactly the edited
+    observers sent to that invocation, under the same attempt rules.
+    Each path must resolve beneath
+    `<verify-store>/runs/<plan>/`, and the record's start time must be at
+    least the wall-clock sample taken immediately before the child was
+    spawned. A missing or repeated line, an unreadable or invalid record,
+    or a mismatch in provenance, plan, round, phase or job coverage fails
+    the run before counting the record's RSS. Syntactically malformed JSON
+    or an identity-matched report that does not establish a consistent
+    verdict gives `indeterminate:verify_report`.
+  - **Limit `verify-report-detail`.** The harness checks report identity
+    and the consistency of the report's own verdict evidence. It trusts
+    `slip verify` to report each observer's acceptance accurately. The
+    harness does not cross-check acceptance against the run record's job
+    ends. A `Crashed` attempt with no shard and an accepting report still
+    counts as verified if the other checks pass. The derived rules id, image
+    mappings, presentation limits, finding details and unused diagnostic
+    counters also remain the producer's responsibility.
 - **Mutually exclusive outcomes.** Every selected TU receives **exactly one**
   of seven outcomes (their sum equals the selected TU count):
   - `verified`: `clang` and `verify` accept, and this unit's final map
