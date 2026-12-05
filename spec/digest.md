@@ -846,8 +846,32 @@ cases not covered are named limits:
   the match, but what the match binds is read only as the match's
   outcome (`partial-match-outcome-only` above), so an image that changes
   what it names while the same partial matches verifies (ledger row
-  100). Pinned by
-  `head_coverage::k7_partial_pins_verify_until_partial_match_units`.
+  100). `head_coverage::k7_partial_pins_verify_until_partial_match_units`
+  pins `k7_partial_class` and `k7_partial_var`.
+  `head_coverage::k7_partial_macro_variants_verify_until_partial_match_units`
+  pins each with two and three macro-written occurrences, and
+  `head_coverage::c4_written_several_times` also pins the plain repeats.
+  Since Kiln WP-4224, an operand-writing macro in the `Plain`,
+  `EnableIf`, `BoxArg`, `TwoOps` and `Pack` wrappers keeps the
+  keys-off miss exactly when the partial's enclosing scope is
+  templated. For a member template this is its semantic class
+  scope, including an enclosing template around a non-template
+  nested class. An out-of-class definition retains that scope. An
+  explicit specialization declares a concrete class scope.
+  Default arguments, aliasing an instantiation and explicit
+  instantiation preserve the template scope of its pattern.
+  The whole-type forms `WholeType` and `WholeTypeObj` keep the
+  miss in those five wrappers in every tested host. Plain operands,
+  partial-qualifier expansions, typename-only macros and opening-only
+  macros already verified in those wrappers at the previous pin.
+  `Decltype`, `FnPtr` and `Concept` have separate cell outcomes.
+  `head_coverage::k7_partial_host_wrapper_form_matrix` pins the
+  full cross and the derived class, placement and member-kind
+  combinations. The earlier head-context matrix covers distinct
+  NTTP slots, default arguments, template-template parameters and
+  the included-header case. The fixed cases and controls are in
+  `k7_partial_neighbours_verify_until_partial_match_units`.
+  WP-267 requires correct comparison across the class.
   The other CWG 1558 positions (a non-type parameter's type, a
   `noexcept` operand, a constructor template's `explicit`) are rowed
   since Kiln WP-4191 (`head_coverage::k7_rejected_by_rows_since_kiln_wp4191`).
@@ -1291,17 +1315,31 @@ option A, a digest per view, was rejected; fixtures
 `tests/rules/views/inline-reopened-plain`, `deprecated-owned-opening`,
 `deprecated-dependency-opening`,
 `existing/shared-detail-deprecated-opening`,
-`existing/shared-detail-inline-opening`). So a `visibility` on a
+`existing/shared-detail-inline-opening`). So a `visibility` or `type_visibility` on a
 dependency's opening, on the moved opening, or on both, kept as it was
 for each declaration, leaves the views' units equal
 (`views/visibility-readonly-opening`, `visibility-both-openings`,
-`visibility-owned-opening`), and a declaration whose opening's
+`visibility-owned-opening`, `type-visibility-readonly-opening`,
+`type-visibility-owned-kept`), and a declaration whose opening's
 visibility changes is changed itself (`views/visibility-swapped-openings`).
-Stated limits (all fail closed): a `deprecated` on one side of a split
-only is a difference; an attribute of the third class on a dependency's
-opening rejects a split unless the moved part's openings carry the same
-groups; a tag written on a reopening (which clang ignores) still has to
-match by position. So a move into a namespace that a
+Stated limits (all fail closed unless noted): a `deprecated` on one side
+of a split only is a difference; namespace deprecation is read as a set
+over openings, while clang warns from the latest opening before each use
+(clang++-19 on `review-probes/261` `cxx/e2.cpp`: `namespace
+[[deprecated("a")]] n { int a(); } namespace n { int b(); } int u1() {
+return n::b(); }` emits 0 warnings, while `namespace k { int a(); }
+namespace [[deprecated("k")]] k { int b(); } int u2() { return k::a(); }`
+emits 1 warning; reordering `[[deprecated]]` between two openings of one
+namespace therefore verifies plainly, which is diagnostics only — under
+`-Werror=deprecated-declarations`, and for `unavailable` reordered the
+same way, Kiln diagnoses the post-image as an error and verify fails
+closed as `not_parsed`, pinned in `slip_cli/tests/verify.rs`
+`wp268_p4_deprecated_reordered_*` and
+`wp268_p5_unavailable_reordered_not_parsed`, WP-268); an attribute of the
+third class on a dependency's opening rejects a split unless the moved
+part's openings carry the same groups; a tag written on a reopening
+(which clang ignores) still has to match by position. So a move into a
+namespace that a
 dependency also opens or that already holds existing owned code compares
 the mapped view's unit with the pre-image's namespace (`verify.md` §2.1).
 A view unit is **named** by the name its key denotes and the namespace it
