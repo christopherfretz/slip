@@ -691,3 +691,71 @@ fn reduce_a_contested_claim_pins_its_subjects_only_under_a_pin_vocabulary() {
         }]
     );
 }
+
+/// WP-297 design stop 5. Both observers vote at the same root name, and
+/// the certifying observer also votes for both halves of its wrap.
+#[test]
+fn refuse_beats_replace_same_root() {
+    let (req, req_id) = request();
+    let file = file(b"/src/a.h", 100, 0x11);
+    let subject = d(0x10);
+    let root = Place { file: 0, lo: 10, hi: 16 };
+    let pin = PinEntry {
+        site: PinSite::Range(root),
+        pins: vec![subject],
+        reasons: vec![Reason::StayNotHonoured],
+    };
+    let lead = insertion(InsertStance::Insert, vec![subject]);
+    let trail = InsertClaim {
+        at: 60,
+        side: Side::After,
+        token: Some(TokenRange { lo: 59, hi: 60 }),
+        pieces: vec![Piece::Literal(b"} namespace acme {".to_vec())],
+        ..lead.clone()
+    };
+    let certified = with_consulted(make_shard(
+        d(1),
+        req_id,
+        vec![file.clone()],
+        vec![seed(subject, "legacy::move_me()")],
+        vec![stance(root.lo, root.hi, Stance::Replace, vec![subject])],
+        vec![lead, trail],
+        None,
+    ));
+    let refused = with_consulted(make_shard(
+        d(2),
+        req_id,
+        vec![file],
+        vec![seed(subject, "legacy::move_me()")],
+        vec![refuse(0, root.lo, root.hi, Reason::StayNotHonoured, vec![subject])],
+        Vec::new(),
+        Some(vec![pin.clone()]),
+    ));
+    let reduce_case = |tag, shards| {
+        reduce(&req, req_id, d(0x99), 1, &VecShards(shards), &Options::new(common::scratch(tag)))
+            .unwrap()
+            .edits
+    };
+    let allowed = reduce_case("wp297-wrap-certified", vec![certified.clone()]);
+    assert_eq!(allowed.state, SetState::Accepted, "{allowed:?}");
+    assert_eq!(allowed.edits.len(), 1);
+    assert_eq!(allowed.insertions.edits.len(), 2);
+
+    for (tag, shards) in [
+        ("wp297-wrap-refused", vec![certified.clone(), refused.clone()]),
+        ("wp297-wrap-refused-reversed", vec![refused, certified]),
+    ] {
+        let set = reduce_case(tag, shards);
+        assert_eq!(set.state, SetState::Refused, "{set:?}");
+        assert!(set.edits.is_empty() && set.insertions.edits.is_empty(), "{set:?}");
+        let refusal = set
+            .refusals
+            .iter()
+            .find(|r| r.file == Some(root.file) && r.lo == root.lo && r.hi == root.hi)
+            .unwrap_or_else(|| panic!("missing root refusal: {set:?}"));
+        assert_eq!(refusal.cause, Cause::SiteRefused);
+        assert_eq!(refusal.reason, Reason::StayNotHonoured);
+        assert_eq!(refusal.first, [d(2)]);
+        assert_eq!(set.pins, std::slice::from_ref(&pin));
+    }
+}
