@@ -239,6 +239,7 @@ dependencies = [
 name = "slip_kiln"
 version = "0.0.0"
 dependencies = [
+ "kiln_abi",
  "kiln_ast",
  "kiln_diag",
  "kiln_driver",
