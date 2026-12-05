@@ -1045,15 +1045,17 @@ fn s3_metered_kernel_edits_are_refused() {
         ("K-get", "    pub(crate) fn get(&self, index: usize) -> Option<&'a T> {\n        self.steps.set(self.steps.get().saturating_add(1));\n", "    pub(crate) fn get(&self, index: usize) -> Option<&'a T> {\n".to_owned()),
         ("K-scalar", "    pub(crate) fn def(&self, d: DefIx) -> &'a Definition {\n        self.bump(1);\n", "    pub(crate) fn def(&self, d: DefIx) -> &'a Definition {\n".to_owned()),
     ];
+    // One fixture: each case rewrites the kernel, the other one unchanged.
+    let f = Fixture::new("metered-edit");
     for (path, kernel, cases) in
         [(KERNEL_A_RS, common::KERNEL_A, a), (KERNEL_B_RS, common::KERNEL_B, b)]
     {
         for (id, old, new) in cases {
             let text = patched(kernel, old, new);
-            let f = Fixture::new(&format!("metered-edit-{id}"));
             f.write(path, &text);
             assert_eq!(metered_lines(&f), [kernel_changed(path, &text, kernel)], "{id}");
         }
+        f.write(path, kernel);
     }
 }
 
