@@ -1951,7 +1951,7 @@ impl Rename<'_> {
     fn build_drivers(
         &self,
         build_tmp: &Path,
-        _build_env: &BuildEnv,
+        build_env: &BuildEnv,
     ) -> Result<(PathBuf, PathBuf), String> {
         let drivers = judge::resolve_drivers(
             [self.c.c_compiler.as_str(), self.c.cxx_compiler.as_str()],
@@ -1959,15 +1959,47 @@ impl Rename<'_> {
             self.env.path.as_deref(),
         )?;
         let judges: Vec<&Path> = drivers.values().map(PathBuf::as_path).collect();
-        judge::identify(&self.slip, &judges, self.env.path.as_deref(), build_tmp, "build")?;
-        Ok((
-            drivers[self.c.c_compiler.as_str()].clone(),
-            drivers[self.c.cxx_compiler.as_str()].clone(),
-        ))
+        let identified =
+            judge::identify(&self.slip, &judges, self.env.path.as_deref(), build_tmp, "build")?;
+        let cc = &drivers[self.c.c_compiler.as_str()];
+        let cxx = &drivers[self.c.cxx_compiler.as_str()];
+        for (driver, language, filename) in
+            [(cc, "c", "build-probe.c"), (cxx, "c++", "build-probe.cpp")]
+        {
+            let source = build_tmp.join(filename);
+            std::fs::write(&source, []).map_err(|error| {
+                format!(
+                    "build: cannot write the {language} driver probe {}: {error}",
+                    source.display()
+                )
+            })?;
+            let mut probe = build_env.command(driver);
+            probe.args(["-v", "-fsyntax-only", "-x", language, filename]).current_dir(build_tmp);
+            let finished = run_bounded(probe, CLANG_TIMEOUT).map_err(|failure| match failure {
+                Bounded::Spawn(error) => {
+                    format!("build: cannot run the {language} driver {}: {error}", driver.display())
+                }
+                Bounded::TimedOut { .. } => {
+                    format!(
+                        "build: the {language} driver {} did not finish the probe",
+                        driver.display()
+                    )
+                }
+            })?;
+            let stderr = String::from_utf8_lossy(&finished.stderr);
+            identified.check_run(driver, &stderr, &format!("the {language} build probe"))?;
+            if !finished.status.success() {
+                return Err(format!(
+                    "build: the {language} driver {} failed its probe ({}): {}",
+                    driver.display(),
+                    finished.status,
+                    judge::first_error_line(&stderr)
+                ));
+            }
+        }
+        Ok((cc.clone(), cxx.clone()))
     }
 
-    /// Check 5: patch a copy of the source directory, then configure, generate
-    /// and build it. `build_tmp` is the scratch for both identification and build.
     fn build_in(
         &self,
         build_tmp: &Path,
