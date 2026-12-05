@@ -90,3 +90,28 @@ zz!(zz_fn_body_auto_in_match, "c++17");
 zz!(zz_rewritten_ne_direct, "c++20");
 zz!(zz_rewritten_ne_alias, "c++20");
 zz!(zz_reversed_eq_direct, "c++20");
+
+/// Kiln WP-4476's shape (a member template's default argument of a class
+/// template, delegated from a match): is the account / a sentinel honest?
+#[test]
+fn zz_wp4476_member_default() {
+    use super::review_cases::{proof_image, proof_rename_rule};
+    let src = include_str!("zz_r3/zz_wp4476_member_default.cpp");
+    let pre = proof_image(src, "PRE_IMAGE", &RuleTable::empty());
+    let wrong = proof_image(src, "B", &proof_rename_rule());
+    let ctl = proof_image(src, "n=m", &relocate_rule());
+    let w = compare(&pre.0, &wrong.0);
+    let c = compare(&pre.0, &ctl.0);
+    eprintln!(
+        "ZZ wp4476: keys={:?} rows={} unaccounted={:?} wrong={w:?} control={:?} causes={:?}",
+        pre.1.keys,
+        pre.1.keyed_rows,
+        pre.1.unaccounted,
+        c.kind,
+        causes(&pre.0)
+            .into_iter()
+            .filter(|(n, _)| n.starts_with(UNIT_NAME) || n.starts_with("<substitution"))
+            .collect::<Vec<_>>()
+    );
+    assert_ne!(w.kind, VerdictKind::Verified, "WRONG IMAGE VERIFIES {w:?}");
+}
