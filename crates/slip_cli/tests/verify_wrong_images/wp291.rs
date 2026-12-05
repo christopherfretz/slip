@@ -106,8 +106,74 @@ fn wp291_wp4527_qualified_friend_parent_private_access_is_not_parsed() {
     assert!(message.contains("'secret' is a private member of 'S'"), "{message}");
 }
 
+fn assert_sibling_verification(work: &Path, source_dir: &Path, overlay: &str) {
+    let parsed = slip(
+        work,
+        &[
+            "parse",
+            "--db",
+            "cdb.json",
+            "--store",
+            "store",
+            "--owned",
+            path_str(source_dir),
+            "-j",
+            "1",
+        ],
+    );
+    assert_eq!(parsed.code(), Some(0), "{}\n{}", parsed.stdout, parsed.stderr);
+    let plan = parsed.value("plan").expect("the verifier's pre-image plan");
+    let verdict = slip(
+        work,
+        &[
+            "verify",
+            "--plan",
+            plan,
+            "--store",
+            "store",
+            "--declared",
+            "sibling.decl",
+            "--overlay",
+            overlay,
+            "--round",
+            "1",
+            "--locate",
+            "100",
+            "--report",
+            "verify.json",
+            "-j",
+            "1",
+        ],
+    );
+    assert_eq!(verdict.code(), Some(1), "{}\n{}", verdict.stdout, verdict.stderr);
+    let report = json::parse(&fs::read(work.join("verify.json")).unwrap()).unwrap();
+    assert_eq!(report.get("verdict").and_then(Value::as_str), Some("not_verified"), "{report:?}");
+    let observers = report.get("observers").unwrap();
+    for count in ["selected", "mismatch", "indeterminate_only"] {
+        assert_eq!(observers.get(count).and_then(Value::as_u64), Some(1), "{report:?}");
+    }
+    let findings = report.get("findings").unwrap();
+    assert_eq!(findings.get("total").and_then(Value::as_u64), Some(1), "{report:?}");
+    let [group] = findings.get("groups").and_then(Value::as_array).unwrap() else {
+        panic!("expected one finding: {report:?}");
+    };
+    assert_eq!(group.get("kind").and_then(Value::as_str), Some("indeterminate"), "{group:?}");
+    assert_eq!(group.get("name").and_then(Value::as_str), Some("main()"), "{group:?}");
+    for image in ["pre", "post"] {
+        let location = group.get("where").and_then(|locations| locations.get(image)).unwrap();
+        assert_eq!(
+            location.get("what").and_then(Value::as_str),
+            Some("unaccounted ExprNode/CallExpr.bits"),
+            "{group:?}"
+        );
+    }
+}
+
 /// The supported sibling rename rewrites both qualified declarations to J.
 /// Its generated image retains the variable value and the friend access.
+/// Batch 56's independent verifier refuses on the CallExpr cause owned by
+/// Kiln WP-4544.
+/// Kiln WP-4544 leaves the call in `main` indeterminate on both images.
 #[test]
 fn wp291_inline_sibling_migration_preserves_template_qualifiers() {
     let work = Scratch::from_root(common::work_root, "wp291-inline-sibling-migration")
@@ -147,6 +213,8 @@ fn wp291_inline_sibling_migration_preserves_template_qualifiers() {
             "sibling.patch",
             "--vfs",
             "sibling.vfs",
+            "--declared",
+            "sibling.decl",
             "--summary",
             "summary.json",
             "-j",
@@ -183,4 +251,6 @@ fn wp291_inline_sibling_migration_preserves_template_qualifiers() {
         &work.join("sibling"),
         0,
     );
+    let overlay = summary.get("overlay").and_then(Value::as_str).expect("the emitted overlay");
+    assert_sibling_verification(&work, &source_dir, overlay);
 }
