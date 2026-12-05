@@ -1110,6 +1110,9 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
 }
 
 #[cfg(test)]
+use crate::case_scratch;
+
+#[cfg(test)]
 mod tests {
     //! `spec/model.md` §8.5 "The walk" and "The shard": the map task's
     //! composition of the parse task and the walk.
@@ -1571,7 +1574,3 @@ int use() { return hdr_a() + hdr_b(); }
         let _ = std::fs::remove_dir_all(&root);
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;

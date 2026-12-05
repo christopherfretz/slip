@@ -6446,6 +6446,3 @@ fn wp256_slip_from_cargo_messages_refuses_two_slips_of_one_package() {
         Ok(PathBuf::from("/t/x86_64-unknown-linux-gnu/debug/slip"))
     );
 }
-
-#[path = "../../tests/common/scratch.rs"]
-mod case_scratch;

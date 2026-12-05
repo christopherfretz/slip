@@ -7682,5 +7682,4 @@ fn own_g_unlisted_macro_made_decl_names_spelling_file() {
     }
 }
 
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;
+use common::case_scratch;

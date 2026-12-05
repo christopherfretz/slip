@@ -2767,5 +2767,4 @@ fn survey_provisional_collision_note_names_first_five() {
     assert!(!note.contains(&all[5].id.to_string()), "{note}");
 }
 
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;
+use common::case_scratch;

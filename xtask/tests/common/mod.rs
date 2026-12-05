@@ -197,7 +197,7 @@ impl Fixture {
 }
 
 #[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;
+pub mod case_scratch;
 
 /// Writes an executable POSIX shell script with a `--probe` fast-path,
 /// published without a writable descriptor in this process

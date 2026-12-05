@@ -1438,5 +1438,4 @@ pub fn dirlinks(root: &Path, files: &BTreeMap<String, Vec<u8>>) {
     }
 }
 
-#[path = "../../../../tests/common/scratch.rs"]
-mod case_scratch;
+use super::case_scratch;

@@ -58,6 +58,10 @@ fn kept_failure_is_recent(dir: &Path) -> bool {
     }
 }
 
+#[allow(
+    clippy::option_env_unwrap,
+    reason = "Cargo supplies this for integration tests only; unit tests use the explicit fallback adapters"
+)]
 fn target_tmpdir() -> &'static str {
     option_env!("CARGO_TARGET_TMPDIR").expect("a test target supplies CARGO_TARGET_TMPDIR")
 }

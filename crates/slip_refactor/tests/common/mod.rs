@@ -13,3 +13,6 @@ pub use work_root::{folding_checked, folding_root, folding_volume, work_root};
 
 pub mod verify_cli;
 pub mod verify_cli_part2;
+
+#[path = "../../../../tests/common/scratch.rs"]
+pub mod case_scratch;

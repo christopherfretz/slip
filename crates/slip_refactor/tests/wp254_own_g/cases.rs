@@ -2084,5 +2084,4 @@ fn own_g_h_unjudged_keyless_unit_in_rebuilt_root() {
     }
 }
 
-#[path = "../../../../tests/common/scratch.rs"]
-mod case_scratch;
+use common::case_scratch;

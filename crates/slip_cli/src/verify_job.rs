@@ -2097,6 +2097,9 @@ fn still_there_with(
 }
 
 #[cfg(test)]
+use crate::case_scratch;
+
+#[cfg(test)]
 mod tests {
     use slip_model::digests::{GroupClass, SCHEME, tu_digest};
     use slip_model::{Command, Language, Origin};
@@ -2388,7 +2391,3 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;

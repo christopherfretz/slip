@@ -1606,5 +1606,4 @@ fn fr1_m11_two_configs_mover_only_in_one_config_agrees() {
     assert_post_compiles_cxx20("m11-cxx20", &res.actual_post);
 }
 
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;
+use common::case_scratch;

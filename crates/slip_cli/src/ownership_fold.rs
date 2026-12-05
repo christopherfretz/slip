@@ -941,6 +941,9 @@ fn decode_record(buf: &[u8], list_meta: &[ListMeta], out: &mut PartStreams) -> R
 }
 
 #[cfg(test)]
+use crate::case_scratch;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1092,7 +1095,3 @@ mod tests {
         assert_eq!(key_slice(&d, 255, 1), 0b1);
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;

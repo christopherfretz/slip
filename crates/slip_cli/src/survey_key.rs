@@ -325,6 +325,9 @@ impl fmt::Debug for KeyedShards<'_> {
 }
 
 #[cfg(test)]
+use crate::case_scratch;
+
+#[cfg(test)]
 mod tests {
 
     use slip_exec::store::Access;
@@ -631,7 +634,3 @@ mod tests {
         assert_eq!(keyed(&s, &k, &o.id), Err(Stale::NoFacts));
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;

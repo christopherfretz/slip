@@ -3632,6 +3632,9 @@ fn check_spec_walk_agrees(unit: &Unit<'_>, walked: &[OperatorExpr], mismatches: 
 }
 
 #[cfg(test)]
+use crate::case_scratch;
+
+#[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
@@ -4322,7 +4325,3 @@ bool res = cmp(lib::A{1}, lib::A{2});
         });
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;

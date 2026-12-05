@@ -1006,7 +1006,7 @@ fn wp289_test_scratch_markers_cover_exactly_one_source_in_their_case() {
     let path = "xtask/tests/scratch_reasons.rs";
     f.write(
         path,
-        r#"fn allowances() {
+        r"fn allowances() {
     // test-scratch: atomic sequence: this path is keyed by the sequence below.
     let _ = work_root();
     let _ = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -1024,13 +1024,12 @@ fn false_atomic() {
     // test-scratch: atomic sequence: the nested fn owns the counter.
     let _ = work_root();
 }
-"#,
+",
     );
     assert_eq!(lint(&f), [6, 10, 12, 17].map(|line| scratch_diagnostic(path, line, SCRATCH_ROOT)));
 }
 
-#[path = "../../tests/common/scratch.rs"]
-mod retention_scratch;
+use common::case_scratch as retention_scratch;
 #[path = "../../crates/slip_kiln/tests/common/work_root.rs"]
 #[allow(dead_code, reason = "the retention test only creates a work root")]
 mod retention_work_root;

@@ -1553,5 +1553,4 @@ fn wp232_udir_wrong_images() {
 #[path = "pb224_review/probes.rs"]
 mod pb224_review;
 
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;
+use common::case_scratch;

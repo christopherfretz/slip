@@ -1932,5 +1932,4 @@ int use_all() {
     );
 }
 
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;
+use common::case_scratch;

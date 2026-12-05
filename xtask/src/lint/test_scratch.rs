@@ -1,6 +1,7 @@
 //! Flag shared scratch sources in tests before any path is constructed.
 
 use std::collections::{BTreeSet, VecDeque};
+use std::ffi::OsStr;
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
@@ -281,7 +282,7 @@ fn test_file(path: &str) -> Option<bool> {
 }
 
 fn scans_rust(path: &str) -> bool {
-    path.ends_with(".rs")
+    Path::new(path).extension() == Some(OsStr::new("rs"))
         && !matches!(path, "tests/common/scratch.rs" | "crates/slip_kiln/tests/common/work_root.rs")
 }
 

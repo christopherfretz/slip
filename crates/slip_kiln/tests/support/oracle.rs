@@ -272,5 +272,4 @@ fn json_string(s: &str) -> Option<(String, &str)> {
     None
 }
 
-#[path = "../../../../tests/common/scratch.rs"]
-mod case_scratch;
+use crate::case_scratch;

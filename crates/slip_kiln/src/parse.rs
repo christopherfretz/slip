@@ -1144,6 +1144,9 @@ fn bytes_path(b: &[u8]) -> Result<PathBuf, String> {
 }
 
 #[cfg(test)]
+use crate::case_scratch;
+
+#[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
@@ -1607,7 +1610,3 @@ mod tests {
         assert!(bad.is_empty(), "{bad:#?}\n{table}");
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;

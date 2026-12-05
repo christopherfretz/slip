@@ -11862,5 +11862,4 @@ fn own_g_rebuilt_root_kitchen_sink_verify() {
     assert!(!r.stays("legacy::mv()"), "{}", r.summary());
 }
 
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;
+use common::case_scratch;

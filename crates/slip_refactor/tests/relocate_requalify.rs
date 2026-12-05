@@ -5242,5 +5242,4 @@ fn rq_contest_file_scope_definition_is_one_side() {
     assert_eq!(t.contested(), 0, "{t:?}\n{d}");
 }
 
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;
+use common::case_scratch;

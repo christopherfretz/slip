@@ -1256,6 +1256,9 @@ impl Out for KilnOut<'_, '_> {
 }
 
 #[cfg(test)]
+use crate::case_scratch;
+
+#[cfg(test)]
 mod tests {
     use std::path::Path;
 
@@ -1438,7 +1441,3 @@ mod tests {
         assert_eq!((flag, any_fact), (false, false));
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;

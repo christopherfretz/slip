@@ -356,6 +356,9 @@ pub(crate) fn lossy(path: &[u8]) -> String {
 
 /// `spec/landed/harness/WP-159.md` item 4, the journal's sequence.
 #[cfg(test)]
+use crate::case_scratch;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use slip_apply::JournalStore as _;
@@ -424,7 +427,3 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/common/scratch.rs"]
-mod case_scratch;

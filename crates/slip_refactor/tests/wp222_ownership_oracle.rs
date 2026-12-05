@@ -851,5 +851,4 @@ fn wp222_oracle_own_g_rebuilt_root_and_fragment() {
     assert_eq!(by_name.get("legacy::frag_fn()"), Some(&(false, false)), "{by_name:?}");
 }
 
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;
+use common::case_scratch;

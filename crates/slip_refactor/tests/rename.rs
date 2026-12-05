@@ -4913,5 +4913,4 @@ fn s11_5_folding_root() {
     common::work_root::assert_folding_root();
 }
 
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;
+use common::case_scratch;

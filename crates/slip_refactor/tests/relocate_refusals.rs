@@ -7511,5 +7511,4 @@ fn wp250_two_view_three_level_member_refusal_in_a_reopened_nested_namespace() {
     }
 }
 
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;
+use common::case_scratch;

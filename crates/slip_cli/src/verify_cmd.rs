@@ -449,6 +449,9 @@ pub(crate) fn beside(path: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
+use crate::case_scratch;
+
+#[cfg(test)]
 mod tests {
     //! `spec/verify.md` §7 "This run's shard", which the executable cannot
     //! reach (between the pool's return and the reading of the shards
@@ -596,7 +599,3 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;
