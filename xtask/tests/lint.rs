@@ -1105,3 +1105,55 @@ fn wp289_kept_failure_survives_the_next_process() {
     assert!(swept.status.success(), "{swept:?}");
     assert!(!process_root.exists(), "a kept work root should be swept after 24 hours");
 }
+
+#[test]
+fn wp289_kept_failures_expire_after_twenty_four_hours() {
+    use std::fs::{self, File};
+    use std::time::{Duration, SystemTime};
+
+    let fixture = Fixture::empty("wp289-sweep-kept-age");
+    let ordinary = fixture.path("ordinary");
+    let folding = fixture.path("folding");
+    let keep = ordinary.join("keep");
+    let folding_keep = folding.join("keep");
+    for dir in [&keep, &folding_keep] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let held = File::create(keep.join(retention_work_root::LOCK)).unwrap();
+    held.lock().unwrap();
+
+    let now = SystemTime::now();
+    let stale = now - Duration::from_mins(1);
+    for (name, hours) in [("kept-23h", 23), ("kept-25h", 25)] {
+        let twin = ordinary.join(name);
+        let folded = folding.join(name);
+        for dir in [&twin, &folded] {
+            fs::create_dir(dir).unwrap();
+            File::create(dir.join(".kept-failure"))
+                .unwrap()
+                .set_modified(now - Duration::from_hours(hours))
+                .unwrap();
+        }
+        File::create(twin.join(retention_work_root::LOCK)).unwrap().set_modified(stale).unwrap();
+        File::open(folded).unwrap().set_modified(stale).unwrap();
+    }
+
+    // Run the folding sweep while both ended twins still exist.
+    let folded = retention_work_root::sweep_folding(
+        &folding,
+        &folding_keep,
+        &ordinary,
+        retention_work_root::STALE,
+    );
+    let swept = retention_work_root::sweep(&ordinary, &keep, retention_work_root::STALE);
+    for (root, removed) in [(&ordinary, swept), (&folding, folded)] {
+        let expired = root.join("kept-25h");
+        assert_eq!(
+            removed,
+            std::slice::from_ref(&expired),
+            "only the 25-hour marker expires in {root:?}"
+        );
+        assert!(root.join("kept-23h/.kept-failure").is_file(), "{root:?}");
+        assert!(!expired.exists(), "{root:?}");
+    }
+}
