@@ -1456,9 +1456,6 @@ pub struct EngineImage {
     pub counters: BTreeMap<String, u64>,
 }
 
-/// Counts pipeline and [`engine_image`] calls, so each gets its own scratch directory.
-static ENGINE_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 /// Runs round 1 of a migration on `observers` under a converged `basis` (its parts
 /// `parts`), then reduce and apply, over `files` (absolute path to bytes). `tag`
 /// names the scratch directory.
@@ -1543,10 +1540,8 @@ pub fn engine_image(
         shard.counters = plan.counters;
         shards.push((obs.id, shard.to_bytes(), String::new()));
     }
-    let call = ENGINE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let scratch = work_root().join(format!("engine-reduce-{tag}-{}-{call}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
-    fs::create_dir_all(&scratch).map_err(|e| format!("mkdir scratch: {e}"))?;
+    let scratch = case_scratch::Scratch::from_root(work_root, "engine-reduce")
+        .map_err(|e| format!("mkdir scratch: {e}"))?;
     let table = MemShards { items: shards };
     let reduced = reduce(
         &request,
@@ -1554,9 +1549,9 @@ pub fn engine_image(
         content_digest(tag.as_bytes()),
         1,
         &table,
-        &ReduceOptions::new(scratch.clone()),
+        &ReduceOptions::new(scratch.to_path_buf()),
     );
-    let _ = fs::remove_dir_all(&scratch);
+    drop(scratch);
     let edit_set = reduced.map_err(|e| format!("reduce: {e}"))?.edits;
     let mut refusals = Vec::new();
     for r in &edit_set.refusals {

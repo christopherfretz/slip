@@ -829,6 +829,7 @@ impl<'a> PreImage<'a> {
 
     /// Runs `f` on this image's build ([`PreBuild`]), made if it is not there.
     fn with<R>(&self, f: impl FnOnce(&mut PreBuild, &Path) -> R) -> R {
+        static CACHE_ROOT: std::sync::OnceLock<case_scratch::Scratch> = std::sync::OnceLock::new();
         static CACHE: std::sync::OnceLock<
             std::sync::Mutex<BTreeMap<Digest, std::sync::Arc<std::sync::Mutex<PreBuild>>>>,
         > = std::sync::OnceLock::new();
@@ -839,11 +840,11 @@ impl<'a> PreImage<'a> {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             c.entry(self.key)
                 .or_insert_with(|| {
-                    let dir = common::work_root()
-                        .join("zz_link_cache")
-                        .join(std::process::id().to_string())
-                        .join(self.key.to_string());
-                    let _ = std::fs::remove_dir_all(&dir);
+                    let root = CACHE_ROOT.get_or_init(|| {
+                        case_scratch::Scratch::from_root(common::work_root, "zz_link_cache")
+                            .expect("allocate object cache")
+                    });
+                    let dir = root.join(self.key.to_string());
                     std::sync::Arc::new(std::sync::Mutex::new(PreBuild {
                         objs: dir,
                         ..PreBuild::default()
@@ -13363,8 +13364,7 @@ fn rq_two_view_detail_on_both_sides() {
 fn rq_195k_cxx_probes_keep_their_clang_status() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/design/notes/195k-cxx");
     let results = std::fs::read_to_string(dir.join("RESULTS.txt")).unwrap();
-    let work = common::work_root().join("rq_195k_cxx");
-    std::fs::create_dir_all(&work).unwrap();
+    let work = case_scratch::Scratch::from_root(common::work_root, "rq_195k_cxx").unwrap();
     let mut n = 0;
     for line in results.lines() {
         let (file, want) = line.split_once(": ").unwrap();
@@ -13494,11 +13494,8 @@ fn rq_d04_definition_renamed_from_its_staying_declaration_does_not_link() {
 }
 
 /// A fresh directory `name` under the test root, for a test's hand-made images.
-fn test_root(name: &str) -> PathBuf {
-    let d = common::work_root().join(name);
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn test_root(name: &str) -> case_scratch::Scratch {
+    case_scratch::Scratch::from_root(common::work_root, name).unwrap()
 }
 
 /// WP-249 FR2 (CI cost): the marks' check reuses the engine's compile, exit and
