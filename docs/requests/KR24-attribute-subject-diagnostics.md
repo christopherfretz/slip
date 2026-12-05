@@ -87,3 +87,50 @@ unmodelled). The 304 compat-level shapes are accepted at Kiln's default
 level and rejected with Clang 19's exact text at `-fclang-compat=19`;
 they are pinned under design 257r limit 5 / WP-284. The pins are in
 `crates/slip_cli/tests/verify/wp268_neighbours.rs`.
+
+## WP-285 template, macro and pragma-rule neighbours
+
+[The regenerated evidence](evidence/wp285-attr-shapes.tsv) records
+Clang 19.1.7, Kiln main `fdbce93ed` at both compatibility levels,
+and Slip with pin `07530ba1e`. The new hard-diagnostic pins add
+240 `reinitializes` cases under **Kiln WP-4370**, including static
+and const member functions, and 472 bare `availability` cases
+under **Kiln WP-4415**. A nonstatic non-const member is a control.
+**Kiln WP-4307** owns the 224 type-tag subject cases Kiln now rejects
+at both compatibility levels.
+
+**Design 257r limit 5 / WP-284** covers 336 additional subject
+cases that Kiln accepts at compatibility 22 and rejects at 19:
+112 across the two type-tag families and 224 across the two
+capability families. The compatibility-19 diagnostic is the pin.
+The `error` and `warning` specialization cases are tracked in
+[KR23](KR23-error-warning-attributes.md) under **Kiln WP-4450**.
+
+**Kiln WP-4467** owns argument-index validation. For each of
+`argument_with_type_tag` and `pointer_with_type_tag`, Clang rejects
+160 new cases that Kiln accepts at both levels and Slip verifies.
+Per family, 64 cases select implicit `this` in a class-template
+member. The second index is out of bounds in 32 static
+class-template-member cases, 32 function-template cases and 32
+free-function cases. All 320 are ignored verification pins with
+the exact Clang diagnostic.
+
+For example, the pre-image below uses namespace `legacy` and omits
+the attribute. Clang accepts the pre-image and diagnoses
+`'argument_with_type_tag' attribute is invalid for the implicit this argument`
+in the post-image.
+
+```cpp
+namespace acme {
+template<class T> struct X {
+  __attribute__((argument_with_type_tag(mpi,1,2))) int a(void*, int);
+};
+}
+int u() { return acme::X<int>().a(nullptr, 0); }
+```
+
+**Kiln WP-4468** covers availability written on an out-of-line
+class-template member definition. Clang rejects the use in 36
+new cases and both Kiln levels accept it. The group has 12 each
+for unavailable, strict introduced, and obsoleted on Android.
+The dedicated ignored pin names WP-4468.

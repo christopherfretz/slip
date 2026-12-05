@@ -932,7 +932,6 @@ fn wp257_bug_class_variant_probes() {
             let mut env = real_host_step_env();
             env.set_gate_var("CARGO_HOME", cargo_home.as_os_str());
             env.set_gate_var("CARGO_TARGET_DIR", target_dir.as_os_str());
-            env.cargo_home = Some(cargo_home.clone());
             env.cargo_target_dir = Some(target_dir.clone());
             let cargo = env.cargo();
             let opts =

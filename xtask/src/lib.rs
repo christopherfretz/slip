@@ -33,6 +33,7 @@ pub mod census;
 pub mod ci;
 pub mod ci_env_exec;
 mod ci_profile;
+pub mod ci_session;
 pub mod ci_shard;
 pub mod corpus;
 pub mod demo;
