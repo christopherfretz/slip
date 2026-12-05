@@ -302,10 +302,12 @@ impl FakeEnv {
             &self.f,
             "bin/fake-xtask",
             &format!(
-                "echo \"$*\" >> '{}'\n\
+                "if [ \"$1\" = ci-run-test ]; then exec '{}' \"$@\"; fi\n\
+                 echo \"$*\" >> '{}'\n\
                  case \" $* \" in *\" {fail} \"*) exit 1 ;; esac\n\
                  printf '%s\\n' '{clang_line}'\n\
                  exit 0\n",
+                env!("CARGO_BIN_EXE_xtask"),
                 self.xtask_log.display(),
             ),
         )
@@ -2903,7 +2905,7 @@ fn wp246_transform_steps_do_not_run_through_cargo() {
         )
     );
 
-    // Missing `xtask` executable fails loudly with `cannot run`.
+    // A missing executable refuses before the Cargo probe or either step.
     let mut err_out = Vec::new();
     let ok_missing = ci::run(
         &opts,
@@ -2916,6 +2918,21 @@ fn wp246_transform_steps_do_not_run_through_cargo() {
     let err_text = String::from_utf8(err_out).unwrap();
     assert!(!ok_missing, "{err_text}");
     assert!(err_text.contains("cannot run "), "{err_text}");
+    assert_reentry_preservation_refusal(&err_text);
+}
+
+fn assert_reentry_preservation_refusal(out: &str) {
+    assert!(out.contains("could not be preserved"), "{out}");
+    assert!(out.ends_with("ci: FAILED (xtask-reentry)\n"), "{out}");
+    assert!(!out.lines().any(|line| line.starts_with("==>")), "{out}");
+}
+
+#[test]
+fn wp290_reentry_preservation_failure_is_the_named_refusal() {
+    let fixture = wp281_profile_fixture("wp290-reentry-refusal");
+    let (ok, out) = wp281_run_gate(&fixture, "clang-lint", &fixture.path("missing-xtask"));
+    assert!(!ok, "{out}");
+    assert_reentry_preservation_refusal(&out);
 }
 
 /// WP-246 FR1 F0 + FR2 G2 (kills M-F0a, M-F0b, M-F0c-path, M-F0c-ver,
@@ -5685,10 +5702,18 @@ fn wp281_fixture_vars(fixture: &Fixture) -> impl Iterator<Item = (OsString, OsSt
 }
 
 fn wp281_run_gate(fixture: &Fixture, step: &'static str, xtask: &Path) -> (bool, String) {
+    wp290_run_gate_steps(fixture, vec![step], xtask)
+}
+
+fn wp290_run_gate_steps(
+    fixture: &Fixture,
+    steps: Vec<&'static str>,
+    xtask: &Path,
+) -> (bool, String) {
     let mut env = ci::StepEnv::from_vars(wp281_fixture_vars(fixture), None, 4);
     env.test_root = Some(fixture.path("scratch"));
     env.probe_runner = Some(PathBuf::from(env!("CARGO_BIN_EXE_xtask")));
-    let opts = Options { steps: vec![step], ..Options::default() };
+    let opts = Options { steps, ..Options::default() };
     let cargo = ci::cargo();
     let mut out = Vec::new();
     let ok = ci::run(&opts, fixture.root(), &cargo, xtask, &env, &mut out);
@@ -5703,6 +5728,21 @@ fn wp281_control_fixture_passes_the_gate() {
 }
 
 #[test]
+fn wp290_unpinned_artifact_profile_refusal_names_the_remedy() {
+    let fixture = wp281_profile_fixture("wp290-artifact-remedy");
+    let (ok, out) = wp281_run_fixture(
+        &fixture,
+        "Cargo.toml",
+        "[profile.test.package.profile_fixture]\ndebug-assertions = false\n",
+    );
+    assert!(!ok && out.contains("has an unpinned build profile"), "{out}");
+    assert!(
+        out.contains("Remove the Cargo profile override or unset the profile environment variable"),
+        "{out}"
+    );
+}
+
+#[test]
 fn wp281_initial_gate_witness_checks_its_compiled_profile() {
     let fixture = Fixture::empty("wp281-witness");
     fixture.write("ci_profile.rs", include_str!("../src/ci_profile.rs"));
@@ -5713,7 +5753,6 @@ fn wp281_initial_gate_witness_checks_its_compiled_profile() {
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     for (name, debug, overflow, panic, required) in [
         ("pinned", "yes", "yes", "unwind", "pinned"),
-        ("debug-off", "no", "yes", "unwind", "debug assertions"),
         ("overflow-off", "yes", "no", "unwind", "overflow checks"),
         ("panic-abort", "yes", "yes", "abort", "needs unwinding"),
     ] {
@@ -5736,6 +5775,52 @@ fn wp281_initial_gate_witness_checks_its_compiled_profile() {
         assert!(output.status.success() && out.contains(required), "{name}: {out}\n{err}");
         assert!(err.is_empty(), "{name}: {err}");
     }
+
+    // §2, WP-281 re-check 2 N-B. Exercise the real ci::run call with
+    // debug assertions compiled out. Keep the public binary isolated
+    // while reusing the dependencies of this test's Cargo build. Four
+    // codegen units keep the extra xtask-only build small.
+    let build_dir = std::env::var_os("CARGO_BUILD_BUILD_DIR").map_or_else(
+        || Path::new(env!("CARGO_TARGET_TMPDIR")).parent().unwrap().to_path_buf(),
+        PathBuf::from,
+    );
+    let target_dir = fixture.path("target");
+    let built = Command::new(ci::cargo())
+        .args([
+            "build",
+            "--locked",
+            "--offline",
+            "-p",
+            "xtask",
+            "--bin",
+            "xtask",
+            "--config",
+            "profile.dev.package.xtask.debug-assertions=false",
+            "--config",
+            "profile.dev.package.xtask.codegen-units=4",
+            "--message-format=json-render-diagnostics",
+            "--target-dir",
+        ])
+        .arg(&target_dir)
+        .env("CARGO_BUILD_BUILD_DIR", build_dir)
+        .current_dir(xtask::repo_root())
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let artifacts =
+        test_runner::parse_cargo_messages(&String::from_utf8(built.stdout).unwrap()).unwrap();
+    assert_eq!(artifacts.bin_exes.len(), 1, "{:?}", artifacts.bin_exes);
+    let (key, executable) = artifacts.bin_exes.first_key_value().unwrap();
+    assert_eq!(key.1, "xtask");
+    assert!(executable.starts_with(target_dir), "{}", executable.display());
+    let out = Command::new(executable).args(["ci", "--step", "lint"]).output().unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(stdout.contains("the xtask executable was built without debug assertions"), "{stdout}");
+    assert!(stdout.contains("Remove the Cargo profile override"), "{stdout}");
+    assert!(stdout.contains("or build xtask with the dev profile"), "{stdout}");
+    assert!(stdout.ends_with("ci: FAILED (xtask-profile)\n"), "{stdout}");
+    assert!(!stdout.contains("==>"), "{stdout}");
 }
 
 #[test]
@@ -6022,6 +6107,197 @@ fn uses_the_test_profile() {
     assert!(Path::new(reported).is_file() && reported.ends_with("/slip"), "{args}");
 }
 
+fn wp290_reentry_fixture(name: &str) -> Fixture {
+    let fixture = wp281_profile_fixture(name);
+    let workspace = r#"[workspace]
+members = ["xtask", "profile_fixture", "slip_cli"]
+default-members = ["profile_fixture"]
+resolver = "3"
+"#;
+    fixture.write(
+        "Cargo.toml",
+        &format!(
+            "{workspace}\n[profile.dev.package.xtask]\ndebug-assertions = false\n\
+             overflow-checks = false\n[profile.test.package.xtask]\ndebug-assertions = true\n\
+             overflow-checks = true\n"
+        ),
+    );
+    fixture.write(
+        "slip_cli/Cargo.toml",
+        "[package]\nname = \"slip_cli\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+         [[bin]]\nname = \"slip\"\npath = \"src/main.rs\"\n",
+    );
+    fixture.write("slip_cli/toolchain.json", host_slip_toolchain_json());
+    fixture.write(
+        "slip_cli/src/main.rs",
+        r#"fn main() {
+    assert!(std::env::args().skip(1).eq(["toolchain", "--json"]));
+    print!("{}", include_str!("../toolchain.json"));
+}
+"#,
+    );
+    fixture.write("tests/transform/rename/one/test.txt", "spec: edits §9\n");
+    fixture.write("xtask/oracle.txt", &host_clang_oracle_line());
+    fixture.write("xtask/real-entry.txt", env!("CARGO_BIN_EXE_xtask"));
+    fixture.write(
+        "xtask/src/main.rs",
+        r#"fn main() {
+    use std::io::Write;
+    use std::os::unix::ffi::OsStrExt;
+    let mut args = std::env::args().skip(1);
+    let verb = args.next().unwrap();
+    if matches!(verb.as_str(), "witness" | "transform" | "ci-run-test") {
+        std::panic::set_hook(Box::new(|_| {}));
+        let overflow = std::panic::catch_unwind(|| std::hint::black_box(u8::MAX) + 1).is_err();
+        let profile = format!("debug_assertions={} overflow_checks={overflow}", cfg!(debug_assertions));
+        if verb == "ci-run-test" {
+            let log = concat!(env!("CARGO_MANIFEST_DIR"), "/../wrapper.log");
+            let mut log = std::fs::OpenOptions::new().create(true).append(true).open(log).unwrap();
+            writeln!(log, "{profile} from {}", std::env::current_exe().unwrap().display()).unwrap();
+        } else {
+            println!("{profile}");
+        }
+        if verb == "witness" {
+            return;
+        }
+        if verb == "transform" {
+            println!("re-entered: {} from {}", args.next().unwrap(), std::env::current_exe().unwrap().display());
+            println!("{}", include_str!("../oracle.txt").trim());
+            return;
+        }
+    }
+    if matches!(verb.as_str(), "ci-run-test" | "ci-env-exec") {
+        use std::os::unix::process::CommandExt;
+        let error = std::process::Command::new(include_str!("../real-entry.txt"))
+            .arg(verb).args(args).exec();
+        panic!("cannot forward to real xtask: {error}");
+    }
+    assert_eq!(verb, "ci-env");
+    let mut stdout = std::io::stdout().lock();
+    for (key, value) in std::env::vars_os() {
+        stdout.write_all(key.as_bytes()).unwrap();
+        stdout.write_all(b"=").unwrap();
+        stdout.write_all(value.as_bytes()).unwrap();
+        stdout.write_all(b"\0").unwrap();
+    }
+}
+"#,
+    );
+    fixture
+}
+
+fn wp290_build_checked_entry(fixture: &Fixture) {
+    let built = Command::new(ci::cargo())
+        .args(["build", "--profile", "test", "-p", "xtask"])
+        .env_clear()
+        .envs(wp281_fixture_vars(fixture))
+        .current_dir(fixture.root())
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+}
+
+fn wp290_profile_witness(path: &Path) -> String {
+    let out = Command::new(path).arg("witness").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+const WP290_CHECKED_ENTRY: &str = "debug_assertions=true overflow_checks=true";
+const WP290_UNCHECKED_ENTRY: &str = "debug_assertions=false overflow_checks=false";
+
+/// §2, WP-281 re-check 2 N-A. Cargo can overwrite the public checked
+/// executable, so exercise both actual re-entry spawns after that overwrite.
+#[test]
+fn wp290_entry_probe_cannot_replace_the_gate_reentry_xtask() {
+    let fixture = wp290_reentry_fixture("wp290-reentry");
+    wp290_build_checked_entry(&fixture);
+    let parent = fixture.path("target/debug/xtask");
+    assert_eq!(wp290_profile_witness(&parent).trim(), WP290_CHECKED_ENTRY);
+    let (ok, out) = wp290_run_gate_steps(&fixture, vec!["transform", "clang-lint"], &parent);
+    assert_eq!(wp290_profile_witness(&parent).trim(), WP290_UNCHECKED_ENTRY);
+    assert!(ok && out.contains("ci: ok"), "{out}");
+    for mode in ["--slip", "--clang-lint"] {
+        assert!(out.contains(&format!("{WP290_CHECKED_ENTRY}\nre-entered: {mode}")), "{out}");
+    }
+    assert_eq!(fixture.path("scratch").read_dir().unwrap().count(), 0);
+}
+
+#[test]
+fn wp290_cargo_test_wrapper_uses_the_checked_entry_copy() {
+    let fixture = wp290_reentry_fixture("wp290-test-wrapper");
+    wp290_build_checked_entry(&fixture);
+    let parent = fixture.path("target/debug/xtask");
+    assert_eq!(wp290_profile_witness(&parent).trim(), WP290_CHECKED_ENTRY);
+    let mut env = ci::StepEnv::from_vars(wp281_fixture_vars(&fixture), None, 4);
+    env.test_root = Some(fixture.path("scratch"));
+    env.probe_runner = Some(parent.clone());
+    let opts = Options { steps: vec!["test"], ..Options::default() };
+    let mut out = Vec::new();
+    let ok = ci::run(&opts, fixture.root(), &ci::cargo(), &parent, &env, &mut out);
+    let out = String::from_utf8(out).unwrap();
+    assert!(ok && out.contains("test: running 1 binary") && out.contains("ci: ok"), "{out}");
+    assert_eq!(wp290_profile_witness(&parent).trim(), WP290_UNCHECKED_ENTRY);
+    let wrapper =
+        std::fs::read_to_string(fixture.path("wrapper.log")).expect("Cargo ran the wrapper");
+    // Cargo hands both the unit test and doctest to the wrapper.
+    assert_eq!(wrapper.lines().count(), 2, "{wrapper}");
+    for line in wrapper.lines() {
+        let (profile, path) = line.split_once(" from ").expect(line);
+        assert_eq!(profile, WP290_CHECKED_ENTRY, "{line}");
+        let copy = Path::new(path).parent().unwrap();
+        assert_eq!(copy.parent(), Some(fixture.path("target").as_path()), "{line}");
+        assert!(copy.file_name().unwrap().to_string_lossy().starts_with("xtask-ci-out-"), "{line}");
+        assert!(!copy.exists(), "{} was retained after the gate", copy.display());
+    }
+}
+
+#[test]
+fn wp290_reentry_scratch_uses_cargo_metadata_target_directory() {
+    const CHILD: &str = "SLIP_WP290_REENTRY_TARGET_TEST";
+    if std::env::var_os(CHILD).is_none() {
+        let caller = Fixture::empty("wp290-reentry-caller");
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "wp290_reentry_scratch_uses_cargo_metadata_target_directory",
+                "--nocapture",
+            ])
+            .current_dir(caller.root())
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "child failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        assert!(!caller.path("target").exists(), "the gate created a target in the caller's cwd");
+        return;
+    }
+
+    let fixture = wp290_reentry_fixture("wp290-configured-target");
+    fixture.write(".cargo/config.toml", "[build]\ntarget-dir = 'compiler-output'\n");
+    wp290_build_checked_entry(&fixture);
+    let target = fixture.path("compiler-output");
+    let parent = target.join("debug/xtask");
+    assert_eq!(wp290_profile_witness(&parent).trim(), WP290_CHECKED_ENTRY);
+    let mut env = ci::StepEnv::from_vars(wp281_fixture_vars(&fixture), None, 4);
+    env.probe_runner = Some(PathBuf::from(env!("CARGO_BIN_EXE_xtask")));
+    let opts = Options { steps: vec!["clang-lint"], ..Options::default() };
+    let mut out = Vec::new();
+    let ok = ci::run(&opts, fixture.root(), &ci::cargo(), &parent, &env, &mut out);
+    let out = String::from_utf8(out).unwrap();
+    assert!(ok && out.contains("ci: ok"), "{out}");
+    let reentry = format!("re-entered: --clang-lint from {}/xtask-ci-out-", target.display());
+    assert!(out.contains(&reentry), "wrong re-entry directory:\n{out}");
+    assert_eq!(wp290_profile_witness(&parent).trim(), WP290_UNCHECKED_ENTRY);
+    assert!(target.read_dir().unwrap().all(|entry| {
+        !entry.unwrap().file_name().to_string_lossy().starts_with("xtask-ci-out-")
+    }));
+}
+
 /// The excluded path dependency is present in Cargo's artifacts but absent
 /// from `metadata --no-deps`. Optimizing it is allowed if both checks hold.
 #[test]
@@ -6142,11 +6418,17 @@ fn wp281_clippy_checks_test_targets_without_executables() {
         let unpinned = clippy_stream(package, false);
         let pinned = clippy_stream(package, true);
         let (artifact, finished) = pinned.split_once('\n').unwrap();
+        let repeated = format!("{pinned}{finished}");
         for (case, stream, diagnostic) in [
             ("unpinned", unpinned.as_str(), Some("debug_assertions=true")),
             ("empty", "", Some("must report compiler-artifact and build-finished")),
             ("no artifacts", finished, Some("must report compiler-artifact and build-finished")),
             ("no completion", artifact, Some("must report compiler-artifact and build-finished")),
+            (
+                "repeated completion",
+                repeated.as_str(),
+                Some("invalid or repeated build-finished record"),
+            ),
             ("well formed", pinned.as_str(), None),
         ] {
             fixture.f.write(path, stream);
