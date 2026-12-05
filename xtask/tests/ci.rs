@@ -6177,3 +6177,8 @@ fn wp281_clippy_checks_test_targets_without_executables() {
         }
     }
 }
+
+include!("zz281/zz_review281_ci.rs");
+include!("zz281/zz_review275r4_ci.rs");
+include!("zz281/zz_review281r1_ci.rs");
+include!("zz281/zz_review281r2_ci.rs");
