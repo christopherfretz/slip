@@ -56,7 +56,6 @@ use crate::survey_key::{self, Key, KeyedShards};
 use crate::transform::apply::write_patch;
 use crate::transform::reduce::reduce_round;
 use crate::transform::store::{DiskFiles, StoreBlobs, StoreShards};
-use crate::worker::FT1_UNBOUND_PATTERN_FALLBACK;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].
 struct StoreBasisParts<'a>(&'a Store);
@@ -135,7 +134,6 @@ struct UnitTrack {
     refusal_reasons: BTreeSet<String>,
     proposed_edits_last_round: bool,
     survey_indeterminate: BTreeMap<String, u64>,
-    ft1_unbound_pattern_fallback: u64,
     rounds: Vec<UnitRound>,
 }
 
@@ -267,7 +265,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             refusal_reasons: BTreeSet::new(),
             proposed_edits_last_round: false,
             survey_indeterminate: BTreeMap::new(),
-            ft1_unbound_pattern_fallback: 0,
             rounds: Vec::new(),
         };
         track.inputs.insert(obs.main.path.clone());
@@ -281,11 +278,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 }
             }
             record_indeterminate_counters(&shard, &mut track.survey_indeterminate);
-            track.ft1_unbound_pattern_fallback = shard
-                .counters
-                .iter()
-                .find(|c| c.name == FT1_UNBOUND_PATTERN_FALLBACK)
-                .map_or(0, |c| c.value);
         }
         tracks.push(track);
     }
@@ -1372,10 +1364,8 @@ fn render_summary_json(
         ("max_rounds", json_u64(max_rounds)),
         ("rounds_run", json_u64(rounds.len() as u64)),
         ("stop_reason", Value::Str(stop_reason.to_owned())),
-        (
-            FT1_UNBOUND_PATTERN_FALLBACK,
-            json_u64(tracks.iter().map(|track| track.ft1_unbound_pattern_fallback).sum()),
-        ),
+        // Preserve the summary field for corpus comparisons after WP-291 retired the fallback.
+        ("ft1_unbound_pattern_fallback", json_u64(0)),
         ("pins_added", json_u64(budget.pins_added)),
         ("pin_budget", json_u64(budget.budget)),
         ("pins_over_budget", Value::Bool(budget.over())),
@@ -1508,7 +1498,6 @@ mod tests {
             refusal_reasons: BTreeSet::new(),
             proposed_edits_last_round: false,
             survey_indeterminate: BTreeMap::new(),
-            ft1_unbound_pattern_fallback: 0,
             rounds: vec![UnitRound { round: 1, ..UnitRound::default() }],
         }
     }

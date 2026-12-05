@@ -38,8 +38,6 @@ use crate::verify_job::{Params, verify_caching};
 pub mod post;
 pub mod transform;
 
-pub(crate) const FT1_UNBOUND_PATTERN_FALLBACK: &str = "ft1_unbound_pattern_fallback";
-
 /// Opens the job's store shared into `slot`, unless `slot` holds that
 /// store already (`spec/exec.md` §8.4: kept for the task's lifetime; a
 /// job naming another store replaces it).
@@ -636,12 +634,6 @@ fn map_shard_survey(
             shard.counters.push(Counter {
                 name: "m4.own.bqual_unattributed".to_owned(),
                 value: obs_facts.bqual_unattributed,
-            });
-        }
-        if obs_facts.ft1_unbound_pattern_fallback > 0 {
-            shard.counters.push(Counter {
-                name: FT1_UNBOUND_PATTERN_FALLBACK.to_owned(),
-                value: obs_facts.ft1_unbound_pattern_fallback,
             });
         }
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));

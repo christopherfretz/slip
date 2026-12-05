@@ -660,12 +660,11 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   class under `from`, including substituted rows. An unqualified friend
   binds the class's unit to the recorded entity's unit. If it introduces
   an entity, the edge comes only from an ordinary namespace-scope
-  redeclaration of that entity. A deferred pattern with no binding waits
-  for its instance rows, and the fold unions their edges across observers.
-  An unqualified hidden declaration in a dependent class pattern with no
-  binding or `FriendForm` keeps the legacy WJ3 ties until Kiln WP-4560. The
-  migration run counts its survey rows in `ft1_unbound_pattern_fallback`.
-  Other unbound friends with no recorded deferral refuse with `unit_unknown`.
+  redeclaration of that entity. A pattern with Kiln's
+  `DeferredToInstantiation` status (WP-4560) adds no binding edge. Its
+  instance rows carry the bindings, and the fold unions their edges across
+  observers. An unresolved friend with neither a dependent `FriendForm`
+  nor a dependent friend type refuses with `unit_unknown`.
   A qualified friend is an ordinary reference.
   A hidden declaration written by the class still contributes its member
   span there. A friend definition whose recorded extent lies inside its

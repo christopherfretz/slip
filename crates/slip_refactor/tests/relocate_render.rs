@@ -7144,8 +7144,7 @@ fn render_fr11_keyless_friend_users() {
 }
 
 /// WJ3: a friend function or function template of a keyed or keyless class template.
-/// The bound friend has one disposition with its class. An unrecorded
-/// deferred pattern keeps the old tie until Kiln WP-4560.
+/// The instantiated friend has one disposition with its class.
 #[test]
 fn render_fr11_class_template_friend_functions() {
     let fc = ("f.cpp", "#include \"f.h\"\nint fv() { return 0; }\n");
