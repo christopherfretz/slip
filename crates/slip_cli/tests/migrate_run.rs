@@ -863,7 +863,7 @@ fn r_loop_case(root: &Path, extra: &str) -> (Value, Vec<(PathBuf, Vec<u8>)>, Pat
              inline int u() { return m() + s(); }\n";
     fs::write(src.join("h.h"), h).unwrap();
     fs::write(src.join("a.cpp"), a).unwrap();
-    let cdb = write_cdb(&src, &find_clangxx(), &["a.cpp"]);
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
     let tree: Vec<(PathBuf, Vec<u8>)> = ["h.h", "a.cpp", "compile_commands.json"]
         .iter()
         .map(|f| (src.join(f), fs::read(src.join(f)).unwrap()))
@@ -1109,7 +1109,7 @@ fn migrate_run_writes_stay_explanation() {
              int u() { legacy::C c; return c.f() + legacy::only() + legacy::m() + legacy::s(); }\n";
     fs::write(src.join("h.h"), h).unwrap();
     fs::write(src.join("a.cpp"), a).unwrap();
-    let cdb = write_cdb(&src, &find_clangxx(), &["a.cpp"]);
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
     let policy = root.join("policy.txt");
     fs::write(&policy, "stay legacy::s()\n").unwrap();
     let mut args: Vec<OsString> = os(&["migrate", "run", "--db"]);
@@ -1217,8 +1217,8 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
     let u = src.join("u.cpp");
     fs::write(&u, "#include \"h.h\"\nint f() { legacy::V<int> v; return v.get() + v.k(); }\n")
         .unwrap();
-    let clangxx = find_clangxx();
-    let cdb = write_cdb(&src, &clangxx, &["u.cpp"]);
+    let clangxx = oracle::oracle();
+    let cdb = write_cdb(&src, clangxx.as_command_word(), &["u.cpp"]);
     let migrate_store = root.join("migrate-store");
     let verify_store = root.join("verify-store");
     let summary_path = root.join("summary.json");
@@ -1248,8 +1248,9 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
     let ov_id = Digest::from_hex(ov_hex).unwrap();
     assert_eq!(get_field(unit(&summary, "/u.cpp"), "edited"), Some(&Value::Bool(true)));
 
-    let clang = Command::new(&clangxx)
-        .args(["-std=c++20", "-fsyntax-only", "-fno-crash-diagnostics"])
+    let clang = clangxx
+        .compile()
+        .args(["-std=c++20", "-fsyntax-only"])
         .arg(format!("-I{}", src.display()))
         .arg("-ivfsoverlay")
         .arg(&vfs_path)
