@@ -562,6 +562,8 @@ pub struct HostInfo {
     /// probe's flags (`None`: the probe printed no single such line). Each
     /// must be the directory of `realpath(kiln.clangxx)` (WP-283).
     pub oracle_installed_dirs: Vec<(Vec<String>, Option<PathBuf>)>,
+    /// Configuration files reported by the probes that read any, by flags.
+    pub oracle_config_files: Vec<(Vec<String>, Vec<PathBuf>)>,
     pub kiln_pin: Option<String>,
     /// Exact `slip` executable path built via [`crate::transform::BUILD_SLIP_ARGS`]
     /// and directly spawned for `slip toolchain --json` (WP-257 MF-1 / N-e).
@@ -656,6 +658,7 @@ fn probe_host_inner(root: &Path, cargo: Option<&OsStr>, env: &StepEnv) -> HostIn
                 gcc: oracle.gcc,
                 probe_error: oracle.probe_error,
                 installed_dirs: oracle.installed_dirs,
+                config_files: oracle.config_files,
             },
             None,
             probe_kiln_pin(root, env.lookup_env("SLIP_KILN_PIN").as_deref(), env),
@@ -672,6 +675,7 @@ fn probe_host_inner(root: &Path, cargo: Option<&OsStr>, env: &StepEnv) -> HostIn
         oracle_gcc: oracle.gcc,
         oracle_probe_error: oracle.probe_error,
         oracle_installed_dirs: oracle.installed_dirs,
+        oracle_config_files: oracle.config_files,
         kiln_pin,
         slip_exe,
         kiln_toolchain,
@@ -1676,6 +1680,50 @@ pub fn parse_clang_installed_dir(stderr: &str) -> Option<PathBuf> {
     found
 }
 
+/// Configuration files clang says it read, in the order reported.
+pub fn parse_clang_config_files(stderr: &str) -> Vec<PathBuf> {
+    stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("Configuration file: "))
+        .map(PathBuf::from)
+        .collect()
+}
+
+pub(crate) fn verify_no_clang_config_files(
+    files: &[PathBuf],
+    oracle_desc: &str,
+    flags: &str,
+    context: &str,
+) -> Result<(), String> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let paths = files.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(", ");
+    Err(format!(
+        "{context}: clang oracle ({oracle_desc}) run with {flags} reported `Configuration file:` for {paths}"
+    ))
+}
+
+#[cfg(test)]
+mod config_file_tests {
+    use super::*;
+
+    #[test]
+    fn wp283_config_file_line_shapes() {
+        assert!(parse_clang_config_files("clang version 19\nInstalledDir: /a\n").is_empty());
+        assert_eq!(
+            parse_clang_config_files("Configuration file: /a.cfg\n"),
+            [PathBuf::from("/a.cfg")]
+        );
+        assert_eq!(
+            parse_clang_config_files(
+                "Configuration file: /a b.cfg\r\n Configuration file: /lookalike.cfg\nConfiguration file: /b.cfg\n",
+            ),
+            [PathBuf::from("/a b.cfg"), PathBuf::from("/b.cfg")]
+        );
+    }
+}
+
 /// The `InstalledDir:` every clang oracle must report: the directory of
 /// `realpath(kiln_clangxx)` (WP-283).
 pub fn kiln_installed_dir(kiln_clangxx: &Path, context: &str) -> Result<PathBuf, String> {
@@ -1786,6 +1834,10 @@ fn installed_dir_failures(info: &HostInfo, kiln_clangxx: &Path, context: &str) -
             let flags = format!("the probe flags {flags:?}");
             verify_installed_dir(dir.as_deref(), &expected, &oracle_desc, &flags, context).err()
         })
+        .chain(info.oracle_config_files.iter().filter_map(|(flags, files)| {
+            let flags = format!("the probe flags {flags:?}");
+            verify_no_clang_config_files(files, &oracle_desc, &flags, context).err()
+        }))
         .collect()
 }
 
@@ -1796,6 +1848,7 @@ struct OracleToolchain {
     gcc: Option<PathBuf>,
     probe_error: Option<String>,
     installed_dirs: Vec<(Vec<String>, Option<PathBuf>)>,
+    config_files: Vec<(Vec<String>, Vec<PathBuf>)>,
 }
 
 static PREFLIGHT_ORACLE_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -1885,6 +1938,10 @@ fn probe_clang_oracle_toolchain(
             oracle.gcc = parse_clang_selected_gcc(&stderr);
         }
         oracle.installed_dirs.push((flags.clone(), parse_clang_installed_dir(&stderr)));
+        let config_files = parse_clang_config_files(&stderr);
+        if !config_files.is_empty() {
+            oracle.config_files.push((flags.clone(), config_files));
+        }
         let Some((quote, angled)) = parse_clang_v_search_lists(&stderr) else {
             oracle.probe_error = Some(format!(
                 "{} search lists could not be probed or parsed ({})",
@@ -3353,6 +3410,7 @@ pub fn probe_oracle(driver: &Path, tc: &KilnToolchain, work_base: &Path) -> Host
         oracle_gcc: oracle.gcc,
         oracle_probe_error: oracle.probe_error,
         oracle_installed_dirs: oracle.installed_dirs,
+        oracle_config_files: oracle.config_files,
         kiln_toolchain: KilnToolchainProbe::Ok(Box::new(tc.clone())),
         ..HostInfo::default()
     }

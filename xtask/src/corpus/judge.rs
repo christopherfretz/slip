@@ -17,7 +17,8 @@
 //!   report as `InstalledDir:` the directory of `realpath(kiln.clangxx)`
 //!   ([`Identified::check_run`]), so a `-no-canonical-prefixes` in the unit's
 //!   flags cannot make an identified driver read another installation (FU-1).
-//!   The report comes from the very process whose verdict is used.
+//!   A `Configuration file:` line also refuses that run. Both checks use the
+//!   report of the very process whose verdict is used.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -91,16 +92,23 @@ pub fn identify(
 
 impl Identified {
     /// Requires a verdict run of `driver` (with [`VERBOSE`]) on `unit` to
-    /// have reported the identified `InstalledDir:` on `stderr`, whatever
-    /// its exit status: a run that reports another installation, or none,
-    /// gives no verdict.
+    /// report the identified `InstalledDir:` and no `Configuration file:`
+    /// on `stderr`, whatever its exit status.
     pub fn check_run(&self, driver: &Path, stderr: &str, unit: &str) -> Result<(), String> {
+        let desc = driver.display().to_string();
+        let flags = format!("the arguments of {unit}");
         let reported = crate::ci::parse_clang_installed_dir(stderr);
         crate::ci::verify_installed_dir(
             reported.as_deref(),
             &self.installed_dir,
-            &driver.display().to_string(),
-            &format!("the arguments of {unit}"),
+            &desc,
+            &flags,
+            &self.context,
+        )?;
+        crate::ci::verify_no_clang_config_files(
+            &crate::ci::parse_clang_config_files(stderr),
+            &desc,
+            &flags,
             &self.context,
         )
     }
@@ -110,10 +118,11 @@ impl Identified {
 /// after its version banner (target, `InstalledDir:`, GCC and multilib
 /// selection, the cc1 command line, the search lists).
 fn verbose_report_line(line: &str) -> bool {
-    const PREFIXES: [&str; 14] = [
+    const PREFIXES: [&str; 15] = [
         "Target: ",
         "Thread model: ",
         "InstalledDir: ",
+        "Configuration file: ",
         "Found candidate GCC installation: ",
         "Selected GCC installation: ",
         "Candidate multilib: ",

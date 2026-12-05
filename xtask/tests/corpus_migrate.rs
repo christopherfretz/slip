@@ -3051,6 +3051,37 @@ fn wp283_migrate_refuses_a_verdict_run_reporting_another_installation() {
     }
 }
 
+/// WP-283 T6: the same run whose status would count as a verdict must
+/// report no config file, even when its compiler reports exit 1.
+#[test]
+fn wp283_migrate_refuses_a_run_reporting_a_configuration_file() {
+    for (tag, code, config) in
+        [("exit-zero", 0, true), ("exit-one", 1, true), ("control", 0, false)]
+    {
+        let fx = MigrateFixture::one_edit();
+        let bin = fx.repo.join(format!("judge-config-{tag}"));
+        fs::create_dir_all(&bin).unwrap();
+        let judge = bin.join(&fx.clangxx_name);
+        let report =
+            if config { "printf 'Configuration file: /x/clang++.cfg\n' >&2\n" } else { "" };
+        let verdict = format!("printf 'InstalledDir: %s\n' \"$here\" >&2\n{report}exit {code}\n");
+        common::write_executable(&judge, probe_passing_judge(&verdict)).unwrap();
+        let env = compiler_env(&fx, &bin, &judge);
+        let (result, out) = run_with_slip(&fx, &env, &fx.slip);
+        if config {
+            assert!(
+                matches!(&result, Err(Failure::Error(message))
+                    if message.contains(&format!("corpus migrate: clang oracle ({})", judge.display()))
+                        && message.contains("ok_tu.cpp")
+                        && message.contains("reported `Configuration file:` for /x/clang++.cfg")),
+                "{tag}: {result:?}\n{out}"
+            );
+        } else {
+            assert!(result.is_ok(), "{tag}: {result:?}\n{out}");
+        }
+    }
+}
+
 /// Fix round 1, WA-1 (the bug class: a verdict computed by a compiler
 /// identified less strictly than the gate does): the judge's identity is the
 /// gate's (`ci::oracle_identity_failures`), not the realpath alone. The real

@@ -141,6 +141,7 @@ vfs=
 file=
 syntax=
 no_crash=
+no_default_config=
 verbose=
 libcxx=
 nobuiltin=
@@ -149,14 +150,25 @@ while [ $# -gt 0 ]; do
     -ivfsoverlay) vfs=$2; shift ;;
     -fsyntax-only) syntax=1 ;;
     -fno-crash-diagnostics) no_crash=1 ;;
+    --no-default-config) no_default_config=1 ;;
     -v) verbose=1 ;;
     -stdlib=libc++) libcxx=1 ;;
     -nobuiltininc) nobuiltin=1 ;;
-    *.cpp) file=$(basename "$1") ;;
+    *.c|*.cpp) file=$(basename "$1") ;;
   esac
   shift
 done
 [ -n "$syntax" ] || exit 8
+case "$file" in
+  build-probe.c|build-probe.cpp)
+    [ -n "$verbose" ] && [ -z "$no_default_config" ] && [ "$CLANG_NO_DEFAULT_CONFIG" = 1 ] || exit 11
+    printf 'InstalledDir: %s\n' "$(dirname "$(readlink -f "$0")")" >&2
+    printf '%s\n' "$file" >> "$D/build-probe.log"
+    if grep -qx "$file" "$D/build.config" 2>/dev/null; then
+      printf 'Configuration file: /x/clang++.cfg\n' >&2
+    fi
+    exit 0 ;;
+esac
 [ -n "$no_crash" ] || exit 9
 if [ -n "$verbose" ]; then
   echo "clang version 19.1.7 (stand-in)" >&2
@@ -169,6 +181,9 @@ if [ -n "$verbose" ]; then
     inst=$(cat "$D/installed.wrong")
   fi
   printf 'InstalledDir: %s\n' "$inst" >&2
+  if grep -qx "$file" "$D/config.units" 2>/dev/null; then
+    printf 'Configuration file: /x/clang++.cfg\n' >&2
+  fi
 fi
 if [ "$file" = empty.cpp ]; then
   # An identity probe (in its own scratch TMPDIR).
@@ -2980,6 +2995,35 @@ fn wp283_build_runs_cmake_and_make_in_an_allowlisted_environment() {
     }
 }
 
+/// WP-283 T5: a build's own probe must report its installation with no config,
+/// even when both drivers passed the direct oracle probes.
+#[test]
+fn wp283_build_probe_refuses_a_configuration_file() {
+    if !tools_present() {
+        return;
+    }
+    for (tag, config) in [("cxx-config", "build-probe.cpp\n"), ("control", "")] {
+        let w = World::new(&format!("wp283-build-probe-{tag}"));
+        w.records(&Run1::of(State::Verified));
+        std::fs::write(w.f.path("fake/build.config"), config).unwrap();
+        let (result, out) = w.run(&["--build"]);
+        let probes = std::fs::read_to_string(w.f.path("fake/build-probe.log")).unwrap();
+        assert_eq!(probes, "build-probe.c\nbuild-probe.cpp\n", "{tag}: {out}");
+        if config.is_empty() {
+            assert!(matches!(result, Ok(true)), "{tag}: {result:?}\n{out}");
+            assert!(w.log().contains("cmake "), "{tag}: {out}");
+        } else {
+            assert!(matches!(result, Ok(false)), "{tag}: {result:?}\n{out}");
+            assert!(out.contains("check build: FAIL (build: clang oracle ("), "{tag}: {out}");
+            assert!(
+                out.contains("reported `Configuration file:` for /x/clang++.cfg"),
+                "{tag}: {out}"
+            );
+            assert!(!w.log().contains("cmake "), "{tag}: configured before refusal\n{out}");
+        }
+    }
+}
+
 /// Fix round 1, SF-2 (the review's R-REN-IGN and R-STATUS): each verdict run
 /// of `--accept` is refused unless that very run reports the identified
 /// `InstalledDir:`. A stand-in that passes identity but reports another
@@ -3006,5 +3050,34 @@ fn wp283_accept_refuses_a_verdict_run_reporting_another_installation() {
         let b = w.src.join("b.cpp").display().to_string();
         assert!(out.contains("check accept: FAIL (accept: clang oracle ("), "{tag}: {out}");
         assert!(out.contains(&format!("run with the arguments of {b} {needle}")), "{tag}: {out}");
+    }
+}
+
+/// WP-283 T6: both accepted and rejected clang statuses carry an identity
+/// report. A reported config invalidates either verdict.
+#[test]
+fn wp283_accept_refuses_a_run_reporting_a_configuration_file() {
+    for (tag, config_units, rejected_units) in
+        [("exit-zero", "b.cpp\n", ""), ("exit-one", "b.cpp\n", "b.cpp\n"), ("control", "", "")]
+    {
+        let w = World::new(&format!("wp283-accept-config-{tag}"));
+        w.records(&Run1::of(State::Verified));
+        std::fs::write(w.f.path("fake/config.units"), config_units).unwrap();
+        std::fs::write(w.f.path("fake/reject"), rejected_units).unwrap();
+        let (result, out) = w.run(&["--accept", "-j", "1"]);
+        if config_units.is_empty() {
+            assert!(matches!(result, Ok(true)), "{tag}: {result:?}\n{out}");
+            assert!(out.contains("check accept: ok (3 commands"), "{tag}: {out}");
+        } else {
+            let b = w.src.join("b.cpp");
+            assert!(matches!(result, Ok(false)), "{tag}: {result:?}\n{out}");
+            assert!(
+                out.contains(&format!(
+                    "run with the arguments of {} reported `Configuration file:` for /x/clang++.cfg",
+                    b.display()
+                )),
+                "{tag}: {out}"
+            );
+        }
     }
 }

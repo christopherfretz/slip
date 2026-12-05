@@ -3407,6 +3407,44 @@ fn wp283_each_step_repeats_the_major_checks() {
     }
 }
 
+/// WP-283 S3: the gate refuses a config reported by a non-default probe,
+/// even when all four runs report the correct installation and search lists.
+#[test]
+fn wp283_gate_refuses_a_probe_reporting_a_configuration_file() {
+    let host = FakeHost::complete("wp283-gate-probe-config");
+    let env = host.step_env();
+    let probe = || ci::probe_host_with_cargo(host.f.root(), host.fake_cargo.as_os_str(), &env);
+    let control = probe();
+    assert!(ci::oracle_identity_failures("test", &control).is_empty(), "{control:?}");
+
+    let original = std::fs::read_to_string(&host.clangxx_path).unwrap();
+    let gcc_line = "printf 'Selected GCC installation:";
+    assert_eq!(original.matches(gcc_line).count(), 1);
+    std::fs::write(
+        &host.clangxx_path,
+        original.replacen(
+            gcc_line,
+            "if [ \"$is_libcxx\" = 1 ] && [ \"$no_builtin\" = 1 ]; then\n             printf 'Configuration file: /x/clang++ probe.cfg\n' >&2\nfi\n             printf 'Selected GCC installation:",
+            1,
+        ),
+    )
+    .unwrap();
+    let with_config = probe();
+    for failures in [
+        ci::check_preflight(&with_config, &env),
+        ci::oracle_identity_failures("test", &with_config),
+    ] {
+        assert!(
+            failures.iter().any(|error| {
+                error.contains("-stdlib=libc++")
+                    && error.contains("-nobuiltininc")
+                    && error.contains("reported `Configuration file:` for /x/clang++ probe.cfg")
+            }),
+            "{failures:?}"
+        );
+    }
+}
+
 /// `InstalledDir:` is read as clang prints it: exactly one non-empty line.
 #[test]
 fn wp283_installed_dir_line_shapes() {
