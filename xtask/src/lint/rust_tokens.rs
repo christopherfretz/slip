@@ -18,6 +18,18 @@ pub struct Token<'a> {
 
 /// The tokens of `src`, in order.
 pub fn tokens(src: &str) -> Vec<Token<'_>> {
+    lex(src, false)
+}
+
+/// [`tokens`], with each string literal (`"…"`, `b"…"`, `c"…"`, raw) kept as
+/// one token: its whole text, prefix and quotes included, on the line it
+/// starts on. Character literals are still left out.
+pub fn tokens_with_strings(src: &str) -> Vec<Token<'_>> {
+    lex(src, true)
+}
+
+/// The tokens of `src`; string literals kept when `strings`.
+fn lex(src: &str, strings: bool) -> Vec<Token<'_>> {
     let b = src.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -55,7 +67,13 @@ pub fn tokens(src: &str) -> Vec<Token<'_>> {
                     }
                 }
             }
-            b'"' => i = skip_string(b, i + 1, &mut line),
+            b'"' => {
+                let (start, at) = (i, line);
+                i = skip_string(b, i + 1, &mut line);
+                if strings {
+                    out.push(Token { text: &src[start..i], line: at });
+                }
+            }
             b'\'' => i = skip_quote(b, i, &mut line),
             b':' if b.get(i + 1) == Some(&b':') => {
                 out.push(Token { text: &src[i..i + 2], line });
@@ -70,10 +88,17 @@ pub fn tokens(src: &str) -> Vec<Token<'_>> {
                 // A literal prefix: `b"`, `c"`, `r"`, `r#"`, `br#"`, `b'`.
                 let raw = matches!(word, "r" | "br" | "cr");
                 let next = b.get(i).copied();
+                let at = line;
                 if raw && matches!(next, Some(b'"' | b'#')) && raw_start(b, i) {
                     i = skip_raw(b, i, &mut line);
+                    if strings {
+                        out.push(Token { text: &src[start..i], line: at });
+                    }
                 } else if matches!(word, "b" | "c") && next == Some(b'"') {
                     i = skip_string(b, i + 1, &mut line);
+                    if strings {
+                        out.push(Token { text: &src[start..i], line: at });
+                    }
                 } else if word == "b" && next == Some(b'\'') {
                     i = skip_quote(b, i, &mut line);
                 } else {
@@ -197,6 +222,27 @@ mod tests {
             ]
         );
         assert_eq!(texts("r # x"), ["r", "#", "x"]);
+    }
+
+    #[test]
+    fn keeps_strings_when_asked() {
+        let src = "x(\"a::b\\\" c\", b\"d\", r#\"e\"# 'f') // \"g\"\n\"h\"";
+        let got: Vec<(&str, usize)> =
+            tokens_with_strings(src).iter().map(|t| (t.text, t.line)).collect();
+        assert_eq!(
+            got,
+            [
+                ("x", 1),
+                ("(", 1),
+                ("\"a::b\\\" c\"", 1),
+                (",", 1),
+                ("b\"d\"", 1),
+                (",", 1),
+                ("r#\"e\"#", 1),
+                (")", 1),
+                ("\"h\"", 2)
+            ]
+        );
     }
 
     #[test]

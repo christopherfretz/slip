@@ -185,6 +185,45 @@ struct Config {
     exec_path: Option<PathBuf>,
     exec_argv: bool,
     extra_env: Vec<(String, String)>,
+    /// A stand-in clang under the corpus judges' identity check (WP-283):
+    /// a run with `-v` reports a version 19 banner and `InstalledDir: <this>`
+    /// on stderr, and an identity probe (`empty.cpp`) also the search lists
+    /// of [`STANDIN_ANGLED`] and exits 0.
+    installed_dir: Option<String>,
+}
+
+/// The identity probes' `#include <...>` lists, as `xtask/tests/common`'s
+/// `STANDIN_ANGLED` (the corpus tests' stand-in `slip toolchain --json`
+/// reports those as Kiln's).
+const STANDIN_ANGLED: [&[&str]; 4] = [
+    &["/opt/fake-std", "/opt/fake-res/include", "/opt/fake-sys"],
+    &["/opt/fake-std", "/opt/fake-sys"],
+    &["/opt/fake-llvm/include/c++/v1", "/opt/fake-res/include", "/opt/fake-sys"],
+    &["/opt/fake-llvm/include/c++/v1", "/opt/fake-sys"],
+];
+
+/// As a stand-in clang ([`Config::installed_dir`]): a `-v` run reports the
+/// banner and `InstalledDir:`; true when the run is an identity probe
+/// (`…/empty.cpp`), whose search lists are printed too and which then exits 0.
+fn verbose_report(cfg: &Config, str_args: &[String]) -> bool {
+    let Some(dir) = &cfg.installed_dir else { return false };
+    if !str_args.iter().any(|a| a == "-v") {
+        return false;
+    }
+    eprintln!("clang version 19.1.7 (fake-cargo)");
+    eprintln!("InstalledDir: {dir}");
+    if !str_args.iter().any(|a| a.ends_with("/empty.cpp")) {
+        return false;
+    }
+    let libcxx = str_args.iter().any(|a| a == "-stdlib=libc++");
+    let nobuiltin = str_args.iter().any(|a| a == "-nobuiltininc");
+    eprintln!("#include \"...\" search starts here:");
+    eprintln!("#include <...> search starts here:");
+    for d in STANDIN_ANGLED[usize::from(libcxx) * 2 + usize::from(nobuiltin)] {
+        eprintln!(" {d}");
+    }
+    eprintln!("End of search list.");
+    true
 }
 
 impl Config {
@@ -249,6 +288,7 @@ impl Config {
                 }
                 "exec" => cfg.exec_path = Some(PathBuf::from(v)),
                 "exec_argv" => cfg.exec_argv = v == "1",
+                "installed_dir" => cfg.installed_dir = Some(v.to_owned()),
                 other if other.starts_with("env.") => {
                     cfg.extra_env.push((other["env.".len()..].to_owned(), v.to_owned()));
                 }
@@ -533,6 +573,10 @@ fn main() -> ExitCode {
     if let Err(e) = maybe_dump_envs(&cfg, &str_args) {
         eprintln!("{e}");
         return ExitCode::from(1);
+    }
+
+    if verbose_report(&cfg, &str_args) {
+        return ExitCode::SUCCESS;
     }
 
     if str_args == ["metadata", "--no-deps", "--format-version", "1"]

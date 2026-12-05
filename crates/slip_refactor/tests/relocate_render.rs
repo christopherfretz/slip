@@ -15,6 +15,8 @@
 #![allow(clippy::too_many_lines, reason = "each test lists its variants together")]
 
 pub(crate) mod common;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
 
 use common::verify_cli;
 
@@ -382,21 +384,11 @@ impl Done {
 }
 
 fn compiler() -> PathBuf {
-    if let Some(path) = std::env::var_os("PATH") {
-        for name in ["clang++-19", "clang++"] {
-            for d in std::env::split_paths(&path) {
-                let p = d.join(name);
-                if p.is_file() {
-                    return p;
-                }
-            }
-        }
-    }
-    panic!("clang++-19 (or clang++) is required on PATH (checked by `cargo xtask ci` preflight)");
+    oracle::clangxx()
 }
 
 fn clang(cc: &Path, dir: &Path, main: &str, args: &[&str]) -> (bool, String) {
-    let o = std::process::Command::new(cc)
+    let o = oracle::command(cc)
         .args(["-std=c++20", "-fsyntax-only", "-Wno-everything"])
         .args(args)
         .arg(format!("-I{}", dir.display()))
@@ -3880,7 +3872,7 @@ fn link(tag: &str, done: &Done, mains: &[&str]) {
     let root = done.fx.tree.root();
     for img in ["zz_pre", "zz_post"] {
         let dir = root.join(img);
-        let o = std::process::Command::new(&cc)
+        let o = oracle::link(&cc)
             .args(["-std=c++20", "-Wno-everything"])
             .arg(format!("-I{}", dir.display()))
             .arg(format!("-I{}/dep", dir.display()))
@@ -5488,8 +5480,7 @@ fn link_run(tag: &str, done: &Done, mains: &[&str]) {
     link(tag, done, mains);
     let root = done.fx.tree.root();
     for img in ["zz_pre", "zz_post"] {
-        let st =
-            std::process::Command::new(root.join(img).join("a.out")).status().expect("run a.out");
+        let st = oracle::non_compiler(root.join(img).join("a.out")).status().expect("run a.out");
         assert!(st.success(), "{tag}: the {img} program exits {st}:\n{}", done.summary());
     }
 }
@@ -6536,7 +6527,7 @@ fn render_fr12_keyless_unheld_fails_closed() {
     .expect("create tree");
     for (srcs, exe) in [(&["y.cpp", "m.cpp"][..], "a.out"), (&["m2.cpp"][..], "b.out")] {
         let dir = t.root();
-        let o = std::process::Command::new(&cc)
+        let o = oracle::link(&cc)
             .args(["-std=c++20", "-Wno-everything"])
             .arg(format!("-I{}", dir.display()))
             .args(srcs.iter().map(|m| dir.join(m)))
@@ -6545,7 +6536,7 @@ fn render_fr12_keyless_unheld_fails_closed() {
             .output()
             .expect("run clang++");
         assert!(o.status.success(), "{exe}: {}", String::from_utf8_lossy(&o.stderr));
-        let st = std::process::Command::new(dir.join(exe)).status().expect("run");
+        let st = oracle::non_compiler(dir.join(exe)).status().expect("run");
         assert!(st.success(), "{exe} exits {st}");
     }
 }

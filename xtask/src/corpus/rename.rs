@@ -28,7 +28,7 @@
 
 use crate::census;
 use crate::corpus::rows::{ExpectedExcluded, ExpectedUnparsed};
-use crate::corpus::{self, Corpus, Ctx, Layout, build_tree, rows};
+use crate::corpus::{self, Corpus, Ctx, Layout, build_tree, judge, rows};
 use crate::invariants::{self, Failure, Side};
 use crate::perf::{self, Measured};
 use crate::slip_run::{self, Ran};
@@ -1253,46 +1253,36 @@ struct Unit {
     command: slip_model::Command,
 }
 
-/// Queries `slip toolchain --json` and verifies that every corpus judge
-/// compiler resolves to the exact same real file as Kiln's selected `clang++`
-/// (`realpath(judge) == realpath(kiln.clangxx)`), refusing wrappers, copies,
-/// and other drivers (WP-278 FU-2).
-pub fn verify_judge_identity(
-    slip: &Path,
-    judges: &[&Path],
-    path_env: Option<&OsStr>,
-) -> Result<(), String> {
-    let tc = crate::ci::query_kiln_toolchain(slip, path_env).map_err(|e| format!("accept: {e}"))?;
-    let kiln_clangxx = tc.clangxx.as_deref().ok_or_else(|| {
-        "accept: Kiln selected no LLVM installation (no clang++ driver)".to_owned()
-    })?;
-    for &judge in judges {
-        let desc = judge.display().to_string();
-        crate::ci::verify_clang_identity(judge, kiln_clangxx, &desc, "accept")?;
-    }
-    Ok(())
+/// The unit's own arguments (its command without the compiler).
+fn unit_args(u: &Unit) -> Vec<&OsStr> {
+    u.command.argv.iter().skip(1).map(|a| OsStr::from_bytes(a)).collect()
 }
 
-fn clang_run(u: &Unit, vfs: Option<&Path>, tmp: &Path) -> Result<(Exit, String), String> {
-    let mut args: Vec<&OsStr> =
-        u.command.argv.iter().skip(1).map(|a| OsStr::from_bytes(a)).collect();
+/// One run of `u` on the pre-image, or with `vfs` on the post-image, with
+/// [`judge::VERBOSE`]: the run must report the identified installation
+/// ([`judge::Identified::check_run`]) before its exit counts.
+fn clang_run(
+    u: &Unit,
+    identified: Option<&judge::Identified>,
+    vfs: Option<&Path>,
+    tmp: &Path,
+) -> Result<(Exit, String), String> {
+    let mut args = unit_args(u);
     if let Some(v) = vfs {
         args.push(OsStr::new("-ivfsoverlay"));
         args.push(v.as_os_str());
     }
+    args.push(OsStr::new(judge::VERBOSE));
     let dir = Path::new(OsStr::from_bytes(&u.command.directory));
     let cmd = crate::transform::oracles::clang_command(&u.clang, &args, dir, tmp, None);
     match run_bounded(cmd, CLANG_TIMEOUT) {
         Ok(f) => {
             let err = String::from_utf8_lossy(&f.stderr);
+            if let Some(id) = identified {
+                id.check_run(&u.clang, &err, &u.main)?;
+            }
             let crashed = has_crash_text(&err);
-            let first = err
-                .lines()
-                .find(|l| CRASH_MARKERS.iter().any(|m| l.contains(m)))
-                .or_else(|| err.lines().find(|l| l.contains("error")))
-                .or_else(|| err.lines().next())
-                .unwrap_or("")
-                .to_owned();
+            let first = judge::first_error_line(&err);
             let exit = if crashed {
                 Exit::Crashed(f.status.code())
             } else {
@@ -1373,6 +1363,9 @@ pub struct Env {
     /// `$PATH`, where the tools are looked up (the corpus's compilers,
     /// `cmake`, `make`, `patch`, `df`).
     pub path: Option<OsString>,
+    /// `$MAKEFLAGS`, the jobserver `--build`'s `make` takes its jobs from
+    /// (the one variable of the caller's that reaches the build but `PATH`).
+    pub makeflags: Option<OsString>,
 }
 
 /// `cargo xtask corpus rename …` with the process's environment.
@@ -1381,6 +1374,7 @@ pub fn main(repo: &Path, args: &[String]) -> ExitCode {
         corpus_dir: std::env::var_os("SLIP_CORPUS_DIR"),
         target_dir: std::env::var_os("CARGO_TARGET_DIR"),
         path: std::env::var_os("PATH"),
+        makeflags: std::env::var_os("MAKEFLAGS"),
     };
     let mut stdout = std::io::stdout();
     match run(repo, args, &env, &mut stdout) {
@@ -1534,6 +1528,25 @@ impl Rename<'_> {
                 }
             })
             .collect()
+    }
+
+    /// `cmake` or `make` for `--build`, in the shape of the oracle
+    /// constructor (`spec/harness.md` §6.5 check 5; fix round 1, WA-2): an
+    /// empty environment but `PATH` (where the tools were found), `TMPDIR`
+    /// (`tmp`, created), `MAKEFLAGS` (the jobserver) and
+    /// `PYTHONDONTWRITEBYTECODE=1`, so no `CCC_*`, `CPATH`, `CC` or other
+    /// variable of the caller's changes what the identified drivers compile.
+    fn build_command(&self, program: &Path, tmp: &Path) -> Command {
+        let _ = std::fs::create_dir_all(tmp);
+        let mut cmd = Command::new(program);
+        cmd.env_clear().env("TMPDIR", tmp).env("PYTHONDONTWRITEBYTECODE", "1");
+        if let Some(path) = &self.env.path {
+            cmd.env("PATH", path);
+        }
+        if let Some(flags) = &self.env.makeflags {
+            cmd.env("MAKEFLAGS", flags);
+        }
+        cmd
     }
 
     fn jobs_args(&self) -> Vec<OsString> {
@@ -1866,34 +1879,46 @@ impl Rename<'_> {
         let text = vfs_overlay(&mapped)?;
         std::fs::write(&self.paths.vfs, text)
             .map_err(|e| format!("cannot write {}: {e}", self.paths.vfs.display()))?;
-        let mut compilers = BTreeMap::new();
-        let mut units = Vec::with_capacity(plan.observers.len());
-        for o in &plan.observers {
-            let name = if matches!(o.language, Language::C | Language::ObjC) {
-                &self.c.c_compiler
+        // Only the drivers the commands use are resolved and identified
+        // (`corpus::judge`, the rule `corpus migrate` follows too).
+        let driver_of = |o: &slip_model::Observer| {
+            if matches!(o.language, Language::C | Language::ObjC) {
+                self.c.c_compiler.as_str()
             } else {
-                &self.c.cxx_compiler
-            };
-            let clang = match compilers.entry(name) {
-                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(crate::transform::resolve_clang_path(
-                        &self.tool(name)?,
-                        self.repo,
-                        self.env.path.as_deref(),
-                    ))
-                }
-            };
-            units.push(Unit {
+                self.c.cxx_compiler.as_str()
+            }
+        };
+        let compilers = judge::resolve_drivers(
+            plan.observers.iter().map(driver_of),
+            self.repo,
+            self.env.path.as_deref(),
+        )?;
+        let units: Vec<Unit> = plan
+            .observers
+            .iter()
+            .map(|o| Unit {
                 main: String::from_utf8_lossy(&o.main.path).into_owned(),
-                clang: clang.clone(),
+                clang: compilers[driver_of(o)].clone(),
                 command: o.command.clone(),
-            });
-        }
+            })
+            .collect();
         let judges: Vec<_> = compilers.values().map(PathBuf::as_path).collect();
-        if !judges.is_empty() {
-            verify_judge_identity(&self.slip, &judges, self.env.path.as_deref())?;
-        }
+        let accept_tmp = self.paths.files.join("accept-tmp");
+        let identified = if judges.is_empty() {
+            None
+        } else {
+            let id = judge::identify(
+                &self.slip,
+                &judges,
+                self.env.path.as_deref(),
+                &accept_tmp,
+                "accept",
+            );
+            if id.is_err() {
+                let _ = std::fs::remove_dir_all(&accept_tmp);
+            }
+            Some(id?)
+        };
         let pool = Pool::from_env();
         let jobs = self.opts.jobs.unwrap_or_else(|| pool.jobs()).max(1);
         let pool = pool.with_jobs(jobs);
@@ -1907,10 +1932,10 @@ impl Rename<'_> {
                 self.paths.vfs.display()
             ),
         );
-        let accept_tmp = self.paths.files.join("accept-tmp");
         std::fs::create_dir_all(&accept_tmp)
             .map_err(|e| format!("cannot create {}: {e}", accept_tmp.display()))?;
-        let results = run_units(&units, &self.paths.vfs, &accept_tmp, &pool, jobs, out);
+        let results =
+            run_units(&units, identified.as_ref(), &self.paths.vfs, &accept_tmp, &pool, jobs, out);
         let _ = std::fs::remove_dir_all(&accept_tmp);
         let results = results?;
         say(out, &format!("step accept: done in {}", secs(t)));
@@ -1920,7 +1945,36 @@ impl Rename<'_> {
     /// Check 5 (`build`): the patch applied to a copy of the source directory,
     /// which is configured and generated as the corpus is and built (`all`).
     fn build(&self, out: &mut dyn Write) -> Result<Outcome, String> {
+        let build_tmp = self.paths.files.join("build-tmp");
+        let outcome = self.build_in(&build_tmp, out);
+        let _ = std::fs::remove_dir_all(&build_tmp);
+        outcome
+    }
+
+    /// [`Self::build`] with `build_tmp` as the scratch of the identity
+    /// probes and the build's `TMPDIR`.
+    /// Resolves both `CMake` drivers and identifies them (scratch under
+    /// `build_tmp`), returning `(cc, cxx)`: both compile the build (a C file
+    /// is compiled with the C driver whatever the plan judged), so both are
+    /// identified, in every mode, before anything is configured (fix round 1,
+    /// WA-2).
+    fn build_drivers(&self, build_tmp: &Path) -> Result<(PathBuf, PathBuf), String> {
+        let drivers = judge::resolve_drivers(
+            [self.c.c_compiler.as_str(), self.c.cxx_compiler.as_str()],
+            self.repo,
+            self.env.path.as_deref(),
+        )?;
+        let judges: Vec<&Path> = drivers.values().map(PathBuf::as_path).collect();
+        judge::identify(&self.slip, &judges, self.env.path.as_deref(), build_tmp, "build")?;
+        Ok((
+            drivers[self.c.c_compiler.as_str()].clone(),
+            drivers[self.c.cxx_compiler.as_str()].clone(),
+        ))
+    }
+
+    fn build_in(&self, build_tmp: &Path, out: &mut dyn Write) -> Result<Outcome, String> {
         let p = &self.paths;
+        let (cc, cxx) = self.build_drivers(build_tmp)?;
         let t = Instant::now();
         say(
             out,
@@ -1960,15 +2014,13 @@ impl Rename<'_> {
             }
         }
         ctx.say(&format!("step patch: done in {}", secs(t)));
-        let cc = self.tool(&self.c.c_compiler)?;
-        let cxx = self.tool(&self.c.cxx_compiler)?;
         let args = corpus::cmake_args(self.c, &ctx.layout, &cc, &cxx);
         let make = self.tool("make")?;
         let log = p.build.join("configure.log");
         let t = Instant::now();
         ctx.say(&format!("step configure: started (cmake; log {})", log.display()));
-        let mut cmake = Command::new(self.tool("cmake")?);
-        cmake.args(&args).current_dir(&p.build).env("PYTHONDONTWRITEBYTECODE", "1");
+        let mut cmake = self.build_command(&self.tool("cmake")?, build_tmp);
+        cmake.args(&args).current_dir(&p.build);
         if let Err(e) = corpus::run_logged(&mut cmake, "cmake", &log, &mut ctx) {
             return Ok(Outcome::Fail(format!("configure: {e}")));
         }
@@ -1988,8 +2040,8 @@ impl Rename<'_> {
             makes.push(vec!["-f".to_owned(), makefile.clone(), file.clone()]);
         }
         for m in makes {
-            let mut cmd = Command::new(&make);
-            cmd.args(&m).current_dir(&p.build).env("PYTHONDONTWRITEBYTECODE", "1");
+            let mut cmd = self.build_command(&make, build_tmp);
+            cmd.args(&m).current_dir(&p.build);
             if let Err(e) = corpus::run_logged(&mut cmd, "make", &log, &mut ctx) {
                 return Ok(Outcome::Fail(format!("generate: {e}")));
             }
@@ -2001,8 +2053,8 @@ impl Rename<'_> {
             "step build: started (make all; jobs from MAKEFLAGS; log {})",
             log.display()
         ));
-        let mut cmd = Command::new(&make);
-        cmd.arg("all").current_dir(&p.build).env("PYTHONDONTWRITEBYTECODE", "1");
+        let mut cmd = self.build_command(&make, build_tmp);
+        cmd.arg("all").current_dir(&p.build);
         if let Err(e) = corpus::run_logged(&mut cmd, "make all", &log, &mut ctx) {
             return Ok(Outcome::Fail(format!("build: {e}")));
         }
@@ -2165,6 +2217,7 @@ fn write_file(path: &Path, text: &str) -> Result<(), String> {
 #[allow(clippy::type_complexity, reason = "a pair of (exit, first error line) per unit")]
 fn run_units(
     units: &[Unit],
+    identified: Option<&judge::Identified>,
     vfs: &Path,
     tmp: &Path,
     pool: &Pool,
@@ -2183,8 +2236,8 @@ fn run_units(
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some(u) = units.get(i) else { break };
                     let token = pool.acquire();
-                    let pair = clang_run(u, None, tmp)
-                        .and_then(|pre| Ok((pre, clang_run(u, Some(vfs), tmp)?)));
+                    let pair = clang_run(u, identified, None, tmp)
+                        .and_then(|pre| Ok((pre, clang_run(u, identified, Some(vfs), tmp)?)));
                     drop(token);
                     if tx.send((i, pair)).is_err() {
                         break;

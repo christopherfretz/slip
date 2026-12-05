@@ -5,6 +5,8 @@
 mod cross;
 #[path = "head_coverage/k7-partial/fixtures.rs"]
 mod fixtures;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
 #[path = "../../slip_kiln/tests/common/work_root.rs"]
 #[allow(dead_code, reason = "the proof uses only the ordinary test work root")]
 mod work_root;
@@ -42,12 +44,16 @@ fn run_clang_proofs(root: &Path, names: &[String]) -> Output {
         .expect("write the complete proof inventory");
     let script =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/head_coverage/k7-partial/prove-clang.sh");
+    // The script runs the oracle the gate identified, in the constructor's
+    // shape (`env -i TMPDIR`, `--no-default-config`,
+    // `-fno-crash-diagnostics`; spec/harness.md §6.4).
     Command::new("bash")
         .arg(script)
         .arg(root)
         .arg(names.len().to_string())
+        .arg(oracle::clangxx())
         .output()
-        .expect("run Clang proof script")
+        .expect("run the proof script")
 }
 
 #[test]

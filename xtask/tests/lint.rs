@@ -841,3 +841,138 @@ fn s3_retired_causes() {
         ]
     );
 }
+
+// §3 `oracle-spawn` (WP-283): no test crate spawns a compiler but through
+// `tests/common/oracle.rs`. The sites WP-278's review found (SF-2): a named
+// constant, a literal, a variable named for the compiler; and what the lint
+// does not read: the constructor itself, non-test sources, xtask's tests, a
+// `Command::new` of another program, a compiler named in an argument.
+const SPAWN_MSG: &str = "oracle-spawn: spawns a compiler with `Command::new`, or a process with \
+     it in a file that holds a compiler's path; build the process with `tests/common/oracle.rs` \
+     (`oracle::command`, `oracle::link`, `oracle::subject`, `oracle::non_compiler`), whose clang \
+     the gate identifies (spec/harness.md §2)";
+
+#[test]
+fn s3_oracle_spawn() {
+    let f = Fixture::new("oracle-spawn");
+    let bad = "const CLANG: &str = \"clang++-19\";\n\
+               fn a(cc: &std::path::Path) {\n\
+               \x20   std::process::Command::new(CLANG).arg(\"--version\");\n\
+               \x20   let out = std::process::Command::new(\"clang++-19\").output();\n\
+               \x20   std::process::Command::new(&cc).status();\n\
+               \x20   std::process::Command::new(\"patch\").arg(\"clang++-19\");\n\
+               \x20   std::process::Command::new(SLIP).args([\"--cc\", \"clang++-19\"]);\n\
+               }\n";
+    f.write("crates/slip_cli/tests/g1.rs", bad);
+    f.write("crates/slip_refactor/tests/wp234_holds/cases.rs", bad);
+    f.write("tests/common/helper.rs", "fn h() { std::process::Command::new(\"gcc\"); }\n");
+    // Not read: the constructor, non-test code, xtask's tests.
+    f.write("tests/common/oracle.rs", bad);
+    f.write("crates/slip_cli/src/x.rs", bad);
+    f.write("xtask/tests/x.rs", bad);
+    assert_eq!(
+        lint(&f),
+        [
+            format!("crates/slip_cli/tests/g1.rs:3: {SPAWN_MSG}"),
+            format!("crates/slip_cli/tests/g1.rs:4: {SPAWN_MSG}"),
+            format!("crates/slip_cli/tests/g1.rs:5: {SPAWN_MSG}"),
+            format!("crates/slip_refactor/tests/wp234_holds/cases.rs:3: {SPAWN_MSG}"),
+            format!("crates/slip_refactor/tests/wp234_holds/cases.rs:4: {SPAWN_MSG}"),
+            format!("crates/slip_refactor/tests/wp234_holds/cases.rs:5: {SPAWN_MSG}"),
+            format!("tests/common/helper.rs:1: {SPAWN_MSG}"),
+        ]
+    );
+}
+
+/// The flagged lines of `path` in the lint's output.
+fn flagged(f: &Fixture, path: &str) -> Vec<usize> {
+    lint(f)
+        .iter()
+        .filter_map(|l| l.strip_prefix(&format!("{path}:")))
+        .filter_map(|l| l.split(':').next().and_then(|n| n.parse().ok()))
+        .collect()
+}
+
+/// WP-283 fix round 1, SF-3 (review probe `zz_review283_lint_evasions`):
+/// each line starts `clang++-19` without the constructor (no
+/// `--no-default-config`, the test's environment inherited) and every one
+/// is flagged: through a binding of `oracle::clangxx()`, a binding holding
+/// a compiler literal, `env` and `sh -c` launchers, a `use … Command as`
+/// alias, and `oracle::find`'s result (the review's six, lines 4-11), and,
+/// since the file finds a compiler, a path nothing proves is not one (line
+/// 12). The lint is a tripwire (§3.2).
+#[test]
+fn wp283_oracle_spawn_flags_the_review_evasions() {
+    let f = Fixture::new("wp283-evasions");
+    let src = "\
+use std::process::Command as Cmd;
+fn a(tmp: &std::path::Path) {
+    let bin = oracle::clangxx();
+    std::process::Command::new(&bin).arg(\"-fsyntax-only\");
+    let p = std::path::PathBuf::from(\"/usr/bin/clang++-19\");
+    std::process::Command::new(&p).arg(\"-fsyntax-only\");
+    std::process::Command::new(\"env\").arg(\"clang++-19\").arg(\"-fsyntax-only\");
+    std::process::Command::new(\"sh\").args([\"-c\", \"clang++-19 -fsyntax-only t.cpp\"]);
+    Cmd::new(\"clang++-19\").arg(\"-fsyntax-only\");
+    let found = oracle::find(&[\"clang++-19\"]).unwrap();
+    std::process::Command::new(found).arg(\"-fsyntax-only\");
+    std::process::Command::new(tmp.join(\"driver\")).arg(\"-fsyntax-only\");
+}
+";
+    f.write("crates/slip_cli/tests/zz.rs", src);
+    assert_eq!(flagged(&f, "crates/slip_cli/tests/zz.rs"), [4, 6, 7, 8, 9, 11, 12]);
+    // The neighbouring legitimate shapes pass: the constructors, and in a
+    // file holding a compiler's path only what cannot be one.
+    let ok = "\
+const SLIP: &str = env!(\"CARGO_BIN_EXE_slip\");
+fn b(dir: &std::path::Path) {
+    let cc = oracle::clangxx();
+    oracle::command(&cc).arg(\"-fsyntax-only\");
+    oracle::link(&cc).arg(\"t.cpp\");
+    oracle::subject(&dir.join(\"g++\")).arg(\"--version\");
+    oracle::non_compiler(dir.join(\"a.out\")).status();
+    std::process::Command::new(SLIP).arg(\"x\");
+    std::process::Command::new(\"patch\").arg(\"-p0\");
+    std::process::Command::new(std::env::current_exe().unwrap());
+}
+";
+    f.write("crates/slip_cli/tests/zz.rs", ok);
+    assert_eq!(flagged(&f, "crates/slip_cli/tests/zz.rs"), Vec::<usize>::new());
+}
+
+/// WP-283 fix round 1, SF-1: a test script that runs a compiler itself
+/// (here `clang++-19`, as `prove-clang.sh` did) is flagged; the same script
+/// running the path it is handed through `env -i … --no-default-config`
+/// passes. Scripts outside the test trees are not read.
+#[test]
+fn wp283_oracle_spawn_reads_test_scripts() {
+    let f = Fixture::new("wp283-scripts");
+    let bad = "#!/usr/bin/env bash\n# runs clang++-19\nclang++-19 -std=c++20 -fsyntax-only \"$@\" t.cpp\n";
+    let good = "#!/usr/bin/env bash\noracle() { env -i TMPDIR=\"$t\" \"$3\" --no-default-config \
+                -fno-crash-diagnostics \"$@\"; }\noracle -E -dM -x c++ t.cpp\n\
+                printf 'clang++-19 failed\\n' >&2\n";
+    f.write("crates/slip_digest/tests/k7/prove.sh", bad);
+    f.write(
+        "crates/slip_digest/tests/gen/x.py",
+        "import subprocess\nsubprocess.run([gcc, 'a.c'])\n",
+    );
+    f.write("crates/slip_digest/tests/k7/ok.sh", good);
+    f.write("scripts/x.sh", bad);
+    assert_eq!(flagged(&f, "crates/slip_digest/tests/k7/prove.sh"), [3]);
+    assert_eq!(flagged(&f, "crates/slip_digest/tests/gen/x.py"), [2]);
+    assert_eq!(flagged(&f, "crates/slip_digest/tests/k7/ok.sh"), Vec::<usize>::new());
+    assert_eq!(flagged(&f, "scripts/x.sh"), Vec::<usize>::new());
+}
+
+/// WP-283 fix round 1, Q4(4): `oracle::user_config_premise` (no
+/// `--no-default-config`) is allowed only in g1's `config_dirs_refused`.
+#[test]
+fn wp283_oracle_spawn_holds_the_config_premise_to_its_test() {
+    let f = Fixture::new("wp283-premise");
+    let src = "fn config_dirs_refused() {\n    oracle::user_config_premise(&c);\n}\n\
+               fn other() {\n    oracle::user_config_premise(&c);\n}\n";
+    f.write("crates/slip_cli/tests/g1.rs", src);
+    f.write("crates/slip_cli/tests/g2.rs", src);
+    assert_eq!(flagged(&f, "crates/slip_cli/tests/g1.rs"), [5]);
+    assert_eq!(flagged(&f, "crates/slip_cli/tests/g2.rs"), [2, 5]);
+}

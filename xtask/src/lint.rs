@@ -12,6 +12,7 @@ mod doc_links;
 mod local_paths;
 pub(crate) mod manifest;
 mod metered;
+mod oracle_spawn;
 mod real_path;
 mod retired_causes;
 mod rust_tokens;
@@ -43,6 +44,7 @@ pub const LINTS: &[&str] = &[
     "swallowed-result",
     "metered",
     "retired-causes",
+    "oracle-spawn",
 ];
 
 /// One violation of one lint.
@@ -100,6 +102,7 @@ pub fn check(repo: &Repo) -> Vec<Violation> {
         swallowed_result::check(repo),
         metered::check(repo),
         retired_causes::check(repo),
+        oracle_spawn::check(repo),
     ];
     let mut all = Vec::new();
     for mut group in groups {

@@ -4,6 +4,8 @@
 //! compiler. Decisions: `spec/landed/api/WP-082.md`.
 
 mod common;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
 
 use std::ffi::OsStr;
 use std::io::Write;
@@ -253,12 +255,25 @@ const COMPILERS: &[&str] = &[
 ];
 
 fn on_path(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file())
+    oracle::find(&[name])
+}
+
+/// The process for compiler `path`, a subject of this test (not the
+/// oracle): `oracle::subject` (a cleared environment but `TMPDIR`), and for
+/// a clang `--no-default-config` and `-fno-crash-diagnostics` as the oracle
+/// constructor adds them.
+fn compiler_command(path: &Path, tmp: &Path) -> Command {
+    let clang = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("clang"));
+    let mut cmd = oracle::subject(path);
+    if clang {
+        cmd.arg("--no-default-config").arg("-fno-crash-diagnostics");
+    }
+    cmd.env("TMPDIR", tmp);
+    cmd
 }
 
 /// The distinct suitable compilers on `PATH`, by the file they resolve to.
-fn suitable_compilers(scratch: &Path) -> Vec<(String, String)> {
+fn suitable_compilers(scratch: &Path) -> Vec<(String, PathBuf, String)> {
     let probe = scratch.join("probe.cpp");
     let tmp = scratch.join("tmp");
     std::fs::create_dir_all(&tmp).unwrap();
@@ -267,24 +282,21 @@ fn suitable_compilers(scratch: &Path) -> Vec<(String, String)> {
     let mut found = Vec::new();
     for name in COMPILERS {
         let Some(path) = on_path(name) else { continue };
-        let real = std::fs::canonicalize(&path).unwrap_or(path);
+        let real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
         if seen.contains(&real) {
             continue;
         }
         seen.push(real);
-        let mut cmd = Command::new(name);
-        cmd.args(["-std=c++26", "-fsyntax-only"]).env("TMPDIR", &tmp);
-        if name.starts_with("clang") {
-            cmd.arg("-fno-crash-diagnostics");
-        }
+        let mut cmd = compiler_command(&path, &tmp);
+        cmd.args(["-std=c++26", "-fsyntax-only"]);
         let accepts = cmd.arg(&probe).output().is_ok_and(|o| o.status.success());
-        let version = Command::new(name)
+        let version = compiler_command(&path, &tmp)
             .arg("--version")
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").to_owned())
             .unwrap_or_default();
         if accepts {
-            found.push(((*name).to_owned(), version));
+            found.push(((*name).to_owned(), path, version));
         } else {
             say(&format!("header.rs: {name} ({version}) does not accept -std=c++26; not used"));
         }
@@ -312,17 +324,11 @@ fn s2_1_6_examples_under_another_compiler() {
     let examples = repository_resource().join("examples");
     let tmp = s.0.join("tmp");
     std::fs::create_dir_all(&tmp).unwrap();
-    for (cxx, version) in &compilers {
+    for (cxx, path, version) in &compilers {
         for example in ["swap_arguments.cpp", "rename_function.cpp"] {
             let file = examples.join(example);
-            let mut cmd = Command::new(cxx);
-            cmd.args(["-std=c++26", "-fsyntax-only", "-I"])
-                .arg(&include)
-                .arg(&file)
-                .env("TMPDIR", &tmp);
-            if cxx.starts_with("clang") {
-                cmd.arg("-fno-crash-diagnostics");
-            }
+            let mut cmd = compiler_command(path, &tmp);
+            cmd.args(["-std=c++26", "-fsyntax-only", "-I"]).arg(&include).arg(&file);
             let out = cmd.output().unwrap();
             let stderr = String::from_utf8_lossy(&out.stderr);
             say(&format!(
@@ -354,4 +360,25 @@ fn s11_5_scratch_is_under_work_root() {
         root.display(),
         std::env::temp_dir().display()
     );
+}
+
+/// WP-283 fix round 1, N-2: `oracle::find_on` takes the first file with an
+/// execute bit, as the gate's lookup does: a non-executable file of the same
+/// name earlier on `PATH` is passed over, and a `PATH` holding only that
+/// file finds nothing.
+#[test]
+fn wp283_oracle_find_on_needs_an_execute_bit() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Scratch::new("find-on");
+    let (first, second) = (s.0.join("first"), s.0.join("second"));
+    for (dir, mode) in [(&first, 0o644), (&second, 0o755)] {
+        std::fs::create_dir_all(dir).unwrap();
+        let f = dir.join("clang++-19");
+        std::fs::write(&f, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let path = std::env::join_paths([&first, &second]).unwrap();
+    assert_eq!(oracle::find_on(Some(&path), "clang++-19"), Some(second.join("clang++-19")));
+    let only = std::env::join_paths([&first]).unwrap();
+    assert_eq!(oracle::find_on(Some(&only), "clang++-19"), None);
 }

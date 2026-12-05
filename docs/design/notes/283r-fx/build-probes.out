@@ -1,0 +1,32 @@
+== A. the caller's MAKEFLAGS, verbatim (re-check 1 WA-1), on a project that cannot compile
+A1 MAKEFLAGS unset: make exit 2, executable built: no, rule environment keys: (no rule ran)
+A2 MAKEFLAGS=n: make exit 0, executable built: no, rule environment keys: (no rule ran)
+A3 MAKEFLAGS=i: make exit 0, executable built: no, rule environment keys: MAKEFLAGS MAKELEVEL MFLAGS PATH PWD PYTHONDONTWRITEBYTECODE TMPDIR 
+A4 MAKEFLAGS=k: make exit 2, executable built: no, rule environment keys: MAKEFLAGS MAKELEVEL MFLAGS PATH PWD PYTHONDONTWRITEBYTECODE TMPDIR 
+A5 MAKEFLAGS=--ignore-errors: make exit 0, executable built: no, rule environment keys: MAKEFLAGS MAKELEVEL MFLAGS PATH PWD PYTHONDONTWRITEBYTECODE TMPDIR 
+A6 MAKEFLAGS=t (touch): make exit 0, executable built: yes, rule environment keys: (no rule ran)
+A7 MAKEFLAGS=q: make exit 1, executable built: no, rule environment keys: (no rule ran)
+== B. the same on a project that compiles: injected flags
+B1 MAKEFLAGS unset: make exit 0, executable built: yes, rule environment keys: MAKEFLAGS MAKELEVEL MFLAGS PATH PWD PYTHONDONTWRITEBYTECODE TMPDIR 
+B2 MAKEFLAGS='-- CXX_FLAGS=-DINJECTED': make exit 2, 1 injected-flag error(s)
+== C. a constructed MAKEFLAGS: only the jobserver word, from a fifo this script made
+C1 bad project, jobserver only: make exit 2, executable built: no, rule environment keys: MAKEFLAGS MAKELEVEL MFLAGS PATH PWD PYTHONDONTWRITEBYTECODE TMPDIR 
+C2 good project, jobserver only: make exit 0, executable built: yes, rule environment keys: MAKEFLAGS MAKELEVEL MFLAGS PATH PWD PYTHONDONTWRITEBYTECODE TMPDIR 
+C3 tokens back in the fifo: 1 of 1
+== D. default configuration files beside the driver (re-check 1 SF-2)
+D0 the link elsewhere reports: InstalledDir: <work>/farm;Configuration file: <work>/farm/clang++.cfg;
+D0 with CLANG_NO_DEFAULT_CONFIG=1: InstalledDir: <work>/farm;
+D1 build, the link elsewhere as the driver, flags as cmake gives them: make exit 0, executable built: yes, rule environment keys: MAKEFLAGS MAKELEVEL MFLAGS PATH PWD PYTHONDONTWRITEBYTECODE TMPDIR 
+D2 the same with CLANG_NO_DEFAULT_CONFIG=1 in the constructed environment: make exit 0, executable built: yes, rule environment keys: CLANG_NO_DEFAULT_CONFIG MAKEFLAGS MAKELEVEL MFLAGS PATH PWD PYTHONDONTWRITEBYTECODE TMPDIR 
+== E. the linker the identified driver runs is the first ld on PATH
+E1 undefined symbol, host PATH: clang exit 1
+E2 undefined symbol, a silent ld first on PATH: clang exit 0
+E3 the same with -fuse-ld=lld: clang exit 1
+E4 the linker -fuse-ld=lld runs, no PATH: "/usr/lib/llvm-19/bin/ld.lld"
+== F. other variables of the caller that change the verdict when the environment is inherited
+F1 GNUMAKEFLAGS=n at make, bad project: make exit 0, executable built: no, rule environment keys: (no rule ran)
+F2 MAKEFILES=<a makefile whose first target does nothing>, bad project: make exit 2, executable built: no, rule environment keys: (no rule ran)
+F3 CXXFLAGS=-DINJECTED at configure only: make exit 2, 1 injected-flag error(s)
+F4 CCC_OVERRIDE_OPTIONS=+-DINJECTED at make: make exit 2, 1 injected-flag error(s)
+== G. a fifo path with blanks, rendered into MAKEFLAGS as it is, splits into words
+G1 the fifo is <work>/d -- CXX_FLAGS=-DINJECTED z/js.fifo, good project: make exit 2; make says: make: cannot open jobserver <work>/d: No such file or directory;make: *** No rule to make target 'z/js.fifo'.  Stop.;

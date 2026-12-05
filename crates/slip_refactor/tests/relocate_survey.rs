@@ -14,6 +14,8 @@
 //!   row-level mutants (O1–O6).
 
 mod common;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -43,23 +45,25 @@ fn rule() -> MigrateRule {
 }
 
 fn check_clang_syntax(root: &std::path::Path, main: &str, extra_args: &[&str]) {
+    // `SLIP_CLANGXX` (a path, or a name on `PATH`) overrides when the test
+    // runs outside the gate, which removes it (WP-246).
     let clang = std::env::var("SLIP_CLANGXX").unwrap_or_else(|_| "clang++-19".to_owned());
-    let run = |bin: &str| {
-        std::process::Command::new(bin)
-            .arg("-std=c++20")
-            .arg("-fsyntax-only")
-            .arg(format!("-I{}", root.display()))
-            .args(extra_args)
-            .arg(root.join(main))
-            .output()
+    let bin = if clang.contains('/') {
+        Some(std::path::PathBuf::from(&clang))
+    } else if clang == "clang++-19" {
+        oracle::find(&["clang++-19", "clang++"])
+    } else {
+        oracle::find(&[clang.as_str()])
     };
-    let out = match run(&clang) {
-        Ok(o) => o,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && clang == "clang++-19" => {
-            run("clang++").unwrap_or_else(|e2| panic!("failed to run clang++-19 or clang++: {e2}"))
-        }
-        Err(e) => panic!("failed to run {clang}: {e}"),
-    };
+    let bin = bin.unwrap_or_else(|| panic!("`{clang}` (or `clang++`) is not on PATH"));
+    let out = oracle::command(&bin)
+        .arg("-std=c++20")
+        .arg("-fsyntax-only")
+        .arg(format!("-I{}", root.display()))
+        .args(extra_args)
+        .arg(root.join(main))
+        .output()
+        .unwrap_or_else(|e| panic!("failed to run {}: {e}", bin.display()));
     assert!(
         out.status.success(),
         "{clang} -std=c++20 -fsyntax-only failed on `{main}`:\n{}",

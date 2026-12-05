@@ -909,7 +909,7 @@ impl Env {
 
     fn from_lookup(lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Env {
         Env {
-            cc: compiler_from_path(lookup("PATH")),
+            cc: compiler_from_path(lookup("PATH").as_deref()),
             require_all: lookup("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1"),
         }
     }
@@ -917,20 +917,11 @@ impl Env {
 
 /// `clang++-19`, else `clang++`, on `PATH` (`spec/pitfalls.md` §1, tier T2).
 fn compiler() -> Option<PathBuf> {
-    compiler_from_path(std::env::var_os("PATH"))
+    compiler_from_path(std::env::var_os("PATH").as_deref())
 }
 
-fn compiler_from_path(path: Option<std::ffi::OsString>) -> Option<PathBuf> {
-    let path = path?;
-    for name in ["clang++-19", "clang++"] {
-        for d in std::env::split_paths(&path) {
-            let p = d.join(name);
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-    }
-    None
+fn compiler_from_path(path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    ["clang++-19", "clang++"].iter().find_map(|n| oracle::find_on(path, n))
 }
 
 /// Substrings of clang's standard error that mark a compiler crash even
@@ -973,17 +964,10 @@ fn compile_file(
         return Ok(None);
     };
     std::fs::create_dir_all(tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    let mut cmd = Command::new(cc);
-    cmd.args([
-        &format!("-std={std}"),
-        "-fsyntax-only",
-        "-fno-crash-diagnostics",
-        "-I.",
-        "-Idep",
-        source,
-    ])
-    .env("TMPDIR", tmp)
-    .current_dir(tree);
+    let mut cmd = oracle::command(cc);
+    cmd.args([&format!("-std={std}"), "-fsyntax-only", "-I.", "-Idep", source])
+        .env("TMPDIR", tmp)
+        .current_dir(tree);
     let out = run_bounded(cmd)?;
     if !has_crash_text(&out.stderr) {
         match out.code() {
@@ -2191,6 +2175,9 @@ fn xfail_covers_a_declare_refusal_only_when_it_quotes_it() {
 
 #[path = "../../../tests/common/executable.rs"]
 mod executable;
+
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
 
 fn write_executable_script(dir: &Path, name: &str, body: &str) -> PathBuf {
     let final_path = dir.join(name);

@@ -209,7 +209,7 @@ fn assert_nm_post(tag: &str, done: &Done, mains: &[&str], expected: &[&str]) {
     let cc = compiler();
     let post_dir = done.fx.tree.root().join("zz_post");
     let bin = post_dir.join("nm_check.out");
-    let st = std::process::Command::new(&cc)
+    let st = oracle::link(&cc)
         .args(["-std=c++20", "-O0", "-Wno-everything"])
         .arg(format!("-I{}", post_dir.display()))
         .arg(format!("-I{}/dep", post_dir.display()))
@@ -223,7 +223,17 @@ fn assert_nm_post(tag: &str, done: &Done, mains: &[&str], expected: &[&str]) {
         "{tag}: nm_check compile failed:\n{}",
         String::from_utf8_lossy(&st.stderr)
     );
-    let nm = std::process::Command::new("nm").args(["-C"]).arg(&bin).output().expect("run nm -C");
+    // `llvm-nm` of the oracle's own installation (beside the real file of
+    // the identified `clang++-19`, its `InstalledDir:`), not an `nm` from
+    // `PATH` (WP-283 fix round 1, N-2).
+    let real = std::fs::canonicalize(&cc).expect("the oracle's real file");
+    let llvm_nm = real.with_file_name("llvm-nm");
+    let nm = oracle::non_compiler(&llvm_nm)
+        .env_clear()
+        .arg("-C")
+        .arg(&bin)
+        .output()
+        .expect("run llvm-nm -C");
     assert!(nm.status.success(), "{tag}: nm failed");
     let syms = String::from_utf8_lossy(&nm.stdout);
     for needle in expected {
@@ -1400,7 +1410,7 @@ fn adl_hold_f1() {
     std::fs::write(bad_dir.join("x.h"), bad_x).unwrap();
     std::fs::write(bad_dir.join("m.cpp"), bad_m).unwrap();
     let bin = bad_dir.join("bad.out");
-    let st = std::process::Command::new(&cc)
+    let st = oracle::link(&cc)
         .args(["-std=c++20", "-I"])
         .arg(&bad_dir)
         .arg(bad_dir.join("m.cpp"))
@@ -2297,7 +2307,7 @@ fn adl_hold_f1_var1_extern_c_variable() {
     let cc = compiler();
     let run_exe = |dir: &Path| -> i32 {
         let bin = dir.join("p.out");
-        let o = std::process::Command::new(&cc)
+        let o = oracle::link(&cc)
             .args(["-std=c++20", "-O0", "-Wno-everything"])
             .arg(format!("-I{}", dir.display()))
             .arg(format!("-I{}/dep", dir.display()))
