@@ -87,7 +87,7 @@ for name, body in C.items():
     open(p, "w").write(HEAD + body)
     pre, _ = run(p); post, _ = run(p, "-DB")
     ppre, _ = run(p, "-DPROOF"); ppost, why = run(p, "-DPROOF", "-DB")
-    ok = pre and post and ppre and not ppost
+    ok = pre and post and ppre and not ppost and any("binds Base::" in line for line in why)
     bad += not ok
     lines.append(f"{name:36} pre={pre} post={post} proof_pre={ppre} proof_post_fires={not ppost} -> {'MEANING CHANGED' if ok else 'NOT PROVED'}")
     lines += [f"    {w}" for w in why]
@@ -116,6 +116,7 @@ with open(os.path.join(OUT, "positions.tsv")) as f:
     positions = [line.strip().split("\t") for line in f]
 with open(os.path.join(OUT, "positions-wrappers.txt")) as f:
     wrappers = [line.strip() for line in f]
+assert (len(positions), len(wrappers)) == (9, 4), "incomplete binding position cross"
 checks = {"X": CHK_X, "X::Z": CHK_Z, "k": CHK_K}
 with tempfile.TemporaryDirectory() as scratch:
     for position, (_, member, ty) in enumerate(positions, 1):
@@ -146,3 +147,4 @@ static_assert(P<n::S>::v == 1);
 lines.append(f"{len(C) + len(N) + 1 + len(positions) * len(wrappers)} cases, {bad} not proved")
 open(os.path.join(OUT, "proofs.txt"), "w").write("\n".join(lines) + "\n")
 print("\n".join(lines))
+raise SystemExit(1 if bad else 0)
