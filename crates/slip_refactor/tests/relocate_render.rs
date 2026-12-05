@@ -4982,26 +4982,48 @@ fn render_sfg3_keyword_in_header() {
 /// program with `clang++-19` (gate prerequisite checked by `cargo xtask ci` preflight):
 /// the pre image must link, and so must the post image.
 fn link(tag: &str, done: &Done, mains: &[&str]) {
+    link_exits(tag, done, mains);
+}
+
+/// [`link`], and each program's exit status (`None` when it is killed). Each image is
+/// linked from its objects, built once per process for its content ([`PreImage`]:
+/// WP-249 fix round 4, CI cost; one image of several cases or policies is built
+/// once), and run. Only when that gives no status is the image compiled and linked
+/// from its sources, for clang's diagnostics, and only a failure to link fails.
+fn link_exits(tag: &str, done: &Done, mains: &[&str]) -> [Option<i32>; 2] {
     let cc = compiler();
     let root = done.fx.tree.root();
-    for img in ["zz_pre", "zz_post"] {
+    let observers: Vec<(String, Vec<String>)> =
+        mains.iter().map(|m| ((*m).to_owned(), Vec::new())).collect();
+    ["zz_pre", "zz_post"].map(|img| {
         let dir = root.join(img);
-        let o = std::process::Command::new(&cc)
-            .args(["-std=c++20", "-Wno-everything"])
-            .arg(format!("-I{}", dir.display()))
-            .arg(format!("-I{}/dep", dir.display()))
-            .args(mains.iter().map(|m| dir.join(m)))
-            .arg("-o")
-            .arg(dir.join("a.out"))
-            .output()
-            .expect("run clang++");
-        assert!(
-            o.status.success(),
-            "{tag}: the {img} image does not link:\n{}\n{}",
-            String::from_utf8_lossy(&o.stderr),
-            done.summary()
-        );
-    }
+        let files: Vec<(&str, Vec<u8>)> = done
+            .fx
+            .sources
+            .iter()
+            .map(|(rel, _, _)| (rel.as_str(), std::fs::read(dir.join(rel)).unwrap_or_default()))
+            .collect();
+        let image = PreImage::new(&dir, files.iter().map(|(r, b)| (*r, b.as_slice())), &observers);
+        let exit = image.with(|b, d| b.exit(&cc, d, &observers));
+        if exit.is_none() {
+            let o = std::process::Command::new(&cc)
+                .args(["-std=c++20", "-Wno-everything"])
+                .arg(format!("-I{}", dir.display()))
+                .arg(format!("-I{}/dep", dir.display()))
+                .args(mains.iter().map(|m| dir.join(m)))
+                .arg("-o")
+                .arg(dir.join("a.out"))
+                .output()
+                .expect("run clang++");
+            assert!(
+                o.status.success(),
+                "{tag}: the {img} image does not link:\n{}\n{}",
+                String::from_utf8_lossy(&o.stderr),
+                done.summary()
+            );
+        }
+        exit
+    })
 }
 
 /// The key of the entity displayed as `legacy::name` or `name` (a block-first entity's
@@ -6591,12 +6613,8 @@ fn render_fr10_keyless_unsupported_cause() {
 /// Links the pre and the post image of `mains` (as [`link`]) and runs both programs:
 /// each exits 0.
 fn link_run(tag: &str, done: &Done, mains: &[&str]) {
-    link(tag, done, mains);
-    let root = done.fx.tree.root();
-    for img in ["zz_pre", "zz_post"] {
-        let st =
-            std::process::Command::new(root.join(img).join("a.out")).status().expect("run a.out");
-        assert!(st.success(), "{tag}: the {img} program exits {st}:\n{}", done.summary());
+    for (img, exit) in ["zz_pre", "zz_post"].into_iter().zip(link_exits(tag, done, mains)) {
+        assert_eq!(exit, Some(0), "{tag}: the {img} program's exit:\n{}", done.summary());
     }
 }
 
