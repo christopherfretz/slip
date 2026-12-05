@@ -6635,7 +6635,8 @@ fn link_exits_reads_each_image() {
     let three = text.replace("int main() { return ", "int main() { return 3 + ");
     std::fs::write(&post, three).unwrap();
     assert_eq!(link_exits("lx_each_3", &r, &["m.cpp"]), [Some(0), Some(3)]);
-    let unlinked = format!("{text}int undefined_here();\nint use_it() {{ return undefined_here(); }}\n");
+    let unlinked =
+        format!("{text}int undefined_here();\nint use_it() {{ return undefined_here(); }}\n");
     std::fs::write(&post, unlinked).unwrap();
     let r = std::panic::AssertUnwindSafe(&r);
     let broken = std::panic::catch_unwind(|| link_exits("lx_each_undef", *r, &["m.cpp"]));
@@ -13955,6 +13956,10 @@ fn pair_verify(
 /// it links here is verify's to reject, as it does. A test that fails because the
 /// oracle starts rejecting one of these has closed a named limit: say so in the WP.
 #[test]
+#[allow(
+    clippy::similar_names,
+    reason = "each shape's pre, ok and bad images, and its `n`/`m` twin"
+)]
 fn rq_link_oracle_blind_to_rebinding_verify_rejects() {
     let root = test_root("rq_link_oracle_blind");
     let n_h = "#pragma once\nnamespace acme { int d(); }\n";
