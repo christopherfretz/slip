@@ -1265,6 +1265,7 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         direct_access_external_data: _,
         no_builtin_names: _,
         dump_written_refs,
+        dump_written_ref_census,
         decl_extents,
         clause_extents,
         dump_decl_extents,
@@ -1378,6 +1379,7 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         // Kiln's test host-call handler; the last three are no command-line
         // option (`Args::parse_as` leaves them at their defaults).
         dump_written_refs,
+        dump_written_ref_census,
         decl_extents,
         dump_decl_extents,
         pp_record,
@@ -1826,6 +1828,10 @@ mod tests {
             let err = run(text, "c++20", &[arg], None).expect_err(arg);
             assert!(err.contains(&format!("`{arg}`")), "{arg}: {err}");
         }
+        // Kiln WP-4245's census is an output, including when it also enables the tables.
+        let census = "-fkiln-dump-written-ref-census";
+        let err = run(text, "c++20", &[census], None).expect_err(census);
+        assert!(err.contains("Args::dump_written_ref_census"), "{census}: {err}");
     }
 
     // WP-038: arguments that change only the language, accepted alone and

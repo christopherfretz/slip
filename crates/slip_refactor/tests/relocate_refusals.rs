@@ -14,19 +14,21 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 
 use common::migrate_driver::{CaseResult, run_inline_case, run_inline_case_wraps};
-use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::sites::Sites;
 use slip_kiln::tree::Tree;
+use slip_kiln::{ParseOptions, Unit};
 use slip_model::edits::{PinSite, Place, Reason};
 use slip_model::hash::content_digest;
 use slip_model::migrate::{
     BlockDisposition, BlockRefusal, BlockRefusalKind, FileBasisPart, MigrateRule, Policy,
+    consult_stay_key,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Phase};
 use slip_reduce::Shards;
-use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, Wraps, fold};
+use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
+use slip_refactor::relocate::requalify::Survey;
 use slip_refactor::relocate::{BlobSink, MigratePlan, extract_facts, plan_unit, publish_facts};
 
 fn rule() -> MigrateRule {
@@ -807,9 +809,14 @@ fn plan_observer_full(
     let tree = Tree::new(&common::work_root(), tag, &pairs).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
     let abs_a = format!("{root_str}/a.cpp").into_bytes();
+    let tag_requires_harness = tag == "same-product-plan";
     let ownership = Ownership {
         owned: vec![root_str.as_bytes().to_vec()],
-        readonly: Vec::new(),
+        readonly: if tag_requires_harness {
+            vec![format!("{root_str}/dep").into_bytes()]
+        } else {
+            Vec::new()
+        },
         rebuilt: Vec::new(),
     };
     let parse = |phase_round: u64| {
@@ -856,7 +863,7 @@ fn plan_observer_full(
             .map(|&(k, v)| (format!("{root_str}/{k}").into_bytes(), v.as_bytes().to_vec()))
             .collect(),
     );
-    let mut opts = FoldOptions::new(r.clone(), ownership.clone(), wraps);
+    let mut opts = FoldOptions::new(r.clone(), ownership.clone(), wraps, Derived::Unwired);
     opts.policy = Policy::parse("").unwrap();
     let out = fold(&shards, &store, &files, &mut opts).unwrap();
 
@@ -880,7 +887,16 @@ fn plan_observer_full(
                 let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
                 let sites = Sites::new(unit, &ownership);
                 let fref = |f: FileId| sites.file_ref(f);
-                plan_unit(unit, &r_p, &ownership, req_id, &basis, &parts, &fref, &sp)
+                let product =
+                    plan_unit(unit, &r_p, &ownership, req_id, &basis, &parts, &fref, &sp)?;
+                if tag_requires_harness {
+                    let (harness, survey) =
+                        slip_refactor::relocate::harness::plan_unit_for_harness(
+                            unit, &r_p, &ownership, req_id, &basis, &parts, &sp,
+                        )?;
+                    assert_harness_plan_parity(unit, &sp, &product, &harness, &survey);
+                }
+                Ok(product)
             })
         })
         .unwrap()
@@ -888,6 +904,99 @@ fn plan_observer_full(
         .unwrap()
         .unwrap();
     plan.expect("the observer parsed a unit")
+}
+
+fn assert_harness_plan_parity(
+    unit: &Unit<'_>,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    product: &MigratePlan,
+    harness: &MigratePlan,
+    survey: &Survey,
+) {
+    // The owned macro spells a reference from the read-only holder to a
+    // mover. The survey checks both units for stays.
+    assert!(
+        survey.body_sites.iter().any(|site| !site.pins.is_empty()),
+        "expected the owned macro body to pin a mover: {:?}",
+        survey.body_sites
+    );
+    let ast = unit.ast();
+    let holder = ast
+        .decls
+        .ids()
+        .find(|&d| slip_digest::display_name(ast, d) == "legacy::keep()")
+        .expect("the read-only macro holder");
+    let input =
+        slip_digest::Input { ast, sm: unit.sm(), subject_path, inclusions: unit.inclusions() };
+    let holder_id = slip_digest::query::Keys::new(&input).unit_id(holder).unwrap();
+    assert!(product.consulted.keys.binary_search(&consult_stay_key(&holder_id)).is_err());
+    assert_eq!(harness.edits, product.edits);
+    assert_eq!(harness.pins, product.pins);
+    assert_eq!(harness.consulted, product.consulted);
+    assert_eq!(harness.counters, product.counters);
+    assert!(survey.sites.iter().any(|site| site.proposal == "reroot"));
+}
+
+/// §6.6, MF-1. The harness adds its survey to the same product plan.
+#[test]
+fn migration_harness_uses_the_product_plan() {
+    const CHILD: &str = "SLIP_PLAN_PARITY_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "migration_harness_uses_the_product_plan"])
+            .env(CHILD, "1")
+            .env("SLIP_HARNESS", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stdout}\n{stderr}");
+        assert!(
+            stdout.lines().any(|line| line.starts_with("test result: ok. 1 passed;")),
+            "{stdout}\n{stderr}"
+        );
+        return;
+    }
+    let files = [
+        ("dep/keep.h", "namespace legacy { inline int keep() { return CALLG(); } }"),
+        (
+            "a.cpp",
+            "namespace legacy { namespace a { inline int g() { return 1; } } }\n\
+             #define CALLG() a::g()\n#include \"dep/keep.h\"\n\
+             int use() { return legacy::a::g(); }",
+        ),
+    ];
+    plan_observer("same-product-plan", &files, "a.cpp", |_| {}).unwrap();
+}
+
+/// §6.6, MF-1. The reduced set supplies the pin loop with its refusal and
+/// pins. The subsequent clean set no longer reports those refusals.
+#[test]
+fn migration_harness_counts_the_reduced_sets_refusals_and_pins() {
+    use slip_refactor::relocate::harness::{collect_refusal_pins, count_edit_set_refusals};
+    let files = [
+        ("dep/keep.h", "namespace legacy { int anchor(); }"),
+        (
+            "a.cpp",
+            "#include \"dep/keep.h\"\nnamespace legacy { int anchor(); int mover() { return 1; } }",
+        ),
+    ];
+    let run = |name, policy| {
+        run_inline_case(name, rule(), policy, &files, &[], "verified", &[], None)
+            .unwrap()
+            .edit_set
+            .unwrap()
+    };
+    let first = run("harness-pin-source", "");
+    let pins = collect_refusal_pins(&first);
+    let counts = count_edit_set_refusals(&first);
+    assert!(pins.has_blocking_refusal && !pins.has_pin_none);
+    assert_eq!(pins.pin_keys.len(), 1);
+    assert_eq!(counts.stay_not_honoured, 1);
+    assert_eq!(counts.block_refusals.get("stay_not_honoured"), Some(&1));
+    let pinned = run("harness-pinned-set", "stay legacy::mover()\n");
+    assert!(!collect_refusal_pins(&pinned).has_blocking_refusal);
+    assert!(count_edit_set_refusals(&pinned).block_refusals.is_empty());
 }
 
 #[test]

@@ -163,6 +163,22 @@ pub struct Shard {
     /// `--readonly` (`spec/verify.md` §9.3, §9.4); only for phase `Verify`,
     /// status `Ok`, and non-empty. Informational (does not affect the verdict).
     pub read_only_cuts: Option<crate::ownership::ReadOnlyCuts>,
+    /// Section 65 (ignorable): who made this shard's `facts` (`spec/model.md` §8.13,
+    /// `spec/migrate.md` §10; design 254r2 §1.2): the content digest of the writing
+    /// process's own image and the `Ownership` blob its job carried, written by the
+    /// worker in the same publish as `facts`; only with `facts` (phase `map`). Absent
+    /// when the worker could not read its image: such a shard is never reused.
+    pub made_by: Option<MadeBy>,
+}
+
+/// Section 65 (`made_by`) of a map shard: the producer's half of the round-0 reuse key
+/// (`spec/migrate.md` §10, rule R).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MadeBy {
+    /// The content digest of the image the writing process ran (`/proc/self/exe`).
+    pub tool: Digest,
+    /// The content id of the `Ownership` blob (`Job.files`) the facts were made under.
+    pub files: Digest,
 }
 
 /// The `found` section (`spec/model.md` §8.8): each place where the map

@@ -6,12 +6,18 @@
 
 #![cfg(unix)]
 
+#[path = "common/ci_support.rs"]
+mod ci_support;
 mod common;
 
+use ci_support::{
+    FakeHost, fake_search_json, host_clang_oracle_line, host_slip_toolchain_json,
+    host_target_triple, json_escape, replace_fixture_script, repo_root, write_cargo_script,
+    write_cargo_script_with_config, write_fake_cargo, write_proxy_slip_cli, write_script,
+};
 use common::Fixture;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use xtask::ci::{self, KILN_CRATES, Options};
@@ -42,65 +48,6 @@ const FAKE: &str = "#!/bin/sh\n\
     fi\n\
     exit 0\n";
 
-fn host_clang_oracle_line() -> String {
-    let env = ci::StepEnv::isolated(std::env::var_os("PATH"));
-    ci::probe_host(Path::new("/"), &env)
-        .clang_oracle_line()
-        .expect("clang++-19 must be on PATH (checked by preflight)")
-}
-
-fn host_target_triple() -> String {
-    test_runner::target_triple(&|name| {
-        (matches!(name, "PATH" | "RUSTC" | "HOME" | "CARGO_HOME") || name.starts_with("RUSTUP_"))
-            .then(|| std::env::var_os(name))
-            .flatten()
-    })
-    .expect("host rustc -vV triple")
-}
-
-fn write_script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
-    let full = format!("#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n{body}");
-    f.write(rel, &full);
-    let path = f.path(rel);
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&path);
-    path
-}
-
-/// Creates a symlink at `rel` to the compiled `fake-cargo` fixture binary and
-/// writes its companion `<rel>.cfg`. Unlike a `#!/bin/sh` script, the compiled
-/// binary never injects `PWD` or `SHLVL`, so tests observe the exact process
-/// environment `ci` passed with no `unset PWD` workaround (WP-246 FR3 H1).
-fn write_fake_cargo(f: &Fixture, rel: &str, cfg: &str) -> PathBuf {
-    let path = f.path(rel);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).unwrap();
-    }
-    let _ = std::fs::remove_file(&path);
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fake-cargo"), &path).unwrap();
-    let mut cfg_path = path.as_os_str().to_os_string();
-    cfg_path.push(".cfg");
-    std::fs::write(PathBuf::from(cfg_path), cfg).unwrap();
-    path
-}
-
-/// Writes a shell script at `<rel>.sh` and fronts it with a compiled
-/// `fake-cargo` symlink at `rel` that handles `run --quiet --package xtask --
-/// ci-env` natively (honouring `CARGO_TARGET_*_RUNNER`, with no shell in the
-/// middle) and delegates all other cargo subcommands to `<rel>.sh`.
-fn write_cargo_script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
-    let inner = write_script(f, &format!("{rel}.sh"), body);
-    write_fake_cargo(
-        f,
-        rel,
-        &format!("real_xtask={}\nexec={}\n", env!("CARGO_BIN_EXE_xtask"), inner.display()),
-    )
-}
-
-fn json_escape(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
 struct FakeEnv {
     f: Fixture,
     cargo: PathBuf,
@@ -109,6 +56,7 @@ struct FakeEnv {
     meta: PathBuf,
     test_json: PathBuf,
     kiln_json: PathBuf,
+    toolchain_json: PathBuf,
     target_dir: PathBuf,
     markers: PathBuf,
     cargo_home: PathBuf,
@@ -120,10 +68,8 @@ impl FakeEnv {
     #[allow(clippy::too_many_lines, reason = "builds complete fake workspace fixture")]
     fn new(tag: &str, test_targets: &[(&str, &str)]) -> Self {
         let f = Fixture::new(tag);
-        f.write("bin/cargo", FAKE);
         let cargo = f.path("bin/cargo");
-        std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
-        common::wait_executable(&cargo);
+        common::write_executable(&cargo, FAKE).unwrap();
         let log = f.path("log");
         let xtask_log = f.path("xtask.log");
         let target_dir = f.path("target");
@@ -213,6 +159,14 @@ impl FakeEnv {
         f.write("meta.json", &meta_text);
         f.write("test.jsonl", &(test_lines.join("\n") + "\n"));
         f.write("kiln.jsonl", &(kiln_lines.join("\n") + "\n"));
+        let toolchain_json = target_dir.join("toolchain.json");
+        // Replace the repo's local resource_dir path with a portable path so
+        // `FakeEnv` tests running `lint` (`local-paths`) on a non-git dir pass.
+        let portable_tc = host_slip_toolchain_json().replace(
+            &repo_root().join("kiln/resource").to_string_lossy().into_owned(),
+            "/opt/fake-kiln/resource",
+        );
+        std::fs::write(&toolchain_json, portable_tc).unwrap();
 
         let meta = f.path("meta.json");
         let test_json = f.path("test.jsonl");
@@ -225,6 +179,7 @@ impl FakeEnv {
             meta,
             test_json,
             kiln_json,
+            toolchain_json,
             target_dir,
             markers,
             cargo_home,
@@ -280,6 +235,7 @@ impl FakeEnv {
             "bin/wrap",
             &format!(
                 "real_xtask={}\n\
+                 slip_toolchain_json={}\n\
                  exec={}\n\
                  env.FAKE_CARGO_LOG={}\n\
                  env.FAKE_CARGO_FAIL={fail}\n\
@@ -287,6 +243,7 @@ impl FakeEnv {
                  env.FAKE_CARGO_TEST_JSON={}\n\
                  env.FAKE_CARGO_KILN_JSON={}\n",
                 env!("CARGO_BIN_EXE_xtask"),
+                self.toolchain_json.display(),
                 self.cargo.display(),
                 self.log.display(),
                 self.meta.display(),
@@ -298,7 +255,7 @@ impl FakeEnv {
 
     fn fake_xtask(&self, fail: &str) -> PathBuf {
         let clang_line = host_clang_oracle_line().replace('\'', "'\\''");
-        write_script(
+        replace_fixture_script(
             &self.f,
             "bin/fake-xtask",
             &format!(
@@ -695,7 +652,10 @@ fn s2_transform_step_with_a_test() {
         normalise_gate_lines(&String::from_utf8(out).unwrap()),
         ["==> transform", "transform: ok (Ts)", "ci: ok"]
     );
-    assert_eq!(std::fs::read_to_string(&env.xtask_log).unwrap(), "transform\n");
+    assert_eq!(
+        std::fs::read_to_string(&env.xtask_log).unwrap(),
+        format!("transform --slip {}\n", wrap.display()),
+    );
     assert!(!env.log.exists(), "cargo must not run `xtask transform`");
     let fail_xtask = env.fake_xtask("transform");
     let mut out = Vec::new();
@@ -876,7 +836,7 @@ fn wp206_m13_pair_test_vars_stripped_from_test_binaries() {
         done\n";
     let env = FakeEnv::new("m13-strip", &[("check_env", check_stripped)]);
     // Also overwrite kiln_check binary so kiln step verifies stripping too.
-    let _ = write_script(
+    let _ = replace_fixture_script(
         &env.f,
         "bins/kiln_check",
         &format!(": > \"{}/kiln_check\"\n{check_stripped}", env.markers.display()),
@@ -906,7 +866,7 @@ fn wp206_m13_pair_test_vars_stripped_from_test_binaries() {
 #[test]
 fn wp206_sf5_build_script_env_propagates_and_extra_cargo_vars_absent() {
     let env = FakeEnv::new("sf5-e2e", &[("alpha", "echo ok")]);
-    let _ = write_script(
+    let _ = replace_fixture_script(
         &env.f,
         "bins/kiln_check",
         &format!(
@@ -1026,6 +986,7 @@ fn wp220_not_in_gate_drops_relocate_render_only() {
         args: Vec::new(),
         cwd: None,
         env: Vec::new(),
+        expected_tests: None,
     };
     let mut meta = test_runner::WorkspaceMeta::default();
     for pkg in ["slip_refactor", "slip_cli", "other"] {
@@ -1056,59 +1017,9 @@ fn wp220_not_in_gate_drops_relocate_render_only() {
 // `--require-no-skips`.
 // ---------------------------------------------------------------------------
 
-/// Hermetic fake host (`fake_bin/` + `fake_root/` + `kiln/.git/HEAD`) for
-/// testing `preflight` and the `host:` banner without depending on the real
-/// host's toolchains.
-struct FakeHost {
-    f: Fixture,
-    bin_dir: PathBuf,
-    host_root: PathBuf,
-}
-
-impl FakeHost {
-    fn complete(tag: &str) -> Self {
-        let f = Fixture::new(tag);
-        let bin_dir = f.path("fake_bin");
-        let host_root = f.path("fake_root");
-        std::fs::create_dir_all(&bin_dir).unwrap();
-        std::fs::create_dir_all(&host_root).unwrap();
-
-        let stub = |rel: &str, out: &str| {
-            let _ = write_script(&f, rel, &format!("echo '{out}'\nexit 0\n"));
-        };
-        stub("fake_bin/rustc", "rustc 1.95.0 (fake12345 2026-04-14)");
-        // Distinct outputs, so the `host:` line shows each field comes from
-        // its own probe (WP-240 N-F).
-        stub("fake_bin/clang++-19", "Debian clang version 19.1.7 (fake clang++-19)");
-        stub("fake_bin/clang-19", "Debian clang version 19.1.7 (fake clang-19)");
-        stub("fake_bin/patch", "GNU patch 2.7.6");
-        stub("fake_bin/df", "df (GNU coreutils) 9.4");
-        stub("fake_bin/git", "git version 2.47.0");
-        stub("fake_bin/python3", "Python 3.13.0");
-        stub("fake_bin/cmake", "cmake version 3.31.6");
-        stub("fake_bin/make", "GNU Make 4.4.1");
-
-        f.write("fake_root/usr/lib/llvm-19/include/c++/v1/ranges", "// ranges\n");
-        f.write(
-            "fake_root/usr/lib/llvm-19/include/c++/v1/__config",
-            "#  define _LIBCPP_VERSION 190107\n",
-        );
-        f.write("fake_root/usr/include/c++/14/cstddef", "// cstddef\n");
-        f.write("kiln/.git/HEAD", "7445c40de03c917f23084128f8ce0601d7d8dfc2\n");
-
-        Self { f, bin_dir, host_root }
-    }
-
-    fn step_env(&self) -> ci::StepEnv {
-        let mut env = ci::StepEnv::isolated(Some(self.bin_dir.as_os_str().to_os_string()));
-        env.host_root.clone_from(&self.host_root);
-        env.test_root = Some(self.f.root().to_path_buf());
-        env
-    }
-}
-
-/// WP-240: complete fake host passes `preflight` and prints every required
-/// toolchain version plus the Kiln pin on the first `host:` line.
+/// WP-240 / WP-257: complete fake host passes `preflight` and prints every
+/// required toolchain version, Kiln's resolved toolchain fields, and the Kiln
+/// pin on the first `host:` line.
 #[test]
 fn wp240_host_line_and_complete_preflight_pass() {
     let host = FakeHost::complete("wp240-complete");
@@ -1118,7 +1029,7 @@ fn wp240_host_line_and_complete_preflight_pass() {
     assert!(ci::run(
         &opts,
         host.f.root(),
-        "/nonexistent/cargo".as_ref(),
+        host.fake_cargo.as_os_str(),
         Path::new("/nonexistent/xtask"),
         &step_env,
         &mut out,
@@ -1132,10 +1043,21 @@ fn wp240_host_line_and_complete_preflight_pass() {
          clang++-19.path={}; \
          clang-19=Debian clang version 19.1.7 (fake clang-19); \
          clang-19.path={}; \
-         libc++=19.1.7; libstdc++=14; kiln=7445c40de; host_root={}",
+         kiln=7445c40de; \
+         kiln.clang_compat=22; \
+         kiln.llvm_dir={}; \
+         kiln.llvm_major=19; \
+         kiln.libcxx={}; \
+         kiln.gcc={}; \
+         kiln.resource_dir={}; \
+         kiln.clangxx={}",
         bin_canon.join("clang++-19").display(),
         bin_canon.join("clang-19").display(),
-        host.host_root.display()
+        host.llvm_dir.display(),
+        host.libcxx_dir.display(),
+        host.gcc_dir.display(),
+        host.resource_dir.display(),
+        host.clangxx_path.display(),
     );
     assert_eq!(first, expected, "unexpected host line:\n{text}");
     assert!(text.contains("==> preflight\n"), "{text}");
@@ -1143,56 +1065,83 @@ fn wp240_host_line_and_complete_preflight_pass() {
     assert!(text.contains("skips: none\nci: ok\n"), "{text}");
 }
 
-/// WP-240: removing EACH gate prerequisite one by one makes `preflight` fail
-/// with an actionable message naming that prerequisite and the apt package(s)
-/// to install, stopping the gate before `lint`.
+/// WP-240 / WP-257: removing EACH gate prerequisite one by one makes
+/// `preflight` fail with an actionable message naming that prerequisite and
+/// the apt package(s) to install, stopping the gate before `lint`.
 #[test]
 fn wp240_preflight_fails_for_each_missing_prerequisite() {
-    let cases: &[(&str, &str, &[&str])] = &[
+    enum DropItem {
+        File(&'static str),
+        NoLibcxx,
+        NoGcc,
+    }
+    let cases: &[(&str, DropItem, &[&str])] = &[
         (
             "no-clang",
-            "fake_bin/clang++-19",
+            DropItem::File("fake_bin/clang++-19"),
             &["`clang++-19`", "clang-19", "lld-19", "scripts/provision.sh --full"],
         ),
         (
             "no-clang-c",
-            "fake_bin/clang-19",
+            DropItem::File("fake_bin/clang-19"),
             &["`clang-19`", "clang-19", "lld-19", "scripts/provision.sh --full"],
         ),
         (
             "no-libcxx",
-            "fake_root/usr/lib/llvm-19/include/c++/v1/ranges",
-            &[
-                "libc++ 19 headers",
-                "libc++-19-dev",
-                "libc++abi-19-dev",
-                "scripts/provision.sh --full",
-            ],
+            DropItem::NoLibcxx,
+            &["libc++", "libc++-19-dev", "libc++abi-19-dev", "scripts/provision.sh --full"],
         ),
         (
             "no-libstdcxx",
-            "fake_root/usr/include/c++/14/cstddef",
+            DropItem::NoGcc,
             &["libstdc++", "build-essential", "scripts/provision.sh --full"],
         ),
-        ("no-patch", "fake_bin/patch", &["`patch`", "patch", "scripts/provision.sh --full"]),
-        ("no-df", "fake_bin/df", &["`df`", "coreutils"]),
-        ("no-git", "fake_bin/git", &["`git`", "git"]),
-        ("no-python3", "fake_bin/python3", &["`python3`", "python3"]),
-        ("no-cmake", "fake_bin/cmake", &["`cmake`", "cmake", "scripts/provision.sh --full"]),
+        (
+            "no-patch",
+            DropItem::File("fake_bin/patch"),
+            &["`patch`", "patch", "scripts/provision.sh --full"],
+        ),
+        ("no-df", DropItem::File("fake_bin/df"), &["`df`", "coreutils"]),
+        ("no-git", DropItem::File("fake_bin/git"), &["`git`", "git"]),
+        ("no-python3", DropItem::File("fake_bin/python3"), &["`python3`", "python3"]),
+        (
+            "no-cmake",
+            DropItem::File("fake_bin/cmake"),
+            &["`cmake`", "cmake", "scripts/provision.sh --full"],
+        ),
         (
             "no-make",
-            "fake_bin/make",
+            DropItem::File("fake_bin/make"),
             &["`make`", "make", "build-essential", "scripts/provision.sh --full"],
         ),
     ];
 
-    for &(tag, remove_rel, needles) in cases {
+    for (tag, drop_item, needles) in cases {
         let host = FakeHost::complete(&format!("wp240-{tag}"));
-        std::fs::remove_file(host.f.path(remove_rel)).unwrap();
-        // Add a libc++ v1 dir under /usr/include/c++/v1 so `no-libstdcxx` also
-        // proves a non-numeric `v1` dir never fools the libstdc++ probe.
-        if tag == "no-libstdcxx" {
-            host.f.write("fake_root/usr/include/c++/v1/cstddef", "// libc++ v1\n");
+        match drop_item {
+            DropItem::File(rel) => std::fs::remove_file(host.f.path(rel)).unwrap(),
+            DropItem::NoLibcxx => {
+                host.write_toolchain_json(&format!(
+                    r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":"{}","llvm_major":19,"clangxx":"{}","libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}","search":{}}}"#,
+                    json_escape(&host.llvm_dir.to_string_lossy()),
+                    json_escape(&host.clangxx_path.to_string_lossy()),
+                    json_escape(&host.gcc_dir.to_string_lossy()),
+                    json_escape(&host.libstdcxx_dir.to_string_lossy()),
+                    json_escape(&host.resource_dir.to_string_lossy()),
+                    host.default_search_json(),
+                ));
+            }
+            DropItem::NoGcc => {
+                host.write_toolchain_json(&format!(
+                    r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":"{}","llvm_major":19,"clangxx":"{}","libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"{}","search":{}}}"#,
+                    json_escape(&host.llvm_dir.to_string_lossy()),
+                    json_escape(&host.clangxx_path.to_string_lossy()),
+                    json_escape(&host.libcxx_dir.to_string_lossy()),
+                    json_escape(&host.libcxx_dir.to_string_lossy()),
+                    json_escape(&host.resource_dir.to_string_lossy()),
+                    host.default_search_json(),
+                ));
+            }
         }
         let step_env = host.step_env();
         let opts =
@@ -1201,7 +1150,7 @@ fn wp240_preflight_fails_for_each_missing_prerequisite() {
         let ok = ci::run(
             &opts,
             host.f.root(),
-            "/nonexistent/cargo".as_ref(),
+            host.fake_cargo.as_os_str(),
             Path::new("/nonexistent/xtask"),
             &step_env,
             &mut out,
@@ -1211,7 +1160,7 @@ fn wp240_preflight_fails_for_each_missing_prerequisite() {
         assert!(text.contains("preflight: FAILED\n"), "{tag}:\n{text}");
         assert!(text.contains("ci: FAILED (preflight)\n"), "{tag}:\n{text}");
         assert!(!text.contains("==> lint"), "{tag}: must stop before lint:\n{text}");
-        for needle in needles {
+        for needle in *needles {
             assert!(text.contains(needle), "{tag}: missing `{needle}` in:\n{text}");
         }
     }
@@ -1226,13 +1175,13 @@ fn wp240_preflight_requires_clang_pp_19_on_path() {
     // p1: only `clang-19` on PATH (no `clang++-19`) -> MUST fail preflight.
     let host1 = FakeHost::complete("wp240-sf1-p1");
     std::fs::remove_file(host1.f.path("fake_bin/clang++-19")).unwrap();
-    let _ = write_script(
+    let _ = replace_fixture_script(
         &host1.f,
         "fake_bin/clang-19",
         "echo 'Debian clang version 19.1.7 (c-only)'\nexit 0\n",
     );
     let env1 = host1.step_env();
-    let info1 = ci::probe_host(host1.f.root(), &env1);
+    let info1 = ci::probe_host_with_cargo(host1.f.root(), host1.fake_cargo.as_os_str(), &env1);
     assert_eq!(info1.clang_pp_19, None, "clang-19 alone must not satisfy clang++-19 probe");
     assert_eq!(info1.clang_19.as_deref(), Some("Debian clang version 19.1.7 (c-only)"));
     let line1 = ci::format_host_line(&info1);
@@ -1253,23 +1202,23 @@ fn wp240_preflight_requires_clang_pp_19_on_path() {
         "clang-19 is present on PATH so only clang++-19 should be reported: {failures1:?}"
     );
 
-    // p2: `clang++-19` and `clang-19` only in <host_root>/usr/lib/llvm-19/bin
-    // (NOT on PATH) -> MUST fail preflight for both.
+    // p2: `clang++-19` and `clang-19` only in fake_llvm_19/bin (NOT on PATH)
+    // -> MUST fail preflight for both.
     let host2 = FakeHost::complete("wp240-sf1-p2");
     std::fs::remove_file(host2.f.path("fake_bin/clang++-19")).unwrap();
     std::fs::remove_file(host2.f.path("fake_bin/clang-19")).unwrap();
     let _ = write_script(
         &host2.f,
-        "fake_root/usr/lib/llvm-19/bin/clang++-19",
+        "fake_llvm_19/bin/clang++-19",
         "echo 'Debian clang version 19.1.7 (llvm-bin)'\nexit 0\n",
     );
     let _ = write_script(
         &host2.f,
-        "fake_root/usr/lib/llvm-19/bin/clang-19",
+        "fake_llvm_19/bin/clang-19",
         "echo 'Debian clang version 19.1.7 (llvm-bin)'\nexit 0\n",
     );
     let env2 = host2.step_env();
-    let info2 = ci::probe_host(host2.f.root(), &env2);
+    let info2 = ci::probe_host_with_cargo(host2.f.root(), host2.fake_cargo.as_os_str(), &env2);
     assert_eq!(info2.clang_pp_19, None, "/usr/lib/llvm-19/bin fallback must not pass preflight");
     assert_eq!(info2.clang_19, None, "/usr/lib/llvm-19/bin fallback must not pass preflight");
     let failures2 = ci::check_preflight(&info2, &env2);
@@ -1280,16 +1229,16 @@ fn wp240_preflight_requires_clang_pp_19_on_path() {
     );
 }
 
-/// WP-240 variants: failing clang stubs rejected, highest `libstdc++` version
-/// chosen, worktree `kiln/.git` `gitdir:` + `packed-refs` + `SLIP_KILN_PIN`
-/// override, and all 10 missing prerequisites reported together.
+/// WP-240 / WP-257 variants: failing clang stubs rejected, worktree `kiln/.git`
+/// `gitdir:` + `packed-refs` + `SLIP_KILN_PIN` override, and all missing
+/// prerequisites reported together.
 #[test]
 fn wp240_preflight_and_host_line_variants() {
-    // 1a. Broken clang++-19 (non-zero `--version`) fails preflight.
+    // 1a. Broken clang++-19 (non-zero probe) fails preflight.
     let host3 = FakeHost::complete("wp240-bad-clang");
-    let _ = write_script(&host3.f, "fake_bin/clang++-19", "exit 1\n");
+    let _ = replace_fixture_script(&host3.f, "fake_bin/clang++-19", "exit 1\n");
     let step_env3 = host3.step_env();
-    let info3 = ci::probe_host(host3.f.root(), &step_env3);
+    let info3 = ci::probe_host_with_cargo(host3.f.root(), host3.fake_cargo.as_os_str(), &step_env3);
     assert_eq!(info3.clang_pp_19, None);
     assert!(info3.clang_19.is_some());
     assert!(
@@ -1299,9 +1248,10 @@ fn wp240_preflight_and_host_line_variants() {
 
     // 1b. Broken clang-19 (non-zero `--version`) also fails preflight (N-B).
     let host3b = FakeHost::complete("wp240-bad-clang-c");
-    let _ = write_script(&host3b.f, "fake_bin/clang-19", "exit 1\n");
+    let _ = replace_fixture_script(&host3b.f, "fake_bin/clang-19", "exit 1\n");
     let step_env3b = host3b.step_env();
-    let info3b = ci::probe_host(host3b.f.root(), &step_env3b);
+    let info3b =
+        ci::probe_host_with_cargo(host3b.f.root(), host3b.fake_cargo.as_os_str(), &step_env3b);
     assert!(info3b.clang_pp_19.is_some());
     assert_eq!(info3b.clang_19, None);
     // N-F: the host line agrees with preflight's `clang-19` failure.
@@ -1320,15 +1270,7 @@ fn wp240_preflight_and_host_line_variants() {
         "failing clang-19 stub must fail preflight"
     );
 
-    // 2. Highest libstdc++ version selected (14 > 12), directory without `cstddef` ignored.
-    let host4 = FakeHost::complete("wp240-libstdcxx-multi");
-    host4.f.write("fake_root/usr/include/c++/12/cstddef", "// 12\n");
-    std::fs::create_dir_all(host4.f.path("fake_root/usr/include/c++/99")).unwrap();
-    let step_env4 = host4.step_env();
-    let info4 = ci::probe_host(host4.f.root(), &step_env4);
-    assert_eq!(info4.libstdcxx.as_deref(), Some("14"));
-
-    // 3. Worktree-style `kiln/.git` file pointing at a gitdir with `packed-refs`,
+    // 2. Worktree-style `kiln/.git` file pointing at a gitdir with `packed-refs`,
     //    plus `SLIP_KILN_PIN` env override.
     let host5 = FakeHost::complete("wp240-kiln-gitdir");
     std::fs::remove_dir_all(host5.f.path("kiln/.git")).unwrap();
@@ -1343,24 +1285,27 @@ fn wp240_preflight_and_host_line_variants() {
     step_env5.set_gate_var("SLIP_KILN_PIN", "0123456789abcdef");
     assert_eq!(ci::probe_host(host5.f.root(), &step_env5).kiln_pin.as_deref(), Some("012345678"));
 
-    // 4. Multiple missing prerequisites are ALL reported in one preflight pass.
+    // 3. Multiple missing prerequisites are ALL reported in one preflight pass.
     let host6 = FakeHost::complete("wp240-multi-missing");
     let empty_bin = host6.f.path("empty_bin");
-    let empty_root = host6.f.path("empty_root");
     std::fs::create_dir_all(&empty_bin).unwrap();
-    std::fs::create_dir_all(&empty_root).unwrap();
-    let mut step_env6 = ci::StepEnv::isolated(Some(empty_bin.into_os_string()));
-    step_env6.host_root = empty_root;
-    let info6 = ci::probe_host(host6.f.root(), &step_env6);
+    host6.write_toolchain_json(&format!(
+        r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":null,"llvm_major":null,"clangxx":null,"libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"/res","search":{}}}"#,
+        host6.default_search_json(),
+    ));
+    let step_env6 = ci::StepEnv::isolated(Some(empty_bin.into_os_string()));
+    let info6 = ci::probe_host_with_cargo(host6.f.root(), host6.fake_cargo.as_os_str(), &step_env6);
     let failures = ci::check_preflight(&info6, &step_env6);
-    assert_eq!(failures.len(), 10, "all 10 prerequisites missing: {failures:#?}");
+    assert_eq!(failures.len(), 11, "all 11 prerequisites missing: {failures:#?}");
     let line = ci::format_host_line(&info6);
     assert!(
         line.contains("rustc=missing")
             && line.contains("; clang++-19=missing; clang++-19.path=missing;")
             && line.contains("; clang-19=missing; clang-19.path=missing;")
-            && line.contains("libc++=missing")
-            && line.contains("libstdc++=missing"),
+            && line.contains(
+                "; kiln.llvm_dir=none; kiln.llvm_major=none; kiln.libcxx=none; kiln.gcc=none; \
+                 kiln.resource_dir=/res; kiln.clangxx=none"
+            ),
         "{line}"
     );
 }
@@ -1372,10 +1317,7 @@ fn wp240_quick_does_not_run_preflight() {
     let env = FakeEnv::new("wp240-quick", &[("alpha", "echo alpha-ok")]);
     let wrap = env.wrapped("");
     let xtask = env.fake_xtask("");
-    let empty_root = env.f.path("empty_root");
-    std::fs::create_dir_all(&empty_root).unwrap();
     let mut step_env = env.step_env();
-    step_env.host_root = empty_root;
     // Strip clang/patch/df from PATH while keeping rustc absent too — `--quick`
     // must still skip preflight completely.
     step_env.gate_env = vec![(OsString::from("PATH"), env.f.path("empty_bin").into_os_string())];
@@ -1392,18 +1334,18 @@ fn wp240_quick_does_not_run_preflight() {
     assert!(text.contains("ci: ok\n"), "{text}");
 }
 
-/// WP-240 CLI binary test: `SLIP_CI_HOST_ROOT` overrides the host root in the
-/// compiled `xtask` binary so `--step preflight` fails when libc++ is absent
-/// and passes when present.
+/// WP-240 / WP-257 CLI binary test: `--step preflight` in the compiled `xtask`
+/// binary queries Kiln's toolchain via `CARGO` and passes when Kiln's libc++
+/// matches `clang++-19`, and fails when libc++ is missing.
 #[test]
-fn wp240_cli_preflight_respects_host_root_env() {
+fn wp240_cli_preflight_queries_kiln_toolchain() {
     let host = FakeHost::complete("wp240-cli-preflight");
     let env = FakeEnv::new("wp240-cli-preflight-ci", &[("alpha", "echo ok")]);
 
     let ok_out = env
         .xtask_cmd(&["--step", "preflight"], "")
+        .env("CARGO", &host.fake_cargo)
         .env("PATH", &host.bin_dir)
-        .env(ci::HOST_ROOT_ENV, &host.host_root)
         .output()
         .unwrap();
     let ok_stdout = String::from_utf8(ok_out.stdout).unwrap();
@@ -1411,11 +1353,11 @@ fn wp240_cli_preflight_respects_host_root_env() {
     assert!(ok_stdout.starts_with("host: "), "{ok_stdout}");
     assert!(ok_stdout.contains("preflight: ok ("), "{ok_stdout}");
 
-    std::fs::remove_file(host.f.path("fake_root/usr/lib/llvm-19/include/c++/v1/ranges")).unwrap();
+    std::fs::remove_file(host.libcxx_dir.join("ranges")).unwrap();
     let bad_out = env
         .xtask_cmd(&["--step", "preflight"], "")
+        .env("CARGO", &host.fake_cargo)
         .env("PATH", &host.bin_dir)
-        .env(ci::HOST_ROOT_ENV, &host.host_root)
         .output()
         .unwrap();
     let bad_stdout = String::from_utf8(bad_out.stdout).unwrap();
@@ -1464,7 +1406,7 @@ echo "other_test: skipped: uid can list chmod 0311" >&2
 "#;
     let env = FakeEnv::new("wp240-skips", &[("alpha", alpha_body), ("beta", beta_body)]);
     // Also emit a skip from the `kiln` step binary to test cross-step aggregation.
-    let _ = write_script(
+    let _ = replace_fixture_script(
         &env.f,
         "bins/kiln_check",
         &format!(
@@ -1720,7 +1662,7 @@ fn wp240_test_and_kiln_steps_set_slip_require_all() {
           echo \"MISSING SLIP_REQUIRE_ALL=${SLIP_REQUIRE_ALL-}\" >&2; exit 43; \
         fi\n";
     let env = FakeEnv::new("wp240-req-all", &[("check_req", check_req)]);
-    let _ = write_script(
+    let _ = replace_fixture_script(
         &env.f,
         "bins/kiln_check",
         &format!(": > \"{}/kiln_check\"\n{check_req}", env.markers.display()),
@@ -1772,6 +1714,7 @@ fn wp240_transform_and_clang_lint_skips_feed_summary_and_require_no_skips() {
         steps: vec!["transform", "clang-lint"],
         keep_going: false,
         require_no_skips: Vec::new(),
+        shard: None,
     };
     let mut out = Vec::new();
     let ok = ci::run(&opts, env.f.root(), fake_cargo.as_os_str(), &fake_xtask, &step_env, &mut out);
@@ -1789,6 +1732,7 @@ fn wp240_transform_and_clang_lint_skips_feed_summary_and_require_no_skips() {
         steps: vec!["transform"],
         keep_going: false,
         require_no_skips: vec!["case-insensitive".to_owned()],
+        shard: None,
     };
     let mut out2 = Vec::new();
     let ok2 =
@@ -1876,7 +1820,7 @@ fn wp240_show_output_and_transform_env_contract() {
         echo '---- t stdout ----'\n\
         echo 'skipped: host volume does not fold case'\n";
     let env_show = FakeEnv::new("wp240-show-output", &[("alpha", require_show_output)]);
-    let _ = write_script(
+    let _ = replace_fixture_script(
         &env_show.f,
         "bins/kiln_check",
         &format!(": > \"{}/kiln_check\"\n{require_show_output}", env_show.markers.display()),
@@ -1925,6 +1869,7 @@ fn wp240_show_output_and_transform_env_contract() {
             steps: vec!["transform", "clang-lint"],
             keep_going: false,
             require_no_skips: Vec::new(),
+            shard: None,
         };
         let mut out_xf = Vec::new();
         let ok = ci::run(
@@ -1939,7 +1884,11 @@ fn wp240_show_output_and_transform_env_contract() {
         assert!(ok, "{tag}: {stdout_xf}");
         let xf_logged = std::fs::read_to_string(&xf_log).unwrap_or_default();
         assert_eq!(
-            xf_logged, "transform REQUIRE_ALL=unset\ntransform --clang-lint REQUIRE_ALL=unset\n",
+            xf_logged,
+            format!(
+                "transform --slip {} REQUIRE_ALL=unset\ntransform --clang-lint REQUIRE_ALL=unset\n",
+                xf_cargo.display(),
+            ),
             "{tag}: transform and clang-lint must run without SLIP_REQUIRE_ALL:\n{stdout_xf}"
         );
     }
@@ -1964,7 +1913,7 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
     let cargo_seen = env_strip.f.path("cargo_seen.log");
     let xtask_seen = env_strip.f.path("xtask_seen.log");
     let clang_line = host_clang_oracle_line().replace('\'', "'\\''");
-    let strict_cargo = write_cargo_script(
+    let strict_cargo = write_cargo_script_with_config(
         &env_strip.f,
         "bin/cargo-strict",
         &format!(
@@ -1987,6 +1936,7 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
             kiln = env_strip.kiln_json.display(),
             test = env_strip.test_json.display(),
         ),
+        &format!("slip_toolchain_json={}\n", env_strip.toolchain_json.display()),
     );
     let strict_xtask = write_script(
         &env_strip.f,
@@ -2017,6 +1967,7 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
         steps: vec!["fmt", "clippy", "test", "kiln", "transform", "clang-lint", "release"],
         keep_going: false,
         require_no_skips: Vec::new(),
+        shard: None,
     };
     let mut out_strip = Vec::new();
     let ok = ci::run(
@@ -2039,7 +1990,10 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
         assert!(seen.contains(expected_sub), "missing `{expected_sub}` in:\n{seen}");
     }
     let xseen = std::fs::read_to_string(&xtask_seen).unwrap_or_default();
-    assert_eq!(xseen, "transform\ntransform --clang-lint\n", "unexpected xtask log:\n{xseen}");
+    assert_eq!(
+        xseen,
+        format!("transform --slip {}\ntransform --clang-lint\n", strict_cargo.display()),
+    );
 }
 
 /// Non-empty values a caller exports for each tool override in the WP-246 tests:
@@ -2115,6 +2069,7 @@ fn wp246_slip_clang_never_reaches_transform_and_clang_lint() {
             steps: vec!["transform", "clang-lint"],
             keep_going: false,
             require_no_skips: Vec::new(),
+            shard: None,
         };
         let mut out = Vec::new();
         let ok =
@@ -2125,8 +2080,9 @@ fn wp246_slip_clang_never_reaches_transform_and_clang_lint() {
         assert_eq!(
             std::fs::read_to_string(&log).unwrap_or_default(),
             format!(
-                "transform {WP246_ALL_UNSET}\n\
-                 transform --clang-lint {WP246_ALL_UNSET}\n"
+                "transform --slip {} {WP246_ALL_UNSET}\n\
+                 transform --clang-lint {WP246_ALL_UNSET}\n",
+                fake_cargo.display(),
             ),
             "{caller:?}: transform and clang-lint must run without the tool overrides:\n{stdout}"
         );
@@ -2190,7 +2146,7 @@ fn wp246_tool_overrides_never_reach_any_cargo_command_or_test_binary() {
         [("non-empty", WP246_NON_EMPTY_OVERRIDES), ("empty", WP246_EMPTY_OVERRIDES)]
     {
         let env = FakeEnv::new(&format!("wp246-all-{tag}"), &[("alpha", check_unset)]);
-        let _ = write_script(
+        let _ = replace_fixture_script(
             &env.f,
             "bins/kiln_check",
             &format!(": > \"{}/kiln_check\"\n{check_unset}", env.markers.display()),
@@ -2256,6 +2212,7 @@ fn wp246_tool_overrides_never_reach_any_cargo_command_or_test_binary() {
         // Also check direct-spawned `xtask` (`transform` and `clang-lint`).
         env.f.write("tests/transform/rename/one/test.txt", "spec: edits §9\n");
         let xseen = env.f.path("xseen.log");
+        let transform_cargo = env.wrapped("");
         let fake_xtask = write_script(
             &env.f,
             "bin/xtask-tools",
@@ -2278,13 +2235,24 @@ fn wp246_tool_overrides_never_reach_any_cargo_command_or_test_binary() {
             steps: vec!["transform", "clang-lint"],
             keep_going: false,
             require_no_skips: Vec::new(),
+            shard: None,
         };
         let mut xout = Vec::new();
-        assert!(ci::run(&opts, env.f.root(), cargo.as_os_str(), &fake_xtask, &step_env, &mut xout));
+        assert!(ci::run(
+            &opts,
+            env.f.root(),
+            transform_cargo.as_os_str(),
+            &fake_xtask,
+            &step_env,
+            &mut xout
+        ));
         let xlogged = std::fs::read_to_string(&xseen).unwrap_or_default();
         assert_eq!(
             xlogged,
-            format!("transform {WP246_ALL_UNSET}\ntransform --clang-lint {WP246_ALL_UNSET}\n"),
+            format!(
+                "transform --slip {} {WP246_ALL_UNSET}\ntransform --clang-lint {WP246_ALL_UNSET}\n",
+                transform_cargo.display(),
+            ),
             "{tag}: direct xtask saw a tool override:\n{xlogged}"
         );
     }
@@ -2327,16 +2295,35 @@ fn wp246_only_the_gate_environment_reaches_children() {
     let dumps = env.f.path("env_dumps");
     std::fs::create_dir_all(&dumps).unwrap();
     let fake_bin = env.f.path("fake_bin");
-    let fake_root = env.f.path("fake_root");
-    std::fs::create_dir_all(&fake_bin).unwrap();
-    std::fs::create_dir_all(&fake_root).unwrap();
-    env.f.write("fake_root/usr/lib/llvm-19/include/c++/v1/ranges", "// ranges\n");
-    env.f.write(
-        "fake_root/usr/lib/llvm-19/include/c++/v1/__config",
-        "#define _LIBCPP_VERSION 190107\n",
-    );
-    env.f.write("fake_root/usr/include/c++/14/cstddef", "// cstddef\n");
-    // No `kiln/.git` directory so `probe_kiln_pin` MUST invoke `git` on PATH!
+    let fake_llvm = env.f.path("fake_llvm_19");
+    let fake_libcxx = fake_llvm.join("include/c++/v1");
+    let fake_oracle_builtin = fake_llvm.join("lib/clang/19/include");
+    let fake_gcc = env.f.path("fake_gcc/aarch64-linux-gnu/14");
+    let fake_libstdcxx = env.f.path("fake_include/c++/14");
+    let fake_res = env.f.path("fake_resource");
+    let fake_kiln_builtin = fake_res.join("include");
+    let fake_sys = env.f.path("fake_usr_include");
+    for d in [
+        &fake_bin,
+        &fake_libcxx,
+        &fake_oracle_builtin,
+        &fake_gcc,
+        &fake_libstdcxx,
+        &fake_kiln_builtin,
+        &fake_sys,
+    ] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(fake_libcxx.join("ranges"), "// ranges\n").unwrap();
+    std::fs::write(fake_libstdcxx.join("cstddef"), "// cstddef\n").unwrap();
+    let fake_llvm = fake_llvm.canonicalize().unwrap();
+    let fake_libcxx = fake_libcxx.canonicalize().unwrap();
+    let fake_oracle_builtin = fake_oracle_builtin.canonicalize().unwrap();
+    let fake_gcc = fake_gcc.canonicalize().unwrap();
+    let fake_libstdcxx = fake_libstdcxx.canonicalize().unwrap();
+    let fake_res = fake_res.canonicalize().unwrap();
+    let fake_kiln_builtin = fake_kiln_builtin.canonicalize().unwrap();
+    let fake_sys = fake_sys.canonicalize().unwrap();
 
     // Fake `rustc`, `clang++-19`, `clang-19`, `git`, test binaries, and `cargo`:
     // each is fronted by the compiled `fake-cargo` binary, which dumps its own
@@ -2362,24 +2349,83 @@ fn wp246_only_the_gate_environment_reaches_children() {
     let clangpp_sh = write_script(
         &env.f,
         "fake_bin/clang++-19.sh",
-        "if [ \"$1\" = --version ]; then\n  echo 'Debian clang version 19.1.7 (fake-pp)'\n  exit 0\nfi\n\
-         prev=; mf=; f=\n\
-         for a in \"$@\"; do [ \"$prev\" = -c ] && f=$a; [ \"$prev\" = -MF ] && mf=$a; prev=$a; done\n\
-         if [ -n \"$f\" ] && grep -q '\"not an int\"' \"$f\" 2>/dev/null; then exit 1; fi\n\
-         [ -n \"$mf\" ] && printf 'dep: %s\\n' \"$f\" > \"$mf\"\n\
-         exit 0\n",
+        &format!(
+            "PATH=/usr/bin:/bin\n\
+             is_ver=0; is_v=0; is_libcxx=0; no_builtin=0\n\
+             for a in \"$@\"; do\n\
+               case \"$a\" in\n\
+                 --version) is_ver=1 ;;\n\
+                 -v) is_v=1 ;;\n\
+                 -stdlib=libc++) is_libcxx=1 ;;\n\
+                 -nobuiltininc) no_builtin=1 ;;\n\
+               esac\n\
+             done\n\
+             if [ \"$is_ver\" = 1 ]; then\n\
+               printf 'Debian clang version 19.1.7 (fake-pp)\\n'\n\
+               exit 0\n\
+             fi\n\
+             if [ \"$is_v\" = 1 ]; then\n\
+               printf 'Debian clang version 19.1.7 (fake-pp)\\n' >&2\n\
+               printf 'Selected GCC installation: %s\\n' '{gcc}' >&2\n\
+               printf '#include \"...\" search starts here:\\n' >&2\n\
+               printf '#include <...> search starts here:\\n' >&2\n\
+               if [ \"$is_libcxx\" = 1 ]; then\n\
+                 printf ' %s\\n' '{lc}' >&2\n\
+               else\n\
+                 printf ' %s\\n' '{lstd}' >&2\n\
+               fi\n\
+               if [ \"$no_builtin\" = 0 ]; then\n\
+                 printf ' %s\\n' '{ob}' >&2\n\
+               fi\n\
+               printf ' %s\\n' '{sys}' >&2\n\
+               printf 'End of search list.\\n' >&2\n\
+               exit 0\n\
+             fi\n\
+             prev=; mf=; f=\n\
+             for a in \"$@\"; do [ \"$prev\" = -c ] && f=$a; [ \"$prev\" = -MF ] && mf=$a; prev=$a; done\n\
+             if [ -n \"$f\" ] && grep -q '\"not an int\"' \"$f\" 2>/dev/null; then exit 1; fi\n\
+             [ -n \"$mf\" ] && printf 'dep: %s\\n' \"$f\" > \"$mf\"\n\
+             exit 0\n",
+            gcc = fake_gcc.display(),
+            lc = fake_libcxx.display(),
+            lstd = fake_libstdcxx.display(),
+            ob = fake_oracle_builtin.display(),
+            sys = fake_sys.display(),
+        ),
     );
-    let _ = write_fake_cargo(
+    let fake_clangpp = write_fake_cargo(
         &env.f,
         "fake_bin/clang++-19",
         &format!(
-            "dump_env_by_arg1={d}|--version|probe-clangpp-ver.env\n\
-             dump_env_default={d}|xtask-clangpp-compile.env\n\
+            "dump_env_seq={d}|clangpp\n\
              exec={}\n",
             clangpp_sh.display(),
             d = dumps.display(),
         ),
     );
+    let fake_clangpp_real = fake_clangpp.canonicalize().unwrap();
+    let search_json = fake_search_json(
+        &[fake_libstdcxx.as_path()],
+        &[fake_libcxx.as_path()],
+        &[fake_kiln_builtin.as_path()],
+        &[fake_sys.as_path()],
+    );
+    env.f.write(
+        "fake_toolchain.json",
+        &format!(
+            r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"llvm_dir":"{}","llvm_major":19,"clangxx":"{}","libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}","search":{}}}"#,
+            json_escape(&fake_llvm.to_string_lossy()),
+            json_escape(&fake_clangpp_real.to_string_lossy()),
+            json_escape(&fake_libcxx.to_string_lossy()),
+            json_escape(&fake_libcxx.to_string_lossy()),
+            json_escape(&fake_gcc.to_string_lossy()),
+            json_escape(&fake_libstdcxx.to_string_lossy()),
+            json_escape(&fake_res.to_string_lossy()),
+            search_json,
+        ),
+    );
+    let fake_tc_json = env.f.path("fake_toolchain.json");
+    // No `kiln/.git` directory: `preflight` takes `kiln=` from `slip toolchain --json`.
     let clangc_sh = write_script(
         &env.f,
         "fake_bin/clang-19.sh",
@@ -2456,9 +2502,13 @@ fn wp246_only_the_gate_environment_reaches_children() {
         "bin/cargo-dump-all",
         &format!(
             "real_xtask={}\n\
+             slip_toolchain_json={}\n\
+             dump_env_slip_toolchain={}/probe-slip-toolchain.env\n\
              dump_env_cargo_dir={}\n\
              exec={}\n",
             env!("CARGO_BIN_EXE_xtask"),
+            fake_tc_json.display(),
+            dumps.display(),
             dumps.display(),
             fake_cargo_sh.display(),
         ),
@@ -2502,6 +2552,7 @@ fn wp246_only_the_gate_environment_reaches_children() {
         ("LANG", "fr_FR.UTF-8"),
         ("LC_ALL", "fr_FR.UTF-8"),
         ("SLIP_CORPUS_DIR", "/opt/corpus"),
+        ("SLIP_CI_HOST_ROOT", "/opt/fake-root"),
     ];
 
     // Listed variables with caller values that MUST pass through unchanged.
@@ -2539,7 +2590,6 @@ fn wp246_only_the_gate_environment_reaches_children() {
     .env("CARGO_HOME", &env.cargo_home)
     .env("CARGO_TARGET_DIR", &env.target_dir)
     .env("SLIP_TEST_ROOT", env.f.root())
-    .env(ci::HOST_ROOT_ENV, &fake_root)
     .env_remove("SLIP_BLESS")
     .env_remove("SLIP_CI_JOBS")
     .env_remove("SLIP_CI_EST_RSS_KB")
@@ -2579,9 +2629,8 @@ fn wp246_only_the_gate_environment_reaches_children() {
     let expected_dumps = [
         "probe-rustc-ver.env",
         "probe-rustc-vV.env",
-        "probe-clangpp-ver.env",
         "probe-clangc-ver.env",
-        "probe-git.env",
+        "probe-slip-toolchain.env",
         "cargo-fmt---all.env",
         "cargo-clippy---all-targets.env",
         "cargo-test---no-run.env",
@@ -2593,7 +2642,6 @@ fn wp246_only_the_gate_environment_reaches_children() {
         "cargo-check---workspace.env",
         "bin-alpha.env",
         "bin-kiln.env",
-        "xtask-clangpp-compile.env",
     ];
     for file in expected_dumps {
         let p = dumps.join(file);
@@ -2602,13 +2650,11 @@ fn wp246_only_the_gate_environment_reaches_children() {
         let seen = ci::parse_nul_env(&raw).unwrap_or_else(|e| panic!("{file}: {e}"));
         let is_test_bin = file.starts_with("bin-");
         let is_doc_test = file.contains("---doc");
-        let is_clang_compile = file == "xtask-clangpp-compile.env";
 
         for k in seen.keys() {
             let ks = k.to_string_lossy();
             let gate_set = (is_test_bin && (ks == "SLIP_REQUIRE_ALL" || ks == "OUT_DIR"))
-                || (is_doc_test && ks == "SLIP_REQUIRE_ALL")
-                || (is_clang_compile && ks == "TMPDIR");
+                || (is_doc_test && ks == "SLIP_REQUIRE_ALL");
             assert!(
                 ci::is_gate_env_var(k) || gate_set,
                 "{file}: unlisted variable `{ks}` leaked into child environment! seen={seen:?}"
@@ -2628,6 +2674,47 @@ fn wp246_only_the_gate_environment_reaches_children() {
             );
         }
     }
+
+    // Check every `clang++-19` invocation: preflight's 4 `-v` probes + `clang-lint`
+    // version query, canary and compiles all go through `oracles::clang_command`.
+    let mut clangpp_oracle_runs = 0usize;
+    let mut clangpp_version_runs = 0usize;
+    for idx in 0.. {
+        let ep = dumps.join(format!("clangpp-{idx}.env"));
+        if !ep.is_file() {
+            break;
+        }
+        let ap = dumps.join(format!("clangpp-{idx}.args"));
+        let raw_env = std::fs::read(&ep).unwrap();
+        let seen = ci::parse_nul_env(&raw_env).unwrap();
+        let raw_args = std::fs::read(&ap).unwrap();
+        let argv: Vec<String> = raw_args
+            .split(|&b| b == 0)
+            .filter(|s| !s.is_empty())
+            .map(|s| String::from_utf8_lossy(s).into_owned())
+            .collect();
+        if argv.iter().any(|arg| arg == "--version") {
+            clangpp_version_runs += 1;
+        } else {
+            clangpp_oracle_runs += 1;
+        }
+        assert_eq!(
+            argv.first().map(String::as_str),
+            Some("--no-default-config"),
+            "clangpp-{idx} must start with --no-default-config: {argv:?}"
+        );
+        assert_eq!(
+            seen.len(),
+            1,
+            "clangpp-{idx} via clang_command must see ONLY TMPDIR, got {seen:?} (argv={argv:?})"
+        );
+        assert!(seen.contains_key(std::ffi::OsStr::new("TMPDIR")));
+    }
+    assert!(
+        clangpp_oracle_runs >= 7,
+        "expected >= 4 preflight + 3 canary/compile clangpp runs, got {clangpp_oracle_runs}"
+    );
+    assert!(clangpp_version_runs >= 1, "expected clang-lint --version run");
 }
 
 /// WP-246 FR2 (Design 246r §2.2 & §4, kills M-D1): `transform` and `clang-lint`
@@ -2662,6 +2749,7 @@ fn wp246_transform_steps_do_not_run_through_cargo() {
         steps: vec!["transform", "clang-lint"],
         keep_going: false,
         require_no_skips: Vec::new(),
+        shard: None,
     };
     let mut out = Vec::new();
     let ok = ci::run(&opts, env.f.root(), fake_cargo.as_os_str(), &fake_xtask, &step_env, &mut out);
@@ -2676,8 +2764,9 @@ fn wp246_transform_steps_do_not_run_through_cargo() {
     assert_eq!(
         std::fs::read_to_string(&xlog).unwrap_or_default(),
         format!(
-            "ARGS=transform MANIFEST={} UNLISTED=unset\n\
+            "ARGS=transform --slip {} MANIFEST={} UNLISTED=unset\n\
              ARGS=transform --clang-lint MANIFEST={} UNLISTED=unset\n",
+            fake_cargo.display(),
             expected_manifest.display(),
             expected_manifest.display(),
         )
@@ -2707,7 +2796,8 @@ fn wp246_transform_steps_do_not_run_through_cargo() {
 #[test]
 fn wp246_f0_transform_and_clang_lint_oracle_mismatch_fails_step() {
     let host_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
-    let host_info = ci::probe_host(Path::new("/"), &host_env);
+    let host_scratch = Fixture::empty("ci-oracle-reference");
+    let host_info = ci::probe_host(host_scratch.root(), &host_env);
     let exp_path = host_info.clang_pp_19_path.as_ref().expect("clang++-19 path");
     let exp_ver = host_info.clang_pp_19.as_ref().expect("clang++-19 version");
     let exp_dir = exp_path.parent().expect("clang++-19 parent dir");
@@ -2800,7 +2890,8 @@ fn write_minimal_clang_lint_workspace(f: &Fixture) {
     // Minimal zero-dependency workspace whose `cargo xtask` alias delegates to
     // the already-built real `xtask` binary while preserving `cargo`'s `[env]`
     // injection (exact real-cargo behavior, compiles offline in < 0.2s).
-    f.write("Cargo.toml", "[workspace]\nmembers = [\"xtask\"]\nresolver = \"2\"\n");
+    f.write("Cargo.toml", "[workspace]\nmembers = [\"xtask\", \"slip_cli\"]\nresolver = \"2\"\n");
+    write_proxy_slip_cli(f.root());
     f.write(".cargo/config.toml", "[alias]\nxtask = \"run --quiet --package xtask --\"\n");
     f.write(
         "xtask/Cargo.toml",
@@ -2874,7 +2965,11 @@ fn wp246_f0_cargo_env_force_slip_clang_caught_by_gate() {
         }
         std::fs::write(&p, text).unwrap();
     };
-    repo_write("Cargo.toml", "[workspace]\nmembers = [\"xtask\"]\nresolver = \"2\"\n");
+    repo_write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"xtask\", \"slip_cli\"]\nresolver = \"2\"\n",
+    );
+    write_proxy_slip_cli(&repo);
     repo_write(".cargo/config.toml", "[alias]\nxtask = \"run --quiet --package xtask --\"\n");
     repo_write(
         "xtask/Cargo.toml",
@@ -3086,7 +3181,8 @@ fn wp246_f0_cargo_env_force_slip_clang_caught_by_gate() {
 )]
 fn wp246_g3_host_line_names_the_resolved_clang_paths() {
     let host_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
-    let real_info = ci::probe_host(Path::new("/"), &host_env);
+    let host_scratch = Fixture::empty("ci-oracle-residue");
+    let real_info = ci::probe_host(host_scratch.root(), &host_env);
     let real_clangpp = real_info.clang_pp_19_path.as_ref().expect("real clang++-19");
     let real_clangc = real_info.clang_19_path.as_ref().expect("real clang-19");
 
@@ -3098,21 +3194,15 @@ fn wp246_g3_host_line_names_the_resolved_clang_paths() {
     std::fs::create_dir_all(&cargo_home).unwrap();
     write_minimal_clang_lint_workspace(&f);
 
-    // Forwarding wrappers in `real_wrap/` with real `--version`.
-    let wrap_pp = write_script(
-        &f,
-        "real_wrap/clang++-19",
-        &format!("exec '{}' \"$@\"\n", real_clangpp.display()),
-    );
-    let wrap_c = write_script(
-        &f,
-        "real_wrap/clang-19",
-        &format!("exec '{}' \"$@\"\n", real_clangc.display()),
-    );
+    // Symlinks in `real_wrap/` pointing at the real host drivers (same real
+    // binary so FU-1 oracle identity passes, while parent directory + symlink
+    // basename are preserved on `host:` and `clang:` lines).
     let wrap_dir = root.join("real_wrap");
+    std::fs::create_dir_all(&wrap_dir).unwrap();
     let wrap_pp_canon = wrap_dir.join("clang++-19");
     let wrap_c_canon = wrap_dir.join("clang-19");
-    let _ = (wrap_pp, wrap_c);
+    std::os::unix::fs::symlink(real_clangpp, &wrap_pp_canon).unwrap();
+    std::os::unix::fs::symlink(real_clangc, &wrap_c_canon).unwrap();
 
     // Symlinked directory `sym_wrap -> real_wrap` (kills M-H2: uncanonicalized lookup).
     let sym_dir = root.join("sym_wrap");
@@ -3294,7 +3384,7 @@ fn wp246_g5_seeds_never_reach_test_binaries() {
         done\n";
     for (tag, val) in [("non-empty", "7"), ("empty", "")] {
         let env = FakeEnv::new(&format!("wp246-g5-{tag}"), &[("alpha", check_seeds)]);
-        let _ = write_script(
+        let _ = replace_fixture_script(
             &env.f,
             "bins/kiln_check",
             &format!(": > '{}/kiln_check'\n{check_seeds}", env.markers.display()),
@@ -3327,6 +3417,7 @@ fn wp246_g5_seeds_never_reach_test_binaries() {
 /// or non-UTF-8 bytes are quoted as Rust debug strings, keep `host:` on a
 /// single line, and round-trip cleanly through `ci::parse_host_line`.
 #[test]
+#[allow(clippy::too_many_lines, reason = "tests quoting round-trips across all 13 host: fields")]
 fn wp246_host_line_values_are_quoted_and_parse_back() {
     use std::os::unix::ffi::OsStringExt as _;
 
@@ -3336,10 +3427,28 @@ fn wp246_host_line_values_are_quoted_and_parse_back() {
         clang_pp_19_path: Some(PathBuf::from("/usr/bin/clang++-19")),
         clang_19: Some("Debian clang version 19.1.7 (3+b1)".into()),
         clang_19_path: Some(PathBuf::from("/usr/bin/clang-19")),
-        libcxx_19: Some("19.1.7".into()),
-        libstdcxx: Some("14".into()),
+        oracle_search: None,
+        oracle_gcc: Some(PathBuf::from("/usr/lib/gcc/aarch64-linux-gnu/14")),
         kiln_pin: Some("ad39b2f43".into()),
-        host_root: None,
+        kiln_toolchain: ci::KilnToolchainProbe::Ok(Box::new(ci::KilnToolchain {
+            target: "aarch64-unknown-linux-gnu".into(),
+            kiln_pin: "ad39b2f43".into(),
+            clang_compat: 22,
+            llvm_dir: Some(PathBuf::from("/usr/lib/llvm-19")),
+            llvm_major: Some(19),
+            clangxx: Some(PathBuf::from("/usr/lib/llvm-19/bin/clang++")),
+            libcxx_include_base: Some(PathBuf::from("/usr/lib/llvm-19/include/c++/v1")),
+            libcxx_include_dirs: vec![PathBuf::from("/usr/lib/llvm-19/include/c++/v1")],
+            gcc: Some(ci::KilnGccInstall {
+                path: PathBuf::from("/usr/lib/gcc/aarch64-linux-gnu/14"),
+                triple: "aarch64-linux-gnu".into(),
+                version: "14".into(),
+            }),
+            libstdcxx_include_dirs: vec![PathBuf::from("/usr/include/c++/14")],
+            resource_dir: PathBuf::from("/opt/kiln/resource"),
+            search: Vec::new(),
+        })),
+        ..ci::HostInfo::default()
     };
 
     let cases: Vec<(&str, OsString, String, bool)> = vec![
@@ -3352,28 +3461,57 @@ fn wp246_host_line_values_are_quoted_and_parse_back() {
         ("tab-control", OsString::from("/a\tb"), "/a\tb".into(), true),
         ("single-quote-and-semi", OsString::from("/a'b; c"), "/a'b; c".into(), true),
         ("non-utf8", OsString::from_vec(b"/a/\xff/b".to_vec()), "/a/\u{fffd}/b".into(), true),
-        ("plain-bare", OsString::from("/opt/sysroot"), "/opt/sysroot".into(), false),
+        ("plain-bare", OsString::from("/opt/kiln/resource"), "/opt/kiln/resource".into(), false),
     ];
 
-    for (tag, raw_root, expected_val, must_quote) in cases {
+    for (tag, raw_res, expected_val, must_quote) in cases {
         let mut info = base_info.clone();
-        info.host_root = Some(PathBuf::from(&raw_root));
+        if let ci::KilnToolchainProbe::Ok(ref mut tc) = info.kiln_toolchain {
+            tc.resource_dir = PathBuf::from(&raw_res);
+        }
         let line = ci::format_host_line(&info);
         assert_eq!(line.lines().count(), 1, "{tag}: host line must stay a single line: {line:?}");
         assert!(!line.contains('\n') && !line.contains('\r'), "{tag}: raw newline in {line:?}");
-        let tail = line.rsplit_once("; host_root=").expect("host_root field").1;
+        let res_field = line
+            .rsplit_once("; kiln.resource_dir=")
+            .expect("kiln.resource_dir field")
+            .1
+            .split_once("; kiln.clangxx=")
+            .expect("kiln.clangxx field")
+            .0;
         assert_eq!(
-            tail.starts_with('"') && tail.ends_with('"'),
+            res_field.starts_with('"') && res_field.ends_with('"'),
             must_quote,
-            "{tag}: quoting mismatch on `{tail}` in {line}"
+            "{tag}: quoting mismatch on `{res_field}` in {line}"
         );
         let parsed = ci::parse_host_line(&line)
             .unwrap_or_else(|e| panic!("{tag}: parse_host_line failed on `{line}`: {e}"));
-        assert_eq!(parsed.len(), 9, "{tag}: expected 9 fields, got {parsed:?}");
-        assert_eq!(parsed[8], ("host_root".to_owned(), expected_val), "{tag}: round-trip mismatch");
+        assert_eq!(parsed.len(), 13, "{tag}: expected 13 fields, got {parsed:?}");
+        assert_eq!(
+            parsed[11],
+            ("kiln.resource_dir".to_owned(), expected_val),
+            "{tag}: round-trip mismatch"
+        );
+        assert_eq!(
+            parsed[12],
+            ("kiln.clangxx".to_owned(), "/usr/lib/llvm-19/bin/clang++".to_owned()),
+            "{tag}: kiln.clangxx mismatch"
+        );
         assert_eq!(parsed[0], ("rustc".to_owned(), base_info.rustc.clone().unwrap()));
         assert_eq!(parsed[2], ("clang++-19.path".to_owned(), "/usr/bin/clang++-19".to_owned()));
         assert_eq!(parsed[4], ("clang-19.path".to_owned(), "/usr/bin/clang-19".to_owned()));
+        assert_eq!(parsed[5], ("kiln".to_owned(), "ad39b2f43".to_owned()));
+        assert_eq!(parsed[6], ("kiln.clang_compat".to_owned(), "22".to_owned()));
+        assert_eq!(parsed[7], ("kiln.llvm_dir".to_owned(), "/usr/lib/llvm-19".to_owned()));
+        assert_eq!(parsed[8], ("kiln.llvm_major".to_owned(), "19".to_owned()));
+        assert_eq!(
+            parsed[9],
+            ("kiln.libcxx".to_owned(), "/usr/lib/llvm-19/include/c++/v1".to_owned())
+        );
+        assert_eq!(
+            parsed[10],
+            ("kiln.gcc".to_owned(), "/usr/lib/gcc/aarch64-linux-gnu/14".to_owned())
+        );
     }
 
     // Also verify malformed host lines are rejected.
@@ -3413,7 +3551,7 @@ fn wp246_f1_verdict_and_narrowing_vars_never_reach_test_binaries() {
         done\n";
     for value in ["1", ""] {
         let env = FakeEnv::new(&format!("wp246-f1-{value}"), &[("alpha", check_absent)]);
-        let _ = write_script(
+        let _ = replace_fixture_script(
             &env.f,
             "bins/kiln_check",
             &format!(": > '{}/kiln_check'\n{check_absent}", env.markers.display()),
@@ -3442,38 +3580,40 @@ fn wp246_f1_verdict_and_narrowing_vars_never_reach_test_binaries() {
     }
 }
 
-/// WP-246 FR2 follow-ups (Design 246r §4, kills M-E5g):
-/// - `host:` line records `host_root=<path>` when `SLIP_CI_HOST_ROOT` != `/`
-///   and omits `host_root=` for default `/`.
+/// WP-246 FR2 follow-ups & WP-257 (kills M-E5g):
+/// - `SLIP_CI_HOST_ROOT` is no longer in the gate environment (stripped and
+///   noted in `ci: note: not in the gate environment:`), and `host_root=` is
+///   never emitted on `host:`.
 /// - Exported `CPATH`, `CPLUS_INCLUDE_PATH`, `C_INCLUDE_PATH` (non-empty and
 ///   empty `""`) are NOT on the `host:` line and reach NO child (cargo or test
 ///   binaries).
 #[test]
-fn wp246_host_line_records_non_default_host_root_and_no_include_env() {
+fn wp246_host_line_omits_host_root_and_no_include_env() {
     let f = Fixture::empty("wp246-host-line");
 
-    // 1. Default `/` -> omits `host_root=`.
+    // 1. Clean host line omits `host_root=` and include env vars.
     let clean_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
     let clean_line = ci::format_host_line(&ci::probe_host(f.root(), &clean_env));
     for absent in ["host_root=", "CPATH=", "CPLUS_INCLUDE_PATH=", "C_INCLUDE_PATH="] {
         assert!(!clean_line.contains(absent), "clean host line must omit {absent}: {clean_line}");
     }
 
-    // 2. Explicit `host_root = "/"` omits `host_root=`; non-`/` includes it.
-    let mut slash_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
-    slash_env.host_root = PathBuf::from("/");
-    let slash_line = ci::format_host_line(&ci::probe_host(f.root(), &slash_env));
-    assert!(!slash_line.contains("host_root="), "{slash_line}");
-
-    let mut custom_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
-    custom_env.host_root = PathBuf::from("/fake/sysroot");
-    let custom_line = ci::format_host_line(&ci::probe_host(f.root(), &custom_env));
-    assert!(custom_line.ends_with("; host_root=/fake/sysroot"), "{custom_line}");
+    // 2. Exported `SLIP_CI_HOST_ROOT` is dropped from gate_env and noted.
+    let host_root_env = ci::StepEnv::from_vars(
+        [(OsString::from("SLIP_CI_HOST_ROOT"), OsString::from("/fake/sysroot"))],
+        None,
+        4,
+    );
+    assert!(
+        host_root_env.dropped_slip_kiln_vars.contains(&"SLIP_CI_HOST_ROOT".to_owned()),
+        "SLIP_CI_HOST_ROOT must be dropped from gate env: {:?}",
+        host_root_env.dropped_slip_kiln_vars
+    );
 
     // 3. Exported `CPATH`, `CPLUS_INCLUDE_PATH`, `C_INCLUDE_PATH` (non-empty
     //    AND empty) are absent from `host:` AND reach NO cargo command or test binary.
     let check_no_inc = "\
-        for v in CPATH CPLUS_INCLUDE_PATH C_INCLUDE_PATH; do\n\
+        for v in CPATH CPLUS_INCLUDE_PATH C_INCLUDE_PATH SLIP_CI_HOST_ROOT; do\n\
           eval \"set=\\${$v+x}\"\n\
           if [ -n \"$set\" ]; then echo \"LEAKED $v\" >&2; exit 50; fi\n\
         done\n";
@@ -3491,11 +3631,10 @@ fn wp246_host_line_records_non_default_host_root_and_no_include_env() {
                 test = env.test_json.display(),
             ),
         );
-        let host = FakeHost::complete(&format!("wp246-no-inc-host-{tag}"));
         let out = env
             .xtask_cmd(&["--step", "test"], "")
             .env("CARGO", &cargo)
-            .env(ci::HOST_ROOT_ENV, &host.host_root)
+            .env("SLIP_CI_HOST_ROOT", "/fake/sysroot")
             .env("CPATH", val)
             .env("CPLUS_INCLUDE_PATH", val)
             .env("C_INCLUDE_PATH", val)
@@ -3504,13 +3643,13 @@ fn wp246_host_line_records_non_default_host_root_and_no_include_env() {
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert_eq!(out.status.code(), Some(0), "{tag}: include var leaked:\n{stdout}");
         let first = stdout.lines().next().unwrap_or("");
-        assert!(
-            first.ends_with(&format!("; host_root={}", host.host_root.display())),
-            "{tag}: expected host_root tail:\n{first}"
-        );
-        for absent in ["CPATH=", "CPLUS_INCLUDE_PATH=", "C_INCLUDE_PATH="] {
+        for absent in ["host_root=", "CPATH=", "CPLUS_INCLUDE_PATH=", "C_INCLUDE_PATH="] {
             assert!(!first.contains(absent), "{tag}: host line must not record {absent}:\n{first}");
         }
+        assert!(
+            stdout.contains("ci: note: not in the gate environment: SLIP_CI_HOST_ROOT\n"),
+            "{tag}: expected SLIP_CI_HOST_ROOT note:\n{stdout}"
+        );
     }
 }
 
@@ -3718,8 +3857,9 @@ fn wp246_variant_cargo_env_all_levels_builds_and_doctests() {
     };
     repo_write(
         "Cargo.toml",
-        "[workspace]\nmembers = [\"xtask\", \"tiny\"]\ndefault-members = [\"tiny\"]\nresolver = \"2\"\n",
+        "[workspace]\nmembers = [\"xtask\", \"tiny\", \"slip_cli\"]\ndefault-members = [\"tiny\"]\nresolver = \"2\"\n",
     );
+    write_proxy_slip_cli(&repo);
     repo_write(".cargo/config.toml", "[alias]\nxtask = \"run --quiet --package xtask --\"\n");
     repo_write(
         "xtask/Cargo.toml",
@@ -3842,8 +3982,9 @@ fn write_fr3_real_cargo_workspace(repo: &Path) {
     };
     repo_write(
         "Cargo.toml",
-        "[workspace]\nmembers = [\"xtask\", \"tiny\"]\ndefault-members = [\"tiny\"]\nresolver = \"2\"\n",
+        "[workspace]\nmembers = [\"xtask\", \"tiny\", \"slip_cli\"]\ndefault-members = [\"tiny\"]\nresolver = \"2\"\n",
     );
+    write_proxy_slip_cli(repo);
     repo_write(".cargo/config.toml", "[alias]\nxtask = \"run --quiet --package xtask --\"\n");
     repo_write(
         "xtask/Cargo.toml",
@@ -3913,7 +4054,7 @@ fn wp246_fr3_h1_target_runner_bypassed_for_cargo_env_probe() {
     // Bash runner exporting PWD/SHLVL (and logging when it wraps a test binary).
     let runner_log = outer.join("bash-runner.log");
     let bash_runner = outer.join("bash-runner.sh");
-    std::fs::write(
+    common::write_executable(
         &bash_runner,
         format!(
             "#!/usr/bin/env bash\n[ \"$1\" = --probe ] && exit 0\necho \"$*\" >> '{}'\nexec \"$@\"\n",
@@ -3921,18 +4062,14 @@ fn wp246_fr3_h1_target_runner_bypassed_for_cargo_env_probe() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&bash_runner, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&bash_runner);
 
     // Hostile bash runner that tries to hide `[env] ZZ_HIDDEN = "1"`.
     let hostile_runner = outer.join("hostile-runner.sh");
-    std::fs::write(
+    common::write_executable(
         &hostile_runner,
         "#!/usr/bin/env bash\n[ \"$1\" = --probe ] && exit 0\nunset ZZ_HIDDEN\nexec \"$@\"\n",
     )
     .unwrap();
-    std::fs::set_permissions(&hostile_runner, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&hostile_runner);
 
     let run_ci = |steps: &[&str], env_runner: Option<&Path>| {
         let mut cmd = Command::new(&real_cargo);
@@ -4333,42 +4470,6 @@ fn wp246_fr3_sf1_rustup_path_prepend_allowance() {
     assert!(!bad_stdout.contains("==> "), "{bad_stdout}");
 }
 
-/// WP-246 FR3 residue pin for H4 (`docs/wp/WP-257.md`, `spec/harness.md` §2 (6)):
-/// pins today's fixed-path probe behaviour: even when an `llvm-config` for a
-/// different LLVM prefix (22.1.0, with libc++ 22.1.0) stands first on `PATH`
-/// (which Kiln's toolchain selection picks ahead of `/usr/lib/llvm-19`),
-/// `ci::probe_host` still reads `/usr/lib/llvm-19/include/c++/v1` under
-/// `host_root` and prints `libc++=19.1.7`. WP-257 flips this pin.
-#[test]
-fn wp246_residue_host_libcxx_is_probed() {
-    let host = FakeHost::complete("wp246-residue-libcxx");
-    let fake_llvm22 = host.f.path("llvm-22");
-    std::fs::create_dir_all(fake_llvm22.join("bin")).unwrap();
-    std::fs::create_dir_all(fake_llvm22.join("include/c++/v1")).unwrap();
-    std::fs::write(fake_llvm22.join("include/c++/v1/ranges"), "// ranges 22\n").unwrap();
-    std::fs::write(fake_llvm22.join("include/c++/v1/__config"), "#define _LIBCPP_VERSION 220100\n")
-        .unwrap();
-    let _ = write_script(
-        &host.f,
-        "llvm-22/bin/llvm-config",
-        &format!(
-            "case \"$1\" in --version) echo 22.1.0;; --prefix) echo '{}';; *) exit 0;; esac\n",
-            fake_llvm22.display()
-        ),
-    );
-    let combined_path =
-        std::env::join_paths([fake_llvm22.join("bin"), host.bin_dir.clone()]).unwrap();
-    let mut step_env = host.step_env();
-    step_env.set_gate_var("PATH", combined_path);
-
-    let info = ci::probe_host(host.f.root(), &step_env);
-    // Residue pin: `probe_host` ignores `llvm-config` (22.1.0) on PATH and
-    // probes `<host_root>/usr/lib/llvm-19/include/c++/v1` instead.
-    assert_eq!(info.libcxx_19.as_deref(), Some("19.1.7"));
-    let line = ci::format_host_line(&info);
-    assert!(line.contains("libc++=19.1.7"), "expected fixed-path probe on host line: {line}");
-}
-
 /// `cargo xtask ci --step <steps>…` (real cargo) in the WP-246 FR3 real-cargo
 /// workspace `repo`, with a scratch `CARGO_HOME`, the given target directory,
 /// and every caller `CARGO_TARGET_*_RUNNER` removed when `no_runner`.
@@ -4580,7 +4681,7 @@ fn wp256_nc_path_cargo_children_see_is_not_recorded() {
         .expect("cc on PATH (rustc's linker)");
     let evil_log = outer.join("evil.log");
     let evil_cc = evil.join("cc");
-    std::fs::write(
+    common::write_executable(
         &evil_cc,
         format!(
             "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"cc $*\" >> '{}'\nexec '{}' \"$@\"\n",
@@ -4589,8 +4690,6 @@ fn wp256_nc_path_cargo_children_see_is_not_recorded() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&evil_cc, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&evil_cc);
     let forced =
         std::env::join_paths(std::iter::once(evil.clone()).chain(std::env::split_paths(&sys_path)))
             .unwrap();
@@ -4644,7 +4743,7 @@ fn wp256_residue_test_runner_diverges_from_cargo() {
 
     let runner = |path: &Path, tag: &str, log: &Path| {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(
+        common::write_executable(
             path,
             format!(
                 "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"{tag} $*\" >> '{}'\nexec \"$@\"\n",
@@ -4652,8 +4751,6 @@ fn wp256_residue_test_runner_diverges_from_cargo() {
             ),
         )
         .unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        common::wait_executable(path);
     };
     // The tags of the runners that ran `tiny`'s test binary, in order.
     let tiny_tags = |log: &Path| -> Vec<String> {
@@ -4878,5 +4975,507 @@ fn wp256_real_cargo_two_build_script_runs_fail_the_test_step() {
             assert!(stdout.contains("ci: ok\n"), "{case}:\n{stdout}");
             assert!(!stdout.contains(refusal), "{case}:\n{stdout}");
         }
+    }
+}
+
+// WP-275 (spec/harness.md §2.1): `--shard K/N` end to end with the fake
+// cargo. Across the N slices of the `test` step every binary runs exactly
+// once, the split binary's tests are each named by `--exact` in exactly
+// one slice, the doc tests run in slice 1 only, and so does the `kiln`
+// step's clippy; a slice that holds no binary passes.
+#[test]
+fn wp275_shards_run_each_binary_once() {
+    let logged = |name: &str| format!("echo \"$*\" >> \"$(dirname \"$0\")/../markers/{name}.log\"");
+    let split_body = format!(
+        "[ \"$1\" = --list ] && {{ printf 'm::one: test\\nm::two: test\\nm::three: test\\n\\n3 tests, 0 benchmarks\\n'; exit 0; }}\n{}\n{SUMMARY_OF_NAMES}",
+        logged("big")
+    );
+    let targets: Vec<(String, String)> = ["alpha", "beta", "gamma", "delta"]
+        .iter()
+        .map(|t| ((*t).to_owned(), logged(t)))
+        .chain([("big".to_owned(), split_body)])
+        .collect();
+    let refs: Vec<(&str, &str)> = targets.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let env = FakeEnv::new("wp275-shards", &refs);
+    env.f.write(
+        "bench/ci-shards.toml",
+        "default = 10\n[fixed]\ntest = 5\n[split]\n\"fake_default::test::big\" = true\n\
+         [binaries]\n\"fake_default::test::big\" = 30\n",
+    );
+    let n = 3;
+    let mut outs = String::new();
+    for k in 1..=n {
+        let out = env
+            .xtask_cmd(&["--step", "test", "--shard", &format!("{k}/{n}")], "")
+            // The workspace root, so the fixture cost table is the one read.
+            .env("CARGO_MANIFEST_DIR", env.f.path("xtask"))
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(0), "{stdout}");
+        assert!(stdout.contains(&format!("test: shard {k}/{n}: ")), "{stdout}");
+        outs.push_str(&stdout);
+    }
+    assert!(outs.contains("fake_default::test::big runs "), "{outs}");
+    let read = |name: &str| {
+        std::fs::read_to_string(env.markers.join(format!("{name}.log"))).unwrap_or_default()
+    };
+    for t in ["alpha", "beta", "gamma", "delta"] {
+        assert_eq!(read(t).lines().count(), 1, "{t} ran {:?}", read(t));
+    }
+    let mut exact: Vec<String> = Vec::new();
+    for line in read("big").lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        assert!(words.contains(&"--exact"), "{line}: in\n{}\n{outs}", read("big"));
+        exact.extend(words[1..].iter().filter(|w| !w.starts_with("--")).map(|w| (*w).to_owned()));
+    }
+    exact.sort();
+    assert_eq!(exact, vec!["m::one", "m::three", "m::two"]);
+    let cargo_log = std::fs::read_to_string(&env.log).unwrap();
+    assert_eq!(cargo_log.lines().filter(|l| l.starts_with("test --doc")).count(), 1, "{cargo_log}");
+
+    // The kiln step: one binary, so slices 2 and 3 hold none and pass; the
+    // clippy runs once, in slice 1.
+    std::fs::write(&env.log, "").unwrap();
+    for k in 1..=n {
+        let out = env
+            .xtask_cmd(&["--step", "kiln", "--shard", &format!("{k}/{n}")], "")
+            // The workspace root, so the fixture cost table is the one read.
+            .env("CARGO_MANIFEST_DIR", env.f.path("xtask"))
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(0), "{stdout}");
+        if k > 1 {
+            assert!(stdout.contains("kiln: note: this slice holds no binary"), "{stdout}");
+        }
+    }
+    let cargo_log = std::fs::read_to_string(&env.log).unwrap();
+    assert_eq!(cargo_log.lines().filter(|l| l.starts_with("clippy")).count(), 1, "{cargo_log}");
+    assert_eq!(cargo_log.lines().filter(|l| l.starts_with("test --doc")).count(), 1, "{cargo_log}");
+}
+
+/// A fake split binary's libtest summary: one test passed per name it was
+/// given (every argument not starting with `--`).
+const SUMMARY_OF_NAMES: &str = "n=0; for a in \"$@\"; do case \"$a\" in --*) ;; *) n=$((n + 1)) ;; esac; done\n\
+     echo \"test result: ok. $n passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\"\n";
+
+/// WP-275 fix round 1 (review FU; fix round 2 made it one run): the step
+/// gives a part of a split binary its `--exact` names and fails a part that
+/// ran fewer tests than it was given (here none: a renamed test, a filter
+/// that matches nothing). The other outcomes of the count (all run, ignored
+/// ones counted, no summary) are `test_runner`'s
+/// `wp275_a_split_part_is_counted_against_its_names`.
+#[test]
+fn wp275_a_split_part_runs_every_name_it_was_given() {
+    let body = "[ \"$1\" = --list ] && { printf 'm::one: test\\nm::two: test\\nm::three: test\\nm::four: test\\n\\n4 tests, 0 benchmarks\\n'; exit 0; }\n\
+         echo 'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s'\n";
+    let env = FakeEnv::new("wp275-count", &[("big", body)]);
+    env.f.write(
+        "bench/ci-shards.toml",
+        "default = 10\n[fixed]\ntest = 5\n[split]\n\"fake_default::test::big\" = true\n",
+    );
+    let out = env
+        .xtask_cmd(&["--step", "test", "--shard", "1/2"], "")
+        .env("CARGO_MANIFEST_DIR", env.f.path("xtask"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    let given: usize = stdout
+        .lines()
+        .find_map(|l| {
+            l.split_once("ran 0 test(s), but was given ")?.1.split_once(' ')?.0.parse().ok()
+        })
+        .unwrap_or_else(|| panic!("{stdout}"));
+    assert!(
+        (1..4).contains(&given),
+        "a part of two holds some of the four names: {given}\n{stdout}"
+    );
+    assert!(stdout.contains("name(s) (--exact)"), "{stdout}");
+    assert!(stdout.contains("ci: FAILED (test)"), "{stdout}");
+}
+
+/// WP-275 fix rounds 1 and 2 (review FU, mutant R3; re-check N3): the gate
+/// owns its build settings and applies the memory cap from its caller. With
+/// neither `CARGO_PROFILE_DEV_DEBUG` nor `CARGO_INCREMENTAL` in the
+/// caller's environment (a hosted runner without scripts/env.sh), every
+/// cargo command still builds without debug info and without incremental
+/// state (a caller's own value passes through:
+/// `wp246_residue_cargo_configuration_passes_through`); and with
+/// `SLIP_TEST_RSS_CAP_KB` set and no cargo runner (`capped-run.sh` absent,
+/// as on a hosted runner), the test step kills a binary over the cap and
+/// says it was the gate's cap.
+#[test]
+fn wp275_the_gate_owns_its_build_settings_and_applies_the_cap() {
+    let env = FakeEnv::new(
+        "wp275-build-defaults",
+        &[("grow", "python3 -I -c 'import time; b = b\"x\" * (256 << 20); time.sleep(30)'")],
+    );
+    let seen = env.f.path("defaults.log");
+    let cargo = write_cargo_script(
+        &env.f,
+        "bin/cargo-defaults",
+        &format!(
+            "echo \"$1 DEV_DEBUG=${{CARGO_PROFILE_DEV_DEBUG-unset}} INCREMENTAL=${{CARGO_INCREMENTAL-unset}}\" >> '{seen}'\n\
+             if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
+             if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then cat '{test}'; exit 0; fi\n\
+             exit 0\n",
+            seen = seen.display(),
+            meta = env.meta.display(),
+            test = env.test_json.display(),
+        ),
+    );
+    let mut cmd = env.xtask_cmd(
+        &["--keep-going", "--step", "clippy", "--step", "test", "--step", "release"],
+        "",
+    );
+    for (k, _) in std::env::vars_os() {
+        if k.to_str().is_some_and(|k| k.starts_with("CARGO_TARGET_") && k.ends_with("_RUNNER")) {
+            cmd.env_remove(&k);
+        }
+    }
+    let started = std::time::Instant::now();
+    let out = cmd
+        .env("CARGO", &cargo)
+        .env("SLIP_TEST_RSS_CAP_KB", "65536")
+        .env_remove("CARGO_PROFILE_DEV_DEBUG")
+        .env_remove("CARGO_INCREMENTAL")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(25), "not killed: {stdout}");
+    assert!(stdout.contains("over SLIP_TEST_RSS_CAP_KB=65536"), "{stdout}");
+    assert!(stdout.contains("killed: it and its children held"), "{stdout}");
+    assert!(stdout.contains("release: ok ("), "{stdout}");
+    let logged = std::fs::read_to_string(&seen).unwrap_or_default();
+    assert!(logged.lines().count() >= 3, "{logged}");
+    for line in logged.lines() {
+        assert!(line.ends_with(" DEV_DEBUG=0 INCREMENTAL=0"), "{line}");
+    }
+}
+
+/// WP-275 re-check FU: with `SLIP_TEST_RSS_CAP_KB` above 0 and no `VmRSS`
+/// to read, preflight fails instead of running a cap that reads every
+/// binary as 0 bytes; without a cap, or with one of 0, it does not ask.
+#[test]
+fn wp275_preflight_refuses_a_cap_it_cannot_measure() {
+    let status = "Name:\tx\nVmPeak:\t  100 kB\nVmRSS:\t    12345 kB\n";
+    assert_eq!(ci::rss_cap_preflight(Some("65536"), Some(status)), None);
+    assert_eq!(ci::rss_cap_preflight(None, None), None);
+    assert_eq!(ci::rss_cap_preflight(Some("0"), None), None);
+    for (what, own) in [
+        ("no /proc", None),
+        ("no VmRSS line", Some("Name:\tx\nVmPeak:\t  100 kB\n")),
+        ("a VmRSS line without kB", Some("VmRSS:\t\n")),
+    ] {
+        let msg = ci::rss_cap_preflight(Some("65536"), own)
+            .unwrap_or_else(|| panic!("{what}: the cap passed preflight"));
+        assert!(msg.starts_with("preflight: SLIP_TEST_RSS_CAP_KB=65536 is set, but"), "{msg}");
+    }
+    // This host can measure (the gate's own preflight reads it).
+    let own = std::fs::read_to_string("/proc/self/status").ok();
+    assert_eq!(ci::rss_cap_preflight(Some("65536"), own.as_deref()), None);
+    // And `preflight` asks: the host's status, as the probe recorded it.
+    let env = ci::StepEnv { rss_cap_kb: Some("65536".into()), ..ci::StepEnv::default() };
+    let unmeasurable = ci::HostInfo { own_status: None, ..ci::HostInfo::default() };
+    let measurable = ci::HostInfo { own_status: own, ..ci::HostInfo::default() };
+    let cap_msgs = |info: &ci::HostInfo| {
+        ci::check_preflight(info, &env)
+            .into_iter()
+            .filter(|m| m.contains("SLIP_TEST_RSS_CAP_KB"))
+            .count()
+    };
+    assert_eq!(cap_msgs(&unmeasurable), 1);
+    assert_eq!(cap_msgs(&measurable), 0);
+}
+
+/// §2.1, WP-275 FR3. The real Linux probe supplies the resident-memory
+/// status used to decide whether a memory cap can be enforced.
+#[cfg(target_os = "linux")]
+#[test]
+fn wp275_probe_host_reads_this_process_status() {
+    let fixture = Fixture::empty("wp275-real-vmrss");
+    let host = ci::probe_host(fixture.root(), &ci::StepEnv::default());
+    let status = host.own_status.as_deref().expect("Linux /proc/self/status");
+    let pid = format!("Pid:\t{}", std::process::id());
+    assert!(status.lines().any(|line| line == pid), "not this process’s status:\n{status}");
+    assert!(status.lines().any(|line| line.starts_with("VmRSS:")), "{status}");
+}
+
+/// §2.1, WP-275 FR3. Verdict settings from each Rust flags source fail
+/// preflight, including joined options, while similar linker flags pass.
+#[test]
+fn wp275_preflight_refuses_verdict_changing_rustflags() {
+    let host = ci::HostInfo::default();
+    for name in [
+        "RUSTFLAGS",
+        "CARGO_ENCODED_RUSTFLAGS",
+        "CARGO_BUILD_RUSTFLAGS",
+        "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS",
+    ] {
+        let messages = |args: &[&str]| {
+            let separator = if name == "CARGO_ENCODED_RUSTFLAGS" { "\x1f" } else { " " };
+            let env = ci::StepEnv {
+                gate_env: vec![(OsString::from(name), OsString::from(args.join(separator)))],
+                ..ci::StepEnv::default()
+            };
+            ci::check_preflight(&host, &env)
+                .into_iter()
+                .filter(|message| message.starts_with(&format!("preflight: {name} sets codegen")))
+                .collect::<Vec<_>>()
+        };
+        assert!(messages(&["-C", "link-arg=-fuse-ld=lld", "-Cdebuginfo=0"]).is_empty(), "{name}");
+        assert!(messages(&["-C", "link-arg=-Copt-level=0"]).is_empty(), "{name}");
+        for (args, codegen) in [
+            (&["-C", "debug-assertions=off"][..], "debug-assertions"),
+            (&["-Coverflow-checks=off"][..], "overflow-checks"),
+            (&["--codegen=opt-level=2"][..], "opt-level"),
+            (&["--codegen", "panic=abort"][..], "panic"),
+            (&["-Cdebug_assertions=no"][..], "debug-assertions"),
+        ] {
+            let problems = messages(args);
+            assert_eq!(problems.len(), 1, "{name} {args:?}: {problems:?}");
+            assert!(problems[0].contains(codegen), "{problems:?}");
+        }
+    }
+}
+
+/// §2.1. Preflight refuses rustc’s short forms of `-C opt-level`.
+#[test]
+fn wp275_preflight_refuses_the_short_optimisation_flag() {
+    let host = ci::HostInfo::default();
+    for (name, sep) in [
+        ("RUSTFLAGS", " "),
+        ("CARGO_ENCODED_RUSTFLAGS", "\x1f"),
+        ("CARGO_BUILD_RUSTFLAGS", " "),
+        ("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS", " "),
+    ] {
+        let check = |args: &[&str]| {
+            let env = ci::StepEnv {
+                gate_env: vec![(OsString::from(name), OsString::from(args.join(sep)))],
+                ..ci::StepEnv::default()
+            };
+            ci::check_preflight(&host, &env)
+                .into_iter()
+                .filter(|m| m.starts_with(&format!("preflight: {name} ")))
+                .collect::<Vec<_>>()
+        };
+        for arg in ["-O", "-gO", "-Og", "-gCopt-level=3"] {
+            let refused = check(&["-C", "link-arg=-fuse-ld=lld", arg]);
+            assert_eq!(refused.len(), 1, "{name}={arg:?} not refused");
+            assert!(refused[0].contains("opt-level"), "{refused:?}");
+        }
+        assert!(check(&["-C", "link-arg=-O"]).is_empty(), "{name}");
+        if sep == "\x1f" {
+            assert!(check(&["-C", "link-arg=literal -O"]).is_empty(), "{name}");
+        }
+    }
+}
+
+/// §2.1. The `test` step compiles doctests, so rustdoc has the same guard.
+#[test]
+fn wp275_preflight_refuses_verdict_flags_in_rustdocflags() {
+    let host = ci::HostInfo::default();
+    for (name, sep) in [
+        ("RUSTDOCFLAGS", " "),
+        ("CARGO_BUILD_RUSTDOCFLAGS", " "),
+        ("CARGO_ENCODED_RUSTDOCFLAGS", "\x1f"),
+    ] {
+        for (args, refused) in [
+            (["-C", "opt-level=3"], true),
+            (["-C", "debug-assertions=off"], true),
+            (["--codegen", "overflow-checks=off"], true),
+            (["-C", "panic=abort"], true),
+            (["-C", "link-arg=-O"], false),
+        ] {
+            let env = ci::StepEnv {
+                gate_env: vec![(OsString::from(name), OsString::from(args.join(sep)))],
+                ..ci::StepEnv::default()
+            };
+            let failures = ci::check_preflight(&host, &env)
+                .into_iter()
+                .filter(|m| m.starts_with(&format!("preflight: {name} ")))
+                .count();
+            assert_eq!(failures, usize::from(refused), "{name}={args:?}");
+        }
+    }
+}
+
+/// WP-275 re-check N: the gate takes from its caller only the cargo profile
+/// settings that change a build's speed or size (debug info, incremental
+/// state, codegen units, split debug info, strip) and refuses the rest (an
+/// opt-level, debug assertions, overflow checks, a panic strategy), which
+/// change what the tests check and which the `host:` line does not record.
+#[test]
+fn wp275_preflight_refuses_profile_settings_that_change_the_tests() {
+    let env = |keys: &[&str]| -> Vec<(OsString, OsString)> {
+        keys.iter().map(|k| (OsString::from(k), OsString::from("1"))).collect()
+    };
+    let speed = [
+        "CARGO_PROFILE_DEV_DEBUG",
+        "CARGO_PROFILE_DEV_INCREMENTAL",
+        "CARGO_PROFILE_RELEASE_CODEGEN_UNITS",
+        "CARGO_PROFILE_DEV_SPLIT_DEBUGINFO",
+        "CARGO_PROFILE_RELEASE_STRIP",
+        "CARGO_INCREMENTAL",
+        "CARGO_HOME",
+    ];
+    assert_eq!(ci::cargo_profile_preflight(&env(&speed)), Vec::<String>::new());
+    let meaning = [
+        "CARGO_PROFILE_DEV_OPT_LEVEL",
+        "CARGO_PROFILE_DEV_DEBUG_ASSERTIONS",
+        "CARGO_PROFILE_DEV_OVERFLOW_CHECKS",
+        "CARGO_PROFILE_RELEASE_PANIC",
+        "CARGO_PROFILE_RELEASE_LTO",
+    ];
+    for k in meaning {
+        let mut both = env(&speed);
+        both.extend(env(&[k]));
+        let got = ci::cargo_profile_preflight(&both);
+        assert_eq!(got.len(), 1, "{k}: {got:?}");
+        assert!(got[0].starts_with(&format!("preflight: {k} is set: ")), "{got:?}");
+    }
+    assert_eq!(ci::cargo_profile_preflight(&env(&meaning)).len(), meaning.len());
+}
+
+/// The refusal is the `preflight` step's: on an otherwise complete host, a
+/// caller's `CARGO_PROFILE_DEV_OPT_LEVEL` fails it (the profile check's
+/// wiring; the `VmRSS` check's cannot fail on a host with `/proc`).
+#[test]
+fn wp275_preflight_fails_on_a_profile_setting_that_changes_the_tests() {
+    let host = FakeHost::complete("wp275-profile");
+    let mut step_env = host.step_env();
+    step_env.gate_env.push(("CARGO_PROFILE_DEV_OPT_LEVEL".into(), "3".into()));
+    let opts = Options { steps: vec!["preflight"], keep_going: false, ..Options::default() };
+    let mut out = Vec::new();
+    assert!(!ci::run(
+        &opts,
+        host.f.root(),
+        host.fake_cargo.as_os_str(),
+        Path::new("/nonexistent/xtask"),
+        &step_env,
+        &mut out,
+    ));
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains("preflight: CARGO_PROFILE_DEV_OPT_LEVEL is set: "), "{text}");
+}
+
+fn write_profile_precedence_fixture(f: &Fixture) {
+    f.write("xtask/Cargo.toml", "[package]\nname = \"xtask\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[dependencies]\nprofile_fixture = { path = \"../profile_fixture\" }\n");
+    f.write(
+        "profile_fixture/Cargo.toml",
+        "[package]\nname = \"profile_fixture\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    );
+    f.write(
+        "profile_fixture/build.rs",
+        r#"fn main() {
+    println!("cargo:rustc-env=PROFILE_OPT_LEVEL={}", std::env::var("OPT_LEVEL").unwrap());
+}"#,
+    );
+    f.write("profile_fixture/src/lib.rs", r#"
+/// ```
+/// profile_fixture::assert_profile();
+/// ```
+pub fn assert_profile() {
+    let overflow_checks = std::panic::catch_unwind(|| std::hint::black_box(u8::MAX) + 1).is_err();
+    let actual = (cfg!(debug_assertions), overflow_checks, env!("PROFILE_OPT_LEVEL"), cfg!(panic = "unwind"));
+    assert_eq!(actual, (true, true, "0", true), "unexpected compilation profile");
+}
+
+#[test]
+fn test_profile_is_pinned() { assert_profile(); }
+"#);
+    f.write(
+        "xtask/src/main.rs",
+        r#"fn main() {
+    use std::io::Write;
+    use std::os::unix::ffi::OsStrExt;
+    profile_fixture::assert_profile();
+    let mut stdout = std::io::stdout().lock();
+    for (key, value) in std::env::vars_os() {
+        stdout.write_all(key.as_bytes()).unwrap();
+        stdout.write_all(b"=").unwrap();
+        stdout.write_all(value.as_bytes()).unwrap();
+        stdout.write_all(b"\0").unwrap();
+    }
+}"#,
+    );
+}
+
+/// §2.1. A real gate run exercises its dev-profile environment probe, then
+/// test-profile libtest and doctests, against each source of Cargo profiles.
+#[test]
+fn wp275_gate_pins_the_profile_against_cargo_overrides() {
+    let f = Fixture::empty("wp275-profile-precedence");
+    let manifest = "[workspace]\nmembers = [\"xtask\", \"profile_fixture\"]\ndefault-members = [\"profile_fixture\"]\nresolver = \"3\"\n";
+    write_profile_precedence_fixture(&f);
+    let profiles = ["dev", "test"]
+        .map(|profile| {
+            format!(
+                "[profile.{profile}]\ndebug-assertions = false\noverflow-checks = false\nopt-level = 3\npanic = \"abort\"\n"
+            )
+        })
+        .join("\n");
+    let cargo = ci::cargo();
+    let mut env = ci::StepEnv::isolated(std::env::var_os("PATH"));
+    for name in ["HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "RUSTC"] {
+        if let Some(value) = std::env::var_os(name) {
+            env.set_gate_var(name, value);
+        }
+    }
+    env.set_gate_var("CARGO_HOME", f.path("cargo-home"));
+    env.test_root = Some(f.path("scratch"));
+    std::fs::create_dir_all(f.path("scratch")).unwrap();
+    env.probe_runner = Some(PathBuf::from(env!("CARGO_BIN_EXE_xtask")));
+    let opts = Options { steps: vec!["test"], ..Options::default() };
+
+    for source in ["Cargo.toml", ".cargo/config.toml", "cargo-home/config.toml", "environment"] {
+        let mut case = env.clone();
+        let manifest_override = format!("{manifest}\n{profiles}");
+        f.write("Cargo.toml", if source == "Cargo.toml" { &manifest_override } else { manifest });
+        for config in [".cargo/config.toml", "cargo-home/config.toml"] {
+            f.write(config, if source == config { &profiles } else { "" });
+        }
+        if source == "environment" {
+            for profile in ["DEV", "TEST"] {
+                for (key, value) in [
+                    ("DEBUG_ASSERTIONS", "false"),
+                    ("OVERFLOW_CHECKS", "false"),
+                    ("OPT_LEVEL", "3"),
+                    ("PANIC", "abort"),
+                ] {
+                    case.set_gate_var(format!("CARGO_PROFILE_{profile}_{key}"), value);
+                }
+            }
+        }
+        for (args, expected) in [
+            (&["run", "--offline", "--quiet", "-p", "xtask"][..], r#"(false, false, "3", false)"#),
+            (&["test", "--offline", "--lib", "--quiet"][..], r#"(false, false, "3", true)"#),
+        ] {
+            let control = test_runner::command_with_env(&cargo, &case.gate_env)
+                .args(args)
+                .current_dir(f.root())
+                .output()
+                .unwrap();
+            let combined = [control.stdout, control.stderr].concat();
+            let text = String::from_utf8_lossy(&combined);
+            assert!(
+                !control.status.success() && text.contains(expected),
+                "{source} {args:?}: {text}"
+            );
+        }
+        let mut out = Vec::new();
+        let ok = ci::run(
+            &opts,
+            f.root(),
+            &cargo,
+            Path::new(env!("CARGO_BIN_EXE_xtask")),
+            &case,
+            &mut out,
+        );
+        let text = String::from_utf8_lossy(&out);
+        assert!(ok && text.contains("ci: ok"), "{source}: {text}");
     }
 }

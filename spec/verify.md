@@ -2949,6 +2949,11 @@ kind `OVLY`): for each file it names, by real path, the size and content
 digest the file has in the pre-image and in the post-image, the
 post-image's bytes being a blob in the store.
 
+`slip verify --overlay <id>` and `slip declare --overlay <id>` select
+an overlay by its `OVLY` content ID in the command's `--store`. The flag
+is mutually exclusive with `--root` and `--post`. Both commands resolve the
+changed files from the store, leaving the files on disk untouched.
+
 - The post-image is the subject with the content of those files
   replaced. No file is created, removed or moved: the paths of the two
   images are the same.

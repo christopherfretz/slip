@@ -631,6 +631,7 @@ fn new_shard(
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
+        made_by: None,
     }
 }
 
@@ -1237,10 +1238,8 @@ mod tests {
         assert!(e.starts_with("cannot read "), "{e}");
     }
 
-    // WP-173 item 4 / WP-191 item 5 (Kiln WP-3721, image format 102 -> 106):
-    // a module declaration image written at the previous pin's format version
-    // (102) is refused by Kiln's reader and never read, while one at the
-    // current format version (106) imports cleanly.
+    // spec/model.md §8.4 (WP-173 item 4): a module declaration image at the
+    // previous pin's format version is refused, and the current format imports.
     #[test]
     fn wp173_old_module_image_version_is_refused() {
         use std::io;
@@ -1281,7 +1280,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &132u32.to_le_bytes(), "expected current image format 132");
+        assert_eq!(&img.bytes[..4], &135u32.to_le_bytes(), "expected current image format 135");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1290,14 +1289,13 @@ mod tests {
             super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
         };
 
-        // Current format (132, Kiln 89a60edbe; WP-260: WP-4058 [131], WP-4142 [132]) imports cleanly.
+        // Kiln WP-4215 (134) and WP-4245 (135) advance the image format.
         let good = parse_with_pcm(&pcm);
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // The previous pin's format (130, `647e2d61f`) is refused as
-        // unsupported, never read.
-        img.bytes[..4].copy_from_slice(&130u32.to_le_bytes());
+        // The previous Slip pin (`d3d1d6964`) used format 133.
+        img.bytes[..4].copy_from_slice(&133u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);

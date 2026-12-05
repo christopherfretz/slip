@@ -136,25 +136,15 @@ pub(crate) const BIT_INT: Cause = Cause::Unsupported("kiln/bit-int-width");
 /// ([`dependent`]).
 pub(crate) const DEPENDENT_BODY: Cause = Cause::Unsupported("operands/dependent-body");
 
-/// A declaration instantiated from a pattern whose placeholder's
-/// type-constraint names a dependent type or template (`C<typename T::X>
-/// auto v`; WP-156 fix round 5, WA-B): Kiln records no
-/// per-specialisation row for that name (`ledger::Ledger::gaps`), so
-/// what it binds to in the specialisation is not known. Kiln keeps it in
-/// the declaration's type as written (`DeclArena::written_decl_type`, KT1
-/// 2.1), which a later package reads.
-pub(crate) const PLACEHOLDER_CONSTRAINT: Cause =
-    Cause::Unsupported("kiln/placeholder-constraint-spec-rows");
-
-/// A declaration instantiated from a pattern with a dependent type or
-/// template in its template-head (a non-type parameter's type, its
-/// placeholder's type-constraint: `template <C<typename T::X> auto V>`,
-/// `template <decltype(mk(T{})) *P>`) or in a deduction guide's
-/// explicit-specifier (`explicit(sizeof(typename T::X) > 0)`; WP-156 fix
-/// round 7, WA-1): Kiln records no per-specialisation row for that name
-/// (`ledger::Ledger::gaps`), so what it binds to in the specialisation is
-/// not known. Kiln's K1 (rows for these entries) closes it.
-pub(crate) const TEMPLATE_HEAD: Cause = Cause::Unsupported("kiln/template-head-spec-rows");
+/// Kiln noted a substitution it could not record (Kiln `spec/ast.md`
+/// §18.9.1/§18.9.4, WP-3919/WP-3920: `WrittenRefs::spec_misses()`): for
+/// instance, a dependent type written through a macro whose occurrences
+/// share one expansion location and cannot be disambiguated. Every miss
+/// is owed (design 231r §4): the unit it maps to pays it when it is
+/// decided ([`ledger::Ledger::pay_gap`]), else `<order>` does
+/// ([`ledger::Ledger::order_gaps`]). No filter decides whether a miss
+/// counts.
+pub(crate) const SPEC_MISS: Cause = Cause::Unsupported("kiln/spec-row-miss");
 
 /// One operand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2262,7 +2252,9 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
     ensure_ledger(w);
     let Some(mut book) = w.ledger.take() else { return Vec::new() };
     let slice = book.slice(e);
-    let gap_cause = if part.is_none() { book.gaps.get(&e).copied() } else { None };
+    // Design 231r §4 point 2: reading the gap pays it; a unit decided
+    // only by parts leaves it to `<order>`.
+    let gap_cause = if part.is_none() { book.pay_gap(e) } else { None };
     let Some(slice) = slice else {
         w.ledger = Some(book);
         return gap_cause.map_or_else(Vec::new, |c| vec![Op::Unkept(c)]);
@@ -2995,7 +2987,9 @@ pub(crate) const NOT_RECORDED: Cause = Cause::Unsupported("kiln/written-refs-not
 /// The operand unit of the translation unit's `<order>` unit (`parent`,
 /// written), after the sweep of the ledger (L6): its groups are one
 /// [`Op::Unkept`] entry of [`NOT_RECORDED`] when the written-reference
-/// table is not on or not whole (L0), the site-9 entries of
+/// table is not on or not whole (L0), one [`Op::Unkept`] entry per
+/// cause of [`ledger::Ledger::order_gaps`] (a [`SPEC_MISS`] no unit
+/// paid), the site-9 entries of
 /// [`order_names`] (L5), and one [`Op::Unkept`] entry of [`UNCLAIMED`]
 /// when an entry of the ledger was decided by no unit (L6); `None` when
 /// there is none of these.
@@ -3003,11 +2997,12 @@ pub(crate) fn order(w: &mut Walk<'_>, parent: &Written) -> Option<Written> {
     let refs = &w.ast.written_refs;
     let not_recorded = !(refs.is_on() && refs.unrecorded().is_empty());
     let (unclaimed, undemanded) = w.ledger.as_ref().map_or((0, 0), ledger::Ledger::sweep);
+    let order_gaps = w.ledger.as_mut().map_or_else(Vec::new, ledger::Ledger::order_gaps);
     w.op_counts.unclaimed = unclaimed;
     w.op_counts.undemanded = undemanded;
     let names = w.order_names.take();
     let mut s = Stream::new();
-    if order_stream(w, &mut s, not_recorded, names, unclaimed) == 0 {
+    if order_stream(w, &mut s, not_recorded, &order_gaps, names, unclaimed) == 0 {
         return None;
     }
     let h = s.finish(UNIT_TAG);
@@ -3023,9 +3018,10 @@ pub(crate) fn order_again(w: &mut Walk<'_>) -> crate::stream::Recording {
     let not_recorded = !(refs.is_on() && refs.unrecorded().is_empty());
     order_names(w);
     let (unclaimed, _) = w.ledger.as_ref().map_or((0, 0), ledger::Ledger::sweep);
+    let order_gaps = w.ledger.as_mut().map_or_else(Vec::new, ledger::Ledger::order_gaps);
     let names = w.order_names.take();
     let mut s = Stream::traced();
-    order_stream(w, &mut s, not_recorded, names, unclaimed);
+    order_stream(w, &mut s, not_recorded, &order_gaps, names, unclaimed);
     s.into_recording()
 }
 
@@ -3034,12 +3030,19 @@ fn order_stream(
     w: &mut Walk<'_>,
     s: &mut Stream,
     not_recorded: bool,
+    order_gaps: &[Cause],
     names: Option<Names>,
     unclaimed: u64,
 ) -> usize {
     let mut total = 0usize;
     if not_recorded {
         let (es, _, _) = entry(w, Op::Unkept(NOT_RECORDED));
+        s.count(1);
+        s.raw(es.as_bytes()).absorb(es.cause());
+        total += 1;
+    }
+    for &cause in order_gaps {
+        let (es, _, _) = entry(w, Op::Unkept(cause));
         s.count(1);
         s.raw(es.as_bytes()).absorb(es.cause());
         total += 1;

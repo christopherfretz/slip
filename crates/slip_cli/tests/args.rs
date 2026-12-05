@@ -205,6 +205,9 @@ fn s8_4_worker_options() {
             locate: DEFAULT_LOCATE,
             survey_from: None,
             survey_to: None,
+            migrate_basis: None,
+            migrate_transform: None,
+            migrate_sites_dir: None,
         }))
     );
     assert_eq!(
@@ -216,6 +219,9 @@ fn s8_4_worker_options() {
             locate: DEFAULT_LOCATE,
             survey_from: None,
             survey_to: None,
+            migrate_basis: None,
+            migrate_transform: None,
+            migrate_sites_dir: None,
         }))
     );
     assert_eq!(
@@ -227,6 +233,9 @@ fn s8_4_worker_options() {
             locate: 0,
             survey_from: None,
             survey_to: None,
+            migrate_basis: None,
+            migrate_transform: None,
+            migrate_sites_dir: None,
         }))
     );
     assert_eq!(
@@ -238,6 +247,9 @@ fn s8_4_worker_options() {
             locate: 100,
             survey_from: None,
             survey_to: None,
+            migrate_basis: None,
+            migrate_transform: None,
+            migrate_sites_dir: None,
         }))
     );
     for words in [
@@ -568,11 +580,13 @@ fn s8_7_verify_options() {
             round: 3,
             declared: Some("d.decl".into()),
             image: image(&[("/s", "/p"), ("/t", "/q")]),
+            overlay: None,
             findings: 5,
             locate: 0,
             report: Some("r.json".into()),
             strict_names: true,
             strict_strings: true,
+            harness_selection: None,
             run: RunArgs {
                 store: "s".into(),
                 jobs: Some(3),
@@ -595,11 +609,13 @@ fn s8_7_verify_options() {
             round: 0,
             declared: None,
             image: ImageArgs::default(),
+            overlay: None,
             findings: DEFAULT_FINDINGS,
             locate: DEFAULT_LOCATE,
             report: None,
             strict_names: false,
             strict_strings: false,
+            harness_selection: None,
             run: default_run(),
         }
     );
@@ -727,6 +743,7 @@ fn s8_8_declare_options() {
             members_only: true,
             jobs: Some(4),
             image: image(&[("/s", "/p")]),
+            overlay: None,
             store: "s".into(),
             only: vec![b"a".to_vec(), b"b".to_vec()],
             limit: Some(2),
@@ -975,7 +992,26 @@ fn wp192_migrate_survey_options() {
             assert_eq!(a.rebuilt.len(), 1);
             assert_eq!(a.format, SurveyFormat::Json);
             assert_eq!(a.run.jobs, Some(2));
+            assert!(!a.unlisted_readonly);
         }
+        other => panic!("unexpected parse result: {other:?}"),
+    }
+
+    // WP-254 (OWN-G2): `--unlisted-readonly` opt-in flag.
+    match parse(&[
+        "migrate",
+        "survey",
+        "--db",
+        "c.json",
+        "--owned",
+        "src",
+        "--from",
+        "legacy",
+        "--to",
+        "acme",
+        "--unlisted-readonly",
+    ]) {
+        Ok(Invocation::MigrateSurvey(a)) => assert!(a.unlisted_readonly),
         other => panic!("unexpected parse result: {other:?}"),
     }
 
@@ -995,4 +1031,14 @@ fn wp192_migrate_survey_options() {
         usage_error(&["migrate", "survey", "--db", "c.json", "--from", "legacy", "--to", "acme"])
             .contains("--owned")
     );
+}
+
+#[test]
+fn wp257_toolchain_options() {
+    assert_eq!(parse(&["toolchain"]), Ok(Invocation::Toolchain { json: false }));
+    assert_eq!(parse(&["toolchain", "--json"]), Ok(Invocation::Toolchain { json: true }));
+    assert!(usage_error(&["toolchain", "--json", "--json"]).contains("--json"));
+    assert!(usage_error(&["toolchain", "--json=true"]).contains("--json"));
+    assert!(usage_error(&["toolchain", "--unknown"]).contains("--unknown"));
+    assert!(usage_error(&["toolchain", "extra"]).contains("extra"));
 }

@@ -4,6 +4,12 @@
 
 #![allow(dead_code)]
 
+#[path = "../../../tests/common/executable.rs"]
+mod executable;
+
+#[allow(unused_imports, reason = "fixture binaries import the operations they need")]
+pub use executable::{copy_executable, write_executable, write_new_executable};
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -144,14 +150,4 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
     }
-}
-
-/// Runs the script `p --probe` through the shared
-/// [`slip_exec::process::wait_executable`] `ETXTBSY` retry helper so a
-/// sibling thread's forked child transiently holding the write fd cannot
-/// cause a spurious "Text file busy" failure.
-pub fn wait_executable(p: &Path) {
-    let st =
-        slip_exec::process::wait_executable(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
-    assert!(st.success(), "{}: {st}", p.display());
 }
