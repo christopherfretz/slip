@@ -1012,8 +1012,9 @@ in both places.
   `Scratch::from_cargo_root`. A direct Cargo fallback passed to
   `work_root_or` counts as part of that one call.
   The shared `Scratch` and `work_root` implementations own the underlying
-  allocations. Helpers accept or return the scratch guard for the work
-  they do, including when the caller asserts on derived results. Both
+  allocations. A helper that returns results derived from scratch work
+  accepts or returns the guard so it stays alive through the caller's
+  assertions. Both
   the ordinary and folding work root sweeps retain marked failed
   scratch for 24 hours. Hard-coded absolute paths in test code are left
   to review.
