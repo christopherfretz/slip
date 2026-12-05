@@ -233,7 +233,7 @@ fn migrate_namespace(work: &Path, source_dir: &Path, from: &str, to: &str) -> Va
 
 /// The supported sibling rename rewrites both qualified declarations to J.
 /// Its generated image retains the variable value and the friend access.
-/// The independent verifier accepts it with Kiln WP-4544's CallExpr ABI fact.
+/// The independent verifier accepts it with Kiln WP-4544's `CallExpr` ABI fact.
 #[test]
 fn wp291_inline_sibling_migration_preserves_template_qualifiers() {
     let work = Scratch::from_root(common::work_root, "wp291-inline-sibling-migration")
