@@ -310,7 +310,8 @@ fn compile_with(
     };
     let compiled = (|| {
         for (tu, flags) in tus {
-            let out = oracle::oracle().compile()
+            let out = oracle::oracle()
+                .compile()
                 .args(["-std=c++20", "-fsyntax-only"])
                 .args(extra)
                 .arg(format!("-I{}", root.display()))

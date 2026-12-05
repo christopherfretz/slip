@@ -909,16 +909,9 @@ struct Env {
 
 impl Env {
     fn from_process() -> Env {
-        Self::with_oracle(oracle::try_oracle(), std::env::var_os("SLIP_REQUIRE_ALL").as_deref())
-    }
-
-    fn with_oracle(
-        oracle: Option<&'static oracle::Oracle>,
-        require_all: Option<&std::ffi::OsStr>,
-    ) -> Env {
         Env {
-            cc: oracle.map(Compiler::Identified),
-            require_all: require_all.is_some_and(|v| v == "1"),
+            cc: oracle::try_oracle().map(Compiler::Identified),
+            require_all: std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1"),
         }
     }
 }
@@ -1728,8 +1721,25 @@ fn outcomes_end_to_end_and_pre_2() {
 /// (never a silent skip), naming `SLIP_REQUIRE_ALL=1`.
 #[test]
 fn wp240_gate_env_require_all_errors_without_compiler() {
-    let root = work_dir("wp240-require-all");
-    let gate_env = Env::with_oracle(None, Some(std::ffi::OsStr::new("1")));
+    const CHILD_ROOT: &str = "SLIP_WP240_NO_ORACLE_CHILD_ROOT";
+    let Some(child_root) = std::env::var_os(CHILD_ROOT) else {
+        let root = work_dir("wp240-require-all");
+        let path = root.join("bin");
+        std::fs::create_dir(&path).unwrap();
+        write_executable_script(&path, "clang++", "exit 0");
+        let child = proc::program(std::env::current_exe().unwrap())
+            .args(["--exact", "wp240_gate_env_require_all_errors_without_compiler", "--nocapture"])
+            .env(CHILD_ROOT, root.path())
+            .env("PATH", &path)
+            .env("SLIP_REQUIRE_ALL", "1")
+            .output()
+            .unwrap();
+        assert!(child.status.success(), "{child:?}");
+        assert!(String::from_utf8_lossy(&child.stdout).contains("tier T2 saw no Clang 19"));
+        return;
+    };
+    let root = PathBuf::from(child_root);
+    let gate_env = Env::from_process();
     assert!(gate_env.cc.is_none());
     assert!(gate_env.require_all);
 
@@ -1757,7 +1767,7 @@ fn wp240_gate_env_require_all_errors_without_compiler() {
             "error found field must name SLIP_REQUIRE_ALL=1: {r:#?}"
         );
     }
-    let _ = std::fs::remove_dir_all(&root);
+    println!("tier T2 saw no Clang 19");
 }
 
 /// §1 tier T2: the production compiler disagreeing with a line is `ERROR`.
