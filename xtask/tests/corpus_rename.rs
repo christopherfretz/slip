@@ -2713,10 +2713,8 @@ fn wp278_fu2_corpus_judge_is_d1_shaped_and_verified() {
                 1,
                 "spawn {idx} must clear env leaving ONLY TMPDIR, got: {seen:?}"
             );
-            let tmpdir = seen
-                .get(OsStr::new("TMPDIR"))
-                .expect("TMPDIR must be present")
-                .to_string_lossy();
+            let tmpdir =
+                seen.get(OsStr::new("TMPDIR")).expect("TMPDIR must be present").to_string_lossy();
             let probe = idx < 4;
             assert!(
                 if probe {
