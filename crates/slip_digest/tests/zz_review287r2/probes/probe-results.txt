@@ -1,0 +1,111 @@
+== ctl cohort (A1
+A2)
+A: clang++-19 exit 1, expected 0
+Leak-A1/macro-boundary:2:2: error: k7-proof-macro-leak LEAKMX
+Leak-A1/entered:1:9: warning: k7-proof-entered
+Leak-A2/entered:1:9: warning: k7-proof-entered
+exit 1
+== ctl A2 alone
+A: clang++-19 exit 1, expected 0
+In file included from cohort.cpp:21:
+./Leak-A2/main.cpp:2:47: error: expected '(' for function-style cast or type construction
+./Leak-A2/main.cpp:2:71: error: conversion from 'int *' to 'void *' is not allowed in a converted constant expression
+exit 1
+== v1 cohort (A1
+A2)
+clang++-19 proved 2 changed bindings
+exit 0
+== v1 A2 alone
+A: clang++-19 exit 1, expected 0
+In file included from cohort.cpp:21:
+./Leak-A2/main.cpp:2:61: error: expected '(' for function-style cast or type construction
+./Leak-A2/main.cpp:2:85: error: conversion from 'int *' to 'void *' is not allowed in a converted constant expression
+exit 1
+== v2 cohort (A1
+A2)
+clang++-19 proved 2 changed bindings
+exit 0
+== v2 A2 alone
+A: clang++-19 exit 1, expected 0
+In file included from cohort.cpp:21:
+./Leak-A2/main.cpp:2:54: error: expected '(' for function-style cast or type construction
+./Leak-A2/main.cpp:2:78: error: conversion from 'int *' to 'void *' is not allowed in a converted constant expression
+exit 1
+== v3 cohort (A1
+A2)
+A: clang++-19 exit 1, expected 0
+Leak-A1/macro-boundary:2:2: error: k7-proof-macro-leak LEAKMX
+Leak-A1/entered:1:9: warning: k7-proof-entered
+Leak-A2/entered:1:9: warning: k7-proof-entered
+exit 1
+== v3 A2 alone
+clang++-19 proved 1 changed bindings
+exit 0
+== v4 cohort (A1
+A2)
+A: clang++-19 exit 1, expected 0
+Leak-A1/macro-boundary:2:2: error: k7-proof-macro-leak LEAKMX
+Leak-A1/entered:1:9: warning: k7-proof-entered
+Leak-A2/entered:1:9: warning: k7-proof-entered
+exit 1
+== v4 A2 alone
+A: clang++-19 exit 1, expected 0
+In file included from cohort.cpp:21:
+./Leak-A2/main.cpp:2:47: error: expected '(' for function-style cast or type construction
+./Leak-A2/main.cpp:2:71: error: conversion from 'int *' to 'void *' is not allowed in a converted constant expression
+exit 1
+== v5 cohort (A1
+A2)
+A: clang++-19 exit 1, expected 0
+Leak-A1/entered:1:9: warning: k7-proof-entered
+Leak-A2/macro-boundary:2:2: error: k7-proof-macro-leak LEAKMX
+Leak-A2/entered:1:9: warning: k7-proof-entered
+exit 1
+== v5 A2 alone
+A: clang++-19 exit 1, expected 0
+Leak-A2/macro-boundary:2:2: error: k7-proof-macro-leak LEAKMX
+Leak-A2/entered:1:9: warning: k7-proof-entered
+exit 1
+== v6 cohort (A1
+A2)
+A: clang++-19 exit 1, expected 0
+Leak-A1/macro-boundary:2:2: error: k7-proof-macro-leak LEAKOBJ
+Leak-A1/entered:1:9: warning: k7-proof-entered
+Leak-A2/entered:1:9: warning: k7-proof-entered
+exit 1
+== v6 A2 alone
+A: clang++-19 exit 1, expected 0
+In file included from cohort.cpp:21:
+./Leak-A2/main.cpp:1:1: error: unknown type name 'LEAKOBJ'
+Leak-A2/entered:1:9: warning: k7-proof-entered
+exit 1
+== v7 cohort (A1
+A2)
+clang++-19 proved 2 changed bindings
+exit 0
+== v7 A2 alone
+clang++-19 proved 1 changed bindings
+exit 0
+== v8 cohort (A1
+A2)
+A: clang++-19 exit 1, expected 0
+Leak-A1/macro-boundary:2:2: error: k7-proof-macro-leak LEAKMX
+Leak-A1/entered:1:9: warning: k7-proof-entered
+Leak-A2/entered:1:9: warning: k7-proof-entered
+exit 1
+== v8 A2 alone
+A: clang++-19 exit 1, expected 0
+In file included from cohort.cpp:21:
+./Leak-A2/main.cpp:2:47: error: expected '(' for function-style cast or type construction
+./Leak-A2/main.cpp:2:71: error: conversion from 'int *' to 'void *' is not allowed in a converted constant expression
+exit 1
+== v9 cohort (A1
+A2)
+clang++-19 proved 2 changed bindings
+exit 0
+== v9 A2 alone
+A: clang++-19 exit 1, expected 0
+In file included from cohort.cpp:21:
+./Leak-A2/main.cpp:5:47: error: expected '(' for function-style cast or type construction
+./Leak-A2/main.cpp:5:71: error: conversion from 'int *' to 'void *' is not allowed in a converted constant expression
+exit 1

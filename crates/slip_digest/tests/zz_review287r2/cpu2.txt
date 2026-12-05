@@ -1,0 +1,7 @@
+main k7_partial_clang wall/user/sys 6.196 2.872 2.491 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.84s 
+head k7_partial_clang wall/user/sys 6.929 3.625 4.115 test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.62s 
+head k7_partial_clang wall/user/sys 6.817 3.626 4.124 test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.64s 
+main k7_partial_clang wall/user/sys 7.646 2.486 2.387 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.24s 
+main k7_partial_clang wall/user/sys 5.258 2.570 2.302 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.08s 
+head k7_partial_clang wall/user/sys 6.802 3.503 3.979 test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.61s 
+finished
