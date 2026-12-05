@@ -1024,8 +1024,25 @@ pub(super) fn build_unit_plan<L: BasisPartLoader>(
 ) -> Result<MigrateClaimBuilder, String> {
     let mut builder = MigrateClaimBuilder::new();
     plan_blocks(unit, rule, ownership, keys, basis, files, subject_path, &mut builder)?;
-    // The requalifier (WP-249, 195-K K2): its world is read from the block plan's
-    // claims above, so it runs after them. J0: clang and verify judge the image.
+    write_requalify_claims(unit, rule, ownership, keys, basis, files, subject_path, &mut builder)?;
+    Ok(builder)
+}
+
+/// The requalifier's claims (WP-249, 195-K K2) on `builder`, which holds the block
+/// plan's claims: its world is read from them, so it runs after [`plan_blocks`]
+/// (and after the harness's survey of the block plan, which reads that plan
+/// alone). J0: clang and verify judge the image.
+#[allow(clippy::too_many_arguments, reason = "the claim writers' inputs, each its own")]
+pub(super) fn write_requalify_claims<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    keys: &mut Keys<'_>,
+    basis: &mut BasisLookup<'_, L>,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    builder: &mut MigrateClaimBuilder,
+) -> Result<(), String> {
     super::requalify::write_claims(
         unit,
         rule,
@@ -1034,10 +1051,9 @@ pub(super) fn build_unit_plan<L: BasisPartLoader>(
         basis,
         files,
         subject_path,
-        &mut builder,
+        builder,
         super::requalify::Judge::Deferred,
-    )?;
-    Ok(builder)
+    )
 }
 
 pub(super) fn finish_unit_plan<L: BasisPartLoader>(

@@ -206,7 +206,7 @@ const UNCURABLE_HERE: &[(&str, &str, &str)] = &[
     //
     // WP-249 FR1 (MF-1): a name that reaches a staying entity through an inline
     // root it does not write refuses `inline_view` until Kiln's KR-5 respell query
-    // (ledger row 108). Its pins are the units of the route's declarations and the
+    // (ledger row 111). Its pins are the units of the route's declarations and the
     // holder; once those stay nothing is left to pin, and staying everything keeps
     // the name exactly as it is, so the refusal stays: an over-refusal, never a
     // wrong answer. Every case of this file: `inline_view` is R4's reason only.
@@ -214,7 +214,7 @@ const UNCURABLE_HERE: &[(&str, &str, &str)] = &[
 ];
 
 /// Why an R4 `inline_view` refusal outlives every stay (WP-249 FR1, MF-1).
-const R4_UNTIL_KR5: &str = "R4: an unwritten inline component is refused until Kiln KR-5 answers the respelling (ledger row 108)";
+const R4_UNTIL_KR5: &str = "R4: an unwritten inline component is refused until Kiln KR-5 answers the respelling (ledger row 111)";
 
 /// WD4's invariant on every round of every case in this file, strict from fix
 /// round 4's OPEN-1: a refusal rendered `pin none` is listed with the reason no
@@ -2071,7 +2071,7 @@ fn assert_refused_then_kept(
 }
 
 /// WP-249 FR1 (MF-1): a name through the inline root that it does not write
-/// refuses R4 `inline_view` until Kiln's KR-5 respell query (ledger row 108).
+/// refuses R4 `inline_view` until Kiln's KR-5 respell query (ledger row 111).
 /// Each `r4` entry is a site and its pin in round 1 (`None`: not refused in round
 /// 1, `Some("none")`: `pin none` from the start). Round 1 refuses
 /// `kinds_sites_pins` and those `inline_view`s; the loop ends `pin none`

@@ -3513,7 +3513,7 @@ ending at the site's end (`spec/verify.md` §10.2).
 
 Until Kiln's KR-5 (the spelling of a view, design 195-K §5), the view's path is
 read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
-`resolve_ns_path` (ledger rows 108 and 109):
+`resolve_ns_path` (ledger rows 111 and 112):
 
 - an inline namespace on the view's path the name did not write is never
   written and never written past: a spelling that would pass one is

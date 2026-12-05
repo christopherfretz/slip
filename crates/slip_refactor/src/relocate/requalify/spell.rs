@@ -2,17 +2,17 @@
 //! 195-K §2.5): the pieces that replace a written name's whole claim site, from
 //! its first component (or its `::`) through its anchor (R12).
 //!
-//! **Interim of Kiln KR-5 (ledger rows 108 and 109, closed by K4).** Until Kiln
+//! **Interim of Kiln KR-5 (ledger rows 111 and 112, closed by K4).** Until Kiln
 //! returns the identifiers of a respelled name and says whether a name may be
 //! respelled at all, this module reads them from Kiln's records it already has:
 //!
-//! - **The namespace path derivation (row 108).** A view's components are the
+//! - **The namespace path derivation (row 111).** A view's components are the
 //!   names of the namespaces that hold it (`Decl::ctx`, through linkage and
 //!   `export` blocks), each read from the namespace declaration's own name; a
 //!   path is accepted only if Kiln's `resolve_ns_path` names the view by it from
 //!   the translation unit (for a view that moves, under the counterfactual that
 //!   gives the root's content to `--to`).
-//! - **The respellable allow-list (row 109).** A name is respelled only when its
+//! - **The respellable allow-list (row 112).** A name is respelled only when its
 //!   anchor's own token is one plain tier-0 identifier of an owned file
 //!   (`anchor_piece` → `Sites::name_token`), it ends the claim site, and
 //!   (unqualified) starts it; every written component before the anchor names
@@ -82,7 +82,7 @@ struct Component {
 
 /// The namespaces holding `view` (itself included), outermost first: Kiln's
 /// `ctx` chain through linkage and `export` blocks to the translation unit
-/// (row 108). `None` when the chain meets anything else or never ends.
+/// (row 111). `None` when the chain meets anything else or never ends.
 fn view_path(ast: &Ast, view: DeclId) -> Option<Vec<Component>> {
     let mut out = Vec::new();
     let mut cur = ast.primary_context(ast.redecl_context(view));
@@ -167,7 +167,7 @@ pub(super) struct Ask<'a> {
 /// # Errors
 ///
 /// The reason the name is not respelled: [`Reason::SpellRejected`] (the
-/// allow-list, row 109, or the path derivation, row 108),
+/// allow-list, row 112, or the path derivation, row 111),
 /// [`Reason::CommentInName`] (row 110), [`Reason::UnnamedView`] or
 /// [`Reason::InlineView`] (R4).
 pub(super) fn spell(
@@ -234,7 +234,7 @@ pub(super) fn spell(
 
 /// The anchor's identifier (its found declaration's name, from Kiln's
 /// interner) and the key of the entity it denotes, after the allow-list's token
-/// check (row 109).
+/// check (row 112).
 fn anchor_piece(
     ask: &Ask<'_>,
     keys: &mut Keys<'_>,
@@ -323,7 +323,7 @@ struct ImageComponent {
     inline: bool,
 }
 
-/// The view's path in the image (row 108): its own names for a view that
+/// The view's path in the image (row 111): its own names for a view that
 /// stays (`S`) or is outside the root (`Out`); `--to` and the names below the
 /// root for a view that moves (`M`). Accepted only when `resolve_ns_path`
 /// names the view by it from the translation unit.
