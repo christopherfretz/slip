@@ -539,6 +539,21 @@ impl<'r> Unit<'r> {
     pub fn stack_remaining(&self) -> Option<usize> {
         kiln_sema::stack_guard::StackGuard::current().remaining()
     }
+
+    /// Whether text can be pasted at decoded byte `offset` of `file`
+    /// ([`crate::openings::placement_admissible`], Kiln's
+    /// `kiln_driver::placement_admissible`, WP-4046/WP-4063).
+    ///
+    /// # Errors
+    /// Kiln's first violated condition; `NoRecord` when the unit was parsed
+    /// without a preprocessing record ([`Unit::pp_record`] is `None`).
+    pub fn placement_admissible(
+        &self,
+        file: FileId,
+        offset: u32,
+    ) -> Result<crate::openings::Placement, crate::openings::PlacementReason> {
+        crate::openings::placement_admissible(self.ast, self.sm, self.pp_record, file, offset)
+    }
 }
 
 impl std::fmt::Debug for Unit<'_> {
