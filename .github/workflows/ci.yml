@@ -162,6 +162,11 @@ jobs:
     defaults:
       run: { shell: bash }
     steps:
+      # Checkout makes the timing script available after either verdict fails.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
       - name: every job succeeded
         env:
           RESULTS: ${{ toJSON(needs) }}
@@ -178,23 +183,20 @@ jobs:
       # A job's success says only that its steps exited 0. The records say
       # the gate ran in it and passed: each job's gate-slice.sh writes one
       # whatever the verdict, and a job whose gate did not run writes none.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/scripts
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { pattern: gate-*, path: .build/records }
       - name: every slice of the gate ran and passed
         run: python3 -I .github/scripts/check-records.py .build/records
       - name: record runner timing
         id: runner_timing
+        if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 1
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 -I .github/scripts/runner-timing.py .build/check-out/runner-timing.json
       - name: upload runner timing
-        if: ${{ steps.runner_timing.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.runner_timing.outcome == 'success' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
