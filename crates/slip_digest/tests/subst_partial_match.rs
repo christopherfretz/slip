@@ -42,6 +42,8 @@ use slip_verify::compare::{Exemptions, compare_groups, verdict};
 mod recheck_cases;
 #[path = "subst_partial_match/review_cases.rs"]
 mod review_cases;
+#[path = "subst_partial_match/zz_review267r3.rs"]
+mod zz_review267r3;
 #[path = "subst_partial_match/subst_keyed.rs"]
 mod subst_keyed;
 
