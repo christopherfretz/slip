@@ -5321,6 +5321,152 @@ fn wp275_preflight_refuses_verdict_changing_rustflags() {
     }
 }
 
+#[test]
+fn wp283_preflight_refuses_switching_the_process_rule_off() {
+    let host = ci::HostInfo::default();
+    for (name, separator) in [
+        ("RUSTFLAGS", " "),
+        ("CARGO_BUILD_RUSTFLAGS", " "),
+        ("CARGO_ENCODED_RUSTFLAGS", "\x1f"),
+        ("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS", " "),
+    ] {
+        let check = |args: &[&str]| {
+            let env = ci::StepEnv::from_vars([(name.into(), args.join(separator).into())], None, 4);
+            ci::check_preflight(&host, &env)
+                .into_iter()
+                .filter(|message| message.starts_with(&format!("preflight: {name} ")))
+                .collect::<Vec<_>>()
+        };
+        for (args, lint) in [
+            (&["-A", "clippy::disallowed_methods"][..], "--allow clippy::disallowed_methods"),
+            (&["-Aclippy::disallowed_methods"][..], "--allow clippy::disallowed_methods"),
+            (&["--allow", "clippy::style"][..], "--allow clippy::style"),
+            (&["--allow=clippy::style"][..], "--allow clippy::style"),
+            (&["--cap-lints=warn"][..], "--cap-lints warn"),
+            (&["--cap-lints", "allow"][..], "--cap-lints allow"),
+            (
+                &["--force-warn", "clippy::disallowed_methods"][..],
+                "--force-warn clippy::disallowed_methods",
+            ),
+            (&["--force-warn=clippy::all"][..], "--force-warn clippy::all"),
+            (&["-W", "clippy::style"][..], "--warn clippy::style"),
+            (&["-Wclippy::all"][..], "--warn clippy::all"),
+            (&["--warn", "clippy::all"][..], "--warn clippy::all"),
+            (&["--warn=warnings"][..], "--warn warnings"),
+            (&["-gAclippy::disallowed-methods"][..], "--allow clippy::disallowed-methods"),
+            (&["-Arenamed-and-removed-lints"][..], "--allow renamed-and-removed-lints"),
+        ] {
+            assert_eq!(
+                check(args),
+                [format!(
+                    "preflight: {name} sets lint levels that can weaken the gate's process rule: {lint}; unset them"
+                )],
+                "{name} {args:?}"
+            );
+        }
+        for args in [
+            &["-C", "link-arg=-Aclippy::style"][..],
+            &["--codegen=link-arg=--cap-lints=allow"][..],
+            &["--warn=clippy::needless_return"][..],
+            &["--force-warn", "dead_code"][..],
+            &["--cap-lints", "deny"][..],
+            &["--cap-lints=forbid"][..],
+            &["-Dclippy::disallowed_methods"][..],
+            &["--forbid", "clippy::all"][..],
+            &["--", "-Awarnings"][..],
+        ] {
+            assert!(check(args).is_empty(), "{name} {args:?}");
+        }
+        if separator == "\x1f" {
+            let linker = ["--codegen", "link-arg=literal --force-warn clippy::style -Awarnings"];
+            assert!(check(&linker).is_empty(), "{name} {linker:?}");
+        }
+    }
+    let rustdoc = ci::StepEnv::from_vars([("RUSTDOCFLAGS".into(), "-Awarnings".into())], None, 4);
+    assert!(
+        ci::check_preflight(&host, &rustdoc)
+            .iter()
+            .all(|line| !line.starts_with("preflight: RUSTDOCFLAGS "))
+    );
+}
+
+const WP283_WRAPPER_VARS: &[&str] = &[
+    "RUSTC_WRAPPER",
+    "RUSTC_WORKSPACE_WRAPPER",
+    "CARGO_BUILD_RUSTC_WRAPPER",
+    "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+];
+
+#[test]
+fn wp283_preflight_refuses_caller_rustc_wrappers() {
+    let host = ci::HostInfo::default();
+    for &name in WP283_WRAPPER_VARS {
+        for (value, refused) in [("sccache", true), ("/bin/path with spaces", true), ("", false)] {
+            let env = ci::StepEnv::from_vars([(name.into(), value.into())], None, 4);
+            let seen: Vec<_> = ci::check_preflight(&host, &env)
+                .into_iter()
+                .filter(|message| message.starts_with(&format!("preflight: {name} ")))
+                .collect();
+            if refused {
+                assert_eq!(
+                    seen,
+                    [format!(
+                        "preflight: {name} is set: a rustc wrapper can change the gate's compiler invocation; unset it"
+                    )],
+                    "{name}={value:?}"
+                );
+            } else {
+                assert!(seen.is_empty(), "{name}={value:?}: {seen:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn wp283_gate_steps_refuse_compiler_overrides_before_cargo() {
+    let fixture = Fixture::new("wp283-compiler-overrides");
+    let fake_cargo = write_script(&fixture, "bin/cargo", ": > cargo-ran\nexit 1\n");
+    for args in [
+        &["--step", "preflight"][..],
+        &["--step", "clippy"][..],
+        &["--quick", "--step", "clippy"][..],
+        &["--step", "kiln"][..],
+        &["--step", "kiln", "--shard", "2/2"][..],
+        &["--list-binaries", "kiln"][..],
+    ] {
+        for (name, value, message) in [
+            ("RUSTFLAGS", "-Aclippy::disallowed_methods", "sets lint levels"),
+            ("CARGO_BUILD_RUSTFLAGS", "--cap-lints=warn", "sets lint levels"),
+            ("CARGO_ENCODED_RUSTFLAGS", "--force-warn\x1fclippy::style", "sets lint levels"),
+        ]
+        .into_iter()
+        .chain(WP283_WRAPPER_VARS.iter().map(|&name| (name, "sccache", "is set")))
+        {
+            let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+                .env_clear()
+                .envs(common::gate_fixture_env())
+                .env("CARGO", &fake_cargo)
+                .env("CARGO_MANIFEST_DIR", fixture.path("xtask"))
+                .env("SLIP_TEST_ROOT", fixture.root())
+                .env(name, value)
+                .current_dir(fixture.root())
+                .arg("ci")
+                .args(args)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{args:?} {name}: {stdout}{stderr}");
+            let diagnostic = format!("preflight: {name} {message}");
+            assert!(
+                stdout.contains(&diagnostic) || stderr.contains(&diagnostic),
+                "{args:?} {name}: {stdout}{stderr}"
+            );
+            assert!(!fixture.path("cargo-ran").exists(), "{args:?} {name}: Cargo ran");
+        }
+    }
+}
+
 /// §2.1. Preflight refuses rustc’s short forms of `-C opt-level`.
 #[test]
 fn wp275_preflight_refuses_the_short_optimisation_flag() {

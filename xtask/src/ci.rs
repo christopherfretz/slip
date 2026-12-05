@@ -943,12 +943,58 @@ pub fn cargo_profile_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String>
     refused
 }
 
-/// Reports verdict-changing rustc and rustdoc switches passed through
-/// Cargo's flags environment variables. Linker arguments remain usable.
-fn rustflags_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String> {
+fn process_rule_lint(lint: &str) -> bool {
+    let lint = lint.replace('-', "_");
+    matches!(lint.as_str(), "warnings" | "renamed_and_removed_lints")
+        || lint.strip_prefix("clippy::").is_some_and(|lint| {
+            matches!(lint, "all" | "style") || lint.starts_with("disallowed_method")
+        })
+}
+
+fn lint_level_flag<'a>(
+    arg: &'a str,
+    short: Option<&'a str>,
+    args: &mut impl Iterator<Item = &'a str>,
+) -> Option<(&'a str, Option<&'a str>)> {
+    let (flag, inline) = arg.split_once('=').map_or((arg, None), |(f, v)| (f, Some(v)));
+    match (flag, short) {
+        ("--allow" | "--warn" | "--cap-lints" | "--force-warn", _) => {
+            Some((flag, inline.or_else(|| args.next())))
+        }
+        (_, Some(short)) if short.starts_with(['A', 'W']) => {
+            let (level, value) = short.split_at(1);
+            let flag = if level == "A" { "--allow" } else { "--warn" };
+            let value = if value.is_empty() { args.next() } else { Some(value) };
+            Some((flag, value))
+        }
+        _ => None,
+    }
+}
+
+/// Refuse caller compiler settings that can weaken the process rule. Full
+/// preflight also reports the verdict-changing codegen switches (WP-275).
+/// Each flag source uses Cargo's argument boundaries, including linker operands.
+fn compiler_options_preflight(
+    gate_env: &[(OsString, OsString)],
+    check_codegen: bool,
+) -> Vec<String> {
     let mut refused = Vec::new();
     for (name, value) in gate_env {
         let Some(name) = name.to_str() else { continue };
+        if !value.is_empty()
+            && matches!(
+                name,
+                "RUSTC_WRAPPER"
+                    | "RUSTC_WORKSPACE_WRAPPER"
+                    | "CARGO_BUILD_RUSTC_WRAPPER"
+                    | "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"
+            )
+        {
+            refused.push(format!(
+                "preflight: {name} is set: a rustc wrapper can change the gate's compiler invocation; unset it"
+            ));
+        }
+
         let encoded = matches!(name, "CARGO_ENCODED_RUSTFLAGS" | "CARGO_ENCODED_RUSTDOCFLAGS");
         let target = name
             .strip_prefix("CARGO_TARGET_")
@@ -969,6 +1015,7 @@ fn rustflags_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String> {
             .split(|c: char| if encoded { c == '\x1f' } else { c.is_ascii_whitespace() })
             .filter(|arg| !arg.is_empty());
         let mut keys = BTreeSet::new();
+        let mut lint_levels = BTreeSet::new();
         while let Some(arg) = args.next() {
             if arg == "--" {
                 break;
@@ -979,13 +1026,24 @@ fn rustflags_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String> {
                 .strip_prefix('-')
                 .filter(|arg| !arg.starts_with('-'))
                 .map(|arg| arg.trim_start_matches(['g', 'v', 'V', 'h']));
+            if let Some((flag, value)) = lint_level_flag(arg, short, &mut args) {
+                if name.ends_with("RUSTFLAGS")
+                    && let Some(value) = value.filter(|&value| match flag {
+                        "--cap-lints" => matches!(value, "allow" | "warn"),
+                        _ => process_rule_lint(value),
+                    })
+                {
+                    lint_levels.insert(format!("{flag} {value}"));
+                }
+                continue;
+            }
             let option = match (arg, short) {
                 (_, Some(short)) if short.starts_with('O') => {
                     keys.insert("opt-level".to_owned());
                     continue;
                 }
                 ("--codegen", _) | (_, Some("C")) => args.next(),
-                (_, Some("L" | "l" | "o" | "A" | "W" | "D" | "F" | "Z")) => {
+                ("--deny" | "--forbid", _) | (_, Some("L" | "l" | "o" | "D" | "F" | "Z")) => {
                     args.next();
                     None
                 }
@@ -1001,11 +1059,18 @@ fn rustflags_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String> {
                 }
             }
         }
-        if !keys.is_empty() {
+        if check_codegen && !keys.is_empty() {
             let keys: Vec<_> = keys.into_iter().collect();
             refused.push(format!(
                 "preflight: {name} sets codegen options that can change what the tests check: {}; unset them",
                 keys.join(", ")
+            ));
+        }
+        if !lint_levels.is_empty() {
+            let lint_levels: Vec<_> = lint_levels.into_iter().collect();
+            refused.push(format!(
+                "preflight: {name} sets lint levels that can weaken the gate's process rule: {}; unset them",
+                lint_levels.join(", ")
             ));
         }
     }
@@ -1022,7 +1087,7 @@ pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
     check_preflight_path_entries(path_env.as_deref(), &mut missing);
     missing.extend(rss_cap_preflight(env.rss_cap_kb.as_deref(), info.own_status.as_deref()));
     missing.extend(cargo_profile_preflight(&env.gate_env));
-    missing.extend(rustflags_preflight(&env.gate_env));
+    missing.extend(compiler_options_preflight(&env.gate_env, true));
 
     if let Some(err) = &info.oracle_probe_error {
         missing.push(format!("preflight: {err}"));
@@ -2335,6 +2400,17 @@ pub fn run(
     if let Some(msg) = bless_refusal(env.bless.as_deref()) {
         let _ = writeln!(out, "{msg}");
         let _ = writeln!(out, "ci: FAILED ({BLESS} is set)");
+        let _ = out.flush();
+        return false;
+    }
+    // Standalone and quick invocations can omit the preflight step. Check
+    // before the entry probe or any other Cargo process uses the caller's flags.
+    let compiler_options = compiler_options_preflight(&env.gate_env, false);
+    if !compiler_options.is_empty() {
+        for message in compiler_options {
+            let _ = writeln!(out, "{message}");
+        }
+        let _ = writeln!(out, "ci: FAILED (preflight)");
         let _ = out.flush();
         return false;
     }
@@ -4420,6 +4496,10 @@ pub fn list_binaries(
         "kiln" => KILN_CRATES,
         _ => return Err(format!("`--list-binaries` takes `test` or `kiln`, not `{step}`")),
     };
+    let compiler_options = compiler_options_preflight(&env.gate_env, false);
+    if !compiler_options.is_empty() {
+        return Err(compiler_options.join("\n"));
+    }
     let pkg_args: Vec<&str> = selected.iter().flat_map(|c| ["-p", c]).collect();
     let step_env = test_step_env(env);
     let a0_args =
