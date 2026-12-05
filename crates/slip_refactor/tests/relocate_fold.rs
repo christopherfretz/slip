@@ -1539,26 +1539,45 @@ fn fold_wp304_hidden_declaration_without_a_definition_or_redeclaration_has_no_ed
     );
 }
 
-/// Kiln WP-4560: only the missing pattern record uses the legacy tie.
+/// Kiln WP-4560: the instantiated binding ties the class even when the
+/// written pattern has no earlier namespace declaration.
 #[test]
-fn fold_wp304_class_template_friend_fallback_is_limited_to_the_unbound_pattern() {
+fn fold_wp291_instantiated_class_friend_ties_the_class() {
     let body = "template<class T> struct C { template<class U> friend struct F; private: int p = 3; };\n\
                 template<class U> struct F { int get() { return C<int>{}.p; } };\n";
-    for (tag, prior, expected) in [
-        ("wp304_class_friend_fallback", "", 1),
-        ("wp304_class_friend_recorded", "template<class U> struct F;\n", 0),
+    for (tag, prior) in [
+        ("wp291_class_friend_deferred", ""),
+        ("wp291_class_friend_bound", "template<class U> struct F;\n"),
     ] {
         let source = format!(
             "namespace legacy {{\n{prior}{body}}}\nint g() {{ return legacy::F<long>{{}}.get(); }}\n"
         );
         let fx = Fixture::build(tag, &[("a.cpp", &source)], &[("a.cpp", &[])]);
-        assert_eq!(fx.extracted[0].ft1_unbound_pattern_fallback, expected, "{tag}");
         let class = fx.key_named("legacy::C");
         let mut opts = fx.opts();
         opts.policy = Policy::parse("stay legacy::F\n").unwrap();
         let out = fx.fold_with(&mut opts).unwrap();
         assert_eq!(out.stay_set.get(&class), Some([StayReason::S7Primary].as_slice()), "{tag}");
     }
+}
+
+/// The same pattern has no S7 edge until Kiln records an instance binding.
+#[test]
+fn fold_wp291_uninstantiated_class_friend_leaves_the_class_unpinned() {
+    let source = "namespace legacy {\n\
+                  template<class T> struct C { template<class U> friend struct F; private: int p = 3; };\n\
+                  template<class U> struct F { int get() { return C<U>{}.p; } };\n\
+                  }\n";
+    let fx = Fixture::build(
+        "wp291_class_friend_uninstantiated",
+        &[("a.cpp", source)],
+        &[("a.cpp", &[])],
+    );
+    let mut opts = fx.opts();
+    opts.policy = Policy::parse("stay legacy::F\n").unwrap();
+    let out = fx.fold_with(&mut opts).unwrap();
+    assert_eq!(out.stay_set.get(&fx.key_named("legacy::C")), None);
+    assert_eq!(out.physical_friend_links, 0);
 }
 
 #[test]
@@ -1570,7 +1589,6 @@ fn fold_wp304_nested_class_friend_uses_its_pattern_context() {
                   template<class U> struct F { int get() { return C<int>::B{}.p; } };\n\
                   }\nint g() { return legacy::F<long>{}.get(); }\n";
     let fx = Fixture::build("wp304_nested_pattern", &[("a.cpp", source)], &[("a.cpp", &[])]);
-    assert_eq!(fx.extracted[0].ft1_unbound_pattern_fallback, 1);
     let mut opts = fx.opts();
     opts.policy = Policy::parse("stay legacy::F\n").unwrap();
     let out = fx.fold_with(&mut opts).unwrap();
@@ -1581,7 +1599,7 @@ fn fold_wp304_nested_class_friend_uses_its_pattern_context() {
 }
 
 #[test]
-fn fold_wp304_function_pattern_fallback_reaches_only_its_namespace() {
+fn fold_wp291_function_pattern_does_not_tie_other_overloads() {
     let source = "namespace legacy {\n\
                   int f(double) { return 2; }\n\
                   namespace nested { int f(double) { return 4; } }\n\
@@ -1589,16 +1607,12 @@ fn fold_wp304_function_pattern_fallback_reaches_only_its_namespace() {
                   inline int f() { return C<int>{}.p; }\n\
                   }\nint g() { return legacy::f(); }\n";
     let fx = Fixture::build("wp304_function_pattern", &[("a.cpp", source)], &[("a.cpp", &[])]);
-    assert_eq!(fx.extracted[0].ft1_unbound_pattern_fallback, 1);
     let class = fx.key_named("legacy::C");
-    for (target, expected) in [("legacy::f(double)", true), ("legacy::nested::f(double)", false)] {
+    for target in ["legacy::f(double)", "legacy::nested::f(double)"] {
         let mut opts = fx.opts();
         opts.policy = Policy::parse(&format!("stay {target}\n")).unwrap();
         let out = fx.fold_with(&mut opts).unwrap();
-        assert_eq!(
-            out.stay_set.get(&class),
-            expected.then_some([StayReason::S7Primary].as_slice())
-        );
+        assert_eq!(out.stay_set.get(&class), None, "{target}");
     }
 }
 

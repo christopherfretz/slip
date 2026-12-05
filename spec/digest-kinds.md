@@ -1146,6 +1146,7 @@ written like any other builtin.
 | `NoReturn` | written | out | - | only in `TypeView::Attributed`, which is sugar |
 | `LifetimeBound` | written | out | - | only in `TypeView::Attributed`, which is sugar |
 | `Other` | written | out | - | only in `TypeView::Attributed`, which is sugar |
+| `Aligned` | written | out | - | alignment sugar on reflected types (Kiln WP-4401/WP-4402); the operand walk refuses an alignment it cannot compare |
 
 ### `kiln_ast::types::context::ExprOperand`
 
@@ -1282,7 +1283,7 @@ reflection facts (`:792-837`).
 | `CXXRewrittenBinaryOperator` | `:593-597` | `tag K`, `tag BinaryOp` of the written operator, `list` of the written operands | `CXXRewrittenBinaryOperator` |
 | `BinaryConditionalOperator` | `:598-601` | `tag K`, `list` of `a` | `BinaryConditionalOperator` |
 | `ParenListExpr` | `:598-601` | `tag K`, `list` of `a` | `ParenListExpr` |
-| `InitListExpr` | `:598-601` | `tag K`, `list` of `a` | `InitListExpr` |
+| `InitListExpr` | `:580-592` | profile the recorded `syntactic_list` when present (Kiln WP-4552), else `tag K`, `list` of `a` | `InitListExpr` |
 | `DesignatedInitExpr` | `:602-623` | `tag K`, `count` of the designators, each: a field `uv 1`, `sym`; an index `uv 2`, `child`; a range `uv 3`, `child` of each bound; then `child?` of the initialiser | `DesignatedInitExpr` |
 | `CStyleCastExpr` | `:624-636` | `tag K`, `aux CastKind`, `tag ValueCategory`, `type`, `child?` | `CStyleCastExpr` |
 | `CXXFunctionalCastExpr` | `:624-636` | as `CStyleCastExpr` | `CXXFunctionalCastExpr` |
@@ -2142,6 +2143,7 @@ properties of the command line, and a digest is relative to its command
 | `dtst_first_spelling` | written | out | - | printing option |
 | `exc_protos` | bookkeeping | out | - | storage behind `Ast::exception_spec_of` (§4.2 rule 3) |
 | `arg_origins` | written | out | - | first spelling (§4.2 rule 1) |
+| `reflection_arg_keys` | bookkeeping | out | - | canonical reflected argument keys without typedef alignment (Kiln WP-4401/WP-4402) |
 | `expr_origins` | written | out | - | first spelling (§4.2 rule 1) |
 | `alias_converted` | written | out | - | converted arguments of alias specialisations, which are sugar (§4.2 rule 2) |
 | `nns` | bookkeeping | out | - | arena of nested-name-specifiers |
@@ -3186,6 +3188,7 @@ reached them, so its rows are `out` (parity with the old pin).
 | `bound` | entity | out | - | the first declaration of the entity bound (a candidate in a dependent pattern); the friend's target and chain are the facts |
 | `via` | entity | out | - | the using-declaration whose shadow lookup went through: how the name was reached (digest §1 rule 2), as `shadow_named` |
 | `introduces` | flag | out | - | whether the friend introduced a new entity in the innermost scope; the friend's chain says the same |
+| `deferred_to_instantiation` | flag | out | - | WP-4560: the pattern lookup completes at instantiation. Relocation reads this flag. The friend digest reads the instantiated friend target and declaration chain. |
 
 ### `kiln_ast::friend_form::FriendBindingRule`
 
@@ -4043,6 +4046,7 @@ Rules the rows refer to:
 | `CallExpr.bits-member-syntax` | location | out | - | bit 4: call of an explicit-object member function written with member syntax (`s.f(x)`, `p->f(x)`; Kiln WP-3691, `kiln_ast/src/expr.rs:302`); read only by `Ast::begin_loc` and `WrittenExtents`, not code generation or Oven |
 | `CallExpr.bits-adl` | bookkeeping | out | - | bit 5: found by argument-dependent lookup; the callee is the fact (digest §6). Only Kiln's dump reads it, not instantiation or code generation |
 | `CallExpr.bits-assume-ignored` | flag | in | bit | bit 6 |
+| `CallExpr.bits-dependent-callee-lookup` | flag | in | bit | bit 7, normalized through `kiln_abi::call_spelling_uses_dependent_lookup` (WP-4544). Uses the current function or template pattern when known, or Kiln's conservative unknown-owner answer for a shared type or key. |
 | `CallExpr.a` | child | in | child | the callee |
 | `CallExpr.b` | child | in | child* |  |
 | `CXXMemberCallExpr.a` | child | in | child | the callee: a `MemberExpr` or a pointer-to-member operator |
@@ -4082,7 +4086,7 @@ Rules the rows refer to:
 | `BuiltinBitCastExpr.b` | entity | in | type* | as `ImplicitCastExpr.b` |
 | `InitListExpr.a` | child | in | child* | runs of one node: the count of runs, then for each its length and the node once; a GNU range designator's initialiser is one node in every slot it fills |
 | `InitListExpr.b` | child | in | record InitListExtra | index into `init_lists` |
-| `InitListExpr.bits-designated` | written | out | - | bit 4 (Kiln WP-2350): a list without braces of its own that a designator opens (`.a.y = 3`'s list of `a`); it has no written extent. The list's elements and designators are the fact |
+| `InitListExpr.bits-designated` | written | out | - | bit 4: a list opened by a designator with no braces of its own (Kiln WP-2350). WP-4552's ABI fact is carried by the recorded syntactic list and its designators. The profile walks that list where present. |
 | `DesignatedInitExpr.a` | child | in | child | the initialiser; the designators are `ColdExprData` `designators` |
 | `CXXConstructExpr.bits-had-multiple-candidates` | bookkeeping | out | - | bit 6: the constructor chosen is the fact (digest §6) |
 | `CXXConstructExpr.aux` | flag | in | record ConstructInfo |  |
@@ -5008,6 +5012,7 @@ and a value can only name values interned before it, so this ends.
 | `Reflection` | bookkeeping | out | - | not a tag: the `ValueKind` of the same name gives the tag |
 | `Reflection.ty` | type | unsupported | - | reflection (§12) |
 | `Reflection.id` | value | unsupported | - | reflection (§12) |
+| `Reflection.alignment` | value | unsupported | - | alignment from a reflected typedef; reflection (§12) |
 
 ### `kiln_ast::consts::value::FloatKind`
 
@@ -5600,7 +5605,7 @@ WP-3200, `kiln_ast/src/templates.rs:293`), read with `TemplateTables`
 | `unresolved_found` | entity | out | - | per element of an `UnresolvedLookupExpr`'s declarations, the using-shadow it was found through (Kiln WP-3400, `templates.rs:449`): the element's target is written (`UnresolvedLookupExpr.b`, a shadow written as its target); the shadow is how the name was reached (digest §1 rule 2), as `oper_lookups`' `found` |
 | `ttp_owner` | entity | in | ref | by parameter: the template whose head declares a concept template parameter, its mangling parent |
 | `member_like_friend` | entity | in | ref | by friend function template: the class specialisation that is its mangling scope |
-| `anon_window_tags` | bookkeeping | out | - | local anonymous tag suppression lists for mangling (Kiln WP-4263 stage 1). Only Kiln's mangler tests populate this field at this pin. Reclassify when the front end supplies the lists. |
+| `anon_window_tags` | bookkeeping | out | - | local anonymous tag suppression lists for mangling (Kiln WP-4263). Stage 2 supplies them in the front end. The digest observes mangled names through Kiln's ABI query. |
 | `pattern_next` | bookkeeping | out | - | state of the builder |
 | `dependent_depth` | bookkeeping | out | - | state of the builder |
 | `specs` | bookkeeping | out | - | arena: reached through `TemplLink` |

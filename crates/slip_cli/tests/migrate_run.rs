@@ -348,6 +348,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     let summary = json::parse(&fs::read(&summary_path).unwrap()).unwrap();
     assert_eq!(get_u64(&summary, "rounds_run"), Some(2));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert!(get_field(&summary, "ft1_unbound_pattern_fallback").is_none());
     let ov_hex = get_str(&summary, "overlay").expect("accepted overlay digest");
     let ov_id = Digest::from_hex(ov_hex).unwrap();
 

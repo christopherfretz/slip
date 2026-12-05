@@ -1710,10 +1710,9 @@ template <> struct Q<int> {};
     });
 }
 
-// Review item 8: `written` changes nothing the digest reads, on a unit
+// Review item 8: the declaration arena and shard stay the same on a unit
 // with standard headers, macros, templates, default arguments and an
-// inheriting constructor: the declaration arena and the shard are the
-// same (`crates/slip_digest/tests/written_on_off.rs` compares the digest).
+// inheriting constructor. The digest has its own check in written_on_off.rs.
 #[test]
 fn s8_4_written_changes_nothing_the_digest_reads() {
     let dir = tree("on-off-std");
@@ -1722,29 +1721,43 @@ fn s8_4_written_changes_nothing_the_digest_reads() {
     let argv: Vec<String> =
         ["clang++", "-std=c++20", "main.cpp"].iter().map(|s| (*s).to_owned()).collect();
     let o = observer(&dir, &argv);
-    let look = |u: &Unit<'_>| (u.ast().decls.len(), u.ast().types.len(), recorded(u));
+    let look = |u: &Unit<'_>| {
+        let ast = u.ast();
+        let switches =
+            (ast.written_refs.is_on(), ast.written_refs.subst_keys_on(), ast.decl_extents.is_on());
+        (ast.decls.len(), ast.types.len(), switches)
+    };
     let (off_shard, off) = parse_observer_with(&o, Phase::Map, 1, options(false), look).unwrap();
+    let mut refs_argv = argv;
+    refs_argv.push("-fkiln-written-refs".into());
+    let (refs_shard, refs) =
+        parse_observer_with(&observer(&dir, &refs_argv), Phase::Map, 1, options(false), look)
+            .unwrap();
+    let mut keys_options = options(false);
+    keys_options.written_refs = true;
+    let (keys_shard, keys) = parse_observer_with(&o, Phase::Map, 1, keys_options, look).unwrap();
     let (on_shard, on) = parse_observer_with(&o, Phase::Map, 1, options(true), look).unwrap();
     assert_eq!(off_shard.outcome.status, Status::Ok, "{:?}", off_shard.outcome);
-    let (off, on) = (off.unwrap(), on.unwrap());
-    assert!(!off.2 && on.2);
-    // Since Kiln WP-3919 (`cd968f107`), `Substituter::redecl_written_types`
-    // quietly substitutes out-of-line/other redeclaration types solely to
-    // record per-specialization written-reference rows when `written_refs` is
-    // on, interning those temporary types in `ast.types` without creating any
-    // declaration (`off.0 == on.0`) or changing the shard or digest
-    // (`crates/slip_digest/tests/written_on_off.rs`). Pin the exact delta so
-    // any future growth or reduction is caught at the pin move (WP-237 FR1 F4).
-    assert_eq!(off.0, on.0, "declaration arena");
+    let (off, refs, keys, on) = (off.unwrap(), refs.unwrap(), keys.unwrap(), on.unwrap());
     assert_eq!(
-        on.1.checked_sub(off.1),
-        Some(30),
-        "type arena delta (WP-3919 redecl_written_types; off={} on={})",
-        off.1,
-        on.1,
+        [off.2, refs.2, keys.2, on.2],
+        [(false, false, false), (true, false, false), (true, true, false), (true, true, true)],
+        "written references, substitution keys, declaration extents"
     );
     assert!(off.0 > 10_000, "the standard headers were parsed: {}", off.0);
-    assert_eq!(on_shard.to_bytes(), off_shard.to_bytes());
+    let off_bytes = off_shard.to_bytes();
+    for (label, observation, shard) in
+        [("references", refs, refs_shard), ("keys", keys, keys_shard), ("extents", on, on_shard)]
+    {
+        assert_eq!(observation.0, off.0, "{label}: declaration arena");
+        assert_eq!(shard.to_bytes(), off_bytes, "{label}: shard");
+    }
+    // WP-3919 interns 30 types for written references on redeclarations.
+    // Alias, DefaultArg and Satisfaction keys (WP-4479, WP-4481, WP-4483)
+    // add to the types interned when substitution keys are recorded.
+    assert_eq!(refs.1.checked_sub(off.1), Some(30), "type arena delta for written references");
+    assert_eq!(keys.1.checked_sub(refs.1), Some(1067), "type arena delta for substitution keys");
+    assert_eq!(on.1, keys.1, "declaration extents do not intern types");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

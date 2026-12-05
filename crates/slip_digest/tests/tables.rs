@@ -134,11 +134,10 @@ fn against_kiln() {
     );
 }
 
-/// WP-4263 stages 2–3 will record the unnamed-class window in a function
-/// template. The typedef-named local classes exercise that window; stage 1
-/// leaves it empty and classifies the field as `out` bookkeeping.
+/// Kiln WP-4263 stage 2 records the anonymous-class mangling window
+/// when the front end instantiates the function template.
 #[test]
-fn wp4263_anon_window_tags_are_empty_in_the_front_end() {
+fn wp4263_stage_2_populates_anon_window_tags() {
     let source = r"
         template <class U> int take(U u) { return u.g(); }
         template <class T> int ta() {
@@ -160,7 +159,7 @@ fn wp4263_anon_window_tags_are_empty_in_the_front_end() {
             }),
             "ta<int> was instantiated"
         );
-        assert!(p.ast.templates.anon_window_tags_empty(), "review the out/bookkeeping row");
+        assert!(!p.ast.templates.anon_window_tags_empty(), "stage 2 records the local tags");
     })
     .expect("parse the WP-4263 local tags");
 

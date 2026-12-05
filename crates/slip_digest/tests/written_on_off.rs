@@ -83,6 +83,7 @@ fn run_once(
 }
 
 #[test]
+#[ignore = "Kiln digest depends on -fkiln-written-refs, batch 56+"]
 fn wp067_written_changes_only_the_ledger_cause() {
     let dir = case_scratch::Scratch::from_root(common::work_root, "written-on-off").unwrap();
     let _ = std::fs::remove_dir_all(&dir);

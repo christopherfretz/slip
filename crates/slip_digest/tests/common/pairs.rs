@@ -552,14 +552,23 @@ pub fn operand_key(parent: &Digest) -> Digest {
 /// The operand-unit class of pairs (`tests/operands.rs`, WP-156 item 6,
 /// `spec/verify.md` §4 step 3, S8): every unit both sides have is equal;
 /// every unit one side alone has is the operand unit of a unit both sides
-/// have; no unit is indeterminate for a cause other than `Pending`. `Ok`
+/// have; only the named groups may refuse for a cause other than `Pending`. `Ok`
 /// holds the names of the parents of each side's operand units (the
 /// operand unit's name without [`OPERANDS`]): side A's, then side B's.
 pub fn judge_operands(
     a: &Digested,
     b: &Digested,
+    expected_indeterminate: &BTreeSet<String>,
 ) -> Result<(BTreeSet<String>, BTreeSet<String>), String> {
-    let mut problems = hard(a, b);
+    let mut problems = Vec::new();
+    for (side, d) in [("A", a), ("B", b)] {
+        let got = super::hard_indeterminate(d);
+        if got.iter().ne(expected_indeterminate) {
+            problems.push(format!(
+                "side {side}: expected indeterminate {expected_indeterminate:?}, saw {got:?}"
+            ));
+        }
+    }
     for (k, ua) in &a.units {
         if let Some(ub) = b.units.get(k)
             && ua != ub

@@ -643,6 +643,7 @@ pub(crate) mod type_attr_kind {
     pub(crate) const NO_RETURN: Row = Row { tag: 7, decision: Decision::Out };
     pub(crate) const LIFETIME_BOUND: Row = Row { tag: 8, decision: Decision::Out };
     pub(crate) const OTHER: Row = Row { tag: 9, decision: Decision::Out };
+    pub(crate) const ALIGNED: Row = Row { tag: 10, decision: Decision::Out };
 
     pub(crate) fn row(v: &kiln::ast::types::TypeAttrKind) -> Row {
         match v {
@@ -655,6 +656,7 @@ pub(crate) mod type_attr_kind {
             kiln::ast::types::TypeAttrKind::NoReturn => NO_RETURN,
             kiln::ast::types::TypeAttrKind::LifetimeBound => LIFETIME_BOUND,
             kiln::ast::types::TypeAttrKind::Other => OTHER,
+            kiln::ast::types::TypeAttrKind::Aligned => ALIGNED,
         }
     }
 }
@@ -1096,6 +1098,7 @@ pub(crate) mod type_context {
         ("dtst_first_spelling", Decision::Out),
         ("exc_protos", Decision::Out),
         ("arg_origins", Decision::Out),
+        ("reflection_arg_keys", Decision::Out),
         ("expr_origins", Decision::Out),
         ("alias_converted", Decision::Out),
         ("nns", Decision::Out),
@@ -2146,6 +2149,7 @@ pub(crate) mod friend_binding {
         ("bound", Decision::Out),
         ("via", Decision::Out),
         ("introduces", Decision::Out),
+        ("deferred_to_instantiation", Decision::Out),
     ];
 }
 
@@ -3109,6 +3113,7 @@ pub(crate) mod expr_node {
         ("CallExpr.bits-member-syntax", Decision::Out),
         ("CallExpr.bits-adl", Decision::Out),
         ("CallExpr.bits-assume-ignored", Decision::In),
+        ("CallExpr.bits-dependent-callee-lookup", Decision::In),
         ("CallExpr.a", Decision::In),
         ("CallExpr.b", Decision::In),
         ("CXXMemberCallExpr.a", Decision::In),
@@ -6387,7 +6392,7 @@ pin!(kiln::ast::types::TagKeyword, 0x1d9c_7a79_8aad_0c7a);
 pin!(kiln::ast::types::VectorKind, 0xaa79_dbec_97f5_9b29);
 pin!(kiln::ast::types::AutoKeyword, 0x0d10_3a2d_66d1_0c29);
 pin!(kiln::ast::types::UnaryTransformKind, 0xe373_1c90_f6ac_66c2);
-pin!(kiln::ast::types::TypeAttrKind, 0xfeeb_fe1b_e3d0_6a03);
+pin!(kiln::ast::types::TypeAttrKind, 0x18d0_5b18_3d4e_f8d6);
 pin!(kiln::ast::types::ExprOperand, 0xa06e_c347_8feb_2171);
 pin!(kiln::ast::types::TypeOfOperand, 0xb4f9_9191_6717_1610);
 pin!(kiln::ast::types::profile::ProfileEntry, 0x56b8_069e_0a35_d0b2);
@@ -6410,7 +6415,7 @@ pin!(kiln::ast::types::args::ArgTable, 0xe695_d10a_1286_38b1);
 pin!(kiln::ast::types::intern::KeyedEntry, 0xe7a7_0180_3200_e996);
 pin!(kiln::ast::types::intern::KeyedTable, 0x70e0_3ff8_4d49_2d1f);
 pin!(kiln::ast::types::node::Store, 0x7874_c602_b3f4_2d77);
-pin!(kiln::ast::types::TypeContext, 0xac82_42db_5c07_12ff);
+pin!(kiln::ast::types::TypeContext, 0x6026_1ded_0ce0_fbf7);
 pin!(kiln::ast::types::TypeOptions, 0x91ff_436b_572e_5e16);
 pin!(kiln::ast::types::TargetTypes, 0xcb6a_cbd0_6784_f36d);
 pin!(kiln::ast::types::FloatFormat, 0x44df_00aa_c1a6_bad9);
@@ -6460,12 +6465,12 @@ pin!(kiln::ast::friend_form::FriendFormFlags, 0x2ffe_cd5b_196a_975a);
 pin!(kiln::ast::friend_form::FriendDeclSpecBits, 0x9fcd_2d3e_3b7c_0bd2);
 pin!(kiln::ast::friend_form::FriendDeclSpecLocs, 0xcff2_2741_049d_5abb);
 pin!(kiln::ast::friend_form::FriendFormKind, 0x829f_9123_bf69_76d1);
-pin!(kiln::ast::friend_form::FriendBinding, 0xa440_c3c2_b576_8ad3);
+pin!(kiln::ast::friend_form::FriendBinding, 0x41d1_32a5_5b82_e6d6);
 pin!(kiln::ast::friend_form::FriendBindingRule, 0x2ff2_8ba3_7594_05a3);
 pin!(kiln::ast::slot::ColdMap<(kiln::ast::ids::DeclId, u32), kiln::ast::ids::ListId>, 0xbf76_87a6_006c_ff25);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::decl::SubstFailedKind>, 0x3efa_6000_5e22_97f8);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::fp::FpOverride>, 0x506e_4417_765e_75d6);
-pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::friend_form::FriendBinding>, 0x4b5b_f577_dac8_1ed4);
+pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::friend_form::FriendBinding>, 0xb9a4_994d_88cf_62a0);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::friend_form::FriendDeclSpecLocs>, 0x4a6f_70bf_9668_a665);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::ids::DeclId>, 0xa7c2_3046_f96d_5571);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::DeclId, kiln::ast::ids::ExprId>, 0x5f56_c961_1b2a_8341);
@@ -6503,9 +6508,9 @@ pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::ExprId, kiln::source::Loc>, 0x961f
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::ExprId, kiln::source::symbol::Symbol>, 0x606a_dfbd_bb9a_cf74);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::StmtId, kiln::ast::oper_lookup::OperSetId>, 0x546e_0ae1_32fc_5262);
 pin!(kiln::ast::slot::ColdMap<kiln::ast::ids::StmtId, kiln::ast::stmt::ContractSite>, 0x9dfd_ba51_15ad_9f92);
-pin!(kiln::ast::decl::ColdDeclData, 0xa126_ab48_28f8_d16f);
+pin!(kiln::ast::decl::ColdDeclData, 0xbf60_31d0_051b_048d);
 pin!(kiln::ast::decl::SubstFailedKind, 0x0f5d_3a9f_227b_348b);
-pin!(kiln::ast::decl::DeclArena, 0xbc3f_edcd_4c3d_91c1);
+pin!(kiln::ast::decl::DeclArena, 0x32b8_07be_e346_6a58);
 pin!(kiln::ast::journal::Journal<(u32, u32)>, 0x8477_87e4_b631_299d);
 pin!(kiln::ast::journal::Journal<kiln::ast::ids::DeclId>, 0x1664_736a_fc45_fedd);
 pin!(kiln::ast::redecl::RedeclGroup, 0xdcb6_beb1_06bc_57f4);
@@ -6660,7 +6665,7 @@ pin!(kiln::ast::modules::UnitKind, 0x543e_2228_e73a_14b9);
 pin!(kiln::ast::reflect::Reflectee, 0xa074_c3ec_bac7_39a6);
 pin!(kiln::ast::reflect::DmsDesc, 0x85e8_b3e6_0c93_3925);
 pin!(kiln::ast::reflect::ReflectionTable, 0x7320_84d8_1d3e_3d36);
-pin!(kiln::ast::ast::Ast, 0xc337_7c8f_f933_4f02);
+pin!(kiln::ast::ast::Ast, 0x3c3c_92f0_3042_bce9);
 pin!(kiln::ast::decl_extents::DeclExtents, 0x87ee_ca39_3a9c_50e6);
 pin!(kiln::ast::decl_extents::DeclExtent, 0xcb1f_faf8_1d30_8082);
 pin!(kiln::ast::clause_extents::ClauseExtents, 0x18d9_450b_3d42_c89b);

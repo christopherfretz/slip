@@ -1,4 +1,6 @@
+# Kiln WP-4516 defines the odr-used default constructor.
 present X<int>::<definition>
 resolved X<int>::In::<definition>
+resolved X<int>::In::In()::<definition>
 resolved X<int>::In::In()::<exception_spec>
 added h()

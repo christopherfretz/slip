@@ -256,7 +256,8 @@ fn written_argument(error: &ArgError, line: &[String]) -> String {
         | ArgError::DeprecatedArg(a, _)
         | ArgError::NoSuchFile(a)
         | ArgError::MalformedIgnorelist(a)
-        | ArgError::MalformedCoverageList(_, a) => a.clone(),
+        | ArgError::MalformedCoverageList(_, a)
+        | ArgError::ClangConfigOption(a) => a.clone(),
         ArgError::InvalidValue(option, value)
         | ArgError::UnsupportedValue(option, value)
         | ArgError::UnsupportedValueForTarget(option, value, _) => joined(option, value),
@@ -265,6 +266,9 @@ fn written_argument(error: &ArgError, line: &[String]) -> String {
         ArgError::PatchableEntryOffset => "-fpatchable-function-entry=".to_owned(),
         ArgError::IncompatibleFpEvalMethod(_) => "-ffp-eval-method=".to_owned(),
         ArgError::MemtagStackRequiresMte => "-fsanitize=memtag-stack".to_owned(),
+        ArgError::ClangClMode { explicit: true } => "--driver-mode=cl".to_owned(),
+        ArgError::ClangClMode { explicit: false } => "clang-cl".to_owned(),
+        ArgError::WindowsResponseFiles => "--rsp-quoting=windows".to_owned(),
     };
     if key.is_empty() {
         return key;
@@ -316,7 +320,7 @@ fn input_language(args: &Args, input: &Input) -> Result<Language, Rejection> {
 
 #[cfg(test)]
 mod tests {
-    use super::front_end_line;
+    use super::{ArgError, Args, front_end_line, written_argument};
 
     // spec/cdb.md §6.1: the line is `argv[0] -fsyntax-only
     // -fkiln-reproducible-time argv[1..]` (after `argv[0]`).
@@ -328,5 +332,36 @@ mod tests {
             ["-fsyntax-only", "-fkiln-reproducible-time", "-c", "-o", "a.o", "a.cpp"]
         );
         assert_eq!(front_end_line(&[]), ["-fsyntax-only", "-fkiln-reproducible-time"]);
+    }
+
+    #[test]
+    fn wp291_refused_driver_modes_name_the_written_option() {
+        for (program, options, expected_error, expected_word) in [
+            (
+                "clang++",
+                &["--driver-mode=cl"][..],
+                ArgError::ClangClMode { explicit: true },
+                "--driver-mode=cl",
+            ),
+            ("clang-cl", &[][..], ArgError::ClangClMode { explicit: false }, "clang-cl"),
+            (
+                "clang++",
+                &["--rsp-quoting=windows", "@args.rsp"][..],
+                ArgError::WindowsResponseFiles,
+                "--rsp-quoting=windows",
+            ),
+            (
+                "clang++",
+                &["-no-canonical-prefixes"][..],
+                ArgError::ClangConfigOption("-no-canonical-prefixes".to_owned()),
+                "-no-canonical-prefixes",
+            ),
+        ] {
+            let words: Vec<_> =
+                options.iter().copied().chain(["m.cpp"]).map(str::to_owned).collect();
+            let args = Args::parse_as(program, &front_end_line(&words));
+            assert_eq!(args.errors.first(), Some(&expected_error), "{words:?}");
+            assert_eq!(written_argument(&args.errors[0], &words), expected_word);
+        }
     }
 }

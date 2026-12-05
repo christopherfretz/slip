@@ -132,50 +132,62 @@ binding_proof!(
 );
 binding_proof!(wa2b_bound_value_binding, "wa2b_bound_value_binding", [Slots, Rows], Expr, "k");
 binding_proof!(mf2_second_name_differs, "mf2_second_name_differs", [Rows], Type, "X");
-binding_proof!(head_nttp_type, "r_head_nttp_type", [Rows], Type, "X");
+
+#[test]
+fn head_nttp_type() {
+    const PRE: &str =
+        "bindings in the match of PP<type-parameter-0-0 *, P> for <n::S *, (void *)nullptr>";
+    const CONTROL: &str =
+        "bindings in the match of PP<type-parameter-0-0 *, P> for <m::S *, (void *)nullptr>";
+    let source = include_str!("../../../../docs/design/notes/267r-cxx/r_head_nttp_type.cpp");
+    let pre = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
+        assert_bound_row(ast, RefRole::Type, &["n", "S", "X"]);
+    });
+    let wrong = proof_image(source, "B", &proof_rename_rule());
+    let control = proof_image(source, "n=m", &relocate_rule());
+    assert_head_type_refusal(
+        "head_nttp_type",
+        [pre, wrong, control],
+        [&[PRE], &[PRE], &[CONTROL]],
+        (1, 0),
+        &[Rows],
+        [&[], &[]],
+    );
+}
+
 binding_proof!(r_bound_in_function_type, "r_bound_in_function_type", [Slots, Rows], Expr, "k");
 binding_proof!(r_noexcept_operand, "r_noexcept_operand", [Slots, Rows], Type, "X");
 binding_proof!(r_alignof_in_bound, "r_alignof_in_bound", [Slots, Rows], Type, "X");
 
-/// A case Kiln's account refuses on every image (form B, design 267r2
-/// §3.2: `r_designator`, `r_ttp_default_in_qualifier` and
-/// `n8_alias_underlying` are the three controls form A verified; fix
-/// round 3's stop ruling adds `recheck_cases::nested_alias_underlying`).
-pub(super) fn account_refused(fixture: &str, carried: &[Section]) {
-    let pre = proof_image(fixture, "PRE_IMAGE", &RuleTable::empty());
-    let wrong = proof_image(fixture, "B", &proof_rename_rule());
-    let control = proof_image(fixture, "n=m", &relocate_rule());
-    refused_images(
-        "account_refused",
-        [&pre, &wrong, &control],
-        "substitution/unaccounted",
-        carried,
-    );
-}
-
-/// Kiln's census: `silent=designator:1` (the designator's member lookup
-/// is not accounted). Flips to `binding_proof!` when Kiln accounts for it.
+/// Kiln WP-4256 records the designator's member lookup.
 #[test]
-fn r_designator_refused_until_kiln_wp4465() {
+fn r_designator_rows_since_kiln_wp4256() {
     let source = include_str!("../../../../docs/design/notes/267r-cxx/r_designator.cpp");
-    let (_, table) = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
-        assert_bound_row(ast, RefRole::Expr, &["n", "S", "k"]);
-    });
-    assert_eq!(table.unaccounted, [Some(1)]);
-    account_refused(source, &[Slots, Rows]);
+    proof_case(source, RefRole::Expr, &["n", "S", "k"], &[Slots, Rows]);
 }
 
-/// Kiln's census: `unlinked_default=1` (the template template parameter's
-/// default is delegated with no key). Flips at the WP-4465 pin.
+/// Kiln WP-4465 links the default of the template template parameter.
+/// The `DefaultArg` unit from WP-267 §4 is still needed to read that key.
 #[test]
-fn r_ttp_default_in_qualifier_refused_until_kiln_wp4465() {
+fn r_ttp_default_in_qualifier_refused_until_default_arg_units() {
     let source =
         include_str!("../../../../docs/design/notes/267r-cxx/r_ttp_default_in_qualifier.cpp");
-    let (_, table) = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
+    let pre = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
         assert_bound_row(ast, RefRole::Template, &["n", "S", "X", "Z"]);
     });
-    assert_eq!(table.unaccounted, [Some(1)]);
-    account_refused(source, &[Rows]);
+    let wrong = proof_image(source, "B", &proof_rename_rule());
+    let control = proof_image(source, "n=m", &relocate_rule());
+    assert_unread_match(
+        "r_ttp_default_in_qualifier",
+        [&pre, &wrong, &control],
+        SubstKind::DefaultArg,
+        1,
+        3,
+        &[Rows],
+        &[
+            "bindings in the match of PP<type-parameter-0-0, typename FD<type-parameter-0-0::X::template Z, typename type-parameter-0-0::X::template Z<int>>::type> for <n::S, void>",
+        ],
+    );
 }
 
 #[test]
@@ -244,31 +256,67 @@ fn rows_still_dependent() {
     assert_eq!(binding_causes[0].1, Cause::Unsupported("local/closure-owner"));
 }
 
-/// The alias `A1`'s type-id is delegated with no key (Kiln census
-/// `unlinked_alias=1`): the match's unit refuses on every image, the
-/// relocation included (design 267r2 §3.2), and `A1`'s operand unit
-/// rejects the wrong image.
+/// WP-4432 links `A1`'s type-id to an Alias key. Form A refuses the
+/// unread key on every image, including the relocation, and `A1`'s
+/// operand unit also rejects the wrong image.
 #[test]
 fn n8_alias_underlying() {
     let source = include_str!("../../../../docs/design/notes/267r-cxx/n8_alias_underlying.cpp");
     let pre = digest_cpp(source, &RuleTable::empty(), &[]);
-    assert_eq!(pre.1.keyed_rows, 0);
-    assert_eq!(pre.1.unaccounted, [Some(1)]);
     assert_eq!(counter(&pre.0, "digest.substitution.rows.expanded"), 0);
-    let post = proof_image(source, "B", &proof_rename_rule());
+    let wrong = proof_image(source, "B", &proof_rename_rule());
     let control = proof_image(source, "n=m", &relocate_rule());
-    refused_images("n8_alias_underlying", [&pre, &post, &control], "substitution/unaccounted", &[]);
-    let (pre, post) = (pre.0, post.0);
-    let wrong = compare(&pre, &post);
-    assert_eq!(wrong.kind, VerdictKind::Mismatch, "{wrong:?}");
-    assert!(
-        wrong.findings.iter().any(|(kind, name)| {
-            *kind == FindingKind::DerivedChanged
-                && name.contains("A1")
-                && name.ends_with("::<operands>")
-        }),
-        "{wrong:?}"
+    assert_unread_match(
+        "n8_alias_underlying",
+        [&pre, &wrong, &control],
+        SubstKind::Alias,
+        1,
+        0,
+        &[],
+        &["A1::<operands>"],
     );
+}
+
+/// Kiln WP-4497. Both local accounts are zero, but the Alias delegates to
+/// a default argument whose account still names one unbound template.
+#[test]
+fn match_refuses_a_default_account_reached_through_an_alias() {
+    let source = "template<class T> struct O {\n\
+        template<class U, class W = typename T::template R<typename U::X>>\n\
+        struct I { using type = W; };\n\
+        };\n\
+        struct A { template<class> using R = void; };\n\
+        struct B { using X = int; };\n\
+        template<class T> using A1 = typename O<T>::template I<B>::type;\n\
+        template<class T, class = void> struct P { static constexpr int v = 0; };\n\
+        template<class T> struct P<T, A1<T>> { static constexpr int v = 1; };\n\
+        static_assert(P<A>::v == 1);\n";
+    let (out, table) = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
+        let refs = &ast.written_refs;
+        let (mut id, partial) = refs
+            .subst_keys()
+            .find(|(_, key)| key.kind == SubstKind::PartialMatch)
+            .expect("partial match key");
+        assert_eq!(partial.unaccounted(), Some(0));
+        for (kind, expected) in [(SubstKind::Alias, 0), (SubstKind::DefaultArg, 1)] {
+            let [edge] = refs.subst_delegations(id) else {
+                panic!("expected exactly one recorded {kind:?} delegation");
+            };
+            assert_eq!(edge.kind, kind);
+            id = refs.subst_delegation_key(*edge).expect("committed target");
+            assert_eq!(refs.subst_key(id).unaccounted(), Some(expected));
+        }
+    });
+    assert_eq!(table.keys, [0, 1, 0, 1, 1]);
+    let names = unit_names(&out);
+    let [unit] = names.as_slice() else { panic!("expected the partial match unit: {names:?}") };
+    let causes = substitution_causes(&out);
+    assert!(
+        causes.contains(&((*unit).to_owned(), Cause::Unaccounted("substitution/unaccounted"))),
+        "the match must fail closed through its delegated default: {causes:?}"
+    );
+    assert_eq!(counter(&out, "digest.substitution.unaccounted"), 1);
+    assert_eq!(counter(&out, "digest.substitution.unaccounted.none"), 0);
 }
 
 #[test]

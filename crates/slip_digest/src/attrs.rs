@@ -1581,8 +1581,8 @@ mod tests {
         assert_eq!(got, want);
     }
 
-    // §10.1 `AttrKind`: each row names the Kiln constant of its name, and
-    // every constant of Kiln's `attr.rs` has a row.
+    // §10.1 `AttrKind`: each row names the Kiln constant of its name.
+    // Pin the three additions that still take the unaccounted-kind path.
     #[test]
     fn kinds_are_kilns_constants() {
         let src = include_str!("../../../kiln/crates/kiln_ast/src/attr.rs");
@@ -1594,14 +1594,25 @@ mod tests {
             kiln.push((name.to_owned(), n));
         }
         assert!(kiln.len() > 140, "the AttrKind constants were not found");
+        let mut unaccounted = Vec::new();
         for (name, n) in &kiln {
-            let row = KINDS
-                .iter()
-                .find(|r| r.name.strip_prefix("AttrKind/") == Some(name.as_str()))
-                .unwrap_or_else(|| panic!("AttrKind::{name} has no row"));
-            assert_eq!(row.kind, AttrKind(*n), "AttrKind::{name}");
+            let row =
+                KINDS.iter().find(|r| r.name.strip_prefix("AttrKind/") == Some(name.as_str()));
+            if let Some(row) = row {
+                assert_eq!(row.kind, AttrKind(*n), "AttrKind::{name}");
+            } else {
+                unaccounted.push((name.as_str(), *n));
+                assert_eq!(
+                    node_cause(node(AttrKind(*n), 0, 0, 0)),
+                    Some(Cause::Unaccounted("AttrNode/kind")),
+                    "AttrKind::{name}",
+                );
+            }
         }
-        assert_eq!(kiln.len(), KINDS.len(), "a row names no Kiln constant");
+        // WP-4306 availability and WP-4308 error need Slip operand
+        // classification. WP-4307 drops TRIAGED after its subject check.
+        assert_eq!(unaccounted, [("AVAILABILITY", 289), ("ERROR", 301), ("TRIAGED", 302)]);
+        assert_eq!(kiln.len(), KINDS.len() + unaccounted.len(), "a row names no Kiln constant");
     }
 
     // §10.1 `AttrNode` `DIAGNOSE_IF.flags-*`: the bits are Kiln's private
@@ -2231,6 +2242,82 @@ mod tests {
             no_annotations(s);
         });
         assert_eq!(decl_bytes(src, "c++20", "f"), (want, None));
+    }
+
+    // Kiln WP-4550: accepted index-taking attributes retain their checked
+    // operands, with the temporary written-index bit consumed.
+    #[test]
+    fn wp291_checked_attribute_indices_are_accounted() {
+        let src = "void nonnull_case(int*) __attribute__((nonnull(1)));\n\
+                   void *size_case(unsigned long, unsigned long) __attribute__((alloc_size(1, 2)));\n\
+                   void *align_case(unsigned long) __attribute__((alloc_align(1)));\n\
+                   int format_case(const char*, ...) __attribute__((format(printf, 1, 2)));\n\
+                   void release(void*);\n\
+                   void *malloc_case() __attribute__((malloc(release, 1)));";
+        with_walk(src, "c++20", |w| {
+            let ast = w.ast;
+            let index = |raw| ast.exprs.int_value(ExprId::from_raw(raw).expect("index expression"));
+            for (name, kind) in [
+                ("nonnull_case", AttrKind::NONNULL),
+                ("size_case", AttrKind::ALLOC_SIZE),
+                ("align_case", AttrKind::ALLOC_ALIGN),
+                ("format_case", AttrKind::FORMAT),
+                ("malloc_case", AttrKind::MALLOC),
+            ] {
+                let d = named(w, name);
+                let attrs = ast.lists.get(ast.attrs.of_decl(d));
+                let [raw] = attrs else { panic!("{name}: expected one attached attribute") };
+                let node = ast.attrs.get(AttrId::new(*raw));
+                assert_eq!(node.kind, kind, "{name}");
+                assert_eq!(node.flags, AttrNode::CHECKED, "{name}");
+                match kind {
+                    AttrKind::NONNULL => {
+                        let args = ast.lists.get(ListId::from_raw(node.a).expect("nonnull list"));
+                        let [raw] = args else { panic!("{name}: expected one parameter index") };
+                        assert_eq!((index(*raw), node.b), (Some(1), 0));
+                    }
+                    AttrKind::ALLOC_SIZE => {
+                        assert_eq!((index(node.a), index(node.b)), (Some(1), Some(2)));
+                    }
+                    AttrKind::ALLOC_ALIGN => assert_eq!((index(node.a), node.b), (Some(1), 0)),
+                    AttrKind::FORMAT => assert_eq!((node.a, node.b), (0, 1 | 2 << 16)),
+                    AttrKind::MALLOC => assert_eq!((node.a, node.b), (0, 0)),
+                    _ => unreachable!("the five index-taking kinds"),
+                }
+                let mut s = Stream::new();
+                decl_attrs(w, &mut s, d);
+                assert_eq!(s.cause(), None, "{name}");
+            }
+        });
+    }
+
+    // Kiln WP-4558: warning-level rejections leave written operands in the
+    // arena. The declaration walk writes precisely the attribute-free twin.
+    #[test]
+    fn wp291_rejected_written_attributes_are_outside_the_digest_walk() {
+        let src = "void release(void*);\n\
+                   int reject_malloc() __attribute__((malloc(release, 1)));\n\
+                   int reject_format __attribute__((format(printf, 1, 2)));";
+        let plain = "void release(void*); int reject_malloc(); int reject_format;";
+        with_walk(src, "c++20", |w| {
+            let ast = w.ast;
+            let written = (1..=u32::try_from(ast.attrs.len()).expect("few attributes"))
+                .map(AttrId::new)
+                .map(|a| ast.attrs.get(a))
+                .filter(|n| n.flags & AttrNode::WRITTEN_PARAMETER_INDICES != 0)
+                .map(|n| n.kind)
+                .collect::<Vec<_>>();
+            assert_eq!(written, [AttrKind::MALLOC, AttrKind::FORMAT]);
+            for name in ["reject_malloc", "reject_format"] {
+                let d = named(w, name);
+                assert_eq!(ast.attrs.of_decl(d), ListId::EMPTY, "{name}");
+                let mut s = Stream::new();
+                decl_attrs(w, &mut s, d);
+                let (expected, cause) = decl_bytes(plain, "c++20", name);
+                assert_eq!(cause, None, "{name} without the attribute");
+                assert_eq!((s.as_bytes(), s.cause()), (expected.as_slice(), None), "{name}");
+            }
+        });
     }
 
     // §10.1 `CLEANUP.a`: once checked (Kiln `AttrNode::CHECKED`) the

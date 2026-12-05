@@ -215,6 +215,25 @@ fn assert_equal_without_a_set(res: &PairResult, needles: &[&str], label: &str) {
     }
 }
 
+/// Kiln WP-4483 records Satisfaction for these fully resolved calls.
+fn assert_only_unread_satisfaction(res: &PairResult) {
+    let [finding] = res.findings() else {
+        panic!("expected only the unread Satisfaction group: {:?}", res.findings());
+    };
+    assert_eq!(finding.kind, FindingKind::DerivedIndeterminate);
+    let key = finding.key.expect("the Satisfaction group has a key");
+    for out in [&res.pre_out, &res.post_out] {
+        assert_eq!(
+            out.names.iter().find(|(k, _)| *k == key).map(|(_, n)| n.as_str()),
+            Some("<substitution kind satisfaction>")
+        );
+        assert_eq!(
+            out.causes.iter().filter(|(k, _)| *k == key).map(|(_, c)| *c).collect::<Vec<_>>(),
+            [slip_digest::Cause::Unaccounted("substitution/kind")]
+        );
+    }
+}
+
 /// The keys whose display name (in either image) contains `needle`.
 fn keys_named(res: &PairResult, needle: &str) -> BTreeSet<Digest> {
     res.pre_out
@@ -1929,9 +1948,9 @@ fn s6_2_s6_exclusions_lambda_requires_and_generic_lambda_unevaluated() {
 /// for them (`spec/ast.md` §8.5, WP-3717, WP-3775), so each verifies equal
 /// through the strict path, without a set site. `decltype(sizeof(T))` operands
 /// are recorded (conservatively) and join through `PatternNode::Oper`: the one
-/// accepted difference.
+/// accepted difference. The containing observer refuses WP-4483 Satisfaction.
 #[test]
-fn opt2_retired_pairs_verify_equal_without_a_set() {
+fn opt2_retired_pairs_are_equal_except_unread_satisfaction() {
     let dep_h = r"
         namespace acme {
             struct D {};
@@ -2002,7 +2021,7 @@ fn opt2_retired_pairs_verify_equal_without_a_set() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    assert!(res.findings().is_empty(), "Option 2 pair findings: {:?}", res.findings());
+    assert_only_unread_satisfaction(&res);
     assert_equal_without_a_set(
         &res,
         &[
@@ -3846,9 +3865,10 @@ fn assert_clang19_syntax_ok(tag: &str, files: &[(&str, &str)]) {
 /// units have no set site and verify equal through the strict path; no
 /// `constraint_spine` interim is needed or emitted. The condition-2 pair (a
 /// global `::operator&&` exposed by an edited include) is equal for the same
-/// reason: no `operator&&` is ever selected on the spine.
+/// reason: no `operator&&` is ever selected on the spine. The containing
+/// observer refuses WP-4483 Satisfaction.
 #[test]
-fn opt_a_retired_spine_pairs_verify_equal_without_a_set() {
+fn opt_a_retired_spine_pairs_are_equal_except_unread_satisfaction() {
     let dep_h = r"
         namespace acme {
             struct D {};
@@ -3904,7 +3924,7 @@ fn opt_a_retired_spine_pairs_verify_equal_without_a_set() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    assert!(res.findings().is_empty(), "Option A positive findings: {:?}", res.findings());
+    assert_only_unread_satisfaction(&res);
     assert!(res.accepted().is_empty(), "nothing to accept: {:?}", accepted_names(&res));
     assert_equal_without_a_set(
         &res,
@@ -4343,7 +4363,7 @@ fn opt_a_retired_negative_pairs_stay_strict() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    assert!(res_fold_root.findings().is_empty(), "{:?}", res_fold_root.findings());
+    assert_only_unread_satisfaction(&res_fold_root);
     assert!(
         accepted_names(&res_fold_root).iter().any(|n| n.contains("fold_root")),
         "root fold accepted through its joined set site"

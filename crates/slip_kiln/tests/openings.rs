@@ -800,31 +800,16 @@ fn plain_variants_must_be_plain() {
     assert_eq!(got, ["outer: plain written=plain", "p6: plain written=plain"]);
 }
 
-/// A standard attribute after the name (`namespace n [[deprecated]] {`):
-/// clang 19 accepts it (with `-pedantic` too; GCC warns "standard
-/// attributes on namespaces must precede the namespace name"), Kiln
-/// rejects the unit ("an attribute list cannot appear here"), so no such
-/// opening reaches a plan. A Kiln defect (WP-298 handback); when Kiln
-/// accepts it, this test fails and asserts `not_plain:attrs` instead.
+/// Kiln WP-4533 accepts a standard attribute after a single-component
+/// namespace name. The attribute prevents a plain opening while the
+/// recorded spelling remains non-inline.
 #[test]
-fn kiln_rejects_a_standard_attribute_after_the_name() {
-    let (errors, got) = {
-        let parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
-        let tree = Tree::new(
-            &parent,
-            "k37-attr-after-name",
-            &[("a.cpp", b"namespace l2 [[deprecated]] { int b; }\n")],
-        )
-        .unwrap();
-        let obs = tree.observer("a.cpp", "c++20", &[]);
-        let mut opts = ParseOptions::default();
-        opts.pp_record = true;
-        opts.written = true;
-        let (shard, r) =
-            slip_kiln::parse_observer_with(&obs, Phase::Map, 0, opts, openings).unwrap();
-        (shard.outcome.errors, r.unwrap())
-    };
-    assert!(errors > 0, "Kiln now accepts it: assert {got:?} is `l2: not_plain:attrs`");
+fn standard_attribute_after_namespace_name_is_not_plain() {
+    check(
+        "attr-after-name",
+        "namespace l2 [[deprecated]] { int b; }\n",
+        &["l2: not_plain:attrs written=plain"],
+    );
 }
 
 #[path = "../../../tests/common/scratch.rs"]

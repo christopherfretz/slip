@@ -4,3 +4,5 @@ changed Both
 removed template <class> requires ((Both<T>) && (requires (T a) { a + a; })) int fn(type-parameter-0-0)
 added template <class> requires ((Both<T>) && (requires (T a) { a - a; })) int fn(type-parameter-0-0)
 changed call()
+indeterminate-a <substitution kind satisfaction> (unaccounted substitution/kind)
+indeterminate-b <substitution kind satisfaction> (unaccounted substitution/kind)

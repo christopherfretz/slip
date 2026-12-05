@@ -1,0 +1,5 @@
+Kiln WP-4543. Only the variable-template definition's qualifier changes, from
+I:: to N::. Clang 19 rejects the resulting redefinition in the presence of a
+directly declared N::vt. Kiln WP-4543 diagnoses the same collision, so Slip
+verify reports the manually edited image as not_parsed. The supported
+N::I to N::J migration writes J::vt.

@@ -43,7 +43,9 @@ good-9: verified
 bad-9: mismatch derived_changed w()::local(0)::operator()<X>(X) const::<definition> @ main.cpp:8
 good-10: verified
 bad-10: mismatch derived_changed w()::local(0)::operator()<X>(X) const::<definition> @ main.cpp:8
-good-11: verified
+# Kiln WP-4544 preserves the call spelling in good-11 and good-12.
+# Both retain f(long) and drop f(int) from that lookup.
+good-11: mismatch derived_changed c<X>(X)::local(0)::operator()(int) const::<default_argument 0> @ main.cpp:8
 bad-11: mismatch derived_changed c<X>(X)::local(0)::operator()(int) const::<default_argument 0> @ main.cpp:8
-good-12: verified
+good-12: mismatch derived_changed c<X>(X)::local(0)::g(int)::<default_argument 0> @ main.cpp:8
 bad-12: mismatch derived_changed c<X>(X)::local(0)::g(int)::<default_argument 0> @ main.cpp:8

@@ -551,7 +551,6 @@ fn pin(test: &str) -> &'static Pin {
 }
 
 #[test]
-#[ignore = "Kiln WP-4306"]
 fn android_availability_neighbours() {
     pin("android_availability_neighbours").run();
 }
@@ -563,13 +562,11 @@ fn android_future_weak_import_neighbours() {
 }
 
 #[test]
-#[ignore = "Kiln WP-4308"]
 fn error_attribute_on_a_redeclaration() {
     pin("error_attribute_on_a_redeclaration").run();
 }
 
 #[test]
-#[ignore = "Kiln WP-4308"]
 fn error_attribute_on_a_non_function() {
     pin("error_attribute_on_a_non_function").run();
 }

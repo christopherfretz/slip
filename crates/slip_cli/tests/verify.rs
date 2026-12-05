@@ -23,6 +23,8 @@ mod proc;
 mod wp268_attributes;
 #[path = "verify/wp268_neighbours.rs"]
 mod wp268_neighbours;
+#[path = "verify/wp291_member_pointer.rs"]
+mod wp291_member_pointer;
 
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
@@ -3300,10 +3302,10 @@ fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
 }
 
 /// WP-231: the WP-220 re-check d (N1) `<type_traits>` repro (`aligned_storage_t`
-/// is unused, so zero rows in `specs_of(entry)` contributes no gap) verifies
-/// cleanly end-to-end through `slip verify`.
+/// is unused) reaches only the Alias and `DefaultArg` keys now recorded by
+/// Kiln WP-4479 and WP-4481. The relocation itself has no changed group.
 #[test]
-fn wp231_type_traits_repro_verifies() {
+fn wp231_type_traits_repro_refuses_unread_substitution_keys() {
     let f = Fixture::new("wp231-type-traits");
     f.write(
         "s/a.cpp",
@@ -3339,12 +3341,15 @@ fn wp231_type_traits_repro_verifies() {
     let mut args = img.clone();
     args.extend(["--declared", "d.decl"]);
     let (out, rep) = f.verify_report(&plan, &args);
-    assert_eq!(out.code(), Some(0), "{out:?}");
-    assert_eq!(rep.get("verdict").and_then(Value::as_str), Some("verified"), "{rep:?}");
+    assert_verdict(&out, &rep, "not_verified");
+    assert_eq!(states(&rep), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
     assert_eq!(
-        rep.get("findings").and_then(|x| x.get("total")).and_then(Value::as_u64),
-        Some(0),
-        "{rep:?}"
+        groups(&rep),
+        [
+            ("derived_indeterminate".to_owned(), "<substitution kind alias>".to_owned()),
+            ("derived_indeterminate".to_owned(), "<substitution kind default_arg>".to_owned()),
+        ],
+        "{out:?}"
     );
 }
 
@@ -3410,8 +3415,8 @@ template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
 }
 
 /// WP-231: an alias template with a dependent default argument used with an
-/// owned type verifies on a good relocation and is rejected determinately
-/// (`derived_changed` on `Al::<operands>`) on a wrong image.
+/// owned type has unread Alias (Kiln WP-4479) and `DefaultArg` (Kiln WP-4481)
+/// substitutions. The wrong image also changes `Al::<operands>` determinately.
 #[test]
 fn wp231_used_alias_template_good_and_wrong() {
     let used_hdr = "\
@@ -3445,6 +3450,10 @@ template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
         args.extend(["--declared", "d.decl"]);
         f.verify_report(&plan, &args)
     };
+    let unread = [
+        ("derived_indeterminate", "<substitution kind alias>"),
+        ("derived_indeterminate", "<substitution kind default_arg>"),
+    ];
 
     // Good image
     let (out, rep) = run_case(
@@ -3457,8 +3466,14 @@ template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
          Al<acme::S> a;\n",
         "relocate legacy => :: acme\n",
     );
-    assert_eq!(out.code(), Some(0), "{out:?}");
-    assert_eq!(rep.get("verdict").and_then(Value::as_str), Some("verified"), "{rep:?}");
+    assert_verdict(&out, &rep, "not_verified");
+    assert_eq!(states(&rep), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
+    assert_eq!(u64_at(&rep, "observers.indeterminate_only"), 1, "{out:?}");
+    assert_eq!(
+        groups(&rep),
+        unread.map(|(kind, name)| (kind.to_owned(), name.to_owned())),
+        "{out:?}"
+    );
 
     // Wrong image: `legacy::S::X` renamed to `h`, so `Al<legacy::S>` silently binds `Base::X`.
     let (out, rep) = run_case(
@@ -3471,12 +3486,14 @@ template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
          Al<legacy::S> a;\n",
         "relocate legacy::S::X => legacy::S :: h\n",
     );
-    assert_eq!(out.code(), Some(1), "wrong alias image must fail: {out:?}");
-    assert_eq!(rep.get("verdict").and_then(Value::as_str), Some("not_verified"), "{rep:?}");
-    assert!(
-        out.stdout.contains("finding derived_changed") && out.stdout.contains("Al::<operands>"),
-        "expected derived_changed on Al::<operands>, got: {}",
-        out.stdout
+    assert_verdict(&out, &rep, "not_verified");
+    assert_eq!(states(&rep), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
+    assert_eq!(u64_at(&rep, "observers.indeterminate_only"), 0, "{out:?}");
+    let expected = [("derived_changed", "Al::<operands>"), unread[0], unread[1]];
+    assert_eq!(
+        groups(&rep),
+        expected.map(|(kind, name)| (kind.to_owned(), name.to_owned())),
+        "{out:?}"
     );
 }
 
@@ -4134,8 +4151,8 @@ fn wp261_libstdcxx_relocate_std_initializer_list() {
 }
 
 /// WP-261 r2 (design s-r2): the same with `<compare>`. No finding on a namespace: what is
-/// left is exactly libstdc++'s known indeterminates (`spelling/using-enum`), named, so
-/// that a new one fails. Was `added std` besides them. WP-231 removed a fourth,
+/// left is libstdc++'s three known `spelling/using-enum` indeterminates and the
+/// unread Alias and `DefaultArg` keys from Kiln WP-4479 and WP-4481. WP-231 removed
 /// `std::aligned_storage_t::<operands>` (the retired template-head guard on the unused
 /// alias template's dependent default, WP-231's own `<type_traits>` repro).
 #[test]
@@ -4154,6 +4171,8 @@ fn wp261_libstdcxx_relocate_std_compare() {
     let mut got = groups(&report);
     got.sort();
     let want: Vec<(String, String)> = [
+        ("derived_indeterminate", "<substitution kind alias>"),
+        ("derived_indeterminate", "<substitution kind default_arg>"),
         (
             "indeterminate",
             "template <class> auto std::__compare::_Strong_order::_S_fp_bits(type-parameter-0-0)",
@@ -4557,13 +4576,40 @@ fn wp268_not_parsed(out: &Out, report: &Value, diagnostic: &str) -> Result<(), S
     ))
 }
 
+// WP-4306 and WP-4308 now preserve these attributes in Kiln. Until Slip
+// classifies the new AttrKind, each observer fails closed for that unit.
+fn wp291_unaccounted_attr(out: &Out, report: &Value, unit: &str) {
+    wp291_expect_unaccounted_attr(out, report, &[("indeterminate", unit)]).unwrap();
+}
+
+fn wp291_expect_unaccounted_attr(
+    out: &Out,
+    report: &Value,
+    expected: &[(&str, &str)],
+) -> Result<(), String> {
+    let actual = groups(report);
+    if out.code() == Some(1)
+        && str_at(report, "verdict") == "not_verified"
+        && out.last_line() == "verdict not verified"
+        && states(report) == [0, 0, 1, 0, 0, 0, 0]
+        && actual
+            .iter()
+            .map(|(kind, name)| (kind.as_str(), name.as_str()))
+            .eq(expected.iter().copied())
+        && out.stdout.lines().any(|line| line.ends_with(" unaccounted AttrNode/kind"))
+    {
+        Ok(())
+    } else {
+        Err(format!("expected unaccounted AttrNode/kind in {expected:?}; got {actual:?}, {out:?}"))
+    }
+}
+
 /// WP-268 FR1 WA-1 (`review-probes/268` `a01`): on `--target=aarch64-linux-android30` (a
 /// target Kiln accepts), `availability(android, unavailable)` reordered onto the latest
 /// opening before the use causes `clang++-19` to reject `post` (`error: 'acme' is unavailable:
 /// not available on Android`), while Kiln drops `availability(...)` silently (KR22) and Slip
 /// returns `verified` today. Must NOT verify once KR22 lands.
 #[test]
-#[ignore = "KR22: Kiln WP-4306"]
 fn wp268_fr1_a01_android_availability_unavailable_reordered() {
     let pre = "namespace legacy __attribute__((availability(android, unavailable))) \
                { int a() { return 1; } }\n\
@@ -4587,7 +4633,6 @@ fn wp268_fr1_a01_android_availability_unavailable_reordered() {
 /// obsoleted=29)` reordered onto the latest opening under `--target=aarch64-linux-android30`.
 /// `clang++-19` rejects `post` (`obsoleted in Android 29`); Slip returns `verified` until KR22.
 #[test]
-#[ignore = "KR22: Kiln WP-4306"]
 fn wp268_fr1_a02_android_availability_obsoleted_reordered() {
     let pre = "namespace legacy __attribute__((availability(android, introduced=21, \
                obsoleted=29))) { int a() { return 1; } }\n\
@@ -4612,7 +4657,6 @@ fn wp268_fr1_a02_android_availability_obsoleted_reordered() {
 /// -Werror=deprecated-declarations`. `clang++-19` rejects `post`; Slip returns `verified`
 /// until KR22.
 #[test]
-#[ignore = "KR22: Kiln WP-4306"]
 fn wp268_fr1_a03_android_availability_deprecated_werror_reordered() {
     let pre = "namespace legacy __attribute__((availability(android, introduced=21, \
                deprecated=24))) { int a() { return 1; } }\n\
@@ -4641,7 +4685,6 @@ fn wp268_fr1_a03_android_availability_deprecated_werror_reordered() {
 /// a single namespace opening under `--target=aarch64-linux-android30`. `clang++-19` rejects
 /// `post`; Slip returns `verified` until KR22.
 #[test]
-#[ignore = "KR22: Kiln WP-4305"]
 fn wp268_fr1_a05_android_availability_unavailable_added() {
     let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
     let post = "namespace acme __attribute__((availability(android, unavailable))) \
@@ -4659,8 +4702,8 @@ fn wp268_fr1_a05_android_availability_unavailable_added() {
 /// WP-268 FR1 WA-1 control (`review-probes/268` `a04`): `availability(android, introduced=21,
 /// deprecated=24)` dropped under `--target=aarch64-linux-android30` without `-Werror`.
 /// Diagnostics only in `clang++-19` (1 warning in `pre`, 0 in `post`; both compile with
-/// identical symbols). This control verifies at the current pin and is expected to flip
-/// when Kiln WP-4306 reaches Slip.
+/// identical symbols). Kiln WP-4306 records AVAILABILITY. The digest fails
+/// closed until that kind is classified.
 #[test]
 fn wp268_fr1_a04_android_availability_deprecated_dropped_control() {
     let pre = "namespace legacy { int a() { return 1; } }\n\
@@ -4677,8 +4720,7 @@ fn wp268_fr1_a04_android_availability_deprecated_dropped_control() {
         "relocate legacy => :: acme",
         None,
     );
-    assert_verdict(&out, &report, "verified");
-    assert!(groups(&report).is_empty(), "{out:?}");
+    wp291_unaccounted_attr(&out, &report, "legacy");
 }
 
 /// WP-268 FR1 N-2 (`review-probes/268` `n01`): `[[deprecated("m")]]` moved from a member
@@ -4819,7 +4861,6 @@ fn wp268_fr1_n02_deprecated_message_changed_conservative_changed() {
 /// rejects `post` (exit 1); Kiln drops `[[clang::availability(...)]]` under `attr_triage.rs:142`
 /// (`G | CL`), so Slip returns `verified` until KR22.
 #[test]
-#[ignore = "KR22: Kiln WP-4306"]
 fn wp268_fr1_sw04_android_cxx11_clang_availability_unavailable() {
     let pre = "namespace [[clang::availability(android, unavailable)]] legacy \
                { int a() { return 1; } }\n\
@@ -4844,7 +4885,6 @@ fn wp268_fr1_sw04_android_cxx11_clang_availability_unavailable() {
 /// applies to functions`, exit 1); Kiln triages `error` as Class C (`attr_triage.rs:183`) and
 /// drops it without subject checking, so Slip returns `verified` today.
 #[test]
-#[ignore = "KR23: Kiln WP-4308"]
 fn wp268_fr1_kr23_error_attr_on_namespace() {
     let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
     let post = "namespace acme __attribute__((error(\"boom\"))) { int a() { return 1; } }\n\
@@ -4858,7 +4898,6 @@ fn wp268_fr1_kr23_error_attr_on_namespace() {
 /// only applies to functions`, exit 1); Kiln triages `warning` as Class C (`attr_triage.rs:332`)
 /// and drops it silently, so Slip returns `verified` today.
 #[test]
-#[ignore = "KR23: Kiln WP-4308"]
 fn wp268_fr1_kr23_warning_attr_on_namespace() {
     let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
     let post = "namespace acme __attribute__((warning(\"warn\"))) { int a() { return 1; } }\n\
@@ -4872,7 +4911,6 @@ fn wp268_fr1_kr23_warning_attr_on_namespace() {
 /// attribute only applies to variables`, exit 1); Kiln triages `objc_ownership` as Class C
 /// (`attr_triage.rs:251`) and drops it silently, so Slip returns `verified` today.
 #[test]
-#[ignore = "Kiln WP-4307 (KR23)"]
 fn wp268_fr1_kr23_objc_ownership_on_namespace() {
     let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
     let post = "namespace acme __attribute__((objc_ownership(strong))) \
@@ -4887,7 +4925,6 @@ fn wp268_fr1_kr23_objc_ownership_on_namespace() {
 /// 'type_tag_for_datatype' attribute only applies to variables`, exit 1); Kiln triages it as
 /// Class C (`attr_triage.rs:325`) and drops it silently, so Slip returns `verified` today.
 #[test]
-#[ignore = "Kiln WP-4307 (KR23)"]
 fn wp268_fr1_kr23_type_tag_for_datatype_on_namespace() {
     let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
     let post = "namespace acme __attribute__((type_tag_for_datatype(mpi, int))) \
@@ -4902,7 +4939,6 @@ fn wp268_fr1_kr23_type_tag_for_datatype_on_namespace() {
 /// 'opencl_unroll_hint' attribute cannot be applied to a declaration`, exit 1); Kiln triages it
 /// as Class C (`attr_triage.rs:261`) and drops it silently, so Slip returns `verified` today.
 #[test]
-#[ignore = "Kiln WP-4307 (KR23)"]
 fn wp268_fr1_kr23_opencl_unroll_hint_on_namespace() {
     let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
     let post = "namespace acme __attribute__((opencl_unroll_hint(2))) \
@@ -4947,7 +4983,6 @@ fn wp268_android(name: &str, pre: &str, post: &str) -> (Out, Value) {
 }
 
 #[test]
-#[ignore = "Kiln WP-4306"]
 fn wp268_fr2_m01_android_unavailable_function() {
     let post = "namespace acme { int a() __attribute__((availability(android, unavailable))); \
                 int a() { return 1; } }\nint u() { return acme::a(); }\n";
@@ -4956,7 +4991,6 @@ fn wp268_fr2_m01_android_unavailable_function() {
 }
 
 #[test]
-#[ignore = "Kiln WP-4306"]
 fn wp268_fr2_m02_android_strict_future_function() {
     let post = "namespace acme { int a() __attribute__((availability(android, strict, introduced=31))); \
                 int a() { return 1; } }\nint u() { return acme::a(); }\n";
@@ -4968,16 +5002,14 @@ fn wp268_fr2_m02_android_strict_future_function() {
 // WP-4306 adds the availability kind. At that pin this control fails closed
 // until Slip classifies the kind. Clang accepts both images.
 #[test]
-fn wp268_fr2_m03_android_nonstrict_future_function_verifies() {
+fn wp268_fr2_m03_android_nonstrict_future_is_unaccounted() {
     let post = "namespace acme { int a() __attribute__((availability(android, introduced=31))); \
                 int a() { return 1; } }\nint u() { return acme::a(); }\n";
     let (out, report) = wp268_android("wp268-fr2-m03", WP268_AVAILABILITY_PRE, post);
-    assert_verdict(&out, &report, "verified");
-    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
+    wp291_unaccounted_attr(&out, &report, "legacy::a()");
 }
 
 #[test]
-#[ignore = "Kiln WP-4306"]
 fn wp268_fr2_m04_android_obsoleted_function_with_replacement() {
     let post = "namespace acme { int a() __attribute__((availability(android, introduced=21, \
                 obsoleted=29, replacement=\"b\"))); int a() { return 1; } }\n\
@@ -4996,7 +5028,6 @@ fn wp268_fr2_m05_unavailable_function_fails_closed() {
 }
 
 #[test]
-#[ignore = "Kiln WP-4305"]
 fn wp268_fr2_m06_android_strict_future_namespace() {
     let post = "namespace acme __attribute__((availability(android, strict, introduced=31))) \
                 { int a() { return 1; } }\nint u() { return acme::a(); }\n";
@@ -5006,7 +5037,6 @@ fn wp268_fr2_m06_android_strict_future_namespace() {
 }
 
 #[test]
-#[ignore = "Kiln WP-4305"]
 fn wp268_fr2_m08_android_namespace_availability_via_pragma() {
     let post = "#pragma clang attribute push(__attribute__((availability(android, unavailable))), apply_to = namespace)\n\
                 namespace acme { int a() { return 1; } }\n\
@@ -5023,12 +5053,10 @@ fn wp268_fr2_m24_android_ignores_ios_availability() {
     let post = "namespace acme { int a() __attribute__((availability(ios, unavailable))); \
                 int a() { return 1; } }\nint u() { return acme::a(); }\n";
     let (out, report) = wp268_android("wp268-fr2-m24", WP268_AVAILABILITY_PRE, post);
-    assert_verdict(&out, &report, "verified");
-    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
+    wp291_unaccounted_attr(&out, &report, "legacy::a()");
 }
 
 #[test]
-#[ignore = "Kiln WP-4306"]
 fn wp268_fr2_m25_android_unavailable_class() {
     let pre = "namespace legacy { struct S { int x; }; }\n\
                int u() { legacy::S s{1}; return s.x; }\n";
@@ -5039,7 +5067,6 @@ fn wp268_fr2_m25_android_unavailable_class() {
 }
 
 #[test]
-#[ignore = "Kiln WP-4308 (KR23)"]
 fn wp268_fr2_m26_gnu_error_on_namespace() {
     let post = "namespace [[gnu::error(\"boom\")]] acme { int a() { return 1; } }\n\
                 int u() { return acme::a(); }\n";
@@ -5050,21 +5077,23 @@ fn wp268_fr2_m26_gnu_error_on_namespace() {
 // WP-4308 exposes ERROR on both images, leading to not_verified until
 // Slip classifies the kind. Clang accepts both uncalled declarations.
 #[test]
-fn wp268_fr2_kr23_uncalled_error_function_verifies() {
+fn wp268_fr2_kr23_uncalled_error_function_is_unaccounted() {
     let pre = "namespace legacy { __attribute__((error(\"boom\"))) int a(); }\n\
                int u() { return 1; }\n";
     let post = "namespace acme { __attribute__((error(\"boom\"))) int a(); }\n\
                 int u() { return 1; }\n";
-    wp261_verifies("wp268-fr2-kr23-uncalled-fn", pre, post, None);
+    let (out, report) = wp261_one("wp268-fr2-kr23-uncalled-fn", pre, post, None);
+    wp291_unaccounted_attr(&out, &report, "legacy::a()");
 }
 
 // The C++11 GNU spelling of the control above (review 268r3 `c06`). It also
 // flips to not_verified at the pin move until Slip classifies ERROR.
 #[test]
-fn wp268_fr4_c06_uncalled_cxx11_gnu_error_function_verifies() {
+fn wp268_fr4_c06_uncalled_cxx11_gnu_error_function_is_unaccounted() {
     let pre = "namespace legacy { [[gnu::error(\"boom\")]] int a(); }\nint u() { return 1; }\n";
     let post = "namespace acme { [[gnu::error(\"boom\")]] int a(); }\nint u() { return 1; }\n";
-    wp261_verifies("wp268-fr4-c06-uncalled-cxx11-fn", pre, post, None);
+    let (out, report) = wp261_one("wp268-fr4-c06-uncalled-cxx11-fn", pre, post, None);
+    wp291_unaccounted_attr(&out, &report, "legacy::a()");
 }
 
 // Each row runs its own parse, declare and verify so one diagnostic cannot
@@ -5221,7 +5250,6 @@ const WP4307_NAMESPACE_SUBJECTS: &[(&str, &str, &str)] = &wp268_namespace_subjec
 ];
 
 #[test]
-#[ignore = "Kiln WP-4307"]
 fn wp268_fr3_wp4307_attribute_subject_matrix() {
     let on_function = (
         "vecreturn on a function",

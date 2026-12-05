@@ -2117,22 +2117,17 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // `std::aligned_storage_t::<operands>` derived indeterminate (a standard library
         // alias template the plan does not touch). Joined the verify target with main's
         // WP-221 cases (WP-220 fix round 3's merge); a case to open.
-        // WP-267 form B adds three libstdc++ partial matches to `adl_hold_r2`'s pin: the
-        // `<coroutine>` TU's `__common_ref_impl`, `__common_reference_impl` and
-        // `__coroutine_traits_impl` matches, whose Kiln accounts are not whole
-        // (`substitution/unaccounted`; fix round 3's stop ruling).
+        // Kiln now records keys in the library headers of these TUs.
+        // `adl_hold_r2` reports unread Alias, DefaultArg and Satisfaction
+        // keys, and `adl_hold_r7` reports Alias and DefaultArg (WP-291).
         "I_std_operands" => {
             (I, "I: indeterminate: `<operands>` of a standard library alias template")
         }
-        // WP-267 form B (fix round 3's stop ruling): a match whose Kiln account is not
-        // whole because an alias template it delegates to has no key (`unlinked_alias`).
-        // Its unit is `substitution/unaccounted`, so verify is indeterminate. LLVM's
-        // `is_bitmask_enum` partial over `std::enable_if_t` is one
-        // (`assert_bitmask_match_refused_until_alias_units`). WP-267 §4's `Alias` units
-        // own it.
-        "I_alias_units" => {
-            (I, "I: indeterminate: a match delegating to an unkeyed alias (WP-267 §4)")
+        "I_alias_default_units" => {
+            (I, "I: indeterminate: unread Alias and DefaultArg substitution keys (WP-267 §4)")
         }
+        // WP-4483 records Cb's nested requirement through a lambda default argument.
+        "I_satisfaction_unit" => (I, "I: indeterminate: unread Satisfaction key (WP-267 §4)"),
         // `namespace L = ::legacy;` (`changed legacy::L`) and `using namespace legacy;`
         // (`<using_directive legacy>` removed, `… (the part the rule moves)` added) are
         // what `09` U3 and U1 ask for (an alias whose referents are mixed keeps the
@@ -2164,8 +2159,16 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // keeps one using-declaration, spelled for one side, and loses the other side's
         // using-shadow (`removed legacy::<shadow legacy::inner::f(int)>`). Noted for
         // WP-227's U2 in `docs/wp/WP-228.md`; verify sees it, the planner does not.
+        // WP-4544 also preserves the call spelling through the initializer of `A::v`:
+        // the image keeps the selected overload but now looks up just that candidate.
         "using_overload_split" => {
             (P1, "P1: a using-declaration whose overloads split loses a shadow (WP-227 U2)")
+        }
+        // WP-4544 preserves the overload spelling of a resolved call when there is
+        // no function owner for its ABI encoding. In a3 the moved friend enters an
+        // existing overload set, so the static assertion's content key changes.
+        "call_spelling_without_function_owner" => {
+            (P1, "P1: the static assertion's call has no function owner (Kiln WP-4544)")
         }
         // (`using_declaration_unkept`, fix round 3's class of a using-declaration that the
         // WP-221 F1 tie keeps and whose using-shadow was in no `kept` list, is retired by
@@ -7166,8 +7169,7 @@ fn render_fr11_keyless_friend_users() {
 }
 
 /// WJ3: a friend function or function template of a keyed or keyless class template.
-/// The bound friend has one disposition with its class. An unrecorded
-/// deferred pattern keeps the old tie until Kiln WP-4560.
+/// The instantiated friend has one disposition with its class.
 #[test]
 fn render_fr11_class_template_friend_functions() {
     let fc = ("f.cpp", "#include \"f.h\"\nint fv() { return 0; }\n");
@@ -7512,7 +7514,13 @@ fn render_wp217_adl_partner_through_inline_namespace() {
         &[("x.h", &x), ("a.h", a), ("c.cpp", c), ("m.cpp", m)],
         &["c.cpp", "m.cpp"],
         &[("none", ""), P_K],
-        |pn, d| assert!(stays_either(d, "legacy::A"), "{pn}: A moves:\n{}", d.summary()),
+        |pn, d| {
+            assert!(
+                d.reasons("legacy::A").contains(&StayReason::S4Adl),
+                "{pn}: kind 7 lost the non-member ADL hold:\n{}",
+                d.summary()
+            );
+        },
     );
 }
 
@@ -8325,15 +8333,11 @@ fn render_wp221_adl_through_using_declaration_split() {
 /// holds `LLVM_MARK_AS_BITMASK_ENUM(B)`) compile. The body references
 /// `::legacy::BitmaskEnumDetail` are tier 2 (`09` §9.2), marked.
 ///
-/// WP-267 form B refuses the image until WP-267 §4's `Alias` units land. The
-/// coordinator ruled on fix round 3's stop that this is a named limit. The match of
-/// `is_bitmask_enum`'s partial over `std::enable_if_t` has a Kiln account that is not
-/// whole, so verify is indeterminate (`relocate_render.p1`, class `I_alias_units`).
-/// [`assert_bitmask_match_refused_until_alias_units`] asserts the cause and Kiln's
-/// reason.
+/// The image refuses until WP-267 §4's Alias and `DefaultArg` units read
+/// the recorded keys. The real pre image and the verifier pin witness
+/// both causes.
 #[test]
 fn render_wp221_llvm_bitmask_model_refused_until_alias_units() {
-    assert_bitmask_match_refused_until_alias_units();
     wp221_llvm_bitmask("none", "");
 }
 
@@ -8344,101 +8348,62 @@ fn render_wp221_llvm_bitmask_model_refused_until_alias_units() {
 /// becomes the built-in `|` on `unsigned`). WP-221 makes this TU extract (it refused
 /// `overlapping_members` before), so the finding now reaches LLVM.
 ///
-/// Refused like [`render_wp221_llvm_bitmask_model_refused_until_alias_units`], by the
-/// same unit, until WP-267 §4's `Alias` units.
+/// Refused like [`render_wp221_llvm_bitmask_model_refused_until_alias_units`],
+/// until WP-267 §4's Alias and `DefaultArg` units.
 #[test]
 fn render_wp221_llvm_bitmask_stay_enum_adl_split_refused_until_alias_units() {
-    assert_bitmask_match_refused_until_alias_units();
     wp221_llvm_bitmask("stay_fpclasstest", "stay legacy::FPClassTest\n");
 }
 
-/// LLVM's `is_bitmask_enum` partial (`ADT/BitmaskEnum.h`), reduced to a snippet.
-/// Snippets have no system headers, so `std::enable_if_t` is written out.
-/// clang 19 accepts it, and the partial is selected.
-const BITMASK_MATCH: &str = "namespace std {\n\
-template <bool, class T = void> struct enable_if {};\n\
-template <class T> struct enable_if<true, T> { using type = T; };\n\
-template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;\n\
-struct true_type { static constexpr bool value = true; };\n\
-struct false_type { static constexpr bool value = false; };\n\
-}\n\
-namespace legacy {\n\
-template <typename E, typename Enable = void> struct is_bitmask_enum : std::false_type {};\n\
-template <typename E>\n\
-struct is_bitmask_enum<E, std::enable_if_t<sizeof(E::LLVM_BITMASK_LARGEST_ENUMERATOR) >= 0>> : std::true_type {};\n\
-enum class Flags : unsigned { A = 1, B = 2, LLVM_BITMASK_LARGEST_ENUMERATOR = B };\n\
-static_assert(is_bitmask_enum<Flags>::value, \"selected\");\n\
-}\n";
-
-/// The unit `relocate_render.p1`'s `I_alias_units` pins name.
-const BITMASK_MATCH_UNIT: &str = "bindings in the match of legacy::is_bitmask_enum<type-parameter-0-0, typename enable_if<sizeof (E::LLVM_BITMASK_LARGEST_ENUMERATOR) >= 0, void>::type> for <legacy::Flags, void>";
-
-/// WP-267 fix round 3's stop ruling: the two `wp221_llvm_bitmask` refusals are form B's
-/// named limit. Kiln (`07530ba1e`) commits the `is_bitmask_enum` match's key with
-/// account 1, which is one `Alias` delegation (`enable_if_t`) with no key: its census
-/// `unlinked_alias=1`. The digest refuses that match's unit, and only that one, with
-/// `substitution/unaccounted`. The `enable_if<true, T>` match is whole.
-fn assert_bitmask_match_refused_until_alias_units() {
-    use slip_kiln::kiln::ast::written_refs::SubstKind;
-    use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
-    let files = [("main.cpp", BITMASK_MATCH)];
-    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++17" };
-    parse_with_tables(&snippet, &Extra::default(), |p| {
-        assert_eq!(p.errors, 0, "{}", p.diagnostics);
-        let refs = &p.ast.written_refs;
-        let mut accounts: Vec<(Option<u16>, usize)> = refs
-            .subst_keys()
-            .filter(|(_, k)| k.kind == SubstKind::PartialMatch)
-            .map(|(id, k)| {
-                let unlinked_alias = refs
-                    .subst_delegations(id)
-                    .iter()
-                    .filter(|d| {
-                        d.kind == SubstKind::Alias && !refs.is_delegation_linked(p.ast, **d)
-                    })
-                    .count();
-                (k.unaccounted(), unlinked_alias)
+/// Check the recorded unread-kind causes in the actual `BitmaskEnum`
+/// observer, using its original files and compile command.
+fn assert_bitmask_match_refused_until_alias_units(fx: &Fixture) {
+    let observer = fx.tree.observer("m.cpp", &fx.std, &[]);
+    let ownership = fx.ownership.clone();
+    let mut opts = ParseOptions::default();
+    opts.pp_record = true;
+    opts.written = true;
+    let (_, causes) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            slip_kiln::parse_observer_with(&observer, slip_model::Phase::Map, 1, opts, |unit| {
+                let subject_path =
+                    |file: FileId| unit.real_path(file).map_or_else(Vec::new, <[u8]>::to_vec);
+                let rules = slip_model::keys::RuleTable::empty();
+                let ro =
+                    slip_digest::ReadOnlyFiles::new(Some(&ownership), unit.sm(), &subject_path);
+                let input = slip_digest::Input {
+                    ast: unit.ast(),
+                    sm: unit.sm(),
+                    subject_path: &subject_path,
+                    inclusions: unit.inclusions(),
+                };
+                let options = slip_digest::Options {
+                    names: true,
+                    detail: slip_digest::Detail::All,
+                    rule_use: false,
+                    ..slip_refactor::relocate::digest_options(&rules, &ro)
+                };
+                let out = slip_digest::digest(&input, &options);
+                let names: BTreeMap<_, _> = out.names.into_iter().collect();
+                out.causes
+                    .into_iter()
+                    .filter_map(|(key, cause)| names.get(&key).map(|name| (name.clone(), cause)))
+                    .collect::<Vec<_>>()
             })
-            .collect();
-        accounts.sort_unstable();
-        assert_eq!(accounts, [(Some(0), 0), (Some(1), 1)], "(account, unlinked_alias) per match");
-        let ro_fn = |_f: FileId| false;
-        let path = |f: FileId| p.sm.file_name(f).as_bytes().to_vec();
-        let input = slip_digest::Input {
-            ast: p.ast,
-            sm: p.sm,
-            subject_path: &path,
-            inclusions: Some(p.inclusions()),
-        };
-        let rules = slip_model::keys::RuleTable::empty();
-        let opts = slip_digest::Options {
-            rules: &rules,
-            read_only: slip_digest::ReadOnly::new(&ro_fn),
-            existing: &[],
-            existing_local: &[],
-            existing_openings: &[],
-            detail: slip_digest::Detail::All,
-            names: true,
-            rule_use: false,
-            reach_net: false,
-            owned_lists: false,
-        };
-        let o = slip_digest::digest(&input, &opts);
-        let names: BTreeMap<Digest, &str> = o.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
-        let refused: Vec<(&str, slip_digest::Cause)> = o
-            .causes
-            .iter()
-            .filter(|(k, _)| {
-                names.get(k).is_some_and(|n| n.starts_with("bindings in the match of"))
-            })
-            .map(|(k, c)| (names[k], *c))
-            .collect();
-        assert_eq!(
-            refused,
-            [(BITMASK_MATCH_UNIT, slip_digest::Cause::Unaccounted("substitution/unaccounted"))]
-        );
-    })
-    .expect("the snippet parses");
+        })
+        .expect("spawn the bitmask observer")
+        .join()
+        .expect("join the bitmask observer")
+        .expect("parse the bitmask observer");
+    let mut kinds: Vec<_> = causes
+        .expect("the real bitmask pre image parses")
+        .into_iter()
+        .filter(|(_, cause)| *cause == slip_digest::Cause::Unaccounted("substitution/kind"))
+        .map(|(name, _)| name)
+        .collect();
+    kinds.sort_unstable();
+    assert_eq!(kinds, ["<substitution kind alias>", "<substitution kind default_arg>"]);
 }
 
 fn wp221_llvm_bitmask(pn: &str, pol: &str) {
@@ -8541,6 +8506,7 @@ fn wp221_llvm_bitmask(pn: &str, pol: &str) {
     {
         let tag = format!("wp221_llvm_bitmask_{pn}");
         let r = run(&tag, &[("bm.h", &bm), ("fp.h", fp), ("m.cpp", m)], &one("m.cpp"), pol);
+        assert_bitmask_match_refused_until_alias_units(&r.fx);
         let s = r.summary();
         for (rel, whole) in [
             ("bm.h", "LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE();"),
@@ -11850,7 +11816,8 @@ fn over_refusal() {
 }
 
 /// Review 232b Q2 control: no staying copy; the directive-only block moves and `M`
-/// keeps finding `ext::E` in `acme`.
+/// keeps finding `ext::E` in `acme`. Kiln WP-4536's ordinary type route
+/// reaches P0 without making `M` an ADL stayer.
 #[test]
 fn empty_root_control() {
     let x = "#pragma once\n\
@@ -11862,6 +11829,8 @@ fn empty_root_control() {
              int use() { return $(legacy::S){1}.s + $(legacy::M){{2}}.y.e; }\n";
     let r = run("wp232b_empty_ctl", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), "stay legacy::S\n");
     assert!(r.stays("legacy::S") && !r.stays("legacy::M"), "{}", r.summary());
+    let post = post_of(&r, "m.cpp");
+    assert!(post.contains("acme::M"), "{post}");
 }
 
 /// Review 232b Q2: a staying copy and a directive-only block. Fix round 1 kept the
@@ -15172,4 +15141,63 @@ fn rq_variants() {
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// WP-291: a sibling rename preserves the value of the variable-template
+/// specialization and access from the qualified friend.
+#[test]
+fn wp291_render_inline_sibling_template_qualifiers() {
+    const PRE: &str =
+        include_str!("../../slip_cli/tests/verify_wrong_images/wp291_inline_sibling.cpp");
+    let expected =
+        PRE.replace("inline namespace I {", "inline namespace J {").replace("I::", "J::");
+    let tag = "wp291-render-inline-sibling";
+    let rule = MigrateRule::parse("N::I", "N::J").unwrap();
+    let obs = one("m.cpp");
+    let done = converge_fx(tag, Fixture::build_rule(tag, &rule, &[("m.cpp", PRE)], &obs), "");
+    let image = engine(&done);
+    assert!(image.accepted && image.edited && image.clang_ok, "{}", done.summary());
+    assert_eq!(std::fs::read_to_string(image.dir.join("m.cpp")).unwrap(), expected);
+    assert_eq!(engine_exit(oracle::oracle(), &done), Some(0));
+    if verify_target() {
+        assert_eq!(image.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// WP-291: Kiln WP-4290 resolves the injected member of the anonymous union.
+/// The writer keeps that qualifier. Verify must reject the image with the
+/// same missing-namespace diagnostic as Clang.
+#[test]
+fn wp291_render_qualified_anonymous_union_member_is_not_parsed() {
+    const PRE: &str =
+        include_str!("../../slip_cli/tests/verify_wrong_images/wp291_anonymous_union.cpp");
+    let expected = PRE.replace("namespace legacy", "namespace acme");
+    let done = converge("wp291-render-anonymous-union", &[("m.cpp", PRE)], &one("m.cpp"), "");
+    let image = engine(&done);
+    assert!(image.accepted && image.edited && !image.clang_ok, "{}", done.summary());
+    assert_eq!(std::fs::read_to_string(image.dir.join("m.cpp")).unwrap(), expected);
+    let shared = image.shared.as_ref().unwrap();
+    let [(false, diagnostic)] = shared.compiles.as_slice() else {
+        panic!("expected one Clang rejection: {:?}", shared.compiles);
+    };
+    assert!(
+        diagnostic.contains("m.cpp:3:18: error: use of undeclared identifier 'legacy'"),
+        "{diagnostic}"
+    );
+    if verify_target() {
+        let Some((verify_cli::Outcome::Rejected(rejection), work)) = &shared.outcome else {
+            panic!("expected one verify rejection: {:?}", shared.outcome);
+        };
+        assert_eq!(rejection.lines, ["observers not_parsed=1", "verdict not_verified"]);
+        let report =
+            slip_model::json::parse(&std::fs::read(work.join("rep.json")).unwrap()).unwrap();
+        let [row] = report.get("not_verified").and_then(slip_model::json::Value::as_array).unwrap()
+        else {
+            panic!("expected one observer rejection: {report:?}");
+        };
+        assert_eq!(
+            row.get("message").and_then(slip_model::json::Value::as_str),
+            Some("m.cpp:3:18: use of undeclared identifier 'legacy'")
+        );
+    }
 }

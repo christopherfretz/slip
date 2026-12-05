@@ -763,6 +763,11 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
             s.tag(binary_op::row(&op));
             push_list(w, written, stack);
         }
+        K::InitListExpr if let Some(written) = x.syntactic_list(e) => {
+            // Kiln WP-4552 profiles the written clauses, which distinguish a
+            // nested designator from a list with explicit subobject braces.
+            stack.push(P::Expr(written));
+        }
         K::BinaryConditionalOperator | K::ParenListExpr | K::InitListExpr => {
             tag(s, k);
             push_list_raw(w, n.a(), stack);

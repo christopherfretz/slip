@@ -1,6 +1,7 @@
 //! WP-285 shape axes and offline evidence export. The pins replay these
 //! sources through the same `Shape` used by the WP-268 regression suite.
 
+use super::super::wp291_expect_unaccounted_attr;
 use super::{EVERYWHERE, MEMBER_POINTERS, Shape, TARGETS, cross};
 use std::collections::BTreeMap;
 
@@ -509,7 +510,18 @@ fn wp285_accepting_neighbours() {
     .map(str::to_owned);
     super::run_all(&keys, &|shape| {
         let (out, report) = shape.verify();
-        expect_verified(&out, &report)
+        // Kiln now preserves these availability attributes. Their units
+        // refuse until Slip classifies AVAILABILITY.
+        let expected: &[(&str, &str)] = match shape.key {
+            "unav-gnu-ctmem-def-al" => &[
+                ("indeterminate", "legacy::X::a()"),
+                ("derived_indeterminate", "legacy::X<int>::a()"),
+            ],
+            "unav-pmacro-fn-def-xl" | "fut-gnu-fn-first-xl" => &[("indeterminate", "legacy::a()")],
+            "unav-renum-enr-def-xl" => &[("indeterminate", "legacy::E")],
+            _ => return expect_verified(&out, &report),
+        };
+        wp291_expect_unaccounted_attr(&out, &report, expected)
     });
 }
 
@@ -529,14 +541,20 @@ fn expect_verified(out: &super::Out, report: &slip_model::json::Value) -> Result
 #[test]
 fn wp285_first_declaration_and_valid_index() {
     let bodies = [
-        ("first-decl", r#"template<class T> __attribute__((error("boom"))) int a();"#, "return 1;"),
+        (
+            "first-decl",
+            r#"template<class T> __attribute__((error("boom"))) int a();"#,
+            "return 1;",
+            Some("template <class> int legacy::a()"),
+        ),
         (
             "valid-index",
             "template<class T> struct X { __attribute__((pointer_with_type_tag(mpi,2,3))) int a(void*, int); };",
             "return NS::X<int>().a(nullptr, 0);",
+            None,
         ),
     ];
-    for (label, body, used) in bodies {
+    for (label, body, used, unaccounted) in bodies {
         let source = |namespace| {
             format!(
                 "namespace {namespace} {{ {body} }}\nint u() {{ {} }}\n",
@@ -552,6 +570,12 @@ fn wp285_first_declaration_and_valid_index() {
             "relocate legacy => :: acme",
             None,
         );
-        expect_verified(&out, &report).unwrap_or_else(|err| panic!("{label}: {err}"));
+        // The first declaration is accepted by Kiln and held until Slip
+        // classifies ERROR. The valid type-tag index still verifies.
+        let result = match unaccounted {
+            Some(unit) => wp291_expect_unaccounted_attr(&out, &report, &[("indeterminate", unit)]),
+            None => expect_verified(&out, &report),
+        };
+        result.unwrap_or_else(|err| panic!("{label}: {err}"));
     }
 }

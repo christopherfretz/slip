@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use slip_digest::query::Keys;
 use slip_kiln::ParseOptions;
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::written_refs::{REF_DEPENDENT, WrittenRefId};
+use slip_kiln::kiln::ast::written_refs::{QualStep, REF_DEPENDENT, WrittenRefId};
 use slip_kiln::kiln::source::{FileId, Loc};
 use slip_kiln::ranges;
 use slip_kiln::sites::{Located, Sites};
@@ -634,7 +634,22 @@ fn facts(unit: &Unit<'_>, id: WrittenRefId) -> String {
     let routes: Vec<String> = wr
         .routes(id)
         .iter()
-        .map(|rt| format!("{}{}", name(Some(rt.found)), at(rt.found)))
+        .map(|rt| {
+            let mut target = format!("{}{}", name(Some(rt.found)), at(rt.found));
+            let steps = ast.qual_steps(rt);
+            if steps.iter().any(|step| matches!(step, QualStep::AnonRecord(_))) {
+                let kinds = steps
+                    .iter()
+                    .map(|step| match step {
+                        QualStep::Udir(_) => "udir",
+                        QualStep::Inline(_) => "inline",
+                        QualStep::AnonRecord(_) => "anon",
+                    })
+                    .collect::<Vec<_>>();
+                write!(target, " steps={}", kinds.join(">")).unwrap();
+            }
+            target
+        })
         .collect();
     let def: Vec<String> = wr
         .found_at_definition(id)
@@ -6128,25 +6143,78 @@ fn rq_comment_in_name_refuses() {
     );
 }
 
-/// K3 case and Kiln repro (WP-249 oracle, `render_sfh1_*`): a member of a
-/// namespace-scope anonymous union, `legacy::au`, has no route in Kiln's records
-/// (`Incomplete` qualified, `NotInScope` unqualified), so its rows are class L and
-/// the writer leaves them; once `au` moves, clang 19 rejects the image (`use of
-/// undeclared identifier 'legacy'`), never silently. Kiln should record the route
-/// through the anonymous union (its members are found in the namespace). Pinned
-/// so the flip is seen when Kiln records it.
+/// K3 case (WP-249 oracle, `render_sfh1_*`): Kiln WP-4290 supplies the
+/// anonymous-record step for both spellings. The qualified class L row
+/// proposes a reroot and has no claim site.
 #[test]
-fn rq_k3_anonymous_union_member_has_no_route() {
+fn rq_k3_anonymous_union_route_has_no_claim_site() {
     let a = "namespace legacy {\nstatic union { int au; };\ninline int ua() { return au; }\n}\nint f() { return legacy::au + legacy::ua(); }\n";
     let s = one("rq-k3-anon-union", &[("a.cpp", a)], None, "");
     let rows = dump(&s);
     let qualified = s.row(5, "legacy::au");
     assert_eq!(
-        (qualified.class, qualified.proposal_text.as_str()),
-        (RowClass::L, "unseen"),
+        (qualified.class, qualified.proposal, qualified.site),
+        (RowClass::L, Proposal::Reroot, false),
         "{rows}"
     );
     let plain = s.row(3, "au");
-    assert_eq!((plain.class, plain.proposal_text.as_str()), (RowClass::L, "keep"), "{rows}");
+    assert_eq!(
+        (plain.class, plain.proposal, plain.site),
+        (RowClass::L, Proposal::Keep, false),
+        "{rows}"
+    );
+    for row in [qualified, plain] {
+        assert!(
+            row.facts.contains(
+                "routes=Complete[\"legacy::(anonymous union)::au@a.cpp:2 steps=anon\"] sel=*"
+            ),
+            "{rows}"
+        );
+    }
     assert!(s.claims().iter().all(|c| c.text != "legacy::au" && c.text != "au"), "{rows}");
+}
+
+/// Kiln WP-4290 records the anonymous union and nested struct. WP-305
+/// retargets the client directive, so its qualified member name holds.
+#[test]
+fn wp291_namespace_anonymous_record_routes() {
+    let cpp = "namespace legacy { static union { struct { int au; }; float bu; }; int read() { return au; } }
+namespace client { using namespace legacy; }
+namespace outer { namespace { union { int v; float w; }; } }
+int a() { return legacy::au; }
+int b() { return client::au; }
+int c() { return outer::v; }
+int d() { union { int local; float x; }; return local; }
+";
+    let seen = one("wp291-namespace-rows", &[("a.cpp", cpp)], None, "");
+    let direct = seen.row(4, "legacy::au");
+    assert_eq!(direct.proposal, Proposal::Reroot);
+    assert!(direct.facts.contains(" steps=anon>anon\""), "{direct:?}");
+    let via = seen.row(5, "client::au");
+    assert_eq!((via.class, via.proposal, via.site), (RowClass::L, Proposal::Keep, false));
+    assert!(via.facts.contains(" steps=udir>anon>anon\""), "{via:?}");
+    let replacements: Vec<_> = seen
+        .claims()
+        .iter()
+        .filter(|claim| claim.stance == Stance::Replace)
+        .map(|claim| (claim.text.as_str(), claim.image.as_str()))
+        .collect();
+    assert_eq!(replacements, [("legacy", "acme"), ("legacy", "acme")]);
+    assert_eq!(seen.row(1, "au").proposal, Proposal::Keep);
+    let outside = seen.row(6, "outer::v");
+    assert_eq!(outside.proposal, Proposal::Keep);
+    assert!(outside.facts.contains(" steps=udir>anon\""), "{outside:?}");
+    let local = seen.row(7, "local");
+    assert_eq!(local.proposal, Proposal::Keep);
+    assert!(local.facts.contains("routes=NotInScope[]"), "{local:?}");
+}
+
+#[test]
+fn wp291_anonymous_record_route_stays_in_read_only_namespace() {
+    let header = "namespace legacy { static union { int au; float bu; }; }";
+    let cpp = "#include \"h.h\"\nint use() { return legacy::au; }";
+    let seen = one("wp291-read-only-route", &[("h.h", header), ("a.cpp", cpp)], Some("h.h"), "");
+    let row = seen.row(2, "legacy::au");
+    assert_eq!(row.proposal, Proposal::Keep);
+    assert!(row.facts.contains(" steps=anon\""), "{row:?}");
 }

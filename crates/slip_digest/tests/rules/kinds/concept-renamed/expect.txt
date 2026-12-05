@@ -1,1 +1,3 @@
-
+# Kiln WP-4483 records the constraint satisfaction. This kind is unread.
+exact derived
+indeterminate <substitution kind satisfaction>

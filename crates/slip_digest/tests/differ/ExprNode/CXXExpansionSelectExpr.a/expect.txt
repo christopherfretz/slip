@@ -2,9 +2,3 @@
 added template <class> int ex(type-parameter-0-0)
 removed ex(int)
 changed i
-# Ledger row 108 (Kiln WP-4313): Kiln `d3d1d6964` notes a `SpecMiss` keyed to the
-# translation unit for side A's expansion statement in a function that is not a template, with no row, so `<order>` fails closed
-# (`slip_digest --test head_coverage expansion_stmt_tu_miss_until_kiln_wp4313`).
-# The lines above are the fixture's own expectation; when WP-4313 is on the pin,
-# delete this note and the `indeterminate-a` line below.
-indeterminate-a <order>::<operands> (unsupported kiln/spec-row-miss)

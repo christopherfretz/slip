@@ -330,6 +330,17 @@ fn process_row(
     {
         return Ok(());
     }
+    // WP-4536 also records ordinary routes for types and values. Those
+    // written names go to P0. Kind 7 holds non-member function selections,
+    // with the existing separate rules for operators and implicit uses.
+    if row.how == RefLookup::Unqualified
+        && row.adl.is_none()
+        && row.source != RowSource::TokenLess
+        && !matches!(row.role, Some(RefRole::Operator | RefRole::UdSuffix))
+        && row.entity.is_some_and(|ent| !is_non_member_function(ast, ent))
+    {
+        return Ok(());
+    }
     // Design 227r §2.6 rules 1–4.
     let routes = match row.route_state {
         // Rule 1: a route set that is present and not `ROUTES_COMPLETE`.
@@ -405,10 +416,12 @@ fn process_row(
 
     for route in routes {
         match route.kind {
-            KilnRouteKind::AdlFriend { .. } | KilnRouteKind::Qualified { .. } => {
+            KilnRouteKind::AdlFriend { .. }
+            | KilnRouteKind::Qualified { .. }
+            | KilnRouteKind::Member { .. } => {
                 // AdlFriend: always alive (the class is associated wherever it is, and the
                 // friend's text is the class's).
-                // Qualified (Kiln WP-4142): outside Design 227r kind 7.
+                // Qualified (WP-4142) and Member (WP-4537): outside Design 227r kind 7.
                 return Ok(());
             }
             KilnRouteKind::AdlNamespace { ns } => {

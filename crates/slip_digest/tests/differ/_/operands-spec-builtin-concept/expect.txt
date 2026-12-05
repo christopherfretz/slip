@@ -5,3 +5,5 @@ removed template <class> int acme::operator+(type-parameter-0-0, type-parameter-
 # The concept's row is keyed by the concept: `builtin` on side A, the dependency's operator on side B.
 derived-changed Add::<operands>
 derived-added acme::operator+<acme::E>(acme::E, acme::E)
+indeterminate-a <substitution kind satisfaction> (unaccounted substitution/kind)
+indeterminate-b <substitution kind satisfaction> (unaccounted substitution/kind)

@@ -5,12 +5,13 @@
 //! image (class `A` declared in `n2`, rule `n2::A` is `n1::A`; swaps also
 //! `n1::B` is `n2::B`), `_ctl` the control (`n1` renamed `m1`)).
 //!
-//! Round 3 (Kiln `07530ba1e`): inside a partial specialisation's match the
-//! key's account is not whole, so the match's unit is refused
-//! (`substitution/unaccounted`) on both images; the section assertion is
-//! empty because no section of the stream carries the alias's bindings,
-//! only the account does. Outside a match there is no key, and the pins
-//! say which Kiln change closes them (design 267r2 §9).
+//! At Kiln `07530ba1e`, the enclosing match's incomplete account
+//! refused the in-match cases, while plain cases verified without keys.
+//! WP-4432 and WP-4479 supply Alias keys, WP-4465 and WP-4481 supply
+//! `DefaultArg` keys, and WP-4483 supplies Satisfaction keys. At
+//! `cc449f4ed`, the parent match accounts are complete. Slip refuses
+//! the unread keys through one `substitution/kind` sentinel per kind
+//! until WP-267 §4 gives each kind a reader.
 //!
 //! These are a module of the `subst_partial_match` binary, not a binary of
 //! their own, so they cost no extra link in CI; filter with `subst_keyed::`.
@@ -74,236 +75,395 @@ fn images([pre, post, ctl]: [&str; 3], std: &str, swap: bool) -> [(Output, Table
     ]
 }
 
-/// Step 2: the wrong image is not Verified, the unit of every moved class's
-/// match is indeterminate by the account, and so is the control's.
-fn in_match(name: &str, fixture: [&str; 3], std: &str, swap: bool, units: usize) {
+/// Pin the exact unread kinds and any independent witness on the wrong image.
+fn refused_by_unread_keys(
+    name: &str,
+    fixture: [&str; 3],
+    std: &str,
+    swap: bool,
+    (matches, rows): (usize, usize),
+    unread: &[(SubstKind, usize)],
+    additional_wrong: &[(FindingKind, &str)],
+) {
     let [pre, wrong, control] = images(fixture, std, swap);
-    assert_eq!(pre.1.partial_keys, units, "{name}: {:?}", pre.1);
-    assert_eq!(pre.1.unaccounted.len(), units, "{name}: {:?}", pre.1);
-    assert!(
-        pre.1.unaccounted.iter().all(|a| matches!(a, Some(n) if *n > 0)),
-        "{name}: every match key is partly unaccounted at this pin: {:?}",
-        pre.1
-    );
-    // The verdict first, so that a reader that drops the account fails
-    // here, on the wrong answer, and not only on the missing cause.
-    let verdict = compare(&pre.0, &wrong.0);
-    assert_ne!(
-        verdict.kind,
-        VerdictKind::Verified,
-        "{name}: the wrong image verifies: {verdict:?}"
-    );
-    refused_images(name, [&pre, &wrong, &control], "substitution/unaccounted", &[]);
-    let moved: &[&str] = if swap { &["n2::A", "n1::B"] } else { &["n2::A"] };
-    for class in moved {
-        assert!(
-            verdict.findings.iter().any(|(kind, unit)| {
-                *kind == FindingKind::DerivedIndeterminate
-                    && unit.starts_with(UNIT_NAME)
-                    && unit.contains(class)
-            }),
-            "{name}: the match of {class} is not refused: {verdict:?}"
-        );
+    let mut keys = [0; KIND_WORDS.len()];
+    keys[kind_index(SubstKind::PartialMatch)] = matches;
+    let mut sentinels = Vec::new();
+    for &(kind, count) in unread {
+        let index = kind_index(kind);
+        keys[index] = count;
+        sentinels.push(format!("<substitution kind {}>", KIND_WORDS[index]));
     }
-    let verdict = compare(&pre.0, &control.0);
-    assert!(
-        !verdict.findings.iter().any(|(kind, _)| *kind == FindingKind::DerivedChanged),
-        "{name}: control changed: {verdict:?}"
-    );
-}
-
-/// Step 3: no key holds the binding outside a match; the pin is today's
-/// verdict, and the test name says which Kiln change turns it into a
-/// Mismatch.
-fn plain(name: &str, fixture: [&str; 3], std: &str, swap: bool, wrong: VerdictKind) {
-    let [pre, post, control] = images(fixture, std, swap);
-    assert_eq!(pre.1.keys, [0; 5], "{name}: {:?}", pre.1);
-    assert!(unit_names(&pre.0).is_empty(), "{name}: {:?}", unit_names(&pre.0));
-    let verdict = compare(&pre.0, &post.0);
-    assert_eq!(verdict.kind, wrong, "{name}: wrong image {verdict:?}");
-    let verdict = compare(&pre.0, &control.0);
-    assert_eq!(verdict.kind, VerdictKind::Verified, "{name}: control {verdict:?}");
-    for (out, table) in [&pre, &post, &control] {
+    sentinels.sort_unstable();
+    let expected_causes: Vec<_> = sentinels
+        .iter()
+        .map(|name| (name.clone(), Cause::Unaccounted("substitution/kind")))
+        .collect();
+    let expected_findings: Vec<_> =
+        sentinels.into_iter().map(|name| (FindingKind::DerivedIndeterminate, name)).collect();
+    let accounts = vec![Some(0); matches];
+    for (image, (out, table)) in [("pre", &pre), ("wrong", &wrong), ("control", &control)] {
+        assert_eq!(table.keys, keys, "{name} {image}: {table:?}");
+        assert_eq!(table.partial_keys, matches, "{name} {image}: {table:?}");
+        assert_eq!(table.keyed_rows, rows, "{name} {image}: {table:?}");
+        assert_eq!(table.unaccounted, accounts, "{name} {image}: {table:?}");
+        assert_eq!(unit_names(out).len(), matches, "{name} {image}");
         assert_row_count(out, table);
+        for (i, kind) in KIND_WORDS.iter().enumerate().skip(2) {
+            assert_eq!(
+                counter(out, &format!("digest.substitution.unread.{kind}")),
+                keys[i] as u64,
+                "{name} {image}: unread {kind}"
+            );
+        }
+        let mut actual_causes = substitution_causes(out);
+        actual_causes.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(actual_causes, expected_causes, "{name} {image}");
+    }
+    if matches != 0 {
+        assert_sections(name, &pre.1, &wrong.1, &control.1, &[]);
+    }
+
+    let is_substitution =
+        |unit: &str| unit.starts_with(UNIT_NAME) || unit.starts_with("<substitution");
+    let wrong = compare(&pre.0, &wrong.0);
+    let control = compare(&pre.0, &control.0);
+    for (image, verdict) in [("wrong", &wrong), ("control", &control)] {
+        assert_eq!(verdict.kind, VerdictKind::Mismatch, "{name} {image}: {verdict:?}");
+        let mut actual_findings: Vec<_> =
+            verdict.findings.iter().filter(|(_, unit)| is_substitution(unit)).cloned().collect();
+        actual_findings.sort_unstable();
+        assert_eq!(actual_findings, expected_findings, "{name} {image}: {verdict:?}");
+    }
+    let additional: Vec<_> = wrong
+        .findings
+        .iter()
+        .filter(|(_, unit)| !is_substitution(unit))
+        .map(|(kind, unit)| (*kind, unit.as_str()))
+        .collect();
+    assert_eq!(additional, additional_wrong, "{name}: wrong {wrong:?}");
+    if matches == 0 {
+        assert_eq!(control.findings, expected_findings, "{name}: control {control:?}");
+    } else {
+        assert!(
+            !control.findings.iter().any(|(kind, _)| *kind == FindingKind::DerivedChanged),
+            "{name}: control changed: {control:?}"
+        );
     }
 }
 
 // ---- Step 2: inside a match ----
 
+// Kiln WP-4432 records Alias keys for the match's linked delegations.
+
 #[test]
 fn swap_alias_refused_until_alias_units() {
-    in_match("swap_alias", fixture!("swap_alias"), "c++17", true, 2);
+    refused_by_unread_keys(
+        "swap_alias",
+        fixture!("swap_alias"),
+        "c++17",
+        true,
+        (2, 0),
+        &[(SubstKind::Alias, 2)],
+        &[],
+    );
 }
 
 #[test]
 fn move_alias_refused_until_alias_units() {
-    in_match("move_alias", fixture!("move_alias"), "c++17", false, 3);
+    refused_by_unread_keys(
+        "move_alias",
+        fixture!("move_alias"),
+        "c++17",
+        false,
+        (3, 0),
+        &[(SubstKind::Alias, 3)],
+        &[],
+    );
 }
 
 #[test]
 fn move_alias_nested_refused_until_alias_units() {
-    in_match("move_alias_nested", fixture!("move_alias_nested"), "c++17", false, 3);
+    refused_by_unread_keys(
+        "move_alias_nested",
+        fixture!("move_alias_nested"),
+        "c++17",
+        false,
+        (3, 0),
+        &[(SubstKind::Alias, 6)],
+        &[],
+    );
 }
 
 #[test]
 fn move_alias_shared_refused_until_alias_units() {
-    in_match("move_alias_shared", fixture!("move_alias_shared"), "c++17", false, 6);
+    refused_by_unread_keys(
+        "move_alias_shared",
+        fixture!("move_alias_shared"),
+        "c++17",
+        false,
+        (6, 0),
+        &[(SubstKind::Alias, 3)],
+        &[],
+    );
 }
 
 #[test]
 fn move_alias_head_nttp_refused_until_alias_units() {
-    in_match("move_alias_head_nttp", fixture!("move_alias_head_nttp"), "c++17", false, 2);
+    const PRE_A: &str =
+        "bindings in the match of PH<type-parameter-0-0 *, P> for <n1::A *, (int *)nullptr>";
+    const WRONG_A: &str =
+        "bindings in the match of PH<type-parameter-0-0 *, P> for <n2::A *, (int *)nullptr>";
+    const CONTROL_A: &str =
+        "bindings in the match of PH<type-parameter-0-0 *, P> for <m1::A *, (int *)nullptr>";
+    const C: &str =
+        "bindings in the match of PH<type-parameter-0-0 *, P> for <n2::C *, (int *)nullptr>";
+    assert_head_type_refusal(
+        "move_alias_head_nttp",
+        images(fixture!("move_alias_head_nttp"), "c++17", false),
+        [&[PRE_A, C], &[WRONG_A, C], &[CONTROL_A, C]],
+        (0, 2),
+        &[],
+        [
+            &[(FindingKind::DerivedChanged, "R::<operands>")],
+            &[(FindingKind::Removed, "<static_assert>"), (FindingKind::Added, "<static_assert>")],
+        ],
+    );
 }
 
 #[test]
 fn move_member_alias_refused_until_alias_units() {
-    in_match("move_member_alias", fixture!("move_member_alias"), "c++17", false, 3);
+    refused_by_unread_keys(
+        "move_member_alias",
+        fixture!("move_member_alias"),
+        "c++17",
+        false,
+        (3, 0),
+        &[(SubstKind::Alias, 3)],
+        &[],
+    );
 }
 
 #[test]
 fn move_alias_pack_refused_until_alias_units() {
-    in_match("move_alias_pack", fixture!("move_alias_pack"), "c++17", false, 2);
+    refused_by_unread_keys(
+        "move_alias_pack",
+        fixture!("move_alias_pack"),
+        "c++17",
+        false,
+        (2, 0),
+        &[(SubstKind::Alias, 2)],
+        &[],
+    );
+}
+
+// Kiln WP-4465 links the DefaultArg keys. WP-4432 links the Alias
+// keys in the combined case.
+
+#[test]
+fn move_default_in_match_refused_until_default_arg_units() {
+    refused_by_unread_keys(
+        "move_default_in_match",
+        fixture!("move_default_in_match"),
+        "c++17",
+        false,
+        (3, 3),
+        &[(SubstKind::DefaultArg, 3)],
+        &[],
+    );
 }
 
 #[test]
-fn move_default_in_match_refused_until_kiln_wp4465() {
-    in_match("move_default_in_match", fixture!("move_default_in_match"), "c++17", false, 3);
-}
-
-#[test]
-fn move_alias_default_in_match_refused_until_kiln_wp4465() {
-    in_match(
+fn move_alias_default_in_match_refused_until_alias_and_default_arg_units() {
+    refused_by_unread_keys(
         "move_alias_default_in_match",
         fixture!("move_alias_default_in_match"),
         "c++17",
         false,
-        3,
+        (3, 0),
+        &[(SubstKind::Alias, 3), (SubstKind::DefaultArg, 3)],
+        &[],
+    );
+}
+
+// Kiln WP-4483 records the Satisfaction keys.
+
+#[test]
+fn move_concept_in_match_refused_until_satisfaction_units() {
+    refused_by_unread_keys(
+        "move_concept_in_match",
+        fixture!("move_concept_in_match"),
+        "c++20",
+        false,
+        (3, 0),
+        &[(SubstKind::Satisfaction, 6)],
+        &[],
     );
 }
 
 #[test]
-fn move_concept_in_match_refused_until_kiln_wp3550() {
-    in_match("move_concept_in_match", fixture!("move_concept_in_match"), "c++20", false, 3);
+fn move_requires_in_match_refused_until_satisfaction_units() {
+    refused_by_unread_keys(
+        "move_requires_in_match",
+        fixture!("move_requires_in_match"),
+        "c++20",
+        false,
+        (3, 0),
+        &[(SubstKind::Satisfaction, 3)],
+        &[],
+    );
+}
+
+// ---- Step 3: outside a match ----
+
+// Kiln WP-4479 commits Alias keys for concrete substitutions outside matches.
+
+#[test]
+fn move_plain_refused_until_alias_units() {
+    refused_by_unread_keys(
+        "move_plain",
+        fixture!("move_plain"),
+        "c++17",
+        false,
+        (0, 0),
+        &[(SubstKind::Alias, 3)],
+        &[],
+    );
 }
 
 #[test]
-fn move_requires_in_match_refused_until_kiln_wp3550() {
-    in_match("move_requires_in_match", fixture!("move_requires_in_match"), "c++20", false, 3);
-}
-
-// ---- Step 3: outside a match (limit `partial-match-delegations-unkeyed`
-// and its plain siblings; every wrong image below verifies at this pin) ----
-
-#[test]
-fn move_plain_verifies_until_kiln_alias_keys_everywhere() {
-    plain("move_plain", fixture!("move_plain"), "c++17", false, VerdictKind::Verified);
-}
-
-#[test]
-fn swap_plain_verifies_until_kiln_alias_keys_everywhere() {
-    plain("swap_plain", fixture!("swap_plain"), "c++17", true, VerdictKind::Verified);
+fn swap_plain_refused_until_alias_units() {
+    refused_by_unread_keys(
+        "swap_plain",
+        fixture!("swap_plain"),
+        "c++17",
+        true,
+        (0, 0),
+        &[(SubstKind::Alias, 2)],
+        &[],
+    );
 }
 
 #[test]
-fn move_plain_alias_of_alias_verifies_until_kiln_alias_keys_everywhere() {
-    plain(
+fn move_plain_alias_of_alias_refused_until_alias_units() {
+    refused_by_unread_keys(
         "move_plain_alias_of_alias",
         fixture!("move_plain_alias_of_alias"),
         "c++17",
         false,
-        VerdictKind::Verified,
+        (0, 0),
+        &[(SubstKind::Alias, 6)],
+        &[],
     );
 }
 
 #[test]
-fn move_plain_member_alias_verifies_until_kiln_alias_keys_everywhere() {
-    plain(
+fn move_plain_member_alias_refused_until_alias_units() {
+    refused_by_unread_keys(
         "move_plain_member_alias",
         fixture!("move_plain_member_alias"),
         "c++17",
         false,
-        VerdictKind::Verified,
+        (0, 0),
+        &[(SubstKind::Alias, 3)],
+        &[],
     );
 }
 
-/// Design 267r2 expected the specialisation's own rows to reject this; they
-/// do not (the call `f` sits in the alias, whose bindings no key holds), so
-/// it joins KR-267r2-1's repros.
+/// Kiln WP-4544 owns the additional ordinary refusal of `x`.
 #[test]
-fn move_plain_fn_template_verifies_until_kiln_alias_keys_everywhere() {
-    plain(
+fn move_plain_fn_template_refused_until_alias_units() {
+    refused_by_unread_keys(
         "move_plain_fn_template",
         fixture!("move_plain_fn_template"),
         "c++17",
         false,
-        VerdictKind::Verified,
+        (0, 0),
+        &[(SubstKind::Alias, 3)],
+        &[],
     );
 }
 
-/// As `move_plain_fn_template`, for a member of a class template.
 #[test]
-fn move_plain_class_member_verifies_until_kiln_alias_keys_everywhere() {
-    plain(
+fn move_plain_class_member_refused_until_alias_units() {
+    refused_by_unread_keys(
         "move_plain_class_member",
         fixture!("move_plain_class_member"),
         "c++17",
         false,
-        VerdictKind::Verified,
+        (0, 0),
+        &[(SubstKind::Alias, 3)],
+        &[],
     );
 }
 
+// Kiln WP-4481 commits DefaultArg keys for concrete defaults outside matches.
+
 #[test]
-fn move_default_plain_verifies_until_kiln_default_keys_everywhere() {
-    plain(
+fn move_default_plain_refused_until_default_arg_units() {
+    refused_by_unread_keys(
         "move_default_plain",
         fixture!("move_default_plain"),
         "c++17",
         false,
-        VerdictKind::Verified,
+        (0, 0),
+        &[(SubstKind::DefaultArg, 3)],
+        &[],
     );
 }
 
 #[test]
-fn swap_default_plain_verifies_until_kiln_default_keys_everywhere() {
-    plain(
+fn swap_default_plain_refused_until_default_arg_units() {
+    refused_by_unread_keys(
         "swap_default_plain",
         fixture!("swap_default_plain"),
         "c++17",
         true,
-        VerdictKind::Verified,
+        (0, 0),
+        &[(SubstKind::DefaultArg, 2)],
+        &[],
     );
 }
 
 #[test]
-fn move_var_default_plain_verifies_until_kiln_default_keys_everywhere() {
-    plain(
+fn move_var_default_plain_refused_until_default_arg_units() {
+    refused_by_unread_keys(
         "move_var_default_plain",
         fixture!("move_var_default_plain"),
         "c++17",
         false,
-        VerdictKind::Verified,
+        (0, 0),
+        &[(SubstKind::DefaultArg, 3)],
+        &[],
     );
 }
 
+// Kiln WP-4483 commits Satisfaction keys outside matches.
+
 #[test]
-fn move_concept_plain_verifies_until_kiln_wp3550() {
-    plain(
+fn move_concept_plain_refused_until_satisfaction_units() {
+    refused_by_unread_keys(
         "move_concept_plain",
         fixture!("move_concept_plain"),
         "c++20",
         false,
-        VerdictKind::Verified,
+        (0, 0),
+        &[(SubstKind::Satisfaction, 6)],
+        &[],
     );
 }
 
+/// Kiln WP-4544 owns the additional ordinary refusal of `x`.
 #[test]
-fn move_requires_fn_plain_verifies_until_kiln_wp3550() {
-    plain(
+fn move_requires_fn_plain_refused_until_satisfaction_units() {
+    refused_by_unread_keys(
         "move_requires_fn_plain",
         fixture!("move_requires_fn_plain"),
         "c++20",
         false,
-        VerdictKind::Verified,
+        (0, 0),
+        &[(SubstKind::Satisfaction, 3)],
+        &[],
     );
 }
 

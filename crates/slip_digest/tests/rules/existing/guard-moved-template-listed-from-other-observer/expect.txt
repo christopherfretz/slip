@@ -13,12 +13,14 @@ removed legacy::S::<friend legacy::operator==(legacy::S<type-parameter-0-0>, leg
 removed legacy::S::friend legacy::hf(legacy::S<type-parameter-0-0>)
 removed legacy::S::friend legacy::operator==(legacy::S<type-parameter-0-0>, legacy::S<type-parameter-0-0>)
 use 1 via 1 direct 0
+# Kiln WP-4516 materializes the odr-used default constructor definition.
 exact derived
 derived-added acme::S<int>
 derived-added acme::S<int>::<definition>
 derived-added acme::S<int>::<friend acme::hf(acme::S<int>)>
 derived-added acme::S<int>::<friend acme::operator==(acme::S<int>, acme::S<int>)>
 derived-added acme::S<int>::S()
+derived-added acme::S<int>::S()::<definition>
 derived-added acme::S<int>::S()::<exception_spec>
 derived-added acme::S<int>::S(const acme::S<int> &)
 derived-added acme::S<int>::S(const acme::S<int> &)::<definition>
@@ -32,6 +34,7 @@ derived-removed legacy::S<int>::<definition>
 derived-removed legacy::S<int>::<friend legacy::hf(legacy::S<int>)>
 derived-removed legacy::S<int>::<friend legacy::operator==(legacy::S<int>, legacy::S<int>)>
 derived-removed legacy::S<int>::S()
+derived-removed legacy::S<int>::S()::<definition>
 derived-removed legacy::S<int>::S()::<exception_spec>
 derived-removed legacy::S<int>::S(const legacy::S<int> &)
 derived-removed legacy::S<int>::S(const legacy::S<int> &)::<definition>

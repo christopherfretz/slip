@@ -13,8 +13,8 @@
 //! - **Control**: the post relocates `NS` from `n` to `m` (rule `m -> n`),
 //!   a refactor that keeps every binding. It must verify.
 //!
-//! Repeated plain arguments get separate keyed rows. Macro-written
-//! arguments covered by Kiln WP-4456 retain explicit misses.
+//! Repeated arguments get separate keyed rows, including the macro-written
+//! arguments covered by Kiln WP-4456.
 //!
 //! Every case declares which sections of the unit's stream carry the
 //! wrong image's difference (`carried`, design 267r2 §3 step 6): the
@@ -29,7 +29,7 @@ use slip_digest::{Cause, Detail, Input, Options, Output, ReadOnly, digest};
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::written_refs::{
     RootSlot, SPEC_BUILTIN, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SpecMiss, SubstAccountCommit,
-    SubstKind, SubstOutcome, SubstRef, Unrecorded,
+    SubstDelegation, SubstKind, SubstOutcome, SubstRef, Unrecorded,
 };
 use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use slip_model::Digest;
@@ -315,6 +315,13 @@ fn causes(o: &Output) -> Vec<(String, Cause)> {
     o.causes.iter().map(|(k, c)| ((*names.get(k).unwrap_or(&"?")).to_owned(), *c)).collect()
 }
 
+fn substitution_causes(o: &Output) -> Vec<(String, Cause)> {
+    causes(o)
+        .into_iter()
+        .filter(|(n, _)| n.starts_with(UNIT_NAME) || n.starts_with("<substitution"))
+        .collect()
+}
+
 #[derive(Debug)]
 struct Pair {
     kind: VerdictKind,
@@ -335,6 +342,94 @@ fn compare(pre: &Output, post: &Output) -> Pair {
         .map(|f| (f.kind, f.key.and_then(|k| names.get(&k).copied()).unwrap_or("?").to_owned()))
         .collect();
     Pair { kind: v.kind, findings }
+}
+
+/// WP-4246 adds substituted NTTP `Type` slots. Pin their refused match
+/// units and any unread Alias key separately, including on the control.
+fn assert_head_type_refusal(
+    name: &str,
+    [pre, wrong, control]: [(Output, Table); 3],
+    roots: [&[&str]; 3],
+    (rows, alias_keys): (usize, usize),
+    carried: &[Section],
+    [wrong_other, control_other]: [&[(FindingKind, &str)]; 2],
+) {
+    const ALIAS: &str = "<substitution kind alias>";
+    let images = [("pre", &pre), ("wrong", &wrong), ("control", &control)];
+    for ((label, (out, table)), units) in images.into_iter().zip(roots) {
+        assert_eq!(table.keys, [0, units.len(), 0, 0, alias_keys], "{name} {label}: {table:?}");
+        assert_eq!(table.unaccounted, vec![Some(0); units.len()], "{name} {label}: {table:?}");
+        assert_eq!(table.keyed_rows, rows, "{name} {label}: {table:?}");
+        assert_eq!(counter(out, "digest.substitution.unread.alias"), alias_keys as u64);
+        assert_row_count(out, table);
+
+        let mut expected: Vec<_> = units
+            .iter()
+            .map(|&unit| (unit.to_owned(), Cause::Unaccounted("substitution/root-tag")))
+            .collect();
+        if alias_keys != 0 {
+            expected.push((ALIAS.to_owned(), Cause::Unaccounted("substitution/kind")));
+        }
+        let mut actual = causes(out);
+        expected.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        actual.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(actual, expected, "{name} {label}");
+    }
+    assert_sections(name, &pre.1, &wrong.1, &control.1, carried);
+    for (label, (post, _), units, other) in
+        [("wrong", &wrong, roots[1], wrong_other), ("control", &control, roots[2], control_other)]
+    {
+        let mut expected: Vec<_> = other.to_vec();
+        if alias_keys != 0 {
+            expected.push((FindingKind::DerivedIndeterminate, ALIAS));
+        }
+        expected.extend(units.iter().map(|&unit| (FindingKind::DerivedIndeterminate, unit)));
+        let verdict = compare(&pre.0, post);
+        assert_eq!(verdict.kind, VerdictKind::Mismatch, "{name} {label}: {verdict:?}");
+        let actual: Vec<_> = verdict.findings.iter().map(|(k, unit)| (*k, unit.as_str())).collect();
+        assert_eq!(actual, expected, "{name} {label}");
+    }
+}
+
+/// A whole partial match can still refuse when its linked key kind is
+/// unread. Pin the key's own finding and the wrong image's binding witnesses.
+fn assert_unread_match(
+    name: &str,
+    [pre, wrong, control]: [&(Output, Table); 3],
+    kind: SubstKind,
+    count: usize,
+    rows: usize,
+    carried: &[Section],
+    wrong_witnesses: &[&str],
+) {
+    let index = kind_index(kind);
+    let word = KIND_WORDS[index];
+    let unit = format!("<substitution kind {word}>");
+    let expected_causes = [(unit.clone(), Cause::Unaccounted("substitution/kind"))];
+    let mut keys = [0; KIND_WORDS.len()];
+    keys[kind_index(SubstKind::PartialMatch)] = 1;
+    keys[index] = count;
+    for (image, (out, table)) in [("pre", pre), ("wrong", wrong), ("control", control)] {
+        assert_eq!(table.keys, keys, "{name} {image}: {table:?}");
+        assert_eq!(table.unaccounted, [Some(0)], "{name} {image}: {table:?}");
+        assert_eq!(table.keyed_rows, rows, "{name} {image}: {table:?}");
+        assert_row_count(out, table);
+        assert_eq!(counter(out, &format!("digest.substitution.unread.{word}")), count as u64);
+        assert_eq!(substitution_causes(out), expected_causes, "{name} {image}");
+    }
+    assert_sections(name, &pre.1, &wrong.1, &control.1, carried);
+    let finding = (FindingKind::DerivedIndeterminate, unit);
+    let mut expected_wrong: Vec<_> = wrong_witnesses
+        .iter()
+        .map(|unit| (FindingKind::DerivedChanged, (*unit).to_owned()))
+        .collect();
+    expected_wrong.push(finding.clone());
+    let wrong = compare(&pre.0, &wrong.0);
+    let control = compare(&pre.0, &control.0);
+    assert_eq!(wrong.kind, VerdictKind::Mismatch, "{name}: wrong {wrong:?}");
+    assert_eq!(wrong.findings, expected_wrong, "{name}: wrong {wrong:?}");
+    assert_eq!(control.kind, VerdictKind::Mismatch, "{name}: control {control:?}");
+    assert_eq!(control.findings, [finding], "{name}: control {control:?}");
 }
 
 /// Runs the wrong image and the control of one case and checks both.
@@ -380,43 +475,6 @@ fn case(name: &str, body: &str, units: usize, rows: usize, carried: &[Section]) 
     let control = compare(&pre, &relocated);
     assert_eq!(control.kind, VerdictKind::Verified, "{name}: control {:?}", control.findings);
     assert_row_count(&pre, &table);
-}
-
-/// These macro-written argument spellings retain an explicit miss on this
-/// pin. A later Kiln pin with keyed rows must flip the relocation verdict.
-fn macro_written_argument_miss(body: &str, unaccounted: u16, carried: &[Section]) {
-    let (pre, pre_table) = digest_cpp(&source(body, "n", "X"), &RuleTable::empty(), &[]);
-    let (wrong, wrong_table) = digest_cpp(&source(body, "n", "h"), &rename_rule(), &[]);
-    let (control, control_table) = digest_cpp(&source(body, "m", "X"), &relocate_rule(), &[]);
-    assert_sections("macro", &pre_table, &wrong_table, &control_table, carried);
-    for (out, table) in [(&pre, pre_table), (&wrong, wrong_table), (&control, control_table)] {
-        assert_eq!(table.partial_keys, 1, "{table:?}");
-        assert_eq!(table.keyed_rows, 0, "{table:?}");
-        assert_eq!(table.unaccounted, [Some(unaccounted)], "{table:?}");
-        assert_row_count(out, &table);
-        assert_eq!(counter(out, "digest.substitution.unaccounted"), 1);
-        let causes = causes(out);
-        assert!(
-            causes.iter().any(|(name, cause)| {
-                name.starts_with(UNIT_NAME) && *cause == Cause::Unaccounted("substitution/row-miss")
-            }),
-            "{causes:?}"
-        );
-        assert!(
-            causes.iter().any(|(_, cause)| *cause == Cause::Unsupported("kiln/spec-row-miss")),
-            "{causes:?}"
-        );
-    }
-    for post in [&wrong, &control] {
-        let verdict = compare(&pre, post);
-        assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
-        assert!(
-            verdict.findings.iter().any(|(kind, name)| {
-                *kind == FindingKind::DerivedIndeterminate && name.starts_with(UNIT_NAME)
-            }),
-            "{verdict:?}"
-        );
-    }
 }
 
 /// A case whose substitution units refuse on every image for `cause`
@@ -567,24 +625,28 @@ fn ps_in_fn() {
 }
 
 #[test]
-fn ps_macro_verifies_once_kiln_wp4456_lands() {
-    macro_written_argument_miss(
+fn ps_macro_rows_since_kiln_wp4456() {
+    case(
+        "ps_macro",
         "template <class T, class = void> struct PS { static constexpr int v = 0; };\n\
          template <class T> struct PS<T, void_t<MX(typename T::X)>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
-        2,
-        &[Slots],
+        1,
+        1,
+        &[Slots, Rows],
     );
 }
 
 #[test]
-fn ps_macro_twice_verifies_once_kiln_wp4456_lands() {
-    macro_written_argument_miss(
+fn ps_macro_twice_rows_since_kiln_wp4456() {
+    case(
+        "ps_macro_twice",
         "template <class T, class = void, class = void> struct PS3 { static constexpr int v = 0; };\n\
          template <class T> struct PS3<T, void_t<MX(typename T::X)>, void_t<MX(typename T::X)>> { static constexpr int v = 0; };\n\
          int u = PS3<NS::S>::v;\n",
-        4,
-        &[Slots],
+        1,
+        2,
+        &[Slots, Rows],
     );
 }
 
@@ -631,24 +693,28 @@ fn probe_tw3() {
 }
 
 #[test]
-fn probe_pm1_verifies_once_kiln_wp4456_lands() {
-    macro_written_argument_miss(
+fn probe_pm1_rows_since_kiln_wp4456() {
+    case(
+        "probe_pm1",
         "template <class T, class = void, class = void> struct PS { static constexpr int v = 0; };\n\
          template <class T> struct PS<T, void_t<MX(typename T::X)>, void_t<MX(typename T::X)>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
-        4,
-        &[Slots],
+        1,
+        2,
+        &[Slots, Rows],
     );
 }
 
 #[test]
-fn probe_pm2_verifies_once_kiln_wp4456_lands() {
-    macro_written_argument_miss(
+fn probe_pm2_rows_since_kiln_wp4456() {
+    case(
+        "probe_pm2",
         "template <class T, class = void, class = void> struct PS { static constexpr int v = 0; };\n\
          template <class T> struct PS<T, void_t<TX(T)>, void_t<TX(T) *>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
-        4,
-        &[Slots],
+        1,
+        2,
+        &[Slots, Rows],
     );
 }
 
@@ -730,13 +796,15 @@ fn variant_from_deduced_fn_template() {
 
 /// The bound type written by a macro that spells the whole name.
 #[test]
-fn variant_macro_whole_name_verifies_once_kiln_wp4456_lands() {
-    macro_written_argument_miss(
+fn variant_macro_whole_name_rows_since_kiln_wp4456() {
+    case(
+        "variant_macro_whole_name",
         "template <class T, class = void> struct PS { static constexpr int v = 0; };\n\
          template <class T> struct PS<T, void_t<TX(T)>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
-        2,
-        &[Slots],
+        1,
+        1,
+        &[Slots, Rows],
     );
 }
 
@@ -1130,27 +1198,23 @@ fn wa1_requalified_qualifier_is_the_same_match() {
 // The V3 case's written-reference table is changed through Kiln's public
 // hooks before the digest (the reviewer's `zz_q2_sentinels_fire`).
 
+const V3_FAIL_CLOSED_BODY: &str = "template <class T, class = void> struct PS { static constexpr int v = 0; };\n\
+    template <class T> struct PS<T, void_t<typename T::X>> { static constexpr int v = 0; };\n\
+    int u = PS<NS::S>::v;\n";
+
 /// Digests the V3 case after `edit` changes its table: the causes of the
 /// substitution units and sentinels.
 fn fail_closed(
     edit: &dyn Fn(&mut Ast, &[slip_kiln::kiln::source::FileId]),
 ) -> Vec<(String, Cause)> {
-    fail_closed_case(
-        "template <class T, class = void> struct PS { static constexpr int v = 0; };\n\
-        template <class T> struct PS<T, void_t<typename T::X>> { static constexpr int v = 0; };\n\
-        int u = PS<NS::S>::v;\n",
-        edit,
-    )
+    fail_closed_case(V3_FAIL_CLOSED_BODY, edit)
 }
 
 fn fail_closed_case(
     body: &str,
     edit: &dyn Fn(&mut Ast, &[slip_kiln::kiln::source::FileId]),
 ) -> Vec<(String, Cause)> {
-    causes(&digest_after_edit(body, edit))
-        .into_iter()
-        .filter(|(n, _)| n.starts_with(UNIT_NAME) || n.starts_with("<substitution"))
-        .collect()
+    substitution_causes(&digest_after_edit(body, edit))
 }
 
 fn digest_after_edit(
@@ -1273,7 +1337,13 @@ fn commit_under_primary(a: &mut Ast, root: &[RootSlot], deduced: bool) {
 }
 
 fn commit_rows_under_primary(a: &mut Ast, root: &[RootSlot], rows: &[SubstRef], deduced: bool) {
-    commit_primary_with_account(a, root, rows, deduced, 0);
+    commit_primary_with_account(
+        a,
+        root,
+        rows,
+        deduced,
+        SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+    );
 }
 
 fn commit_primary_with_account(
@@ -1281,7 +1351,7 @@ fn commit_primary_with_account(
     root: &[RootSlot],
     rows: &[SubstRef],
     deduced: bool,
-    unaccounted: u16,
+    account: SubstAccountCommit<'_>,
 ) {
     let k = first_key(a);
     let other = a
@@ -1301,7 +1371,7 @@ fn commit_primary_with_account(
             if deduced { k.extra } else { 0 },
             rows,
             root,
-            SubstAccountCommit { unaccounted, ..SubstAccountCommit::default() },
+            account,
         )
         .expect("committed");
 }
@@ -1309,14 +1379,113 @@ fn commit_primary_with_account(
 #[test]
 fn fail_closed_unaccounted() {
     for (account, refuses) in [(0, false), (1, true), (SUBST_NO_ACCOUNT, true)] {
-        let causes = fail_closed(&|a, _| {
+        let out = digest_after_edit(V3_FAIL_CLOSED_BODY, &|a, _| {
             let (id, _) = a.written_refs.subst_keys().next().expect("a key");
             let rows = a.written_refs.subst_rows(id).to_vec();
             let root = a.written_refs.subst_root(id).to_vec();
-            commit_primary_with_account(a, &root, &rows, true, account);
+            commit_primary_with_account(
+                a,
+                &root,
+                &rows,
+                true,
+                SubstAccountCommit { unaccounted: account, ..SubstAccountCommit::default() },
+            );
         });
+        let causes = substitution_causes(&out);
         assert_eq!(causes.len(), usize::from(refuses), "{account}: {causes:?}");
         assert_eq!(has(&causes, "substitution/unaccounted"), refuses, "{account}: {causes:?}");
+        assert_eq!(counter(&out, "digest.substitution.unaccounted"), u64::from(refuses));
+        assert_eq!(
+            counter(&out, "digest.substitution.unaccounted.none"),
+            u64::from(account == SUBST_NO_ACCOUNT),
+            "account {account}"
+        );
+    }
+}
+
+/// Kiln WP-4497. Replay a recorded `PartialMatch` → Alias → `DefaultArg` chain
+/// whose two local accounts were zero. The leaf's missing account still
+/// refuses the match. A numeric zero on that same leaf passes the account
+/// check. The edited table reproduces the older account state.
+#[test]
+fn fail_closed_missing_account_reached_through_alias() {
+    use slip_kiln::kiln::ast::RawId;
+    use slip_kiln::kiln::ast::decl::DeclKind;
+
+    for (leaf_account, refuses) in [(SUBST_NO_ACCOUNT, true), (0, false)] {
+        let out = digest_after_edit(V3_FAIL_CLOSED_BODY, &|a, _| {
+            let (id, key) = a.written_refs.subst_keys().next().expect("the real partial match");
+            let key = *key;
+            let rows = a.written_refs.subst_rows(id).to_vec();
+            let root = a.written_refs.subst_root(id).to_vec();
+            let alias = a
+                .decls
+                .ids()
+                .find(|&d| a.decls.get(d).kind() == DeclKind::TypeAliasTemplate)
+                .expect("the void_t template");
+            let parameter = a
+                .decls
+                .ids()
+                .find(|&d| a.decls.get(d).kind() == DeclKind::TemplateTypeParm)
+                .expect("a type parameter");
+            let default = SubstDelegation {
+                kind: SubstKind::DefaultArg,
+                template: key.template,
+                args: key.args,
+                extra: parameter.raw(),
+            };
+            a.written_refs
+                .commit_subst_with_account(
+                    default.kind,
+                    SubstOutcome::Substituted,
+                    default.template,
+                    default.args,
+                    default.extra,
+                    &[],
+                    &[],
+                    SubstAccountCommit {
+                        unaccounted: leaf_account,
+                        ..SubstAccountCommit::default()
+                    },
+                )
+                .expect("committed DefaultArg");
+            let alias = SubstDelegation {
+                kind: SubstKind::Alias,
+                template: alias,
+                args: key.args,
+                extra: 0,
+            };
+            a.written_refs
+                .commit_subst_with_account(
+                    alias.kind,
+                    SubstOutcome::Substituted,
+                    alias.template,
+                    alias.args,
+                    alias.extra,
+                    &[],
+                    &[],
+                    SubstAccountCommit {
+                        unaccounted: 0,
+                        delegations: &[default],
+                        ..SubstAccountCommit::default()
+                    },
+                )
+                .expect("committed Alias");
+            commit_primary_with_account(
+                a,
+                &root,
+                &rows,
+                true,
+                SubstAccountCommit {
+                    unaccounted: 0,
+                    delegations: &[alias],
+                    ..SubstAccountCommit::default()
+                },
+            );
+        });
+        let causes = substitution_causes(&out);
+        assert_eq!(has(&causes, "substitution/unaccounted"), refuses, "{leaf_account}: {causes:?}");
+        assert_eq!(counter(&out, "digest.substitution.unaccounted"), u64::from(refuses));
     }
 }
 

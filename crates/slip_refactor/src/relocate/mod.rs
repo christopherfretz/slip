@@ -36,7 +36,7 @@ use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, FriendTarget, NamespaceData};
-use slip_kiln::kiln::ast::friend_form::{FriendBindingRule, FriendFormFlags};
+use slip_kiln::kiln::ast::friend_form::{FriendBindingRule, FriendBindingStatus, FriendFormFlags};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
 use slip_kiln::kiln::ast::templates::SpecKind;
@@ -134,9 +134,6 @@ pub struct ObserverFacts {
     /// whose binding text is rebuilt and that name nothing under `--from` (a diagnosed
     /// declarator), counted rather than guessed.
     pub bqual_unattributed: u64,
-    /// WP-304: unresolved friend patterns handled by the WP-4560 fallback
-    /// in this observer.
-    pub ft1_unbound_pattern_fallback: u64,
     /// Exact deterministic work counters recorded during fact extraction (WP-229).
     pub work: ExtractWork,
 }
@@ -315,7 +312,6 @@ pub fn extract_facts_from_digest(
         used_attributed,
         unlisted_unkeyed,
         bqual_unattributed,
-        ft1_unbound_pattern_fallback: ties.fallback_rows,
         work,
     })
 }
@@ -860,8 +856,6 @@ pub(super) struct FriendTies {
     pub links: BTreeSet<(Digest, Digest, Vec<u8>)>,
     /// Links in `links` backed by a definition inside the class's text.
     physical_links: BTreeSet<(Digest, Digest, Vec<u8>)>,
-    /// Pattern friend rows carried through the Kiln WP-4560 fallback.
-    fallback_rows: u64,
     /// Writing unit key (the class, or the block declaration's function's unit) -> the
     /// tied unit keys its text writes.
     pub by_class: HashMap<Digest, BTreeSet<Digest>>,
@@ -913,7 +907,6 @@ pub(super) fn friend_ties(
 ) -> Result<FriendTies, String> {
     let ast = unit.ast();
     let mut out = FriendTies::default();
-    let mut by_name = None;
     for d in ast.decls.ids() {
         let node = ast.decls.get(d);
         if node.kind() != DeclKind::Friend || is_synthetic_or_invalid(ast, d) {
@@ -946,6 +939,9 @@ pub(super) fn friend_ties(
         }
 
         let Some(bound) = binding.bound else {
+            if binding.status() == FriendBindingStatus::DeferredToInstantiation {
+                continue;
+            }
             let form = ast.decls.friend_form_row(d);
             let dependent_form =
                 form.is_some_and(|row| row.flags.contains(FriendFormFlags::DEPENDENT));
@@ -954,27 +950,6 @@ pub(super) fn friend_ties(
                 FriendTarget::Type { ty, .. } if ast.types.is_dependent(ty)
             );
             if dependent_form || dependent_type {
-                continue;
-            }
-            // WP-4560: a pattern's unqualified declaration can be deferred
-            // without a producer record of that deferral. Keep the old ties
-            // only for the written hidden declaration in that pattern.
-            if binding.rule == FriendBindingRule::InnermostNamespace
-                && binding.via.is_none()
-                && !binding.introduces
-                && form.is_none()
-                && ast.decls.get(class).has(DeclFlags::DEPENDENT_CTX)
-                && let FriendTarget::Decl(target) = written_target
-                && let Some(target) = legacy_pattern_target(ast, keys, ns_cache, class, target)
-            {
-                record_unbound_pattern_ties(
-                    unit,
-                    (keys, ns_cache, file_cache),
-                    &mut out,
-                    &mut by_name,
-                    target,
-                    class_ent,
-                );
                 continue;
             }
             return Err(format!(
@@ -1043,79 +1018,6 @@ fn written_friend_member(
     }
 }
 
-type FunctionsByName = HashMap<(Vec<Vec<u8>>, DeclName), BTreeSet<DeclId>>;
-
-/// The declaration the pre-FT1 walk would process for this one pattern row.
-fn legacy_pattern_target(
-    ast: &Ast,
-    keys: &Keys<'_>,
-    ns_cache: &mut NsCache<'_>,
-    class: DeclId,
-    target: DeclId,
-) -> Option<(DeclId, Loc)> {
-    let decl = ast.template_info(target).and_then(|info| info.pattern).unwrap_or(target);
-    if ast.decls.record(class).is_none()
-        || is_synthetic_or_invalid(ast, decl)
-        || ast.decls.get(decl).misc().friend() != FriendKind::Undeclared
-        || ast.decls.lexical_ctx(decl) != Some(class)
-    {
-        return None;
-    }
-    let target = ast.described_template(decl).unwrap_or(decl);
-    ns_cache
-        .under_from(ast, namespace_scope_unit(ast, keys, target))
-        .then_some((target, ast.decls.get(decl).loc()))
-}
-
-/// Carry the old WJ3 name-wide ties for an unrecorded pattern (Kiln WP-4560).
-fn record_unbound_pattern_ties(
-    unit: &Unit<'_>,
-    (keys, ns_cache, file_cache): (&mut Keys<'_>, &mut NsCache<'_>, &mut FileCache<'_>),
-    out: &mut FriendTies,
-    by_name: &mut Option<FunctionsByName>,
-    (target, loc): (DeclId, Loc),
-    class: DeclId,
-) {
-    let ast = unit.ast();
-    let mut targets = BTreeSet::from([namespace_scope_unit(ast, keys, target)]);
-    let row = ast.decls.get(target);
-    if matches!(row.kind(), DeclKind::Function | DeclKind::FunctionTemplate) {
-        let names = by_name.get_or_insert_with(|| functions_by_name(ast, keys, ns_cache));
-        let name = (ns_cache.path_with_anon(ast, target), row.name());
-        targets.extend(names.get(&name).into_iter().flatten().copied());
-    }
-    out.fallback_rows += 1;
-    for friend in targets.into_iter().filter(|&friend| friend != class) {
-        record_friend_unit(
-            unit,
-            keys,
-            file_cache,
-            out,
-            FriendPlacement::LegacyPattern(loc),
-            friend,
-            class,
-        );
-    }
-}
-
-fn functions_by_name(ast: &Ast, keys: &Keys<'_>, ns_cache: &mut NsCache<'_>) -> FunctionsByName {
-    let mut names = FunctionsByName::new();
-    for d in ast.decls.ids() {
-        let n = ast.decls.get(d);
-        if !matches!(n.kind(), DeclKind::Function | DeclKind::FunctionTemplate)
-            || is_synthetic_or_invalid(ast, d)
-            || !ns_cache.under_from(ast, d)
-            || !n.ctx().is_some_and(|c| matches!(ast.decls.get(c).kind(), DeclKind::Namespace))
-        {
-            continue;
-        }
-        let target = ast.described_template(d).unwrap_or(d);
-        let ent = namespace_scope_unit(ast, keys, target);
-        names.entry((ns_cache.path_with_anon(ast, d), n.name())).or_default().insert(ent);
-    }
-    names
-}
-
 /// Returns the location of the friend definition written inside the class. A
 /// substituted friend has no extent of its own, so use Kiln's written pattern.
 fn written_friend_definition(ast: &Ast, sm: &SourceManager, decl: DeclId) -> Option<Loc> {
@@ -1137,7 +1039,6 @@ fn written_friend_definition(ast: &Ast, sm: &SourceManager, decl: DeclId) -> Opt
 enum FriendPlacement {
     Written(Option<Loc>),
     Binding(Loc),
-    LegacyPattern(Loc),
 }
 
 /// Records a written member and its physical definition, or a binding edge
@@ -1188,12 +1089,9 @@ fn record_friend_unit(
             let Some(loc) = definition else { return };
             loc
         }
-        FriendPlacement::Binding(loc) | FriendPlacement::LegacyPattern(loc) => loc,
+        FriendPlacement::Binding(loc) => loc,
     };
     let Some((file, _)) = file_cache.expansion_file(sm, loc) else { return };
-    if matches!(placement, FriendPlacement::LegacyPattern(_)) {
-        out.by_class.entry(ck).or_default().insert(fk);
-    }
     let link = (fk, ck, file);
     if matches!(placement, FriendPlacement::Written(_)) {
         out.physical_links.insert(link.clone());

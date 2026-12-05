@@ -229,7 +229,7 @@ fn digest(tree: &Tree, main: &str, rules: &RuleTable) -> slip_digest::Output {
                             existing_local: &[],
                             existing_openings: &[],
                             detail: Detail::None,
-                            names: false,
+                            names: true,
                             rule_use: !rules.is_empty(),
                             reach_net: false,
                             owned_lists: false,
@@ -246,7 +246,13 @@ fn digest(tree: &Tree, main: &str, rules: &RuleTable) -> slip_digest::Output {
         .unwrap()
 }
 
-fn check_all_move(name: &str, c: &Case, files: &[(&str, &str)], observers: &[&str]) {
+fn check_all_move(
+    name: &str,
+    c: &Case,
+    files: &[(&str, &str)],
+    observers: &[&str],
+    unread: Option<&str>,
+) {
     let out = c.fold.as_ref().unwrap_or_else(|e| panic!("{name}: fold: {e}"));
     assert!(out.stay_set.entries.is_empty(), "{name}: stay set {:?}", out.stay_set.entries);
     for (f, fp) in &out.file_parts {
@@ -279,20 +285,38 @@ fn check_all_move(name: &str, c: &Case, files: &[(&str, &str)], observers: &[&st
         check_clang(post_t.root(), m, &format!("{name} post"));
         let a = digest(&pre_t, m, &RuleTable::empty());
         let b = digest(&post_t, m, &vr);
-        assert!(
-            a.causes.is_empty() && b.causes.is_empty(),
-            "{name} {m}: causes {:?} {:?}",
-            a.causes,
-            b.causes
-        );
-        assert_eq!(a.digests.tu, b.digests.tu, "{name} {m}: verify rejects");
+        let expected: Vec<_> = unread
+            .into_iter()
+            .map(|name| (name, slip_digest::Cause::Unaccounted("substitution/kind")))
+            .collect();
+        for (side, digest) in [("pre", &a), ("post", &b)] {
+            let causes: Vec<_> = digest
+                .causes
+                .iter()
+                .map(|(key, cause)| {
+                    let unit = digest.names.iter().find(|(k, _)| k == key).expect("named cause");
+                    (unit.1.as_str(), *cause)
+                })
+                .collect();
+            assert_eq!(causes, expected, "{name} {m} {side}");
+        }
+        assert_eq!(a.digests.tu, b.digests.tu, "{name} {m}: digest equality");
     }
 }
 
 fn all_move(name: &str, files: &[(&str, &str)], observers: &[&str]) {
+    all_move_with_unread_kind(name, files, observers, None);
+}
+
+fn all_move_with_unread_kind(
+    name: &str,
+    files: &[(&str, &str)],
+    observers: &[&str],
+    unread: Option<&str>,
+) {
     let c = run(name, "legacy", "acme", files, observers, "");
     check_oracle(name, &c);
-    check_all_move(name, &c, files, observers);
+    check_all_move(name, &c, files, observers, unread);
 }
 
 // ---------------------------------------------------------------------------
@@ -300,7 +324,8 @@ fn all_move(name: &str, files: &[(&str, &str)], observers: &[&str]) {
 
 #[test]
 fn wp222_oracle_p1_requires_clauses() {
-    all_move(
+    // Kiln WP-4483 records the satisfaction keys. Slip still refuses this kind.
+    all_move_with_unread_kind(
         "o222_p1",
         &[(
             "t.cpp",
@@ -319,6 +344,7 @@ int use() { return f(legacy::a, 1) + f(legacy::b, 2.0) + f(legacy::c, 'x') + (le
 ",
         )],
         &["t.cpp"],
+        Some("<substitution kind satisfaction>"),
     );
 }
 
@@ -453,7 +479,8 @@ int use() { return legacy::g(legacy::S{}, 1); }
 
 #[test]
 fn wp222_oracle_p7_inline_namespace_and_other_kinds() {
-    all_move(
+    // Kiln WP-4479 records the alias keys. Slip still refuses this kind.
+    all_move_with_unread_kind(
         "o222_p7",
         &[(
             "t.cpp",
@@ -478,6 +505,7 @@ int use() { return f(legacy::a, 1) + f(legacy::b, 1) + g(legacy::a) + g(legacy::
 ",
         )],
         &["t.cpp"],
+        Some("<substitution kind alias>"),
     );
 }
 

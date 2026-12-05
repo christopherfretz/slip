@@ -1,5 +1,13 @@
-# The base is chosen when S<N::A> is instantiated and is definition's
-# (digest-kinds §11.9); nothing else differs.
+# The selected base changes the instantiated definition and the
+# defaulted constructor of S<N::A>. Kiln WP-4516 marks the
+# selected base constructor used, including its exception spec.
 exact derived
 derived-changed S<N::A>::<definition>
 derived-changed S<N::A>::<definition>::<operands>
+derived-changed S<N::A>::S()::<definition>
+derived-added N::B2::B2()
+derived-added N::B2::B2()::<definition>
+derived-added N::B2::B2()::<exception_spec>
+derived-removed N::B1::B1()
+derived-removed N::B1::B1()::<definition>
+derived-removed N::B1::B1()::<exception_spec>

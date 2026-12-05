@@ -23,7 +23,6 @@ bad-3:  mismatch indeterminate legacy::peek(const legacy::Probe &)
 # collisions; the collision of the friend template with legacy::peek,
 # against one that compares only bodies.
 good-4: verified
-xfail good-4: Kiln WP-4375 (KR25) tracks the asymmetric SpecRef introduced by WP-4145 (WP-276 pin log)
 bad-4:  mismatch changed user() @ main.cpp:10
 bad-4:  mismatch indeterminate template <class> decltype(t.secret) legacy::peek(const type-parameter-0-0 &)
 # pre-5: friend struct Dep, the dependency's class. In acme it declares a

@@ -46,6 +46,17 @@ fn d_changed(n: &str) -> Expect {
 /// The instantiation the `derived/*` and `demand/*` fixtures use.
 const G: &str = "g<int>()";
 
+// Since Kiln WP-4483, the prospective destructor's constraint records
+// Satisfaction keys. Slip refuses this kind until it reads them.
+const SATISFACTION_GAP: &str = "<substitution kind satisfaction> (unaccounted substitution/kind)";
+
+fn satisfaction_gaps() -> [Expect; 2] {
+    [
+        Expect::IndeterminateA(SATISFACTION_GAP.into()),
+        Expect::IndeterminateB(SATISFACTION_GAP.into()),
+    ]
+}
+
 fn ok(r: Result<Vec<String>, String>) -> Vec<String> {
     r.unwrap_or_else(|e| panic!("expected to hold: {e}"))
 }
@@ -131,16 +142,18 @@ fn wp047_differ_derived_both_sides_changes() {
     let value = d_changed("c<int>::<value>");
     let definition = d_changed("c<int>::<definition>");
     for exact in [false, true] {
-        let both = set(&[
+        let mut both = set(&[
             base.clone(),
             value.clone(),
             definition.clone(),
             d_changed(x),
             d_changed("X<int>::~X() requires c<T>"),
         ]);
+        both.extend(satisfaction_gaps());
         assert!(ok(judge_differ(&both, exact, &a, &b)).is_empty());
         for wrong in [d_added(x), d_removed(x)] {
-            let lines = set(&[base.clone(), value.clone(), definition.clone(), wrong]);
+            let mut lines = set(&[base.clone(), value.clone(), definition.clone(), wrong]);
+            lines.extend(satisfaction_gaps());
             assert!(judge_differ(&lines, exact, &a, &b).is_err());
         }
     }
@@ -175,15 +188,15 @@ fn wp047_exact_derived_names_the_unnamed() {
         "expected but not seen: []\nseen but not expected: [DerivedRemoved(\"g<int>()\")]"
     );
     let (a, b) = sides("derived/changes");
-    let e = err(judge_differ(&set(&[changed("c")]), true, &a, &b));
-    assert!(
-        e.contains(
-            "seen but not expected: [DerivedChanged(\"X<int>::~X()\"), \
+    let mut lines = set(&[changed("c")]);
+    lines.extend(satisfaction_gaps());
+    let e = err(judge_differ(&lines, true, &a, &b));
+    assert_eq!(
+        e,
+        "expected but not seen: []\nseen but not expected: [DerivedChanged(\"X<int>::~X()\"), \
              DerivedChanged(\"X<int>::~X() requires c<T>\"), \
              DerivedChanged(\"c<int>::<definition>\"), \
              DerivedChanged(\"c<int>::<value>\")]"
-        ),
-        "{e}"
     );
 }
 
@@ -202,13 +215,14 @@ fn wp047_derived_changed_as_before() {
     assert!(judge_differ(&set(&[changed("f()"), d_changed(G)]), false, &a, &b).is_ok());
     // Content.
     let (a, b) = sides("derived/changes");
-    let lines = set(&[
+    let mut lines = set(&[
         changed("c"),
         d_changed("X<int>::~X()"),
         d_changed("X<int>::~X() requires c<T>"),
         d_changed("c<int>::<definition>"),
         d_changed("c<int>::<value>"),
     ]);
+    lines.extend(satisfaction_gaps());
     assert!(ok(judge_differ(&lines, false, &a, &b)).is_empty());
     // Neither.
     let (a, b) = sides("derived/equal");
@@ -217,6 +231,24 @@ fn wp047_derived_changed_as_before() {
     // Under the directive, presence is not `derived-changed`.
     let (a, b) = sides("derived/appears");
     assert!(judge_differ(&set(&[changed("f()"), d_changed(G)]), true, &a, &b).is_err());
+}
+
+#[test]
+fn wp291_runner_refuses_unread_satisfaction_on_each_side() {
+    let (a, b) = sides("derived/changes");
+    let [gap_a, gap_b] = satisfaction_gaps();
+    assert_eq!(
+        err(judge_differ(&set(&[changed("c")]), false, &a, &b)),
+        format!(
+            "side A: indeterminate {SATISFACTION_GAP}\nside B: indeterminate {SATISFACTION_GAP}"
+        )
+    );
+    for (gap, other_side) in [(gap_a, "B"), (gap_b, "A")] {
+        assert_eq!(
+            err(judge_differ(&set(&[changed("c"), gap]), false, &a, &b)),
+            format!("side {other_side}: indeterminate {SATISFACTION_GAP}")
+        );
+    }
 }
 
 // --- demand ----------------------------------------------------------------

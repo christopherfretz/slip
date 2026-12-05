@@ -30,13 +30,6 @@ fn images(source: &str, wrong_rules: &RuleTable) -> [(Output, Table); 3] {
     ]
 }
 
-fn substitution_causes(o: &Output) -> Vec<(String, Cause)> {
-    causes(o)
-        .into_iter()
-        .filter(|(n, _)| n.starts_with(UNIT_NAME) || n.starts_with("<substitution"))
-        .collect()
-}
-
 /// The wrong image is rejected by the match's own unit (`derived_changed`),
 /// no substitution unit fails closed, and the control verifies.
 fn rejected(name: &str, source: &str, rules: &RuleTable, carried: &[Section]) -> Pair {
@@ -84,6 +77,18 @@ fn refused(
             "{name}: {unit} does not reject the wrong image: {verdict:?}"
         );
     }
+}
+
+fn unread_match(
+    name: &str,
+    source: &str,
+    kind: SubstKind,
+    count: usize,
+    carried: &[Section],
+    wrong_witnesses: &[&str],
+) {
+    let [pre, wrong, control] = images(source, &proof_rename_rule());
+    assert_unread_match(name, [&pre, &wrong, &control], kind, count, 0, carried, wrong_witnesses);
 }
 
 /// No binding of the match changes (`-DB` is a no-op for it): both images
@@ -153,43 +158,48 @@ fn using_decl_dependent_base() {
     );
 }
 
-/// The third N-8 shape (an alias of an alias): `A1`'s operand unit rejects
-/// the wrong image. Kiln's account (`unlinked_alias=1`, 0 keyed rows)
-/// refuses the match's unit on every image, the relocation control
-/// included. The control verified in form A; the coordinator's ruling on
-/// fix round 3's stop (design 267r2 §3.2) puts it on the exemption list
-/// beside `n8_alias_underlying`, with its refusal pinned exactly, until
-/// §4's `Alias` units.
+/// In this N-8 alias chain, WP-4432 links the Alias keys and the match's
+/// account is zero. The unread Alias keys still refuse both comparisons.
+/// `A1`'s operand unit independently rejects the wrong image.
 #[test]
 fn nested_alias_underlying() {
-    let source = r1!("nested_alias_underlying");
-    let [pre, wrong, control] = images(source, &proof_rename_rule());
-    assert_eq!(pre.1.unaccounted, [Some(1)], "{:?}", pre.1);
-    assert_eq!(pre.1.keyed_rows, 0, "{:?}", pre.1);
-    assert_eq!(control.1.unaccounted, [Some(1)], "{:?}", control.1);
-    refused_images(
+    unread_match(
         "nested_alias_underlying",
-        [&pre, &wrong, &control],
-        "substitution/unaccounted",
+        r1!("nested_alias_underlying"),
+        SubstKind::Alias,
+        2,
         &[],
-    );
-    let verdict = compare(&pre.0, &wrong.0);
-    assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
-    assert!(
-        verdict.findings.iter().any(|(kind, name)| {
-            *kind == FindingKind::DerivedChanged && name == "A1::<operands>"
-        }),
-        "{verdict:?}"
+        &["A1::<operands>"],
     );
 }
 
 // ---- Step 8 (N-1): a qualified template name in a dependent qualifier ----
 
-/// `E4<typename T::X>::template Z<int>` gets a `SpecMiss` instead of a row
-/// (Kiln WP-4470): every image's unit is indeterminate by `row-miss`.
+/// Kiln WP-4470 gives `E4<typename T::X>::template Z<int>` its keyed rows.
 #[test]
-fn qtn_refused_until_kiln_wp4470() {
-    refused("qtn", r1!("qtn_qualifier_argument"), "substitution/row-miss", &[Rows], None);
+fn qtn_rows_since_kiln_wp4470() {
+    let name = "qtn_qualifier_argument";
+    let [pre, wrong, control] = images(r1!("qtn_qualifier_argument"), &proof_rename_rule());
+    for (label, (out, table)) in [("pre", &pre), ("wrong", &wrong), ("control", &control)] {
+        assert_eq!(table.keys, [0, 1, 0, 0, 0], "{name} {label}: {table:?}");
+        assert_eq!(table.keyed_rows, 3, "{name} {label}: {table:?}");
+        assert_eq!(table.unaccounted, [Some(0)], "{name} {label}: {table:?}");
+        assert_eq!(causes(out), [], "{name} {label}");
+        assert_row_count(out, table);
+    }
+    assert_sections(name, &pre.1, &wrong.1, &control.1, &[Rows]);
+    let verdict = compare(&pre.0, &wrong.0);
+    assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
+    assert_eq!(
+        verdict.findings,
+        [(
+            FindingKind::DerivedChanged,
+            "bindings in the match of PP<type-parameter-0-0, typename template Z<int>::type> for <n::S, void>".to_owned(),
+        )]
+    );
+    let verdict = compare(&pre.0, &control.0);
+    assert_eq!(verdict.kind, VerdictKind::Verified, "{verdict:?}");
+    assert_eq!(verdict.findings, []);
 }
 
 // ---- Step 12 (N-7): the rows are a list ----
@@ -269,7 +279,18 @@ fn macro_whole_partial() {
 
 #[test]
 fn macro_head_nttp() {
-    rejected("macro_head_nttp", r2!("macro_head_nttp"), &proof_rename_rule(), &[Rows]);
+    const PRE: &str =
+        "bindings in the match of PH<type-parameter-0-0 *, P> for <n::S *, (void *)nullptr>";
+    const CONTROL: &str =
+        "bindings in the match of PH<type-parameter-0-0 *, P> for <m::S *, (void *)nullptr>";
+    assert_head_type_refusal(
+        "macro_head_nttp",
+        images(r2!("macro_head_nttp"), &proof_rename_rule()),
+        [&[PRE], &[PRE], &[CONTROL]],
+        (1, 0),
+        &[Rows],
+        [&[], &[]],
+    );
 }
 
 #[test]
@@ -288,71 +309,97 @@ fn bound_array_of_member() {
 /// account refuses them at this pin (design 267r2 step 5); the operand
 /// unit still rejects the wrong image.
 #[test]
-fn alias_default_refused_until_kiln_wp4465() {
-    let source = r2!("alias_default");
-    refused("alias_default", source, "substitution/unaccounted", &[], Some("ED::<operands>"));
-}
-
-#[test]
-fn alias_default_in_void_t_refused_until_kiln_wp4465() {
-    let source = r2!("alias_default_in_void_t");
-    refused(
-        "alias_default_in_void_t",
-        source,
-        "substitution/unaccounted",
+fn alias_default_refused_until_default_arg_units() {
+    unread_match(
+        "alias_default",
+        r2!("alias_default"),
+        SubstKind::DefaultArg,
+        1,
         &[],
-        Some("ED::<operands>"),
+        &["ED::<operands>"],
     );
 }
 
 #[test]
-fn alias_default_nested_refused_until_kiln_wp4465() {
-    let source = r2!("alias_default_nested");
-    refused(
-        "alias_default_nested",
-        source,
-        "substitution/unaccounted",
+fn alias_default_in_void_t_refused_until_default_arg_units() {
+    unread_match(
+        "alias_default_in_void_t",
+        r2!("alias_default_in_void_t"),
+        SubstKind::DefaultArg,
+        1,
         &[],
-        Some("ED::<operands>"),
+        &["ED::<operands>"],
+    );
+}
+
+#[test]
+fn alias_default_nested_refused_until_default_arg_units() {
+    unread_match(
+        "alias_default_nested",
+        r2!("alias_default_nested"),
+        SubstKind::DefaultArg,
+        1,
+        &[],
+        &["ED::<operands>"],
     );
 }
 
 #[test]
 fn head_alias_value_refused_until_alias_units() {
-    let source = r2!("head_alias_value");
-    refused("head_alias_value", source, "substitution/unaccounted", &[], Some("A::<operands>"));
+    const PRE: &str = "bindings in the match of PH<type-parameter-0-0 *, P> for <n::S *, 0>";
+    const CONTROL: &str = "bindings in the match of PH<type-parameter-0-0 *, P> for <m::S *, 0>";
+    assert_head_type_refusal(
+        "head_alias_value",
+        images(r2!("head_alias_value"), &proof_rename_rule()),
+        [&[PRE], &[PRE], &[CONTROL]],
+        (0, 1),
+        &[],
+        [&[(FindingKind::DerivedChanged, "A::<operands>")], &[]],
+    );
 }
 
 #[test]
 fn head_alias_type_refused_until_alias_units() {
-    let source = r2!("head_alias_type");
-    refused("head_alias_type", source, "substitution/unaccounted", &[], Some("VP::<operands>"));
+    const PRE: &str =
+        "bindings in the match of PH<type-parameter-0-0 *, P> for <n::S *, (void *)nullptr>";
+    const CONTROL: &str =
+        "bindings in the match of PH<type-parameter-0-0 *, P> for <m::S *, (void *)nullptr>";
+    assert_head_type_refusal(
+        "head_alias_type",
+        images(r2!("head_alias_type"), &proof_rename_rule()),
+        [&[PRE], &[PRE], &[CONTROL]],
+        (0, 1),
+        &[],
+        [&[(FindingKind::DerivedChanged, "VP::<operands>")], &[]],
+    );
 }
 
 #[test]
 fn pack_in_alias_expansion_refused_until_alias_units() {
-    let source = r2!("pack_in_alias_expansion");
-    refused(
+    unread_match(
         "pack_in_alias_expansion",
-        source,
-        "substitution/unaccounted",
+        r2!("pack_in_alias_expansion"),
+        SubstKind::Alias,
+        1,
         &[],
-        Some("VX::<operands>"),
+        &["VX::<operands>"],
     );
 }
 
-/// A member alias template of a class template: refused by the account
-/// (a delegation with no key); the slot holds the substituted alias.
+/// The slot holds the substituted alias. WP-4432 supplies the member
+/// alias key, which still needs the Alias substitution unit reader.
 #[test]
 fn member_alias_of_class_template_refused_until_alias_units() {
-    let source = r2!("member_alias_of_class_template");
-    let operands = Some("Tr<int>::R::<operands>");
-    refused(
+    unread_match(
         "member_alias_of_class_template",
-        source,
-        "substitution/unaccounted",
+        r2!("member_alias_of_class_template"),
+        SubstKind::Alias,
+        1,
         &[Slots],
-        operands,
+        &[
+            "bindings in the match of PP<type-parameter-0-0, void> for <n::S, void>",
+            "Tr<int>::R::<operands>",
+        ],
     );
 }
 
@@ -363,38 +410,35 @@ fn member_alias_dependent_outer_refused_until_alias_units() {
     refused("member_alias_dependent_outer", source, "substitution/unaccounted", &[Slots], operands);
 }
 
-/// A macro-written argument of a member partial. Kiln's per-key census at
-/// `07530ba1e` gives `unaccounted=2`, made of `misses=1` and
-/// `silent=type:1`, with no unlinked delegation (`unlinked_alias=0`).
-/// Without the macro (`void_t<typename T::X>`), the key is whole with one
-/// row. So both counts belong to the macro-written argument, and Kiln
-/// WP-4456 alone owns them. WP-4456 is on Kiln main `7b78a6365`, so a pin
-/// move may flip this case.
+/// Kiln WP-4456 supplies the missing row for the macro-written argument
+/// of the member partial. The relocated control verifies.
 #[test]
-fn macro_member_partial_refused_until_kiln_wp4456() {
+fn macro_member_partial_rows_since_kiln_wp4456() {
     let source = r2!("macro_member_partial");
     let pre = proof_image(source, "PRE_IMAGE", &RuleTable::empty());
-    assert_eq!(pre.1.unaccounted, [Some(2)], "{:?}", pre.1);
-    assert_eq!(pre.1.keyed_rows, 0, "{:?}", pre.1);
-    refused("macro_member_partial", source, "substitution/unaccounted", &[Slots], None);
+    assert_eq!(pre.1.unaccounted, [Some(0)], "{:?}", pre.1);
+    assert_eq!(pre.1.keyed_rows, 1, "{:?}", pre.1);
+    rejected("macro_member_partial", source, &proof_rename_rule(), &[Slots, Rows]);
 }
 
 #[test]
-fn macro_qualifier_fn_refused_until_kiln_wp4456() {
-    let source = r2!("macro_qualifier_fn");
-    refused("macro_qualifier_fn", source, "substitution/row-miss", &[Slots], None);
+fn macro_qualifier_fn_rows_since_kiln_wp4456() {
+    rejected("macro_qualifier_fn", r2!("macro_qualifier_fn"), &proof_rename_rule(), &[Slots, Rows]);
 }
 
 #[test]
-fn macro_object_like_refused_until_kiln_wp4456() {
-    let source = r2!("macro_object_like");
-    refused("macro_object_like", source, "substitution/row-miss", &[Slots], None);
+fn macro_object_like_rows_since_kiln_wp4456() {
+    rejected("macro_object_like", r2!("macro_object_like"), &proof_rename_rule(), &[Slots, Rows]);
 }
 
 #[test]
-fn macro_nested_template_id_refused_until_kiln_wp4456() {
-    let source = r2!("macro_nested_template_id");
-    refused("macro_nested_template_id", source, "substitution/row-miss", &[], None);
+fn macro_nested_template_id_rows_since_kiln_wp4456() {
+    rejected(
+        "macro_nested_template_id",
+        r2!("macro_nested_template_id"),
+        &proof_rename_rule(),
+        &[Rows],
+    );
 }
 
 /// A head non-type parameter whose type holds a bound with a binding: no
@@ -436,10 +480,21 @@ fn head_literal_operand_verifies_once_kiln_kr267r2_lands() {
     refused("head_literal_operand", source, "substitution/head-operand", &[Rows], None);
 }
 
-/// The neighbour: the same shape without the literal verifies.
+/// The same shape without the literal now reaches a `Type` slot (WP-4246).
 #[test]
 fn head_no_literal() {
-    rejected("head_no_literal", r2!("head_no_literal"), &proof_rename_rule(), &[Rows]);
+    const PRE: &str =
+        "bindings in the match of PL<type-parameter-0-0, void, N> for <n::S, void, 0>";
+    const CONTROL: &str =
+        "bindings in the match of PL<type-parameter-0-0, void, N> for <m::S, void, 0>";
+    assert_head_type_refusal(
+        "head_no_literal",
+        images(r2!("head_no_literal"), &proof_rename_rule()),
+        [&[PRE], &[PRE], &[CONTROL]],
+        (2, 0),
+        &[Rows],
+        [&[], &[]],
+    );
 }
 
 // ---- Variants of the bug class (fix round 3, N-5): a binding in a
@@ -469,10 +524,11 @@ fn vector_size_in_root() {
 
 /// A lambda's `noexcept` operand in the match's argument: the closure has
 /// no owner Slip can name, so every image's unit is unsupported
-/// (`local/closure-owner`) and the wrong image is not Verified.
+/// (`local/closure-owner`), including the binding-preserving relocation.
 #[test]
 fn lambda_noexcept_in_root() {
     let [pre, wrong, control] = images(r1!("lambda_noexcept_in_root"), &proof_rename_rule());
+    assert_sections("lambda_noexcept_in_root", &pre.1, &wrong.1, &control.1, &[]);
     for (tag, (out, _)) in [("pre", &pre), ("wrong", &wrong), ("control", &control)] {
         let causes = substitution_causes(out);
         assert!(
@@ -484,4 +540,20 @@ fn lambda_noexcept_in_root() {
     }
     let verdict = compare(&pre.0, &wrong.0);
     assert_ne!(verdict.kind, VerdictKind::Verified, "{verdict:?}");
+    let verdict = compare(&pre.0, &control.0);
+    assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
+    assert_eq!(
+        verdict.findings,
+        [
+            (
+                FindingKind::DerivedIndeterminate,
+                "bindings in the match of PP<type-parameter-0-0, void> for <m::S, void>".to_owned(),
+            ),
+            (
+                FindingKind::DerivedIndeterminate,
+                "PP<type-parameter-0-0, void>::<operands>".to_owned(),
+            ),
+        ],
+        "{verdict:?}"
+    );
 }

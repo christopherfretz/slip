@@ -1,0 +1,4 @@
+Kiln WP-4527. Only the qualified friend changes from I::g to N::g. The parent
+template was declared first. Clang 19 links both images and the program exits
+0 before and 1 after as the I::g specialization loses private access. Slip
+verify detects the changed friend binding.

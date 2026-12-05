@@ -6,14 +6,15 @@
 //! (unit `wp220`), or a declared line verify must observe (unit
 //! `unobserved`, re-check c of WP-220 fix round 2):
 //! - `pre/`: the subject;
-//! - `post/`: the image a planner wrote, which clang rejects or which means
-//!   something else;
+//! - `post/`: the proposed image, which clang rejects or which means something
+//!   else. The WP-291 cases supply a one-token edit directly;
 //! - `rule`: the declared text (`spec/verify.md` §2.3) of the policy the
 //!   planner was given;
 //! - `observers` (optional): one `<tu> <flag>…` per line; the default is
 //!   every `pre/*.cpp` with no flag;
 //! - `README`: the finding the image comes from, and clang's verdict;
-//! - `expect`: what the run must show.
+//! - `expect`: what the data-driven test must show. The WP-291 tests pin their
+//!   outcomes in code alongside their Clang witnesses.
 //!
 //! The test drives the `slip` executable as a user would: a compilation
 //! database over `pre/`, `slip parse`, `slip declare --from rule`, then
@@ -21,9 +22,8 @@
 //! §7.1). When `declare` refuses a line with `no unit`, that line is left
 //! out and `declare` runs again (as in `pitfalls.rs`), and the line is
 //! recorded as refused (and so is a `kept` line that is then refused as
-//! `kept` without a rule). The image is ACCEPTED when no line was refused and
-//! the verdict is `verified`. Every test except the control asserts that
-//! the image is not accepted, then checks the lines of `expect`:
+//! `kept` without a rule). The image is accepted when no line was refused and
+//! the verdict is `verified`. The data-driven tests check the lines of `expect`:
 //! - `declare ok` or `declare refuses <line>`: the refused lines, in order;
 //! - `declare error <kind>: <line>` (WP-220 fix round 2): `slip declare`
 //!   refuses the rule with an error of that kind (`refused`, `duplicate`,
@@ -69,6 +69,9 @@ mod common;
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
 mod proc;
+
+#[path = "verify_wrong_images/wp291.rs"]
+mod wp291;
 
 use std::fmt::Write as _;
 use std::io::Read;
@@ -135,6 +138,9 @@ fn wait_bounded(child: &mut Child) -> Result<ExitStatus, String> {
 fn slip(dir: &Path, args: &[&str]) -> Out {
     let mut cmd = proc::program(SLIP);
     cmd.args(args).current_dir(dir);
+    if args.starts_with(&["migrate", "run"]) {
+        cmd.env("SLIP_HARNESS", "1");
+    }
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = slip_exec::process::spawn_retry_etxtbsy(&mut cmd)
         .unwrap_or_else(|e| panic!("cannot start {cmd:?}: {e}"));
@@ -179,6 +185,7 @@ struct Run {
     /// nothing is verified then.
     declare_error: Option<String>,
     verdict: String,
+    verify_code: Option<i32>,
     /// The report's observer states with a count, other than `plan` and `selected`.
     states: Vec<String>,
     /// The report's finding groups, `(kind, name)`.
@@ -335,6 +342,7 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
                         refused,
                         declare_error,
                         verdict,
+                        verify_code: None,
                         states,
                         findings,
                         stale,
@@ -427,6 +435,7 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
         refused,
         declare_error: None,
         verdict,
+        verify_code: out.code(),
         states,
         findings,
         stale,
@@ -609,7 +618,8 @@ fn every_fixture_has_a_test() {
         }
     }
     found.sort();
-    let mut listed: Vec<String> = ALL.iter().map(|s| (*s).to_owned()).collect();
+    let mut listed: Vec<String> =
+        ALL.iter().chain(wp291::FIXTURES).map(|s| (*s).to_owned()).collect();
     listed.sort();
     assert_eq!(found, listed);
 }

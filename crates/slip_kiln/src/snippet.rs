@@ -1144,8 +1144,12 @@ fn driver_warnings(a: &Args, target: &DriverTarget) -> Vec<kiln_diag::Diag> {
 fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
     let Args {
         argv: _,
+        argv0: _, // Copied from the fixed program spelling passed to parse_as.
         program: _,
         mode,
+        clang_driver_mode_option,
+        command_directory,
+        clang_config,
         inputs,
         dump_ast,
         dump_ast_filter,
@@ -1153,6 +1157,7 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         verify,
         dump_vtable_layouts,
         dump_cfg,
+        dump_used_but_undefined,
         cfg_stats,
         memory_report,
         no_crash_diagnostics,
@@ -1206,6 +1211,8 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         sysroot,
         isysroot,
         resource_dir,
+        clang_install_dir_option,
+        clang_no_canonical_prefixes,
         gcc_toolchain,
         gcc_install_dir,
         llvm_dir,
@@ -1308,6 +1315,9 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
     }
     io!(
         mode,
+        clang_driver_mode_option,
+        command_directory,
+        clang_config,
         inputs,
         dump_ast,
         dump_ast_filter,
@@ -1315,6 +1325,7 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         verify,
         dump_vtable_layouts,
         dump_cfg,
+        dump_used_but_undefined,
         cfg_stats,
         memory_report,
         no_crash_diagnostics,
@@ -1358,6 +1369,8 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         sysroot,
         isysroot,
         resource_dir,
+        clang_install_dir_option,
+        clang_no_canonical_prefixes,
         gcc_toolchain,
         gcc_install_dir,
         llvm_dir,
@@ -1832,6 +1845,18 @@ mod tests {
         let census = "-fkiln-dump-written-ref-census";
         let err = run(text, "c++20", &[census], None).expect_err(census);
         assert!(err.contains("Args::dump_written_ref_census"), "{census}: {err}");
+
+        // These change the compiler identity even when the parsed driver mode
+        // or its ordinary search-path fields stay as they were.
+        let base = Args::parse_as("kiln", &[]);
+        for (arg, field) in [
+            ("--driver-mode=gcc", "clang_driver_mode_option"),
+            ("-ccc-install-dir=/virtual", "clang_install_dir_option"),
+            ("-no-canonical-prefixes", "clang_no_canonical_prefixes"),
+        ] {
+            let actual = Args::parse_as("kiln", &[arg.to_owned()]);
+            assert_eq!(io_change(&base, &actual), Some(field), "{arg}");
+        }
     }
 
     // WP-038: arguments that change only the language, accepted alone and

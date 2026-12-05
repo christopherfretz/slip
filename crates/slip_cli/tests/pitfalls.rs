@@ -1542,29 +1542,23 @@ fn pitfalls() {
     assert!(!bad, "the pitfalls suite has a FAIL, XPASS or ERROR:\n{text}");
 }
 
-/// `spec/pitfalls.md` §2 N25 (WP-276, Kiln WP-4375): pin the current
-/// failure of the right image while the unqualified friend lacks its row.
+/// Kiln WP-4375 records the same binding through the qualified and
+/// unqualified friend redeclarations. A friend of the wrong function
+/// still changes the fallback selected by the caller.
 #[test]
-fn wp276_kr25_right_image_has_one_changed_operand() {
+fn wp291_kr25_friend_redeclaration_keeps_its_binding() {
     let dir = manifest().join("../slip_verify/tests/pitfalls/n25-friend-of-dependency-function");
     let row = read_row(&dir).expect("read N25");
     let subject = row.subjects.iter().find(|s| s.name == "pre-4").expect("N25 pre-4");
-    let tree = subject.trees.iter().find(|t| t.name == "good-4").expect("N25 good-4");
-    let work = work_dir("wp276-kr25");
+    let work = work_dir("wp291-kr25");
     let env = Env::from_process();
     let parsed = parse_subject(subject, &work, "c++20", &["main.cpp".to_owned()], &env)
         .expect("parse N25 pre-4");
-    let result = run_tree(&row, &parsed, tree, 1, &env, Places::Mandatory);
-    assert_eq!(result.outcome, Outcome::Xfail, "{result:?}");
-    assert_eq!(
-        result.found,
-        concat!(
-            "verdict not_verified, mismatch, 1 group(s): ",
-            "[derived_changed legacy::peek<acme::Mine>(const acme::Mine &)",
-            "::<definition>::<operands> @ dep/dep.h:2]"
-        ),
-        "{result:?}"
-    );
+    for name in ["good-4", "bad-4"] {
+        let tree = subject.trees.iter().find(|t| t.name == name).expect(name);
+        let result = run_tree(&row, &parsed, tree, 1, &env, Places::Mandatory);
+        assert_eq!(result.outcome, Outcome::Pass, "{result:?}");
+    }
     std::fs::remove_dir_all(work).expect("remove N25 work directory");
 }
 

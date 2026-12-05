@@ -1,0 +1,3 @@
+Kiln WP-4527. Only the qualified friend changes from I::g to N::g. Here the
+instantiated I::g body uses the private member directly. Clang 19 and Kiln
+reject the post-image for private access; Slip verify reports not_parsed.

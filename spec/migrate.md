@@ -668,12 +668,11 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   class under `from`, including substituted rows. An unqualified friend
   binds the class's unit to the recorded entity's unit. If it introduces
   an entity, the edge comes only from an ordinary namespace-scope
-  redeclaration of that entity. A deferred pattern with no binding waits
-  for its instance rows, and the fold unions their edges across observers.
-  An unqualified hidden declaration in a dependent class pattern with no
-  binding or `FriendForm` keeps the legacy WJ3 ties until Kiln WP-4560. The
-  migration run counts its survey rows in `ft1_unbound_pattern_fallback`.
-  Other unbound friends with no recorded deferral refuse with `unit_unknown`.
+  redeclaration of that entity. A pattern with Kiln's
+  `DeferredToInstantiation` status (WP-4560) adds no binding edge. Its
+  instance rows carry the bindings, and the fold unions their edges across
+  observers. An unresolved friend with neither a dependent `FriendForm`
+  nor a dependent friend type refuses with `unit_unknown`.
   A qualified friend is an ordinary reference.
   A hidden declaration written by the class still contributes its member
   span there. A friend definition whose recorded extent lies inside its
@@ -980,6 +979,7 @@ Invariants checked by `LookupHoldsFact::from_bytes` and `LookupHoldsFact::valida
   the retired tag `3` is one of them.
 
 **Extraction (WP-P1, design 227r).** The extract writes kind 7 from Kiln's written-reference tables only: entries, per-specialisation rows (`specs()`), substitution rows and token-less selections, each with its route set (`routes`, `spec_routes`, `subst_routes`, `token_less_routes`; `spec/ast.md` §18.16) and its ADL set's bringers. It performs no lookup and reads no definition-context found set.
+The ordinary type and value routes supplied by WP-4536 stay with P0's written-name walk. The kind-7 eligibility check reads the selected declaration kind.
 
 - *Rows.* A row whose route set is complete and non-empty gets a hold unless it is a named call in editable text outside a macro body, `how` `Unqualified` or `Both`, every route's `found` a declaration of the entity itself (otherwise failing closed with `lookup_unknown`), and the entity a keyed fold unit under `from` (`09` R2–R6a and R9 decide it). A `c_linkage`-keyed entity under `from` that is not owned has no fold entity (and no requalifier currently rewrites calls to it), so `uref` treats it as `pinned` and the row is classified `h_ent` (fail closed; narrowed back when the requalification engine handles `c_linkage` rows). Classes: `h_op` (role `Operator`, `UdSuffix`), `h_imp` (token-less), `h_ro` (read-only text or a macro body), `h_ent` (a route found a using-shadow, or the entity is keyless, a hidden friend, an unowned `c_linkage` entity, or outside `from`), `h_dep` (a per-specialisation or substitution row found by `Adl` alone), `h_named` (an entry found by `Adl` alone); the first that applies.
 - *Units.* `found` is the unit of the declaration lookup returned (a using-shadow's using-declaration); bringers are `AdlSet::bringers(ns)`; the holder is the entry's (`holders`, `enclosing`), the pattern entry's for a per-specialisation or substitution row, and the token-less row's `holder`. A declaration outside `from` is `fixed`, a keyless unit or an unowned declaration under `from` with no fold entity (a dependency `c_linkage` entity, using-declaration, or namespace alias) is `pinned`, a content-keyed holder `pinned` with an `unkeyed` entry at the site (when the row has an `adl_ns` route its ordinary routes are dropped instead and it has no holder). An explicit namespace-scope using-directive under `from` is content-keyed and recorded `pinned` with an `unkeyed` entry at its span (dropping its ordinary route when an `adl_ns` route is present); an implicit using-directive of an unnamed namespace (`DeclFlags::IMPLICIT`) has no separate declaration and is translated as `ord_ns`.

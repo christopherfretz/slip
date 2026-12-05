@@ -53,7 +53,7 @@ use slip_kiln::kiln::ast::written_refs::{
     REF_REVERSED, REF_REWRITTEN, RefRole, RootTag, SPEC_BUILTIN, SUBST_DEPENDENT, SUBST_EXPANDED,
     SubstKeyId, SubstKind, SubstOutcome, Unrecorded,
 };
-use slip_kiln::kiln::ast::{ArgListId, DeclId};
+use slip_kiln::kiln::ast::{ArgListId, Ast, DeclId};
 use slip_model::Digest;
 use slip_model::digests::GroupClass;
 use slip_model::keys::{DISC_TAG, Key, KeyKind, Name, Parent};
@@ -525,15 +525,40 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
     evidence.bound = w.op_refs != refs;
     s.section("rows");
     write_rows(w, s, id, &mut evidence.rows);
-    // The key's account (Kiln §18.14.11): only a present zero says the rows
-    // and the root are everything the match bound.
+    // The key's account (Kiln §18.14.11) is local to its own rows and slots.
+    // A linked delegation may still have unaccounted bindings.
     let account = key.unaccounted();
-    evidence.unaccounted = account != Some(0);
+    evidence.unaccounted = account != Some(0) || !delegated_accounts_are_complete(w.ast, id);
     evidence.unaccounted_none = account.is_none();
     if evidence.unaccounted {
         s.indeterminate(UNACCOUNTED);
     }
     evidence
+}
+
+/// Follow the recorded delegation keys, including links from those keys.
+fn delegated_accounts_are_complete(ast: &Ast, root: SubstKeyId) -> bool {
+    let refs = &ast.written_refs;
+    if refs.subst_delegations(root).is_empty() {
+        return true;
+    }
+    let mut visited = HashSet::from([root]);
+    let mut pending = vec![root];
+    while let Some(id) = pending.pop() {
+        for &edge in refs.subst_delegations(id) {
+            if let Some(target) = refs.subst_delegation_key(edge) {
+                if visited.insert(target) {
+                    if refs.subst_key(target).unaccounted() != Some(0) {
+                        return false;
+                    }
+                    pending.push(target);
+                }
+            } else if !refs.is_delegation_trivial(ast, edge) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// The match substitutes these types without returning their expression

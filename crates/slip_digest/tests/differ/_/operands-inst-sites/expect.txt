@@ -36,3 +36,5 @@ derived-changed i_R::<operands>
 derived-changed i_W::i_W<n::S>(n::S)::<definition>::<operands>
 derived-changed i_body2<n::S>()::<definition>::<operands>
 derived-changed i_par<n::S>(n::S, char (*)[4])::<operands>
+indeterminate-a <substitution kind alias> (unaccounted substitution/kind)
+indeterminate-b <substitution kind alias> (unaccounted substitution/kind)
