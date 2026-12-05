@@ -10,8 +10,8 @@
 //! `clang++-19 -std=c++20` under every observer's flags.
 
 mod common;
-#[path = "../../../tests/common/oracle.rs"]
-mod oracle;
+
+use common::{oracle, proc};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -991,7 +991,7 @@ fn assert_harness_plan_parity(
 fn migration_harness_uses_the_product_plan() {
     const CHILD: &str = "SLIP_PLAN_PARITY_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let output = proc::program(std::env::current_exe().unwrap())
             .args(["--exact", "migration_harness_uses_the_product_plan"])
             .env(CHILD, "1")
             .env("SLIP_HARNESS", "1")

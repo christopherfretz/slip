@@ -7,6 +7,8 @@
 mod common;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::collections::HashSet;
 
@@ -2984,7 +2986,7 @@ fn child_ran_exactly(stdout: &str, expected: usize) -> bool {
 /// one test (`1 passed; 0 failed;`).
 fn run_isolated_child_test(child_name: &str, scratch_tag: &str) -> Vec<std::ffi::OsString> {
     let isolated_tmp = common::scratch(scratch_tag);
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
+    let out = proc::program(std::env::current_exe().unwrap())
         .args(["--exact", child_name, "--ignored", "--nocapture"])
         .env("TMPDIR", &isolated_tmp)
         .output()

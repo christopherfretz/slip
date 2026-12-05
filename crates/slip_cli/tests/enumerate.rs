@@ -7,10 +7,12 @@
 mod common;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use slip_exec::store::{Access, Store};
 use slip_model::declared::Declared;
@@ -67,7 +69,7 @@ impl Fixture {
     }
 
     fn slip(&self, args: &[&str]) -> Output {
-        Command::new(SLIP).args(args).current_dir(&self.root).output().unwrap()
+        proc::program(SLIP).args(args).current_dir(&self.root).output().unwrap()
     }
 }
 

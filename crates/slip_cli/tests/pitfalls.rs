@@ -890,7 +890,7 @@ fn wait_bounded(child: &mut Child) -> Result<ExitStatus, String> {
 }
 
 fn slip(dir: &Path, args: &[&str]) -> Result<Out, String> {
-    let mut cmd = Command::new(SLIP);
+    let mut cmd = proc::program(SLIP);
     cmd.args(args).current_dir(dir);
     run_bounded(cmd).map_err(|e| format!("slip {}: {e}", args.first().unwrap_or(&"")))
 }

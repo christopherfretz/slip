@@ -14,10 +14,8 @@
 //!   row-level mutants (O1–O6).
 
 mod common;
-#[path = "../../../tests/common/oracle.rs"]
-mod oracle;
-#[path = "../../../tests/common/proc.rs"]
-mod proc;
+
+use common::{oracle, proc};
 
 use std::collections::{BTreeMap, BTreeSet};
 

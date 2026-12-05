@@ -65,11 +65,15 @@
 //! host's jobserver (`spec/harness.md` §5).
 
 mod common;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::fmt::Write as _;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use slip_model::json::{self, Value};
@@ -129,7 +133,7 @@ fn wait_bounded(child: &mut Child) -> Result<ExitStatus, String> {
 
 /// `slip <args>` in `dir`, bounded by [`BOUND`].
 fn slip(dir: &Path, args: &[&str]) -> Out {
-    let mut cmd = Command::new(SLIP);
+    let mut cmd = proc::program(SLIP);
     cmd.args(args).current_dir(dir);
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = slip_exec::process::spawn_retry_etxtbsy(&mut cmd)

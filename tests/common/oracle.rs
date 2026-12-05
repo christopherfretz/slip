@@ -86,7 +86,7 @@ pub(super) fn refuse_oracle_program(program: &OsStr) {
     }
 }
 
-#[expect(clippy::disallowed_methods, reason = "the oracle and compiler subjects start here")]
+#[allow(clippy::disallowed_methods, reason = "the oracle and compiler subjects start here")]
 fn isolated_command(program: &Path) -> Command {
     let mut command = Command::new(program);
     // test-scratch: tool allocates: program: the selected compiler or installation tool handles its own temporary names.

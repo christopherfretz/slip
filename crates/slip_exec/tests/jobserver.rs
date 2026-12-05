@@ -7,6 +7,8 @@
 
 mod common;
 
+use common::proc;
+
 use slip_exec::jobserver::{
     self, DEFAULT_FIFO, DEFAULT_POOL_SIZE, Kind, Pool, RefillReport, Token, fifo_from_makeflags,
 };
@@ -33,7 +35,7 @@ fn scratch(tag: &str) -> case_scratch::Scratch {
 fn fifo(tag: &str, tokens: usize) -> TestFifo {
     let dir = scratch(tag);
     let path = dir.join("fifo");
-    let ok = std::process::Command::new("mkfifo").arg(&path).status().unwrap().success();
+    let ok = proc::tool("mkfifo").arg(&path).status().unwrap().success();
     assert!(ok, "mkfifo failed");
     let mut holder = OpenOptions::new().read(true).write(true).open(&path).unwrap();
     holder.write_all(&vec![b'+'; tokens]).unwrap();

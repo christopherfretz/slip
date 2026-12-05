@@ -11,8 +11,8 @@
 //!    `slip_digest` under the inverse rule.
 
 mod common;
-#[path = "../../../tests/common/oracle.rs"]
-mod oracle;
+
+use common::oracle;
 mod wp222_oracle;
 
 use std::collections::BTreeMap;

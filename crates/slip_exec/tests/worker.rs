@@ -7,10 +7,12 @@
 
 mod common;
 
+use common::proc;
+
 use std::fs;
 use std::io::{self, Cursor};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 
@@ -657,7 +659,7 @@ struct Worker {
 
 impl Worker {
     fn start(args: &[&str]) -> Worker {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_slip-fake-worker"))
+        let mut child = proc::program(env!("CARGO_BIN_EXE_slip-fake-worker"))
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

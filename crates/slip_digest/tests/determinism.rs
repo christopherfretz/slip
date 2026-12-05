@@ -20,6 +20,10 @@
 mod common;
 #[path = "determinism/keys.rs"]
 mod keys;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -147,7 +151,7 @@ fn determinism() {
     let mut failures = Vec::new();
     let exe = std::env::current_exe().expect("the test binary's path");
     // The child walks while this process does.
-    let child = std::process::Command::new(&exe)
+    let child = proc::program(&exe)
         .args(["--exact", "child", "--nocapture", "--test-threads=1"])
         .env("SLIP_DIGEST_CHILD", "1")
         .stdout(std::process::Stdio::piped())

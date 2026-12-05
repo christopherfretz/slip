@@ -8,6 +8,10 @@
 #![cfg(target_os = "linux")]
 
 mod common;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -122,7 +126,7 @@ impl Tree {
     }
 
     fn slip(&self, args: &[&str]) -> Out {
-        let mut cmd = Command::new(SLIP);
+        let mut cmd = proc::program(SLIP);
         cmd.args(args).current_dir(&self.root);
         run_bounded(cmd)
     }
@@ -958,7 +962,7 @@ fn named_task_wchan(pid: u32, name: &str) -> Option<String> {
 /// Starts `slip args` in the tree, waits for a worker to block on its FIFO,
 /// interrupts it with `SIGINT`, and returns its output.
 fn interrupted(t: &Tree, args: &[&str]) -> Out {
-    let mut cmd = Command::new(SLIP);
+    let mut cmd = proc::program(SLIP);
     cmd.args(args)
         .current_dir(&t.root)
         .stdin(Stdio::null())
@@ -981,14 +985,14 @@ fn interrupted(t: &Tree, args: &[&str]) -> Out {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    let sent = Command::new("kill").args(["-INT", &pid.to_string()]).status().unwrap();
+    let sent = proc::tool("kill").args(["-INT", &pid.to_string()]).status().unwrap();
     assert!(sent.success());
     let status = wait_bounded(&mut child, Duration::from_mins(1));
     Out { status, stdout: stdout.join().unwrap(), stderr: stderr.join().unwrap() }
 }
 
 fn mkfifo(t: &Tree, rel: &str) {
-    let made = Command::new("mkfifo").arg(t.path(rel)).status().expect("mkfifo");
+    let made = proc::tool("mkfifo").arg(t.path(rel)).status().expect("mkfifo");
     assert!(made.success());
 }
 
@@ -1223,7 +1227,7 @@ fn s10_6_rename_interrupted_after_its_verify_phase() {
     // Create `.rep.json.<pid>.tmp` as a FIFO BEFORE `exec`ing `slip` so its
     // PID matches `$$` and the FIFO is guaranteed to exist before `slip`
     // starts (WP-229).
-    let mut cmd = Command::new("sh");
+    let mut cmd = proc::tool("sh");
     cmd.args([
         "-c",
         "mkfifo \".rep.json.$$.tmp\" && exec \"$@\"",
@@ -1278,7 +1282,7 @@ fn s10_6_rename_interrupted_after_its_verify_phase() {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-    let sent = Command::new("kill").args(["-INT", &pid.to_string()]).status().unwrap();
+    let sent = proc::tool("kill").args(["-INT", &pid.to_string()]).status().unwrap();
     assert!(sent.success());
     wait_for_cleanup_publish_wait(&mut child, pid, &t.path("store").join("lock"));
     let report = drain_fifo(&t.path(&tmp), Duration::from_mins(1));
@@ -1464,7 +1468,7 @@ fn interrupted_map(name: &str, call: &str) -> (Tree, String, Vec<String>) {
     let fifo = format!("src/p{n}.h");
     std::fs::remove_file(t.path(&fifo)).unwrap();
     mkfifo(&t, &fifo);
-    let mut cmd = Command::new(SLIP);
+    let mut cmd = proc::program(SLIP);
     cmd.args([
         "map", "--plan", &plan, "--from", "f", "--to", "renamed", "--owned", "src", "--store",
         "store", "-j", "1",
@@ -1497,7 +1501,7 @@ fn interrupted_map(name: &str, call: &str) -> (Tree, String, Vec<String>) {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    let sent = Command::new("kill").args(["-INT", &pid.to_string()]).status().unwrap();
+    let sent = proc::tool("kill").args(["-INT", &pid.to_string()]).status().unwrap();
     assert!(sent.success());
     let status = wait_bounded(&mut child, Duration::from_mins(1));
     assert_eq!(status.signal(), Some(2));

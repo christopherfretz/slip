@@ -17,8 +17,8 @@
 //!   and variadic class templates with deduction guides).
 
 mod common;
-#[path = "../../../tests/common/oracle.rs"]
-mod oracle;
+
+use common::oracle;
 mod wp222_oracle;
 
 use std::collections::BTreeMap;

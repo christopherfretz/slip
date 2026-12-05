@@ -7,6 +7,10 @@
 use std::ffi::{OsStr, OsString};
 #[path = "../../../tests/common/executable.rs"]
 mod executable;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 #[allow(unused_imports, reason = "fixture binaries import the operations they need")]
 pub use executable::{copy_executable, write_executable, write_new_executable};

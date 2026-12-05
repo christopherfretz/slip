@@ -7,7 +7,7 @@ use std::process::Command;
 use super::oracle::refuse_oracle_program;
 
 /// Start an ordinary test process with the test's environment.
-#[expect(clippy::disallowed_methods, reason = "ordinary test process constructor")]
+#[allow(clippy::disallowed_methods, reason = "ordinary test process constructor")]
 pub fn program(program: impl AsRef<OsStr>) -> Command {
     let program = program.as_ref();
     refuse_oracle_program(program);

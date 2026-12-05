@@ -4,8 +4,8 @@
 //! §11.2, §11.3, §17.4).
 
 mod common;
-#[path = "../../../tests/common/oracle.rs"]
-mod oracle;
+
+use common::oracle;
 
 use std::collections::{BTreeMap, BTreeSet};
 

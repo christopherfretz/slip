@@ -15,12 +15,8 @@
 #![allow(clippy::too_many_lines, reason = "each test lists its variants together")]
 
 pub(crate) mod common;
-#[path = "../../../tests/common/oracle.rs"]
-mod oracle;
-#[path = "../../../tests/common/proc.rs"]
-mod proc;
 
-use common::verify_cli;
+use common::{oracle, proc, verify_cli};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;

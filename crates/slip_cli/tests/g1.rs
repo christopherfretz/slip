@@ -29,10 +29,12 @@
 mod common;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use slip_cli::transform::guard::{self, Hit};
 use slip_exec::store::{Access, Object, Store};
@@ -448,7 +450,7 @@ fn round(
 }
 
 fn slip(args: &[&str]) -> Output {
-    Command::new(SLIP).args(args).output().unwrap()
+    proc::program(SLIP).args(args).output().unwrap()
 }
 
 fn reduce_cmd(r: &Round) -> Output {

@@ -25,7 +25,6 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use slip_exec::store::{Access, Object, Store};
 use slip_model::hash::content_digest;
@@ -623,7 +622,7 @@ fn run_migrate(
         args.push("--max-rounds".into());
         args.push(max_rounds.to_string().into());
     }
-    let out = Command::new(env!("CARGO_BIN_EXE_slip"))
+    let out = proc::program(env!("CARGO_BIN_EXE_slip"))
         .args(&args)
         .env("SLIP_HARNESS", "1")
         .output()

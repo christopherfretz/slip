@@ -17,10 +17,11 @@ mod work_root;
 
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::collections::BTreeMap;
 use std::io;
-use std::process::Command;
 
 use slip_apply::{ApplyError, Files, build, patch, plan};
 use slip_model::edits::{Piece, Place, Side, TokenRange, tiers};
@@ -449,7 +450,7 @@ fn insert_patch_form() {
 
     // Apply with `patch -p0` (gate prerequisite, WP-240) and check exact post-image bytes.
     assert!(
-        Command::new("patch").arg("--version").output().is_ok_and(|o| o.status.success()),
+        proc::tool("patch").arg("--version").output().is_ok_and(|o| o.status.success()),
         "patch(1) is required (checked by `cargo xtask ci` preflight)"
     );
     let dir =
@@ -458,7 +459,7 @@ fn insert_patch_form() {
     std::fs::write(dir.join("a.h"), pre.as_bytes()).unwrap();
     std::fs::write(dir.join("ins.patch"), &diff).unwrap();
     let status =
-        Command::new("patch").args(["-p0", "-i", "ins.patch"]).current_dir(&dir).status().unwrap();
+        proc::tool("patch").args(["-p0", "-i", "ins.patch"]).current_dir(&dir).status().unwrap();
     assert!(status.success(), "patch(1) failed on insertion diff:\n{diff_str}");
     let patched = std::fs::read(dir.join("a.h")).unwrap();
     assert_eq!(patched, post);

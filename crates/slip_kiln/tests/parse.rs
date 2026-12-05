@@ -5,8 +5,9 @@
 //! parse task of WP-010 (`support::oracle`).
 
 mod common;
-
 mod support;
+
+use common::proc;
 
 use std::path::{Path, PathBuf};
 
@@ -910,7 +911,7 @@ fn s8_4_run_reproducible_time() {
         assert_eq!(s.outcome.status, Status::Diagnosed, "{:?}", s.outcome);
         return;
     }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
+    let out = proc::program(std::env::current_exe().unwrap())
         .args(["s8_4_run_reproducible_time", "--exact", "--test-threads=1", "--nocapture"])
         .env(TIME_CHILD, "1")
         .env("SOURCE_DATE_EPOCH", "1700000000")
@@ -957,7 +958,7 @@ fn wp163_kiln_switch_in_environment_is_refused() {
         ("KILN_FN_NAMES_VERIFY", "1"),
         ("KILN_FN_NAMES_VERIFY", "0"),
     ] {
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
+        let out = proc::program(std::env::current_exe().unwrap())
             .args(["wp163_kiln_switch_in_environment_is_refused", "--exact", "--test-threads=1"])
             .arg("--nocapture")
             .env(SWITCH_CHILD, var)
