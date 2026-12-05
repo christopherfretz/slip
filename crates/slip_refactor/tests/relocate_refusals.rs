@@ -5120,6 +5120,52 @@ fn wa_j7_an_imported_record_refuses_to_ambiguous_end_to_end() {
     }
 }
 
+/// Review 298 N-1: the fail-closed arm of the K37 `inline_mismatch` rule
+/// (`relocate/blocks.rs`). A namespace declaration that comes from a module
+/// image has no `NamespaceDef` (Kiln records namespace definitions it parses),
+/// so `openings::written_inline` answers `None` for it, and an inline root
+/// with such a declaration refuses `inline_mismatch` although this unit's own
+/// opening is written `inline` (not known how the image's is written). Kills
+/// the mutant "`!= Some(Inline)` → `== Some(Plain)`" (R7).
+#[test]
+fn n1_an_imported_declaration_without_a_record_refuses_inline_mismatch() {
+    let dir = common::work_root().join("k37-n1-pcm");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("m.cppm");
+    std::fs::write(&src, "export module m;\nexport inline namespace legacy { int v = 42; }\n")
+        .unwrap();
+    let pcm = dir.join("m.pcm");
+    slip_kiln::tree::run_kiln(&[
+        "-std=c++20",
+        "-fkiln-bmi-image",
+        "-fkiln-reproducible-time",
+        "--precompile",
+        src.to_str().unwrap(),
+        "-o",
+        pcm.to_str().unwrap(),
+    ])
+    .expect("the module image");
+    let fm = format!("-fmodule-file=m={}", pcm.to_str().unwrap());
+    let a = "import m;\ninline namespace legacy { int f() { return v; } }\n";
+    let obs: &[(&str, &[&str])] = &[("a.cpp", &["-fkiln-bmi-image", fm.as_str()])];
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    // `dep` links to the module's directory, so `m.cppm` is listed read-only.
+    let link = dir.to_str().unwrap();
+    let files = [("dep/@@dirlink", link), ("a.cpp", a)];
+    let res = run_inline_case("n1-imported", rule, "", &files, &[], "verified", &[], Some(obs))
+        .unwrap_or_else(|e| panic!("n1-imported: {e}"));
+    assert_eq!(res.fold_error, None);
+    assert_eq!(
+        res.rendered_refusals,
+        BTreeSet::from([
+            "refuse(include_split) a.cpp:2:1 pin legacy::f()".to_owned(),
+            "refuse(inline_mismatch) a.cpp:2:1 pin legacy::f()".to_owned(),
+            "refuse(to_ambiguous) a.cpp:2:1 pin legacy::f()".to_owned(),
+        ])
+    );
+    assert_eq!(res.actual_post["a.cpp"], a.as_bytes(), "a.cpp was edited");
+}
+
 // ---------------------------------------------------------------------------
 // WP-193 package K1, WA-K1: the renamed name token of a namespace opening is
 // read, by another inclusion or another observer of the same header text, as

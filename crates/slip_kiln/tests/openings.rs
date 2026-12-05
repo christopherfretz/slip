@@ -351,6 +351,22 @@ fn plain_split_across_files() {
     assert_eq!(got, ["legacy: not_plain:split written=plain", "ok: plain written=plain"]);
 }
 
+/// The `namespace` keyword and `{` in one inclusion of `x.h`, the `}` in the
+/// next inclusion of the same file (review 298 SF-1): one file, two
+/// instances, so the braces are not one entry's (`same_entry_distance`).
+#[test]
+fn plain_braces_in_two_instances_of_one_file() {
+    let x = "#ifndef FIRST\n#define FIRST\nnamespace m16 {\nint a;\n#else\nint b;\n}\n#endif\n";
+    let got = with_unit(
+        "two-instances",
+        &[("x.h", x.as_bytes()), ("a.cpp", b"#include \"x.h\"\n#include \"x.h\"\n")],
+        "a.cpp",
+        false,
+        openings,
+    );
+    assert_eq!(got, ["m16: not_plain:split written=plain"]);
+}
+
 /// The same opening in a header read twice: each reading is plain (the
 /// placement certificate, not P-open, refuses the second reading).
 #[test]
