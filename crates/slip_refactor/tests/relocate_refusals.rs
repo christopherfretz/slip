@@ -7911,4 +7911,40 @@ fn contested_replace_pins_holder_and_found() {
     );
 }
 
+/// WP-295 D-A at global scope (review of WP-295, SF-3, probe `zz295p-da3`): the
+/// contested `legacy::f(1)` sits in the global `t()`, so there is no holder unit;
+/// `b.cpp` finds the owned `f(long)` (a mover, it replaces) and `c.cpp` the
+/// dependency's `f(int)` (it keeps). The site pins the found mover `f(long)` and
+/// nothing name-wide (the member `S::f` is not pinned: §11.9 (3) runs only when (1)
+/// has no mover). Before D-A it was `pin none`.
+#[test]
+fn contested_replace_at_global_scope_pins_the_found_mover() {
+    let files = [
+        ("dep/d.h", "#pragma once\nnamespace legacy { inline int f(int) { return 0; } }\n"),
+        (
+            "own.h",
+            "#pragma once\nnamespace legacy { inline int f(long) { return 1; } \
+             struct S { int f() { return 2; } }; }\n",
+        ),
+        ("use.h", "#pragma once\ninline int t() { return legacy::f(1); }\n"),
+        ("b.cpp", "#include \"own.h\"\n#include \"use.h\"\nint b() { return t(); }\n"),
+        (
+            "c.cpp",
+            "#include \"dep/d.h\"\n#include \"own.h\"\n#include \"use.h\"\nint c() { return t(); }\n",
+        ),
+    ];
+    let obs: &[(&str, &[&str])] = &[("b.cpp", &[]), ("c.cpp", &[])];
+    let res =
+        run_inline_case("wp295-da-global", rule(), "", &files, &[], "refused", &[], Some(obs))
+            .unwrap();
+    let contested: Vec<&String> =
+        res.rendered_refusals.iter().filter(|l| l.starts_with("refuse(contested)")).collect();
+    assert_eq!(
+        contested,
+        ["refuse(contested) use.h:2:25 pin legacy::f(long)"],
+        "{:?}",
+        res.rendered_refusals
+    );
+}
+
 use common::case_scratch;

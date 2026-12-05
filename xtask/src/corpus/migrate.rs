@@ -942,8 +942,9 @@ fn execute_run(
     // ----- Step 3: mutually exclusive per-TU classification ------------------
     let prefixes = corpus_prefixes(layout);
     let mut unit_results: Vec<UnitResult> = Vec::with_capacity(summary.units.len());
-    // Units whose final image both judges saw (WP-295, conv-plan-2 §2: a report
-    // says "wrong 0 of <judged> judged").
+    // Units whose final image both judges decided (WP-295, conv-plan-2 §2: a report
+    // says "wrong 0 of <judged> judged"): clang returned a verdict and verify accepted
+    // or rejected. A verify-indeterminate unit is not judged.
     let mut judged = 0u64;
     for u in &summary.units {
         let ev = UnitEvidence {
@@ -954,7 +955,10 @@ fn execute_run(
             clang: clang_verdicts.get(&u.observer),
             verify: verify_verdicts.get(&u.observer),
         };
-        if ev.edited && ev.clang.is_some() && ev.verify.is_some() {
+        if ev.edited
+            && ev.clang.is_some()
+            && matches!(ev.verify, Some(VerifyVerdict::Accepted | VerifyVerdict::Rejected { .. }))
+        {
             judged += 1;
         }
         let (outcome, cause) = classify_unit(&ev);

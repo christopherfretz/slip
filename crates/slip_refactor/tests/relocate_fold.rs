@@ -7858,6 +7858,10 @@ fn fold_wp295_silent_subst_failure_leaves_record_complete() {
 /// in an owned header, one with its error, still makes the use record incomplete (the
 /// fold then refuses the observer for its error). Kiln's invariant: without a diagnosed
 /// error every invalid declaration is a `subst_failed` one, so no other control exists.
+/// Its reach (review of WP-295, N-3): what makes these records incomplete is the unit's
+/// error count, the only path left; the separate "invalid owned declaration" flag was
+/// redundant under the invariant and is gone (`digest.invalid.unmarked` reports a Kiln
+/// breach of it).
 #[test]
 fn fold_wp295_real_invalid_decl_still_incomplete() {
     for (tag, bad) in [

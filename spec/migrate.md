@@ -3655,7 +3655,13 @@ proposes an edit (§11.4). A refusal names its pins as its subjects. A
 have by §11.9: the movers among the units of its holder and found
 declarations, else the movers declaring a name it looked up (WP-295, D-A).
 A `contested` site therefore pins them (§8.3): staying them takes the
-`replace` away in the next round, and the site is kept.
+`replace` away in the next round, and the site is kept. A `replace` can have
+no such mover (its spelling can change because a namespace on its route
+moves, a using-directive hop for one); it then names no subject.
+The tests check that no `contested` range or insertion site of a driven case
+(`relocate_refusals`, `relocate_blocks`, `relocate_render`) is `pin none`;
+that reaches only the cases where two observers contest a site (WP-295 review,
+SF-3).
 
 ### 11.9 Reasons and pins
 

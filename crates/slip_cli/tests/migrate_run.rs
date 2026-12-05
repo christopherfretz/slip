@@ -969,11 +969,12 @@ fn loop_pin_none_with_new_pins_continues() {
     assert_eq!(get_str(summary, "stop_reason"), Some("pin_none"));
     assert_eq!(get_u64(summary, "pins_added"), Some(1));
     // WP-295 (conv-plan-2 §2): round 1 refuses `m()` (one per-use pin) and `s()`
-    // (`pin none`); round 2, with `m` pinned, keeps both sites as its floor.
+    // (`pin none`); round 2, with `m` pinned, keeps both sites as its floor. The plain
+    // reopening refuses `inline_mismatch` (`inline_unknown` before WP-298).
     assert_eq!(
         site_fields(&rounds[0]),
         site_fields_of(
-            &[("inline_unknown", 1), ("inline_view", 2)],
+            &[("inline_mismatch", 1), ("inline_view", 2)],
             &[("inline_view", 1)],
             1,
             [1, 0, 0]
@@ -991,7 +992,7 @@ fn loop_pin_none_with_new_pins_continues() {
         (
             1,
             vec![
-                "site_refused inline_unknown a.cpp pins=1",
+                "site_refused inline_mismatch a.cpp pins=1",
                 "site_refused inline_view a.cpp pins=0",
                 "site_refused inline_view a.cpp pins=1",
             ],

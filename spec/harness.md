@@ -1951,8 +1951,10 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `stay_seeds_by_rule` of the last round and the summary's `pins_added`,
     `pin_budget` and `pins_over_budget`, and a summary missing any of them is
     a failed run. From WP-295 (conv-plan-2 §2) a completed point also carries
-    `judged` (the edited units whose final image both judges returned a
-    verdict on: a report says "wrong 0 of `judged` judged"),
+    `judged` (the edited units whose final image both judges decided: clang
+    returned a verdict and verify accepted or rejected it; a unit verify
+    leaves indeterminate is not judged. A report says "wrong 0 of `judged`
+    judged"),
     `movers_round1`, `movers_final` (the last round's `movers`) and `loss`
     (their difference), `stay_seeds_round1` and `sites_round1` (round 1's
     `stay_seeds_by_rule` and `sites_by_reason`), the floor: `floor`,
@@ -1965,7 +1967,8 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     retains the individual process maximum for existing plots. Failed runs
     record `status: "error"` and exit nonzero. The plot requires every total
     and rejects counts whose sum differs from the denominator. It omits
-    failed runs with no observer denominator.
+    failed runs with no observer denominator, and `unfinished` runs (not a
+    result: their totals are wherever the cap cut the loop).
   - `cargo xtask corpus migrate-plot <corpus>` reads the history JSONL, writes
     a hand-written self-contained SVG (no third-party plotting crates, §3.1) to
     `bench/results/<corpus>.migrate.history.svg` showing `% verified`,

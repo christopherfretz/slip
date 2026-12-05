@@ -1493,6 +1493,21 @@ fn history_parser_handles_blank_lines_and_rejects_corrupt_jsonl() {
     assert!(parse_history_jsonl("{not valid json").is_err());
 }
 
+/// WP-295 review SF-2: a run stopped by `max_rounds` (`status: "unfinished"`) is not
+/// a result, so the plot skips it; the `ok` and `error` points around it stay.
+#[test]
+fn history_plot_skips_unfinished_runs() {
+    let point = |status: &str, verified: u64, refused: u64| {
+        format!(
+            r#"{{"date":"2026-12-05T10:00:00Z","commit":"c{verified}","status":"{status}","rounds":3,"totals":{{"total":10,"wrong":0,"verified":{verified},"refused":{refused},"verify_rejected":0,"clang_rejected":0,"unchanged":0,"indeterminate":0}},"wall_ns":1,"peak_rss":1}}"#
+        )
+    };
+    let text = [point("ok", 7, 3), point("unfinished", 0, 10), point("error", 6, 4)].join("\n");
+    let pts = parse_history_jsonl(&text).unwrap();
+    let commits: Vec<&str> = pts.iter().map(|p| p.commit.as_str()).collect();
+    assert_eq!(commits, ["c7", "c6"]);
+}
+
 fn run_fixture(fx: &MigrateFixture, env: &Env) -> Result<bool, Failure> {
     let mut out = Vec::new();
     let result = migrate::run(&fx.repo, &fixture_args(fx, "1"), env, &mut out);
@@ -1963,9 +1978,11 @@ fn history_records_movers_and_budget() {
 /// WP-295 (conv-plan-2 §2): the history point carries round 1's movers, stay set by
 /// first rule and refused sites by class; the movers of the last round and the loss;
 /// the floor (the last round's `pin none` sites by class, their sum and files); the pin
-/// split per round (per-use, H-F-only, H-F roots); and `judged`, the units whose image
-/// both judges saw. A run stopped by `max_rounds` is `unfinished`, not a result, and
-/// does not fail the command. Each per-round field is required of every round.
+/// split per round (per-use, H-F-only, H-F roots); and `judged`, the edited units both
+/// judges decided. Of the fixture's four edited units, `indeterminate_tu.cpp` (verify
+/// `unverifiable`, so indeterminate) is not judged: `judged` is 3. A run stopped by
+/// `max_rounds` is `unfinished`, not a result, and does not fail the command. Each
+/// per-round field is required of every round.
 #[test]
 fn history_records_floor_sites_and_pin_split() {
     let fx = MigrateFixture::new(false);
@@ -1979,7 +1996,7 @@ fn history_records_floor_sites_and_pin_split() {
         ("status", Value::Str("ok".to_owned())),
         ("rounds", Value::Int(2)),
         ("stop_reason", Value::Str("refusal_free".to_owned())),
-        ("judged", Value::Int(4)),
+        ("judged", Value::Int(3)),
         ("movers_round1", Value::Int(40)),
         ("movers_final", Value::Int(37)),
         ("loss", Value::Int(3)),

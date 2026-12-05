@@ -79,7 +79,6 @@ pub(super) fn collect(
     // the keys of virtual members (counted as used whatever the scan says, `09` §4 S2).
     let mut watched_decls: BTreeMap<Digest, Vec<DeclId>> = BTreeMap::new();
     let mut virtual_keys: HashSet<Digest> = HashSet::new();
-    let mut any_invalid_owned_decl = false;
 
     for d in ast.decls.ids() {
         let node = ast.decls.get(d);
@@ -87,14 +86,10 @@ pub(super) fn collect(
             // WP-295 B2: a silent substitution failure (an invalid declaration made under
             // a SFINAE trap, no error printed: Kiln's `DeclArena::subst_failed`) is how
             // overload resolution discards a candidate, not a hole in the translation
-            // unit, so it leaves the use record complete. Any other invalid owned
-            // declaration still makes it incomplete.
-            if ast.decls.subst_failed(d).is_none()
-                && let Some((_, class)) = file_cache.expansion_file(sm, node.loc())
-                && class != FileClass::ReadOnly
-            {
-                any_invalid_owned_decl = true;
-            }
+            // unit, so it leaves the use record complete. Any other invalid declaration
+            // means Kiln printed an error (Kiln's invariant, `kiln/spec/ast.md` §4.1
+            // "Silent failures"), so `unit.errors() > 0` below already makes the record
+            // incomplete (review of WP-295, N-3: the flag this set was redundant).
             continue;
         }
         if is_synthetic_or_invalid(ast, d) {
@@ -284,7 +279,7 @@ pub(super) fn collect(
     let mut used_by_file: BTreeMap<Vec<u8>, PerFileUsed> = BTreeMap::new();
     let main_file = unit.main_file().and_then(|f| file_cache.path(f).map(<[u8]>::to_vec));
 
-    if (!pp_complete || unit.errors() > 0 || any_invalid_owned_decl)
+    if (!pp_complete || unit.errors() > 0)
         && let Some(mf) = &main_file
     {
         used_by_file.entry(mf.clone()).or_default().incomplete = true;
