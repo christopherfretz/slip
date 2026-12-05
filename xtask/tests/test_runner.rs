@@ -45,6 +45,7 @@ fn spec_for(name: &str, exe: PathBuf) -> BinarySpec {
         replace_env: false,
         has_runner: false,
         expected_tests: None,
+        member: 0,
     }
 }
 
@@ -107,7 +108,7 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
 
 fn synthetic_captures_for(
     parsed: &test_runner::ParsedBuild,
-) -> Vec<test_runner::CapturedInvocation> {
+) -> BTreeMap<usize, test_runner::CapturedInvocation> {
     parsed
         .tests
         .iter()
@@ -117,6 +118,7 @@ fn synthetic_captures_for(
             cwd: art.manifest_path.parent().unwrap().to_path_buf(),
             env: vec![(OsString::from("CARGO_PKG_NAME"), OsString::from(&art.target_name))],
         })
+        .enumerate()
         .collect()
 }
 
@@ -153,7 +155,7 @@ fn wp206_artifact_parser_picks_exact_test_executables() {
     let (meta, _) = fixture_workspace_meta();
     let batch = test_runner::build_deferred_specs(
         &parsed,
-        synthetic_captures_for(&parsed),
+        &synthetic_captures_for(&parsed),
         &meta,
         Path::new("/workspace/slip"),
     )
@@ -172,7 +174,7 @@ fn wp206_artifact_parser_picks_exact_test_executables() {
 
     // Records preceded by a runner prefix report `has_runner == true` and the
     // exact space-joined runner words in `runner_desc`.
-    let wrapped: Vec<test_runner::CapturedInvocation> = parsed
+    let wrapped: BTreeMap<usize, test_runner::CapturedInvocation> = parsed
         .tests
         .iter()
         .map(|art| test_runner::CapturedInvocation {
@@ -185,9 +187,10 @@ fn wp206_artifact_parser_picks_exact_test_executables() {
             cwd: art.manifest_path.parent().unwrap().to_path_buf(),
             env: Vec::new(),
         })
+        .enumerate()
         .collect();
     let batch_with_runner =
-        test_runner::build_deferred_specs(&parsed, wrapped, &meta, Path::new("/workspace/slip"))
+        test_runner::build_deferred_specs(&parsed, &wrapped, &meta, Path::new("/workspace/slip"))
             .unwrap();
     assert_eq!(batch_with_runner.runner_desc, "/usr/local/bin/capped-run.sh --tag");
     assert!(batch_with_runner.specs.iter().all(|s| s.has_runner));
@@ -1477,6 +1480,36 @@ fn wp275_a_split_part_is_counted_against_its_names() {
     assert_eq!(test_runner::libtest_counted(b"running 0 tests\n"), None);
 }
 
+/// WP-258 round 4 (note 258r2, D1): a binary that removes the gate's
+/// scratch directory, capture files included, while it prints a skip line
+/// cannot make its skip disappear. The gate reads the output back through
+/// the handles it kept, so the skip is counted (the binary passed), or the
+/// binary fails; never a pass with no skip. The skip is printed before the
+/// removal, after it, and around it.
+#[test]
+fn wp258_swept_capture_is_not_green() {
+    let f = Fixture::new("wp258-swept");
+    let sweep = "out=$(readlink /proc/$$/fd/1)\nrm -rf \"$(dirname \"$out\")\"\n";
+    let cases = [
+        ("before", format!("echo 'SKIP: swept before'\n{sweep}")),
+        ("after", format!("{sweep}echo 'SKIP: swept after'\n")),
+        ("stderr", format!("{sweep}echo 'SKIP: swept stderr' >&2\n")),
+    ];
+    for (name, body) in &cases {
+        let spec = spec_for(name, script(&f, &format!("bin/{name}"), body));
+        let mut out = Vec::new();
+        let mut opts = RunOptions::new(1);
+        opts.scratch_base = Some(f.root());
+        let summary =
+            test_runner::run_binaries_with_options(vec![spec], &Pool::none(), &opts, &mut out);
+        let text = String::from_utf8_lossy(&out);
+        let counted = summary.skips.iter().any(|s| s.line.starts_with("SKIP: swept"));
+        assert!(counted || !summary.ok, "{name}: a pass with no skip\n{text}");
+        // The neighbour: the handles hold the output, so it is the pass.
+        assert!(summary.ok && counted, "{name}: {:?}\n{text}", summary.failures);
+    }
+}
+
 /// WP-206 Tests item 4 (M5 kill): a binary killed by a signal fails the step
 /// and names the signal.
 #[test]
@@ -2567,7 +2600,7 @@ fn wp206_verdict_is_order_independent_and_times_file_works() {
     assert!(!r1.ok);
     assert_eq!(r1.binaries_run, r2.binaries_run);
     let norm = |r: &RunSummary| -> BTreeMap<String, Option<FailureReason>> {
-        r.results.iter().map(|x| (x.name.clone(), x.failure.clone())).collect()
+        r.results.iter().map(|x| (x.name.clone(), x.failure())).collect()
     };
     assert_eq!(norm(&r1), norm(&r2));
 
@@ -2839,6 +2872,7 @@ fn wp229_f1_probe_entry() {
         replace_env: false,
         has_runner: false,
         expected_tests: None,
+        member: 0,
     };
     let mut out = Vec::new();
     let mut opts = RunOptions::new(1);
@@ -3057,16 +3091,15 @@ fn wp258_sentinel_key_cannot_collide() {
     }
 }
 
-/// WP-258 (Design 258r §9): duplicate, unmatched, ambiguous, or corrupt
-/// postponed records are refused by `read_capture_dir` and
-/// `build_deferred_specs`, while missing members of `E` (run in place by Cargo)
-/// are accepted and mixed runners report `runner_desc == "mixed"`.
+/// WP-258 (Design 258r §9, 258r2 §4.3): a second request for a member of
+/// `E` is refused by the session (`decide` row 4: `F`, a violation, the
+/// first record kept), and so is a corrupt request; the specs are built
+/// from the records the session holds, one per member, and a record that
+/// does not name its member exactly once, or names a member cargo did not
+/// report, is refused; mixed runners report `runner_desc == "mixed"`.
 #[test]
 fn wp258_duplicate_record_is_refused() {
-    let f = Fixture::new("wp258-dup-record");
-    let cap_dir = f.path("caps");
-    std::fs::create_dir_all(&cap_dir).unwrap();
-
+    use xtask::ci_session::{Plan, Reply, Request, State, decide, encode_request, parse_request};
     let inv_a = test_runner::CapturedInvocation {
         executable: PathBuf::from("/t/debug/deps/a-1111"),
         args: vec![OsString::from("--exact"), OsString::from("foo")],
@@ -3076,106 +3109,80 @@ fn wp258_duplicate_record_is_refused() {
             (OsString::from("OUT_DIR"), OsString::from("/t/build/a-1/out")),
         ],
     };
-    let inv_b = test_runner::CapturedInvocation {
-        executable: PathBuf::from("/t/debug/deps/b-2222"),
-        args: Vec::new(),
-        cwd: PathBuf::from("/w/b"),
-        env: vec![
-            (OsString::from("CARGO_PKG_NAME"), OsString::from("b")),
-            (OsString::from("OUT_DIR"), OsString::from("/t/build/b-2/out")),
-        ],
+    let plan = Plan {
+        e: vec![b"/t/debug/deps/a-1111".to_vec(), b"/t/debug/deps/b-2222".to_vec()],
+        token: b"t0".to_vec(),
+        restore: Vec::new(),
     };
-    let p0 = test_runner::write_capture_record_atomic(&cap_dir, &inv_a).unwrap();
-    let p1 = test_runner::write_capture_record_atomic(&cap_dir, &inv_b).unwrap();
-    assert!(p0.file_name().unwrap().to_str().unwrap() < p1.file_name().unwrap().to_str().unwrap());
-    let read_back = test_runner::read_capture_dir(&cap_dir).unwrap();
-    assert_eq!(read_back, vec![inv_a.clone(), inv_b]);
+    let request =
+        |inv: &test_runner::CapturedInvocation| parse_request(&encode_request(b"t0", inv).unwrap());
+    let mut state = State::default();
+    assert_eq!(decide(&plan, &mut state, request(&inv_a)), Some(Reply::Pass));
+    // The same member again, bare or behind a runner: refused.
+    let wrapped = test_runner::CapturedInvocation {
+        executable: PathBuf::from("/usr/bin/env"),
+        args: vec![OsString::from("/t/debug/deps/a-1111")],
+        cwd: PathBuf::from("/w"),
+        env: Vec::new(),
+    };
+    for again in [&inv_a, &wrapped] {
+        assert_eq!(decide(&plan, &mut state, request(again)), Some(Reply::Fail));
+    }
+    assert_eq!(state.violations.len(), 2, "{:?}", state.violations);
+    assert_eq!(state.records.len(), 1);
+    assert_eq!(state.records[&0], inv_a);
 
-    // Corrupt / truncated / trailing-byte records fail closed.
+    // Corrupt / truncated / trailing-byte records fail closed, in the
+    // record and in the request around it.
     let valid_bytes = test_runner::encode_capture_record(&inv_a).unwrap();
     assert!(test_runner::parse_capture_record(b"BADMAGIC").is_err());
     assert!(test_runner::parse_capture_record(&valid_bytes[..valid_bytes.len() - 1]).is_err());
     let mut with_trailing = valid_bytes;
     with_trailing.push(0x42);
     assert!(test_runner::parse_capture_record(&with_trailing).is_err());
-
-    // Unexpected file in capture dir fails closed.
-    let stray = cap_dir.join("stray.txt");
-    std::fs::write(&stray, "oops").unwrap();
-    assert!(test_runner::read_capture_dir(&cap_dir).is_err());
-    std::fs::remove_file(&stray).unwrap();
+    let req = encode_request(b"t0", &inv_a).unwrap();
+    assert!(parse_request(&req[..req.len() - 1]).is_err());
+    assert_eq!(
+        parse_request(&req).unwrap(),
+        Request { token: b"t0".to_vec(), invocation: inv_a.clone() }
+    );
 
     let fixture = include_str!("fixtures/cargo_test_no_run.jsonl");
     let parsed = test_runner::parse_cargo_messages(fixture).unwrap();
     let (meta, _) = fixture_workspace_meta();
+    let root = Path::new("/workspace/slip");
 
-    // Missing member of E is allowed (Cargo ran it in place under a triple runner).
+    // One spec per record, keyed by its member.
     let mut subset = synthetic_captures_for(&parsed);
-    subset.pop();
-    let sub_batch =
-        test_runner::build_deferred_specs(&parsed, subset, &meta, Path::new("/workspace/slip"))
-            .unwrap();
-    assert_eq!(sub_batch.specs.len(), 3);
+    subset.remove(&1);
+    let sub_batch = test_runner::build_deferred_specs(&parsed, &subset, &meta, root).unwrap();
+    assert_eq!(sub_batch.specs.iter().map(|s| s.member).collect::<Vec<_>>(), [0, 2, 3]);
 
-    // Duplicate record naming the same member of E (bare or runner-wrapped) is refused.
-    let mut dup_caps = synthetic_captures_for(&parsed);
-    let extra_dup = dup_caps[0].clone();
-    dup_caps.push(extra_dup);
-    let err =
-        test_runner::build_deferred_specs(&parsed, dup_caps, &meta, Path::new("/workspace/slip"))
-            .unwrap_err();
-    assert!(err.contains("duplicate postponed record"), "{err}");
-
-    // Duplicate where second record wraps the same E member with a runner is also refused.
-    let mut dup_wrapped = synthetic_captures_for(&parsed);
-    let target_exe = dup_wrapped[1].executable.clone();
-    dup_wrapped.push(test_runner::CapturedInvocation {
-        executable: PathBuf::from("/usr/bin/env"),
-        args: vec![target_exe.into_os_string()],
-        cwd: PathBuf::from("/workspace/slip"),
-        env: Vec::new(),
-    });
-    let err = test_runner::build_deferred_specs(
-        &parsed,
-        dup_wrapped,
-        &meta,
-        Path::new("/workspace/slip"),
-    )
-    .unwrap_err();
-    assert!(err.contains("duplicate postponed record"), "{err}");
-
-    // Unmatched record (no arg in E) is refused.
-    let unmatched = vec![test_runner::CapturedInvocation {
-        executable: PathBuf::from("/tmp/not-in-e"),
-        args: Vec::new(),
-        cwd: PathBuf::from("/workspace/slip"),
-        env: Vec::new(),
-    }];
-    let err =
-        test_runner::build_deferred_specs(&parsed, unmatched, &meta, Path::new("/workspace/slip"))
-            .unwrap_err();
-    assert!(err.contains("does not match any test executable"), "{err}");
-
-    // Ambiguous record (two args in E) is refused.
-    let ambiguous = vec![test_runner::CapturedInvocation {
-        executable: parsed.tests[0].executable.clone(),
-        args: vec![parsed.tests[1].executable.as_os_str().to_os_string()],
-        cwd: PathBuf::from("/workspace/slip"),
-        env: Vec::new(),
-    }];
-    let err =
-        test_runner::build_deferred_specs(&parsed, ambiguous, &meta, Path::new("/workspace/slip"))
-            .unwrap_err();
-    assert!(err.contains("matched 2 test executables"), "{err}");
+    // A record whose argv names its member twice, or not at all, or a
+    // member cargo did not report: refused.
+    let mut twice = synthetic_captures_for(&parsed);
+    let exe = parsed.tests[0].executable.as_os_str().to_os_string();
+    twice.get_mut(&0).unwrap().args.push(exe);
+    let err = test_runner::build_deferred_specs(&parsed, &twice, &meta, root).unwrap_err();
+    assert!(err.contains("names it 2 times"), "{err}");
+    let mut moved = synthetic_captures_for(&parsed);
+    let first = moved.remove(&0).unwrap();
+    moved.insert(1, first);
+    let err = test_runner::build_deferred_specs(&parsed, &moved, &meta, root).unwrap_err();
+    assert!(err.contains("names it 0 times"), "{err}");
+    let mut beyond = synthetic_captures_for(&parsed);
+    let last = beyond[&3].clone();
+    beyond.insert(4, last);
+    let err = test_runner::build_deferred_specs(&parsed, &beyond, &meta, root).unwrap_err();
+    assert!(err.contains("which cargo did not name"), "{err}");
 
     // Mixed runners across records report `runner_desc == "mixed"`.
     let mut mixed = synthetic_captures_for(&parsed);
-    let orig_exe = mixed[0].executable.clone();
-    mixed[0].executable = PathBuf::from("/bin/runner-a");
-    mixed[0].args.insert(0, orig_exe.into_os_string());
-    let mixed_batch =
-        test_runner::build_deferred_specs(&parsed, mixed, &meta, Path::new("/workspace/slip"))
-            .unwrap();
+    let rec = mixed.get_mut(&0).unwrap();
+    let orig_exe = rec.executable.clone();
+    rec.executable = PathBuf::from("/bin/runner-a");
+    rec.args.insert(0, orig_exe.into_os_string());
+    let mixed_batch = test_runner::build_deferred_specs(&parsed, &mixed, &meta, root).unwrap();
     assert_eq!(mixed_batch.runner_desc, "mixed");
 }
 

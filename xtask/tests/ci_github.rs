@@ -279,6 +279,7 @@ fn spec(key: &str) -> BinarySpec {
         replace_env: false,
         has_runner: false,
         expected_tests: None,
+        member: 0,
     }
 }
 
@@ -1408,4 +1409,167 @@ fn gate_slice_leaves_nothing_outside_its_fixture() {
     assert_eq!(code, 0, "{record}");
     assert!(record.contains(r#""lint": 1.0"#), "{record}");
     assert!(!parent.path("target-slice").exists());
+}
+
+/// One accounting file (`docs/design/notes/258r2-test-step-accounting.md`
+/// §6) as `xtask ci --accounting` writes it.
+#[derive(Clone)]
+struct Acc {
+    step: &'static str,
+    k: usize,
+    n: usize,
+    mode: &'static str,
+    ok: bool,
+    items: Vec<&'static str>,
+    ran: Vec<(&'static str, bool)>,
+    not_in_gate: Vec<&'static str>,
+    once: Vec<&'static str>,
+}
+
+impl Acc {
+    fn json(&self) -> String {
+        let strs = |v: &[&str]| v.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(", ");
+        let ran: Vec<String> =
+            self.ran.iter().map(|(i, ok)| format!("{{\"item\": \"{i}\", \"ok\": {ok}}}")).collect();
+        format!(
+            "{{\"schema\": 1, \"step\": \"{}\", \"shard\": {{\"k\": {}, \"n\": {}}}, \
+             \"mode\": \"{}\", \"b_ok\": true, \"ok\": {}, \"items\": [{}], \"ran\": [{}], \
+             \"not_in_gate\": [{}], \"once\": [{}]}}\n",
+            self.step,
+            self.k,
+            self.n,
+            self.mode,
+            self.ok,
+            strs(&self.items),
+            ran.join(", "),
+            strs(&self.not_in_gate),
+            strs(&self.once)
+        )
+    }
+}
+
+/// A complete, passing set: `test` unsliced, `kiln` in three slices with
+/// a split binary's tests spread over two of them and clippy in slice 1.
+fn complete_accounting() -> Vec<Acc> {
+    let kiln_items = vec!["k::test::a", "k::test::b", "k::test::s::t1", "k::test::s::t2"];
+    let kiln = |k: usize, ran: Vec<(&'static str, bool)>, once: Vec<&'static str>| Acc {
+        step: "kiln",
+        k,
+        n: 3,
+        mode: "deferred",
+        ok: true,
+        items: kiln_items.clone(),
+        ran,
+        not_in_gate: vec!["k::test::render"],
+        once,
+    };
+    vec![
+        Acc {
+            step: "test",
+            k: 1,
+            n: 1,
+            mode: "deferred",
+            ok: true,
+            items: vec!["x::test::one", "x::test::two"],
+            ran: vec![("x::test::one", true), ("x::test::two", true)],
+            not_in_gate: Vec::new(),
+            once: Vec::new(),
+        },
+        kiln(1, vec![("k::test::a", true), ("k::test::s::t1", true)], vec!["clippy"]),
+        kiln(2, vec![("k::test::b", true), ("k::test::s::t2", true)], Vec::new()),
+        kiln(3, Vec::new(), Vec::new()),
+    ]
+}
+
+/// Writes `files` as the downloaded artifacts (`gate-<step>-<k>/accounting/`)
+/// and runs `check-accounting.py --step test --step kiln` on them.
+fn check_accounting(tag: &str, files: &[Acc]) -> (bool, String) {
+    let f = Fixture::empty(&format!("ci-github-acc-{tag}"));
+    let dir = f.path("records");
+    for (i, a) in files.iter().enumerate() {
+        let sub = dir.join(format!("gate-{}-{i}/accounting", a.step));
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join(format!("{}.{}-of-{}.json", a.step, a.k, a.n)), a.json()).unwrap();
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let out = workflow_script(Command::new("python3"), f.root(), path)
+        .arg("-I")
+        .arg(repo().join(".github/scripts/check-accounting.py"))
+        .args(["--step", "test", "--step", "kiln"])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    let text =
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    (out.status.success(), text)
+}
+
+/// Note 258r2 §6: a complete set of accounting files passes the script.
+#[test]
+fn accounting_check_a_complete_set_passes() {
+    let (pass, text) = check_accounting("complete", &complete_accounting());
+    assert!(pass, "{text}");
+    assert!(text.contains("every item ran in exactly one slice"), "{text}");
+}
+
+/// Note 258r2 §6, D4: each way slices can lose, double or disagree about an
+/// item, or a slice can claim what it did not do, fails the script.
+#[test]
+fn accounting_check_fails_each_broken_set() {
+    type Break = fn(&mut Vec<Acc>);
+    let cases: &[(&str, Break, &str)] = &[
+        ("missing-slice", |v| drop(v.remove(2)), "are not 1..3"),
+        ("two-files-one-k", |v| v[2].k = 1, "are not 1..3"),
+        ("differing-n", |v| v[3].n = 4, "disagree on n"),
+        ("differing-items", |v| v[2].items.push("k::test::c"), "items differ"),
+        (
+            "item-in-no-ran",
+            |v| {
+                v[2].ran.pop();
+            },
+            "`k::test::s::t2` ran in 0 slices",
+        ),
+        ("item-in-two", |v| v[3].ran.push(("k::test::a", true)), "`k::test::a` ran in 2 slices"),
+        ("ran-not-ok", |v| v[1].ran[0].1 = false, "`k::test::a` did not pass"),
+        ("ran-outside-items", |v| v[3].ran.push(("k::test::z", true)), "ran but is not an item"),
+        ("plain-file", |v| v[0].mode = "plain", "not deferred"),
+        ("step-with-no-file", |v| drop(v.remove(0)), "test: no accounting file"),
+        ("once-in-two", |v| v[2].once.push("clippy"), "`clippy` ran once in 2 slices"),
+        ("file-not-ok", |v| v[3].ok = false, "the slice did not pass"),
+        ("not-in-gate-differs", |v| v[3].not_in_gate.clear(), "not_in_gate differs"),
+        ("item-twice", |v| v[0].items.push("x::test::one"), "an item listed twice"),
+    ];
+    for (tag, brk, want) in cases {
+        let mut files = complete_accounting();
+        brk(&mut files);
+        let (pass, text) = check_accounting(tag, &files);
+        assert!(!pass, "{tag} passed:\n{text}");
+        assert!(text.contains(want), "{tag}: wanted `{want}`:\n{text}");
+    }
+    // No directory at all, and an empty one: never a pass.
+    let (pass, text) = check_accounting("empty", &[]);
+    assert!(!pass && text.contains("no accounting file"), "{text}");
+}
+
+/// `check` keeps the accounting step after the records, and the gate's
+/// slices write the files it reads (`gate-slice.sh` passes `--accounting`
+/// into the uploaded `.build/ci-out`).
+#[test]
+fn check_runs_the_accounting_step() {
+    let (_, jobs) = workflow();
+    let check = job(&jobs, "check");
+    let records = check
+        .find("run: python3 -I .github/scripts/check-records.py .build/records\n")
+        .expect("check runs check-records.py");
+    let acc = check
+        .find(
+            "run: python3 -I .github/scripts/check-accounting.py --step test --step kiln \
+             .build/records\n",
+        )
+        .expect("check runs check-accounting.py on both test steps");
+    assert!(records < acc, "{check}");
+    let script = std::fs::read_to_string(repo().join(".github/scripts/gate-slice.sh")).unwrap();
+    assert!(script.contains("cargo xtask ci --accounting \"$out/accounting\" \"$@\""), "{script}");
+    assert!(script.contains("out=.build/ci-out"), "{script}");
 }

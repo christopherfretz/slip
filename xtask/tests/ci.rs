@@ -426,7 +426,6 @@ fn s2_binary_runs_cargo_steps() {
          clippy --all-targets -- -D warnings\n\
          test --no-run --message-format=json-render-diagnostics\n\
          metadata --no-deps --format-version 1\n\
-         test --no-run --config <SENTINEL>\n\
          test --no-fail-fast --config <SENTINEL> -- --show-output\n"
     );
 }
@@ -442,9 +441,12 @@ fn wp206_doc_tests_are_run_and_failure_fails_step() {
         normalise_cargo_log(&log),
         "test --no-run --message-format=json-render-diagnostics\n\
          metadata --no-deps --format-version 1\n\
-         test --no-run --config <SENTINEL>\n\
-         test --no-fail-fast --config <SENTINEL> -- --show-output\n"
+         test --no-fail-fast --config <SENTINEL> -- --show-output\n\
+         test --no-fail-fast -- --show-output\n"
     );
+    // B failed before cargo ran a binary: no record, so the attempt is
+    // void and the plain run (which fails too) is the verdict.
+    assert!(out.contains("(cargo ran 1 of 1 test binaries itself)"), "{out}");
     assert!(out.contains("test: FAILED"), "{out}");
     assert!(out.contains("ci: FAILED (test)"), "{out}");
 }
@@ -545,12 +547,10 @@ fn s2_full_gate_order() {
              clippy --all-targets -- -D warnings\n\
              test --no-run --message-format=json-render-diagnostics\n\
              metadata --no-deps --format-version 1\n\
-             test --no-run --config <SENTINEL>\n\
              test --no-fail-fast --config <SENTINEL> -- --show-output\n\
              clippy {k} --all-targets -- -D warnings\n\
              test --no-run --message-format=json-render-diagnostics {k}\n\
              metadata --no-deps --format-version 1\n\
-             test --no-run {k} --config <SENTINEL>\n\
              test --no-fail-fast {k} --config <SENTINEL> -- --show-output\n\
              check --workspace --release --all-targets\n"
         )
@@ -955,6 +955,7 @@ fn wp220_not_in_gate_drops_relocate_render_only() {
         replace_env: false,
         has_runner: false,
         expected_tests: None,
+        member: 0,
     };
     let mut meta = test_runner::WorkspaceMeta::default();
     for pkg in ["slip_refactor", "slip_cli", "other"] {
@@ -1681,6 +1682,7 @@ fn wp240_transform_and_clang_lint_skips_feed_summary_and_require_no_skips() {
         keep_going: false,
         require_no_skips: Vec::new(),
         shard: None,
+        accounting: None,
     };
     let mut out = Vec::new();
     let ok = ci::run(&opts, env.f.root(), fake_cargo.as_os_str(), &fake_xtask, &step_env, &mut out);
@@ -1699,6 +1701,7 @@ fn wp240_transform_and_clang_lint_skips_feed_summary_and_require_no_skips() {
         keep_going: false,
         require_no_skips: vec!["case-insensitive".to_owned()],
         shard: None,
+        accounting: None,
     };
     let mut out2 = Vec::new();
     let ok2 =
@@ -1844,6 +1847,7 @@ fn wp240_show_output_and_transform_env_contract() {
             keep_going: false,
             require_no_skips: Vec::new(),
             shard: None,
+            accounting: None,
         };
         let mut out_xf = Vec::new();
         let ok = ci::run(
@@ -1942,6 +1946,7 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
         keep_going: false,
         require_no_skips: Vec::new(),
         shard: None,
+        accounting: None,
     };
     let mut out_strip = Vec::new();
     let ok = ci::run(
@@ -2042,6 +2047,7 @@ fn wp246_slip_clang_never_reaches_transform_and_clang_lint() {
             keep_going: false,
             require_no_skips: Vec::new(),
             shard: None,
+            accounting: None,
         };
         let mut out = Vec::new();
         let ok =
@@ -2206,6 +2212,7 @@ fn wp246_tool_overrides_never_reach_any_cargo_command_or_test_binary() {
             keep_going: false,
             require_no_skips: Vec::new(),
             shard: None,
+            accounting: None,
         };
         let mut xout = Vec::new();
         assert!(ci::run(
@@ -2728,6 +2735,7 @@ fn wp246_transform_steps_do_not_run_through_cargo() {
         keep_going: false,
         require_no_skips: Vec::new(),
         shard: None,
+        accounting: None,
     };
     let mut out = Vec::new();
     let ok = ci::run(&opts, env.f.root(), fake_cargo.as_os_str(), &fake_xtask, &step_env, &mut out);
@@ -4695,16 +4703,19 @@ fn wp256_nc_path_cargo_children_see_is_not_recorded() {
     assert!(!host.contains(&*evil.to_string_lossy()), "the host: line names <evil>: {host}");
 }
 
-// WP-275 (spec/harness.md §2.1): `--shard K/N` end to end with the fake
-// cargo. Across the N slices of the `test` step every binary runs exactly
-// once, the split binary's tests are each named by `--exact` in exactly
-// one slice, the doc tests run in slice 1 only, and so does the `kiln`
-// step's clippy; a slice that holds no binary passes.
+// WP-275 (spec/harness.md §2.1), on records (note 258r2 §6, D4):
+// `--shard K/N` end to end with the fake cargo and a target runner set.
+// Every slice runs B whole (so the doc tests run in every slice), and
+// across the N slices each binary's record is replayed in exactly one
+// slice, through the user's runner, and each test of the split binary is
+// named by `--exact`, after the record's argv, in exactly one slice; the
+// `kiln` step's clippy runs once; a slice that holds no binary passes; and
+// the slices' accounting files pass `check-accounting.py`.
 #[test]
 fn wp275_shards_run_each_binary_once() {
     let logged = |name: &str| format!("echo \"$*\" >> \"$(dirname \"$0\")/../markers/{name}.log\"");
     let split_body = format!(
-        "[ \"$1\" = --list ] && {{ printf 'm::one: test\\nm::two: test\\nm::three: test\\n\\n3 tests, 0 benchmarks\\n'; exit 0; }}\n{}\n{SUMMARY_OF_NAMES}",
+        "case \" $* \" in *\" --list \"*) printf 'm::one: test\\nm::two: test\\nm::three: test\\n\\n3 tests, 0 benchmarks\\n'; exit 0 ;; esac\n{}\n{SUMMARY_OF_NAMES}",
         logged("big")
     );
     let targets: Vec<(String, String)> = ["alpha", "beta", "gamma", "delta"]
@@ -4716,22 +4727,37 @@ fn wp275_shards_run_each_binary_once() {
     let env = FakeEnv::new("wp275-shards", &refs);
     env.f.write(
         "bench/ci-shards.toml",
-        "default = 10\n[fixed]\ntest = 5\n[split]\n\"fake_default::test::big\" = true\n\
+        "default = 10\n[split]\n\"fake_default::test::big\" = true\n\
          [binaries]\n\"fake_default::test::big\" = 30\n",
     );
-    let n = 3;
-    let mut outs = String::new();
-    for k in 1..=n {
+    let runner_log = env.markers.join("runner.log");
+    let runner = write_script(
+        &env.f,
+        "bin/user-runner",
+        &format!("echo \"$*\" >> '{}'\nexec \"$@\"\n", runner_log.display()),
+    );
+    let runner_var = test_runner::runner_env_var(&host_target_triple());
+    let accounting = env.f.path("accounting");
+    let slice = |step: &str, k: usize, n: usize| {
         let out = env
-            .xtask_cmd(&["--step", "test", "--shard", &format!("{k}/{n}")], "")
+            .xtask_cmd(&["--step", step, "--shard", &format!("{k}/{n}")], "")
+            .arg("--accounting")
+            .arg(accounting.join(format!("gate-{step}-{k}")))
+            .env(&runner_var, &runner)
             // The workspace root, so the fixture cost table is the one read.
             .env("CARGO_MANIFEST_DIR", env.f.path("xtask"))
             .output()
             .unwrap();
         let stdout = String::from_utf8(out.stdout).unwrap();
         assert_eq!(out.status.code(), Some(0), "{stdout}");
-        assert!(stdout.contains(&format!("test: shard {k}/{n}: ")), "{stdout}");
-        outs.push_str(&stdout);
+        assert!(stdout.contains(&format!("{step}: shard {k}/{n}: ")), "{stdout}");
+        assert!(!stdout.contains("running through cargo"), "{stdout}");
+        stdout
+    };
+    let n = 3;
+    let mut outs = String::new();
+    for k in 1..=n {
+        outs.push_str(&slice("test", k, n));
     }
     assert!(outs.contains("fake_default::test::big runs "), "{outs}");
     let read = |name: &str| {
@@ -4743,33 +4769,61 @@ fn wp275_shards_run_each_binary_once() {
     let mut exact: Vec<String> = Vec::new();
     for line in read("big").lines() {
         let words: Vec<&str> = line.split_whitespace().collect();
-        assert!(words.contains(&"--exact"), "{line}: in\n{}\n{outs}", read("big"));
-        exact.extend(words[1..].iter().filter(|w| !w.starts_with("--")).map(|w| (*w).to_owned()));
+        assert_eq!(words.first(), Some(&"--show-output"), "{line}: the record's argv first");
+        assert_eq!(words.get(1), Some(&"--exact"), "{line}: then the names");
+        exact.extend(words.iter().filter(|w| !w.starts_with("--")).map(|w| (*w).to_owned()));
     }
     exact.sort();
     assert_eq!(exact, vec!["m::one", "m::three", "m::two"]);
+    // Every replayed run and every list went through the user's runner.
+    let runs = std::fs::read_to_string(&runner_log).unwrap();
+    assert_eq!(
+        runs.lines().filter(|l| !l.contains(" --list")).count(),
+        4 + read("big").lines().count(),
+        "{runs}"
+    );
+    assert!(runs.lines().all(|l| l.contains("/bins/")), "{runs}");
+    // B ran whole in every slice: the doc tests ran in each.
     let cargo_log = std::fs::read_to_string(&env.log).unwrap();
-    assert_eq!(cargo_log.lines().filter(|l| l.starts_with("test --doc")).count(), 1, "{cargo_log}");
+    assert_eq!(
+        cargo_log.lines().filter(|l| l.starts_with("test --no-fail-fast")).count(),
+        n,
+        "{cargo_log}"
+    );
 
     // The kiln step: one binary, so slices 2 and 3 hold none and pass; the
     // clippy runs once, in slice 1.
     std::fs::write(&env.log, "").unwrap();
     for k in 1..=n {
-        let out = env
-            .xtask_cmd(&["--step", "kiln", "--shard", &format!("{k}/{n}")], "")
-            // The workspace root, so the fixture cost table is the one read.
-            .env("CARGO_MANIFEST_DIR", env.f.path("xtask"))
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8(out.stdout).unwrap();
-        assert_eq!(out.status.code(), Some(0), "{stdout}");
+        let stdout = slice("kiln", k, n);
         if k > 1 {
             assert!(stdout.contains("kiln: note: this slice holds no binary"), "{stdout}");
         }
     }
     let cargo_log = std::fs::read_to_string(&env.log).unwrap();
     assert_eq!(cargo_log.lines().filter(|l| l.starts_with("clippy")).count(), 1, "{cargo_log}");
-    assert_eq!(cargo_log.lines().filter(|l| l.starts_with("test --doc")).count(), 1, "{cargo_log}");
+    assert_eq!(
+        cargo_log.lines().filter(|l| l.starts_with("test --no-fail-fast")).count(),
+        n,
+        "{cargo_log}"
+    );
+    assert!(env.markers.join("kiln_check").exists(), "kiln_check ran in no slice");
+
+    // And `check` accepts what the slices wrote.
+    let out = Command::new("python3")
+        .arg("-I")
+        .arg(repo_root().join(".github/scripts/check-accounting.py"))
+        .args(["--step", "test", "--step", "kiln"])
+        .arg(&accounting)
+        .output()
+        .unwrap();
+    let said =
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{said}");
+    assert!(
+        said.contains("test: 3 accounting file(s)") && said.contains("kiln: 3 accounting file(s)"),
+        "{said}"
+    );
 }
 
 /// A fake split binary's libtest summary: one test passed per name it was
@@ -4785,12 +4839,12 @@ const SUMMARY_OF_NAMES: &str = "n=0; for a in \"$@\"; do case \"$a\" in --*) ;; 
 /// `wp275_a_split_part_is_counted_against_its_names`.
 #[test]
 fn wp275_a_split_part_runs_every_name_it_was_given() {
-    let body = "[ \"$1\" = --list ] && { printf 'm::one: test\\nm::two: test\\nm::three: test\\nm::four: test\\n\\n4 tests, 0 benchmarks\\n'; exit 0; }\n\
+    let body = "case \" $* \" in *\" --list \"*) printf 'm::one: test\\nm::two: test\\nm::three: test\\nm::four: test\\n\\n4 tests, 0 benchmarks\\n'; exit 0 ;; esac\n\
          echo 'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s'\n";
     let env = FakeEnv::new("wp275-count", &[("big", body)]);
     env.f.write(
         "bench/ci-shards.toml",
-        "default = 10\n[fixed]\ntest = 5\n[split]\n\"fake_default::test::big\" = true\n",
+        "default = 10\n[split]\n\"fake_default::test::big\" = true\n",
     );
     let out = env
         .xtask_cmd(&["--step", "test", "--shard", "1/2"], "")
@@ -4836,7 +4890,7 @@ fn wp275_the_gate_owns_its_build_settings_and_applies_the_cap() {
         &format!(
             "echo \"$1 DEV_DEBUG=${{CARGO_PROFILE_DEV_DEBUG-unset}} INCREMENTAL=${{CARGO_INCREMENTAL-unset}}\" >> '{seen}'\n\
              if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
-             if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then cat '{test}'; exit 0; fi\n\
+             if [ \"$1\" = test ]; then cat '{test}'; exit 0; fi\n\
              exit 0\n",
             seen = seen.display(),
             meta = env.meta.display(),
@@ -5194,5 +5248,112 @@ fn wp275_gate_pins_the_profile_against_cargo_overrides() {
         );
         let text = String::from_utf8_lossy(&out);
         assert!(ok && text.contains("ci: ok"), "{source}: {text}");
+    }
+}
+
+/// What a listener the test owns does with one connection.
+#[derive(Clone, Copy)]
+enum Gate<'a> {
+    /// No socket at the path.
+    Absent,
+    /// Accepts and closes at once.
+    Closes,
+    /// Reads the whole request, then writes these bytes and closes.
+    Says(&'a [u8]),
+}
+
+/// Runs the real `xtask ci-run-test <program> <args>` against `gate`, with
+/// `plan` as `SLIP_CI_TEST_PLAN` (`None`: unset) and `FOO=changed`; returns
+/// its exit code, its stdout and the request the gate read.
+fn run_wrapper(
+    f: &Fixture,
+    tag: &str,
+    gate: Gate<'_>,
+    plan: Option<&str>,
+    program: &Path,
+) -> (Option<i32>, String, Option<Vec<u8>>) {
+    use std::io::{Read as _, Write as _};
+    use std::os::unix::net::UnixListener;
+    let dir = f.path(&format!("gate-{tag}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let socket = dir.join("s");
+    let listener = match gate {
+        Gate::Absent => None,
+        _ => Some(UnixListener::bind(&socket).unwrap()),
+    };
+    let token = "0123456789abcdef";
+    let plan_value = plan.map_or_else(String::new, |p| {
+        p.replace("{socket}", socket.to_str().unwrap()).replace("{token}", token)
+    });
+    std::thread::scope(|s| {
+        let server = s.spawn(|| {
+            let (mut conn, _) = listener.as_ref()?.accept().ok()?;
+            let Gate::Says(reply) = gate else { return None };
+            let mut req = Vec::new();
+            conn.read_to_end(&mut req).ok()?;
+            let _ = conn.write_all(reply);
+            Some(req)
+        });
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_xtask"));
+        cmd.arg(ci::CI_RUN_TEST).arg(program).arg("an arg").env("FOO", "changed");
+        cmd.env_remove(ci::CI_TEST_PLAN_ENV);
+        if plan.is_some() {
+            cmd.env(ci::CI_TEST_PLAN_ENV, &plan_value);
+        }
+        let out = cmd.stdin(std::process::Stdio::null()).output().unwrap();
+        // A wrapper that never connected leaves the server in `accept`:
+        // wake it (a spare connection otherwise waits in the backlog).
+        if listener.is_some() {
+            let _ = std::os::unix::net::UnixStream::connect(&socket);
+        }
+        let req = server.join().unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), req)
+    })
+}
+
+/// WP-258 round 4 (note 258r2 §4.2, D1): the wrapper exits 0 only on the
+/// gate's `P`. No socket, a socket that closes at once, an empty reply,
+/// garbage, `PP`, a truncated `R` and no `SLIP_CI_TEST_PLAN` are exit 2;
+/// `F` is 3; `R` runs the program in place with the variables set back
+/// and `SLIP_CI_TEST_PLAN` gone. The program never runs unless the reply
+/// is `R`.
+#[test]
+fn wp258_wrapper_exits_zero_only_on_p() {
+    use xtask::ci_session::Reply;
+    let f = Fixture::new("wp258-wrapper");
+    let program = f.path("bin/program");
+    common::write_executable(
+        &program,
+        "#!/bin/sh\nprintf 'ran FOO=%s PLAN=%s ARG=%s\\n' \"$FOO\" \"${SLIP_CI_TEST_PLAN-gone}\" \"$1\"\n",
+    )
+    .unwrap();
+    let restore =
+        Reply::Restore(vec![(OsString::from("FOO"), OsString::from("back"))]).encode().unwrap();
+    let truncated = &restore[..restore.len() - 1];
+    let plan = Some("{socket}:{token}");
+    let cases: Vec<(&str, Gate<'_>, Option<&str>, Option<i32>, &str)> = vec![
+        ("no-socket", Gate::Absent, plan, Some(2), ""),
+        ("closes", Gate::Closes, plan, Some(2), ""),
+        ("empty", Gate::Says(b""), plan, Some(2), ""),
+        ("garbage", Gate::Says(b"garbage"), plan, Some(2), ""),
+        ("pp", Gate::Says(b"PP"), plan, Some(2), ""),
+        ("p-newline", Gate::Says(b"P\n"), plan, Some(2), ""),
+        ("truncated-r", Gate::Says(truncated), plan, Some(2), ""),
+        ("no-plan", Gate::Says(b"P"), None, Some(2), ""),
+        ("no-token", Gate::Says(b"P"), Some("{socket}:"), Some(2), ""),
+        ("f", Gate::Says(b"F"), plan, Some(3), ""),
+        ("p", Gate::Says(b"P"), plan, Some(0), ""),
+        ("r", Gate::Says(&restore), plan, Some(0), "ran FOO=back PLAN=gone ARG=an arg\n"),
+    ];
+    for (tag, gate, plan, code, stdout) in cases {
+        let (got, out, req) = run_wrapper(&f, tag, gate, plan, &program);
+        assert_eq!((got, out.as_str()), (code, stdout), "{tag}");
+        if let (Gate::Says(_), Some("{socket}:{token}"), Some(req)) = (gate, plan, req) {
+            // What the gate read is cargo's invocation, behind the token.
+            let r = xtask::ci_session::parse_request(&req).unwrap();
+            assert_eq!(r.token, b"0123456789abcdef", "{tag}");
+            assert_eq!(r.invocation.executable, program, "{tag}");
+            assert_eq!(r.invocation.args, vec![OsString::from("an arg")], "{tag}");
+        }
     }
 }

@@ -112,8 +112,13 @@ impl ScratchRegistry {
                 "runner interrupted before capture creation",
             ));
         }
-        let out_file = File::create(out_path)?;
-        let err_file = match File::create(err_path) {
+        // Read and write: the gate reads the output back through these
+        // handles (`execute_one`), not by name.
+        let create = |p: &Path| {
+            std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(p)
+        };
+        let out_file = create(out_path)?;
+        let err_file = match create(err_path) {
             Ok(f) => f,
             Err(err) => {
                 let _ = std::fs::remove_file(out_path);
@@ -121,6 +126,27 @@ impl ScratchRegistry {
             }
         };
         Ok((out_file, err_file))
+    }
+
+    /// Creates `dir` (not its parents) with mode 0700 on Unix, registered
+    /// like a scratch directory. An existing `dir` is an error.
+    fn create_private_dir(&self, dir: PathBuf) -> std::io::Result<PathBuf> {
+        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if st.closed || signals::interrupted().is_some() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "runner interrupted before scratch creation",
+            ));
+        }
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt as _;
+            builder.mode(0o700);
+        }
+        builder.create(&dir)?;
+        st.dirs.push(dir.clone());
+        Ok(dir)
     }
 
     fn remove_dir(&self, dir: &Path) {
@@ -141,6 +167,33 @@ impl ScratchRegistry {
 
 /// Active run scratch directories coordinated with the signal cleanup callback.
 static SCRATCH_REGISTRY: ScratchRegistry = ScratchRegistry::new();
+
+/// A private directory (mode 0700 on Unix) registered with the signal
+/// cleanup as the scratch directories are (`SIGINT`/`SIGTERM`/`SIGHUP`/
+/// `SIGQUIT` remove it); removed when dropped. The test step's session
+/// directory (`ci_session`).
+#[derive(Debug)]
+pub struct RegisteredDir {
+    dir: PathBuf,
+}
+
+impl RegisteredDir {
+    /// Creates `dir`; its parent must exist and `dir` must not.
+    pub fn create_private(dir: PathBuf) -> std::io::Result<Self> {
+        install_signal_handlers();
+        Ok(Self { dir: SCRATCH_REGISTRY.create_private_dir(dir)? })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.dir
+    }
+}
+
+impl Drop for RegisteredDir {
+    fn drop(&mut self) {
+        SCRATCH_REGISTRY.remove_dir(&self.dir);
+    }
+}
 
 /// Uniquely identifies a Cargo test target for `cargo metadata` cross-checking.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -237,9 +290,14 @@ pub struct BinarySpec {
     /// that many tests (passed + failed + ignored + measured), or it fails
     /// ([`FailureReason::TestCount`]).
     pub expected_tests: Option<usize>,
+    /// The member of `E` (its index in A0's test executables) the spec
+    /// was built from; its [`BinaryResult`] carries it, and the step's
+    /// ledger matches results by it (`ci::ledger`). 0 for a spec not built
+    /// by the test step.
+    pub member: usize,
 }
 
-/// Result of pairing postponed `ci-run-test` records with `A0`'s artifacts.
+/// The specs built from the session's records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeferredBatch {
     pub specs: Vec<BinarySpec>,
@@ -260,6 +318,9 @@ pub enum FailureReason {
         signal: i32,
     },
     Spawn(String),
+    /// Its output could not be read back from the capture file the gate
+    /// kept open.
+    Capture(String),
     /// The gate's resident-memory cap killed it (spec/harness.md §2.1): the
     /// binary and its descendants held `rss_kb` KiB, over `cap_kb`.
     RssCap {
@@ -288,6 +349,7 @@ impl fmt::Display for FailureReason {
                 None => write!(f, "killed by signal {signal} (runner exit {code})"),
             },
             FailureReason::Spawn(err) => write!(f, "failed to run: {err}"),
+            FailureReason::Capture(err) => write!(f, "its output could not be read: {err}"),
             FailureReason::TestCount { expected, ran: Some(ran) } => {
                 write!(f, "ran {ran} test(s), but was given {expected} name(s) (--exact)")
             }
@@ -323,11 +385,42 @@ pub struct BinaryResult {
     pub display_path: String,
     pub target_key: Option<TargetKey>,
     pub duration: Duration,
-    pub failure: Option<FailureReason>,
+    /// [`BinarySpec::member`].
+    pub member: usize,
+    /// The exit status the gate observed, or why there is none (it could
+    /// not be started, waited for, or given its capture files).
+    pub status: Result<std::process::ExitStatus, String>,
+    /// The gate's own refusal, whatever the status: the memory cap, a
+    /// split part's test count, an output that could not be read back.
+    pub refused: Option<FailureReason>,
+    /// [`BinarySpec::has_runner`], for [`BinaryResult::failure`]'s display.
+    pub has_runner: bool,
+}
+
+impl BinaryResult {
+    /// Whether it passed: it exited with status 0
+    /// ([`std::process::ExitStatus::success`]) and the gate refused nothing
+    /// (`docs/design/notes/258r2-test-step-accounting.md` §7). The only
+    /// reader a verdict has.
+    pub fn passed(&self) -> bool {
+        self.refused.is_none() && self.status.as_ref().is_ok_and(std::process::ExitStatus::success)
+    }
+
+    /// Why it failed, for display; `None` when it [passed](Self::passed).
+    pub fn failure(&self) -> Option<FailureReason> {
+        if self.passed() {
+            return None;
+        }
+        Some(match (&self.refused, &self.status) {
+            (Some(reason), _) => reason.clone(),
+            (None, Ok(status)) => status_failure(*status, self.has_runner),
+            (None, Err(e)) => FailureReason::Spawn(e.clone()),
+        })
+    }
 }
 
 /// Aggregate outcome of running a batch of test binaries.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct RunSummary {
     pub ok: bool,
     pub binaries_run: usize,
@@ -575,7 +668,8 @@ pub fn os_to_bytes(s: &OsStr) -> Vec<u8> {
     }
 }
 
-fn bytes_to_os(bytes: Vec<u8>) -> OsString {
+/// An [`OsString`] of raw platform bytes (verbatim on Unix).
+pub fn bytes_to_os(bytes: Vec<u8>) -> OsString {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStringExt as _;
@@ -598,128 +692,6 @@ pub fn is_safe_runner_path(path: &Path) -> bool {
     !s.is_empty()
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'_' | b'-' | b'+'))
-}
-
-/// Writes the deferred test plan directory (`executables`, `restore`, and
-/// `records/`) for `xtask ci-run-test` (Design 258r §4).
-pub fn write_test_plan(
-    plan_dir: &Path,
-    executables: &[PathBuf],
-    restore: &[(OsString, OsString)],
-) -> Result<(), String> {
-    let records_dir = plan_dir.join("records");
-    std::fs::create_dir_all(&records_dir)
-        .map_err(|e| format!("cannot create plan records dir {}: {e}", records_dir.display()))?;
-
-    let mut exe_buf = Vec::new();
-    for exe in executables {
-        let bytes = os_to_bytes(exe.as_os_str());
-        if bytes.is_empty() || bytes.contains(&0) {
-            return Err(format!("invalid test executable path `{}`", exe.display()));
-        }
-        exe_buf.extend_from_slice(&bytes);
-        exe_buf.push(0);
-    }
-    let exe_path = plan_dir.join("executables");
-    std::fs::write(&exe_path, &exe_buf)
-        .map_err(|e| format!("cannot write {}: {e}", exe_path.display()))?;
-
-    let mut restore_buf = Vec::new();
-    for (k, v) in restore {
-        let kb = os_to_bytes(k);
-        let vb = os_to_bytes(v);
-        if kb.is_empty() || kb.contains(&0) || vb.contains(&0) {
-            return Err(format!("invalid restore variable `{}`", k.to_string_lossy()));
-        }
-        restore_buf.extend_from_slice(&kb);
-        restore_buf.push(0);
-        restore_buf.extend_from_slice(&vb);
-        restore_buf.push(0);
-    }
-    let restore_path = plan_dir.join("restore");
-    std::fs::write(&restore_path, &restore_buf)
-        .map_err(|e| format!("cannot write {}: {e}", restore_path.display()))?;
-    Ok(())
-}
-
-/// Parsed deferred test plan read by `xtask ci-run-test` from `$SLIP_CI_TEST_PLAN`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TestPlan {
-    pub executables: Vec<Vec<u8>>,
-    pub restore: Vec<(OsString, OsString)>,
-    pub records_dir: PathBuf,
-}
-
-/// Reads the deferred test plan directory written by [`write_test_plan`].
-pub fn read_test_plan(plan_dir: &Path) -> Result<TestPlan, String> {
-    let exe_path = plan_dir.join("executables");
-    let exe_raw =
-        std::fs::read(&exe_path).map_err(|e| format!("cannot read {}: {e}", exe_path.display()))?;
-    let mut executables = Vec::new();
-    if !exe_raw.is_empty() {
-        if !exe_raw.ends_with(&[0]) {
-            return Err(format!("malformed {} (missing trailing NUL)", exe_path.display()));
-        }
-        for entry in exe_raw[..exe_raw.len() - 1].split(|&b| b == 0) {
-            if entry.is_empty() {
-                return Err(format!("malformed {} (empty entry)", exe_path.display()));
-            }
-            executables.push(entry.to_vec());
-        }
-    }
-
-    let restore_path = plan_dir.join("restore");
-    let restore_raw = std::fs::read(&restore_path)
-        .map_err(|e| format!("cannot read {}: {e}", restore_path.display()))?;
-    let mut restore = Vec::new();
-    if !restore_raw.is_empty() {
-        if !restore_raw.ends_with(&[0]) {
-            return Err(format!("malformed {} (missing trailing NUL)", restore_path.display()));
-        }
-        let mut fields = restore_raw[..restore_raw.len() - 1].split(|&b| b == 0);
-        while let Some(name) = fields.next() {
-            if name.is_empty() {
-                return Err(format!("malformed {} (empty variable name)", restore_path.display()));
-            }
-            let Some(val) = fields.next() else {
-                return Err(format!("malformed {} (odd field count)", restore_path.display()));
-            };
-            restore.push((bytes_to_os(name.to_vec()), bytes_to_os(val.to_vec())));
-        }
-    }
-
-    let records_dir = plan_dir.join("records");
-    if !records_dir.is_dir() {
-        return Err(format!("missing plan records directory {}", records_dir.display()));
-    }
-    Ok(TestPlan { executables, restore, records_dir })
-}
-
-/// Atomically writes `plan_dir/fallback` requesting plain-mode re-execution
-/// with `reason`.
-pub fn write_plan_fallback(plan_dir: &Path, reason: &str) -> Result<(), String> {
-    let tmp = plan_dir.join(format!(".fallback.{}.tmp", std::process::id()));
-    let dst = plan_dir.join("fallback");
-    std::fs::write(&tmp, reason.as_bytes())
-        .map_err(|e| format!("cannot write fallback {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &dst).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("cannot publish fallback {}: {e}", dst.display())
-    })
-}
-
-/// Reads `plan_dir/fallback` if present, returning its trimmed reason.
-pub fn read_plan_fallback(plan_dir: &Path) -> Option<String> {
-    let path = plan_dir.join("fallback");
-    if !path.exists() {
-        return None;
-    }
-    let reason = std::fs::read_to_string(&path)
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "fallback requested".to_owned());
-    Some(reason)
 }
 
 fn push_len_bytes(buf: &mut Vec<u8>, bytes: &[u8]) -> Result<(), String> {
@@ -751,67 +723,6 @@ pub fn encode_capture_record(inv: &CapturedInvocation) -> Result<Vec<u8>, String
         push_len_bytes(&mut buf, &os_to_bytes(v))?;
     }
     Ok(buf)
-}
-
-/// Atomically writes one [`CapturedInvocation`] into a uniquely named
-/// `cap-NNNNNN-<pid>.rec` file inside `dir` via temporary file + atomic publish.
-pub fn write_capture_record_atomic(
-    dir: &Path,
-    inv: &CapturedInvocation,
-) -> Result<PathBuf, String> {
-    let bytes = encode_capture_record(inv)?;
-    let pid = std::process::id();
-    let mut tmp_path = None;
-    for seq in 0u64..100_000 {
-        let cand = dir.join(format!(".tmp-{pid}-{seq:06}"));
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&cand) {
-            Ok(mut file) => {
-                if let Err(e) = file.write_all(&bytes).and_then(|()| file.flush()) {
-                    let _ = std::fs::remove_file(&cand);
-                    return Err(format!("cannot write capture {}: {e}", cand.display()));
-                }
-                tmp_path = Some(cand);
-                break;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(format!("cannot create capture {}: {e}", cand.display())),
-        }
-    }
-    let Some(tmp) = tmp_path else {
-        return Err(format!("capture directory {} exceeded temporary record slots", dir.display()));
-    };
-
-    for idx in 0u64..100_000 {
-        let final_path = dir.join(format!("cap-{idx:06}-{pid}.rec"));
-        match std::fs::hard_link(&tmp, &final_path) {
-            Ok(()) => {
-                let _ = std::fs::remove_file(&tmp);
-                return Ok(final_path);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
-                if final_path.exists() {
-                    continue;
-                }
-                std::fs::rename(&tmp, &final_path).map_err(|re| {
-                    let _ = std::fs::remove_file(&tmp);
-                    format!("cannot publish capture {}: {re}", final_path.display())
-                })?;
-                return Ok(final_path);
-            }
-            Err(e) => {
-                let _ = std::fs::remove_file(&tmp);
-                return Err(format!("cannot publish capture {}: {e}", final_path.display()));
-            }
-        }
-    }
-    let _ = std::fs::remove_file(&tmp);
-    Err(format!("capture directory {} exceeded maximum record slots", dir.display()))
-}
-
-/// Writes one [`CapturedInvocation`] atomically into `dir`.
-pub fn write_capture_record(dir: &Path, inv: &CapturedInvocation) -> Result<PathBuf, String> {
-    write_capture_record_atomic(dir, inv)
 }
 
 fn take_u32(slice: &mut &[u8], what: &str) -> Result<usize, String> {
@@ -874,55 +785,6 @@ pub fn parse_capture_record(bytes: &[u8]) -> Result<CapturedInvocation, String> 
     Ok(CapturedInvocation { executable, args, cwd, env })
 }
 
-/// Reads and parses all `cap-*.rec` files in `dir` in sorted filename order.
-/// Fails closed on unreadable entries, unexpected files, or malformed records.
-pub fn read_capture_dir(dir: &Path) -> Result<Vec<CapturedInvocation>, String> {
-    let entries = std::fs::read_dir(dir)
-        .map_err(|e| format!("cannot read capture directory {}: {e}", dir.display()))?;
-    let mut paths = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("capture directory entry error: {e}"))?;
-        let path = entry.path();
-        let name = entry.file_name();
-        let Some(ns) = name.to_str() else {
-            return Err(format!("unexpected non-UTF-8 file in capture dir: {}", path.display()));
-        };
-        if !ns.starts_with("cap-")
-            || !Path::new(ns).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("rec"))
-        {
-            return Err(format!("unexpected file in capture dir: {}", path.display()));
-        }
-        paths.push(path);
-    }
-    paths.sort();
-    let mut out = Vec::with_capacity(paths.len());
-    for path in paths {
-        let bytes = std::fs::read(&path)
-            .map_err(|e| format!("cannot read capture record {}: {e}", path.display()))?;
-        let inv = parse_capture_record(&bytes)
-            .map_err(|e| format!("capture record {}: {e}", path.display()))?;
-        out.push(inv);
-    }
-    Ok(out)
-}
-
-/// Signal-safe temporary directory guard for `xtask ci-run-test` plan/records
-/// (registered in [`SCRATCH_REGISTRY`] so `SIGINT`/`SIGTERM` removes it).
-#[derive(Debug)]
-pub struct CaptureDirGuard {
-    inner: ScratchDirGuard,
-}
-
-impl CaptureDirGuard {
-    pub fn create(base: Option<&Path>, base_env: &[(OsString, OsString)]) -> std::io::Result<Self> {
-        Ok(Self { inner: ScratchDirGuard::create(base, base_env)? })
-    }
-
-    pub fn path(&self) -> &Path {
-        self.inner.path()
-    }
-}
-
 /// The key of a test binary across builds and slices:
 /// `<package>::<kind>::<target>` ([`TIMES_FILE`], `bench/ci-shards.toml`).
 pub fn timing_key(art: &TestArtifact, meta: &WorkspaceMeta) -> String {
@@ -945,98 +807,67 @@ pub fn timing_key(art: &TestArtifact, meta: &WorkspaceMeta) -> String {
     format!("{pkg_name}::{kind_tag}::{}", art.target_name)
 }
 
-/// Pairs postponed `ci-run-test` records (`captures`) against `A0`'s
-/// `compiler-artifact` test executables (`parsed.tests`) by exact byte equality
-/// (`docs/design/notes/258r-test-step-from-cargo.md` §4).
-///
-/// Fails closed if any record does not match exactly one member of `E` across
-/// its `argv`, or if two records name the same member of `E`. Members of `E`
-/// with no record are NOT an error: Cargo ran them in place (for example under
-/// a config-file `[target.<triple>]` runner) and `B_ok` holds their status.
+/// The specs of the session's records
+/// (`docs/design/notes/258r2-test-step-accounting.md` §4.1): one per
+/// record, keyed by its member of `E` (the index in `parsed.tests`), in
+/// `E`'s order, each the record's argv, cwd and environment and nothing
+/// else. The record's argv holds the member's path exactly once (the gate
+/// stored it only then); the words in front of it are the runner.
 pub fn build_deferred_specs(
     parsed: &ParsedBuild,
-    captures: Vec<CapturedInvocation>,
+    records: &BTreeMap<usize, CapturedInvocation>,
     meta: &WorkspaceMeta,
     root: &Path,
 ) -> Result<DeferredBatch, String> {
-    let mut by_exe: BTreeMap<Vec<u8>, &TestArtifact> = BTreeMap::new();
-    for art in &parsed.tests {
-        let key = os_to_bytes(art.executable.as_os_str());
-        by_exe.entry(key).or_insert(art);
-    }
-
-    let mut seen_exes: BTreeSet<Vec<u8>> = BTreeSet::new();
-    let mut specs = Vec::with_capacity(captures.len());
+    let mut specs = Vec::with_capacity(records.len());
     let mut common_runner: Option<String> = None;
-
-    for inv in captures {
-        let mut matched: Vec<(usize, Vec<u8>, &TestArtifact)> = Vec::new();
-        let exe_bytes = os_to_bytes(inv.executable.as_os_str());
-        if let Some(&art) = by_exe.get(&exe_bytes) {
-            matched.push((0, exe_bytes, art));
-        }
-        for (i, arg) in inv.args.iter().enumerate() {
-            let ab = os_to_bytes(arg);
-            if let Some(&art) = by_exe.get(&ab) {
-                matched.push((i + 1, ab, art));
-            }
-        }
-        if matched.is_empty() {
+    for (&member, inv) in records {
+        let art = parsed.tests.get(member).ok_or_else(|| {
+            format!("a record for test binary {member}, which cargo did not name")
+        })?;
+        let path = os_to_bytes(art.executable.as_os_str());
+        let argv: Vec<&OsStr> = std::iter::once(inv.executable.as_os_str())
+            .chain(inv.args.iter().map(OsString::as_os_str))
+            .collect();
+        let at: Vec<usize> = argv
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| os_to_bytes(a) == path)
+            .map(|(i, _)| i)
+            .collect();
+        let [at] = at[..] else {
             return Err(format!(
-                "postponed record `{}` does not match any test executable reported by cargo",
-                inv.executable.display()
+                "the record of `{}` names it {} times",
+                art.executable.display(),
+                at.len()
             ));
-        }
-        if matched.len() > 1 {
-            return Err(format!(
-                "postponed record `{}` matched {} test executables (expected exactly 1)",
-                inv.executable.display(),
-                matched.len()
-            ));
-        }
-        let (match_idx, matched_bytes, art) = matched.pop().expect("matched has length 1");
-        if !seen_exes.insert(matched_bytes) {
-            return Err(format!(
-                "duplicate postponed record for test executable `{}`",
-                art.executable.display()
-            ));
-        }
-
-        let this_runner = if match_idx == 0 {
+        };
+        let this_runner = if at == 0 {
             "none".to_owned()
         } else {
-            let mut words = Vec::with_capacity(match_idx);
-            words.push(inv.executable.to_string_lossy().into_owned());
-            for arg in &inv.args[..(match_idx - 1)] {
-                words.push(arg.to_string_lossy().into_owned());
-            }
-            words.join(" ")
+            argv[..at].iter().map(|w| w.to_string_lossy()).collect::<Vec<_>>().join(" ")
         };
         match &mut common_runner {
             None => common_runner = Some(this_runner),
             Some(prev) if *prev != this_runner => "mixed".clone_into(prev),
             Some(_) => {}
         }
-
-        let timing_key = timing_key(art, meta);
         let rel = art.src_path.strip_prefix(root).unwrap_or(&art.src_path);
-        let display_path = format!("{} ({})", rel.display(), art.executable.display());
-
         specs.push(BinarySpec {
             name: art.target_name.clone(),
-            timing_key,
-            display_path,
+            timing_key: timing_key(art, meta),
+            display_path: format!("{} ({})", rel.display(), art.executable.display()),
             target_key: Some(art.target_key()),
-            executable: inv.executable,
-            args: inv.args,
-            cwd: Some(inv.cwd),
-            env: inv.env,
+            executable: inv.executable.clone(),
+            args: inv.args.clone(),
+            cwd: Some(inv.cwd.clone()),
+            env: inv.env.clone(),
             replace_env: true,
-            has_runner: match_idx > 0,
+            has_runner: at > 0,
             expected_tests: None,
+            member,
         });
     }
-
     Ok(DeferredBatch { specs, runner_desc: common_runner.unwrap_or_else(|| "none".to_owned()) })
 }
 
@@ -1443,7 +1274,8 @@ struct WorkerGuard {
     job_id: usize,
     token: Option<Token>,
     tx: mpsc::Sender<Event>,
-    fallback: Option<(String, String, String, Option<TargetKey>, Instant)>,
+    /// The result sent if the worker panics, and when it started.
+    fallback: Option<(BinaryResult, Instant)>,
 }
 
 impl WorkerGuard {
@@ -1464,15 +1296,8 @@ impl WorkerGuard {
 impl Drop for WorkerGuard {
     fn drop(&mut self) {
         drop(self.token.take());
-        if let Some((name, timing_key, display_path, target_key, started)) = self.fallback.take() {
-            let result = BinaryResult {
-                name,
-                timing_key,
-                display_path,
-                target_key,
-                duration: started.elapsed(),
-                failure: Some(FailureReason::Spawn("worker thread panicked".to_owned())),
-            };
+        if let Some((mut result, started)) = self.fallback.take() {
+            result.duration = started.elapsed();
             let _ = self.tx.send(Event::Done(Box::new(Completed {
                 job_id: self.job_id,
                 result,
@@ -1581,7 +1406,7 @@ pub fn run_binaries_with_options(
         .map(|r| (r.name.clone(), r.duration));
 
     RunSummary {
-        ok: failures.is_empty(),
+        ok: results.iter().all(BinaryResult::passed),
         binaries_run: results.len(),
         longest,
         results,
@@ -1709,23 +1534,33 @@ fn run_worker(
         token: Some(tok),
         tx: tx_done,
         fallback: Some((
-            spec.name.clone(),
-            spec.timing_key.clone(),
-            spec.display_path.clone(),
-            spec.target_key.clone(),
+            BinaryResult {
+                name: spec.name.clone(),
+                timing_key: spec.timing_key.clone(),
+                display_path: spec.display_path.clone(),
+                target_key: spec.target_key.clone(),
+                duration: Duration::ZERO,
+                member: spec.member,
+                status: Err("worker thread panicked".to_owned()),
+                refused: None,
+                has_runner: spec.has_runner,
+            },
             started,
         )),
     };
-    let (stdout, stderr, failure) =
-        execute_one(&spec, (base_env, rss_cap_kb), scratch_path, job_id);
+    let ran = execute_one(&spec, (base_env, rss_cap_kb), scratch_path, job_id);
     let result = BinaryResult {
         name: spec.name,
         timing_key: spec.timing_key,
         display_path: spec.display_path,
         target_key: spec.target_key,
         duration: started.elapsed(),
-        failure,
+        member: spec.member,
+        status: ran.status,
+        refused: ran.refused,
+        has_runner: spec.has_runner,
     };
+    let (stdout, stderr) = (ran.stdout, ran.stderr);
     guard.finish(result, stdout, stderr);
 }
 
@@ -1737,7 +1572,7 @@ fn record_completed(
     skips: &mut Vec<SkipEvent>,
     out: &mut dyn Write,
 ) {
-    let passed = done.result.failure.is_none();
+    let passed = done.result.passed();
     let (stdout, stderr, bin_skips, surfaced_skips) = extract_and_filter_output(
         &done.result.name,
         &done.stdout,
@@ -1747,8 +1582,8 @@ fn record_completed(
     );
     write_buffered_output(out, &done.result, &stdout, &stderr, &surfaced_skips);
     skips.extend(bin_skips);
-    if let Some(reason) = &done.result.failure {
-        failures.push((done.result.name.clone(), done.result.display_path.clone(), reason.clone()));
+    if let Some(reason) = done.result.failure() {
+        failures.push((done.result.name.clone(), done.result.display_path.clone(), reason));
     }
     results.push(done.result);
 }
@@ -1777,22 +1612,51 @@ fn write_heartbeat(
     let _ = out.flush();
 }
 
+/// What one run of a binary left: its output, its status (or why there
+/// is none) and the gate's own refusal.
+struct Ran {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    status: Result<std::process::ExitStatus, String>,
+    refused: Option<FailureReason>,
+}
+
+impl Ran {
+    fn not_run(why: String) -> Self {
+        Self { stdout: Vec::new(), stderr: Vec::new(), status: Err(why), refused: None }
+    }
+}
+
+/// Reads a capture file back from the start through the handle the gate
+/// kept: a capture file removed meanwhile is still read.
+fn read_back(file: &mut File) -> std::io::Result<Vec<u8>> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    file.seek(SeekFrom::Start(0))?;
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
 fn execute_one(
     spec: &BinarySpec,
     (base_env, rss_cap_kb): WorkerContext<'_>,
     scratch_dir: &Path,
     job_id: usize,
-) -> (Vec<u8>, Vec<u8>, Option<FailureReason>) {
+) -> Ran {
     let out_path = scratch_dir.join(format!("job-{job_id}.stdout"));
     let err_path = scratch_dir.join(format!("job-{job_id}.stderr"));
-    let (out_file, err_file) = match SCRATCH_REGISTRY.create_capture_files(&out_path, &err_path) {
-        Ok(files) => files,
+    let (mut out_file, mut err_file) =
+        match SCRATCH_REGISTRY.create_capture_files(&out_path, &err_path) {
+            Ok(files) => files,
+            Err(err) => return Ran::not_run(format!("create output capture: {err}")),
+        };
+    let child_io = out_file.try_clone().and_then(|o| Ok((o, err_file.try_clone()?)));
+    let (child_out, child_err) = match child_io {
+        Ok(handles) => handles,
         Err(err) => {
-            return (
-                Vec::new(),
-                Vec::new(),
-                Some(FailureReason::Spawn(format!("create output capture: {err}"))),
-            );
+            let _ = std::fs::remove_file(&out_path);
+            let _ = std::fs::remove_file(&err_path);
+            return Ran::not_run(format!("create output capture: {err}"));
         }
     };
 
@@ -1809,7 +1673,7 @@ fn execute_one(
     }
 
     let io =
-        Io { stdin: Stdio::null(), stdout: Stdio::from(out_file), stderr: Stdio::from(err_file) };
+        Io { stdin: Stdio::null(), stdout: Stdio::from(child_out), stderr: Stdio::from(child_err) };
     let cap_kb = rss_cap_kb.filter(|&c| c > 0 && !rss_cap_exempt(&spec.executable));
     let limits = Limits { rss_cap: cap_kb.map(|c| c.saturating_mul(1024)), ..Limits::default() };
     let mut child = match Child::spawn(&cmd, io, &limits) {
@@ -1817,7 +1681,7 @@ fn execute_one(
         Err(err) => {
             let _ = std::fs::remove_file(&out_path);
             let _ = std::fs::remove_file(&err_path);
-            return (Vec::new(), Vec::new(), Some(FailureReason::Spawn(err.to_string())));
+            return Ran::not_run(err.to_string());
         }
     };
 
@@ -1835,28 +1699,30 @@ fn execute_one(
             Err(err) => (Err(err), None),
         },
     };
-    let stdout = std::fs::read(&out_path).unwrap_or_default();
-    let stderr = std::fs::read(&err_path).unwrap_or_default();
+    let read = read_back(&mut out_file).and_then(|o| Ok((o, read_back(&mut err_file)?)));
     let _ = std::fs::remove_file(&out_path);
     let _ = std::fs::remove_file(&err_path);
-
-    match status {
-        Ok(_) if over.is_some() => (stdout, stderr, over),
-        Ok(status) => {
-            let failure = if !status.success() {
-                Some(status_failure(status, spec.has_runner))
-            } else if let Some(expected) = spec.expected_tests
-                && let ran = libtest_counted(&stdout)
-                && ran != Some(expected)
-            {
-                Some(FailureReason::TestCount { expected, ran })
-            } else {
-                None
+    let (stdout, stderr) = match read {
+        Ok(both) => both,
+        Err(err) => {
+            return Ran {
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+                status: status.map_err(|e| format!("wait failed: {e}")),
+                refused: Some(FailureReason::Capture(err.to_string())),
             };
-            (stdout, stderr, failure)
         }
-        Err(err) => (stdout, stderr, Some(FailureReason::Spawn(format!("wait failed: {err}")))),
-    }
+    };
+    let status = status.map_err(|e| format!("wait failed: {e}"));
+    let refused = over.or_else(|| {
+        let expected = spec.expected_tests?;
+        if !status.as_ref().is_ok_and(std::process::ExitStatus::success) {
+            return None;
+        }
+        let ran = libtest_counted(&stdout);
+        (ran != Some(expected)).then_some(FailureReason::TestCount { expected, ran })
+    });
+    Ran { stdout, stderr, status, refused }
 }
 
 /// The tests libtest's `test result:` lines in `stdout` count (passed +
@@ -2233,7 +2099,7 @@ fn write_buffered_output(
     for skip_line in surfaced_skips {
         let _ = writeln!(out, "  {skip_line}");
     }
-    if let Some(reason) = &result.failure {
+    if let Some(reason) = result.failure() {
         let _ = writeln!(out, "error: test `{}` {}", result.name, reason);
     }
     let _ = out.flush();

@@ -182,3 +182,9 @@ jobs:
         with: { pattern: gate-*, path: .build/records }
       - name: every slice of the gate ran and passed
         run: python3 -I .github/scripts/check-records.py .build/records
+      # The test steps' accounting files (gate-slice.sh passes `--accounting`;
+      # docs/design/notes/258r2-test-step-accounting.md §6): every item of the
+      # `test` and `kiln` steps ran in exactly one slice and passed, and the
+      # slices agree on the list.
+      - name: every item of the test steps ran in exactly one slice
+        run: python3 -I .github/scripts/check-accounting.py --step test --step kiln .build/records
