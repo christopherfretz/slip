@@ -52,8 +52,7 @@ pub struct Variant<'a> {
     /// The headers the check TU includes.
     pub include: &'a [&'a str],
     pub checks: &'a [Chk],
-    /// The pre-image is ill-formed (the variant checks only that Slip converges
-    /// without writing anything).
+    /// The pre-image is ill-formed and must be refused before writing edits.
     pub pre_ill_formed: bool,
 }
 
@@ -391,14 +390,14 @@ fn observe_case(
         v.files.iter().map(|&(name, body)| (name.to_owned(), body.as_bytes().to_vec())).collect();
     if v.pre_ill_formed {
         let run = run_once_with(rule, v.name, v.policy, v.files, v.views);
-        assert!(
-            run.fold_error.as_deref().is_some_and(|error| error.contains("has errors")),
-            "{}: {}",
-            v.name,
-            run.summary()
-        );
+        let refusal = run.input_refusal.as_ref().unwrap_or_else(|| panic!("{}", run.summary()));
         assert_eq!(run.actual_post, pre, "{}: an ill-formed input was edited", v.name);
-        return format!("{}\t{}\tinput-refused\t{}", v.class, v.name, image_digest(&pre));
+        return format!(
+            "{}\t{}\tinput-refused\t{refusal:?}\t{}",
+            v.class,
+            v.name,
+            image_digest(&pre)
+        );
     }
     let terminal = match expected {
         Observation::TerminalRefusal(refusal) => Some(refusal),

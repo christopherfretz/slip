@@ -220,8 +220,10 @@ pub(super) fn unjudged_row() -> String {
     .expect_err("the earlier H-M guard must refuse this keyless rebuilt unit");
     let (diagnostic, location) = error.split_once("root opening at ").unwrap();
     let (scratch, detail) = location.split_once("/gen/u.h:2:1").unwrap();
+    // test-scratch: never written: this assertion compares the initialized root to a reported path.
+    let root = crate::common::work_root();
     let scratch = std::path::Path::new(scratch)
-        .strip_prefix(crate::common::work_root())
+        .strip_prefix(root)
         .expect("the diagnostic names this run's input tree");
     assert_eq!(scratch.components().count(), 1);
     assert!(scratch.to_string_lossy().starts_with("drv-fr6-rebuilt-unjudged-"));
