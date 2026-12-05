@@ -403,20 +403,21 @@ fn k7_partial_host_wrapper_form_matrix() {
 fn k7_partial_fixed_fixture_inventory() {
     let fixtures = k7_partial_fixtures::FIXTURES;
     assert_eq!(fixtures.len(), 70, "K7 fixed fixture count");
-    let mut kinds = [0; 3];
+    let mut kinds = [0; 4];
     for &(name, _, expected) in fixtures {
         let kind = match expected {
             (VerdictKind::Verified, 0, 0) => 0,
             (VerdictKind::Mismatch, 0, 1) => 1,
             (VerdictKind::Mismatch, 1, 0) => 2,
+            (VerdictKind::Mismatch, 0, 0) => 3,
             _ => panic!("K7 fixed fixture {name} has an unlisted kind: {expected:?}"),
         };
         kinds[kind] += 1;
     }
     assert_eq!(
         kinds,
-        [55, 11, 4],
-        "K7 fixed fixtures: verified, mismatch by miss, mismatch by row"
+        [55, 8, 4, 3],
+        "K7 fixed fixtures: verified, mismatch by miss, mismatch by row, mismatch by key"
     );
 
     let dir =
