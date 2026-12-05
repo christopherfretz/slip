@@ -18,7 +18,7 @@ mod wp222_oracle;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
+use slip_digest::{Cause, Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
@@ -251,7 +251,7 @@ fn check_all_move(
     c: &Case,
     files: &[(&str, &str)],
     observers: &[&str],
-    unread: Option<&str>,
+    expected_causes: [&[(&str, Cause)]; 2],
 ) {
     let out = c.fold.as_ref().unwrap_or_else(|e| panic!("{name}: fold: {e}"));
     assert!(out.stay_set.entries.is_empty(), "{name}: stay set {:?}", out.stay_set.entries);
@@ -285,11 +285,9 @@ fn check_all_move(
         check_clang(post_t.root(), m, &format!("{name} post"));
         let a = digest(&pre_t, m, &RuleTable::empty());
         let b = digest(&post_t, m, &vr);
-        let expected: Vec<_> = unread
-            .into_iter()
-            .map(|name| (name, slip_digest::Cause::Unaccounted("substitution/kind")))
-            .collect();
-        for (side, digest) in [("pre", &a), ("post", &b)] {
+        for (side, digest, expected) in
+            [("pre", &a, expected_causes[0]), ("post", &b, expected_causes[1])]
+        {
             let causes: Vec<_> = digest
                 .causes
                 .iter()
@@ -305,18 +303,18 @@ fn check_all_move(
 }
 
 fn all_move(name: &str, files: &[(&str, &str)], observers: &[&str]) {
-    all_move_with_unread_kind(name, files, observers, None);
+    all_move_with_causes(name, files, observers, [&[], &[]]);
 }
 
-fn all_move_with_unread_kind(
+fn all_move_with_causes(
     name: &str,
     files: &[(&str, &str)],
     observers: &[&str],
-    unread: Option<&str>,
+    expected_causes: [&[(&str, Cause)]; 2],
 ) {
     let c = run(name, "legacy", "acme", files, observers, "");
     check_oracle(name, &c);
-    check_all_move(name, &c, files, observers, unread);
+    check_all_move(name, &c, files, observers, expected_causes);
 }
 
 // ---------------------------------------------------------------------------
@@ -324,8 +322,9 @@ fn all_move_with_unread_kind(
 
 #[test]
 fn wp222_oracle_p1_requires_clauses() {
-    // Kiln WP-4483 records the satisfaction keys. Slip still refuses this kind.
-    all_move_with_unread_kind(
+    // Kiln WP-4483 records the satisfaction keys. The instantiated hidden
+    // friend's operator== key has no account and still refuses.
+    all_move_with_causes(
         "o222_p1",
         &[(
             "t.cpp",
@@ -344,7 +343,18 @@ int use() { return f(legacy::a, 1) + f(legacy::b, 2.0) + f(legacy::c, 'x') + (le
 ",
         )],
         &["t.cpp"],
-        Some("<substitution kind satisfaction>"),
+        [
+            &[(
+                "bindings in the satisfaction of legacy::Q<int>::friend legacy::operator==\
+                 (const legacy::Q<int> &, const legacy::Q<int> &) requires Small<T><int>",
+                Cause::Unaccounted("substitution/unaccounted"),
+            )],
+            &[(
+                "bindings in the satisfaction of acme::Q<int>::friend acme::operator==\
+                 (const acme::Q<int> &, const acme::Q<int> &) requires Small<T><int>",
+                Cause::Unaccounted("substitution/unaccounted"),
+            )],
+        ],
     );
 }
 
@@ -479,8 +489,8 @@ int use() { return legacy::g(legacy::S{}, 1); }
 
 #[test]
 fn wp222_oracle_p7_inline_namespace_and_other_kinds() {
-    // Kiln WP-4479 records the alias keys. Slip still refuses this kind.
-    all_move_with_unread_kind(
+    // WP-313 compares the Alias keys Kiln WP-4479 records.
+    all_move(
         "o222_p7",
         &[(
             "t.cpp",
@@ -505,7 +515,6 @@ int use() { return f(legacy::a, 1) + f(legacy::b, 1) + g(legacy::a) + g(legacy::
 ",
         )],
         &["t.cpp"],
-        Some("<substitution kind alias>"),
     );
 }
 

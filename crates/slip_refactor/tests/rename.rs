@@ -4744,8 +4744,8 @@ fn wp149_role_redecl_end_to_end() {
 /// `spec/edits.md` §4.2, §9.3 (WP-149): non-subject names in stage-3 roles
 /// (designator, `offsetof`, using-directive, namespace alias, concept,
 /// elaborated class) are claimed `keep` and left untouched while the
-/// target function is renamed. Kiln WP-4483 records the unchanged concept
-/// satisfaction, so verification refuses the unread kind.
+/// target function is renamed. The concept's satisfaction also compares
+/// equal under the rename (Kiln WP-4483 and Slip WP-313).
 #[test]
 fn wp149_non_subject_stage3_roles_kept() {
     let src = b"\
@@ -4774,7 +4774,7 @@ int u() {
     );
     assert!(r.refusals.is_empty(), "{r:?}");
     assert_eq!(r.edits, ["main.cpp:18", "main.cpp:343"], "{r:?}");
-    assert_eq!(r.differences, ["main.cpp: changed <substitution kind satisfaction>"], "{r:?}");
+    assert!(r.differences.is_empty(), "{r:?}");
     // Every non-subject `f` (designator `.f`, `offsetof(S, f)`, `using
     // namespace other::f`, `namespace a = other::f`, `concept f`, `<f T>`,
     // `struct S { int f; }`, `s.f`, `namespace f`) is claimed `keep`.
