@@ -5354,5 +5354,8 @@ fn verify_rejects_inline_flip() {
         let flipped = image("acme", flipped_inline);
         let (out, report) = wp261_one(&format!("wp297-{label}"), &pre, &flipped, None);
         assert_verdict(&out, &report, "not_verified");
+        assert_eq!(states(&report), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
+        assert_eq!(u64_at(&report, "findings.total"), 1, "{out:?}");
+        assert_eq!(groups(&report), [("changed".to_owned(), "legacy::v".to_owned())], "{out:?}");
     }
 }
