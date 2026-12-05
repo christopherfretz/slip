@@ -868,7 +868,14 @@ the declared-only members of that name used (an over-pin); any other name
 (WP-295, D-B; before, it did, and every declared-only member the observer saw
 counted as used). An incomplete use record comes from the translation unit as a
 whole (incomplete preprocessing, errors, an invalid owned declaration), where no
-member can be classified.
+member can be classified. A silent substitution failure is not an invalid owned
+declaration in this sense: an invalid declaration Kiln marks
+`DeclArena::subst_failed` (made under a SFINAE trap, no error printed) is overload
+resolution discarding a candidate, and leaves the record complete (WP-295 B2; on LLVM
+`lib/Support` such candidates in `STLFunctionalExtras.h`, `raw_ostream.h`,
+`Hashing.h` and `StringRef.h` made 119 of 151 records incomplete). Kiln's invariant
+is that without a diagnosed error every invalid declaration carries the mark, so any
+other invalid owned declaration comes with an error.
 
 - **The scan found a use and Kiln does not mark it** (an unevaluated
   operand, a template never instantiated, a dependent name matched by

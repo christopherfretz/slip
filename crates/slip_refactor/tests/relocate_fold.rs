@@ -7721,6 +7721,99 @@ fn fold_wp295_db_repro_moves() {
     }
 }
 
+/// WP-295 B2 (kills the mutant "`subst_failed` ignored"): a silent substitution failure
+/// in an owned header (Kiln's `DeclArena::subst_failed`: an invalid declaration made
+/// under a SFINAE trap, no error printed) is overload resolution discarding a candidate,
+/// not a hole in the translation unit. It leaves the use record complete, so `W`'s
+/// declared-only `unused()`, which nothing uses, holds nothing and `W` moves. On LLVM
+/// `lib/Support` these made 119 of 151 use records incomplete (`function_ref`'s
+/// converting constructor, `raw_ostream`'s `operator<<`, `get_hashable_data`,
+/// `StringRef::operator=`). Each variant is one of those shapes.
+#[test]
+fn fold_wp295_silent_subst_failure_leaves_record_complete() {
+    let w = "namespace legacy {\nstruct W { void unused(); int n() const { return 0; } };\n";
+    let en = "template <bool B, class T = void> struct enable_if {};\n\
+              template <class T> struct enable_if<true, T> { typedef T type; };\n";
+    let variants: [(&str, String, &str); 4] = [
+        (
+            // A trailing return type that fails to substitute (raw_ostream's `operator<<`).
+            "return_type",
+            format!(
+                "{w}template <class T> auto pick(T t) -> decltype(t.x) {{ return t.x; }}\n\
+                 inline int pick(...) {{ return 0; }}\n}}\n"
+            ),
+            "int f() { legacy::W w; return legacy::pick(w) + w.n(); }\n",
+        ),
+        (
+            // `enable_if` in the return type (`get_hashable_data`).
+            "enable_if_return",
+            format!(
+                "{w}{en}template <class T> typename enable_if<sizeof(T) == 1, int>::type \
+                 h(T) {{ return 1; }}\ninline int h(long) {{ return 2; }}\n}}\n"
+            ),
+            "int f() { legacy::W w; return legacy::h(0) + w.n(); }\n",
+        ),
+        (
+            // A constructor template excluded by a defaulted `enable_if` parameter
+            // (`function_ref`'s converting constructor).
+            "ctor_param",
+            format!(
+                "{w}{en}struct F {{\n  F(int) {{}}\n  template <class C> F(C &&, typename \
+                 enable_if<sizeof(C) == 3>::type * = 0) {{}}\n}};\n\
+                 inline int use(F) {{ return 0; }}\n}}\n"
+            ),
+            "int f() { legacy::W w; return legacy::use(3) + w.n(); }\n",
+        ),
+        (
+            // A member assignment template excluded the same way (`StringRef::operator=`).
+            "member_assign",
+            format!(
+                "{w}{en}struct R {{\n  R &operator=(const R &) = default;\n  template <class T> \
+                 typename enable_if<sizeof(T) == 3, R &>::type operator=(T &&) {{ return *this; }}\n}};\n}}\n"
+            ),
+            "int f() { legacy::W w; legacy::R r, s; r = s; return w.n(); }\n",
+        ),
+    ];
+    // Every variant is checked (a failure names all that fail, not only the first).
+    let mut failed = Vec::new();
+    for (tag, h, body) in &variants {
+        let u = format!("#include \"h.h\"\n{body}");
+        let files = [("h.h", h.as_str()), ("u.cpp", u.as_str())];
+        let f = try_extract(&format!("wp295_b2_{tag}"), &files, "u.cpp")
+            .unwrap_or_else(|e| panic!("{tag}: {e}"));
+        let rows = used_rows(&f);
+        let stay = stay_of(&format!("wp295_b2_{tag}_fold"), &files, &[("u.cpp", &[])], "legacy::W");
+        if rows.iter().any(|(_, _, incomplete)| *incomplete) || stay.is_some() {
+            failed.push(format!("{tag}: rows {rows:?}, W {stay:?}"));
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "a silent substitution failure leaves the record complete: {failed:#?}"
+    );
+}
+
+/// WP-295 B2's control (the guard is no wider than its case): a real invalid declaration
+/// in an owned header, one with its error, still makes the use record incomplete (the
+/// fold then refuses the observer for its error). Kiln's invariant: without a diagnosed
+/// error every invalid declaration is a `subst_failed` one, so no other control exists.
+#[test]
+fn fold_wp295_real_invalid_decl_still_incomplete() {
+    for (tag, bad) in [
+        ("unknown_type", "int broken(not_a_type_anywhere);\n"),
+        ("bad_redecl", "int twice();\nlong twice();\n"),
+    ] {
+        let h = format!(
+            "namespace legacy {{\nstruct W {{ void unused(); int n() const {{ return 0; }} }};\n{bad}}}\n"
+        );
+        let u = "#include \"h.h\"\nint f() { legacy::W w; return w.n(); }\n";
+        let f =
+            try_extract(&format!("wp295_b2_control_{tag}"), &[("h.h", &h), ("u.cpp", u)], "u.cpp")
+                .unwrap_or_else(|e| panic!("{tag}: {e}"));
+        assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 0, true)], "{tag}");
+    }
+}
+
 /// D-B (b) alone (kills the mutant "`incomplete` blankets again"): `W` has a member
 /// declared and never defined that nothing uses, which S2 does not hold. A dependent
 /// access with an operator name in an uninstantiated pattern is no use: it does not

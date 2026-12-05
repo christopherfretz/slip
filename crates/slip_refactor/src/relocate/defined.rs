@@ -84,7 +84,13 @@ pub(super) fn collect(
     for d in ast.decls.ids() {
         let node = ast.decls.get(d);
         if node.has(DeclFlags::INVALID) {
-            if let Some((_, class)) = file_cache.expansion_file(sm, node.loc())
+            // WP-295 B2: a silent substitution failure (an invalid declaration made under
+            // a SFINAE trap, no error printed: Kiln's `DeclArena::subst_failed`) is how
+            // overload resolution discards a candidate, not a hole in the translation
+            // unit, so it leaves the use record complete. Any other invalid owned
+            // declaration still makes it incomplete.
+            if ast.decls.subst_failed(d).is_none()
+                && let Some((_, class)) = file_cache.expansion_file(sm, node.loc())
                 && class != FileClass::ReadOnly
             {
                 any_invalid_owned_decl = true;
