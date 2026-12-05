@@ -56,6 +56,18 @@ pub fn command(clang: &Path) -> Command {
     cmd
 }
 
+/// [`command`] without `--no-default-config`: only for a test whose subject
+/// is clang's own reading of configuration files (a premise such as "clang
+/// reads `<dir>/clang++.cfg` under `--config-user-dir=<dir>`"), never for a
+/// verdict a test relies on.
+#[allow(dead_code, reason = "only the configuration-file premises use it")]
+pub fn command_reading_config(clang: &Path) -> Command {
+    let program = std::path::absolute(clang).unwrap_or_else(|_| clang.to_path_buf());
+    let mut cmd = Command::new(program);
+    cmd.env_clear().env("TMPDIR", std::env::temp_dir()).arg("-fno-crash-diagnostics");
+    cmd
+}
+
 /// [`command`] for a compile that links: also `-fuse-ld=lld`, the linker
 /// clang finds in its own installation, since the environment has no
 /// `PATH` in which to find `ld`.
