@@ -164,27 +164,19 @@ fn wp304_split_friend_changes_instantiated_access() {
     let (pre, post) = (split.join("pre"), split.join("post"));
     let img = image(&pre, &post, &["legacy::f"]);
     let rejection = rejected(verify_cli::verify_image(&split.join("work"), &img));
-    let mut findings: Vec<_> = rejection
-        .lines
-        .iter()
-        .filter(|line| line.starts_with("finding "))
-        .map(String::as_str)
-        .collect();
-    findings.sort_unstable();
     assert_eq!(
-        findings,
-        [
-            "finding added 1 acme",
-            "finding added 1 acme::C::<friend template <class> bool acme::f()>",
-            "finding added 1 template <class> bool acme::f()",
-            "finding changed 1 legacy::C",
+        rejection.lines,
+        sig(&[
             "finding derived_changed 1 legacy::f<legacy::C>()",
             "finding derived_changed 1 legacy::f<legacy::C>()::<definition>",
-            "finding removed 1 legacy::C::<friend template <class> bool legacy::f()>",
-        ],
+            "finding indeterminate 1 template <class> bool legacy::f()",
+            "observers mismatch=1",
+            "stale 0 a.cpp moved b25b3fce3bf7ea07 acme::f",
+            "verdict not_verified",
+        ])
+        .lines,
         "{rejection:?}"
     );
-    assert!(rejection.lines.iter().any(|line| line == "observers mismatch=1"), "{rejection:?}");
 }
 
 /// The signature of [`POST_WRONG`].
