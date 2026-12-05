@@ -17,12 +17,12 @@ use slip_model::formats::content_id;
 use slip_model::hash::content_digest;
 use slip_model::keys::RuleTable;
 use slip_model::owned_lists::{ExistingRecord, OwnedList};
+use slip_model::text_escape::escape;
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Phase, Plan, RunRecord, Shard, Status};
 use slip_reduce::existing::{Amend, Enumerated, ReviewLine, Selected, Spaces};
 
 use crate::commands::{self, Failure};
-use crate::verify_cmd::escape;
 
 /// Outcome of running `enumerate` against the store's map shards.
 pub(crate) struct EnumeratedRun {

@@ -622,9 +622,8 @@ fn wp231_probe_matrix_all_cases() {
              int u = fl<n::S>();\n",
             &[1, 1],
         ),
-        // Kiln WP-3920 bug K2 (ledger row 96): generic lambda deduced
-        // constrained trailing return type drops the SpecRef row for `X` and
-        // emits 1 SpecMiss, which Slip fails closed on via `kiln/spec-row-miss`.
+        // Kiln WP-4146 preserves the generic lambda's deduced return constraint,
+        // so the dependent name `X` has a SpecRef with no SpecMiss.
         (
             "v6c_generic_lambda_deduced_ret",
             "struct Base { struct X { int m; }; };\n\
@@ -632,7 +631,7 @@ fn wp231_probe_matrix_all_cases() {
              template <class T, class U> concept C = sizeof(U) > 0;\n\
              template <class T> int fl() { auto g = [](auto x) -> C<typename T::X> auto { return x; }; return g(0); }\n\
              int u = fl<n::S>();\n",
-            &[0, 1],
+            &[1, 1],
         ),
         (
             "v6d_generic_lambda_local",
@@ -658,10 +657,9 @@ fn wp231_probe_matrix_all_cases() {
                 .map(|(id, _)| refs.specs_of(id).count())
                 .collect();
             let misses = refs.spec_misses().len();
-            let expected_misses = usize::from(name == "v6c_generic_lambda_deduced_ret");
-            if got != expected || misses != expected_misses {
+            if got != expected || misses != 0 {
                 failures.push(format!(
-                    "{name}: got={got:?} expected={expected:?} misses={misses} expected_misses={expected_misses}"
+                    "{name}: got={got:?} expected={expected:?} misses={misses} expected_misses=0"
                 ));
             }
         })
@@ -1207,13 +1205,8 @@ fn wp231_wp3920_placeholder_constraint_and_generic_lambda() {
     }
     assert!(failures.is_empty(), "WP-3920 placeholder/lambda failures:\n{}", failures.join("\n"));
 
-    // Kiln WP-3920 bug K2 (ledger row 96): generic lambda with a deduced
-    // constrained trailing return type `-> C<typename T::X> auto` drops the
-    // SpecRef row for `X` and notes a SpecMiss. With `AlwaysInt<...>::type`
-    // (Wait: `C` constrains `auto` to `int` on both sides so ONLY
-    // `fl<n::S>()::<operands>`'s `kiln/spec-row-miss` rejects the wrong image!
-    // Dropping the `spec_misses()` check in `ledger::build` would accept this
-    // wrong image as Verified — kills mutant `M-spec-misses`!).
+    // Kiln WP-4146 preserves the return constraint's dependent name. Its
+    // resolved binding distinguishes the images, which both deduce `int`.
     let k2_tmpl = "\
 struct Base { struct X { int m; }; };
 namespace n { struct S : Base { struct MEMBER { int m; }; }; }
@@ -1233,16 +1226,12 @@ int u = fl<n::S>();
         VerdictKind::Mismatch,
         "K2 wrong image must NOT verify: {k2_res:?}"
     );
+    assert!(k2_res.pre_causes.is_empty() && k2_res.post_causes.is_empty(), "K2: {k2_res:?}");
     assert!(
-        k2_res
-            .pre_causes
-            .iter()
-            .any(|(u, c)| u == "fl<n::S>()::<operands>" && *c == SPEC_MISS_CAUSE)
-            && k2_res
-                .post_causes
-                .iter()
-                .any(|(u, c)| u == "fl<n::S>()::<operands>" && *c == SPEC_MISS_CAUSE),
-        "K2 must fail closed with {SPEC_MISS_CAUSE} on fl<n::S>()::<operands>: {k2_res:?}"
+        k2_res.finding_kinds.iter().any(|(kind, unit)| {
+            *kind == FindingKind::DerivedChanged && unit == "fl<n::S>()::<operands>"
+        }),
+        "K2 must reject the changed binding in fl<n::S>()::<operands>: {k2_res:?}"
     );
 
     // Good relocation with generic-lambda parameter verifies determinately.
