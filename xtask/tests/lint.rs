@@ -977,6 +977,53 @@ fn wp283_common_alias_and_linked_modules_hold_the_process_rule_on() {
     );
 }
 
+/// Run the real lint CLI with a single Python executable, or none.
+fn lint_cli_with_python(f: &Fixture, python: Option<&str>) -> (bool, String) {
+    let bin = f.path("fakebin");
+    std::fs::create_dir_all(&bin).unwrap();
+    if let Some(body) = python {
+        common::make_script(&bin.join("python3"), body);
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .env_clear()
+        .env("PATH", &bin)
+        .env("CARGO_MANIFEST_DIR", f.path("xtask"))
+        .current_dir(f.root())
+        .arg("lint")
+        .output()
+        .unwrap();
+    let text =
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    (out.status.success(), text)
+}
+
+/// Missing or incompatible Python and an invalid parser response must
+/// each refuse the manifest check.
+#[test]
+fn wp283_manifest_parser_fails_closed() {
+    let real = xtask::corpus::find_tool("python3", std::env::var_os("PATH").as_deref()).unwrap();
+    let real = real.to_string_lossy().replace('\'', "'\"'\"'");
+    let old = format!(
+        "exec '{real}' -I -S -c 'import sys; sys.modules[\"tomllib\"] = None; code = sys.argv[4]; \
+         sys.argv = [\"-c\"] + sys.argv[5:]; exec(compile(code, \"<c>\", \"exec\"))' \"$@\"\n"
+    );
+    let control = Fixture::new("wp283-python-control");
+    let (ok, text) = lint_cli_with_python(&control, Some(&format!("exec '{real}' \"$@\"\n")));
+    assert!(ok, "working Python through the same PATH: {text}");
+    for (case, python) in [
+        ("missing Python", None),
+        ("parser exit 1", Some("exit 1\n")),
+        ("no output", Some("exit 0\n")),
+        ("invalid JSON", Some("echo nope\n")),
+        ("no tomllib", Some(old.as_str())),
+    ] {
+        let f = Fixture::new("wp283-python-error");
+        let (ok, text) = lint_cli_with_python(&f, python);
+        assert!(!ok, "{case}: lint passed\n{text}");
+        assert!(text.contains("Cargo.toml: oracle-spawn"), "{case}: {text}");
+    }
+}
+
 #[test]
 fn wp283_workspace_and_crate_manifests_cannot_lower_process_lints() {
     let f = Fixture::new("wp283-manifest-lints");

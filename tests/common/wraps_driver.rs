@@ -74,7 +74,8 @@ fn clang_tu(tag: &str, files: &[(&str, &[u8])], flags: &[&str], main: &str) -> S
     let scratch = case_scratch(tag);
     let tree = Tree::new(scratch.path(), "clang", files).unwrap();
     let root = tree.root();
-    let out = std::process::Command::new("clang++-19")
+    let out = crate::common::oracle::oracle()
+        .compile()
         .current_dir(root)
         .args(["-std=c++20", "-fsyntax-only", "-Wno-everything"])
         .arg(format!("-I{}", root.display()))

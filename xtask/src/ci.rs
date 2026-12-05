@@ -290,8 +290,8 @@ pub const GATE_ENV_PREFIXES: &[&str] = &["CARGO_", "RUSTUP_"];
 pub const GATE_BUILD_DEFAULTS: &[(&str, &str)] =
     &[("CARGO_PROFILE_DEV_DEBUG", "0"), ("CARGO_INCREMENTAL", "0")];
 
-/// An explicit empty flag value shadows Cargo's config-file flags.
-pub const GATE_FLAG_DEFAULTS: [&str; 2] = ["RUSTFLAGS", "RUSTDOCFLAGS"];
+/// An explicit empty value shadows Cargo's config-file flags or wrapper.
+pub const GATE_FLAG_DEFAULTS: [&str; 3] = ["RUSTFLAGS", "RUSTDOCFLAGS", "RUSTC_WRAPPER"];
 
 /// Whether `name` is on the gate environment's allow-list.
 pub fn is_gate_env_var(name: &OsStr) -> bool {

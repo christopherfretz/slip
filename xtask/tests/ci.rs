@@ -5411,6 +5411,39 @@ const WP283_WRAPPER_VARS: &[&str] = &[
 ];
 
 #[test]
+fn wp283_gate_env_shadows_config_file_wrappers() {
+    let f = wp281_profile_fixture("wp283-config-wrapper");
+    f.write("Cargo.toml", WP281_MANIFEST);
+    let marker = f.path("wrapper-ran");
+    let wrapper =
+        write_script(&f, "bin/rustc-wrapper", ": > \"${0%/*}/../wrapper-ran\"\nexec \"$@\"\n");
+    f.write(
+        "cargo-home/config.toml",
+        &format!("[build]\nrustc-wrapper = \"{}\"\n", json_escape(&wrapper.to_string_lossy())),
+    );
+
+    let env = ci::StepEnv::from_vars(wp281_fixture_vars(&f), None, 4);
+    assert_eq!(
+        env.gate_env.iter().find(|(k, _)| k == "RUSTC_WRAPPER").map(|(_, v)| v.clone()),
+        Some(OsString::new()),
+    );
+    let (ok, out) = wp281_run_gate(&f, "clippy", Path::new(env!("CARGO_BIN_EXE_xtask")));
+    assert!(ok && out.contains("clippy: ok ("), "{out}");
+    assert!(!marker.exists(), "the gate ran the configured wrapper: {out}");
+
+    let plain = Command::new(ci::cargo())
+        .args(["clippy", "--all-targets", "--target-dir"])
+        .arg(f.path("plain-target"))
+        .env_clear()
+        .envs(wp281_fixture_vars(&f))
+        .current_dir(f.root())
+        .output()
+        .unwrap();
+    assert!(plain.status.success(), "{plain:?}");
+    assert!(marker.exists(), "plain Cargo did not run the configured wrapper: {plain:?}");
+}
+
+#[test]
 fn wp283_preflight_refuses_caller_rustc_wrappers() {
     let host = ci::HostInfo::default();
     for &name in WP283_WRAPPER_VARS {

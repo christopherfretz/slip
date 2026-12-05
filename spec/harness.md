@@ -631,9 +631,10 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   and caps of `allow` or `warn`. Joined and split option arguments use
   their Cargo argument boundaries. Entry and `--list-binaries` also
   refuse nonempty `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` and their
-  `CARGO_BUILD_` equivalents. Empty wrapper values preserve Cargo's
-  opt-out. Wrapper settings from Cargo configuration are outside this
-  environment check.
+  `CARGO_BUILD_` equivalents. The gate supplies an empty `RUSTC_WRAPPER`
+  when absent, so Cargo opts out of a configured `build.rustc-wrapper`.
+  Cargo's `build.rustc-workspace-wrapper` remains outside this environment
+  check.
 - On `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT`, all live child process groups
   are killed and reaped, all held jobserver tokens are returned, and active
   scratch directories and the session directory are removed; stale
