@@ -210,14 +210,24 @@ fn move_alias_shared_refused_until_alias_units() {
 
 #[test]
 fn move_alias_head_nttp_refused_until_alias_units() {
-    refused_by_unread_keys(
+    const PRE_A: &str =
+        "bindings in the match of PH<type-parameter-0-0 *, P> for <n1::A *, (int *)nullptr>";
+    const WRONG_A: &str =
+        "bindings in the match of PH<type-parameter-0-0 *, P> for <n2::A *, (int *)nullptr>";
+    const CONTROL_A: &str =
+        "bindings in the match of PH<type-parameter-0-0 *, P> for <m1::A *, (int *)nullptr>";
+    const C: &str =
+        "bindings in the match of PH<type-parameter-0-0 *, P> for <n2::C *, (int *)nullptr>";
+    assert_head_type_refusal(
         "move_alias_head_nttp",
-        fixture!("move_alias_head_nttp"),
-        "c++17",
-        false,
-        (2, 0),
-        &[(SubstKind::Alias, 2)],
-        &[(FindingKind::DerivedChanged, "R::<operands>")],
+        images(fixture!("move_alias_head_nttp"), "c++17", false),
+        [&[PRE_A, C], &[WRONG_A, C], &[CONTROL_A, C]],
+        (0, 2),
+        &[],
+        [
+            &[(FindingKind::DerivedChanged, "R::<operands>")],
+            &[(FindingKind::Removed, "<static_assert>"), (FindingKind::Added, "<static_assert>")],
+        ],
     );
 }
 

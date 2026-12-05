@@ -132,7 +132,29 @@ binding_proof!(
 );
 binding_proof!(wa2b_bound_value_binding, "wa2b_bound_value_binding", [Slots, Rows], Expr, "k");
 binding_proof!(mf2_second_name_differs, "mf2_second_name_differs", [Rows], Type, "X");
-binding_proof!(head_nttp_type, "r_head_nttp_type", [Rows], Type, "X");
+
+#[test]
+fn head_nttp_type() {
+    const PRE: &str =
+        "bindings in the match of PP<type-parameter-0-0 *, P> for <n::S *, (void *)nullptr>";
+    const CONTROL: &str =
+        "bindings in the match of PP<type-parameter-0-0 *, P> for <m::S *, (void *)nullptr>";
+    let source = include_str!("../../../../docs/design/notes/267r-cxx/r_head_nttp_type.cpp");
+    let pre = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
+        assert_bound_row(ast, RefRole::Type, &["n", "S", "X"]);
+    });
+    let wrong = proof_image(source, "B", &proof_rename_rule());
+    let control = proof_image(source, "n=m", &relocate_rule());
+    assert_head_type_refusal(
+        "head_nttp_type",
+        [pre, wrong, control],
+        [&[PRE], &[PRE], &[CONTROL]],
+        (1, 0),
+        &[Rows],
+        [&[], &[]],
+    );
+}
+
 binding_proof!(r_bound_in_function_type, "r_bound_in_function_type", [Slots, Rows], Expr, "k");
 binding_proof!(r_noexcept_operand, "r_noexcept_operand", [Slots, Rows], Type, "X");
 binding_proof!(r_alignof_in_bound, "r_alignof_in_bound", [Slots, Rows], Type, "X");
