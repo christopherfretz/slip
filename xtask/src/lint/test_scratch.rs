@@ -72,7 +72,11 @@ fn provider(name: &str) -> bool {
     matches!(name, "work_root" | "work_root_or" | "folding_root")
 }
 
-fn imported_source(path: &[&str], alias: Option<&str>) -> Option<Source> {
+fn root_source(name: &str) -> bool {
+    provider(name) || matches!(name, "folding_volume" | "folding_checked")
+}
+
+fn imported_source(path: &[&str], renamed: bool, reexported: bool) -> Option<Source> {
     let (name, parent) = path.split_last()?;
     if path.ends_with(&["process", "id"]) {
         return Some(Source::Pid);
@@ -83,21 +87,19 @@ fn imported_source(path: &[&str], alias: Option<&str>) -> Option<Source> {
     if path.ends_with(&["work_root", "VAR"]) {
         return Some(Source::TestRoot);
     }
-    let module = if *name == "*" {
-        parent
-    } else if alias.is_some_and(|alias| alias != *name) {
-        path
-    } else {
+    let glob = *name == "*";
+    if !(glob || renamed || reexported) {
         return None;
-    };
-    if module == ["process"] || module.ends_with(&["std", "process"]) {
-        Some(Source::Pid)
-    } else if module == ["env"] || module.ends_with(&["std", "env"]) {
-        Some(Source::Temp)
-    } else if provider(name) {
-        Some(Source::Provider)
-    } else {
-        None
+    }
+    let module = if glob { parent } else { path };
+    // The named tail is lexical. It survives a re-export or an alias of the
+    // prefix, without resolving the imports that precede this use.
+    match module.last().copied()? {
+        "process" => Some(Source::Pid),
+        "env" => Some(Source::Temp),
+        "work_root" if glob => Some(Source::TestRoot),
+        root if root_source(root) => Some(Source::Provider),
+        _ => None,
     }
 }
 
@@ -113,6 +115,7 @@ fn use_tree<'a>(
     start: usize,
     path: &mut Vec<&'a str>,
     sources: &mut Vec<(usize, Source)>,
+    reexported: bool,
 ) -> Option<usize> {
     let saved = path.len();
     let mut i = start + usize::from(value(toks, start) == "::");
@@ -120,7 +123,7 @@ fn use_tree<'a>(
         if value(toks, i) == "{" {
             i += 1;
             while value(toks, i) != "}" {
-                i = use_tree(toks, i, path, sources)?;
+                i = use_tree(toks, i, path, sources, reexported)?;
                 match value(toks, i) {
                     "," => i += 1,
                     "}" => break,
@@ -141,14 +144,12 @@ fn use_tree<'a>(
         if name != "self" {
             path.push(name);
         }
-        let alias = if value(toks, i) == "as" {
-            let (name, after) = use_name(toks, i + 1)?;
+        let renamed = value(toks, i) == "as";
+        if renamed {
+            let (_, after) = use_name(toks, i + 1)?;
             i = after;
-            Some(name)
-        } else {
-            None
-        };
-        if let Some(source) = imported_source(path, alias) {
+        }
+        if let Some(source) = imported_source(path, renamed, reexported) {
             sources.push((leaf, source));
         }
         path.truncate(saved);
@@ -158,9 +159,19 @@ fn use_tree<'a>(
 
 type Sources = Vec<(usize, Source)>;
 
-fn use_sources(toks: &[Token<'_>], start: usize) -> Option<(usize, Sources)> {
+fn after_visibility(toks: &[Token<'_>], i: usize) -> usize {
+    if value(toks, i) != "pub" {
+        i
+    } else if value(toks, i + 1) == "(" {
+        skip_balanced(toks, i + 1, "(", ")")
+    } else {
+        i + 1
+    }
+}
+
+fn use_sources(toks: &[Token<'_>], start: usize, reexported: bool) -> Option<(usize, Sources)> {
     let mut sources = Vec::new();
-    let end = use_tree(toks, start, &mut Vec::new(), &mut sources)?;
+    let end = use_tree(toks, start, &mut Vec::new(), &mut sources, reexported)?;
     (value(toks, end) == ";").then_some((end + 1, sources))
 }
 
@@ -193,7 +204,7 @@ fn direct_env_key(toks: &[Token<'_>], i: usize) -> bool {
         return false;
     }
     match value(toks, method) {
-        "env" => value(toks, i + 1) == ",",
+        "env" => value(toks, i + 1) == "," && !matches!(value(toks, i + 2), "" | ")"),
         "env_remove" => at(toks, i + 1, &[")"]) || at(toks, i + 1, &[",", ")"]),
         _ => false,
     }
@@ -202,7 +213,7 @@ fn direct_env_key(toks: &[Token<'_>], i: usize) -> bool {
 fn source(toks: &[Token<'_>], i: usize) -> Option<Source> {
     let name = value(toks, i);
     let prev = |n: usize| n.checked_sub(1).map_or("", |before| value(toks, before));
-    if provider(name) && value(toks, i + 1) != "::" {
+    if root_source(name) && value(toks, i + 1) != "::" {
         let before = prev(raw_start(toks, i));
         if matches!(before, "fn" | "mod") {
             return None;
@@ -210,7 +221,7 @@ fn source(toks: &[Token<'_>], i: usize) -> Option<Source> {
         if value(toks, i + 1) == "(" {
             return Some(Source::WorkRoot);
         }
-        return (!scratch_provider(toks, i)).then_some(Source::Provider);
+        return (!provider(name) || !scratch_provider(toks, i)).then_some(Source::Provider);
     }
     if env_macro(toks, i, "CARGO_TARGET_TMPDIR") {
         // The direct Cargo fallback is part of the single work_root_or source.
@@ -313,8 +324,13 @@ fn inspect(
     };
     let mut i = 0;
     while i < toks.len() {
-        if value(toks, i) == "use"
-            && let Some((end, sources)) = use_sources(toks, i + 1)
+        let import = match toks[i].text {
+            "use" => Some(i),
+            "pub" => Some(after_visibility(toks, i)).filter(|&item| value(toks, item) == "use"),
+            _ => None,
+        };
+        if let Some(item) = import
+            && let Some((end, sources)) = use_sources(toks, item + 1, item != i)
         {
             for (i, source) in sources {
                 record(i, source);
@@ -396,13 +412,7 @@ impl Scopes<'_> {
                 }
                 i = attr.end + 1;
             }
-            let mut item = i;
-            if at(self.toks, item, &["pub"]) {
-                item += 1;
-                if at(self.toks, item, &["("]) {
-                    item = skip_balanced(self.toks, item, "(", ")");
-                }
-            }
+            let item = after_visibility(self.toks, i);
             if at(self.toks, item, &["mod"]) {
                 let name = value(self.toks, item + 1);
                 match value(self.toks, item + 2) {
@@ -499,6 +509,8 @@ pub fn check(repo: &Repo) -> Vec<Violation> {
                 "env",
                 "work_root",
                 "folding_root",
+                "folding_volume",
+                "folding_checked",
                 "SLIP_TEST_ROOT",
                 "mod",
                 "\\x",

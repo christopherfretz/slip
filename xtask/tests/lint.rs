@@ -939,6 +939,100 @@ fn wp289_test_scratch_rejects_recheck_source_variants() {
 }
 
 #[test]
+fn wp289_test_scratch_replays_second_review_source_shapes_and_limits() {
+    let f = Fixture::empty("test-scratch-recheck-two");
+    let path = "crates/slip_cli/tests/scratch_recheck_two.rs";
+    f.write(path, include_str!("fixtures/test-scratch/recheck-two-sources.txt"));
+    assert_eq!(
+        scratch_lint(&f),
+        [
+            (8, SCRATCH_PID),
+            (13, SCRATCH_PID),
+            (14, SCRATCH_PID),
+            (19, SCRATCH_PID),
+            (24, SCRATCH_PID),
+            (29, SCRATCH_TEMP),
+            (30, SCRATCH_TEMP),
+            (35, SCRATCH_PID),
+            (41, SCRATCH_PID),
+            (47, SCRATCH_TEMP),
+            (53, SCRATCH_PID),
+            (59, SCRATCH_PID),
+            (63, SCRATCH_PID),
+            (70, SCRATCH_ROOT),
+            (73, SCRATCH_PROVIDER),
+            (77, SCRATCH_ROOT),
+            (83, SCRATCH_ROOT),
+            (92, SCRATCH_ENV),
+            (97, SCRATCH_PROVIDER),
+            (102, SCRATCH_ROOT),
+            (105, SCRATCH_ROOT),
+        ]
+        .map(|(line, message)| scratch_diagnostic(path, line, message))
+    );
+}
+
+#[test]
+fn wp289_test_scratch_reports_import_tails_and_leaves_erased_tails_clean() {
+    let f = Fixture::empty("test-scratch-import-tails");
+    let path = "xtask/tests/scratch_import_tails.rs";
+    f.write(
+        path,
+        r"use process as p;
+use env as e;
+use std::process as q;
+use q::id as i;
+fn pid() -> u32 { i() }
+pub(crate) use self::shared::process;
+pub(in crate::local) use crate::shared::env;
+pub(super) use super::shared::folding_root;
+pub use inner::{env, work_root as root};
+use inner::env;
+use external::folding_root as folding_root;
+use local::process::{self as alias, *};
+macro_rules! pid { () => { std::process::id() } }
+fn pid_macro() -> u32 { pid!() }
+mod stage { pub use self::origin::process; pub mod origin { pub use std::process; } }
+pub use stage::process as shared_process;
+",
+    );
+    assert_eq!(
+        scratch_lint(&f),
+        [
+            (1, SCRATCH_PID),
+            (2, SCRATCH_TEMP),
+            (3, SCRATCH_PID),
+            (6, SCRATCH_PID),
+            (7, SCRATCH_TEMP),
+            (8, SCRATCH_PROVIDER),
+            (9, SCRATCH_TEMP),
+            (9, SCRATCH_PROVIDER),
+            (11, SCRATCH_PROVIDER),
+            (12, SCRATCH_PID),
+            (12, SCRATCH_PID),
+            (13, SCRATCH_PID),
+            (15, SCRATCH_PID),
+            (15, SCRATCH_PID),
+            (16, SCRATCH_PID),
+        ]
+        .map(|(line, message)| scratch_diagnostic(path, line, message))
+    );
+}
+
+#[test]
+fn wp289_test_scratch_recognizes_folding_sources_without_other_candidates() {
+    let f = Fixture::empty("test-scratch-folding-sources");
+    let checked = "xtask/tests/scratch_checked.rs";
+    let volume = "xtask/tests/scratch_volume.rs";
+    f.write(checked, r#"fn checked() { let _ = common::folding_checked("case").0; }"#);
+    f.write(volume, r#"fn volume() { let _ = common::folding_volume("case"); }"#);
+    assert_eq!(
+        scratch_lint(&f),
+        [scratch_diagnostic(checked, 1, SCRATCH_ROOT), scratch_diagnostic(volume, 1, SCRATCH_ROOT),]
+    );
+}
+
+#[test]
 fn wp289_test_scratch_reports_one_source_per_use_tree_binding() {
     let f = Fixture::empty("test-scratch-use-tree");
     let path = "xtask/tests/scratch_imports.rs";
@@ -971,6 +1065,7 @@ fn wp289_test_scratch_reports_one_source_per_use_tree_binding() {
             (6, SCRATCH_TEMP),
             (7, SCRATCH_PID),
             (7, SCRATCH_TEMP),
+            (9, SCRATCH_PID),
         ]
         .map(|(line, message)| scratch_diagnostic(path, line, message))
     );
@@ -993,6 +1088,10 @@ fn forms() {
     let _ = other::from_root(common::work_root, "other");
     let _ = Scratch::from_root(provide, common::folding_root);
     let _ = common::r#work_root;
+    let _ = Scratch::new(common::work_root, "new");
+    let _ = Scratch::from_root_like(common::work_root, "near");
+    let _ = Scratch::from_cargo_root_extra(common::work_root, "near-cargo");
+    let _ = OtherScratch::from_root(common::work_root, "other-scratch");
 }
 "#,
     );
@@ -1004,6 +1103,10 @@ fn forms() {
             (9, SCRATCH_PROVIDER),
             (10, SCRATCH_PROVIDER),
             (11, SCRATCH_PROVIDER),
+            (12, SCRATCH_PROVIDER),
+            (13, SCRATCH_PROVIDER),
+            (14, SCRATCH_PROVIDER),
+            (15, SCRATCH_PROVIDER),
         ]
         .map(|(line, message)| scratch_diagnostic(path, line, message))
     );
@@ -1026,12 +1129,15 @@ fn wp289_test_scratch_env_literal_exception_is_only_the_command_key() {
     let _ = cr#"SLIP_TEST_ROOT"#;
     let _ = r#"SLIP_TEST_ROOT"#;
     cmd.r#env("SLIP_TEST_ROOT", "value");
+    cmd.env("SLIP_TEST_ROOT");
+    cmd.env("SLIP_TEST_ROOT",);
+    cmd.env_remove("SLIP_TEST_ROOT", "extra");
 }
 "##,
     );
     assert_eq!(
         scratch_lint(&f),
-        [4, 5, 6, 7, 8, 9, 10].map(|line| scratch_diagnostic(path, line, SCRATCH_ENV))
+        [4, 5, 6, 7, 8, 9, 10, 12, 13, 14].map(|line| scratch_diagnostic(path, line, SCRATCH_ENV))
     );
 }
 
