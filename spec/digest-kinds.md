@@ -3188,6 +3188,7 @@ reached them, so its rows are `out` (parity with the old pin).
 | `bound` | entity | out | - | the first declaration of the entity bound (a candidate in a dependent pattern); the friend's target and chain are the facts |
 | `via` | entity | out | - | the using-declaration whose shadow lookup went through: how the name was reached (digest §1 rule 2), as `shadow_named` |
 | `introduces` | flag | out | - | whether the friend introduced a new entity in the innermost scope; the friend's chain says the same |
+| `deferred_to_instantiation` | flag | out | - | WP-4560: the pattern lookup completes at instantiation. Relocation reads this flag. The friend digest reads the instantiated friend target and declaration chain. |
 
 ### `kiln_ast::friend_form::FriendBindingRule`
 
@@ -4045,7 +4046,7 @@ Rules the rows refer to:
 | `CallExpr.bits-member-syntax` | location | out | - | bit 4: call of an explicit-object member function written with member syntax (`s.f(x)`, `p->f(x)`; Kiln WP-3691, `kiln_ast/src/expr.rs:302`); read only by `Ast::begin_loc` and `WrittenExtents`, not code generation or Oven |
 | `CallExpr.bits-adl` | bookkeeping | out | - | bit 5: found by argument-dependent lookup; the callee is the fact (digest §6). Only Kiln's dump reads it, not instantiation or code generation |
 | `CallExpr.bits-assume-ignored` | flag | in | bit | bit 6 |
-| `CallExpr.bits-dependent-callee-lookup` | ABI evidence | in | bit | bit 7, normalized through `kiln_abi::call_spelling_uses_dependent_lookup` (WP-4544). Uses the current function or template pattern when known, or Kiln's conservative unknown-owner answer for a shared type or key. |
+| `CallExpr.bits-dependent-callee-lookup` | flag | in | bit | bit 7, normalized through `kiln_abi::call_spelling_uses_dependent_lookup` (WP-4544). Uses the current function or template pattern when known, or Kiln's conservative unknown-owner answer for a shared type or key. |
 | `CallExpr.a` | child | in | child | the callee |
 | `CallExpr.b` | child | in | child* |  |
 | `CXXMemberCallExpr.a` | child | in | child | the callee: a `MemberExpr` or a pointer-to-member operator |

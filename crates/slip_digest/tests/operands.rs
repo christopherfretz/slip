@@ -4,7 +4,7 @@
 //! pair test), judged by `common::pairs::judge_operands`: every unit both
 //! sides have is equal, a unit one side alone has is the operand unit of
 //! a unit both sides have, and no unit is indeterminate for a cause other
-//! than `Pending`. The class of a pair whose one difference is an operand
+//! than `Pending` or an exact named expectation. The class of a pair whose one difference is an operand
 //! unit one side has and the other does not (S2, S8: no finding).
 //!
 //! The lines of `expect.txt` name, by its parent's name, every operand
@@ -15,6 +15,7 @@
 //! | `operands <name>` | both sides have the operand unit of `<name>` (equal) |
 //! | `operands-a <name>` | side A alone has it |
 //! | `operands-b <name>` | side B alone has it |
+//! | `indeterminate <name> (<cause>)` | both sides have exactly this indeterminate group |
 //! | `count <counter> <value>` | each side's counter `<counter>` is `<value>` (absent: 0) |
 //!
 //! A file of comments alone says neither side has an operand unit. A
@@ -30,14 +31,15 @@ use std::path::Path;
 use common::Side;
 
 /// What `expect.txt` says: the parents side A names, side B's, and the
-/// counters by name.
-type Expected = (BTreeSet<String>, BTreeSet<String>, Vec<(String, u64)>);
+/// exact indeterminate units and counters by name.
+type Expected = (BTreeSet<String>, BTreeSet<String>, BTreeSet<String>, Vec<(String, u64)>);
 
 /// The lines of `expect.txt`.
 fn lines(dir: &Path) -> Result<Expected, String> {
     let text = std::fs::read_to_string(dir.join("expect.txt"))
         .map_err(|e| format!("expect.txt: {e} (an operands test names its operand units)"))?;
-    let (mut a, mut b, mut counts) = (BTreeSet::new(), BTreeSet::new(), Vec::new());
+    let (mut a, mut b, mut indeterminate, mut counts) =
+        (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), Vec::new());
     for (i, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -57,6 +59,9 @@ fn lines(dir: &Path) -> Result<Expected, String> {
             "operands-b" => {
                 b.insert(name);
             }
+            "indeterminate" => {
+                indeterminate.insert(name);
+            }
             "count" => {
                 let (counter, value) = name
                     .split_once(' ')
@@ -67,14 +72,14 @@ fn lines(dir: &Path) -> Result<Expected, String> {
             _ => return Err(format!("expect.txt:{}: unknown word `{word}`", i + 1)),
         }
     }
-    Ok((a, b, counts))
+    Ok((a, b, indeterminate, counts))
 }
 
 fn one(dir: &Path) -> Result<(), String> {
-    let (want_a, want_b, counts) = lines(dir)?;
+    let (want_a, want_b, indeterminate, counts) = lines(dir)?;
     let a = common::digest_side(dir, Side::A)?;
     let b = common::digest_side(dir, Side::B)?;
-    let (got_a, got_b) = common::pairs::judge_operands(&a, &b)?;
+    let (got_a, got_b) = common::pairs::judge_operands(&a, &b, &indeterminate)?;
     let mut problems = Vec::new();
     for (side, d) in [("A", &a), ("B", &b)] {
         for (counter, want) in &counts {

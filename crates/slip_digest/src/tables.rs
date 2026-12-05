@@ -2149,6 +2149,7 @@ pub(crate) mod friend_binding {
         ("bound", Decision::Out),
         ("via", Decision::Out),
         ("introduces", Decision::Out),
+        ("deferred_to_instantiation", Decision::Out),
     ];
 }
 

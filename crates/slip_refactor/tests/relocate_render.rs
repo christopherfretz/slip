@@ -2117,15 +2117,17 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // `std::aligned_storage_t::<operands>` derived indeterminate (a standard library
         // alias template the plan does not touch). Joined the verify target with main's
         // WP-221 cases (WP-220 fix round 3's merge); a case to open.
-        // Kiln now records the delegated keys in the `<coroutine>` TU.
-        // `adl_hold_r2` also reports unread Alias, DefaultArg and
-        // Satisfaction keys at batch 56 (WP-291).
+        // Kiln now records keys in the library headers of these TUs.
+        // `adl_hold_r2` reports unread Alias, DefaultArg and Satisfaction
+        // keys, and `adl_hold_r7` reports Alias and DefaultArg (WP-291).
         "I_std_operands" => {
             (I, "I: indeterminate: `<operands>` of a standard library alias template")
         }
         "I_alias_default_units" => {
             (I, "I: indeterminate: unread Alias and DefaultArg substitution keys (WP-267 §4)")
         }
+        // WP-4483 records Cb's nested requirement through a lambda default argument.
+        "I_satisfaction_unit" => (I, "I: indeterminate: unread Satisfaction key (WP-267 §4)"),
         // `namespace L = ::legacy;` (`changed legacy::L`) and `using namespace legacy;`
         // (`<using_directive legacy>` removed, `… (the part the rule moves)` added) are
         // what `09` U3 and U1 ask for (an alias whose referents are mixed keeps the
@@ -2157,8 +2159,16 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // keeps one using-declaration, spelled for one side, and loses the other side's
         // using-shadow (`removed legacy::<shadow legacy::inner::f(int)>`). Noted for
         // WP-227's U2 in `docs/wp/WP-228.md`; verify sees it, the planner does not.
+        // WP-4544 also preserves the call spelling through the initializer of `A::v`:
+        // the image keeps the selected overload but now looks up just that candidate.
         "using_overload_split" => {
             (P1, "P1: a using-declaration whose overloads split loses a shadow (WP-227 U2)")
+        }
+        // WP-4544 preserves the overload spelling of a resolved call when there is
+        // no function owner for its ABI encoding. In a3 the moved friend enters an
+        // existing overload set, so the static assertion's content key changes.
+        "call_spelling_without_function_owner" => {
+            (P1, "P1: the static assertion's call has no function owner (Kiln WP-4544)")
         }
         // (`using_declaration_unkept`, fix round 3's class of a using-declaration that the
         // WP-221 F1 tie keeps and whose using-shadow was in no `kept` list, is retired by
@@ -15082,4 +15092,63 @@ fn rq_variants() {
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// WP-291: a sibling rename preserves the value of the variable-template
+/// specialization and access from the qualified friend.
+#[test]
+fn wp291_render_inline_sibling_template_qualifiers() {
+    const PRE: &str =
+        include_str!("../../slip_cli/tests/verify_wrong_images/wp291_inline_sibling.cpp");
+    let expected =
+        PRE.replace("inline namespace I {", "inline namespace J {").replace("I::", "J::");
+    let tag = "wp291-render-inline-sibling";
+    let rule = MigrateRule::parse("N::I", "N::J").unwrap();
+    let obs = one("m.cpp");
+    let done = converge_fx(tag, Fixture::build_rule(tag, &rule, &[("m.cpp", PRE)], &obs), "");
+    let image = engine(&done);
+    assert!(image.accepted && image.edited && image.clang_ok, "{}", done.summary());
+    assert_eq!(std::fs::read_to_string(image.dir.join("m.cpp")).unwrap(), expected);
+    assert_eq!(engine_exit(oracle::oracle(), &done), Some(0));
+    if verify_target() {
+        assert_eq!(image.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// WP-291: Kiln WP-4290 resolves the injected member of the anonymous union.
+/// The writer keeps that qualifier. Verify must reject the image with the
+/// same missing-namespace diagnostic as Clang.
+#[test]
+fn wp291_render_qualified_anonymous_union_member_is_not_parsed() {
+    const PRE: &str =
+        include_str!("../../slip_cli/tests/verify_wrong_images/wp291_anonymous_union.cpp");
+    let expected = PRE.replace("namespace legacy", "namespace acme");
+    let done = converge("wp291-render-anonymous-union", &[("m.cpp", PRE)], &one("m.cpp"), "");
+    let image = engine(&done);
+    assert!(image.accepted && image.edited && !image.clang_ok, "{}", done.summary());
+    assert_eq!(std::fs::read_to_string(image.dir.join("m.cpp")).unwrap(), expected);
+    let shared = image.shared.as_ref().unwrap();
+    let [(false, diagnostic)] = shared.compiles.as_slice() else {
+        panic!("expected one Clang rejection: {:?}", shared.compiles);
+    };
+    assert!(
+        diagnostic.contains("m.cpp:3:18: error: use of undeclared identifier 'legacy'"),
+        "{diagnostic}"
+    );
+    if verify_target() {
+        let Some((verify_cli::Outcome::Rejected(rejection), work)) = &shared.outcome else {
+            panic!("expected one verify rejection: {:?}", shared.outcome);
+        };
+        assert_eq!(rejection.lines, ["observers not_parsed=1", "verdict not_verified"]);
+        let report =
+            slip_model::json::parse(&std::fs::read(work.join("rep.json")).unwrap()).unwrap();
+        let [row] = report.get("not_verified").and_then(slip_model::json::Value::as_array).unwrap()
+        else {
+            panic!("expected one observer rejection: {report:?}");
+        };
+        assert_eq!(
+            row.get("message").and_then(slip_model::json::Value::as_str),
+            Some("m.cpp:3:18: use of undeclared identifier 'legacy'")
+        );
+    }
 }

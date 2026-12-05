@@ -1,6 +1,5 @@
 //! WP-285 review neighbours from `review-probes/285` at 7987bc208.
 //! The rejected cases require the exact Kiln compatibility-22 diagnostic.
-//! WP-4468 and WP-4467 still need Kiln support for these GNU spellings.
 
 use super::super::{wp261_run, wp268_not_parsed};
 use super::wp291_expect_unaccounted_attr;
@@ -107,25 +106,21 @@ fn run_pins(owner: &str) {
 }
 
 #[test]
-#[ignore = "Kiln WP-4468"]
 fn wp285_review_nested_member_template_availability() {
     run_pins("WP-4468");
 }
 
 #[test]
-#[ignore = "Kiln WP-4306"]
 fn wp285_review_availability_variants() {
     run_pins("WP-4306");
 }
 
 #[test]
-#[ignore = "Kiln WP-4467"]
 fn wp285_review_out_of_line_type_tag_index() {
     run_pins("WP-4467");
 }
 
 #[test]
-#[ignore = "Kiln WP-4308"]
 fn wp285_review_out_of_line_error() {
     run_pins("WP-4308");
 }

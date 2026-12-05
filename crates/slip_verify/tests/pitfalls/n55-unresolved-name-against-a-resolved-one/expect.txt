@@ -1,5 +1,6 @@
 # N55 (WP-156 fix round 5, WA-A): a name in a concept's disjunction resolves on one side only, and the disjunction holds on both. Subject 1, resolved to unresolved: `mk(t)` for `legacy::X` finds the dependency's `legacy::mk` by argument-dependent lookup; moved, it finds nothing (`using legacy::mk;` in `acme` is the correct edit). Subject 2, unresolved to resolved: nothing from `legacy`, the dependency's `acme::mk` once moved.
-good: verified
+# Kiln WP-4483 records an unread Satisfaction key on the good image.
+good: mismatch derived_indeterminate <substitution kind satisfaction>
 bad: mismatch derived_changed K::<operands>
 good-2: none no edit keeps the name unresolved: argument-dependent lookup on the moved class finds the dependency's acme::mk
 bad-2: mismatch derived_changed K::<operands> @ main.cpp:3

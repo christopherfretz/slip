@@ -1,5 +1,7 @@
 # N47: a name in an operand only a type or a value holds (decltype; an expression template argument) binds otherwise after the move (WP-156).
-good:   verified
+# Kiln WP-4544 preserves the overload spelling of the unqualified call.
+# The good image keeps the callee and qualifies the call.
+good: mismatch derived_changed legacy::v::<operands> @ main.cpp:6
 bad:    mismatch derived_changed legacy::v::<operands> @ main.cpp:6
-good-2: verified
+good-2: mismatch derived_changed legacy::a::<operands> @ main.cpp:7
 bad-2:  mismatch derived_changed legacy::a::<operands> @ main.cpp:7
