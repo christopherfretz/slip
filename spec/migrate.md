@@ -3657,9 +3657,15 @@ read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
 - a path `resolve_ns_path` does not resolve to the view (counterfactually for
   a moved view: `--to` and the names below the root) is
   `refuse(spell_rejected)`;
-- the anchor's token must be the file token `Sites::name_token` locates at
-  tier 0 (`anchor_piece`); a middle component written by a macro makes the
-  name class X (§11.4);
+- an identifier anchor must be the file token `Sites::name_token` locates
+  at tier 0. A namespace operator redeclaration can instead use a
+  selected `Qualified` route (WP-306). Its recorded range starts at the
+  tier-0 `operator` keyword and exactly spells Kiln's declaration name;
+  comments or different spellings within that range refuse
+  `spell_rejected`. The operator piece carries the selected declaration's
+  key. A class qualifier still anchors a member operator or conversion
+  declarator-id, whose terminal spelling is kept. A middle component
+  written by a macro makes the name class X (§11.4);
 - the claim site must hold only the name's recorded tokens (each
   component's `range`, and the leading `::`) with exactly a `::` between
   them: anything else (a comment, a blank, a line break or splice) is
