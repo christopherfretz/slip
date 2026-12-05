@@ -28,7 +28,7 @@ impl Scratch {
             let dir = root.join(format!("{label}-{pid}-{serial}"));
             match fs::create_dir(&dir) {
                 Ok(()) => return Ok(Self(dir)),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
             }
         }
