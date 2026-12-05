@@ -3,6 +3,9 @@
 //! header check `transform-header`, and the headers under an ordinary C++26
 //! compiler. Decisions: `spec/landed/api/WP-082.md`.
 
+#[allow(dead_code, reason = "the header probe uses only the hostile-caller fixture")]
+#[path = "../../../xtask/tests/common/build_env.rs"]
+mod build_fixture;
 mod common;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
@@ -491,34 +494,28 @@ fn wp283_oracle_processes_have_their_exact_shape() {
     const CHILD: &str = "SLIP_WP283_HEADER_ENV_CHILD";
     if let Some(root) = std::env::var_os(CHILD) {
         let root = PathBuf::from(root);
+        let tmp = root.join("caller-tmp");
         let driver = oracle::oracle();
-        assert_process_shape(
-            &driver.compile(),
-            &["--no-default-config", "-fno-crash-diagnostics"],
-            &root,
-        );
-        assert_process_shape(
-            &driver.link(),
-            &["--no-default-config", "-fno-crash-diagnostics", "-fuse-ld=lld"],
-            &root,
-        );
-        let nm = driver.tool(oracle::LlvmTool::Nm);
-        assert_process_shape(&nm, &[], &root);
-        let real = std::fs::canonicalize(driver.as_command_word()).unwrap();
-        assert_eq!(Path::new(nm.get_program()), real.parent().unwrap().join("llvm-nm"));
-
+        let install = root.join("fixture-install");
         let exe = root.join("wp283-print-env");
-        let output = driver.link().arg(root.join("env.cpp")).arg("-o").arg(&exe).output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let subject_path = std::env::join_paths([&root]).unwrap();
         let subject = oracle::find_subject_on(Some(&subject_path), &["wp283-print-env"]).unwrap();
         assert_eq!(subject.path(), exe);
+        let compiler_args = ["--no-default-config", "-fno-crash-diagnostics"];
+        let link_args = ["--no-default-config", "-fno-crash-diagnostics", "-fuse-ld=lld"];
 
         let mut expected = b"TMPDIR=".to_vec();
-        expected.extend_from_slice(root.as_os_str().as_encoded_bytes());
-        expected.push(b'\n');
-        for mut command in [proc::built(&exe), subject.command()] {
-            assert_process_shape(&command, &[], &root);
+        expected.extend_from_slice(tmp.as_os_str().as_encoded_bytes());
+        expected.push(0);
+        for (mut command, program, args) in [
+            (driver.compile(), install.join("clang++-19"), compiler_args.as_slice()),
+            (driver.link(), install.join("clang++-19"), link_args.as_slice()),
+            (driver.tool(oracle::LlvmTool::Nm), install.join("llvm-nm"), &[]),
+            (proc::built(&exe), exe.clone(), &[]),
+            (subject.command(), exe, &[]),
+        ] {
+            assert_eq!(Path::new(command.get_program()), program);
+            assert_process_shape(&command, args, &tmp);
             let output = command.output().unwrap();
             assert!(output.status.success(), "{output:?}");
             assert_eq!(output.stdout, expected, "{command:?}");
@@ -527,24 +524,33 @@ fn wp283_oracle_processes_have_their_exact_shape() {
     }
 
     let scratch = Scratch::new("oracle-shape");
-    let hostile = scratch.0.join("hostile");
-    std::fs::create_dir_all(&hostile).unwrap();
-    std::fs::write(hostile.join("wp283-hostile-only.h"), "").unwrap();
+    let source = scratch.0.join("env.cpp");
     std::fs::write(
-        scratch.0.join("env.cpp"),
-        "#if __has_include(<wp283-hostile-only.h>)\n\
-         #error CPATH reached the oracle\n\
-         #endif\n\
-         extern \"C\" int puts(const char *);\n\
-         int main(int, char **, char **env) { for (; *env; ++env) puts(*env); }\n",
+        &source,
+        "extern \"C\" int putchar(int);\n\
+         int main(int, char **, char **env) {\n\
+           for (; *env; ++env) {\n\
+             for (const char *p = *env; *p; ++p) putchar(static_cast<unsigned char>(*p));\n\
+             putchar(0);\n\
+           }\n\
+         }\n",
     )
     .unwrap();
+    let exe = scratch.0.join("wp283-print-env");
+    let output = oracle::oracle().link().arg(&source).arg("-o").arg(&exe).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+
+    let install = scratch.0.join("fixture-install");
+    std::fs::create_dir(&install).unwrap();
+    std::fs::create_dir(scratch.0.join("caller-tmp")).unwrap();
+    for name in ["clang++-19", "llvm-nm"] {
+        std::fs::copy(&exe, install.join(name)).unwrap();
+    }
+    // Only the child's PATH selects this stand-in. The real oracle linked it
+    // above. Each process now prints all of its own environment as NUL words.
+    let path = std::env::join_paths([&install]).unwrap();
     let mut child = run_header_child("wp283_oracle_processes_have_their_exact_shape");
-    child
-        .env(CHILD, &scratch.0)
-        .env("TMPDIR", &scratch.0)
-        .env("CPATH", &hostile)
-        .env("SLIP_WP283_HOSTILE_ENV", "must not reach either subject");
+    child.envs(build_fixture::hostile(&scratch.0)).env(CHILD, &scratch.0).env("PATH", path);
     assert_child_passed(child);
 }
 
