@@ -95,23 +95,12 @@ Records entities under `from` observed in `file`, read from `slip_digest`'s
   declaring file so unrelated translation units defining the same local name
   stay independent (`local_unit_key(key, file) = H("slip.migrate.local_unit.v1",
   key ‖ bytes(file))`; `09` §8), and
-- every program-wide unit a friend tie (kind 4, WB4 and WJ3) names that no
-  list above gives (a TU-local one is in
-  `local` by the item above, a pattern's friend included), filed under the
-  file of its declaration, `dependency` iff it is not owned (`Keys::owned`), as for any
-  other entity (WP-175, WP-192 review C2). The case known to arise is a friend
-  first declared in a class template's pattern, a partial specialisation's, or
-  a class nested in one (WJ3, §2.2 kind 3): an entity of its own that the
-  digest lists nowhere, since it is a pattern member. Its link to its class
-  carries it into the stay set by S7 whenever the class stays; without an
-  entry the fold reads it as owned (no observer says it is a dependency), so
-  a hidden friend in a read-only class template (every std-like library has
-  one) failed the WA3 guard below although it is read-only and stays with the
-  rest of its class's text. With the entry it is a dependency, exempt from
-  that guard; an owned one is recorded at its class's spans (kind 3, WB4) and
-  meets it. Its display name is the pattern's (`legacy::get(const
-  legacy::R<type-parameter-0-0> &)`), so a policy naming the function by its
-  base name names it too, and pins its class.
+- every program-wide endpoint of a friend edge (kind 4, WB4 and WJ3)
+  absent from the lists above. File the endpoint under its declaration's
+  file and mark it `dependency` iff `Keys::owned` says it is a dependency.
+  TU-local endpoints are in `local`. The members fact records the text a
+  hidden friend contributes at its class's spans (kind 3). Separate
+  namespace redeclarations enter the stay fixed point through S7.
 
 ```
 OwnershipFact  := entities: list<OwnershipEntry>   program-wide; strictly ascending by `key`
@@ -334,9 +323,9 @@ included root, as it is when `v.h` is included directly in the root (WP-175
 fix round 8, SF-H2). A unit under `from` written in this file
 outside every opening under `from` (a qualified file-scope declaration:
 `template <> struct legacy::P<int> { … };`, an explicit instantiation) is
-listed in `outside`: status `outside_opening` (`09` §5.1 M7). An entity
-tied to a class by a friend-first declaration (`09` §7 U4) is recorded as a
-member at each of its class's spans (and in `outside` with a class there).
+listed in `outside`: status `outside_opening` (`09` §5.1 M7). A hidden
+entity written by a friend declaration is recorded as a member at each
+of its class's spans (and in `outside` with a class there).
 So is an entity under `from` declared by a **block-scope** `extern` variable
 or function declaration (WP-175 fix round 8, MF-H1): such a declaration
 names a member of the innermost enclosing namespace and its declarator
@@ -665,11 +654,16 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   lookup took. A reference that no declaration holds
   (an opening's own text, such as an explicit instantiation of a function) is
   an `UnkeyedUnit` entry at the innermost member span holding its location.
-- **WJ3:** a friend function or function template first declared in a class
-  template's pattern (or a class nested in one) is its own entity, with a
-  key no namespace-scope declaration shares; every namespace-scope function
-  and function template of its name in its namespace is tied to the class
-  (WB4, both ways; to a keyless class as a partner).
+- **WJ3 (WP-304):** read Kiln's `friend_binding` for each friend of a
+  class under `from`, including substituted rows. An unqualified friend
+  binds the class's unit to the recorded entity's unit. If it introduces
+  an entity, the edge comes only from an ordinary namespace-scope
+  redeclaration of that entity. A deferred pattern with no binding waits
+  for its instance rows, and the fold unions their edges across observers.
+  A non-dependent friend with no recorded entity refuses with
+  `unit_unknown`. A qualified friend is an ordinary reference.
+  A hidden declaration written by the class still contributes its member
+  span there. An S7 edge represents a binding to a separate declaration.
 
 **Aliases and directives that reach a keyless unit (WP-175 re-check l,
 WL1; the review of its follow-ups, WF1; the WP-192 review, WA3 and WA4).**

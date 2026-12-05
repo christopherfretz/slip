@@ -161,12 +161,9 @@ fn wp304_split_friend_changes_instantiated_access() {
     );
     assert!(matches!(control, Outcome::Verified), "{control:?}");
 
-    let rejection = rejected(verify(
-        &split,
-        obs,
-        "relocate legacy::C => acme :: C
-",
-    ));
+    let (pre, post) = (split.join("pre"), split.join("post"));
+    let img = image(&pre, &post, &["legacy::f"]);
+    let rejection = rejected(verify_cli::verify_image(&split.join("work"), &img));
     let mut findings: Vec<_> = rejection
         .lines
         .iter()
