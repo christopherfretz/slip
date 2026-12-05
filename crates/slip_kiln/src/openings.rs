@@ -1,29 +1,38 @@
 //! Namespace openings as Kiln's records tell them: the shared door of
 //! `docs/design/09-namespace-migration.md` for WP-193 (block renames) and
-//! WP-194 (wraps), from the design revisit of 2026-11-30 (§3, §5; WP-193
-//! package K1).
+//! the wraps of design 194r (`docs/design/notes/194r-plain-wrap.md`), from
+//! the design revisit of 2026-11-30 (§3, §5; WP-193 package K1) and
+//! design 194r's package K37 (WP-298).
 //!
 //! Every answer here is read from a Kiln record. Where no record answers,
-//! the answer is `Unknown` with the name of the Kiln query that would (a
-//! `kiln/<query>` cause), and the caller refuses: nothing here reads bytes
-//! or tokens, re-derives macro state at a location, or runs lookup.
+//! the answer says so and the caller refuses: nothing here reads bytes or
+//! tokens, re-derives macro state at a location, or runs lookup.
 //!
+//! - [`plain_opening`] and [`plain_chain`]: whether an opening (and every
+//!   opening between a root and it) is *plain*, design 194r §2.2's premise
+//!   P-open, from Kiln's `NamespaceDef` (`kiln/spec/ast.md` §19.4, Kiln
+//!   WP-3850/WP-3875); a refusal names the first premise that fails
+//!   ([`NotPlain`], the cause notes of §2.6). The only writer predicate of
+//!   an opening.
 //! - [`written_inline`]: whether one opening of a namespace is written
-//!   `inline`, from the entity's inline flag and its first declaration
-//!   (until Kiln WP-3850 records the bit per opening: [`WRITTEN_INLINE`]).
+//!   `inline`, Kiln's per-opening record (`Ast::written_inline`).
+//! - [`placement_admissible`]: whether a paste can go at a file offset,
+//!   Kiln's `kiln_driver::placement_admissible` (Kiln WP-4046/WP-4063).
 //! - [`macro_clear`]: whether any macro of the unit is named like an
 //!   identifier, by membership in Kiln's record of definitions, with no
 //!   liveness window (until Kiln records the macro state at a location, ask
 //!   K-E: [`MACRO_STATE`]).
 
 use kiln_ast::Ast;
+use kiln_ast::decl::DeclKind;
+use kiln_ast::decl_extents::NamespaceDef;
 use kiln_ast::ids::DeclId;
 use kiln_pp::{PpRecord, RecordFlags};
-use kiln_source::Loc;
+use kiln_source::{FileId, Loc, SourceManager};
 
-/// The cause of an opening whose written `inline` Kiln does not record:
-/// Kiln WP-3850's per-opening bit.
-pub const WRITTEN_INLINE: &str = "kiln/written-inline";
+pub use kiln_driver::{Placement, PlacementReason};
+
+use crate::Unit;
 
 /// The cause of a macro name the record cannot rule out: Kiln's macro state
 /// at a location (ask K-E), or a record with no gap.
@@ -35,47 +44,235 @@ pub enum WrittenInline {
     /// Written without `inline`.
     Plain,
     /// Written `inline` (before `namespace`, or before its name in
-    /// `namespace a::inline b`).
+    /// `namespace a::inline b`), spelled in the file or by a macro.
     Inline,
-    /// No Kiln record tells; the `kiln/<query>` that would. The caller
-    /// refuses.
-    Unknown(&'static str),
 }
 
-/// How the namespace opening `opening` is written, from Kiln's records only:
+/// How the namespace opening `opening` is written: Kiln's per-opening
+/// record (`Ast::written_inline`, `kiln/spec/ast.md` §19.4, Kiln WP-3850),
+/// which is the `inline` token the parser consumed on this opening. An
+/// extension of an inline namespace that omits `inline` is `Plain` (clang
+/// warns, `-Winline-namespace-reopened-noninline`), although the entity is
+/// inline ([namespace.def.general]/3); `inline` from a macro is `Inline`,
+/// and an `inline` that a macro defines away is not one.
 ///
-/// - **The entity is not inline: `Plain`, by theorem.** Kiln rejects `inline`
-///   on an extension of a non-inline namespace
-///   (`sema_inline_namespace_mismatch`, `kiln_sema` `decl.rs`
-///   `check_namespace_inline_mismatch`, [namespace.def.general]/3), so a
-///   unit whose openings Slip reads has none, and the first declaration of a
-///   non-inline namespace is not written `inline` by definition.
-/// - **The entity is inline and `opening` is its first declaration
-///   (`Ast::first`): `Inline`.** An entity is inline only if its first
-///   declaration says so.
-/// - **Anything else: `Unknown(`[`WRITTEN_INLINE`]`)`.** A later opening of an
-///   inline namespace may omit `inline` (clang warns,
-///   `-Winline-namespace-reopened-noninline`) and Kiln gives every
-///   declaration the original's flag. Kiln WP-3850 will record the bit per
-///   opening. So does a declaration that is not a namespace.
-///
-/// The entity's flag is the first declaration's
-/// (`NamespaceData::is_inline` of `Ast::first`).
-pub fn written_inline(ast: &Ast, opening: DeclId) -> WrittenInline {
-    if ast.decls.namespace(opening).is_none() {
-        return WrittenInline::Unknown(WRITTEN_INLINE);
-    }
-    let first = ast.first(opening);
-    let Some(entity) = ast.decls.namespace(first) else {
-        return WrittenInline::Unknown(WRITTEN_INLINE);
-    };
-    if !entity.is_inline() {
-        WrittenInline::Plain
-    } else if first == opening {
+/// `None` when Kiln has no record of the opening: `opening` is not a
+/// namespace opening the parser built, or the unit was parsed without the
+/// declaration-extent table (`ParseOptions::written`). The caller refuses.
+pub fn written_inline(ast: &Ast, opening: DeclId) -> Option<WrittenInline> {
+    ast.namespace_def(opening)?;
+    Some(if ast.written_inline(opening).is_some() {
         WrittenInline::Inline
     } else {
-        WrittenInline::Unknown(WRITTEN_INLINE)
+        WrittenInline::Plain
+    })
+}
+
+/// Why an opening is not plain ([`plain_opening`]): the first premise of
+/// design 194r §2.2 (P-open) that fails, in that order. [`NotPlain::note`]
+/// is its cause note (§2.6, `not_plain:<name>`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum NotPlain {
+    /// Kiln has no `NamespaceDef` for the declaration: not a namespace
+    /// opening the parser built, or the declaration-extent table is off.
+    NoRecord,
+    /// `inline` is written on the opening, or the namespace is inline (an
+    /// extension of an inline namespace that omits the keyword).
+    Inline,
+    /// The header holds an attribute-specifier, kept, ignored or dropped.
+    Attrs,
+    /// A header token is not spelled where it stands: it comes from a
+    /// macro, or a `_Pragma`, an empty macro or a directive lies between
+    /// two header tokens.
+    NotSpelled,
+    /// The namespace has no name.
+    Anonymous,
+    /// The `namespace` keyword or a brace is a macro location.
+    MacroBrace,
+    /// The keyword and the braces are not all in one inclusion instance of
+    /// one file, or the body has no `}` (error recovery at end of file).
+    Split,
+    /// The lexical parent is neither a namespace nor the translation unit
+    /// (`extern "C++" {`, `export`); for [`plain_chain`], also an opening
+    /// that is not lexically under the root.
+    Parent,
+}
+
+impl NotPlain {
+    /// The premise's name, snake case (`inline`, `not_spelled`, ...).
+    pub const fn name(self) -> &'static str {
+        match self {
+            NotPlain::NoRecord => "no_record",
+            NotPlain::Inline => "inline",
+            NotPlain::Attrs => "attrs",
+            NotPlain::NotSpelled => "not_spelled",
+            NotPlain::Anonymous => "anonymous",
+            NotPlain::MacroBrace => "macro_brace",
+            NotPlain::Split => "split",
+            NotPlain::Parent => "parent",
+        }
     }
+
+    /// The cause note of a refusal for it (design 194r §2.6):
+    /// `not_plain:<name>`.
+    pub fn note(self) -> String {
+        format!("not_plain:{}", self.name())
+    }
+}
+
+impl std::fmt::Display for NotPlain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// A plain opening ([`plain_opening`]): Kiln's record and where its
+/// keyword and braces are, as byte offsets of the one inclusion instance
+/// of `file` that holds them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlainOpening {
+    /// Kiln's record of the opening.
+    pub def: NamespaceDef,
+    /// The file of the keyword and the braces.
+    pub file: FileId,
+    /// The offset of the `namespace` keyword.
+    pub namespace_kw: u32,
+    /// The offset of the `{`.
+    pub lbrace: u32,
+    /// The offset of the `}`.
+    pub rbrace: u32,
+}
+
+/// Whether the namespace opening `decl` is *plain* (design 194r §2.2,
+/// premise P-open), read from Kiln's `NamespaceDef` only
+/// (`Ast::namespace_def`, `kiln/spec/ast.md` §19.4): it has a record, no
+/// `inline` (written, or the entity's), no attribute, nothing not spelled
+/// in the header, a name, a keyword and both braces at file locations in
+/// one inclusion instance of one file, and a namespace or the translation
+/// unit as lexical parent.
+///
+/// A nested-name opening (`namespace a::b::c {`) is one header and one
+/// brace pair: `decl` is plain only when every component of its definition
+/// is (`DeclExtents::namespace_openings`), its own record first, then the
+/// others in source order. A comment, a line splice or a digraph in the
+/// header does not matter: nothing copies a header.
+///
+/// # Errors
+/// The first premise that fails ([`NotPlain`]).
+pub fn plain_opening(unit: &Unit<'_>, decl: DeclId) -> Result<PlainOpening, NotPlain> {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let own = plain_record(ast, sm, decl)?;
+    for other in ast.decl_extents.namespace_openings(decl) {
+        if other != decl {
+            plain_record(ast, sm, other)?;
+        }
+    }
+    Ok(own)
+}
+
+/// [`plain_opening`] for one record, without the other components.
+fn plain_record(ast: &Ast, sm: &SourceManager, decl: DeclId) -> Result<PlainOpening, NotPlain> {
+    let def = ast.namespace_def(decl).ok_or(NotPlain::NoRecord)?;
+    let entity = ast.decls.namespace(decl).ok_or(NotPlain::NoRecord)?;
+    if def.inline_kw.is_some() || entity.is_inline() {
+        return Err(NotPlain::Inline);
+    }
+    if def.has_attrs {
+        return Err(NotPlain::Attrs);
+    }
+    if def.not_spelled {
+        return Err(NotPlain::NotSpelled);
+    }
+    if def.name.is_none() {
+        return Err(NotPlain::Anonymous);
+    }
+    if def.namespace_kw.is_macro() || def.lbrace.is_macro() || def.rbrace.is_some_and(Loc::is_macro)
+    {
+        return Err(NotPlain::MacroBrace);
+    }
+    let rbrace = def.rbrace.ok_or(NotPlain::Split)?;
+    if sm.same_entry_distance(def.namespace_kw, def.lbrace).is_none()
+        || sm.same_entry_distance(def.namespace_kw, rbrace).is_none()
+    {
+        return Err(NotPlain::Split);
+    }
+    let (Some((file, namespace_kw)), Some((lfile, lbrace)), Some((rfile, rbrace))) =
+        (sm.offset_of(def.namespace_kw), sm.offset_of(def.lbrace), sm.offset_of(rbrace))
+    else {
+        return Err(NotPlain::Split);
+    };
+    if lfile != file || rfile != file {
+        return Err(NotPlain::Split);
+    }
+    if !matches!(ast.decls.get(def.parent).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+    {
+        return Err(NotPlain::Parent);
+    }
+    Ok(PlainOpening { def, file, namespace_kw, lbrace, rbrace })
+}
+
+/// Why a chain is not plain ([`plain_chain`]): the opening, and the first
+/// premise it fails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotPlainAt {
+    /// The opening that is not plain.
+    pub decl: DeclId,
+    /// Why ([`plain_opening`]).
+    pub why: NotPlain,
+}
+
+/// Whether the chain from the root opening `root` to the opening
+/// `innermost` is plain (design 194r §2.2, "a plain chain"): `innermost`,
+/// each opening lexically between it and `root` (each `NamespaceDef`'s
+/// `parent`, the enclosing opening itself, not the namespace's first
+/// declaration), and `root`, each by [`plain_opening`] (so every component
+/// of a nested-name opening on the way too). The plain openings, root
+/// first.
+///
+/// # Errors
+/// The innermost opening that is not plain and why, checked from
+/// `innermost` outward; [`NotPlain::Parent`] at the outermost opening
+/// reached when `root` is not lexically around `innermost`.
+pub fn plain_chain(
+    unit: &Unit<'_>,
+    root: DeclId,
+    innermost: DeclId,
+) -> Result<Vec<PlainOpening>, NotPlainAt> {
+    let ast = unit.ast();
+    let mut chain = Vec::new();
+    let mut at = innermost;
+    loop {
+        let p = plain_opening(unit, at).map_err(|why| NotPlainAt { decl: at, why })?;
+        chain.push(p);
+        if at == root {
+            break;
+        }
+        if ast.decls.get(p.def.parent).kind() != DeclKind::Namespace {
+            return Err(NotPlainAt { decl: at, why: NotPlain::Parent });
+        }
+        at = p.def.parent;
+    }
+    chain.reverse();
+    Ok(chain)
+}
+
+/// Whether text can be pasted at decoded byte `offset` of `file` (Kiln's
+/// `kiln_driver::placement_admissible`, WP-4046/WP-4063, `kiln/spec/ast.md`
+/// §4.3.1); [`Unit::placement_admissible`] for a unit.
+///
+/// # Errors
+/// Kiln's first violated condition; [`PlacementReason::NoRecord`] when `pp`
+/// is `None`.
+pub fn placement_admissible(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: Option<&PpRecord>,
+    file: FileId,
+    offset: u32,
+) -> Result<Placement, PlacementReason> {
+    let Some(pp) = pp else { return Err(PlacementReason::NoRecord) };
+    kiln_driver::placement_admissible(ast, sm, pp, file, offset)
 }
 
 /// Whether a macro of the unit is named like an identifier
@@ -135,7 +332,7 @@ mod tests {
 
     /// Each written namespace declaration of `ast` (not Kiln's implicit `std`)
     /// with its reading, in declaration order.
-    fn namespaces(ast: &crate::kiln::ast::Ast) -> Vec<(String, WrittenInline)> {
+    fn namespaces(ast: &crate::kiln::ast::Ast) -> Vec<(String, Option<WrittenInline>)> {
         ast.decls
             .ids()
             .filter(|&d| {
@@ -152,13 +349,13 @@ mod tests {
 
     /// Each namespace declaration of `src` with its reading, in declaration
     /// order, and the number of errors of the unit.
-    fn readings(tag: &str, src: &str) -> (Vec<(String, WrittenInline)>, usize) {
+    fn readings(tag: &str, src: &str) -> (Vec<(String, Option<WrittenInline>)>, usize) {
         let (r, errors, _) = readings_msg(tag, src);
         (r, errors)
     }
 
     /// [`readings`], with the outcome's message.
-    fn readings_msg(tag: &str, src: &str) -> (Vec<(String, WrittenInline)>, usize, String) {
+    fn readings_msg(tag: &str, src: &str) -> (Vec<(String, Option<WrittenInline>)>, usize, String) {
         let exe = std::env::current_exe().unwrap();
         let files: &[(&str, &[u8])] = &[("main.cpp", src.as_bytes())];
         let tree = Tree::new(exe.parent().unwrap(), tag, files).unwrap();
@@ -195,14 +392,14 @@ mod tests {
         }
     }
 
-    /// A non-inline namespace: every opening `Plain`, the first included,
-    /// written plainly or through a macro; an inline one: its first opening
-    /// `Inline`, any later one `Unknown`.
+    /// Kiln's per-opening record (WP-298, K37): `inline` written on the
+    /// opening, spelled or from a macro, is `Inline`; an extension of an
+    /// inline namespace that omits it is `Plain`; an `inline` defined away
+    /// by an empty macro is not one.
     #[test]
-    fn written_inline_reads_the_entity_flag_and_the_first_declaration() {
+    fn written_inline_reads_kilns_per_opening_record() {
         type Case<'a> = (&'a str, &'a str, &'a [(&'a str, WrittenInline)]);
-        use WrittenInline::{Inline, Plain, Unknown};
-        let unk = Unknown(super::WRITTEN_INLINE);
+        use WrittenInline::{Inline, Plain};
         let cases: &[Case<'_>] = &[
             ("first-plain", "namespace p {}\nnamespace p {}\n", &[("p", Plain), ("p", Plain)]),
             (
@@ -216,7 +413,17 @@ mod tests {
             (
                 "later-inline",
                 "inline namespace q {}\ninline namespace q {}\nnamespace q {}\n",
-                &[("q", Inline), ("q", unk), ("q", unk)],
+                &[("q", Inline), ("q", Inline), ("q", Plain)],
+            ),
+            (
+                "later-inline-macro",
+                "#define INL inline\ninline namespace q {}\nINL namespace q {}\n",
+                &[("q", Inline), ("q", Inline)],
+            ),
+            (
+                "empty-inline-macro",
+                "namespace a { inline namespace v {} }\n#define inline\nnamespace a::inline v {}\n",
+                &[("a", Plain), ("v", Inline), ("a", Plain), ("v", Plain)],
             ),
             (
                 "nested",
@@ -225,10 +432,10 @@ mod tests {
             ),
         ];
         for (tag, src, want) in cases {
-            let (got, errors) = readings(&format!("k1-reading-{tag}"), src);
+            let (got, errors) = readings(&format!("k37-reading-{tag}"), src);
             assert_eq!(errors, 0, "{tag}");
-            let want: Vec<(String, WrittenInline)> =
-                want.iter().map(|(n, r)| ((*n).to_owned(), *r)).collect();
+            let want: Vec<(String, Option<WrittenInline>)> =
+                want.iter().map(|(n, r)| ((*n).to_owned(), Some(*r))).collect();
             assert_eq!(got, want, "{tag}");
         }
     }
@@ -237,26 +444,26 @@ mod tests {
     /// made permanent: a `#define` inside a macro's arguments makes the second
     /// opening `namespace a::inline a::legacy`, with `legacy` written plain
     /// (clang warns "inline namespace reopened as a non-inline namespace").
-    /// The fix-round-9 reader read it `Inline`; here every later opening of the
-    /// inline `a::a` and `a::a::legacy` is `Unknown`, and only the first
-    /// declarations answer. The same in a header.
+    /// The fix-round-9 reader read it `Inline`; WP-193 K1 read every later
+    /// opening of the inline `a::a` and `a::a::legacy` `Unknown`; Kiln's
+    /// record (WP-298) reads the inner `a` written `inline` (by the macro)
+    /// and `legacy` plain. The same in a header.
     #[test]
-    fn wa_j1_define_in_macro_arguments_reads_unknown() {
-        use WrittenInline::{Inline, Plain, Unknown};
-        let unk = Unknown(super::WRITTEN_INLINE);
+    fn wa_j1_define_in_macro_arguments_reads_kilns_record() {
+        use WrittenInline::{Inline, Plain};
         let first = "namespace a { inline namespace a { inline namespace legacy {} } }\n";
         let opening =
             "#define F(...) __VA_ARGS__\nF(X a::\n#define X namespace a::inline\nlegacy {})\n";
-        let want: Vec<(String, WrittenInline)> = [
+        let want: Vec<(String, Option<WrittenInline>)> = [
             ("a", Plain),
             ("a", Inline),
             ("legacy", Inline),
             ("a", Plain),
-            ("a", unk),
-            ("legacy", unk),
+            ("a", Inline),
+            ("legacy", Plain),
         ]
         .iter()
-        .map(|(n, r)| ((*n).to_owned(), *r))
+        .map(|(n, r)| ((*n).to_owned(), Some(*r)))
         .collect();
         let (got, errors) = readings("k1-wa-j1", &format!("{first}{opening}"));
         assert_eq!(errors, 0);
@@ -270,6 +477,38 @@ mod tests {
         let (shard, r) = tree.parse(&obs, &o, |unit| namespaces(unit.ast())).unwrap();
         assert_eq!(shard.outcome.errors, 0);
         assert_eq!(r.unwrap(), want);
+    }
+
+    /// No record, no answer: a unit parsed without the declaration-extent
+    /// table, and a declaration that is not a namespace opening.
+    #[test]
+    fn written_inline_without_a_record_is_none() {
+        let exe = std::env::current_exe().unwrap();
+        let files: &[(&str, &[u8])] = &[("main.cpp", b"inline namespace q { int x; }\n")];
+        let tree = Tree::new(exe.parent().unwrap(), "k37-no-record", files).unwrap();
+        let obs = tree.observer("main.cpp", "c++20", &[]);
+        for written in [false, true] {
+            let o = ParseOptions { written, pp_record: true, ..ParseOptions::default() };
+            let (_, r) = tree
+                .parse(&obs, &o, |unit| {
+                    let ast = unit.ast();
+                    ast.decls
+                        .ids()
+                        .filter(|&d| !ast.decls.get(d).has(DeclFlags::IMPLICIT))
+                        .map(|d| (ast.decls.get(d).kind(), written_inline(ast, d)))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap();
+            let got = r.unwrap();
+            let ns: Vec<_> = got.iter().filter(|(k, _)| *k == DeclKind::Namespace).collect();
+            assert_eq!(ns.len(), 1, "{written}");
+            let want = written.then_some(WrittenInline::Inline);
+            assert_eq!(ns[0].1, want, "{written}");
+            assert!(
+                got.iter().filter(|(k, _)| *k != DeclKind::Namespace).all(|(_, w)| w.is_none()),
+                "{written}: {got:?}"
+            );
+        }
     }
 
     /// Membership in the record, with no liveness: a macro defined after,

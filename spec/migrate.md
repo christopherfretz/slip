@@ -502,7 +502,7 @@ refusal computes its collisions by the same logic and records them, without an
 error, in `FoldOutput::provisional_collisions` (in id order, each with its
 first staying and first moving copy, as the error names them); `slip migrate
 survey` reports them (§10). A round the map refuses (any refusal the map writes,
-for example `inline_mismatch`, `inline_unknown`, W3 `include_split` for an
+for example `inline_mismatch`, W3 `include_split` for an
 opening with no basis decision, or a tier-1 site reason; the fold, running
 first, does not see them) is still read,
 which fails closed: its collision is an error although the round is never
@@ -2519,31 +2519,36 @@ lookup into shard section 41 (`consulted`):
   two (fix round 3, WC3; until then the keep was at the anchor, where nothing
   contested it).
   - **`inline_mismatch` at the root (`Reason::InlineMismatch = 27`, WB1,
-    SF-C1)**: from WP-193 package K1 a comparison of entity flags. The
-    renamed opening writes the one component of `rule.to` past the parent of
-    `rule.from` (a longer tail is refused at the rule, `to_tail`, §4.6). The
-    root is inline iff Kiln's entity flag says so, and the renamed opening
-    declares `rule.to` with that inline-ness. When root extension 32 (§4.6)
-    records some observer seeing `rule.to` itself with the other inline-ness,
-    in either direction and in any file (a read-only dependency included), the
-    opening is refused `inline_mismatch` with its movers as the pins. (The
-    parent prefixes are not written by the opening.)
-  - **`inline_unknown` (`Reason::InlineUnknown = 29`, WP-193 package K1,
-    cause `kiln/written-inline`)**: whether an opening is written `inline` is
-    known only where Kiln's records settle it
-    (`slip_kiln::openings::written_inline`): an opening of a non-inline
-    namespace is written plain (Kiln rejects `inline` on an extension of a
-    non-inline namespace, "non-inline namespace cannot be reopened as
-    inline"), and the first declaration of an inline namespace is written
-    `inline`. An opening of an inline namespace that is not its first
-    declaration may be written either way, and Kiln records no written-inline
-    bit per opening (WP-3850). When any declaration of the root in this
-    translation unit is such an opening (owned, read-only, kept or in a
-    dependency), every renamed opening of the root is refused
-    `inline_unknown` with its movers as the pins. The text of the opening is
-    not read. (Fix rounds 2 to 9 read it, from the opening's first token to
-    its name across macro bodies and inclusions; WA-I1 and WA-J1 showed runs
-    that reader misjoined. The reader is deleted.)
+    SF-C1)**: from WP-193 package K1 a comparison of entity flags, and from
+    WP-298 of Kiln's per-opening written-`inline` record. The renamed opening
+    writes the one component of `rule.to` past the parent of `rule.from` (a
+    longer tail is refused at the rule, `to_tail`, §4.6), and declares
+    `rule.to` written as it is; the first declaration of a namespace decides
+    whether it is inline. The opening is refused `inline_mismatch` with its
+    movers as the pins when either holds:
+    - the root is inline (Kiln's entity flag) and some declaration of the
+      root in this translation unit (owned, read-only, kept or in a
+      dependency) is not written `inline`
+      (`slip_kiln::openings::written_inline`, Kiln's `Ast::written_inline`,
+      `kiln/spec/ast.md` §19.4, WP-3850), or has no Kiln record (fails
+      closed): renaming this opening could leave that declaration the first
+      of `rule.from`, or make this one the first of `rule.to`. A non-inline
+      root's openings are never written `inline` (Kiln rejects `inline` on an
+      extension of a non-inline namespace, "non-inline namespace cannot be
+      reopened as inline"). This is sufficient, not exact: a root renamed
+      whole keeps its openings' order and is refused too (IN-1, WP-299,
+      decides the split from the basis);
+    - root extension 32 (§4.6) records some observer seeing `rule.to` itself
+      with the other inline-ness, in either direction and in any file (a
+      read-only dependency included). (The parent prefixes are not written
+      by the opening.)
+    The opening's text is not read. (Fix rounds 2 to 9 read it, from the
+    opening's first token to its name across macro bodies and inclusions;
+    WA-I1 and WA-J1 showed runs that reader misjoined, and the reader was
+    deleted. From WP-193 package K1 to WP-298 a declaration of an inline
+    root that is not its first was refused `inline_unknown` (29, now
+    reserved), cause `kiln/written-inline`, because Kiln recorded no
+    written-inline bit per opening.)
   Every refusal that applies is written at the anchor (a site refused for two
   reasons carries both in its pin entry, §8.1).
   - **`to_ambiguous` (fix round 4, WD1)** is the fold's (§4.6), from kind 32's

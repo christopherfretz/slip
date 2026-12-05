@@ -173,13 +173,9 @@ pub enum Reason {
     /// to the new namespace (`spec/migrate.md` §4.6, `to_ambiguous`). Added by
     /// WP-193 fix round 4.
     ToAmbiguous = 28,
-    /// No Kiln record tells whether an opening of the namespace being renamed
-    /// is written `inline` (an opening of an inline namespace that is not its
-    /// first declaration), so renaming the opening could change the inline-ness
-    /// of the destination (`spec/migrate.md` §9, cause `kiln/written-inline`,
-    /// until Kiln WP-3850 records the bit per opening). Added by WP-193
-    /// package K1.
-    InlineUnknown = 29,
+    // 29 is reserved (`inline_unknown`, WP-193 package K1 to WP-298): Kiln records
+    // whether each opening is written `inline` (WP-3850), so it is never unknown.
+    // Not reused.
     // 30 is reserved (`content_key_split`, WP-232 fix rounds 1 and 2): a content-key
     // collision is a fold error now (design 232r §5.5). Not reused.
     /// A root opening the plan would rename holds a stayer that no stayer run
