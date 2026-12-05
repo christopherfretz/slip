@@ -2425,6 +2425,60 @@ fn verify_report_must_name_the_requested_inputs_and_child_run() {
     assert!(run_fixture(&fx, &fx.env()).unwrap());
 }
 
+/// Spec §6.6: a mismatched identity field fails the run, whatever the
+/// report's verdict says. Kills R1-binding-skipped-unless-status-agrees.
+#[test]
+fn verify_report_binding_mismatch_fails_when_status_disagrees() {
+    for field in ["report", "declared", "run", "observers.plan"] {
+        let fx = MigrateFixture::one_edit();
+        let path = fx.stage.join("verify-report.json");
+        let mut report = read_json(&path);
+        let wrong = match field {
+            "report" => Value::Str("slip.verify.v2".into()),
+            "declared" => Value::Str(TEST_VERIFY_PLAN.to_string()),
+            "run" => Value::Str("/a/different/run".into()),
+            _ => Value::Int(1),
+        };
+        if field == "observers.plan" {
+            *edit_field(edit_field(&mut report, "observers"), "plan") = wrong;
+        } else {
+            *edit_field(&mut report, field) = wrong;
+        }
+        write_json(&path, &report);
+        // The report says verified (status 0); the child exits 1.
+        fs::write(fx.stage.join("verify-exit"), "1").unwrap();
+        let outcome = run_fixture(&fx, &fx.env());
+        assert!(
+            matches!(&outcome, Err(Failure::Error(msg))
+                if msg.contains(&format!("slip verify report has mismatched {field}"))),
+            "{field}: {outcome:?}"
+        );
+        assert_judge_run_error(&fx);
+    }
+}
+
+/// The report's `run` is compared with the path the child announced, not
+/// with its canonical form: a verify store reached through a symlink still
+/// verifies. Kills R1-run-compared-to-canonical.
+#[test]
+fn verify_accepts_a_run_path_announced_through_a_symlink() {
+    let fx = MigrateFixture::one_edit();
+    let hook = r#"rec="$(sed -e 's/^run //' "$STAGE/verify-published-run-line")"
+w="$(dirname "$store")"
+ln -s "$w" "$STAGE/work-link"
+alias="$STAGE/work-link/$(basename "$store")/runs/$plan/$(basename "$rec")"
+if [ -n "${report:-}" ]; then
+  sed -i "s|$rec|$alias|" "$report"
+fi
+printf 'run %s\n' "$alias"
+"#;
+    fs::write(fx.stage.join("verify-run-hook"), hook).unwrap();
+    let outcome = run_fixture(&fx, &fx.env());
+    assert!(matches!(outcome, Ok(true)), "{outcome:?}");
+    let result = fixture_result(&fx);
+    assert_eq!(get_u64(get_field(&result, "totals").unwrap(), "verified"), Some(1));
+}
+
 #[test]
 fn judged_children_reject_records_from_another_plan() {
     for name in ["parse", "verify"] {

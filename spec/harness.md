@@ -1593,9 +1593,13 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     or an identity-matched report that does not establish a consistent
     verdict gives `indeterminate:verify_report`.
   - **Limit `verify-report-detail`.** The harness checks report identity
-    and the verdict evidence used to classify each observer. It leaves the
-    derived rules id, image mappings, presentation limits, finding details
-    and unused diagnostic counters to the `slip verify` producer.
+    and the consistency of the report's own verdict evidence. It trusts
+    `slip verify` to report each observer's acceptance accurately. The
+    harness does not cross-check acceptance against the run record's job
+    ends. A `Crashed` attempt with no shard and an accepting report still
+    counts as verified if the other checks pass. The derived rules id, image
+    mappings, presentation limits, finding details and unused diagnostic
+    counters also remain the producer's responsibility.
 - **Mutually exclusive outcomes.** Every selected TU receives **exactly one**
   of seven outcomes (their sum equals the selected TU count):
   - `verified`: `clang` and `verify` accept, and this unit's final map
