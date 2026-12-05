@@ -3,3 +3,4 @@ keeps `using namespace legacy;` (over an emptied `namespace legacy { }`), so `g(
 finds `::g(long)`: `use()` returns 4, not 3. The decision is `retarget`
 (keep-all-moved-right).
 clang++-19 -std=c++20: pre and post both compile (a silent change).
+slip verify (WP-305): `not_verified`, observer `mismatch`, `changed use()`.

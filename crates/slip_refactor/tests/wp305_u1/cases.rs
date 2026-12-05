@@ -230,3 +230,27 @@ fn u1_f2_shapes_all_move_no_macro_body() {
     let m = accepted_m("u1_f2_move", &done);
     assert!(m.contains("using namespace acme;\nusing namespace cl;"), "{m}");
 }
+
+/// Review-245 probe s6 (and t3): a directive outside the root (`namespace w`)
+/// nominates `legacy`, every unit it reaches moves, but a read-only header still
+/// opens `legacy` (a dependency's declaration): the image still declares `legacy`,
+/// so the directive must still name it. A stayer's view declared before the
+/// directive rules out `retarget` (`spec/migrate.md` §2.2 U1): it is paired.
+/// Retargeted, verify rejects the image (`using_directive does not name legacy`).
+#[test]
+fn u1_stayer_view_before_directive_pairs_not_retargets() {
+    let files = [
+        ("dep/keep.h", "#pragma once\nnamespace legacy { int dep_anchor(); }\n"),
+        (
+            "m.cpp",
+            "#include \"dep/keep.h\"\nint f(long) { return 2; }\n\
+             namespace legacy { inline int f(int) { return 1; } inline int g() { return 0; } }\n\
+             namespace w {\nusing namespace legacy;\n}\n\
+             int main() { using namespace w; return f(0) + legacy::g() - 1; }\n",
+        ),
+    ];
+    let done = rq_case("u1_s6", &files, &["m.cpp"]);
+    let m = accepted_m("u1_s6", &done);
+    assert!(m.contains("using namespace legacy;\nusing namespace ::acme;\n"), "{m}");
+    assert!(m.contains("return f(0) + acme::g() - 1;"), "{m}");
+}

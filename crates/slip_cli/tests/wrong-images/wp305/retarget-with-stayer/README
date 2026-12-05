@@ -3,3 +3,4 @@ moves; both are found through `using namespace legacy;`. The image retargets the
 directive (`using namespace acme;`), so `h(1)` finds `::h(long)`: `use()` returns 5,
 not 4. The decision for this directive is `pair` (pair-right).
 clang++-19 -std=c++20: pre and post both compile (a silent change).
+slip verify (WP-305): `not_verified`, observer `mismatch`, `changed use()`.

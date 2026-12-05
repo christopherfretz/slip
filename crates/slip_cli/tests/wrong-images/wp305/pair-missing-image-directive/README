@@ -2,3 +2,4 @@ WP-305 (U1): `pair` without its image directive. `legacy::h(int)` stays and
 `legacy::g(int)` moves; the image keeps `using namespace legacy;` but does not write
 `using namespace ::acme;`, so `g(1)` finds `::g(long)`: `use()` returns 5, not 4.
 clang++-19 -std=c++20: pre and post both compile (a silent change).
+slip verify (WP-305): `not_verified`, observer `mismatch`, `changed use()`.
