@@ -10,12 +10,16 @@
 
 #![cfg(unix)]
 
+#[cfg(target_os = "linux")]
+#[path = "common/build_env.rs"]
+mod build_fixture;
 mod common;
 
 use common::Fixture;
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::Command;
+use xtask::corpus::build_env::Jobserver;
 use xtask::corpus::{self, Corpus, Ctx, Done, Layout, rows};
 
 const KILN: &str = "\
@@ -297,6 +301,7 @@ impl Fake {
         let log = f.path("log");
         let cmake = format!(
             "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"cmake $*\" >> '{log}'\n\
+             if [ -d /proc/$$ ]; then cat /proc/$$/environ > '{log}.cmake.env'; fi\n\
              while [ $# -gt 0 ]; do case \"$1\" in -B) shift; B=\"$1\";; esac; shift; done\n\
              mkdir -p \"$B/CMakeFiles\" \"$B/sub/CMakeFiles/gen.dir\" \"$B/sub/CMakeFiles/dep.dir\"\n\
              printf 'gen: sub/CMakeFiles/gen.dir/rule\\ndep: sub/CMakeFiles/dep.dir/rule\\n\
@@ -307,7 +312,10 @@ impl Fake {
             log = log.display()
         );
         let make = format!(
-            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"make $*\" >> '{log}'\nmkdir -p sub\ntouch sub/gen.inc sub/dep.def\n\
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"make $*\" >> '{log}'\n\
+             case \"$1\" in -f) step=file;; *) step=$1;; esac\n\
+             if [ -d /proc/$$ ]; then cat /proc/$$/environ > '{log}.make-'\"$step\".env; fi\n\
+             mkdir -p sub\ntouch sub/gen.inc sub/dep.def\n\
              if [ \"$1\" = -f ]; then touch \"$3\"; fi\n",
             log = log.display()
         );
@@ -330,12 +338,16 @@ impl Fake {
     }
     fn configure(&self, c: &Corpus) -> Result<corpus::Configured, String> {
         let mut out = Vec::new();
-        let mut ctx = Ctx {
-            layout: self.layout(c),
-            path: Some(OsString::from(self.f.path("bin"))),
-            out: &mut out,
-        };
-        corpus::configure(c, &mut ctx)
+        let mut ctx = Ctx { layout: self.layout(c), path: Some(self.path()), out: &mut out };
+        corpus::configure(c, &mut ctx, &Jobserver::None)
+    }
+    fn path(&self) -> OsString {
+        std::env::join_paths([
+            self.f.path("bin").as_path(),
+            Path::new("/usr/bin"),
+            Path::new("/bin"),
+        ])
+        .unwrap()
     }
     /// The logged calls since the last `take`, whole.
     fn take_lines(&self) -> Vec<String> {
@@ -349,6 +361,51 @@ impl Fake {
         let _ = std::fs::remove_file(self.f.path("log"));
         text.lines().map(|l| l.split(' ').next().unwrap_or_default().to_owned()).collect()
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn wp283_corpus_configure_runs_in_the_build_environment() {
+    let generate = "\"gen\", \"gen:sub/extra.h\"";
+    let c = fake_corpus("", generate);
+    let fake = Fake::new("wp283-corpus-build-env", &c);
+    let path = fake.path();
+    fake.f
+        .write("repo/bench/corpora.toml", &row("tiny", "tiny", "", generate, "fakecc", "fakecxx"));
+    fake.f.write("repo/kiln/scripts/oss/projects.toml", &kiln(&c.url));
+    let fifo = fake.f.path("jobserver");
+    assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let flags = format!("--jobserver-auth=fifo:{}", fifo.display());
+    let run = |makeflags: &str| {
+        Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["corpus", "configure", "tiny"])
+            .env_clear()
+            .envs(build_fixture::hostile(fake.f.root()))
+            .env("CARGO_MANIFEST_DIR", fake.f.path("repo/xtask"))
+            .env("SLIP_CORPUS_DIR", fake.f.path("root"))
+            .env("PATH", &path)
+            .env("MAKEFLAGS", makeflags)
+            .output()
+            .unwrap()
+    };
+    let invalid = run("--jobserver-auth=fifo:relative");
+    assert_eq!(invalid.status.code(), Some(2), "{invalid:?}");
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("MAKEFLAGS jobserver FIFO"));
+    assert!(!fake.f.path("log").exists(), "a conductor ran before validating the FIFO");
+    let result = run(&format!("ni -j2 {flags} -- CXX_FLAGS=-DINJECTED"));
+    assert!(result.status.success(), "{result:?}");
+    let out = String::from_utf8(result.stdout).unwrap();
+    assert!(
+        out.contains("generate: make 2 targets (jobs from the MAKEFLAGS jobserver fifo;"),
+        "{out}"
+    );
+    let tmp = fake.layout(&c).dir.join("configure-tmp");
+    let want = build_fixture::expected(&path, &tmp, Some(flags.as_ref()));
+    for step in ["cmake", "make-gen", "make-file"] {
+        let actual = build_fixture::recorded(&fake.f.path(&format!("log.{step}.env")));
+        assert_eq!(actual, want, "{step}");
+    }
+    assert!(!tmp.exists(), "configure removes its build scratch");
 }
 
 fn fake_corpus(configure: &str, generate: &str) -> Corpus {
@@ -539,7 +596,7 @@ fn fetch_and_configure_a_local_project() {
     assert!(!fx.path("root/tiny/src.partial").exists());
     assert_eq!(corpus::fetch(&c, &mut ctx).unwrap(), Done::Current);
 
-    let done = corpus::configure(&c, &mut ctx).unwrap();
+    let done = corpus::configure(&c, &mut ctx, &Jobserver::None).unwrap();
     assert_eq!(
         (done.cmake, done.generate, done.entries, done.generated),
         (Done::Ran, Done::Ran, 1, 1)
@@ -547,7 +604,7 @@ fn fetch_and_configure_a_local_project() {
     assert_eq!(std::fs::read_to_string(layout.build.join("gen.inc")).unwrap(), text);
     let db = std::fs::read_to_string(layout.database()).unwrap();
     assert!(db.contains("main.cpp"), "{db}");
-    let done = corpus::configure(&c, &mut ctx).unwrap();
+    let done = corpus::configure(&c, &mut ctx, &Jobserver::None).unwrap();
     assert_eq!((done.cmake, done.generate), (Done::Current, Done::Current));
     let st = corpus::status(&c, &layout);
     assert!(st.source.is_some() && st.configured && st.generated);

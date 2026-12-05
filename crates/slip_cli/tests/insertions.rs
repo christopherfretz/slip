@@ -11,11 +11,14 @@
 #![forbid(unsafe_code)]
 
 mod common;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::process::Command;
 
 use slip_apply::{Files, build};
 use slip_digest::records::records;
@@ -388,7 +391,7 @@ fn insert_spelled_obligation_unseen_fails() {
     .unwrap();
 
     // 1. Real `slip parse` to produce the plan and round-0 map shard with real digests & names.
-    let out_parse = Command::new(SLIP)
+    let out_parse = proc::program(SLIP)
         .args([
             "parse",
             "--db",
@@ -517,7 +520,7 @@ fn insert_spelled_obligation_unseen_fails() {
     drop(store);
 
     // 3. Real `slip reduce`.
-    let out_reduce = Command::new(SLIP)
+    let out_reduce = proc::program(SLIP)
         .args([
             "reduce",
             "--store",
@@ -540,7 +543,7 @@ fn insert_spelled_obligation_unseen_fails() {
         red_stdout.lines().find_map(|l| l.strip_prefix("edits ")).expect("edits line").trim();
 
     // 4. Real `slip check` (builds overlay and runs the real verify worker through Kiln).
-    let out_check = Command::new(SLIP)
+    let out_check = proc::program(SLIP)
         .args([
             "check",
             "--store",
@@ -822,7 +825,7 @@ fn insert_at_directive_refused_by_slip_check() {
     drop(store);
 
     // Reduce produces an accepted edit set (reduce reads no source).
-    let out_reduce = Command::new(SLIP)
+    let out_reduce = proc::program(SLIP)
         .args([
             "reduce",
             "--store",
@@ -845,7 +848,7 @@ fn insert_at_directive_refused_by_slip_check() {
         stdout.lines().find_map(|l| l.strip_prefix("edits ")).expect("edits id line").trim();
 
     // `slip check` reads source and refuses the insertion crossing `#define` with exit status 3.
-    let out_check = Command::new(SLIP)
+    let out_check = proc::program(SLIP)
         .args([
             "check",
             "--store",

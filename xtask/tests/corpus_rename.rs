@@ -22,6 +22,8 @@
     reason = "a test sets up a store and reads a transcript of lines built as text"
 )]
 
+#[path = "common/build_env.rs"]
+mod build_fixture;
 mod common;
 
 use common::Fixture;
@@ -39,8 +41,10 @@ use slip_model::{
     Observer, Origin, Outcome as ShardOutcome, Phase, Plan, Reason as PlanReason, Run, RunRecord,
     Shard, Status, formats,
 };
+use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use xtask::corpus::build_env::{BuildEnv, Jobserver};
 use xtask::corpus::rename::{self, Env};
 use xtask::corpus::rows::{self, ExpectedExcluded, ExpectedUnparsed};
 use xtask::corpus::{self, Layout};
@@ -111,13 +115,25 @@ case "$cmd" in
   toolchain)
     [ -e "$D/toolchain.fail" ] && { echo "toolchain probe failed" >&2; exit 3; }
     cxx=$(cat "$D/toolchain.clangxx")
-    printf '{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"llvm_dir":"/opt/fake-llvm","llvm_major":19,"clangxx":"%s","libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"/opt/fake-res","search":[]}\n' "$cxx"
+    # The four search lists the stand-in clang reports, or the ones a test
+    # wrote (the real clang's, for a real judge).
+    if [ -e "$D/toolchain.search" ]; then
+      search=$(cat "$D/toolchain.search")
+    else
+      search='@SEARCH@'
+    fi
+    printf '{"target":"x86_64-unknown-linux-gnu","kiln_pin":"012345678","clang_compat":22,"llvm_dir":"/opt/fake-llvm","llvm_major":19,"clangxx":"%s","libcxx_include_base":null,"libcxx_include_dirs":[],"gcc":null,"libstdcxx_include_dirs":[],"resource_dir":"/opt/fake-res","search":%s}\n' "$cxx" "$search"
     exit 0 ;;
 esac
 exit 99
 "#;
 
-/// The stand-in clang: rejects the units named in `reject` always and
+/// The stand-in clang: with `-v` (every judge run has it) reports a
+/// version 19 banner and its real directory as `InstalledDir:` (as clang
+/// does; `installed.wrong` names another directory for the units it lists,
+/// `installed.none` lists units that report none and exit 1); answers the
+/// identity probes (`empty.cpp`) with the search lists of the stand-in
+/// `slip toolchain`; rejects the units named in `reject` always and
 /// those in `reject.after` only with `-ivfsoverlay`; crashes on units
 /// listed in `crash` (exit 139 on both), `crash.before` / `crash.after`
 /// (exit 139 on pre/post), `crash.text` / `crash.signal_text` (exit 1 with
@@ -129,17 +145,61 @@ vfs=
 file=
 syntax=
 no_crash=
+no_default_config=
+verbose=
+libcxx=
+nobuiltin=
 while [ $# -gt 0 ]; do
   case "$1" in
     -ivfsoverlay) vfs=$2; shift ;;
     -fsyntax-only) syntax=1 ;;
     -fno-crash-diagnostics) no_crash=1 ;;
-    *.cpp) file=$(basename "$1") ;;
+    --no-default-config) no_default_config=1 ;;
+    -v) verbose=1 ;;
+    -stdlib=libc++) libcxx=1 ;;
+    -nobuiltininc) nobuiltin=1 ;;
+    *.c|*.cpp) file=${1##*/} ;;
   esac
   shift
 done
 [ -n "$syntax" ] || exit 8
+# Missing case files select no units. Skip grep in that common case.
+listed() {
+  [ -f "$D/$1" ] && grep -qx "$file" "$D/$1" 2>/dev/null
+}
+case "$file" in
+  build-probe.c|build-probe.cpp)
+    [ -n "$verbose" ] && [ -z "$no_default_config" ] && [ "$CLANG_NO_DEFAULT_CONFIG" = 1 ] || exit 11
+    driver=$(readlink -f "$0")
+    printf 'InstalledDir: %s\n' "${driver%/*}" >&2
+    printf '%s\n' "$file" >> "$D/build-probe.log"
+    if listed build.config; then
+      printf 'Configuration file: /x/clang++.cfg\n' >&2
+    fi
+    exit 0 ;;
+esac
 [ -n "$no_crash" ] || exit 9
+if [ -n "$verbose" ]; then
+  echo "clang version 19.1.7 (stand-in)" >&2
+  if listed installed.none; then
+    echo "clang: error: no installation" >&2
+    exit 1
+  fi
+  driver=$(readlink -f "$0")
+  inst=${driver%/*}
+  if [ -e "$D/installed.wrong" ] && listed installed.wrong.units; then
+    inst=$(cat "$D/installed.wrong")
+  fi
+  printf 'InstalledDir: %s\n' "$inst" >&2
+  if listed config.units; then
+    printf 'Configuration file: /x/clang++.cfg\n' >&2
+  fi
+fi
+if [ "$file" = empty.cpp ]; then
+  # An identity probe (in its own scratch TMPDIR).
+@PROBE@  echo "probe" >> "$D/probe.log"
+  exit 0
+fi
 case "$TMPDIR" in
   */rename/accept-tmp) ;;
   *) exit 10 ;;
@@ -147,31 +207,31 @@ esac
 : > "$TMPDIR/touched-$file"
 [ -n "$vfs" ] && [ ! -f "$vfs" ] && exit 7
 echo "$file ${vfs:+post}" >> "$D/clang.log"
-if grep -qx "$file" "$D/crash" 2>/dev/null; then
+if listed crash; then
   echo "clang: error: clang frontend command failed with exit code 139" >&2
   exit 139
 fi
-if [ -z "$vfs" ] && grep -qx "$file" "$D/crash.before" 2>/dev/null; then
+if [ -z "$vfs" ] && listed crash.before; then
   echo "clang: error: clang frontend command failed with exit code 139" >&2
   exit 139
 fi
-if [ -n "$vfs" ] && grep -qx "$file" "$D/crash.after" 2>/dev/null; then
+if [ -n "$vfs" ] && listed crash.after; then
   echo "clang: error: clang frontend command failed with exit code 139" >&2
   exit 139
 fi
-if grep -qx "$file" "$D/crash.text" 2>/dev/null; then
+if listed crash.text; then
   echo "PLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/" >&2
   exit 1
 fi
-if grep -qx "$file" "$D/crash.signal_text" 2>/dev/null; then
+if listed crash.signal_text; then
   echo "clang: error: clang frontend command failed due to signal" >&2
   exit 1
 fi
-if grep -qx "$file" "$D/crash.signal" 2>/dev/null; then
+if listed crash.signal; then
   kill -SEGV $$
 fi
-if grep -qx "$file" "$D/reject" 2>/dev/null; then echo "$file:1:1: error: always" >&2; exit 1; fi
-if [ -n "$vfs" ] && grep -qx "$file" "$D/reject.after" 2>/dev/null; then
+if listed reject; then echo "$file:1:1: error: always" >&2; exit 1; fi
+if [ -n "$vfs" ] && listed reject.after; then
   echo "$file:2:5: error: use of undeclared identifier 'h'" >&2; exit 1
 fi
 exit 0
@@ -181,11 +241,13 @@ const CMAKE: &str = r#"#!/bin/sh
 [ "$1" = --probe ] && exit 0
 D=@DIR@
 echo "cmake $*" >> "$D/log"
+cat /proc/$$/environ > "$D/cmake.env"
 while [ $# -gt 0 ]; do case "$1" in -B) shift; B="$1";; esac; shift; done
 [ -e "$D/cmake.fail" ] && { echo "CMake Error: failing"; exit 1; }
 mkdir -p "$B/CMakeFiles/gen.dir"
 printf 'gen: CMakeFiles/gen.dir/rule\n' > "$B/CMakeFiles/Makefile2"
 printf 'gen: CMakeFiles/gen\n' > "$B/CMakeFiles/gen.dir/build.make"
+printf 'extra.h: gen\n' >> "$B/CMakeFiles/gen.dir/build.make"
 if [ -e "$D/back.bad_db" ]; then cp "$D/back.bad_db" "$B/compile_commands.json"; else echo "[]" > "$B/compile_commands.json"; fi
 "#;
 
@@ -193,6 +255,9 @@ const MAKE: &str = r#"#!/bin/sh
 [ "$1" = --probe ] && exit 0
 D=@DIR@
 echo "make $*" >> "$D/log"
+case "$1" in -f) step=file;; *) step=$1;; esac
+cat /proc/$$/environ > "$D/make-$step.env"
+if [ "$step" = file ]; then touch "$3"; fi
 [ -e "$D/make.fail" ] && { echo "a.cpp:2:5: error: failing"; exit 2; }
 exit 0
 "#;
@@ -340,10 +405,14 @@ impl World {
         let dir = f.path("fake").display().to_string();
         for (name, text) in [("slip", SLIP), ("fakecxx", CLANG), ("cmake", CMAKE), ("make", MAKE)] {
             let p = f.path(&format!("bin/{name}"));
-            common::write_executable(&p, text.replace("@DIR@", &dir)).unwrap();
+            let text = text
+                .replace("@DIR@", &dir)
+                .replace("@SEARCH@", &common::standin_search_json())
+                .replace("@PROBE@", &common::standin_probe_sh());
+            common::write_executable(&p, text).unwrap();
         }
         // Mirror real LLVM (`clang-19` and `clang++-19` both symlink to the same
-        // multicall `clang` binary) so `verify_judge_identity` accepts both.
+        // multicall `clang` binary) so `corpus::judge::identify` accepts both.
         std::os::unix::fs::symlink("fakecxx", f.path("bin/fakecc")).unwrap();
         let fakecxx_real = std::fs::canonicalize(f.path("bin/fakecxx")).unwrap();
         std::fs::write(f.path("fake/toolchain.clangxx"), fakecxx_real.to_string_lossy().as_bytes())
@@ -767,17 +836,40 @@ impl World {
             corpus_dir: Some(self.f.path("corpora").into()),
             target_dir: None,
             path: Some(path.into()),
+            makeflags: None,
         }
     }
 
     fn run(&self, args: &[&str]) -> (Result<bool, Failure>, String) {
+        self.run_env(args, &self.env())
+    }
+
+    fn run_env(&self, args: &[&str], env: &Env) -> (Result<bool, Failure>, String) {
         let mut a: Vec<String> = vec!["tiny".to_owned()];
         a.extend(["--from", "lib::f", "--to", "h"].iter().map(|s| (*s).to_owned()));
         a.extend(args.iter().map(|s| (*s).to_owned()));
         a.extend(["--slip".to_owned(), self.f.path("bin/slip").display().to_string()]);
         let mut out = Vec::new();
-        let r = rename::run(&self.f.path("repo"), &a, &self.env(), &mut out);
+        let r = rename::run(&self.f.path("repo"), &a, env, &mut out);
         (r, String::from_utf8(out).unwrap())
+    }
+
+    fn run_build_cli(
+        &self,
+        vars: std::collections::BTreeMap<OsString, OsString>,
+    ) -> std::process::Output {
+        std::process::Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args([
+                "corpus", "rename", "tiny", "--from", "lib::f", "--to", "h", "--build", "--slip",
+            ])
+            .arg(self.f.path("bin/slip"))
+            .env_clear()
+            .envs(vars)
+            .env("CARGO_MANIFEST_DIR", self.f.path("repo/xtask"))
+            .env("SLIP_CORPUS_DIR", self.f.path("corpora"))
+            .env("PATH", self.env().path.unwrap())
+            .output()
+            .unwrap()
     }
 
     fn log(&self) -> String {
@@ -874,11 +966,13 @@ fn s6_5_rename_verifies() {
     assert!(out.contains("\nstate verified\n"), "{out}");
     // The calls: the pre-flight census (`--version`, `parse`), the corpus
     // rename with --patch and never --write, `reduce`, `toolchain --json`
-    // (FU-2 judge identity check), and the inverse over the copy with --write.
+    // (FU-2 judge identity check), `toolchain --json` again (the build's
+    // identity check of both CMake drivers, fix round 1 WA-2), and the
+    // inverse over the copy with --write.
     let log = w.log();
     let calls: Vec<&str> =
         log.lines().filter(|l| !l.starts_with("make ") && !l.starts_with("cmake ")).collect();
-    assert_eq!(calls.len(), 6, "{log}");
+    assert_eq!(calls.len(), 7, "{log}");
     let dir = w.dir().display().to_string();
     assert!(calls[0].starts_with("--version"), "{}", calls[0]);
     assert!(calls[1].starts_with("parse --db "), "{}", calls[1]);
@@ -894,7 +988,8 @@ fn s6_5_rename_verifies() {
     assert!(calls[3].starts_with("reduce --plan "), "{}", calls[3]);
     assert!(calls[3].contains(&format!("--store {dir}/slip-store")), "{}", calls[3]);
     assert_eq!(calls[4], "toolchain --json", "{}", calls[4]);
-    let back = calls[5];
+    assert_eq!(calls[5], "toolchain --json", "{}", calls[5]);
+    let back = calls[6];
     assert!(back.starts_with("rename --from lib::h --to f --db "), "{back}");
     assert!(back.contains(&format!("{dir}/rename-build/compile_commands.json")), "{back}");
     assert!(back.contains(&format!("--owned {dir}/rename-copy")), "{back}");
@@ -1478,7 +1573,10 @@ fn s6_5_accept_removes_accept_tmp() {
     assert_eq!(probe_err.kind(), std::io::ErrorKind::NotFound, "{probe_err}");
     let (r, out) = w.run(&["--accept", "-j", "1"]);
     assert!(matches!(r, Ok(false)), "{r:?}\n{out}");
-    assert!(out.contains("check accept: FAIL (cannot run "), "{out}");
+    // The judge cannot be started: its identity probe (the first spawn of
+    // it, fix round 1) fails, before any unit runs.
+    assert!(out.contains("check accept: FAIL (accept: `clang++-19` oracle ("), "{out}");
+    assert!(out.contains("failed to run: No such file or directory"), "{out}");
     assert!(!w.dir().join("rename/accept-tmp").exists(), "accept-tmp leaked on spawn error");
 }
 
@@ -2579,23 +2677,30 @@ fn wp278_fu2_corpus_judge_is_d1_shaped_and_verified() {
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fake-cargo"), &judge).unwrap();
         let mut cfg_path = judge.as_os_str().to_os_string();
         cfg_path.push(".cfg");
+        // `slip toolchain --json` reports the compiled stand-in's real path
+        // (mirroring `clang++-19 -> /usr/lib/llvm-19/bin/clang`), and it
+        // answers `-v` with that path's directory, as clang does (WP-283).
+        let judge_real = std::fs::canonicalize(&judge).unwrap();
         std::fs::write(
             PathBuf::from(cfg_path),
-            format!("dump_env_seq={}|judge\n", dumps.display()),
+            format!(
+                "dump_env_seq={}|judge\ninstalled_dir={}\n",
+                dumps.display(),
+                judge_real.parent().unwrap().display()
+            ),
         )
         .unwrap();
-        // `slip toolchain --json` reports the compiled stand-in's real path
-        // (mirroring `clang++-19 -> /usr/lib/llvm-19/bin/clang`).
-        let judge_real = std::fs::canonicalize(&judge).unwrap();
         std::fs::write(w.f.path("fake/toolchain.clangxx"), judge_real.to_string_lossy().as_bytes())
             .unwrap();
 
         let (r, out) = w.run(&["--accept", "-j", "1"]);
         assert!(matches!(r, Ok(true)), "D1 stand-in judge must pass:\n{r:?}\n{out}");
 
-        // 3 observers × 2 images (pre + post) = 6 spawns.
+        // The driver's 4 identity probes (`-v` on `empty.cpp`, in their own
+        // scratch TMPDIR under `accept-tmp`), then 3 observers × (pre, post)
+        // = 10 spawns, every one D1-shaped.
         let mut count = 0usize;
-        for idx in 0.. {
+        for idx in 0usize.. {
             let ep = dumps.join(format!("judge-{idx}.env"));
             if !ep.is_file() {
                 break;
@@ -2608,12 +2713,15 @@ fn wp278_fu2_corpus_judge_is_d1_shaped_and_verified() {
                 1,
                 "spawn {idx} must clear env leaving ONLY TMPDIR, got: {seen:?}"
             );
-            let tmpdir = seen
-                .get(std::ffi::OsStr::new("TMPDIR"))
-                .expect("TMPDIR must be present")
-                .to_string_lossy();
+            let tmpdir =
+                seen.get(OsStr::new("TMPDIR")).expect("TMPDIR must be present").to_string_lossy();
+            let probe = idx < 4;
             assert!(
-                tmpdir.ends_with("/rename/accept-tmp"),
+                if probe {
+                    tmpdir.contains("/rename/accept-tmp/.preflight-oracle-")
+                } else {
+                    tmpdir.ends_with("/rename/accept-tmp")
+                },
                 "spawn {idx} TMPDIR must point to rename/accept-tmp, got: {tmpdir}"
             );
             let raw_args = std::fs::read(&ap).unwrap();
@@ -2633,14 +2741,15 @@ fn wp278_fu2_corpus_judge_is_d1_shaped_and_verified() {
                 "spawn {idx} must pass -fsyntax-only and -fno-crash-diagnostics: {argv:?}"
             );
             let has_vfs = argv.iter().any(|a| a == "-ivfsoverlay");
+            let is_probe = argv.iter().any(|a| a.ends_with("/empty.cpp"));
+            assert!(argv.iter().any(|a| a == "-v"), "spawn {idx} must pass -v: {argv:?}");
             assert_eq!(
-                has_vfs,
-                idx % 2 == 1,
-                "spawn {idx}: expected has_vfs={}, got argv={argv:?}",
-                idx % 2 == 1
+                (is_probe, has_vfs),
+                (probe, !probe && idx % 2 == 1),
+                "spawn {idx}: expected 4 probes, then pre, post in turn, got argv={argv:?}"
             );
         }
-        assert_eq!(count, 6, "expected 6 judge spawns (3 units × pre/post)");
+        assert_eq!(count, 10, "expected 10 judge spawns (4 probes, 3 units × pre/post)");
     }
 
     // (b) Real `clang++-19` with `--config-user-dir` holding `clang++.cfg`
@@ -2684,6 +2793,8 @@ fn wp278_fu2_corpus_judge_is_d1_shaped_and_verified() {
             real_clang_canon.to_string_lossy().as_bytes(),
         )
         .unwrap();
+        std::fs::write(w.f.path("fake/toolchain.search"), common::real_search_json(&real_clang))
+            .unwrap();
 
         // Build the 3-unit plan with `--config-user-dir=<cfg_dir>` on every
         // command: pre-image `a.cpp` rejects if `ZZ_FU2_CFG` is defined while
@@ -2796,5 +2907,266 @@ fn wp278_fu2_unused_compiler_does_not_decide_accept() {
         assert!(matches!(result, Ok(true)), "{label}: {result:?}\n{out}");
         assert!(out.contains("check accept: ok (3 commands"), "{out}");
         assert!(!marker.exists(), "{label}: the unused C driver ran");
+    }
+}
+
+/// Fix round 1, WA-2 (review probe `zz_review283_build_uses_an_unidentified_c_driver`):
+/// `--build` compiles with both `CMake` drivers, so both are identified before
+/// anything is configured, whatever the plan judged. A C driver that is not
+/// Kiln's `clang++` refuses the build of a C++-only plan whose accept passed,
+/// and `cmake` never runs.
+#[test]
+fn wp283_build_identifies_the_c_driver_the_plan_does_not_judge() {
+    if !tools_present() {
+        return;
+    }
+    let w = World::new("wp283-build-cc");
+    std::fs::remove_file(w.f.path("bin/fakecc")).unwrap();
+    common::write_executable(&w.f.path("bin/fakecc"), "#!/bin/sh\nexit 0\n").unwrap();
+    w.records(&Run1::of(State::Verified));
+    let (r, out) = w.run(&["--accept", "--build", "-j", "2"]);
+    assert!(matches!(r, Ok(false)), "{r:?}\n{out}");
+    assert!(out.contains("check accept: ok (3 commands"), "the plan's judge is identified:\n{out}");
+    assert!(out.contains("check build: FAIL (build: clang oracle ("), "{out}");
+    assert!(out.contains("is not the clang++ of Kiln's selected LLVM"), "{out}");
+    let log = w.log();
+    assert!(!log.contains("cmake "), "configured before the drivers were identified:\n{log}");
+    // The neighbouring legitimate case: the same run with the C driver a
+    // link to Kiln's clang++ builds.
+    let w = World::new("wp283-build-cc-control");
+    w.records(&Run1::of(State::Verified));
+    let (r, out) = w.run(&["--accept", "--build", "-j", "2"]);
+    assert!(matches!(r, Ok(true)), "{r:?}\n{out}");
+    let progress = "no jobserver fifo: make runs one job";
+    assert!(out.contains(&format!("step generate: started ({progress};")), "{out}");
+    assert!(out.contains(&format!("step build: started (make all; {progress};")), "{out}");
+    for tool in ["make-gen", "make-all"] {
+        let vars = build_fixture::recorded(&w.f.path(&format!("fake/{tool}.env")));
+        assert!(!vars.contains_key(OsStr::new("MAKEFLAGS")), "{tool}: {vars:?}");
+    }
+    let log = w.log();
+    assert!(
+        log.contains(&format!("-DCMAKE_C_COMPILER={}", w.f.path("bin/fakecc").display())),
+        "{log}"
+    );
+}
+
+/// Fix round 1, WA-2 (review probe `zz_review283_build_without_accept_identifies_nothing`):
+/// `--build` without `--accept` identifies its drivers too. Drivers that are
+/// the file Kiln names but do not answer as clang (`-v` reports nothing) are
+/// refused before `cmake` runs; so is a C++ driver that is another file.
+#[test]
+fn wp283_build_without_accept_identifies_both_drivers() {
+    if !tools_present() {
+        return;
+    }
+    for (tag, which) in
+        [("both-silent", ["fakecc", "fakecxx"].as_slice()), ("cxx-other", &["fakecxx"])]
+    {
+        let w = World::new(&format!("wp283-build-only-{tag}"));
+        for n in which {
+            std::fs::remove_file(w.f.path(&format!("bin/{n}"))).unwrap();
+            common::write_executable(&w.f.path(&format!("bin/{n}")), "#!/bin/sh\nexit 0\n")
+                .unwrap();
+        }
+        if which.len() == 1 {
+            // Kiln names another file than the C++ driver now is.
+            let other = w.f.path("bin/kiln-clang");
+            common::write_executable(&other, CLANG.replace("@DIR@", "/nonexistent")).unwrap();
+            std::fs::write(
+                w.f.path("fake/toolchain.clangxx"),
+                std::fs::canonicalize(&other).unwrap().as_os_str().as_encoded_bytes(),
+            )
+            .unwrap();
+        }
+        w.records(&Run1::of(State::Verified));
+        let (r, out) = w.run(&["--build"]);
+        assert!(matches!(r, Ok(false)), "{tag}: {r:?}\n{out}");
+        assert!(out.contains("check build: FAIL (build: "), "{tag}: {out}");
+        assert!(!w.log().contains("cmake "), "{tag}: configured unidentified:\n{}", w.log());
+    }
+}
+
+/// Re-check 1 WA-1: make options without a FIFO leave the build environment
+/// at its base list.
+#[test]
+fn wp283_hostile_makeflags_do_not_enter_build_env() {
+    let path = OsStr::new("/bin:/usr/bin");
+    let tmp = Path::new("/tmp");
+    let expected = build_fixture::expected(path, tmp, None);
+    let cases = [
+        "n",
+        "i",
+        "t",
+        "k",
+        "--ignore-errors",
+        "-- X=1",
+        "-B",
+        "-o a.cpp",
+        "-W a.cpp",
+        "--eval=all: ; true",
+        "-f /absent.mk",
+        "-C /absent",
+        "-e -- CXX=wrong",
+    ];
+    for flags in cases {
+        let jobs = Jobserver::of_caller(Some(OsStr::new(flags)))
+            .unwrap_or_else(|error| panic!("{flags:?}: {error}"));
+        assert_eq!(jobs, Jobserver::None, "{flags:?}");
+        let build_env = BuildEnv::new(path, tmp, &jobs).unwrap();
+        assert_eq!(build_env.vars(), &expected, "{flags:?}");
+    }
+}
+
+/// Both make conductors receive one literal FIFO authorization word.
+#[test]
+fn wp283_build_makeflags_is_the_fifo_word_only() {
+    let w = World::new("wp283-build-makeflags");
+    w.records(&Run1::of(State::Verified));
+    let fifo = w.f.path("jobs");
+    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let auth = format!("--jobserver-auth=fifo:{}", fifo.display());
+    let makeflags = format!("ni -j2 {auth} -- CXX_FLAGS=-no-canonical-prefixes");
+    let result =
+        w.run_build_cli(std::collections::BTreeMap::from([("MAKEFLAGS".into(), makeflags.into())]));
+    assert!(result.status.success(), "{result:?}");
+    let out = String::from_utf8(result.stdout).unwrap();
+    for tool in ["make-gen", "make-all"] {
+        let vars = build_fixture::recorded(&w.f.path(&format!("fake/{tool}.env")));
+        assert_eq!(
+            vars.get(OsStr::new("MAKEFLAGS")).map(OsString::as_os_str),
+            Some(OsStr::new(&auth)),
+            "{tool}"
+        );
+    }
+    let progress = "jobs from the MAKEFLAGS jobserver fifo";
+    assert!(out.contains(&format!("step generate: started ({progress};")), "{out}");
+    assert!(out.contains(&format!("step build: started (make all; {progress};")), "{out}");
+}
+
+/// The tool wrappers record the environment of the shell at exec, before
+/// shell variables are added. The inverse patch is a separate slip subject.
+#[test]
+fn wp283_build_env_equals_its_list_under_a_hostile_caller() {
+    let corpora = CORPORA.replace("[\"gen\"]", "[\"gen\", \"gen:extra.h\"]");
+    let w = World::with_corpora("wp283-build-env", &corpora);
+    w.records(&Run1::of(State::Verified));
+    w.f.write("extra.mk", "all:\n\t@true\n");
+    let path = w.env().path.unwrap();
+    for (tool, record) in [("patch", "[ \"$1\" != -R ]"), ("df", "true")] {
+        let real = corpus::find_tool(tool, std::env::var_os("PATH").as_deref()).unwrap();
+        let env = w.f.path(&format!("fake/{tool}.env"));
+        let script = format!(
+            "#!/bin/sh\nif {record}; then cat /proc/$$/environ > '{}'; fi\nexec '{}' \"$@\"\n",
+            env.display(),
+            real.display()
+        );
+        common::write_executable(&w.f.path(&format!("bin/{tool}")), script).unwrap();
+    }
+    let fifo = w.f.path("jobs");
+    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let flags = format!("--jobserver-auth=fifo:{}", fifo.display());
+    let mut caller = build_fixture::hostile(w.f.root());
+    caller.insert("MAKEFLAGS".into(), format!("ni -j2 {flags} -- CXX_FLAGS=-DINJECTED").into());
+    let result = w.run_build_cli(caller);
+    assert!(result.status.success(), "{result:?}");
+    let tmp = w.dir().join("rename/build-tmp");
+    let want = build_fixture::expected(&path, &tmp, Some(flags.as_ref()));
+    for tool in ["df", "patch", "cmake", "make-gen", "make-file", "make-all"] {
+        let actual = build_fixture::recorded(&w.f.path(&format!("fake/{tool}.env")));
+        assert_eq!(actual, want, "{tool}");
+    }
+    assert!(!tmp.exists(), "rename removes its build scratch");
+}
+
+/// WP-283 T5: a build's own probe must report its installation with no config,
+/// even when both drivers passed the direct oracle probes.
+#[test]
+fn wp283_build_probe_refuses_a_configuration_file() {
+    if !tools_present() {
+        return;
+    }
+    let both = "build-probe.c\nbuild-probe.cpp\n";
+    for (tag, config, expected_probes) in [
+        ("c-config", "build-probe.c\n", "build-probe.c\n"),
+        ("cxx-config", "build-probe.cpp\n", both),
+        ("control", "", both),
+    ] {
+        let w = World::new(&format!("wp283-build-probe-{tag}"));
+        w.records(&Run1::of(State::Verified));
+        std::fs::write(w.f.path("fake/build.config"), config).unwrap();
+        let (result, out) = w.run(&["--build"]);
+        let probes = std::fs::read_to_string(w.f.path("fake/build-probe.log")).unwrap();
+        assert_eq!(probes, expected_probes, "{tag}: {out}");
+        if config.is_empty() {
+            assert!(matches!(result, Ok(true)), "{tag}: {result:?}\n{out}");
+            assert!(w.log().contains("cmake "), "{tag}: {out}");
+        } else {
+            assert!(matches!(result, Ok(false)), "{tag}: {result:?}\n{out}");
+            assert!(out.contains("check build: FAIL (build: clang oracle ("), "{tag}: {out}");
+            assert!(
+                out.contains("reported `Configuration file:` for /x/clang++.cfg"),
+                "{tag}: {out}"
+            );
+            assert!(!w.log().contains("cmake "), "{tag}: configured before refusal\n{out}");
+        }
+    }
+}
+
+/// Fix round 1, SF-2 (the review's R-REN-IGN and R-STATUS): each verdict run
+/// of `--accept` is refused unless that very run reports the identified
+/// `InstalledDir:`. A stand-in that passes identity but reports another
+/// directory on one unit's verdict run, or exits 1 reporting none, refuses
+/// the accept and names the unit; the same stand-in on no unit passes.
+#[test]
+fn wp283_accept_refuses_a_verdict_run_reporting_another_installation() {
+    for (tag, file, units, needle) in [
+        ("wrong", "installed.wrong.units", "b.cpp\n", "reports InstalledDir /opt/elsewhere/bin"),
+        ("none", "installed.none", "b.cpp\n", "reported no single `InstalledDir:` line"),
+        ("control", "installed.none", "", ""),
+    ] {
+        let w = World::new(&format!("wp283-accept-installdir-{tag}"));
+        w.records(&Run1::of(State::Verified));
+        std::fs::write(w.f.path("fake/installed.wrong"), "/opt/elsewhere/bin").unwrap();
+        std::fs::write(w.f.path(&format!("fake/{file}")), units).unwrap();
+        let (r, out) = w.run(&["--accept", "-j", "1"]);
+        if needle.is_empty() {
+            assert!(matches!(r, Ok(true)), "{tag}: {r:?}\n{out}");
+            assert!(out.contains("check accept: ok (3 commands"), "{tag}: {out}");
+            continue;
+        }
+        assert!(matches!(r, Ok(false)), "{tag}: {r:?}\n{out}");
+        let b = w.src.join("b.cpp").display().to_string();
+        assert!(out.contains("check accept: FAIL (accept: clang oracle ("), "{tag}: {out}");
+        assert!(out.contains(&format!("run with the arguments of {b} {needle}")), "{tag}: {out}");
+    }
+}
+
+/// WP-283 T6: both accepted and rejected clang statuses carry an identity
+/// report. A reported config invalidates either verdict.
+#[test]
+fn wp283_accept_refuses_a_run_reporting_a_configuration_file() {
+    for (tag, config_units, rejected_units) in
+        [("exit-zero", "b.cpp\n", ""), ("exit-one", "b.cpp\n", "b.cpp\n"), ("control", "", "")]
+    {
+        let w = World::new(&format!("wp283-accept-config-{tag}"));
+        w.records(&Run1::of(State::Verified));
+        std::fs::write(w.f.path("fake/config.units"), config_units).unwrap();
+        std::fs::write(w.f.path("fake/reject"), rejected_units).unwrap();
+        let (result, out) = w.run(&["--accept", "-j", "1"]);
+        if config_units.is_empty() {
+            assert!(matches!(result, Ok(true)), "{tag}: {result:?}\n{out}");
+            assert!(out.contains("check accept: ok (3 commands"), "{tag}: {out}");
+        } else {
+            let b = w.src.join("b.cpp");
+            assert!(matches!(result, Ok(false)), "{tag}: {result:?}\n{out}");
+            assert!(
+                out.contains(&format!(
+                    "run with the arguments of {} reported `Configuration file:` for /x/clang++.cfg",
+                    b.display()
+                )),
+                "{tag}: {out}"
+            );
+        }
     }
 }

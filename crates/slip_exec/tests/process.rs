@@ -8,6 +8,8 @@ mod common;
 #[path = "../../../tests/common/executable.rs"]
 mod executable;
 
+use common::proc;
+
 use slip_exec::process::{
     self, Child, Io, Killed, Limits, ProcSampler, SAMPLE_INTERVAL, Sample, Sampler,
 };
@@ -24,7 +26,7 @@ fn scratch(tag: &str) -> Scratch {
 }
 
 fn sh(script: &str) -> Command {
-    let mut c = Command::new("sh");
+    let mut c = proc::tool("sh");
     c.args(["-c", script]);
     c
 }
@@ -37,7 +39,7 @@ fn stdout_only() -> Io {
 /// here capped: `unlimited`, or the KiB of a cap the test binary itself was
 /// started under (a harness may cap test binaries).
 fn inherited_cap() -> String {
-    let out = Command::new("/bin/sh").args(["-c", "ulimit -v"]).output().unwrap();
+    let out = proc::program("/bin/sh").args(["-c", "ulimit -v"]).output().unwrap();
     assert!(out.status.success());
     String::from_utf8(out.stdout).unwrap()
 }
@@ -241,10 +243,10 @@ fn s4_address_space_cap_wraps_transparently() {
 #[test]
 fn s4_address_space_cap_stops_a_hog() {
     assert!(
-        Command::new("python3").arg("--version").output().is_ok_and(|o| o.status.success()),
+        proc::tool("python3").arg("--version").output().is_ok_and(|o| o.status.success()),
         "python3 is required (checked by `cargo xtask ci` preflight)"
     );
-    let mut hog = Command::new("python3");
+    let mut hog = proc::tool("python3");
     hog.args(["-c", "b = bytearray(1 << 30); print(len(b))"]);
     let small = Limits { address_space: Some(256 << 20), ..Limits::default() };
     let (_, status) = output(&hog, &small);
@@ -268,7 +270,7 @@ fn s4_zero_cap_is_rejected() {
 #[test]
 fn s4_without_sh_starts_directly() {
     let dir = scratch("no-sh");
-    let mut c = Command::new("/bin/sh");
+    let mut c = proc::program("/bin/sh");
     c.args(["-c", "ulimit -v"]).env("PATH", &*dir);
     let capped = Limits { address_space: Some(300 << 20), ..Limits::default() };
     let (out, status) = output(&c, &capped);
@@ -308,7 +310,7 @@ fn s4_table_from_spawn_to_reap() {
 /// A spawn that fails is an error of its own kind.
 #[test]
 fn s4_failed_spawn_is_an_error() {
-    let e = Child::spawn(&Command::new("/nonexistent/slip-x"), Io::null(), &Limits::default());
+    let e = Child::spawn(&proc::program("/nonexistent/slip-x"), Io::null(), &Limits::default());
     assert_eq!(e.unwrap_err().kind(), std::io::ErrorKind::NotFound);
 }
 
@@ -344,7 +346,7 @@ fn etxtbsy_spawn_retry_helper() {
     let mut writer = Some(std::fs::OpenOptions::new().write(true).open(&script).unwrap());
     let mut observed_busy = false;
     let out = process::retry_etxtbsy(|| {
-        let result = Command::new(&script).output();
+        let result = proc::program(&script).output();
         if let Err(err) = &result {
             assert!(process::is_etxtbsy(err), "{err}");
             observed_busy = true;

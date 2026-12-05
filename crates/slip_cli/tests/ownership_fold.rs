@@ -20,10 +20,14 @@
 //!    `slip apply --write` refusal on an ownership conflict.
 
 mod common;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command as OsCommand, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use slip_cli::image::{Image, RootMap};
@@ -1324,7 +1328,7 @@ impl Out {
 }
 
 fn run_slip(dir: &Path, args: &[&str]) -> Out {
-    let mut cmd = OsCommand::new(SLIP);
+    let mut cmd = proc::program(SLIP);
     cmd.args(args)
         .current_dir(dir)
         .stdin(Stdio::null())

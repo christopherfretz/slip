@@ -1,0 +1,23 @@
+# Direct Command constructors by file and purpose.
+crates/slip_exec/src/bin/slip-fake-worker.rs 1 subject
+crates/slip_exec/src/pool.rs 1 subject
+crates/slip_exec/src/process.rs 6 subject
+tests/common/oracle.rs 1 oracle
+tests/common/proc.rs 1 subject
+xtask/src/bin/fake-cargo.rs 6 gate
+xtask/src/bin/fake-slip.rs 2 gate
+xtask/src/census.rs 1 gate
+xtask/src/ci_env_exec.rs 1 gate
+xtask/src/corpus.rs 2 gate
+xtask/src/corpus/build_env.rs 2 build
+xtask/src/corpus/migrate.rs 5 subject
+xtask/src/corpus/rename.rs 1 subject
+xtask/src/corpus/survey.rs 1 subject
+xtask/src/fscheck.rs 1 gate
+xtask/src/lint/oracle_spawn.rs 1 gate
+xtask/src/repo.rs 1 gate
+xtask/src/slip_run.rs 2 subject
+xtask/src/test_runner.rs 1 gate
+xtask/src/transform.rs 1 gate
+xtask/src/transform/oracles.rs 1 oracle
+xtask/src/transform/run.rs 2 subject

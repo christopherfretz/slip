@@ -7,6 +7,8 @@
 
 mod common;
 
+use common::proc;
+
 use std::fs;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
@@ -671,7 +673,7 @@ fn s7_3_refused_open_leaves_stale_entries() {
     let dir = scratch("journal-stale");
     let root = dir.join("store");
     let journal = exclusive(&dir).journal_path();
-    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let mut child = proc::tool("true").spawn().unwrap();
     let dead = child.id();
     child.wait().unwrap();
     let stale = root.join("tmp").join(format!("{dead}.0.tmp"));
