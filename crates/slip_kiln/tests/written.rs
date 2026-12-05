@@ -32,11 +32,11 @@ use slip_kiln::{ParseOptions, Unit, parse_observer_with};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
 
 /// A directory under the work root, emptied first.
-fn tree(name: &str) -> PathBuf {
-    let dir = common::work_root().join("written").join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::canonicalize(&dir).unwrap()
+fn tree(name: &str) -> case_scratch::Scratch {
+    case_scratch::Scratch::from_root(common::work_root, &format!("written-{name}"))
+        .unwrap()
+        .canonicalized()
+        .unwrap()
 }
 
 fn observer(dir: &Path, argv: &[String]) -> Observer {
@@ -2868,3 +2868,6 @@ fn wp245_directive_paths_on_every_row_kind() {
         assert_eq!(specs, vec![(vec![lab("a", at("using namespace a; template"))], false)]);
     });
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

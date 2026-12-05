@@ -26,16 +26,15 @@ use slip_model::{
 
 /// A directory of the test's own (its real path), removed on drop.
 struct Fixture {
-    root: PathBuf,
+    root: case_scratch::Scratch,
 }
 
 impl Fixture {
     fn new(name: &str) -> Fixture {
-        let base =
-            std::env::temp_dir().join(format!("slip-digest-map-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        let root = std::fs::canonicalize(&base).unwrap();
+        let root = case_scratch::Scratch::in_temp(&format!("slip-digest-map-{name}"))
+            .unwrap()
+            .canonicalized()
+            .unwrap();
         Fixture { root }
     }
 
@@ -848,3 +847,6 @@ fn wp172_map_unit_owned_non_input_buffer_without_decl_succeeds() {
         "unexpected error: {err}"
     );
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

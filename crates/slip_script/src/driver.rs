@@ -1297,19 +1297,16 @@ mod tests {
         assert!(e.to_string().contains("a transform needs 268435456"), "{e}");
     }
 
-    fn unit_file(name: &str, text: &str) -> (PathBuf, PathBuf) {
-        let dir = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join(format!("driver-unit-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn unit_file(name: &str, text: &str) -> (super::case_scratch::Scratch, PathBuf, PathBuf) {
+        let exe = std::env::current_exe().unwrap();
+        let root = exe.parent().unwrap();
+        let dir = super::case_scratch::Scratch::new(root, &format!("driver-unit-{name}")).unwrap();
         let file = dir.join("t.cpp");
         std::fs::write(&file, text).unwrap();
         let resource =
             std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resource"))
                 .unwrap();
-        (resource, std::fs::canonicalize(file).unwrap())
+        (dir, resource, std::fs::canonicalize(file).unwrap())
     }
 
     // WP-089 "Decided since" item 3, and N6/N8 of the review: after a run
@@ -1318,7 +1315,7 @@ mod tests {
     // tripping run is made by hand; `tests/stack.rs` trips the guard.
     #[test]
     fn decided_3_a_retired_transform_is_not_run_again() {
-        let (resource, file) = unit_file(
+        let (_scratch, resource, file) = unit_file(
             "retired",
             "#include <slip/meta.h>\nconsteval void transform() { (void)slip::lookup(\"x\"); }\n",
         );
@@ -1374,7 +1371,7 @@ mod tests {
         // profiles (`docs/wp/WP-206.md` STOP #2): nesting 40 parentheses inside
         // 500 instantiation levels stays below `TEMPLATE_DEPTH` (512) while
         // exceeding the 4 MiB guard even with optimised Kiln stack frames.
-        let (resource, file) = unit_file(
+        let (_scratch, resource, file) = unit_file(
             "pre-run",
             "#include <slip/meta.h>\n#include \"kiln_meta.h\"\n\
              template <int K> struct R { static constexpr int v = R<K - 1>::v + 1 + ((((((((((((((((((((((((((((((((((((((((K)))))))))))))))))))))))))))))))))))))))) - K; };\n\
@@ -1423,3 +1420,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

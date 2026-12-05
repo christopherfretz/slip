@@ -11,8 +11,6 @@
 //! behaviour pass; the tests of the defects WP-147 item 2 fixed assert
 //! the right result (the inventory states what they gave before).
 
-use std::path::Path;
-
 use slip_kiln::kiln::source::FileOrigin;
 use slip_kiln::sites::Sites;
 use slip_kiln::tree::Tree;
@@ -20,9 +18,11 @@ use slip_kiln::{ParseOptions, Unit};
 use slip_model::transform::Ownership;
 use slip_model::{Shard, Status};
 
-fn tree(name: &str, files: &[(&str, &str)]) -> Tree {
+fn tree(name: &str, files: &[(&str, &str)]) -> (case_scratch::Scratch, Tree) {
     let files: Vec<(&str, &[u8])> = files.iter().map(|(p, t)| (*p, t.as_bytes())).collect();
-    Tree::new(Path::new(env!("CARGO_TARGET_TMPDIR")), name, &files).expect("the tree")
+    let scratch = case_scratch::Scratch::in_target(name).expect("the case directory");
+    let tree = Tree::new(&scratch, name, &files).expect("the tree");
+    (scratch, tree)
 }
 
 /// Whether the tree's volume finds `rel` (written) under `other`; says so
@@ -82,7 +82,7 @@ fn inputs(shard: &Shard) -> Vec<String> {
 /// in it; clang warns here, `-Wnonportable-include-path`).
 #[test]
 fn kiln_include_in_another_case() {
-    let t = tree(
+    let (_scratch, t) = tree(
         "one-spelling-kiln-case",
         &[("inc/foo.h", "int foo_v;\n"), ("main.cpp", "#include \"inc/Foo.h\"\nint m = foo_v;\n")],
     );
@@ -92,7 +92,7 @@ fn kiln_include_in_another_case() {
     let (shard, b) = parse(&t, "main.cpp");
     assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
     // The control: the same unit with the include spelled as on disk.
-    let c = tree(
+    let (_scratch, c) = tree(
         "one-spelling-kiln-case-control",
         &[("inc/foo.h", "int foo_v;\n"), ("main.cpp", "#include \"inc/foo.h\"\nint m = foo_v;\n")],
     );
@@ -129,7 +129,7 @@ fn kiln_one_header_under_two_spellings() {
     ] {
         for (first, second) in [("foo.h", "FOO.H"), ("FOO.H", "foo.h"), ("foo.h", "foo.h")] {
             let main = format!("#include \"inc/{first}\"\n#include \"inc/{second}\"\nS s;\n");
-            let t = tree(
+            let (_scratch, t) = tree(
                 &format!("one-spelling-kiln-{kind}"),
                 &[("inc/foo.h", header), ("main.cpp", &main)],
             );
@@ -154,7 +154,7 @@ fn kiln_one_header_under_two_spellings() {
 /// keeps the case it was asked with.
 #[test]
 fn s8_4_input_has_the_spelling_on_disk() {
-    let t = tree(
+    let (_scratch, t) = tree(
         "one-spelling-input-case",
         &[("inc/foo.h", "int foo_v;\n"), ("main.cpp", "#include \"inc/Foo.h\"\nint m = foo_v;\n")],
     );
@@ -180,7 +180,7 @@ fn s8_4_consulted_paths_are_counted() {
     let main = "#if __has_include(\"PROBED.h\")\n#endif\n\
                 const unsigned char d[] = {\n#embed \"DATA.bin\"\n};\n\
                 static_assert(sizeof d == 3);\n";
-    let t = tree(
+    let (_scratch, t) = tree(
         "one-spelling-consulted",
         &[("data.bin", "abc"), ("probed.h", "int p;\n"), ("main.cpp", main)],
     );
@@ -212,7 +212,8 @@ fn respelled(shard: &Shard) -> Option<u64> {
 fn s8_4_input_in_another_normalisation_has_the_spelling_on_disk() {
     let (nfc, nfd) = ("caf\u{e9}.h", "cafe\u{301}.h");
     let main = format!("#include \"{nfd}\"\nint m = cafe_v;\n");
-    let t = tree("one-spelling-input-nfd", &[(nfc, "int cafe_v;\n"), ("main.cpp", &main)]);
+    let (_scratch, t) =
+        tree("one-spelling-input-nfd", &[(nfc, "int cafe_v;\n"), ("main.cpp", &main)]);
     if !folds(&t, nfd, "s8_4_input_in_another_normalisation_has_the_spelling_on_disk") {
         return;
     }
@@ -237,7 +238,7 @@ fn vendor_ownership(t: &Tree) -> Ownership {
 /// it is owned.
 fn header_owned(include: &str) -> Option<(Tree, Vec<(String, bool)>)> {
     let main = format!("#include \"{include}\"\nint m = vendor_v;\n");
-    let t = tree(
+    let (_scratch, t) = tree(
         "one-spelling-sites",
         &[("src/vendor/x.h", "int vendor_v;\n"), ("src/main.cpp", &main)],
     );
@@ -278,3 +279,6 @@ fn s2_1_sites_readonly_header_through_another_case() {
     assert_eq!(got.len(), 1, "{got:?}");
     assert!(!got[0].1, "read-only under any spelling: {got:?}");
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

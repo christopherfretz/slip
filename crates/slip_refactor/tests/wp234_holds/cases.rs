@@ -879,9 +879,10 @@ fn adl_hold_r22_ownerless_closure() {
     let x = "namespace ext { template <class T> constexpr int tag(T) { return 0; } }\n\
              namespace legacy {\nusing ::ext::tag;\nstatic_assert(tag([] {}) == 0);\nstruct K { int v; };\n}\n";
     let m = "#include \"x.h\"\nint main() { return legacy::K{}.v; }\n";
-    let err = Fixture::try_build("adl_hold_r22", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"))
-        .err()
-        .expect("ADL through a Holder::Text closure must fail closed");
+    let (_tree, _scratch, err) =
+        Fixture::try_build("adl_hold_r22", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"))
+            .err()
+            .expect("ADL through a Holder::Text closure must fail closed");
     assert!(err.starts_with("lookup_unknown:"), "expected lookup_unknown, got: {err}");
 }
 
@@ -2584,7 +2585,7 @@ fn adl_hold_closure_bringer_text_fails_closed() {
                struct K { int v; };\n\
              }\n";
     let m = "#include \"x.h\"\nint main() { return legacy::K{}.v; }\n";
-    let err =
+    let (_tree, _scratch, err) =
         Fixture::try_build("adl_hold_closure_text", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"))
             .err()
             .expect("Holder::Text closure bringer must fail closed with lookup_unknown");

@@ -11,13 +11,8 @@ fn strs(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
-fn temp_corpus_root(label: &str) -> PathBuf {
-    let base = std::env::var_os("SLIP_TEST_ROOT")
-        .map_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")), PathBuf::from);
-    let dir = base.join(format!("xtask-corpus-survey-{label}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn temp_corpus_root(label: &str) -> case_scratch::Scratch {
+    case_scratch::Scratch::in_test_root_or_target(&format!("xtask-corpus-survey-{label}")).unwrap()
 }
 
 #[test]
@@ -185,3 +180,6 @@ fn parse_args_rejects_bad_usage() {
     assert!(resolve_defaults("llvm", &opts).is_err());
     assert!(resolve_defaults("other", &Options::default()).is_err());
 }
+
+#[path = "../../tests/common/scratch.rs"]
+mod case_scratch;

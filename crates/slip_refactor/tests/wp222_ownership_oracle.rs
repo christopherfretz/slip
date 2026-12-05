@@ -144,6 +144,8 @@ fn extract_with_oracle(
 }
 
 struct Case {
+    _tree: Tree,
+    _scratch: case_scratch::Scratch,
     fold: Result<FoldOutput, String>,
     oracles: Vec<(String, wp222_oracle::Oracle)>,
 }
@@ -157,7 +159,8 @@ fn run(
     policy: &str,
 ) -> Case {
     let bytes: Vec<(&str, &[u8])> = files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
-    let tree = Tree::new(&common::work_root(), name, &bytes).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, name, &bytes).unwrap();
     let root = tree.root().to_string_lossy().into_owned();
     let own = Ownership {
         owned: vec![root.as_bytes().to_vec()],
@@ -184,7 +187,7 @@ fn run(
     let mut opts = FoldOptions::new(rule, own, Wraps::Unwired, Derived::Unwired);
     opts.policy = Policy::parse(policy).unwrap();
     let fold = fold(&VecShards(items), &store.0, &fm, &mut opts).map_err(|e| e.to_string());
-    Case { fold, oracles }
+    Case { _tree: tree, _scratch: tree_parent, fold, oracles }
 }
 
 fn check_oracle(name: &str, c: &Case) {
@@ -277,8 +280,11 @@ fn check_all_move(name: &str, c: &Case, files: &[(&str, &str)], observers: &[&st
         .collect();
     let pre_b: Vec<(&str, &[u8])> = files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
     let post_b: Vec<(&str, &[u8])> = post.iter().map(|(p, s)| (p.as_str(), s.as_bytes())).collect();
-    let pre_t = Tree::new(&common::work_root(), &format!("{name}_vpre"), &pre_b).unwrap();
-    let post_t = Tree::new(&common::work_root(), &format!("{name}_vpost"), &post_b).unwrap();
+    let pre_t_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let pre_t = Tree::new(&pre_t_parent, &format!("{name}_vpre"), &pre_b).unwrap();
+    let post_t_parent =
+        case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let post_t = Tree::new(&post_t_parent, &format!("{name}_vpost"), &post_b).unwrap();
     let inv = MigrateRule::parse("acme", "legacy").unwrap();
     let vr = RuleTable::new(vec![inv.to_key_rule()]).unwrap();
     for &m in observers {
@@ -787,10 +793,11 @@ struct Mover {};
 }
 int run() { acme::Mover m; (void)m; return f(legacy::pinned::a, 1) + f(legacy::pinned::b, 2L); }
 ";
-    let pre_t =
-        Tree::new(&common::work_root(), "o222_v5b_pre", &[("t.cpp", pre.as_bytes())]).unwrap();
-    let post_t =
-        Tree::new(&common::work_root(), "o222_v5b_post", &[("t.cpp", post.as_bytes())]).unwrap();
+    let pre_t_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let pre_t = Tree::new(&pre_t_parent, "o222_v5b_pre", &[("t.cpp", pre.as_bytes())]).unwrap();
+    let post_t_parent =
+        case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let post_t = Tree::new(&post_t_parent, "o222_v5b_post", &[("t.cpp", post.as_bytes())]).unwrap();
     check_clang(pre_t.root(), "t.cpp", "o222_v5b pre");
     check_clang(post_t.root(), "t.cpp", "o222_v5b post");
     let inv = MigrateRule::parse("acme", "legacy").unwrap();
@@ -818,7 +825,8 @@ fn wp222_oracle_own_g_rebuilt_root_and_fragment() {
         ),
     ];
     let bytes: Vec<(&str, &[u8])> = files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
-    let tree = Tree::new(&common::work_root(), "o222_own_g_rebuilt", &bytes).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, "o222_own_g_rebuilt", &bytes).unwrap();
     let root = tree.root().to_string_lossy().into_owned();
     let own = Ownership {
         owned: vec![root.as_bytes().to_vec()],
@@ -844,3 +852,5 @@ fn wp222_oracle_own_g_rebuilt_root_and_fragment() {
     assert_eq!(by_name.get("legacy::gen_v"), Some(&(false, true)), "{by_name:?}");
     assert_eq!(by_name.get("legacy::frag_fn()"), Some(&(false, false)), "{by_name:?}");
 }
+
+use common::case_scratch;

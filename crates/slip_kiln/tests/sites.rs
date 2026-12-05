@@ -172,8 +172,9 @@ fn with_tree<R: Send>(
     files: &[(&str, &[u8])],
     args: &[&str],
     f: impl FnOnce(&Unit<'_>, &Sites<'_, '_>, &str) -> R + Send,
-) -> R {
-    let tree = Tree::new(&common::work_root(), name, files).unwrap();
+) -> (case_scratch::Scratch, Tree, R) {
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, name, files).unwrap();
     let root = tree.root().to_str().unwrap().to_owned();
     let ownership = Ownership {
         owned: vec![root.clone().into_bytes()],
@@ -193,12 +194,18 @@ fn with_tree<R: Send>(
         })
         .unwrap();
     assert_eq!(shard.outcome.status, Status::Ok, "{name}: {:?}", shard.outcome);
-    r.expect("a parse happened")
+    (tree_parent, tree, r.expect("a parse happened"))
 }
 
 /// The answers for every name whose first character is spelled at the
 /// word `word` of `ctx` in `main.cpp`.
-fn main_names(name: &str, src: &str, args: &[&str], ctx: &str, word: &str) -> Vec<Got> {
+fn main_names(
+    name: &str,
+    src: &str,
+    args: &[&str],
+    ctx: &str,
+    word: &str,
+) -> (case_scratch::Scratch, Tree, Vec<Got>) {
     let lo = off(src, ctx, word);
     with_tree(name, &[("main.cpp", src.as_bytes())], args, |u, sites, root| {
         let spans = spelled_at(u, root, "main.cpp", lo);
@@ -218,14 +225,15 @@ fn one(gots: Vec<Got>) -> Got {
 #[test]
 fn s2_2_tier0_plain_text() {
     let src = "int foo;\nint g() { return foo; }\n";
-    let got = main_names("t0", src, &[], "return foo", "foo");
+    let (_scratch, _tree, got) = main_names("t0", src, &[], "return foo", "foo");
     assert_eq!(one(got), at("main.cpp", off(src, "return foo", "foo"), "foo", T0, None));
 }
 
 #[test]
 fn s2_2_tier1_an_argument() {
     let src = "#define F(x) int x = 0;\nF(foo)\n";
-    let got = one(main_names("t1", src, &[], "F(foo)", "foo"));
+    let (_scratch, _tree, got) = main_names("t1", src, &[], "F(foo)", "foo");
+    let got = one(got);
     assert_eq!(
         got,
         at("main.cpp", off(src, "F(foo)", "foo"), "foo", T1, Some((off(src, "F(foo)", "F"), "F")))
@@ -235,7 +243,8 @@ fn s2_2_tier1_an_argument() {
 #[test]
 fn s2_2_tier1_through_two_macros() {
     let src = "#define F(x) int x = 0;\n#define G(y) F(y)\nG(foo)\n";
-    let got = one(main_names("t1two", src, &[], "G(foo)", "foo"));
+    let (_scratch, _tree, got) = main_names("t1two", src, &[], "G(foo)", "foo");
+    let got = one(got);
     assert_eq!(
         got,
         at("main.cpp", off(src, "G(foo)", "foo"), "foo", T1, Some((off(src, "G(foo)", "G"), "G")))
@@ -247,7 +256,8 @@ fn s2_2_tier1_through_two_macros() {
 #[test]
 fn s2_2_tier2_an_argument_naming_an_object_like_macro() {
     let src = "#define N foo\n#define F(x) int x = 0;\nF(N)\n";
-    let got = one(main_names("t2arg", src, &[], "N foo", "foo"));
+    let (_scratch, _tree, got) = main_names("t2arg", src, &[], "N foo", "foo");
+    let got = one(got);
     let lo = off(src, "N foo", "foo");
     assert_eq!(
         got,
@@ -263,7 +273,8 @@ fn s2_2_tier2_an_argument_naming_an_object_like_macro() {
 #[test]
 fn s2_2_tier2_a_body() {
     let src = "#define D int foo = 0;\nD\n";
-    let got = one(main_names("t2body", src, &[], "int foo", "foo"));
+    let (_scratch, _tree, got) = main_names("t2body", src, &[], "int foo", "foo");
+    let got = one(got);
     let lo = off(src, "int foo", "foo");
     assert_eq!(
         got,
@@ -283,7 +294,7 @@ fn s2_2_tier2_a_body() {
 fn s2_2_tier2_a_body_in_a_read_only_header() {
     let h = "#define D int foo = 0;\n";
     let src = "#include \"dep/d.h\"\nD\n";
-    let got = with_tree(
+    let (_scratch, _tree, got) = with_tree(
         "t2dep",
         &[("main.cpp", src.as_bytes()), ("dep/d.h", h.as_bytes())],
         &[],
@@ -301,12 +312,14 @@ fn s2_2_tier2_a_body_in_a_read_only_header() {
 #[test]
 fn s2_2_tier1_va_args_and_tier2_va_opt() {
     let src = "#define V(...) int __VA_ARGS__ = 0;\nV(foo)\n#define O(x, ...) int x __VA_OPT__(, bar) = 0;\nO(baz, 1)\n";
-    let got = one(main_names("va", src, &[], "V(foo)", "foo"));
+    let (_scratch, _tree, got) = main_names("va", src, &[], "V(foo)", "foo");
+    let got = one(got);
     assert_eq!(
         got,
         at("main.cpp", off(src, "V(foo)", "foo"), "foo", T1, Some((off(src, "V(foo)", "V"), "V")))
     );
-    let got = one(main_names("vaopt", src, &[], ", bar)", "bar"));
+    let (_scratch, _tree, got) = main_names("vaopt", src, &[], ", bar)", "bar");
+    let got = one(got);
     let lo = off(src, ", bar)", "bar");
     assert_eq!(
         got,
@@ -324,16 +337,19 @@ fn s2_2_tier1_va_args_and_tier2_va_opt() {
 fn s2_2_tier3_pasted() {
     let src = "#define P(a, b) int a##b = 0;\nP(fo, o)\nint g() { return foo; }\n";
     let lo = off(src, "P(fo", "P");
-    let got = with_tree("t3", &[("main.cpp", src.as_bytes())], &[], |u, s, root| {
-        // The declaration's name, found by its expansion location.
-        let sm = u.sm();
-        let spans: Vec<Span> = decl_names(u)
-            .iter()
-            .map(|d| d.name)
-            .filter(|n| sm.offset_of(sm.expansion_loc(n.lo)).is_some_and(|(_, o)| o as usize == lo))
-            .collect();
-        spans.into_iter().map(|sp| describe(u, s, root, sp, "foo")).collect::<Vec<_>>()
-    });
+    let (_scratch, _tree, got) =
+        with_tree("t3", &[("main.cpp", src.as_bytes())], &[], |u, s, root| {
+            // The declaration's name, found by its expansion location.
+            let sm = u.sm();
+            let spans: Vec<Span> = decl_names(u)
+                .iter()
+                .map(|d| d.name)
+                .filter(|n| {
+                    sm.offset_of(sm.expansion_loc(n.lo)).is_some_and(|(_, o)| o as usize == lo)
+                })
+                .collect();
+            spans.into_iter().map(|sp| describe(u, s, root, sp, "foo")).collect::<Vec<_>>()
+        });
     assert_eq!(one(got), refused(Reason::Pasted, T3, Some(("main.cpp", lo, "P")), Some((lo, "P"))));
 }
 
@@ -342,18 +358,19 @@ fn s2_2_tier3_pasted() {
 fn s2_2_tier3_stringised() {
     let src = "#define S(x) #x\nconst char *s = S(foo);\n";
     let lo = off(src, "S(foo)", "S");
-    let got = with_tree("t3str", &[("main.cpp", src.as_bytes())], &[], |u, s, root| {
-        let ast = u.ast();
-        let lits: Vec<Span> = (1..=ast.exprs.len())
-            .filter_map(|k| ExprId::try_new(u32::try_from(k).ok()?))
-            .filter(|&e| ast.exprs.get(e).kind() == ExprKind::StringLiteral)
-            .map(|e| {
-                let b = ast.begin_loc(e);
-                Span::new(b, u.token_end(b).unwrap())
-            })
-            .collect();
-        lits.into_iter().map(|sp| describe(u, s, root, sp, "\"foo\"")).collect::<Vec<_>>()
-    });
+    let (_scratch, _tree, got) =
+        with_tree("t3str", &[("main.cpp", src.as_bytes())], &[], |u, s, root| {
+            let ast = u.ast();
+            let lits: Vec<Span> = (1..=ast.exprs.len())
+                .filter_map(|k| ExprId::try_new(u32::try_from(k).ok()?))
+                .filter(|&e| ast.exprs.get(e).kind() == ExprKind::StringLiteral)
+                .map(|e| {
+                    let b = ast.begin_loc(e);
+                    Span::new(b, u.token_end(b).unwrap())
+                })
+                .collect();
+            lits.into_iter().map(|sp| describe(u, s, root, sp, "\"foo\"")).collect::<Vec<_>>()
+        });
     assert_eq!(one(got), refused(Reason::Pasted, T3, Some(("main.cpp", lo, "S")), Some((lo, "S"))));
 }
 
@@ -362,15 +379,18 @@ fn s2_2_tier3_stringised() {
 fn s2_2_tierx_a_name_from_the_command_line() {
     let src = "int NAME = 0;\n";
     let lo = off(src, "NAME", "NAME");
-    let got = with_tree("tx", &[("main.cpp", src.as_bytes())], &["-DNAME=foo"], |u, s, root| {
-        let sm = u.sm();
-        let spans: Vec<Span> = decl_names(u)
-            .iter()
-            .map(|d| d.name)
-            .filter(|n| sm.offset_of(sm.expansion_loc(n.lo)).is_some_and(|(_, o)| o as usize == lo))
-            .collect();
-        spans.into_iter().map(|sp| describe(u, s, root, sp, "foo")).collect::<Vec<_>>()
-    });
+    let (_scratch, _tree, got) =
+        with_tree("tx", &[("main.cpp", src.as_bytes())], &["-DNAME=foo"], |u, s, root| {
+            let sm = u.sm();
+            let spans: Vec<Span> = decl_names(u)
+                .iter()
+                .map(|d| d.name)
+                .filter(|n| {
+                    sm.offset_of(sm.expansion_loc(n.lo)).is_some_and(|(_, o)| o as usize == lo)
+                })
+                .collect();
+            spans.into_iter().map(|sp| describe(u, s, root, sp, "foo")).collect::<Vec<_>>()
+        });
     assert_eq!(
         one(got),
         refused(Reason::NotAFile, X, Some(("main.cpp", lo, "NAME")), Some((lo, "NAME")))
@@ -386,20 +406,22 @@ fn s2_2_tierx_a_name_from_the_command_line() {
 fn s2_2_tierx_qualifier_and_name_from_different_expansions() {
     let src = "namespace n { int m; }\n#define F(a, b) int y = a::b + 0;\nF(n, m)\n";
     let lo = off(src, "F(n, m)", "F");
-    let got = with_tree("txq", &[("main.cpp", src.as_bytes())], &[], |u, s, root| {
-        let sm = u.sm();
-        let r = written_refs(u)
-            .into_iter()
-            .find(|r| {
-                sm.offset_of(sm.spelling_loc(r.name.lo)).is_some_and(|(_, o)| o as usize == lo + 5)
-            })
-            .expect("the reference to m");
-        assert_ne!(r.first, r.name.lo, "qualified");
-        (
-            describe(u, s, root, Span::new(r.first, r.name.hi), "n::m"),
-            describe(u, s, root, r.name, "m"),
-        )
-    });
+    let (_scratch, _tree, got) =
+        with_tree("txq", &[("main.cpp", src.as_bytes())], &[], |u, s, root| {
+            let sm = u.sm();
+            let r = written_refs(u)
+                .into_iter()
+                .find(|r| {
+                    sm.offset_of(sm.spelling_loc(r.name.lo))
+                        .is_some_and(|(_, o)| o as usize == lo + 5)
+                })
+                .expect("the reference to m");
+            assert_ne!(r.first, r.name.lo, "qualified");
+            (
+                describe(u, s, root, Span::new(r.first, r.name.hi), "n::m"),
+                describe(u, s, root, r.name, "m"),
+            )
+        });
     assert_eq!(got.0, refused(Reason::Crossing, X, Some(("main.cpp", lo, "F")), Some((lo, "F"))));
     assert_eq!(got.1, at("main.cpp", lo + 5, "m", T1, Some((lo, "F"))));
 }
@@ -408,7 +430,13 @@ fn s2_2_tierx_qualifier_and_name_from_different_expansions() {
 /// is written at the word `word` of `ctx` in `main.cpp`, for the span
 /// from the start of the whole written name (`first`) to the name's end,
 /// with `spelling`.
-fn qualified(name: &str, src: &str, ctx: &str, word: &str, spelling: &str) -> Vec<Got> {
+fn qualified(
+    name: &str,
+    src: &str,
+    ctx: &str,
+    word: &str,
+    spelling: &str,
+) -> (case_scratch::Scratch, Tree, Vec<Got>) {
     let lo = off(src, ctx, word);
     with_tree(name, &[("main.cpp", src.as_bytes())], &[], |u, s, root| {
         let sm = u.sm();
@@ -430,20 +458,21 @@ fn qualified(name: &str, src: &str, ctx: &str, word: &str, spelling: &str) -> Ve
 #[test]
 fn s2_3_crossing_a_qualified_name_ending_in_a_macro() {
     let src = "namespace n { int m; }\n#define m m\nint g() { return n::m; }\n";
-    let got = qualified("f1", src, "return n::m", "n", "n::m");
+    let (_scratch, _tree, got) = qualified("f1", src, "return n::m", "n", "n::m");
     assert_eq!(one(got), refused(Reason::Crossing, X, None, None));
     let use_ = off(src, "return n::m", "m");
-    let got = with_tree("f1m", &[("main.cpp", src.as_bytes())], &[], |u, s, root| {
-        let sm = u.sm();
-        let names: Vec<Span> = written_refs(u)
-            .iter()
-            .map(|r| r.name)
-            .filter(|n| {
-                sm.offset_of(sm.expansion_loc(n.lo)).is_some_and(|(_, o)| o as usize == use_)
-            })
-            .collect();
-        names.into_iter().map(|n| describe(u, s, root, n, "m")).collect::<Vec<_>>()
-    });
+    let (_scratch, _tree, got) =
+        with_tree("f1m", &[("main.cpp", src.as_bytes())], &[], |u, s, root| {
+            let sm = u.sm();
+            let names: Vec<Span> = written_refs(u)
+                .iter()
+                .map(|r| r.name)
+                .filter(|n| {
+                    sm.offset_of(sm.expansion_loc(n.lo)).is_some_and(|(_, o)| o as usize == use_)
+                })
+                .collect();
+            names.into_iter().map(|n| describe(u, s, root, n, "m")).collect::<Vec<_>>()
+        });
     let got = one(got);
     assert_eq!(
         got,
@@ -460,7 +489,7 @@ fn s2_3_crossing_a_qualified_name_ending_in_a_macro() {
 #[test]
 fn s2_3_crossing_a_qualified_name_through_a_macro() {
     let src = "namespace a { namespace B { int c; } }\n#define B B\nint g() { return a::B::c; }\n";
-    let got = qualified("f1b", src, "return a::B::c", "a", "a::B::c");
+    let (_scratch, _tree, got) = qualified("f1b", src, "return a::B::c", "a", "a::B::c");
     // Two references start at `a`: `B` qualified by `a`, and `c`.
     assert_eq!(got, vec![refused(Reason::Crossing, X, None, None); got.len()]);
     assert!(!got.is_empty());
@@ -475,7 +504,12 @@ type Named = Vec<(String, Got)>;
 
 /// The declarations and the references of `main.cpp` whose name's span
 /// starts at the word `word` of `ctx`.
-fn forms(name: &str, src: &str, ctx: &str, word: &str) -> (Named, Named) {
+fn forms(
+    name: &str,
+    src: &str,
+    ctx: &str,
+    word: &str,
+) -> (case_scratch::Scratch, Tree, (Named, Named)) {
     let lo = off(src, ctx, word);
     with_tree(name, &[("main.cpp", src.as_bytes())], &[], |u, s, root| {
         let sm = u.sm();
@@ -500,7 +534,7 @@ fn names_of_a_destructor() {
     let src = "struct S { ~S(); };\nS::~S() {}\nvoid g(S *p) { p->~S(); }\n";
     for ctx in ["{ ~S(); }", "~S() {}", "p->~S()"] {
         let lo = off(src, ctx, "S");
-        let (decls, refs) = forms("dtor", src, ctx, "S");
+        let (_scratch, _tree, (decls, refs)) = forms("dtor", src, ctx, "S");
         let want = vec![("S".to_owned(), at("main.cpp", lo, "S", T0, None))];
         match ctx {
             "p->~S()" => assert_eq!((decls, refs), (vec![], want), "{ctx}"),
@@ -514,9 +548,9 @@ fn names_of_a_destructor() {
 fn names_of_an_operator_function() {
     let src = "struct S { S operator+(S) const; };\nS S::operator+(S) const { return *this; }\n\
                S g(S a) { return a.operator+(a); }\nS h(S a) { return a + a; }\n";
-    let (decls, refs) = forms("op", src, "operator+(S) const;", "operator");
+    let (_scratch, _tree, (decls, refs)) = forms("op", src, "operator+(S) const;", "operator");
     assert_eq!((decls, refs), (vec![], vec![]), "a declaration of an operator has no name");
-    let (decls, refs) = forms("op", src, "a.operator+(a)", "operator");
+    let (_scratch, _tree, (decls, refs)) = forms("op", src, "a.operator+(a)", "operator");
     let crossing = refused(Reason::Crossing, X, None, None);
     assert_eq!((decls, refs), (vec![], vec![("operator+".to_owned(), crossing)]));
 }
@@ -525,9 +559,9 @@ fn names_of_an_operator_function() {
 fn names_of_a_conversion_function() {
     let src = "struct S { operator int() const; };\nS::operator int() const { return 0; }\n\
                int g(S a) { return a.operator int(); }\n";
-    let (decls, refs) = forms("conv", src, "operator int() const;", "operator");
+    let (_scratch, _tree, (decls, refs)) = forms("conv", src, "operator int() const;", "operator");
     assert_eq!((decls, refs), (vec![], vec![]));
-    let (decls, refs) = forms("conv", src, "a.operator int()", "operator");
+    let (_scratch, _tree, (decls, refs)) = forms("conv", src, "a.operator int()", "operator");
     let crossing = refused(Reason::Crossing, X, None, None);
     assert_eq!((decls, refs), (vec![], vec![("operator int".to_owned(), crossing)]));
 }
@@ -536,12 +570,12 @@ fn names_of_a_conversion_function() {
 fn names_of_a_literal_operator() {
     let src = "unsigned long long operator\"\"_k(unsigned long long v) { return v; }\n\
                unsigned long long x = operator\"\"_k(1);\nunsigned long long y = 12_k;\n";
-    let (decls, refs) = forms("lit", src, "operator\"\"_k(unsigned", "operator");
+    let (_scratch, _tree, (decls, refs)) = forms("lit", src, "operator\"\"_k(unsigned", "operator");
     assert_eq!((decls, refs), (vec![], vec![]));
-    let (decls, refs) = forms("lit", src, "operator\"\"_k(1)", "operator");
+    let (_scratch, _tree, (decls, refs)) = forms("lit", src, "operator\"\"_k(1)", "operator");
     let crossing = refused(Reason::Crossing, X, None, None);
     assert_eq!((decls, refs), (vec![], vec![("operator\"\"_k".to_owned(), crossing)]));
-    let (decls, refs) = forms("lit", src, "12_k", "12_k");
+    let (_scratch, _tree, (decls, refs)) = forms("lit", src, "12_k", "12_k");
     assert_eq!((decls, refs), (vec![], vec![]), "a use as a literal is no name");
 }
 
@@ -551,7 +585,7 @@ fn names_of_a_template_id() {
                void g() { f<int>(1); }\n";
     for (ctx, decl) in [("f<int>(int)", true), ("f<int>(1)", false)] {
         let lo = off(src, ctx, "f");
-        let (decls, refs) = forms("tid", src, ctx, "f");
+        let (_scratch, _tree, (decls, refs)) = forms("tid", src, ctx, "f");
         let want = vec![("f".to_owned(), at("main.cpp", lo, "f", T0, None))];
         if decl {
             assert_eq!((decls, refs), (want.clone(), want), "{ctx}: a redeclaration");
@@ -566,7 +600,7 @@ fn names_of_a_qualified_declarator() {
     let src = "namespace n { void f(); }\nvoid n::f() {}\nvoid g() { n::f(); }\n";
     for (ctx, decl) in [("::f() {}", true), ("g() { n::f", false)] {
         let lo = off(src, ctx, "f");
-        let (decls, refs) = forms("qual", src, ctx, "f");
+        let (_scratch, _tree, (decls, refs)) = forms("qual", src, ctx, "f");
         let want = vec![("f".to_owned(), at("main.cpp", lo, "f", T0, None))];
         if decl {
             assert_eq!((decls, refs), (want.clone(), want), "{ctx}: a redeclaration");
@@ -575,7 +609,7 @@ fn names_of_a_qualified_declarator() {
         }
     }
     // The whole written name of the reference, `n::f`, is two tokens.
-    let got = qualified("qualn", src, "n::f(); }", "n", "n::f");
+    let (_scratch, _tree, got) = qualified("qualn", src, "n::f(); }", "n", "n::f");
     assert_eq!(one(got), refused(Reason::Crossing, X, None, None));
 }
 
@@ -588,7 +622,8 @@ fn s2_3_directive_interim_raw_string_line() {
     // `foo` begins with `#` inside a raw string, so `ranges` gives no
     // range and says why. Tier 0, no invocation: `at` is `None`.
     let src = "const char *s = R\"(\n# )\"; int foo = 0;\n";
-    let got = one(main_names("dir", src, &[], "int foo", "foo"));
+    let (_scratch, _tree, got) = main_names("dir", src, &[], "int foo", "foo");
+    let got = one(got);
     assert_eq!(got, refused(Reason::Directive, T0, None, None));
 }
 
@@ -596,7 +631,7 @@ fn s2_3_directive_interim_raw_string_line() {
 fn s2_3_not_owned() {
     let h = "int foo = 0;\n";
     let src = "#include \"dep/h.h\"\nint g() { return foo; }\n";
-    let got = with_tree(
+    let (_scratch, _tree, got) = with_tree(
         "ro",
         &[("main.cpp", src.as_bytes()), ("dep/h.h", h.as_bytes())],
         &[],
@@ -616,7 +651,7 @@ fn s2_3_rebuilt() {
     let h = "int foo = 0;\n";
     let src = "#include \"gen/h.h\"\n#include \"dep/r.h\"\nint g() { return foo + bar; }\n";
     let r = "int bar = 0;\n";
-    let got = with_tree(
+    let (_scratch, _tree, got) = with_tree(
         "rebuilt",
         &[("main.cpp", src.as_bytes()), ("gen/h.h", h.as_bytes()), ("dep/r.h", r.as_bytes())],
         &[],
@@ -656,7 +691,7 @@ fn s2_3_rebuilt() {
 #[test]
 fn s2_3_file_recoded() {
     let src: &[u8] = b"// \xff\nint foo = 0;\n";
-    let got = with_tree("rec", &[("main.cpp", src)], &[], |u, s, root| {
+    let (_scratch, _tree, got) = with_tree("rec", &[("main.cpp", src)], &[], |u, s, root| {
         // Kiln's text has three bytes for the one invalid byte.
         let spans = spelled_at(u, root, "main.cpp", 3 + 3 + 1 + 4);
         spans.into_iter().map(|sp| describe(u, s, root, sp, "foo")).collect::<Vec<_>>()
@@ -671,10 +706,11 @@ fn s2_3_not_plain_a_universal_character_name() {
     let src = "int caf\\u00e9 = 0;\nint g() { return caf\\u00e9; }\n";
     for ctx in ["int caf", "return caf"] {
         let lo = off(src, ctx, "caf");
-        let got = with_tree("ucn", &[("main.cpp", src.as_bytes())], &[], |u, s, root| {
-            let spans = spelled_at(u, root, "main.cpp", lo);
-            spans.into_iter().map(|sp| describe(u, s, root, sp, "café")).collect::<Vec<_>>()
-        });
+        let (_scratch, _tree, got) =
+            with_tree("ucn", &[("main.cpp", src.as_bytes())], &[], |u, s, root| {
+                let spans = spelled_at(u, root, "main.cpp", lo);
+                spans.into_iter().map(|sp| describe(u, s, root, sp, "café")).collect::<Vec<_>>()
+            });
         assert_eq!(
             one(got),
             refused(Reason::NotPlain, T0, Some(("main.cpp", lo, "caf\\u00e9")), None),
@@ -690,13 +726,15 @@ fn s2_3_not_plain_a_universal_character_name() {
 #[test]
 fn s2_3_not_plain_a_declaration_split_by_a_splice() {
     let src = "int fo\\\no = 0;\nstruct S\\u00e9 {};\nint g() { return fo\\\no; }\n";
-    let got = one(main_names("splice", src, &[], "int fo", "fo"));
+    let (_scratch, _tree, got) = main_names("splice", src, &[], "int fo", "fo");
+    let got = one(got);
     assert_eq!(got, refused(Reason::NotPlain, T0, Some(("main.cpp", 4, "fo\\\no")), None));
     let lo = off(src, "struct S", "S");
-    let got = with_tree("sucn", &[("main.cpp", src.as_bytes())], &[], |u, s, root| {
-        let spans = spelled_at(u, root, "main.cpp", lo);
-        spans.into_iter().map(|sp| describe(u, s, root, sp, "Sé")).collect::<Vec<_>>()
-    });
+    let (_scratch, _tree, got) =
+        with_tree("sucn", &[("main.cpp", src.as_bytes())], &[], |u, s, root| {
+            let spans = spelled_at(u, root, "main.cpp", lo);
+            spans.into_iter().map(|sp| describe(u, s, root, sp, "Sé")).collect::<Vec<_>>()
+        });
     assert_eq!(one(got), refused(Reason::NotPlain, T0, Some(("main.cpp", lo, "S\\u00e9")), None));
 }
 
@@ -705,7 +743,8 @@ fn s2_3_not_plain_a_declaration_split_by_a_splice() {
 #[test]
 fn s2_3_not_plain_a_whole_expansion() {
     let src = "#define ID(x) x\nint foo = 0;\nint g() { return ID(foo); }\n";
-    let got = one(main_names("id", src, &[], "ID(foo)", "foo"));
+    let (_scratch, _tree, got) = main_names("id", src, &[], "ID(foo)", "foo");
+    let got = one(got);
     let lo = off(src, "ID(foo)", "ID");
     assert_eq!(
         got,
@@ -718,7 +757,8 @@ fn s2_3_not_plain_a_whole_expansion() {
 #[test]
 fn s2_3_macro_body_whole_expansions() {
     let src = "#define NAME foo\nint NAME = 0;\n";
-    let got = one(main_names("name", src, &[], "NAME foo", "foo"));
+    let (_scratch, _tree, got) = main_names("name", src, &[], "NAME foo", "foo");
+    let got = one(got);
     let lo = off(src, "NAME foo", "foo");
     let inv = off(src, "int NAME", "NAME");
     assert_eq!(
@@ -727,10 +767,11 @@ fn s2_3_macro_body_whole_expansions() {
     );
     let src = "#define foo foo\nint foo = 0;\n";
     let lo = off(src, "foo foo", "foo") + 4;
-    let got = with_tree("foofoo", &[("main.cpp", src.as_bytes())], &[], |u, s, root| {
-        let spans = spelled_at(u, root, "main.cpp", lo);
-        spans.into_iter().map(|sp| describe(u, s, root, sp, "foo")).collect::<Vec<_>>()
-    });
+    let (_scratch, _tree, got) =
+        with_tree("foofoo", &[("main.cpp", src.as_bytes())], &[], |u, s, root| {
+            let spans = spelled_at(u, root, "main.cpp", lo);
+            spans.into_iter().map(|sp| describe(u, s, root, sp, "foo")).collect::<Vec<_>>()
+        });
     let inv = off(src, "int foo", "foo");
     assert_eq!(
         one(got),
@@ -806,7 +847,7 @@ fn s2_3_order_not_a_file_before_directive() {
 fn s2_3_order_directive_before_not_owned() {
     let h = "const char *s = R\"(\n# )\"; int foo = 0;\n";
     let src = "#include \"dep/h.h\"\n";
-    let got = with_tree(
+    let (_scratch, _tree, got) = with_tree(
         "dirro",
         &[("main.cpp", src.as_bytes()), ("dep/h.h", h.as_bytes())],
         &[],
@@ -823,7 +864,7 @@ fn s2_3_order_directive_before_not_owned() {
 fn s2_3_order_not_owned_before_file_recoded() {
     let h: &[u8] = b"// \xff\nint foo = 0;\n";
     let src = "#include \"dep/h.h\"\n";
-    let got =
+    let (_scratch, _tree, got) =
         with_tree("rorec", &[("main.cpp", src.as_bytes()), ("dep/h.h", h)], &[], |u, s, root| {
             let spans = spelled_at(u, root, "dep/h.h", 3 + 3 + 1 + 4);
             spans.into_iter().map(|sp| describe(u, s, root, sp, "foo")).collect::<Vec<_>>()
@@ -835,7 +876,7 @@ fn s2_3_order_not_owned_before_file_recoded() {
 #[test]
 fn s2_3_order_file_recoded_before_not_plain() {
     let src: &[u8] = b"// \xff\nint caf\xc3\xa9 = 0; int g() { return caf\\u00e9; }\n";
-    let got = with_tree("recucn", &[("main.cpp", src)], &[], |u, s, root| {
+    let (_scratch, _tree, got) = with_tree("recucn", &[("main.cpp", src)], &[], |u, s, root| {
         // `return caf`'s offset in Kiln's text, two bytes past the file's.
         let spans = spelled_at(u, root, "main.cpp", 37 + 2);
         spans.into_iter().map(|sp| describe(u, s, root, sp, "café")).collect::<Vec<_>>()
@@ -874,9 +915,11 @@ fn s2_3_reason_wire_values() {
 fn s2_2_same_bytes_tier0_and_tier1() {
     let src = "void g(int);\nvoid k(int);\nint foo;\nvoid h() { g(foo); }\n";
     let lo = off(src, "g(foo)", "foo");
-    let plain = one(main_names("cmd0", src, &[], "g(foo)", "foo"));
+    let (_plain_scratch, _plain_tree, plain) = main_names("cmd0", src, &[], "g(foo)", "foo");
+    let plain = one(plain);
     assert_eq!(plain, at("main.cpp", lo, "foo", T0, None));
-    let mac = one(main_names("cmd1", src, &["-Dg(x)=k(x)"], "g(foo)", "foo"));
+    let (_mac_scratch, _mac_tree, mac) = main_names("cmd1", src, &["-Dg(x)=k(x)"], "g(foo)", "foo");
+    let mac = one(mac);
     assert_eq!(mac, at("main.cpp", lo, "foo", T1, Some((off(src, "g(foo)", "g"), "g"))));
 }
 
@@ -884,7 +927,7 @@ fn s2_2_same_bytes_tier0_and_tier1() {
 #[test]
 fn s2_2_an_argument_substituted_twice() {
     let src = "int foo;\n#define TW(x) (x + x)\nint g() { return TW(foo); }\n";
-    let got = main_names("twice", src, &[], "TW(foo)", "foo");
+    let (_scratch, _tree, got) = main_names("twice", src, &[], "TW(foo)", "foo");
     let one = at(
         "main.cpp",
         off(src, "TW(foo)", "foo"),
@@ -899,7 +942,7 @@ fn s2_2_an_argument_substituted_twice() {
 #[test]
 fn s2_3_byte_order_mark() {
     let src: &[u8] = b"\xef\xbb\xbfint foo = 0;\n";
-    let got = with_tree("bom", &[("main.cpp", src)], &[], |u, s, root| {
+    let (_scratch, _tree, got) = with_tree("bom", &[("main.cpp", src)], &[], |u, s, root| {
         let spans = spelled_at(u, root, "main.cpp", 7);
         spans.into_iter().map(|sp| describe(u, s, root, sp, "foo")).collect::<Vec<_>>()
     });
@@ -913,8 +956,9 @@ fn s2_3_byte_order_mark() {
 fn file_ref_is_the_shard_input() {
     let h = "int foo = 0;\n";
     let src = "#include \"dep/h.h\"\nint bar = foo;\n";
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(
-        &common::work_root(),
+        &tree_parent,
         "fileref",
         &[("main.cpp", src.as_bytes()), ("dep/h.h", h.as_bytes())],
     )
@@ -961,7 +1005,7 @@ fn file_ref_is_the_shard_input() {
 
 #[test]
 fn tree_directories_are_fresh_and_removed_on_drop() {
-    let base = common::work_root().join("trees");
+    let base = case_scratch::Scratch::from_root(common::work_root, "trees").unwrap();
     let a =
         Tree::new(&base, "same", &[("a/b/c.h", b"x"), ("a/d.h", b"y"), ("m.cpp", b"")]).unwrap();
     let b = Tree::new(&base, "same", &[("m.cpp", b"")]).unwrap();
@@ -977,7 +1021,7 @@ fn tree_directories_are_fresh_and_removed_on_drop() {
 
 #[test]
 fn tree_refuses_paths_outside_it() {
-    let base = common::work_root().join("trees");
+    let base = case_scratch::Scratch::from_root(common::work_root, "trees").unwrap();
     for bad in ["/abs.h", "../up.h", "a/../b.h", "./a.h", ""] {
         let e = Tree::new(&base, "bad", &[(bad, b"")]).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{bad:?}");
@@ -989,7 +1033,7 @@ fn tree_refuses_paths_outside_it() {
 // Review finding F7: a tree's name is one normal path component.
 #[test]
 fn tree_refuses_names_that_are_not_one_component() {
-    let base = common::work_root().join("trees");
+    let base = case_scratch::Scratch::from_root(common::work_root, "trees").unwrap();
     for bad in ["", ".", "..", "a/b", "/abs", "a/", "../x", "./a"] {
         let e = Tree::new(&base, bad, &[("m.cpp", b"")]).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{bad:?}");
@@ -999,7 +1043,8 @@ fn tree_refuses_names_that_are_not_one_component() {
 
 #[test]
 fn tree_observer_is_the_default_command() {
-    let tree = Tree::new(&common::work_root(), "cmd", &[("m.cpp", b"int x;")]).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, "cmd", &[("m.cpp", b"int x;")]).unwrap();
     let root = tree.root().to_str().unwrap();
     let o = tree.observer("m.cpp", "c++23", &["-DX=1"]);
     let argv: Vec<String> =
@@ -1030,10 +1075,11 @@ fn s2_3_not_plain_by_tiers_alone() {
     let src = "#define ID(x) x\nint foo = 0;\nint g() { return ID(foo); }\n";
     let lo = off(src, "ID(foo)", "foo");
     let inv = off(src, "ID(foo)", "ID");
-    let got = with_tree("idtier", &[("main.cpp", src.as_bytes())], &[], |u, s, root| {
-        let spans = spelled_at(u, root, "main.cpp", lo);
-        spans.into_iter().map(|sp| describe(u, s, root, sp, "ID(foo)")).collect::<Vec<_>>()
-    });
+    let (_scratch, _tree, got) =
+        with_tree("idtier", &[("main.cpp", src.as_bytes())], &[], |u, s, root| {
+            let spans = spelled_at(u, root, "main.cpp", lo);
+            spans.into_iter().map(|sp| describe(u, s, root, sp, "ID(foo)")).collect::<Vec<_>>()
+        });
     assert_eq!(
         one(got),
         refused(Reason::NotPlain, T1, Some(("main.cpp", inv, "ID(foo)")), Some((inv, "ID")))
@@ -1045,7 +1091,8 @@ fn s2_3_not_plain_by_tiers_alone() {
 #[test]
 fn s2_2_tier1_a_paste_with_an_empty_right_operand() {
     let src = "#define CAT(a, b) int a##b = 0;\nCAT(foo, )\nint g() { return foo; }\n";
-    let got = one(main_names("catr", src, &[], "CAT(foo, )", "foo"));
+    let (_scratch, _tree, got) = main_names("catr", src, &[], "CAT(foo, )", "foo");
+    let got = one(got);
     let site = Some((off(src, "CAT(foo", "CAT"), "CAT"));
     assert_eq!(got, at("main.cpp", off(src, "CAT(foo, )", "foo"), "foo", T1, site));
 }
@@ -1053,7 +1100,8 @@ fn s2_2_tier1_a_paste_with_an_empty_right_operand() {
 #[test]
 fn s2_2_tier1_a_paste_with_an_empty_left_operand() {
     let src = "#define CAT(a, b) int a##b = 0;\nCAT(, bar)\nint g() { return bar; }\n";
-    let got = one(main_names("catl", src, &[], "CAT(, bar)", "bar"));
+    let (_scratch, _tree, got) = main_names("catl", src, &[], "CAT(, bar)", "bar");
+    let got = one(got);
     let site = Some((off(src, "CAT(, bar)", "CAT"), "CAT"));
     assert_eq!(got, at("main.cpp", off(src, "CAT(, bar)", "bar"), "bar", T1, site));
 }
@@ -1065,13 +1113,15 @@ fn s2_2_kf3_edge_rows() {
     // identity, `B(foo)` is a whole expansion and Kiln's range is it:
     // `not_plain`, as for `ID(foo)`.
     let src = "int foo;\n#define A(x) int v = x;\n#define B(y) (y)\nA(B(foo))\n";
-    let got = one(main_names("row3", src, &[], "B(foo)", "foo"));
+    let (_scratch, _tree, got) = main_names("row3", src, &[], "B(foo)", "foo");
+    let got = one(got);
     assert_eq!(
         got,
         at("main.cpp", off(src, "B(foo)", "foo"), "foo", T1, Some((off(src, "A(B", "A"), "A")))
     );
     let src = "#define A(x) int x = 0;\n#define B(y) y\nA(B(foo))\n";
-    let got = one(main_names("row3id", src, &[], "B(foo)", "foo"));
+    let (_scratch, _tree, got) = main_names("row3id", src, &[], "B(foo)", "foo");
+    let got = one(got);
     let b = off(src, "B(foo)", "B");
     assert_eq!(
         got,
@@ -1085,7 +1135,8 @@ fn s2_2_kf3_edge_rows() {
     // Row 5: an invocation whose name comes from a body and whose
     // argument is written in the file.
     let src = "#define F(x) int x = 0;\n#define FN F\nFN(foo)\n";
-    let got = one(main_names("row5", src, &[], "FN(foo)", "foo"));
+    let (_scratch, _tree, got) = main_names("row5", src, &[], "FN(foo)", "foo");
+    let got = one(got);
     assert_eq!(
         got,
         at(
@@ -1104,7 +1155,8 @@ fn s2_2_kf3_edge_rows() {
     // that holds the string as changed, the verdict of pitfall rows N17
     // and R15 (`spec/pitfalls.md`), `mismatch changed`.
     let src = "#define SS(x) int x = 0; const char *s_##x = #x;\nSS(foo)\n";
-    let got = one(main_names("row6", src, &[], "SS(foo)", "foo"));
+    let (_scratch, _tree, got) = main_names("row6", src, &[], "SS(foo)", "foo");
+    let got = one(got);
     assert_eq!(
         got,
         at(
@@ -1120,5 +1172,8 @@ fn s2_2_kf3_edge_rows() {
 // spec/harness.md §11.5: this crate's work directories follow the rule.
 #[test]
 fn s11_5_work_root() {
-    common::work_root::self_test(env!("CARGO_TARGET_TMPDIR"));
+    common::work_root::assert_work_root();
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

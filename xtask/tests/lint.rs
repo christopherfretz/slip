@@ -841,3 +841,653 @@ fn s3_retired_causes() {
         ]
     );
 }
+
+fn scratch_lint(f: &Fixture) -> Vec<String> {
+    xtask::lint::run(f.root())
+        .unwrap()
+        .iter()
+        .filter(|violation| violation.lint == "test-scratch")
+        .map(ToString::to_string)
+        .collect()
+}
+
+fn scratch_diagnostic(path: &str, line: usize, message: &str) -> String {
+    format!(
+        "{path}:{line}: test-scratch: {message}; use Scratch or justify with `// test-scratch: <reason>` above"
+    )
+}
+
+const SCRATCH_ROOT: &str = "calls a shared test work root";
+const SCRATCH_PID: &str = "uses a process ID in test code";
+const SCRATCH_CARGO: &str = "reads CARGO_TARGET_TMPDIR";
+const SCRATCH_TEMP: &str = "uses std::env::temp_dir";
+const SCRATCH_ENV: &str = "reads SLIP_TEST_ROOT";
+const SCRATCH_PROVIDER: &str = "refers to a shared test work-root provider";
+
+#[test]
+fn wp289_test_scratch_rejects_review_variants() {
+    let f = Fixture::empty("test-scratch-review");
+    let path = "crates/slip_cli/tests/scratch_probe.rs";
+    f.write(path, include_str!("fixtures/test-scratch/review-evasions.txt"));
+    // The unchanged review fixture's e10 absolute path is outside the source rule.
+    let expected = [
+        (5, SCRATCH_PID),
+        (8, SCRATCH_ROOT),
+        (11, SCRATCH_CARGO),
+        (15, SCRATCH_CARGO),
+        (20, SCRATCH_CARGO),
+        (23, SCRATCH_CARGO),
+        (27, SCRATCH_ROOT),
+        (30, SCRATCH_ROOT),
+        (33, SCRATCH_ROOT),
+        (39, SCRATCH_TEMP),
+        (46, SCRATCH_CARGO),
+        (51, SCRATCH_ROOT),
+        (54, SCRATCH_ROOT),
+        (57, SCRATCH_ROOT),
+        (60, SCRATCH_CARGO),
+        (65, SCRATCH_ROOT),
+        (69, SCRATCH_ROOT),
+        (73, SCRATCH_ROOT),
+        (80, SCRATCH_PID),
+        (81, SCRATCH_ROOT),
+        (84, SCRATCH_ROOT),
+        (88, SCRATCH_CARGO),
+        (91, SCRATCH_ROOT),
+        (95, SCRATCH_ROOT),
+        (100, SCRATCH_ROOT),
+        (100, SCRATCH_PID),
+        (100, SCRATCH_ROOT),
+    ];
+    assert_eq!(
+        scratch_lint(&f),
+        expected.map(|(line, message)| scratch_diagnostic(path, line, message))
+    );
+}
+
+#[test]
+fn wp289_test_scratch_rejects_recheck_source_variants() {
+    let f = Fixture::empty("test-scratch-recheck-sources");
+    let path = "crates/slip_cli/tests/scratch_recheck.rs";
+    f.write(path, include_str!("fixtures/test-scratch/recheck-sources.txt"));
+    let expected = [
+        (5, SCRATCH_PID),
+        (9, SCRATCH_PID),
+        (13, SCRATCH_TEMP),
+        (17, SCRATCH_TEMP),
+        (21, SCRATCH_PROVIDER),
+        (25, SCRATCH_PROVIDER),
+        (29, SCRATCH_PROVIDER),
+        (31, SCRATCH_ENV),
+        (36, SCRATCH_ENV),
+        (39, SCRATCH_ENV),
+        (42, SCRATCH_ENV),
+        (45, SCRATCH_PID),
+        (49, SCRATCH_ENV),
+        (52, SCRATCH_ENV),
+        (57, SCRATCH_ROOT),
+        (63, SCRATCH_PROVIDER),
+        (66, SCRATCH_ROOT),
+        (70, SCRATCH_ROOT),
+        (74, SCRATCH_CARGO),
+        (77, SCRATCH_ENV),
+    ];
+    assert_eq!(
+        scratch_lint(&f),
+        expected.map(|(line, message)| scratch_diagnostic(path, line, message))
+    );
+}
+
+#[test]
+fn wp289_test_scratch_replays_second_review_source_shapes_and_limits() {
+    let f = Fixture::empty("test-scratch-recheck-two");
+    let path = "crates/slip_cli/tests/scratch_recheck_two.rs";
+    f.write(path, include_str!("fixtures/test-scratch/recheck-two-sources.txt"));
+    assert_eq!(
+        scratch_lint(&f),
+        [
+            (8, SCRATCH_PID),
+            (13, SCRATCH_PID),
+            (14, SCRATCH_PID),
+            (19, SCRATCH_PID),
+            (24, SCRATCH_PID),
+            (29, SCRATCH_TEMP),
+            (30, SCRATCH_TEMP),
+            (35, SCRATCH_PID),
+            (41, SCRATCH_PID),
+            (47, SCRATCH_TEMP),
+            (53, SCRATCH_PID),
+            (59, SCRATCH_PID),
+            (63, SCRATCH_PID),
+            (70, SCRATCH_ROOT),
+            (73, SCRATCH_PROVIDER),
+            (77, SCRATCH_ROOT),
+            (83, SCRATCH_ROOT),
+            (92, SCRATCH_ENV),
+            (97, SCRATCH_PROVIDER),
+            (102, SCRATCH_ROOT),
+            (105, SCRATCH_ROOT),
+        ]
+        .map(|(line, message)| scratch_diagnostic(path, line, message))
+    );
+}
+
+#[test]
+fn wp289_test_scratch_reports_import_tails_and_leaves_erased_tails_clean() {
+    let f = Fixture::empty("test-scratch-import-tails");
+    let path = "xtask/tests/scratch_import_tails.rs";
+    f.write(
+        path,
+        r"use process as p;
+use env as e;
+use std::process as q;
+use q::id as i;
+fn pid() -> u32 { i() }
+pub(crate) use self::shared::process;
+pub(in crate::local) use crate::shared::env;
+pub(super) use super::shared::folding_root;
+pub use inner::{env, work_root as root};
+use inner::env;
+use external::folding_root as folding_root;
+use local::process::{self as alias, *};
+macro_rules! pid { () => { std::process::id() } }
+fn pid_macro() -> u32 { pid!() }
+mod stage { pub use self::origin::process; pub mod origin { pub use std::process; } }
+pub use stage::process as shared_process;
+",
+    );
+    assert_eq!(
+        scratch_lint(&f),
+        [
+            (1, SCRATCH_PID),
+            (2, SCRATCH_TEMP),
+            (3, SCRATCH_PID),
+            (6, SCRATCH_PID),
+            (7, SCRATCH_TEMP),
+            (8, SCRATCH_PROVIDER),
+            (9, SCRATCH_TEMP),
+            (9, SCRATCH_PROVIDER),
+            (11, SCRATCH_PROVIDER),
+            (12, SCRATCH_PID),
+            (12, SCRATCH_PID),
+            (13, SCRATCH_PID),
+            (15, SCRATCH_PID),
+            (15, SCRATCH_PID),
+            (16, SCRATCH_PID),
+        ]
+        .map(|(line, message)| scratch_diagnostic(path, line, message))
+    );
+}
+
+#[test]
+fn wp289_test_scratch_recognizes_folding_sources_without_other_candidates() {
+    let f = Fixture::empty("test-scratch-folding-sources");
+    let checked = "xtask/tests/scratch_checked.rs";
+    let volume = "xtask/tests/scratch_volume.rs";
+    f.write(checked, r#"fn checked() { let _ = common::folding_checked("case").0; }"#);
+    f.write(volume, r#"fn volume() { let _ = common::folding_volume("case"); }"#);
+    assert_eq!(
+        scratch_lint(&f),
+        [scratch_diagnostic(checked, 1, SCRATCH_ROOT), scratch_diagnostic(volume, 1, SCRATCH_ROOT),]
+    );
+}
+
+#[test]
+fn wp289_test_scratch_reports_one_source_per_use_tree_binding() {
+    let f = Fixture::empty("test-scratch-use-tree");
+    let path = "xtask/tests/scratch_imports.rs";
+    f.write(
+        path,
+        "use std::{process as p, env as e};\n\
+         use std::process::{self as q, *};\n\
+         use ::std::env::{self as e2, *};\n\
+         use common::{work_root as wr, folding_root as fr};\n\
+         use common::work_root::{VAR as KEY};\n\
+         use std::{process::{r#id as r#pid}, env::{r#temp_dir as r#td}};\n\
+         use ::std::{r#process::{self as r#p2}, r#env as r#e3};\n\
+         use std::process::{Command, Stdio};\n\
+         use std::os::unix::process::*;\n\
+         use common::work_root::work_root;\n",
+    );
+    assert_eq!(
+        scratch_lint(&f),
+        [
+            (1, SCRATCH_PID),
+            (1, SCRATCH_TEMP),
+            (2, SCRATCH_PID),
+            (2, SCRATCH_PID),
+            (3, SCRATCH_TEMP),
+            (3, SCRATCH_TEMP),
+            (4, SCRATCH_PROVIDER),
+            (4, SCRATCH_PROVIDER),
+            (5, SCRATCH_ENV),
+            (6, SCRATCH_PID),
+            (6, SCRATCH_TEMP),
+            (7, SCRATCH_PID),
+            (7, SCRATCH_TEMP),
+            (9, SCRATCH_PID),
+        ]
+        .map(|(line, message)| scratch_diagnostic(path, line, message))
+    );
+}
+
+#[test]
+fn wp289_test_scratch_allows_only_direct_provider_paths() {
+    let f = Fixture::empty("test-scratch-provider-path");
+    let path = "xtask/tests/scratch_providers.rs";
+    f.write(
+        path,
+        r#"use common::{work_root, folding_root};
+fn forms() {
+    let _ = Scratch::from_root(work_root, "one");
+    let _ = case_scratch::Scratch::from_root(::rooted::folding_root, "two");
+    let _ = Scratch::from_cargo_root(work_root::work_root_or, "three");
+    let _ = Scratch::from_cargo_root(common::work_root::r#work_root_or, "four");
+    let _ = Scratch::from_root((common::work_root), "paren");
+    let _ = Scratch::from_root(|| common::work_root(), "closure");
+    let _ = other::from_root(common::work_root, "other");
+    let _ = Scratch::from_root(provide, common::folding_root);
+    let _ = common::r#work_root;
+    let _ = Scratch::new(common::work_root, "new");
+    let _ = Scratch::from_root_like(common::work_root, "near");
+    let _ = Scratch::from_cargo_root_extra(common::work_root, "near-cargo");
+    let _ = OtherScratch::from_root(common::work_root, "other-scratch");
+}
+"#,
+    );
+    assert_eq!(
+        scratch_lint(&f),
+        [
+            (7, SCRATCH_PROVIDER),
+            (8, SCRATCH_ROOT),
+            (9, SCRATCH_PROVIDER),
+            (10, SCRATCH_PROVIDER),
+            (11, SCRATCH_PROVIDER),
+            (12, SCRATCH_PROVIDER),
+            (13, SCRATCH_PROVIDER),
+            (14, SCRATCH_PROVIDER),
+            (15, SCRATCH_PROVIDER),
+        ]
+        .map(|(line, message)| scratch_diagnostic(path, line, message))
+    );
+}
+
+#[test]
+fn wp289_test_scratch_env_literal_exception_is_only_the_command_key() {
+    let f = Fixture::empty("test-scratch-env-literals");
+    let path = "xtask/tests/scratch_env_literals.rs";
+    f.write(
+        path,
+        r##"fn forms() {
+    cmd.env("SLIP_TEST_ROOT", "value");
+    cmd.env_remove(r#"SLIP_TEST_ROOT"#,);
+    cmd.env("OTHER", "SLIP_TEST_ROOT");
+    cmd.env(choose("SLIP_TEST_ROOT"), "value");
+    let _ = b"SLIP_TEST_ROOT";
+    let _ = br#"SLIP_TEST_ROOT"#;
+    let _ = c"SLIP_TEST_ROOT";
+    let _ = cr#"SLIP_TEST_ROOT"#;
+    let _ = r#"SLIP_TEST_ROOT"#;
+    cmd.r#env("SLIP_TEST_ROOT", "value");
+    cmd.env("SLIP_TEST_ROOT");
+    cmd.env("SLIP_TEST_ROOT",);
+    cmd.env_remove("SLIP_TEST_ROOT", "extra");
+}
+"##,
+    );
+    assert_eq!(
+        scratch_lint(&f),
+        [4, 5, 6, 7, 8, 9, 10, 12, 13, 14].map(|line| scratch_diagnostic(path, line, SCRATCH_ENV))
+    );
+}
+
+#[test]
+fn wp289_test_scratch_recognizes_cooked_source_literals() {
+    let f = Fixture::empty("test-scratch-cooked-literals");
+    let path = "xtask/tests/scratch_cooked_literals.rs";
+    let fully_escaped = "xtask/tests/scratch_fully_escaped.rs";
+    f.write(
+        path,
+        r#"fn forms() {
+    let _ = env!("CARGO_TARGET_\
+        TMPDIR");
+    let _ = "SLIP_TEST_\
+        ROOT";
+    cmd.env("SLIP_TEST_\u{52}OOT", "value");
+    cmd.env_remove("SLIP_TEST_\
+        ROOT",);
+    cmd.env("other", "SLIP_TEST_\
+        ROOT");
+    let _ = r"SLIP_TEST_\u{52}OOT";
+    let _ = "SLIP_TEST_\u{53}OOT";
+    let _ = "SLIP_TEST_ROOT\n";
+    let _ = b"SLIP_TEST_\x52OOT";
+}
+"#,
+    );
+    f.write(fully_escaped, r#"const KEY: &str = "\x53LIP_TEST_\u{005_2}OOT";"#);
+    assert_eq!(
+        scratch_lint(&f),
+        [
+            scratch_diagnostic(path, 2, SCRATCH_CARGO),
+            scratch_diagnostic(path, 4, SCRATCH_ENV),
+            scratch_diagnostic(path, 9, SCRATCH_ENV),
+            scratch_diagnostic(path, 14, SCRATCH_ENV),
+            scratch_diagnostic(fully_escaped, 1, SCRATCH_ENV),
+        ]
+    );
+}
+
+#[test]
+fn wp289_test_scratch_checks_lexed_markers_and_new_reasons() {
+    let f = Fixture::empty("test-scratch-marker-shapes");
+    let path = "xtask/tests/scratch_markers.rs";
+    f.write(
+        path,
+        r#"fn forms() {
+    /*
+    // test-scratch: one case owner: forged inside a block comment
+    */ common::work_root();
+    let _ = r"
+    // test-scratch: one case owner: forged inside a raw string
+    "; common::work_root();
+    // test-scratch: not a path: records the process identity.
+    let id = std::process::id();
+    // test-scratch: not a path: this does not admit a root.
+    let p = common::work_root();
+    // test-scratch: not a path: this does not admit an environment key.
+    let key = "SLIP_TEST_ROOT";
+    // test-scratch: tool allocates: Cargo: uses the root to allocate its target directory.
+    let p = common::work_root();
+    // test-scratch: tool allocates: missing tool field separator.
+    let p = common::work_root();
+    // test-scratch: tool allocates: : missing tool name.
+    let p = common::work_root();
+    // test-scratch: tool allocates: Cargo:
+    let p = common::work_root();
+}
+"#,
+    );
+    assert_eq!(
+        scratch_lint(&f),
+        [
+            (4, SCRATCH_ROOT),
+            (7, SCRATCH_ROOT),
+            (11, SCRATCH_ROOT),
+            (13, SCRATCH_ENV),
+            (17, SCRATCH_ROOT),
+            (19, SCRATCH_ROOT),
+            (21, SCRATCH_ROOT),
+        ]
+        .map(|(line, message)| scratch_diagnostic(path, line, message))
+    );
+}
+
+#[test]
+fn wp289_test_scratch_reports_each_source_and_one_work_root_fallback() {
+    let f = Fixture::empty("test-scratch-sources");
+    let path = "xtask/benches/scratch_probe.rs";
+    f.write(
+        path,
+        r#"use std::{process::{id as process_id}, env::{temp_dir as temporary}};
+fn forms() {
+    let _ = Path::new(env!("CARGO_TARGET_TMPDIR")).join("x");
+    let _ = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR")).join("x");
+    let _ = folding_root().join("x");
+    let _ = std::env::var_os("SLIP_TEST_ROOT");
+    let _ = option_env!("SLIP_TEST_ROOT");
+    let _ = env!(r"CARGO_TARGET_TMPDIR");
+    command.env("SLIP_TEST_ROOT", "an environment write");
+}
+fn r#work_root() {}
+use std::process::{r#id as raw_id};
+"#,
+    );
+    assert_eq!(
+        scratch_lint(&f),
+        [
+            (1, SCRATCH_PID),
+            (1, SCRATCH_TEMP),
+            (3, SCRATCH_CARGO),
+            (4, SCRATCH_ROOT),
+            (5, SCRATCH_ROOT),
+            (6, SCRATCH_ENV),
+            (7, SCRATCH_ENV),
+            (8, SCRATCH_CARGO),
+            (12, SCRATCH_PID),
+        ]
+        .map(|(line, message)| scratch_diagnostic(path, line, message))
+    );
+}
+
+#[test]
+fn wp289_test_scratch_limits_matches_to_test_code_and_real_tokens() {
+    let f = Fixture::empty("test-scratch-boundaries");
+    let path = "xtask/src/scratch_probe.rs";
+    f.write(
+        path,
+        r##"fn production() {
+    let _ = std::process::id();
+    let _ = common::work_root().join("production");
+}
+#[cfg(all(unix, test))]
+mod tests {
+    const CPP: &str = r#"fn pid() { std::process::id(); work_root().join("example"); }"#;
+    fn aliases() {
+        // let _ = process::id();
+        let own = Scratch::from_root(work_root, "one").unwrap();
+        let _ = own.join("main.cpp");
+        let root: PathBuf = PathBuf::from(env!(r"CARGO_TARGET_TMPDIR"));
+        let root = root.join(r#"shared"#,);
+        let _ = root.join("inside");
+    }
+}
+#[cfg(not(test))]
+fn production_again() { let _ = std::process::id(); }
+"##,
+    );
+    assert_eq!(scratch_lint(&f), [scratch_diagnostic(path, 12, SCRATCH_CARGO)]);
+}
+
+#[test]
+fn wp289_test_scratch_follows_test_configurations_and_out_of_line_modules() {
+    let f = Fixture::empty("test-scratch-configurations");
+    let dir = "xtask/src/";
+    f.write(&format!("{dir}scopes.rs"), "#[cfg(test)]\nmod tests;\nmod any;\nmod inner;\n");
+    f.write(
+        &format!("{dir}scopes/any.rs"),
+        include_str!("fixtures/test-scratch/review-cfg-any.txt"),
+    );
+    f.write(
+        &format!("{dir}scopes/inner.rs"),
+        include_str!("fixtures/test-scratch/review-inner-cfg.txt"),
+    );
+    f.write(
+        &format!("{dir}scopes/tests.rs"),
+        include_str!("fixtures/test-scratch/review-external-mod.txt"),
+    );
+    f.write(
+        &format!("{dir}scopes/path_attr.rs"),
+        "#[cfg(test)]\n#[path = \"../relative.rs\"]\nmod relative;\n",
+    );
+    f.write(&format!("{dir}relative.rs"), "fn shared() { work_root(); }\n");
+    assert_eq!(
+        scratch_lint(&f),
+        [
+            ("relative.rs", 1, SCRATCH_ROOT),
+            ("scopes/any.rs", 3, SCRATCH_TEMP),
+            ("scopes/any.rs", 3, SCRATCH_PID),
+            ("scopes/inner.rs", 5, SCRATCH_TEMP),
+            ("scopes/inner.rs", 5, SCRATCH_PID),
+            ("scopes/tests.rs", 5, SCRATCH_TEMP),
+            ("scopes/tests.rs", 5, SCRATCH_PID),
+            ("scopes/tests.rs", 8, SCRATCH_CARGO),
+        ]
+        .map(|(name, line, message)| scratch_diagnostic(
+            &format!("{dir}{name}"),
+            line,
+            message
+        ))
+    );
+}
+
+#[test]
+fn wp289_test_scratch_markers_cover_exactly_one_source_in_their_case() {
+    let f = Fixture::empty("test-scratch-markers");
+    let path = "xtask/tests/scratch_reasons.rs";
+    f.write(
+        path,
+        r"fn allowances() {
+    // test-scratch: atomic sequence: this path is keyed by the sequence below.
+    let _ = work_root();
+    let _ = NEXT.fetch_add(1, Ordering::Relaxed);
+    // test-scratch: one case owner: this PID identifies the case's lock holder.
+    let _ = std::process::id(); let _ = work_root();
+    // test-scratch: never written: the path is read by an absent-file control.
+    let _ = std::env::temp_dir();
+    // test-scratch: distinct label: each fixture has a distinct case label.
+    let _ = work_root();
+    // test-scratch: never written:
+    let _ = work_root();
+}
+fn false_atomic() {
+    fn other() { let _ = NEXT.fetch_add(1, Ordering::Relaxed); }
+    // test-scratch: atomic sequence: the nested fn owns the counter.
+    let _ = work_root();
+}
+",
+    );
+    assert_eq!(
+        scratch_lint(&f),
+        [6, 10, 12, 17].map(|line| scratch_diagnostic(path, line, SCRATCH_ROOT))
+    );
+}
+
+use common::case_scratch as retention_scratch;
+#[path = "../../crates/slip_kiln/tests/common/work_root.rs"]
+#[allow(dead_code, reason = "the retention test only creates a work root")]
+mod retention_work_root;
+
+fn retention_fixture(root: &std::path::Path) -> retention_scratch::Scratch {
+    let scratch = retention_scratch::Scratch::new(root, "fixture").unwrap();
+    std::fs::write(scratch.join("evidence.txt"), b"fixture evidence").unwrap();
+    scratch
+}
+
+#[test]
+fn wp289_kept_failure_survives_the_next_process() {
+    use std::fs::{self, File};
+    use std::path::Path;
+    use std::time::{Duration, SystemTime};
+
+    const CHILD: &str = "SLIP_WP289_RETENTION_CHILD";
+    if let Some(mode) = std::env::var_os(CHILD) {
+        // test-scratch: one case owner: the fixture gives this child its own root.
+        let mut root = retention_work_root::work_root_or(".");
+        if mode == "fail" {
+            root.push("nested");
+            let _scratch = retention_fixture(&root);
+            panic!("fixture failed after its helper returned");
+        }
+        assert_eq!(mode, "sweep");
+        return;
+    }
+
+    let fixture = Fixture::empty("wp289-retention");
+    let invoke = |mode| {
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "wp289_kept_failure_survives_the_next_process", "--nocapture"])
+            .env(CHILD, mode)
+            .env(retention_work_root::VAR, fixture.root())
+            .output()
+            .unwrap()
+    };
+    let failed = invoke("fail");
+    assert_eq!(failed.status.code(), Some(101), "{failed:?}");
+    let stderr = std::str::from_utf8(&failed.stderr).unwrap();
+    assert!(stderr.contains("fixture failed after its helper returned"), "{stderr}");
+    let kept = stderr.lines().find_map(|line| line.strip_prefix("kept failing test scratch "));
+    let kept = Path::new(kept.unwrap_or_else(|| panic!("{stderr}")));
+    assert!(kept.starts_with(fixture.root()), "{}", kept.display());
+    let evidence = kept.join("evidence.txt");
+    let process_root = kept.parent().unwrap().parent().unwrap();
+    let olden = |path: &Path, age: Duration| {
+        File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(SystemTime::now() - age)
+            .unwrap();
+    };
+    olden(&process_root.join(retention_work_root::LOCK), Duration::from_mins(1));
+    let unmarked = process_root.with_file_name("unmarked");
+    fs::create_dir(&unmarked).unwrap();
+    let unmarked_lock = unmarked.join(retention_work_root::LOCK);
+    File::create(&unmarked_lock).unwrap();
+    olden(&unmarked_lock, Duration::from_mins(1));
+
+    let swept = invoke("sweep");
+    assert!(swept.status.success(), "{swept:?}");
+    assert!(!unmarked.exists(), "ordinary stale work roots should be swept");
+    assert_eq!(
+        fs::read(&evidence).expect("the next process removed kept evidence"),
+        b"fixture evidence"
+    );
+
+    olden(&process_root.join(".kept-failure"), Duration::from_hours(25));
+    let swept = invoke("sweep");
+    assert!(swept.status.success(), "{swept:?}");
+    assert!(!process_root.exists(), "a kept work root should be swept after 24 hours");
+}
+
+#[test]
+fn wp289_kept_failures_expire_after_twenty_four_hours() {
+    use std::fs::{self, File};
+    use std::time::{Duration, SystemTime};
+
+    let fixture = Fixture::empty("wp289-sweep-kept-age");
+    let ordinary = fixture.path("ordinary");
+    let folding = fixture.path("folding");
+    let keep = ordinary.join("keep");
+    let folding_keep = folding.join("keep");
+    for dir in [&keep, &folding_keep] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let held = File::create(keep.join(retention_work_root::LOCK)).unwrap();
+    held.lock().unwrap();
+
+    let now = SystemTime::now();
+    let stale = now - Duration::from_mins(1);
+    for (name, hours) in [("kept-23h", 23), ("kept-25h", 25)] {
+        let twin = ordinary.join(name);
+        let folded = folding.join(name);
+        for dir in [&twin, &folded] {
+            fs::create_dir(dir).unwrap();
+            File::create(dir.join(".kept-failure"))
+                .unwrap()
+                .set_modified(now - Duration::from_hours(hours))
+                .unwrap();
+        }
+        File::create(twin.join(retention_work_root::LOCK)).unwrap().set_modified(stale).unwrap();
+        File::open(folded).unwrap().set_modified(stale).unwrap();
+    }
+
+    // Run the folding sweep while both ended twins still exist.
+    let folded = retention_work_root::sweep_folding(
+        &folding,
+        &folding_keep,
+        &ordinary,
+        retention_work_root::STALE,
+    );
+    let swept = retention_work_root::sweep(&ordinary, &keep, retention_work_root::STALE);
+    for (root, removed) in [(&ordinary, swept), (&folding, folded)] {
+        let expired = root.join("kept-25h");
+        assert_eq!(
+            removed,
+            std::slice::from_ref(&expired),
+            "only the 25-hour marker expires in {root:?}"
+        );
+        assert!(root.join("kept-23h/.kept-failure").is_file(), "{root:?}");
+        assert!(!expired.exists(), "{root:?}");
+    }
+}
