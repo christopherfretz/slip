@@ -2699,8 +2699,7 @@ const JOINS: &[Join] = &[
 /// no effect, with a message; `main.cpp` and a header are accepted.
 #[test]
 fn readonly_txt_refuses_lines_with_no_effect() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("rules-readonly-txt");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch::Scratch::from_root(common::work_root, "rules-readonly-txt").unwrap();
     for (name, text) in [("a.cpp", ""), ("b.cpp", ""), ("dep.h", ""), ("rules.txt", "")] {
         std::fs::write(dir.join(name), text).unwrap();
     }
@@ -3111,10 +3110,7 @@ fn wp180_symlink_and_path_spelling_match() {
     use slip_model::keys::{Key, KeyKind, Name, Parent, Rule};
     use slip_model::{Command, FileRef, Language, Observer, Phase};
 
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp180-symlink-spelling");
-    if root.exists() {
-        std::fs::remove_dir_all(&root).unwrap();
-    }
+    let root = scratch::Scratch::from_root(common::work_root, "wp180-symlink-spelling").unwrap();
     std::fs::create_dir_all(root.join("own")).unwrap();
     std::fs::create_dir_all(root.join("dep")).unwrap();
     std::fs::create_dir_all(root.join("sub")).unwrap();
@@ -3852,10 +3848,7 @@ fn wp180_fr2_mf2_header_unit_import_probe_d() {
     use slip_digest::FixedAs;
     use slip_kiln::inclusions::InclusionOutcome;
 
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp180-mf2-probe-d");
-    if root.exists() {
-        std::fs::remove_dir_all(&root).unwrap();
-    }
+    let root = scratch::Scratch::from_root(common::work_root, "wp180-mf2-probe-d").unwrap();
     std::fs::create_dir_all(root.join("own")).unwrap();
     std::fs::create_dir_all(root.join("dep")).unwrap();
     std::fs::write(
@@ -4215,10 +4208,7 @@ fn wp180_fr2_m1_q14_and_e1_e2_probes() {
     assert_eq!(out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c), w1, "q14 inc");
 
     // E1 (-include) & E2 (#include_next in skipped group) on real disk.
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp180-e1-e2");
-    if root.exists() {
-        std::fs::remove_dir_all(&root).unwrap();
-    }
+    let root = scratch::Scratch::from_root(common::work_root, "wp180-e1-e2").unwrap();
     std::fs::create_dir_all(root.join("inc1")).unwrap();
     std::fs::create_dir_all(root.join("inc2")).unwrap();
     std::fs::create_dir_all(root.join("dep")).unwrap();
@@ -4321,10 +4311,7 @@ fn wp180_sweep_axis1_transitive_files() {
     assert_eq!(out.skipped_group_opener, Some((b"/case/mid2.h".to_vec(), 1, 1)), "V1c opener");
 
     // V1d: `-include own/pre.h` defining owned macro read by RO `dep/dep.h`.
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp180-sweep-v1d");
-    if root.exists() {
-        std::fs::remove_dir_all(&root).unwrap();
-    }
+    let root = scratch::Scratch::from_root(common::work_root, "wp180-sweep-v1d").unwrap();
     std::fs::create_dir_all(root.join("own")).unwrap();
     std::fs::create_dir_all(root.join("dep")).unwrap();
     std::fs::write(root.join("own/pre.h"), "#define PRE_OWN 1\n").unwrap();
@@ -4456,10 +4443,7 @@ fn wp180_sweep_axis2_macro_expansion() {
     assert_eq!(cause(&out, ok), wa1, "V2d_redef_undef: {:?}", out.causes);
 
     // V2d_cmd: `-DDEP_WANTS_Y=1` on command line, owned `#undef DEP_WANTS_Y`.
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp180-sweep-v2d-cmd");
-    if root.exists() {
-        std::fs::remove_dir_all(&root).unwrap();
-    }
+    let root = scratch::Scratch::from_root(common::work_root, "wp180-sweep-v2d-cmd").unwrap();
     std::fs::create_dir_all(root.join("own")).unwrap();
     std::fs::create_dir_all(root.join("dep")).unwrap();
     std::fs::write(root.join("own/y.h"), y_h).unwrap();
@@ -4961,10 +4945,8 @@ fn wp180_sweep_axis6_both_orders_and_mf2() {
     }
 
     // V6c.1 (MF2): header-unit import ONLY from dep/dep.h (no direct #include in main.cpp).
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp180-sweep-v6c-import-only");
-    if root.exists() {
-        std::fs::remove_dir_all(&root).unwrap();
-    }
+    let root =
+        scratch::Scratch::from_root(common::work_root, "wp180-sweep-v6c-import-only").unwrap();
     std::fs::create_dir_all(root.join("own")).unwrap();
     std::fs::create_dir_all(root.join("dep")).unwrap();
     std::fs::write(
@@ -5080,15 +5062,12 @@ fn wp180_sweep_axis6_mf2_tainted_import_site() {
         .unwrap();
 }
 
-/// A fresh real-disk case directory `<CARGO_TARGET_TMPDIR>/<name>` with
-/// `own/` and `dep/` (read-only under [`wp180_disk_digest`]).
-fn wp180_fr3_case(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    if root.exists() {
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-    wp180_write_case(&root, files);
-    root
+/// A fresh real-disk case with `own/` and `dep/` (read-only
+/// under [`wp180_disk_digest`]).
+fn wp180_disk_case(name: &str, files: &[(&str, &str)]) -> scratch::Scratch {
+    let scratch = scratch::Scratch::from_root(common::work_root, name).unwrap();
+    wp180_write_case(scratch.path(), files);
+    scratch
 }
 
 fn wp180_write_case(root: &Path, files: &[(&str, &str)]) {
@@ -5122,7 +5101,7 @@ fn wp180_fr3_command_line_macros_are_a_named_limit() {
     let made = |o: &Output| o.made.iter().any(|m| m.name == "acme::T");
 
     // K1: the external guard on the observer's command line (named limit).
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr3-k1",
         &[
             ("own/own.h", own),
@@ -5148,7 +5127,7 @@ fn wp180_fr3_command_line_macros_are_a_named_limit() {
     // K2: a dependency switch on the observer's command line (named limit).
     let dep2 =
         "#ifndef DEP_NO_OWN\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr3-k2",
         &[("own/own.h", own), ("dep/dep.h", dep2), ("main.cpp", main)],
     );
@@ -5165,7 +5144,7 @@ fn wp180_fr3_command_line_macros_are_a_named_limit() {
 
     // K3: an owned #undef and #define of the command-line macro: refused.
     let main3 = format!("#undef DEP_NO_OWN\n#define DEP_NO_OWN 1\n{main}");
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr3-k3",
         &[("own/own.h", own), ("dep/dep.h", dep2), ("main.cpp", &main3)],
     );
@@ -5181,7 +5160,7 @@ fn wp180_fr3_command_line_macros_are_a_named_limit() {
     // by the command line, not cleared by an owned directive (named limit).
     let dep11 =
         "#ifdef DEP_WANT_Y\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr3-v11",
         &[("own/own.h", own), ("dep/dep.h", dep11), ("main.cpp", main)],
     );
@@ -5199,7 +5178,7 @@ fn wp180_fr3_command_line_macros_are_a_named_limit() {
 
     // V11b: an owned #undef of a command-line definition (WA-C2): refused.
     let main11b = "#include \"own/own.h\"\n#undef DEP_WANT_Y\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr3-v11b",
         &[("own/own.h", own), ("dep/dep.h", dep11), ("main.cpp", main11b)],
     );
@@ -5234,7 +5213,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
     let dep_u = "#if !defined(OTHER_FLAG) || OTHER_FLAG\n#endif\n\
                  #ifdef DEP_WANT_Y\n#include \"../own/own.h\"\n#endif\n\
                  namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-iii-plain-u",
         &[("own/own.h", own), ("dep/dep.h", dep_u), ("main.cpp", main)],
     );
@@ -5263,7 +5242,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
     assert_eq!((out.cmdline_skipped_groups[0].line, out.cmdline_skipped_groups[0].count), (3, 1));
     let dep_u_predef =
         "#ifdef __linux__\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-iii-u-predef",
         &[("own/own.h", own), ("dep/dep.h", dep_u_predef), ("main.cpp", main)],
     );
@@ -5276,7 +5255,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
     // (the group holds an `#include`).
     let dep_ud =
         "#ifndef DEP_NO_Y\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-iii-u-then-d",
         &[("own/own.h", own), ("dep/dep.h", dep_ud), ("main.cpp", main)],
     );
@@ -5290,7 +5269,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
                       #ifdef _WIN32\nint never2();\n#endif\n\
                       #if !defined(__cplusplus)\nint never3();\n#endif\n\
                       namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-iii-predef",
         &[("own/own.h", own), ("dep/dep.h", dep_predef), ("main.cpp", main)],
     );
@@ -5307,7 +5286,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
                      #if CMD_B == 1\nint b1();\n#elif CMD_C\nint b2();\n#else\nint b3();\n#endif\n\
                      #if 0\nint zero();\n#elif defined(CMD_D)\nint d_on();\n#else\nint d_off();\n#endif\n\
                      namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-iii-forms",
         &[("own/own.h", own), ("dep/dep.h", dep_forms), ("main.cpp", main)],
     );
@@ -5334,7 +5313,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
     // 5. Compound `-DA=1 -DB=1` -> one site with sorted `["A", "B"]`; compound owned + cmdline -> refused, not cmdline.
     let dep_cmp = "#if !defined(B_CMD) && !defined(A_CMD)\nint skipped();\n#endif\n\
                    namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-iii-compound",
         &[("own/own.h", own), ("dep/dep.h", dep_cmp), ("main.cpp", main)],
     );
@@ -5347,7 +5326,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
     let dep_own_cmd = "#if !defined(OWN_M) && !defined(CMD_M)\n#include \"../own/own.h\"\nint skipped();\n#endif\n\
                        namespace dep_ns { void k(); }\n";
     let main_own = format!("#define OWN_M 1\n{main}");
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-iii-own-and-cmd",
         &[("own/own.h", own), ("dep/dep.h", dep_own_cmd), ("main.cpp", &main_own)],
     );
@@ -5364,7 +5343,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
     let dep_both = "#ifdef OWN_M\n#else\n#include \"../own/own.h\"\nint g1();\n#endif\n\
                     #ifndef CMD_M\nint g2();\n#endif\n\
                     namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-iii-both-groups",
         &[("own/own.h", own), ("dep/dep.h", dep_both), ("main.cpp", &main_own)],
     );
@@ -5380,7 +5359,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
     let dep_override = "#undef CMD_D\n#ifdef CMD_D\nint s1();\n#endif\n\
                         #define CMD_U 1\n#ifndef CMD_U\nint s2();\n#endif\n\
                         namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-iii-ro-override",
         &[("own/own.h", own), ("dep/dep.h", dep_override), ("main.cpp", main)],
     );
@@ -5395,7 +5374,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
                        #pragma push_macro(\"CMD_U\")\n#define CMD_U 1\n#pragma pop_macro(\"CMD_U\")\n\
                        #ifdef CMD_U\nint s2();\n#endif\n\
                        namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-iii-pushpop",
         &[("own/own.h", own), ("dep/dep.h", dep_pushpop), ("main.cpp", main)],
     );
@@ -5418,7 +5397,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
     let main_cmd = "#ifndef CMD_OWN\nint skipped_in_main();\n#endif\n\
                     #include \"own/own.h\"\nint u(acme::T* p) { return p->v; }\n";
     let root =
-        wp180_fr3_case("wp180-iii-owned-only", &[("own/own.h", own_cmd), ("main.cpp", main_cmd)]);
+        wp180_disk_case("wp180-iii-owned-only", &[("own/own.h", own_cmd), ("main.cpp", main_cmd)]);
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_OWN=1"], |_| {});
     assert_eq!(cause(&out, ok), None);
     assert!(
@@ -5431,7 +5410,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
     let mid =
         "#ifndef CMD_CHAIN\nint skipped_on_ro_chain();\n#endif\nnamespace dep_ns { void m(); }\n";
     let dep_chain = "#include \"../own/mid.h\"\nnamespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-iii-ro-chain",
         &[("own/own.h", own), ("own/mid.h", mid), ("dep/dep.h", dep_chain), ("main.cpp", main)],
     );
@@ -5450,7 +5429,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
     let ro_main =
         "#ifndef CMD_RO_MAIN\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
     let root =
-        wp180_fr3_case("wp180-iii-ro-main", &[("own/own.h", own), ("dep/main.cpp", ro_main)]);
+        wp180_disk_case("wp180-iii-ro-main", &[("own/own.h", own), ("dep/main.cpp", ro_main)]);
     let (out, ok) = wp180_disk_digest(&root, "dep/main.cpp", &[b"-DCMD_RO_MAIN=1"], |_| {});
     // A read-only main file has no owned key to carry the cause: it is a
     // dropped pending cause (section 44), which makes the run not verified.
@@ -5471,7 +5450,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
     let dep_twice = "#ifndef CMD_TWICE\nint skipped();\n#endif\n";
     let main_twice = "#include \"own/own.h\"\n#include \"dep/twice.h\"\n#include \"dep/twice.h\"\n\
                       int u(acme::T* p) { return p->v; }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-iii-twice",
         &[("own/own.h", own), ("dep/twice.h", dep_twice), ("main.cpp", main_twice)],
     );
@@ -5595,7 +5574,7 @@ fn wp216_run_cases(cases: &[Wp216Case]) {
     let tail = "namespace dep_ns { void k(); }\n";
     for &(name, dep, args, want, groups) in cases {
         let dep = format!("{dep}{tail}");
-        let root = wp180_fr3_case(
+        let root = wp180_disk_case(
             name,
             &[("own/own.h", own), ("dep/dep.h", dep.as_str()), ("main.cpp", main)],
         );
@@ -5622,7 +5601,7 @@ fn wp216_run_predef_cases(cases: &[Wp216PredefCase]) {
     let tail = "namespace dep_ns { void k(); }\n";
     for &(name, dep, args, want, groups, predef) in cases {
         let dep = format!("{dep}{tail}");
-        let root = wp180_fr3_case(
+        let root = wp180_disk_case(
             name,
             &[("own/own.h", own), ("dep/dep.h", dep.as_str()), ("main.cpp", main)],
         );
@@ -5747,12 +5726,12 @@ const WP216_R4_CXX11_SHAPES: &[(&str, &str)] = &[
 
 /// One [`WP216_R4_CXX11_SHAPES`] case: the `<order>` cause, the predefine
 /// count and whether `acme::T` is `made`.
-fn wp216_r4_cxx11(name: &str, head: &str) -> (Option<Cause>, u64, bool) {
+fn wp216_r4_cxx11(name: &str, head: &str) -> (scratch::Scratch, (Option<Cause>, u64, bool)) {
     let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
     let main =
         "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
     let dep = format!("{head}namespace dep_ns {{ void k(); }}\n#endif\n");
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         name,
         &[
             ("own/own.h", own),
@@ -5764,7 +5743,7 @@ fn wp216_r4_cxx11(name: &str, head: &str) -> (Option<Cause>, u64, bool) {
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[], |_| {});
     assert!(out.cmdline_skipped_groups.is_empty(), "{name}: {:?}", out.cmdline_skipped_groups);
     let cause = out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
-    (cause, out.predefine_skipped_includes, out.made.iter().any(|m| m.name == "acme::T"))
+    (root, (cause, out.predefine_skipped_includes, out.made.iter().any(|m| m.name == "acme::T")))
 }
 
 /// KNOWN LIMIT, pinned (WP-216 round 4, operator option B; ledger row 86;
@@ -5783,7 +5762,8 @@ fn wp216_r4_cxx11(name: &str, head: &str) -> (Option<Cause>, u64, bool) {
 #[test]
 fn known_limit_wp216_r4_predefine_skipped_include_counted() {
     for &(name, head) in WP216_R4_CXX11_SHAPES {
-        assert_eq!(wp216_r4_cxx11(name, head), (None, 1, true), "{name}");
+        let (_scratch, result) = wp216_r4_cxx11(name, head);
+        assert_eq!(result, (None, 1, true), "{name}");
     }
 }
 
@@ -5797,7 +5777,8 @@ fn wp216_r4_predefine_skipped_include_exact() {
     let iii = Some(Cause::Unsupported("kiln/skipped-include-rows"));
     let want = [None, iii, iii];
     for (&(name, head), want) in WP216_R4_CXX11_SHAPES.iter().zip(want) {
-        assert_eq!(wp216_r4_cxx11(name, head).0, want, "{name}");
+        let (_scratch, result) = wp216_r4_cxx11(name, head);
+        assert_eq!(result.0, want, "{name}");
     }
 }
 
@@ -5980,7 +5961,7 @@ struct Wp216R5Case {
 /// [`Wp216R5Case`]'s answer: the `<order>` cause, the command-line groups
 /// counted (section 47) and the predefine-only skipped inclusions counted
 /// (`Output::predefine_skipped_includes`).
-fn wp216_r5_answer(c: &Wp216R5Case) -> (Option<Cause>, u64, u64) {
+fn wp216_r5_answer(c: &Wp216R5Case) -> (scratch::Scratch, (Option<Cause>, u64, u64)) {
     let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
     let main = format!(
         "{}#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) {{ return p->v; }}\n",
@@ -5990,7 +5971,7 @@ fn wp216_r5_answer(c: &Wp216R5Case) -> (Option<Cause>, u64, u64) {
     let mut files =
         vec![("own/own.h", own), ("dep/dep.h", dep.as_str()), ("main.cpp", main.as_str())];
     files.extend_from_slice(c.extra);
-    let root = wp180_fr3_case(c.name, &files);
+    let root = wp180_disk_case(c.name, &files);
     let real = std::fs::canonicalize(&root).unwrap();
     let real = real.to_string_lossy();
     let args: Vec<Vec<u8>> = c
@@ -6002,7 +5983,7 @@ fn wp216_r5_answer(c: &Wp216R5Case) -> (Option<Cause>, u64, u64) {
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &args, |_| {});
     let cause = out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
     let counted: u64 = out.cmdline_skipped_groups.iter().map(|g| g.count).sum();
-    (cause, counted, out.predefine_skipped_includes)
+    (root, (cause, counted, out.predefine_skipped_includes))
 }
 
 /// KNOWN LIMIT, pinned (WP-216 round 5, re-check SF-1, probes `rv-l1-ro`
@@ -6068,7 +6049,8 @@ fn known_limit_wp216_r5_l1_absence_counted_as_predefine() {
         ),
     ];
     for (case, want) in &cases {
-        assert_eq!(wp216_r5_answer(case), *want, "{}", case.name);
+        let (_scratch, answer) = wp216_r5_answer(case);
+        assert_eq!(answer, *want, "{}", case.name);
     }
 }
 
@@ -6152,7 +6134,8 @@ fn known_limit_wp216_r5_gnu_source_repeats_a_predefine() {
         ),
     ];
     for (case, want) in &cases {
-        assert_eq!(wp216_r5_answer(case), *want, "{}", case.name);
+        let (_scratch, answer) = wp216_r5_answer(case);
+        assert_eq!(answer, *want, "{}", case.name);
     }
 }
 
@@ -6259,7 +6242,8 @@ fn wp216_r5_flag_driven_predefines() {
         ),
     ];
     for (c, want) in &cases {
-        assert_eq!(wp216_r5_answer(c), *want, "{}", c.name);
+        let (_scratch, answer) = wp216_r5_answer(c);
+        assert_eq!(answer, *want, "{}", c.name);
     }
 }
 
@@ -6284,7 +6268,8 @@ fn known_limit_wp216_r5_undef_of_a_predefine_not_counted() {
               #ifdef __STDC_HOSTED__\n#include \"../own/own.h\"\n#endif\n",
         args: &[],
     };
-    assert_eq!(wp216_r5_answer(&case), (None, 0, 0), "{}", case.name);
+    let (_scratch, answer) = wp216_r5_answer(&case);
+    assert_eq!(answer, (None, 0, 0), "{}", case.name);
 }
 
 /// WP-216 round 5, re-check N-3 (probe `rv-undef-under-d`; `spec/verify.md`
@@ -6304,7 +6289,8 @@ fn wp216_r5_undef_of_a_predefine() {
               #include \"../own/own.h\"\n#endif\n",
         args: &[b"-DCMD_X"],
     };
-    assert_eq!(wp216_r5_answer(&case), (iii, 1, 0), "{}", case.name);
+    let (_scratch, answer) = wp216_r5_answer(&case);
+    assert_eq!(answer, (iii, 1, 0), "{}", case.name);
 }
 
 /// KNOWN LIMIT, pinned (WP-216 closing commit, re-check r5 SF-A, probes
@@ -6375,7 +6361,8 @@ fn known_limit_wp216_r5_forced_include_hides_a_predefine() {
         (case("wp216-r5-i2-undef-u", &[], IFDEF, &[b"-U_GNU_SOURCE"]), (iii, 1, 0)),
     ];
     for (c, want) in &cases {
-        assert_eq!(wp216_r5_answer(c), *want, "{}", c.name);
+        let (_scratch, answer) = wp216_r5_answer(c);
+        assert_eq!(answer, *want, "{}", c.name);
     }
 }
 
@@ -6398,19 +6385,20 @@ const WA1_DERIVED: &[(&str, &str)] = &[
 
 /// One [`WA1_DERIVED`] case under `-DCMD_A`: the `<order>` cause, the
 /// command-line groups counted, and whether `acme::T` is `made`.
-fn wa1_derived(name: &str, dep: &str) -> (Option<Cause>, u64, bool) {
+fn wa1_derived(name: &str, dep: &str) -> (scratch::Scratch, (Option<Cause>, u64, bool)) {
     let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
     let main =
         "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
     let dep = format!("{dep}namespace dep_ns {{ void k(); }}\n");
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         name,
         &[("own/own.h", own), ("dep/dep.h", dep.as_str()), ("main.cpp", main)],
     );
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_A"], |_| {});
     let cause = out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
     let counted: u64 = out.cmdline_skipped_groups.iter().map(|g| g.count).sum();
-    (cause, counted, out.made.iter().any(|m| m.name == "acme::T"))
+    let made = out.made.iter().any(|m| m.name == "acme::T");
+    (root, (cause, counted, made))
 }
 
 /// WA-1's right answer: `<order>` indeterminate with limit (iii)'s cause.
@@ -6427,7 +6415,8 @@ fn wp216_r3_wa1_derived_definition_is_indeterminate() {
     // `#else` (it read `CMD_A`) and `#if USE_OWN`.
     let want = [(iii, 1, true), (iii, 2, true)];
     for (&(name, dep), want) in WA1_DERIVED.iter().zip(want) {
-        assert_eq!(wa1_derived(name, dep), want, "{name}");
+        let (_scratch, answer) = wa1_derived(name, dep);
+        assert_eq!(answer, want, "{name}");
     }
 }
 
@@ -6448,7 +6437,7 @@ fn wp216_r3_limit_iii_in_an_imported_image() {
         "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
     let dep =
         "#ifndef CMD_IMG\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp216-r3-image",
         &[("own/own.h", own), ("dep/dep.h", dep), ("main.cpp", main)],
     );
@@ -6520,7 +6509,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
     // 1. f01: derived `#define USE_F 0` under `#ifdef DEP_FAST`, fallback `#ifndef USE_F`.
     let cfg_f01 =
         "#ifdef DEP_FAST\n#define USE_F 0\n#endif\n#ifndef USE_F\n#define USE_F 1\n#endif\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-f01",
         &[("own/own.h", own), ("dep/cfg.h", cfg_f01), ("dep/dep.h", dep_use_f), ("main.cpp", main)],
     );
@@ -6537,7 +6526,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
 
     // 2. f01b: `#else` arm in `cfg.h` -> counts BOTH `cfg.h:3` and `dep.h:2`!
     let cfg_f01b = "#ifdef DEP_FAST\n#define USE_F 0\n#else\n#define USE_F 1\n#endif\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-f01b",
         &[
             ("own/own.h", own),
@@ -6563,7 +6552,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
                 #ifndef USE_F\n#define USE_F 1\n#endif\n";
     let dep_two = "#include \"cfg1.h\"\n#if USE_F\n#include \"../own/own.h\"\n\
                    int dep_f(acme::T*);\n#endif\nnamespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-two-hdr",
         &[
             ("own/own.h", own),
@@ -6589,7 +6578,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
         "#include \"hop1.h\"\n#ifdef MID\n#define USE_F 0\n#else\n#define USE_F 1\n#endif\n";
     let dep_hop = "#include \"hop2.h\"\n#if USE_F\n#include \"../own/own.h\"\n\
                    int dep_f(acme::T*);\n#endif\nnamespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-two-hop",
         &[
             ("own/own.h", own),
@@ -6613,7 +6602,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
     let cfg_fn = "#ifdef DEP_FAST\n#define USE_F(x) 0\n#else\n#define USE_F(x) (x)\n#endif\n";
     let dep_fn = "#include \"cfg.h\"\n#if USE_F(1)\n#include \"../own/own.h\"\n\
                   int dep_f(acme::T*);\n#endif\nnamespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-fn-macro",
         &[("own/own.h", own), ("dep/cfg.h", cfg_fn), ("dep/dep.h", dep_fn), ("main.cpp", main)],
     );
@@ -6631,7 +6620,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
     let cfg_undef = "#define USE_F 1\n#ifdef DEP_FAST\n#undef USE_F\n#endif\n";
     let dep_undef = "#include \"cfg.h\"\n#ifdef USE_F\n#include \"../own/own.h\"\n\
                      int dep_f(acme::T*);\n#endif\nnamespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-undef",
         &[
             ("own/own.h", own),
@@ -6647,7 +6636,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
     // 7a. Derived through `push_macro`/`pop_macro`: pop inside `#ifdef DEP_FAST`.
     let cfg_pop_in_d = "#define USE_F 0\n#pragma push_macro(\"USE_F\")\n#define USE_F 1\n\
                         #ifdef DEP_FAST\n#pragma pop_macro(\"USE_F\")\n#endif\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-pop-in-d",
         &[
             ("own/own.h", own),
@@ -6666,7 +6655,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
     // 7b. Derived through `push_macro`/`pop_macro`: push inside `#ifdef DEP_FAST`.
     let cfg_push_in_d = "#define USE_F 0\n#ifdef DEP_FAST\n#pragma push_macro(\"USE_F\")\n#endif\n\
                          #define USE_F 1\n#pragma pop_macro(\"USE_F\")\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-push-in-d",
         &[
             ("own/own.h", own),
@@ -6686,7 +6675,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
     let cfg_stolen_by_d = "#define USE_F 1\n#pragma push_macro(\"USE_F\")\n#define USE_F 0\n\
                            #ifdef DEP_FAST\n#pragma pop_macro(\"USE_F\")\n#endif\n\
                            #define USE_F 0\n#pragma pop_macro(\"USE_F\")\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-stolen-by-d",
         &[
             ("own/own.h", own),
@@ -6705,7 +6694,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
     // 7d. Derived through `push_macro`/`pop_macro`: pop inside `-D` restores undefined.
     let cfg_pop_undef = "#pragma push_macro(\"USE_F\")\n#define USE_F 1\n\
                          #ifdef DEP_FAST\n#pragma pop_macro(\"USE_F\")\n#endif\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-pop-undef-in-d",
         &[
             ("own/own.h", own),
@@ -6725,7 +6714,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
     let cfg_restore_derived = "#ifdef DEP_FAST\n#define USE_F 0\n#else\n#define USE_F 1\n#endif\n\
                                #pragma push_macro(\"USE_F\")\n#define USE_F 1\n\
                                #pragma pop_macro(\"USE_F\")\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-restore-derived",
         &[
             ("own/own.h", own),
@@ -6745,7 +6734,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
     let dep_elif = "#include \"cfg.h\"\n#if 0\nint dead();\n#elif USE_F\n\
                     #include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
                     namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-elif",
         &[("own/own.h", own), ("dep/cfg.h", cfg_f01b), ("dep/dep.h", dep_elif), ("main.cpp", main)],
     );
@@ -6762,7 +6751,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
     // 8b. Derived `#define USE_F 0` made inside `#elif defined(DEP_FAST)` taken branch.
     let cfg_elif_def = "#if 0\n#define USE_F 2\n#elif defined(DEP_FAST)\n#define USE_F 0\n\
                         #else\n#define USE_F 1\n#endif\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-elif-def",
         &[
             ("own/own.h", own),
@@ -6783,7 +6772,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
 
     // 9a. Control: unconditional read-only `#define` override clears derived provenance.
     let cfg_override = "#ifdef DEP_FAST\n#define USE_F 0\n#endif\n#define USE_F 0\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-override-ctrl",
         &[
             ("own/own.h", own),
@@ -6798,7 +6787,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
 
     // 9b. Control: unconditional read-only `#undef` override clears derived provenance.
     let cfg_undef_over = "#ifdef DEP_FAST\n#define USE_F 0\n#endif\n#undef USE_F\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-undef-over-ctrl",
         &[
             ("own/own.h", own),
@@ -6816,7 +6805,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
     let dep_ro = "#define R 0\n#if R\nint dead();\n#endif\nnamespace dep_ns { void k(); }\n";
     let main_own_if = "#include \"own/own.h\"\n#ifdef DEP_FAST\n#include \"dep/ro.h\"\n#endif\n\
                        int u(acme::T* p) { return p->v; }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-own-if-ro-inc",
         &[("own/own.h", own), ("dep/ro.h", dep_ro), ("main.cpp", main_own_if)],
     );
@@ -6829,7 +6818,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
                          #include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
     let dep_no_cfg = "#if USE_F\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
          namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-own-override",
         &[
             ("own/own.h", own),
@@ -6849,7 +6838,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
                    int dep_f(acme::T*);\n#endif\nnamespace dep_ns { void k(); }\n";
     let main_f13 = "#include \"dep/pre.h\"\n#undef A\n#include \"dep/dep.h\"\n\
                     #include \"own/own.h\"\nint u(acme::T* p) { return p->v; }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-f13",
         &[
             ("own/own.h", own),
@@ -6869,7 +6858,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
     // 11. Item 4 (N-F1, `f10`): short-circuited operand `#if 0 && CMD_X` with `-DCMD_X=1`
     //     is counted as an upper bound.
     let dep_f10 = "#if 0 && CMD_X\nint dead();\n#endif\nnamespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-f10",
         &[("own/own.h", own), ("dep/dep.h", dep_f10), ("main.cpp", main)],
     );
@@ -6885,7 +6874,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
     let main_nf2 = "#pragma push_macro(\"CMD_D\")\n#undef CMD_D\n#pragma pop_macro(\"CMD_D\")\n\
                     #include \"own/own.h\"\n#include \"dep/dep.h\"\n\
                     int u(acme::T* p) { return p->v; }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-nf2",
         &[("own/own.h", own), ("dep/dep.h", dep_nf2), ("main.cpp", main_nf2)],
     );
@@ -6901,7 +6890,7 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
                     #ifdef DEP_FAST\n#if 0\nint dead_zero();\n#endif\n\
                     #define USE_F 0\n#if USE_F\nint dead_derived();\n#endif\n#endif\n\
                     namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fu-nf3-nesting",
         &[("own/own.h", own), ("dep/dep.h", dep_nest), ("main.cpp", main)],
     );
@@ -6951,7 +6940,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
                     #pragma pop_macro(\"M\")\n#pragma pop_macro(\"M\")\n\
                     #if M\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
                     namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr1-g06a",
         &[("own/own.h", own), ("dep/dep.h", push_shift_g06a), ("main.cpp", main)],
     );
@@ -6969,7 +6958,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
                           #pragma pop_macro(\"M\")\n#pragma pop_macro(\"M\")\n\
                           #ifdef M\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
                           namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr1-g06a-ifdef",
         &[("own/own.h", own), ("dep/dep.h", push_shift_ifdef), ("main.cpp", main)],
     );
@@ -6987,7 +6976,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
                     #pragma pop_macro(\"M\")\n\
                     #if M\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
                     namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr1-g06c",
         &[("own/own.h", own), ("dep/dep.h", pop_shift_g06c), ("main.cpp", main)],
     );
@@ -7005,7 +6994,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
                            #pragma pop_macro(\"M\")\n#pragma pop_macro(\"M\")\n\
                            #if M\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
                            namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr1-g06-nested-push",
         &[("own/own.h", own), ("dep/dep.h", dep_nested_push), ("main.cpp", main)],
     );
@@ -7023,7 +7012,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
                            #pragma pop_macro(\"M\")\n\
                            #if M\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
                            namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr1-g06-multi-shift",
         &[("own/own.h", own), ("dep/dep.h", dep_multi_shift), ("main.cpp", main)],
     );
@@ -7042,7 +7031,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
                          #pragma pop_macro(\"M\")\n#pragma pop_macro(\"M\")\n\
                          #if M\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
                          namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr1-g06-if-else-1",
         &[("own/own.h", own), ("dep/dep.h", if_push_taken), ("main.cpp", main)],
     );
@@ -7064,7 +7053,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
                          #pragma pop_macro(\"M\")\n\
                          #if M\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
                          namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr1-g06-if-else-0",
         &[("own/own.h", own), ("dep/dep.h", else_pop_taken), ("main.cpp", main)],
     );
@@ -7081,7 +7070,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
     );
 
     // WA-g1 variant: shifts across `#include` boundaries (`shift.h` -> `inner_push.h` -> `dep.h`).
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr1-g06-across-inc",
         &[
             ("own/own.h", own),
@@ -7116,7 +7105,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
                        #if M1\nint dep_f(acme::T*);\n#endif\n\
                        #if M2\nint dead_m2();\n#endif\n\
                        namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr1-g06-two-iso",
         &[("own/own.h", own), ("dep/dep.h", dep_two_iso), ("main.cpp", main)],
     );
@@ -7137,7 +7126,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
                         #if M1\nint dep_f(acme::T*);\n#endif\n\
                         #if M2\nint dep_g(acme::T*);\n#endif\n\
                         namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr1-g06-two-both",
         &[("own/own.h", own), ("dep/dep.h", dep_two_both), ("main.cpp", main)],
     );
@@ -7152,7 +7141,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
                         #pragma push_macro(\"M\")\n#pragma pop_macro(\"M\")\n\
                         #pragma pop_macro(\"M\")\n#if M\nint dep_f(acme::T*);\n#endif\n\
                         namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr1-g06-neg-ctrl",
         &[("own/own.h", own), ("dep/dep.h", dep_neg_ctrl), ("main.cpp", main)],
     );
@@ -7163,7 +7152,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
     // WA-g2: `#if !__has_include(CFG)` with `-DCFG="cfg_fast.h"` IS counted,
     // while `#include CFG` is a named lower-bound limit (PpStream has no
     // reads for `#include` directives).
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr1-wa-g2-has-inc",
         &[
             ("own/own.h", own),
@@ -7184,7 +7173,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
         "WA-g2 __has_include(CFG) must be counted"
     );
 
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr1-wa-g2-inc-limit",
         &[
             ("own/own.h", own),
@@ -7209,7 +7198,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
     let undef_derived_gm1 = "#ifdef A\n#define X 1\n#endif\n#ifdef B\n#undef X\n#endif\n\
                    #ifdef X\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
                    namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr1-gm1",
         &[("own/own.h", own), ("dep/dep.h", undef_derived_gm1), ("main.cpp", main)],
     );
@@ -7226,7 +7215,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
     let dep_ro = "#define R 0\n#if R\nint dead();\n#endif\nnamespace dep_ns { void k(); }\n";
     let own_else_gm3 = "#include \"own/own.h\"\n#ifndef DEP_FAST\n#else\n\
                          #include \"dep/ro.h\"\n#endif\nint u(acme::T* p) { return p->v; }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr1-gm3-else",
         &[("own/own.h", own), ("dep/ro.h", dep_ro), ("main.cpp", own_else_gm3)],
     );
@@ -7236,7 +7225,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
 
     let own_elif_gm3 = "#include \"own/own.h\"\n#if 0\n#elif defined(DEP_FAST)\n\
                          #include \"dep/ro.h\"\n#endif\nint u(acme::T* p) { return p->v; }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr1-gm3-elif",
         &[("own/own.h", own), ("dep/ro.h", dep_ro), ("main.cpp", own_elif_gm3)],
     );
@@ -7250,7 +7239,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
                    #ifdef DEP_FAST\n#pragma pop_macro(\"USE_F\")\n#endif\n\
                    #define USE_F 0\n#if USE_F\nint dep_f(acme::T*);\n#endif\n\
                    namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr1-gm4",
         &[("own/own.h", own), ("dep/dep.h", clear_taint_gm4), ("main.cpp", main)],
     );
@@ -7266,7 +7255,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
                          #undef USE_F\n#ifdef B\n#pragma pop_macro(\"USE_F\")\n#endif\n\
                          #ifdef USE_F\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
                          namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr1-gm5-undef",
         &[("own/own.h", own), ("dep/dep.h", unmatched_undef_gm5), ("main.cpp", main)],
     );
@@ -7282,7 +7271,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
                        #define USE_F 0\n#ifdef B\n#pragma pop_macro(\"USE_F\")\n#endif\n\
                        #if USE_F\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
                        namespace dep_ns { void k(); }\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr1-gm5-def",
         &[("own/own.h", own), ("dep/dep.h", unmatched_def_gm5), ("main.cpp", main)],
     );
@@ -7306,7 +7295,7 @@ fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
 fn wp180_fr3_header_unit_known_wrong_behind_imports_h2() {
     use slip_digest::FixedAs;
     let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr3-h2",
         &[
             ("own/own.h", "#pragma once\nnamespace acme { struct T { int v; }; }\n"),
@@ -7336,7 +7325,7 @@ fn wp180_fr3_header_unit_known_wrong_behind_imports_h2() {
 #[test]
 fn wp180_fr3_read_only_main_file_reads_owned_guard_u2() {
     let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr3-u2",
         &[
             (
@@ -7464,7 +7453,7 @@ fn wp180_fr3_from_record_is_not_quadratic_g2_g3() {
             let _ = write!(g, "#ifdef ZZX\nint zz_{i};\n#endif\n");
         }
         g += "#ifdef ZZX\n#include \"dep/empty.h\"\n#endif\n";
-        let root = wp180_fr3_case(
+        let root = wp180_disk_case(
             &format!("wp180-fr3-g2-{n}"),
             &[
                 ("dep/empty.h", ""),
@@ -7524,7 +7513,7 @@ fn wp180_fr3_from_record_is_not_quadratic_g2_g3() {
         m += "#include \"dep/x.def\"\n";
     }
     m += "int main() {}\n";
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180-fr3-g3",
         &[
             ("dep/x.def", "#ifdef XOPT\nXOPT(a)\n#endif\n#ifdef XNONE\n#endif\n#undef XOPT\n"),
@@ -9637,6 +9626,7 @@ fn r180_pop(n: &str) -> String {
 /// The outcome of one case: whether `<order>` was refused by rule (2), and
 /// the counted sites `(file tail, line, count, macros)`.
 struct R180 {
+    scratch: scratch::Scratch,
     refused: bool,
     sites: Vec<(String, u64, u64, Vec<String>)>,
     /// The refusal's opener `(file tail, line)`, when one was recorded.
@@ -9669,18 +9659,44 @@ fn r180_whole(
 }
 
 fn r180_scratch(name: &str, files: &[(&str, &str)]) -> scratch::Scratch {
-    let scratch = scratch::Scratch::new(&common::work_root(), &format!("wp180r-{name}")).unwrap();
+    let scratch =
+        scratch::Scratch::from_root(common::work_root, &format!("wp180r-{name}")).unwrap();
     wp180_write_case(scratch.path(), files);
     scratch
 }
 
 #[test]
 fn wp180_review_fixtures_keep_reused_case_labels_separate() {
-    let first = r180_scratch("c2", &[("main.cpp", "int first;")]);
-    let second = r180_scratch("c2", &[("main.cpp", "int second;")]);
-    assert_ne!(first.path(), second.path());
-    assert_eq!(std::fs::read(first.path().join("main.cpp")).unwrap(), b"int first;");
-    assert_eq!(std::fs::read(second.path().join("main.cpp")).unwrap(), b"int second;");
+    let make = || r180_linked("c2", "#pragma once\n", &[], None, &[], &[]);
+    let first = make();
+    let second = make();
+    let first_path = first.scratch.path().to_owned();
+    let second_path = second.scratch.path().to_owned();
+    assert_ne!(first_path, second_path);
+    drop((first, second));
+    assert!(!first_path.exists());
+    assert!(!second_path.exists());
+}
+
+#[test]
+fn scratch_retains_a_panicking_case_and_cleans_up_a_passing_case() {
+    let mut kept = None;
+    let fail = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let scratch = scratch::Scratch::from_root(common::work_root, "scratch-panic").unwrap();
+        let evidence = scratch.join("evidence.txt");
+        std::fs::write(&evidence, "fixture evidence").unwrap();
+        kept = Some(evidence);
+        panic!("fixture failed");
+    }));
+    assert!(fail.is_err());
+    let evidence = kept.unwrap();
+    assert_eq!(std::fs::read_to_string(&evidence).unwrap(), "fixture evidence");
+    std::fs::remove_dir_all(evidence.parent().unwrap()).unwrap();
+
+    let scratch = scratch::Scratch::from_root(common::work_root, "scratch-pass").unwrap();
+    let path = scratch.to_path_buf();
+    drop(scratch);
+    assert!(!path.exists());
 }
 
 /// As [`r180_whole`], with symlinks `(path, target)` made after the files.
@@ -9716,7 +9732,7 @@ fn r180_linked(
         let f = String::from_utf8_lossy(f);
         (f.rsplit('/').next().unwrap_or(&f).to_owned(), *line)
     });
-    R180 { refused, sites, opener, cmdline_skips: out.cmdline_once_guard_skips }
+    R180 { scratch, refused, sites, opener, cmdline_skips: out.cmdline_once_guard_skips }
 }
 
 /// The line of a head's last line (the conditional whose group the tail closes).
@@ -10124,7 +10140,7 @@ fn wp180_limit_iii_named_bounds_line_counter_balanced_shift() {
     assert!(r.refused && r.sites.is_empty(), "h09b: {:?}", r.sites);
     // h14 (U5 is the report's): one site counted twice, under A then B.
     // clang: -DA -DB 0 at each inclusion, none 1 at each.
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180r-h14",
         &[
             ("own/own.h", R180_OWN),
@@ -11320,7 +11336,7 @@ fn known_limit_wp247_r1_imacros_not_modelled() {
         ("dep/o.h", WP247_O),
         ("main.cpp", R180_HOOKS_MAIN),
     ];
-    let root = wp180_fr3_case("wp180r-r3e", &files);
+    let root = wp180_disk_case("wp180r-r3e", &files);
     let (shard, out, _) =
         wp180_disk_shard_edited(&root, "main.cpp", &[b"-imacros", b"dep/o.h"], |_, _| {});
     let o = &shard.outcome;
@@ -11575,7 +11591,7 @@ fn wp180r3_skipped_group_limit_ii() {
 fn wp180r2_ms_pragma_fails_closed() {
     let (p, q) = (r180_push("M"), r180_pop("M"));
     let dep = format!("#define M 1\n{p}#define M 0\n{p}OWN_PROLOGUE\n{q}{q}#if M\n{R180_TAIL}");
-    let root = wp180_fr3_case(
+    let root = wp180_disk_case(
         "wp180r3-i16",
         &[
             ("own/own.h", R180_OWN),

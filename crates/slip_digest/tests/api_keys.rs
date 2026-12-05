@@ -1531,7 +1531,7 @@ fn wp230_c_linkage_in_c_tu() {
     use slip_model::hash::content_digest;
     use slip_model::{Command, FileRef, Language, Observer, Phase};
 
-    let dir = common::work_root().join(format!("wp230-c-tu-{}", std::process::id()));
+    let dir = case_scratch::Scratch::from_root(common::work_root, "wp230-c-tu").unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("mkdir");
     let src = "void c_fn(void) {}\n\
@@ -2250,3 +2250,6 @@ fn wp237_fr1_class_explicit_inst_vs_own_explicit_inst_qualifiers() {
     .unwrap();
     assert_eq!(mt_quals, vec![1]);
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

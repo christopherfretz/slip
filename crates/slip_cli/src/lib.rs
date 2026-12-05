@@ -10,6 +10,10 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;
+
 pub mod args;
 pub mod commands;
 pub mod declare;
