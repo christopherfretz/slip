@@ -38,14 +38,26 @@ use cases::{
     ALIAS_DEFAULT, ALIAS_DEFAULT_CONTROLS, Case, FRAMES, K7, K7_CONTROLS, K7_PARTIAL, MISSES,
     PARTIAL, SWAP_H, SWAP_POST, SWAP_PRE, written_times,
 };
-use head231r::{ORDER_OPERANDS, Pair, SPEC_MISS, causes, compare, order_traced, pair, run};
-use slip_digest::digest;
+use head231r::{ORDER_OPERANDS, Pair, SPEC_MISS, causes, order_traced, pair, run};
+use slip_digest::{Cause, Output, digest};
 use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::written_refs::SubstKind::{
+    self, Alias, DefaultArg, PartialMatch, Satisfaction,
+};
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
+use slip_model::verdict::FindingKind::{self, Changed, DerivedChanged, DerivedIndeterminate};
 use slip_model::verdict::VerdictKind;
+use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
-/// The named limit of `spec/digest.md` §2.4 that item 6 pins.
-const SET_LIMIT: &str = "limit spec-rows-set-semantics (closed by Kiln KR-F, WP-3550)";
+const UNREAD_ALIAS: &str = "<substitution kind alias>";
+const UNREAD_DEFAULT: &str = "<substitution kind default_arg>";
+const UNREAD_SATISFACTION: &str = "<substitution kind satisfaction>";
+const UNREAD_ALIAS_DEFAULT: &[&str] = &[UNREAD_ALIAS, UNREAD_DEFAULT];
+
+type KeyedAccount = (SubstKind, usize, Option<u16>);
+const ALIAS_EMPTY: KeyedAccount = (Alias, 0, Some(0));
+const DEFAULT_ROW: KeyedAccount = (DefaultArg, 1, Some(0));
+const DEFAULT_ALIAS: &[KeyedAccount] = &[DEFAULT_ROW, ALIAS_EMPTY];
 
 fn case<'a>(set: &'a [Case<'a>], name: &str) -> &'a Case<'a> {
     set.iter().find(|c| c.name == name).unwrap_or_else(|| panic!("no case {name}"))
@@ -163,46 +175,148 @@ fn expansion_stmt_rows_are_keyed_since_kiln_wp4313() {
     assert_eq!(facts(templ), (0, 0, 1, false), "the control: a row, no miss");
 }
 
+/// Pin the entire verdict and the named unread causes on both images.
+fn pin_keyed_comparison(
+    name: &str,
+    pre: &Output,
+    post: &Output,
+    changed: &[(FindingKind, &str)],
+    unread: &[&str],
+) {
+    let pre_groups: Vec<_> = pre.digests.groups.iter().collect();
+    let post_groups: Vec<_> = post.digests.groups.iter().collect();
+    let cmp =
+        compare_groups(&pre_groups, &post_groups, &Exemptions::none()).expect("comparable digests");
+    let zero = slip_model::Digest([0; 32]);
+    let actual = verdict(cmp, zero, zero, 64);
+    assert_eq!(actual.kind, VerdictKind::Mismatch, "{name}: {actual:#?}");
+    let findings: Vec<_> = actual
+        .findings
+        .iter()
+        .map(|finding| {
+            let name = pre
+                .names
+                .iter()
+                .chain(&post.names)
+                .find(|(id, _)| finding.key == Some(*id))
+                .map_or(finding.name.as_str(), |(_, name)| name.as_str());
+            (finding.kind, name)
+        })
+        .collect();
+    let expected: Vec<_> = changed
+        .iter()
+        .copied()
+        .chain(unread.iter().map(|&unit| (DerivedIndeterminate, unit)))
+        .collect();
+    assert_eq!(actual.total, expected.len() as u64, "{name}: finding count");
+    assert_eq!(findings, expected, "{name}: verdict groups");
+    let unread_causes: Vec<_> = unread
+        .iter()
+        .map(|&unit| (unit.to_owned(), Cause::Unaccounted("substitution/kind")))
+        .collect();
+    assert_eq!(causes(pre), unread_causes, "{name}: pre causes");
+    assert_eq!(causes(post), unread_causes, "{name}: post causes");
+}
+
+fn pin_keyed_case(
+    c: &Case<'_>,
+    legacy: (usize, usize),
+    changed: &[(FindingKind, &str)],
+    unread: &[&str],
+    accounts: &[KeyedAccount],
+) {
+    let (pre, facts) = head231r::digest_side(c, false, &RuleTable::empty());
+    let (post, _) = head231r::digest_side(c, true, &head231r::rename_x());
+    assert_eq!((facts.x_rows, facts.misses), legacy, "{}: legacy rows and misses", c.name);
+    pin_keyed_comparison(c.name, &pre, &post, changed, unread);
+    for b in [false, true] {
+        assert_eq!(head231r::keyed_accounts(c, b), accounts, "{} B={b}: keyed accounts", c.name);
+    }
+}
+
 // ---------------------------------------------------------------------
 // Item 3: alias CTAD (design 231r §5.1), since Kiln WP-4189.
 
 /// The one site whose wrong image is not a Mismatch: nothing is decided.
 const UNINSTANTIATED: &str = "g1_uninstantiated";
 
-/// The seven V1/row-78 shapes: alias CTAD, whose deducibility check
-/// Kiln substituted without a row or a miss before Kiln WP-4189. From
-/// Kiln `d3d1d6964` (WP-270's pin) each has its row and no miss, and the
-/// wrong image is a Mismatch by that row with no cause (WP-231's G1 is
-/// deleted: merge round).
+/// The seven V1/row-78 shapes retain their WP-4189 row. Batch 56 also
+/// records Alias (WP-4479/WP-4480), DefaultArg (WP-4481), and
+/// Satisfaction (WP-4483) keys. Slip refuses those unread kinds.
 #[test]
 fn alias_ctad_rejected_by_rows_since_kiln_wp4189() {
+    const ORDER: &[(FindingKind, &str)] = &[(DerivedChanged, ORDER_OPERANDS)];
+    const CONCRETE_GUIDE: &[(FindingKind, &str)] = &[
+        (DerivedChanged, "<deduction guide for GA5><int>(n::S, int, void *)::<operands>"),
+        (
+            DerivedChanged,
+            "template <class> G5<n::S, type-parameter-0-0> <deduction guide for GA5>(n::S, type-parameter-0-0, void *)::<operands>",
+        ),
+        (DerivedChanged, "GA5::<operands>"),
+    ];
+    const EXPLICIT: &[(FindingKind, &str)] = &[
+        (
+            Changed,
+            "template <class> G5<n::S, type-parameter-0-0> <deduction guide for GA5>(n::S, type-parameter-0-0)",
+        ),
+        (DerivedChanged, "GA5::<operands>"),
+    ];
+    const ALIAS_ONLY: &[&str] = &[UNREAD_ALIAS];
+
     for c in ALIAS_CTAD_CASES {
-        let p = pair(c);
-        assert_eq!(
-            (p.verdict, p.facts.x_rows, p.facts.misses),
-            (VerdictKind::Mismatch, 1, 0),
-            "{}: Kiln WP-4189's row decides it: {p:#?}",
-            c.name
-        );
-        assert!(p.pre_causes.is_empty(), "{}: decided by the row: {p:#?}", c.name);
+        let (changed, unread, accounts) = match c.name {
+            "bg_alias_default" | "bg_ag2_nttp_default" => {
+                (ORDER, UNREAD_ALIAS_DEFAULT, DEFAULT_ALIAS)
+            }
+            "bg_ag1_requires" => (
+                ORDER,
+                &[UNREAD_SATISFACTION, UNREAD_ALIAS][..],
+                &[(Satisfaction, 1, Some(0)), ALIAS_EMPTY][..],
+            ),
+            "bg_ag4_alias_of_alias" => {
+                (ORDER, UNREAD_ALIAS_DEFAULT, &[DEFAULT_ROW, ALIAS_EMPTY, ALIAS_EMPTY][..])
+            }
+            "bg_ag6_rhs" => (ORDER, ALIAS_ONLY, &[(Alias, 1, Some(0))][..]),
+            "bg_alias_concrete_guide" => (CONCRETE_GUIDE, ALIAS_ONLY, &[ALIAS_EMPTY][..]),
+            "row78_alias_explicit" => (EXPLICIT, ALIAS_ONLY, &[ALIAS_EMPTY][..]),
+            name => panic!("no Alias CTAD pin for {name}"),
+        };
+        pin_keyed_case(c, (1, 0), changed, unread, accounts);
     }
 }
 
-/// Alias CTAD at every placeholder site, in C++17 as an extension (Kiln,
-/// as clang, accepts alias CTAD there with a warning) and made by a
-/// macro: each is a Mismatch by Kiln WP-4189's row, no cause.
+/// Alias CTAD at every placeholder site, including a C++17 extension
+/// and macro uses. The instantiated sites retain the WP-4189 row
+/// beside the unread Alias and DefaultArg records.
 #[test]
 fn alias_ctad_sites_rejected_by_rows_since_kiln_wp4189() {
-    for c in ALIAS_CTAD_SITES.iter().filter(|c| c.name != UNINSTANTIATED) {
-        let p = pair(c);
-        assert_eq!(
-            (p.verdict, p.facts.x_rows, p.facts.misses),
-            (VerdictKind::Mismatch, 1, 0),
-            "{}: Kiln WP-4189's row decides it: {p:#?}",
-            c.name
+    for c in ALIAS_CTAD_SITES.iter().filter(|c| c.name != UNINSTANTIATED && c.name != "g1_return") {
+        let changed = match c.name {
+            "g1_user_guide" => "GA3::<operands>",
+            "g1_new" | "g1_functional_cast" | "g1_nttp" | "g1_local" | "g1_namespace"
+            | "g1_static_member" | "g1_fn_template" | "g1_ttp" | "g1_member_alias"
+            | "g1_cxx17_extension" | "g1_macro_whole" | "g1_macro_name" => ORDER_OPERANDS,
+            name => panic!("no Alias CTAD site pin for {name}"),
+        };
+        pin_keyed_case(
+            c,
+            (1, 0),
+            &[(DerivedChanged, changed)],
+            UNREAD_ALIAS_DEFAULT,
+            DEFAULT_ALIAS,
         );
-        assert!(p.pre_causes.is_empty(), "{}: decided by the row: {p:#?}", c.name);
     }
+
+    // WP-4544 parks the existing ordinary CallExpr control.
+    let c = case(ALIAS_CTAD_SITES, "g1_return");
+    let p = pair(c);
+    assert_eq!(
+        (p.verdict, p.facts.x_rows, p.facts.misses),
+        (VerdictKind::Mismatch, 1, 0),
+        "{}: Kiln WP-4189's row decides it: {p:#?}",
+        c.name
+    );
+    assert!(p.pre_causes.is_empty(), "{}: decided by the row: {p:#?}", c.name);
 }
 
 /// The G1 class's variants (re-check c's a01-a21, aliases of aliases,
@@ -249,6 +363,16 @@ fn alias_ctad_uninstantiated_verifies() {
 fn g1_controls_decided_by_rows() {
     const WITH_MISS: &[&str] = &["bg_nested_implicit_outer", "ex1", "ex4"];
     for c in ALIAS_CONTROLS {
+        if matches!(c.name, "inst_alias_explicit_ag8" | "g1_cxx17_none") {
+            pin_keyed_case(
+                c,
+                (1, 0),
+                &[(DerivedChanged, "GA3::<operands>")],
+                UNREAD_ALIAS_DEFAULT,
+                DEFAULT_ALIAS,
+            );
+            continue;
+        }
         let p = pair(c);
         assert!(p.facts.x_rows >= 1, "{}: Kiln records the row: {p:#?}", c.name);
         assert_eq!(p.verdict, VerdictKind::Mismatch, "{}: rejected: {p:#?}", c.name);
@@ -272,10 +396,19 @@ fn g1_controls_decided_by_rows() {
 /// K7 (CWG 1558 heads): expected-wrong pins to Kiln `89a60edbe`, where
 /// Kiln never substituted these heads and the wrong image verified. Kiln
 /// WP-4191 (pin `d3d1d6964`, WP-270) substitutes them and records the row:
-/// each wrong image is a Mismatch by that row, with no cause.
+/// each wrong image is a Mismatch by that row. Batch 56 also records
+/// an unread Alias key for the NTTP type in the alias-template head.
 #[test]
 fn k7_rejected_by_rows_since_kiln_wp4191() {
-    for c in K7 {
+    let alias = "nttp_type_alias";
+    pin_keyed_case(
+        case(K7, alias),
+        (1, 0),
+        &[(DerivedChanged, "A::<operands>")],
+        &[UNREAD_ALIAS],
+        &[(Alias, 0, Some(1))],
+    );
+    for c in K7.iter().filter(|c| c.name != alias) {
         let p = pair(c);
         assert_eq!(
             (p.verdict, p.facts.x_rows, p.facts.misses),
@@ -500,20 +633,21 @@ fn v3_partial_match_pins() {
     }
 }
 
-/// `ps_macro` (`void_t<MX(typename T::X)>` in the partial's argument
-/// list): an expected-wrong pin to Kiln `89a60edbe`. Since Kiln WP-4193
-/// (pin `d3d1d6964`: the partial's argument list has its own occurrence
-/// scope, and a macro-made occurrence is a miss) Kiln notes a miss keyed
-/// to the partial, which its unit pays: rejected.
+/// Kiln WP-4193 first rejected the macro-written partial argument
+/// through an unkeyed miss. WP-4433 now supplies one fully accounted
+/// PartialMatch row, and the change in that match alone rejects the image.
 #[test]
-fn ps_macro_rejected_by_miss_since_kiln_wp4193() {
+fn ps_macro_rejected_by_keyed_match_since_kiln_wp4433() {
     let c = case(PARTIAL, "ps_macro");
-    let p = pair(c);
-    assert_eq!(p.facts.misses, 1, "Kiln notes the miss: {p:#?}");
-    not_verified(&p, c.name);
-    assert!(
-        p.pre_has("PS<type-parameter-0-0, void>::<operands>", SPEC_MISS),
-        "the partial's unit pays the miss: {p:#?}"
+    pin_keyed_case(
+        c,
+        (0, 0),
+        &[(
+            DerivedChanged,
+            "bindings in the match of PS<type-parameter-0-0, void> for <n::S, void>",
+        )],
+        &[],
+        &[(PartialMatch, 1, Some(0))],
     );
 }
 
@@ -530,15 +664,12 @@ fn ns(n: &str) -> slip_model::Digest {
     .id()
 }
 
-/// `swap/pre.cpp` -> `swap/post.cpp` (relocate `n1::A => n2`,
-/// `n2::B => n1`): which `f` each `R<...>` calls is exchanged (clang 19:
-/// `-DPROOF` fires on post), and the rows of `R`, keyed by the alias
-/// template, are one set `{n1::f, n2::f}` before and after. An
-/// expected-wrong pin: when per-specialisation alias keys land (Kiln
-/// KR-F, WP-3550; WP-153 stage d), this fails: flip it to "not Verified"
-/// and strike the limit from the spec in that change.
+/// Relocating `n1::A` and `n2::B` exchanges which `f` each `R<...>` calls
+/// (Clang 19 with `-DPROOF`). The legacy row set stays the same. Kiln
+/// WP-4479/WP-4480 records distinct Alias keys, and the unread Alias
+/// kind refuses the swap while Slip still lacks binding comparison.
 #[test]
-fn lset_swap_pin_verifies_until_alias_keys() {
+fn lset_swap_refused_by_unread_alias_keys() {
     let moved = |from: &str, to: &str, cls: &str| Rule {
         parent: Parent::Unit(ns(to)),
         kind: KeyKind::Class,
@@ -551,15 +682,27 @@ fn lset_swap_pin_verifies_until_alias_keys() {
         .expect("valid rule table");
     let side = |text: &str, rules: &RuleTable| {
         let mut out = None;
-        run(&[("swap.h", SWAP_H), ("main.cpp", text)], "c++20", &[], &[], rules, &mut |i, o, _| {
-            out = Some(digest(i, o));
-        });
+        run(
+            &[("swap.h", SWAP_H), ("main.cpp", text)],
+            "c++20",
+            &[],
+            &[],
+            rules,
+            &mut |i, o, ast| {
+                let refs = &ast.written_refs;
+                let accounts: Vec<_> = refs
+                    .subst_keys()
+                    .map(|(id, key)| (key.kind, refs.subst_rows(id).len(), key.unaccounted()))
+                    .collect();
+                assert_eq!(accounts, [(Alias, 2, Some(0)), (Alias, 2, Some(0))]);
+                out = Some(digest(i, o));
+            },
+        );
         out.expect("digested")
     };
     let pre = side(SWAP_PRE, &RuleTable::empty());
     let post = side(SWAP_POST, &rules);
-    let p = compare(&pre, &post, head231r::Facts::default());
-    assert_eq!(p.verdict, VerdictKind::Verified, "{SET_LIMIT} changed: flip this pin: {p:#?}");
+    pin_keyed_comparison("lset_swap", &pre, &post, &[], &[UNREAD_ALIAS]);
 }
 
 // ---------------------------------------------------------------------
