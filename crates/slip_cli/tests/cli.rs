@@ -583,19 +583,19 @@ fn s8_5_input_errors() {
     // A store whose lock names a live process: this test's own.
     let planned = f.slip(&["plan", "--db", "cdb.json", "--store", "store"]);
     assert_eq!(planned.code(), Some(0), "{planned:?}");
-    // test-scratch: one case owner: the PID is lock-owner data in this case.
+    // test-scratch: not a path: the PID is lock-owner data in this case.
     std::fs::write(f.store().join("lock"), format!("{}\n", std::process::id())).unwrap();
     let out = f.slip(&["parse", "--db", "cdb.json", "--store", "store"]);
     assert_input(&out, "slip: ");
     assert!(
-        // test-scratch: one case owner: the PID is lock-owner data in this case.
+        // test-scratch: not a path: the PID is lock-owner data in this case.
         out.stderr.contains("busy") && out.stderr.contains(&std::process::id().to_string()),
         "{}",
         out.stderr
     );
     assert_eq!(
         std::fs::read_to_string(f.store().join("lock")).unwrap(),
-        // test-scratch: one case owner: the PID is lock-owner data in this case.
+        // test-scratch: not a path: the PID is lock-owner data in this case.
         format!("{}\n", std::process::id()),
         "a busy store's lock is left alone"
     );

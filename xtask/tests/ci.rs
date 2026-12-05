@@ -215,6 +215,7 @@ impl FakeEnv {
         if let Some(rustc) = std::env::var_os("RUSTC") {
             common::set_fixture_env(&mut vars, "RUSTC", rustc);
         }
+        // test-scratch: one case owner: the environment map supplies this fixture's private root.
         common::set_fixture_env(&mut vars, "SLIP_TEST_ROOT", self.f.root().as_os_str());
         common::set_fixture_env(&mut vars, "CARGO_TARGET_DIR", self.target_dir.as_os_str());
         common::set_fixture_env(&mut vars, "CARGO_HOME", self.cargo_home.as_os_str());
@@ -1956,6 +1957,7 @@ fn wp240_show_output_and_transform_env_contract() {
             ),
         );
         let mut vars = common::gate_fixture_env();
+        // test-scratch: one case owner: the environment map supplies this fixture's private root.
         common::set_fixture_env(&mut vars, "SLIP_TEST_ROOT", env_xf.f.root().as_os_str());
         common::set_fixture_env(&mut vars, "CARGO_TARGET_DIR", env_xf.target_dir.as_os_str());
         common::set_fixture_env(&mut vars, "CARGO_HOME", env_xf.cargo_home.as_os_str());
@@ -2057,6 +2059,7 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
     );
     let vars = vec![
         (OsString::from("PATH"), std::env::var_os("PATH").unwrap_or_default()),
+        // test-scratch: one case owner: the environment map supplies this fixture's private root.
         (OsString::from("SLIP_TEST_ROOT"), env_strip.f.root().as_os_str().to_os_string()),
         (OsString::from("CARGO_TARGET_DIR"), env_strip.target_dir.as_os_str().to_os_string()),
         (OsString::from("CARGO_HOME"), env_strip.cargo_home.as_os_str().to_os_string()),
@@ -2160,6 +2163,7 @@ fn wp246_slip_clang_never_reaches_transform_and_clang_lint() {
             ),
         );
         let mut vars = common::gate_fixture_env();
+        // test-scratch: one case owner: the environment map supplies this fixture's private root.
         common::set_fixture_env(&mut vars, "SLIP_TEST_ROOT", env.f.root().as_os_str());
         common::set_fixture_env(&mut vars, "CARGO_TARGET_DIR", env.target_dir.as_os_str());
         common::set_fixture_env(&mut vars, "CARGO_HOME", env.cargo_home.as_os_str());
@@ -2337,6 +2341,7 @@ fn wp246_tool_overrides_never_reach_any_cargo_command_or_test_binary() {
             ),
         );
         let mut vars = common::gate_fixture_env();
+        // test-scratch: one case owner: the environment map supplies this fixture's private root.
         common::set_fixture_env(&mut vars, "SLIP_TEST_ROOT", env.f.root().as_os_str());
         common::set_fixture_env(&mut vars, "CARGO_TARGET_DIR", env.target_dir.as_os_str());
         common::set_fixture_env(&mut vars, "CARGO_HOME", env.cargo_home.as_os_str());
@@ -2863,6 +2868,7 @@ fn wp246_transform_steps_do_not_run_through_cargo() {
         ),
     );
     let mut vars = common::gate_fixture_env();
+    // test-scratch: one case owner: the environment map supplies this fixture's private root.
     common::set_fixture_env(&mut vars, "SLIP_TEST_ROOT", env.f.root().as_os_str());
     common::set_fixture_env(&mut vars, "CARGO_TARGET_DIR", env.target_dir.as_os_str());
     common::set_fixture_env(&mut vars, "CARGO_HOME", env.cargo_home.as_os_str());
@@ -5242,7 +5248,7 @@ fn wp275_probe_host_reads_this_process_status() {
     let fixture = Fixture::empty("wp275-real-vmrss");
     let host = ci::probe_host(fixture.root(), &ci::StepEnv::default());
     let status = host.own_status.as_deref().expect("Linux /proc/self/status");
-    // test-scratch: one case owner: this case asserts the process ID in the status text.
+    // test-scratch: not a path: this case asserts the process ID in the status text.
     let pid = format!("Pid:\t{}", std::process::id());
     assert!(status.lines().any(|line| line == pid), "not this process’s status:\n{status}");
     assert!(status.lines().any(|line| line.starts_with("VmRSS:")), "{status}");

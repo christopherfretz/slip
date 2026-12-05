@@ -305,6 +305,7 @@ pub fn wp258_ref_and_gate_envs(
     set_fixture_env(&mut base, "CARGO_HOME", cargo_home);
     set_fixture_env(&mut base, "HOME", empty_home);
     set_fixture_env(&mut base, "CARGO_TARGET_DIR", target_dir);
+    // test-scratch: one case owner: the environment map supplies this fixture's private root.
     set_fixture_env(&mut base, "SLIP_TEST_ROOT", scratch);
     remove_fixture_env(&mut base, "CARGO_BUILD_TARGET");
     set_gate_build_settings(&mut base);

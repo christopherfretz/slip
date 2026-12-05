@@ -67,7 +67,7 @@ fn our_zombie(pid: u32) -> bool {
     let Some((_, rest)) = text.rsplit_once(')') else { return false };
     let mut f = rest.split_whitespace();
     f.next() == Some("Z")
-        // test-scratch: one case owner: the PID identifies the process or group this case checks.
+        // test-scratch: not a path: the PID identifies the process or group this case checks.
         && f.next().and_then(|p| p.parse::<u32>().ok()) == Some(std::process::id())
 }
 
@@ -110,7 +110,7 @@ fn s4_child_leads_its_own_group() {
         let pid = c.id();
         let (pgrp, _) = stat(pid).unwrap();
         assert_eq!(pgrp, pid, "{limits:?}");
-        // test-scratch: one case owner: the PID identifies the process or group this case checks.
+        // test-scratch: not a path: the PID identifies the process or group this case checks.
         assert_ne!(pgrp, stat(std::process::id()).unwrap().0);
         c.kill(Killed::Time);
         assert_eq!(c.wait().unwrap().signal(), Some(9));
@@ -122,7 +122,7 @@ fn s4_child_leads_its_own_group() {
 fn s4_kill_reaches_the_whole_group() {
     let dir = scratch("group");
     let pidfile = dir.join("grandchild");
-    // test-scratch: one case owner: this marker identifies a child controlled by this case.
+    // test-scratch: not a path: this marker identifies a child controlled by this case.
     let marker = format!("slip-group-{}", std::process::id());
     let script = format!("sh -c 'sleep 30; : {marker}' & echo $! > '{}'; wait", pidfile.display());
     let mut c = Child::spawn(&sh(&script), Io::null(), &Limits::default()).unwrap();
@@ -291,7 +291,7 @@ fn s4_table_from_spawn_to_reap() {
     c.wait().unwrap();
     assert!(!process::live_children().contains(&pid));
 
-    // test-scratch: one case owner: this marker identifies a child controlled by this case.
+    // test-scratch: not a path: this marker identifies a child controlled by this case.
     let marker = format!("slip-drop-{}", std::process::id());
     let c = Child::spawn(&sh(&format!("sleep 30; : {marker}")), Io::null(), &Limits::default())
         .unwrap();

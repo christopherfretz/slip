@@ -33,6 +33,7 @@ fn real_cargo_ci(
     common::set_fixture_env(&mut base, "CARGO", &real_cargo);
     common::set_fixture_env(&mut base, "CARGO_HOME", cargo_home);
     common::set_fixture_env(&mut base, "CARGO_TARGET_DIR", target_dir);
+    // test-scratch: one case owner: the environment map supplies this fixture's private root.
     common::set_fixture_env(&mut base, "SLIP_TEST_ROOT", scratch);
     common::remove_fixture_env(&mut base, "CARGO_BUILD_TARGET");
     let mut cmd = Command::new(&real_cargo);
@@ -146,6 +147,7 @@ fn wp258_two_build_script_runs_receive_cargos_exact_env() {
         common::set_fixture_env(&mut base, "CARGO", ci::cargo());
         common::set_fixture_env(&mut base, "CARGO_HOME", &cargo_home);
         common::set_fixture_env(&mut base, "CARGO_TARGET_DIR", &target_dir);
+        // test-scratch: one case owner: the environment map supplies this fixture's private root.
         common::set_fixture_env(&mut base, "SLIP_TEST_ROOT", &dir);
         if build_target_env {
             common::set_fixture_env(&mut base, "CARGO_BUILD_TARGET", &triple);
@@ -278,6 +280,7 @@ fn wp258_config_runners_are_cargos() {
         common::set_fixture_env(&mut base, "CARGO_HOME", &cargo_home);
         common::set_fixture_env(&mut base, "HOME", &empty_home);
         common::set_fixture_env(&mut base, "CARGO_TARGET_DIR", &target_dir);
+        // test-scratch: one case owner: the environment map supplies this fixture's private root.
         common::set_fixture_env(&mut base, "SLIP_TEST_ROOT", &dir);
         common::set_gate_build_settings(&mut base);
 
@@ -374,6 +377,7 @@ fn wp258_config_runners_are_cargos() {
     common::set_fixture_env(&mut base, "CARGO_HOME", &cargo_home);
     common::set_fixture_env(&mut base, "HOME", &empty_home);
     common::set_fixture_env(&mut base, "CARGO_TARGET_DIR", &target_dir);
+    // test-scratch: one case owner: the environment map supplies this fixture's private root.
     common::set_fixture_env(&mut base, "SLIP_TEST_ROOT", &dir);
     common::set_fixture_env(&mut base, "CARGO_MANIFEST_DIR", repo.join("xtask"));
     common::set_fixture_env(&mut base, &runner_var, &env_r);
@@ -494,6 +498,7 @@ fn wp258_vpa_cargo_pkg_metadata_and_no_xtask_leak() {
     common::set_fixture_env(&mut base, "CARGO_HOME", &cargo_home);
     common::set_fixture_env(&mut base, "HOME", &empty_home);
     common::set_fixture_env(&mut base, "CARGO_TARGET_DIR", &target_dir);
+    // test-scratch: one case owner: the environment map supplies this fixture's private root.
     common::set_fixture_env(&mut base, "SLIP_TEST_ROOT", &outer);
     let out = Command::new(&real_cargo)
         .args(["xtask", "ci", "--step", "test"])
@@ -713,6 +718,7 @@ fn wp258_vpa_build_script_env_does_not_override_cargo_pkg() {
     common::set_fixture_env(&mut base, "CARGO", ci::cargo());
     common::set_fixture_env(&mut base, "CARGO_HOME", &cargo_home);
     common::set_fixture_env(&mut base, "CARGO_TARGET_DIR", &target_dir);
+    // test-scratch: one case owner: the environment map supplies this fixture's private root.
     common::set_fixture_env(&mut base, "SLIP_TEST_ROOT", &outer);
     common::set_gate_build_settings(&mut base);
     let mut ref_env = base.clone();
@@ -1268,6 +1274,7 @@ fn wp258_test_processes_see_what_cargo_gives() {
         common::set_fixture_env(&mut base, "CARGO_HOME", &cargo_home);
         common::set_fixture_env(&mut base, "HOME", &empty_home);
         common::set_fixture_env(&mut base, "CARGO_TARGET_DIR", &target_dir);
+        // test-scratch: one case owner: the environment map supplies this fixture's private root.
         common::set_fixture_env(&mut base, "SLIP_TEST_ROOT", &outer);
         common::remove_fixture_env(&mut base, "CARGO_BUILD_TARGET");
         common::set_gate_build_settings(&mut base);
@@ -1571,6 +1578,7 @@ fn wp258_query_metadata_sets_slip_require_all() {
     let mut base = common::gate_fixture_env();
     common::set_fixture_env(&mut base, "CARGO", &fake_cargo);
     common::set_fixture_env(&mut base, "CARGO_MANIFEST_DIR", outer.join("xtask"));
+    // test-scratch: one case owner: the environment map supplies this fixture's private root.
     common::set_fixture_env(&mut base, "SLIP_TEST_ROOT", &outer);
     common::remove_fixture_env(&mut base, ci::REQUIRE_ALL);
     let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
@@ -1641,6 +1649,7 @@ fn wp258_replayed_tests_get_null_stdin() {
     common::set_fixture_env(&mut base, "CARGO_HOME", &cargo_home);
     common::set_fixture_env(&mut base, "HOME", &empty_home);
     common::set_fixture_env(&mut base, "CARGO_TARGET_DIR", &target_dir);
+    // test-scratch: one case owner: the environment map supplies this fixture's private root.
     common::set_fixture_env(&mut base, "SLIP_TEST_ROOT", &outer);
     common::set_fixture_env(&mut base, "CARGO_MANIFEST_DIR", repo.join("xtask"));
     common::remove_fixture_env(&mut base, "CARGO_BUILD_TARGET");
@@ -2402,6 +2411,7 @@ fn wp258_slice_cannot_run_plain() {
     common::set_fixture_env(&mut base, "CARGO_HOME", &cargo_home);
     common::set_fixture_env(&mut base, "HOME", &home);
     common::set_fixture_env(&mut base, "CARGO_TARGET_DIR", &target);
+    // test-scratch: one case owner: the environment map supplies this fixture's private root.
     common::set_fixture_env(&mut base, "SLIP_TEST_ROOT", &outer);
     common::set_fixture_env(&mut base, "CARGO_MANIFEST_DIR", repo.join("xtask"));
     common::remove_fixture_env(&mut base, "CARGO_BUILD_TARGET");

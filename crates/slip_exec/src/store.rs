@@ -1585,7 +1585,7 @@ mod tests {
     // same for every name of the process, and the pid what cleaning reads.
     #[test]
     fn tmp_names_carry_the_process_token() {
-        // test-scratch: one case owner: this case asserts the process-owned store entry.
+        // test-scratch: not a path: the PID is used only to compare the temporary-name text.
         let pid = std::process::id();
         let t = process_token();
         assert!(t > 0);
@@ -1644,7 +1644,7 @@ mod tests {
         use std::os::unix::fs::MetadataExt as _;
         let d = scratch("lock");
         let store = Store::open(&d, Access::Exclusive).unwrap();
-        // test-scratch: one case owner: the PID is lock-owner data in this case.
+        // test-scratch: not a path: the PID is lock-owner data in this case.
         let pid = std::process::id();
         let text = fs::read_to_string(d.join("lock")).unwrap();
         let nonce = store.inner.lock.as_ref().unwrap().nonce;

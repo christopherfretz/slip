@@ -547,7 +547,7 @@ const HOLDER: &str = "SLIP_EXEC_STORE_LOCK_HOLDER";
 fn lock_holder() {
     let Some(dir) = std::env::var_os(HOLDER) else { return };
     let store = Store::open(Path::new(&dir), Access::Exclusive).unwrap();
-    // test-scratch: one case owner: the PID is lock-owner data in this case.
+    // test-scratch: not a path: the PID is lock-owner data in this case.
     println!("locked {}", std::process::id());
     std::io::stdout().flush().unwrap();
     let mut line = String::new();
@@ -665,7 +665,7 @@ fn s2_busy_within_one_process() {
     let s = scratch("busy-self");
     let first = Store::open(&s, Access::Exclusive).unwrap();
     match Store::open(&s, Access::Exclusive) {
-        // test-scratch: one case owner: the PID is lock-owner data in this case.
+        // test-scratch: not a path: the PID is lock-owner data in this case.
         Err(StoreError::Busy { holder, .. }) => assert_eq!(holder, Some(std::process::id())),
         other => panic!("expected Busy, got {other:?}"),
     }
@@ -679,7 +679,7 @@ fn s2_dead_lock_taken_over_and_stale_tmp_removed() {
     let s = scratch("stale");
     drop(Store::open(&s, Access::Shared).unwrap());
     let dead = dead_pid();
-    // test-scratch: one case owner: the PID is lock-owner data in this case.
+    // test-scratch: one case owner: the PID names a planted entry in this fixture's scratch store.
     let me = std::process::id();
     fs::write(s.join("lock"), format!("{dead}\n")).unwrap();
     let tmp = s.join("tmp");
@@ -842,7 +842,7 @@ fn s2_lock_of_another_process_survives_drop() {
 // its write (empty, or digits without the newline) is taken over.
 #[test]
 fn s2_empty_or_partial_lock_taken_over() {
-    // test-scratch: one case owner: the PID is lock-owner data in this case.
+    // test-scratch: not a path: the PID is lock-owner data in this case.
     let me = std::process::id();
     for left in ["", "123", "4294967295", "123 ", "123 456"] {
         let s = scratch("partial-lock");
@@ -895,7 +895,7 @@ fn lock_racer() {
     }
     match Store::open(&dir, Access::Exclusive) {
         Ok(store) => {
-            // test-scratch: one case owner: the PID is lock-owner data in this case.
+            // test-scratch: not a path: the PID is lock-owner data in this case.
             println!("locked {}", std::process::id());
             std::io::stdout().flush().unwrap();
             let mut line = String::new();
@@ -1012,7 +1012,7 @@ fn s2_openers_racing_for_a_stale_lock() {
 #[test]
 fn s2_reopen_after_a_close_that_left_the_lock() {
     let s = scratch("reopen");
-    // test-scratch: one case owner: the PID is lock-owner data in this case.
+    // test-scratch: not a path: the PID is lock-owner data in this case.
     let me = std::process::id();
     let first = Store::open(&s, Access::Exclusive).unwrap();
     let line = fs::read_to_string(s.join("lock")).unwrap();
@@ -1051,7 +1051,7 @@ fn s2_reopen_after_a_close_that_left_the_lock() {
 #[test]
 fn s2_two_spellings_of_one_store_in_one_process() {
     let s = scratch("two-spellings");
-    // test-scratch: one case owner: the PID is lock-owner data in this case.
+    // test-scratch: not a path: the PID is lock-owner data in this case.
     let me = std::process::id();
     let real = s.join("store");
     let linked = s.join("link");
