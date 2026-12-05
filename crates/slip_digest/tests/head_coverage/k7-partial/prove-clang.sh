@@ -148,9 +148,9 @@ compile_mode() {
     if (( dump_status != 0 )); then
         printf '%s: clang++-19 macro definition dump failed\n' "$mode" >&2
         cat macro-diagnostics.log >&2
-        # A recovered dump can still supply names for the other fixtures'
-        # diagnostics. Its failure remains a refusal regardless of their results.
-        if [[ ! -s macro-definitions.log ]]; then
+        # A built-in redefinition may leave a recovered dump that supplies
+        # names for the other fixtures' guards. This mode still fails.
+        if [[ ! -s macro-definitions.log || $(<macro-diagnostics.log) != *-Wbuiltin-macro-redefined* ]]; then
             return 1
         fi
     fi
@@ -189,15 +189,11 @@ compile_mode() {
 fixture_macros=(CALL F MX MX2 MX3 MXH OPEN PARM PARTIAL PASTE Q TN TX TX_OF WRAP WT XN)
 
 write_case() {
-    local name=$1 index=$2 guards=$3 macro
+    local name=$1 index=$2 guards=$3
     printf 'namespace k7_case_%s {\n' "$index"
-    for macro in "${fixture_macros[@]}"; do
-        printf '#undef %s\n' "$macro"
-    done
+    printf '#undef %s\n' "${fixture_macros[@]}"
     printf '#include "%s/proof.h"\n#include "%s/main.cpp"\n' "$name" "$name"
-    for macro in "${fixture_macros[@]}"; do
-        printf '#undef %s\n' "$macro"
-    done
+    printf '#undef %s\n' "${fixture_macros[@]}"
     if [[ -n "$guards" ]]; then
         printf '#line 1 "%s/macro-boundary"\n%s\n' "$name" "$guards"
     fi

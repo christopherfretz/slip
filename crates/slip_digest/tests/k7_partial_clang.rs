@@ -152,44 +152,6 @@ fn assert_stack_directive_refused(output: &Output, mode: &str, path: &str) {
     );
 }
 
-fn assert_cross_fixture_stack_leak(label: &str, first: &str, second: &str) {
-    let root = proof_root(label);
-    write_case(&root, "Leak-A1", first, PROOF_BOX, &[]);
-    write_case(&root, "Leak-A2", second, PROOF_BOX, &[]);
-    let output = run_clang_proofs(&root, &["Leak-A1".to_owned(), "Leak-A2".to_owned()]);
-    assert_stack_directive_refused(&output, "A", "Leak-A2/main.cpp:");
-    fs::remove_dir_all(root).expect("remove completed proof directory");
-}
-
-#[test]
-fn clang_proof_rejects_cross_fixture_push_pop() {
-    assert_cross_fixture_stack_leak(
-        "pushpop",
-        &format!("#define LEAKMX(x) x\n#pragma push_macro(\"LEAKMX\")\n#undef LEAKMX\n{STACK_DEF}"),
-        &format!("#pragma pop_macro(\"LEAKMX\")\n{LEAK_USE}#undef LEAKMX\n"),
-    );
-}
-
-#[test]
-fn clang_proof_rejects_cross_fixture_pragma_operator() {
-    assert_cross_fixture_stack_leak(
-        "pragma-op",
-        &format!(
-            "#define LEAKMX(x) x\n_Pragma(\"push_macro(\\\"LEAKMX\\\")\")\n#undef LEAKMX\n{STACK_DEF}"
-        ),
-        &format!("_Pragma(\"pop_macro(\\\"LEAKMX\\\")\")\n{LEAK_USE}#undef LEAKMX\n"),
-    );
-}
-
-#[test]
-fn clang_proof_rejects_cross_fixture_push_pop_of_protected_macro() {
-    assert_cross_fixture_stack_leak(
-        "pushpop-protected",
-        &format!("{STACK_DEF}#pragma push_macro(\"MX\")\n"),
-        &format!("#pragma pop_macro(\"MX\")\n{USE_MX}"),
-    );
-}
-
 fn assert_forged_undef_cannot_hide_leak(label: &str, first: &str, second: &str) {
     let root = proof_root(label);
     write_case(&root, "Leak-A1", first, PROOF_BOX, &[]);
@@ -387,24 +349,6 @@ fn clang_proof_refuses_a_forged_defined_directive() {
 }
 
 #[test]
-fn clang_proof_rejects_a_stack_directive_formed_by_macro_expansion() {
-    let macros = r#"
-#define K7_JOIN(a,b) a##b
-#define K7_TEXT(x) #x
-#define K7_PRAGMA(x) _Pragma(K7_TEXT(x))
-K7_PRAGMA(K7_JOIN(pop_,macro)("LEAKMX"))
-#undef K7_PRAGMA
-#undef K7_TEXT
-#undef K7_JOIN
-"#;
-    assert_cross_fixture_stack_leak(
-        "paste-pragma",
-        &format!("#define LEAKMX(x) x\n#pragma push_macro(\"LEAKMX\")\n#undef LEAKMX\n{STACK_DEF}"),
-        &format!("{macros}{LEAK_USE}#undef LEAKMX\n"),
-    );
-}
-
-#[test]
 fn clang_proof_rejects_a_stack_directive_in_a_conditional_include() {
     let root = proof_root("header-pragma");
     let first = format!(
@@ -482,6 +426,51 @@ fn write_stack_variant(
 fn clang_proof_rejects_stack_directive_variants() {
     let root = proof_root("stack-directive-variants");
     let mut names = Vec::new();
+    let pushed =
+        format!("#define LEAKMX(x) x\n#pragma push_macro(\"LEAKMX\")\n#undef LEAKMX\n{STACK_DEF}");
+    write_stack_variant(
+        &root,
+        &mut names,
+        "direct-",
+        &pushed,
+        &format!("#pragma pop_macro(\"LEAKMX\")\n{LEAK_USE}#undef LEAKMX\n"),
+        &[],
+    );
+    write_stack_variant(
+        &root,
+        &mut names,
+        "operator-",
+        &format!(
+            "#define LEAKMX(x) x\n_Pragma(\"push_macro(\\\"LEAKMX\\\")\")\n#undef LEAKMX\n{STACK_DEF}"
+        ),
+        &format!("_Pragma(\"pop_macro(\\\"LEAKMX\\\")\")\n{LEAK_USE}#undef LEAKMX\n"),
+        &[],
+    );
+    write_stack_variant(
+        &root,
+        &mut names,
+        "protected-",
+        &format!("{STACK_DEF}#pragma push_macro(\"MX\")\n"),
+        &format!("#pragma pop_macro(\"MX\")\n{USE_MX}"),
+        &[],
+    );
+    let pasted = r#"
+#define K7_JOIN(a,b) a##b
+#define K7_TEXT(x) #x
+#define K7_PRAGMA(x) _Pragma(K7_TEXT(x))
+K7_PRAGMA(K7_JOIN(pop_,macro)("LEAKMX"))
+#undef K7_PRAGMA
+#undef K7_TEXT
+#undef K7_JOIN
+"#;
+    write_stack_variant(
+        &root,
+        &mut names,
+        "pasted-",
+        &pushed,
+        &format!("{pasted}{LEAK_USE}#undef LEAKMX\n"),
+        &[],
+    );
     for ns in ["clang ", "GCC ", "STDC "] {
         write_stack_variant(
             &root,
@@ -562,6 +551,10 @@ fn clang_proof_rejects_stack_directive_variants() {
     let output = run_clang_proofs(&root, &names);
     fs::remove_dir_all(root).expect("remove completed proof directory");
     for path in [
+        "direct-A2/main.cpp:",
+        "operator-A2/main.cpp:",
+        "protected-A2/main.cpp:",
+        "pasted-A2/main.cpp:",
         "ns-clang-A2/main.cpp:",
         "ns-GCC-A2/main.cpp:",
         "ns-STDC-A2/main.cpp:",
