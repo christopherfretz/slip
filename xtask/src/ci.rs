@@ -2143,8 +2143,11 @@ pub fn run(
     out: &mut dyn Write,
 ) -> bool {
     if let Some(message) = crate::ci_profile::refusal() {
-        let remedy = "Remove the Cargo profile override or unset the profile environment variable";
-        let _ = writeln!(out, "error: {message}. {remedy}, then rebuild xtask");
+        let _ = writeln!(
+            out,
+            "error: {message}. Remove the Cargo profile override or unset the profile environment \
+             variable and rebuild xtask, or build xtask with the dev profile"
+        );
         let _ = writeln!(out, "ci: FAILED (xtask-profile)");
         let _ = out.flush();
         return false;
@@ -2159,7 +2162,7 @@ pub fn run(
         opts.steps.iter().any(|&s| matches!(s, "preflight" | "kiln" | "transform" | "clang-lint"));
     let needs_cargo_probe = opts.steps.iter().any(|&s| s != "lint");
 
-    let Ok(reentry) = snapshot_reentry(opts, root, xtask, env, out) else {
+    let Ok(reentry) = snapshot_reentry(opts, root, cargo, xtask, env, out) else {
         return false;
     };
     let xtask = reentry.as_ref().map_or(Path::new(""), |(_, path)| path.as_path());
@@ -2536,11 +2539,7 @@ fn run_test_step(
         return step_error(out, &error);
     }
 
-    let target_dir = meta
-        .target_directory
-        .clone()
-        .or_else(|| env.cargo_target_dir.clone())
-        .unwrap_or_else(|| root.join("target"));
+    let target_dir = cargo_target_directory(&meta, root, env);
     let times_path = target_dir.join(test_runner::TIMES_FILE);
 
     let mut specs = match test_runner::build_specs(&parsed, &meta, cargo, root) {
@@ -2661,6 +2660,13 @@ fn resolve_step_runtime(root: &Path, env: &StepEnv) -> Result<StepRuntime, Strin
         test_runner::resolve_pool(env.makeflags.as_deref(), limit.max_parallel);
     let runner = test_runner::resolve_runner(root, env.cargo_home.as_deref(), &env.gate_env)?;
     Ok((pool, max_parallel, limit, runner))
+}
+
+fn cargo_target_directory(meta: &WorkspaceMeta, root: &Path, env: &StepEnv) -> PathBuf {
+    meta.target_directory
+        .clone()
+        .or_else(|| env.cargo_target_dir.as_ref().map(|path| root.join(path)))
+        .unwrap_or_else(|| root.join("target"))
 }
 
 fn query_metadata(cargo: &OsStr, root: &Path, env: &StepEnv) -> Result<WorkspaceMeta, String> {
@@ -3087,6 +3093,7 @@ fn gate_cargo_args(cmd: &mut Command, args: &[&str]) {
 fn snapshot_reentry(
     opts: &Options,
     root: &Path,
+    cargo: &OsStr,
     xtask: &Path,
     env: &StepEnv,
     out: &mut dyn Write,
@@ -3098,21 +3105,27 @@ fn snapshot_reentry(
         return Ok(None);
     }
 
-    test_runner::ScratchDirGuard::create(env.test_root.as_deref(), &env.gate_env)
-        .and_then(|scratch| {
-            let path = scratch.path().join("xtask");
-            std::fs::copy(xtask, &path)?;
-            Ok(Some((scratch, path)))
-        })
-        .map_err(|error| {
-            let _ = writeln!(
-                out,
-                "error: cannot run `{}` during gate re-entry because its executable could not be preserved: {error}",
-                xtask.display()
-            );
-            let _ = writeln!(out, "ci: FAILED (xtask-reentry)");
-            let _ = out.flush();
-        })
+    let copy = || -> Result<_, String> {
+        let base = match (&env.test_root, &env.cargo_target_dir) {
+            (Some(base), _) => base.clone(),
+            (None, Some(base)) => root.join(base),
+            (None, None) => cargo_target_directory(&query_metadata(cargo, root, env)?, root, env),
+        };
+        let scratch = test_runner::ScratchDirGuard::create(Some(&base), &env.gate_env)
+            .map_err(|error| error.to_string())?;
+        let path = scratch.path().join("xtask");
+        std::fs::copy(xtask, &path).map_err(|error| error.to_string())?;
+        Ok(Some((scratch, path)))
+    };
+    copy().map_err(|error| {
+        let _ = writeln!(
+            out,
+            "error: cannot run `{}` during gate re-entry because its executable could not be preserved: {error}",
+            xtask.display()
+        );
+        let _ = writeln!(out, "ci: FAILED (xtask-reentry)");
+        let _ = out.flush();
+    })
 }
 
 fn xtask_command(xtask: &Path, root: &Path, args: &[&str], env: &StepEnv) -> Command {

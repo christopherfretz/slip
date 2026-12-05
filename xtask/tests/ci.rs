@@ -2901,7 +2901,7 @@ fn wp246_transform_steps_do_not_run_through_cargo() {
         )
     );
 
-    // Missing `xtask` executable fails loudly with `cannot run`.
+    // A missing executable refuses before the Cargo probe or either step.
     let mut err_out = Vec::new();
     let ok_missing = ci::run(
         &opts,
@@ -2914,6 +2914,21 @@ fn wp246_transform_steps_do_not_run_through_cargo() {
     let err_text = String::from_utf8(err_out).unwrap();
     assert!(!ok_missing, "{err_text}");
     assert!(err_text.contains("cannot run "), "{err_text}");
+    assert_reentry_preservation_refusal(&err_text);
+}
+
+fn assert_reentry_preservation_refusal(out: &str) {
+    assert!(out.contains("could not be preserved"), "{out}");
+    assert!(out.ends_with("ci: FAILED (xtask-reentry)\n"), "{out}");
+    assert!(!out.lines().any(|line| line.starts_with("==>")), "{out}");
+}
+
+#[test]
+fn wp290_reentry_preservation_failure_is_the_named_refusal() {
+    let fixture = wp281_profile_fixture("wp290-reentry-refusal");
+    let (ok, out) = wp281_run_gate(&fixture, "clang-lint", &fixture.path("missing-xtask"));
+    assert!(!ok, "{out}");
+    assert_reentry_preservation_refusal(&out);
 }
 
 /// WP-246 FR1 F0 + FR2 G2 (kills M-F0a, M-F0b, M-F0c-path, M-F0c-ver,
@@ -5714,6 +5729,21 @@ fn wp281_control_fixture_passes_the_gate() {
 }
 
 #[test]
+fn wp290_unpinned_artifact_profile_refusal_names_the_remedy() {
+    let fixture = wp281_profile_fixture("wp290-artifact-remedy");
+    let (ok, out) = wp281_run_fixture(
+        &fixture,
+        "Cargo.toml",
+        "[profile.test.package.profile_fixture]\ndebug-assertions = false\n",
+    );
+    assert!(!ok && out.contains("has an unpinned build profile"), "{out}");
+    assert!(
+        out.contains("Remove the Cargo profile override or unset the profile environment variable"),
+        "{out}"
+    );
+}
+
+#[test]
 fn wp281_initial_gate_witness_checks_its_compiled_profile() {
     let fixture = Fixture::empty("wp281-witness");
     fixture.write("ci_profile.rs", include_str!("../src/ci_profile.rs"));
@@ -5789,6 +5819,7 @@ fn wp281_initial_gate_witness_checks_its_compiled_profile() {
     assert_eq!(out.status.code(), Some(1), "{stdout}");
     assert!(stdout.contains("the xtask executable was built without debug assertions"), "{stdout}");
     assert!(stdout.contains("Remove the Cargo profile override"), "{stdout}");
+    assert!(stdout.contains("or build xtask with the dev profile"), "{stdout}");
     assert!(stdout.ends_with("ci: FAILED (xtask-profile)\n"), "{stdout}");
     assert!(!stdout.contains("==>"), "{stdout}");
 }
@@ -6077,11 +6108,8 @@ fn uses_the_test_profile() {
     assert!(Path::new(reported).is_file() && reported.ends_with("/slip"), "{args}");
 }
 
-/// §2, WP-281 re-check 2 N-A. Cargo can overwrite the public checked
-/// executable, so exercise both actual re-entry spawns after that overwrite.
-#[test]
-fn wp290_entry_probe_cannot_replace_the_gate_reentry_xtask() {
-    let fixture = wp281_profile_fixture("wp290-reentry");
+fn wp290_reentry_fixture(name: &str) -> Fixture {
+    let fixture = wp281_profile_fixture(name);
     let workspace = r#"[workspace]
 members = ["xtask", "profile_fixture", "slip_cli"]
 default-members = ["profile_fixture"]
@@ -6123,7 +6151,7 @@ resolver = "3"
         let overflow = std::panic::catch_unwind(|| std::hint::black_box(u8::MAX) + 1).is_err();
         println!("debug_assertions={} overflow_checks={overflow}", cfg!(debug_assertions));
         if verb == "transform" {
-            println!("re-entered: {}", args.next().unwrap());
+            println!("re-entered: {} from {}", args.next().unwrap(), std::env::current_exe().unwrap().display());
             println!("{}", include_str!("../oracle.txt").trim());
         }
         return;
@@ -6139,31 +6167,90 @@ resolver = "3"
 }
 "#,
     );
+    fixture
+}
+
+fn wp290_build_checked_entry(fixture: &Fixture) {
     let built = Command::new(ci::cargo())
         .args(["build", "--profile", "test", "-p", "xtask"])
         .env_clear()
-        .envs(wp281_fixture_vars(&fixture))
+        .envs(wp281_fixture_vars(fixture))
         .current_dir(fixture.root())
         .output()
         .unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+}
 
+fn wp290_profile_witness(path: &Path) -> String {
+    let out = Command::new(path).arg("witness").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+const WP290_CHECKED_ENTRY: &str = "debug_assertions=true overflow_checks=true";
+const WP290_UNCHECKED_ENTRY: &str = "debug_assertions=false overflow_checks=false";
+
+/// §2, WP-281 re-check 2 N-A. Cargo can overwrite the public checked
+/// executable, so exercise both actual re-entry spawns after that overwrite.
+#[test]
+fn wp290_entry_probe_cannot_replace_the_gate_reentry_xtask() {
+    let fixture = wp290_reentry_fixture("wp290-reentry");
+    wp290_build_checked_entry(&fixture);
     let parent = fixture.path("target/debug/xtask");
-    let witness = || {
-        let out = Command::new(&parent).arg("witness").output().unwrap();
-        assert!(out.status.success(), "{out:?}");
-        String::from_utf8(out.stdout).unwrap()
-    };
-    let pinned = "debug_assertions=true overflow_checks=true";
-    let unpinned = "debug_assertions=false overflow_checks=false";
-    assert_eq!(witness().trim(), pinned);
+    assert_eq!(wp290_profile_witness(&parent).trim(), WP290_CHECKED_ENTRY);
     let (ok, out) = wp290_run_gate_steps(&fixture, vec!["transform", "clang-lint"], &parent);
-    assert_eq!(witness().trim(), unpinned, "the Cargo probe must replace the public path");
+    assert_eq!(wp290_profile_witness(&parent).trim(), WP290_UNCHECKED_ENTRY);
     assert!(ok && out.contains("ci: ok"), "{out}");
     for mode in ["--slip", "--clang-lint"] {
-        assert!(out.contains(&format!("{pinned}\nre-entered: {mode}")), "{out}");
+        assert!(out.contains(&format!("{WP290_CHECKED_ENTRY}\nre-entered: {mode}")), "{out}");
     }
     assert_eq!(fixture.path("scratch").read_dir().unwrap().count(), 0);
+}
+
+#[test]
+fn wp290_reentry_scratch_uses_cargo_metadata_target_directory() {
+    const CHILD: &str = "SLIP_WP290_REENTRY_TARGET_TEST";
+    if std::env::var_os(CHILD).is_none() {
+        let caller = Fixture::empty("wp290-reentry-caller");
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "wp290_reentry_scratch_uses_cargo_metadata_target_directory",
+                "--nocapture",
+            ])
+            .current_dir(caller.root())
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "child failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        assert!(!caller.path("target").exists(), "the gate created a target in the caller's cwd");
+        return;
+    }
+
+    let fixture = wp290_reentry_fixture("wp290-configured-target");
+    fixture.write(".cargo/config.toml", "[build]\ntarget-dir = 'compiler-output'\n");
+    wp290_build_checked_entry(&fixture);
+    let target = fixture.path("compiler-output");
+    let parent = target.join("debug/xtask");
+    assert_eq!(wp290_profile_witness(&parent).trim(), WP290_CHECKED_ENTRY);
+    let mut env = ci::StepEnv::from_vars(wp281_fixture_vars(&fixture), None, 4);
+    env.probe_runner = Some(PathBuf::from(env!("CARGO_BIN_EXE_xtask")));
+    let opts = Options { steps: vec!["clang-lint"], ..Options::default() };
+    let mut out = Vec::new();
+    let ok = ci::run(&opts, fixture.root(), &ci::cargo(), &parent, &env, &mut out);
+    let out = String::from_utf8(out).unwrap();
+    assert!(ok && out.contains("ci: ok"), "{out}");
+    let reentry = format!("re-entered: --clang-lint from {}/xtask-ci-out-", target.display());
+    assert!(out.contains(&reentry), "wrong re-entry directory:\n{out}");
+    assert_eq!(wp290_profile_witness(&parent).trim(), WP290_UNCHECKED_ENTRY);
+    assert!(target.read_dir().unwrap().all(|entry| {
+        !entry.unwrap().file_name().to_string_lossy().starts_with("xtask-ci-out-")
+    }));
 }
 
 /// The excluded path dependency is present in Cargo's artifacts but absent

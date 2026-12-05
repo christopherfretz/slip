@@ -423,14 +423,16 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   paths. Doc tests and the Cargo environment probe use the profile pins
   without inspecting their artifacts. The release check exercises the
   release profile.
-  **Dev-only dependency-profile limit.** A standalone `--step test`
-  checks the test build and the initiating executable. It does not
-  inspect the dev artifacts of the Cargo environment probe. A
-  dev-only override on `slip_model`, `slip_exec` or `slip_verify` is
-  caught when a checked dev build runs in the same invocation, for
-  example through `preflight`, `clippy` or the Kiln toolchain probe.
-  The refusal names the remedy. Remove the Cargo profile override or
-  unset the profile environment variable.
+  **Dev-only dependency-profile limit.** Standalone `lint`, `fmt`, `test`
+  and `release` steps lack a checked dev build. `test` checks the test
+  profile and the initiating executable. Any Cargo environment probe
+  runs without inspecting its dev artifacts. A dev-only override on
+  `slip_model`, `slip_exec` or `slip_verify` is caught when a checked
+  dev build runs in the same invocation, for example through `preflight`,
+  `clippy` or the Kiln toolchain probe. Artifact refusals tell the caller
+  to remove the Cargo profile override or unset the profile environment
+  variable. An initiating-executable refusal also suggests building
+  `xtask` with the dev profile.
   **Workspace build-dependency limit.** The gate requires opt-level zero
   for a workspace library used solely as a build dependency, even when
   Cargo's build override optimizes it. The artifact identifies it as a
