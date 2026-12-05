@@ -31,29 +31,31 @@ fn k7_partial_wrong_images_rebind_in_clang19() {
     let work = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"));
     let root = work.join(format!("k7-proof-{}", std::process::id()));
     fs::create_dir(&root).expect("new Clang proof directory");
-    let mut crossed = 0;
+    let mut names = Vec::new();
     for (name, body, (verdict, _, _)) in cross::cells() {
         if verdict == VerdictKind::Verified {
             write_case(&root, &name, &body, PROOF_BOX, &[]);
-            crossed += 1;
+            names.push(name);
         }
     }
-    assert_eq!(crossed, 755, "crossed wrong images proved");
-    let mut fixed = 0;
+    assert_eq!(names.len(), 755, "crossed wrong images proved");
+    let crossed = names.len();
     for &(name, body, (verdict, _, _)) in fixtures::FIXTURES {
         if verdict == VerdictKind::Verified {
             write_case(&root, name, body, PROOF, fixtures::headers(name));
-            fixed += 1;
+            names.push(name.to_owned());
         }
     }
-    assert_eq!(fixed, 34, "handwritten wrong images proved");
+    assert_eq!(names.len() - crossed, 34, "handwritten wrong images proved");
+    fs::write(root.join("cases.txt"), format!("{}\n", names.join("\n")))
+        .expect("write the complete proof inventory");
 
     let script =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/head_coverage/k7-partial/prove-clang.sh");
     let output = Command::new("bash")
         .arg(script)
         .arg(&root)
-        .arg((crossed + fixed).to_string())
+        .arg(names.len().to_string())
         .output()
         .expect("run Clang proof script");
     assert!(
