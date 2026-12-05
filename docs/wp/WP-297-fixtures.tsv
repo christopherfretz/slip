@@ -468,3 +468,8 @@ raw-e	raw-e	e4b-culprit-opening-from-macro-in-other-file-bound	refuse-cure	renam
 raw-e	raw-e	e6m-only-m-pinned-bound	refuse-cure	refuse-cure	verified	raw.tsv:169
 raw-e	raw-e	e6x-only-x-pinned-bound	refuse-cure	refuse-cure	unbound-stay	raw.tsv:170
 raw-e	raw-e	e8-two-roots-one-anchor-bound	refuse-cure	refuse-cure	unbound-stay	raw.tsv:171
+fr5	W2	w2a-inline-root-mixed-single	refuse-cure	refuse-cure	verified	archive.tsv:265
+fr5	W2	w2b-attr-in-one-view-single	refuse-cure	rename-owner	verified	archive.tsv:266
+fr5	W2	w2c-two-inline-roots-one-file-single	refuse-cure	rename-owner	verified	archive.tsv:267
+raw-e	raw-e	w2a-inline-root-mixed-pinned-single-component	refuse-cure	rename-owner	verified	raw.tsv:172
+raw-e	raw-e	w2b-attr-in-one-view-pinned-single-component	refuse-cure	rename-owner	verified	raw.tsv:173

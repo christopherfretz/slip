@@ -278,6 +278,53 @@ fn wp194_e_w2b_attr_in_one_view_pinned() {
     );
 }
 
+#[test]
+fn wp194_e_w2a_inline_root_mixed_pinned_single_component() {
+    pin(
+        &Variant {
+            class: "raw-e",
+            name: "w2a-inline-root-mixed-pinned-single-component",
+            policy: "stay legacy::s()\nstay legacy::m()\n",
+            files: &[
+                (
+                    "a.h",
+                    "#pragma once\ninline namespace legacy {\ninline int m() { return 1; }\ninline int s() { return 0; }\n}\n",
+                ),
+                ("a.cpp", "#include \"a.h\"\n"),
+            ],
+            views: None,
+            include: &["a.h"],
+            checks: &[f("legacy::m()", "m"), f("legacy::s()", "s")],
+            pre_ill_formed: false,
+        },
+        None,
+    );
+}
+
+#[test]
+fn wp194_e_w2b_attr_in_one_view_pinned_single_component() {
+    pin(
+        &Variant {
+            class: "raw-e",
+            name: "w2b-attr-in-one-view-pinned-single-component",
+            policy: "stay legacy::s()\nstay legacy::m()\n",
+            files: &[
+                (
+                    "a.h",
+                    "#pragma once\n#ifdef A\n#define ATTR [[deprecated]]\n#else\n#define ATTR\n#endif\nnamespace ATTR legacy {\ninline int m() { return 1; }\ninline int s() { return 0; }\n}\n",
+                ),
+                ("a.cpp", "#include \"a.h\"\n"),
+                ("b.cpp", "#include \"a.h\"\n"),
+            ],
+            views: Some(&[("a.cpp", &["-DA"]), ("b.cpp", &[])]),
+            include: &["a.h"],
+            checks: &[f("legacy::m()", "m"), f("legacy::s()", "s")],
+            pre_ill_formed: false,
+        },
+        None,
+    );
+}
+
 // crates/slip_refactor/tests/zz_review194e.rs:413
 #[test]
 fn wp194_e_e6x_only_x_pinned() {

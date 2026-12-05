@@ -140,11 +140,11 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::openings::{WrittenInline, written_inline};
-use slip_kiln::snippet::{self, Snippet};
+use slip_kiln::snippet::{self, Extra, Snippet};
 
-fn answers(files: &[(&str, &str)], name: &str) -> (Vec<WrittenInline>, u32) {
+fn answers(files: &[(&str, &str)], name: &str) -> (Vec<Option<WrittenInline>>, u32) {
     let snip = Snippet { files, main: "main.cpp", include: &[], std: "c++20" };
-    snippet::parse(&snip, |p| {
+    snippet::parse_with_tables(&snip, &Extra::default(), |p| {
         let ast: &Ast = p.ast;
         let ds: Vec<DeclId> = ast
             .decls
@@ -162,7 +162,7 @@ fn answers(files: &[(&str, &str)], name: &str) -> (Vec<WrittenInline>, u32) {
 }
 
 const OPENINGS: &[(&str, Files<'_>, &str)] = &[
-    // two files, include order a then b: Inline, Unknown
+    // Two files, include order a then b: query both written openings.
     (
         "two-files-a-first",
         &[

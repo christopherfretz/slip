@@ -538,6 +538,17 @@ const READ_WITHOUT_EDIT: Variant<'static> = Variant {
     pre_ill_formed: false,
 };
 
+/// The three W2 inline-root and observer cases replayed with the default
+/// one-component destination, as in re-check 1's W2 probe. Vary only the
+/// destination rule and fixture label; the archived policy, files, and views
+/// are shared with the multi-component control.
+pub(super) fn w2_single_component_rows() -> impl Iterator<Item = String> {
+    W2_VARIANTS[..3].iter().map(|case| {
+        let name = format!("{}-single", case.name);
+        observe(&Variant { name: &name, ..*case })
+    })
+}
+
 pub(super) fn rows() -> impl Iterator<Item = String> {
     let multi_target = MigrateRule::parse("legacy", "acme::v2").unwrap();
     let nested = W2_VARIANTS.iter().map(move |v| observe_with(v, &multi_target, None));
@@ -571,5 +582,6 @@ pub(super) fn rows() -> impl Iterator<Item = String> {
         .flatten()
         .map(observe)
         .chain(nested)
+        .chain(w2_single_component_rows())
         .chain(reads)
 }

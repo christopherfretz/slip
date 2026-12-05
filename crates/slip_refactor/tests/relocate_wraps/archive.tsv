@@ -239,21 +239,21 @@ fr6	rebuilt	fr6-rebuilt-beside-stayer	refuse-cure	["Some(Refused):{\"refuse(stay
 fr6	rebuilt	fr6-rebuilt-macro-ok	refuse-cure	["Some(Refused):{\"refuse(stay_not_honoured) a.cpp:5:1 pin legacy::own_m(), legacy::own_m2()\"}", "Some(Refused):{}"]	a.cpp=f42b9009363fac1473b079a514fa1ca226d56d452a72c5250be59df682ccb6c9,gen/m.h=f6cd71424677fc1f880df0a2ce9fbab6de0106ab724faf60ea443d8748121feb	[("a.cpp", "ok", "ok", "unchecked")]	verified
 fr6	rebuilt	fr6-rebuilt-ok	refuse-cure	["Some(Refused):{\"refuse(stay_not_honoured) a.cpp:2:1 pin legacy::own_m(), legacy::own_m2()\"}", "Some(Refused):{}"]	a.cpp=84cfd5d32accb62cdd3f18f17d117a396f8de9c8721f9c5a070b3a2f910ac399,gen/g.h=a0ea2944daa5b04b61361dabdfc2cd9498692befbb589283243d0e2befaf19cc	[("a.cpp", "ok", "ok", "unchecked")]	verified
 fr6	rebuilt	fr6-rebuilt-unjudged	map-refused	h_unjudged: broken plan: rebuilt root opening at gen/u.h:2:1 is unedited (side S) but holds 1 unit(s) H-M cannot judge: legacy::KR (indeterminate: unaccounted key/cycle)
-review-f	Q1	anon	compiler-query	[Inline, Unknown("kiln/written-inline")]	0
-review-f	Q1	atomic-hack	compiler-query	[Plain, Plain]	1
-review-f	Q1	b-only	compiler-query	[Plain]	0
-review-f	Q1	dep-first	compiler-query	[Inline, Unknown("kiln/written-inline")]	0
-review-f	Q1	extern-cxx	compiler-query	[Inline, Unknown("kiln/written-inline")]	0
-review-f	Q1	inline-set-extends	compiler-query	[Inline, Unknown("kiln/written-inline")]	0
-review-f	Q1	inline-set-reverse	compiler-query	[Plain, Plain]	1
-review-f	Q1	libcxx	compiler-query	[Inline, Unknown("kiln/written-inline")]	0
-review-f	Q1	macro-first	compiler-query	[Inline, Unknown("kiln/written-inline")]	0
-review-f	Q1	macro-inl-kw	compiler-query	[Inline, Unknown("kiln/written-inline")]	0
-review-f	Q1	macro-nested	compiler-query	[Inline, Unknown("kiln/written-inline")]	0
-review-f	Q1	nested-after	compiler-query	[Inline, Unknown("kiln/written-inline"), Unknown("kiln/written-inline")]	0
-review-f	Q1	nested-c	compiler-query	[Plain, Plain]	1
-review-f	Q1	two-files-a-first	compiler-query	[Inline, Unknown("kiln/written-inline")]	0
-review-f	Q1	two-files-b-first	compiler-query	[Plain, Plain]	1
+review-f	Q1	anon	compiler-query	[Some(Inline), Some(Plain)]	0
+review-f	Q1	atomic-hack	compiler-query	[Some(Plain), Some(Inline)]	1
+review-f	Q1	b-only	compiler-query	[Some(Plain)]	0
+review-f	Q1	dep-first	compiler-query	[Some(Inline), Some(Inline)]	0
+review-f	Q1	extern-cxx	compiler-query	[Some(Inline), Some(Plain)]	0
+review-f	Q1	inline-set-extends	compiler-query	[Some(Inline), Some(Plain)]	0
+review-f	Q1	inline-set-reverse	compiler-query	[Some(Plain), Some(Inline)]	1
+review-f	Q1	libcxx	compiler-query	[Some(Inline), Some(Inline)]	0
+review-f	Q1	macro-first	compiler-query	[Some(Inline), Some(Plain)]	0
+review-f	Q1	macro-inl-kw	compiler-query	[Some(Inline), Some(Inline)]	0
+review-f	Q1	macro-nested	compiler-query	[Some(Inline), Some(Plain)]	0
+review-f	Q1	nested-after	compiler-query	[Some(Inline), Some(Inline), Some(Plain)]	0
+review-f	Q1	nested-c	compiler-query	[Some(Plain), Some(Inline)]	1
+review-f	Q1	two-files-a-first	compiler-query	[Some(Inline), Some(Plain)]	0
+review-f	Q1	two-files-b-first	compiler-query	[Some(Plain), Some(Inline)]	1
 review-f	Q2	q2-control-two-includes	refuse-cure	["Some(Refused):{\"refuse(include_split) b.h:1:1 pin legacy::g()\", \"refuse(to_ambiguous) b.h:1:1 pin legacy::g()\"}", "Some(Refused):{}"]	a.cpp=7ec285f6dc256833b5e14d75477a125aea60d4c114c90fca371dff2d332793fc,b.h=048d23808d84da72438589c9edbb4c5b7ed8397291b2e95f9e4484b1099d96aa	[("a.cpp", "ok", "ok", "ok")]	verified
 review-f	Q2	q2a-forced-include-then-include	refuse-cure	["Some(Refused):{\"refuse(include_split) b.h:1:1 pin legacy::g()\", \"refuse(to_ambiguous) b.h:1:1 pin legacy::g()\"}", "Some(Refused):{}"]	a.cpp=e01cd0bcba10e583c7967f31df9615ca6f0528e710e40d04a283b01e56ff8189,b.h=048d23808d84da72438589c9edbb4c5b7ed8397291b2e95f9e4484b1099d96aa,pre.h=92a6b93d8bd60850ce5524766519dafd16da967a8b604b3fe1295a4628d5784a	[("a.cpp", "ok", "ok", "unchecked")]	verified
 review-f	Q2	q2b-dot-slash-spelling	refuse-cure	["Some(Refused):{\"refuse(include_split) b.h:1:1 pin legacy::g()\", \"refuse(to_ambiguous) b.h:1:1 pin legacy::g()\"}", "Some(Refused):{}"]	a.cpp=29edac2f92d46690c5767207a8ed87317f48e4da6c0b5f36ec21b1c0c4a92682,b.h=048d23808d84da72438589c9edbb4c5b7ed8397291b2e95f9e4484b1099d96aa	[("a.cpp", "ok", "ok", "ok")]	verified
@@ -262,3 +262,6 @@ review-f	Q2	q2d-relative-spelling	refuse-cure	["Some(Refused):{\"refuse(include_
 review-f	Q2	q2e-include-then-import	rename-owner	["Some(Accepted):{}"]	a.cpp=c6e9fcfa3212dad6f9de7bdec878913a128ac1b394557512bce5c31d72941782,b.h=732cf2b5a9ae3c672bc3e3f0d738fbd3f459b37f7e6c9b6c1a2d7e2944bac1d5	[("a.cpp", "ok", "ok", "ok")]	verified
 review-f	Q8	q8a-macro-braces-file-header	refuse-cure	["Some(Refused):{\"refuse(macro_body) a.h:4:1 pin legacy::m()\", \"refuse(stay_not_honoured) a.h:4:1 pin legacy::m()\"}", "Some(Refused):{}"]	a.cpp=f6fefabea3fd993c3e70449b662875707db1615a013715f51664af94f0476b60,a.h=f081ef80b55a733cce4127b4bf70d3269eaf73450c23537b2a36c4fa95951e07	[("a.cpp", "ok", "ok", "ok")]	verified
 review-f	Q8	q8b-macro-close-brace-only	refuse-cure	["Some(Refused):{\"refuse(macro_body) a.h:3:1 pin legacy::m()\", \"refuse(stay_not_honoured) a.h:3:1 pin legacy::m()\"}", "Some(Refused):{}"]	a.cpp=f6fefabea3fd993c3e70449b662875707db1615a013715f51664af94f0476b60,a.h=0b35cd4c7c2ab1744a325f8f9c98da05fbb1e485863bc77107421bca56b8a369	[("a.cpp", "ok", "ok", "ok")]	verified
+fr5	W2	w2a-inline-root-mixed-single	refuse-cure	["Some(Refused):{\"refuse(stay_not_honoured) a.h:2:1 pin legacy::m()\"}", "Some(Refused):{}"]	a.cpp=f6fefabea3fd993c3e70449b662875707db1615a013715f51664af94f0476b60,a.h=80f437ac6189de83b420ff6ee8ab3b1112e759337fbb0d8c86dc4794ac13eb8a	[("a.cpp", "ok", "ok", "ok")]	verified
+fr5	W2	w2b-attr-in-one-view-single	rename-owner	["Some(Accepted):{}"]	a.cpp=f6fefabea3fd993c3e70449b662875707db1615a013715f51664af94f0476b60,a.h=a6e4df201306a0d300900e94fb63d538ba031bcb41b45caf13f1a24c4c507080,b.cpp=f6fefabea3fd993c3e70449b662875707db1615a013715f51664af94f0476b60	[("a.cpp", "ok", "ok", "ok"), ("b.cpp", "ok", "ok", "ok")]	verified
+fr5	W2	w2c-two-inline-roots-one-file-single	rename-owner	["Some(Accepted):{}"]	a.cpp=f6fefabea3fd993c3e70449b662875707db1615a013715f51664af94f0476b60,a.h=b68b1fcacf29b319620c9bccab72f2a774759cf04513432bc4a3b23edf33bb74	[("a.cpp", "ok", "ok", "ok")]	verified
