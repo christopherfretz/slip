@@ -484,26 +484,21 @@ fn ensure_objects(
     Ok(files)
 }
 
-/// How [`link_objects`] links (WP-249 FR1, SF-3): a shared object needs no `main`,
-/// so every case links.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum LinkHow {
-    /// `-Wl,--no-undefined`: a reference no object defines is an error (a
-    /// definition renamed away from its declaration).
-    Strict,
-    /// Undefined references allowed (a case's declarations it never defines); a
-    /// duplicate definition is still an error.
-    Loose,
-}
-
-/// Links `objs` as the shared object `out`; clang's diagnostics when it does not.
-fn link_objects(cc: &Path, objs: &[PathBuf], out: &Path, how: LinkHow) -> Result<(), String> {
-    let mut link = std::process::Command::new(cc);
-    link.arg("-shared");
-    if how == LinkHow::Strict {
-        link.arg("-Wl,--no-undefined");
-    }
-    let o = link.args(objs).arg("-o").arg(out).output().expect("run clang++");
+/// Links `objs` as the shared object `out` (WP-249 FR1, SF-3: a shared object needs
+/// no `main`, so every case links); clang's diagnostics when it does not. Undefined
+/// references are allowed (a case's declarations it never defines); a duplicate
+/// definition is still an error. No strict (`--no-undefined`) link (WP-249 fix round
+/// 4, re-check 3 N-1): a reference no object defines after the edit that one did
+/// before is a symbol [`mapped_check`] finds with another pattern, so a strict link
+/// rejected nothing the mapped check accepts.
+fn link_objects(cc: &Path, objs: &[PathBuf], out: &Path) -> Result<(), String> {
+    let o = std::process::Command::new(cc)
+        .arg("-shared")
+        .args(objs)
+        .arg("-o")
+        .arg(out)
+        .output()
+        .expect("run clang++");
     if o.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&o.stderr).into_owned()) }
 }
 
@@ -562,7 +557,9 @@ fn nm_line(line: &str) -> Option<(&str, char)> {
 /// What the link oracle reads of a case's policy (WP-249 FR3, SF-1): the targets
 /// of its `stay` lines, whose names are never mapped, and of its `moves` lines,
 /// which may map a name the pre image declares only (it overrides S2). Only the
-/// targets that bound a unit: a `stay` that binds none keeps nothing.
+/// targets that bound a unit: a `stay` that binds none keeps nothing. A target given
+/// by unit id (`@<hex>`) is read as the names of the units it bound (fix round 4,
+/// re-check 3 N-2).
 #[derive(Clone, Debug, Default)]
 struct OraclePolicy {
     stays: Vec<String>,
@@ -576,17 +573,39 @@ impl OraclePolicy {
         OraclePolicy { stays, moves: Vec::new() }
     }
 
-    /// The targets the fold bound ([`FoldOutput::bindings`]).
-    fn of(out: &FoldOutput) -> OraclePolicy {
+    /// The targets the fold bound ([`FoldOutput::bindings`]). A unit-id target is
+    /// each bound unit's name (its ownership entity's, without a parameter list:
+    /// the name and every overload of it, never fewer). A unit no entity names is
+    /// a TU-local stayer (`local_kept`), whose symbols are local and never read;
+    /// any other panics: the oracle never drops a target it cannot name.
+    fn of(out: &FoldOutput, fx: &Fixture) -> OraclePolicy {
         let mut p = OraclePolicy::default();
+        let mut by_key: Option<BTreeMap<Digest, String>> = None;
         for b in out.bindings.iter().filter(|b| !b.units.is_empty()) {
             let t = b.entry.target.trim_start_matches("::");
-            if t.starts_with('@') {
-                continue;
-            }
+            let targets: Vec<String> = if t.starts_with('@') {
+                let names = by_key
+                    .get_or_insert_with(|| fx.names().into_iter().map(|(n, k)| (k, n)).collect());
+                let local: BTreeSet<Digest> = out
+                    .stay_set
+                    .local_kept
+                    .iter()
+                    .map(|l| slip_model::migrate::local_unit_key(&l.key, &l.file))
+                    .collect();
+                b.units
+                    .iter()
+                    .filter_map(|u| match names.get(u) {
+                        Some(n) => Some(n.split('(').next().unwrap_or(n).to_owned()),
+                        None if local.contains(u) => None,
+                        None => panic!("the link oracle cannot name unit {u} of `{t}`"),
+                    })
+                    .collect()
+            } else {
+                vec![t.to_owned()]
+            };
             match b.entry.kind {
-                PolicyKind::Stay => p.stays.push(t.to_owned()),
-                PolicyKind::Moves => p.moves.push(t.to_owned()),
+                PolicyKind::Stay => p.stays.extend(targets),
+                PolicyKind::Moves => p.moves.extend(targets),
                 PolicyKind::AdlHook => {}
             }
         }
@@ -679,16 +698,29 @@ fn matching<'a>(cands: &[Vec<&'a str>]) -> Vec<Option<&'a str>> {
     got
 }
 
-/// The mapped check (WP-249 FR2; FR3 for re-check 2's SF-1, "every reference still
-/// binds to the same definition"), per object: the post image's objects hold the
-/// pre image's symbols one for one, each as it was or with the rule applied
-/// ([`is_variant`]), in the same objects with the same types. So a definition and
-/// every reference to it move together: none is left on the old name (a split),
-/// none binds to another definition that already existed (a rebinding), and no two
-/// become one (a fold). Never mapped: a name no pre object defines (a dependency's
-/// or one declared only, S1 and S2, unless a `moves` target names it), a name
-/// `llvm-nm-19` left mangled, and a name of a `stay` target. The offending names,
-/// or `None`.
+/// The mapped check (WP-249 FR2, FR3; its claim narrowed in fix round 4), per
+/// object: the post image's objects hold the pre image's external symbols one for
+/// one, each as it was or with the rule applied ([`is_variant`]), in the same
+/// objects with the same `nm` types. Never mapped: a name no pre object defines (a
+/// dependency's or one declared only, S1 and S2, unless a `moves` target names it),
+/// a name `llvm-nm-19` left mangled, and a name of a `stay` target. The offending
+/// names, or `None`.
+///
+/// What it sees is a symbol table per object: which names an object defines and
+/// which it references, never which reference binds to which definition. So it
+/// finds a definition renamed apart from a reference (a split), a reference to a
+/// name no object referenced before (a rebinding into an object that had no such
+/// reference: re-check 2's `l1`), and two names become one (a fold). It is blind
+/// (named limits, `spec/migrate.md` §11.4; verify is the judge,
+/// `rq_link_oracle_blind_to_rebinding_verify_rejects`) to:
+/// - a reference rebound to a symbol the object already references elsewhere
+///   (`p1`, `p6`): the table is the same before and after;
+/// - whose definition an inline (COMDAT) symbol is: a dependency's inline function
+///   emitted in an owned object counts as defined there, so its name is mapped
+///   (`p2`);
+/// - a type rebound inside a defined name: a parameter type that moved from a
+///   dependency's `legacy::` type to its `acme::` type reads as the rule applied
+///   (`p4`).
 fn mapped_check(
     pre: &[Symbols],
     post: &[Symbols],
@@ -754,11 +786,12 @@ fn mapped_check(
 /// The link verdict of an image (SF-3): what [`engine_oracle`] counts.
 #[derive(Debug, PartialEq, Eq)]
 enum Link {
-    /// The image links where its pre image does, and its symbols are the pre
-    /// image's with the rule applied ([`mapped_check`]).
+    /// The pre image links, and the image's symbols are the pre image's with the
+    /// rule applied ([`mapped_check`], whose named limits say what that does not
+    /// show), so the image links too.
     Linked,
-    /// The image does not link where its pre image does, or its symbols are not
-    /// the pre image's mapped: clang rejects the image.
+    /// The image does not compile, or its symbols are not the pre image's mapped
+    /// (so it may not link where its pre image does): clang rejects the image.
     Rejected(String),
     /// The pre image does not link even allowing undefined symbols, as one object
     /// nor each observer alone: linking says nothing of the edit, and the compile
@@ -858,7 +891,7 @@ struct PreBuild {
     compiles: Option<Vec<(bool, String)>>,
     /// Each observer's object's symbols (empty for one that does not compile).
     syms: Option<Vec<Symbols>>,
-    links: BTreeMap<(Vec<usize>, LinkHow), Result<(), String>>,
+    links: BTreeMap<Vec<usize>, Result<(), String>>,
     /// `None` until run; then the program's exit status, if it built and exited.
     #[allow(clippy::option_option, reason = "not run yet, and the run's own `Option`")]
     exit: Option<Option<i32>>,
@@ -920,26 +953,25 @@ impl PreBuild {
         which.iter().map(|&i| syms[i].clone()).collect()
     }
 
-    /// Whether the objects of `which` link `how`.
+    /// Whether the objects of `which` link ([`link_objects`]).
     fn link(
         &mut self,
         cc: &Path,
         dir: &Path,
         observers: &[(String, Vec<String>)],
         which: &[usize],
-        how: LinkHow,
     ) -> Result<(), String> {
-        if let Some(r) = self.links.get(&(which.to_vec(), how)) {
+        if let Some(r) = self.links.get(which) {
             return r.clone();
         }
         let r = match self.objects(cc, dir, observers, which) {
             None => Err("the pre image does not compile".to_owned()),
             Some(files) => {
                 let n = self.links.len();
-                link_objects(cc, &files, &self.objs.join(format!("zz_link{n}.so")), how)
+                link_objects(cc, &files, &self.objs.join(format!("zz_link{n}.so")))
             }
         };
-        self.links.insert((which.to_vec(), how), r.clone());
+        self.links.insert(which.to_vec(), r.clone());
         r
     }
 
@@ -956,11 +988,13 @@ impl PreBuild {
     }
 }
 
-/// Links the image in `dir` (its objects in `objs`, compiled there if missing)
-/// against its pre image (built once, [`PreImage`]) and judges it (WP-249 FR2,
-/// FR3): the image is rejected when it does not link strictly where the pre image
-/// does, when it does not link allowing undefined symbols where the pre image
-/// does, or when [`mapped_check`] finds a symbol that does not correspond.
+/// Judges the image in `dir` (its objects in `objs`, compiled there if missing)
+/// against its pre image (built once, [`PreImage`]) (WP-249 FR2, FR3, fix round 4):
+/// where the pre image links (undefined symbols allowed, [`link_objects`]), the
+/// image is rejected when [`mapped_check`] finds a symbol that does not correspond.
+/// The image itself is not linked: its symbols are the pre image's relabelled one
+/// for one, so it links where the pre image does. What that cannot see is
+/// [`mapped_check`]'s.
 /// Observers that are separate programs (each with its own definitions of one
 /// name, so the pre image does not link as one object) are linked one at a time,
 /// each judged alike (SF-2).
@@ -1005,27 +1039,18 @@ fn link_set(
     rule: (&str, &str),
     policy: &OraclePolicy,
 ) -> Option<Link> {
-    let (how, pre_syms) = pre.with(|b, pdir| {
-        let how = if b.link(cc, pdir, observers, which, LinkHow::Strict).is_ok() {
-            LinkHow::Strict
-        } else if b.link(cc, pdir, observers, which, LinkHow::Loose).is_ok() {
-            LinkHow::Loose
-        } else {
-            return None;
-        };
-        Some((how, b.symbols(cc, pdir, observers, which)))
+    let pre_syms = pre.with(|b, pdir| {
+        b.link(cc, pdir, observers, which).ok()?;
+        Some(b.symbols(cc, pdir, observers, which))
     })?;
     let files = match ensure_objects(cc, dir, objs, observers, which) {
         Ok(files) => files,
         Err(diag) => return Some(Link::Rejected(diag)),
     };
-    let so = objs.join(format!(
-        "zz_link_{}_{how:?}.so",
-        which.iter().map(usize::to_string).collect::<Vec<_>>().join("_")
-    ));
-    if let Err(diag) = link_objects(cc, &files, &so, how) {
-        return Some(Link::Rejected(diag));
-    }
+    // The post image is not linked (fix round 4, CI cost): a link only fails on its
+    // symbols (a duplicate definition; undefined ones are allowed), and an image
+    // `mapped_check` accepts has the pre image's symbols relabelled one for one, in
+    // the same objects with the same types, so it links where the pre image does.
     let post_syms = nm_objects(&files);
     Some(mapped_check(&pre_syms, &post_syms, rule, policy).map_or(Link::Linked, Link::Rejected))
 }
@@ -1640,14 +1665,14 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
             exit: std::sync::OnceLock::new(),
         });
     }
-    // SF-3 (WP-249 FR1): the image is linked too; a link failure is clang rejecting
-    // the image, unless the pre image does not link either (then linking says
-    // nothing of the engine: listed, the compile verdict stands).
+    // SF-3 (WP-249 FR1): the image is judged by the link oracle too ([`link_verdict`]);
+    // its rejection is clang rejecting the image, unless the pre image does not link
+    // (then linking says nothing of the engine: listed, the compile verdict stands).
     let mut link = "";
     // An unchanged image is its pre image, byte for byte: its symbols are.
     if clang_ok && edited {
         let rule = (ns_str(&fx.rule.from), ns_str(&fx.rule.to));
-        let policy = OraclePolicy::of(&done.out);
+        let policy = OraclePolicy::of(&done.out, &done.fx);
         match link_verdict(&cc, &dir, &pre, &obj_dir, &fx.observers, (&rule.0, &rule.1), &policy) {
             Link::Linked => {}
             Link::Rejected(diag) => {
@@ -13040,9 +13065,13 @@ fn rq_c1_clinkage_respelled_rooted() {
 }
 
 /// 195-K c1b: the same C function is also declared by an owned opening that moves (one
-/// entity, two homes): the found declaration moves with the code, the row is `Keep`.
+/// entity, two homes). Kiln WP-4215 records the moved unqualified redeclaration
+/// `inline int cf(int)` as a `redecl` row, which is class D (`spec/migrate.md` §11.3,
+/// WP-249 fix round 4). P0 proposes the dependency's `legacy::cf` for it, so the
+/// writer spells a qualified declarator-id that names a namespace not enclosing it;
+/// clang 19 rejects the image and the plan fails closed. Pinned: rejected, never kept.
 #[test]
-fn rq_c1b_clinkage_kept() {
+fn rq_c1b_clinkage_unqualified_redecl_rejected() {
     let files = [
         ("dep/c.h", "namespace legacy { extern \"C\" int cf(int); }\n"),
         (
@@ -13056,27 +13085,49 @@ fn rq_c1b_clinkage_kept() {
     ];
     // The dependency's declaration holds `g` (WP-234); the owned C declaration
     // moves. `cf(1)` finds the owned declaration (M) from a staying `g`: spelled
-    // `::acme::cf`, the same C entity (clang 19: exit 0 either way).
-    //
-    // Named limit (WP-249 FR3, merge of Kiln 07530ba1e): Kiln WP-4215 records
-    // unqualified redeclarations too (role `Redecl`, `void [f]() {}` after `void
-    // f();`), where §11.3's class D reads "redecl (qualified declarator-ids)". The
-    // moved `inline int cf(int)` is now a row; P0, which reads no language linkage
-    // (RQ-3), proposes the dependency's `legacy::cf` for it, and the writer spells
-    // `inline int ::legacy::cf(int)` inside `namespace acme`: ill-formed (acme does
-    // not enclose legacy), so clang rejects the image and the plan fails closed.
-    // An unqualified declarator-id inside a moved opening can only be written
-    // qualified by a namespace that does not enclose it, so every such edit fails
-    // closed. Flip this when §11.3 rules on unqualified `Redecl` rows.
+    // `::acme::cf`, the same C entity (clang 19: exit 0 either way). The moved
+    // `inline int cf(int)` is a `redecl` row (class D): P0, which reads no language
+    // linkage (RQ-3), proposes `legacy::cf`, and the writer emits `inline int
+    // ::legacy::cf(int)` inside `namespace acme`, ill-formed (acme does not enclose
+    // legacy). Every such edit of an unqualified declarator-id fails closed (§11.3);
+    // `rq_unqualified_redecl_with_its_declaration_kept` is the other side.
     let done = rq_case("rq_c1b", &files, &["m.cpp"]);
     let e = engine(&done);
     assert!(e.accepted, "{:?}", e.refusals);
     let m = engine_text(&done, "m.cpp");
     assert!(m.contains("return cf(1);") || m.contains("return ::acme::cf(1);"), "{m}");
-    assert!(m.contains("inline int ::legacy::cf(int)"), "the limit flipped:\n{m}");
+    assert!(m.contains("inline int ::legacy::cf(int)"), "the redeclaration is not respelled:\n{m}");
     assert!(!e.clang_ok, "rq_c1b: clang accepts the requalified declarator:\n{m}");
+    assert_ne!(e.verified, Some(true), "rq_c1b: verify accepts an image clang rejects");
     let (pre, post) = case_exits(&done, &["m.cpp"]);
     assert_eq!((pre, post), (Some(0), None), "rq_c1b: exits");
+}
+
+/// `spec/migrate.md` §11.3 (WP-249 fix round 4; re-check 3 probe
+/// `zz249r3_e_unq_redecl_nested`): an unqualified redeclaration (a `redecl` row, class
+/// D) whose prior declaration moves with it is kept. The image renames the root
+/// openings and leaves `int f()` unqualified; clang and verify accept it, exit 0 → 0.
+#[test]
+fn rq_unqualified_redecl_with_its_declaration_kept() {
+    let files = [(
+        "m.cpp",
+        "namespace legacy { namespace sub { int f(); } }\n\
+         namespace legacy { namespace sub { int f() { return 1; } } }\n\
+         int main() { return legacy::sub::f() - 1; }\n",
+    )];
+    let done = rq_case("rq_unq_redecl_kept", &files, &["m.cpp"]);
+    let e = engine(&done);
+    assert!(e.accepted && e.refusals.is_empty(), "{:?}", e.refusals);
+    let m = engine_text(&done, "m.cpp");
+    let want = "namespace acme { namespace sub { int f(); } }\n\
+                namespace acme { namespace sub { int f() { return 1; } } }\n\
+                int main() { return acme::sub::f() - 1; }\n";
+    assert_eq!(m, want, "the redeclaration is kept unqualified");
+    assert!(e.clang_ok, "clang rejects the image:\n{m}");
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "verify does not accept the image:\n{m}");
+    }
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
 }
 
 /// 195-K q1: a rooted qualifier fixes where lookup happens, not who wins there. The
@@ -13515,6 +13566,15 @@ fn link_pair_policy(
     pair: &LinkPair<'_>,
     policy: &str,
 ) -> (Link, Option<i32>, Option<i32>) {
+    link_pair_with(root, pair, &OraclePolicy::stays(policy))
+}
+
+/// [`link_pair_policy`] under the oracle's policy `policy`.
+fn link_pair_with(
+    root: &Path,
+    pair: &LinkPair<'_>,
+    policy: &OraclePolicy,
+) -> (Link, Option<i32>, Option<i32>) {
     let (tag, pre_files, _, mains) = *pair;
     let (pd, qd) = link_pair_dirs(root, pair);
     let observers: Vec<(String, Vec<String>)> =
@@ -13532,12 +13592,11 @@ fn link_pair_policy(
     if let Err(diag) = ensure_objects(&cc, &qd, &objs, &observers, &all) {
         panic!("{tag}: the post image does not compile:\n{diag}");
     }
-    let policy = OraclePolicy::stays(policy);
-    let own_objs = root.join(format!("{tag}_vpre"));
-    let _ = std::fs::remove_dir_all(&own_objs);
-    let own = link_verdict(&cc, &pd, &pre, &own_objs, &observers, LA, &policy);
+    // The pre image against itself, on its own objects (compiled above).
+    let own_objs = pre.with(|b, _| b.objs.clone());
+    let own = link_verdict(&cc, &pd, &pre, &own_objs, &observers, LA, policy);
     assert_eq!(own, Link::Linked, "{tag}: the pre image against itself");
-    let got = link_verdict(&cc, &qd, &pre, &objs, &observers, LA, &policy);
+    let got = link_verdict(&cc, &qd, &pre, &objs, &observers, LA, policy);
     let has_main = pre_files.iter().any(|(_, t)| t.contains("int main("));
     let (a, b) = if has_main {
         let files = ensure_objects(&cc, &qd, &objs, &observers, &all).unwrap();
@@ -13800,6 +13859,236 @@ fn rq_link_oracle_constrained_template_moves_by_name() {
     assert!(mapped_check(&mangled, &renamed, LA, &none).is_some());
 }
 
+/// `verify`'s outcome on a hand-made pair written by [`link_pair_policy`] (verify
+/// target only; `None` elsewhere): the pre image `root/<tag>_pre` against the post
+/// image `root/<tag>_post`, every observer a `main` with no words.
+fn pair_verify(
+    root: &Path,
+    tag: &str,
+    mains: &[&str],
+    policy: &str,
+) -> Option<verify_cli::Outcome> {
+    if !verify_target() {
+        return None;
+    }
+    let (pd, qd) = (root.join(format!("{tag}_pre")), root.join(format!("{tag}_post")));
+    let obs: Vec<(&str, &[&str])> = mains.iter().map(|m| (*m, &[][..])).collect();
+    let stays = policy_stays(policy);
+    let img = verify_cli::Image {
+        pre: &pd,
+        post: &qd,
+        observers: &obs,
+        declared: "relocate legacy => :: acme\n",
+        kept_keys: &[],
+        stays: &stays,
+        std: "c++20",
+    };
+    let work = root.join(format!("{tag}_vf"));
+    Some(
+        verify_cli::try_verify(&verify_cli::slip_bin(), &work, &img)
+            .unwrap_or_else(|e| verify_cli::Outcome::Failed(format!("the run failed: {e}"))),
+    )
+}
+
+/// WP-249 fix round 4 (re-check 3 SF-1): what the link oracle CANNOT see, as named
+/// limits. [`mapped_check`] compares each object's symbol table, which lists names,
+/// not the references to them nor whose definition a symbol is. Seven wrong images,
+/// each with its correct twin, that the oracle ends `Linked` (blind) and `slip
+/// verify` rejects (the judge, J0); each twin links and verifies:
+/// - `p1_overlap` / `p1n_overlap` (with and without a `main`): re-check 2's `l1`
+///   (the moved `use()` calls an unqualified `d()`, now the dependency's `acme::d`)
+///   in an object that already calls `acme::d()` elsewhere: its symbol table is the
+///   same before and after;
+/// - `p6_clinkage_overlap`: `cf(1)` found `legacy`'s `extern "C" cf(int)` and now
+///   finds a dependency's `acme::cf(long)`; the object references both elsewhere;
+/// - `p2_inline_dep` / `p2n_inline_dep`: a dependency's `inline legacy::h` and
+///   `inline acme::h`; the moved `use()` calls `h()`, now `acme::h`. The inline
+///   (COMDAT) definition is emitted in the owned object, so it counts as defined
+///   there and is mapped;
+/// - `p4_type_rebind` / `p4m_type_rebind`: the moved `use(DepT)` now names the
+///   dependency's `acme::DepT`: a type has no symbol, and `legacy::` inside a
+///   defined name is read as the rule applied.
+///
+/// The oracle stays what it is (no relocations, no debug information): a wrong image
+/// it links here is verify's to reject, as it does. A test that fails because the
+/// oracle starts rejecting one of these has closed a named limit: say so in the WP.
+#[test]
+fn rq_link_oracle_blind_to_rebinding_verify_rejects() {
+    let root = test_root("rq_link_oracle_blind");
+    let n_h = "#pragma once\nnamespace acme { int d(); }\n";
+    let n_cpp = "#include \"n.h\"\nnamespace acme { int d() { return 2; } }\n";
+    let p1_main = "int main() { return legacy::use() - 1; }\n";
+    let p1_body = |q: &str, ns: &str, main: &str| {
+        let use_ns = if ns == "legacy" { "" } else { " }\nnamespace acme {" };
+        let main = if main.is_empty() { String::new() } else { main.replace("legacy", ns) };
+        format!(
+            "#include \"n.h\"\nnamespace legacy {{ int d() {{ return 1; }}{use_ns} int use() {{ return {q}d(); }} }}\nint other() {{ return acme::d(); }}\n{main}"
+        )
+    };
+    let (p1_pre, p1_ok, p1_bad) = (
+        p1_body("", "legacy", p1_main),
+        p1_body("legacy::", "acme", p1_main),
+        p1_body("", "acme", p1_main),
+    );
+    let (p1n_pre, p1n_ok, p1n_bad) =
+        (p1_body("", "legacy", ""), p1_body("legacy::", "acme", ""), p1_body("", "acme", ""));
+    let p1: &[(&str, &str)] = &[("dep/n.h", n_h), ("n.cpp", n_cpp), ("m.cpp", &p1_pre)];
+    let p1n: &[(&str, &str)] = &[("dep/n.h", n_h), ("n.cpp", n_cpp), ("m.cpp", &p1n_pre)];
+    let old_h = "#pragma once\nnamespace legacy { inline int h() { return 1; } }\n";
+    let new_h = "#pragma once\nnamespace acme { inline int h() { return 2; } }\n";
+    let inc = "#include \"old.h\"\n#include \"new.h\"\n";
+    let p2_text = |ns: &str, q: &str, main: bool| {
+        let main = if main {
+            format!("int main() {{ return {ns}::use() - 1; }}\n")
+        } else {
+            String::new()
+        };
+        format!("{inc}namespace {ns} {{ int use() {{ return {q}h(); }} }}\n{main}")
+    };
+    let (p2_pre, p2_ok, p2_bad) =
+        (p2_text("legacy", "", true), p2_text("acme", "legacy::", true), p2_text("acme", "", true));
+    let (p2n_pre, p2n_ok, p2n_bad) = (
+        p2_text("legacy", "", false),
+        p2_text("acme", "legacy::", false),
+        p2_text("acme", "", false),
+    );
+    let p2: &[(&str, &str)] = &[("dep/old.h", old_h), ("dep/new.h", new_h), ("m.cpp", &p2_pre)];
+    let p2n: &[(&str, &str)] = &[("dep/old.h", old_h), ("dep/new.h", new_h), ("m.cpp", &p2n_pre)];
+    let old_ty = "#pragma once\nnamespace legacy { struct DepT { int v = 1; }; }\n";
+    let new_ty = "#pragma once\nnamespace acme { struct DepT { int v = 2; }; }\n";
+    let p4_text = |ns: &str, q: &str, main: bool| {
+        let main = if main {
+            format!("int main() {{ return {ns}::use({{}}) - 1; }}\n")
+        } else {
+            String::new()
+        };
+        format!("{inc}namespace {ns} {{ int use({q}DepT t) {{ return t.v; }} }}\n{main}")
+    };
+    let (p4_pre, p4_ok, p4_bad) = (
+        p4_text("legacy", "", false),
+        p4_text("acme", "legacy::", false),
+        p4_text("acme", "", false),
+    );
+    let (p4m_pre, p4m_ok, p4m_bad) =
+        (p4_text("legacy", "", true), p4_text("acme", "legacy::", true), p4_text("acme", "", true));
+    let p4: &[(&str, &str)] = &[("dep/old.h", old_ty), ("dep/new.h", new_ty), ("m.cpp", &p4_pre)];
+    let p4m: &[(&str, &str)] = &[("dep/old.h", old_ty), ("dep/new.h", new_ty), ("m.cpp", &p4m_pre)];
+    let c_old = "#pragma once\nnamespace legacy { extern \"C\" int cf(int); }\n";
+    let c_new = "#pragma once\nnamespace acme { int cf(long); }\n";
+    let c_cpp = "#include \"old.h\"\n#include \"new.h\"\nextern \"C\" int cf(int) { return 1; }\nnamespace acme { int cf(long) { return 2; } }\n";
+    let p6_text = |ns: &str, q: &str| {
+        format!(
+            "{inc}namespace {ns} {{ int use() {{ return {q}cf(1); }} }}\nint other() {{ return legacy::cf(1) + acme::cf(1L); }}\n"
+        )
+    };
+    let (p6_pre, p6_ok, p6_bad) =
+        (p6_text("legacy", ""), p6_text("acme", "legacy::"), p6_text("acme", ""));
+    let p6: &[(&str, &str)] =
+        &[("dep/old.h", c_old), ("dep/new.h", c_new), ("c.cpp", c_cpp), ("m.cpp", &p6_pre)];
+    let (mn, m, mc): (&[&str], &[&str], &[&str]) =
+        (&["m.cpp", "n.cpp"], &["m.cpp"], &["m.cpp", "c.cpp"]);
+    let (run, no) = ((Some(0), Some(1)), (None, None));
+    // (tag, pre, m.cpp's post, mains, policy, wrong, (pre exit, post exit))
+    let cases: &[RebindCase<'_>] = &[
+        ("p1_overlap_bad", p1, &p1_bad, mn, "stay legacy::d\n", true, run),
+        ("p1_overlap_ok", p1, &p1_ok, mn, "stay legacy::d\n", false, (Some(0), Some(0))),
+        ("p1n_overlap_bad", p1n, &p1n_bad, mn, "stay legacy::d\n", true, no),
+        ("p1n_overlap_ok", p1n, &p1n_ok, mn, "stay legacy::d\n", false, no),
+        ("p6_clinkage_overlap_bad", p6, &p6_bad, mc, "", true, no),
+        ("p6_clinkage_overlap_ok", p6, &p6_ok, mc, "", false, no),
+        ("p2_inline_dep_bad", p2, &p2_bad, m, "", true, run),
+        ("p2_inline_dep_ok", p2, &p2_ok, m, "", false, (Some(0), Some(0))),
+        ("p2n_inline_dep_bad", p2n, &p2n_bad, m, "", true, no),
+        ("p2n_inline_dep_ok", p2n, &p2n_ok, m, "", false, no),
+        ("p4_type_rebind_bad", p4, &p4_bad, m, "", true, no),
+        ("p4_type_rebind_ok", p4, &p4_ok, m, "", false, no),
+        ("p4m_type_rebind_bad", p4m, &p4m_bad, m, "", true, run),
+        ("p4m_type_rebind_ok", p4m, &p4m_ok, m, "", false, (Some(0), Some(0))),
+    ];
+    let mut bad = Vec::new();
+    for &(tag, pre, post, mains, policy, wrong, exits) in cases {
+        let (got, a, b) = link_pair_policy(&root, &(tag, pre, &[("m.cpp", post)], mains), policy);
+        if got != Link::Linked || (a, b) != exits {
+            bad.push(format!(
+                "{tag}: oracle {got:?} (named limit: Linked) exit pre={a:?} post={b:?}"
+            ));
+        }
+        let judged = match pair_verify(&root, tag, mains, policy) {
+            None => true,
+            Some(verify_cli::Outcome::Verified) => !wrong,
+            Some(verify_cli::Outcome::Rejected(r)) => {
+                wrong && r.lines.last().map(String::as_str) == Some("verdict not_verified")
+            }
+            Some(verify_cli::Outcome::Failed(_)) => false,
+        };
+        if !judged {
+            let o = pair_verify(&root, tag, mains, policy);
+            bad.push(format!("{tag}: wrong={wrong} verify {o:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// WP-249 fix round 4 (re-check 3 N-2): a `stay` target given by unit id
+/// (`@<hex>`) keeps its names out of the oracle's mapping as a named target does
+/// ([`OraclePolicy::of`]). With `stay @<legacy::T>`, the engine's image (`use`
+/// moves, `T` stays) links; the image that moves `T` with every reference to it is
+/// rejected, as `stay_moved_whole` is under `stay legacy::T`.
+#[test]
+fn rq_link_oracle_unit_id_stay() {
+    // Two openings: a block holding a stayer and a mover is `Mixed` (K6a, unwired).
+    let pre = "namespace legacy { struct T { int v = 1; }; }\nnamespace legacy { int use(T t) { return t.v; } }\nint main() { return legacy::use({}) - 1; }\n";
+    let files = [("m.cpp", pre)];
+    let named = converge("rq_unit_id_stay_named", &files, &one("m.cpp"), "stay legacy::T\n");
+    let key = named.fx.key("legacy::T");
+    let done = converge("rq_unit_id_stay", &files, &one("m.cpp"), &format!("stay @{key}\n"));
+    assert!(done.stays("legacy::T") && !done.stays("legacy::use"), "{}", done.summary());
+    let policy = OraclePolicy::of(&done.out, &done.fx);
+    assert_eq!((policy.stays.as_slice(), policy.moves.len()), (&["legacy::T".to_owned()][..], 0));
+    let e = engine(&done);
+    assert!(e.accepted && e.clang_ok, "{:?}\n{}", e.refusals, engine_text(&done, "m.cpp"));
+    assert!(engine_text(&done, "m.cpp").contains("acme::use("), "{}", engine_text(&done, "m.cpp"));
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
+    let root = test_root("rq_link_oracle_unit_id");
+    let whole = pre.replace("legacy", "acme");
+    let pre_files: &[(&str, &str)] = &[("m.cpp", pre)];
+    let (got, ..) = link_pair_with(
+        &root,
+        &("moved_whole", pre_files, &[("m.cpp", &whole)], &["m.cpp"]),
+        &policy,
+    );
+    assert!(matches!(got, Link::Rejected(_)), "a unit-id stay target moved: {got:?}");
+    let (got, ..) = link_pair_with(
+        &root,
+        &("moved_whole_none", pre_files, &[("m.cpp", &whole)], &["m.cpp"]),
+        &OraclePolicy::default(),
+    );
+    assert_eq!(got, Link::Linked, "without the stay, the whole move maps");
+}
+
+/// WP-249 fix round 4 (re-check 3 FU-1, own mutant `own_no_pattern`): a mapped name
+/// keeps its pattern, its objects and types. A definition moved from `d.cpp` to
+/// `m.cpp` and renamed links (strictly too) and its name maps, but its object
+/// changed, so the oracle rejects it (`d.cpp`'s object loses its definition).
+#[test]
+fn rq_link_oracle_mapped_name_changes_object() {
+    let root = test_root("rq_link_oracle_pattern");
+    let pre: &[(&str, &str)] = &[
+        ("d.cpp", "namespace legacy { int x() { return 1; } }\n"),
+        ("m.cpp", "namespace legacy { int x(); }\nint main() { return legacy::x() - 1; }\n"),
+    ];
+    let post: &[(&str, &str)] = &[
+        ("d.cpp", "static int unrelated() { return 0; }\n"),
+        (
+            "m.cpp",
+            "namespace acme { int x() { return 1; } }\nint main() { return acme::x() - 1; }\n",
+        ),
+    ];
+    let (got, a, b) = link_pair(&root, &("moved_object", pre, post, &["m.cpp", "d.cpp"]));
+    assert!(matches!(got, Link::Rejected(_)), "a definition moved to another object: {got:?}");
+    assert_eq!((a, b), (Some(0), Some(0)), "the program alone does not tell");
+}
+
 /// Kiln WP-4464 (named limit, asked, not landed): clang uniques structurally equal
 /// dependent types in a translation unit, and the first spelling wins the mangling,
 /// so requalifying one function template's spelling (`body2`'s `Y::g` written
@@ -13809,7 +14098,7 @@ fn rq_link_oracle_constrained_template_moves_by_name() {
 /// closed on the shape. Each image below is the pre image with `a.cpp`'s spelling
 /// requalified, and none is `Linked`:
 /// - `explicit`: `a.cpp` instantiates `sig2<int>` explicitly, `m.cpp` declares it
-///   `extern`: `m.cpp`'s reference no longer resolves (the strict link fails);
+///   `extern`: `m.cpp`'s reference no longer resolves (no object defines it);
 /// - `implicit`: both instantiate it: two copies, one per spelling (a split);
 /// - `both_tus`: `body2` comes first in both (its header): `sig2`'s symbol changes
 ///   alike in both, and the image is right, but the change is not the rule's
@@ -13874,6 +14163,37 @@ fn rq_link_oracle_wp4464_first_spelling_fails_closed() {
         let (got, a, _) = link_pair(&root, pair);
         assert_eq!(a, Some(0), "{}: the pre image runs", pair.0);
         assert!(matches!(got, Link::Rejected(_)), "{}: WP-4464's shape linked: {got:?}", pair.0);
+    }
+}
+
+/// Kiln WP-4464 through the product (WP-249 fix round 4, re-check 3 SF-2; named
+/// limit, `spec/migrate.md` §11.4): `a.cpp`'s `body2` writes `Y::g(T{})` before
+/// `h.h`'s `sig2` writes the structurally equal `decltype(Y::g(T{}))`, so a
+/// requalified `Y::g` in `body2` would change `sig2<int>`'s mangling in `a.cpp` only
+/// (clang uniques the dependent types per translation unit; the first spelling
+/// wins), and `sig2`'s static local would split between `a.cpp` and `m.cpp` (exit
+/// 0 → 1). verify judges bindings, not manglings. The engine refuses the `Y::g`
+/// site today (`spell_rejected`) only because Kiln records no found entity for the
+/// unresolved call; pinned so that the day it records one, this test says so:
+/// - `static_split`: `Y::g` an overload set;
+/// - `tmpl_g`: `Y::g` a single function template.
+///
+/// Removal: Kiln WP-4464 (the spelling the mangler used per dependent operand).
+#[test]
+fn rq_wp4464_dependent_operand_refused() {
+    let h = "#pragma once\n#include \"y.h\"\nnamespace legacy { template <class T> int& sig2(decltype(Y::g(T{}))) { static int n = 0; return n; } }\n";
+    let a = "#include \"y.h\"\nnamespace legacy { template <class T> bool body2() { using R = decltype(Y::g(T{})); return R{}; } }\n#include \"h.h\"\nint a() { ++legacy::sig2<int>(true); return legacy::body2<int>() ? 0 : 0; }\n";
+    let m = "#include \"h.h\"\nint a();\nint main() { a(); return legacy::sig2<int>(true) - 1; }\n";
+    let overloads = "#pragma once\nnamespace legacy { namespace Y { constexpr bool g(int) { return true; } constexpr bool g(long) { return true; } } }\n";
+    let template = "#pragma once\nnamespace legacy { namespace Y { template <class U> constexpr bool g(U) { return true; } } }\n";
+    for (tag, y) in [("rq_wp4464_static_split", overloads), ("rq_wp4464_tmpl_g", template)] {
+        let files = [("dep/y.h", y), ("dep/h.h", h), ("a.cpp", a), ("m.cpp", m)];
+        let done = rq_case(tag, &files, &["m.cpp", "a.cpp"]);
+        let e = engine(&done);
+        assert!(!e.accepted, "{tag}: the engine wrote the shape:\n{}", engine_text(&done, "a.cpp"));
+        assert_eq!(e.refusals, ["spell_rejected a.cpp+87..91"], "{tag}: refused at `Y::g`");
+        assert_eq!(&a[87..91], "Y::g", "{tag}: the refusal's site");
+        assert_eq!(case_exits(&done, &["m.cpp", "a.cpp"]), (Some(0), Some(0)), "{tag}: exits");
     }
 }
 

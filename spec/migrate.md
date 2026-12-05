@@ -3040,10 +3040,24 @@ work with `unclassified row (RQ-2): role <role> at <file>+<offset>`.
 | O operators, literal suffixes | role `operator` or `ud-suffix` (token-less selections are class O too, and are not rows) | `RefRole` |
 | A ADL | `how == Adl`; a dependent row whose definition's found set allows ADL; a row with a `SpecRef` whose `how == Adl` | `how`, found set flags, specialisation rows |
 | T declaring tags | role `elaborated` that is not a friend declarator (`struct S;` naming an existing `S`, an opaque enumeration redeclaration). Kiln's `ElaboratedOutcome` (`Found(E)` where every declaration of `E` is a moved elaborated use) is not readable yet: such a row is role `type` and is classed N (WP-248 handback) | `RefRole`, `enclosing` |
-| D declarative | roles `using-directive`, `ns-alias`, `using-decl`, `redecl` (qualified declarator-ids), `base`, `spec-target`; role `elaborated` held by the class granting friendship (Kiln §18.3) or by a friend declaration | `RefRole`, `enclosing` |
+| D declarative | roles `using-directive`, `ns-alias`, `using-decl`, `redecl` (a declarator-id, qualified or not), `base`, `spec-target`; role `elaborated` held by the class granting friendship (Kiln §18.3) or by a friend declaration | `RefRole`, `enclosing` |
 | N named references | roles `expr`, `member`, `type`, `template`, `nns`, `mem-init`, `concept` | `RefRole` |
 
 A `designator` or `label` row that is not class L fits no class.
+
+An unqualified declarator-id is class D like a qualified one (WP-249 fix
+round 4). Kiln WP-4215 records unqualified redeclarations as `redecl` rows
+(`void [f]() {}` after `void f();`). P0 reads such a row like any other
+(RQ-3). When its found declaration moves with it, P0 keeps it, and so the
+claim is `keep` (`rq_unqualified_redecl_with_its_declaration_kept`). When P0
+proposes a spelling, the `replace` writes a qualified declarator-id. That id
+names a namespace that does not enclose the declaration, which is
+ill-formed, so clang 19 rejects the image and the plan fails closed (J0,
+§11.4). An example is a moved `inline int cf(int)` that redeclares a
+dependency's `extern "C"` `legacy::cf`: the image is `inline int
+::legacy::cf(int)` inside `namespace acme`
+(`rq_c1b_clinkage_unqualified_redecl_rejected`). No unqualified `redecl`
+edit is ever accepted silently.
 
 Each row is classed by the table on its own; a written name then takes one
 class (RQ-14), in this order: L when its anchor is L (nothing of it is
@@ -3498,6 +3512,55 @@ because its using-declarator's edit would be written is
 `refuse(shadow_declined)` when that declarator's claim is a refusal; a refused
 name that is itself a using-declarator declines in turn, to a fixed point, in
 the same round.
+
+**The harness's link check** (WP-249 item 6). This is test code in
+`relocate_render`, not a judge of the product. The harness treats a
+rejection by this check as clang rejecting the image. It compiles each
+observer to an object and reads each object's external symbols with
+`llvm-nm-19`. It judges an image only where the pre image's objects link as
+a shared object (undefined symbols allowed). The post image's objects must
+hold the pre image's symbols one for one, in the same objects with the same
+types, each either as it was or with the rule applied. The rule may be
+applied only to a name that a pre object defines and that no `stay` target
+names. An image that passes has the pre image's symbols relabelled, so it
+links where the pre image does; it is not linked again. A symbol table says
+which names an object defines and references, never which reference binds
+to which definition. So the check finds:
+
+- a definition renamed apart from a reference (a split);
+- a reference to a name that no object referenced before;
+- two names that became one (a fold).
+
+It is blind to the following, and these are named limits: `slip verify`
+judges each shape and rejects it
+(`rq_link_oracle_blind_to_rebinding_verify_rejects`).
+
+- A reference rebound to a symbol the object already references elsewhere.
+  The table is the same before and after.
+- Whose definition an inline (COMDAT) symbol is. A dependency's inline
+  function emitted in an owned object counts as defined there, so its name
+  is mapped.
+- A type rebound inside a defined name. A moved function's parameter that
+  named a dependency's `legacy::DepT` and now names its `acme::DepT` reads
+  as the rule applied.
+
+The check reads no relocations and no debug information.
+
+**Named limit: a requalified dependent operand can change another
+template's mangling (Kiln WP-4464).** clang uniques structurally equal
+dependent types per translation unit, and the first spelling wins the
+mangling. Requalifying `Y::g` in one template's `decltype(Y::g(T{}))` as
+`legacy::Y::g` can therefore change another template's symbol, one that
+writes the same type later, in that translation unit only. The result is an
+ODR split when another translation unit instantiates that template too.
+verify judges bindings, not manglings, so it does not see the split. The
+product refuses these shapes today (`refuse(spell_rejected)` at the `Y::g`
+site, `rq_wp4464_dependent_operand_refused`) only because Kiln records no
+found entity for an unresolved call. If Kiln records one, that refusal
+goes, and nothing in Slip would reject the split. The harness's link check
+fails closed on the shape
+(`rq_link_oracle_wp4464_first_spelling_fails_closed`). Removal: Kiln
+WP-4464 (the spelling the mangler used for each dependent operand).
 
 ### 11.5 Admissibility and the written identifiers
 

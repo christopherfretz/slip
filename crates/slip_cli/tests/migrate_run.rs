@@ -221,10 +221,12 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     .unwrap();
 
     // 4. `clang_rejected`: the requalifier (WP-249) reroots the caller's
-    //    `legacy::cr_fn()` (emitted), and its J0 named limit (`relocate_render`'s
-    //    `rq_c1b_clinkage_kept`) writes the moved redeclaration of the dependency's
-    //    C function qualified, `inline int ::legacy::cf(int)` inside `namespace acme`:
-    //    clang exits 1, verify reports `not_parsed`.
+    //    `legacy::cr_fn()` (emitted), and writes the moved unqualified
+    //    redeclaration of the dependency's C function qualified (class D, failing
+    //    closed: `spec/migrate.md` §11.3, `relocate_render`'s
+    //    `rq_c1b_clinkage_unqualified_redecl_rejected`), `inline int
+    //    ::legacy::cf(int)` inside `namespace acme`: clang exits 1, verify reports
+    //    `not_parsed`.
     fs::write(dep.join("c.h"), "#pragma once\nnamespace legacy { extern \"C\" int cf(int); }\n")
         .unwrap();
     let clang_rej_tu = src.join("clang_rejected_tu.cpp");
