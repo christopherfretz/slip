@@ -1,11 +1,9 @@
 //! Permanent end-to-end and unit tests for `cargo xtask corpus migrate` and
 //! `cargo xtask corpus migrate-plot` (`spec/harness.md` §6.6, `docs/wp/WP-272.md`).
 //!
-//! Uses a real C++ fixture corpus (`compile_commands.json` + real C++ TUs + real
-//! `Store` objects + real `clang++`) driven by a deterministic stand-in `slip`
-//! executable so `xtask` tests run in CI's `test` step without depending on the
-//! Kiln-linked `slip` binary (the real `slip` binary end-to-end 5-outcome test
-//! lives in `crates/slip_cli/tests/migrate_run.rs`).
+//! A real C++ fixture corpus drives these tests with a deterministic Slip
+//! stand-in, real store objects and Clang. This keeps the corpus harness tests
+//! independent of the Kiln-linked binary.
 
 #![cfg(target_os = "linux")]
 #![allow(clippy::too_many_lines, reason = "end-to-end corpus fixture setup and assertions")]
@@ -24,8 +22,8 @@ use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
 use slip_model::overlay::{Content, Overlay, OverlayFile};
 use slip_model::{
-    Command as Cmd, Configuration, Digest, End, FileRef, Job, Language, Observer, Origin, Phase,
-    Plan, Run, RunRecord,
+    Command as Cmd, Configuration, Digest, End, Excluded, FileRef, Job, Language, Observer, Origin,
+    Phase, Plan, Reason, Run, RunRecord,
 };
 use xtask::corpus::Layout;
 use xtask::corpus::migrate::{
@@ -83,6 +81,31 @@ struct MigrateFixture {
     src_files: Vec<PathBuf>,
 }
 
+#[derive(Clone, Copy)]
+enum FixtureEdits {
+    All { planted_wrong: bool },
+    OnlyOk,
+}
+
+fn add_unsupported_compiler_entry(entries: &mut Vec<Value>, dir: &Path) -> Excluded {
+    let path = dir.join("cl_tu.cpp");
+    fs::write(&path, "namespace other { int cl_only() { return 9; } }\n").unwrap();
+    let file = Value::Str(path.display().to_string());
+    let entry = entries.len() as u64;
+    entries.push(object(&[
+        ("directory", Value::Str(dir.display().to_string())),
+        ("file", file.clone()),
+        ("arguments", Value::Array(vec![Value::Str("cl".into()), Value::Str("/c".into()), file])),
+    ]));
+    Excluded {
+        configuration: 0,
+        entry,
+        file: path.into_os_string().into_encoded_bytes(),
+        reason: Reason::UnsupportedCompiler,
+        detail: "cl".to_owned(),
+    }
+}
+
 fn write_toolchain_json(stage: &Path, clangxx: &Path) {
     let doc = Value::Object(vec![
         ("target".to_owned(), Value::Str("aarch64-unknown-linux-gnu".to_owned())),
@@ -103,10 +126,21 @@ fn write_toolchain_json(stage: &Path, clangxx: &Path) {
 
 impl MigrateFixture {
     fn new(planted_wrong: bool) -> Self {
+        Self::with_options(FixtureEdits::All { planted_wrong }, "corpora", false)
+    }
+
+    fn one_edit() -> Self {
+        Self::with_options(FixtureEdits::OnlyOk, "corpora", false)
+    }
+
+    fn with_options(edits: FixtureEdits, directory: &str, unsupported_compiler: bool) -> Self {
+        let all_edits = matches!(edits, FixtureEdits::All { .. });
+        let planted_wrong = matches!(edits, FixtureEdits::All { planted_wrong: true });
+        let edited_count = if all_edits { 4 } else { 1 };
         let fx = Fixture::new("corpus-migrate");
         let root = fx.root.clone();
         let repo = root.join("repo");
-        let corpus_root = root.join("corpora");
+        let corpus_root = root.join(directory);
         let layout = Layout::new(&corpus_root, "mini");
         let dep = layout.src.join("dep");
         fs::create_dir_all(&dep).unwrap();
@@ -180,16 +214,31 @@ impl MigrateFixture {
         // Write real compile_commands.json.
         let src_s = layout.src.to_string_lossy();
         let cc_s = clangxx.to_string_lossy();
-        let cdb_entries: Vec<String> = tu_list
+        let mut cdb_entries: Vec<_> = tu_list
             .iter()
-            .map(|(name, _)| {
-                let abs = format!("{src_s}/{name}");
-                format!(
-                    "  {{\"directory\": \"{src_s}\", \"file\": \"{abs}\", \"arguments\": [\"{cc_s}\", \"-std=c++20\", \"-I{src_s}\", \"-c\", \"{abs}\"]}}"
-                )
+            .map(|(_, file)| {
+                object(&[
+                    ("directory", Value::Str(src_s.to_string())),
+                    ("file", Value::Str(file.display().to_string())),
+                    (
+                        "arguments",
+                        Value::Array(vec![
+                            Value::Str(cc_s.to_string()),
+                            Value::Str("-std=c++20".into()),
+                            Value::Str(format!("-I{src_s}")),
+                            Value::Str("-c".into()),
+                            Value::Str(file.display().to_string()),
+                        ]),
+                    ),
+                ])
             })
             .collect();
-        fs::write(layout.database(), format!("[\n{}\n]\n", cdb_entries.join(",\n"))).unwrap();
+        let excluded = if unsupported_compiler {
+            vec![add_unsupported_compiler_entry(&mut cdb_entries, &layout.src)]
+        } else {
+            Vec::new()
+        };
+        write_json(&layout.database(), &Value::Array(cdb_entries));
 
         // Pre-build the real `Plan`, `Overlay`, blobs, `summary.json`, `vfs.json`,
         // `verify-report.json` in a staging directory that our stand-in `slip` copies
@@ -248,7 +297,7 @@ impl MigrateFixture {
                 },
             }],
             observers,
-            excluded: Vec::new(),
+            excluded,
         };
         let plan_bytes = plan.to_bytes();
 
@@ -264,7 +313,7 @@ impl MigrateFixture {
             ];
             let mut ov_files = Vec::new();
             let mut vfs_pairs = Vec::new();
-            for (p, post_bytes) in edited_specs {
+            for (p, post_bytes) in edited_specs.into_iter().take(edited_count) {
                 let real_p = fs::canonicalize(p).unwrap();
                 let pre_bytes = fs::read(&real_p).unwrap();
                 let pre_id = content_digest(&pre_bytes);
@@ -335,6 +384,7 @@ impl MigrateFixture {
                 Value::Array(
                     [&ok_tu, &clang_rej_tu, &verify_rej_tu, &indeterminate_tu]
                         .iter()
+                        .take(edited_count)
                         .map(|p| {
                             Value::Str(fs::canonicalize(p).unwrap().to_string_lossy().into_owned())
                         })
@@ -399,9 +449,9 @@ impl MigrateFixture {
                     make_unit("ok_tu.cpp", &ok_tu, "ok", true, &[]),
                     make_unit("unchanged_tu.cpp", &unchanged_tu, "ok", false, &[]),
                     make_unit("refused_tu.cpp", &refused_tu, "ok", false, &["stay_not_honoured"]),
-                    make_unit("clang_rejected_tu.cpp", &clang_rej_tu, "ok", true, &[]),
-                    make_unit("verify_rejected_tu.cpp", &verify_rej_tu, "ok", true, &[]),
-                    make_unit("indeterminate_tu.cpp", &indeterminate_tu, "ok", true, &[]),
+                    make_unit("clang_rejected_tu.cpp", &clang_rej_tu, "ok", all_edits, &[]),
+                    make_unit("verify_rejected_tu.cpp", &verify_rej_tu, "ok", all_edits, &[]),
+                    make_unit("indeterminate_tu.cpp", &indeterminate_tu, "ok", all_edits, &[]),
                 ]),
             ),
         ]);
@@ -454,14 +504,18 @@ impl MigrateFixture {
             "indeterminate_tu.cpp",
         ]
         .map(|name| obs_ids[name].to_string());
-        let report_doc = verify_report(
-            &ids.iter().map(String::as_str).collect::<Vec<_>>(),
-            4,
-            if planted_wrong { 2 } else { 1 },
-            "not_verified",
-            false,
-            not_verified,
-        );
+        let report_doc = if all_edits {
+            verify_report(
+                &ids.iter().map(String::as_str).collect::<Vec<_>>(),
+                4,
+                if planted_wrong { 2 } else { 1 },
+                "not_verified",
+                false,
+                not_verified,
+            )
+        } else {
+            verify_report(&[&ids[0]], 1, 1, "verified", false, Vec::new())
+        };
         fs::write(stage.join("verify-report.json"), json::write_pretty(&report_doc).unwrap())
             .unwrap();
         for (name, phase, round) in [("parse", Phase::Map, 0), ("verify", Phase::Verify, 1)] {
@@ -564,8 +618,15 @@ case "$cmd" in
     done
     mkdir -p "$store"
     cp -R "$STAGE/store/." "$store/"
-    echo "plan {plan_id}"
+    if [ -f "$STAGE/parse-plan-lines" ]; then
+      cat "$STAGE/parse-plan-lines"
+    else
+      echo "plan {plan_id}"
+    fi
     emit_run_records
+    if [ -f "$STAGE/parse-exit" ]; then
+      exit "$(cat "$STAGE/parse-exit")"
+    fi
     exit 0
     ;;
   verify)
@@ -575,14 +636,19 @@ case "$cmd" in
     fi
     report=""
     selected=""
+    plan=""
     while [ $# -gt 0 ]; do
       case "$1" in
+        --plan) plan="$2"; shift 2 ;;
         --report) report="$2"; shift 2 ;;
         --harness-selection) selected="$2"; shift 2 ;;
         *) shift ;;
       esac
     done
     cp "$selected" "$STAGE/verify-selection"
+    if [ -f "$STAGE/record-verify-plan" ]; then
+      printf '%s\n' "$plan" > "$STAGE/verify-plan"
+    fi
     if [ -f "$STAGE/verify-report.json" ]; then
       cp "$STAGE/verify-report.json" "$report"
     fi
@@ -593,7 +659,7 @@ case "$cmd" in
     if [ -f "$STAGE/verify-exit" ]; then
       exit "$(cat "$STAGE/verify-exit")"
     fi
-    exit 1
+    exit {verify_exit}
     ;;
   *)
     echo "unexpected slip command $cmd" >&2
@@ -602,7 +668,8 @@ case "$cmd" in
 esac
 "#,
             stage = stage.display(),
-            plan_id = plan_id
+            plan_id = plan_id,
+            verify_exit = usize::from(all_edits)
         );
         common::write_executable(&slip_path, script).unwrap();
 
@@ -1886,8 +1953,9 @@ fn final_refusals_with_a_known_first_reason_still_require_the_rest() {
 
 #[test]
 fn judged_children_must_report_their_run_records() {
-    for phase in ["parse", "verify"] {
-        let fx = MigrateFixture::new(false);
+    for (phase, status) in [("parse", "0"), ("parse", "1"), ("verify", "0")] {
+        let fx = MigrateFixture::one_edit();
+        fs::write(fx.stage.join(format!("{phase}-exit")), status).unwrap();
         fs::remove_file(fx.stage.join(format!("{phase}-run-record"))).unwrap();
         let outcome = run_fixture(&fx, &fx.env());
         assert_eq!(outcome, Err(Failure::Error(format!("`slip {phase}` omitted its run record"))));
@@ -1898,7 +1966,7 @@ fn judged_children_must_report_their_run_records() {
 #[test]
 fn judged_children_reject_duplicate_run_lines() {
     for phase in ["parse", "verify"] {
-        let fx = MigrateFixture::new(false);
+        let fx = MigrateFixture::one_edit();
         let first = fx.stage.join(format!("{phase}-run-record"));
         let second = fx.stage.join(format!("{phase}-second-record"));
         let mut record = RunRecord::from_bytes(&fs::read(&first).unwrap()).unwrap();
@@ -1921,7 +1989,7 @@ fn judged_children_reject_records_from_the_opposite_phase() {
     for (name, expected, wrong) in
         [("parse", Phase::Map, Phase::Verify), ("verify", Phase::Verify, Phase::Map)]
     {
-        let fx = MigrateFixture::new(false);
+        let fx = MigrateFixture::one_edit();
         let path = fx.stage.join(format!("{name}-run-record"));
         let mut record = RunRecord::from_bytes(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(record.run.phase, expected);
@@ -1939,9 +2007,260 @@ fn judged_children_reject_records_from_the_opposite_phase() {
 
 #[test]
 fn judged_children_accept_one_record_of_the_expected_phase() {
-    let fx = MigrateFixture::new(false);
+    const MIB: u64 = 1024 * 1024;
+    let fx = MigrateFixture::with_options(FixtureEdits::OnlyOk, "corpora\nwith\\path", false);
+    let dir = fx.stage.join("records\nwith\\path");
+    fs::create_dir(&dir).unwrap();
+    let summary = read_json(&fx.stage.join("summary.json"));
+    let unit = row_named(&summary, "main_path", "ok_tu.cpp");
+    let id = get_field(unit, "observer").and_then(Value::as_str).unwrap();
+    let observer = Digest::from_hex(id).unwrap();
+    for (name, sum) in [("parse", 102 * MIB), ("verify", 110 * MIB)] {
+        replace_judge_record(&fx, name, |record| {
+            record.run.peak_rss_sum = sum;
+            if name == "parse" {
+                record.run.workers_max = 1;
+                record.jobs.push(Job {
+                    observer,
+                    attempt: 1,
+                    end: End::Completed,
+                    shard: Some(content_digest(b"fixture map shard")),
+                    queued_ns: 0,
+                    wall_ns: 1,
+                    cpu_ns: 1,
+                    peak_rss: 100 * MIB,
+                    estimate: 0,
+                });
+            }
+        });
+        let path = dir.join(format!("{name}-run-record"));
+        fs::rename(judge_record_path(&fx, name), &path).unwrap();
+        let escaped = slip_model::text_escape::escape(path.as_os_str().as_encoded_bytes());
+        fs::write(fx.stage.join(format!("{name}-extra-run-line")), format!("run {escaped}\n"))
+            .unwrap();
+    }
+
     assert!(run_fixture(&fx, &fx.env()).unwrap());
-    assert_eq!(get_u64(get_field(&fixture_result(&fx), "totals").unwrap(), "verified"), Some(1));
+    let result = fixture_result(&fx);
+    assert_eq!(get_u64(get_field(&result, "totals").unwrap(), "verified"), Some(1));
+    let verify = get_field(get_field(&result, "phases").unwrap(), "verify").unwrap();
+    assert_eq!(get_u64(verify, "peak_rss_max"), Some(100 * MIB));
+    assert_eq!(get_u64(verify, "peak_rss_sum"), Some(110 * MIB));
+}
+
+fn judge_record_path(fx: &MigrateFixture, name: &str) -> PathBuf {
+    fx.stage.join(format!("{name}-run-record"))
+}
+
+fn replace_judge_record(fx: &MigrateFixture, name: &str, edit: impl FnOnce(&mut RunRecord)) {
+    let path = judge_record_path(fx, name);
+    let mut record = RunRecord::from_bytes(&fs::read(&path).unwrap()).unwrap();
+    edit(&mut record);
+    fs::write(path, record.to_bytes()).unwrap();
+}
+
+fn assert_judge_run_error(fx: &MigrateFixture) {
+    assert_error_point(fx);
+    assert!(!result_path(&fx.repo, "mini", "legacy", "acme").exists());
+}
+
+#[test]
+fn judged_children_reject_records_from_another_plan() {
+    for name in ["parse", "verify"] {
+        let fx = MigrateFixture::one_edit();
+        let foreign = content_digest(b"some other plan");
+        replace_judge_record(&fx, name, |record| {
+            record.run.plan = foreign;
+            record.run.peak_rss_sum = 7 * 1024 * 1024 * 1024;
+        });
+
+        assert!(matches!(
+            run_fixture(&fx, &fx.env()),
+            Err(Failure::Error(msg))
+                if msg.contains(&format!("`slip {name}` run record has plan {foreign}"))
+                    && msg.contains("expected")
+        ));
+        assert_judge_run_error(&fx);
+    }
+}
+
+#[test]
+fn judged_children_reject_records_from_another_round() {
+    for (name, round, expected) in [("parse", 3, 0), ("verify", 0, 1)] {
+        let fx = MigrateFixture::one_edit();
+        replace_judge_record(&fx, name, |record| record.run.round = round);
+
+        assert_eq!(
+            run_fixture(&fx, &fx.env()),
+            Err(Failure::Error(format!(
+                "`slip {name}` run record has round {round}, expected {expected}"
+            )))
+        );
+        assert_judge_run_error(&fx);
+    }
+}
+
+#[test]
+fn parse_must_announce_one_valid_plan_identifier() {
+    let valid = content_digest(b"one syntactically valid plan identifier");
+    for (lines, expected) in [
+        (String::new(), "omitted its plan identifier"),
+        (format!("plan {valid}\nplan {valid}\n"), "reported multiple plan identifiers"),
+        ("plan invalid\n".to_owned(), "reported an invalid plan identifier"),
+    ] {
+        let fx = MigrateFixture::one_edit();
+        fs::write(fx.stage.join("parse-plan-lines"), lines).unwrap();
+
+        assert_eq!(
+            run_fixture(&fx, &fx.env()),
+            Err(Failure::Error(format!("`slip parse` {expected}")))
+        );
+        assert_judge_run_error(&fx);
+    }
+}
+
+#[test]
+fn judged_children_use_the_plan_announced_by_parse() {
+    let fx = MigrateFixture::one_edit();
+    let stage_path = fx.stage.join("store");
+    let migrate_id = RunRecord::from_bytes(&fs::read(judge_record_path(&fx, "parse")).unwrap())
+        .unwrap()
+        .run
+        .plan;
+    let store = Store::open(&stage_path, Access::Exclusive).unwrap();
+    let mut plan = Plan::from_bytes(&store.read_plan(&migrate_id).unwrap().unwrap()).unwrap();
+    let Value::Array(mut entries) = read_json(&fx.layout.database()) else {
+        panic!("expected CDB entries")
+    };
+    let excluded = add_unsupported_compiler_entry(&mut entries, &fx.layout.src);
+    let database = fx.stage.join("parse-commands.json");
+    write_json(&database, &Value::Array(entries));
+    let bytes = fs::read(&database).unwrap();
+    plan.configurations[0].database = FileRef {
+        path: database.into_os_string().into_encoded_bytes(),
+        content: content_digest(&bytes),
+        size: bytes.len() as u64,
+    };
+    plan.excluded.push(excluded);
+    let parse_id = store.publish_plan(&plan.to_bytes()).unwrap();
+    assert_ne!(parse_id, migrate_id);
+    drop(store);
+    fs::write(fx.stage.join("parse-plan-lines"), format!("plan {parse_id}\n")).unwrap();
+    fs::write(fx.stage.join("parse-exit"), "1").unwrap();
+    fs::write(fx.stage.join("record-verify-plan"), "").unwrap();
+    for name in ["parse", "verify"] {
+        replace_judge_record(&fx, name, |record| record.run.plan = parse_id);
+    }
+
+    assert!(run_fixture(&fx, &fx.env()).unwrap());
+    assert_eq!(
+        fs::read_to_string(fx.stage.join("verify-plan")).unwrap().trim(),
+        parse_id.to_string()
+    );
+    let result = fixture_result(&fx);
+    assert_eq!(get_u64(get_field(&result, "totals").unwrap(), "verified"), Some(1));
+    assert_eq!(
+        get_field(&result, "excluded_entries"),
+        Some(&object(&[("unsupported_compiler", Value::Int(1))]))
+    );
+}
+
+#[test]
+fn parse_accepts_exit_zero_and_one_with_evidence_and_rejects_four() {
+    for status in [0, 1, 4] {
+        let excluded = status == 1;
+        let fx = MigrateFixture::with_options(FixtureEdits::OnlyOk, "corpora", excluded);
+        fs::write(fx.stage.join("parse-exit"), status.to_string()).unwrap();
+        if excluded {
+            let summary_path = fx.stage.join("summary.json");
+            let mut summary = read_json(&summary_path);
+            *edit_field(&mut summary, "stop_reason") = Value::Str("pin_none".into());
+            let Value::Array(rounds) = edit_field(&mut summary, "rounds") else {
+                panic!("expected rounds")
+            };
+            let last_round = rounds.last_mut().unwrap();
+            *edit_field(last_round, "stop_reason") = Value::Str("pin_none".into());
+            *edit_field(last_round, "unparsed") = Value::Int(1);
+            let unit = edit_summary_unit(&mut summary, "refused_tu.cpp");
+            *edit_field(unit, "final_map_failed") = Value::Bool(true);
+            let reasons = Value::Array(vec![Value::Str("map_missing".into())]);
+            *edit_field(unit, "refusal_reasons") = reasons.clone();
+            *edit_field(unit, "final_refusal_reasons") = reasons;
+            write_json(&summary_path, &summary);
+        }
+        if status == 4 {
+            assert!(matches!(
+                run_fixture(&fx, &fx.env()),
+                Err(Failure::Error(msg)) if msg.contains("`slip parse` failed (exit status: 4)")
+            ));
+            assert_judge_run_error(&fx);
+            assert!(!fx.stage.join("verify-selection").exists());
+        } else {
+            assert!(run_fixture(&fx, &fx.env()).unwrap(), "parse exit {status}");
+            let result = fixture_result(&fx);
+            let totals = get_field(&result, "totals").unwrap();
+            assert_eq!(get_u64(totals, "verified"), Some(1), "parse exit {status}");
+            if excluded {
+                assert_eq!(get_u64(totals, "total"), Some(6));
+                assert_eq!(get_u64(totals, "refused"), Some(1));
+                assert_eq!(
+                    get_field(&result, "excluded_entries"),
+                    Some(&object(&[("unsupported_compiler", Value::Int(1))]))
+                );
+                let history = read_json(&history_path(&fx.repo, "mini"));
+                assert!(get_field(&history, "excluded_entries").is_none());
+                assert_eq!(get_u64(get_field(&history, "totals").unwrap(), "total"), Some(6));
+                let row = row_named(&result, "main", "refused_tu.cpp");
+                assert_eq!(get_field(row, "outcome").and_then(Value::as_str), Some("refused"));
+                assert_eq!(get_field(row, "cause").and_then(Value::as_str), Some("map_incomplete"));
+            }
+        }
+    }
+}
+
+#[test]
+fn judged_children_reject_invalid_run_path_escapes() {
+    for name in ["parse", "verify"] {
+        let fx = MigrateFixture::one_edit();
+        fs::remove_file(judge_record_path(&fx, name)).unwrap();
+        fs::write(fx.stage.join(format!("{name}-extra-run-line")), b"run /bad\\qpath\n").unwrap();
+
+        assert!(matches!(
+            run_fixture(&fx, &fx.env()),
+            Err(Failure::Error(msg))
+                if msg.contains(&format!("invalid `slip {name}` run record path"))
+        ));
+        assert_judge_run_error(&fx);
+    }
+}
+
+#[test]
+fn survey_rejects_peak_sum_below_maximum() {
+    let fx = MigrateFixture::one_edit();
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    let survey = edit_field(edit_field(&mut summary, "phases"), "survey");
+    let max = 1_i128 << 40;
+    *edit_field(survey, "peak_rss_max") = Value::Int(max);
+    *edit_field(survey, "peak_rss_sum") = Value::Int(1);
+    write_json(&path, &summary);
+
+    assert_eq!(
+        run_fixture(&fx, &fx.env()),
+        Err(Failure::Error(format!(
+            "migration summary `survey` has peak_rss_sum 1 below peak_rss_max {max}"
+        )))
+    );
+    assert_judge_run_error(&fx);
+
+    let survey = edit_field(edit_field(&mut summary, "phases"), "survey");
+    *edit_field(survey, "peak_rss_sum") = Value::Int(max);
+    write_json(&path, &summary);
+    assert!(run_fixture(&fx, &fx.env()).unwrap());
+    let result = fixture_result(&fx);
+    let survey = get_field(get_field(&result, "phases").unwrap(), "survey").unwrap();
+    assert_eq!(get_u64(survey, "peak_rss_max"), Some(1_u64 << 40));
+    assert_eq!(get_u64(survey, "peak_rss_sum"), Some(1_u64 << 40));
 }
 
 fn assert_verify_agreement_rejection(reason: &str) {

@@ -729,15 +729,8 @@ fn execute_run(
     // Load the plan from `migrate-store` so clang runs exact compile commands.
     let plan_id = Digest::from_hex(&summary.plan_id)
         .ok_or_else(|| format!("invalid plan digest in summary: {}", summary.plan_id))?;
-    let plan = {
-        let store = Store::open(&migrate_store_dir, Access::Shared)
-            .map_err(|e| format!("cannot open migrate store: {e}"))?;
-        let raw = store
-            .read_plan(&plan_id)
-            .map_err(|e| format!("cannot read plan {plan_id}: {e}"))?
-            .ok_or_else(|| format!("plan {plan_id} missing from migrate store"))?;
-        Plan::from_bytes(&raw).map_err(|e| format!("invalid plan {plan_id}: {e}"))?
-    };
+    let plan = read_store_plan(&migrate_store_dir, plan_id, "migrate")?;
+    let mut excluded_entries = excluded_entry_counts(&plan);
 
     let obs_by_id: BTreeMap<String, &slip_model::Observer> =
         plan.observers.iter().map(|o| (o.id.to_string(), o)).collect();
@@ -855,14 +848,14 @@ fn execute_run(
         let mut parse_cmd = Command::new(slip);
         parse_cmd.args(&parse_args);
         let p_out = run_verify_child(parse_cmd, "parse", opts.verify_timeout)?;
-        if !matches!(p_out.status.code(), Some(0 | 4)) {
+        if !matches!(p_out.status.code(), Some(0 | 1)) {
             let stderr = String::from_utf8_lossy(&p_out.stderr);
             return Err(format!("`slip parse` failed ({}): {}", p_out.status, stderr.trim()).into());
         }
-        verify_rss = subprocess_peaks(&p_out, "parse", Phase::Map)?;
-        let parse_stdout = String::from_utf8_lossy(&p_out.stdout);
-        let verify_plan = slip_run::line(&parse_stdout, "plan")
-            .map_or_else(|| summary.plan_id.clone(), str::to_owned);
+        let verify_plan = parse_judge_plan(&p_out.stdout)?;
+        verify_rss = subprocess_peaks(&p_out, "parse", Phase::Map, verify_plan, 0)?;
+        let parsed_plan = read_store_plan(&verify_store_dir, verify_plan, "verify")?;
+        excluded_entries = excluded_entry_counts(&parsed_plan);
 
         // Copy overlay + post-image blobs from migrate-store into verify-store.
         copy_overlay_between_stores(&migrate_store_dir, &verify_store_dir, ov_id)?;
@@ -876,12 +869,13 @@ fn execute_run(
         }
         fs::write(&verify_selection, selection)
             .map_err(|e| format!("cannot write verify selection: {e}"))?;
+        let verify_round = 1_u64;
         let mut v_args: Vec<OsString> = vec![
             "verify".into(),
             "--plan".into(),
-            verify_plan.into(),
+            verify_plan.to_string().into(),
             "--round".into(),
-            "1".into(),
+            verify_round.to_string().into(),
             "--store".into(),
             verify_store_dir.clone().into(),
             "--declared".into(),
@@ -909,7 +903,13 @@ fn execute_run(
                 format!("`slip verify` failed ({}): {}", v_out.status, stderr.trim()).into()
             );
         }
-        verify_rss = verify_rss.across(subprocess_peaks(&v_out, "verify", Phase::Verify)?);
+        verify_rss = verify_rss.across(subprocess_peaks(
+            &v_out,
+            "verify",
+            Phase::Verify,
+            verify_plan,
+            verify_round,
+        )?);
 
         let report_bytes = fs::read(&verify_report_path)
             .map_err(|error| format!("cannot read slip verify report: {error}"))?;
@@ -1011,6 +1011,10 @@ fn execute_run(
         ("stop_reason", Value::Str(summary.stop_reason.clone())),
         ("rounds", relative_json(&summary.rounds_raw, &prefixes)),
         ("totals", totals_json(&totals)),
+        (
+            "excluded_entries",
+            obj(excluded_entries.into_iter().map(|(cause, n)| (cause, u64_val(n))).collect()),
+        ),
         ("causes", causes_json(&causes)),
         (
             "phases",
@@ -1350,6 +1354,24 @@ fn run_clang_judge(
 // ---------------------------------------------------------------------------
 // Verify overlay copy + report parser
 
+fn read_store_plan(store_dir: &Path, id: Digest, name: &str) -> Result<Plan, String> {
+    let store = Store::open(store_dir, Access::Shared)
+        .map_err(|error| format!("cannot open {name} store: {error}"))?;
+    let bytes = store
+        .read_plan(&id)
+        .map_err(|error| format!("cannot read plan {id}: {error}"))?
+        .ok_or_else(|| format!("plan {id} missing from {name} store"))?;
+    Plan::from_bytes(&bytes).map_err(|error| format!("invalid plan {id}: {error}"))
+}
+
+fn excluded_entry_counts(plan: &Plan) -> BTreeMap<&'static str, u64> {
+    let mut counts = BTreeMap::new();
+    for exclusion in &plan.excluded {
+        *counts.entry(exclusion.reason.name()).or_default() += 1;
+    }
+    counts
+}
+
 fn copy_overlay_between_stores(
     src_dir: &Path,
     dst_dir: &Path,
@@ -1613,13 +1635,14 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
     )?;
     let phase = |name: &str| -> Result<PhaseMetrics, String> {
         let p = required(get_field(phases, name), name, "a phase record")?;
-        Ok(PhaseMetrics {
-            wall_ns: summary_number(p, "wall_ns")?,
-            rss: RssPeaks {
-                max: summary_number(p, "peak_rss_max")?,
-                sum: summary_number(p, "peak_rss_sum")?,
-            },
-        })
+        let max = summary_number(p, "peak_rss_max")?;
+        let sum = summary_number(p, "peak_rss_sum")?;
+        if sum < max {
+            return Err(format!(
+                "migration summary `{name}` has peak_rss_sum {sum} below peak_rss_max {max}"
+            ));
+        }
+        Ok(PhaseMetrics { wall_ns: summary_number(p, "wall_ns")?, rss: RssPeaks { max, sum } })
     };
 
     let mut units = Vec::new();
@@ -1919,7 +1942,29 @@ pub fn run_verify_child(cmd: Command, phase: &str, timeout: Duration) -> Result<
     }
 }
 
-fn subprocess_peaks(child: &Finished, phase: &str, expected: Phase) -> Result<RssPeaks, String> {
+/// The pre-image plan is the one parse installed in the verify store.
+fn parse_judge_plan(stdout: &[u8]) -> Result<Digest, String> {
+    let mut plans =
+        stdout.split(|&byte| byte == b'\n').filter_map(|line| line.strip_prefix(b"plan "));
+    let Some(plan) = plans.next() else {
+        return Err("`slip parse` omitted its plan identifier".to_owned());
+    };
+    if plans.next().is_some() {
+        return Err("`slip parse` reported multiple plan identifiers".to_owned());
+    }
+    std::str::from_utf8(plan)
+        .ok()
+        .and_then(Digest::from_hex)
+        .ok_or_else(|| "`slip parse` reported an invalid plan identifier".to_owned())
+}
+
+fn subprocess_peaks(
+    child: &Finished,
+    phase: &str,
+    expected_phase: Phase,
+    expected_plan: Digest,
+    expected_round: u64,
+) -> Result<RssPeaks, String> {
     let mut run_paths =
         child.stdout.split(|&byte| byte == b'\n').filter_map(|line| line.strip_prefix(b"run "));
     let Some(run_path) = run_paths.next() else {
@@ -1928,15 +1973,28 @@ fn subprocess_peaks(child: &Finished, phase: &str, expected: Phase) -> Result<Rs
     if run_paths.next().is_some() {
         return Err(format!("`slip {phase}` reported multiple run records"));
     }
-    let path = Path::new(OsStr::from_bytes(run_path));
+    let path = slip_run::decode_path(run_path)
+        .map_err(|error| format!("invalid `slip {phase}` run record path: {error}"))?;
     let bytes = fs::read(path)
         .map_err(|error| format!("cannot read `slip {phase}` run record: {error}"))?;
     let run = RunRecord::from_bytes(&bytes)
         .map_err(|error| format!("invalid `slip {phase}` run record: {error}"))?;
-    if run.run.phase != expected {
+    if run.run.phase != expected_phase {
         return Err(format!(
-            "`slip {phase}` run record has phase {:?}, expected {expected:?}",
+            "`slip {phase}` run record has phase {:?}, expected {expected_phase:?}",
             run.run.phase
+        ));
+    }
+    if run.run.plan != expected_plan {
+        return Err(format!(
+            "`slip {phase}` run record has plan {}, expected {expected_plan}",
+            run.run.plan
+        ));
+    }
+    if run.run.round != expected_round {
+        return Err(format!(
+            "`slip {phase}` run record has round {}, expected {expected_round}",
+            run.run.round
         ));
     }
     let worker_max = run.jobs.iter().map(|job| job.peak_rss).max().unwrap_or(0);
