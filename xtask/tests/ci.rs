@@ -5744,3 +5744,6 @@ fn wp281_workspace_non_test_profiles_are_checked() {
         }
     }
 }
+
+include!("zz_review281_ci.rs");
+include!("zz_review275r4_ci.rs");
