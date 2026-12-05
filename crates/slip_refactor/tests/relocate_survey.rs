@@ -72,7 +72,7 @@ fn wp283_survey_verdict_ignores_direct_compiler_override() {
         return;
     }
     let parent =
-        common::case_scratch::Scratch::from_root(common::work_root, "wp283-survey-oracle").unwrap();
+        case_scratch::Scratch::from_root(common::work_root, "wp283-survey-oracle").unwrap();
     let fixture = Tree::new(
         &parent,
         "fixture",
