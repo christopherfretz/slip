@@ -1,0 +1,3 @@
+# WP-268 N-1 (review-probes/261 p12): type_visibility("default") on the moved
+# owned opening, kept on the move, plain read-only opening. Equal; killed by mutant M6.
+use 1 via 1 direct 0
