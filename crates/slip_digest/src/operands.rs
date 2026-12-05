@@ -3738,8 +3738,10 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
             (
                 "macro shapes",
                 names_source(3),
-                "062ca7e7d8c4ad8ffc6b607e8560aa5a7331eb9818a14fe2f2fbc7b0fcd7dea2",
-                "b19c14c913547823cf26db438322f34b5e507dc3bb21ca5526e24f0dda3ca70c",
+                // Kiln WP-4479 records the PairBox Alias accounts. WP-4544
+                // accounts for the macro-written ordinary calls.
+                "c8cdf52d66211a2e7e7f0267370df3908882e86f96ef1c9dfb2c0c02604dedb0",
+                "b4471556c86c3b8f2d1f279aebd90d3b65f0e4084a2b12f00ba979a42c5d7b7c",
             ),
             (
                 "friend specialisation rows",
@@ -3754,8 +3756,10 @@ int use(n::S *p, decltype(sizeof(n::R)) k) noexcept(sizeof(G<n::S>) > 0);
                 .to_owned(),
                 // WP-241 (Kiln WP-4018): the friend's `G *` rows are T5's, no
                 // longer `unjoined` (see the test above).
-                "cba78f6468fcff85f57b0b5d8d2ebec9540b7b3f809b34f40e9b8075e9008af2",
-                "05244d1f79d5fb9c79eec541af0fec079ffbfc1f6c9d265d7c54a63a9af9c165",
+                // Kiln WP-4516 defines the odr-used G<n::R> and G<n::S>
+                // default constructors, adding their two definition units.
+                "8fe5f32f53d54d67957e30ce907a0db0fbcb88d0cb2a7c9ddcafc830ad5923a0",
+                "64df097d43fc6b567af34eb6b8066a29a89d11d5474cfd4c7a44b536abee32f3",
             ),
         ];
         let mut got = String::new();
