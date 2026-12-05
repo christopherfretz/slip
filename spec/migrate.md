@@ -3676,7 +3676,8 @@ read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
   without (ledger row 110). The gaps' bytes are never read; no token
   boundary is decided by Slip.
 
-No byte of the image is read to decide a spelling (no second reader).
+Candidate spellings come from Kiln records. The operator check compares
+the recorded source extent to the canonical name to validate the edit.
 
 ### 11.8 Claims, votes and subjects
 
