@@ -22,7 +22,9 @@
 //!   reaches nothing is retargeted under the same rules: kept, it could name a
 //!   namespace the image no longer declares.
 //! - `pair` when some reached unit moves and a stayer is reached or has a view
-//!   before it, with the movers' view in every observer. Its subjects are the
+//!   before it, with the movers' view in every observer, and the directive is not
+//!   at block scope (a pair there adds a statement to the function body, which
+//!   verify reads as a changed body: `keep`, per-use). Its subjects are the
 //!   moving units reached through it (the image directive serves them).
 //! - A reached or sampled key the fold does not know counts as a stayer.
 //! - `keep` otherwise, and whenever observers disagree on the nominated namespace, or
@@ -33,8 +35,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::Digest;
 use slip_model::migrate::{
-    BASIS_EXT_DIRECTIVES, DirectiveAfter, DirectiveDecision, DirectiveDecisions, DirectivesFact,
-    FACT_KIND_DIRECTIVES, FactRow, StayReason, local_unit_key,
+    BASIS_EXT_DIRECTIVES, DirectiveAfter, DirectiveDecision, DirectiveDecisions, DirectiveScope,
+    DirectivesFact, FACT_KIND_DIRECTIVES, FactRow, StayReason, local_unit_key,
 };
 
 use crate::fold::{FoldContext, FoldRule};
@@ -48,6 +50,7 @@ struct Seen {
     has_more_before: bool,
     reached_unkeyed: bool,
     before_unkeyed: bool,
+    block: bool,
 }
 
 /// Fold rule `u1-directives` (WP-305). Adds nothing to the stay set.
@@ -110,6 +113,8 @@ pub fn decide(
         return DirectiveAfter::Keep;
     }
     match (moves, stay || before_unkeyed || sample_stay || nested) {
+        // A pair adds a statement to a block, which verify reads as a changed body.
+        (true, true) if seen.iter().any(|s| s.block) => DirectiveAfter::Keep,
         (true, true) => DirectiveAfter::Pair,
         // Movers only, or reaches nothing and the image lacks the stayers' view.
         (_, false) => DirectiveAfter::Retarget,
@@ -126,6 +131,8 @@ pub struct SeenDirective<'a> {
     pub has_more_before: bool,
     pub reached_unkeyed: bool,
     pub before_unkeyed: bool,
+    /// The directive is at block scope.
+    pub block: bool,
 }
 
 impl FoldRule for U1Directives {
@@ -163,6 +170,7 @@ impl FoldRule for U1Directives {
                 has_more_before: e.has_more_before,
                 reached_unkeyed: e.reached_unkeyed,
                 before_unkeyed: e.before_unkeyed,
+                block: matches!(e.scope, DirectiveScope::Block { .. }),
             });
         }
         Ok(())
@@ -219,6 +227,7 @@ impl FoldRule for U1Directives {
                     has_more_before: s.has_more_before,
                     reached_unkeyed: s.reached_unkeyed,
                     before_unkeyed: s.before_unkeyed,
+                    block: s.block,
                 })
                 .collect();
             let after = decide(&views, residents, &stays, &ns_stays);
@@ -268,6 +277,7 @@ mod tests {
             has_more_before: false,
             reached_unkeyed: false,
             before_unkeyed: false,
+            block: false,
         }
     }
 
@@ -336,6 +346,14 @@ mod tests {
         let mut s = seen(&legacy, &none, &mv);
         s.has_more_before = true;
         assert_eq!(decide(&[s], false, &stays, &|_| (true, false)), Keep);
+        // At block scope a pair would add a statement to the body: keep (migrate_run's
+        // five-outcome fixture, `ok_tu.cpp`); a retarget only rewrites it.
+        let mut s = seen(&legacy, &both, &both);
+        s.block = true;
+        assert_eq!(decide(&[s], false, &stays, &none_below), Keep);
+        let mut s = seen(&legacy, &mv, &mv);
+        s.block = true;
+        assert_eq!(decide(&[s], false, &stays, &none_below), Retarget);
         // No observer: keep.
         assert_eq!(decide(&[], false, &stays, &none_below), Keep);
     }
