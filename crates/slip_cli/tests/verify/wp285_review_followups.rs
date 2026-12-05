@@ -1,7 +1,7 @@
 //! WP-293 follow-ups from the WP-285 re-check 1 at `f8796e9b7`.
 
 use super::super::{wp261_run, wp268_not_parsed};
-use super::{expect_changed_groups, expect_verified};
+use super::{expect_changed_groups, wp291_expect_unaccounted_attr};
 use std::collections::{BTreeMap, BTreeSet};
 
 const AA: &str = "--target=aarch64-linux-android30";
@@ -277,16 +277,53 @@ const CALLED: &[CalledPin] = &[
     },
 ];
 
-const CONTROLS: &[(&str, &str, &str, &str)] = &[
-    ("h04-nested-ool-unav-linux-ctl", XL, NESTED_OOL, UNAV),
-    ("h05-nested-ool-ios-ctl", AA, NESTED_OOL, "__attribute__((availability(ios, unavailable)))"),
-    ("h36-pspec-ool-unav-linux-ctl", XL, PSPEC_OOL, UNAV),
-    (
-        "h37-alias-template-unav-unused-ctl",
-        AA,
-        "namespace NS { template<class T> using A @ = T; }\nint u() { return 1; }\n",
-        UNAV,
-    ),
+const NESTED_FINDINGS: &[(&str, &str)] = &[
+    ("indeterminate", "legacy::O::I::a()"),
+    ("derived_indeterminate", "legacy::O::I::a()::<operands>"),
+    ("derived_indeterminate", "legacy::O<int>::I<int>::a()"),
+];
+
+struct Control {
+    name: &'static str,
+    target: &'static str,
+    source: &'static str,
+    attribute: &'static str,
+    findings: &'static [(&'static str, &'static str)],
+}
+
+const CONTROLS: &[Control] = &[
+    Control {
+        name: "h04-nested-ool-unav-linux-ctl",
+        target: XL,
+        source: NESTED_OOL,
+        attribute: UNAV,
+        findings: NESTED_FINDINGS,
+    },
+    Control {
+        name: "h05-nested-ool-ios-ctl",
+        target: AA,
+        source: NESTED_OOL,
+        attribute: "__attribute__((availability(ios, unavailable)))",
+        findings: NESTED_FINDINGS,
+    },
+    Control {
+        name: "h36-pspec-ool-unav-linux-ctl",
+        target: XL,
+        source: PSPEC_OOL,
+        attribute: UNAV,
+        findings: &[
+            ("indeterminate", "legacy::X<type-parameter-0-0 *>::a()"),
+            ("derived_indeterminate", "legacy::X<int *>::a()"),
+            ("derived_indeterminate", "legacy::X<type-parameter-0-0 *>::a()::<operands>"),
+        ],
+    },
+    Control {
+        name: "h37-alias-template-unav-unused-ctl",
+        target: AA,
+        source: "namespace NS { template<class T> using A @ = T; }\nint u() { return 1; }\n",
+        attribute: UNAV,
+        findings: &[("indeterminate", "legacy::A")],
+    },
 ];
 
 fn run(
@@ -378,12 +415,12 @@ fn wp293_called_group_surrogates() {
 }
 
 #[test]
-fn wp293_control_images_verify() {
+fn wp293_control_images_refuse_unaccounted_availability() {
     let mut failures = Vec::new();
-    for &(name, target, source, attribute) in CONTROLS {
-        let (out, report) = run(name, target, source, attribute);
-        if let Err(err) = expect_verified(&out, &report) {
-            failures.push(format!("{name}: {err}"));
+    for pin in CONTROLS {
+        let (out, report) = run(pin.name, pin.target, pin.source, pin.attribute);
+        if let Err(err) = wp291_expect_unaccounted_attr(&out, &report, pin.findings) {
+            failures.push(format!("{}: {err}", pin.name));
         }
     }
     assert!(
@@ -409,7 +446,7 @@ fn wp293_review_pin_inventory() {
     );
     assert_eq!(CALLED.len(), 3);
     assert_eq!(CONTROLS.len(), 4);
-    for name in CALLED.iter().map(|pin| pin.name).chain(CONTROLS.iter().map(|&control| control.0)) {
+    for name in CALLED.iter().map(|pin| pin.name).chain(CONTROLS.iter().map(|pin| pin.name)) {
         assert!(names.insert(name), "duplicate case {name}");
     }
 }

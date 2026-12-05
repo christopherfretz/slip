@@ -19,6 +19,8 @@ mod common;
 mod wp268_attributes;
 #[path = "verify/wp268_neighbours.rs"]
 mod wp268_neighbours;
+#[path = "verify/wp291_member_pointer.rs"]
+mod wp291_member_pointer;
 
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
@@ -4556,10 +4558,29 @@ fn wp268_not_parsed(out: &Out, report: &Value, diagnostic: &str) -> Result<(), S
 // WP-4306 and WP-4308 now preserve these attributes in Kiln. Until Slip
 // classifies the new AttrKind, each observer fails closed for that unit.
 fn wp291_unaccounted_attr(out: &Out, report: &Value, unit: &str) {
-    assert_verdict(out, report, "not_verified");
-    assert_eq!(states(report), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
-    assert_eq!(groups(report), [("indeterminate".to_owned(), unit.to_owned())], "{out:?}");
-    assert!(out.stdout.lines().any(|line| line.ends_with(" unaccounted AttrNode/kind")), "{out:?}");
+    wp291_expect_unaccounted_attr(out, report, &[("indeterminate", unit)]).unwrap();
+}
+
+fn wp291_expect_unaccounted_attr(
+    out: &Out,
+    report: &Value,
+    expected: &[(&str, &str)],
+) -> Result<(), String> {
+    let actual = groups(report);
+    if out.code() == Some(1)
+        && str_at(report, "verdict") == "not_verified"
+        && out.last_line() == "verdict not verified"
+        && states(report) == [0, 0, 1, 0, 0, 0, 0]
+        && actual
+            .iter()
+            .map(|(kind, name)| (kind.as_str(), name.as_str()))
+            .eq(expected.iter().copied())
+        && out.stdout.lines().any(|line| line.ends_with(" unaccounted AttrNode/kind"))
+    {
+        Ok(())
+    } else {
+        Err(format!("expected unaccounted AttrNode/kind in {expected:?}; got {actual:?}, {out:?}"))
+    }
 }
 
 /// WP-268 FR1 WA-1 (`review-probes/268` `a01`): on `--target=aarch64-linux-android30` (a

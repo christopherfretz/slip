@@ -3,7 +3,7 @@
 //! WP-4468 and WP-4467 still need Kiln support for these GNU spellings.
 
 use super::super::{wp261_run, wp268_not_parsed};
-use super::expect_verified;
+use super::wp291_expect_unaccounted_attr;
 
 const UNAV: &str = "__attribute__((availability(android, unavailable)))";
 
@@ -132,10 +132,15 @@ fn wp285_review_out_of_line_error() {
 
 /// `v5`: Clang 19 and both Kiln levels accept Android `unavailable` on the
 /// out-of-line definition of a class template's static data member, with the
-/// same symbols. Slip verifies, which is correct.
+/// same symbols. The retained attribute needs Slip's AVAILABILITY classification.
 #[test]
-fn wp285_review_static_data_member_control_verifies() {
+fn wp285_review_static_data_member_control_refuses_unaccounted_availability() {
     let text = "namespace NS { template<class T> struct X { static int v; }; template<class T> @ int X<T>::v = 1; }\nint u() { return NS::X<int>::v; }\n";
     let (out, report) = run("v5-ct-static-data-ool", text, UNAV);
-    expect_verified(&out, &report).unwrap();
+    wp291_expect_unaccounted_attr(
+        &out,
+        &report,
+        &[("indeterminate", "legacy::X::v"), ("derived_indeterminate", "legacy::X::v::<operands>")],
+    )
+    .unwrap();
 }
