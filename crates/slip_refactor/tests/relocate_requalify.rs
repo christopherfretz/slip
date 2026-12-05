@@ -6161,3 +6161,22 @@ fn wp306_block_directive_target_reads_function_context() {
     let seen = one("wp306-block-directive-target", &[("a.cpp", source)], None, "");
     assert_eq!(got(&seen, 5, "seconds"), "keep", "{}", dump(&seen));
 }
+
+/// Review-306 probe: the P0 rows of a block directive whose target is a
+/// read-only dependency's namespace under the old root, in an out-of-line
+/// member at global scope.
+#[test]
+fn zz306_dump_block_udir_target_stays() {
+    let dep = "namespace legacy { namespace inner { inline int pick(long) { return 1; } } }\n";
+    let a = "#include \"dep/inner.h\"\n\
+             namespace legacy { struct W { static int f(); }; }\n\
+             int legacy::W::f() { using namespace inner; return pick(0); }\n";
+    let s = one("zz306-target-stays", &[("dep/inner.h", dep), ("a.cpp", a)], Some("dep"), "");
+    eprintln!("ZZDUMP target_stays\n{}", dump(&s));
+    let dep2 = "namespace acme { const int OF_None = 40; }\n";
+    let b = "#include \"dep/new.h\"\n\
+             namespace legacy { namespace sys::fs { enum OpenFlags { OF_None = 3 }; } struct T { static int c(); }; }\n\
+             int legacy::T::c() { using namespace sys::fs; return OF_None; }\n";
+    let s = one("zz306-hides", &[("dep/new.h", dep2), ("a.cpp", b)], Some("dep"), "");
+    eprintln!("ZZDUMP hides\n{}", dump(&s));
+}
