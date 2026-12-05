@@ -566,8 +566,8 @@ pub(crate) fn reason_of(v: u64) -> Option<Reason> {
     // `outcome_only` is 16 (WP-154), `include_split` is 24 (WP-193),
     // `nested_opening` is 25 (WP-193), `unkeyed_unit` is 26 (WP-193),
     // `inline_mismatch` is 27 (WP-193 fix round 2), `to_ambiguous` is 28 (WP-193 fix
-    // round 4), `inline_unknown` is 29 (WP-193 K1); 30 is reserved; `stay_not_honoured`
-    // is 31 (WP-252).
+    // round 4); 29 (`inline_unknown`, WP-193 K1 to WP-298) and 30 are reserved;
+    // `stay_not_honoured` is 31 (WP-252).
     .or(match v {
         13 => Some(Reason::Rebuilt),
         14 => Some(Reason::CapturedAtInstance),
@@ -578,7 +578,6 @@ pub(crate) fn reason_of(v: u64) -> Option<Reason> {
         26 => Some(Reason::UnkeyedUnit),
         27 => Some(Reason::InlineMismatch),
         28 => Some(Reason::ToAmbiguous),
-        29 => Some(Reason::InlineUnknown),
         31 => Some(Reason::StayNotHonoured),
         // WP-249 (195-K K2): the requalifier's reasons, 40 to 47.
         40 => Some(Reason::RouteUnseen),
