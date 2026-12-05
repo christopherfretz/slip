@@ -68,18 +68,20 @@ pub struct HostToolchain {
     /// (`Toolchain::find_tool(Tool::Linker)`, ledger row 101), or `None` when
     /// Kiln selected no LLVM installation.
     pub clangxx: Option<String>,
-    /// Selected libc++ include base from `Toolchain::system_include_specs`
-    /// with `StdLib::LibCxx` (canonicalized when present on disk), or `None`
-    /// when Kiln found no libc++ headers.
+    /// Selected libc++ include base (`<base>/c++/v1`) from Kiln WP-4157's
+    /// `Toolchain::libcxx_include_base()` accessor (canonicalized when present
+    /// on disk — not derived from `system_include_specs`), or `None` when Kiln
+    /// found no libc++ headers.
     pub libcxx_include_base: Option<String>,
-    /// Whole ordered list of existing libc++ include directories from
-    /// `Toolchain::system_include_specs` with `StdLib::LibCxx` (including any
-    /// per-target directory before `<base>/c++/v1`, canonicalized).
+    /// Whole ordered list of existing libc++ include directories from Kiln
+    /// WP-4157's `Toolchain::cxx_stdlib_dirs(StdLib::LibCxx)` accessor
+    /// (including any per-target directory before `<base>/c++/v1`,
+    /// canonicalized).
     pub libcxx_include_dirs: Vec<String>,
     /// Selected GCC installation (`Toolchain::gcc`), if found.
     pub gcc: Option<GccInstallInfo>,
-    /// Whole ordered list of existing libstdc++ include directories from
-    /// `Toolchain::system_include_specs` with `StdLib::LibStdCxx`
+    /// Whole ordered list of existing libstdc++ include directories from Kiln
+    /// WP-4157's `Toolchain::cxx_stdlib_dirs(StdLib::LibStdCxx)` accessor
     /// (canonicalized).
     pub libstdcxx_include_dirs: Vec<String>,
     /// Selected resource directory (`Toolchain::resource_dir`).

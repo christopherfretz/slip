@@ -13,7 +13,7 @@ fn strs(items: &[&str]) -> Vec<String> {
 
 fn temp_corpus_root(label: &str) -> PathBuf {
     let base = std::env::var_os("SLIP_TEST_ROOT")
-        .map_or_else(|| PathBuf::from(env!("CARGO_TARGET_DIR")).join("tmp"), PathBuf::from);
+        .map_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")), PathBuf::from);
     let dir = base.join(format!("xtask-corpus-survey-{label}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

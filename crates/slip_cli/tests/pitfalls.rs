@@ -2163,24 +2163,12 @@ fn xfail_covers_a_declare_refusal_only_when_it_quotes_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Writes an executable shell script and probes once with `--probe` via the
-/// shared [`slip_exec::process::wait_executable`] `ETXTBSY` retry helper to
-/// wait out any sibling thread's forked child that transiently inherited the
-/// write descriptor before `exec`.
-fn write_executable_script(dir: &Path, name: &str, body: &str) -> PathBuf {
-    use std::io::Write as _;
-    use std::os::unix::fs::PermissionsExt as _;
+#[path = "../../../tests/common/executable.rs"]
+mod executable;
 
+fn write_executable_script(dir: &Path, name: &str, body: &str) -> PathBuf {
     let final_path = dir.join(name);
-    {
-        let mut f = std::fs::File::create(&final_path).unwrap();
-        f.write_all(b"#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n").unwrap();
-        f.write_all(body.as_bytes()).unwrap();
-    }
-    std::fs::set_permissions(&final_path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let st = slip_exec::process::wait_executable(&final_path)
-        .unwrap_or_else(|e| panic!("{}: {e}", final_path.display()));
-    assert!(st.success(), "{}: {st}", final_path.display());
+    executable::write_executable(&final_path, format!("#!/bin/sh\n{body}")).unwrap();
     final_path
 }
 

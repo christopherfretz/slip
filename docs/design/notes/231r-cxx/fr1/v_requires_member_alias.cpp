@@ -1,0 +1,4 @@
+#include "../head.h"
+template <class T> struct G3 { G3(T) {} };
+struct H { template <class T> requires (sizeof(VT(typename T::X) *) > 0) using GA3 = G3<T>; };
+H::GA3 g{n::S{}};

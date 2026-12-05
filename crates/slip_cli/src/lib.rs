@@ -16,6 +16,7 @@ pub mod declare;
 mod enumerate;
 pub mod image;
 pub mod locate;
+pub mod migrate_run;
 pub mod migrate_survey;
 pub mod negatives;
 pub mod ownership_fold;
@@ -54,6 +55,16 @@ pub fn version_line() -> String {
 /// Runs the command line `args` (after `argv[0]`) and returns the exit
 /// status (§8.5). `main` passes it through `signals::finish`.
 pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    // Hidden harness-only command gate (`docs/wp/WP-272.md`, `spec/migrate.md` §9 N-D2):
+    // refuse `slip migrate run` before argument parsing unless `SLIP_HARNESS=1` is set.
+    if args.len() >= 2
+        && args[0].to_str() == Some("migrate")
+        && args[1].to_str() == Some("run")
+        && let Err(msg) = slip_refactor::relocate::harness::require_harness_gate()
+    {
+        let _ = writeln!(err, "slip: migrate run: {msg}");
+        return ExitCode::from(status::INPUT);
+    }
     let invocation = match args::parse(args) {
         Ok(invocation) => invocation,
         Err(e) => {

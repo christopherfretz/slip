@@ -5,6 +5,9 @@
 //! Each test has its own directory and store. Every wait on a child
 //! process or a condition is bounded; none is a fixed sleep.
 
+#[path = "../../../tests/common/executable.rs"]
+mod executable;
+
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -858,8 +861,6 @@ fn model_s8_5_parse_diagnosed_shard_has_no_digests() {
     reason = "tests both host JSON/text output and fake LLVM 22 override"
 )]
 fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
-    use std::os::unix::fs::PermissionsExt;
-
     struct Cleanup(PathBuf);
     impl Drop for Cleanup {
         fn drop(&mut self) {
@@ -919,23 +920,18 @@ fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
     std::fs::create_dir_all(fake_llvm22.join("include/c++/v1")).unwrap();
     for tool in ["opt", "llc", "clang++"] {
         let p = fake_llvm22.join("bin").join(tool);
-        std::fs::write(&p, "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\nexit 0\n").unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(slip_exec::process::wait_executable(&p).unwrap().success());
+        executable::write_executable(&p, "#!/bin/sh\nexit 0\n").unwrap();
     }
     let llvm_cfg = fake_llvm22.join("bin/llvm-config");
-    std::fs::write(
+    executable::write_executable(
         &llvm_cfg,
         format!(
             "#!/bin/sh\n\
-             [ \"$1\" = --probe ] && exit 0\n\
              case \"$1\" in --version) echo 22.1.0;; --prefix) echo '{}';; *) exit 0;; esac\n",
             fake_llvm22.display()
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&llvm_cfg, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(slip_exec::process::wait_executable(&llvm_cfg).unwrap().success());
 
     let real_res = Path::new(
         val.get("resource_dir")

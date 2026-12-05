@@ -16,6 +16,8 @@
 
 #[path = "../../slip_refactor/tests/relocate_render.rs"]
 mod cases;
+#[path = "../../../tests/common/executable.rs"]
+mod executable;
 
 use std::path::{Path, PathBuf};
 
@@ -1390,13 +1392,15 @@ fn planner_c_linkage_stayer_is_rejected() {
 /// passes, and the decoy never ran.
 #[test]
 fn slip_is_never_taken_from_path() {
-    use std::os::unix::fs::PermissionsExt as _;
     let root = common::work_root().join("verify-hook").join("decoy");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let (decoy, marker) = (root.join("slip"), root.join("ran"));
-    std::fs::write(&decoy, format!("#!/bin/sh\ntouch '{}'\nexit 0\n", marker.display())).unwrap();
-    std::fs::set_permissions(&decoy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write_executable(
+        &decoy,
+        format!("#!/bin/sh\ntouch '{}'\nexit 0\n", marker.display()),
+    )
+    .unwrap();
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs = vec![root.clone()];
     dirs.extend(std::env::split_paths(&path));

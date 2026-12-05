@@ -8,12 +8,12 @@
 //! `default-members` per case so Cargo compiles `xtask` and each test crate
 //! once instead of rebuilding `xtask` for every workspace shape.
 
+#[path = "common/ci_support.rs"]
+mod ci_support;
 mod common;
 
-use common::{
-    Fixture, PathAdj, host_target_triple, make_script, wp258_run_ref_and_gate_path,
-    write_xtask_stub,
-};
+use ci_support::host_target_triple;
+use common::{Fixture, PathAdj, make_script, wp258_run_ref_and_gate_path, write_xtask_stub};
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};

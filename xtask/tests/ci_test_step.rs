@@ -4,11 +4,14 @@
 //! Kept in its own integration test binary so `cargo xtask ci --step test`
 //! runs it concurrently with `xtask/tests/ci.rs` and `xtask/tests/ci_differential.rs`.
 
+#[path = "common/ci_support.rs"]
+mod ci_support;
 mod common;
 
+use ci_support::host_target_triple;
 use common::{
-    Fixture, PathAdj, host_target_triple, make_script, wp258_real_workspace,
-    wp258_run_ref_and_gate, wp258_run_ref_and_gate_path, write_xtask_stub,
+    Fixture, PathAdj, make_script, wp258_real_workspace, wp258_run_ref_and_gate,
+    wp258_run_ref_and_gate_path, write_xtask_stub,
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;

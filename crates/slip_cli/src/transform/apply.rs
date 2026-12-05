@@ -270,7 +270,7 @@ pub(crate) fn patch_leftovers(file: &Path) -> Vec<PathBuf> {
 /// §7.2: the patch written to a temporary file beside `file` and renamed
 /// to it, so that `file` is the whole patch or is left as it was. `Some`:
 /// a file is not the pre-image (`stale_file`), and no patch was written.
-fn write_patch(
+pub(crate) fn write_patch(
     store: &Store,
     overlay: &Overlay,
     file: &Path,

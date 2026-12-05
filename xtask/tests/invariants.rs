@@ -23,7 +23,6 @@ use slip_model::{
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use xtask::corpus::{self, Layout, rows};
 use xtask::invariants::{self, A, Env, Failure, Side, check_identity, compare_runs};
@@ -223,10 +222,9 @@ fn all(p: &Plan) -> Vec<Digest> {
 
 // ------------------------------------------------------------ §9.4 slip_run
 
-fn executable(f: &Fixture, rel: &str, text: &str, mode: u32) -> PathBuf {
-    f.write(rel, text);
+fn executable(f: &Fixture, rel: &str, text: &str) -> PathBuf {
     let p = f.path(rel);
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+    common::write_executable(&p, text).unwrap();
     p
 }
 
@@ -238,14 +236,15 @@ fn executable(f: &Fixture, rel: &str, text: &str, mode: u32) -> PathBuf {
 fn s9_find_slip() {
     let f = Fixture::empty("inv-find");
     let repo = f.root().canonicalize().unwrap();
-    let given = executable(&f, "bin/slip", "#!/bin/sh\n", 0o755);
+    let given = executable(&f, "bin/slip", "#!/bin/sh\n");
     assert_eq!(slip_run::find_slip(&repo, Some(&given), None), Ok(given.clone()));
     // `--slip` wins over the target directory.
     let other = OsString::from(f.path("nowhere"));
     assert_eq!(slip_run::find_slip(&repo, Some(&given), Some(&other)), Ok(given.clone()));
     let e = slip_run::find_slip(&repo, Some(&f.path("bin/none")), None).unwrap_err();
     assert!(e.ends_with("bin/none does not exist"), "{e}");
-    let plain = executable(&f, "bin/plain", "x", 0o644);
+    f.write("bin/plain", "x");
+    let plain = f.path("bin/plain");
     let e = slip_run::find_slip(&repo, Some(&plain), None).unwrap_err();
     assert!(e.ends_with("bin/plain is not executable"), "{e}");
     let e = slip_run::find_slip(&repo, Some(&f.path("bin")), None).unwrap_err();
@@ -266,8 +265,7 @@ fn s9_find_slip() {
     let ws = f.path("ws").canonicalize().unwrap();
 
     // Plant a stale decoy at `<ws>/target/release/slip` that exits 99.
-    let decoy =
-        executable(&f, "ws/target/release/slip", "#!/bin/sh\necho STALE_DECOY\nexit 99\n", 0o755);
+    let decoy = executable(&f, "ws/target/release/slip", "#!/bin/sh\necho STALE_DECOY\nexit 99\n");
 
     // 1. Custom `CARGO_TARGET_DIR` builds there and ignores the stale decoy.
     let custom_td = f.path("custom-target");
@@ -368,17 +366,14 @@ fn s9_run_and_line() {
         &f,
         "s",
         "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"plan $1\"\necho run x y\nexit 3\n",
-        0o755,
     );
-    common::wait_executable(&p);
     let ran = slip_run::run(&p, &["abc".into()]).unwrap();
     assert_eq!(ran, Ran { status: 3, stdout: "plan abc\nrun x y\n".into() });
     assert_eq!(slip_run::line(&ran.stdout, "plan"), Some("abc"));
     assert_eq!(slip_run::line(&ran.stdout, "run"), Some("x y"));
     assert_eq!(slip_run::line(&ran.stdout, "ru"), None);
     assert_eq!(slip_run::line("plan\nplanned x\nplan  y\n", "plan"), Some(" y"));
-    let k = executable(&f, "k", "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\nkill -9 $$\n", 0o755);
-    common::wait_executable(&k);
+    let k = executable(&f, "k", "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\nkill -9 $$\n");
     let e = slip_run::run(&k, &[]).unwrap_err();
     assert!(e.ends_with("was killed by signal 9"), "{e}");
     let e = slip_run::run(&f.path("none"), &[]).unwrap_err();
@@ -1011,8 +1006,7 @@ impl World {
             .unwrap();
         std::fs::write(layout.database(), "[]\n").unwrap();
         let fake = FAKE.replace("@DIR@", &f.path("fake").display().to_string());
-        let slip = executable(&f, "bin/slip", &fake, 0o755);
-        common::wait_executable(&slip);
+        executable(&f, "bin/slip", &fake);
         let p = plan();
         std::fs::create_dir_all(f.path("fake")).unwrap();
         std::fs::write(f.path("fake/plan"), plan_id(&p).to_string()).unwrap();
