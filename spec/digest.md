@@ -2940,8 +2940,9 @@ whole reading toward a part or routes through the dependency view (zero
 existing fixtures changed from a difference to equal).
 
 WP-207 writes a sorted virtual-overrides list into every class's
-definition (`RecordData` after `bases`, and the empty form in the own
-unit of a class in the definition class, `digest-kinds.md` §5.5, §11.9).
+definition (`RecordData` `members-virtual-overrides`, after `bases`, and
+the empty form in the own unit of a class in the definition class,
+`digest-kinds.md` §5.5, §11.9).
 It changes the streams of classes and instantiated classes' `<definition>`
 units, closing wrong equals where an instantiated class's virtual member
 changes whether or what it overrides through a one-sided derived member
