@@ -1,0 +1,5 @@
+# WP-207 (N2 / K8): `D` has identical bases and `DefinitionBits`; only its
+# implicit virtual `operator=(const D &)` override list changes.
+changed Mid
+changed Mid::operator=(const D &)
+changed D

@@ -1,0 +1,8 @@
+# WP-207 (N4 & SF3 / K4): `C` has identical bases (`Mid`), `members-virtual`,
+# and `DefinitionBits`; only `members-virtual-overrides` changes
+# (`[C::f -> [Root::f]]` vs `[C::f -> []]`) through indirect base `Root`.
+changed Root
+changed Root::f() const
+changed Mid
+changed C
+changed C::f() const
