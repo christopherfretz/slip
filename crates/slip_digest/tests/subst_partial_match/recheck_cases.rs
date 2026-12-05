@@ -65,15 +65,22 @@ fn rejected(name: &str, source: &str, rules: &RuleTable, carried: &[Section]) ->
 /// Every image's match unit is indeterminate for `cause`; with `operands`,
 /// the wrong image is also rejected by that declaration's operand unit
 /// (today's second witness, which the account does not replace).
-fn refused(name: &str, source: &str, cause: &'static str, carried: &[Section], operands: Option<&str>) {
+fn refused(
+    name: &str,
+    source: &str,
+    cause: &'static str,
+    carried: &[Section],
+    operands: Option<&str>,
+) {
     let [pre, wrong, control] = images(source, &proof_rename_rule());
     refused_images(name, [&pre, &wrong, &control], cause, carried);
     if let Some(unit) = operands {
         let verdict = compare(&pre.0, &wrong.0);
         assert!(
-            verdict.findings.iter().any(|(kind, name)| {
-                *kind == FindingKind::DerivedChanged && name == unit
-            }),
+            verdict
+                .findings
+                .iter()
+                .any(|(kind, name)| { *kind == FindingKind::DerivedChanged && name == unit }),
             "{name}: {unit} does not reject the wrong image: {verdict:?}"
         );
     }
@@ -183,13 +190,7 @@ fn nested_alias_underlying() {
 /// (Kiln WP-4470): every image's unit is indeterminate by `row-miss`.
 #[test]
 fn qtn_refused_until_kiln_wp4470() {
-    refused(
-        "qtn",
-        r1!("qtn_qualifier_argument"),
-        "substitution/row-miss",
-        &[Rows],
-        None,
-    );
+    refused("qtn", r1!("qtn_qualifier_argument"), "substitution/row-miss", &[Rows], None);
 }
 
 // ---- Step 12 (N-7): the rows are a list ----
@@ -216,7 +217,12 @@ fn rows_keep_their_order_image() {
         to_name: ident(before),
     };
     let rules = RuleTable::new(vec![exchange("X", "Y"), exchange("Y", "X")]).expect("rules");
-    rejected("rows_keep_their_order_image", r1!("rows_keep_their_order_image"), &rules, &[Slots, Rows]);
+    rejected(
+        "rows_keep_their_order_image",
+        r1!("rows_keep_their_order_image"),
+        &rules,
+        &[Slots, Rows],
+    );
 }
 
 // ---- Step 5: re-check 2's bodies ----
@@ -254,7 +260,12 @@ fn member_partial_outer_binding() {
 
 #[test]
 fn macro_whole_partial() {
-    rejected("macro_whole_partial", r2!("macro_whole_partial"), &proof_rename_rule(), &[Slots, Rows]);
+    rejected(
+        "macro_whole_partial",
+        r2!("macro_whole_partial"),
+        &proof_rename_rule(),
+        &[Slots, Rows],
+    );
 }
 
 #[test]
@@ -286,13 +297,25 @@ fn alias_default_refused_until_kiln_wp4465() {
 #[test]
 fn alias_default_in_void_t_refused_until_kiln_wp4465() {
     let source = r2!("alias_default_in_void_t");
-    refused("alias_default_in_void_t", source, "substitution/unaccounted", &[], Some("ED::<operands>"));
+    refused(
+        "alias_default_in_void_t",
+        source,
+        "substitution/unaccounted",
+        &[],
+        Some("ED::<operands>"),
+    );
 }
 
 #[test]
 fn alias_default_nested_refused_until_kiln_wp4465() {
     let source = r2!("alias_default_nested");
-    refused("alias_default_nested", source, "substitution/unaccounted", &[], Some("ED::<operands>"));
+    refused(
+        "alias_default_nested",
+        source,
+        "substitution/unaccounted",
+        &[],
+        Some("ED::<operands>"),
+    );
 }
 
 #[test]
@@ -310,7 +333,13 @@ fn head_alias_type_refused_until_alias_units() {
 #[test]
 fn pack_in_alias_expansion_refused_until_alias_units() {
     let source = r2!("pack_in_alias_expansion");
-    refused("pack_in_alias_expansion", source, "substitution/unaccounted", &[], Some("VX::<operands>"));
+    refused(
+        "pack_in_alias_expansion",
+        source,
+        "substitution/unaccounted",
+        &[],
+        Some("VX::<operands>"),
+    );
 }
 
 /// A member alias template of a class template: refused by the account
@@ -319,7 +348,13 @@ fn pack_in_alias_expansion_refused_until_alias_units() {
 fn member_alias_of_class_template_refused_until_alias_units() {
     let source = r2!("member_alias_of_class_template");
     let operands = Some("Tr<int>::R::<operands>");
-    refused("member_alias_of_class_template", source, "substitution/unaccounted", &[Slots], operands);
+    refused(
+        "member_alias_of_class_template",
+        source,
+        "substitution/unaccounted",
+        &[Slots],
+        operands,
+    );
 }
 
 #[test]

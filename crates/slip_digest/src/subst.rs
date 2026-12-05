@@ -179,6 +179,7 @@ impl Rows {
 }
 
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools, reason = "independent facts of one unit, each counted")]
 struct Evidence {
     rows: Rows,
     bound: bool,

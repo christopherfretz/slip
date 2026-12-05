@@ -35,17 +35,21 @@ pub(super) fn proof_rename_rule() -> RuleTable {
     }
     .id();
     RuleTable::new(
-        [(KeyKind::Class, "h", "X"), (KeyKind::Variable, "h7", "k"), (KeyKind::Enumeration, "h6", "K")]
-            .into_iter()
-            .map(|(kind, after, before)| Rule {
-                parent: Parent::Unit(cls),
-                kind,
-                name: ident(after),
-                disc: None,
-                to_parent: Parent::Unit(cls),
-                to_name: ident(before),
-            })
-            .collect(),
+        [
+            (KeyKind::Class, "h", "X"),
+            (KeyKind::Variable, "h7", "k"),
+            (KeyKind::Enumeration, "h6", "K"),
+        ]
+        .into_iter()
+        .map(|(kind, after, before)| Rule {
+            parent: Parent::Unit(cls),
+            kind,
+            name: ident(after),
+            disc: None,
+            to_parent: Parent::Unit(cls),
+            to_name: ident(before),
+        })
+        .collect(),
     )
     .expect("valid proof rename table")
 }
@@ -91,14 +95,41 @@ macro_rules! binding_proof {
     };
 }
 
-binding_proof!(wa2a_ttp_in_typedef_qualifier, "wa2a_ttp_in_typedef_qualifier", [Rows], Template, "X", "Z");
-binding_proof!(wa2a_ttp_in_alias_argument, "wa2a_ttp_in_alias_argument", [Rows], Template, "X", "Z");
-binding_proof!(wa2a_ttp_in_expression_root, "wa2a_ttp_in_expression_root", [Rows], Template, "X", "Z");
+binding_proof!(
+    wa2a_ttp_in_typedef_qualifier,
+    "wa2a_ttp_in_typedef_qualifier",
+    [Rows],
+    Template,
+    "X",
+    "Z"
+);
+binding_proof!(
+    wa2a_ttp_in_alias_argument,
+    "wa2a_ttp_in_alias_argument",
+    [Rows],
+    Template,
+    "X",
+    "Z"
+);
+binding_proof!(
+    wa2a_ttp_in_expression_root,
+    "wa2a_ttp_in_expression_root",
+    [Rows],
+    Template,
+    "X",
+    "Z"
+);
 binding_proof!(wa2a_ttp_in_bound, "wa2a_ttp_in_bound", [Rows], Template, "X", "Z");
 binding_proof!(wa2b_bound_sizeof_type, "wa2b_bound_sizeof_type", [Slots, Rows], Type, "X");
 binding_proof!(wa2b_bound_in_type_root, "wa2b_bound_in_type_root", [Slots, Rows], Type, "X");
 binding_proof!(wa2b_bound_qualifier_argument, "wa2b_bound_qualifier_argument", [Rows], Type, "X");
-binding_proof!(wa2b_bound_variable_template, "wa2b_bound_variable_template", [Slots, Rows], Type, "X");
+binding_proof!(
+    wa2b_bound_variable_template,
+    "wa2b_bound_variable_template",
+    [Slots, Rows],
+    Type,
+    "X"
+);
 binding_proof!(wa2b_bound_value_binding, "wa2b_bound_value_binding", [Slots, Rows], Expr, "k");
 binding_proof!(mf2_second_name_differs, "mf2_second_name_differs", [Rows], Type, "X");
 binding_proof!(head_nttp_type, "r_head_nttp_type", [Rows], Type, "X");
@@ -113,7 +144,12 @@ pub(super) fn account_refused(fixture: &str, carried: &[Section]) {
     let pre = proof_image(fixture, "PRE_IMAGE", &RuleTable::empty());
     let wrong = proof_image(fixture, "B", &proof_rename_rule());
     let control = proof_image(fixture, "n=m", &relocate_rule());
-    refused_images("account_refused", [&pre, &wrong, &control], "substitution/unaccounted", carried);
+    refused_images(
+        "account_refused",
+        [&pre, &wrong, &control],
+        "substitution/unaccounted",
+        carried,
+    );
 }
 
 /// Kiln's census: `silent=designator:1` (the designator's member lookup
@@ -153,7 +189,12 @@ fn head_nttp_type_value() {
     for (out, _) in [&pre, &post] {
         assert_eq!(counter(out, "digest.substitution.head_operand"), 1);
     }
-    refused_images("head_nttp_type_value", [&pre, &post, &control], "substitution/head-operand", &[Rows]);
+    refused_images(
+        "head_nttp_type_value",
+        [&pre, &post, &control],
+        "substitution/head-operand",
+        &[Rows],
+    );
 }
 
 #[test]
@@ -463,9 +504,6 @@ fn rows_found_shadow() {
 
 #[test]
 fn every_position_binds() {
-    let head = include_str!("../../../../docs/design/notes/267r-cxx/positions-head.h");
-    let constructions = include_str!("../../../../docs/design/notes/267r-cxx/positions.tsv");
-    let wrappers = include_str!("../../../../docs/design/notes/267r-cxx/positions-wrappers.txt");
     // Whether the root carries the binding too (`[slots, rows]`) or only
     // the rows do (`[rows]`), per construction (`positions.tsv`) and
     // wrapper (`positions-wrappers.txt`): an alias argument and a
@@ -482,6 +520,9 @@ fn every_position_binds() {
         [true, true, true, true],
         [true, true, true, true],
     ];
+    let head = include_str!("../../../../docs/design/notes/267r-cxx/positions-head.h");
+    let constructions = include_str!("../../../../docs/design/notes/267r-cxx/positions.tsv");
+    let wrappers = include_str!("../../../../docs/design/notes/267r-cxx/positions-wrappers.txt");
     let mut cases = 0;
     for (i, row) in constructions.lines().enumerate() {
         let [role, member, ty] = row.split('\t').collect::<Vec<_>>().try_into().unwrap();
@@ -526,4 +567,3 @@ fn reference_collapse_keeps_the_caller_out_of_the_rows() {
         }
     }
 }
-

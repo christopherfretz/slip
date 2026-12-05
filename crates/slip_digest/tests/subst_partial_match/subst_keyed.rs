@@ -88,7 +88,11 @@ fn in_match(name: &str, fixture: [&str; 3], std: &str, swap: bool, units: usize)
     // The verdict first, so that a reader that drops the account fails
     // here, on the wrong answer, and not only on the missing cause.
     let verdict = compare(&pre.0, &wrong.0);
-    assert_ne!(verdict.kind, VerdictKind::Verified, "{name}: the wrong image verifies: {verdict:?}");
+    assert_ne!(
+        verdict.kind,
+        VerdictKind::Verified,
+        "{name}: the wrong image verifies: {verdict:?}"
+    );
     refused_images(name, [&pre, &wrong, &control], "substitution/unaccounted", &[]);
     let moved: &[&str] = if swap { &["n2::A", "n1::B"] } else { &["n2::A"] };
     for class in moved {
@@ -250,12 +254,24 @@ fn move_plain_class_member_verifies_until_kiln_alias_keys_everywhere() {
 
 #[test]
 fn move_default_plain_verifies_until_kiln_default_keys_everywhere() {
-    plain("move_default_plain", fixture!("move_default_plain"), "c++17", false, VerdictKind::Verified);
+    plain(
+        "move_default_plain",
+        fixture!("move_default_plain"),
+        "c++17",
+        false,
+        VerdictKind::Verified,
+    );
 }
 
 #[test]
 fn swap_default_plain_verifies_until_kiln_default_keys_everywhere() {
-    plain("swap_default_plain", fixture!("swap_default_plain"), "c++17", true, VerdictKind::Verified);
+    plain(
+        "swap_default_plain",
+        fixture!("swap_default_plain"),
+        "c++17",
+        true,
+        VerdictKind::Verified,
+    );
 }
 
 #[test]
@@ -271,7 +287,13 @@ fn move_var_default_plain_verifies_until_kiln_default_keys_everywhere() {
 
 #[test]
 fn move_concept_plain_verifies_until_kiln_wp3550() {
-    plain("move_concept_plain", fixture!("move_concept_plain"), "c++20", false, VerdictKind::Verified);
+    plain(
+        "move_concept_plain",
+        fixture!("move_concept_plain"),
+        "c++20",
+        false,
+        VerdictKind::Verified,
+    );
 }
 
 #[test]
@@ -315,7 +337,9 @@ fn swap_direct() {
     for class in ["n2::A", "n1::B"] {
         assert!(
             verdict.findings.iter().any(|(kind, unit)| {
-                *kind == FindingKind::DerivedChanged && unit.starts_with(UNIT_NAME) && unit.contains(class)
+                *kind == FindingKind::DerivedChanged
+                    && unit.starts_with(UNIT_NAME)
+                    && unit.contains(class)
             }),
             "the match of {class}: {verdict:?}"
         );

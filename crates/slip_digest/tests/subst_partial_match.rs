@@ -38,10 +38,10 @@ use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::verdict::{FindingKind, VerdictKind};
 use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
-#[path = "subst_partial_match/review_cases.rs"]
-mod review_cases;
 #[path = "subst_partial_match/recheck_cases.rs"]
 mod recheck_cases;
+#[path = "subst_partial_match/review_cases.rs"]
+mod review_cases;
 #[path = "subst_partial_match/subst_keyed.rs"]
 mod subst_keyed;
 
@@ -239,7 +239,8 @@ fn traced_units(input: &Input<'_>, opts: &Options<'_>, o: &Output) -> Streams {
         let mut cut = Vec::new();
         for (i, &(label, at)) in t.sections.iter().enumerate() {
             let end = t.sections.get(i + 1).map_or(t.stream.len() as u64, |next| next.1);
-            let bytes = t.stream[usize::try_from(at).unwrap()..usize::try_from(end).unwrap()].to_vec();
+            let bytes =
+                t.stream[usize::try_from(at).unwrap()..usize::try_from(end).unwrap()].to_vec();
             cut.push((Section::of(label), bytes));
         }
         assert_eq!(
@@ -273,7 +274,11 @@ fn assert_sections(name: &str, pre: &Table, wrong: &Table, control: &Table, carr
     assert!(!pre.streams.0.is_empty(), "{name}: no traced substitution unit");
     let carried: BTreeSet<Section> = carried.iter().copied().collect();
     assert_eq!(differing(pre, wrong), carried, "{name}: sections carrying the wrong image");
-    assert_eq!(differing(pre, control), BTreeSet::new(), "{name}: sections differing on the control");
+    assert_eq!(
+        differing(pre, control),
+        BTreeSet::new(),
+        "{name}: sections differing on the control"
+    );
 }
 
 /// The digest's key counters agree with the front end's own count, kind
