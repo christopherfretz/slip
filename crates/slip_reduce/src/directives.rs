@@ -43,6 +43,7 @@ use crate::fold::{FoldContext, FoldRule};
 
 /// What one observer (blob) recorded for one directive.
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools, reason = "independent facts of one observer's record")]
 struct Seen {
     nominated: Vec<Vec<u8>>,
     reached: Vec<Digest>,
@@ -124,6 +125,7 @@ pub fn decide(
 
 /// One observer's record of a directive, as [`decide`] reads it.
 #[derive(Clone, Copy, Debug)]
+#[allow(clippy::struct_excessive_bools, reason = "independent facts of one observer's record")]
 pub struct SeenDirective<'a> {
     pub nominated: &'a [Vec<u8>],
     pub reached: &'a [Digest],
