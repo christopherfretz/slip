@@ -2655,12 +2655,12 @@ fn existing_refuses_function_local_union_implicit_ctor() {
     let fl_post_files = [("t.cpp", fl_post)];
     let (fl_pre_recs, fl_pre_facts) = with_files(&fl_pre_files, "t.cpp", |i| {
         (
-            records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[]).expect("records"),
+            records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[], &[]).expect("records"),
             facts(i, slip_digest::ReadOnly::NO_FILE),
         )
     });
     let fl_post_recs = with_files(&fl_post_files, "t.cpp", |i| {
-        records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[]).expect("records")
+        records(i, &empty, slip_digest::ReadOnly::NO_FILE, &[], &[], &[]).expect("records")
     });
     let ctor_rec = fl_pre_recs
         .iter()
