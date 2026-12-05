@@ -129,9 +129,9 @@ fr3	A	f6-nested-form-inline-stays	IN-1 or wrap	rename-owner	not-verified	archive
 fr3	A	f7-nested-form-macro-inline	refuse-cure (not_spelled)	rename-owner	not-verified	archive.tsv:129
 fr3	A	f8-macro-writes-namespace-keyword	rename-owner	rename-owner	not-verified	archive.tsv:130
 fr3	A	f9-inline-in-comment	rename-owner	rename-owner	not-verified	archive.tsv:131
-fr3	C	h1-hidden-group-plain-reopening-nothing-moves	rename-owner	rename-owner	verified	archive.tsv:132
+fr3	C	h1-hidden-group-plain-reopening-nothing-moves	rename-owner (D-skip)	rename-owner	verified	archive.tsv:132
 fr3	C	h2-hidden-group-plain-reopening-cure	refuse-cure (D-skip)	rename-owner	not-verified	archive.tsv:133
-fr3	C	h3-hidden-group-root-mover-plain-reopening-stayer	refuse-cure	refuse-cure	verified	archive.tsv:134
+fr3	C	h3-hidden-group-root-mover-plain-reopening-stayer	refuse-cure (D-skip)	refuse-cure	verified	archive.tsv:134
 fr3	C	h4-hidden-group-plain-nothing-moves	rename-owner	rename-owner	verified	archive.tsv:135
 fr3	C	k3b-parsed-group-only-define-only-stayers	rename-owner	rename-owner	verified	archive.tsv:136
 fr3	C	k4-empty-if0-only-stayers	rename-owner	rename-owner	verified	archive.tsv:137
@@ -368,9 +368,9 @@ raw-c	raw-c	f3-first-inline-opening-in-one-view	refuse-cure	fold-refused	no-imag
 raw-c	raw-c	f3b-inline-header-included-under-condition	refuse-cure	fold-refused	no-image	raw.tsv:69
 raw-c	raw-c	f6-nested-form-inline-stays	IN-1 or wrap	fold-refused	no-image	raw.tsv:70
 raw-c	raw-c	f7-nested-form-macro-inline	refuse-cure (not_spelled)	fold-refused	no-image	raw.tsv:71
-raw-c	raw-c	h1-hidden-group-plain-reopening-of-inline-nothing-moves	refuse-cure	fold-refused	no-image	raw.tsv:72
+raw-c	raw-c	h1-hidden-group-plain-reopening-of-inline-nothing-moves	rename-owner (D-skip)	fold-refused	no-image	raw.tsv:72
 raw-c	raw-c	h2-hidden-group-plain-reopening-of-inline-cure	refuse-cure (D-skip)	fold-refused	no-image	raw.tsv:73
-raw-c	raw-c	h3-hidden-group-root-mover-plain-reopening-stayer	refuse-cure	fold-refused	no-image	raw.tsv:74
+raw-c	raw-c	h3-hidden-group-root-mover-plain-reopening-stayer	refuse-cure (D-skip)	fold-refused	no-image	raw.tsv:74
 raw-c	raw-c	h4-hidden-group-plain-nothing-moves	rename-owner	rename-owner	verified	raw.tsv:75
 raw-c	raw-c	k1-movers-in-member-include-crossing-stayer	refuse-cure	refuse-cure	verified	raw.tsv:76
 raw-c	raw-c	k2-nested-hidden-groups	refuse-cure	refuse-cure	verified	raw.tsv:77
@@ -436,3 +436,35 @@ raw-e	raw-e	e8-two-roots-one-anchor	refuse-cure	fold-refused	no-image	raw.tsv:13
 raw-e	raw-e	e9-culprit-local-movers-partial	refuse-cure	fold-refused	no-image	raw.tsv:137
 raw-e	raw-e	w2a-inline-root-mixed-pinned	refuse-cure	fold-refused	no-image	raw.tsv:138
 raw-e	raw-e	w2b-attr-in-one-view-pinned	refuse-cure	fold-refused	no-image	raw.tsv:139
+raw-a	raw-a	p02-nested-inline-bound	refuse-cure	refuse-cure	unbound-stay	raw.tsv:140
+raw-b	raw-b	q2l-sep-inline-file-nested-form-bound	refuse-cure	refuse-cure	unbound-stay	raw.tsv:141
+raw-b	raw-b	q2m-ro-inline-in-nested-form-bound	refuse-cure	refuse-cure	unbound-stay	raw.tsv:142
+raw-b	raw-b	q2p-owned-begin-sep-ro-inline-bound	refuse-cure	refuse-cure	unbound-stay	raw.tsv:143
+raw-c	raw-c	dbg-f1b-r1-bound	refuse-cure	rename-owner	verified	raw.tsv:144
+raw-c	raw-c	dbg-f1b2-r1-bound	refuse-cure	rename-owner	verified	raw.tsv:145
+raw-c	raw-c	f2-units-order-openings-differently-bound	refuse-cure	rename-owner	not-verified	raw.tsv:146
+raw-c	raw-c	f3-first-inline-opening-in-one-view-bound	refuse-cure	refuse-cure	unbound-stay	raw.tsv:147
+raw-c	raw-c	f3b-inline-header-included-under-condition-bound	refuse-cure	refuse-cure	unbound-stay	raw.tsv:148
+raw-d	raw-d	dbg-q4d2-a-only-bound	refuse-cure	rename-owner	not-verified	raw.tsv:149
+raw-d	raw-d	dbg-q4d2-both-pinned-bound	refuse-cure	rename-owner	verified	raw.tsv:150
+raw-d	raw-d	dbg-q4g-a-only-bound	refuse-cure	rename-owner	verified	raw.tsv:151
+raw-d	raw-d	q3a-command-line-inline-one-view-bound	wrap	rename-owner	not-verified	raw.tsv:152
+raw-d	raw-d	q3b-inline-macro-defined-after-bound	refuse-cure	rename-owner	verified	raw.tsv:153
+raw-d	raw-d	q3c-empty-inline-in-one-tu-only-bound	refuse-cure	rename-owner	not-verified	raw.tsv:154
+raw-d	raw-d	q3d-ha1-ro-first-unqualified-call-bound	refuse-cure (not_spelled)	rename-owner	not-verified	raw.tsv:155
+raw-d	raw-d	q4d-plain-reopening-mover-in-one-observer-bound	refuse-cure	rename-owner	not-verified	raw.tsv:156
+raw-d	raw-d	q4f-mover-only-in-tu-that-skips-inline-first-bound	refuse-cure	refuse-cure	unbound-stay	raw.tsv:157
+raw-d	raw-d	q4g-pinned-m-bound	refuse-cure	rename-owner	verified	raw.tsv:158
+raw-e	raw-e	dbg-e6-m-pinned-a-bound	refuse-cure	refuse-cure	verified	raw.tsv:159
+raw-e	raw-e	dbg-e6-m-pinned-b-absent-m	refuse-cure	fold-refused	no-image	raw.tsv:160
+raw-e	raw-e	dbg-e6-m-pinned-both-bound	refuse-cure	refuse-cure	verified	raw.tsv:161
+raw-e	raw-e	dbg-e6-nothing-b-bound	refuse-cure	rename-owner	post-not-parsed	raw.tsv:162
+raw-e	raw-e	e1-four-observers-bound	refuse-cure	rename-owner	post-not-parsed	raw.tsv:163
+raw-e	raw-e	e10-mover-in-file-included-in-culprit-bound	refuse-cure	rename-owner	post-not-parsed	raw.tsv:164
+raw-e	raw-e	e11-nested-form-culprit-bound	refuse-cure	rename-owner	post-not-parsed	raw.tsv:165
+raw-e	raw-e	e2-root-moves-in-one-allstayers-in-other-bound	refuse-cure	refuse-cure	unbound-stay	raw.tsv:166
+raw-e	raw-e	e4a-culprit-in-file-included-in-root-bound	refuse-cure	rename-owner	post-not-parsed	raw.tsv:167
+raw-e	raw-e	e4b-culprit-opening-from-macro-in-other-file-bound	refuse-cure	rename-owner	post-not-parsed	raw.tsv:168
+raw-e	raw-e	e6m-only-m-pinned-bound	refuse-cure	refuse-cure	verified	raw.tsv:169
+raw-e	raw-e	e6x-only-x-pinned-bound	refuse-cure	refuse-cure	unbound-stay	raw.tsv:170
+raw-e	raw-e	e8-two-roots-one-anchor-bound	refuse-cure	refuse-cure	unbound-stay	raw.tsv:171
