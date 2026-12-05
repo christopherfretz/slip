@@ -1,0 +1,26 @@
+diff --git a/tests/common/wraps_driver.rs b/tests/common/wraps_driver.rs
+index 3bd13fa76..11b1b5ed5 100644
+--- a/tests/common/wraps_driver.rs
++++ b/tests/common/wraps_driver.rs
+@@ -80,6 +80,21 @@ pub fn clang_check(
+         .arg(root.join("wrap_check.cpp"))
+         .output()
+         .expect("clang++-19 must be installed");
++    if std::env::var_os("ZZ_STRICT").is_some() {
++        let strict = std::process::Command::new("clang++-19")
++            .current_dir(root)
++            .args(["-std=c++20", "-fsyntax-only", "-Werror=inline-namespace-reopened-noninline"])
++            .arg(format!("-I{}", root.display()))
++            .arg(format!("-I{}/dep", root.display()))
++            .args(flags.iter().map(|flag| flag.replace("@ROOT@", &root.to_string_lossy())))
++            .arg(root.join("wrap_check.cpp"))
++            .output()
++            .expect("clang");
++        if strict.status.success() != out.status.success() {
++            let e = String::from_utf8_lossy(&strict.stderr);
++            eprintln!("ZZSTRICT|{tag}|{}", e.lines().find(|l| l.contains("error:")).unwrap_or(""));
++        }
++    }
+     if out.status.success() {
+         return "ok".to_owned();
+     }
