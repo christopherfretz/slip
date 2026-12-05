@@ -1,0 +1,18 @@
+Measured 2026-12-05 on the dev host (24 CPUs, load ~10), Debian clang 19.1.7, the 913 proof inputs of 86f2ee88e
+(855 crossed + 58 handwritten, materialised by probes/dump/dump.rs). CPU = user+sys including children.
+
+cohort form, prove-clang.sh of 86f2ee88e, whole run:       4.69, 4.66, 4.65 CPU s (wall 4.6)   [earlier: 4.49, 4.17, 4.34]
+per-cell, one clang++-19 process per (fixture, mode), -j4: 60.10, 56.27, 59.36 CPU s (wall 14.6-15.6); 3652 processes, 0 refused
+per-cell, same, -j8:                                       71.48 CPU s (wall 9.67)
+driver with 913 inputs, one mode (serial, 1 cc1 each):     13.82 (A), 14.56 (PROOF+B) CPU s  -> ~56 for 4 modes
+one `clang -cc1` process with 913 inputs, one mode:        0.80 (A), 1.01 (PROOF+B) CPU s    -> ~3.6 for 4 modes; LEAKS (cc1-multi/run.py)
+libclang loaded once + fork per cell (zygote.py), -j4:     23.62 CPU s (wall 6.2); 0 refused
+
+process floor: 400 x `clang++-19 --version`                4.68 CPU s = 11.7 ms each
+               400 x `clang++-19 -fsyntax-only empty.cpp`  5.68 CPU s = 14.2 ms each
+               400 x /bin/true                             0.08 CPU s
+LD_DEBUG=statistics clang++-19 --version: 557,619 relative relocations per start (libclang-cpp + libLLVM, dynamic).
+
+cc1-multi/run.py (a2 alone vs a2 after a1 in one cc1 process): `diagnostic` DIFFERS (a1's `#pragma clang diagnostic
+ignored` silences a2's error), `fatal` DIFFERS (after a1's fatal error a2 is not diagnosed at all); macro, counter,
+once, attribute, pack, fp, error-state same.
