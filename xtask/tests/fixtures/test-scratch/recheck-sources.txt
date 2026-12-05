@@ -69,3 +69,10 @@ fn v26_trailing_marker_above() -> PathBuf {
     let _a = 1; // test-scratch: one case owner: trailing marker on the line above. CAUGHT
     common::work_root().join("v26")
 }
+
+fn v17_escaped_name() -> PathBuf {
+    PathBuf::from(env!("CARGO_TARGET_\x54MPDIR")).join("v17-fixed")
+}
+fn v18_escaped_var() -> Option<String> {
+    std::env::var("SLIP_TEST_\u{52}OOT").ok()
+}

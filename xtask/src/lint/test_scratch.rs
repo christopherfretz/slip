@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 use super::Violation;
 use super::real_path::{skip_annotated_item, skip_balanced};
-use super::rust_tokens::{Token, tokens_with_line_comments};
+use super::rust_tokens::{Token, literal_eq, tokens_with_line_comments};
 use crate::repo::Repo;
 
 const LINT: &str = "test-scratch";
@@ -34,7 +34,7 @@ fn env_macro(toks: &[Token<'_>], i: usize, name: &str) -> bool {
     matches!(value(toks, i), "env" | "option_env")
         && at(toks, i + 1, &["!"])
         && matches!(value(toks, i + 2), "(" | "[" | "{")
-        && string(value(toks, i + 3)) == Some(name)
+        && literal_eq(value(toks, i + 3), name)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -229,9 +229,7 @@ fn source(toks: &[Token<'_>], i: usize) -> Option<Source> {
             _ => {}
         }
     }
-    let literal = name.strip_prefix(['b', 'c']).unwrap_or(name);
-    (string(literal) == Some("SLIP_TEST_ROOT") && !direct_env_key(toks, i))
-        .then_some(Source::TestRoot)
+    (literal_eq(name, "SLIP_TEST_ROOT") && !direct_env_key(toks, i)).then_some(Source::TestRoot)
 }
 
 fn functions(toks: &[Token<'_>]) -> Vec<(Range<usize>, bool)> {
@@ -496,9 +494,20 @@ pub fn check(repo: &Repo) -> Vec<Violation> {
         }
         let Some(text) = repo.read(&path) else { continue };
         if !(if whole {
-            ["process", "env", "work_root", "folding_root", "SLIP_TEST_ROOT", "mod"]
-                .iter()
-                .any(|s| text.contains(s))
+            [
+                "process",
+                "env",
+                "work_root",
+                "folding_root",
+                "SLIP_TEST_ROOT",
+                "mod",
+                "\\x",
+                "\\u{",
+                "\\\n",
+                "\\\r\n",
+            ]
+            .iter()
+            .any(|s| text.contains(s))
         } else {
             text.contains("test")
         }) {

@@ -917,6 +917,8 @@ fn wp289_test_scratch_rejects_recheck_source_variants() {
         (63, SCRATCH_PROVIDER),
         (66, SCRATCH_ROOT),
         (70, SCRATCH_ROOT),
+        (74, SCRATCH_CARGO),
+        (77, SCRATCH_ENV),
     ];
     assert_eq!(lint(&f), expected.map(|(line, message)| scratch_diagnostic(path, line, message)));
 }
@@ -1015,6 +1017,43 @@ fn wp289_test_scratch_env_literal_exception_is_only_the_command_key() {
     assert_eq!(
         lint(&f),
         [4, 5, 6, 7, 8, 9, 10].map(|line| scratch_diagnostic(path, line, SCRATCH_ENV))
+    );
+}
+
+#[test]
+fn wp289_test_scratch_recognizes_cooked_source_literals() {
+    let f = Fixture::new("test-scratch-cooked-literals");
+    let path = "xtask/tests/scratch_cooked_literals.rs";
+    let fully_escaped = "xtask/tests/scratch_fully_escaped.rs";
+    f.write(
+        path,
+        r#"fn forms() {
+    let _ = env!("CARGO_TARGET_\
+        TMPDIR");
+    let _ = "SLIP_TEST_\
+        ROOT";
+    cmd.env("SLIP_TEST_\u{52}OOT", "value");
+    cmd.env_remove("SLIP_TEST_\
+        ROOT",);
+    cmd.env("other", "SLIP_TEST_\
+        ROOT");
+    let _ = r"SLIP_TEST_\u{52}OOT";
+    let _ = "SLIP_TEST_\u{53}OOT";
+    let _ = "SLIP_TEST_ROOT\n";
+    let _ = b"SLIP_TEST_\x52OOT";
+}
+"#,
+    );
+    f.write(fully_escaped, r#"const KEY: &str = "\x53LIP_TEST_\u{005_2}OOT";"#);
+    assert_eq!(
+        lint(&f),
+        [
+            scratch_diagnostic(path, 2, SCRATCH_CARGO),
+            scratch_diagnostic(path, 4, SCRATCH_ENV),
+            scratch_diagnostic(path, 9, SCRATCH_ENV),
+            scratch_diagnostic(path, 14, SCRATCH_ENV),
+            scratch_diagnostic(fully_escaped, 1, SCRATCH_ENV),
+        ]
     );
 }
 

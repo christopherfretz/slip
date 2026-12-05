@@ -29,6 +29,80 @@ pub fn tokens_with_line_comments<'a>(
     lex(src, true, Some(comments))
 }
 
+/// Compare a Rust string token with a named ASCII source without allocating its value.
+pub fn literal_eq(token: &str, expected: &str) -> bool {
+    if token.len() < expected.len() + 2 {
+        return false;
+    }
+    let Some((prefix, rest)) = token.split_once('"') else { return false };
+    let Some((body, suffix)) = rest.rsplit_once('"') else { return false };
+    let prefix = prefix.strip_prefix(['b', 'c']).unwrap_or(prefix);
+    if let Some(hashes) = prefix.strip_prefix('r') {
+        return hashes == suffix && hashes.bytes().all(|b| b == b'#') && body == expected;
+    }
+    prefix.is_empty() && suffix.is_empty() && (body == expected || cooked_eq(body, expected))
+}
+
+fn cooked_eq(body: &str, expected: &str) -> bool {
+    if !body.as_bytes().contains(&b'\\') {
+        return false;
+    }
+    let mut input = body.bytes().peekable();
+    let mut expected = expected.bytes();
+    while let Some(ch) = input.next() {
+        if ch == b'\\' && matches!(input.peek().copied(), Some(b'\n' | b'\r')) {
+            if input.next() == Some(b'\r') && input.next() != Some(b'\n') {
+                return false;
+            }
+            while input.next_if(u8::is_ascii_whitespace).is_some() {}
+            continue;
+        }
+        let decoded = if ch == b'\\' { escape_byte(&mut input) } else { Some(ch) };
+        if decoded.is_none() || decoded != expected.next() {
+            return false;
+        }
+    }
+    expected.next().is_none()
+}
+
+fn escape_byte(input: &mut impl Iterator<Item = u8>) -> Option<u8> {
+    let escape = input.next()?;
+    match escape {
+        b'\\' | b'"' | b'\'' => Some(escape),
+        b'n' => Some(b'\n'),
+        b'r' => Some(b'\r'),
+        b't' => Some(b'\t'),
+        b'0' => Some(0),
+        b'x' => Some(16 * hex(input.next()?)? + hex(input.next()?)?),
+        b'u' if input.next() == Some(b'{') => {
+            let mut value = hex(input.next()?)?;
+            let mut digits = 1;
+            for ch in input.by_ref() {
+                match ch {
+                    b'}' => return Some(value),
+                    b'_' => {}
+                    _ if digits < 6 => {
+                        value = value.checked_mul(16)?.checked_add(hex(ch)?)?;
+                        digits += 1;
+                    }
+                    _ => return None,
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn hex(ch: u8) -> Option<u8> {
+    match ch {
+        b'0'..=b'9' => Some(ch - b'0'),
+        b'a'..=b'f' => Some(ch - b'a' + 10),
+        b'A'..=b'F' => Some(ch - b'A' + 10),
+        _ => None,
+    }
+}
+
 fn lex<'a>(
     src: &'a str,
     retain_strings: bool,
