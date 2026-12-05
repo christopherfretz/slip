@@ -34,7 +34,7 @@ use slip_exec::store::{Access, Object, Store};
 use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
 use slip_model::overlay::Overlay;
-use slip_model::{Digest, Language, Plan, RunRecord};
+use slip_model::{Digest, Language, Phase, Plan, RunRecord};
 
 use crate::corpus::{self, Corpus, Layout, rename, rows};
 use crate::slip_run;
@@ -859,7 +859,7 @@ fn execute_run(
             let stderr = String::from_utf8_lossy(&p_out.stderr);
             return Err(format!("`slip parse` failed ({}): {}", p_out.status, stderr.trim()).into());
         }
-        verify_rss = subprocess_peaks(&p_out, "parse")?;
+        verify_rss = subprocess_peaks(&p_out, "parse", Phase::Map)?;
         let parse_stdout = String::from_utf8_lossy(&p_out.stdout);
         let verify_plan = slip_run::line(&parse_stdout, "plan")
             .map_or_else(|| summary.plan_id.clone(), str::to_owned);
@@ -909,7 +909,7 @@ fn execute_run(
                 format!("`slip verify` failed ({}): {}", v_out.status, stderr.trim()).into()
             );
         }
-        verify_rss = verify_rss.across(subprocess_peaks(&v_out, "verify")?);
+        verify_rss = verify_rss.across(subprocess_peaks(&v_out, "verify", Phase::Verify)?);
 
         let report_bytes = fs::read(&verify_report_path)
             .map_err(|error| format!("cannot read slip verify report: {error}"))?;
@@ -1919,17 +1919,26 @@ pub fn run_verify_child(cmd: Command, phase: &str, timeout: Duration) -> Result<
     }
 }
 
-fn subprocess_peaks(child: &Finished, phase: &str) -> Result<RssPeaks, String> {
-    let run_path =
-        child.stdout.split(|&byte| byte == b'\n').find_map(|line| line.strip_prefix(b"run "));
-    let Some(run_path) = run_path else {
+fn subprocess_peaks(child: &Finished, phase: &str, expected: Phase) -> Result<RssPeaks, String> {
+    let mut run_paths =
+        child.stdout.split(|&byte| byte == b'\n').filter_map(|line| line.strip_prefix(b"run "));
+    let Some(run_path) = run_paths.next() else {
         return Err(format!("`slip {phase}` omitted its run record"));
     };
+    if run_paths.next().is_some() {
+        return Err(format!("`slip {phase}` reported multiple run records"));
+    }
     let path = Path::new(OsStr::from_bytes(run_path));
     let bytes = fs::read(path)
         .map_err(|error| format!("cannot read `slip {phase}` run record: {error}"))?;
     let run = RunRecord::from_bytes(&bytes)
         .map_err(|error| format!("invalid `slip {phase}` run record: {error}"))?;
+    if run.run.phase != expected {
+        return Err(format!(
+            "`slip {phase}` run record has phase {:?}, expected {expected:?}",
+            run.run.phase
+        ));
+    }
     let worker_max = run.jobs.iter().map(|job| job.peak_rss).max().unwrap_or(0);
     Ok(RssPeaks::new(child.peak_rss.max(worker_max), run.run.peak_rss_sum))
 }

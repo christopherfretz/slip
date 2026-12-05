@@ -497,6 +497,14 @@ shift
 if [ -f "$STAGE/record-slip-cwds" ]; then
   printf '%s\t%s\n' "$cmd" "$(pwd -P)" >> "$STAGE/slip-cwds"
 fi
+emit_run_records() {{
+  if [ -f "$STAGE/$cmd-run-record" ]; then
+    printf 'run %s\n' "$STAGE/$cmd-run-record"
+  fi
+  if [ -f "$STAGE/$cmd-extra-run-line" ]; then
+    cat "$STAGE/$cmd-extra-run-line"
+  fi
+}}
 case "$cmd" in
   toolchain)
     cat "$STAGE/toolchain.json"
@@ -557,9 +565,7 @@ case "$cmd" in
     mkdir -p "$store"
     cp -R "$STAGE/store/." "$store/"
     echo "plan {plan_id}"
-    if [ -f "$STAGE/parse-run-record" ]; then
-      echo "run $STAGE/parse-run-record"
-    fi
+    emit_run_records
     exit 0
     ;;
   verify)
@@ -580,9 +586,7 @@ case "$cmd" in
     if [ -f "$STAGE/verify-report.json" ]; then
       cp "$STAGE/verify-report.json" "$report"
     fi
-    if [ -f "$STAGE/verify-run-record" ]; then
-      echo "run $STAGE/verify-run-record"
-    fi
+    emit_run_records
     if [ -f "$STAGE/verify-signal" ]; then
       kill -TERM "$$"
     fi
@@ -1889,6 +1893,55 @@ fn judged_children_must_report_their_run_records() {
         assert_eq!(outcome, Err(Failure::Error(format!("`slip {phase}` omitted its run record"))));
         assert_error_point(&fx);
     }
+}
+
+#[test]
+fn judged_children_reject_duplicate_run_lines() {
+    for phase in ["parse", "verify"] {
+        let fx = MigrateFixture::new(false);
+        let first = fx.stage.join(format!("{phase}-run-record"));
+        let second = fx.stage.join(format!("{phase}-second-record"));
+        let mut record = RunRecord::from_bytes(&fs::read(&first).unwrap()).unwrap();
+        record.run.peak_rss_sum += 1;
+        fs::write(&second, record.to_bytes()).unwrap();
+        for path in [first, second] {
+            let line = format!("run {}\n", path.display());
+            fs::write(fx.stage.join(format!("{phase}-extra-run-line")), line).unwrap();
+            assert_eq!(
+                run_fixture(&fx, &fx.env()),
+                Err(Failure::Error(format!("`slip {phase}` reported multiple run records")))
+            );
+            assert_error_point(&fx);
+        }
+    }
+}
+
+#[test]
+fn judged_children_reject_records_from_the_opposite_phase() {
+    for (name, expected, wrong) in
+        [("parse", Phase::Map, Phase::Verify), ("verify", Phase::Verify, Phase::Map)]
+    {
+        let fx = MigrateFixture::new(false);
+        let path = fx.stage.join(format!("{name}-run-record"));
+        let mut record = RunRecord::from_bytes(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(record.run.phase, expected);
+        record.run.phase = wrong;
+        fs::write(path, record.to_bytes()).unwrap();
+        assert_eq!(
+            run_fixture(&fx, &fx.env()),
+            Err(Failure::Error(format!(
+                "`slip {name}` run record has phase {wrong:?}, expected {expected:?}"
+            )))
+        );
+        assert_error_point(&fx);
+    }
+}
+
+#[test]
+fn judged_children_accept_one_record_of_the_expected_phase() {
+    let fx = MigrateFixture::new(false);
+    assert!(run_fixture(&fx, &fx.env()).unwrap());
+    assert_eq!(get_u64(get_field(&fixture_result(&fx), "totals").unwrap(), "verified"), Some(1));
 }
 
 fn assert_verify_agreement_rejection(reason: &str) {

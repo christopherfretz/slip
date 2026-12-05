@@ -1512,10 +1512,12 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     sets the deadline for each of `slip parse` and `slip verify`, with a
     default of 900 seconds (15 minutes). For `slip verify`, exit outside 0, 1
     or 4, signal, timeout, or failure to read the report fails the run.
-    Each judged `slip parse` and `slip verify` must also print a
-    `run <path>` line identifying a readable, valid worker run record.
-    A missing line or unreadable or invalid record fails the run.
-    A readable report whose contents fail to establish a consistent verdict gives
+    Each judged `slip parse` and `slip verify` must also print exactly
+    one `run <path>` line identifying a readable, valid worker run
+    record. Parse requires the map phase and verify requires the
+    verify phase. A missing or repeated line, an unreadable or invalid
+    record, or a record of the wrong phase fails the run.
+    A readable report that does not establish a consistent verdict gives
     `indeterminate:verify_report`.
 - **Mutually exclusive outcomes.** Every selected TU receives **exactly one**
   of seven outcomes (their sum equals the selected TU count):
