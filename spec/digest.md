@@ -1291,17 +1291,31 @@ option A, a digest per view, was rejected; fixtures
 `tests/rules/views/inline-reopened-plain`, `deprecated-owned-opening`,
 `deprecated-dependency-opening`,
 `existing/shared-detail-deprecated-opening`,
-`existing/shared-detail-inline-opening`). So a `visibility` on a
+`existing/shared-detail-inline-opening`). So a `visibility` or `type_visibility` on a
 dependency's opening, on the moved opening, or on both, kept as it was
 for each declaration, leaves the views' units equal
 (`views/visibility-readonly-opening`, `visibility-both-openings`,
-`visibility-owned-opening`), and a declaration whose opening's
+`visibility-owned-opening`, `type-visibility-readonly-opening`,
+`type-visibility-owned-kept`), and a declaration whose opening's
 visibility changes is changed itself (`views/visibility-swapped-openings`).
-Stated limits (all fail closed): a `deprecated` on one side of a split
-only is a difference; an attribute of the third class on a dependency's
-opening rejects a split unless the moved part's openings carry the same
-groups; a tag written on a reopening (which clang ignores) still has to
-match by position. So a move into a namespace that a
+Stated limits (all fail closed unless noted): a `deprecated` on one side
+of a split only is a difference; namespace deprecation is read as a set
+over openings, while clang warns from the latest opening before each use
+(clang++-19 on `review-probes/261` `cxx/e2.cpp`: `namespace
+[[deprecated("a")]] n { int a(); } namespace n { int b(); } int u1() {
+return n::b(); }` emits 0 warnings, while `namespace k { int a(); }
+namespace [[deprecated("k")]] k { int b(); } int u2() { return k::a(); }`
+emits 1 warning; reordering `[[deprecated]]` between two openings of one
+namespace therefore verifies plainly, which is diagnostics only — under
+`-Werror=deprecated-declarations`, and for `unavailable` reordered the
+same way, Kiln diagnoses the post-image as an error and verify fails
+closed as `not_parsed`, pinned in `slip_cli/tests/verify.rs`
+`wp268_p4_deprecated_reordered_*` and
+`wp268_p5_unavailable_reordered_not_parsed`, WP-268); an attribute of the
+third class on a dependency's opening rejects a split unless the moved
+part's openings carry the same groups; a tag written on a reopening
+(which clang ignores) still has to match by position. So a move into a
+namespace that a
 dependency also opens or that already holds existing owned code compares
 the mapped view's unit with the pre-image's namespace (`verify.md` §2.1).
 A view unit is **named** by the name its key denotes and the namespace it

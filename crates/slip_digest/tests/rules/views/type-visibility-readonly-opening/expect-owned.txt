@@ -1,0 +1,1 @@
+# Every file owned: no two views, and the post-image digests equal the pre-image's.
