@@ -34,6 +34,7 @@ pub struct Facts {
 #[derive(Debug)]
 pub struct Pair {
     pub verdict: VerdictKind,
+    pub substitution_finding: bool,
     pub pre_causes: Vec<(String, Cause)>,
     pub post_causes: Vec<(String, Cause)>,
     pub facts: Facts,
@@ -204,5 +205,21 @@ pub fn compare(pre: &Output, post: &Output, facts: Facts) -> Pair {
     let cmp = compare_groups(&pg, &qg, &Exemptions::default()).expect("comparable digests");
     let zero = Digest([0; 32]);
     let v = verdict(cmp, zero, zero, 64);
-    Pair { verdict: v.kind, pre_causes: causes(pre), post_causes: causes(post), facts }
+    let substitution_finding = v.findings.iter().any(|finding| {
+        use slip_model::verdict::FindingKind::{DerivedChanged, DerivedIndeterminate};
+        matches!(finding.kind, DerivedChanged | DerivedIndeterminate)
+            && finding.key.is_some_and(|key| {
+                pre.names
+                    .iter()
+                    .chain(&post.names)
+                    .any(|(id, name)| *id == key && name.starts_with("bindings in the match of"))
+            })
+    });
+    Pair {
+        verdict: v.kind,
+        substitution_finding,
+        pre_causes: causes(pre),
+        post_causes: causes(post),
+        facts,
+    }
 }

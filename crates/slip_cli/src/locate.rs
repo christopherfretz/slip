@@ -511,6 +511,7 @@ mod tests {
             stream: stream.to_vec(),
             marks,
             refs,
+            sections: Vec::new(),
         });
         s.traces.sort_by_key(|t| (t.key, t.digest));
         s

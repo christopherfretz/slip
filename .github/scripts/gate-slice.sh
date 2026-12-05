@@ -16,7 +16,10 @@
 #                     and /usr/bin/time's largest process, and the CPU
 #                     seconds (user + system) of the gate and what it waited
 #                     for, plus a diagnostic host fingerprint;
-#   slip-ci-times.json  the test runner's per-binary seconds, when written.
+#   slip-ci-times.json  the test runner's per-binary seconds, when written;
+#   accounting/       the `test` and `kiln` steps' accounting files
+#                     (`--accounting`, which this script adds); `check`
+#                     reads them (.github/scripts/check-accounting.py).
 # The exit status is the gate's. A `ci: note: not in the gate environment`
 # line (a SLIP_* or KILN_* variable the workflow leaked) fails the job.
 # `check` reads every job's record.json (.github/scripts/check-records.py):
@@ -34,7 +37,7 @@ if [ -x /usr/bin/time ]; then
   timer=(/usr/bin/time -v -o "$out/time.txt")
 fi
 set +e
-"${timer[@]}" cargo xtask ci "$@" 2>&1 | tee "$out/gate.log"
+"${timer[@]}" cargo xtask ci --accounting "$out/accounting" "$@" 2>&1 | tee "$out/gate.log"
 status="${PIPESTATUS[0]}"
 set -e
 end="$(date +%s.%N)"

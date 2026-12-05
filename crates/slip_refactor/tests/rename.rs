@@ -691,6 +691,15 @@ fn reason_name(r: Reason) -> &'static str {
         Reason::ToAmbiguous => "to_ambiguous",
         Reason::InlineUnknown => "inline_unknown",
         Reason::StayNotHonoured => "stay_not_honoured",
+        Reason::RouteUnseen => "route_unseen",
+        Reason::FoundSplit => "found_split",
+        Reason::ViewSplit => "view_split",
+        Reason::TagDeclares => "tag_declares",
+        Reason::SpellRejected => "spell_rejected",
+        Reason::InlineView => "inline_view",
+        Reason::UnnamedView => "unnamed_view",
+        Reason::ShadowDeclined => "shadow_declined",
+        Reason::CommentInName => "comment_in_name",
     }
 }
 

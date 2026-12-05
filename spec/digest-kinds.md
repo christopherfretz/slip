@@ -482,7 +482,7 @@ no other row takes it. Which key kind each `DeclKind` has is in §5.2.
 | 31 | `template_param_object` | a class-type constant used as a template argument; keyed by content |
 | 32 | `using_shadow` | one name a using-declaration brings into a scope |
 | 33 | `unresolved_if_exists` | the placeholder of a `using_if_exists` declaration whose name does not exist |
-| 34 | reserved | the substitution unit of `spec/landed/digest/WP-153.md` §3.1 (not written yet) |
+| 34 | `substitution` | a substitution unit (digest §2.5, WP-267): what a committed key of Kiln's substitution table bound, read from its root; its parent is the unit of the key's template (a `PartialMatch` key: the partial specialisation), or the root for a sentinel |
 | 35 | `operands` | the operand unit (digest §2.4, §11.11): the operands written in a unit's holders of a written type; its parent is that unit |
 
 ### 3.2 Name
@@ -504,7 +504,7 @@ no other row takes it. Which key kind each `DeclKind` has is in §5.2.
 | 13 | `property` | `uv`: a resolved property (§11.1) |
 | 14 | `order` | |
 | 15 | `parameter` | `uv`: the parameter's index (a default argument unit) |
-| 16 | reserved | `substitution(kind)` of `spec/landed/digest/WP-153.md` §3.1 (not written yet) |
+| 16 | `substitution` | `uv`: the key's kind `k` (1 `PartialMatch`; 7 a sentinel, digest §2.5) |
 | 17 | `operands` | nothing (an operand unit, §11.11) |
 
 A class's constructors and destructor are named `constructor` and
@@ -524,6 +524,7 @@ parent key and nothing else.
 | `partial_specialisation` | the template head, then the argument pattern (`enum ArgView*`) |
 | `using_declaration` | the key of the scope its qualifier names; for a dependent one, the qualifier by structure (`enum Nns`) |
 | `using_shadow` | the key of the entity the name stands for |
+| `substitution` | the key's canonical arguments (`enum ArgView*`), as a `specialisation`'s; for a sentinel, the cause's word (`bytes`) then the path of the file, the module, or the kind it stands for (digest §2.5) |
 | every content-keyed kind, `template_param_object` | the unit's own stream |
 | every other kind | absent |
 

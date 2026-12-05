@@ -1252,6 +1252,16 @@ fn edits_reason_values() {
         (Reason::InlineUnknown, 29, "inline_unknown"),
         // WP-252: 30 is reserved (`content_key_split`), so `stay_not_honoured` is 31.
         (Reason::StayNotHonoured, 31, "stay_not_honoured"),
+        // WP-249 (32 to 39 are WP-194's).
+        (Reason::RouteUnseen, 40, "route_unseen"),
+        (Reason::FoundSplit, 41, "found_split"),
+        (Reason::ViewSplit, 42, "view_split"),
+        (Reason::TagDeclares, 43, "tag_declares"),
+        (Reason::SpellRejected, 44, "spell_rejected"),
+        (Reason::InlineView, 45, "inline_view"),
+        (Reason::UnnamedView, 46, "unnamed_view"),
+        (Reason::ShadowDeclined, 47, "shadow_declined"),
+        (Reason::CommentInName, 48, "comment_in_name"),
     ];
     for (reason, n, name) in all {
         assert_eq!(reason as u64, n, "{name}");

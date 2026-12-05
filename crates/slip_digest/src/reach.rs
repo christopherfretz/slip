@@ -2908,8 +2908,15 @@ template<class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
                 assert_eq!(tu_wide_ctr, 1, "side {label}: must record TU-wide net trigger");
                 // Every unit in the TU (including P<T*> and k) must fail closed.
                 for (key, name) in &on.names {
+                    // WP-267: the parse has no substitution keys; their
+                    // sentinel is indeterminate for its own cause.
+                    let own = if name == "<substitution off>" {
+                        crate::subst::OFF
+                    } else {
+                        REACH_NO_EXTENTS
+                    };
                     assert!(
-                        on.causes.iter().any(|(k, c)| k == key && *c == REACH_NO_EXTENTS),
+                        on.causes.iter().any(|(k, c)| k == key && *c == own),
                         "side {label}: TU-wide fail-closed must mark unit {name:?}: {:?}",
                         on.causes
                     );

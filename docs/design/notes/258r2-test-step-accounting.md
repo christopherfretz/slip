@@ -92,7 +92,7 @@ There is no A1 dry run. A `cfg` runner in a config file makes cargo refuse B at 
 | `void` set, or the keys of `records` are not exactly `E` | The attempt is void. Under `--shard K/N` with `N > 1`: FAILED (`cannot slice: <reason>`). Otherwise print the note and run plain; the plain run's status is the verdict. |
 | otherwise (`R = E`) | Replay. |
 
-The void reason names what was seen: `relative runner path`, or `cargo ran <n − r> of <n> test binaries itself`.
+The void reason names what was seen: `relative runner path`, or `cargo ran <n − r> of <n> test binaries itself`. *(Fix round 5, re-check e N1: the gate cannot tell a binary cargo ran itself from one whose wrapper never reached it, so the second reason reads `no record of <n − r> of <n> test binaries: cargo ran them itself or their wrapper did not reach the gate`.)*
 
 **Plain.** `cargo test --no-fail-fast SEL -- --show-output` in `ENV`, stdin `/dev/null`. The verdict is `status.success()` and the add-only checks (`--require-no-skips`). Nothing of a void attempt is used: not `B_ok`, not a record, not a skip line.
 
@@ -279,10 +279,11 @@ If a limit cannot be met, the handback names the tests that dominate with their 
 ## 11. Not decided here
 
 1. **The serial cost of plain mode is bounded, not measured** (as in 258r). With a config-file triple runner cargo runs every binary itself in B, `R = ∅`, and the step then runs plain: that configuration pays two serial runs. No host of this project uses one (`env.sh` sets the variable; GitHub sets no runner). Taking `B_ok` when `R = ∅` exactly would also be sound now that a record cannot be lost, and would save the second run. I did not take it: it is the one branch re-check d broke, and one rule with no exception is easier to keep true. If that configuration ever matters, this is the place to revisit.
-2. **Linux abstract sockets** would leave nothing on disk at all. I chose a path socket for one portable code path. If the session directory ever proves to be a nuisance, that is the change.
+2. **Linux abstract sockets** would leave nothing on disk at all. I chose a path socket for one portable code path. If the session directory ever proves to be a nuisance, that is the change. *(Taken in WP-258 fix round 5: re-check e MF1 found the path's length, which depends on the scratch path and the pid's width, sending the step to plain mode on some hosts. The socket is now the abstract `slip-ci-s-<16 hex>`; a host without abstract addresses runs plain.)*
 3. **The sweeper's PID-namespace weakness** (§5) is a follow-up package.
 4. **Whether `check` should require the accounting proof for `test`** when `test` is a single job (`1/1`): the script handles it and I ask for it, but it adds nothing over the job's own verdict until `test` is sliced.
 5. **`NOT_IN_GATE` in plain mode** still runs the target (258r §10 item 4).
+6. **The threat model** (re-check f N1, Q2): the session defends against lost or destroyed evidence, not against workspace code or same-uid processes that target the gate (`spec/harness.md` R11). No `SO_PEERCRED` or parent-pid check.
 
 ## Fix round 4 contract
 

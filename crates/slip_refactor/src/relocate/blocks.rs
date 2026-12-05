@@ -973,8 +973,9 @@ pub fn plan_blocks<L: BasisPartLoader>(
 /// `basis_root`, returning its `edits`, optional section-46 `pins`, section-41
 /// `consulted`, and `m4.*` counters.
 ///
-/// Later wave-2/3 packages (WP-194 wraps, WP-195 requalify, …) plug their claim
-/// writers into this function alongside [`plan_blocks`].
+/// The claim writers: [`plan_blocks`], then the requalifier
+/// ([`super::requalify::write_claims`] behind `Judge::Deferred`, WP-249). Wraps
+/// (WP-194) plug in here too.
 ///
 /// # Errors
 ///
@@ -1023,7 +1024,36 @@ pub(super) fn build_unit_plan<L: BasisPartLoader>(
 ) -> Result<MigrateClaimBuilder, String> {
     let mut builder = MigrateClaimBuilder::new();
     plan_blocks(unit, rule, ownership, keys, basis, files, subject_path, &mut builder)?;
+    write_requalify_claims(unit, rule, ownership, keys, basis, files, subject_path, &mut builder)?;
     Ok(builder)
+}
+
+/// The requalifier's claims (WP-249, 195-K K2) on `builder`, which holds the block
+/// plan's claims: its world is read from them, so it runs after [`plan_blocks`]
+/// (and after the harness's survey of the block plan, which reads that plan
+/// alone). J0: clang and verify judge the image.
+#[allow(clippy::too_many_arguments, reason = "the claim writers' inputs, each its own")]
+pub(super) fn write_requalify_claims<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    keys: &mut Keys<'_>,
+    basis: &mut BasisLookup<'_, L>,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    builder: &mut MigrateClaimBuilder,
+) -> Result<(), String> {
+    super::requalify::write_claims(
+        unit,
+        rule,
+        ownership,
+        keys,
+        basis,
+        files,
+        subject_path,
+        builder,
+        super::requalify::Judge::Deferred,
+    )
 }
 
 pub(super) fn finish_unit_plan<L: BasisPartLoader>(
@@ -1239,7 +1269,10 @@ fn owned_macro_body_token(
 
 /// Range of the outermost macro invocation's name token for `loc`, when `loc` is
 /// a macro location expanding in a clean real file.
-fn invocation_range(unit: &Unit<'_>, loc: Loc) -> Option<(FileId, u64, u64)> {
+pub(in crate::relocate) fn invocation_range(
+    unit: &Unit<'_>,
+    loc: Loc,
+) -> Option<(FileId, u64, u64)> {
     if !loc.is_macro() {
         return None;
     }
@@ -1254,7 +1287,11 @@ fn invocation_range(unit: &Unit<'_>, loc: Loc) -> Option<(FileId, u64, u64)> {
 
 /// Builds a `MacroSite` for `loc`'s outermost invocation iff that invocation
 /// resides in `claim_file`.
-fn invocation_macro_site(unit: &Unit<'_>, loc: Loc, claim_file: FileId) -> Option<MacroSite> {
+pub(in crate::relocate) fn invocation_macro_site(
+    unit: &Unit<'_>,
+    loc: Loc,
+    claim_file: FileId,
+) -> Option<MacroSite> {
     let (f, lo, hi) = invocation_range(unit, loc)?;
     if f != claim_file {
         return None;

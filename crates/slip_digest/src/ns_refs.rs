@@ -1177,6 +1177,7 @@ pub(crate) fn notes(w: &mut Walk<'_>, written: &[crate::units::Written]) -> Vec<
             || u.resolved().is_some()
             || u.default_argument().is_some()
             || u.operands.is_some()
+            || u.substitution().is_some()
         {
             continue;
         }

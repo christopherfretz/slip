@@ -1033,10 +1033,23 @@ pub fn assert_verifies(
     pins: &[Pin],
     context: &dyn Fn() -> String,
 ) {
+    assert_outcome(tag, work, verify_image(work, img), pins, context);
+}
+
+/// [`assert_verifies`] of an outcome already had (`work` is where its run
+/// wrote): a harness that verified the same image under the same lines
+/// reuses its outcome (WP-249 FR2, CI cost) and is judged alike.
+pub fn assert_outcome(
+    tag: &str,
+    work: &Path,
+    outcome: Outcome,
+    pins: &[Pin],
+    context: &dyn Fn() -> String,
+) {
     let pin = pins.iter().find(|p| p.tag == tag);
     let list = std::env::var_os("SLIP_P1_LIST").is_some_and(|v| v == "1");
     let declared = || std::fs::read_to_string(work.join("declared.txt")).unwrap_or_default();
-    match (verify_image(work, img), pin) {
+    match (outcome, pin) {
         (Outcome::Verified, None) => {}
         (Outcome::Verified, Some(p)) if list => eprintln!("P1 accepted {tag}: {}", p.why),
         (Outcome::Verified, Some(p)) => panic!(
