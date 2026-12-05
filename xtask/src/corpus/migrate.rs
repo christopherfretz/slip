@@ -31,6 +31,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use slip_exec::jobserver::Pool;
 use slip_exec::process::{ProcSampler, Sample, Sampler as _};
 use slip_exec::store::{Access, Object, Store};
+use slip_model::declared::Declared;
 use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
 use slip_model::overlay::Overlay;
@@ -843,15 +844,16 @@ fn execute_run(
         excluded_entries = excluded_entry_counts(&parsed_plan);
         let parse_selected =
             selected_observers(&parsed_plan, &opts.only).map(|obs| obs.id).collect();
-        verify_rss = subprocess_peaks(
+        verify_rss = judged_run(
             &p_out,
             "parse",
             Phase::Map,
             verify_plan,
             0,
             &verify_store_dir,
-            Some(parse_selected),
-        )?;
+            &parse_selected,
+        )?
+        .rss;
 
         // Copy overlay + post-image blobs from migrate-store into verify-store.
         copy_overlay_between_stores(&migrate_store_dir, &verify_store_dir, ov_id)?;
@@ -865,7 +867,13 @@ fn execute_run(
         }
         fs::write(&verify_selection, selection)
             .map_err(|e| format!("cannot write verify selection: {e}"))?;
+        let verify_selected =
+            edited_units.iter().map(|unit| obs_by_id[&unit.observer].id).collect();
         let verify_round = 1_u64;
+        let decl_bytes =
+            fs::read(&decl_path).map_err(|error| format!("cannot read migration DECL: {error}"))?;
+        let (_, decl_id) = Declared::from_bytes_with_id(&decl_bytes)
+            .map_err(|error| format!("invalid migration DECL: {error}"))?;
         let mut v_args: Vec<OsString> = vec![
             "verify".into(),
             "--plan".into(),
@@ -899,21 +907,28 @@ fn execute_run(
                 format!("`slip verify` failed ({}): {}", v_out.status, stderr.trim()).into()
             );
         }
-        verify_rss = verify_rss.across(subprocess_peaks(
+        let checked_verify = judged_run(
             &v_out,
             "verify",
             Phase::Verify,
             verify_plan,
             verify_round,
             &verify_store_dir,
-            None,
-        )?);
+            &verify_selected,
+        )?;
+        verify_rss = verify_rss.across(checked_verify.rss);
 
         let report_bytes = fs::read(&verify_report_path)
             .map_err(|error| format!("cannot read slip verify report: {error}"))?;
         if let Ok(report) = json::parse(&report_bytes) {
             let verdicts =
                 parse_verify_verdicts(&report, &edited_units, verify_plan, verify_round, ov_id)?;
+            check_verify_report_binding(
+                &report,
+                &checked_verify.reported_path,
+                decl_id,
+                parsed_plan.observers.len() as u64,
+            )?;
             if verify_status(&report) == v_out.status.code() {
                 verify_verdicts = verdicts.unwrap_or_default();
             }
@@ -1438,19 +1453,59 @@ pub fn parse_verify_verdicts(
     expected_round: u64,
     expected_overlay: Digest,
 ) -> Result<Option<BTreeMap<String, VerifyVerdict>>, String> {
+    if !matches!(report, Value::Object(_)) {
+        return Err("slip verify report is not an object".to_owned());
+    }
     for (field, expected) in [
         ("plan", Value::Str(expected_plan.to_string())),
         ("round", Value::Int(i128::from(expected_round))),
         ("overlay", Value::Str(expected_overlay.to_string())),
     ] {
-        if get_field(report, field) != Some(&expected) {
-            return Err(format!(
-                "slip verify report has mismatched {field}: expected {expected:?}, got {:?}",
-                get_field(report, field)
-            ));
-        }
+        check_report_field(field, get_field(report, field), &expected)?;
     }
     Ok(parse_report_outcomes(report, edited_units))
+}
+
+fn check_report_field(field: &str, actual: Option<&Value>, expected: &Value) -> Result<(), String> {
+    if actual == Some(expected) {
+        Ok(())
+    } else {
+        Err(format!(
+            "slip verify report has mismatched {field}: expected {expected:?}, got {actual:?}"
+        ))
+    }
+}
+
+fn check_verify_report_binding(
+    report: &Value,
+    reported_path: &Path,
+    declared: Digest,
+    plan_observers: u64,
+) -> Result<(), String> {
+    check_report_field(
+        "report",
+        get_field(report, "report"),
+        &Value::Str("slip.verify.v1".into()),
+    )?;
+    check_report_field(
+        "declared",
+        get_field(report, "declared"),
+        &Value::Str(declared.to_string()),
+    )?;
+    check_report_field(
+        "observers.plan",
+        get_field(report, "observers").and_then(|counts| get_field(counts, "plan")),
+        &Value::Int(i128::from(plan_observers)),
+    )?;
+    if !get_field(report, "run").is_some_and(|value| {
+        crate::invariants::bytes(value, "run")
+            .is_ok_and(|bytes| bytes == reported_path.as_os_str().as_encoded_bytes())
+    }) {
+        return Err(
+            "slip verify report has mismatched run: expected the child's run path".to_owned()
+        );
+    }
+    Ok(())
 }
 
 fn parse_report_outcomes(
@@ -1991,15 +2046,20 @@ fn parse_judge_plan(stdout: &[u8]) -> Result<Digest, String> {
         .ok_or_else(|| "`slip parse` reported an invalid plan identifier".to_owned())
 }
 
-fn subprocess_peaks(
+struct JudgedRun {
+    rss: RssPeaks,
+    reported_path: PathBuf,
+}
+
+fn judged_run(
     child: &Finished,
     phase: &str,
     expected_phase: Phase,
     expected_plan: Digest,
     expected_round: u64,
     verify_store: &Path,
-    parse_observers: Option<BTreeSet<Digest>>,
-) -> Result<RssPeaks, String> {
+    selected: &BTreeSet<Digest>,
+) -> Result<JudgedRun, String> {
     let mut run_paths =
         child.stdout.split(|&byte| byte == b'\n').filter_map(|line| line.strip_prefix(b"run "));
     let Some(run_path) = run_paths.next() else {
@@ -2010,6 +2070,7 @@ fn subprocess_peaks(
     }
     let path = slip_run::decode_path(run_path)
         .map_err(|error| format!("invalid `slip {phase}` run record path: {error}"))?;
+    let reported_path = path.clone();
     let path = fs::canonicalize(path)
         .map_err(|error| format!("cannot read `slip {phase}` run record: {error}"))?;
     let store = fs::canonicalize(verify_store)
@@ -2048,15 +2109,17 @@ fn subprocess_peaks(
     if u128::from(run.run.started_unix_ns) < spawned_at {
         return Err(format!("`slip {phase}` run record started before its child was spawned"));
     }
-    if let Some(selected) = parse_observers {
-        let attempted: BTreeSet<_> = run.jobs.iter().map(|job| job.observer).collect();
-        if attempted != selected {
-            return Err("`slip parse` run record jobs do not cover the plan's selected observers"
-                .to_owned());
-        }
+    let attempted: BTreeSet<_> = run.jobs.iter().map(|job| job.observer).collect();
+    if &attempted != selected {
+        let selection = match expected_phase {
+            Phase::Map => "the plan's selected observers",
+            Phase::Verify => "the edited observers",
+        };
+        return Err(format!("`slip {phase}` run record jobs do not cover {selection}"));
     }
     let worker_max = run.jobs.iter().map(|job| job.peak_rss).max().unwrap_or(0);
-    Ok(RssPeaks::new(child.peak_rss.max(worker_max), run.run.peak_rss_sum))
+    let rss = RssPeaks::new(child.peak_rss.max(worker_max), run.run.peak_rss_sum);
+    Ok(JudgedRun { rss, reported_path })
 }
 
 fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
