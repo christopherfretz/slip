@@ -26,6 +26,12 @@
 mod cases;
 #[path = "common/head231r.rs"]
 mod head231r;
+#[path = "head_coverage/k7-partial/cross.rs"]
+mod k7_partial_cross;
+#[path = "head_coverage/k7-partial/fixtures.rs"]
+mod k7_partial_fixtures;
+#[path = "head_coverage/k7-partial/matrix.rs"]
+mod k7_partial_matrix;
 
 use cases::{
     ALIAS_CONTROLS, ALIAS_CTAD as ALIAS_CTAD_CASES, ALIAS_CTAD_SITES, ALIAS_CTAD_VARIANTS,
@@ -313,6 +319,123 @@ fn k7_partial_pins_verify_until_partial_match_units() {
     }
 }
 
+/// Ledger row 100 also covers two and three macro-written occurrences
+/// since Kiln WP-4224. WP-267 closes `partial-match-outcome-only` for these
+/// cases when Slip compares the rows of each partial match.
+#[test]
+fn k7_partial_macro_variants_verify_until_partial_match_units() {
+    for c in K7_PARTIAL {
+        for n in [2, 3] {
+            let body = written_times(c.body, n, true).expect("repeat the K7 operand through MX");
+            let p = pair(&Case { body: &body, ..*c });
+            assert_eq!(
+                (p.verdict, p.facts.x_rows, p.facts.misses),
+                (VerdictKind::Verified, 0, 0),
+                "{} x{n} macro=true: {PARTIAL_LIMIT}, ledger row 100: {p:#?}",
+                c.name
+            );
+        }
+    }
+}
+
+/// Kiln WP-4224 moves the written scope of a partial's NTTP type to the
+/// start of its declaration. Cross macro form with head context to pin
+/// its effect on the keys-off miss and the current Slip verdict.
+#[test]
+fn k7_partial_macro_form_head_context_matrix() {
+    use VerdictKind::{Mismatch, Verified};
+    use k7_partial_matrix::{Head::*, MACRO_FORMS, source};
+
+    const V: (VerdictKind, usize, usize) = (Verified, 0, 0);
+    const MISS: (VerdictKind, usize, usize) = (Mismatch, 0, 1);
+    const ROW: (VerdictKind, usize, usize) = (Mismatch, 1, 0);
+
+    // Object-like, function-like, nested, partial qualifier, whole type.
+    let matrix = [
+        (Class, [V, V, V, V, MISS]),
+        (Variable, [V, V, V, V, MISS]),
+        (MemberClass, [MISS, MISS, MISS, V, MISS]),
+        (MemberVariable, [MISS, MISS, MISS, V, MISS]),
+        (NestedNamespace, [V, V, V, V, MISS]),
+        (InFunction, [V, V, V, V, MISS]),
+        (IncludedHeader, [V, V, V, V, MISS]),
+        (Requires, [V, V, V, V, MISS]),
+        (DefaultArgs, [V, V, V, V, MISS]),
+        (TemplateTemplateParameter, [V, V, V, V, MISS]),
+        (FunctionPointer, [V, V, V, V, V]),
+        (ConstPointer, [V, V, V, V, MISS]),
+        (Decltype, [MISS, MISS, MISS, V, V]),
+        (Alias, [ROW, ROW, ROW, ROW, ROW]),
+        (EnableIf, [V, V, V, V, V]),
+        (TwoNttps, [V, V, V, V, MISS]),
+    ];
+    assert_eq!(matrix.map(|(head, _)| head).as_slice(), k7_partial_matrix::HEADS);
+    for (head, row) in matrix {
+        for (form, expected) in MACRO_FORMS.into_iter().zip(row) {
+            let name = format!("{head:?}-{form:?}");
+            let generated = source(head, form);
+            let header = generated.header.as_deref().map(|text| [("partial.h", text)]);
+            let files = header.as_ref().map_or(&[][..], |files| &files[..]);
+            let c = Case { files, ..Case::new(&name, "", cases::Nope::Accepts, &generated.main) };
+            let p = pair(&c);
+            assert_eq!(
+                (p.verdict, p.facts.x_rows, p.facts.misses),
+                expected,
+                "{name}: {PARTIAL_LIMIT}, ledger row 100: {p:#?}"
+            );
+        }
+    }
+}
+
+/// WP-4224 moves the keys-off miss only at particular intersections of
+/// the partial's host, NTTP type wrapper, and macro spelling.
+#[test]
+fn k7_partial_host_wrapper_form_matrix() {
+    for (name, body, expected) in k7_partial_cross::cells() {
+        let p = pair(&Case::new(&name, "", cases::Nope::Accepts, &body));
+        assert_eq!(
+            (p.verdict, p.facts.x_rows, p.facts.misses),
+            expected,
+            "{name}: {PARTIAL_LIMIT}, ledger row 100: {p:#?}"
+        );
+    }
+}
+
+/// Keep the on-disk fixture corpus and its exact verdict inventory in step.
+#[test]
+fn k7_partial_fixed_fixture_inventory() {
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/head_coverage/k7-partial");
+    let cpp = std::ffi::OsStr::new("cpp");
+    let mut on_disk = std::fs::read_dir(&dir)
+        .expect("K7 fixture directory")
+        .map(|entry| entry.expect("K7 fixture entry").path())
+        .filter(|file| file.extension() == Some(cpp))
+        .map(|file| file.file_stem().unwrap().to_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    on_disk.sort_unstable();
+    let mut listed = k7_partial_fixtures::FIXTURES.iter().map(|entry| entry.0).collect::<Vec<_>>();
+    listed.sort_unstable();
+    assert_eq!(on_disk, listed, "K7 fixture inventory (.cpp files vs. literal expectations)");
+}
+
+/// The review fixtures are also pinned as written. They include mixed
+/// spellings, repeated occurrences, a macro spelling the whole partial,
+/// and constraints whose `X` is outside the NTTP type. WP-267 must flip
+/// the wrong images that still verify, while preserving the rejections.
+#[test]
+fn k7_partial_neighbours_verify_until_partial_match_units() {
+    for &(name, body, expected) in k7_partial_fixtures::FIXTURES {
+        let files = k7_partial_fixtures::headers(name);
+        let p = pair(&Case { files, ..Case::new(name, "", cases::Nope::Accepts, body) });
+        assert_eq!(
+            (p.verdict, p.facts.x_rows, p.facts.misses),
+            expected,
+            "{name}: {PARTIAL_LIMIT}, ledger row 100: {p:#?}"
+        );
+    }
+}
+
 /// The raw spellings of the K7 shapes are substituted: Mismatch by row.
 #[test]
 fn k7_raw_controls_mismatch_by_row() {
@@ -458,11 +581,10 @@ fn c1_every_frame_kind_decided() {
 /// type is written several times (a repeated type is a guess to Kiln's
 /// written-occurrence scope: a row, or a miss that is paid). Since Kiln
 /// `d3d1d6964` (WP-270's pin) the K7 shapes (Kiln WP-4191) and the
-/// alias-default shapes are decided too. The pinned partial matches
-/// verify exactly when written without a macro (their keyed rows are not
-/// read, `partial-match-outcome-only`); through `MX` Kiln notes a miss
-/// and their unit pays it, as it does for `c2_member_partial` however
-/// written.
+/// alias-default shapes are decided too. The K7 partial-match pins also
+/// verify through `MX` since WP-4224. The other partial-match pins verify
+/// only without a macro, except `c2_member_partial`, whose unit pays the
+/// miss in both forms. WP-267 closes `partial-match-outcome-only`.
 #[test]
 fn c4_written_several_times() {
     let decided = MISSES
@@ -490,7 +612,8 @@ fn c4_written_several_times() {
     assert!(tried >= 100, "the generator met the fixtures: {tried}");
     let mut verifying = Vec::new();
     let mut expected = Vec::new();
-    for c in K7_PARTIAL.iter().chain(PARTIAL) {
+    let partials = K7_PARTIAL.iter().map(|c| (c, true)).chain(PARTIAL.iter().map(|c| (c, false)));
+    for (c, macro_verifies) in partials {
         for (n, mx) in [(2, false), (3, false), (2, true), (3, true)] {
             let Some(body) = written_times(c.body, n, mx) else { continue };
             let p = pair(&Case { body: &body, ..*c });
@@ -498,7 +621,7 @@ fn c4_written_several_times() {
             if p.verdict == VerdictKind::Verified {
                 verifying.push(name.clone());
             }
-            if !mx && c.name != "c2_member_partial" {
+            if (!mx || macro_verifies) && c.name != "c2_member_partial" {
                 expected.push(name);
             }
         }
