@@ -1,4 +1,5 @@
-//! The meter's boundary is a type (`spec/harness.md` §3.3, design 265r):
+//! The meter's boundary is a type (`spec/harness.md` §3.3, designs 265r and
+//! 265r2):
 //! the uncounted reads found by WP-235 and WP-265's reviews, written outside
 //! the two kernels, do not compile. Each model of `tests/metered/` is
 //! compiled by `rustc` (`$RUSTC`, else `rustc` on `PATH`) beside the two
@@ -11,8 +12,10 @@
 //! - `//@ self E0428`: one error with that code somewhere in the model
 //!   (`E----`: an error without a code).
 //!
-//! `ok.rs` is the positive control: the counted spellings compile with
-//! `-D warnings`, and its assertions on the step counts hold.
+//! `ok.rs` and `ok_digest.rs` are the positive controls: the counted
+//! spellings compile with `-D warnings`, and their assertions on the step
+//! counts hold. The last test asks cargo what manifests mean (§3.2,
+//! clauses 6 and 7) for the workspace of `CARGO_FACTS`.
 
 mod common;
 
@@ -41,6 +44,11 @@ const MODELS: &[(&str, &str)] = &[
     ("extern_macro.rs", include_str!("metered/extern_macro.rs")),
     ("smuggle_borrow.rs", include_str!("metered/smuggle_borrow.rs")),
     ("ok.rs", include_str!("metered/ok.rs")),
+    ("ok_digest.rs", include_str!("metered/ok_digest.rs")),
+    ("refused_store.rs", include_str!("metered/refused_store.rs")),
+    ("refused_store_names.rs", include_str!("metered/refused_store_names.rs")),
+    ("refused_buffer.rs", include_str!("metered/refused_buffer.rs")),
+    ("second_mount.rs", include_str!("metered/second_mount.rs")),
 ];
 
 /// One error: file, line (`None`: anywhere in the file) and code (`E----`
@@ -255,22 +263,450 @@ fn wp265_a_borrowed_record_cannot_be_parked() {
     refused_as_marked("park", &["smuggle_borrow.rs"]);
 }
 
-// The positive control: the counted spellings compile against the real
+// WA-1 and SF-3 of WP-265 re-check 2 (design 265r2): an outside store, a
+// trait to implement, the store's field, a slice of it, the reused buffer
+// kept by the caller, a count handed out to forward or discard, a counter
+// lowered, set or replaced, and a list's own total or binding: none of it
+// compiles outside kernel A.
+#[test]
+fn wp265_the_store_and_the_count_stay_in_kernel_a() {
+    refused_as_marked(
+        "store",
+        &["refused_store.rs", "refused_store_names.rs", "refused_buffer.rs"],
+    );
+}
+
+// N-2 of re-check 2: a second mount of kernel A is another module, whose
+// types are not the kernel's and whose code does not reach its lists.
+#[test]
+fn wp265_a_copy_of_a_kernel_is_another_module() {
+    refused_as_marked("copy", &["second_mount.rs"]);
+}
+
+/// Builds model `name` with `-D warnings`, runs it and returns its stdout.
+fn build_and_run(f: &Fixture, name: &str) -> String {
+    let out = rustc(f.root()).args(["-D", "warnings", name]).output().expect("rustc");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && stderr.trim().is_empty(), "{name} builds clean:\n{stderr}");
+    let bin = f.path(&format!("out/{}", name.trim_end_matches(".rs")));
+    let run = Command::new(bin).output().expect("the model runs");
+    let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
+    assert!(
+        run.status.success(),
+        "{name}'s assertions hold: {stdout}{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    stdout
+}
+
+// The positive controls: the counted spellings compile against the real
 // kernels with `-D warnings`, and every read is counted (N10's rescan
 // through the view costs reads times undefs). The stand-in Kiln types
 // offer every name the real kernel B uses, or this fails naming it.
+// `ok_digest.rs` (design 265r2): WA-1's rescan through `iter` costs
+// 124,750 at n = 500, `len` costs nothing, reads before `bind` arrive at
+// `bind`, a second `bind` changes nothing, an iterator made before the
+// binding counts into it, and `clear` keeps binding and count.
 #[test]
 fn wp265_counted_spellings_compile_and_count() {
     let f = workdir("ok");
-    let out = rustc(f.root()).args(["-D", "warnings", "ok.rs"]).output().expect("rustc");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success() && stderr.trim().is_empty(), "ok.rs builds clean:\n{stderr}");
-    let run = Command::new(f.path("out/ok")).output().expect("ok runs");
-    let stdout = String::from_utf8_lossy(&run.stdout);
-    assert!(
-        run.status.success(),
-        "ok.rs's assertions hold: {stdout}{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(stdout.trim(), "ok: record steps 57");
+    assert_eq!(build_and_run(&f, "ok.rs").trim(), "ok: record steps 57");
+    assert_eq!(build_and_run(&f, "ok_digest.rs").trim(), "chain steps 124750 expr steps 18");
+}
+
+/// The workspace of design 265r2's `cargo_facts/`: the manifest shapes of
+/// re-check 2 (SF-1: the crate root moved by `lib.path` in four spellings;
+/// SF-2a: a dependency renamed `std`) and three more (a dependency whose
+/// library is named `std`, an optional one, and one named `Vec`). Held here,
+/// so no `Cargo.toml` is committed under `xtask/tests/`.
+const CARGO_FACTS: &[(&str, &str)] = &[
+    (
+        "Cargo.lock",
+        r#"# This file is automatically @generated by Cargo.
+# It is not intended for manual editing.
+version = 4
+
+[[package]]
+name = "dep_libname"
+version = "0.0.0"
+dependencies = [
+ "evil_lib",
+]
+
+[[package]]
+name = "dep_optional"
+version = "0.0.0"
+dependencies = [
+ "evil",
+]
+
+[[package]]
+name = "dep_prelude"
+version = "0.0.0"
+dependencies = [
+ "helper",
+]
+
+[[package]]
+name = "dep_rename"
+version = "0.0.0"
+dependencies = [
+ "evil",
+]
+
+[[package]]
+name = "evil"
+version = "0.0.0"
+
+[[package]]
+name = "evil_lib"
+version = "0.0.0"
+
+[[package]]
+name = "helper"
+version = "0.0.0"
+
+[[package]]
+name = "ok"
+version = "0.0.0"
+dependencies = [
+ "helper",
+]
+
+[[package]]
+name = "root_dotted"
+version = "0.0.0"
+
+[[package]]
+name = "root_inline"
+version = "0.0.0"
+
+[[package]]
+name = "root_quoted"
+version = "0.0.0"
+
+[[package]]
+name = "root_table"
+version = "0.0.0"
+"#,
+    ),
+    (
+        "Cargo.toml",
+        r#"# The manifest shapes of re-check 2 (SF-1, SF-2a) and one more (a
+# dependency whose library is named `std`), for `check.py`: what cargo
+# itself says about each.
+[workspace]
+resolver = "3"
+members = [
+    "ok",
+    "root_table",
+    "root_quoted",
+    "root_inline",
+    "root_dotted",
+    "dep_rename",
+    "dep_libname",
+    "dep_prelude",
+    "dep_optional",
+    "evil",
+    "evil_lib",
+    "helper",
+]
+"#,
+    ),
+    (
+        "dep_libname/Cargo.toml",
+        r#"[package]
+name = "dep_libname"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+evil_lib = { path = "../evil_lib" }
+"#,
+    ),
+    (
+        "dep_libname/src/lib.rs",
+        r"// Compiles only if `::std` is not the standard library: `WHO` is the
+// impostor's.
+pub fn who() -> &'static str {
+    ::std::cell::WHO
+}
+",
+    ),
+    (
+        "dep_optional/Cargo.toml",
+        r#"[package]
+name = "dep_optional"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+std = { package = "evil", path = "../evil", optional = true }
+"#,
+    ),
+    (
+        "dep_optional/src/lib.rs",
+        r#"// With the feature `std` on, `::std` is the impostor.
+pub fn who() -> &'static str {
+    "src/lib.rs"
+}
+"#,
+    ),
+    (
+        "dep_prelude/Cargo.toml",
+        r#"[package]
+name = "dep_prelude"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+Vec = { package = "helper", path = "../helper" }
+"#,
+    ),
+    (
+        "dep_prelude/src/lib.rs",
+        r"// The extern prelude is searched before the std prelude: `Vec::new` is
+// the dependency's function.
+pub fn who() -> &'static str {
+    Vec::new()
+}
+",
+    ),
+    (
+        "dep_rename/Cargo.toml",
+        r#"[package]
+name = "dep_rename"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+std = { package = "evil", path = "../evil" }
+"#,
+    ),
+    (
+        "dep_rename/src/lib.rs",
+        r"// Compiles only if `::std` is not the standard library: `WHO` is the
+// impostor's.
+pub fn who() -> &'static str {
+    ::std::cell::WHO
+}
+",
+    ),
+    (
+        "evil/Cargo.toml",
+        r#"[package]
+name = "evil"
+version = "0.0.0"
+edition = "2024"
+"#,
+    ),
+    (
+        "evil/src/lib.rs",
+        r#"pub use ::std::*;
+
+pub mod cell {
+    pub use ::std::cell::*;
+    pub const WHO: &str = "an impostor std";
+}
+"#,
+    ),
+    (
+        "evil_lib/Cargo.toml",
+        r#"[package]
+name = "evil_lib"
+version = "0.0.0"
+edition = "2024"
+
+[lib]
+name = "std"
+"#,
+    ),
+    (
+        "evil_lib/src/lib.rs",
+        r#"pub use ::std::*;
+
+pub mod cell {
+    pub use ::std::cell::*;
+    pub const WHO: &str = "an impostor std";
+}
+"#,
+    ),
+    (
+        "helper/Cargo.toml",
+        r#"[package]
+name = "helper"
+version = "0.0.0"
+edition = "2024"
+"#,
+    ),
+    (
+        "helper/src/lib.rs",
+        r#"pub fn new() -> &'static str {
+    "a dependency named Vec"
+}
+"#,
+    ),
+    (
+        "ok/Cargo.toml",
+        r#"[package]
+name = "ok"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+helper = { path = "../helper" }
+"#,
+    ),
+    (
+        "ok/src/lib.rs",
+        r#"pub fn who() -> &'static str {
+    "src/lib.rs"
+}
+"#,
+    ),
+    (
+        "root_dotted/Cargo.toml",
+        r#"lib.path = "src/zz_lib.rs"
+
+[package]
+name = "root_dotted"
+version = "0.0.0"
+edition = "2024"
+"#,
+    ),
+    (
+        "root_dotted/src/lib.rs",
+        r#"pub fn who() -> &'static str {
+    "src/lib.rs"
+}
+"#,
+    ),
+    (
+        "root_dotted/src/zz_lib.rs",
+        r#"pub fn who() -> &'static str {
+    "src/zz_lib.rs is the crate root"
+}
+"#,
+    ),
+    (
+        "root_inline/Cargo.toml",
+        r#"lib = { path = "src/zz_lib.rs" }
+
+[package]
+name = "root_inline"
+version = "0.0.0"
+edition = "2024"
+"#,
+    ),
+    (
+        "root_inline/src/lib.rs",
+        r#"pub fn who() -> &'static str {
+    "src/lib.rs"
+}
+"#,
+    ),
+    (
+        "root_inline/src/zz_lib.rs",
+        r#"pub fn who() -> &'static str {
+    "src/zz_lib.rs is the crate root"
+}
+"#,
+    ),
+    (
+        "root_quoted/Cargo.toml",
+        r#"[package]
+name = "root_quoted"
+version = "0.0.0"
+edition = "2024"
+
+["lib"]
+path = "src/zz_lib.rs"
+"#,
+    ),
+    (
+        "root_quoted/src/lib.rs",
+        r#"pub fn who() -> &'static str {
+    "src/lib.rs"
+}
+"#,
+    ),
+    (
+        "root_quoted/src/zz_lib.rs",
+        r#"pub fn who() -> &'static str {
+    "src/zz_lib.rs is the crate root"
+}
+"#,
+    ),
+    (
+        "root_table/Cargo.toml",
+        r#"[package]
+name = "root_table"
+version = "0.0.0"
+edition = "2024"
+
+[lib]
+path = "src/zz_lib.rs"
+"#,
+    ),
+    (
+        "root_table/src/lib.rs",
+        r#"pub fn who() -> &'static str {
+    "src/lib.rs"
+}
+"#,
+    ),
+    (
+        "root_table/src/zz_lib.rs",
+        r#"pub fn who() -> &'static str {
+    "src/zz_lib.rs is the crate root"
+}
+"#,
+    ),
+];
+
+// SF-1, SF-2a (re-check 2) and design 265r2's variants: what a manifest
+// means is cargo's answer, not a reading of its text. Each member is taken
+// as a kernel crate whose kernel is the committed kernel A (its tokens
+// include `std`, `Vec` and `Cell`): the crate roots moved by `lib.path`
+// (`[lib]`, `["lib"]`, inline, dotted) are clause 6; a dependency renamed
+// `std`, a library named `std` and an optional `std` (with every feature)
+// are clause 7 with `std`; a dependency named `Vec` is clause 7 with `Vec`.
+#[test]
+fn wp265_cargo_states_the_crate_root_and_the_extern_names() {
+    use xtask::lint::metered::{BuildKernel, build_clauses, cargo_metadata, own_cargo};
+    let f = Fixture::empty("metered-cargo-facts");
+    for (path, text) in CARGO_FACTS {
+        f.write(path, text);
+    }
+    let env: Vec<_> = std::env::vars_os().collect();
+    let meta = cargo_metadata(f.root(), &own_cargo(), &env).expect("cargo answers");
+    let root = |m: &str| {
+        format!(
+            "{m}/Cargo.toml: metered: cargo compiles `{m}/src/zz_lib.rs` as the crate root; \
+             a kernel's crate root is `src/lib.rs`"
+        )
+    };
+    let ext = |m: &str, name: &str| {
+        format!(
+            "{m}/Cargo.toml: metered: cargo gives the crate the extern name `{name}`, which the \
+             kernel `metered.rs` uses"
+        )
+    };
+    let want: &[(&str, Vec<String>)] = &[
+        ("ok", vec![]),
+        ("root_table", vec![root("root_table")]),
+        ("root_quoted", vec![root("root_quoted")]),
+        ("root_inline", vec![root("root_inline")]),
+        ("root_dotted", vec![root("root_dotted")]),
+        ("dep_rename", vec![ext("dep_rename", "std")]),
+        ("dep_libname", vec![ext("dep_libname", "std")]),
+        ("dep_optional", vec![ext("dep_optional", "std")]),
+        ("dep_prelude", vec![ext("dep_prelude", "Vec")]),
+    ];
+    for (member, lines) in want {
+        let kernel = BuildKernel { krate: member, name: "metered", text: KERNEL_A };
+        let got: Vec<String> =
+            build_clauses(f.root(), &meta, &[kernel]).iter().map(ToString::to_string).collect();
+        assert_eq!(&got, lines, "{member}");
+    }
 }

@@ -670,20 +670,25 @@ pub(crate) struct Walk<'a> {
     /// Each field is its own `Cell<u64>` so bumps mutate one counter in place
     /// without copying the whole struct (WP-235 N-7).
     pub(crate) digest_work: DigestWorkCells,
+    /// The buffer `chain`'s list keeps its elements in, lent for each call and
+    /// given back by `ChainList::finish` (design 265r2).
+    pub(crate) chain_buf: std::cell::Cell<Vec<DeclId>>,
 }
 
-/// Per-field `Cell<u64>` storage backing [`Walk::digest_work`] (WP-235 N-7).
+/// Per-field counters backing [`Walk::digest_work`] (WP-235 N-7). Each is a
+/// kernel-A [`Steps`] (`spec/harness.md` §3.3), which only grows; the four
+/// list domains are also what their metered lists are bound to (design 265r2).
 #[derive(Default)]
 pub(crate) struct DigestWorkCells {
-    expr: std::cell::Cell<u64>,
-    stmt: std::cell::Cell<u64>,
-    local: std::cell::Cell<u64>,
-    type_: std::cell::Cell<u64>,
-    value: std::cell::Cell<u64>,
-    chain: std::cell::Cell<u64>,
-    order: std::cell::Cell<u64>,
-    unit: std::cell::Cell<u64>,
-    macro_: std::cell::Cell<u64>,
+    expr: Steps,
+    stmt: Steps,
+    local: Steps,
+    type_: Steps,
+    value: Steps,
+    chain: Steps,
+    order: Steps,
+    unit: Steps,
+    macro_: Steps,
 }
 
 impl DigestWorkCells {
@@ -702,23 +707,34 @@ impl DigestWorkCells {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn reset(&self) {
-        self.expr.set(0);
-        self.stmt.set(0);
-        self.local.set(0);
-        self.type_.set(0);
-        self.value.set(0);
-        self.chain.set(0);
-        self.order.set(0);
-        self.unit.set(0);
-        self.macro_.set(0);
+    /// The counter the expression walk's stacks are bound to.
+    #[inline]
+    pub(crate) fn expr(&self) -> &Steps {
+        &self.expr
+    }
+
+    /// The counter the statement walk's stacks are bound to.
+    #[inline]
+    pub(crate) fn stmt(&self) -> &Steps {
+        &self.stmt
+    }
+
+    /// The counter the local-entity stacks are bound to.
+    #[inline]
+    pub(crate) fn local(&self) -> &Steps {
+        &self.local
+    }
+
+    /// The counter `chain`'s list is made with.
+    #[inline]
+    pub(crate) fn chain(&self) -> &Steps {
+        &self.chain
     }
 }
 
 /// The walk's metered work stack lives in kernel A (`crate::metered`,
 /// `spec/harness.md` §3.3).
-pub(crate) use crate::metered::WorkStack;
+pub(crate) use crate::metered::{Steps, WorkStack};
 
 /// Exact per-subsystem work counters recorded during a digest walk
 /// (test and diagnostic use only, WP-235).
@@ -918,6 +934,7 @@ impl<'a> Walk<'a> {
             content_relaxed: FastMap::default(),
             work_steps: std::cell::Cell::new(0),
             digest_work: DigestWorkCells::default(),
+            chain_buf: std::cell::Cell::new(Vec::new()),
         }
     }
 
@@ -928,53 +945,48 @@ impl<'a> Walk<'a> {
     }
 
     #[inline]
-    fn bump_cell(c: &std::cell::Cell<u64>, n: u64) {
-        c.set(c.get().saturating_add(n));
-    }
-
-    #[inline]
     pub(crate) fn bump_expr_steps(&self, n: u64) {
-        Self::bump_cell(&self.digest_work.expr, n);
+        self.digest_work.expr.add(n);
     }
 
     #[inline]
     pub(crate) fn bump_stmt_steps(&self, n: u64) {
-        Self::bump_cell(&self.digest_work.stmt, n);
+        self.digest_work.stmt.add(n);
     }
 
     #[inline]
     pub(crate) fn bump_local_steps(&self, n: u64) {
-        Self::bump_cell(&self.digest_work.local, n);
+        self.digest_work.local.add(n);
     }
 
     #[inline]
     pub(crate) fn bump_type_steps(&self, n: u64) {
-        Self::bump_cell(&self.digest_work.type_, n);
+        self.digest_work.type_.add(n);
     }
 
     #[inline]
     pub(crate) fn bump_value_steps(&self, n: u64) {
-        Self::bump_cell(&self.digest_work.value, n);
+        self.digest_work.value.add(n);
     }
 
     #[inline]
     pub(crate) fn bump_chain_steps(&self, n: u64) {
-        Self::bump_cell(&self.digest_work.chain, n);
+        self.digest_work.chain.add(n);
     }
 
     #[inline]
     pub(crate) fn bump_order_steps(&self, n: u64) {
-        Self::bump_cell(&self.digest_work.order, n);
+        self.digest_work.order.add(n);
     }
 
     #[inline]
     pub(crate) fn bump_unit_steps(&self, n: u64) {
-        Self::bump_cell(&self.digest_work.unit, n);
+        self.digest_work.unit.add(n);
     }
 
     #[inline]
     pub(crate) fn bump_macro_steps(&self, n: u64) {
-        Self::bump_cell(&self.digest_work.macro_, n);
+        self.digest_work.macro_.add(n);
     }
 
     /// Encodes `key` once into a reused scratch buffer, adds its byte length

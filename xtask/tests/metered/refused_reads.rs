@@ -85,7 +85,7 @@ mod inclusions {
 }
 
 mod walk {
-    use crate::metered::{ChainList, ListStore, WorkIter, WorkStack};
+    use crate::metered::{ChainList, WorkIter, WorkStack};
     // Y1 (WP-235): as_slice written outside.
     impl<T> WorkStack<T> {
         fn as_slice(&self) -> &[T] {
@@ -130,8 +130,8 @@ mod walk {
         it.inner.as_slice() //~ E0616
     }
     // R2: an unmetered `contains` written outside.
-    fn r2<L: ListStore<u32>>(c: &ChainList<L>) -> bool {
-        c.items.as_slice().contains(&1) //~ E0616
+    fn r2(c: &ChainList<u32>) -> bool {
+        c.items.contains(&1) //~ E0616
     }
 }
 fn main() {}

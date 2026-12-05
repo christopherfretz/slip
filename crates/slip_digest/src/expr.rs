@@ -294,6 +294,7 @@ fn walk_items(w: &mut Walk<'_>, s: &mut Stream, first: Item) {
         return;
     }
     let mut stack: WorkStack<Item> = WorkStack::new(first);
+    stack.bind(w.digest_work.expr());
     let mut items: Vec<Item> = Vec::new();
     while let Some(item) = stack.pop() {
         match item {
@@ -364,7 +365,6 @@ fn walk_items(w: &mut Walk<'_>, s: &mut Stream, first: Item) {
                 s.raw(&ZEROS[..usize::from(n)]);
             }
         }
-        w.bump_expr_steps(stack.take_visits());
     }
     w.leave_node();
 }

@@ -31,14 +31,6 @@ mod inclusions {
     }
 }
 
-struct Decls(Vec<u32>);
-impl metered::ListStore<u32> for Decls {
-    fn empty() -> Self { Decls(Vec::new()) }
-    fn push(&mut self, item: u32) { self.0.push(item) }
-    fn len(&self) -> usize { self.0.len() }
-    fn as_slice(&self) -> &[u32] { &self.0 }
-}
-
 fn main() {
     use kiln::pp::*;
     let rec = PpRecord {
@@ -57,15 +49,21 @@ fn main() {
     // 5 reads + 5 x 10 undefs (no hit, so `any` visits all) + get + index.
     assert_eq!((inc.0, steps), (8, 5 + 50 + 1 + 1));
 
+    // A stack counts from its first read; `bind` delivers what it counted.
+    let expr = metered::Steps::new();
     let mut s = metered::WorkStack::new(1u32);
     s.extend([2, 3, 4]);
     assert!(s.iter().any(|x| *x == 4));
     let mut n = 0;
     for _ in &s { n += 1; }
-    assert_eq!((n, s.pop(), s.take_visits()), (4, Some(4), 4 + 4 + 1));
+    s.bind(&expr);
+    assert_eq!((n, s.pop(), expr.get()), (4, Some(4), 4 + 4 + 1));
 
-    let mut c = metered::ChainList::<Decls>::new();
-    c.push(7); c.push(8);
-    assert_eq!((c.len(), c.iter().count(), c.take_visits()), (2, 2, 2));
+    // A chain list counts into the counter it is made with.
+    let chain = metered::Steps::new();
+    let mut c = metered::ChainList::with_buffer(Vec::new(), &chain);
+    c.push(7u32); c.push(8);
+    assert_eq!((c.len(), c.iter().count(), chain.get(), c.visits()), (2, 2, 2, 2));
+    assert_eq!(c.finish(), vec![7, 8]);
     println!("ok: record steps {steps}");
 }

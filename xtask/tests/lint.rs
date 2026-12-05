@@ -782,11 +782,6 @@ const KERNEL_B_RS: &str = "crates/slip_kiln/src/metered_record.rs";
 const DIGEST_LIB: &str = "crates/slip_digest/src/lib.rs";
 const KILN_LIB: &str = "crates/slip_kiln/src/lib.rs";
 
-/// The `metered:` lines of `f`.
-fn metered_lines(f: &Fixture) -> Vec<String> {
-    lint(f).into_iter().filter(|l| l.contains(": metered: ")).collect()
-}
-
 /// The `kernel changed` line clause 1 reports for `path` holding `text`
 /// while the committed kernel `pinned` is the reviewed one.
 fn kernel_changed(path: &str, text: &str, pinned: &str) -> String {
@@ -803,40 +798,57 @@ fn patched(base: &str, old: &str, new: &str) -> String {
     base.replacen(old, new, 1)
 }
 
-// §3 `metered` (WP-235, WP-265 FR2, design 265r): the passing fixture
-// carries both committed kernels and their mount lines and reports nothing,
-// which also checks the committed pins against the committed kernels. Then
-// one fixture per clause, each with its exact violation list.
+/// A one-line kernel file in place of kernel A, for the clause that is not
+/// about its text (clause 2); [`stand_in`] pins it.
+const STAND_IN: &str = "//! A stand-in for kernel A.\n";
+
+/// The kernel table with kernel A alone, pinned to [`STAND_IN`]; `digest`
+/// holds the pin.
+fn stand_in(digest: &mut String) -> [xtask::lint::metered::Kernel<'_>; 1] {
+    *digest = slip_model::hash::content_digest(STAND_IN.as_bytes()).to_string();
+    [xtask::lint::metered::Kernel { blake3: digest, ..xtask::lint::metered::KERNELS[0] }]
+}
+
+// §3 `metered` (WP-235, WP-265 FR2 and FR3, designs 265r and 265r2): the
+// passing fixture with both committed kernels and their mount lines passes
+// every lint, which also checks the committed pins against the committed
+// kernels. Then each clause of the text, each case with its exact
+// violation list (clause 2 against a stand-in kernel A).
 #[test]
 #[allow(clippy::too_many_lines, reason = "one fixture per clause of one rule")]
 fn s3_metered() {
-    let clean = Fixture::new("metered-clean");
-    assert_eq!(metered_lines(&clean), none());
-    let lib_a = "#![forbid(unsafe_code)]\n\nmod walk;\nmod metered;\n";
+    use xtask::lint::metered::KERNELS;
+    let f = Fixture::with_kernels("metered-kernels");
+    assert_eq!(lint(&f), none());
 
     // Clause 1: a changed byte of code, a changed comment, a missing file.
-    let f = Fixture::new("metered-byte");
     let a = patched(
         common::KERNEL_A,
-        "Vec::new(), visits: Cell::new(0)",
-        "Vec::new(), visits: Cell::new(1)",
+        "Self { total: Cell::new(0), sink: OnceCell::new() }",
+        "Self { total: Cell::new(1), sink: OnceCell::new() }",
     );
     f.write(KERNEL_A_RS, &a);
-    assert_eq!(metered_lines(&f), [kernel_changed(KERNEL_A_RS, &a, common::KERNEL_A)]);
-    let f = Fixture::new("metered-comment");
+    assert_eq!(metered_with(&f, KERNELS), [kernel_changed(KERNEL_A_RS, &a, common::KERNEL_A)]);
+    f.write(KERNEL_A_RS, common::KERNEL_A);
     let b =
         patched(common::KERNEL_B, "//! Kernel B of the step meter", "//! Kernel B of the meter");
     f.write(KERNEL_B_RS, &b);
-    assert_eq!(metered_lines(&f), [kernel_changed(KERNEL_B_RS, &b, common::KERNEL_B)]);
-    let f = Fixture::new("metered-missing");
+    assert_eq!(metered_with(&f, KERNELS), [kernel_changed(KERNEL_B_RS, &b, common::KERNEL_B)]);
     f.remove(KERNEL_B_RS);
-    assert_eq!(metered_lines(&f), [format!("{KERNEL_B_RS}: metered: kernel file missing")]);
+    assert_eq!(metered_with(&f, KERNELS), [format!("{KERNEL_B_RS}: metered: kernel file missing")]);
+    // A crate without `lib.rs` is absent: its kernel is skipped.
+    f.remove(KILN_LIB);
+    assert_eq!(metered_with(&f, &KERNELS[1..]), none());
+    drop(f);
 
     // Clause 2: the mount line.
-    let mount = |tag: &str, lib: &str| {
-        let f = Fixture::new(tag);
-        f.write(DIGEST_LIB, lib);
-        metered_lines(&f)
+    let m = Fixture::new("metered-mount");
+    m.write(KERNEL_A_RS, STAND_IN);
+    let mut pin = String::new();
+    let table = stand_in(&mut pin);
+    let mount = |lib: &str| {
+        m.write(DIGEST_LIB, lib);
+        metered_with(&m, &table)
     };
     let bare = |line: usize| {
         format!(
@@ -844,61 +856,261 @@ fn s3_metered() {
         )
     };
     let times = |n: usize| format!("{DIGEST_LIB}: metered: mounts `metered` {n} times");
-    assert_eq!(mount("metered-no-mount", "#![forbid(unsafe_code)]\n\nmod walk;\n"), [times(0)]);
+    let lib_a = "#![forbid(unsafe_code)]\n\nmod walk;\nmod metered;\n";
+    assert_eq!(mount(lib_a), none());
+    assert_eq!(mount("#![forbid(unsafe_code)]\n\nmod walk;\n"), [times(0)]);
     assert_eq!(
-        mount(
-            "metered-path",
-            "#![forbid(unsafe_code)]\n\nmod walk;\n#[path = \"x.rs\"]\nmod metered;\n"
-        ),
+        mount("#![forbid(unsafe_code)]\n\nmod walk;\n#[path = \"x.rs\"]\nmod metered;\n"),
         [bare(5)]
     );
+    assert_eq!(mount("#![forbid(unsafe_code)]\n\nmod walk;\nmod r#metered;\n"), [times(0)]);
+    assert_eq!(mount(&format!("{lib_a}mod metered {{}}\n")), [times(2)]);
     assert_eq!(
-        mount("metered-raw", "#![forbid(unsafe_code)]\n\nmod walk;\nmod r#metered;\n"),
-        [times(0)]
-    );
-    assert_eq!(mount("metered-twice", &format!("{lib_a}mod metered {{}}\n")), [times(2)]);
-    assert_eq!(
-        mount(
-            "metered-in-macro",
-            "#![forbid(unsafe_code)]\n\nmod walk;\nm! {\n    mod metered;\n}\n"
-        ),
+        mount("#![forbid(unsafe_code)]\n\nmod walk;\nm! {\n    mod metered;\n}\n"),
         [bare(5)]
     );
-    assert_eq!(
-        mount("metered-first", "#![forbid(unsafe_code)]\nmod metered;\nmod walk;\n"),
-        [bare(2)]
-    );
-    // `[lib] path` moves the crate root away from the `lib.rs` read here.
-    let f = Fixture::new("metered-lib-path");
-    f.write(
-        "crates/slip_digest/Cargo.toml",
-        "[package]\nname = \"slip_digest\"\n\n[lib]\npath = \"src/other.rs\"\n\n\
-         [dependencies]\nslip_kiln = { workspace = true }\n",
-    );
-    assert_eq!(
-        metered_lines(&f),
-        ["crates/slip_digest/Cargo.toml:5: metered: the kernel's crate root is `src/lib.rs`"]
-    );
+    assert_eq!(mount("#![forbid(unsafe_code)]\nmod metered;\nmod walk;\n"), [bare(2)]);
+    drop(m);
+    // Where the crate root is, cargo answers in the gate
+    // (`s3_metered_gate_asks_cargo`); the text-only lint reads no manifest.
 
     // Clause 3: an `extern crate` item anywhere under `crates/` or `xtask/`;
-    // inside a string or a comment it is no item.
-    let f = Fixture::new("metered-extern");
+    // inside a string or a comment it is no item. (The passing fixture lists
+    // no kernel crate: clauses 1, 2 and 4 have nothing to read.)
+    let f = Fixture::new("metered-text");
     f.write("crates/slip_model/src/x.rs", "// not a crate root\nextern crate a as std;\n");
     f.write(
         "xtask/src/quiet.rs",
         "// extern crate a as std;\nconst S: &str = \"extern crate a as std;\";\n/* extern crate b; */\n",
     );
     assert_eq!(
-        metered_lines(&f),
+        metered_with(&f, KERNELS),
         ["crates/slip_model/src/x.rs:2: metered: an `extern crate` item can rename a crate root \
           under a kernel"]
     );
+    f.write("crates/slip_model/src/x.rs", "// not a crate root\n");
 
-    // A crate without `lib.rs` is absent: its kernel is skipped.
-    let f = Fixture::new("metered-absent");
-    f.remove(KILN_LIB);
-    f.remove(KERNEL_B_RS);
-    assert_eq!(metered_lines(&f), none());
+    // Clause 5 (design 265r2): the repository's cargo configuration is the
+    // pinned one; a second configuration file is unpinned; a file of that
+    // name outside a `.cargo` directory is no configuration.
+    f.write(CARGO_CONFIG_RS, CARGO_CONFIG);
+    assert_eq!(metered_with(&f, KERNELS), none());
+    let changed = patched(CARGO_CONFIG, "--quiet", "--quiet ");
+    f.write(CARGO_CONFIG_RS, &changed);
+    let got = slip_model::hash::content_digest(changed.as_bytes());
+    let want = slip_model::hash::content_digest(CARGO_CONFIG.as_bytes());
+    assert_eq!(
+        metered_with(&f, KERNELS),
+        [format!(
+            "{CARGO_CONFIG_RS}: metered: cargo configuration changed: BLAKE3 {got}, pinned \
+             {want}; check that it gives rustc no flags (spec/harness.md §3.3) and re-pin"
+        )]
+    );
+    f.write(CARGO_CONFIG_RS, CARGO_CONFIG);
+    f.write("crates/x/.cargo/config", "[build]\nrustflags = [\"--extern\", \"std=x\"]\n");
+    f.write("crates/y/config.toml", "[build]\n");
+    assert_eq!(
+        metered_with(&f, KERNELS),
+        ["crates/x/.cargo/config: metered: an unpinned cargo configuration file"]
+    );
+}
+
+/// The repository's cargo configuration, as committed (clause 5).
+const CARGO_CONFIG: &str = include_str!("../../.cargo/config.toml");
+const CARGO_CONFIG_RS: &str = ".cargo/config.toml";
+
+/// The `metered:` lines clauses 1 to 5 give for `f` with the kernel table
+/// `kernels`.
+fn metered_with(f: &Fixture, kernels: &[xtask::lint::metered::Kernel<'_>]) -> Vec<String> {
+    let repo = xtask::repo::Repo::open(f.root()).unwrap();
+    let mut got = xtask::lint::metered::check_with(&repo, kernels);
+    got.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
+    got.iter().map(ToString::to_string).collect()
+}
+
+/// The 1-based line of the first byte of `text` after its first `anchor`.
+fn line_of(text: &str, anchor: &str) -> usize {
+    text[..text.find(anchor).expect("the anchor")].matches('\n').count() + 1
+}
+
+// §3 `metered`, clause 4 (WP-265 FR3, design 265r2): a kernel whose pin
+// holds carries only the attributes of §3.3 and defines no trait. Each
+// kernel below is patched and pinned to its patched digest, through the
+// entry that takes the kernel table: one violation at the patched line.
+// The committed kernels give nothing; the same patches under the committed
+// pins give `kernel changed` alone (clause 4 waits for clause 1).
+#[test]
+fn s3_metered_kernel_syntax() {
+    use xtask::lint::metered::{KERNELS, Kernel};
+    const STEPS: &str = "pub(crate) struct Steps {";
+    const CHAIN: &str = "pub(crate) struct ChainList<T> {";
+    const INCL: &str = "pub(crate) struct MeteredRecord<'a> {";
+    let cases: &[(&str, &str, &str, String, &str)] = &[
+        (
+            "derive",
+            KERNEL_A_RS,
+            STEPS,
+            format!("#[derive(Clone)]\n{STEPS}"),
+            "a kernel does not carry the attribute `derive`",
+        ),
+        (
+            "cfg_attr",
+            KERNEL_A_RS,
+            STEPS,
+            format!("#[cfg_attr(test, allow(unused))]\n{STEPS}"),
+            "a kernel does not carry the attribute `cfg_attr`",
+        ),
+        (
+            "path",
+            KERNEL_A_RS,
+            STEPS,
+            format!("#[path = \"x.rs\"]\n{STEPS}"),
+            "a kernel does not carry the attribute `path`",
+        ),
+        (
+            "inner",
+            KERNEL_A_RS,
+            "use ::std::cell::{Cell, OnceCell};",
+            "#![allow(unused)]\nuse ::std::cell::{Cell, OnceCell};".to_owned(),
+            "a kernel has no inner attribute",
+        ),
+        (
+            "WA-store-trait",
+            KERNEL_A_RS,
+            CHAIN,
+            format!(
+                "pub(crate) trait ListStore<T> {{\n    fn push(&mut self, item: T);\n}}\n\n{CHAIN}"
+            ),
+            "a kernel defines no trait",
+        ),
+        (
+            "derive-b",
+            KERNEL_B_RS,
+            INCL,
+            format!("#[derive(Clone)]\n{INCL}"),
+            "a kernel does not carry the attribute `derive`",
+        ),
+        (
+            "trait-b",
+            KERNEL_B_RS,
+            INCL,
+            format!("pub(crate) trait Raw {{}}\n{INCL}"),
+            "a kernel defines no trait",
+        ),
+    ];
+    let f = Fixture::with_kernels("metered-syntax");
+    assert_eq!(metered_with(&f, KERNELS), none());
+    for (id, path, anchor, new, message) in cases {
+        let (base, k) = if *path == KERNEL_A_RS {
+            (common::KERNEL_A, KERNELS[0])
+        } else {
+            (common::KERNEL_B, KERNELS[1])
+        };
+        let text = patched(base, anchor, new);
+        let line = line_of(&text, anchor) - new.matches('\n').count();
+        f.write(path, &text);
+        let digest = slip_model::hash::content_digest(text.as_bytes()).to_string();
+        let table = [Kernel { blake3: &digest, ..k }];
+        assert_eq!(
+            metered_with(&f, &table),
+            [format!("{path}:{line}: metered: {message}")],
+            "{id}"
+        );
+        let unpinned = format!(
+            "{path}: metered: kernel changed: BLAKE3 {digest}, pinned {}; review it against \
+             spec/harness.md §3.3 and re-pin",
+            k.blake3
+        );
+        assert_eq!(metered_with(&f, &[k]), [unpinned], "{id} unpinned");
+        f.write(path, base);
+    }
+}
+
+// §3 `metered`, clause 6 in the gate (WP-265 FR3, M-gate): the passing
+// fixture made a two-member cargo workspace (`crates/slip_digest`,
+// `crates/slip_kiln`, kernels and mounts as committed) whose `slip_digest`
+// moves its crate root by `lib.path`. The text-only `lint::run` reads no
+// manifest and reports nothing at all; `cargo xtask lint` (`lint::main`,
+// through `lint::run_gate`) asks cargo once, prints the crate root and
+// exits with 1. (The gate's `lint` step: `s2_lint_step_fails_on_violations`
+// in `tests/ci.rs`.)
+#[test]
+fn s3_metered_gate_asks_cargo() {
+    let f = Fixture::with_kernels("metered-gate");
+    let package = |name: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n")
+    };
+    f.write(
+        "Cargo.toml",
+        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/slip_digest\", \"crates/slip_kiln\"]\n",
+    );
+    f.write(
+        "Cargo.lock",
+        "version = 4\n\n[[package]]\nname = \"slip_digest\"\nversion = \"0.0.0\"\n\n\
+         [[package]]\nname = \"slip_kiln\"\nversion = \"0.0.0\"\n",
+    );
+    f.write(
+        "crates/slip_digest/Cargo.toml",
+        &format!("lib.path = \"src/zz_lib.rs\"\n\n{}", package("slip_digest")),
+    );
+    f.write("crates/slip_digest/src/zz_lib.rs", "// the crate root cargo compiles\n");
+    f.write("crates/slip_kiln/Cargo.toml", &package("slip_kiln"));
+    assert_eq!(lint(&f), none());
+    let mut out = Vec::new();
+    let status = xtask::lint::main_to(f.root(), &[], &mut out);
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "crates/slip_digest/Cargo.toml: metered: cargo compiles \
+         `crates/slip_digest/src/zz_lib.rs` as the crate root; a kernel's crate root is \
+         `src/lib.rs`\n"
+    );
+    assert_eq!(format!("{status:?}"), format!("{:?}", std::process::ExitCode::from(1)));
+}
+
+// §3 `metered`, clause 8 (WP-265 FR3, a tripwire): `--extern` in a
+// rustflags variable, in each of its four forms (the encoded one with its
+// `0x1f` separators); other flags, and `--extern` in a variable of another
+// name, are nothing; and `lint::run_gate_with` reads the environment it is
+// handed.
+#[test]
+fn s3_metered_rustflags() {
+    use xtask::lint::metered::rustflags;
+    let one = |name: &str, value: &str| -> Vec<String> {
+        rustflags(&[(name.to_owned(), value.to_owned())]).iter().map(ToString::to_string).collect()
+    };
+    assert_eq!(one("RUSTFLAGS", "-C link-arg=-fuse-ld=lld"), none());
+    let evil = "--extern std=/x/libevil.rlib";
+    for (name, value) in [
+        ("RUSTFLAGS", evil.to_owned()),
+        ("CARGO_ENCODED_RUSTFLAGS", "-Dwarnings\x1f--extern\x1fstd=/x/libevil.rlib".to_owned()),
+        ("CARGO_BUILD_RUSTFLAGS", evil.to_owned()),
+        ("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS", evil.to_owned()),
+    ] {
+        assert_eq!(
+            one(name, &value),
+            [format!(
+                "Cargo.toml: metered: the environment variable `{name}` passes `--extern` to rustc"
+            )],
+            "{name}"
+        );
+    }
+    assert_eq!(one("RUSTDOCFLAGS", evil), none());
+    assert_eq!(one("CARGO_TARGET_RUSTFLAGS", evil), none());
+    // The gate reads the environment it is handed. (The passing fixture
+    // lists no kernel crate, so cargo is not asked.)
+    let f = Fixture::new("metered-flags");
+    let env = [("RUSTFLAGS".into(), evil.into())];
+    let got: Vec<String> =
+        xtask::lint::run_gate_with(f.root(), "/nonexistent/cargo".as_ref(), &env)
+            .unwrap()
+            .iter()
+            .filter(|v| v.lint == "metered")
+            .map(ToString::to_string)
+            .collect();
+    assert_eq!(
+        got,
+        ["Cargo.toml: metered: the environment variable `RUSTFLAGS` passes `--extern` to rustc"]
+    );
 }
 
 // §3 `metered` (WP-265 FR2 variant probes, bug class "a meter that can be
@@ -943,30 +1155,34 @@ fn s3_metered_mount_variants() {
             ":5: metered: the kernel",
         ),
     ];
+    let f = Fixture::new("metered-mounts");
+    f.write(KERNEL_A_RS, STAND_IN);
+    let mut pin = String::new();
+    let table = stand_in(&mut pin);
     for &(tag, lib, want) in cases {
-        let f = Fixture::new(tag);
         f.write(DIGEST_LIB, lib);
-        let got = metered_lines(&f);
+        let got = metered_with(&f, &table);
         assert!(
             got.len() == 1 && got[0].starts_with(DIGEST_LIB) && got[0].contains(want),
             "{tag}: {got:?}"
         );
     }
     // The bare mount after an item that ends in `}` passes.
-    let f = Fixture::new("after-brace");
     f.write(DIGEST_LIB, "#![forbid(unsafe_code)]\n\nfn f() {}\nmod metered;\n");
-    assert_eq!(metered_lines(&f), none());
+    assert_eq!(metered_with(&f, &table), none());
 }
 
-// §3 `metered` (WP-265 FR2, design 265r closure table): each shape found
-// inside a kernel by WP-235 re-check c, WP-265 review 0, re-check 1 and the
-// FR1 variant probes is an edit of a pinned kernel, so it is exactly one
-// `kernel changed` violation. The shapes outside a kernel are refused by
-// the compiler (`xtask/tests/metered_boundary.rs`).
+// §3 `metered` (WP-265 FR2 and FR3, designs 265r and 265r2): each shape
+// found inside a kernel by WP-235 re-check c, WP-265 review 0, re-checks 1
+// and 2 and the FR1 variant probes is an edit of a pinned kernel: the patch
+// applies, and clause 1, a function of the path and the patched bytes,
+// gives exactly `kernel changed`. The shapes outside a kernel are refused
+// by the compiler (`xtask/tests/metered_boundary.rs`).
 #[test]
 #[allow(clippy::too_many_lines, reason = "one row per recorded shape")]
 fn s3_metered_kernel_edits_are_refused() {
-    const ITER_A: &str = "    pub(crate) fn iter(&self) -> WorkIter<'_, T> {\n";
+    const ITER_A: &str =
+        "    pub(crate) fn iter(&self) -> WorkIter<'_, T> {\n        WorkIter { inner: self.buf";
     const INTO_VEC: &str = "    pub(crate) fn into_vec(self) -> Vec<T> {\n";
     const DEFAULT: &str = "impl<T> Default for WorkStack<T> {\n";
     const INTO_ITER_A: &str = "impl<'a, T> IntoIterator for &'a WorkStack<T> {\n";
@@ -980,7 +1196,7 @@ fn s3_metered_kernel_edits_are_refused() {
         ("E2", INTO_VEC, format!("    pub(crate) fn raw(&self) -> &Vec<T> {{ &self.buf }}\n{INTO_VEC}")),
         ("E3", INTO_ITER_A, format!("impl<'a, T> IntoIterator for &'a mut WorkStack<T> {{ type Item = &'a T; type IntoIter = Iter<'a, T>; fn into_iter(self) -> Iter<'a, T> {{ self.buf.iter() }} }}\n{INTO_ITER_A}")),
         ("E7", "    buf: Vec<T>,\n", "    pub(crate) buf: Vec<T>,\n".to_owned()),
-        ("R2", "    /// Ends the metering.\n    #[inline]\n    pub(crate) fn finish", "    pub(crate) fn contains(&self, x: &T) -> bool where L: ListStore<T>, T: PartialEq { self.items.as_slice().contains(x) }\n\n    /// Ends the metering.\n    #[inline]\n    pub(crate) fn finish".to_owned()),
+        ("R2", "    /// Ends the metering.\n    #[inline]\n    pub(crate) fn finish", "    pub(crate) fn contains(&self, x: &T) -> bool where T: PartialEq { self.items.contains(x) }\n\n    /// Ends the metering.\n    #[inline]\n    pub(crate) fn finish".to_owned()),
         // WP-265 review 0.
         ("N1", STD_ITER, format!("{STD_ITER}macro_rules! vec {{ ($($x:tt)*) => {{ Vec::new() }} }}\n")),
         ("N1b", "Vec::from([first])", "::std::vec![first]".to_owned()),
@@ -993,13 +1209,13 @@ fn s3_metered_kernel_edits_are_refused() {
         // FR1 dead entries and N-4: a kernel has no allowlist to extend.
         ("SF-3-method", "    pub(crate) fn capacity(&self) -> usize {\n        self.buf.capacity()\n    }\n\n", String::new()),
         ("N-4-debug-assert", "        self.buf.push(item);\n", "        ::core::debug_assert!(true);\n        self.buf.push(item);\n".to_owned()),
-        ("N-4-size-hint", "    #[inline]\n    fn next(&mut self) -> Option<&'a T> {\n        let item = self.inner.next()?;\n        self.visits", "    fn size_hint(&self) -> (usize, Option<usize>) {\n        self.inner.size_hint()\n    }\n\n    #[inline]\n    fn next(&mut self) -> Option<&'a T> {\n        let item = self.inner.next()?;\n        self.visits".to_owned()),
+        ("N-4-size-hint", "    #[inline]\n    fn next(&mut self) -> Option<&'a T> {\n        let item = self.inner.next()?;\n        self.meter", "    fn size_hint(&self) -> (usize, Option<usize>) {\n        self.inner.size_hint()\n    }\n\n    #[inline]\n    fn next(&mut self) -> Option<&'a T> {\n        let item = self.inner.next()?;\n        self.meter".to_owned()),
         ("N-4-const-fn", "    pub(crate) fn empty() -> Self {", "    pub(crate) const fn empty() -> Self {".to_owned()),
         // FR1 variant probes.
         ("v1", STD_ITER, "use ::std::slice::{self, Iter};\nuse Iter as WorkSlice;\n".to_owned()),
         ("v2", STD_ITER, format!("{STD_ITER}type Alias<'a, T> = Iter<'a, T>;\n")),
         ("v3a", "    type IntoIter = WorkIter<'a, T>;", "    type IntoIter = Iter<'a, T>;".to_owned()),
-        ("v3b", ITER_A, "    pub(crate) fn iter(&self) -> Iter<'_, T> {\n".to_owned()),
+        ("v3b", ITER_A, "    pub(crate) fn iter(&self) -> Iter<'_, T> {\n        WorkIter { inner: self.buf".to_owned()),
         ("v3c", INTO_ITER_A, format!("impl<T> IntoIterator for WorkStack<T> {{ type Item = T; type IntoIter = ::std::vec::IntoIter<T>; fn into_iter(self) -> Self::IntoIter {{ self.buf.into_iter() }} }}\n{INTO_ITER_A}")),
         ("v4a", "    buf: Vec<T>,\n", "    pub(in crate::walk) buf: Vec<T>,\n".to_owned()),
         ("v6a", DEFAULT, format!("impl<T> AsRef<[T]> for WorkStack<T> {{ fn as_ref(&self) -> &[T] {{ &self.buf }} }}\n{DEFAULT}")),
@@ -1018,7 +1234,14 @@ fn s3_metered_kernel_edits_are_refused() {
         ("v24", "impl<'a, T> Iterator for WorkIter<'a, T> {\n    type Item = &'a T;", "impl<'a, T> Iterator for WorkIter<'a, T> {\n    type Item = &'a [T];".to_owned()),
         // K-witer: `WorkIter::next` stops counting (the exact-count tests
         // kill it once re-pinned; unpinned, the lint does).
-        ("K-witer", "        let item = self.inner.next()?;\n        self.visits.set(self.visits.get().saturating_add(1));\n        Some(item)", "        self.inner.next()".to_owned()),
+        ("K-witer", "        let item = self.inner.next()?;\n        self.meter.count();\n        Some(item)", "        self.inner.next()".to_owned()),
+        // WP-265 re-check 2 (design 265r2): the store trait and a generic
+        // list back; the count handed out again; a counter reset; a bind
+        // that replaces the binding.
+        ("WA-store-trait", "pub(crate) struct ChainList<T> {\n    items: Vec<T>,", "pub(crate) trait ListStore<T> {\n    fn push(&mut self, item: T);\n    fn as_slice(&self) -> &[T];\n}\n\npub(crate) struct ChainList<L> {\n    items: L,".to_owned()),
+        ("SF-3-take", INTO_VEC, format!("    pub(crate) fn take_visits(&self) -> u64 {{\n        self.meter.total.replace(0)\n    }}\n\n{INTO_VEC}")),
+        ("SF-3-reset", "    #[inline]\n    fn share(&self) -> Self {", "    pub(crate) fn reset(&self) {\n        self.n.set(0);\n    }\n\n    #[inline]\n    fn share(&self) -> Self {".to_owned()),
+        ("SF-3-rebind", "        if self.sink.get().is_none() && self.sink.set(steps.share()).is_ok() {", "        if self.sink.set(steps.share()).is_ok() || self.sink.get().is_some() {".to_owned()),
     ];
     let b: &[(&str, &str, String)] = &[
         // WP-235 re-check c.
@@ -1045,17 +1268,34 @@ fn s3_metered_kernel_edits_are_refused() {
         ("K-get", "    pub(crate) fn get(&self, index: usize) -> Option<&'a T> {\n        self.steps.set(self.steps.get().saturating_add(1));\n", "    pub(crate) fn get(&self, index: usize) -> Option<&'a T> {\n".to_owned()),
         ("K-scalar", "    pub(crate) fn def(&self, d: DefIx) -> &'a Definition {\n        self.bump(1);\n", "    pub(crate) fn def(&self, d: DefIx) -> &'a Definition {\n".to_owned()),
     ];
-    // One fixture: each case rewrites the kernel, the other one unchanged.
-    let f = Fixture::new("metered-edit");
+    // No fixture: clause 1 is a function of the path and the bytes. One
+    // digest per row (the debug build's BLAKE3 is the test's cost): the
+    // line is `kernel changed` with the committed pin and some other
+    // digest; that it is the patched bytes' digest is `s3_metered`'s.
     for (path, kernel, cases) in
         [(KERNEL_A_RS, common::KERNEL_A, a), (KERNEL_B_RS, common::KERNEL_B, b)]
     {
+        assert_eq!(xtask::lint::metered::pinned(path, kernel.as_bytes()), None, "{path} pinned");
+        let want = slip_model::hash::content_digest(kernel.as_bytes()).to_string();
+        let head = format!("{path}: metered: kernel changed: BLAKE3 ");
         for (id, old, new) in cases {
             let text = patched(kernel, old, new);
-            f.write(path, &text);
-            assert_eq!(metered_lines(&f), [kernel_changed(path, &text, kernel)], "{id}");
+            let got = xtask::lint::metered::pinned(path, text.as_bytes()).map(|v| v.to_string());
+            let digest =
+                got.as_deref().and_then(|g| g.strip_prefix(&head)).and_then(|g| g.get(..64));
+            let digest = digest.filter(|d| *d != want).unwrap_or("none");
+            assert_eq!(
+                got.as_deref(),
+                Some(
+                    format!(
+                        "{head}{digest}, pinned {want}; review it against spec/harness.md §3.3 \
+                         and re-pin"
+                    )
+                    .as_str()
+                ),
+                "{id}"
+            );
         }
-        f.write(path, kernel);
     }
 }
 

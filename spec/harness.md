@@ -840,7 +840,7 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `api-tests` | Every directory under `crates/slip_script/tests/api/` with a `transform.cpp` has `t.cpp` and `expect.txt`, lies in no other, and its `// spec:` line names a heading of `spec/api.md`; no other file lies there (`spec/api.md` §11). |
 | `real-path` | Outside `crates/slip_spelling/`, non-test code under `crates/*/src/` does not name `canonicalize` unless the line directly above carries `// canonicalize: ` with a non-empty reason (`spec/edits.md` §2.1). |
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `parse_observer_with_pre`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
-| `metered` | The kernels behind the digest and inclusion cost meters are the reviewed ones and are what their crates compile (WP-235, WP-265, §3.3): each file of the table `KERNELS` of `xtask/src/lint/metered.rs` has its pinned BLAKE3 digest; its crate's `src/lib.rs` mounts it with one bare `mod <name>;`; no `.rs` file under `crates/` or `xtask/` holds an `extern crate` item. |
+| `metered` | The kernels behind the digest and inclusion cost meters are the reviewed ones and are what their crates compile (WP-235, WP-265, §3.3): each file of the table `KERNELS` of `xtask/src/lint/metered.rs` has its pinned BLAKE3 digest, carries only the attributes §3.3 lists and defines no trait; its crate's `src/lib.rs` mounts it with one bare `mod <name>;`; no `.rs` file under `crates/` or `xtask/` holds an `extern crate` item; the repository's cargo configuration is the pinned one. In the gate, cargo is asked: the kernel crate's library root is its `src/lib.rs`, and none of its extern names is `std`, `core`, `alloc` or an identifier of its kernel. |
 | `retired-causes` | No digest cause deleted from the code (the table `RETIRED` of `xtask/src/lint/retired_causes.rs`) is named in a listed file under `spec/`, `docs/` or `crates/*/src/`, except the dated records `spec/landed/`, `docs/wp/` and `docs/design/notes/` (WP-231). |
 
 Lints read the files tracked by git, so build output and worktrees are
@@ -969,10 +969,12 @@ in both places.
 
 - **`metered`.** `KERNELS` lists, for each kernel, its crate directory, its
   module name and the BLAKE3 digest of its file `<crate>/src/<name>.rs`
-  (`slip_digest` / `metered`, `slip_kiln` / `metered_record`). Files are
-  tokenised with the textual Rust tokeniser; the lint matches adjacent
-  tokens only. For each kernel whose `<crate>/src/lib.rs` is listed in the
-  repository:
+  (`slip_digest` / `metered`, `slip_kiln` / `metered_record`). `CONFIGS`
+  lists the repository's cargo configuration files with their digests
+  (`.cargo/config.toml`). Rust files are tokenised with the textual Rust
+  tokeniser; the lint matches adjacent tokens only. It reads no manifest:
+  what a `Cargo.toml` means is asked of cargo (clauses 6 and 7).
+  For each kernel whose `<crate>/src/lib.rs` is listed in the repository:
   1. the kernel file is listed and the digest of its bytes is the pinned
      one (else, without a line, ``kernel file missing`` or ``kernel
      changed: BLAKE3 <got>, pinned <want>; review it against
@@ -980,15 +982,46 @@ in both places.
   2. in `lib.rs`, the tokens `mod <name>` occur exactly once, are followed
      by `;`, are inside no `{`, `(` or `[`, and the token before `mod` is
      `;` or `}` (else ``mounts `<name>` <n> times``, or at its line ``the
-     kernel `<name>` is mounted by one bare `mod <name>;` ``); and
-     `<crate>/Cargo.toml`, if listed, has no `path` key in a `[lib]` table
-     (``the kernel's crate root is `src/lib.rs` ``).
-  Independently of the table, in every listed `.rs` file under `crates/`
-  or `xtask/`:
-  3. the token `extern` directly followed by `crate` is a violation at its
-     line (``an `extern crate` item can rename a crate root under a
-     kernel``).
+     kernel `<name>` is mounted by one bare `mod <name>;` ``);
+  4. if clause 1 holds, in the kernel file: each `#` is followed by `[`
+     and then by one of `inline`, `allow`, `expect`, `doc`, `cfg` (else,
+     at its line, ``a kernel has no inner attribute`` or ``a kernel does
+     not carry the attribute `<name>` ``); and the token `trait` does not
+     occur (``a kernel defines no trait``).
+  Independently of the table:
+  3. in every listed `.rs` file under `crates/` or `xtask/`, the token
+     `extern` directly followed by `crate` is a violation at its line
+     (``an `extern crate` item can rename a crate root under a kernel``);
+  5. every listed file named `config` or `config.toml` in a directory
+     named `.cargo` is in `CONFIGS` (else ``an unpinned cargo
+     configuration file``) and has its pinned digest (else ``cargo
+     configuration changed: BLAKE3 <got>, pinned <want>; check that it
+     gives rustc no flags (spec/harness.md §3.3) and re-pin``).
   A kernel whose `lib.rs` is not listed is skipped: its crate is absent.
+  `cargo xtask lint` and the gate's `lint` step then ask cargo, once:
+  `cargo metadata --format-version 1 --locked --all-features` in the
+  repository root (a failure is the violation ``cargo metadata failed:
+  <first line of its error>`` at `Cargo.toml`). For each kernel, at
+  `<crate>/Cargo.toml`:
+  6. the package whose `manifest_path` is that file exists (else ``cargo
+     lists no package here``) and has exactly one target whose `kind` has
+     none of `bin`, `example`, `test`, `bench`, `custom-build`, and that
+     target's `src_path` is the manifest's directory followed by
+     `src/lib.rs` (else ``cargo compiles `<src_path>` as the crate root;
+     a kernel's crate root is `src/lib.rs` ``);
+  7. no `name` in the `deps` of the package's node of `resolve.nodes` (the
+     extern names cargo gives the crate, dependencies of every kind and
+     feature) is `std`, `core`, `alloc` or the text of a token of the
+     kernel file (else ``cargo gives the crate the extern name `<name>`,
+     which the kernel `<name>.rs` uses``).
+  And, at `Cargo.toml`:
+  8. no environment variable named `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`,
+     `CARGO_BUILD_RUSTFLAGS` or `CARGO_TARGET_<…>_RUSTFLAGS` contains
+     `--extern` (else ``the environment variable `<NAME>` passes
+     `--extern` to rustc``).
+  Clauses 5 and 8 are tripwires for two routes that were shown, not a
+  proof about the toolchain (§3.3, not claimed 6). The fixture tests of
+  this section run clauses 1 to 5 only.
 - **`retired-causes`.** Each entry of `RETIRED` is a cause string
   deleted from the code and the package that deleted it. Every listed file
   whose path starts with `spec/` or `docs/`, or is `crates/<crate>/src/…`,
@@ -1008,43 +1041,87 @@ if every read of the guarded data is counted. The guarded data therefore
 sits in the private fields of types defined in two kernel files, and
 Rust's privacy rules refuse a read written anywhere else.
 
-| Kernel | Guarded data | Counted reads | Ends the metering |
-|---|---|---|---|
-| `crates/slip_digest/src/metered.rs` | the elements of a `WorkStack` and of a `ChainList` | `pop`, and each element a `WorkIter` yields | `into_vec`, `finish` |
-| `crates/slip_kiln/src/metered_record.rs` | the `PpRecord` given to `Inclusions::from_record` | each element a `MeteredIter` yields, each `get` and index, each call of a scalar accessor | nothing |
+| Kernel | Guarded data | Counted reads | Counted into | Ends the metering |
+|---|---|---|---|---|
+| `crates/slip_digest/src/metered.rs` | the elements of a `WorkStack` and of a `ChainList`, each kept in a `Vec` the kernel owns | `pop`, and each element a `WorkIter` yields | the `Steps` the list is bound to | `into_vec`, `finish` |
+| `crates/slip_kiln/src/metered_record.rs` | the `PpRecord` given to `Inclusions::from_record` | each element a `MeteredIter` yields, each `get` and index, each call of a scalar accessor | a counter local to `from_record_counted` | nothing |
 
 `Inclusions::from_record` and `from_record_counted` are defined in the
 second kernel. They are the only functions that hold the record beside
 its view, and they pass the view alone to `inclusions::build`.
 
-**The claim.** In a tree that compiles and passes `metered`, code outside
-a kernel obtains an element of the guarded data only from a kernel
-function, and each element so obtained costs one step.
+A `Steps` is a counter that only grows: it has `add` and `get`, and no
+reset. A `ChainList` is bound to a `Steps` when it is made. A `WorkStack`
+counts from its first read and is bound by its first `bind`, which adds
+what it counted so far; a later `bind` changes nothing. Once a list is
+bound, each counted read is in its counter at once. No function hands a
+count to the caller to forward.
+
+**The claim.** In a tree that compiles and passes `metered`, built by the
+gate's toolchain: code outside a kernel obtains an element of the guarded
+data only from a kernel function; each element so obtained adds one step
+to the list's counter (to the record view's counter); and a kernel passes
+guarded data to no code outside itself other than the listed "ends the
+metering" results.
+
+**The caller's part (not proven; the exact-count tests guard it).**
+- It binds each list to the counter of its domain. A list bound to
+  another counter, or never bound, loses all of its counts together: the
+  honest ones and those of its test seam.
+- It reports the counters unaltered (`DigestWorkCells::snapshot`,
+  `from_record_counted`'s result), and keeps `work_steps` in step with
+  `ChainList::visits`.
 
 **Not claimed.** (1) Loops over data the caller derived from counted
-reads: each such loop that a cost guard names counts inside the loop
-(WP-235 MF-2). (2) Work a caller does on its record before the call.
-(3) Lists inside one element. (4) A record the build obtains otherwise
-than as its argument. (5) A crate that does not use the kernel: the
-exact-count tests of §Tests guard that.
+reads, a second list holding the same elements included: each such loop
+that a cost guard names counts inside the loop (WP-235 MF-2). (2) Work a
+caller does on its record before the call. (3) Lists inside one element,
+and what an element's destructor does. (4) A record the build obtains
+otherwise than as its argument. (5) A crate that does not use the kernel,
+or a copy of a kernel (a second mount by `#[path]`, an `include!`, a
+pasted file): a copy is another module with other types and gives no
+access to the kernel's lists. The exact-count tests of §Tests guard (5).
+(6) The toolchain and its configuration: rustc and its flags, the
+sysroot, a wrapper, cargo configuration outside the repository. They are
+the gate's (§2), not the tree's. `metered` trips on the two routes that
+were shown (clauses 5 and 8) and proves nothing further about them.
+(7) What a Kiln accessor costs inside Kiln: the meter charges one step
+for a call.
 
 **Kernel rules.** A kernel file:
 - gives every field of every type no visibility modifier;
 - hands out guarded data only through a function that counts each
   element, or through a listed "ends the metering" function;
+- passes guarded data, or a reference to it or to what holds it, to no
+  code outside the file. So it defines no trait; it has no `dyn` type and
+  no function-pointer type; and its bounded type parameters and
+  `impl Trait` parameters are exactly these three, none of which is given
+  guarded data: `I: IntoIterator<Item = T>` of `WorkStack::extend` (its
+  value flows in), `impl Into<ReadOwner>` of `MeteredRecord::reads` (the
+  same), and `impl FnOnce(MeteredRecord<'_>) -> R` of `with_view` (it
+  receives the counting view). Every other type parameter is unbounded,
+  so the compiler lets the kernel call nothing of that type's.
+  `metered.rs` has no path into its crate; `metered_record.rs` calls into
+  its crate only `inclusions::build`, with the view;
 - implements for its types only `Default`, `Clone` and `Copy` (views),
   `Iterator` with `next` alone, `IntoIterator` into its own metered
   iterator, and `Index<usize>` with `Output = T`;
-- calls no bang macro and has no `derive`, no `cfg_attr`, and no `cfg`
-  other than `#[cfg(test)]` on `with_view`;
-- names std through `::std::`;
+- gives `Steps` no function that lowers, sets or replaces a count, and
+  gives a bound list no function that changes its binding;
+- calls no bang macro and has no `derive`;
+- carries only these attributes: `#[inline]`; `#[allow(…)]` or
+  `#[expect(…)]` with a `reason`; `#[doc(hidden)]`; `#[cfg(test)]`, on
+  `with_view` alone. It has no inner attribute;
+- names std through `::std::`, and uses no identifier that is an extern
+  name of its crate;
 - in `metered_record.rs`, builds a `MeteredRecord` only in
   `from_record_counted` and `with_view`, and gives each accessor exactly
   one call on the record.
 
-A change to a kernel, or to `KERNELS`, is reviewed against these rules by
-an independent reviewer before it merges, whatever the package's
-trusted-base line says.
+A change to a kernel, to `KERNELS` or to `CONFIGS` is reviewed against
+these rules by an independent reviewer before it merges, whatever the
+package's trusted-base line says. The lint checks the attribute names and
+the absence of `trait` (clause 4); the rest is the reviewer's.
 
 ## 4. Work packages
 
@@ -3170,22 +3247,32 @@ such tests prints which kind each root is, and fails in the same case.
 
 - `xtask/tests/lint.rs` — §3: for each lint, a fixture tree that passes and
   one that fails with the expected message.
-  For `metered` (§3.3): `s3_metered` (the passing fixture carries both
-  committed kernels and their mount lines; one fixture per clause),
-  `s3_metered_mount_variants` and `s3_metered_kernel_edits_are_refused`
-  (each recorded in-kernel shape is one `kernel changed`).
+  For `metered` (§3.2, §3.3): `s3_metered` (the passing fixture carries both
+  committed kernels and their mount lines; one fixture per clause of 1 to 3
+  and 5), `s3_metered_mount_variants`, `s3_metered_kernel_syntax` (clause
+  4, through the entry that takes a kernel table),
+  `s3_metered_gate_asks_cargo` (`lint::run` reads no manifest;
+  `lint::run_gate` asks cargo), `s3_metered_rustflags` (clause 8) and
+  `s3_metered_kernel_edits_are_refused` (each recorded in-kernel shape is
+  one `kernel changed` from clause 1 alone).
 - `xtask/tests/metered_boundary.rs` — §3.3: the models of
   `xtask/tests/metered/`, compiled by `rustc` beside the committed kernels
   and stand-ins for the Kiln types, fail exactly at their marked lines with
   their marked codes (`wp265_outside_reads_do_not_compile`,
   `wp265_build_cannot_take_the_raw_record`,
   `wp265_a_kernel_cannot_be_mounted_twice_or_redirected`,
-  `wp265_a_borrowed_record_cannot_be_parked`); the harness refuses an
+  `wp265_a_borrowed_record_cannot_be_parked`,
+  `wp265_the_store_and_the_count_stay_in_kernel_a`,
+  `wp265_a_copy_of_a_kernel_is_another_module`); the harness refuses an
   unmarked error (`wp265_the_harness_holds_rustc_to_the_marks`); the
   counted spellings compile and count
-  (`wp265_counted_spellings_compile_and_count`). With the exact-count tests
-  of `slip_digest` (`rules::wp180_fr3_from_record_is_not_quadratic_g2_g3`,
-  `wp235_mf1_*`, `wp235_mf2_*`) and of `slip_kiln`
+  (`wp265_counted_spellings_compile_and_count`, with `ok.rs` and
+  `ok_digest.rs`); cargo's answer for the manifest shapes of re-check 2
+  gives clauses 6 and 7 exactly
+  (`wp265_cargo_states_the_crate_root_and_the_extern_names`). With the
+  exact-count tests of `slip_digest`
+  (`rules::wp180_fr3_from_record_is_not_quadratic_g2_g3`, `wp235_mf1_*`,
+  `wp235_mf2_*`) and of `slip_kiln`
   (`inclusions::tests::wp265_view_accessors_cost_what_they_hand_out`).
 - `xtask/tests/ci.rs` — §2: step selection, order, output lines, exit status,
   with fake `cargo`; §2.1 slices end to end.

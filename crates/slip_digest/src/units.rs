@@ -21,6 +21,10 @@ use crate::walk::Walk;
 /// `Unaccounted("redecls/limit")`.
 pub(crate) const REDECL_LIMIT: usize = 1 << 20;
 
+/// The largest capacity of `Walk::chain_buf` that `chain` gives back for the
+/// next call; a larger buffer (a long chain) is freed.
+const CHAIN_BUF_KEEP: usize = 1024;
+
 /// Small inline-buffered declaration list (4 inline slots; WP-210): avoids
 /// heap `Vec<DeclId>` allocations on `Walk::chain` and `Walk::redecls` for
 /// the 95%+ of declarations with <= 4 redeclarations.
@@ -44,6 +48,19 @@ impl SmallDecls {
     #[inline]
     pub(crate) fn one(d: DeclId) -> Self {
         Self { inline: [d, Self::DUMMY, Self::DUMMY, Self::DUMMY], len: 1, overflow: Vec::new() }
+    }
+
+    /// The list of `ds`: inline up to 4, else spilled (the representation
+    /// `push` gives).
+    #[inline]
+    pub(crate) fn from_slice(ds: &[DeclId]) -> Self {
+        if ds.len() <= 4 {
+            let mut inline = [Self::DUMMY; 4];
+            inline[..ds.len()].copy_from_slice(ds);
+            Self { inline, len: ds.len() as u8, overflow: Vec::new() }
+        } else {
+            Self { inline: [Self::DUMMY; 4], len: Self::SPILLED, overflow: ds.to_vec() }
+        }
     }
 
     #[inline]
@@ -109,31 +126,6 @@ impl PartialEq<Vec<DeclId>> for SmallDecls {
 impl AsRef<[DeclId]> for SmallDecls {
     #[inline]
     fn as_ref(&self) -> &[DeclId] {
-        self
-    }
-}
-
-/// `Walk::chain`'s list while the chain is read (WP-235 FR2 MF-2) is a
-/// [`ChainList`] of kernel A (`crate::metered`, `spec/harness.md` §3.3) over
-/// this store.
-impl crate::metered::ListStore<DeclId> for SmallDecls {
-    #[inline]
-    fn empty() -> Self {
-        SmallDecls::new()
-    }
-
-    #[inline]
-    fn push(&mut self, item: DeclId) {
-        SmallDecls::push(self, item);
-    }
-
-    #[inline]
-    fn len(&self) -> usize {
-        <[DeclId]>::len(self)
-    }
-
-    #[inline]
-    fn as_slice(&self) -> &[DeclId] {
         self
     }
 }
@@ -1806,7 +1798,7 @@ impl Walk<'_> {
         // A test lowers the limit to reach the break (WP-235 FR2 MF-2).
         #[cfg(test)]
         let limit = tests::CHAIN_LIMIT.with(std::cell::Cell::get).unwrap_or(REDECL_LIMIT);
-        let mut out = ChainList::<SmallDecls>::new();
+        let mut out = ChainList::with_buffer(self.chain_buf.take(), self.digest_work.chain());
         let mut iterated = false;
         for d in ast.redecls_of(start) {
             iterated = true;
@@ -1833,10 +1825,15 @@ impl Walk<'_> {
             }
             out.push(d);
         }
-        let visits = out.take_visits();
-        self.count_work(visits);
-        self.bump_chain_steps(visits);
-        let mut out = out.finish();
+        // `chain_steps` already holds the list's reads; `work_steps` keeps
+        // its own copy of them.
+        self.count_work(out.visits());
+        let mut buf = out.finish();
+        let mut out = SmallDecls::from_slice(&buf);
+        buf.clear();
+        if buf.capacity() <= CHAIN_BUF_KEEP {
+            self.chain_buf.set(buf);
+        }
         if out.is_empty() {
             if !iterated {
                 self.count_work(1);
@@ -2022,12 +2019,13 @@ mod tests {
             let src = format!("{}int x = 1;\n", "extern int x;\n".repeat(n - 1));
             with_walk(&src, |w| {
                 let x = w.entity(named(w, "x", DeclKind::Var)[0]);
-                w.digest_work.reset();
+                // Counters only grow: the call's steps are the difference.
+                let before = w.digest_work.snapshot().chain_steps;
                 let _guard = Reset;
                 CHAIN_RESCAN.with(|c| c.set(rescan));
                 CHAIN_LIMIT.with(|c| c.set(limit));
                 let chain = w.chain(x);
-                (chain.len(), w.digest_work.snapshot().chain_steps)
+                (chain.len(), w.digest_work.snapshot().chain_steps - before)
             })
         };
         // The sum 0 + 1 + ... + (k - 1).

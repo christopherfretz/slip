@@ -722,16 +722,12 @@ fn compute(w: &mut Walk<'_>, owner: DeclId) -> Numbering {
     w.node_aborts = node_aborts;
     w.bytes = bytes;
     let mut n = Numbering { cut, ..Numbering::default() };
+    record.types.bind(w.digest_work.local());
+    record.params.bind(w.digest_work.local());
+    record.others.bind(w.digest_work.local());
     for (i, &t) in record.types.iter().enumerate() {
         n.type_index.insert(t, i as u64);
     }
-    w.bump_local_steps(
-        record
-            .types
-            .take_visits()
-            .saturating_add(record.params.take_visits())
-            .saturating_add(record.others.take_visits()),
-    );
     n.types = record.types.into_vec();
     for d in inits.into_iter().chain(record.params.into_vec()).chain(record.others.into_vec()) {
         w.bump_local_steps(1);
@@ -1028,11 +1024,11 @@ fn local_type(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     w.bump_local_steps(1);
     let t = w.ast.first(d);
     if numbering_mode(w) {
+        w.local.record.types.bind(w.digest_work.local());
         #[cfg(test)]
         if tests::RESCAN_TYPES.with(std::cell::Cell::get) {
             std::hint::black_box(w.local.record.types.iter().any(|&x| x == t));
         }
-        w.bump_local_steps(w.local.record.types.take_visits());
         if !w.local.record.seen.insert(t) {
             return;
         }
@@ -1085,8 +1081,8 @@ fn local_type(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     w.decl_stream(s, from, t);
     w.in_constant = in_constant;
     if named {
+        w.unit.local.scopes.bind(w.digest_work.local());
         w.unit.local.scopes.pop();
-        w.bump_local_steps(w.unit.local.scopes.take_visits());
     }
 }
 
@@ -1139,8 +1135,8 @@ pub(crate) fn write_scope_names(w: &mut Walk<'_>, s: &mut Stream) {
         c = ast.decls.get(x).ctx();
     }
     around.reverse();
+    w.unit.local.scopes.bind(w.digest_work.local());
     let all: Vec<DeclId> = around.into_iter().chain(w.unit.local.scopes.iter().copied()).collect();
-    w.bump_local_steps(w.unit.local.scopes.take_visits());
     s.count(all.len());
     for t in all {
         w.write_name(s, t);
