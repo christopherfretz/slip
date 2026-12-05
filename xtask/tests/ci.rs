@@ -5781,6 +5781,7 @@ fn wp281_initial_gate_witness_checks_its_compiled_profile() {
     // while reusing the dependencies of this test's Cargo build. Four
     // codegen units keep the extra xtask-only build small.
     let build_dir = std::env::var_os("CARGO_BUILD_BUILD_DIR").map_or_else(
+        // test-scratch: tool allocates: Cargo: the build directory is locked and Cargo chooses its artifact paths.
         || Path::new(env!("CARGO_TARGET_TMPDIR")).parent().unwrap().to_path_buf(),
         PathBuf::from,
     );
