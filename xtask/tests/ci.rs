@@ -4888,13 +4888,10 @@ fn assert_shard_cargo_invocations(log: &Path, step: &str, shard: usize) {
     let expected: &[&str] = match (step, shard) {
         // B runs whole in every slice (note 258r2 §6), so the doc tests do.
         (_, 0) => panic!("slices count from 1"),
-        ("test", _) => {
-            &["build -p slip_cli", "run --quiet", "test --no-run", "test --no-fail-fast"]
-        }
         ("kiln", 1) => {
             &["build -p slip_cli", "run --quiet", "test --no-run", "test --no-fail-fast", "clippy"]
         }
-        ("kiln", _) => {
+        ("test" | "kiln", _) => {
             &["build -p slip_cli", "run --quiet", "test --no-run", "test --no-fail-fast"]
         }
         _ => panic!("unexpected shard step {step}"),
