@@ -908,6 +908,7 @@ pub(super) fn friend_ties(
         }
         let Some(bound) = binding.bound else {
             let dependent_form = ast
+                .decls
                 .friend_form_row(d)
                 .is_some_and(|row| row.flags.contains(FriendFormFlags::DEPENDENT));
             let dependent_type = matches!(
