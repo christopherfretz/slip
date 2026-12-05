@@ -9,29 +9,22 @@
 //! then is distinct from the selected partial, which the specialisation's
 //! unit records. This module writes one derived unit per committed
 //! `PartialMatch` key. The root supplies selections and the keyed rows
-//! supply name lookups (design 267r §2). Form A also retains the earlier
-//! names walk temporarily to audit row coverage.
+//! supply name lookups (design 267r §2). Kiln supplies an account for
+//! every key whose names are fully covered.
 //!
 //! ```text
 //! key    := kind 34 substitution, parent Unit(key of D), name 16 substitution(k), disc
 //! stream := k: uv, form: uv (1 root), outcome: uv, deduced: list<ArgView>,
 //!           slots: list<Slot>, rows: list<Row>
 //! Slot   := 0 not reached | 1 failed | 2 list<Root>
-//! Root   := 1 expression: child, operands, names
-//!         | 2 type: the type's digest, operands, names
+//! Root   := 1 expression: child, operands
+//!         | 2 type: the type's digest, operands
 //!         | 3 template: ArgView
 //!         | 4 value: ArgView
 //!         | 5 pack: indeterminate (substitution/pack-root)
 //! operands := count, then each entry as an operand unit writes it (§3.7)
-//! names  := list<ref>: the declarations the names written in the root's
-//!           types bind (Layer S `Slot::Names`), in walk order
 //! Row    := entry ordinal, role, flags, entity and found or a tagged cause
 //! ```
-//!
-//! In Form A, a root's sugar also supplies its existing names, including
-//! those written in the qualifier of `typename E<typename T::X>::type`
-//! (WP-267 review WA-1). Form B replaces that frozen walk with Kiln's
-//! per-key completeness account.
 //!
 //! `D` is the partial specialisation (its first declaration, Kiln's
 //! `SubstKey::template`); `disc` is the digest of the key's canonical
@@ -51,8 +44,8 @@ use std::collections::HashSet;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::types::{ArgView, TemplateArg};
 use slip_kiln::kiln::ast::written_refs::{
-    REF_DEPENDENT, REF_REVERSED, REF_REWRITTEN, RefRole, RootTag, SPEC_BUILTIN, SUBST_DEPENDENT,
-    SUBST_EXPANDED, SubstKeyId, SubstKind, SubstOutcome, Unrecorded,
+    REF_REVERSED, REF_REWRITTEN, RefRole, RootTag, SPEC_BUILTIN, SUBST_DEPENDENT, SUBST_EXPANDED,
+    SubstKeyId, SubstKind, SubstOutcome, Unrecorded,
 };
 use slip_kiln::kiln::ast::{ArgListId, DeclId};
 use slip_model::Digest;
@@ -69,8 +62,8 @@ use crate::walk::{FastMap, Walk};
 pub(crate) const PARTIAL_MATCH: u64 = 1;
 /// `k` of a sentinel (WP-153 §3.3, §6).
 pub(crate) const SENTINEL: u64 = 7;
-/// `form` 3: roots, frozen names, and keyed rows (design 267r §3).
-const FORM_A: u64 = 3;
+/// `form` 4: roots and accounted keyed rows (design 267r §3).
+const FORM_B: u64 = 4;
 
 /// An image without the table or its keys (WP-153 §6.2).
 pub(crate) const OFF: Cause = Cause::Unaccounted("substitution/off");
@@ -101,13 +94,11 @@ pub(crate) const PACK_ROOT: Cause = Cause::Unaccounted("substitution/pack-root")
 /// local, so none is expected (WP-267 review N-5); one that appears has
 /// no parent key and is not read.
 pub(crate) const LOCAL: Cause = Cause::Unaccounted("substitution/local");
-/// The sugar of a root's type nests deeper than the operand walk reads
-/// (`operands::MAX_DEPTH`): the names it binds are not all collected.
-pub(crate) const SUGAR_DEPTH: Cause = Cause::Unaccounted("substitution/sugar-depth");
 const ROW_MISS: Cause = Cause::Unaccounted("substitution/row-miss");
 const ROW_UNRESOLVED: Cause = Cause::Unaccounted("substitution/row-unresolved");
 const FOLDED: Cause = Cause::Unaccounted("substitution/folded");
 const HEAD_OPERAND: Cause = Cause::Unaccounted("substitution/head-operand");
+const UNACCOUNTED: Cause = Cause::Unaccounted("substitution/unaccounted");
 
 /// What a substitution unit is (`WrittenPart::substitution`), so that its
 /// key can be formed again (`demand::part_key`), its stream written again
@@ -151,7 +142,7 @@ pub(crate) struct Counts {
     row_miss: u64,
     head_operand: u64,
     folded: u64,
-    names_unexplained: u64,
+    unaccounted: u64,
 }
 
 #[derive(Debug, Default)]
@@ -177,11 +168,11 @@ impl Rows {
 
 #[derive(Default)]
 struct Evidence {
-    names: Vec<DeclId>,
     rows: Rows,
     bound: bool,
     folded: bool,
     head_operand: bool,
+    unaccounted: bool,
 }
 
 /// The index of `kind` in [`Counts`]' arrays.
@@ -257,26 +248,7 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
     }
     let keys: Vec<(SubstKeyId, SubstKind, DeclId)> =
         w.ast.written_refs.subst_keys().map(|(id, k)| (id, k.kind, k.template)).collect();
-    let partials: HashSet<_> = keys
-        .iter()
-        .filter(|(_, kind, _)| *kind == SubstKind::PartialMatch)
-        .map(|&(_, _, template)| template)
-        .collect();
     let misses: HashSet<_> = refs.spec_misses().iter().map(|miss| miss.spec).collect();
-    let mut pattern_names = FastMap::<DeclId, HashSet<DeclId>>::default();
-    if !partials.is_empty() {
-        for (_, entry) in refs.iter() {
-            if let Some(owner) = entry.enclosing
-                && partials.contains(&owner)
-                && entry.flags & REF_DEPENDENT == 0
-            {
-                pattern_names
-                    .entry(owner)
-                    .or_default()
-                    .extend([entry.entity, entry.found].into_iter().flatten());
-            }
-        }
-    }
     let mut unread = [false; 5];
     let mut local = false;
     for (id, kind, template) in keys {
@@ -296,7 +268,7 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
             local = true;
             continue;
         }
-        let u = partial_match(w, id, misses.contains(&template), pattern_names.get(&template));
+        let u = partial_match(w, id, misses.contains(&template));
         written.push(u);
     }
     if local {
@@ -401,12 +373,7 @@ fn disc(w: &mut Walk<'_>, args: ArgListId) -> Hashed {
 }
 
 /// The unit of `PartialMatch` key `id` (WP-153 §3.3, §3.4).
-fn partial_match(
-    w: &mut Walk<'_>,
-    id: SubstKeyId,
-    row_miss: bool,
-    pattern_names: Option<&HashSet<DeclId>>,
-) -> Written {
+fn partial_match(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
     let key = *w.ast.written_refs.subst_key(id);
     let d = w.entity(key.template);
     let disc = disc(w, key.args);
@@ -441,14 +408,7 @@ fn partial_match(
     w.subst_counts.row_miss += u64::from(row_miss);
     w.subst_counts.head_operand += u64::from(evidence.head_operand);
     w.subst_counts.folded += u64::from(evidence.folded);
-    let rows = w.ast.written_refs.subst_rows(id);
-    for name in evidence.names {
-        if !pattern_names.is_some_and(|names| names.contains(&name))
-            && !rows.iter().any(|row| row.entity == Some(name) || row.found == Some(name))
-        {
-            w.subst_counts.names_unexplained += 1;
-        }
-    }
+    w.subst_counts.unaccounted += u64::from(evidence.unaccounted);
     if !evidence.bound {
         w.subst_counts.empty += 1;
     }
@@ -500,7 +460,7 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
     }
     crate::operands::begin_inline(w);
     let refs = w.op_refs;
-    s.uv(PARTIAL_MATCH).uv(FORM_A);
+    s.uv(PARTIAL_MATCH).uv(FORM_B);
     s.uv(match key.outcome {
         SubstOutcome::Substituted => 1,
         SubstOutcome::Unsatisfied => 2,
@@ -526,7 +486,7 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
             RootTag::Args => {
                 s.uv(2);
                 match slot.as_args() {
-                    Some(l) => roots(w, s, l, &mut evidence.names),
+                    Some(l) => roots(w, s, l),
                     None => {
                         s.count(0).indeterminate(ROOT_ARG);
                     }
@@ -544,6 +504,10 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
     }
     evidence.bound = w.op_refs != refs;
     write_rows(w, s, id, &mut evidence.rows);
+    evidence.unaccounted = key.unaccounted() != Some(0);
+    if evidence.unaccounted {
+        s.indeterminate(UNACCOUNTED);
+    }
     evidence
 }
 
@@ -608,33 +572,29 @@ fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Row
 }
 
 /// `list<Root>` of the elements of argument list `l` as built.
-fn roots(w: &mut Walk<'_>, s: &mut Stream, l: ArgListId, names: &mut Vec<DeclId>) {
+fn roots(w: &mut Walk<'_>, s: &mut Stream, l: ArgListId) {
     let views: Vec<ArgView> = w.ast.types.args(l).iter().map(TemplateArg::view).collect();
     s.count(views.len());
     for v in views {
-        root(w, s, v, names);
+        root(w, s, v);
     }
 }
 
 /// One root: an element of a slot's list.
-fn root(w: &mut Walk<'_>, s: &mut Stream, v: ArgView, names: &mut Vec<DeclId>) {
+fn root(w: &mut Walk<'_>, s: &mut Stream, v: ArgView) {
     match v {
         ArgView::Expr { expr, profile: None } => {
             s.uv(1);
-            let limited = begin_names(w);
             crate::expr::child(w, s, expr);
             let met = crate::operands::take_met(w);
             crate::operands::write_inline(w, met, s);
-            write_names(w, s, limited, names);
         }
         ArgView::Type(q) => {
             s.uv(2);
-            let limited = begin_names(w);
             w.write_type(s, q);
             let mut ops = crate::operands::take_met(w);
             ops.extend(crate::operands::of_type(w, q));
             crate::operands::write_inline(w, ops, s);
-            write_names(w, s, limited, names);
         }
         ArgView::Template(_) | ArgView::TemplateExpansion { .. } => {
             s.uv(3);
@@ -655,38 +615,6 @@ fn root(w: &mut Walk<'_>, s: &mut Stream, v: ArgView, names: &mut Vec<DeclId>) {
         ArgView::Null => {
             s.uv(4).indeterminate(ROOT_ARG);
         }
-    }
-}
-
-/// Starts collecting the declarations the names in a root's types bind
-/// (`Walk::subst_names`, filled by `operands::consume` from Layer S's
-/// `Slot::Names`): the root's own type, the types its expressions hold
-/// and, through them, every qualifier and argument list written in that
-/// sugar, stopping where `operands::scan` stops (a substituted
-/// parameter's replacement, a typedef's or alias's underlying type, a
-/// deduced type). The scan-depth flag before, which [`write_names`] puts
-/// back.
-fn begin_names(w: &mut Walk<'_>) -> bool {
-    w.subst_names = Some(Vec::new());
-    std::mem::replace(&mut w.op_scan_limited, false)
-}
-
-/// Writes what [`begin_names`] collected: `list<ref>`, in walk order (the
-/// names a root's sugar binds, `spec/digest.md` §2.5; a canonical type
-/// that stays the same while a name in its sugar binds another
-/// declaration, WP-267 review WA-1). A walk cut by the scan depth is
-/// indeterminate ([`SUGAR_DEPTH`]).
-fn write_names(w: &mut Walk<'_>, s: &mut Stream, limited: bool, collected: &mut Vec<DeclId>) {
-    let names = w.subst_names.take().unwrap_or_default();
-    let cut = std::mem::replace(&mut w.op_scan_limited, limited);
-    w.op_scan_limited |= cut;
-    s.count(names.len());
-    collected.extend_from_slice(&names);
-    for d in names {
-        w.write_ref(s, d);
-    }
-    if cut {
-        s.indeterminate(SUGAR_DEPTH);
     }
 }
 
@@ -751,5 +679,5 @@ pub(crate) fn counters(w: &Walk<'_>, out: &mut Vec<slip_model::Counter>) {
     push("row_miss".to_owned(), c.row_miss);
     push("head_operand".to_owned(), c.head_operand);
     push("folded".to_owned(), c.folded);
-    push("names_unexplained".to_owned(), c.names_unexplained);
+    push("unaccounted".to_owned(), c.unaccounted);
 }
