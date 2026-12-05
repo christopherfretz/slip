@@ -405,12 +405,14 @@ pub fn run_inline_case(
         expected_refusals,
         observers,
         Wraps::Unwired,
+        &[],
     )
 }
 
 /// [`run_inline_case`] folding (and verifying the basis) under `wraps`. Under
 /// [`Wraps::Wired`] the map still writes no wrap (WP-194, K6a): what such a run
 /// shows is the fold's answer and the map's refusal paths, never a right image.
+/// Rebuilt paths come from the fixture's stated ownership.
 #[allow(clippy::too_many_arguments)]
 pub fn run_inline_case_wraps(
     name: &str,
@@ -422,6 +424,7 @@ pub fn run_inline_case_wraps(
     expected_refusals: &[&str],
     observers: Option<&[(&str, &[&str])]>,
     wraps: Wraps,
+    rebuilt: &[&str],
 ) -> Result<CaseResult, String> {
     let t0 = Instant::now();
     let policy = Policy::parse(policy_text).map_err(|e| e.to_string())?;
@@ -432,7 +435,6 @@ pub fn run_inline_case_wraps(
         expected_post.insert(k.to_owned(), v.as_bytes().to_vec());
     }
     let has_dep = pre_map.keys().any(|k| k.starts_with("dep/"));
-    let has_gen = pre_map.keys().any(|k| k.starts_with("gen/"));
     let cfg = TestConfig {
         rule,
         state: expected_state.to_owned(),
@@ -441,7 +443,7 @@ pub fn run_inline_case_wraps(
         tus: Vec::new(),
         owned: vec![".".to_owned()],
         readonly: if has_dep { vec!["dep".to_owned()] } else { Vec::new() },
-        rebuilt: if has_gen { vec!["gen".to_owned()] } else { Vec::new() },
+        rebuilt: rebuilt.iter().map(|path| (*path).to_owned()).collect(),
         policy: None,
         post_none: expected_post_overrides.is_empty() && expected_state != "refused",
         xfail: None,

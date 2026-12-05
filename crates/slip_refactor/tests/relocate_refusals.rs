@@ -152,6 +152,7 @@ fn pin_loop_wraps(
             &[],
             obs,
             wraps,
+            &[],
         ) {
             Ok(res) => res,
             Err(e) => {

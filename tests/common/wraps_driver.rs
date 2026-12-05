@@ -8,9 +8,10 @@ use std::fmt::Write as _;
 use slip_kiln::tree::Tree;
 use slip_model::editset::{Cause, SetState};
 use slip_model::migrate::MigrateRule;
+use slip_reduce::fold::Wraps;
 
 use crate::common::{
-    migrate_driver::{CaseResult, run_inline_case},
+    migrate_driver::{CaseResult, run_inline_case_wraps},
     verify_cli::{self, Image, Outcome},
 };
 use crate::scratch::Scratch;
@@ -166,8 +167,30 @@ pub fn run_once_with(
     files: Files<'_>,
     views: Option<Views<'_>>,
 ) -> CaseResult {
-    run_inline_case(name, r.clone(), policy, files, &[], "verified", &[], views)
-        .unwrap_or_else(|e| panic!("{name}: driver error {e}"))
+    run_once_with_rebuilt(r, name, policy, files, views, &[])
+}
+
+fn run_once_with_rebuilt(
+    r: &MigrateRule,
+    name: &str,
+    policy: &str,
+    files: Files<'_>,
+    views: Option<Views<'_>>,
+    rebuilt: &[&str],
+) -> CaseResult {
+    run_inline_case_wraps(
+        name,
+        r.clone(),
+        policy,
+        files,
+        &[],
+        "verified",
+        &[],
+        views,
+        Wraps::Unwired,
+        rebuilt,
+    )
+    .unwrap_or_else(|e| panic!("{name}: driver error {e}"))
 }
 
 /// The most rounds a cure loop may take before it is a failure.
@@ -195,7 +218,7 @@ pub fn cure_loop_with(
     files: Files<'_>,
     views: Option<Views<'_>>,
 ) -> (Vec<CaseResult>, String) {
-    cure_until(r, name, policy, files, views, None)
+    cure_until(r, name, policy, files, views, None, &[])
 }
 
 fn cure_until(
@@ -205,11 +228,19 @@ fn cure_until(
     files: Files<'_>,
     views: Option<Views<'_>>,
     terminal: Option<&str>,
+    rebuilt: &[&str],
 ) -> (Vec<CaseResult>, String) {
     let mut policy = policy.to_owned();
     let mut rounds: Vec<CaseResult> = Vec::new();
     for round in 0..MAX_ROUNDS {
-        let r = run_once_with(rule, &format!("{name}-r{round}"), &policy, files, views);
+        let r = run_once_with_rebuilt(
+            rule,
+            &format!("{name}-r{round}"),
+            &policy,
+            files,
+            views,
+            rebuilt,
+        );
         if r.input_refusal.is_some() {
             rounds.push(r);
             return (rounds, policy);
@@ -269,6 +300,7 @@ fn verify_check(
     views: Views<'_>,
     rule: &MigrateRule,
     policy: &str,
+    rebuilt: &[&str],
 ) -> Outcome {
     let scratch = case_scratch(tag);
     let pre_files: Vec<_> = pre.iter().map(|(name, text)| (*name, text.as_bytes())).collect();
@@ -320,7 +352,7 @@ fn verify_check(
         words.iter().map(|flags| flags.iter().map(String::as_str).collect()).collect();
     let observers: Vec<_> =
         views.iter().zip(&refs).map(|((name, _), flags)| (*name, flags.as_slice())).collect();
-    let outcome = verify_cli::verify_image(
+    let outcome = verify_cli::verify_image_with_rebuilt(
         &scratch.path().join("proof"),
         &Image {
             pre: pre.root(),
@@ -331,6 +363,7 @@ fn verify_check(
             stays: &stays,
             std: "c++20",
         },
+        rebuilt,
     );
     match outcome {
         Outcome::Failed(error) => Outcome::Failed(error.replace(&to, "")),
@@ -353,7 +386,11 @@ pub fn observe(v: &Variant<'_>) -> String {
 }
 
 pub fn observe_with(v: &Variant<'_>, rule: &MigrateRule, check: Option<&str>) -> String {
-    observe_case(v, rule, check, Observation::Converged)
+    observe_case(v, rule, check, Observation::Converged, &[])
+}
+
+pub fn observe_rebuilt(v: &Variant<'_>, rebuilt: &[&str]) -> String {
+    observe_case(v, &rule(), None, Observation::Converged, rebuilt)
 }
 
 #[derive(Clone, Copy)]
@@ -370,14 +407,14 @@ pub fn observe_terminal_refusal(
     check: Option<&str>,
     refusal: &str,
 ) -> String {
-    observe_case(v, rule, check, Observation::TerminalRefusal(refusal))
+    observe_case(v, rule, check, Observation::TerminalRefusal(refusal), &[])
 }
 
 /// Pin a known slip declare command failure while recording the cured image.
 pub fn observe_with_declare_failure(v: &Variant<'_>, rule: &MigrateRule, error: &str) -> String {
     let command = "the run failed: slip declare: ";
     assert!(error.starts_with(command), "expected failure of the declare command");
-    observe_case(v, rule, None, Observation::DeclareFailure(error))
+    observe_case(v, rule, None, Observation::DeclareFailure(error), &[])
 }
 
 fn observe_case(
@@ -385,11 +422,12 @@ fn observe_case(
     rule: &MigrateRule,
     check: Option<&str>,
     expected: Observation<'_>,
+    rebuilt: &[&str],
 ) -> String {
     let pre: BTreeMap<String, Vec<u8>> =
         v.files.iter().map(|&(name, body)| (name.to_owned(), body.as_bytes().to_vec())).collect();
     if v.pre_ill_formed {
-        let run = run_once_with(rule, v.name, v.policy, v.files, v.views);
+        let run = run_once_with_rebuilt(rule, v.name, v.policy, v.files, v.views, rebuilt);
         let refusal = run.input_refusal.as_ref().unwrap_or_else(|| panic!("{}", run.summary()));
         assert_eq!(run.actual_post, pre, "{}: an ill-formed input was edited", v.name);
         return format!(
@@ -403,7 +441,7 @@ fn observe_case(
         Observation::TerminalRefusal(refusal) => Some(refusal),
         _ => None,
     };
-    let (rounds, policy) = cure_until(rule, v.name, v.policy, v.files, v.views, terminal);
+    let (rounds, policy) = cure_until(rule, v.name, v.policy, v.files, v.views, terminal, rebuilt);
     let result = rounds.last().unwrap();
     if let Some(refusal) = &result.input_refusal {
         assert_eq!(result.actual_post, pre, "{}: a fold refusal wrote edits", v.name);
@@ -460,21 +498,20 @@ fn observe_case(
         Observation::DeclareFailure(error) => Some(error),
         _ => None,
     };
-    let verify =
-        match (verify_check(v.name, v.files, result, views, rule, &policy), declare_failure) {
-            (Outcome::Verified, None) => "verified".into(),
-            (Outcome::Rejected(rejection), None) => format!("{:?}", rejection.lines),
-            (Outcome::Failed(error), Some(expected)) => {
-                assert_eq!(error, expected, "{}: declare failure changed", v.name);
-                format!("declare-failed {error:?}")
-            }
-            (outcome, expected) => {
-                panic!(
-                    "{}: unexpected verification outcome {outcome:?}; expected {expected:?}",
-                    v.name
-                )
-            }
-        };
+    let verify = match (
+        verify_check(v.name, v.files, result, views, rule, &policy, rebuilt),
+        declare_failure,
+    ) {
+        (Outcome::Verified, None) => "verified".into(),
+        (Outcome::Rejected(rejection), None) => format!("{:?}", rejection.lines),
+        (Outcome::Failed(error), Some(expected)) => {
+            assert_eq!(error, expected, "{}: declare failure changed", v.name);
+            format!("declare-failed {error:?}")
+        }
+        (outcome, expected) => {
+            panic!("{}: unexpected verification outcome {outcome:?}; expected {expected:?}", v.name)
+        }
+    };
     format!(
         "{}\t{}\t{classification}\t{states:?}\t{}\t{clang:?}\t{verify}",
         v.class,
@@ -483,7 +520,7 @@ fn observe_case(
     )
 }
 
-fn clang_observers<'a>(
+pub(super) fn clang_observers<'a>(
     v: &Variant<'_>,
     pre: &BTreeMap<String, Vec<u8>>,
     post: &BTreeMap<String, Vec<u8>>,
@@ -491,13 +528,20 @@ fn clang_observers<'a>(
     stays: &[&str],
     check: Option<&str>,
 ) -> Vec<(&'a str, String, String, String)> {
+    let unchanged = post == pre;
+    let moved_ns = if unchanged { "legacy" } else { "acme" };
     let mut clang = Vec::new();
     for (index, &(name, flags)) in views.iter().enumerate() {
         let tag = format!("{}-{index}", v.name);
         let include = format!("#include \"{name}\"\n");
         let pre_result = clang_check(&format!("{tag}-pre"), pre, flags, &include);
-        let post_result = clang_check(&format!("{tag}-post"), post, flags, &include);
-        let moved_ns = if post == pre { "legacy" } else { "acme" };
+        // Each pair uses the same observer TU and flags. Its result can be
+        // reused only when every input path and its bytes are identical.
+        let post_result = if unchanged {
+            pre_result.clone()
+        } else {
+            clang_check(&format!("{tag}-post"), post, flags, &include)
+        };
         let named_check = if check.is_none() && v.checks.is_empty() {
             "unchecked".to_owned()
         } else {

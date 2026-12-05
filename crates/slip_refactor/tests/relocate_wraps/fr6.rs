@@ -198,16 +198,22 @@ const CROSS_OBSERVER_TILING: &[Variant] = &[
     },
 ];
 
-pub(super) fn cases() -> impl Iterator<Item = &'static Variant<'static>> {
-    [PASS1_RESIDUAL_VARIANTS, CROSS_OBSERVER_TILING, DIRECT, HM_SHAPES, REBUILT, PLACEMENT]
+pub(super) fn rows() -> impl Iterator<Item = String> {
+    [PASS1_RESIDUAL_VARIANTS, CROSS_OBSERVER_TILING, DIRECT, HM_SHAPES, PLACEMENT]
         .into_iter()
         .flatten()
-        .filter(|v| v.name != "fr6-rebuilt-unjudged")
+        .map(crate::wraps_driver::observe)
+        .chain(REBUILT.iter().map(|(case, rebuilt)| {
+            if case.name == "fr6-rebuilt-unjudged" {
+                unjudged_row(case, rebuilt)
+            } else {
+                crate::wraps_driver::observe_rebuilt(case, rebuilt)
+            }
+        }))
 }
 
-pub(super) fn unjudged_row() -> String {
-    let case = REBUILT.iter().find(|case| case.name == "fr6-rebuilt-unjudged").unwrap();
-    let error = crate::common::migrate_driver::run_inline_case(
+fn unjudged_row(case: &Variant<'_>, rebuilt: &[&str]) -> String {
+    let error = crate::common::migrate_driver::run_inline_case_wraps(
         case.name,
         crate::wraps_driver::rule(),
         case.policy,
@@ -216,6 +222,8 @@ pub(super) fn unjudged_row() -> String {
         "verified",
         &[],
         case.views,
+        slip_reduce::fold::Wraps::Unwired,
+        rebuilt,
     )
     .expect_err("the earlier H-M guard must refuse this keyless rebuilt unit");
     let (diagnostic, location) = error.split_once("root opening at ").unwrap();
@@ -667,8 +675,14 @@ const HM_SHAPES: &[Variant] = &[
     },
 ];
 
-const REBUILT: &[Variant] = &[
-    Variant {
+type RebuiltFixture = (Variant<'static>, &'static [&'static str]);
+
+const fn with_rebuilt_gen(case: Variant<'static>) -> RebuiltFixture {
+    (case, &["gen"])
+}
+
+const REBUILT: &[RebuiltFixture] = &[
+    with_rebuilt_gen(Variant {
         class: "rebuilt",
         name: "fr6-rebuilt-ok",
         policy: "",
@@ -683,8 +697,8 @@ const REBUILT: &[Variant] = &[
         include: &[],
         checks: &[],
         pre_ill_formed: false,
-    },
-    Variant {
+    }),
+    with_rebuilt_gen(Variant {
         class: "rebuilt",
         name: "fr6-rebuilt-macro-ok",
         policy: "",
@@ -700,8 +714,8 @@ const REBUILT: &[Variant] = &[
         include: &[],
         checks: &[],
         pre_ill_formed: false,
-    },
-    Variant {
+    }),
+    with_rebuilt_gen(Variant {
         class: "rebuilt",
         name: "fr6-rebuilt-unjudged",
         policy: "stay legacy::own_s()\n",
@@ -719,8 +733,8 @@ const REBUILT: &[Variant] = &[
         include: &[],
         checks: &[],
         pre_ill_formed: false,
-    },
-    Variant {
+    }),
+    with_rebuilt_gen(Variant {
         class: "rebuilt",
         name: "fr6-rebuilt-beside-stayer",
         policy: "stay legacy::s()\n",
@@ -738,8 +752,8 @@ const REBUILT: &[Variant] = &[
         include: &[],
         checks: &[],
         pre_ill_formed: false,
-    },
-    Variant {
+    }),
+    with_rebuilt_gen(Variant {
         class: "rebuilt",
         name: "fr6-rebuilt-beside-inc-stayer",
         policy: "stay legacy::inc_s()\n",
@@ -755,8 +769,8 @@ const REBUILT: &[Variant] = &[
         include: &[],
         checks: &[],
         pre_ill_formed: false,
-    },
-    Variant {
+    }),
+    with_rebuilt_gen(Variant {
         class: "rebuilt",
         name: "fr6-hm-gap-c01",
         policy: "",
@@ -773,8 +787,8 @@ const REBUILT: &[Variant] = &[
         include: &[],
         checks: &[],
         pre_ill_formed: false,
-    },
-    Variant {
+    }),
+    with_rebuilt_gen(Variant {
         class: "rebuilt",
         name: "fr6-hm-gap-d04-macro-refuse",
         policy: "",
@@ -790,8 +804,8 @@ const REBUILT: &[Variant] = &[
         include: &[],
         checks: &[],
         pre_ill_formed: false,
-    },
-    Variant {
+    }),
+    with_rebuilt_gen(Variant {
         class: "rebuilt",
         name: "fr6-hm-gap-d04-owned",
         policy: "",
@@ -807,8 +821,8 @@ const REBUILT: &[Variant] = &[
         include: &[],
         checks: &[],
         pre_ill_formed: false,
-    },
-    Variant {
+    }),
+    with_rebuilt_gen(Variant {
         class: "rebuilt",
         name: "fr6-hm-gap-d04-readonly",
         policy: "",
@@ -824,7 +838,7 @@ const REBUILT: &[Variant] = &[
         include: &[],
         checks: &[],
         pre_ill_formed: false,
-    },
+    }),
 ];
 
 const PLACEMENT: &[Variant] = &[

@@ -70,12 +70,99 @@ fn wp297_fr5_fixtures() {
 }
 #[test]
 fn wp297_fr6_fixtures() {
-    assert_rows(
-        "fr6",
-        fr6::cases().map(wraps_driver::observe).chain(std::iter::once_with(fr6::unjudged_row)),
-    );
+    assert_rows("fr6", fr6::rows());
 }
 #[test]
 fn wp297_review_f_fixtures() {
     assert_rows("review-f", review_f::rows());
+}
+
+#[test]
+fn wp297_clang_checks_changed_dependency_with_observer_flags() {
+    use std::collections::BTreeMap;
+    use wraps_driver::{Variant, clang_observers};
+
+    let files = &[
+        ("a.cpp", "#include \"api.h\"\n"),
+        (
+            "api.h",
+            "namespace legacy { inline namespace v1 { int x; } inline namespace v1 { int y; } }",
+        ),
+    ];
+    let case = Variant {
+        class: "clang",
+        name: "changed-dependency",
+        policy: "",
+        files,
+        views: None,
+        include: &[],
+        checks: &[],
+        pre_ill_formed: false,
+    };
+    let pre: BTreeMap<_, _> =
+        files.iter().map(|&(name, body)| (name.to_owned(), body.as_bytes().to_vec())).collect();
+    let mut post = pre.clone();
+    post.insert(
+        "api.h".to_owned(),
+        b"namespace legacy { inline namespace v1 { int x; }        namespace v1 { int y; } }"
+            .to_vec(),
+    );
+    assert_eq!(pre["api.h"].len(), post["api.h"].len());
+
+    let strict = &[("a.cpp", &["-Werror=inline-namespace-reopened-noninline"][..])];
+    assert_eq!(
+        clang_observers(&case, &pre, &post, strict, &[], None),
+        [(
+            "a.cpp",
+            "ok".to_owned(),
+            "ERR(inline namespace reopened as a non-inline namespace [-Werror,-Winline-namespace-reopened-noninline])"
+                .to_owned(),
+            "unchecked".to_owned(),
+        )],
+    );
+    assert_eq!(
+        clang_observers(&case, &pre, &post, &[("a.cpp", &[])], &[], None),
+        [("a.cpp", "ok".to_owned(), "ok".to_owned(), "unchecked".to_owned())],
+    );
+    assert_eq!(
+        clang_observers(&case, &pre, &pre, strict, &[], Some("#error named check ran\n")),
+        [("a.cpp", "ok".to_owned(), "ok".to_owned(), "ERR(named check ran)".to_owned())],
+    );
+}
+
+#[test]
+fn wp297_rebuilt_ownership_is_explicit_even_under_gen() {
+    use wraps_driver::{Variant, observe, observe_rebuilt};
+
+    let case = Variant {
+        class: "ownership",
+        name: "explicit-rebuilt",
+        policy: "",
+        files: &[
+            ("gen/api.h", "namespace legacy { inline int helper() { return 7; } }\n"),
+            ("a.cpp", "#include \"gen/api.h\"\nint main() { return legacy::helper() - 7; }\n"),
+        ],
+        views: None,
+        include: &[],
+        checks: &[],
+        pre_ill_formed: false,
+    };
+    assert_eq!(
+        observe(&case),
+        concat!(
+            "ownership\texplicit-rebuilt\trename-owner\t[\"Some(Accepted):{}\"]\t",
+            "a.cpp=f618ea399754031216024d6832524bc873bae6042e57c1b6b5f9658e06a7e5fc,",
+            "gen/api.h=f384a69f671c24fc2119d9f7321986946995e487177ebb1a183ffec94c766329\t",
+            "[(\"a.cpp\", \"ok\", \"ok\", \"unchecked\")]\tverified",
+        ),
+    );
+    assert_eq!(
+        observe_rebuilt(&case, &["gen"]),
+        concat!(
+            "ownership\texplicit-rebuilt\trename-owner\t[\"Some(Refused):{}\"]\t",
+            "a.cpp=120e87d1c7bb497c85dd19bae4695aa9fadcce49c90c73860c95e696dc563950,",
+            "gen/api.h=6448bef29e248cf3f16a44eb8c04b4ae9e840370ecae6c23e9d96b3f3852a34f\t",
+            "[(\"a.cpp\", \"ok\", \"ok\", \"unchecked\")]\tverified",
+        ),
+    );
 }
