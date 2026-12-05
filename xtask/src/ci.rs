@@ -2143,7 +2143,8 @@ pub fn run(
     out: &mut dyn Write,
 ) -> bool {
     if let Some(message) = crate::ci_profile::refusal() {
-        let _ = writeln!(out, "error: {message}");
+        let remedy = "Remove the Cargo profile override or unset the profile environment variable";
+        let _ = writeln!(out, "error: {message}. {remedy}, then rebuild xtask");
         let _ = writeln!(out, "ci: FAILED (xtask-profile)");
         let _ = out.flush();
         return false;
@@ -2157,6 +2158,11 @@ pub fn run(
     let needs_kiln_toolchain =
         opts.steps.iter().any(|&s| matches!(s, "preflight" | "kiln" | "transform" | "clang-lint"));
     let needs_cargo_probe = opts.steps.iter().any(|&s| s != "lint");
+
+    let Ok(reentry) = snapshot_reentry(opts, root, xtask, env, out) else {
+        return false;
+    };
+    let xtask = reentry.as_ref().map_or(Path::new(""), |(_, path)| path.as_path());
 
     // Check cargo `[env]` BEFORE building and spawning `slip toolchain --json`
     // so a poisoned `[env]` (such as `KILN_LLVM_DIR` or `KILN_DEFAULT_GCC`)
@@ -2417,7 +2423,6 @@ fn run_step(
     }
 }
 
-/// Prints `error: <e>` and fails the step.
 fn run_clippy_step(
     cargo: &OsStr,
     root: &Path,
@@ -2436,6 +2441,7 @@ fn run_clippy_step(
     }
 }
 
+/// Prints `error: <e>` and fails the step.
 fn step_error(out: &mut dyn Write, e: &str) -> StepOutcome {
     let _ = writeln!(out, "error: {e}");
     let _ = out.flush();
@@ -3074,6 +3080,39 @@ fn gate_cargo_args(cmd: &mut Command, args: &[&str]) {
         }
     }
     cmd.args(&args[separator..]);
+}
+
+/// Preserve the checked executable before Cargo can replace its public
+/// target path. The registered scratch directory lives through both steps.
+fn snapshot_reentry(
+    opts: &Options,
+    root: &Path,
+    xtask: &Path,
+    env: &StepEnv,
+    out: &mut dyn Write,
+) -> Result<Option<(test_runner::ScratchDirGuard, PathBuf)>, ()> {
+    let needs_reentry = opts.steps.contains(&"clang-lint")
+        || opts.steps.contains(&"transform")
+            && crate::transform::discover(root).is_ok_and(|tests| !tests.is_empty());
+    if !needs_reentry || xtask.as_os_str().is_empty() {
+        return Ok(None);
+    }
+
+    test_runner::ScratchDirGuard::create(env.test_root.as_deref(), &env.gate_env)
+        .and_then(|scratch| {
+            let path = scratch.path().join("xtask");
+            std::fs::copy(xtask, &path)?;
+            Ok(Some((scratch, path)))
+        })
+        .map_err(|error| {
+            let _ = writeln!(
+                out,
+                "error: cannot run `{}` during gate re-entry because its executable could not be preserved: {error}",
+                xtask.display()
+            );
+            let _ = writeln!(out, "ci: FAILED (xtask-reentry)");
+            let _ = out.flush();
+        })
 }
 
 fn xtask_command(xtask: &Path, root: &Path, args: &[&str], env: &StepEnv) -> Command {

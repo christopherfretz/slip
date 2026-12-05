@@ -199,13 +199,13 @@ nothing runs.
   (`cargo test -p <package> --test <target>`). Today:
   `slip_refactor/relocate_render`, whose every case `slip_cli`'s
   `relocate_render_verify` runs with `slip verify` added (WP-220).
-- `transform` builds `slip` and invokes this `xtask` executable directly
+- `transform` builds `slip` and invokes the checked `xtask` executable directly
   as `transform --slip <path>` (§6.3), using the executable path Cargo
   reported. It fails if any transform test reports `FAIL`, `XPASS`,
   `ERROR` or `KILLED`.
   Until the runner exists it prints
   `transform: no transform tests yet (spec/harness.md §6)` and passes.
-- `clang-lint` runs this `xtask` executable itself, `transform --clang-lint`
+- `clang-lint` runs the checked `xtask` executable as `transform --clang-lint`
   (§6.3, §6.4), started directly, not through cargo,
   over the `migrate` fixtures and fails if clang is absent, no `migrate`
   fixture is found, or any fixture's `pre/` or expected `post/` is
@@ -389,6 +389,11 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
 - **Build settings.** Before starting any step, the gate checks the initiating
   `xtask` executable's debug assertions and uses a runtime overflow witness
   under panic unwinding. Missing checks fail with `ci: FAILED (xtask-profile)`.
+  If the gate will run transform tests or `clang-lint`, it copies the checked
+  executable into its registered scratch directory before the Cargo
+  environment probe. Cargo can replace the public target path during
+  that probe. Both steps re-enter the preserved executable. Failure
+  to preserve it fails the gate with `ci: FAILED (xtask-reentry)`.
   The gate sets `CARGO_PROFILE_DEV_DEBUG=0` and
   `CARGO_INCREMENTAL=0` in its environment unless the caller sets them (a
   caller's value passes through): no debug info, which made tests that
@@ -418,6 +423,14 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   paths. Doc tests and the Cargo environment probe use the profile pins
   without inspecting their artifacts. The release check exercises the
   release profile.
+  **Dev-only dependency-profile limit.** A standalone `--step test`
+  checks the test build and the initiating executable. It does not
+  inspect the dev artifacts of the Cargo environment probe. A
+  dev-only override on `slip_model`, `slip_exec` or `slip_verify` is
+  caught when a checked dev build runs in the same invocation, for
+  example through `preflight`, `clippy` or the Kiln toolchain probe.
+  The refusal names the remedy. Remove the Cargo profile override or
+  unset the profile environment variable.
   **Workspace build-dependency limit.** The gate requires opt-level zero
   for a workspace library used solely as a build dependency, even when
   Cargo's build override optimizes it. The artifact identifies it as a
@@ -588,6 +601,10 @@ before the current attempt's `run_started_at` marks its row as
 null `queue_wait_seconds`. Fresh started jobs report the nonnegative
 difference between pickup and creation in seconds. Unstarted jobs
 and fresh jobs with inconsistent timestamps carry a null wait.
+**Runner clock-skew margin.** A fresh job's first step tolerates a lag
+up to the delay between the attempt start and the first step. A
+larger lag places the first-step timestamp before the attempt start.
+That row is marked reused and carries a null wait, even for a fresh job.
 A timing API or upload failure is logged and leaves the check verdict
 unchanged.
 
