@@ -464,6 +464,25 @@ impl MigrateFixture {
         );
         fs::write(stage.join("verify-report.json"), json::write_pretty(&report_doc).unwrap())
             .unwrap();
+        for (name, phase, round) in [("parse", Phase::Map, 0), ("verify", Phase::Verify, 1)] {
+            let record = RunRecord {
+                run: Run {
+                    tool_slip: "0.0.0".to_owned(),
+                    tool_kiln: "1.4.0".to_owned(),
+                    plan: plan_id,
+                    phase,
+                    round,
+                    started_unix_ns: 0,
+                    wall_ns: 1,
+                    cores: 1,
+                    workers_max: 0,
+                    memory_budget: 0,
+                    peak_rss_sum: 0,
+                },
+                jobs: Vec::new(),
+            };
+            fs::write(stage.join(format!("{name}-run-record")), record.to_bytes()).unwrap();
+        }
         write_toolchain_json(&stage, &clangxx);
 
         // Write stand-in `slip` shell script that checks `SLIP_HARNESS=1` for `migrate run`,
@@ -1271,9 +1290,13 @@ fn verify_timeout_argument_requires_a_positive_second_count() {
     let explicit = [prefix.clone(), strs(&["60"])].concat();
     assert_eq!(parse_args(&explicit).unwrap().1.verify_timeout.as_secs(), 60);
     assert!(parse_args(&prefix).unwrap_err().contains("needs a value"));
-    for arg in ["0", "-1", "1.5", "4294967296"] {
+    for arg in ["0", "-1", "1.5", "+5", " 5", "5s", "", "4294967296"] {
         let with_value = [prefix.clone(), strs(&[arg])].concat();
         assert!(parse_args(&with_value).unwrap_err().contains("positive"), "value {arg}");
+    }
+    for (arg, seconds) in [("05", 5), ("4294967295", u64::from(u32::MAX))] {
+        let with_value = [prefix.clone(), strs(&[arg])].concat();
+        assert_eq!(parse_args(&with_value).unwrap().1.verify_timeout.as_secs(), seconds);
     }
     let duplicate = [explicit, strs(&["--verify-timeout", "3"])].concat();
     assert!(parse_args(&duplicate).unwrap_err().contains("given twice"));
@@ -1829,6 +1852,41 @@ fn final_refusals_must_appear_in_cumulative_reasons() {
         write_json(&path, &summary);
         assert!(matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg))
             if msg.contains("`final_refusal_reasons` outside `refusal_reasons`")));
+        assert_error_point(&fx);
+    }
+}
+
+#[test]
+fn final_refusals_with_a_known_first_reason_still_require_the_rest() {
+    let fx = MigrateFixture::new(false);
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    let reasons = Value::Array(vec![
+        Value::Str("stay_not_honoured".into()),
+        Value::Str("unplanned_refusal".into()),
+    ]);
+    let unit = edit_summary_unit(&mut summary, "unchanged_tu.cpp");
+    *edit_field(unit, "refusal_reasons") =
+        Value::Array(vec![Value::Str("stay_not_honoured".into())]);
+    *edit_field(unit, "final_refusal_reasons") = reasons.clone();
+    write_json(&path, &summary);
+    assert!(matches!(run_fixture(&fx, &fx.env()), Err(Failure::Error(msg))
+        if msg.contains("`final_refusal_reasons` outside `refusal_reasons`")));
+    assert_error_point(&fx);
+
+    let unit = edit_summary_unit(&mut summary, "unchanged_tu.cpp");
+    *edit_field(unit, "refusal_reasons") = reasons;
+    write_json(&path, &summary);
+    assert!(run_fixture(&fx, &fx.env()).unwrap());
+}
+
+#[test]
+fn judged_children_must_report_their_run_records() {
+    for phase in ["parse", "verify"] {
+        let fx = MigrateFixture::new(false);
+        fs::remove_file(fx.stage.join(format!("{phase}-run-record"))).unwrap();
+        let outcome = run_fixture(&fx, &fx.env());
+        assert_eq!(outcome, Err(Failure::Error(format!("`slip {phase}` omitted its run record"))));
         assert_error_point(&fx);
     }
 }

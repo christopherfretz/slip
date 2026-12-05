@@ -1511,8 +1511,11 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     applicable per-observer or run-wide failure. `--verify-timeout <seconds>`
     sets the deadline for each of `slip parse` and `slip verify`, with a
     default of 900 seconds (15 minutes). For `slip verify`, exit outside 0, 1
-    or 4, signal, timeout, or failure to read the report fails the run. A readable report
-    whose contents fail to establish a consistent verdict gives
+    or 4, signal, timeout, or failure to read the report fails the run.
+    Each judged `slip parse` and `slip verify` must also print a
+    `run <path>` line identifying a readable, valid worker run record.
+    A missing line or unreadable or invalid record fails the run.
+    A readable report whose contents fail to establish a consistent verdict gives
     `indeterminate:verify_report`.
 - **Mutually exclusive outcomes.** Every selected TU receives **exactly one**
   of seven outcomes (their sum equals the selected TU count):
@@ -1535,8 +1538,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `verify_report` when the report cannot establish a verdict for the unit.
     Digest `unaccounted` and `unsupported` stay as diagnostic counts.
 - **Failed planning.** A missing or failed round map records a refusal and
-  prevents a `refusal_free` stop. `map_incomplete` identifies a round with
-  one or more unparsed map shards. `basis_verified` records whether that
+  prevents a `refusal_free` stop. `map_incomplete` identifies a unit
+  whose map failed or was missing in its last planning round. This
+  applies to unedited units as well. `basis_verified` records whether that
   round's complete map passed basis verification. `rq_unemitted` identifies
   a requalification proposal with no claim writer output. `final_map_failed`
   and `final_refusal_reasons` describe the last planning round for an

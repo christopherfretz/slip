@@ -859,7 +859,7 @@ fn execute_run(
             let stderr = String::from_utf8_lossy(&p_out.stderr);
             return Err(format!("`slip parse` failed ({}): {}", p_out.status, stderr.trim()).into());
         }
-        verify_rss = subprocess_peaks(&p_out)?;
+        verify_rss = subprocess_peaks(&p_out, "parse")?;
         let parse_stdout = String::from_utf8_lossy(&p_out.stdout);
         let verify_plan = slip_run::line(&parse_stdout, "plan")
             .map_or_else(|| summary.plan_id.clone(), str::to_owned);
@@ -909,7 +909,7 @@ fn execute_run(
                 format!("`slip verify` failed ({}): {}", v_out.status, stderr.trim()).into()
             );
         }
-        verify_rss = verify_rss.across(subprocess_peaks(&v_out)?);
+        verify_rss = verify_rss.across(subprocess_peaks(&v_out, "verify")?);
 
         let report_bytes = fs::read(&verify_report_path)
             .map_err(|error| format!("cannot read slip verify report: {error}"))?;
@@ -1919,17 +1919,17 @@ pub fn run_verify_child(cmd: Command, phase: &str, timeout: Duration) -> Result<
     }
 }
 
-fn subprocess_peaks(child: &Finished) -> Result<RssPeaks, String> {
+fn subprocess_peaks(child: &Finished, phase: &str) -> Result<RssPeaks, String> {
     let run_path =
         child.stdout.split(|&byte| byte == b'\n').find_map(|line| line.strip_prefix(b"run "));
     let Some(run_path) = run_path else {
-        return Ok(RssPeaks::new(child.peak_rss, child.peak_rss));
+        return Err(format!("`slip {phase}` omitted its run record"));
     };
     let path = Path::new(OsStr::from_bytes(run_path));
-    let bytes =
-        fs::read(path).map_err(|error| format!("cannot read verify phase run record: {error}"))?;
+    let bytes = fs::read(path)
+        .map_err(|error| format!("cannot read `slip {phase}` run record: {error}"))?;
     let run = RunRecord::from_bytes(&bytes)
-        .map_err(|error| format!("invalid verify phase run record: {error}"))?;
+        .map_err(|error| format!("invalid `slip {phase}` run record: {error}"))?;
     let worker_max = run.jobs.iter().map(|job| job.peak_rss).max().unwrap_or(0);
     Ok(RssPeaks::new(child.peak_rss.max(worker_max), run.run.peak_rss_sum))
 }
