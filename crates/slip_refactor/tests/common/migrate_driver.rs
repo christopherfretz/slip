@@ -215,9 +215,27 @@ fn burn_cpu(ticks: u64) {
 
 #[derive(Debug)]
 struct CaseEvidence {
-    _tree: Tree,
+    tree: Tree,
     _tree_parent: case_scratch::Scratch,
-    _reduction: Option<case_scratch::Scratch>,
+    reduction: Option<case_scratch::Scratch>,
+}
+
+#[derive(Debug)]
+pub struct CaseError {
+    message: String,
+    _evidence: Option<Box<CaseEvidence>>,
+}
+
+impl From<String> for CaseError {
+    fn from(message: String) -> Self {
+        Self { message, _evidence: None }
+    }
+}
+
+impl std::fmt::Display for CaseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -285,25 +303,29 @@ impl CaseResult {
 }
 
 /// Runs a `tests/transform/migrate/<case>` directory through the in-process driver.
-pub fn run_case(case_dir: &Path) -> Result<CaseResult, String> {
+pub fn run_case(case_dir: &Path) -> Result<CaseResult, CaseError> {
     run_case_with(case_dir, false, 0)
 }
 
 /// [`run_case`] with `ticks` of on-CPU time burnt at the end of every
 /// `parse_observer_with` callback, on the thread Kiln runs it on (WP-235 FR2
 /// MF-1): the test that [`CaseResult::thread_cpu_ticks`] sees that thread.
-pub fn run_case_burning(case_dir: &Path, ticks: u64) -> Result<CaseResult, String> {
+pub fn run_case_burning(case_dir: &Path, ticks: u64) -> Result<CaseResult, CaseError> {
     run_case_with(case_dir, false, ticks)
 }
 
 /// [`run_case`] with `stay <from>::*` appended to the case's policy: every unit
 /// under `--from` stays (WP-193 FR4, WD4: whether some stay set cures a refusal
 /// rendered `pin none`).
-pub fn run_case_staying_everything(case_dir: &Path) -> Result<CaseResult, String> {
+pub fn run_case_staying_everything(case_dir: &Path) -> Result<CaseResult, CaseError> {
     run_case_with(case_dir, true, 0)
 }
 
-fn run_case_with(case_dir: &Path, stay_everything: bool, burn: u64) -> Result<CaseResult, String> {
+fn run_case_with(
+    case_dir: &Path,
+    stay_everything: bool,
+    burn: u64,
+) -> Result<CaseResult, CaseError> {
     let t0 = Instant::now();
     let case_name = case_dir
         .file_name()
@@ -397,7 +419,7 @@ pub fn run_inline_case(
     expected_state: &str,
     expected_refusals: &[&str],
     observers: Option<&[(&str, &[&str])]>,
-) -> Result<CaseResult, String> {
+) -> Result<CaseResult, CaseError> {
     run_inline_case_wraps(
         name,
         rule,
@@ -425,7 +447,7 @@ pub fn run_inline_case_wraps(
     expected_refusals: &[&str],
     observers: Option<&[(&str, &[&str])]>,
     wraps: Wraps,
-) -> Result<CaseResult, String> {
+) -> Result<CaseResult, CaseError> {
     let t0 = Instant::now();
     let policy = Policy::parse(policy_text).map_err(|e| e.to_string())?;
     let pre_map: BTreeMap<String, Vec<u8>> =
@@ -564,7 +586,7 @@ impl Shards for MemShards {
     }
 }
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines, clippy::items_after_statements)]
+#[allow(clippy::too_many_arguments)]
 fn run_pipeline(
     case_name: &str,
     cfg: &TestConfig,
@@ -575,12 +597,44 @@ fn run_pipeline(
     cdb_raw: Option<&str>,
     t0: Instant,
     burn: u64,
-) -> Result<CaseResult, String> {
+) -> Result<CaseResult, CaseError> {
     let file_pairs: Vec<(&str, &[u8])> =
         pre_files.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
     let tree_parent = case_scratch::Scratch::from_root(work_root, "fixture-tree").unwrap();
     let tree = Tree::new(&tree_parent, &format!("drv-{case_name}"), &file_pairs)
         .map_err(|e| format!("create temp tree for {case_name}: {e}"))?;
+    let mut evidence = CaseEvidence { tree, _tree_parent: tree_parent, reduction: None };
+    match run_pipeline_in(
+        case_name,
+        cfg,
+        policy,
+        pre_files,
+        expected_post,
+        expected_refusals,
+        cdb_raw,
+        t0,
+        burn,
+        &mut evidence,
+    ) {
+        Ok(result) => Ok(CaseResult { _evidence: Some(std::sync::Arc::new(evidence)), ..result }),
+        Err(message) => Err(CaseError { message, _evidence: Some(Box::new(evidence)) }),
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines, clippy::items_after_statements)]
+fn run_pipeline_in(
+    case_name: &str,
+    cfg: &TestConfig,
+    policy: &Policy,
+    pre_files: &BTreeMap<String, Vec<u8>>,
+    expected_post: &BTreeMap<String, Vec<u8>>,
+    expected_refusals: &BTreeSet<String>,
+    cdb_raw: Option<&str>,
+    t0: Instant,
+    burn: u64,
+    evidence: &mut CaseEvidence,
+) -> Result<CaseResult, String> {
+    let tree = &evidence.tree;
     dirlinks(tree.root(), pre_files);
     let root_str = tree.root().to_string_lossy().into_owned();
     let root_prefix = format!("{root_str}/");
@@ -603,7 +657,7 @@ fn run_pipeline(
     rebuilt.dedup();
     let ownership = Ownership { owned, readonly, rebuilt };
 
-    let observers = build_observers(&tree, &root_str, cfg, pre_files, cdb_raw)?;
+    let observers = build_observers(tree, &root_str, cfg, pre_files, cdb_raw)?;
     let mut by_abs: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
     for (rel, bytes) in pre_files {
         by_abs.insert(format!("{root_str}/{rel}").into_bytes(), bytes.clone());
@@ -691,11 +745,7 @@ fn run_pipeline(
                 let coord_dt = coord_cpu0.zip(thread_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
                 let total_cpu = coord_dt.zip(worker_cpu_ticks).map(|(a, b)| a.saturating_add(b));
                 return Ok(CaseResult {
-                    _evidence: Some(std::sync::Arc::new(CaseEvidence {
-                        _tree: tree,
-                        _tree_parent: tree_parent,
-                        _reduction: None,
-                    })),
+                    _evidence: None,
                     case: case_name.to_owned(),
                     passed: cfg.state == "input",
                     expected_state: cfg.state.clone(),
@@ -784,11 +834,7 @@ fn run_pipeline(
             let coord_dt = coord_cpu0.zip(thread_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
             let total_cpu = coord_dt.zip(worker_cpu_ticks).map(|(a, b)| a.saturating_add(b));
             return Ok(CaseResult {
-                _evidence: Some(std::sync::Arc::new(CaseEvidence {
-                    _tree: tree,
-                    _tree_parent: tree_parent,
-                    _reduction: None,
-                })),
+                _evidence: None,
                 case: case_name.to_owned(),
                 passed: cfg.state == "input" && is_input,
                 expected_state: cfg.state.clone(),
@@ -952,11 +998,10 @@ fn run_pipeline(
         }
     };
 
-    // Reduce round-1 shards into EditSet (checks EDTS section 3 round-trip!).
-    // One directory per call with an RAII Drop guard so concurrent threads
-    // never collide and early errors never leak scratch directories (WP-229).
+    // Keep reduction files with the fixture on both success and refusal.
     let scratch = case_scratch::Scratch::from_root(work_root, &format!("drv-reduce-{case_name}"))
         .map_err(|e| format!("mkdir scratch: {e}"))?;
+    let scratch = evidence.reduction.insert(scratch);
     let plan_id = content_digest(case_name.as_bytes());
     let reduced = reduce(
         &request,
@@ -1032,11 +1077,7 @@ fn run_pipeline(
     let coord_dt = coord_cpu0.zip(thread_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
     let total_cpu = coord_dt.zip(worker_cpu_ticks).map(|(a, b)| a.saturating_add(b));
     Ok(CaseResult {
-        _evidence: Some(std::sync::Arc::new(CaseEvidence {
-            _tree: tree,
-            _tree_parent: tree_parent,
-            _reduction: Some(scratch),
-        })),
+        _evidence: None,
         case: case_name.to_owned(),
         passed,
         expected_state: cfg.state.clone(),

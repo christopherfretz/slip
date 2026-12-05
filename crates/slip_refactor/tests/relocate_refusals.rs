@@ -13,7 +13,7 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use common::migrate_driver::{CaseResult, run_inline_case, run_inline_case_wraps};
+use common::migrate_driver::{CaseError, CaseResult, run_inline_case, run_inline_case_wraps};
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::sites::Sites;
 use slip_kiln::tree::Tree;
@@ -63,6 +63,8 @@ struct Loop {
     /// Each round's rendered refusals.
     refusals: Vec<BTreeSet<String>>,
     last: Option<CaseResult>,
+    _earlier: Vec<CaseResult>,
+    _error: Option<CaseError>,
 }
 
 /// `list` split at each `, ` outside parentheses and angle brackets: a pin's
@@ -140,6 +142,7 @@ fn pin_loop_wraps(
     let mut policy = base_policy.to_owned();
     let mut stays: BTreeSet<String> = BTreeSet::new();
     let mut refusals = Vec::new();
+    let mut earlier = Vec::new();
     for round in 1..=6 {
         let tag = format!("{name}-r{round}");
         let res = match run_inline_case_wraps(
@@ -156,17 +159,27 @@ fn pin_loop_wraps(
             Ok(res) => res,
             Err(e) => {
                 return Loop {
-                    end: End::PlanError(e),
+                    end: End::PlanError(e.to_string()),
                     rounds: round,
                     policy,
                     refusals,
                     last: None,
+                    _earlier: earlier,
+                    _error: Some(e),
                 };
             }
         };
         if let Some(e) = &res.fold_error {
             let end = End::FoldError(e.clone());
-            return Loop { end, rounds: round, policy, refusals, last: Some(res) };
+            return Loop {
+                end,
+                rounds: round,
+                policy,
+                refusals,
+                last: Some(res),
+                _earlier: earlier,
+                _error: None,
+            };
         }
         refusals.push(res.rendered_refusals.clone());
         let (none, names) = pins_of(&res.rendered_refusals);
@@ -184,7 +197,15 @@ fn pin_loop_wraps(
             None
         };
         if let Some(end) = end {
-            return Loop { end, rounds: round, policy, refusals, last: Some(res) };
+            return Loop {
+                end,
+                rounds: round,
+                policy,
+                refusals,
+                last: Some(res),
+                _earlier: earlier,
+                _error: None,
+            };
         }
         for n in new {
             policy.push_str("stay ");
@@ -192,6 +213,7 @@ fn pin_loop_wraps(
             policy.push('\n');
             stays.insert(n);
         }
+        earlier.push(res);
     }
     panic!("{name}: the pin loop did not end in 6 rounds: {refusals:?}");
 }

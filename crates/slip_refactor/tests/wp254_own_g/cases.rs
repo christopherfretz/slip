@@ -949,6 +949,7 @@ fn own_g_rebuilt_root_kept_differential_variants() {
 /// What the real pipeline (`migrate_driver::run_case`: fold, plan with H-M, reduce,
 /// apply) did with a case, and clang's verdict on its applied post image.
 struct Pipeline {
+    _run: common::migrate_driver::CaseResult,
     _scratch: case_scratch::Scratch,
     post: BTreeMap<String, Vec<u8>>,
     fold_error: Option<String>,
@@ -1044,6 +1045,7 @@ fn pipeline_with(
         refusals: r.rendered_refusals.iter().cloned().collect(),
         post_ok,
         report,
+        _run: r,
     }
 }
 
@@ -1459,11 +1461,12 @@ fn own_g_anon_union_object_unit_at_include_and_foreign_sites() {
         files.push(("m.cpp", m.to_owned()));
         let refs: Vec<(&str, &str)> =
             files.iter().map(|(rel, text)| (*rel, text.as_str())).collect();
-        let err = Fixture::try_build(&format!("own_g_fr3_au_{tag}"), &refs, &one("m.cpp"))
-            .err()
-            .unwrap_or_else(|| {
-                panic!("{tag}: a TU-local unnamed unit of another file fails closed")
-            });
+        let (_tree, _scratch, err) =
+            Fixture::try_build(&format!("own_g_fr3_au_{tag}"), &refs, &one("m.cpp"))
+                .err()
+                .unwrap_or_else(|| {
+                    panic!("{tag}: a TU-local unnamed unit of another file fails closed")
+                });
         assert!(err.contains("unnamed_scope"), "{tag}: {err}");
     }
 
@@ -1739,7 +1742,8 @@ fn own_g_readonly_file_opening_owned_fragment_fails_closed() {
     ] {
         let files =
             [("frag.inc", "inline int u() { return 1; }\n"), ("dep/h.h", dep), ("a.cpp", a)];
-        let e = fold_error(&format!("own_g_fr3_foreign_{shape}"), &files, &one("a.cpp"), "");
+        let (_tree, _scratch, e) =
+            fold_error(&format!("own_g_fr3_foreign_{shape}"), &files, &one("a.cpp"), "");
         assert!(e.contains("unit_unknown: unit legacy::u()"), "{shape}: {e}");
         assert!(e.contains("recorded as no member of any opening"), "{shape}: {e}");
     }

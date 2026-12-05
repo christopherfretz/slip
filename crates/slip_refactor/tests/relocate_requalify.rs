@@ -706,6 +706,7 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
         parts.insert(slot.part, bytes);
     }
     let basis = std::sync::Arc::new((root_part, parts));
+    let fixture = std::sync::Arc::new((tree, tree_parent));
 
     let mut out = Vec::new();
     for obs in &observers {
@@ -729,11 +730,7 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
             .join()
             .unwrap()
             .unwrap();
-        out.push(seen.expect("the unit parsed"));
-    }
-    let fixture = std::sync::Arc::new((tree, tree_parent));
-    for seen in &mut out {
-        seen._fixture = Some(fixture.clone());
+        out.push(Seen { _fixture: Some(fixture.clone()), ..seen.expect("the unit parsed") });
     }
     out
 }

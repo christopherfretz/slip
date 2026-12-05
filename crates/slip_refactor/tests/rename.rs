@@ -469,11 +469,12 @@ fn render(case: &Case, ran: &Ran) -> String {
 fn directories() {
     let bless = std::env::var_os("SLIP_BLESS").is_some();
     let mut failed = Vec::new();
+    let mut failed_fixtures = Vec::new();
     let all = cases();
     assert!(!all.is_empty());
     let mut pending = Vec::new();
     for case in &all {
-        let (_scratch, _tree, ran) = run_case(case);
+        let (scratch, tree, ran) = run_case(case);
         let got = render(case, &ran);
         let path = case.dir.join("expect.txt");
         let text = std::fs::read_to_string(&path).unwrap_or_default();
@@ -489,6 +490,7 @@ fn directories() {
                 want.push('\n');
             }
             if got == want {
+                failed_fixtures.push((tree, scratch));
                 failed.push(format!(
                     "--- {}: marked # pending, and gives what it expects",
                     case.name
@@ -502,6 +504,7 @@ fn directories() {
             if bless {
                 std::fs::write(&path, &got).unwrap();
             } else {
+                failed_fixtures.push((tree, scratch));
                 failed.push(format!("--- {}\n{}\n+++ got\n{}", case.name, want, got));
             }
         }
@@ -981,6 +984,7 @@ fn f3_explicit_instantiation_after_specialisation_verifies() {
 /// rules made it `key/rule-on-instantiated-member`, and the followers were
 /// `unsupported` for it).
 #[test]
+#[allow(clippy::too_many_lines, reason = "compares each fixture under two rule tables")]
 fn followers_of_class_template_members_map_with_their_seed() {
     let mut checked = 0;
     for case in cases() {
@@ -1463,8 +1467,9 @@ fn end_to_end_kind(
         .collect();
     let exempt: BTreeSet<Digest> =
         set.changed.iter().filter(|c| c.in_force).map(|c| c.key).collect();
-    let mut out = EndToEnd {
-        _trees: vec![(tree, map_scratch)],
+    let mut trees = vec![(tree, map_scratch)];
+    let out = EndToEnd {
+        _trees: Vec::new(),
         _reduce_scratch: reduce_scratch,
         refusals,
         differences: Vec::new(),
@@ -1476,7 +1481,7 @@ fn end_to_end_kind(
         exempt: exempt.len(),
     };
     if set.state != slip_model::editset::SetState::Accepted {
-        return out;
+        return EndToEnd { _trees: trees, ..out };
     }
     let mut post = applied(name, set, files);
     wrong(&mut post);
@@ -1491,7 +1496,7 @@ fn end_to_end_kind(
             digest_units(&format!("{name}-pre"), &pre, main, std, &none);
         let (post_scratch, post_tree, (b, uses)) =
             digest_units(&format!("{name}-post"), &post, main, std, &table);
-        out._trees.extend([(pre_tree, pre_scratch), (post_tree, post_scratch)]);
+        trees.extend([(pre_tree, pre_scratch), (post_tree, post_scratch)]);
         for u in uses.iter().filter(|u| u.direct != 0) {
             let rule = &table.rules()[usize::try_from(u.rule).unwrap()];
             if rule.kind != slip_model::keys::KeyKind::Namespace {
@@ -1516,8 +1521,7 @@ fn end_to_end_kind(
             }
         }
     }
-    out.differences = differences;
-    out
+    EndToEnd { _trees: trees, differences, ..out }
 }
 
 /// The units of an observer: key to digest, whether it is indeterminate,
