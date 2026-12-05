@@ -304,7 +304,7 @@ fn verify_check(
         words.iter().map(|flags| flags.iter().map(String::as_str).collect()).collect();
     let observers: Vec<_> =
         views.iter().zip(&refs).map(|((name, _), flags)| (*name, flags.as_slice())).collect();
-    verify_cli::verify_image(
+    let outcome = verify_cli::verify_image(
         &scratch.path().join("proof"),
         &Image {
             pre: pre.root(),
@@ -315,7 +315,11 @@ fn verify_check(
             stays: &stays,
             std: "c++20",
         },
-    )
+    );
+    match outcome {
+        Outcome::Failed(error) => Outcome::Failed(error.replace(&to, "")),
+        outcome => outcome,
+    }
 }
 
 fn image_digest(files: &BTreeMap<String, Vec<u8>>) -> String {
@@ -333,6 +337,22 @@ pub fn observe(v: &Variant<'_>) -> String {
 }
 
 pub fn observe_with(v: &Variant<'_>, rule: &MigrateRule, check: Option<&str>) -> String {
+    observe_case(v, rule, check, None)
+}
+
+/// Pin a known slip declare command failure while recording the cured image.
+pub fn observe_with_declare_failure(v: &Variant<'_>, rule: &MigrateRule, error: &str) -> String {
+    let command = "the run failed: slip declare: ";
+    assert!(error.starts_with(command), "expected failure of the declare command");
+    observe_case(v, rule, None, Some(error))
+}
+
+fn observe_case(
+    v: &Variant<'_>,
+    rule: &MigrateRule,
+    check: Option<&str>,
+    declare_failure: Option<&str>,
+) -> String {
     let pre: BTreeMap<String, Vec<u8>> =
         v.files.iter().map(|&(name, body)| (name.to_owned(), body.as_bytes().to_vec())).collect();
     if v.pre_ill_formed {
@@ -402,11 +422,21 @@ pub fn observe_with(v: &Variant<'_>, rule: &MigrateRule, check: Option<&str>) ->
         };
         clang.push((name, pre_result, post_result, named_check));
     }
-    let verify = match verify_check(v.name, v.files, result, views, rule, &policy) {
-        Outcome::Verified => "verified".into(),
-        Outcome::Rejected(rejection) => format!("{:?}", rejection.lines),
-        Outcome::Failed(error) => panic!("{}: verification could not run: {error}", v.name),
-    };
+    let verify =
+        match (verify_check(v.name, v.files, result, views, rule, &policy), declare_failure) {
+            (Outcome::Verified, None) => "verified".into(),
+            (Outcome::Rejected(rejection), None) => format!("{:?}", rejection.lines),
+            (Outcome::Failed(error), Some(expected)) => {
+                assert_eq!(error, expected, "{}: declare failure changed", v.name);
+                format!("declare-failed {error:?}")
+            }
+            (outcome, expected) => {
+                panic!(
+                    "{}: unexpected verification outcome {outcome:?}; expected {expected:?}",
+                    v.name
+                )
+            }
+        };
     format!(
         "{}\t{}\t{classification}\t{states:?}\t{}\t{clang:?}\t{verify}",
         v.class,
