@@ -176,6 +176,60 @@ int main() { return (legacy::S{} << 2) - 2; }
     );
 }
 
+/// The image's namespace proof also covers an unrelated reopening of the
+/// same view. A conditional in the read-only reopening blocks that proof.
+#[test]
+fn wp306_conditional_reopening_refuses_the_shared_view_path() {
+    let source = r#"
+#include "dep/lookup.h"
+namespace legacy::detail {
+struct Number { int n; };
+Number &operator+=(Number &, long);
+int hash_value(Number);
+}
+Number &detail::operator+=(Number &a, long b) { a.n += int(b); return a; }
+int detail::hash_value(Number a) { return a.n; }
+int main() { Number a{1}; return detail::hash_value(a += 3L) - 4; }
+"#;
+    let plain = format!(
+        "namespace legacy::detail {{ inline int fixed() {{ return 0; }} }}\n{LOOKUP_DIRECTIVES}"
+    );
+    let control =
+        verified_run("wp306_plain_reopening", &[("m.cpp", source), ("dep/lookup.h", &plain)]);
+    let image = engine_text(&control, "m.cpp");
+    for name in ["operator+=", "hash_value"] {
+        assert!(image.contains(&format!("::acme::detail::{name}")), "{image}");
+    }
+
+    let guarded = format!(
+        "namespace legacy::detail {{\n#if 1\ninline int fixed() {{ return 0; }}\n#endif\n}}\n{LOOKUP_DIRECTIVES}"
+    );
+    let done = rq_case(
+        "wp306_conditional_reopening",
+        &[("m.cpp", source), ("dep/lookup.h", &guarded)],
+        &["m.cpp"],
+    );
+    let e = engine(&done);
+    assert!(!e.accepted && !e.edited, "{}", done.summary());
+    // The exact sites are the return type, the operator declarator, the
+    // hash_value declarator, the local type and the hash_value call.
+    assert_eq!(
+        e.refusals,
+        [
+            "spell_rejected m.cpp+140..146",
+            "spell_rejected m.cpp+148..166",
+            "spell_rejected m.cpp+219..237",
+            "spell_rejected m.cpp+277..283",
+            "spell_rejected m.cpp+297..315",
+        ]
+    );
+    let root = done.fx.tree.root();
+    assert_eq!(
+        clang_image_exit(&root.join("zz_epre"), &root.join("pre-objects"), &one("m.cpp")),
+        Some(0)
+    );
+}
+
 /// Inside the enclosing namespace, the operator redeclaration keeps its
 /// qualified text while the root opening and the caller's type move.
 #[test]
