@@ -13,6 +13,7 @@ use slip_model::keys::{Key, KeyKind, Name, Parent};
 
 use crate::Cause;
 use crate::keys::{KeyRes, Role, info};
+use crate::metered::ChainList;
 use crate::stream::{Stream, UNIT_TAG};
 use crate::walk::Walk;
 
@@ -112,59 +113,28 @@ impl AsRef<[DeclId]> for SmallDecls {
     }
 }
 
-/// `Walk::chain`'s list while the chain is read (WP-235 FR2 MF-2): a private
-/// module, so the list under construction is out of reach of `chain`'s loop
-/// but through its metered methods.
-mod chain_list {
-    use slip_kiln::kiln::ast::DeclId;
-
-    use super::SmallDecls;
-    use crate::walk::{WorkIter, metered_iter};
-
-    /// The list `Walk::chain` builds. Every element [`ChainList::iter`] visits
-    /// is counted, so a rescan of the list inside `chain`'s loop (say a
-    /// `contains` check per redeclaration) shows up in `chain_steps` instead of
-    /// hiding: `chain` adds [`ChainList::take_visits`] to its counters.
-    ///
-    /// **Never give it `as_slice`, `Deref`, `Index`, `AsRef` or `Borrow`**, nor
-    /// any other way to borrow the elements but `iter` (`cargo xtask lint`,
-    /// `metered`). [`ChainList::finish`] ends the metering with the loop.
-    pub(crate) struct ChainList {
-        items: SmallDecls,
-        visits: std::cell::Cell<u64>,
+/// `Walk::chain`'s list while the chain is read (WP-235 FR2 MF-2) is a
+/// [`ChainList`] of kernel A (`crate::metered`, `spec/harness.md` §3.3) over
+/// this store.
+impl crate::metered::ListStore<DeclId> for SmallDecls {
+    #[inline]
+    fn empty() -> Self {
+        SmallDecls::new()
     }
 
-    impl ChainList {
-        #[inline]
-        pub(crate) fn new() -> Self {
-            Self { items: SmallDecls::new(), visits: std::cell::Cell::new(0) }
-        }
+    #[inline]
+    fn push(&mut self, item: DeclId) {
+        SmallDecls::push(self, item);
+    }
 
-        #[inline]
-        pub(crate) fn push(&mut self, d: DeclId) {
-            self.items.push(d);
-        }
+    #[inline]
+    fn len(&self) -> usize {
+        <[DeclId]>::len(self)
+    }
 
-        #[inline]
-        pub(crate) fn len(&self) -> usize {
-            self.items.len()
-        }
-
-        #[cfg_attr(not(test), expect(dead_code, reason = "chain's loop reads no element"))]
-        #[inline]
-        pub(crate) fn iter(&self) -> WorkIter<'_, DeclId> {
-            metered_iter(&self.items, &self.visits)
-        }
-
-        #[inline]
-        pub(crate) fn take_visits(&self) -> u64 {
-            self.visits.replace(0)
-        }
-
-        #[inline]
-        pub(crate) fn finish(self) -> SmallDecls {
-            self.items
-        }
+    #[inline]
+    fn as_slice(&self) -> &[DeclId] {
+        self
     }
 }
 
@@ -1836,7 +1806,7 @@ impl Walk<'_> {
         // A test lowers the limit to reach the break (WP-235 FR2 MF-2).
         #[cfg(test)]
         let limit = tests::CHAIN_LIMIT.with(std::cell::Cell::get).unwrap_or(REDECL_LIMIT);
-        let mut out = chain_list::ChainList::new();
+        let mut out = ChainList::<SmallDecls>::new();
         let mut iterated = false;
         for d in ast.redecls_of(start) {
             iterated = true;

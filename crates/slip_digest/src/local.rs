@@ -125,7 +125,7 @@ impl Numbering {
 }
 
 /// The record a numbering builds while it walks; its owner is the mode.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Record {
     owner: Option<DeclId>,
     types: WorkStack<DeclId>,
@@ -133,6 +133,22 @@ struct Record {
     params: WorkStack<DeclId>,
     others: WorkStack<DeclId>,
     objects_seen: HashSet<DeclId>,
+}
+
+/// A work stack prints its length: its elements are read only through its
+/// metered methods (kernel A, `spec/harness.md` §3.3).
+impl std::fmt::Debug for Record {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Record { owner, types, seen, params, others, objects_seen } = self;
+        f.debug_struct("Record")
+            .field("owner", owner)
+            .field("types.len", &types.len())
+            .field("seen", seen)
+            .field("params.len", &params.len())
+            .field("others.len", &others.len())
+            .field("objects_seen", objects_seen)
+            .finish()
+    }
 }
 
 /// The walk's state for local entities: the memo of numberings and what
@@ -172,7 +188,7 @@ pub(crate) struct LocalState {
 
 /// The local state of the stream being written, put aside with the unit
 /// (`Walk::take_unit`).
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct UnitLocals {
     /// The unit whose stream this is (`Ref::outer`): `None` for a stream
     /// that is no unit's own (a content digest).
@@ -193,6 +209,22 @@ pub(crate) struct UnitLocals {
     pub generic: u32,
     /// The state above is put aside ([`detached`]).
     pub detached: bool,
+}
+
+/// `scopes` prints its length, as [`Record`] does.
+impl std::fmt::Debug for UnitLocals {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let UnitLocals { holder, content, written, next, scopes, generic, detached } = self;
+        f.debug_struct("UnitLocals")
+            .field("holder", holder)
+            .field("content", content)
+            .field("written", written)
+            .field("next", next)
+            .field("scopes.len", &scopes.len())
+            .field("generic", generic)
+            .field("detached", detached)
+            .finish()
+    }
 }
 
 impl UnitLocals {

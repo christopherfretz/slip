@@ -19,6 +19,11 @@ pub struct Fixture {
     pub root: PathBuf,
 }
 
+/// Kernel A of `metered` (`crates/slip_digest/src/metered.rs`), as committed.
+pub const KERNEL_A: &str = include_str!("../../../crates/slip_digest/src/metered.rs");
+/// Kernel B of `metered` (`crates/slip_kiln/src/metered_record.rs`), as committed.
+pub const KERNEL_B: &str = include_str!("../../../crates/slip_kiln/src/metered_record.rs");
+
 /// The files of the passing fixture.
 pub const BASE: &[(&str, &str)] = &[
     (
@@ -33,15 +38,21 @@ pub const BASE: &[(&str, &str)] = &[
         "[package]\nname = \"slip_kiln\"\n\n[dependencies]\nslip_model.workspace = true\n\
          kiln_ast.workspace = true\n",
     ),
-    ("crates/slip_kiln/src/lib.rs", "//! Adapter.\n\n#![forbid(unsafe_code)]\n"),
+    (
+        "crates/slip_kiln/src/lib.rs",
+        "//! Adapter.\n\n#![forbid(unsafe_code)]\n\nmod inclusions;\nmod metered_record;\n",
+    ),
     ("crates/slip_kiln/src/inclusions.rs", "// stub\n"),
+    // The kernels of `metered` (spec/harness.md §3.3), as committed: the
+    // passing fixture also checks that their pins match them.
+    ("crates/slip_kiln/src/metered_record.rs", KERNEL_B),
     (
         "crates/slip_digest/Cargo.toml",
         "[package]\nname = \"slip_digest\"\n\n[dependencies]\nslip_kiln = { workspace = true }\n",
     ),
-    ("crates/slip_digest/src/lib.rs", "#![forbid(unsafe_code)]\n"),
-    ("crates/slip_digest/src/units.rs", "// stub\n"),
+    ("crates/slip_digest/src/lib.rs", "#![forbid(unsafe_code)]\n\nmod walk;\nmod metered;\n"),
     ("crates/slip_digest/src/walk.rs", "// stub\n"),
+    ("crates/slip_digest/src/metered.rs", KERNEL_A),
     (
         "crates/slip_model/Cargo.toml",
         "[package]\nname = \"slip_model\"\n\n[dependencies]\n\n[dev-dependencies]\n",

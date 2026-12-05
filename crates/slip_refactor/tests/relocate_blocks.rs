@@ -979,13 +979,16 @@ fn driver_runs_assigned_cases() {
 /// spawned worker thread, and both pre-callback and callback work on Kiln's
 /// `kiln-front-end` thread. Dropping any one term (Z6 pre-callback, Z6-start
 /// callback, Z7 coordinator, Z8 worker) falls below
-/// `COORD + (WORKER + PRE + BURN) * parse_runs`.
+/// `COORD + (WORKER + PRE + BURN) * parse_runs`, as long as the case's
+/// natural CPU (about 1 to 4 ticks) stays below the smallest term (`COORD`,
+/// 10 ticks; WP-265 FR2, design 265r step 7: one combined run in place of
+/// five).
 #[test]
 fn driver_cpu_backstop_counts_the_front_end_thread() {
-    const COORD: u64 = 40;
-    const WORKER: u64 = 30;
-    const PRE: u64 = 50;
-    const BURN: u64 = 25;
+    const COORD: u64 = 10;
+    const WORKER: u64 = 8;
+    const PRE: u64 = 12;
+    const BURN: u64 = 6;
     let res = run_case_burning(
         &migrate_fixtures_dir().join("move-block-renamed"),
         BurnTicks { coord: COORD, worker: WORKER, pre_cb: PRE, cb: BURN },
@@ -997,82 +1000,6 @@ fn driver_cpu_backstop_counts_the_front_end_thread() {
     assert!(
         ticks >= min,
         "thread_cpu_ticks {ticks} < {min} ({COORD} coord + ({WORKER} worker + {PRE} pre + {BURN} cb) x {} parses)",
-        res.parse_runs
-    );
-}
-
-/// WP-265 SF-2 Class 2 variant probe (pre-callback burn only):
-/// verifies that CPU spent on `kiln-front-end` before the callback begins is
-/// counted even when all other burns are zero (kills Z6).
-#[test]
-fn driver_cpu_backstop_counts_pre_callback_only() {
-    const PRE: u64 = 50;
-    let res = run_case_burning(
-        &migrate_fixtures_dir().join("move-block-renamed"),
-        BurnTicks { pre_cb: PRE, ..BurnTicks::default() },
-    )
-    .unwrap();
-    assert!(res.parse_runs >= 2, "round 0 and round 1 both parse: {}", res.parse_runs);
-    let ticks = res.thread_cpu_ticks.expect("/proc/thread-self/stat is readable");
-    assert!(
-        ticks >= PRE * res.parse_runs,
-        "thread_cpu_ticks {ticks} misses pre-callback CPU burnt on the front-end thread \
-         ({PRE} ticks x {} parses)",
-        res.parse_runs
-    );
-}
-
-/// WP-265 SF-2 Class 2 variant probe (callback burn only):
-/// verifies that CPU spent inside the callback is counted even with zero
-/// pre-callback burn (kills Z6-start).
-#[test]
-fn driver_cpu_backstop_counts_callback_only() {
-    const BURN: u64 = 25;
-    let res = run_case_burning(
-        &migrate_fixtures_dir().join("move-block-renamed"),
-        BurnTicks { cb: BURN, ..BurnTicks::default() },
-    )
-    .unwrap();
-    assert!(res.parse_runs >= 2, "round 0 and round 1 both parse: {}", res.parse_runs);
-    let ticks = res.thread_cpu_ticks.expect("/proc/thread-self/stat is readable");
-    assert!(
-        ticks >= BURN * res.parse_runs,
-        "thread_cpu_ticks {ticks} misses callback CPU burnt on the front-end thread \
-         ({BURN} ticks x {} parses)",
-        res.parse_runs
-    );
-}
-
-/// WP-265 N-3 Class 2 variant probe (coordinator burn only):
-/// verifies that CPU spent on the coordinator thread is counted (kills Z7).
-#[test]
-fn driver_cpu_backstop_counts_coordinator_only() {
-    const COORD: u64 = 40;
-    let res = run_case_burning(
-        &migrate_fixtures_dir().join("move-block-renamed"),
-        BurnTicks { coord: COORD, ..BurnTicks::default() },
-    )
-    .unwrap();
-    assert!(res.parse_runs >= 2, "round 0 and round 1 both parse: {}", res.parse_runs);
-    let ticks = res.thread_cpu_ticks.expect("/proc/thread-self/stat is readable");
-    assert!(ticks >= COORD, "thread_cpu_ticks {ticks} misses coordinator CPU ({COORD} ticks)");
-}
-
-/// WP-265 N-3 Class 2 variant probe (worker-thread burn only):
-/// verifies that CPU spent on each spawned worker thread is counted (kills Z8).
-#[test]
-fn driver_cpu_backstop_counts_worker_only() {
-    const WORKER: u64 = 30;
-    let res = run_case_burning(
-        &migrate_fixtures_dir().join("move-block-renamed"),
-        BurnTicks { worker: WORKER, ..BurnTicks::default() },
-    )
-    .unwrap();
-    assert!(res.parse_runs >= 2, "round 0 and round 1 both parse: {}", res.parse_runs);
-    let ticks = res.thread_cpu_ticks.expect("/proc/thread-self/stat is readable");
-    assert!(
-        ticks >= WORKER * res.parse_runs,
-        "thread_cpu_ticks {ticks} misses spawned worker-thread CPU ({WORKER} ticks x {} parses)",
         res.parse_runs
     );
 }

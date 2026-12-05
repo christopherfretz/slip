@@ -223,12 +223,12 @@ impl FakeSampler {
     }
 }
 
-impl Sampler for FakeSampler {
-    fn sample(&self, pid: u32) -> Sample {
-        self.calls.fetch_add(1, Ordering::Relaxed);
-        // The image first, then the reads, then the same image again: a check
-        // made after the reads could vouch for an `exec` that happened
-        // between them (WP-266).
+impl FakeSampler {
+    /// Whether `pid` is a worker after its `exec`, recording its limits and
+    /// environment if so. The image first, then the reads, then the same
+    /// image again: a check made after the reads could vouch for an `exec`
+    /// that happened between them (WP-266).
+    fn record_worker(&self, pid: u32) -> bool {
         let image = worker_image(pid);
         let limits = fs::read_to_string(format!("/proc/{pid}/limits")).unwrap_or_default();
         let environ = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
@@ -243,6 +243,14 @@ impl Sampler for FakeSampler {
         if worker {
             self.seen.lock().unwrap().insert(pid, (limits, environ));
         }
+        worker
+    }
+}
+
+impl Sampler for FakeSampler {
+    fn sample(&self, pid: u32) -> Sample {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        let worker = self.record_worker(pid);
         match &self.mode {
             Mode::Real => slip_exec::process::ProcSampler.sample(pid),
             Mode::Constant(v) => Sample { rss: *v, hwm: *v },

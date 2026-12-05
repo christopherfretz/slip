@@ -56,6 +56,7 @@ mod check;
 pub mod inclusions;
 mod lookups;
 mod main_file;
+mod metered_record;
 mod parse;
 pub mod ranges;
 

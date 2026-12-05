@@ -2,15 +2,15 @@
 //! extracted as a `Send + Sync` value without `Rc`s so the digest walk can
 //! read them across threads (`spec/verify.md` §2.1, WP-180).
 
-use std::cell::Cell;
 use std::collections::HashMap;
 
 use crate::kiln::lex::{Interner, Symbol};
 use crate::kiln::pp::{
     Builtin, CondIx, CondKind, CondOutcome, DefEnd, DefIx, DefSource, Definition, IncContext,
-    IncIx, IncKind, IncOutcome, PpRecord, Provenance, ReadKind, RecordFlags, SkippedInclusion,
+    IncIx, IncKind, IncOutcome, Provenance, ReadKind, RecordFlags, SkippedInclusion,
 };
 use crate::kiln::source::{FileId, Loc, SourceManager};
+use crate::metered_record::MeteredRecord;
 
 /// What became of an inclusion directive, as the ownership walk reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -312,7 +312,8 @@ pub struct InclusionRow {
     pub skipped_by_own_macro: bool,
 }
 
-/// The inclusion rows of a translation unit, extracted from [`PpRecord`].
+/// The inclusion rows of a translation unit, extracted from
+/// [`PpRecord`](crate::kiln::pp::PpRecord).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Inclusions {
     /// The translation unit's main file, if entered.
@@ -364,269 +365,41 @@ impl DefOrigin {
     }
 }
 
-/// The metered views of a [`PpRecord`] (WP-235 MF-2, FR2 FU-3): a private
-/// module, so the record and slices they wrap are out of reach of the rest of
-/// this file, which reads the record only through them (`cargo xtask lint`,
-/// `metered`: no `.inner.` outside this module).
-mod metered {
-    use std::cell::Cell;
-    use std::ops::Index;
+/// The body of [`Inclusions::from_record_counted`] (kernel B,
+/// `crate::metered_record`): everything is read through `record`, the
+/// metered view, so each element read costs one step (`spec/harness.md`
+/// §3.3). The kernel's call fixes this signature.
+pub(crate) fn build(
+    record: MeteredRecord<'_>,
+    sm: &SourceManager,
+    interner: &Interner,
+    main_file: Option<FileId>,
+) -> Inclusions {
+    let mut rows = inclusion_rows(&record);
 
-    use crate::kiln::pp::{
-        CondIx, Conditional, DefIx, Definition, ImageUnit, IncContext, Inclusion, PpRecord,
-        PpRecordScope, Read, ReadOwner, RecordFlags, SkippedInclusion, StackEvent, Undef,
-    };
-    use crate::kiln::source::{Loc, SourceManager};
+    let (names, name_strs) = read_names(&record, interner);
+    let def_origin = collect_def_origins(&record, sm, main_file, &rows, &names);
 
-    /// Metered slice view over a [`PpRecord`] slice: every element visited by
-    /// iteration or indexed access increments `steps` inside the loop (WP-235
-    /// MF-2: counters never add output `.len()` in bulk, and any rescan over
-    /// `record.undefs()`, `record.defs()`, `record.reads()`, etc. is counted).
-    #[derive(Clone, Copy)]
-    pub(super) struct MeteredSlice<'a, T> {
-        slice: &'a [T],
-        steps: &'a Cell<u64>,
-    }
+    let (main_skipped_conds, imported_skipped_conds, unplaced_skipped_inc) =
+        skipped_conds(&record, sm, &mut rows, &def_origin);
 
-    impl<'a, T> MeteredSlice<'a, T> {
-        #[inline]
-        fn bump(&self, n: u64) {
-            self.steps.set(self.steps.get().saturating_add(n));
-        }
-
-        #[inline]
-        pub(super) fn len(&self) -> usize {
-            self.slice.len()
-        }
-
-        #[inline]
-        pub(super) fn is_empty(&self) -> bool {
-            self.slice.is_empty()
-        }
-
-        #[inline]
-        pub(super) fn get(&self, index: usize) -> Option<&'a T> {
-            self.bump(1);
-            self.slice.get(index)
-        }
-
-        #[inline]
-        pub(super) fn iter(&self) -> MeteredIter<'a, T> {
-            MeteredIter { inner: self.slice.iter(), steps: self.steps }
-        }
-    }
-
-    impl<T> Index<usize> for MeteredSlice<'_, T> {
-        type Output = T;
-
-        #[inline]
-        fn index(&self, index: usize) -> &Self::Output {
-            self.bump(1);
-            &self.slice[index]
-        }
-    }
-
-    /// Iterator returned by [`MeteredSlice::iter`]: implements only `next` so
-    /// every combinator (`.filter`, `.any`, `.count`, `for` loops) meters each
-    /// visited element.
-    pub(super) struct MeteredIter<'a, T> {
-        inner: std::slice::Iter<'a, T>,
-        steps: &'a Cell<u64>,
-    }
-
-    impl<'a, T> Iterator for MeteredIter<'a, T> {
-        type Item = &'a T;
-
-        #[inline]
-        fn next(&mut self) -> Option<Self::Item> {
-            let item = self.inner.next()?;
-            self.steps.set(self.steps.get().saturating_add(1));
-            Some(item)
-        }
-    }
-
-    impl<'a, T> IntoIterator for MeteredSlice<'a, T> {
-        type Item = &'a T;
-        type IntoIter = MeteredIter<'a, T>;
-
-        #[inline]
-        fn into_iter(self) -> Self::IntoIter {
-            self.iter()
-        }
-    }
-
-    impl<'a, T> IntoIterator for &MeteredSlice<'a, T> {
-        type Item = &'a T;
-        type IntoIter = MeteredIter<'a, T>;
-
-        #[inline]
-        fn into_iter(self) -> Self::IntoIter {
-            self.iter()
-        }
-    }
-
-    /// Metered view over `&PpRecord` used throughout `Inclusions::from_record_counted`.
-    #[derive(Clone, Copy)]
-    pub(super) struct MeteredRecord<'a> {
-        inner: &'a PpRecord,
-        steps: &'a Cell<u64>,
-    }
-
-    impl<'a> MeteredRecord<'a> {
-        #[inline]
-        pub(super) fn new(inner: &'a PpRecord, steps: &'a Cell<u64>) -> Self {
-            Self { inner, steps }
-        }
-
-        #[inline]
-        pub(super) fn bump(&self, n: u64) {
-            self.steps.set(self.steps.get().saturating_add(n));
-        }
-
-        #[inline]
-        fn slice<T>(&self, slice: &'a [T]) -> MeteredSlice<'a, T> {
-            MeteredSlice { slice, steps: self.steps }
-        }
-
-        #[inline]
-        pub(super) fn gaps(&self) -> RecordFlags {
-            self.bump(1);
-            self.inner.gaps()
-        }
-
-        #[inline]
-        pub(super) fn scope(&self) -> PpRecordScope {
-            self.bump(1);
-            self.inner.scope()
-        }
-
-        #[inline]
-        pub(super) fn incs(&self) -> MeteredSlice<'a, Inclusion> {
-            self.slice(self.inner.incs())
-        }
-
-        #[inline]
-        pub(super) fn conds(&self) -> MeteredSlice<'a, Conditional> {
-            self.slice(self.inner.conds())
-        }
-
-        #[inline]
-        pub(super) fn defs(&self) -> MeteredSlice<'a, Definition> {
-            self.slice(self.inner.defs())
-        }
-
-        #[inline]
-        pub(super) fn undefs(&self) -> MeteredSlice<'a, Undef> {
-            self.slice(self.inner.undefs())
-        }
-
-        #[inline]
-        pub(super) fn stack_events(&self) -> MeteredSlice<'a, StackEvent> {
-            self.slice(self.inner.stack_events())
-        }
-
-        #[inline]
-        pub(super) fn onces(&self) -> MeteredSlice<'a, Loc> {
-            self.slice(self.inner.onces())
-        }
-
-        #[inline]
-        pub(super) fn images(&self) -> MeteredSlice<'a, ImageUnit> {
-            self.slice(self.inner.images())
-        }
-
-        #[inline]
-        pub(super) fn skipped_inclusions(&self) -> MeteredSlice<'a, SkippedInclusion> {
-            self.slice(self.inner.skipped_inclusions())
-        }
-
-        #[inline]
-        pub(super) fn reads(&self, owner: impl Into<ReadOwner>) -> MeteredSlice<'a, Read> {
-            self.slice(self.inner.reads(owner))
-        }
-
-        #[inline]
-        pub(super) fn def(&self, d: DefIx) -> &'a Definition {
-            self.bump(1);
-            self.inner.def(d)
-        }
-
-        #[inline]
-        pub(super) fn cond(&self, c: CondIx) -> &'a Conditional {
-            self.bump(1);
-            self.inner.cond(c)
-        }
-
-        #[inline]
-        pub(super) fn inclusion_of(&self, sm: &SourceManager, loc: Loc) -> IncContext {
-            self.bump(1);
-            self.inner.inclusion_of(sm, loc)
-        }
-
-        #[inline]
-        pub(super) fn enclosing(&self, c: CondIx) -> Option<CondIx> {
-            self.bump(1);
-            self.inner.enclosing(c)
-        }
-    }
-}
-
-use metered::MeteredRecord;
-
-impl Inclusions {
-    /// Extracts the inclusion rows, per-instance skipped-group metadata and
-    /// the directive stream of `record`, with `main_file` as the root file
-    /// entered by the front end. `O(n log n)` in the number of directives
-    /// (one `inclusion_of` lookup each and one sort per instance); each
-    /// condition read is visited a constant number of times.
-    pub fn from_record(
-        record: &PpRecord,
-        sm: &SourceManager,
-        interner: &Interner,
-        main_file: Option<FileId>,
-    ) -> Inclusions {
-        Self::from_record_counted(record, sm, interner, main_file).0
-    }
-
-    /// [`Self::from_record`] together with an exact work-step counter
-    /// (directive placements, sort comparisons, def/read/walk visits).
-    /// Test and diagnostic use only (WP-235).
-    #[doc(hidden)]
-    pub fn from_record_counted(
-        record: &PpRecord,
-        sm: &SourceManager,
-        interner: &Interner,
-        main_file: Option<FileId>,
-    ) -> (Inclusions, u64) {
-        let steps = Cell::new(0u64);
-        let record = MeteredRecord::new(record, &steps);
-        let mut rows = inclusion_rows(&record);
-
-        let (names, name_strs) = read_names(&record, interner);
-        let def_origin = collect_def_origins(&record, sm, main_file, &rows, &names);
-
-        let (main_skipped_conds, imported_skipped_conds, unplaced_skipped_inc) =
-            skipped_conds(&record, sm, &mut rows, &def_origin);
-
-        let tracked = Tracked { names: &names, name_strs, state: state_builtins(interner) };
-        let stream = build_stream(&record, sm, main_file, &rows, tracked, &def_origin);
-        // WP-180's `macro_walk` needs macro definitions, `#undef`s, push/pop
-        // events, and condition reads, which `PpRecordScope::Structure` omits
-        // (Kiln #976 / WP-3729): fail closed (`incomplete`) if a record was
-        // recorded in narrower scope, or if any skipped inclusion lacked an
-        // enclosing `CondIx`.
-        let incomplete =
-            record_incomplete(record.gaps(), record.scope().is_full(), unplaced_skipped_inc);
-        let inc = Inclusions {
-            main_file,
-            main_skipped_conds,
-            imported_skipped_conds,
-            rows,
-            incomplete,
-            stream,
-            cond_lines: crate::ranges::CondLines::of_conds(record.conds(), sm),
-        };
-        (inc, steps.get())
+    let tracked = Tracked { names: &names, name_strs, state: state_builtins(interner) };
+    let stream = build_stream(&record, sm, main_file, &rows, tracked, &def_origin);
+    // WP-180's `macro_walk` needs macro definitions, `#undef`s, push/pop
+    // events, and condition reads, which `PpRecordScope::Structure` omits
+    // (Kiln #976 / WP-3729): fail closed (`incomplete`) if a record was
+    // recorded in narrower scope, or if any skipped inclusion lacked an
+    // enclosing `CondIx`.
+    let incomplete =
+        record_incomplete(record.gaps(), record.scope().is_full(), unplaced_skipped_inc);
+    Inclusions {
+        main_file,
+        main_skipped_conds,
+        imported_skipped_conds,
+        rows,
+        incomplete,
+        stream,
+        cond_lines: crate::ranges::CondLines::of_conds(record.conds(), sm),
     }
 }
 
@@ -1041,7 +814,7 @@ fn compact_reads(
         for r in record.reads(CondIx::from_index(c)) {
             let Some(&name) = names.get(&r.name) else { continue };
             #[cfg(test)]
-            if fr4_tests::TEST_X1_UNDEF_SCAN.with(Cell::get) {
+            if fr4_tests::TEST_X1_UNDEF_SCAN.with(std::cell::Cell::get) {
                 std::hint::black_box(record.undefs().iter().filter(|u| u.name == r.name).count());
             }
             let state = matches!(r.kind(), ReadKind::Expanded(_))
@@ -1577,6 +1350,146 @@ mod fr4_tests {
             assert_eq!(rec.scope(), scope);
             let inc = super::Inclusions::from_record(rec, &sm, &interner, Some(fid));
             assert_eq!(inc.incomplete, want_incomplete, "scope={scope:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+    use kiln_lex::{Interner, Std, TokKind};
+    use kiln_pp::{CondIx, PpOptions, PpRecordScope, Preprocessor, Read};
+    use kiln_source::SourceManager;
+
+    use crate::metered_record::with_view;
+
+    /// WP-265 FR2 (design 265r, mutants K-miter, K-get, K-scalar): each
+    /// accessor of kernel B's view costs what it hands out. A full
+    /// iteration of a slice costs its `len()`, `get` and an index cost 1,
+    /// each scalar accessor costs 1, and `len` and `is_empty` cost nothing.
+    /// Each case runs on its own view, so a count is the case's alone.
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "one fixture, every accessor of the view")]
+    fn wp265_view_accessors_cost_what_they_hand_out() {
+        let src = "#define A 1\n#define B 2\n#undef A\n#undef B\n\
+                   #pragma push_macro(\"B\")\n#pragma pop_macro(\"B\")\n\
+                   #ifdef A\nint a;\n#endif\n#if defined(B) && defined(A)\nint b;\n#endif\n\
+                   #if 0\n#include \"zz_never.h\"\n#endif\n#define C 3\n#if C\nint c;\n#endif\n";
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let fid = sm.add_virtual("view.cpp", src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.pp_record = true;
+        opts.pp_record_scope = PpRecordScope::Full;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.enter_main_file(fid);
+        let mut last = None;
+        loop {
+            let t = pp.next();
+            if t.kind == TokKind::Eof {
+                break;
+            }
+            last = Some(t.span.lo);
+        }
+        let rec = pp.record().expect("record enabled");
+        let loc = last.expect("a token");
+        let c0 = CondIx::from_index(0);
+        // The condition with the most reads (`#if defined(B) && defined(A)`).
+        let c1 = (0..rec.conds().len())
+            .map(CondIx::from_index)
+            .max_by_key(|&c| rec.reads(c).len())
+            .expect("a condition");
+        let d = (0..rec.conds().len())
+            .find_map(|c| rec.reads(CondIx::from_index(c)).iter().find_map(Read::def))
+            .expect("`#if C` reads a definition");
+
+        // The fixture holds every slice the build reads but the imported
+        // images, which only a module import makes.
+        let lens = [
+            ("defs", rec.defs().len()),
+            ("undefs", rec.undefs().len()),
+            ("conds", rec.conds().len()),
+            ("reads", rec.reads(c1).len()),
+            ("stack_events", rec.stack_events().len()),
+            ("skipped_inclusions", rec.skipped_inclusions().len()),
+        ];
+        for (name, n) in lens {
+            assert!(n >= 2 || (n >= 1 && name == "skipped_inclusions"), "{name}: {n} rows");
+        }
+
+        // A full iteration of each slice costs its `len()`, by `iter`, by
+        // `for` over the slice and by `for` over a reference to it.
+        macro_rules! slice_costs {
+            ($($acc:ident($($arg:expr)?)),* $(,)?) => {$({
+                let name = stringify!($acc);
+                let (n, by_iter) = with_view(rec, |v| v.$acc($($arg)?).iter().count());
+                assert_eq!(by_iter, n as u64, "{name}: iter");
+                let (_, by_for) = with_view(rec, |v| {
+                    for x in v.$acc($($arg)?) {
+                        std::hint::black_box(x);
+                    }
+                });
+                assert_eq!(by_for, n as u64, "{name}: for");
+                let (_, by_ref) = with_view(rec, |v| {
+                    let s = v.$acc($($arg)?);
+                    for x in &s {
+                        std::hint::black_box(x);
+                    }
+                });
+                assert_eq!(by_ref, n as u64, "{name}: for over a reference");
+                let (_, free) = with_view(rec, |v| {
+                    let s = v.$acc($($arg)?);
+                    std::hint::black_box((s.len(), s.is_empty()));
+                });
+                assert_eq!(free, 0, "{name}: len and is_empty");
+                let (_, got) = with_view(rec, |v| std::hint::black_box(v.$acc($($arg)?).get(0)).is_some());
+                assert_eq!(got, 1, "{name}: get");
+                if n > 0 {
+                    let (_, indexed) = with_view(rec, |v| {
+                        let s = v.$acc($($arg)?);
+                        std::hint::black_box(&s[n - 1]);
+                    });
+                    assert_eq!(indexed, 1, "{name}: index");
+                }
+            })*};
+        }
+        slice_costs!(
+            incs(),
+            conds(),
+            defs(),
+            undefs(),
+            stack_events(),
+            onces(),
+            images(),
+            skipped_inclusions(),
+            reads(c1),
+        );
+
+        // Each scalar accessor costs 1, and so does `bump(1)`.
+        let scalars: [(&str, u64); 7] = [
+            ("gaps", with_view(rec, |v| std::hint::black_box(v.gaps())).1),
+            ("scope", with_view(rec, |v| std::hint::black_box(v.scope())).1),
+            (
+                "def",
+                with_view(rec, |v| {
+                    std::hint::black_box(v.def(d));
+                })
+                .1,
+            ),
+            (
+                "cond",
+                with_view(rec, |v| {
+                    std::hint::black_box(v.cond(c0));
+                })
+                .1,
+            ),
+            ("inclusion_of", with_view(rec, |v| std::hint::black_box(v.inclusion_of(&sm, loc))).1),
+            ("enclosing", with_view(rec, |v| std::hint::black_box(v.enclosing(c1))).1),
+            ("bump", with_view(rec, |v| v.bump(1)).1),
+        ];
+        for (name, cost) in scalars {
+            assert_eq!(cost, 1, "{name}");
         }
     }
 }

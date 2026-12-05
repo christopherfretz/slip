@@ -2977,6 +2977,23 @@ such tests prints which kind each root is, and fails in the same case.
 
 - `xtask/tests/lint.rs` — §3: for each lint, a fixture tree that passes and
   one that fails with the expected message.
+  For `metered` (§3.3): `s3_metered` (the passing fixture carries both
+  committed kernels and their mount lines; one fixture per clause),
+  `s3_metered_mount_variants` and `s3_metered_kernel_edits_are_refused`
+  (each recorded in-kernel shape is one `kernel changed`).
+- `xtask/tests/metered_boundary.rs` — §3.3: the models of
+  `xtask/tests/metered/`, compiled by `rustc` beside the committed kernels
+  and stand-ins for the Kiln types, fail exactly at their marked lines with
+  their marked codes (`wp265_outside_reads_do_not_compile`,
+  `wp265_build_cannot_take_the_raw_record`,
+  `wp265_a_kernel_cannot_be_mounted_twice_or_redirected`,
+  `wp265_a_borrowed_record_cannot_be_parked`); the harness refuses an
+  unmarked error (`wp265_the_harness_holds_rustc_to_the_marks`); the
+  counted spellings compile and count
+  (`wp265_counted_spellings_compile_and_count`). With the exact-count tests
+  of `slip_digest` (`rules::wp180_fr3_from_record_is_not_quadratic_g2_g3`,
+  `wp235_mf1_*`, `wp235_mf2_*`) and of `slip_kiln`
+  (`inclusions::tests::wp265_view_accessors_cost_what_they_hand_out`).
 - `xtask/tests/ci.rs` — §2: step selection, order, output lines, exit status,
   with fake `cargo`; §2.1 slices end to end.
 - `xtask/tests/ci_github.rs` — §2.1: `--shard` parsing, the cost table, the
