@@ -74,11 +74,8 @@ fn d(b: u8) -> Digest {
     Digest([b; 32])
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = common::work_root().join(format!("wp174-g1-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
+fn scratch(name: &str) -> case_scratch::Scratch {
+    case_scratch::Scratch::from_root(common::work_root, &format!("wp174-g1-{name}")).unwrap()
 }
 
 fn text(o: &Output) -> String {
@@ -342,7 +339,7 @@ fn wa_n1_insertion(src: &[u8]) -> InsertClaim {
 /// -c a.cc`, and round 1's map shard claiming `claims` and `insertions`;
 /// returns the store, the plan id, the request id and the shard's bytes.
 struct Round {
-    root: PathBuf,
+    root: case_scratch::Scratch,
     store: PathBuf,
     plan_id: Digest,
     req: (Transform, Digest),
@@ -786,7 +783,7 @@ fn config_dirs_refused() {
         oracle::oracle().compile().arg("--version").output().is_ok_and(|o| o.status.success()),
         "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
     );
-    let root = fs::canonicalize(scratch("cfg")).unwrap();
+    let root = scratch("cfg").canonicalized().unwrap();
     fs::write(root.join("a\".h"), "int hdr;\n").unwrap();
     fs::copy(data("mid.cc"), root.join("mid.cc")).unwrap();
     let o = clang(
@@ -841,7 +838,7 @@ fn implicit_pch_is_not_g1_but_rejected() {
         "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
     );
     for suffix in ["pch", "gch"] {
-        let root = fs::canonicalize(scratch(&format!("pch-{suffix}"))).unwrap();
+        let root = scratch(&format!("pch-{suffix}")).canonicalized().unwrap();
         fs::write(root.join("a\".h"), "int hdr;\n").unwrap();
         fs::write(root.join("p.h"), "import <a\".h>;\nint p;\n").unwrap();
         fs::copy(data("mid.cc"), root.join("mid.cc")).unwrap();
@@ -939,7 +936,8 @@ fn check_side_refuses_a_mixed_set() {
     let shard = map_shard(obs, req_id, fref, vec![rep], vec![ins]).to_bytes();
     let dir = scratch("mixed");
     let reduced =
-        reduce(&req, req_id, d(9), 1, &OneShard(obs, shard), &Options::new(dir.clone())).unwrap();
+        reduce(&req, req_id, d(9), 1, &OneShard(obs, shard), &Options::new(dir.to_path_buf()))
+            .unwrap();
     assert_eq!(reduced.edits.state, SetState::Accepted);
     assert_eq!((reduced.edits.edits.len(), reduced.edits.insertions.edits.len()), (1, 1));
     let why = guard::refuses_set(&p, &reduced.edits).expect("check lets a mixed set pass");
@@ -967,7 +965,8 @@ fn check_side_refuses_a_main_file_hit() {
     let shard = map_shard(obs, req_id, fref, vec![], vec![ins]).to_bytes();
     let dir = scratch("p-main");
     let reduced =
-        reduce(&req, req_id, d(9), 1, &OneShard(obs, shard), &Options::new(dir.clone())).unwrap();
+        reduce(&req, req_id, d(9), 1, &OneShard(obs, shard), &Options::new(dir.to_path_buf()))
+            .unwrap();
     assert_eq!(reduced.edits.state, SetState::Accepted);
     let why = guard::refuses_set(&p, &reduced.edits).expect("check lets a main-file hit pass");
     assert!(why.contains("the main file `/src/m.cppm`"), "{why}");
@@ -1010,7 +1009,8 @@ fn check_side_leaves_replacements_alone() {
     let shard = map_shard(obs, req_id, fref, vec![rep], vec![]).to_bytes();
     let dir = scratch("q-reps");
     let reduced =
-        reduce(&req, req_id, d(9), 1, &OneShard(obs, shard), &Options::new(dir.clone())).unwrap();
+        reduce(&req, req_id, d(9), 1, &OneShard(obs, shard), &Options::new(dir.to_path_buf()))
+            .unwrap();
     assert_eq!(reduced.edits.state, SetState::Accepted);
     assert_eq!((reduced.edits.edits.len(), reduced.edits.insertions.edits.len()), (1, 0));
     assert_eq!(guard::refuses_set(&p, &reduced.edits), None);
@@ -1035,7 +1035,8 @@ fn check_side_every_route_first_and_count() {
     let shard = map_shard(obs, req_id, fref, vec![], vec![ins]).to_bytes();
     let dir = scratch("q-routes");
     let reduced =
-        reduce(&req, req_id, d(9), 1, &OneShard(obs, shard), &Options::new(dir.clone())).unwrap();
+        reduce(&req, req_id, d(9), 1, &OneShard(obs, shard), &Options::new(dir.to_path_buf()))
+            .unwrap();
     assert_eq!(reduced.edits.state, SetState::Accepted);
     let routes: &[(&[&str], &str, &str)] = &[
         (
@@ -1067,3 +1068,6 @@ fn check_side_every_route_first_and_count() {
     assert!(why.contains(&format!("first {} (/src/m.cppm:", p.observers[1].id)), "{why}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

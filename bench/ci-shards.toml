@@ -10,11 +10,13 @@ default = 30.0
 # about 3 s of binary time per second of wall time.
 concurrency = 3
 
-# A step's work outside its test binaries, which slice 1 runs: the kiln
-# step's clippy (about 70 s on the runner), the test step's doc tests.
+# A step's work outside its test binaries that slice 1 alone runs: the
+# kiln step's clippy (about 70 s on the runner, with its share of the
+# build). The doc tests run in every slice's `cargo test`
+# (docs/design/notes/258r2-test-step-accounting.md §6), so no step has
+# them here.
 [fixed]
 kiln = 80.0
-test = 30.0
 
 # Binaries whose tests are spread over the slices one by one (each part
 # runs with --exact and its names): one test or a few dominate each.

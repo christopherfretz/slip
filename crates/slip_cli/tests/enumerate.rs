@@ -11,7 +11,6 @@ mod oracle;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use slip_exec::store::{Access, Store};
 use slip_model::declared::Declared;
@@ -26,18 +25,18 @@ use slip_reduce::existing::{Amend, Selected, Spaces};
 const SLIP: &str = env!("CARGO_BIN_EXE_slip");
 
 struct Fixture {
-    root: PathBuf,
+    root: case_scratch::Scratch,
 }
 
 impl Fixture {
     fn new(name: &str) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = common::work_root()
-            .join(format!("slip-cli-wp172-s2-{}-{n}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let root = std::fs::canonicalize(&root).unwrap();
+        let root = case_scratch::Scratch::from_root(
+            common::work_root,
+            &format!("slip-cli-wp172-s2-{name}"),
+        )
+        .unwrap()
+        .canonicalized()
+        .unwrap();
         Self { root }
     }
 
@@ -69,12 +68,6 @@ impl Fixture {
 
     fn slip(&self, args: &[&str]) -> Output {
         Command::new(SLIP).args(args).current_dir(&self.root).output().unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 
@@ -6459,3 +6452,6 @@ fn wp223_check_declared_filters_against_round_map_shard() {
     let out2 = String::from_utf8_lossy(&c2.stdout);
     assert!(out2.contains("verified 1, unchanged 0, mismatch 1"), "stdout:\n{out2}");
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

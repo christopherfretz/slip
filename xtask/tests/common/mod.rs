@@ -4,6 +4,7 @@
 
 #![allow(dead_code)]
 
+use std::ffi::{OsStr, OsString};
 #[path = "../../../tests/common/executable.rs"]
 mod executable;
 
@@ -11,12 +12,67 @@ mod executable;
 pub use executable::{copy_executable, write_executable, write_new_executable};
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-static NEXT: AtomicUsize = AtomicUsize::new(0);
+/// Toolchain base environment for tests that start the gate or real `cargo`
+/// (`docs/design/notes/258r-test-step-from-cargo.md` §6).
+///
+/// Copies `PATH`, `HOME`, `CARGO`, `CARGO_HOME`, `RUSTUP_HOME`, and
+/// `RUSTUP_TOOLCHAIN` from the test process's environment when set. Cases
+/// override or remove entries of this base instead of starting from an empty
+/// list, so tests remain portable across hosts (including `scripts/env.sh`).
+pub fn gate_fixture_env() -> Vec<(OsString, OsString)> {
+    const KEYS: &[&str] =
+        &["PATH", "HOME", "CARGO", "CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN"];
+    let mut env = Vec::new();
+    for &key in KEYS {
+        if let Some(val) = std::env::var_os(key) {
+            env.push((OsString::from(key), val));
+        }
+    }
+    env
+}
+
+/// An environment list built from [`gate_fixture_env`].
+pub type FixtureEnv = Vec<(OsString, OsString)>;
+
+/// Inserts or replaces `key` in a mutable environment list built from
+/// [`gate_fixture_env`].
+pub fn set_fixture_env(
+    env: &mut Vec<(OsString, OsString)>,
+    key: impl AsRef<OsStr>,
+    val: impl AsRef<OsStr>,
+) {
+    let key = key.as_ref();
+    env.retain(|(k, _)| k.as_os_str() != key);
+    env.push((key.to_os_string(), val.as_ref().to_os_string()));
+}
+
+/// Sets the gate's build settings (`ci::GATE_BUILD_DEFAULTS`, and
+/// `ci::GATE_FLAG_DEFAULTS` when absent) in `env`, as
+/// `scripts/env.sh` and the workflow do: a reference `cargo test` that
+/// compares itself with the gate builds and runs with what the gate's cargo
+/// gets (the gate keeps a caller's value, WP-275).
+pub fn set_gate_build_settings(env: &mut Vec<(OsString, OsString)>) {
+    for (k, v) in xtask::ci::GATE_BUILD_DEFAULTS {
+        set_fixture_env(env, k, v);
+    }
+    // And the empty flag variables the gate supplies when absent (WP-281).
+    for k in xtask::ci::GATE_FLAG_DEFAULTS {
+        if !env.iter().any(|(key, _)| key == k) {
+            set_fixture_env(env, k, "");
+        }
+    }
+}
+
+/// Removes `key` from a mutable environment list built from [`gate_fixture_env`].
+pub fn remove_fixture_env(env: &mut Vec<(OsString, OsString)>, key: impl AsRef<OsStr>) {
+    let key = key.as_ref();
+    env.retain(|(k, _)| k.as_os_str() != key);
+}
 
 pub struct Fixture {
     pub root: PathBuf,
+    _scratch: case_scratch::Scratch,
 }
 
 /// The files of the passing fixture.
@@ -113,18 +169,12 @@ impl Fixture {
     /// An empty new directory, under `$SLIP_TEST_ROOT/xtask` when
     /// `SLIP_TEST_ROOT` is set and absolute (else `std::env::temp_dir()`).
     pub fn empty(tag: &str) -> Fixture {
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let base = std::env::var_os("SLIP_TEST_ROOT")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .map_or_else(std::env::temp_dir, |p| p.join("xtask"));
-        let root = base.join(format!("slip-xtask-{tag}-{}-{n}", std::process::id()));
-        if root.exists() {
-            std::fs::remove_dir_all(&root).unwrap();
-        }
-        std::fs::create_dir_all(&root).unwrap();
-        Fixture { root }
+        let scratch = case_scratch::Scratch::in_absolute_test_root_or_temp(
+            &format!("slip-xtask-{tag}"),
+            "xtask",
+        )
+        .unwrap();
+        Fixture { root: scratch.to_path_buf(), _scratch: scratch }
     }
 
     pub fn write(&self, rel: &str, text: &str) {
@@ -146,9 +196,78 @@ impl Fixture {
     }
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
+#[path = "../../../tests/common/scratch.rs"]
+pub mod case_scratch;
+
+/// Writes an executable POSIX shell script with a `--probe` fast-path,
+/// published without a writable descriptor in this process
+/// ([`write_executable`]), so a sibling thread's forked child cannot hold
+/// it open for writing ("Text file busy").
+pub fn make_script(path: &Path, body: &str) {
+    write_executable(path, format!("#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n{body}"))
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+}
+
+/// Writes a minimal `xtask` forwarding stub crate into `stub_dir` so multiple
+/// test workspaces sharing one `CARGO_TARGET_DIR` compile `xtask` once.
+pub fn write_xtask_stub(stub_dir: &Path) {
+    std::fs::create_dir_all(stub_dir.join("src")).unwrap();
+    std::fs::write(
+        stub_dir.join("Cargo.toml"),
+        "[package]\nname = \"xtask\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    let real_xtask = env!("CARGO_BIN_EXE_xtask").replace('\\', "\\\\").replace('"', "\\\"");
+    std::fs::write(
+        stub_dir.join("src/main.rs"),
+        format!(
+            "fn main() {{\n\
+                 let status = std::process::Command::new(\"{real_xtask}\")\n\
+                     .args(std::env::args_os().skip(1))\n\
+                     .status()\n\
+                     .expect(\"spawn real xtask\");\n\
+                 std::process::exit(status.code().unwrap_or(1));\n\
+             }}\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// Writes a real-cargo test workspace referencing an `xtask` member at
+/// `xtask_member` (for example `"xtask"` or `"../xtask_stub"`), with the given
+/// default members and `.cargo/config.toml` preamble.
+pub fn wp258_real_workspace_with_stub(
+    repo: &Path,
+    xtask_member: &str,
+    members: &[(&str, &[(&str, &str)])],
+    config: &str,
+) {
+    let repo_write = |rel: &str, text: &str| {
+        let p = repo.join(rel);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&p, text).unwrap();
+    };
+    let names: Vec<String> = members.iter().map(|(n, _)| format!("\"{n}\"")).collect();
+    repo_write(
+        "Cargo.toml",
+        &format!(
+            "[workspace]\nmembers = [\"{xtask_member}\", {0}]\ndefault-members = [{0}]\nresolver = \"2\"\n",
+            names.join(", ")
+        ),
+    );
+    repo_write(
+        ".cargo/config.toml",
+        &format!("{config}[alias]\nxtask = \"run --quiet --package xtask --\"\n"),
+    );
+    if xtask_member == "xtask" {
+        write_xtask_stub(&repo.join("xtask"));
+    }
+    for (name, files) in members {
+        for (rel, text) in *files {
+            repo_write(&format!("{name}/{rel}"), text);
+        }
     }
 }
 
@@ -262,4 +381,149 @@ pub fn real_search_json(clang: &Path) -> String {
     let json = search_json(&angled);
     cache.push((key, json.clone()));
     json
+}
+
+/// Writes a standalone real-cargo test workspace with an inline `xtask` shim.
+pub fn wp258_real_workspace(repo: &Path, members: &[(&str, &[(&str, &str)])], config: &str) {
+    wp258_real_workspace_with_stub(repo, "xtask", members, config);
+}
+
+/// How [`wp258_run_ref_and_gate_path`] adjusts `PATH` from [`gate_fixture_env`].
+#[derive(Clone, Copy)]
+pub enum PathAdj<'a> {
+    Keep,
+    PrependDir(&'a Path),
+    PrependRaw(&'a str),
+    Unset,
+}
+
+/// The environments of the Design 258r reference command and of the gate
+/// (`ref_env`, `gate_env`), both built from [`gate_fixture_env`]: the gate's
+/// is the reference's without `SLIP_REQUIRE_ALL` and with
+/// `CARGO_MANIFEST_DIR=<repo>/xtask`.
+#[allow(clippy::too_many_arguments, reason = "explicit differential harness inputs")]
+pub fn wp258_ref_and_gate_envs(
+    repo: &Path,
+    cargo_home: &Path,
+    empty_home: &Path,
+    target_dir: &Path,
+    scratch: &Path,
+    extra_env: &[(&str, OsString)],
+    path_adj: PathAdj<'_>,
+) -> (FixtureEnv, FixtureEnv) {
+    let real_cargo = xtask::ci::cargo();
+    let mut base = gate_fixture_env();
+    set_fixture_env(&mut base, "CARGO", &real_cargo);
+    set_fixture_env(&mut base, "CARGO_HOME", cargo_home);
+    set_fixture_env(&mut base, "HOME", empty_home);
+    set_fixture_env(&mut base, "CARGO_TARGET_DIR", target_dir);
+    // test-scratch: one case owner: the environment map supplies this fixture's private root.
+    set_fixture_env(&mut base, "SLIP_TEST_ROOT", scratch);
+    remove_fixture_env(&mut base, "CARGO_BUILD_TARGET");
+    set_gate_build_settings(&mut base);
+    match path_adj {
+        PathAdj::Keep => {}
+        PathAdj::PrependDir(dir) => {
+            let cur_path =
+                base.iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.clone()).unwrap_or_default();
+            let joined = std::env::join_paths(
+                std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&cur_path)),
+            )
+            .unwrap();
+            set_fixture_env(&mut base, "PATH", joined);
+        }
+        PathAdj::PrependRaw(prefix) => {
+            let cur_path =
+                base.iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.clone()).unwrap_or_default();
+            let mut combined = OsString::from(prefix);
+            combined.push(&cur_path);
+            set_fixture_env(&mut base, "PATH", combined);
+        }
+        PathAdj::Unset => {
+            remove_fixture_env(&mut base, "PATH");
+        }
+    }
+    for (k, v) in extra_env {
+        set_fixture_env(&mut base, k, v);
+    }
+    let mut ref_env = base.clone();
+    set_fixture_env(&mut ref_env, xtask::ci::REQUIRE_ALL, "1");
+    let mut gate_env = base;
+    set_fixture_env(&mut gate_env, "CARGO_MANIFEST_DIR", repo.join("xtask"));
+    (ref_env, gate_env)
+}
+
+/// Runs the Design 258r reference command (`SLIP_REQUIRE_ALL=1 cargo test
+/// --no-fail-fast [pkg_args…] -- --show-output`) and the gate (`xtask ci
+/// --step <step>`) in the exact same base environment built from
+/// [`gate_fixture_env`] ([`wp258_ref_and_gate_envs`]).
+#[allow(clippy::too_many_arguments, reason = "explicit differential harness inputs")]
+pub fn wp258_run_ref_and_gate_path(
+    repo: &Path,
+    cargo_home: &Path,
+    empty_home: &Path,
+    target_dir: &Path,
+    scratch: &Path,
+    xtask_bin: &Path,
+    step_name: &str,
+    pkg_args: &[&str],
+    extra_env: &[(&str, OsString)],
+    path_adj: PathAdj<'_>,
+) -> (std::process::Output, std::process::Output) {
+    let real_cargo = xtask::ci::cargo();
+    let (ref_env, gate_env) = wp258_ref_and_gate_envs(
+        repo, cargo_home, empty_home, target_dir, scratch, extra_env, path_adj,
+    );
+    let mut ref_args: Vec<&str> = vec!["test", "--no-fail-fast"];
+    ref_args.extend_from_slice(pkg_args);
+    ref_args.extend_from_slice(&["--", "--show-output"]);
+    let ref_out = std::process::Command::new(&real_cargo)
+        .args(&ref_args)
+        .current_dir(repo)
+        .env_clear()
+        .envs(ref_env)
+        .output()
+        .unwrap();
+
+    let mut gate = std::process::Command::new(xtask_bin);
+    gate.args(["ci", "--step", step_name]);
+    // These differential test workspaces exercise Cargo and have no Clang oracle.
+    if step_name == "test" {
+        gate.arg("--quick");
+    }
+    let gate_out = gate.current_dir(repo).env_clear().envs(gate_env).output().unwrap();
+
+    (ref_out, gate_out)
+}
+
+/// Convenience wrapper for [`wp258_run_ref_and_gate_path`] with optional
+/// prepended `PATH` directory.
+#[allow(clippy::too_many_arguments, reason = "explicit differential harness inputs")]
+pub fn wp258_run_ref_and_gate(
+    repo: &Path,
+    cargo_home: &Path,
+    empty_home: &Path,
+    target_dir: &Path,
+    scratch: &Path,
+    xtask_bin: &Path,
+    step_name: &str,
+    pkg_args: &[&str],
+    extra_env: &[(&str, OsString)],
+    prepend_path: Option<&Path>,
+) -> (std::process::Output, std::process::Output) {
+    wp258_run_ref_and_gate_path(
+        repo,
+        cargo_home,
+        empty_home,
+        target_dir,
+        scratch,
+        xtask_bin,
+        step_name,
+        pkg_args,
+        extra_env,
+        match prepend_path {
+            Some(d) => PathAdj::PrependDir(d),
+            None => PathAdj::Keep,
+        },
+    )
 }

@@ -119,6 +119,7 @@ struct SurveyFixture {
     /// The ownership the map ran under, which the fold checks readings against
     /// (`FoldOptions::ownership`, WP-193 K2).
     ownership: Ownership,
+    _tree_parent: case_scratch::Scratch,
 }
 
 impl SurveyFixture {
@@ -140,7 +141,9 @@ impl SurveyFixture {
     ) -> SurveyFixture {
         let owned_files: Vec<(&str, &[u8])> =
             files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
-        let tree = Tree::new(&common::work_root(), name, &owned_files).expect("create tree");
+        let tree_parent =
+            case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+        let tree = Tree::new(&tree_parent, name, &owned_files).expect("create tree");
         let root_str = tree.root().to_string_lossy().into_owned();
         let mut readonly = Vec::new();
         for d in readonly_dirs {
@@ -235,6 +238,7 @@ impl SurveyFixture {
             files_map,
             extracted,
             ownership,
+            _tree_parent: tree_parent,
         }
     }
 
@@ -2788,3 +2792,5 @@ fn survey_provisional_collision_note_names_first_five() {
     }
     assert!(!note.contains(&all[5].id.to_string()), "{note}");
 }
+
+use common::case_scratch;

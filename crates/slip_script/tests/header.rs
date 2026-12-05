@@ -6,6 +6,8 @@
 #[allow(dead_code, reason = "the header probe uses only the hostile-caller fixture")]
 #[path = "../../../xtask/tests/common/build_env.rs"]
 mod build_fixture;
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;
 mod common;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
@@ -16,7 +18,6 @@ use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use slip_model::Digest;
 use slip_model::hash::content_digest;
@@ -32,23 +33,14 @@ fn repository_resource() -> PathBuf {
 
 /// A directory of its own under the crate's work root (`common::work_root()`,
 /// `spec/harness.md` §11.5), removed on drop.
-struct Scratch(PathBuf);
+struct Scratch(case_scratch::Scratch);
 
 impl Scratch {
     fn new(name: &str) -> Scratch {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            common::work_root().join(format!("slip-header-{}-{n}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Scratch(dir)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        Scratch(
+            case_scratch::Scratch::from_root(common::work_root, &format!("slip-header-{name}"))
+                .unwrap(),
+        )
     }
 }
 
@@ -382,6 +374,7 @@ fn s2_1_6_examples_under_another_compiler() {
 #[test]
 fn s11_5_scratch_is_under_work_root() {
     let s = Scratch::new("work-root");
+    // test-scratch: one case owner: this test asserts the fixture is under the work root.
     let root = common::work_root();
     assert_eq!(
         s.0.parent(),
@@ -389,6 +382,7 @@ fn s11_5_scratch_is_under_work_root() {
         "Scratch directory {} must be under work_root {} (not system temp_dir {})",
         s.0.display(),
         root.display(),
+        // test-scratch: never written: the system temp path labels the assertion.
         std::env::temp_dir().display()
     );
 }
@@ -552,7 +546,10 @@ fn wp283_oracle_processes_have_their_exact_shape() {
     // above. Each process now prints all of its own environment as NUL words.
     let path = std::env::join_paths([&install]).unwrap();
     let mut child = run_header_child("wp283_oracle_processes_have_their_exact_shape");
-    child.envs(build_fixture::hostile(&scratch.0)).env(CHILD, &scratch.0).env("PATH", path);
+    child
+        .envs(build_fixture::hostile(scratch.0.path()))
+        .env(CHILD, scratch.0.path())
+        .env("PATH", path);
     assert_child_passed(child);
 }
 
@@ -592,10 +589,10 @@ fn wp283_link_oracle_ignores_path_ld() {
     .unwrap();
     let path = std::env::var_os("PATH").unwrap();
     let path = std::env::join_paths(
-        std::iter::once(scratch.0.clone()).chain(std::env::split_paths(&path)),
+        std::iter::once(scratch.0.path().to_owned()).chain(std::env::split_paths(&path)),
     )
     .unwrap();
     let mut child = run_header_child("wp283_link_oracle_ignores_path_ld");
-    child.env(CHILD, &scratch.0).env("PATH", path);
+    child.env(CHILD, scratch.0.path()).env("PATH", path);
     assert_child_passed(child);
 }

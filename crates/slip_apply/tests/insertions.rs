@@ -452,8 +452,8 @@ fn insert_patch_form() {
         Command::new("patch").arg("--version").output().is_ok_and(|o| o.status.success()),
         "patch(1) is required (checked by `cargo xtask ci` preflight)"
     );
-    let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("wp174-patch-{}", std::process::id()));
+    let dir =
+        case_scratch::Scratch::from_cargo_root(work_root::work_root_or, "wp174-patch").unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("a.h"), pre.as_bytes()).unwrap();
     std::fs::write(dir.join("ins.patch"), &diff).unwrap();
@@ -2526,9 +2526,9 @@ fn fr3_same(name: &str, pre: &[u8], inss: &[InsertEdit], wraps: &[Vec<Edit>]) ->
 /// `clang++-19 -fsyntax-only <args> <main>` over `files` written to a
 /// directory of their own accepts the program. Gate prerequisite (WP-240).
 fn fr3_clang(name: &str, files: &[(&str, &[u8])], args: &[&str]) {
-    let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("wp174-fr3-{}", std::process::id()))
-        .join(name);
+    let scratch =
+        case_scratch::Scratch::from_cargo_root(work_root::work_root_or, "wp174-fr3").unwrap();
+    let dir = scratch.join(name);
     std::fs::create_dir_all(&dir).unwrap();
     for (path, bytes) in files {
         std::fs::write(dir.join(path), bytes).unwrap();
@@ -3163,10 +3163,19 @@ fn fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own() {
 // ===================================================================
 
 /// `clang++-19 -E <args>` of `src` (gate prerequisite, WP-240).
-fn fr4_preprocess(name: &str, src: &[u8], args: &[&str]) -> String {
-    let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("wp174-fr4-{}", std::process::id()))
-        .join(name);
+fn fr4_preprocess(name: &str, src: &[u8], args: &[&str]) -> (case_scratch::Scratch, String) {
+    let scratch =
+        case_scratch::Scratch::from_cargo_root(work_root::work_root_or, "wp174-fr4").unwrap();
+    fr4_preprocess_in(scratch, name, src, args)
+}
+
+fn fr4_preprocess_in(
+    scratch: case_scratch::Scratch,
+    name: &str,
+    src: &[u8],
+    args: &[&str],
+) -> (case_scratch::Scratch, String) {
+    let dir = scratch.join(name);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("a.cc"), src).unwrap();
     let out = oracle::oracle()
@@ -3178,8 +3187,27 @@ fn fr4_preprocess(name: &str, src: &[u8], args: &[&str]) -> String {
         .output()
         .unwrap();
     assert!(out.status.success(), "{name}: {CLANG} -E: {}", String::from_utf8_lossy(&out.stderr));
-    std::fs::remove_dir_all(&dir).unwrap();
-    String::from_utf8(out.stdout).unwrap()
+    (scratch, String::from_utf8(out.stdout).unwrap())
+}
+
+/// The helper's source remains available when an assertion in its caller fails.
+#[test]
+fn wp289_preprocessor_caller_failure_keeps_source() {
+    const SOURCE: &[u8] = b"int evidence = 17;\n";
+    let parent = case_scratch::Scratch::in_temp("wp289-preprocessor-retention").unwrap();
+    let mut evidence = None;
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let scratch = case_scratch::Scratch::new(&parent, "wp174-fr4").unwrap();
+        let (scratch, preprocessed) = fr4_preprocess_in(scratch, "caller", SOURCE, &["-std=c++20"]);
+        evidence = Some(scratch.join("caller/a.cc"));
+        assert!(preprocessed.contains("int evidence = 18;"), "caller proof assertion");
+    }));
+    let failure = failure.expect_err("the caller assertion must fail");
+    assert_eq!(failure.downcast_ref::<&str>(), Some(&"caller proof assertion"));
+    assert_eq!(
+        std::fs::read(evidence.expect("the helper returned its source path")).unwrap(),
+        SOURCE
+    );
 }
 
 /// The set is refused, `Invalid` with a message holding `needle`.
@@ -3235,7 +3263,7 @@ fn fr4_crossed_sides_across_a_copy_edge_keep_the_root_order() {
     );
     assert_eq!(root, b"int x = 1;\n#define G 1\nint g = G;\n int y = 2;\n");
     fr3_clang("wa1", &[("a.cc", &root)], &["-std=c++20"]);
-    let e = fr4_preprocess("wa1", &root, &["-std=c++20"]);
+    let (_scratch, e) = fr4_preprocess("wa1", &root, &["-std=c++20"]);
     assert!(e.contains("int g = 1;"), "wa1: {e}");
 }
 
@@ -3493,9 +3521,10 @@ fn fr4_directive_spellings_refused() {
     }
     // clang reads `??=define` as a directive with trigraphs on, the `??/`
     // comment form as continued only with them on.
-    let e = fr4_preprocess("trigraph", cases[0].1.as_bytes(), &["-std=c++14", "-trigraphs"]);
+    let (_scratch, e) =
+        fr4_preprocess("trigraph", cases[0].1.as_bytes(), &["-std=c++14", "-trigraphs"]);
     assert!(e.contains("int b = 1;"), "{e}");
-    let e = fr4_preprocess("trigraphs-off", cases[5].1.as_bytes(), &["-std=c++20"]);
+    let (_scratch, e) = fr4_preprocess("trigraphs-off", cases[5].1.as_bytes(), &["-std=c++20"]);
     assert!(e.contains("int b = 1;"), "{e}");
     // Controls: no directive, accepted.
     for pre in ["int b = 1 % 2;\n", "int b = 1 ?: 2;\n"] {
@@ -3700,7 +3729,7 @@ fn fr5_oracle(
 /// clang accepts `img` and `-E` of it holds `want` (tokens).
 fn fr5_clang_e(name: &str, img: &[u8], args: &[&str], want: &str) {
     fr3_clang(name, &[("a.cc", img)], args);
-    let e = fr4_preprocess(name, img, args);
+    let (_scratch, e) = fr4_preprocess(name, img, args);
     assert!(fr5_tokens(&e).contains(&fr5_tokens(want)), "{name}: {want:?} not in {e:?}");
 }
 
@@ -5492,7 +5521,7 @@ fn fr9_lf_cr_splice_read_as_clang_reads_it() {
                     .unwrap_or_else(|e| panic!("between {mid:?} {text}: {e:?}"));
                 let name = format!("fr9-between-{}-{text}", mid.len());
                 fr3_clang(&name, &[("a.cc", &img)], &["-std=c++20", "-trigraphs"]);
-                let e = fr4_preprocess(&name, &img, &["-std=c++20", "-trigraphs"]);
+                let (_scratch, e) = fr4_preprocess(&name, &img, &["-std=c++20", "-trigraphs"]);
                 let want = format!("constexpr {} int k = 1;", text.replace("/*INS*/", ""));
                 assert!(fr5_tokens(&e).contains(&fr5_tokens(&want)), "{name}: {e:?}");
             }
@@ -7027,3 +7056,6 @@ fn i0_lone_cr_ends_a_header_name() {
         fr3_clang(&format!("i0-mn4-{}", text.len()), &[("a.cc", img.as_bytes())], &["-std=c++17"]);
     }
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

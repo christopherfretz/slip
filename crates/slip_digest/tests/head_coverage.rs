@@ -44,9 +44,6 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::verdict::VerdictKind;
 
-/// The named limit of `spec/digest.md` §2.4 that item 5 pins.
-const PARTIAL_LIMIT: &str = "limit partial-match-outcome-only (closed by WP-153 stage a, WP-267)";
-
 /// The named limit of `spec/digest.md` §2.4 that item 6 pins.
 const SET_LIMIT: &str = "limit spec-rows-set-semantics (closed by Kiln KR-F, WP-3550)";
 
@@ -56,6 +53,17 @@ fn case<'a>(set: &'a [Case<'a>], name: &str) -> &'a Case<'a> {
 
 fn not_verified(p: &Pair, what: &str) {
     assert_ne!(p.verdict, VerdictKind::Verified, "{what}: a wrong image verifies: {p:#?}");
+}
+
+/// Rows and misses here are the unkeyed evidence inventoried at the pin.
+/// The previously verifying cells must now have a substitution finding.
+fn partial_pair(p: &Pair, old: (VerdictKind, usize, usize), name: &str) {
+    let (old_verdict, rows, misses) = old;
+    assert_eq!(p.verdict, VerdictKind::Mismatch, "{name}: {p:#?}");
+    assert_eq!((p.facts.x_rows, p.facts.misses), (rows, misses), "{name}: {p:#?}");
+    if old_verdict == VerdictKind::Verified {
+        assert!(p.substitution_finding, "{name}: no substitution finding: {p:#?}");
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -298,42 +306,25 @@ fn k7_rejected_by_rows_since_kiln_wp4191() {
     }
 }
 
-/// The coordinator's addition to item 4: K7 in a partial
-/// specialisation's head (a class and a variable template). Since Kiln
-/// WP-4210 (pin `d3d1d6964`) Kiln substitutes the NTTP's type during the
-/// match (the twins are rejected, `slip_kiln --test nope_twins`), but
-/// what the match binds is read only as its outcome, so the wrong image
-/// still verifies: an expected-wrong pin of `partial-match-outcome-only`
-/// (WP-267's partial-match units). When it closes, this fails: flip each
-/// to "not Verified" and delete ledger row 100.
+/// K7 in a class or variable partial's head is compared by its
+/// substitution unit. Kiln WP-4210 performs that substitution.
 #[test]
-fn k7_partial_pins_verify_until_partial_match_units() {
+fn k7_partial_head_bindings_are_compared() {
     for c in K7_PARTIAL {
         let p = pair(c);
-        assert_eq!(
-            (p.verdict, p.facts.x_rows, p.facts.misses),
-            (VerdictKind::Verified, 0, 0),
-            "{}: {PARTIAL_LIMIT} changed: flip this pin: {p:#?}",
-            c.name
-        );
+        partial_pair(&p, (VerdictKind::Verified, 0, 0), c.name);
     }
 }
 
-/// Ledger row 100 also covers two and three macro-written occurrences
-/// since Kiln WP-4224. WP-267 closes `partial-match-outcome-only` for these
-/// cases when Slip compares the rows of each partial match.
+/// Compare two and three macro-written occurrences in the partial's
+/// NTTP type, with the scope Kiln WP-4224 supplies.
 #[test]
-fn k7_partial_macro_variants_verify_until_partial_match_units() {
+fn k7_partial_macro_bindings_are_compared() {
     for c in K7_PARTIAL {
         for n in [2, 3] {
             let body = written_times(c.body, n, true).expect("repeat the K7 operand through MX");
             let p = pair(&Case { body: &body, ..*c });
-            assert_eq!(
-                (p.verdict, p.facts.x_rows, p.facts.misses),
-                (VerdictKind::Verified, 0, 0),
-                "{} x{n} macro=true: {PARTIAL_LIMIT}, ledger row 100: {p:#?}",
-                c.name
-            );
+            partial_pair(&p, (VerdictKind::Verified, 0, 0), &format!("{} x{n}", c.name));
         }
     }
 }
@@ -378,11 +369,7 @@ fn k7_partial_macro_form_head_context_matrix() {
             let files = header.as_ref().map_or(&[][..], |files| &files[..]);
             let c = Case { files, ..Case::new(&name, "", cases::Nope::Accepts, &generated.main) };
             let p = pair(&c);
-            assert_eq!(
-                (p.verdict, p.facts.x_rows, p.facts.misses),
-                expected,
-                "{name}: {PARTIAL_LIMIT}, ledger row 100: {p:#?}"
-            );
+            partial_pair(&p, expected, &name);
         }
     }
 }
@@ -393,17 +380,31 @@ fn k7_partial_macro_form_head_context_matrix() {
 fn k7_partial_host_wrapper_form_matrix() {
     for (name, body, expected) in k7_partial_cross::cells() {
         let p = pair(&Case::new(&name, "", cases::Nope::Accepts, &body));
-        assert_eq!(
-            (p.verdict, p.facts.x_rows, p.facts.misses),
-            expected,
-            "{name}: {PARTIAL_LIMIT}, ledger row 100: {p:#?}"
-        );
+        partial_pair(&p, expected, &name);
     }
 }
 
 /// Keep the on-disk fixture corpus and its exact verdict inventory in step.
 #[test]
 fn k7_partial_fixed_fixture_inventory() {
+    let fixtures = k7_partial_fixtures::FIXTURES;
+    assert_eq!(fixtures.len(), 70, "K7 fixed fixture count");
+    let mut kinds = [0; 3];
+    for &(name, _, expected) in fixtures {
+        let kind = match expected {
+            (VerdictKind::Verified, 0, 0) => 0,
+            (VerdictKind::Mismatch, 0, 1) => 1,
+            (VerdictKind::Mismatch, 1, 0) => 2,
+            _ => panic!("K7 fixed fixture {name} has an unlisted kind: {expected:?}"),
+        };
+        kinds[kind] += 1;
+    }
+    assert_eq!(
+        kinds,
+        [55, 11, 4],
+        "K7 fixed fixtures: verified, mismatch by miss, mismatch by row"
+    );
+
     let dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/head_coverage/k7-partial");
     let cpp = std::ffi::OsStr::new("cpp");
@@ -414,7 +415,7 @@ fn k7_partial_fixed_fixture_inventory() {
         .map(|file| file.file_stem().unwrap().to_str().unwrap().to_owned())
         .collect::<Vec<_>>();
     on_disk.sort_unstable();
-    let mut listed = k7_partial_fixtures::FIXTURES.iter().map(|entry| entry.0).collect::<Vec<_>>();
+    let mut listed = fixtures.iter().map(|entry| entry.0).collect::<Vec<_>>();
     listed.sort_unstable();
     assert_eq!(on_disk, listed, "K7 fixture inventory (.cpp files vs. literal expectations)");
 }
@@ -424,15 +425,11 @@ fn k7_partial_fixed_fixture_inventory() {
 /// and constraints whose `X` is outside the NTTP type. WP-267 must flip
 /// the wrong images that still verify, while preserving the rejections.
 #[test]
-fn k7_partial_neighbours_verify_until_partial_match_units() {
+fn k7_partial_neighbour_bindings_are_compared() {
     for &(name, body, expected) in k7_partial_fixtures::FIXTURES {
         let files = k7_partial_fixtures::headers(name);
         let p = pair(&Case { files, ..Case::new(name, "", cases::Nope::Accepts, body) });
-        assert_eq!(
-            (p.verdict, p.facts.x_rows, p.facts.misses),
-            expected,
-            "{name}: {PARTIAL_LIMIT}, ledger row 100: {p:#?}"
-        );
+        partial_pair(&p, expected, name);
     }
 }
 
@@ -484,12 +481,7 @@ fn alias_default_controls_mismatch_by_row() {
 fn v3_partial_match_pins() {
     for c in PARTIAL.iter().filter(|c| c.name != "ps_macro") {
         let p = pair(c);
-        assert_eq!(
-            (p.verdict, p.facts.x_rows, p.facts.misses),
-            (VerdictKind::Verified, 0, 0),
-            "{}: {PARTIAL_LIMIT} changed: flip this pin: {p:#?}",
-            c.name
-        );
+        partial_pair(&p, (VerdictKind::Verified, 0, 0), c.name);
     }
 }
 
@@ -581,10 +573,8 @@ fn c1_every_frame_kind_decided() {
 /// type is written several times (a repeated type is a guess to Kiln's
 /// written-occurrence scope: a row, or a miss that is paid). Since Kiln
 /// `d3d1d6964` (WP-270's pin) the K7 shapes (Kiln WP-4191) and the
-/// alias-default shapes are decided too. The K7 partial-match pins also
-/// verify through `MX` since WP-4224. The other partial-match pins verify
-/// only without a macro, except `c2_member_partial`, whose unit pays the
-/// miss in both forms. WP-267 closes `partial-match-outcome-only`.
+/// alias-default shapes are decided too. Compare the K7 and V3 partial
+/// variants under the substitution-unit contract.
 #[test]
 fn c4_written_several_times() {
     let decided = MISSES
@@ -595,7 +585,9 @@ fn c4_written_several_times() {
         .chain(K7)
         .chain(K7_CONTROLS)
         .chain(ALIAS_DEFAULT)
-        .chain(FRAMES);
+        .chain(FRAMES)
+        .chain(K7_PARTIAL)
+        .chain(PARTIAL);
     let mut tried = 0;
     let mut wrong = Vec::new();
     for c in decided {
@@ -610,23 +602,6 @@ fn c4_written_several_times() {
     }
     assert!(wrong.is_empty(), "a wrong image verifies: {wrong:#?}");
     assert!(tried >= 100, "the generator met the fixtures: {tried}");
-    let mut verifying = Vec::new();
-    let mut expected = Vec::new();
-    let partials = K7_PARTIAL.iter().map(|c| (c, true)).chain(PARTIAL.iter().map(|c| (c, false)));
-    for (c, macro_verifies) in partials {
-        for (n, mx) in [(2, false), (3, false), (2, true), (3, true)] {
-            let Some(body) = written_times(c.body, n, mx) else { continue };
-            let p = pair(&Case { body: &body, ..*c });
-            let name = format!("{} x{n} macro={mx}", c.name);
-            if p.verdict == VerdictKind::Verified {
-                verifying.push(name.clone());
-            }
-            if (!mx || macro_verifies) && c.name != "c2_member_partial" {
-                expected.push(name);
-            }
-        }
-    }
-    assert_eq!(verifying, expected, "{PARTIAL_LIMIT}: a pin changed");
 }
 
 /// `<order>`'s operand unit's name, as `Output::names` gives it.

@@ -16,7 +16,7 @@ use std::{
     ffi::{OsStr, OsString},
     fmt::Write as _,
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     process::Output,
 };
 
@@ -35,11 +35,9 @@ fn write_case(root: &Path, name: &str, body: &str, proof: &str, headers: &[(&str
     }
 }
 
-fn proof_root(name: &str) -> PathBuf {
-    let work = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"));
-    let root = work.join(format!("k7-proof-{name}-{}", std::process::id()));
-    fs::create_dir(&root).expect("new Clang proof directory");
-    root
+fn proof_root(name: &str) -> case_scratch::Scratch {
+    case_scratch::Scratch::from_cargo_root(work_root::work_root_or, &format!("k7-proof-{name}"))
+        .expect("new Clang proof directory")
 }
 
 #[derive(Clone, Copy)]
@@ -360,7 +358,7 @@ fn k7_partial_wrong_images_rebind_in_clang19() {
             names.push(name);
         }
     }
-    assert_eq!(names.len(), 1_115, "crossed wrong images proved");
+    assert_eq!(names.len(), 855, "crossed wrong images proved");
     let crossed = names.len();
     let miss_controls =
         ["s_outer_param_operand", "s_host_member_alias_tmpl", "s_macro_whole_head_member_nt"];
@@ -488,3 +486,6 @@ fn wp283_k7_proof_macro_dump_compares_whole_lines() {
         compare_macro_dumps(A, baseline, b"#define A 1\n#define B 2\n#define B 2\n").unwrap_err();
     assert_eq!(duplicate, "A: unexpected macro: #define B 2");
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

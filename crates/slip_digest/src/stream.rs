@@ -88,6 +88,9 @@ pub(crate) struct Recorder {
     marks: Vec<(u64, Hook)>,
     /// The offset of each `digest` field.
     digests: Vec<u64>,
+    /// Where each section of a substitution unit's stream begins
+    /// (`subst.rs`, design 267r2 §3 step 6), in order.
+    sections: Vec<(&'static str, u64)>,
     /// Made by an armed stream module ([`Armed`]): when it ends, the
     /// module may make the next one.
     armed: bool,
@@ -108,11 +111,12 @@ impl Drop for Recorder {
 }
 
 /// The bytes of a traced stream and what it recorded.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Recording {
     pub bytes: Vec<u8>,
     pub marks: Vec<(u64, Hook)>,
     pub digests: Vec<u64>,
+    pub sections: Vec<(&'static str, u64)>,
 }
 
 /// The states of [`ARMING`].
@@ -324,6 +328,16 @@ impl Stream {
         }
     }
 
+    /// Where section `label` of a substitution unit's stream begins
+    /// (design 267r2 §3 step 6): recorded in a traced stream only, never
+    /// written, so no digest depends on it. Nothing unless traced.
+    #[inline]
+    pub(crate) fn section(&mut self, label: &'static str) {
+        if let Some(r) = &mut self.rec {
+            r.sections.push((label, self.enc.as_bytes().len() as u64));
+        }
+    }
+
     #[cold]
     #[inline(never)]
     fn record_mark(&mut self, node: Hook) {
@@ -343,10 +357,14 @@ impl Stream {
     pub(crate) fn into_recording(mut self) -> Recording {
         let enc = std::mem::take(&mut self.enc);
         let rec = self.rec.take();
-        let (marks, digests) = rec.map_or_else(Default::default, |mut r| {
-            (std::mem::take(&mut r.marks), std::mem::take(&mut r.digests))
+        let (marks, digests, sections) = rec.map_or_else(Default::default, |mut r| {
+            (
+                std::mem::take(&mut r.marks),
+                std::mem::take(&mut r.digests),
+                std::mem::take(&mut r.sections),
+            )
         });
-        Recording { bytes: enc.into_bytes(), marks, digests }
+        Recording { bytes: enc.into_bytes(), marks, digests, sections }
     }
 
     /// `uv`.

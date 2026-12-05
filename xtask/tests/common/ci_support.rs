@@ -39,13 +39,8 @@ pub fn host_target_triple() -> String {
     static CACHED: OnceLock<String> = OnceLock::new();
     CACHED
         .get_or_init(|| {
-            test_runner::target_triple(&|name| {
-                (matches!(name, "PATH" | "RUSTC" | "HOME" | "CARGO_HOME")
-                    || name.starts_with("RUSTUP_"))
-                .then(|| std::env::var_os(name))
-                .flatten()
-            })
-            .expect("host rustc -vV triple")
+            test_runner::target_triple_with_env(&common::gate_fixture_env())
+                .expect("host rustc -vV triple")
         })
         .clone()
 }
@@ -117,7 +112,11 @@ pub fn write_cargo_script_with_config(f: &Fixture, rel: &str, body: &str, config
     write_fake_cargo(
         f,
         rel,
-        &format!("real_xtask={}\nexec={}\n{config}", env!("CARGO_BIN_EXE_xtask"), inner.display()),
+        &format!(
+            "real_xtask={}\ncapture_test_runner=1\nexec={}\n{config}",
+            env!("CARGO_BIN_EXE_xtask"),
+            inner.display()
+        ),
     )
 }
 

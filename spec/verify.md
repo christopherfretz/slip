@@ -276,10 +276,11 @@ needs no map.
   member of a class template's implicit instantiation is the same: its
   key follows the pattern member's, and a rule that matches the member
   itself makes its key indeterminate (`tests/rules/instantiated/`).
-  And a part of a unit: a rule of kind `resolved` or `default_argument`
-  is refused (`RULE_ON_PART`): its key's parent is its owner's mapped
-  key, and its name a property or a parameter index, which no edit
-  renames apart from the owner.
+  And a part of a unit: a rule of kind `resolved`, `default_argument`,
+  `substitution` or `operands` is refused (`RULE_ON_PART`): its key's
+  parent is its owner's mapped key, and its name a property, a
+  parameter index, a substitution's kind (`spec/digest.md` §2.5,
+  WP-267) or `operands`, which no edit renames apart from the owner.
 - **No rule moves an entity into or out of the unnamed namespace by
   renaming a namespace.** A rule of kind `namespace` whose `name` is the
   unnamed namespace's and whose `to_name` is not, or the reverse, is
@@ -3611,7 +3612,8 @@ finding has a name.
 // slip_digest::trace
 pub struct Mark  { pub offset: u64, pub node: &'static str, pub file: Vec<u8>, pub line: u64, pub column: u64 }
 pub struct RefAt { pub offset: u64, pub len: u64, pub key: Digest }
-pub struct Trace { pub key: Digest, pub digest: Digest, pub stream: Vec<u8>, pub marks: Vec<Mark>, pub refs: Vec<RefAt> }
+pub struct Trace { pub key: Digest, pub digest: Digest, pub stream: Vec<u8>, pub marks: Vec<Mark>, pub refs: Vec<RefAt>,
+                   pub sections: Vec<(&'static str, u64)> } // a substitution unit's sections (digest.md §2.5); trace only, not hashed, no mark
 pub struct Traced { pub output: Output, pub traces: Vec<Trace>, pub panicked: bool } // traces sorted by (key, digest)
 /// `output` is `digest(input, options)`, byte for byte; `traces` has one
 /// entry per unit whose key is in `keys` (sorted, no duplicates).

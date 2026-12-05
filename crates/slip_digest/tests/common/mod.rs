@@ -23,12 +23,9 @@
 #[path = "../../../slip_kiln/tests/common/work_root.rs"]
 pub mod work_root;
 
-/// The directory under which a test makes the trees a front end, `slip`
-/// or `slip_apply` reads: under `$SLIP_TEST_ROOT` when set, else
-/// `CARGO_TARGET_TMPDIR` (`spec/harness.md` §11.5).
-pub fn work_root() -> PathBuf {
-    work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
-}
+#[allow(unused_imports, reason = "the test targets use a subset of the shared root adapters")]
+// test-scratch: never written: this unchanged provider name leaves its uses visible.
+pub use work_root::work_root;
 
 pub mod pairs;
 pub mod rules;
@@ -465,7 +462,7 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
         args: &args,
         target: head.target.as_deref(),
         defines: &defines,
-        undefines: &[],
+        ..Default::default()
     };
     let out = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         // `Parsed` is not `Sync`: the walk's thread gets the AST, the
@@ -616,7 +613,7 @@ fn with_side_inner<R: Send>(
         args: &args,
         target: head.target.as_deref(),
         defines: &defines,
-        undefines: &[],
+        ..Default::default()
     };
     let run_cb = |p: &slip_kiln::snippet::Parsed<'_>| {
         let paths: Vec<Vec<u8>> =

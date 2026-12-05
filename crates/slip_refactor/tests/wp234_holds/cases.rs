@@ -876,9 +876,10 @@ fn adl_hold_r22_ownerless_closure() {
     let x = "namespace ext { template <class T> constexpr int tag(T) { return 0; } }\n\
              namespace legacy {\nusing ::ext::tag;\nstatic_assert(tag([] {}) == 0);\nstruct K { int v; };\n}\n";
     let m = "#include \"x.h\"\nint main() { return legacy::K{}.v; }\n";
-    let err = Fixture::try_build("adl_hold_r22", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"))
-        .err()
-        .expect("ADL through a Holder::Text closure must fail closed");
+    let (_tree, _scratch, err) =
+        Fixture::try_build("adl_hold_r22", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"))
+            .err()
+            .expect("ADL through a Holder::Text closure must fail closed");
     assert!(err.starts_with("lookup_unknown:"), "expected lookup_unknown, got: {err}");
 }
 
@@ -1062,9 +1063,10 @@ fn adl_hold_v5_udir_chain_fails_closed() {
              namespace legacy { namespace a { using ::ext::ops::operator|; } namespace c { using namespace a; }\n\
              namespace b { using namespace c; struct H { int v = int(unsigned(ext::ex | ext::ey)); }; } struct K { int v; }; }\n";
     let m = "#include \"x.h\"\nint main() { return legacy::b::H{}.v + legacy::K{}.v; }\n";
-    let err = Fixture::try_build("adl_hold_v5", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"))
-        .err()
-        .expect("2-hop using-directive chain must fail closed");
+    let (_tree, _scratch, err) =
+        Fixture::try_build("adl_hold_v5", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"))
+            .err()
+            .expect("2-hop using-directive chain must fail closed");
     assert!(err.starts_with("lookup_unknown:"), "expected lookup_unknown, got: {err}");
 }
 
@@ -2562,7 +2564,7 @@ fn adl_hold_closure_bringer_text_fails_closed() {
                struct K { int v; };\n\
              }\n";
     let m = "#include \"x.h\"\nint main() { return legacy::K{}.v; }\n";
-    let err =
+    let (_tree, _scratch, err) =
         Fixture::try_build("adl_hold_closure_text", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"))
             .err()
             .expect("Holder::Text closure bringer must fail closed with lookup_unknown");
@@ -2789,6 +2791,14 @@ fn adl_hold_rv_p3_p4_p5_p6_two_view_and_using() {
             std::fs::write(d.join(rel), text).unwrap();
         }
     }
+    // WP-249 FR2, SF-1: the engine's image of p6 compiles and links, and its symbols
+    // are not the pre image's (`ext::ops::operator|` is called only in the image):
+    // the link oracle rejects it, where the FR1 oracle had clang accept it. Pinned
+    // to WP-196 (the arrival class, with `wp196_arrival_into_an_existing_name_fails_closed`
+    // in `relocate_render`): when its planner change lands, p6 is refused or keeps
+    // its name, and this flips.
+    let e = done_p6.engine.as_ref().expect("p6: the engine ran");
+    assert!(e.accepted && !e.clang_ok, "p6: the link oracle accepts the wrong image");
     if verify_target() {
         let kept = stayer_unit_ids(&done_p6.out.stay_set, root, &pre_dir);
         let img = verify_cli::Image {

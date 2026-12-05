@@ -104,9 +104,17 @@ fn move_block_renamed() {
     let res = run_case(&dir).unwrap();
     let set = res.edit_set.as_ref().unwrap();
     assert_eq!(set.state, SetState::Accepted);
-    // Exactly ONE edit: the root opening `legacy` -> `acme`; nested `namespace sub` untouched!
-    assert_eq!(set.edits.len(), 1, "expected 1 edit, got {:?}", set.edits);
-    assert_eq!(set.edits[0].pieces, vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]);
+    // The root opening `legacy` -> `acme`, nested `namespace sub` untouched; since
+    // WP-249 the requalifier writes the R3 qualifiers too, so the image is the
+    // expected post image exactly.
+    assert!(res.passed, "{:?}", res.file_diffs);
+    assert!(
+        set.edits
+            .iter()
+            .any(|e| e.pieces == vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]),
+        "{:?}",
+        set.edits
+    );
     let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
     assert!(actual_a.starts_with("namespace acme {\nnamespace sub {\n"));
     assert_matches_except_r3_qualifiers(&res);
@@ -118,8 +126,14 @@ fn move_nested_form() {
     let res = run_case(&dir).unwrap();
     let set = res.edit_set.as_ref().unwrap();
     assert_eq!(set.state, SetState::Accepted);
-    assert_eq!(set.edits.len(), 1, "expected 1 edit on root token of nested form");
-    assert_eq!(set.edits[0].pieces, vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]);
+    assert!(res.passed, "{:?}", res.file_diffs);
+    assert!(
+        set.edits
+            .iter()
+            .any(|e| e.pieces == vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]),
+        "{:?}",
+        set.edits
+    );
     let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
     assert!(actual_a.starts_with("namespace acme::a::b {\n"));
     assert_matches_except_r3_qualifiers(&res);
@@ -131,11 +145,19 @@ fn move_all_stayers_untouched() {
     let res = run_case(&dir).unwrap();
     let set = res.edit_set.as_ref().unwrap();
     assert_eq!(set.state, SetState::Accepted);
-    // Exactly 1 edit (in a.cpp) and 1 keep vote (in stay.h)!
-    assert_eq!(set.edits.len(), 1, "only a.cpp's mover block should be edited");
-    assert_eq!(set.kept.len(), 1, "stay.h's all-stayer block must cast a keep vote (09 §3.4)");
-    let kept_file = std::str::from_utf8(&set.files[set.kept[0].file as usize].path).unwrap();
-    assert!(kept_file.ends_with("/stay.h"), "keep vote must be in stay.h, got {kept_file}");
+    // Edits in a.cpp only (the rename and, since WP-249, its R3 qualifiers) and a
+    // keep vote in stay.h (09 §3.4).
+    assert!(res.passed, "{:?}", res.file_diffs);
+    for e in &set.edits {
+        let f = std::str::from_utf8(&set.files[e.file as usize].path).unwrap();
+        assert!(f.ends_with("/a.cpp"), "only a.cpp is edited, not {f}");
+    }
+    assert!(
+        set.kept.iter().any(|k| std::str::from_utf8(&set.files[k.file as usize].path)
+            .unwrap()
+            .ends_with("/stay.h")),
+        "stay.h's all-stayer block must cast a keep vote (09 §3.4)"
+    );
     // stay.h is byte-for-byte untouched (not in file_diffs)!
     assert_eq!(res.actual_post["stay.h"], res.expected_post["stay.h"]);
     assert!(!res.file_diffs.iter().any(|d| d.rel_path == "stay.h"), "stay.h must not be modified");
@@ -148,9 +170,10 @@ fn move_out_of_line_qualifier() {
     let res = run_case(&dir).unwrap();
     let set = res.edit_set.as_ref().unwrap();
     assert_eq!(set.state, SetState::Accepted);
-    // M5: only `namespace legacy {` is renamed; out-of-line `legacy::C::f` / `legacy::C::Inner`
-    // receive no block wrap and no block rename (their qualifier is R3 / WP-195's).
-    assert_eq!(set.edits.len(), 1, "only the namespace opening is edited by M4-M1a");
+    // M5: `namespace legacy {` is renamed; out-of-line `legacy::C::f` / `legacy::C::Inner`
+    // receive no block wrap and no block rename: their qualifiers are the
+    // requalifier's (R3, WP-249), and the image is the expected post exactly.
+    assert!(res.passed, "{:?}", res.file_diffs);
     let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
     assert!(actual_a.starts_with("namespace acme {\nstruct C {\n"));
     assert_matches_except_r3_qualifiers(&res);
@@ -162,7 +185,7 @@ fn move_unnamed_inside() {
     let res = run_case(&dir).unwrap();
     let set = res.edit_set.as_ref().unwrap();
     assert_eq!(set.state, SetState::Accepted);
-    assert_eq!(set.edits.len(), 1);
+    assert!(res.passed, "{:?}", res.file_diffs);
     let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
     assert!(actual_a.starts_with("namespace acme {\nnamespace {\n"));
     assert_matches_except_r3_qualifiers(&res);
@@ -174,7 +197,7 @@ fn move_extern_c_inside() {
     let res = run_case(&dir).unwrap();
     let set = res.edit_set.as_ref().unwrap();
     assert_eq!(set.state, SetState::Accepted);
-    assert_eq!(set.edits.len(), 1);
+    assert!(res.passed, "{:?}", res.file_diffs);
     let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
     assert!(actual_a.starts_with("namespace acme {\nextern \"C\" int c_entry()"));
     assert_matches_except_r3_qualifiers(&res);
@@ -249,7 +272,8 @@ fn move_two_observers_one_claim() {
         ("b.cpp", "#include \"shared.h\"\nint b() { return 0; }\n"),
     ];
     let file_pairs: Vec<(&str, &[u8])> = files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
-    let tree = Tree::new(&common::work_root(), "m1a-two-obs", &file_pairs).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, "m1a-two-obs", &file_pairs).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
     let ownership = Ownership {
         owned: vec![root_str.as_bytes().to_vec()],
@@ -665,8 +689,8 @@ fn move_basis_lookups_recorded_as_consulted() {
     // in shard section 41 (`consulted`), and that `observers_to_remap` remaps the
     // observer when a mover is subsequently pinned!
     let src = "namespace legacy {\nint s() { return 1; }\nint m() { return 2; }\n}\n";
-    let tree =
-        Tree::new(&common::work_root(), "m1a-consulted", &[("a.cpp", src.as_bytes())]).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, "m1a-consulted", &[("a.cpp", src.as_bytes())]).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
     let abs_a = format!("{root_str}/a.cpp").into_bytes();
     let ownership = Ownership {
@@ -925,25 +949,10 @@ fn driver_runs_assigned_cases() {
         reduce_bytes: total_reduce_bytes,
         applied_files: total_applied_files,
     });
-    assert_eq!(
-        passed_cases,
-        vec![
-            "move-braces-from-macro-refused",
-            "move-inline-mismatch-root-forward-refused",
-            "move-inline-mismatch-root-reverse-refused",
-        ]
-    );
-    assert_eq!(
-        waiting_r3,
-        vec![
-            "move-block-renamed",
-            "move-nested-form",
-            "move-all-stayers-untouched",
-            "move-out-of-line-qualifier",
-            "move-unnamed-inside",
-            "move-extern-c-inside",
-        ]
-    );
+    // Since WP-249 the requalifier writes the R3 qualifiers: every M4-M1a case
+    // passes.
+    assert_eq!(passed_cases, assigned);
+    assert!(waiting_r3.is_empty(), "{waiting_r3:?}");
 
     // Check whether any case NOT assigned to a merged package passes unexpectedly
     // (WP-193.md: "a case that passes and is not assigned to a merged package is
@@ -1005,7 +1014,8 @@ fn driver_cpu_backstop_counts_the_front_end_thread() {
 fn assert_post_compiles_cxx20(tag: &str, post_files: &BTreeMap<String, Vec<u8>>) {
     let pairs: Vec<(&str, &[u8])> =
         post_files.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
-    let tree = Tree::new(&common::work_root(), tag, &pairs).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, tag, &pairs).unwrap();
     let root = tree.root();
     let inc = format!("-I{}", root.display());
     for rel in post_files.keys() {
@@ -1606,3 +1616,5 @@ fn fr1_m11_two_configs_mover_only_in_one_config_agrees() {
     assert_eq!(set.edits[0].observers, 2);
     assert_post_compiles_cxx20("m11-cxx20", &res.actual_post);
 }
+
+use common::case_scratch;

@@ -1,0 +1,7 @@
+# WP-267: the substitution unit of the match differs (WP-153 §8), and no other derived unit.
+exact derived
+derived-changed bindings in the match of pm<type-parameter-0-0, int, decltype(void(T::s()))> for <n::S, int, void>
+derived-changed bindings in the match of pm<type-parameter-0-0, type-parameter-0-1, decltype(void(T::s()))> for <n::S, int, void>
+changed n::S
+added n::S::h()
+removed n::S::s()

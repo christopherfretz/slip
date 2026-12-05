@@ -34,7 +34,8 @@ fn with_input<R: Send>(
     f: impl FnOnce(&Input<'_>) -> R + Send,
 ) -> Result<(R, u32), String> {
     let snippet = slip_kiln::snippet::Snippet { files, main: files[0].0, include: &[""], std };
-    let extra = slip_kiln::snippet::Extra { args, target, defines, undefines: &[] };
+    let extra =
+        slip_kiln::snippet::Extra { args, target, defines, undefines: &[], subst_keys_off: false };
     slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()
@@ -1530,7 +1531,7 @@ fn wp230_c_linkage_in_c_tu() {
     use slip_model::hash::content_digest;
     use slip_model::{Command, FileRef, Language, Observer, Phase};
 
-    let dir = common::work_root().join(format!("wp230-c-tu-{}", std::process::id()));
+    let dir = case_scratch::Scratch::from_root(common::work_root, "wp230-c-tu").unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("mkdir");
     let src = "void c_fn(void) {}\n\
@@ -2157,8 +2158,13 @@ fn wp237_fr1_class_explicit_inst_vs_own_explicit_inst_qualifiers() {
             include: &[""],
             std: "c++20",
         };
-        let extra =
-            slip_kiln::snippet::Extra { args: &[], target: None, defines: &[], undefines: &[] };
+        let extra = slip_kiln::snippet::Extra {
+            args: &[],
+            target: None,
+            defines: &[],
+            undefines: &[],
+            subst_keys_off: false,
+        };
         let (r, errors) = slip_kiln::snippet::parse_with_tables(&s, &extra, |p| {
             let ast = p.ast;
             let mut out: Vec<Fact> = decls(ast, name, kind)
@@ -2226,7 +2232,13 @@ fn wp237_fr1_class_explicit_inst_vs_own_explicit_inst_qualifiers() {
         include: &[""],
         std: "c++20",
     };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None, defines: &[], undefines: &[] };
+    let extra = slip_kiln::snippet::Extra {
+        args: &[],
+        target: None,
+        defines: &[],
+        undefines: &[],
+        subst_keys_off: false,
+    };
     let mt_quals: Vec<usize> = slip_kiln::snippet::parse_with_tables(&s, &extra, |p| {
         assert_eq!(p.errors, 0);
         decls(p.ast, "mt", DeclKind::CXXMethod)
@@ -2238,3 +2250,6 @@ fn wp237_fr1_class_explicit_inst_vs_own_explicit_inst_qualifiers() {
     .unwrap();
     assert_eq!(mt_quals, vec![1]);
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

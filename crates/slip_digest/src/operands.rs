@@ -86,10 +86,11 @@ mod slots;
 
 pub(crate) use slots::{Part, Slot, arg_slots, nns_slots, slots};
 
-/// The sites (digest-kinds §11.11). 3 (array bound), 5 (pack index) and 7
-/// (`explicit(e)`) are reserved.
+/// The sites (digest-kinds §11.11). Site 3 is used only by substitution
+/// roots. Sites 5 and 7 are reserved.
 pub(crate) const DECLTYPE: u8 = 1;
 pub(crate) const TYPEOF: u8 = 2;
+pub(crate) const BOUND: u8 = 3;
 pub(crate) const EXPR_ARG: u8 = 4;
 pub(crate) const NOEXCEPT: u8 = 6;
 pub(crate) const ALIAS_ARGS: u8 = 8;
@@ -1216,12 +1217,12 @@ fn function_type(w: &mut Walk<'_>, d: DeclId, q: QualType, out: &mut Vec<Op>, de
         return true;
     }
     let (idx, cached) = cached_bits(w, q);
-    if (cached & FN_CLEAN) != 0 {
+    if (cached & FN_CLEAN) != 0 && !w.in_root {
         #[cfg(debug_assertions)]
         check_clean_hit(w, "function_type", |w, fresh| function_slots(w, d, q, fresh, depth));
         return false;
     }
-    if (cached & FN_DIRTY) == 0 && depth == 0 && counting(w) {
+    if (cached & FN_DIRTY) == 0 && depth == 0 && counting(w) && !w.in_root {
         if w.op_clean_types.is_empty() {
             #[cfg(debug_assertions)]
             assert!(
@@ -1336,7 +1337,7 @@ fn is_dependent(w: &Walk<'_>, op: Op) -> bool {
 /// ([`dependent`]).
 fn push(w: &mut Walk<'_>, op: Op, out: &mut Vec<Op>, depth: u32) {
     match op {
-        Op::Expr(_, e) if is_dependent(w, op) => dependent(w, e, out, depth + 1),
+        Op::Expr(_, e) if !w.in_root && is_dependent(w, op) => dependent(w, e, out, depth + 1),
         _ => out.push(op),
     }
 }
@@ -1426,7 +1427,8 @@ pub(crate) fn scan(w: &mut Walk<'_>, q: QualType, out: &mut Vec<Op>, depth: u32)
         return;
     }
     let (idx, cached) = cached_bits(w, q);
-    if (cached & SCAN_CLEAN) != 0 {
+    // An ordinary clean scan carries no evidence about a root bound.
+    if (cached & SCAN_CLEAN) != 0 && !w.in_root {
         #[cfg(debug_assertions)]
         check_clean_hit(w, "scan", |w, fresh| {
             let types = &w.ast.types;
@@ -1436,7 +1438,7 @@ pub(crate) fn scan(w: &mut Walk<'_>, q: QualType, out: &mut Vec<Op>, depth: u32)
         return;
     }
     let ast = w.ast;
-    if (cached & SCAN_DIRTY) == 0 && depth <= 64 && counting(w) {
+    if (cached & SCAN_DIRTY) == 0 && depth <= 64 && counting(w) && !w.in_root {
         if w.op_clean_types.is_empty() {
             #[cfg(debug_assertions)]
             assert!(
@@ -1477,9 +1479,10 @@ fn consume(w: &mut Walk<'_>, q: Option<QualType>, s: Slot, out: &mut Vec<Op>, d:
     match s {
         Slot::Type(x, _) => scan(w, x, out, d),
         Slot::Operand(site, e) => push(w, Op::Expr(site, e), out, d),
-        // A bound that is instantiation-dependent: its holders are read,
-        // as for any dependent operand. Otherwise the names in it are the
-        // ledger's (L3); sites 3 and 5 stay reserved.
+        // A substitution root holds the built expression and its
+        // selections. Ordinary bounds keep their previous walk.
+        Slot::Bound(ExprOperand::Expr(e)) if w.in_root => push(w, Op::Expr(BOUND, e), out, d),
+        Slot::Bound(ExprOperand::Profile(_)) if w.in_root => w.unit.operands.folded = true,
         Slot::Bound(ExprOperand::Expr(e)) => {
             if w.ast.exprs.get(e).deps().contains(ExprDeps::INSTANTIATION) {
                 dependent(w, e, out, d);
@@ -2900,6 +2903,76 @@ fn entry(w: &mut Walk<'_>, op: Op) -> (Stream, bool, Vec<Op>) {
     (es, written, nested)
 }
 
+/// Turns operand collection on for the root walk of a substitution unit
+/// (`subst.rs`, WP-267): its state fresh, with no entity, no signature
+/// groups and no ledger names (a substitution unit decides no written
+/// name of the ledger; its roots are what Kiln built, not what was
+/// written). What the walk meets is written in the unit's own stream by
+/// [`write_inline`], after the root that met it
+/// (`spec/landed/digest/WP-153.md` §3.4: a type root is the type's
+/// digest, then its operands by §3.7's walk; an expression root's types
+/// are read the same way).
+pub(crate) fn begin_inline(w: &mut Walk<'_>) {
+    w.unit.operands = State { on: true, ..State::default() };
+}
+
+/// The operands the unit's own walk met since the last call (the
+/// expression roots' holders, [`expr_node`]), taken.
+pub(crate) fn take_met(w: &mut Walk<'_>) -> Vec<Op> {
+    std::mem::take(&mut w.unit.operands.own_ops)
+}
+
+/// The operands of root type `q` as built (§3.7's walk, [`scan`]): its
+/// alias template-ids' written arguments (site 8) and the expressions
+/// its sugar holds, stopping at a substituted parameter's replacement,
+/// at a typedef's or alias's underlying type and at a deduced type
+/// (`slots`).
+pub(crate) fn of_type(w: &mut Walk<'_>, q: QualType) -> Vec<Op> {
+    let mut out = Vec::new();
+    scan(w, q, &mut out, 0);
+    out
+}
+
+/// Does a partial's dependent non-type parameter type hold an operand
+/// whose substituted expression has no slot in the key's root?
+pub(crate) fn head_operand_unkept(w: &mut Walk<'_>, q: QualType) -> bool {
+    let was_root = std::mem::replace(&mut w.in_root, true);
+    let was_folded = std::mem::take(&mut w.unit.operands.folded);
+    let ops = of_type(w, q);
+    let folded = std::mem::replace(&mut w.unit.operands.folded, was_folded);
+    w.in_root = was_root;
+    folded || ops.into_iter().any(|op| !matches!(op, Op::Alias(_)))
+}
+
+/// Writes `ops` into `s` inline (the root walk of a substitution unit):
+/// the number of entries written, then each entry ([`entry`]) with the
+/// operands it holds right after it (S7). An entry whose walk wrote no
+/// reference is not written (S5). Always writes the count, 0 included,
+/// so the stream stays self-delimiting.
+pub(crate) fn write_inline(w: &mut Walk<'_>, ops: Vec<Op>, s: &mut Stream) {
+    let mut gs = Stream::new();
+    let mut count = 0usize;
+    let mut entries = 0usize;
+    let mut queue: VecDeque<Op> = ops.into();
+    while let Some(op) = queue.pop_front() {
+        entries += 1;
+        if entries > MAX_ENTRIES {
+            gs.indeterminate(TOO_MANY);
+            break;
+        }
+        let (es, written, nested) = entry(w, op);
+        for n in nested.into_iter().rev() {
+            queue.push_front(n);
+        }
+        if written {
+            count += 1;
+            gs.raw(es.as_bytes()).absorb(es.cause());
+        }
+    }
+    s.count(count);
+    s.raw(gs.as_bytes()).absorb(gs.cause());
+}
+
 /// The operand unit of `parent` (a unit of entity `e`, written), whose
 /// stream is `h`: key `operands` / `Parent::Unit(parent.key)` /
 /// `operands`, no discriminator; derived, in the derived group of the
@@ -3037,9 +3110,10 @@ fn unit_of(w: &mut Walk<'_>, e: Option<DeclId>, parent: &Written, h: Hashed) -> 
         templated_stream: parent.templated_stream,
         operands: Some(parent.kind),
         part: Some(Box::new(WrittenPart {
-            owner: parent.key,
+            owner: Some(parent.key),
             resolved: parent.resolved(),
             default_argument: parent.default_argument(),
+            substitution: None,
         })),
         cold: Written::make_cold(cause, None),
     }
@@ -3088,7 +3162,7 @@ pub(crate) fn counters(w: &Walk<'_>, out: &mut Vec<slip_model::Counter>) {
         }
     };
     push("units", c.units);
-    for site in [DECLTYPE, TYPEOF, EXPR_ARG, NOEXCEPT, ALIAS_ARGS, NAME] {
+    for site in [DECLTYPE, TYPEOF, BOUND, EXPR_ARG, NOEXCEPT, ALIAS_ARGS, NAME] {
         push(&format!("site.{site}"), c.sites[usize::from(site)]);
     }
     push("unreferenced", c.unreferenced);
@@ -3127,7 +3201,12 @@ mod tests {
             templated_stream: false,
             operands: (kind == KeyKind::Operands).then_some(KeyKind::Class),
             part: owner.map(|o| {
-                Box::new(WrittenPart { owner: d(o), resolved: None, default_argument: None })
+                Box::new(WrittenPart {
+                    owner: Some(d(o)),
+                    resolved: None,
+                    default_argument: None,
+                    substitution: None,
+                })
             }),
             cold: Written::make_cold(cause, None),
         }

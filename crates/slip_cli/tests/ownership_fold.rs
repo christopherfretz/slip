@@ -24,7 +24,6 @@ mod common;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as OsCommand, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use slip_cli::image::{Image, RootMap};
@@ -54,16 +53,10 @@ const BOUND: Duration = Duration::from_mins(2);
 const RO: &[&str] = &["dep"];
 
 struct Tree {
-    base: PathBuf,
+    base: case_scratch::Scratch,
     subject: PathBuf,
     post: PathBuf,
     store: Store,
-}
-
-impl Drop for Tree {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.base);
-    }
 }
 
 fn bytes(p: &Path) -> Vec<u8> {
@@ -77,12 +70,10 @@ fn write(path: &Path, text: &str) {
 
 impl Tree {
     fn new(name: &str, pre: &[(&str, &str)], post: &[(&str, &str)]) -> Tree {
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let n = N.fetch_add(1, Ordering::SeqCst);
-        let base = common::work_root().join(format!("wp150-s3-{name}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        let base = std::fs::canonicalize(&base).unwrap();
+        let base = case_scratch::Scratch::from_root(common::work_root, &format!("wp150-s3-{name}"))
+            .unwrap()
+            .canonicalized()
+            .unwrap();
         let subject = base.join("s");
         let post_dir = base.join("post-tree");
         std::fs::create_dir_all(&subject).unwrap();
@@ -2164,3 +2155,6 @@ fn adaptive_part_sizing_from_bytes_written() {
     assert_eq!(r_same.ownership().unwrap().total_conflicts, 1);
     assert_eq!(r_same.ownership().unwrap().conflicts[0].fixed_observers, 12);
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

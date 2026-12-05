@@ -6,46 +6,146 @@
 //! xtask reaches `slip` only as an executable: it never links the crates
 //! that link Kiln.
 
+use slip_model::json::{self, Value};
 use std::ffi::{OsStr, OsString};
+use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// What [`find_slip`] tells the user to run when there is no executable.
-pub const BUILD: &str = "cargo build --release -p slip_cli";
+/// The Cargo command [`find_slip`] runs when `--slip` is not given.
+pub const BUILD: &str = "cargo build --release --package slip_cli --bin slip";
 
-/// The `slip` executable: `given` (`--slip`) if there is one, else
-/// `release/slip` under `target_dir` (the value of `$CARGO_TARGET_DIR`,
-/// when set and not empty) or under `target` in the repository `repo`.
+const BUILD_ARGS: &[&str] = &[
+    "build",
+    "--release",
+    "--package",
+    "slip_cli",
+    "--bin",
+    "slip",
+    "--message-format=json-render-diagnostics",
+];
+
+/// The `slip` executable: `given` (`--slip`) if there is one, else built and
+/// queried from Cargo (`cargo build --release --package slip_cli --bin slip
+/// --message-format=json-render-diagnostics`) so Cargo's own `executable`
+/// artifact path is used rather than deriving `<target>/release/slip`
+/// (`spec/harness.md` §9, `docs/wp/WP-258.md`).
 ///
 /// The path must name a regular file (symbolic links followed) with an
-/// execute bit; otherwise the error says so, and for the default path
-/// that it must be built with [`BUILD`] (xtask does not build it). The
-/// result is absolute (canonical), so that it does not depend on the
-/// directory `slip` later runs in.
+/// execute bit; otherwise an error is returned. The result is absolute
+/// (canonical), so that it does not depend on the directory `slip` later
+/// runs in.
 pub fn find_slip(
     repo: &Path,
     given: Option<&Path>,
     target_dir: Option<&OsStr>,
 ) -> Result<PathBuf, String> {
+    find_slip_with_cargo(repo, given, target_dir, &crate::ci::cargo())
+}
+
+/// [`find_slip`] using an explicit `cargo` executable (for tests).
+pub fn find_slip_with_cargo(
+    repo: &Path,
+    given: Option<&Path>,
+    target_dir: Option<&OsStr>,
+    cargo: &OsStr,
+) -> Result<PathBuf, String> {
+    if let Some(p) = given {
+        return validate_executable(p);
+    }
+    let exe = build_slip_release(repo, target_dir, cargo)?;
+    validate_executable(&exe)
+}
+
+fn validate_executable(path: &Path) -> Result<PathBuf, String> {
     use std::os::unix::fs::PermissionsExt;
-    let (path, hint) = if let Some(p) = given {
-        (p.to_path_buf(), String::new())
-    } else {
-        let target =
-            target_dir.filter(|t| !t.is_empty()).map_or_else(|| repo.join("target"), PathBuf::from);
-        (target.join("release").join("slip"), format!(": run `{BUILD}`"))
-    };
     let shown = path.display();
-    match std::fs::metadata(&path) {
+    match std::fs::metadata(path) {
         Ok(m) if m.is_file() && m.permissions().mode() & 0o111 != 0 => {}
-        Ok(m) if m.is_file() => return Err(format!("{shown} is not executable{hint}")),
-        Ok(_) => return Err(format!("{shown} is not a file{hint}")),
+        Ok(m) if m.is_file() => return Err(format!("{shown} is not executable")),
+        Ok(_) => return Err(format!("{shown} is not a file")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(format!("{shown} does not exist{hint}"));
+            return Err(format!("{shown} does not exist"));
         }
         Err(e) => return Err(format!("{shown}: {e}")),
     }
-    std::fs::canonicalize(&path).map_err(|e| format!("{shown}: {e}"))
+    std::fs::canonicalize(path).map_err(|e| format!("{shown}: {e}"))
+}
+
+fn build_slip_release(
+    repo: &Path,
+    target_dir: Option<&OsStr>,
+    cargo: &OsStr,
+) -> Result<PathBuf, String> {
+    let mut cmd = Command::new(cargo);
+    cmd.args(BUILD_ARGS)
+        .current_dir(repo)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    match target_dir.filter(|t| !t.is_empty()) {
+        Some(td) => {
+            cmd.env("CARGO_TARGET_DIR", td);
+        }
+        None => {
+            cmd.env_remove("CARGO_TARGET_DIR");
+        }
+    }
+    let mut child = cmd.spawn().map_err(|e| {
+        format!("cannot run `{} {}`: {e}", cargo.to_string_lossy(), BUILD_ARGS.join(" "))
+    })?;
+    let mut stdout_bytes = Vec::new();
+    let read_res = child.stdout.take().map_or(Ok(0), |mut out| out.read_to_end(&mut stdout_bytes));
+    let status = child.wait().map_err(|e| {
+        format!("cannot wait for `{} {}`: {e}", cargo.to_string_lossy(), BUILD_ARGS.join(" "))
+    })?;
+    read_res.map_err(|e| {
+        format!(
+            "error reading stdout from `{} {}`: {e}",
+            cargo.to_string_lossy(),
+            BUILD_ARGS.join(" ")
+        )
+    })?;
+    if !status.success() {
+        return Err(format!("`{BUILD}` failed ({status})"));
+    }
+    let stdout = String::from_utf8(stdout_bytes)
+        .map_err(|e| format!("non-UTF-8 stdout from `{BUILD}`: {e}"))?;
+    parse_slip_build_output(&stdout)
+}
+
+/// Extracts the `slip` executable path from Cargo's
+/// `--message-format=json-render-diagnostics` output for
+/// `cargo build --release --package slip_cli --bin slip`.
+///
+/// Fails closed on malformed JSON, a missing or unsuccessful `build-finished`
+/// record, or anything other than one `bin` artifact named `slip`.
+pub fn parse_slip_build_output(stream: &str) -> Result<PathBuf, String> {
+    let parsed = crate::test_runner::parse_cargo_messages(stream)?;
+    let saw_finished = stream.lines().any(|line| {
+        let trimmed = line.trim();
+        !trimmed.is_empty()
+            && json::parse(trimmed.as_bytes()).ok().is_some_and(|v| {
+                v.get("reason").and_then(Value::as_str) == Some("build-finished")
+                    && v.get("success").and_then(Value::as_bool) == Some(true)
+            })
+    });
+    if !saw_finished {
+        return Err(format!("`{BUILD}` JSON output missing `build-finished` with `success: true`"));
+    }
+    let exes: Vec<PathBuf> = parsed
+        .bin_exes
+        .into_iter()
+        .filter_map(|((_, name), path)| (name == "slip").then_some(path))
+        .collect();
+    let mut it = exes.into_iter();
+    match (it.next(), it.next()) {
+        (Some(exe), None) => Ok(exe),
+        (None, _) => Err(format!("`{BUILD}` reported no `slip` executable")),
+        (Some(_), Some(_)) => {
+            Err(format!("`{BUILD}` reported multiple `slip` executables (expected 1)"))
+        }
+    }
 }
 
 /// How a `slip` run ended: its exit status and its standard output.

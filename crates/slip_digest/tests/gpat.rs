@@ -3644,7 +3644,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
     use slip_kiln::{ParseOptions, parse_observer_with};
     use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
 
-    let work = common::work_root().join("wp189-stage0-post");
+    let work = case_scratch::Scratch::from_root(common::work_root, "wp189-stage0-post").unwrap();
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).unwrap();
     let work = std::fs::canonicalize(&work).unwrap();
@@ -3815,7 +3815,8 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
 
 /// Checks that `files` parse cleanly with `clang++-19 -std=c++20 -fsyntax-only`.
 fn assert_clang19_syntax_ok(tag: &str, files: &[(&str, &str)]) {
-    let dir = common::work_root().join(format!("wp189-clang19-{tag}"));
+    let dir = case_scratch::Scratch::from_root(common::work_root, &format!("wp189-clang19-{tag}"))
+        .unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     for (name, body) in files {
@@ -3824,7 +3825,7 @@ fn assert_clang19_syntax_ok(tag: &str, files: &[(&str, &str)]) {
     let out = oracle::oracle()
         .compile()
         .args(["-std=c++20", "-fsyntax-only", "-I"])
-        .arg(&dir)
+        .arg(dir.as_os_str())
         .arg(dir.join("main.cpp"))
         .output();
     let _ = std::fs::remove_dir_all(&dir);
@@ -7644,7 +7645,7 @@ fn fr7_hider_reached_in_part_never_passes() {
 // spec/harness.md §11.5: this test binary's work directories follow the rule.
 #[test]
 fn s11_5_work_root() {
-    common::work_root::self_test(env!("CARGO_TARGET_TMPDIR"));
+    common::work_root::assert_work_root();
 }
 
 // PR #61 fix round 4 (coordinator, tests only): re-check e's probes, landed verbatim.
@@ -7936,3 +7937,6 @@ fn wp230_gpat_c_linkage_reopened_same_namespace_not_split() {
         res.accepted()
     );
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

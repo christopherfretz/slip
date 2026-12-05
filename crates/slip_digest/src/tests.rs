@@ -241,9 +241,10 @@ fn written(key: u8, digest: u8, kind: KeyKind) -> Written {
 fn part(key: u8, digest: u8, owner: u8, e: u32) -> Written {
     let mut u = written(key, digest, KeyKind::Resolved);
     u.part = Some(Box::new(crate::units::WrittenPart {
-        owner: Digest([owner; 32]),
+        owner: Some(Digest([owner; 32])),
         resolved: None,
         default_argument: None,
+        substitution: None,
     }));
     u.entity = <slip_kiln::kiln::ast::DeclId as slip_kiln::kiln::ast::RawId>::from_raw(e);
     u

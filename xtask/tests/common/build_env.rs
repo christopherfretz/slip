@@ -13,6 +13,7 @@ pub fn hostile(root: &Path) -> BTreeMap<OsString, OsString> {
             (key.into(), value.replace("@ROOT@", root.to_str().unwrap()).into())
         })
         .collect();
+    // test-scratch: not a path: this PID only distinguishes the hostile environment key.
     vars.insert(format!("BUILD_CALLER_{}", std::process::id()).into(), "caller only".into());
     vars
 }
