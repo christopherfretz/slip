@@ -898,7 +898,9 @@ fn flagged(f: &Fixture, path: &str) -> Vec<usize> {
 /// `--no-default-config`, the test's environment inherited) and every one
 /// is flagged: through a binding of `oracle::clangxx()`, a binding holding
 /// a compiler literal, `env` and `sh -c` launchers, a `use … Command as`
-/// alias, and `oracle::find`'s result. The lint is a tripwire (§3.2).
+/// alias, and `oracle::find`'s result (the review's six, lines 4-11), and,
+/// since the file finds a compiler, a path nothing proves is not one (line
+/// 12). The lint is a tripwire (§3.2).
 #[test]
 fn wp283_oracle_spawn_flags_the_review_evasions() {
     let f = Fixture::new("wp283-evasions");
@@ -914,10 +916,11 @@ fn a(tmp: &std::path::Path) {
     Cmd::new(\"clang++-19\").arg(\"-fsyntax-only\");
     let found = oracle::find(&[\"clang++-19\"]).unwrap();
     std::process::Command::new(found).arg(\"-fsyntax-only\");
+    std::process::Command::new(tmp.join(\"driver\")).arg(\"-fsyntax-only\");
 }
 ";
     f.write("crates/slip_cli/tests/zz.rs", src);
-    assert_eq!(flagged(&f, "crates/slip_cli/tests/zz.rs"), [4, 6, 7, 8, 9, 11]);
+    assert_eq!(flagged(&f, "crates/slip_cli/tests/zz.rs"), [4, 6, 7, 8, 9, 11, 12]);
     // The neighbouring legitimate shapes pass: the constructors, and in a
     // file holding a compiler's path only what cannot be one.
     let ok = "\
