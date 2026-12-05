@@ -271,6 +271,9 @@ pub const GATE_ENV_PREFIXES: &[&str] = &["CARGO_", "RUSTUP_"];
 pub const GATE_BUILD_DEFAULTS: &[(&str, &str)] =
     &[("CARGO_PROFILE_DEV_DEBUG", "0"), ("CARGO_INCREMENTAL", "0")];
 
+/// An explicit empty flag value shadows Cargo's config-file flags.
+const GATE_FLAG_DEFAULTS: [&str; 2] = ["RUSTFLAGS", "RUSTDOCFLAGS"];
+
 /// Whether `name` is on the gate environment's allow-list.
 pub fn is_gate_env_var(name: &OsStr) -> bool {
     let Some(s) = name.to_str() else {
@@ -391,6 +394,9 @@ impl StepEnv {
         for (k, v) in GATE_BUILD_DEFAULTS {
             allowed.entry(OsString::from(k)).or_insert_with(|| OsString::from(v));
         }
+        for key in GATE_FLAG_DEFAULTS {
+            allowed.entry(OsString::from(key)).or_default();
+        }
         let gate_env: Vec<(OsString, OsString)> = allowed.into_iter().collect();
         let lookup_os = |name: &str| -> Option<OsString> {
             gate_env.iter().rev().find(|(k, _)| k == OsStr::new(name)).map(|(_, v)| v.clone())
@@ -437,10 +443,12 @@ impl StepEnv {
     }
 
     /// Constructs a clean environment with no ambient `SLIP_*`, `MAKEFLAGS`,
-    /// `CARGO_TARGET_*_RUNNER`, `CARGO_HOME`, or cgroup limits, carrying only
-    /// `path` (for locating `rustc` / runners) and `available_cores = 4`.
+    /// `CARGO_TARGET_*_RUNNER`, `CARGO_HOME`, or cgroup limits, carrying
+    /// `path` (for locating `rustc` / runners), the empty flag defaults and
+    /// `available_cores = 4`.
     pub fn isolated(path: Option<OsString>) -> Self {
-        let mut gate_env = Vec::new();
+        let mut gate_env: Vec<_> =
+            GATE_FLAG_DEFAULTS.into_iter().map(|key| (key.into(), OsString::new())).collect();
         if let Some(p) = path {
             gate_env.push((OsString::from("PATH"), p));
         }
@@ -2492,6 +2500,10 @@ fn run_test_step(
         Ok(m) => m,
         Err(e) => return step_error(out, &e),
     };
+
+    if let Err(error) = parsed.verify_workspace_profiles(&meta) {
+        return step_error(out, &error);
+    }
 
     let target_dir = meta
         .target_directory

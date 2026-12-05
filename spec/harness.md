@@ -199,9 +199,10 @@ nothing runs.
   (`cargo test -p <package> --test <target>`). Today:
   `slip_refactor/relocate_render`, whose every case `slip_cli`'s
   `relocate_render_verify` runs with `slip verify` added (WP-220).
-- `transform` runs this `xtask` executable itself, `transform` (§6.3),
-  started directly, not through cargo, over every transform
-  test and fails if any outcome is `FAIL`, `XPASS`, `ERROR` or `KILLED`.
+- `transform` builds `slip` and invokes this `xtask` executable directly
+  as `transform --slip <path>` (§6.3), using the executable path Cargo
+  reported. It fails if any transform test reports `FAIL`, `XPASS`,
+  `ERROR` or `KILLED`.
   Until the runner exists it prints
   `transform: no transform tests yet (spec/harness.md §6)` and passes.
 - `clang-lint` runs this `xtask` executable itself, `transform --clang-lint`
@@ -347,7 +348,9 @@ ends. The `test` and `kiln` steps build with
 `cargo test --no-run --message-format=json-render-diagnostics`, cross-check
 discovered executables against `cargo metadata --no-deps --format-version 1`
 (skipping `test: true` targets whose `required-features` are not enabled and
-printing a note naming them), run the binaries concurrently with
+printing a note naming them), verify the effective profiles reported
+in all workspace `compiler-artifact` messages, and run the binaries
+concurrently with
 `--show-output` and `SLIP_REQUIRE_ALL=1` (§1 principle 3, stripping verbose
 passing-test output while surfacing every skip line into the gate log), and
 run doc tests via `cargo test --doc` with `SLIP_REQUIRE_ALL=1`. The `transform` and `clang-lint` steps run without `SLIP_REQUIRE_ALL` (their
@@ -394,14 +397,24 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   Each gate Cargo build sets `debug-assertions=true`, `overflow-checks=true`,
   `opt-level=0` and `panic="unwind"` for the `dev` and `test` profiles using
   `cargo --config`. These profile settings take precedence over the same
-  keys in the manifest, Cargo configuration files and environment. Cargo
-  always uses unwinding for the test harness. `preflight` refuses these
+  keys in the manifest, Cargo configuration files and environment.
+  Per-package profile tables can still change individual targets.
+  The `test` and `kiln` steps require `profile.debug_assertions=true`,
+  `profile.overflow_checks=true`, and `profile.opt_level="0"` in
+  Cargo's report for each workspace artifact, including libraries and
+  build scripts. An absent or different value fails the step and
+  names the crate before a test binary runs.
+  Cargo always uses unwinding for the test harness. `preflight` refuses these
   codegen options (including `-O` for `opt-level`) in `RUSTFLAGS`,
   `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS` and
   `CARGO_TARGET_*_RUSTFLAGS`, and in `RUSTDOCFLAGS`,
   `CARGO_ENCODED_RUSTDOCFLAGS` and `CARGO_BUILD_RUSTDOCFLAGS`. Such flags can
   override the compiler options Cargo picks, including for doctests.
-  Linker flags remain available.
+  The gate supplies empty `RUSTFLAGS` and `RUSTDOCFLAGS` when absent
+  from the caller's environment. Those values shadow `[build]`
+  rustflags and rustdocflags and `[target.'cfg(..)']` rustflags from
+  Cargo configuration files. Caller flags, including linker flags,
+  remain subject to the existing preflight checks.
 - On `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT`, all live child process groups
   are killed and reaped, all held jobserver tokens are returned, and active
   scratch directories are removed; stale `xtask-ci-out-<dead pid>-*`
@@ -537,7 +550,19 @@ run with `--shard K/N` must appear once per slice 1..N with a common N.
 The `host` object is diagnostic and can differ between records. A job
 whose gate never ran writes no record, and the absence of a record is
 never a pass. The record format stays small; Design 258r2's test-step
-accounting extends it. The jobs run in Debian 13
+accounting extends it.
+
+After the record verdict, `check` reads Actions timing through the
+workflow token's read-only API access. The `runner-timing` artifact
+contains `runner-timing.json` with the `run_id`, `run_attempt`,
+`created_at` and `observed_at` UTC timestamps, and `elapsed_seconds`
+from workflow-run creation to the telemetry step. Each entry in
+`jobs` has `id`, `name`, `created_at`, `runner_started_at` (the first
+step's start time), and `completed_at`. The running `check` job's
+`completed_at` is null at observation time. A timing API or upload
+failure is logged and leaves the record verdict in charge.
+
+The jobs run in Debian 13
 (`buildpack-deps:trixie-scm`, pinned by digest) on `ubuntu-24.04-arm`, the
 development host's system, with `CARGO_BUILD_JOBS=4`,
 `RUST_TEST_THREADS=4`, the development host's

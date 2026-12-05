@@ -179,6 +179,9 @@ impl TestArtifact {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedBuild {
     pub tests: Vec<TestArtifact>,
+    /// Compiler artifacts whose effective profile differs from the gate's
+    /// required settings. The gate checks these against workspace metadata.
+    profile_violations: Vec<ArtifactProfileViolation>,
     /// `(package_id, bin_name) -> executable`, used to populate
     /// `CARGO_BIN_EXE_<bin_name>` for integration tests in that package. A
     /// second artifact for one key is an error of [`parse_cargo_messages`].
@@ -189,6 +192,32 @@ pub struct ParsedBuild {
     /// messages do not say which run a test belongs to, so [`build_specs`]
     /// refuses a tested package with more than one distinct run.
     pub build_runs: BTreeMap<String, Vec<BuildScriptRun>>,
+}
+
+/// A target's nonconforming or missing profile settings in Cargo's report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ArtifactProfileViolation {
+    package_id: String,
+    target_name: String,
+    required: Vec<&'static str>,
+}
+
+impl ParsedBuild {
+    /// Checks the effective profiles Cargo reported for workspace crates.
+    /// `metadata --no-deps` identifies the workspace packages.
+    pub fn verify_workspace_profiles(&self, meta: &WorkspaceMeta) -> Result<(), String> {
+        if let Some((package, violation)) = self.profile_violations.iter().find_map(|violation| {
+            meta.packages.get(&violation.package_id).map(|package| (package, violation))
+        }) {
+            return Err(format!(
+                "workspace crate `{}` artifact `{}` has an unpinned build profile. Required: {}",
+                package.name,
+                violation.target_name,
+                violation.required.join(", "),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// One `build-script-executed` message: its `out_dir` and its `env` entries.
@@ -529,6 +558,23 @@ pub fn tested_build_run<'a>(
     }
 }
 
+fn unpinned_profile_settings(profile: &Value) -> Vec<&'static str> {
+    [
+        (
+            "debug_assertions=true",
+            profile.get("debug_assertions").and_then(Value::as_bool) == Some(true),
+        ),
+        (
+            "overflow_checks=true",
+            profile.get("overflow_checks").and_then(Value::as_bool) == Some(true),
+        ),
+        ("opt_level=0", profile.get("opt_level").and_then(Value::as_str) == Some("0")),
+    ]
+    .into_iter()
+    .filter_map(|(setting, matches)| (!matches).then_some(setting))
+    .collect()
+}
+
 fn parse_compiler_artifact_message(
     value: &Value,
     lineno: usize,
@@ -571,12 +617,20 @@ fn parse_compiler_artifact_message(
         };
         target_kind.push(k.to_owned());
     }
-    let Some(is_test) = value.get("profile").and_then(|p| p.get("test")).and_then(Value::as_bool)
-    else {
+    let profile = value.get("profile").unwrap_or(&Value::Null);
+    let Some(is_test) = profile.get("test").and_then(Value::as_bool) else {
         return Err(format!(
             "cargo JSON stream line {lineno}: compiler-artifact missing boolean `profile.test`"
         ));
     };
+    let required = unpinned_profile_settings(profile);
+    if !required.is_empty() {
+        parsed.profile_violations.push(ArtifactProfileViolation {
+            package_id: package_id.to_owned(),
+            target_name: target_name.to_owned(),
+            required,
+        });
+    }
 
     let exe = value.get("executable").and_then(Value::as_str).filter(|s| !s.is_empty());
 

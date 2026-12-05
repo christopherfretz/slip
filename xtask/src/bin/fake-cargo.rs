@@ -21,6 +21,8 @@
 //! - `slip_toolchain_stdout=<escaped>`: emit exact bytes for `slip toolchain --json`.
 //! - `slip_toolchain_exit=<code>`: exit `slip toolchain --json` with `<code>`.
 //! - `dump_env_slip_toolchain=<path>`: write NUL-terminated env for `slip toolchain --json`.
+//! - `log_argv=<path>`: append the original invocation as a JSON array before
+//!   consuming Cargo profile options or delegating.
 //! - `dump_env=<path>`: write this process's own NUL-terminated env to `<path>`
 //!   before running `exec`.
 //! - `dump_env_cargo_dir=<dir>`: write `<dir>/<cargo-tag>.env` (for non-`ci-env`
@@ -170,6 +172,7 @@ struct Config {
     slip_toolchain_stdout: Option<String>,
     slip_toolchain_exit: Option<u8>,
     dump_env_slip_toolchain: Option<PathBuf>,
+    log_argv: Option<PathBuf>,
     dump_env: Option<PathBuf>,
     dump_env_cargo_dir: Option<PathBuf>,
     dump_env_by_arg1: Vec<(PathBuf, String, String)>,
@@ -200,6 +203,7 @@ impl Config {
                 "slip_toolchain_stdout" => cfg.slip_toolchain_stdout = Some(v.to_owned()),
                 "slip_toolchain_exit" => cfg.slip_toolchain_exit = v.parse().ok(),
                 "dump_env_slip_toolchain" => cfg.dump_env_slip_toolchain = Some(PathBuf::from(v)),
+                "log_argv" => cfg.log_argv = Some(PathBuf::from(v)),
                 "dump_env" => cfg.dump_env = Some(PathBuf::from(v)),
                 "dump_env_cargo_dir" => cfg.dump_env_cargo_dir = Some(PathBuf::from(v)),
                 "dump_env_by_arg1" => {
@@ -356,7 +360,7 @@ fn run_slip_build(cfg: &Config, argv0: &OsString) -> ExitCode {
     };
     let exe_escaped = json_escape(&exe.to_string_lossy());
     let stream = format!(
-        "{{\"reason\":\"compiler-artifact\",\"package_id\":\"path+file:///fake/crates/slip_cli#0.0.0\",\"manifest_path\":\"/fake/crates/slip_cli/Cargo.toml\",\"target\":{{\"kind\":[\"bin\"],\"name\":\"slip\",\"src_path\":\"/fake/crates/slip_cli/src/main.rs\"}},\"profile\":{{\"test\":false}},\"executable\":\"{exe_escaped}\",\"fresh\":true}}\n{{\"reason\":\"build-finished\",\"success\":true}}\n"
+        "{{\"reason\":\"compiler-artifact\",\"package_id\":\"path+file:///fake/crates/slip_cli#0.0.0\",\"manifest_path\":\"/fake/crates/slip_cli/Cargo.toml\",\"target\":{{\"kind\":[\"bin\"],\"name\":\"slip\",\"src_path\":\"/fake/crates/slip_cli/src/main.rs\"}},\"profile\":{{\"test\":false,\"debug_assertions\":true,\"overflow_checks\":true,\"opt_level\":\"0\"}},\"executable\":\"{exe_escaped}\",\"fresh\":true}}\n{{\"reason\":\"build-finished\",\"success\":true}}\n"
     );
     let stdout = std::io::stdout();
     let mut handle = stdout.lock();
@@ -445,8 +449,8 @@ fn main() -> ExitCode {
     let Some(argv0) = args_iter.next() else {
         return ExitCode::from(2);
     };
-    let args = cargo_fixture_args(args_iter);
-    if args.len() == 1 && args[0] == "--probe" {
+    let raw_args: Vec<_> = args_iter.collect();
+    if raw_args.len() == 1 && raw_args[0] == "--probe" {
         return ExitCode::SUCCESS;
     }
 
@@ -460,7 +464,25 @@ fn main() -> ExitCode {
         }
     };
     let cfg = Config::parse(&cfg_text);
-
+    if let Some(path) = &cfg.log_argv {
+        let args = slip_model::json::Value::Array(
+            raw_args
+                .iter()
+                .map(|arg| slip_model::json::Value::Str(arg.to_string_lossy().into_owned()))
+                .collect(),
+        );
+        let line = format!("{}\n", slip_model::json::write_compact(&args).expect("serialize argv"));
+        let written = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut file| file.write_all(line.as_bytes()));
+        if let Err(error) = written {
+            eprintln!("fake-cargo: cannot log argv to {}: {error}", path.display());
+            return ExitCode::from(1);
+        }
+    }
+    let args = cargo_fixture_args(raw_args.into_iter());
     let str_args: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
     let is_ci_env = str_args.len() == 6
         && str_args[0] == "run"
