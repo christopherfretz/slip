@@ -21,6 +21,7 @@ kiln_oven.workspace = true
 kiln_ast.workspace = true
 kiln_snap.workspace = true
 kiln_source.workspace = true
+kiln_abi.workspace = true
 
 [lints]
 workspace = true

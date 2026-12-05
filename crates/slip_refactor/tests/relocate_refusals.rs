@@ -7841,4 +7841,111 @@ fn wp250_two_view_three_level_member_refusal_in_a_reopened_nested_namespace() {
     }
 }
 
+/// WP-295 D-A (`spec/migrate.md` §8.3, §11.8; WD4): `b.cpp` keeps `f(1)` in the
+/// moving `t` (it finds the owned `f(long)`, which moves along); `c.cpp` replaces
+/// it (it finds the dependency's `f(int)`, which stays). The `contested` site
+/// pins the movers the `replace` names: its holder `t` (the found `f(int)` is a
+/// dependency's, no mover). Before D-A the `replace` named no subject and the
+/// site was `pin none`. Staying `t` turns the vote around (`b.cpp` replaces, as
+/// its found `f(long)` moves away), and that `contested` site pins `f(long)`;
+/// staying both, the site is kept.
+#[test]
+fn contested_replace_pins_holder_and_found() {
+    let files = [
+        ("dep/d.h", "#pragma once\nnamespace legacy { inline int f(int) { return 0; } }\n"),
+        ("own.h", "#pragma once\nnamespace legacy { inline int f(long) { return 1; } }\n"),
+        ("use.h", "#pragma once\nnamespace legacy { inline int t() { return f(1); } }\n"),
+        ("b.cpp", "#include \"own.h\"\n#include \"use.h\"\nint b() { return legacy::t(); }\n"),
+        (
+            "c.cpp",
+            "#include \"dep/d.h\"\n#include \"own.h\"\n#include \"use.h\"\nint c() { return legacy::t(); }\n",
+        ),
+    ];
+    let obs: &[(&str, &[&str])] = &[("b.cpp", &[]), ("c.cpp", &[])];
+    let res =
+        run_inline_case("wp295-da", rule(), "", &files, &[], "refused", &[], Some(obs)).unwrap();
+    let contested: Vec<&String> =
+        res.rendered_refusals.iter().filter(|l| l.starts_with("refuse(contested)")).collect();
+    assert_eq!(
+        contested,
+        ["refuse(contested) use.h:2:44 pin legacy::t()"],
+        "{:?}",
+        res.rendered_refusals
+    );
+    // Round 2: `t` stays. `b.cpp` now replaces (the found `f(long)` moves away from
+    // the staying `t`) and `c.cpp` keeps: contested again, pinning the found mover.
+    let r2 = run_inline_case(
+        "wp295-da-r2",
+        rule(),
+        "stay legacy::t()\n",
+        &files,
+        &[],
+        "refused",
+        &[],
+        Some(obs),
+    )
+    .unwrap();
+    let contested: Vec<&String> =
+        r2.rendered_refusals.iter().filter(|l| l.starts_with("refuse(contested)")).collect();
+    assert_eq!(
+        contested,
+        ["refuse(contested) use.h:2:44 pin legacy::f(long)"],
+        "{:?}",
+        r2.rendered_refusals
+    );
+    // Round 3: both stay; every observer keeps the site.
+    let cured = run_inline_case(
+        "wp295-da-cured",
+        rule(),
+        "stay legacy::t()\nstay legacy::f(long)\n",
+        &files,
+        &[],
+        "refused",
+        &[],
+        Some(obs),
+    )
+    .unwrap();
+    assert!(
+        !cured.rendered_refusals.iter().any(|l| l.starts_with("refuse(contested)")),
+        "{:?}",
+        cured.rendered_refusals
+    );
+}
+
+/// WP-295 D-A at global scope (review of WP-295, SF-3, probe `zz295p-da3`): the
+/// contested `legacy::f(1)` sits in the global `t()`, so there is no holder unit;
+/// `b.cpp` finds the owned `f(long)` (a mover, it replaces) and `c.cpp` the
+/// dependency's `f(int)` (it keeps). The site pins the found mover `f(long)` and
+/// nothing name-wide (the member `S::f` is not pinned: §11.9 (3) runs only when (1)
+/// has no mover). Before D-A it was `pin none`.
+#[test]
+fn contested_replace_at_global_scope_pins_the_found_mover() {
+    let files = [
+        ("dep/d.h", "#pragma once\nnamespace legacy { inline int f(int) { return 0; } }\n"),
+        (
+            "own.h",
+            "#pragma once\nnamespace legacy { inline int f(long) { return 1; } \
+             struct S { int f() { return 2; } }; }\n",
+        ),
+        ("use.h", "#pragma once\ninline int t() { return legacy::f(1); }\n"),
+        ("b.cpp", "#include \"own.h\"\n#include \"use.h\"\nint b() { return t(); }\n"),
+        (
+            "c.cpp",
+            "#include \"dep/d.h\"\n#include \"own.h\"\n#include \"use.h\"\nint c() { return t(); }\n",
+        ),
+    ];
+    let obs: &[(&str, &[&str])] = &[("b.cpp", &[]), ("c.cpp", &[])];
+    let res =
+        run_inline_case("wp295-da-global", rule(), "", &files, &[], "refused", &[], Some(obs))
+            .unwrap();
+    let contested: Vec<&String> =
+        res.rendered_refusals.iter().filter(|l| l.starts_with("refuse(contested)")).collect();
+    assert_eq!(
+        contested,
+        ["refuse(contested) use.h:2:25 pin legacy::f(long)"],
+        "{:?}",
+        res.rendered_refusals
+    );
+}
+
 use common::case_scratch;

@@ -14,6 +14,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
+use slip_kiln::kiln::abi::emission::{
+    Always, Elsewhere, Emission, EmissionOpts, EmissionQuery, OnUse,
+};
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::attr::AttrKind;
 use slip_kiln::kiln::ast::decl::{
@@ -76,16 +79,17 @@ pub(super) fn collect(
     // the keys of virtual members (counted as used whatever the scan says, `09` §4 S2).
     let mut watched_decls: BTreeMap<Digest, Vec<DeclId>> = BTreeMap::new();
     let mut virtual_keys: HashSet<Digest> = HashSet::new();
-    let mut any_invalid_owned_decl = false;
 
     for d in ast.decls.ids() {
         let node = ast.decls.get(d);
         if node.has(DeclFlags::INVALID) {
-            if let Some((_, class)) = file_cache.expansion_file(sm, node.loc())
-                && class != FileClass::ReadOnly
-            {
-                any_invalid_owned_decl = true;
-            }
+            // WP-295 B2: a silent substitution failure (an invalid declaration made under
+            // a SFINAE trap, no error printed: Kiln's `DeclArena::subst_failed`) is how
+            // overload resolution discards a candidate, not a hole in the translation
+            // unit, so it leaves the use record complete. Any other invalid declaration
+            // means Kiln printed an error (Kiln's invariant, `kiln/spec/ast.md` §4.1
+            // "Silent failures"), so `unit.errors() > 0` below already makes the record
+            // incomplete (review of WP-295, N-3: the flag this set was redundant).
             continue;
         }
         if is_synthetic_or_invalid(ast, d) {
@@ -138,7 +142,7 @@ pub(super) fn collect(
         }
 
         if is_class {
-            if let Some(rec) = class_emission_overpin(ast, keys, d)? {
+            if let Some(rec) = class_emission(ast, keys, d)? {
                 let entry = per_file.entry(file).or_default();
                 match rec {
                     ClassRecord::Defined(k) => {
@@ -170,6 +174,15 @@ pub(super) fn collect(
         }
         let Ok(key_id) = keys.key_id(e) else { continue };
 
+        // WP-295 D-B (a): an implicit instantiation (or a member of one) is emitted by
+        // every translation unit that uses it, from its pattern's body; with that body
+        // in an owned file it moves along, so it is not declared only here, whether this
+        // unit instantiated it or not. Nor is it `defined`: a unit that uses it emits a
+        // discardable copy, which does not provide the symbol to another observer that
+        // needs it from elsewhere (an explicit instantiation declaration; W-5).
+        if is_func && emitted_where_used(ast, sm, file_cache, d)? {
+            continue;
+        }
         let is_def =
             if is_func { is_func_defined_here(ast, d)? } else { is_var_definition(ast, d) };
 
@@ -266,7 +279,7 @@ pub(super) fn collect(
     let mut used_by_file: BTreeMap<Vec<u8>, PerFileUsed> = BTreeMap::new();
     let main_file = unit.main_file().and_then(|f| file_cache.path(f).map(<[u8]>::to_vec));
 
-    if (!pp_complete || unit.errors() > 0 || any_invalid_owned_decl)
+    if (!pp_complete || unit.errors() > 0)
         && let Some(mf) = &main_file
     {
         used_by_file.entry(mf.clone()).or_default().incomplete = true;
@@ -367,7 +380,11 @@ pub(super) fn collect(
                 }
                 ExprKind::CXXDependentScopeMemberExpr => {
                     // Dependent member access in owned code: if its name matches a declared-only
-                    // member, conservatively count that member as used.
+                    // member, conservatively count that member as used. WP-295 D-B (b): a
+                    // dependent access is in an uninstantiated template pattern (Kiln builds
+                    // it type-dependent, [temp.dep.expr]/5); it is no use, and the
+                    // instantiations, which resolve it, are scanned, so another name does not
+                    // make the use record incomplete.
                     if let Some((f, class)) = file_cache.expansion_file(sm, loc)
                         && class != FileClass::ReadOnly
                         && let Some(raw_name) = DeclName::from_raw(en.b())
@@ -382,6 +399,7 @@ pub(super) fn collect(
                                     }
                                 }
                             }
+                            _ if en.is_type_dependent() => {}
                             _ => {
                                 used_by_file.entry(f).or_default().incomplete = true;
                             }
@@ -594,7 +612,7 @@ fn class_destroys_subobjects(ast: &Ast, cls: DeclId) -> bool {
     })
 }
 
-/// What [`class_emission_overpin`] records for a class.
+/// What [`class_emission`] records for a class.
 enum ClassRecord {
     /// The class's key, in `defined`.
     Defined(Digest),
@@ -602,41 +620,39 @@ enum ClassRecord {
     Member(DeclaredOnlyMember),
 }
 
-/// WP-217-I (ledger row 43; design revisit 217r §3): the interim over-pin for a class's
-/// own symbols (its vtable group: vtable, VTT, construction vtables and, with RTTI,
-/// typeinfo), which no function or variable record carries (re-check c's WA-2: a
-/// dynamic class template under `extern template struct TM<int>;` whose vtable only the
-/// library with the explicit instantiation definition emits).
-///
-/// It reads ONLY the class's own explicit instantiation kind, Kiln's
-/// `Ast::spec_info` (a class template specialization) or `Ast::member_spec_info` (a
-/// member class of one), on first declaration `d`. Whether the class is dynamic, and
-/// where its vtable is emitted, is not derived here: that is Kiln's
-/// `vtable_emission` (WP-3867), which replaces this predicate. Until then:
-/// - an explicit instantiation declaration: the class is a declared-only member of its
+/// The record of a class's own symbols (its vtable group: vtable, VTT, construction
+/// vtables and, with RTTI, typeinfo), which no function or variable record carries
+/// (re-check c's WA-2: a dynamic class template under `extern template struct
+/// TM<int>;` whose vtable only the library with the explicit instantiation definition
+/// emits). It is Kiln's answer, `vtable_emission` (WP-3867; WP-295 D-B, ledger row 43),
+/// on first declaration `d`:
+/// - `Elsewhere(ExplicitInstDeclaration)`: the class is a declared-only member of its
 ///   primary template's unit with `is_virtual: true`, so the template stays (S2) unless
-///   some plan translation unit records the class `defined`. A non-dynamic class is
-///   over-pinned (it has no vtable to miss);
-/// - an explicit instantiation definition: its key is `defined` (the translation unit
-///   emits the vtable group of a dynamic class);
-/// - anything else: no record (`None`).
+///   some plan translation unit records the class `defined`;
+/// - `Always(WeakOdr)` (an explicit instantiation definition): its key is `defined`;
+/// - `Unknown(…)`: the extract fails (`unit_unknown: kiln/emission`);
+/// - anything else, a class with no vtable included: no record. A vtable whose key
+///   function is defined elsewhere is held through that function's own declared-only
+///   record.
 ///
-/// A class under an explicit instantiation declaration that has no key, or whose unit
-/// has none, fails the extract rather than drop the record; a keyless class under an
-/// explicit instantiation definition records nothing (dropping a `defined` record can
-/// only hold more).
-fn class_emission_overpin(
+/// A class whose vtable is elsewhere that has no key, or whose unit has none, fails the
+/// extract rather than drop the record; a keyless class under an explicit instantiation
+/// definition records nothing (dropping a `defined` record can only hold more).
+fn class_emission(
     ast: &Ast,
     keys: &mut Keys<'_>,
     d: DeclId,
 ) -> Result<Option<ClassRecord>, String> {
-    let own = ast
-        .spec_info(d)
-        .map(|(_, s)| s.kind)
-        .or_else(|| ast.member_spec_info(d).map(|(_, m)| m.kind));
-    let declaration = match own {
-        Some(SpecKind::ExplicitInstantiationDeclaration) => true,
-        Some(SpecKind::ExplicitInstantiationDefinition) => false,
+    let declaration = match ast.vtable_emission(d, EmissionOpts::default()) {
+        Emission::Elsewhere(Elsewhere::ExplicitInstDeclaration) => true,
+        Emission::Always(Always::WeakOdr) => false,
+        Emission::Unknown(why) => {
+            return Err(format!(
+                "unit_unknown: kiln/emission: {why:?}: Kiln cannot say where the vtable of {} \
+                 under --from is emitted (`09` §4 S2; ledger row 43)",
+                slip_digest::display_name(ast, d)
+            ));
+        }
         _ => return Ok(None),
     };
     let no_key = |what: &str| {
@@ -662,6 +678,47 @@ fn class_emission_overpin(
         return Err(no_key("it is its own unit"));
     }
     Ok(Some(ClassRecord::Member(DeclaredOnlyMember { member: key, unit, is_virtual: true })))
+}
+
+/// WP-295 D-B (a): function `d` is an implicit instantiation of a function template or
+/// a member of an implicit instantiation, which every translation unit using it emits
+/// from its pattern's body (Kiln's `fn_emission`:
+/// `OnUse(ImplicitInstantiation)`, WP-3867), and that body is in a file this plan
+/// rewrites, so the definition moves with the declaration and the caller records
+/// nothing for it (neither defined nor declared only; W-5). `Elsewhere(…)` (an explicit
+/// instantiation declaration governs it, or the pattern has no body) and the other
+/// answers are `false`: [`is_func_defined_here`] decides, as before. `Unknown(…)` fails the extract
+/// (`unit_unknown: kiln/emission`). A function not instantiated from a pattern is not
+/// asked.
+fn emitted_where_used(
+    ast: &Ast,
+    sm: &slip_kiln::kiln::source::SourceManager,
+    file_cache: &mut FileCache<'_>,
+    d: DeclId,
+) -> Result<bool, String> {
+    let first = ast.first(d);
+    if ast.instantiated_from(first).is_none() {
+        return Ok(false);
+    }
+    match ast.fn_emission(d, EmissionOpts::default()) {
+        Emission::OnUse(OnUse::ImplicitInstantiation) => {
+            // The pattern's definition: Kiln's `Ast::function_pattern` (clang's
+            // `getTemplateInstantiationPattern`) and `Ast::definition`. With none, the
+            // old rule decides (`is_func_defined_here`), on the side that stays.
+            let Some(body) = ast.definition(ast.function_pattern(first)) else {
+                return Ok(false);
+            };
+            Ok(file_cache
+                .expansion_file(sm, ast.decls.get(body).loc())
+                .is_some_and(|(_, class)| class != FileClass::ReadOnly))
+        }
+        Emission::Unknown(why) => Err(format!(
+            "unit_unknown: kiln/emission: {why:?}: Kiln cannot say where the definition of \
+             {} under --from is emitted (`09` §4 S2; ledger row 43)",
+            slip_digest::display_name(ast, d)
+        )),
+        _ => Ok(false),
+    }
 }
 
 /// Function `d` carries GNU `gnu_inline` on any of its declarations (Kiln's
