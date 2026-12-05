@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use xtask::test_runner::{
-    self, BinaryResult, BinarySpec, ConcurrencyLimit, FailureReason, PackageMeta, RunOptions,
-    RunSummary, SkippedTarget, TargetKey, TargetMeta, WorkspaceMeta,
+    self, BinarySpec, ConcurrencyLimit, FailureReason, PackageMeta, RunOptions, RunSummary,
+    TargetKey, WorkspaceMeta,
 };
 
 fn script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
@@ -42,7 +42,10 @@ fn spec_for(name: &str, exe: PathBuf) -> BinarySpec {
         args: Vec::new(),
         cwd: None,
         env: Vec::new(),
+        replace_env: false,
+        has_runner: false,
         expected_tests: None,
+        member: 0,
     }
 }
 
@@ -82,7 +85,6 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
     let cli_id = "path+file:///workspace/slip/crates/slip_cli#0.0.0".to_owned();
     let mut meta = WorkspaceMeta {
         target_directory: Some(PathBuf::from("/build/target")),
-        workspace_default_members: vec![kiln_id.clone(), cli_id.clone()],
         packages: BTreeMap::new(),
     };
     meta.packages.insert(
@@ -90,37 +92,7 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
         PackageMeta {
             id: kiln_id,
             name: "slip_kiln".to_owned(),
-            version: "0.1.2-alpha.1+build".to_owned(),
             manifest_path: PathBuf::from("/workspace/slip/crates/slip_kiln/Cargo.toml"),
-            authors: vec!["Alice".to_owned(), "Bob".to_owned()],
-            description: Some("Kiln bridge".to_owned()),
-            homepage: None,
-            repository: Some("https://example.invalid/slip".to_owned()),
-            license: Some("MIT OR Apache-2.0".to_owned()),
-            features: BTreeMap::new(),
-            targets: vec![
-                TargetMeta {
-                    name: "build-script-build".to_owned(),
-                    kind: vec!["custom-build".to_owned()],
-                    src_path: PathBuf::from("/workspace/slip/crates/slip_kiln/build.rs"),
-                    test: false,
-                    required_features: Vec::new(),
-                },
-                TargetMeta {
-                    name: "slip_kiln".to_owned(),
-                    kind: vec!["lib".to_owned()],
-                    src_path: PathBuf::from("/workspace/slip/crates/slip_kiln/src/lib.rs"),
-                    test: true,
-                    required_features: Vec::new(),
-                },
-                TargetMeta {
-                    name: "ranges".to_owned(),
-                    kind: vec!["test".to_owned()],
-                    src_path: PathBuf::from("/workspace/slip/crates/slip_kiln/tests/ranges.rs"),
-                    test: true,
-                    required_features: Vec::new(),
-                },
-            ],
         },
     );
     meta.packages.insert(
@@ -128,40 +100,33 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
         PackageMeta {
             id: cli_id.clone(),
             name: "slip_cli".to_owned(),
-            version: "0.0.0".to_owned(),
             manifest_path: PathBuf::from("/workspace/slip/crates/slip_cli/Cargo.toml"),
-            authors: Vec::new(),
-            description: None,
-            homepage: None,
-            repository: None,
-            license: None,
-            features: BTreeMap::new(),
-            targets: vec![
-                TargetMeta {
-                    name: "slip".to_owned(),
-                    kind: vec!["bin".to_owned()],
-                    src_path: PathBuf::from("/workspace/slip/crates/slip_cli/src/main.rs"),
-                    test: true,
-                    required_features: Vec::new(),
-                },
-                TargetMeta {
-                    name: "cli".to_owned(),
-                    kind: vec!["test".to_owned()],
-                    src_path: PathBuf::from("/workspace/slip/crates/slip_cli/tests/cli.rs"),
-                    test: true,
-                    required_features: Vec::new(),
-                },
-            ],
         },
     );
     (meta, cli_id)
 }
 
-/// WP-206 Tests item 1 & SF5 & MF3: the artifact parser picks exactly the test
-/// executables (`profile.test == true` and non-null `executable`) out of a
-/// recorded Cargo JSON stream fixture, propagates `build-script-executed` `env`
-/// (`SLIP_KILN_PIN`), omits compile-time-only `CARGO_*` vars, restricts
-/// `CARGO_BIN_EXE_*` to integration tests, and cross-checks against metadata.
+fn synthetic_captures_for(
+    parsed: &test_runner::ParsedBuild,
+) -> BTreeMap<usize, test_runner::CapturedInvocation> {
+    parsed
+        .tests
+        .iter()
+        .map(|art| test_runner::CapturedInvocation {
+            executable: art.executable.clone(),
+            args: vec![OsString::from("--show-output")],
+            cwd: art.manifest_path.parent().unwrap().to_path_buf(),
+            env: vec![(OsString::from("CARGO_PKG_NAME"), OsString::from(&art.target_name))],
+        })
+        .enumerate()
+        .collect()
+}
+
+/// WP-206 Tests item 1 & Design 258r: the artifact parser picks exactly the
+/// test executables (`profile.test == true` and non-null `executable`) out of
+/// a recorded Cargo JSON stream fixture, and `build_deferred_specs` pairs
+/// postponed `ci-run-test` records verbatim (including optional runner prefix
+/// words and `runner_desc`).
 #[test]
 fn wp206_artifact_parser_picks_exact_test_executables() {
     let fixture = include_str!("fixtures/cargo_test_no_run.jsonl");
@@ -186,125 +151,49 @@ fn wp206_artifact_parser_picks_exact_test_executables() {
         Some(&PathBuf::from("/build/target/debug/slip"))
     );
     assert_eq!(parsed.bin_exes.len(), 1, "example binaries are not bin_exes");
-    assert_eq!(
-        parsed.build_runs.get("path+file:///workspace/slip/crates/slip_kiln#0.0.0"),
-        Some(&vec![test_runner::BuildScriptRun {
-            out_dir: Some(PathBuf::from("/build/target/debug/build/slip_kiln-2222/out")),
-            env: vec![("SLIP_KILN_PIN".to_owned(), "040bc36bf".to_owned())],
-        }])
-    );
 
     let (meta, _) = fixture_workspace_meta();
-
-    let specs = test_runner::build_specs(
+    let batch = test_runner::build_deferred_specs(
         &parsed,
+        &synthetic_captures_for(&parsed),
         &meta,
-        OsStr::new("/usr/bin/cargo"),
         Path::new("/workspace/slip"),
     )
     .unwrap();
-    assert_eq!(specs.len(), 4);
+    assert_eq!(batch.specs.len(), 4);
+    assert_eq!(batch.runner_desc, "none");
 
-    // SF5: check exact Cargo runtime environment.
-    let ranges = &specs[1];
+    let ranges = &batch.specs[1];
     assert_eq!(ranges.name, "ranges");
     assert_eq!(ranges.timing_key, "slip_kiln::test::ranges");
     assert_eq!(ranges.cwd, Some(PathBuf::from("/workspace/slip/crates/slip_kiln")));
+    assert!(ranges.replace_env);
+    assert!(!ranges.has_runner);
     let env_map: BTreeMap<OsString, OsString> = ranges.env.iter().cloned().collect();
-    assert_eq!(
-        env_map.get(OsStr::new("CARGO_MANIFEST_DIR")),
-        Some(&OsString::from("/workspace/slip/crates/slip_kiln"))
-    );
-    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_NAME")), Some(&OsString::from("slip_kiln")));
-    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_VERSION_MAJOR")), Some(&OsString::from("0")));
-    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_VERSION_MINOR")), Some(&OsString::from("1")));
-    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_VERSION_PATCH")), Some(&OsString::from("2")));
-    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_VERSION_PRE")), Some(&OsString::from("alpha.1")));
-    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_AUTHORS")), Some(&OsString::from("Alice:Bob")));
-    assert_eq!(
-        env_map.get(OsStr::new("OUT_DIR")),
-        Some(&OsString::from("/build/target/debug/build/slip_kiln-2222/out"))
-    );
-    assert_eq!(
-        env_map.get(OsStr::new("SLIP_KILN_PIN")),
-        Some(&OsString::from("040bc36bf")),
-        "build-script rustc-env must be propagated"
-    );
-    assert!(
-        !env_map.contains_key(OsStr::new("CARGO_CRATE_NAME")),
-        "CARGO_CRATE_NAME is compile-time only"
-    );
-    assert!(
-        !env_map.contains_key(OsStr::new("CARGO_TARGET_TMPDIR")),
-        "CARGO_TARGET_TMPDIR is compile-time only"
-    );
+    assert_eq!(env_map.get(OsStr::new("CARGO_PKG_NAME")), Some(&OsString::from("ranges")));
 
-    // SF5: CARGO_BIN_EXE_* is set on integration test `cli` and absent on unit-test `slip`.
-    let slip_unit = &specs[2];
-    let slip_unit_env: BTreeMap<OsString, OsString> = slip_unit.env.iter().cloned().collect();
-    assert!(
-        !slip_unit_env.contains_key(OsStr::new("CARGO_BIN_EXE_slip")),
-        "CARGO_BIN_EXE_* must not be set on unit-test binaries"
-    );
-    let cli = &specs[3];
-    let cli_env: BTreeMap<OsString, OsString> = cli.env.iter().cloned().collect();
-    assert_eq!(
-        cli_env.get(OsStr::new("CARGO_BIN_EXE_slip")),
-        Some(&OsString::from("/build/target/debug/slip"))
-    );
-}
-
-/// MF3: metadata cross-check requires exact 1:1 match against `test: true`
-/// targets for both default members and explicit `-p` sets.
-#[test]
-fn wp206_metadata_cross_check_rejects_missing_duplicate_and_extra() {
-    let fixture = include_str!("fixtures/cargo_test_no_run.jsonl");
-    let parsed = test_runner::parse_cargo_messages(fixture).expect("fixture must parse");
-    let (meta, cli_id) = fixture_workspace_meta();
-    let specs = test_runner::build_specs(
-        &parsed,
-        &meta,
-        OsStr::new("/usr/bin/cargo"),
-        Path::new("/workspace/slip"),
-    )
-    .unwrap();
-
-    let expected = test_runner::verify_specs_match_metadata(&specs, &meta, &[]).unwrap();
-    assert_eq!(expected.expected.len(), 4);
-    assert!(expected.skipped_by_features.is_empty());
-    assert!(
-        test_runner::verify_specs_match_metadata(&specs, &meta, &["slip_kiln", "slip_cli"]).is_ok()
-    );
-
-    // Dropping one spec (M10 class) fails cross-check.
-    let mut dropped = specs.clone();
-    dropped.pop();
-    let err = test_runner::verify_specs_match_metadata(&dropped, &meta, &[]).unwrap_err();
-    assert!(err.contains("missing 1 test target"), "{err}");
-
-    // Duplicate spec fails cross-check.
-    let mut dup = specs.clone();
-    dup.push(specs[0].clone());
-    let err = test_runner::verify_specs_match_metadata(&dup, &meta, &[]).unwrap_err();
-    assert!(err.contains("duplicate test target"), "{err}");
-
-    // Extra unexpected spec fails cross-check.
-    let mut extra = specs.clone();
-    let mut bogus = specs[0].clone();
-    bogus.target_key = Some(TargetKey {
-        package_id: cli_id,
-        name: "bogus".to_owned(),
-        kind: vec!["test".to_owned()],
-        src_path: PathBuf::from("/workspace/slip/crates/slip_cli/tests/bogus.rs"),
-    });
-    extra.push(bogus);
-    let err = test_runner::verify_specs_match_metadata(&extra, &meta, &[]).unwrap_err();
-    assert!(err.contains("unexpected test target"), "{err}");
-
-    // Unknown selected package fails cross-check.
-    let err =
-        test_runner::verify_specs_match_metadata(&specs, &meta, &["no_such_crate"]).unwrap_err();
-    assert!(err.contains("not found"), "{err}");
+    // Records preceded by a runner prefix report `has_runner == true` and the
+    // exact space-joined runner words in `runner_desc`.
+    let wrapped: BTreeMap<usize, test_runner::CapturedInvocation> = parsed
+        .tests
+        .iter()
+        .map(|art| test_runner::CapturedInvocation {
+            executable: PathBuf::from("/usr/local/bin/capped-run.sh"),
+            args: vec![
+                OsString::from("--tag"),
+                art.executable.as_os_str().to_os_string(),
+                OsString::from("--show-output"),
+            ],
+            cwd: art.manifest_path.parent().unwrap().to_path_buf(),
+            env: Vec::new(),
+        })
+        .enumerate()
+        .collect();
+    let batch_with_runner =
+        test_runner::build_deferred_specs(&parsed, &wrapped, &meta, Path::new("/workspace/slip"))
+            .unwrap();
+    assert_eq!(batch_with_runner.runner_desc, "/usr/local/bin/capped-run.sh --tag");
+    assert!(batch_with_runner.specs.iter().all(|s| s.has_runner));
 }
 
 /// MF3: malformed JSON lines, incomplete test artifacts, failed build-finished,
@@ -347,7 +236,7 @@ fn wp206_parser_and_metadata_fail_closed() {
 
     // 0 binaries passed to run_binaries MUST fail closed.
     let mut out = Vec::new();
-    let summary = test_runner::run_binaries(Vec::new(), &Pool::none(), 2, None, &mut out);
+    let summary = test_runner::run_binaries(Vec::new(), &Pool::none(), 2, &mut out);
     assert!(!summary.ok, "0 binaries must fail closed");
     assert_eq!(summary.binaries_run, 0);
 }
@@ -687,7 +576,7 @@ fn run_gated_concurrency(
             watch_concurrency_gates(&launched, &active, &release, ids, expected_cap, &run_tag)
         });
         let mut out = Vec::new();
-        let mut opts = RunOptions::new(max_parallel, None);
+        let mut opts = RunOptions::new(max_parallel);
         opts.scratch_base = Some(f.root());
         let summary = test_runner::run_binaries_with_options(specs, pool, &opts, &mut out);
         (summary, watcher.join().unwrap())
@@ -891,7 +780,7 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
         let watcher = scope
             .spawn(|| watch_concurrency_gates(&launched, &active, &release, &ids1, 2, &run_tag1));
         let mut out = Vec::new();
-        let mut opts = RunOptions::new(2, None);
+        let mut opts = RunOptions::new(2);
         opts.scratch_base = Some(f.root());
         let summary = test_runner::run_binaries_with_options(specs, &Pool::none(), &opts, &mut out);
         let peak = watcher.join().unwrap();
@@ -962,7 +851,7 @@ fn wp206_scheduler_respects_max_concurrency_and_jobserver_tokens() {
         let watcher = scope
             .spawn(|| watch_concurrency_gates(&launched, &active, &release, &ids2, 2, &run_tag2));
         let mut out = Vec::new();
-        let mut opts = RunOptions::new(8, None);
+        let mut opts = RunOptions::new(8);
         opts.scratch_base = Some(f.root());
         let summary = test_runner::run_binaries_with_options(fifo_specs, &pool, &opts, &mut out);
         let peak = watcher.join().unwrap();
@@ -1072,7 +961,7 @@ fn wp206_signal_probe_entry() {
             .collect()
     };
     let mut out = Vec::new();
-    let mut opts = RunOptions::new(4, None);
+    let mut opts = RunOptions::new(4);
     opts.scratch_base = Some(&scratch_dir);
     let _ = test_runner::run_binaries_with_options(specs, &pool, &opts, &mut out);
 }
@@ -1399,7 +1288,7 @@ fn wp206_failing_binary_fails_step_and_runs_remaining() {
     ];
 
     let mut out = Vec::new();
-    let mut opts = RunOptions::new(2, None);
+    let mut opts = RunOptions::new(2);
     opts.scratch_base = Some(f.root());
     let summary = test_runner::run_binaries_with_options(specs, &Pool::none(), &opts, &mut out);
     let text = String::from_utf8(out).unwrap();
@@ -1442,7 +1331,7 @@ fn wp275_the_gate_kills_a_binary_over_the_rss_cap() {
         std::env::var_os("PATH").map(|p| (OsString::from("PATH"), p)).into_iter().collect();
     let run = |specs: Vec<BinarySpec>, cap: Option<u64>| {
         let mut out = Vec::new();
-        let mut opts = RunOptions::new(2, None);
+        let mut opts = RunOptions::new(2);
         opts.scratch_base = Some(f.root());
         opts.base_env = &path;
         opts.rss_cap_kb = cap;
@@ -1495,7 +1384,7 @@ fn wp275_the_cap_kills_a_child_in_its_own_session() {
     let path: Vec<(OsString, OsString)> =
         std::env::var_os("PATH").map(|p| (OsString::from("PATH"), p)).into_iter().collect();
     let mut out = Vec::new();
-    let mut opts = RunOptions::new(1, None);
+    let mut opts = RunOptions::new(1);
     opts.scratch_base = Some(f.root());
     opts.base_env = &path;
     opts.rss_cap_kb = Some(64 * 1024);
@@ -1568,7 +1457,7 @@ fn wp275_a_split_part_is_counted_against_its_names() {
         specs.push(spec);
     }
     let mut out = Vec::new();
-    let mut opts = RunOptions::new(4, None);
+    let mut opts = RunOptions::new(4);
     opts.scratch_base = Some(f.root());
     let summary = test_runner::run_binaries_with_options(specs, &Pool::none(), &opts, &mut out);
     let text = String::from_utf8_lossy(&out);
@@ -1591,6 +1480,36 @@ fn wp275_a_split_part_is_counted_against_its_names() {
     assert_eq!(test_runner::libtest_counted(b"running 0 tests\n"), None);
 }
 
+/// WP-258 round 4 (note 258r2, D1): a binary that removes the gate's
+/// scratch directory, capture files included, while it prints a skip line
+/// cannot make its skip disappear. The gate reads the output back through
+/// the handles it kept, so the skip is counted (the binary passed), or the
+/// binary fails; never a pass with no skip. The skip is printed before the
+/// removal, after it, and around it.
+#[test]
+fn wp258_swept_capture_is_not_green() {
+    let f = Fixture::new("wp258-swept");
+    let sweep = "out=$(readlink /proc/$$/fd/1)\nrm -rf \"$(dirname \"$out\")\"\n";
+    let cases = [
+        ("before", format!("echo 'SKIP: swept before'\n{sweep}")),
+        ("after", format!("{sweep}echo 'SKIP: swept after'\n")),
+        ("stderr", format!("{sweep}echo 'SKIP: swept stderr' >&2\n")),
+    ];
+    for (name, body) in &cases {
+        let spec = spec_for(name, script(&f, &format!("bin/{name}"), body));
+        let mut out = Vec::new();
+        let mut opts = RunOptions::new(1);
+        opts.scratch_base = Some(f.root());
+        let summary =
+            test_runner::run_binaries_with_options(vec![spec], &Pool::none(), &opts, &mut out);
+        let text = String::from_utf8_lossy(&out);
+        let counted = summary.skips.iter().any(|s| s.line.starts_with("SKIP: swept"));
+        assert!(counted || !summary.ok, "{name}: a pass with no skip\n{text}");
+        // The neighbour: the handles hold the output, so it is the pass.
+        assert!(summary.ok && counted, "{name}: {:?}\n{text}", summary.failures);
+    }
+}
+
 /// WP-206 Tests item 4 (M5 kill): a binary killed by a signal fails the step
 /// and names the signal.
 #[test]
@@ -1601,7 +1520,7 @@ fn wp206_signal_killed_binary_fails_step_and_names_signal() {
 
     let specs = vec![spec_for("sigkill", sigkill), spec_for("sigterm", sigterm)];
     let mut out = Vec::new();
-    let mut opts = RunOptions::new(2, None);
+    let mut opts = RunOptions::new(2);
     opts.scratch_base = Some(f.root());
     let summary = test_runner::run_binaries_with_options(specs, &Pool::none(), &opts, &mut out);
     let text = String::from_utf8(out).unwrap();
@@ -1637,7 +1556,7 @@ fn wp206_spawn_failures_fail_and_are_named() {
     let writer = OpenOptions::new().write(true).open(&busy).unwrap();
 
     let mut out = Vec::new();
-    let mut opts = RunOptions::new(3, None);
+    let mut opts = RunOptions::new(3);
     opts.scratch_base = Some(f.root());
     let summary = test_runner::run_binaries_with_options(
         vec![spec_for("missing", missing), spec_for("noexec", noexec), spec_for("busy", busy)],
@@ -1657,122 +1576,9 @@ fn wp206_spawn_failures_fail_and_are_named() {
     }
 }
 
-/// SF1: runner resolution honours `CARGO_TARGET_<TRIPLE>_RUNNER`,
-/// `.cargo/config.toml` (string, array, `cfg(...)`, exact-over-cfg), env
-/// precedence over config, and fails closed on empty/missing/mismatched runners.
-#[test]
-fn wp206_runner_resolution_config_and_errors() {
-    let f = Fixture::new("runner-res");
-    let w1 = script(&f, "bin/w1", "exec \"$@\"\n");
-    let w2 = script(&f, "bin/w2", "exec \"$@\"\n");
-    let nonexec = f.path("bin/nonexec");
-    f.write("bin/nonexec", "#!/bin/sh\n");
-    std::fs::set_permissions(&nonexec, std::fs::Permissions::from_mode(0o644)).unwrap();
-
-    let triple = "aarch64-unknown-linux-gnu";
-    let var = test_runner::runner_env_var(triple);
-    assert_eq!(var, "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER");
-
-    let base_env = |extra: &[(&str, String)]| -> Vec<(OsString, OsString)> {
-        let mut e = vec![
-            (OsString::from("CARGO_BUILD_TARGET"), OsString::from(triple)),
-            (
-                OsString::from("PATH"),
-                std::env::var_os("PATH").unwrap_or_else(|| OsString::from("/usr/bin:/bin")),
-            ),
-        ];
-        for (k, v) in extra {
-            e.push((OsString::from(k), OsString::from(v)));
-        }
-        e
-    };
-
-    // 1. No env, no config -> Ok(None).
-    assert_eq!(test_runner::resolve_runner(f.root(), None, &base_env(&[])).unwrap(), None);
-
-    // 2. `.cargo/config.toml` string form + cfg(...) form.
-    f.write(
-        ".cargo/config.toml",
-        &format!("[target.'cfg(target_os = \"linux\")']\nrunner = \"{} --cfg\"\n", w1.display()),
-    );
-    assert_eq!(
-        test_runner::resolve_runner(f.root(), None, &base_env(&[])).unwrap(),
-        Some(vec![w1.clone().into_os_string(), OsString::from("--cfg")])
-    );
-
-    // 3. Exact triple array form overrides `cfg(...)` in the same file.
-    f.write(
-        ".cargo/config.toml",
-        &format!(
-            "[target.'cfg(unix)']\n\
-             runner = \"{} --cfg\"\n\
-             [target.{triple}]\n\
-             runner = [\n  \"{}\",\n  \"--exact\",\n]\n",
-            w1.display(),
-            w2.display()
-        ),
-    );
-    assert_eq!(
-        test_runner::resolve_runner(f.root(), None, &base_env(&[])).unwrap(),
-        Some(vec![w2.clone().into_os_string(), OsString::from("--exact")])
-    );
-
-    // 4. Env var overrides `.cargo/config.toml`.
-    let env_with_runner = base_env(&[(&var, format!("{} --from-env", w1.display()))]);
-    assert_eq!(
-        test_runner::resolve_runner(f.root(), None, &env_with_runner).unwrap(),
-        Some(vec![w1.clone().into_os_string(), OsString::from("--from-env")])
-    );
-
-    // 5. Empty env var fails closed.
-    let err = test_runner::resolve_runner(f.root(), None, &base_env(&[(&var, "   ".into())]))
-        .unwrap_err();
-    assert!(err.contains("empty"), "{err}");
-
-    // 6. Missing executable fails closed.
-    let err = test_runner::resolve_runner(
-        f.root(),
-        None,
-        &base_env(&[(&var, "/nonexistent/runner-xyz".into())]),
-    )
-    .unwrap_err();
-    assert!(err.contains("not found"), "{err}");
-
-    // 7. Non-executable file fails closed.
-    let err = test_runner::resolve_runner(
-        f.root(),
-        None,
-        &base_env(&[(&var, nonexec.display().to_string())]),
-    )
-    .unwrap_err();
-    assert!(err.contains("not executable"), "{err}");
-
-    // 8. Mismatched `CARGO_TARGET_<OTHER>_RUNNER` when active target has no runner fails closed.
-    std::fs::remove_file(f.path(".cargo/config.toml")).unwrap();
-    let err = test_runner::resolve_runner(
-        f.root(),
-        None,
-        &base_env(&[("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER", w1.display().to_string())]),
-    )
-    .unwrap_err();
-    assert!(err.contains("none matches target triple"), "{err}");
-
-    // 9. Broken rustc while runner var is set fails closed.
-    let bad_env = vec![
-        (OsString::from("RUSTC"), OsString::from("/nonexistent/rustc")),
-        (OsString::from(&var), w1.as_os_str().to_os_string()),
-    ];
-    let err = test_runner::resolve_runner(f.root(), None, &bad_env).unwrap_err();
-    assert!(err.contains("target triple"), "{err}");
-
-    // 10. Empty array in `.cargo/config.toml` fails closed.
-    f.write(".cargo/config.toml", &format!("[target.{triple}]\nrunner = []\n"));
-    assert!(test_runner::resolve_runner(f.root(), None, &base_env(&[])).is_err());
-}
-
-/// SF3: exits > 128 under a runner wrapper (such as `capped-run.sh`) decode as
-/// the underlying signal and name it; normal exits and non-runner exits stay
-/// `ExitCode`.
+/// SF3: exits > 128 under a runner wrapper (such as `capped-run.sh`, marked by
+/// `has_runner == true`) decode as the underlying signal and name it; normal
+/// exits and non-runner exits stay `ExitCode`.
 #[test]
 fn wp206_runner_decodes_signal_exits_above_128() {
     let f = Fixture::new("sf3-runner-sig");
@@ -1783,16 +1589,22 @@ fn wp206_runner_decodes_signal_exits_above_128() {
     let e143 = script(&f, "bin/e143", "exit 143\n");
     let e101 = script(&f, "bin/e101", "exit 101\n");
 
-    let runner = vec![wrapper.into_os_string()];
+    let make_spec = |name: &str, bin: &Path| {
+        let mut s = spec_for(name, wrapper.clone());
+        s.args = vec![bin.as_os_str().to_os_string()];
+        s.has_runner = true;
+        s
+    };
+
     let mut out = Vec::new();
-    let mut opts = RunOptions::new(4, Some(&runner));
+    let mut opts = RunOptions::new(4);
     opts.scratch_base = Some(f.root());
     let s = test_runner::run_binaries_with_options(
         vec![
-            spec_for("e137", e137.clone()),
-            spec_for("e139", e139),
-            spec_for("e143", e143),
-            spec_for("e101", e101),
+            make_spec("e137", &e137),
+            make_spec("e139", &e139),
+            make_spec("e143", &e143),
+            make_spec("e101", &e101),
         ],
         &Pool::none(),
         &opts,
@@ -1830,9 +1642,9 @@ fn wp206_runner_decodes_signal_exits_above_128() {
     assert!(text.contains("SIGSEGV") && text.contains("139"), "{text}");
     assert!(text.contains("SIGTERM") && text.contains("143"), "{text}");
 
-    // Without a runner, exit 137 stays ExitCode(137).
+    // Without a runner (`has_runner == false`), exit 137 stays ExitCode(137).
     let mut out2 = Vec::new();
-    let mut opts2 = RunOptions::new(1, None);
+    let mut opts2 = RunOptions::new(1);
     opts2.scratch_base = Some(f.root());
     let s2 = test_runner::run_binaries_with_options(
         vec![spec_for("e137", e137)],
@@ -2167,7 +1979,7 @@ fn run_heartbeat_case(
     let (tx_hb, rx_hb) = std::sync::mpsc::channel();
     cleanup.worker = Some(std::thread::spawn(move || {
         let mut writer = HeartbeatGateWriter { buf: Vec::new(), gate: Some(hb_gate_for_thread) };
-        let mut opts_hb = RunOptions::new(1, None);
+        let mut opts_hb = RunOptions::new(1);
         opts_hb.scratch_base = Some(&scratch_hb);
         opts_hb.heartbeat = heartbeat;
         let s_hb = test_runner::run_binaries_with_options(
@@ -2247,7 +2059,7 @@ fn wp206_file_output_no_pipe_stall_large_output_and_heartbeat() {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut out = Vec::new();
-            let mut opts = RunOptions::new(1, None);
+            let mut opts = RunOptions::new(1);
             opts.scratch_base = Some(&scratch_for_thread);
             let s = test_runner::run_binaries_with_options(
                 vec![spec_for(&name, orphan)],
@@ -2297,7 +2109,7 @@ fn wp206_file_output_no_pipe_stall_large_output_and_heartbeat() {
     let (tx_big, rx_big) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut out_big = Vec::new();
-        let mut opts_big = RunOptions::new(1, None);
+        let mut opts_big = RunOptions::new(1);
         opts_big.scratch_base = Some(&scratch_big);
         let s_big = test_runner::run_binaries_with_options(
             vec![spec_for("big", big)],
@@ -2777,7 +2589,7 @@ fn wp206_verdict_is_order_independent_and_times_file_works() {
         ["fail_c", "pass_b", "pass_a"]
     );
 
-    let mut opts = RunOptions::new(2, None);
+    let mut opts = RunOptions::new(2);
     opts.scratch_base = Some(f.root());
     let mut out1 = Vec::new();
     let r1 = test_runner::run_binaries_with_options(s1, &Pool::none(), &opts, &mut out1);
@@ -2788,7 +2600,7 @@ fn wp206_verdict_is_order_independent_and_times_file_works() {
     assert!(!r1.ok);
     assert_eq!(r1.binaries_run, r2.binaries_run);
     let norm = |r: &RunSummary| -> BTreeMap<String, Option<FailureReason>> {
-        r.results.iter().map(|x| (x.name.clone(), x.failure.clone())).collect()
+        r.results.iter().map(|x| (x.name.clone(), x.failure())).collect()
     };
     assert_eq!(norm(&r1), norm(&r2));
 
@@ -2810,19 +2622,16 @@ fn wp206_verdict_is_order_independent_and_times_file_works() {
     assert!(test_runner::load_times(&times_path).is_empty());
 }
 
-/// WP-206 Deliverable 1: `CARGO_TARGET_<TRIPLE>_RUNNER` is parsed and wraps
-/// each test binary invocation.
+/// WP-206 Deliverable 1 & Design 258r: `runner_env_var` names
+/// `CARGO_TARGET_<TRIPLE>_RUNNER`, and a deferred record preceded by a runner
+/// executes the runner verbatim (including bare-name `PATH` lookup from the
+/// record's own `PATH`).
 #[test]
 fn wp206_runner_wrapper_wraps_test_binaries() {
     assert_eq!(
         test_runner::runner_env_var("aarch64-unknown-linux-gnu"),
         "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER"
     );
-    assert_eq!(
-        test_runner::parse_runner("  prlimit   --as=4294967296  "),
-        Some(vec![OsString::from("prlimit"), OsString::from("--as=4294967296")])
-    );
-    assert_eq!(test_runner::parse_runner("   "), None);
 
     let f = Fixture::new("runner-wrap");
     let log = f.path("runner.log");
@@ -2838,58 +2647,22 @@ fn wp206_runner_wrapper_wraps_test_binaries() {
     );
     let bin = script(&f, "bin/testbin", "echo 'inside testbin'\n");
 
-    let runner = vec![wrapper.into_os_string(), OsString::from("--tag")];
+    let mut spec = spec_for("testbin", PathBuf::from("wrapper"));
+    spec.args = vec![OsString::from("--tag"), bin.as_os_str().to_os_string()];
+    spec.env = vec![(OsString::from("PATH"), wrapper.parent().unwrap().as_os_str().to_os_string())];
+    spec.replace_env = true;
+    spec.has_runner = true;
+
     let mut out = Vec::new();
-    let mut opts = RunOptions::new(1, Some(&runner));
+    let mut opts = RunOptions::new(1);
     opts.scratch_base = Some(f.root());
-    let summary = test_runner::run_binaries_with_options(
-        vec![spec_for("testbin", bin.clone())],
-        &Pool::none(),
-        &opts,
-        &mut out,
-    );
+    let summary =
+        test_runner::run_binaries_with_options(vec![spec], &Pool::none(), &opts, &mut out);
     let text = String::from_utf8(out).unwrap();
     assert!(summary.ok, "{text}");
     assert!(text.contains("inside testbin"), "{text}");
     let logged = std::fs::read_to_string(&log).unwrap();
     assert_eq!(logged.trim(), format!("WRAP:--tag {}", bin.display()));
-}
-
-/// MF3 real-workspace sanity check: `cargo metadata` yields non-empty exact
-/// `test: true` target sets for both `test` (default members) and `kiln`.
-#[test]
-fn wp206_real_workspace_metadata_expected_targets_both_steps() {
-    let root = xtask::repo_root();
-    let cargo = xtask::ci::cargo();
-    let out = Command::new(&cargo)
-        .args(["metadata", "--no-deps", "--format-version", "1"])
-        .current_dir(&root)
-        .env_remove("MAKEFLAGS")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "cargo metadata failed ({}): {}",
-        out.status,
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let meta = test_runner::parse_metadata(&String::from_utf8(out.stdout).unwrap()).unwrap();
-    let test_expected = test_runner::expected_test_targets(&meta, &[]).unwrap();
-    let kiln_expected = test_runner::expected_test_targets(&meta, xtask::ci::KILN_CRATES).unwrap();
-    assert!(
-        test_expected.expected.len() >= 70,
-        "expected >=70 test targets, got {}",
-        test_expected.expected.len()
-    );
-    assert!(
-        kiln_expected.expected.len() >= 70,
-        "expected >=70 kiln targets, got {}",
-        kiln_expected.expected.len()
-    );
-    assert!(
-        test_expected.expected.is_disjoint(&kiln_expected.expected),
-        "test and kiln target sets must be disjoint"
-    );
 }
 
 /// SF-A: stale `xtask-ci-out-<dead pid>-*` directories are swept at step start
@@ -2933,7 +2706,7 @@ fn wp206_sfa_stale_scratch_sweep_removes_dead_keeps_live() {
     std::fs::create_dir_all(&stale).unwrap();
     let ok = script(&f, "bin/ok", "echo ok\n");
     let mut out = Vec::new();
-    let mut opts = RunOptions::new(1, None);
+    let mut opts = RunOptions::new(1);
     opts.scratch_base = Some(&scratch);
     let summary = test_runner::run_binaries_with_options(
         vec![spec_for("ok", ok)],
@@ -2947,145 +2720,6 @@ fn wp206_sfa_stale_scratch_sweep_removes_dead_keeps_live() {
 
     let _ = live_child.kill();
     let _ = live_child.wait();
-}
-
-/// SF-B: `required-features` skips targets whose features are not enabled for
-/// the step's feature set, includes targets enabled via default (including
-/// transitive) features, and formats a clear note naming skipped targets.
-#[test]
-fn wp206_sfb_required_features_skips_disabled_and_names_them() {
-    let json = r#"{
-        "target_directory": "/build/target",
-        "workspace_default_members": ["path+file:///ws/pkg#0.0.0"],
-        "packages": [{
-            "id": "path+file:///ws/pkg#0.0.0",
-            "name": "pkg",
-            "version": "0.1.0",
-            "manifest_path": "/ws/pkg/Cargo.toml",
-            "authors": [],
-            "features": {
-                "default": ["feat_a"],
-                "feat_a": ["feat_b"],
-                "feat_b": [],
-                "extra": []
-            },
-            "targets": [
-                {"name": "always", "kind": ["test"], "src_path": "/ws/pkg/tests/always.rs", "test": true},
-                {"name": "needs_a", "kind": ["test"], "src_path": "/ws/pkg/tests/needs_a.rs", "test": true, "required-features": ["feat_a"]},
-                {"name": "needs_b", "kind": ["test"], "src_path": "/ws/pkg/tests/needs_b.rs", "test": true, "required-features": ["feat_b"]},
-                {"name": "needs_extra", "kind": ["test"], "src_path": "/ws/pkg/tests/needs_extra.rs", "test": true, "required-features": ["extra"]},
-                {"name": "needs_both", "kind": ["test"], "src_path": "/ws/pkg/tests/needs_both.rs", "test": true, "required-features": ["feat_a", "extra"]}
-            ]
-        }]
-    }"#;
-    let meta = test_runner::parse_metadata(json).unwrap();
-    let res = test_runner::expected_test_targets(&meta, &[]).unwrap();
-    let names: Vec<&str> = res.expected.iter().map(|k| k.name.as_str()).collect();
-    assert_eq!(names, ["always", "needs_a", "needs_b"]);
-    assert_eq!(
-        res.skipped_by_features,
-        vec![
-            SkippedTarget {
-                package: "pkg".to_owned(),
-                target: "needs_extra".to_owned(),
-                missing_features: vec!["extra".to_owned()],
-            },
-            SkippedTarget {
-                package: "pkg".to_owned(),
-                target: "needs_both".to_owned(),
-                missing_features: vec!["extra".to_owned()],
-            },
-        ]
-    );
-    let note = test_runner::format_skipped_features_note("test", &res.skipped_by_features).unwrap();
-    assert!(note.contains("skipped 2 test targets"), "{note}");
-    assert!(note.contains("pkg::needs_extra (requires extra)"), "{note}");
-    assert!(note.contains("pkg::needs_both (requires extra)"), "{note}");
-
-    // Enabling `extra` explicitly includes all 5 targets and yields no note.
-    let all =
-        test_runner::expected_test_targets_with_features(&meta, &[], &["extra"], false).unwrap();
-    assert_eq!(all.expected.len(), 5);
-    assert!(all.skipped_by_features.is_empty());
-    assert_eq!(test_runner::format_skipped_features_note("test", &all.skipped_by_features), None);
-
-    // Malformed `required-features` fails closed.
-    let bad = r#"{"packages":[{"id":"p","name":"p","version":"0.0.0","manifest_path":"/p/Cargo.toml","targets":[{"name":"t","kind":["test"],"src_path":"/p/t.rs","test":true,"required-features":"extra"}]}]}"#;
-    assert!(test_runner::parse_metadata(bad).is_err());
-}
-
-/// SF-E: direct unit tests of `verify_results_match_expected` for all 4 error
-/// classes (missing, duplicate, extra, 0) plus happy path and missing metadata.
-#[test]
-fn wp206_sfe_verify_results_match_expected_all_four_cases() {
-    let key = |name: &str| TargetKey {
-        package_id: "path+file:///pkg#0.0.0".to_owned(),
-        name: name.to_owned(),
-        kind: vec!["test".to_owned()],
-        src_path: PathBuf::from(format!("/pkg/tests/{name}.rs")),
-    };
-    let res_for = |name: &str, tk: Option<TargetKey>| BinaryResult {
-        name: name.to_owned(),
-        timing_key: format!("pkg::test::{name}"),
-        display_path: format!("tests/{name}.rs"),
-        target_key: tk,
-        duration: Duration::from_millis(10),
-        failure: None,
-    };
-    let make_summary = |results: Vec<BinaryResult>| RunSummary {
-        ok: true,
-        binaries_run: results.len(),
-        longest: None,
-        results,
-        failures: Vec::new(),
-        skips: Vec::new(),
-    };
-
-    let k_a = key("alpha");
-    let k_b = key("beta");
-    let k_c = key("gamma");
-    let exp_ab: std::collections::BTreeSet<TargetKey> = [k_a.clone(), k_b.clone()].into();
-    let exp_a: std::collections::BTreeSet<TargetKey> = [k_a.clone()].into();
-
-    // Happy path.
-    let ok_sum =
-        make_summary(vec![res_for("alpha", Some(k_a.clone())), res_for("beta", Some(k_b.clone()))]);
-    assert!(test_runner::verify_results_match_expected(&ok_sum, &exp_ab).is_ok());
-
-    // 1. Missing: expected {alpha, beta}, ran only [alpha].
-    let missing_sum = make_summary(vec![res_for("alpha", Some(k_a.clone()))]);
-    let err = test_runner::verify_results_match_expected(&missing_sum, &exp_ab).unwrap_err();
-    assert!(err.contains("ran 1 test binaries") && err.contains("expected 2"), "{err}");
-
-    // 2. Duplicate: expected {alpha, beta}, ran [alpha, alpha] (same length 2!).
-    let dup_sum = make_summary(vec![
-        res_for("alpha", Some(k_a.clone())),
-        res_for("alpha", Some(k_a.clone())),
-    ]);
-    let err = test_runner::verify_results_match_expected(&dup_sum, &exp_ab).unwrap_err();
-    assert!(err.contains("ran more than once"), "{err}");
-
-    // 3. Extra (both extra count and same-count mismatch).
-    let extra_sum = make_summary(vec![
-        res_for("alpha", Some(k_a.clone())),
-        res_for("gamma", Some(k_c.clone())),
-    ]);
-    let err = test_runner::verify_results_match_expected(&extra_sum, &exp_a).unwrap_err();
-    assert!(err.contains("ran 2 test binaries") && err.contains("expected 1"), "{err}");
-
-    let wrong_sum = make_summary(vec![res_for("gamma", Some(k_c))]);
-    let err = test_runner::verify_results_match_expected(&wrong_sum, &exp_a).unwrap_err();
-    assert!(err.contains("did not match expected set") && err.contains("alpha"), "{err}");
-
-    // 4. Zero: expected {alpha}, ran [].
-    let zero_sum = make_summary(Vec::new());
-    let err = test_runner::verify_results_match_expected(&zero_sum, &exp_a).unwrap_err();
-    assert!(err.contains("ran 0 test binaries"), "{err}");
-
-    // Missing target_key metadata.
-    let no_key_sum = make_summary(vec![res_for("alpha", None)]);
-    let err = test_runner::verify_results_match_expected(&no_key_sum, &exp_a).unwrap_err();
-    assert!(err.contains("missing target metadata"), "{err}");
 }
 
 /// SF-E (kills O1): scratch base directory is completely empty after both a
@@ -3104,7 +2738,7 @@ fn wp206_sfe_scratch_empty_after_pass_and_fail() {
         let scratch = f.path(&format!("scratch-{label}"));
         std::fs::create_dir_all(&scratch).unwrap();
         let mut out = Vec::new();
-        let mut opts = RunOptions::new(1, None);
+        let mut opts = RunOptions::new(1);
         opts.scratch_base = Some(&scratch);
         let summary = test_runner::run_binaries_with_options(specs, &Pool::none(), &opts, &mut out);
         assert_eq!(summary.ok, label == "pass", "{label}");
@@ -3113,17 +2747,16 @@ fn wp206_sfe_scratch_empty_after_pass_and_fail() {
     }
 }
 
-/// MF-A: `target_triple` consults only its explicit env callback and never
-/// leaks ambient process `PATH` or `CARGO_BUILD_TARGET`.
+/// MF-A: `target_triple_with_env` consults only its explicit env slice and
+/// never leaks ambient process `PATH` or `CARGO_BUILD_TARGET`.
 #[test]
 fn wp206_mfa_target_triple_does_not_leak_ambient_env() {
-    // Empty env cannot find bare `rustc` via ambient PATH.
-    assert_eq!(test_runner::target_triple(&|_| None), None);
-    // Explicit `CARGO_BUILD_TARGET` is honoured without invoking rustc.
+    assert_eq!(test_runner::target_triple_with_env(&[]), None);
     assert_eq!(
-        test_runner::target_triple(&|k| {
-            (k == "CARGO_BUILD_TARGET").then(|| OsString::from("wasm32-unknown-unknown"))
-        }),
+        test_runner::target_triple_with_env(&[(
+            OsString::from("CARGO_BUILD_TARGET"),
+            OsString::from("wasm32-unknown-unknown"),
+        )]),
         Some("wasm32-unknown-unknown".to_owned())
     );
 }
@@ -3236,10 +2869,13 @@ fn wp229_f1_probe_entry() {
         args: Vec::new(),
         cwd: None,
         env: Vec::new(),
+        replace_env: false,
+        has_runner: false,
         expected_tests: None,
+        member: 0,
     };
     let mut out = Vec::new();
-    let mut opts = RunOptions::new(1, None);
+    let mut opts = RunOptions::new(1);
     opts.scratch_base = Some(&dir);
     let _ = test_runner::run_binaries_with_options(vec![spec], &Pool::none(), &opts, &mut out);
 }
@@ -3384,93 +3020,170 @@ fn wp256_parser_refuses_a_second_bin_artifact_of_one_package() {
     );
 }
 
-/// WP-256 fix round 2, review 256r1 finding 1 (`spec/harness.md` §2
-/// residue (7)). Bug class: uniqueness counted over a de-duplicated map.
-/// Cargo runs one package's build script twice when that package is also a
-/// build dependency with other features (resolver 2), or for host and target
-/// under an explicit build target, and its messages do not say which run a
-/// test belongs to; their order varies run to run. The parser keeps every
-/// run, in message order, and the step (`build_specs`) refuses a tested
-/// package with two distinct runs, with the same error in either order. Was
-/// the residue pin `wp256_residue_two_build_script_runs_of_one_package_collapse`.
+/// WP-258 FR3 variant probe (unit level): replaying a bare program name with
+/// `replace_env: true` resolves the program on the record's `PATH` (in
+/// `spec.cwd`), NOT the gate's `base_env` `PATH`, and preserves `argv[0]`.
 #[test]
-fn wp256_two_build_script_runs_of_a_tested_package_are_refused() {
-    let id = "path+file:///w/p#0.1.0";
-    let run = |hash: &str, feat: &str| {
-        format!(
-            r#"{{"reason":"build-script-executed","package_id":"{id}","linked_libs":[],"linked_paths":[],"cfgs":[],"env":[["PFEAT","{feat}"]],"out_dir":"/t/debug/build/p-{hash}/out"}}"#
-        )
-    };
-    let test_art = format!(
-        r#"{{"reason":"compiler-artifact","package_id":"{id}","manifest_path":"/w/p/Cargo.toml","target":{{"kind":["lib"],"name":"p","src_path":"/w/p/src/lib.rs"}},"profile":{{"test":true}},"executable":"/t/debug/deps/p-dae6","fresh":false}}"#
-    );
-    let meta = WorkspaceMeta::default();
-    let (a, b) = (run("aaaa", "false"), run("bbbb", "true"));
-    let want = format!(
-        "package `{id}` ran its build script 2 times; cargo's messages do not say which run its tests belong to"
-    );
-    for stream in [format!("{a}\n{b}\n{test_art}\n"), format!("{b}\n{test_art}\n{a}\n")] {
-        let parsed = test_runner::parse_cargo_messages(&stream).unwrap();
-        assert_eq!(parsed.build_runs.get(id).map(Vec::len), Some(2), "every run is kept");
-        let got = test_runner::build_specs(&parsed, &meta, OsStr::new("cargo"), Path::new("/w"));
-        assert_eq!(got.map(|s| s.len()), Err(want.clone()), "{stream}");
-    }
-    // The same run reported twice is one run: its OUT_DIR and variables.
-    let parsed = test_runner::parse_cargo_messages(&format!("{a}\n{a}\n{test_art}\n")).unwrap();
-    let specs =
-        test_runner::build_specs(&parsed, &meta, OsStr::new("cargo"), Path::new("/w")).unwrap();
-    let env: BTreeMap<OsString, OsString> = specs[0].env.iter().cloned().collect();
-    assert_eq!(env.get(OsStr::new("OUT_DIR")), Some(&OsString::from("/t/debug/build/p-aaaa/out")));
-    assert_eq!(env.get(OsStr::new("PFEAT")), Some(&OsString::from("false")));
-    // A dependency (no test of its own) whose build script ran twice: not
-    // refused, and the tested package sees none of its runs.
-    let dep = |hash: &str| {
-        format!(
-            r#"{{"reason":"build-script-executed","package_id":"path+file:///w/d#0.1.0","linked_libs":[],"linked_paths":[],"cfgs":[],"env":[["DFEAT","{hash}"]],"out_dir":"/t/debug/build/d-{hash}/out"}}"#
-        )
-    };
-    let parsed = test_runner::parse_cargo_messages(&format!(
-        "{}\n{}\n{test_art}\n",
-        dep("cccc"),
-        dep("dddd")
-    ))
-    .unwrap();
-    let specs =
-        test_runner::build_specs(&parsed, &meta, OsStr::new("cargo"), Path::new("/w")).unwrap();
-    let env: BTreeMap<OsString, OsString> = specs[0].env.iter().cloned().collect();
-    assert!(!env.contains_key(OsStr::new("OUT_DIR")), "{env:?}");
-    assert!(!env.contains_key(OsStr::new("DFEAT")), "{env:?}");
+fn wp258_replay_uses_record_path_not_gate_path() {
+    let f = Fixture::new("replay-rec-path");
+    let gate_dir = f.path("gate-bin");
+    let rec_dir = f.path("rec-bin");
+    let pkg_dir = f.path("pkg");
+    std::fs::create_dir_all(&gate_dir).unwrap();
+    std::fs::create_dir_all(&rec_dir).unwrap();
+    std::fs::create_dir_all(&pkg_dir).unwrap();
+
+    // Gate PATH has a passing runner; record PATH has a failing runner.
+    let _gate_runner = script(&f, "gate-bin/wp258-unit-runner", "exit 0\n");
+    let _rec_runner = script(&f, "rec-bin/wp258-unit-runner", "echo FROM_REC\nexit 7\n");
+
+    let mut spec = spec_for("rec-path-test", PathBuf::from("wp258-unit-runner"));
+    spec.cwd = Some(pkg_dir);
+    spec.env = vec![(OsString::from("PATH"), rec_dir.as_os_str().to_os_string())];
+    spec.replace_env = true;
+    spec.has_runner = true;
+
+    let gate_env = vec![(OsString::from("PATH"), gate_dir.as_os_str().to_os_string())];
+    let mut out = Vec::new();
+    let mut opts = RunOptions::new(1);
+    opts.scratch_base = Some(f.root());
+    opts.base_env = &gate_env;
+    let summary =
+        test_runner::run_binaries_with_options(vec![spec], &Pool::none(), &opts, &mut out);
+    let text = String::from_utf8(out).unwrap();
+    assert!(!summary.ok, "record PATH runner (exit 7) must win over gate PATH (exit 0):\n{text}");
+    assert!(text.contains("FROM_REC"), "{text}");
 }
 
-/// WP-256 fix round 2, review 256r1's order-dependence probe
-/// (`zz_review_256r1_two_build_script_runs_are_order_dependent`), landed:
-/// the parser's result for one package's two build-script runs is the same
-/// set of runs in either message order, and the run a test would see is the
-/// same answer (a refusal) in either order.
+/// WP-258 (Design 258r §9): `is_safe_runner_path` accepts only ASCII
+/// alphanumeric + `/ . _ - +` (and rejects empty, spaces, quotes, non-ASCII),
+/// and `generate_step_nonce` + `sentinel_cfg_override` produce distinct
+/// non-colliding per-step `cfg(not(slip_ci_<nonce>))` keys.
 #[test]
-fn wp256_two_build_script_runs_do_not_depend_on_message_order() {
-    let run = |hash: &str, feat: &str| {
-        format!(
-            r#"{{"reason":"build-script-executed","package_id":"path+file:///w/p#0.1.0","linked_libs":[],"linked_paths":[],"cfgs":[],"env":[["PFEAT","{feat}"]],"out_dir":"/t/debug/build/p-{hash}/out"}}"#
-        )
+fn wp258_sentinel_key_cannot_collide() {
+    assert!(test_runner::is_safe_runner_path(Path::new("/build/wp-258_target/debug/xtask+1.0")));
+    for unsafe_p in [
+        "",
+        "/tmp/with space/xtask",
+        "/tmp/with\u{a0}nbsp/xtask",
+        "/tmp/with'quote/xtask",
+        "/tmp/with\"dquote/xtask",
+        "/tmp/with=eq/xtask",
+        "/tmp/with\\bs/xtask",
+    ] {
+        assert!(
+            !test_runner::is_safe_runner_path(Path::new(unsafe_p)),
+            "unsafe path must be rejected: {unsafe_p:?}"
+        );
+    }
+
+    let mut nonces = std::collections::BTreeSet::new();
+    for _ in 0..32 {
+        let n = xtask::ci::generate_step_nonce();
+        assert_eq!(n.len(), 16, "nonce must be 16 hex digits: {n}");
+        assert!(n.bytes().all(|b| b.is_ascii_hexdigit()), "non-hex nonce: {n}");
+        assert!(nonces.insert(n.clone()), "nonce collided: {n}");
+        let cfg = xtask::ci::sentinel_cfg_override("/opt/xtask", &n);
+        assert_eq!(
+            cfg,
+            format!("target.'cfg(not(slip_ci_{n}))'.runner=['/opt/xtask','ci-run-test']")
+        );
+    }
+}
+
+/// WP-258 (Design 258r §9, 258r2 §4.3): a second request for a member of
+/// `E` is refused by the session (`decide` row 4: `F`, a violation, the
+/// first record kept), and so is a corrupt request; the specs are built
+/// from the records the session holds, one per member, and a record that
+/// does not name its member exactly once, or names a member cargo did not
+/// report, is refused; mixed runners report `runner_desc == "mixed"`.
+#[test]
+fn wp258_duplicate_record_is_refused() {
+    use xtask::ci_session::{Plan, Reply, Request, State, decide, encode_request, parse_request};
+    let inv_a = test_runner::CapturedInvocation {
+        executable: PathBuf::from("/t/debug/deps/a-1111"),
+        args: vec![OsString::from("--exact"), OsString::from("foo")],
+        cwd: PathBuf::from("/w/a"),
+        env: vec![
+            (OsString::from("CARGO_PKG_NAME"), OsString::from("a")),
+            (OsString::from("OUT_DIR"), OsString::from("/t/build/a-1/out")),
+        ],
     };
-    let test_art = r#"{"reason":"compiler-artifact","package_id":"path+file:///w/p#0.1.0","manifest_path":"/w/p/Cargo.toml","target":{"kind":["lib"],"name":"p","src_path":"/w/p/src/lib.rs"},"profile":{"test":true},"executable":"/t/debug/deps/p-dae6","fresh":false}"#;
-    let (a, b) = (run("aaaa", "false"), run("bbbb", "true"));
-    let one = test_runner::parse_cargo_messages(&format!("{a}\n{b}\n{test_art}\n")).unwrap();
-    let two = test_runner::parse_cargo_messages(&format!("{b}\n{a}\n{test_art}\n")).unwrap();
-    let as_set = |p: &test_runner::ParsedBuild| {
-        let mut runs = p.build_runs.get("path+file:///w/p#0.1.0").cloned().unwrap_or_default();
-        runs.sort_by(|x, y| x.out_dir.cmp(&y.out_dir));
-        runs
+    let plan = Plan {
+        e: vec![b"/t/debug/deps/a-1111".to_vec(), b"/t/debug/deps/b-2222".to_vec()],
+        token: b"t0".to_vec(),
+        restore: Vec::new(),
     };
-    assert_eq!(as_set(&one), as_set(&two));
-    assert_eq!(as_set(&one).len(), 2);
-    let seen = |p: &test_runner::ParsedBuild| {
-        test_runner::tested_build_run(p, "path+file:///w/p#0.1.0")
-            .map(Option::<&test_runner::BuildScriptRun>::cloned)
+    let request =
+        |inv: &test_runner::CapturedInvocation| parse_request(&encode_request(b"t0", inv).unwrap());
+    let mut state = State::default();
+    assert_eq!(decide(&plan, &mut state, request(&inv_a)), Some(Reply::Pass));
+    // The same member again, bare or behind a runner: refused.
+    let wrapped = test_runner::CapturedInvocation {
+        executable: PathBuf::from("/usr/bin/env"),
+        args: vec![OsString::from("/t/debug/deps/a-1111")],
+        cwd: PathBuf::from("/w"),
+        env: Vec::new(),
     };
-    assert_eq!(seen(&one), seen(&two));
-    assert!(seen(&one).is_err());
+    for again in [&inv_a, &wrapped] {
+        assert_eq!(decide(&plan, &mut state, request(again)), Some(Reply::Fail));
+    }
+    assert_eq!(state.violations.len(), 2, "{:?}", state.violations);
+    assert_eq!(state.records.len(), 1);
+    assert_eq!(state.records[&0], inv_a);
+
+    // Corrupt / truncated / trailing-byte records fail closed, in the
+    // record and in the request around it.
+    let valid_bytes = test_runner::encode_capture_record(&inv_a).unwrap();
+    assert!(test_runner::parse_capture_record(b"BADMAGIC").is_err());
+    assert!(test_runner::parse_capture_record(&valid_bytes[..valid_bytes.len() - 1]).is_err());
+    let mut with_trailing = valid_bytes;
+    with_trailing.push(0x42);
+    assert!(test_runner::parse_capture_record(&with_trailing).is_err());
+    let req = encode_request(b"t0", &inv_a).unwrap();
+    assert!(parse_request(&req[..req.len() - 1]).is_err());
+    assert_eq!(
+        parse_request(&req).unwrap(),
+        Request { token: b"t0".to_vec(), invocation: inv_a.clone() }
+    );
+
+    let fixture = include_str!("fixtures/cargo_test_no_run.jsonl");
+    let parsed = test_runner::parse_cargo_messages(fixture).unwrap();
+    let (meta, _) = fixture_workspace_meta();
+    let root = Path::new("/workspace/slip");
+
+    // One spec per record, keyed by its member.
+    let mut subset = synthetic_captures_for(&parsed);
+    subset.remove(&1);
+    let sub_batch = test_runner::build_deferred_specs(&parsed, &subset, &meta, root).unwrap();
+    assert_eq!(sub_batch.specs.iter().map(|s| s.member).collect::<Vec<_>>(), [0, 2, 3]);
+
+    // A record whose argv names its member twice, or not at all, or a
+    // member cargo did not report: refused.
+    let mut twice = synthetic_captures_for(&parsed);
+    let exe = parsed.tests[0].executable.as_os_str().to_os_string();
+    twice.get_mut(&0).unwrap().args.push(exe);
+    let err = test_runner::build_deferred_specs(&parsed, &twice, &meta, root).unwrap_err();
+    assert!(err.contains("names it 2 times"), "{err}");
+    let mut moved = synthetic_captures_for(&parsed);
+    let first = moved.remove(&0).unwrap();
+    moved.insert(1, first);
+    let err = test_runner::build_deferred_specs(&parsed, &moved, &meta, root).unwrap_err();
+    assert!(err.contains("names it 0 times"), "{err}");
+    let mut beyond = synthetic_captures_for(&parsed);
+    let last = beyond[&3].clone();
+    beyond.insert(4, last);
+    let err = test_runner::build_deferred_specs(&parsed, &beyond, &meta, root).unwrap_err();
+    assert!(err.contains("which cargo did not name"), "{err}");
+
+    // Mixed runners across records report `runner_desc == "mixed"`.
+    let mut mixed = synthetic_captures_for(&parsed);
+    let rec = mixed.get_mut(&0).unwrap();
+    let orig_exe = rec.executable.clone();
+    rec.executable = PathBuf::from("/bin/runner-a");
+    rec.args.insert(0, orig_exe.into_os_string());
+    let mixed_batch = test_runner::build_deferred_specs(&parsed, &mixed, &meta, root).unwrap();
+    assert_eq!(mixed_batch.runner_desc, "mixed");
 }
 
 /// Puts the real jobserver helper into the scheduler's end state (review
