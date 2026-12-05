@@ -25,7 +25,7 @@ use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use slip_exec::jobserver::Pool;
@@ -86,6 +86,25 @@ pub struct Env {
     pub corpus_dir: Option<OsString>,
     pub target_dir: Option<OsString>,
     pub path: Option<OsString>,
+    /// The test fixture may supply a cache for raw real-driver identity probes.
+    pub probe_cache: Option<Arc<crate::ci::ProbeCache>>,
+}
+
+impl Env {
+    fn from_process() -> Self {
+        Self {
+            corpus_dir: std::env::var_os("SLIP_CORPUS_DIR"),
+            target_dir: std::env::var_os("CARGO_TARGET_DIR"),
+            path: std::env::var_os("PATH"),
+            probe_cache: None,
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn wp283_probe_cache_main_env_is_uncached() {
+    assert!(Env::from_process().probe_cache.is_none());
 }
 
 /// Failure modes of [`run`].
@@ -423,11 +442,7 @@ pub fn main(repo: &Path, args: &[String]) -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    let env = Env {
-        corpus_dir: std::env::var_os("SLIP_CORPUS_DIR"),
-        target_dir: std::env::var_os("CARGO_TARGET_DIR"),
-        path: std::env::var_os("PATH"),
-    };
+    let env = Env::from_process();
     let mut stdout = std::io::stdout();
     match run(repo, args, &env, &mut stdout) {
         Ok(true) => ExitCode::SUCCESS,
@@ -796,8 +811,14 @@ fn execute_run(
             .collect();
         let judges: Vec<&Path> = drivers.values().map(PathBuf::as_path).collect();
         let clang_tmp = work_dir.join("clang-tmp");
-        let identified =
-            judge::identify(slip, &judges, env.path.as_deref(), &clang_tmp, "corpus migrate");
+        let identified = judge::identify_with_probe_cache(
+            slip,
+            &judges,
+            env.path.as_deref(),
+            &clang_tmp,
+            "corpus migrate",
+            env.probe_cache.as_deref(),
+        );
         let identified = match identified {
             Ok(id) => id,
             Err(e) => {

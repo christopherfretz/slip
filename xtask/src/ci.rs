@@ -51,6 +51,9 @@
 //! against the `host:` line's `clang++-19.path` and `clang++-19` fields.
 //! With `SLIP_BLESS` set (even empty), no step runs and the gate fails.
 
+mod probe_cache;
+pub use probe_cache::ProbeCache;
+
 use crate::ci_shard;
 use crate::lint;
 use crate::test_runner::{self, WorkspaceMeta};
@@ -642,14 +645,14 @@ fn probe_host_inner(root: &Path, cargo: Option<&OsStr>, env: &StepEnv) -> HostIn
             _ => default_probe_flag_vecs(),
         };
         let oracle = clang_pp_19_resolved.as_deref().map_or_else(OracleToolchain::default, |p| {
-            probe_clang_oracle_toolchain(p, &probe_flags, &work_base)
+            probe_clang_oracle_toolchain(p, &probe_flags, &work_base, None)
         });
         (oracle, slip_exe, pin, ktc)
     } else {
         // When the caller supplies no cargo, observe `clang++-19`
         // only through `oracles::clang_command` (Design 257r §2 D2).
         let oracle = clang_pp_19_resolved.as_deref().map_or_else(OracleToolchain::default, |p| {
-            probe_clang_oracle_toolchain(p, &[Vec::new()], &work_base)
+            probe_clang_oracle_toolchain(p, &[Vec::new()], &work_base, None)
         });
         (
             OracleToolchain {
@@ -1874,6 +1877,7 @@ fn probe_clang_oracle_toolchain(
     clang_pp_19: &Path,
     probe_flags: &[Vec<String>],
     work_base: &Path,
+    probe_cache: Option<&ProbeCache>,
 ) -> OracleToolchain {
     let Some(first_flags) = probe_flags.first() else { return OracleToolchain::default() };
     let probe_name = |flags: &[String]| {
@@ -1894,6 +1898,8 @@ fn probe_clang_oracle_toolchain(
         };
     }
 
+    let cached =
+        probe_cache.and_then(|cache| cache.key(clang_pp_19, probe_flags).map(|key| (cache, key)));
     let mut oracle = OracleToolchain::default();
     let mut reports = Vec::with_capacity(probe_flags.len());
     for (idx, flags) in probe_flags.iter().enumerate() {
@@ -1902,7 +1908,11 @@ fn probe_clang_oracle_toolchain(
         let mut cmd =
             crate::transform::oracles::clang_command(clang_pp_19, &args, &dir, &tmp, None);
         cmd.stdin(Stdio::null());
-        let out = match cmd.output() {
+        let raw = match &cached {
+            Some((cache, key)) => cache.output(key, idx, || cmd.output()),
+            None => cmd.output(),
+        };
+        let out = match raw {
             Ok(out) => out,
             Err(e) => {
                 oracle.probe_error = Some(format!("{} failed to run: {e}", probe_name(flags)));
@@ -3397,12 +3407,21 @@ pub fn oracle_identity_failures(context: &str, info: &HostInfo) -> Vec<String> {
 /// scratch directory under `work_base`, and `tc` as Kiln's selection; the
 /// input of [`oracle_identity_failures`] (WP-283 fix round 1, WA-1).
 pub fn probe_oracle(driver: &Path, tc: &KilnToolchain, work_base: &Path) -> HostInfo {
+    probe_oracle_with_cache(driver, tc, work_base, None)
+}
+
+pub(crate) fn probe_oracle_with_cache(
+    driver: &Path,
+    tc: &KilnToolchain,
+    work_base: &Path,
+    probe_cache: Option<&ProbeCache>,
+) -> HostInfo {
     let probe_flags = if search_table_matches_expected(&tc.search) {
         tc.search.iter().map(|s| s.flags.clone()).collect()
     } else {
         default_probe_flag_vecs()
     };
-    let oracle = probe_clang_oracle_toolchain(driver, &probe_flags, work_base);
+    let oracle = probe_clang_oracle_toolchain(driver, &probe_flags, work_base, probe_cache);
     HostInfo {
         clang_pp_19: oracle.version,
         clang_pp_19_path: Some(driver.to_path_buf()),

@@ -15,6 +15,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 use common::Fixture;
 use slip_exec::store::{Access, Object, Store};
@@ -25,6 +26,7 @@ use slip_model::{
     Command as Cmd, Configuration, Digest, End, Excluded, FileRef, Job, Language, Observer, Origin,
     Phase, Plan, Reason, Run, RunRecord,
 };
+use xtask::ci::ProbeCache;
 use xtask::corpus::Layout;
 use xtask::corpus::migrate::{
     self, ClangVerdict, DEFAULT_MAX_ROUNDS, Env, Failure, LLVM_DEFAULT_OWNED, OutcomeTotals,
@@ -742,10 +744,14 @@ esac
     }
 
     fn env(&self) -> Env {
+        static REAL_PROBES: OnceLock<Arc<ProbeCache>> = OnceLock::new();
         Env {
             corpus_dir: Some(OsString::from(&self.corpus_root)),
             target_dir: Some(OsString::from(self.repo.join("target"))),
             path: std::env::var_os("PATH"),
+            probe_cache: Some(Arc::clone(
+                REAL_PROBES.get_or_init(|| Arc::new(ProbeCache::new(&self.clangxx).unwrap())),
+            )),
         }
     }
 }
@@ -2945,6 +2951,43 @@ fn wp283_migrate_query_sees_the_judge_path() {
     );
 }
 
+/// D6. The fixture's real-clang identity control exercises the uncached path.
+#[test]
+fn wp283_probe_cache_uncached_identity_control() {
+    let fx = MigrateFixture::one_edit();
+    let mut env = fx.env();
+    env.probe_cache = None;
+    let (r, out) = run_with_slip(&fx, &env, &fx.slip);
+    assert!(matches!(r, Ok(true)) && out.contains("step clang: done"), "{r:?}\n{out}");
+}
+
+/// D6. Even with a warm real-driver cache, a stand-in that remains unchanged
+/// between migrations is probed four times on each run.
+#[test]
+fn wp283_probe_cache_never_caches_stand_ins() {
+    let fx = MigrateFixture::one_edit();
+    let (warm, out) = run_with_slip(&fx, &fx.env(), &fx.slip);
+    assert!(matches!(warm, Ok(true)), "{warm:?}\n{out}");
+
+    let bin = fx.repo.join("probe-bin");
+    fs::create_dir(&bin).unwrap();
+    let judge = bin.join(&fx.clangxx_name);
+    let calls = fx.repo.join("probe-calls");
+    let script = probe_passing_judge("printf 'InstalledDir: %s\n' \"$here\" >&2\nexit 0\n")
+        .replacen(
+            "if [ -n \"$probe\" ]; then",
+            &format!("if [ -n \"$probe\" ]; then\nprintf '%s\\n' probe >> '{}'", calls.display()),
+            1,
+        );
+    common::write_executable(&judge, script).unwrap();
+    let env = compiler_env(&fx, &bin, &judge);
+    for count in [4, 8] {
+        let (r, out) = run_with_slip(&fx, &env, &fx.slip);
+        assert!(matches!(r, Ok(true)), "{r:?}\n{out}");
+        assert_eq!(fs::read_to_string(&calls).unwrap().lines().count(), count);
+    }
+}
+
 /// The neighbour of the wrapper cases: a judge reached through a two-link
 /// symlink chain ending at Kiln's real `clang++` is the same file and is
 /// accepted; a chain ending at a wrapper is refused.
@@ -3090,14 +3133,17 @@ fn wp283_migrate_refuses_a_run_reporting_a_configuration_file() {
 /// passes.
 #[test]
 fn wp283_migrate_judge_identity_is_the_gates() {
-    for (tag, needle) in [
-        ("kiln-major-22", Some("Kiln selected LLVM 22")),
-        ("search-lists", Some("search list")),
-        ("control", None),
-    ] {
-        let fx = MigrateFixture::one_edit();
-        let path = fx.stage.join("toolchain.json");
-        let mut doc = json::parse(&fs::read(&path).unwrap()).unwrap();
+    let fx = MigrateFixture::one_edit();
+    let mut env = fx.env();
+    env.probe_cache = Some(Arc::new(ProbeCache::new(&fx.clangxx).unwrap()));
+    let (warm, out) = run_with_slip(&fx, &env, &fx.slip);
+    assert!(matches!(warm, Ok(true)), "{warm:?}\n{out}");
+    let path = fx.stage.join("toolchain.json");
+    let correct = fs::read(&path).unwrap();
+    for (tag, needle) in
+        [("kiln-major-22", "Kiln selected LLVM 22"), ("search-lists", "search list")]
+    {
+        let mut doc = json::parse(&correct).unwrap();
         let Value::Object(fields) = &mut doc else { panic!("toolchain JSON object") };
         for (k, v) in fields.iter_mut() {
             match (tag, k.as_str()) {
@@ -3110,14 +3156,12 @@ fn wp283_migrate_judge_identity_is_the_gates() {
             }
         }
         fs::write(&path, json::write_pretty(&doc).unwrap()).unwrap();
-        let (r, out) = run_with_slip(&fx, &fx.env(), &fx.slip);
-        match needle {
-            Some(needle) => assert!(
-                matches!(&r, Err(Failure::Error(m))
-                    if m.starts_with("corpus migrate: ") && m.contains(needle)),
-                "{tag}: {r:?}\n{out}"
-            ),
-            None => assert!(matches!(r, Ok(true)), "{tag}: {r:?}\n{out}"),
-        }
+        let (r, out) = run_with_slip(&fx, &env, &fx.slip);
+        assert!(
+            matches!(&r, Err(Failure::Error(m))
+                if m.starts_with("corpus migrate: ") && m.contains(needle)),
+            "{tag}: {r:?}\n{out}"
+        );
+        assert!(!out.contains("step clang: started"), "{tag}: {out}");
     }
 }

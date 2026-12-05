@@ -67,6 +67,17 @@ pub fn identify(
     work: &Path,
     context: &str,
 ) -> Result<Identified, String> {
+    identify_with_probe_cache(slip, drivers, path, work, context, None)
+}
+
+pub(crate) fn identify_with_probe_cache(
+    slip: &Path,
+    drivers: &[&Path],
+    path: Option<&OsStr>,
+    work: &Path,
+    context: &str,
+    probe_cache: Option<&crate::ci::ProbeCache>,
+) -> Result<Identified, String> {
     let tc = crate::ci::query_kiln_toolchain(slip, path).map_err(|e| format!("{context}: {e}"))?;
     let kiln_clangxx = tc.clangxx.as_deref().ok_or_else(|| {
         format!(
@@ -80,7 +91,7 @@ pub fn identify(
         // Before the driver runs at all: a program that is not Kiln's
         // `clang++` is never started.
         crate::ci::verify_clang_identity(driver, kiln_clangxx, &desc, context)?;
-        let info = crate::ci::probe_oracle(driver, &tc, work);
+        let info = crate::ci::probe_oracle_with_cache(driver, &tc, work, probe_cache);
         let failures = crate::ci::oracle_identity_failures(context, &info);
         if !failures.is_empty() {
             return Err(failures.join("\n"));
