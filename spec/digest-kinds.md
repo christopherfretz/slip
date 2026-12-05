@@ -1283,7 +1283,7 @@ reflection facts (`:792-837`).
 | `CXXRewrittenBinaryOperator` | `:593-597` | `tag K`, `tag BinaryOp` of the written operator, `list` of the written operands | `CXXRewrittenBinaryOperator` |
 | `BinaryConditionalOperator` | `:598-601` | `tag K`, `list` of `a` | `BinaryConditionalOperator` |
 | `ParenListExpr` | `:598-601` | `tag K`, `list` of `a` | `ParenListExpr` |
-| `InitListExpr` | `:598-601` | `tag K`, `list` of `a` | `InitListExpr` |
+| `InitListExpr` | `:580-592` | profile the recorded `syntactic_list` when present (Kiln WP-4552), else `tag K`, `list` of `a` | `InitListExpr` |
 | `DesignatedInitExpr` | `:602-623` | `tag K`, `count` of the designators, each: a field `uv 1`, `sym`; an index `uv 2`, `child`; a range `uv 3`, `child` of each bound; then `child?` of the initialiser | `DesignatedInitExpr` |
 | `CStyleCastExpr` | `:624-636` | `tag K`, `aux CastKind`, `tag ValueCategory`, `type`, `child?` | `CStyleCastExpr` |
 | `CXXFunctionalCastExpr` | `:624-636` | as `CStyleCastExpr` | `CXXFunctionalCastExpr` |
@@ -4085,7 +4085,7 @@ Rules the rows refer to:
 | `BuiltinBitCastExpr.b` | entity | in | type* | as `ImplicitCastExpr.b` |
 | `InitListExpr.a` | child | in | child* | runs of one node: the count of runs, then for each its length and the node once; a GNU range designator's initialiser is one node in every slot it fills |
 | `InitListExpr.b` | child | in | record InitListExtra | index into `init_lists` |
-| `InitListExpr.bits-designated` | written | out | - | bit 4 (Kiln WP-2350): a list without braces of its own that a designator opens (`.a.y = 3`'s list of `a`); it has no written extent. The list's elements and designators are the fact |
+| `InitListExpr.bits-designated` | written | out | - | bit 4: a list opened by a designator with no braces of its own (Kiln WP-2350). WP-4552's ABI fact is carried by the recorded syntactic list and its designators. The profile walks that list where present. |
 | `DesignatedInitExpr.a` | child | in | child | the initialiser; the designators are `ColdExprData` `designators` |
 | `CXXConstructExpr.bits-had-multiple-candidates` | bookkeeping | out | - | bit 6: the constructor chosen is the fact (digest §6) |
 | `CXXConstructExpr.aux` | flag | in | record ConstructInfo |  |

@@ -1,2 +1,4 @@
 derived-changed X<int>::~X()
 changed c
+indeterminate-a <substitution kind satisfaction> (unaccounted substitution/kind)
+indeterminate-b <substitution kind satisfaction> (unaccounted substitution/kind)

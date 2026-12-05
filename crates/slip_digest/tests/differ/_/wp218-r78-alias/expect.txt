@@ -6,3 +6,5 @@
 # `<order>` indeterminate too until its merge round deleted G1.)
 added lib::operator==(lib::A, lib::A)
 derived-changed GA2::<operands>
+indeterminate-a <substitution kind alias> (unaccounted substitution/kind)
+indeterminate-b <substitution kind alias> (unaccounted substitution/kind)

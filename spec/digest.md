@@ -865,9 +865,9 @@ cases not covered are named limits:
   `head_coverage::lset_swap_refused_by_unread_alias_keys`.
 - `partial-match-args-unrowed`: a dependent name in a partial's written
   argument list for which Kiln notes a miss instead of a keyed row. A
-  qualified template name in a dependent qualifier (Kiln WP-4470)
-  still refuses through `substitution/row-miss`, including a
-  binding-preserving relocation (`qtn_refused_until_kiln_wp4470`).
+  qualified template name in a dependent qualifier now has the three
+  rows supplied by Kiln WP-4470. The wrong binding changes the match and
+  its binding-preserving control verifies (`qtn_rows_since_kiln_wp4470`).
   Kiln WP-4456 supplies the macro-written rows. The tests named
   `…_rows_since_kiln_wp4456` reject the wrong bindings through those rows
   and verify the relocation controls.
@@ -1079,18 +1079,18 @@ expression argument, `noexcept` operand and, in a root, every bound is an
 operand entry, read by the ordinary expression walk. A value Kiln computed
 from an expression it does not keep (`Slot::Folded`) makes the unit
 indeterminate (`substitution/folded`). The match also substitutes the
-partial specialisation's own non-type parameter types (Kiln WP-4210), for
-which a root has no slot: their names are rows; when such a type holds an
-expression operand the unit is indeterminate (`substitution/head-operand`,
-until Kiln gives the slot, KR-267r-2, Kiln WP-4246 and WP-4483).
+partial specialisation's own non-type parameter types (Kiln WP-4210).
+Kiln WP-4246 carries them in trailing `Type` slots. Slip still refuses
+unread slots (`substitution/root-tag`) and a head expression operand can
+refuse earlier (`substitution/head-operand`). Its names remain rows.
 `substitution/head-operand` is
 wider than the bindings it protects: a literal in such a type is an
 operand and refuses (`head_literal_operand_verifies_once_kiln_kr267r2_lands`).
 Slip does not decide which expressions can hold a selection.
 
-A slot is one written argument of the partial specialisation; Kiln's
-`Args` slot holds a list (a pack expansion's elements, possibly none),
-so a reached slot is a list of roots. A type root writes the type's
+A written argument of the partial specialisation occupies an `Args`
+slot. It holds a list (a pack expansion's elements, possibly none), so
+each reached `Args` slot is a list of roots. A type root writes the type's
 digest and then the operands its holders carry (§2.4's walk, which
 stops at a substituted parameter, at a typedef or alias's underlying
 type and at a deduced type), so the written arguments of an alias

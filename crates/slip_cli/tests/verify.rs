@@ -3302,10 +3302,10 @@ fn wp218_fr2_ranges_cxx23_libcxx_not_refused_by_var_ctad_gate() {
 }
 
 /// WP-231: the WP-220 re-check d (N1) `<type_traits>` repro (`aligned_storage_t`
-/// is unused, so zero rows in `specs_of(entry)` contributes no gap) verifies
-/// cleanly end-to-end through `slip verify`.
+/// is unused) reaches only the Alias and DefaultArg keys now recorded by
+/// Kiln WP-4479 and WP-4481. The relocation itself has no changed group.
 #[test]
-fn wp231_type_traits_repro_verifies() {
+fn wp231_type_traits_repro_refuses_unread_substitution_keys() {
     let f = Fixture::new("wp231-type-traits");
     f.write(
         "s/a.cpp",
@@ -3341,12 +3341,15 @@ fn wp231_type_traits_repro_verifies() {
     let mut args = img.clone();
     args.extend(["--declared", "d.decl"]);
     let (out, rep) = f.verify_report(&plan, &args);
-    assert_eq!(out.code(), Some(0), "{out:?}");
-    assert_eq!(rep.get("verdict").and_then(Value::as_str), Some("verified"), "{rep:?}");
+    assert_verdict(&out, &rep, "not_verified");
+    assert_eq!(states(&rep), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
     assert_eq!(
-        rep.get("findings").and_then(|x| x.get("total")).and_then(Value::as_u64),
-        Some(0),
-        "{rep:?}"
+        groups(&rep),
+        [
+            ("derived_indeterminate".to_owned(), "<substitution kind alias>".to_owned()),
+            ("derived_indeterminate".to_owned(), "<substitution kind default_arg>".to_owned()),
+        ],
+        "{out:?}"
     );
 }
 
@@ -4148,8 +4151,8 @@ fn wp261_libstdcxx_relocate_std_initializer_list() {
 }
 
 /// WP-261 r2 (design s-r2): the same with `<compare>`. No finding on a namespace: what is
-/// left is exactly libstdc++'s known indeterminates (`spelling/using-enum`), named, so
-/// that a new one fails. Was `added std` besides them. WP-231 removed a fourth,
+/// left is libstdc++'s three known `spelling/using-enum` indeterminates and the
+/// unread Alias and DefaultArg keys from Kiln WP-4479 and WP-4481. WP-231 removed
 /// `std::aligned_storage_t::<operands>` (the retired template-head guard on the unused
 /// alias template's dependent default, WP-231's own `<type_traits>` repro).
 #[test]
@@ -4168,6 +4171,8 @@ fn wp261_libstdcxx_relocate_std_compare() {
     let mut got = groups(&report);
     got.sort();
     let want: Vec<(String, String)> = [
+        ("derived_indeterminate", "<substitution kind alias>"),
+        ("derived_indeterminate", "<substitution kind default_arg>"),
         (
             "indeterminate",
             "template <class> auto std::__compare::_Strong_order::_S_fp_bits(type-parameter-0-0)",

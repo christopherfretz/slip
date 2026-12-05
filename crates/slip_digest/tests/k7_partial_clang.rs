@@ -356,17 +356,15 @@ fn k7_partial_wrong_images_rebind_in_clang19() {
             names.push(name);
         }
     }
-    assert_eq!(names.len(), 941, "crossed wrong images proved");
+    assert_eq!(names.len(), 1365, "crossed wrong images proved");
     let crossed = names.len();
-    let miss_controls =
-        ["s_outer_param_operand", "s_host_member_alias_tmpl", "s_macro_whole_head_member_nt"];
     for &(name, body, (_, rows, misses)) in fixtures::FIXTURES {
-        if (rows == 0 && misses == 0) || miss_controls.contains(&name) {
+        if (rows == 0 && misses == 0) || name == "s_outer_param_operand" {
             write_case(&root, name, body, PROOF, fixtures::headers(name));
             names.push(name.to_owned());
         }
     }
-    assert_eq!(names.len() - crossed, 60, "handwritten binding proofs");
+    assert_eq!(names.len() - crossed, 66, "handwritten binding proofs");
     run_clang_proofs(&root, &names).unwrap_or_else(|e| panic!("{}: {e}", root.display()));
     fs::remove_dir_all(root).expect("remove completed proof directory");
 }

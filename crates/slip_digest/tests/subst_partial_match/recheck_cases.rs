@@ -175,11 +175,31 @@ fn nested_alias_underlying() {
 
 // ---- Step 8 (N-1): a qualified template name in a dependent qualifier ----
 
-/// `E4<typename T::X>::template Z<int>` gets a `SpecMiss` instead of a row
-/// (Kiln WP-4470): every image's unit is indeterminate by `row-miss`.
+/// Kiln WP-4470 gives `E4<typename T::X>::template Z<int>` its keyed rows.
 #[test]
-fn qtn_refused_until_kiln_wp4470() {
-    refused("qtn", r1!("qtn_qualifier_argument"), "substitution/row-miss", &[Rows], None);
+fn qtn_rows_since_kiln_wp4470() {
+    let name = "qtn_qualifier_argument";
+    let [pre, wrong, control] = images(r1!("qtn_qualifier_argument"), &proof_rename_rule());
+    for (label, (out, table)) in [("pre", &pre), ("wrong", &wrong), ("control", &control)] {
+        assert_eq!(table.keys, [0, 1, 0, 0, 0], "{name} {label}: {table:?}");
+        assert_eq!(table.keyed_rows, 3, "{name} {label}: {table:?}");
+        assert_eq!(table.unaccounted, [Some(0)], "{name} {label}: {table:?}");
+        assert_eq!(causes(out), [], "{name} {label}");
+        assert_row_count(out, table);
+    }
+    assert_sections(name, &pre.1, &wrong.1, &control.1, &[Rows]);
+    let verdict = compare(&pre.0, &wrong.0);
+    assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
+    assert_eq!(
+        verdict.findings,
+        [(
+            FindingKind::DerivedChanged,
+            "bindings in the match of PP<type-parameter-0-0, typename template Z<int>::type> for <n::S, void>".to_owned(),
+        )]
+    );
+    let verdict = compare(&pre.0, &control.0);
+    assert_eq!(verdict.kind, VerdictKind::Verified, "{verdict:?}");
+    assert_eq!(verdict.findings, []);
 }
 
 // ---- Step 12 (N-7): the rows are a list ----
@@ -259,7 +279,18 @@ fn macro_whole_partial() {
 
 #[test]
 fn macro_head_nttp() {
-    rejected("macro_head_nttp", r2!("macro_head_nttp"), &proof_rename_rule(), &[Rows]);
+    const PRE: &str =
+        "bindings in the match of PH<type-parameter-0-0 *, P> for <n::S *, (void *)nullptr>";
+    const CONTROL: &str =
+        "bindings in the match of PH<type-parameter-0-0 *, P> for <m::S *, (void *)nullptr>";
+    assert_head_type_refusal(
+        "macro_head_nttp",
+        images(r2!("macro_head_nttp"), &proof_rename_rule()),
+        [&[PRE], &[PRE], &[CONTROL]],
+        (1, 0),
+        &[Rows],
+        [&[], &[]],
+    );
 }
 
 #[test]
@@ -315,25 +346,31 @@ fn alias_default_nested_refused_until_default_arg_units() {
 
 #[test]
 fn head_alias_value_refused_until_alias_units() {
-    unread_match(
+    const PRE: &str = "bindings in the match of PH<type-parameter-0-0 *, P> for <n::S *, 0>";
+    const CONTROL: &str = "bindings in the match of PH<type-parameter-0-0 *, P> for <m::S *, 0>";
+    assert_head_type_refusal(
         "head_alias_value",
-        r2!("head_alias_value"),
-        SubstKind::Alias,
-        1,
+        images(r2!("head_alias_value"), &proof_rename_rule()),
+        [&[PRE], &[PRE], &[CONTROL]],
+        (0, 1),
         &[],
-        &["A::<operands>"],
+        [&[(FindingKind::DerivedChanged, "A::<operands>")], &[]],
     );
 }
 
 #[test]
 fn head_alias_type_refused_until_alias_units() {
-    unread_match(
+    const PRE: &str =
+        "bindings in the match of PH<type-parameter-0-0 *, P> for <n::S *, (void *)nullptr>";
+    const CONTROL: &str =
+        "bindings in the match of PH<type-parameter-0-0 *, P> for <m::S *, (void *)nullptr>";
+    assert_head_type_refusal(
         "head_alias_type",
-        r2!("head_alias_type"),
-        SubstKind::Alias,
-        1,
+        images(r2!("head_alias_type"), &proof_rename_rule()),
+        [&[PRE], &[PRE], &[CONTROL]],
+        (0, 1),
         &[],
-        &["VP::<operands>"],
+        [&[(FindingKind::DerivedChanged, "VP::<operands>")], &[]],
     );
 }
 
@@ -443,10 +480,21 @@ fn head_literal_operand_verifies_once_kiln_kr267r2_lands() {
     refused("head_literal_operand", source, "substitution/head-operand", &[Rows], None);
 }
 
-/// The neighbour: the same shape without the literal verifies.
+/// The same shape without the literal now reaches a `Type` slot (WP-4246).
 #[test]
 fn head_no_literal() {
-    rejected("head_no_literal", r2!("head_no_literal"), &proof_rename_rule(), &[Rows]);
+    const PRE: &str =
+        "bindings in the match of PL<type-parameter-0-0, void, N> for <n::S, void, 0>";
+    const CONTROL: &str =
+        "bindings in the match of PL<type-parameter-0-0, void, N> for <m::S, void, 0>";
+    assert_head_type_refusal(
+        "head_no_literal",
+        images(r2!("head_no_literal"), &proof_rename_rule()),
+        [&[PRE], &[PRE], &[CONTROL]],
+        (2, 0),
+        &[Rows],
+        [&[], &[]],
+    );
 }
 
 // ---- Variants of the bug class (fix round 3, N-5): a binding in a

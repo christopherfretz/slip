@@ -1,2 +1,6 @@
 # Kiln WP-3743 now records SpecRef rows for this template-head / guide explicit-specifier position.
 derived-changed AT::<operands>
+indeterminate-a <substitution kind satisfaction> (unaccounted substitution/kind)
+indeterminate-a <substitution kind alias> (unaccounted substitution/kind)
+indeterminate-b <substitution kind satisfaction> (unaccounted substitution/kind)
+indeterminate-b <substitution kind alias> (unaccounted substitution/kind)

@@ -290,12 +290,14 @@ fn alias_ctad_rejected_by_rows_since_kiln_wp4189() {
 /// beside the unread Alias and `DefaultArg` records.
 #[test]
 fn alias_ctad_sites_rejected_by_rows_since_kiln_wp4189() {
-    for c in ALIAS_CTAD_SITES.iter().filter(|c| c.name != UNINSTANTIATED && c.name != "g1_return") {
+    for c in ALIAS_CTAD_SITES.iter().filter(|c| c.name != UNINSTANTIATED) {
         let changed = match c.name {
             "g1_user_guide" => "GA3::<operands>",
-            "g1_new" | "g1_functional_cast" | "g1_nttp" | "g1_local" | "g1_namespace"
-            | "g1_static_member" | "g1_fn_template" | "g1_ttp" | "g1_member_alias"
-            | "g1_cxx17_extension" | "g1_macro_whole" | "g1_macro_name" => ORDER_OPERANDS,
+            "g1_return" | "g1_new" | "g1_functional_cast" | "g1_nttp" | "g1_local"
+            | "g1_namespace" | "g1_static_member" | "g1_fn_template" | "g1_ttp"
+            | "g1_member_alias" | "g1_cxx17_extension" | "g1_macro_whole" | "g1_macro_name" => {
+                ORDER_OPERANDS
+            }
             name => panic!("no Alias CTAD site pin for {name}"),
         };
         pin_keyed_case(
@@ -306,17 +308,6 @@ fn alias_ctad_sites_rejected_by_rows_since_kiln_wp4189() {
             DEFAULT_ALIAS,
         );
     }
-
-    // WP-4544 parks the existing ordinary CallExpr control.
-    let c = case(ALIAS_CTAD_SITES, "g1_return");
-    let p = pair(c);
-    assert_eq!(
-        (p.verdict, p.facts.x_rows, p.facts.misses),
-        (VerdictKind::Mismatch, 1, 0),
-        "{}: Kiln WP-4189's row decides it: {p:#?}",
-        c.name
-    );
-    assert!(p.pre_causes.is_empty(), "{}: decided by the row: {p:#?}", c.name);
 }
 
 /// The G1 class's variants (re-check c's a01-a21, aliases of aliases,
@@ -452,7 +443,6 @@ fn k7_partial_macro_form_head_context_matrix() {
     use k7_partial_matrix::{Head::*, MACRO_FORMS, source};
 
     const V: (VerdictKind, usize, usize) = (Verified, 0, 0);
-    const MISS: (VerdictKind, usize, usize) = (Mismatch, 0, 1);
     const KEYED: (VerdictKind, usize, usize) = (Mismatch, 0, 0);
     const ROW: (VerdictKind, usize, usize) = (Mismatch, 1, 0);
 
@@ -460,8 +450,8 @@ fn k7_partial_macro_form_head_context_matrix() {
     let matrix = [
         (Class, [V, V, V, V, KEYED]),
         (Variable, [V, V, V, V, KEYED]),
-        (MemberClass, [MISS, MISS, MISS, V, MISS]),
-        (MemberVariable, [MISS, MISS, MISS, V, MISS]),
+        (MemberClass, [KEYED, KEYED, KEYED, V, KEYED]),
+        (MemberVariable, [KEYED, KEYED, KEYED, V, KEYED]),
         (NestedNamespace, [V, V, V, V, KEYED]),
         (InFunction, [V, V, V, V, KEYED]),
         (IncludedHeader, [V, V, V, V, KEYED]),
@@ -470,7 +460,7 @@ fn k7_partial_macro_form_head_context_matrix() {
         (TemplateTemplateParameter, [V, V, V, V, KEYED]),
         (FunctionPointer, [V, V, V, V, V]),
         (ConstPointer, [V, V, V, V, KEYED]),
-        (Decltype, [MISS, MISS, MISS, V, V]),
+        (Decltype, [KEYED, KEYED, KEYED, V, V]),
         (Alias, [ROW, ROW, ROW, ROW, ROW]),
         (EnableIf, [V, V, V, V, V]),
         (TwoNttps, [V, V, V, V, KEYED]),
@@ -549,7 +539,7 @@ fn k7_partial_fixed_fixture_inventory() {
     }
     assert_eq!(
         kinds,
-        [55, 8, 4, 3],
+        [55, 1, 4, 10],
         "K7 fixed fixtures: verified, mismatch by miss, mismatch by row, mismatch by key"
     );
 

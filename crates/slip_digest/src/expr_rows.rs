@@ -396,6 +396,7 @@ const FLAGS: &[(&str, &[ExprKind], u32)] = &[
     ("CXXThisExpr.aux-implicit", &[ExprKind::CXXThisExpr], 0),
     ("UnaryOperator.bits-cannot-overflow", &[ExprKind::UnaryOperator], 0),
     ("CallExpr.bits-assume-ignored", &[ExprKind::CallExpr], 0),
+    ("CallExpr.bits-dependent-callee-lookup", &[ExprKind::CallExpr], 1),
     ("ImplicitCastExpr.bits-part-of-explicit-cast", &[ExprKind::ImplicitCastExpr], 0),
     ("MaterializeTemporaryExpr.aux-lvalue-reference", &[ExprKind::MaterializeTemporaryExpr], 0),
     ("ExprWithCleanups.aux-side-effects", &[ExprKind::ExprWithCleanups], 0),

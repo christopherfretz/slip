@@ -344,6 +344,53 @@ fn compare(pre: &Output, post: &Output) -> Pair {
     Pair { kind: v.kind, findings }
 }
 
+/// WP-4246 adds substituted NTTP `Type` slots. Pin their refused match
+/// units and any unread Alias key separately, including on the control.
+fn assert_head_type_refusal(
+    name: &str,
+    [pre, wrong, control]: [(Output, Table); 3],
+    roots: [&[&str]; 3],
+    (rows, alias_keys): (usize, usize),
+    carried: &[Section],
+    [wrong_other, control_other]: [&[(FindingKind, &str)]; 2],
+) {
+    const ALIAS: &str = "<substitution kind alias>";
+    let images = [("pre", &pre), ("wrong", &wrong), ("control", &control)];
+    for ((label, (out, table)), units) in images.into_iter().zip(roots) {
+        assert_eq!(table.keys, [0, units.len(), 0, 0, alias_keys], "{name} {label}: {table:?}");
+        assert_eq!(table.unaccounted, vec![Some(0); units.len()], "{name} {label}: {table:?}");
+        assert_eq!(table.keyed_rows, rows, "{name} {label}: {table:?}");
+        assert_eq!(counter(out, "digest.substitution.unread.alias"), alias_keys as u64);
+        assert_row_count(out, table);
+
+        let mut expected: Vec<_> = units
+            .iter()
+            .map(|&unit| (unit.to_owned(), Cause::Unaccounted("substitution/root-tag")))
+            .collect();
+        if alias_keys != 0 {
+            expected.push((ALIAS.to_owned(), Cause::Unaccounted("substitution/kind")));
+        }
+        let mut actual = causes(out);
+        expected.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        actual.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(actual, expected, "{name} {label}");
+    }
+    assert_sections(name, &pre.1, &wrong.1, &control.1, carried);
+    for (label, (post, _), units, other) in
+        [("wrong", &wrong, roots[1], wrong_other), ("control", &control, roots[2], control_other)]
+    {
+        let mut expected: Vec<_> = other.to_vec();
+        if alias_keys != 0 {
+            expected.push((FindingKind::DerivedIndeterminate, ALIAS));
+        }
+        expected.extend(units.iter().map(|&unit| (FindingKind::DerivedIndeterminate, unit)));
+        let verdict = compare(&pre.0, post);
+        assert_eq!(verdict.kind, VerdictKind::Mismatch, "{name} {label}: {verdict:?}");
+        let actual: Vec<_> = verdict.findings.iter().map(|(k, unit)| (*k, unit.as_str())).collect();
+        assert_eq!(actual, expected, "{name} {label}");
+    }
+}
+
 /// A whole partial match can still refuse when its linked key kind is
 /// unread. Pin the key's own finding and the wrong image's binding witnesses.
 fn assert_unread_match(

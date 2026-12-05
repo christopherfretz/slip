@@ -4,3 +4,5 @@ added other::mk(legacy::X *)
 removed legacy::mk(legacy::X *)
 # `K<legacy::X>`'s row of `mk` (`legacy::mk`) is not met by the requirement's mark of another entity at its location: written on side A. Side B keeps no row for the failed call.
 derived-removed K::<operands>
+indeterminate-a <substitution kind satisfaction> (unaccounted substitution/kind)
+indeterminate-b <substitution kind satisfaction> (unaccounted substitution/kind)
