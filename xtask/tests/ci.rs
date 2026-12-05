@@ -2590,7 +2590,11 @@ fn wp246_only_the_gate_environment_reaches_children() {
     let _ = write_fake_cargo(
         &env.f,
         "fake_bin/python3",
-        &format!("dump_env={}/probe-python-manifests.env\nexec={}\n", dumps.display(), python.display()),
+        &format!(
+            "dump_env={}/probe-python-manifests.env\nexec={}\n",
+            dumps.display(),
+            python.display()
+        ),
     );
 
     // Overwrite `alpha` and `kiln_check` binaries to dump their exact pre-shell env.
