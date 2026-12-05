@@ -5333,3 +5333,26 @@ fn wp279_dependent_libraries_pragma_renamed_by_macro_not_verified() {
     let (out, report) = wp261_one("wp279-mac", &pre, &post, Some(WP279_DEP));
     wp279_indeterminate_order(&out, &report);
 }
+
+/// WP-297 design stop 4. Qualifying the lookup through `v` keeps the
+/// inline flag as the only difference beyond the declared relocation.
+#[test]
+fn verify_rejects_inline_flip() {
+    let image = |root, written_inline| {
+        format!(
+            "namespace {root} {{ {written_inline}namespace v {{ int f() {{ return 1; }} }} }}\n\
+             int u() {{ return {root}::v::f(); }}\n"
+        )
+    };
+    for (label, pre_inline, flipped_inline) in
+        [("remove-inline", "inline ", ""), ("add-inline", "", "inline ")]
+    {
+        let pre = image("legacy", pre_inline);
+        let correct = image("acme", pre_inline);
+        wp261_verifies(&format!("wp297-{label}-control"), &pre, &correct, None);
+
+        let flipped = image("acme", flipped_inline);
+        let (out, report) = wp261_one(&format!("wp297-{label}"), &pre, &flipped, None);
+        assert_verdict(&out, &report, "not_verified");
+    }
+}

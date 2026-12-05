@@ -221,6 +221,10 @@ pub struct CaseResult {
     pub edit_set: Option<EditSet>,
     pub fold_error: Option<String>,
     pub fold_notes: Vec<String>,
+    /// A named input refusal at the fold, with the case root rendered relative.
+    pub input_refusal: Option<String>,
+    /// The final basis stay set and the source root used for its TU-local keys.
+    pub stay_set: Option<(slip_model::migrate::StaySetPart, String)>,
     pub actual_post: BTreeMap<String, Vec<u8>>,
     pub expected_post: BTreeMap<String, Vec<u8>>,
     pub file_diffs: Vec<FileDiff>,
@@ -327,6 +331,8 @@ fn run_case_with(case_dir: &Path, stay_everything: bool, burn: u64) -> Result<Ca
                 edit_set: None,
                 fold_error: Some(e.to_string()),
                 fold_notes: Vec::new(),
+                input_refusal: None,
+                stay_set: None,
                 actual_post: BTreeMap::new(),
                 expected_post: BTreeMap::new(),
                 file_diffs: Vec::new(),
@@ -426,6 +432,7 @@ pub fn run_inline_case_wraps(
         expected_post.insert(k.to_owned(), v.as_bytes().to_vec());
     }
     let has_dep = pre_map.keys().any(|k| k.starts_with("dep/"));
+    let has_gen = pre_map.keys().any(|k| k.starts_with("gen/"));
     let cfg = TestConfig {
         rule,
         state: expected_state.to_owned(),
@@ -434,7 +441,7 @@ pub fn run_inline_case_wraps(
         tus: Vec::new(),
         owned: vec![".".to_owned()],
         readonly: if has_dep { vec!["dep".to_owned()] } else { Vec::new() },
-        rebuilt: Vec::new(),
+        rebuilt: if has_gen { vec!["gen".to_owned()] } else { Vec::new() },
         policy: None,
         post_none: expected_post_overrides.is_empty() && expected_state != "refused",
         xfail: None,
@@ -687,6 +694,8 @@ fn run_pipeline(
                     edit_set: None,
                     fold_error: Some(e),
                     fold_notes: Vec::new(),
+                    input_refusal: None,
+                    stay_set: None,
                     actual_post: pre_files.clone(),
                     expected_post: expected_post.clone(),
                     file_diffs: Vec::new(),
@@ -775,6 +784,8 @@ fn run_pipeline(
                 edit_set: None,
                 fold_error: Some(e.to_string()),
                 fold_notes: Vec::new(),
+                input_refusal: is_input.then(|| e.to_string().replace(&format!("{root_str}/"), "")),
+                stay_set: None,
                 actual_post: pre_files.clone(),
                 expected_post: expected_post.clone(),
                 file_diffs: Vec::new(),
@@ -1023,6 +1034,8 @@ fn run_pipeline(
         edit_set: Some(edit_set),
         fold_error: None,
         fold_notes: fold_out.notes,
+        input_refusal: None,
+        stay_set: Some((fold_out.stay_set, root_str)),
         actual_post,
         expected_post: expected_post.clone(),
         file_diffs,
