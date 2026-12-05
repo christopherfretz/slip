@@ -1,0 +1,59 @@
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-285r1/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 8.52s
+     Running tests/verify.rs (/build/slip-helper/target-review-285r1/debug/deps/verify-0cec31684ddb2b9c)
+
+running 3 tests
+test zz_review285r1::zz_review285r1_called ... FAILED
+test zz_review285r1::zz_review285r1_controls_verify ... ok
+test zz_review285r1::zz_review285r1_diagnosed ... FAILED
+
+failures:
+
+---- zz_review285r1::zz_review285r1_called stdout ----
+
+thread 'zz_review285r1::zz_review285r1_called' (1365879) panicked at crates/slip_cli/tests/verify/zz_review285r1.rs:103:5:
+3 of 3:
+h12-cxxgnu-error-nested-inclass-called: verdict verified, groups []
+h21-ctor-error-called: verdict verified, groups []
+h25-nested-ool-error-called-c: verdict verified, groups []
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- zz_review285r1::zz_review285r1_diagnosed stdout ----
+
+thread 'zz_review285r1::zz_review285r1_diagnosed' (1365881) panicked at crates/slip_cli/tests/verify/zz_review285r1.rs:86:5:
+26 of 26:
+h01-cxxclang-nested-ool-unav [WP-4468]: expected post-image diagnostic "'a' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix
+h02-nested-ool-sfut [WP-4468]: expected post-image diagnostic "'a' is unavailable: introduced in Android 31 android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitSta
+h03-nested-ool-obs [WP-4468]: expected post-image diagnostic "'a' is unavailable: obsoleted in Android 29", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_
+h22-cxxclang-nested-ool-obs [WP-4468]: expected post-image diagnostic "'a' is unavailable: obsoleted in Android 29", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_
+h23-partial-spec-member-ool-unav [WP-4468]: expected post-image diagnostic "'a' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix
+h24-ctsm-fn-ool-unav [WP-4468]: expected post-image diagnostic "'a' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix
+h31-nested-ct-static-fn-ool-unav [WP-4468]: expected post-image diagnostic "'a' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix
+h26-alias-template-unav [NEW]: expected post-image diagnostic "'A' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix
+h28-cxxclang-alias-template-unav [NEW]: expected post-image diagnostic "'A' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix
+h06-fn-unav-message [WP-4306]: expected post-image diagnostic "'a' is unavailable: not available on Android - gone", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStat
+h07-fn-obs-replacement [WP-4306]: expected post-image diagnostic "'a' is unavailable: obsoleted in Android 29", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix_
+h16-typedef-unav [WP-4306]: expected post-image diagnostic "'T' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix
+h27-alias-decl-unav [WP-4306]: expected post-image diagnostic "'T' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix
+h17-conversion-unav [WP-4306]: expected post-image diagnostic "'operator int' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: Exit
+h18-operator-unav [WP-4306]: expected post-image diagnostic "'operator+' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitSta
+h19-scoped-enumerator-unav [WP-4306]: expected post-image diagnostic "'A' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix
+h20-ctor-unav [WP-4306]: expected post-image diagnostic "'X' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix
+h32-ctspec-member-ool-unav [WP-4306]: expected post-image diagnostic "'a' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix
+h33-scoped-enum-type-unav [WP-4306]: expected post-image diagnostic "'E' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix
+h34-two-platforms-unav [WP-4306]: expected post-image diagnostic "'a' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix
+h35-ct-member-template-ool-unav [WP-4306+TEXT]: expected post-image diagnostic "'a' is unavailable: not available on Android", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: ExitStatus(unix
+h11-cxxgnu-error-nested-ool [WP-4308]: expected post-image diagnostic "'gnu::error' attribute does not appear on the first declaration", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { stat
+h13-cxxgnu-warning-nested-ool [WP-4308]: expected post-image diagnostic "'gnu::warning' attribute does not appear on the first declaration", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { st
+h14-gnu-error-nested-ool [WP-4308]: expected post-image diagnostic "'error' attribute does not appear on the first declaration", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: E
+h29-ctsm-fn-ool-error [WP-4308]: expected post-image diagnostic "'error' attribute does not appear on the first declaration", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: E
+h30-partial-spec-member-ool-error [WP-4308]: expected post-image diagnostic "'error' attribute does not appear on the first declaration", got verdict verified, states [1, 0, 0, 0, 0, 0, 0], Out { status: E
+
+
+failures:
+    zz_review285r1::zz_review285r1_called
+    zz_review285r1::zz_review285r1_diagnosed
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 177 filtered out; finished in 4.88s
+
+error: test failed, to rerun pass `-p slip_cli --test verify`

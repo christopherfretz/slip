@@ -19,6 +19,8 @@ mod common;
 mod wp268_attributes;
 #[path = "verify/wp268_neighbours.rs"]
 mod wp268_neighbours;
+#[path = "verify/zz_review285r1.rs"]
+mod zz_review285r1;
 
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;

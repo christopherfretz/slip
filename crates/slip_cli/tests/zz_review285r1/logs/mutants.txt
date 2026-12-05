@@ -1,0 +1,82 @@
+== G1-drop-static-template-first (crates/slip_cli/tests/verify/wp285_shapes.rs)
+before 9291ea33ae045e6f6757d91dd008e17e1fad24c65ccb1714e022afcb6ab0ea69
+mutated 99a7be7a0048f7c050bb0bede69f8f70132f6747f4d1a60f260122b6433c9289
+test wp268_neighbours::wp268_fr4_pins_match_the_evidence ... ok
+test wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence ... FAILED
+test wp268_neighbours::wp285::wp285_changed_group_rejects_another_specialization_or_extra_finding ... ok
+thread 'wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence' (1096621) panicked at crates/slip_cli/tests/verify/wp285_shapes.rs:262:5:
+assertion `left == right` failed: the regenerated evidence is the full axis cross
+  left: ["att-call-ctmem-def-aa", "att-call-ctmem-def-al", "att-call-ctmem-def-xa", "att-call-ctmem-def-xl", "att-call-ctmem-first-aa", "att-call-ctmem-first-al", "att-call-ctmem-first-xa", "att-call-ctmem-first-xl", "at
+ right: ["att-call-ctmem-def-aa", "att-call-ctmem-def-al", "att-call-ctmem-def-xa", "att-call-ctmem-def-xl", "att-call-ctmem-first-aa", "att-call-ctmem-first-al", "att-call-ctmem-first-xa", "att-call-ctmem-first-xl", "at
+restored 9291ea33ae045e6f6757d91dd008e17e1fad24c65ccb1714e022afcb6ab0ea69
+== G2-unpin-member-unavailable (docs/requests/evidence/wp285-attr-shapes.tsv)
+before f607485cab892ed9e9692e17d70de4978997c048a893c9098cbdaa94ffffce3e
+mutated 01ff1bd60ccd3948c3d1b70e149cb5ef9c0bb157591b57ce7704cab87cdbbddf
+test wp268_neighbours::wp268_fr4_pins_match_the_evidence ... ok
+test wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence ... FAILED
+test wp268_neighbours::wp285::wp285_changed_group_rejects_another_specialization_or_extra_finding ... ok
+thread 'wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence' (1104919) panicked at crates/slip_cli/tests/verify/wp285_shapes.rs:284:17:
+unav-gnu-ctmem-def-aa needs an ignored owner
+error: test failed, to rerun pass `-p slip_cli --test verify`
+restored f607485cab892ed9e9692e17d70de4978997c048a893c9098cbdaa94ffffce3e
+== G3-flip-union-control-kiln22 (docs/requests/evidence/wp285-attr-shapes.tsv)
+before f607485cab892ed9e9692e17d70de4978997c048a893c9098cbdaa94ffffce3e
+mutated fe6d6c68f64b04f1e13cfc4c80d3a04af42f8de40219ec65caee59a5d1cd8ed3
+test wp268_neighbours::wp268_fr4_pins_match_the_evidence ... ok
+test wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence ... FAILED
+test wp268_neighbours::wp285::wp285_changed_group_rejects_another_specialization_or_extra_finding ... ok
+thread 'wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence' (1109017) panicked at crates/slip_cli/tests/verify/wp285_shapes.rs:324:9:
+assertion `left == right` failed: stale WP-285 records-fnv1a64
+  left: Some("221a8ddeccfa78a1")
+ right: Some("16926c463189d6ec")
+restored f607485cab892ed9e9692e17d70de4978997c048a893c9098cbdaa94ffffce3e
+== G4-clang-fallback-unscoped (crates/slip_cli/tests/verify/wp285_shapes.rs)
+before 9291ea33ae045e6f6757d91dd008e17e1fad24c65ccb1714e022afcb6ab0ea69
+mutated 525c0278b2db569b0b4aacfe8285d253a42756be64e9ea4cc78a681ef0b4a662
+test wp268_neighbours::wp268_fr4_pins_match_the_evidence ... ok
+test wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence ... FAILED
+test wp268_neighbours::wp285::wp285_changed_group_rejects_another_specialization_or_extra_finding ... ok
+thread 'wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence' (1111499) panicked at crates/slip_cli/tests/verify/wp285_shapes.rs:297:25:
+error: test failed, to rerun pass `-p slip_cli --test verify`
+restored 9291ea33ae045e6f6757d91dd008e17e1fad24c65ccb1714e022afcb6ab0ea69
+== G5-any-changed-group (crates/slip_cli/tests/verify/wp285_shapes.rs)
+before 9291ea33ae045e6f6757d91dd008e17e1fad24c65ccb1714e022afcb6ab0ea69
+mutated a464f22344b9f4e61520c388a7e5d0da9ccadf89f95d65ac5ab3e4a319f96dbc
+test wp268_neighbours::wp268_fr4_pins_match_the_evidence ... ok
+test wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence ... ok
+test wp268_neighbours::wp285::wp285_changed_group_rejects_another_specialization_or_extra_finding ... FAILED
+thread 'wp268_neighbours::wp285::wp285_changed_group_rejects_another_specialization_or_extra_finding' (1114013) panicked at crates/slip_cli/tests/verify/wp285_shapes.rs:416:9:
+assertion `left == right` failed: other-specialization: Object([("report", Str("slip.verify.v1")), ("plan", Str("886110882d1c2fd64dd90a1e3e24926439a243aba3170d2242ae6ad248fe47e5")), ("round", Int(0)), ("declared", Str("5
+  left: true
+ right: false
+restored 9291ea33ae045e6f6757d91dd008e17e1fad24c65ccb1714e022afcb6ab0ea69
+== R1-superset-groups (crates/slip_cli/tests/verify/wp285_shapes.rs)
+before 9291ea33ae045e6f6757d91dd008e17e1fad24c65ccb1714e022afcb6ab0ea69
+mutated a57bb2e2a23df38a173b205f02dd770b7c579464ee17baee412eb51ee929183f
+test wp268_neighbours::wp268_fr4_pins_match_the_evidence ... ok
+test wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence ... ok
+test wp268_neighbours::wp285::wp285_changed_group_rejects_another_specialization_or_extra_finding ... FAILED
+thread 'wp268_neighbours::wp285::wp285_changed_group_rejects_another_specialization_or_extra_finding' (1117019) panicked at crates/slip_cli/tests/verify/wp285_shapes.rs:408:9:
+assertion `left == right` failed: extra: Object([("report", Str("slip.verify.v1")), ("plan", Str("5f27f37b1597b84805ac8dc8e5cf0888a52eac7875d0332f100b9b0e76041f76")), ("round", Int(0)), ("declared", Str("5a5b9ed8fc2f3f25
+  left: true
+ right: false
+restored 9291ea33ae045e6f6757d91dd008e17e1fad24c65ccb1714e022afcb6ab0ea69
+== R2-wrong-scope-clang-only (crates/slip_cli/tests/verify/wp285_shapes.rs)
+before 9291ea33ae045e6f6757d91dd008e17e1fad24c65ccb1714e022afcb6ab0ea69
+mutated 77a67dd0aa93485aa3bacd650a9c824bf7a3f017f7eca9e5c10f029c956e8987
+test wp268_neighbours::wp268_fr4_pins_match_the_evidence ... ok
+test wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence ... FAILED
+test wp268_neighbours::wp285::wp285_changed_group_rejects_another_specialization_or_extra_finding ... ok
+thread 'wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence' (1120522) panicked at crates/slip_cli/tests/verify/wp285_shapes.rs:298:25:
+error: test failed, to rerun pass `-p slip_cli --test verify`
+restored 9291ea33ae045e6f6757d91dd008e17e1fad24c65ccb1714e022afcb6ab0ea69
+== R3-scope-only-cxxclang (crates/slip_cli/tests/verify/wp285_shapes.rs)
+before 9291ea33ae045e6f6757d91dd008e17e1fad24c65ccb1714e022afcb6ab0ea69
+mutated f145cf5d3413cc3dd66bc82fc175e5687c117e2d0049816626a22820caf2b84c
+test wp268_neighbours::wp268_fr4_pins_match_the_evidence ... ok
+test wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence ... FAILED
+test wp268_neighbours::wp285::wp285_changed_group_rejects_another_specialization_or_extra_finding ... ok
+thread 'wp268_neighbours::wp285::wp285_pins_cover_the_regenerated_evidence' (1124743) panicked at crates/slip_cli/tests/verify/wp285_shapes.rs:298:25:
+error: test failed, to rerun pass `-p slip_cli --test verify`
+restored 9291ea33ae045e6f6757d91dd008e17e1fad24c65ccb1714e022afcb6ab0ea69
+done
