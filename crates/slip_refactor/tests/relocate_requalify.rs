@@ -6017,30 +6017,39 @@ fn rq_comment_in_name_refuses() {
     );
 }
 
-/// K3 case and Kiln repro (WP-249 oracle, `render_sfh1_*`): a member of a
-/// namespace-scope anonymous union, `legacy::au`, has no route in Kiln's records
-/// (`Incomplete` qualified, `NotInScope` unqualified), so its rows are class L and
-/// the writer leaves them; once `au` moves, clang 19 rejects the image (`use of
-/// undeclared identifier 'legacy'`), never silently. Kiln should record the route
-/// through the anonymous union (its members are found in the namespace). Pinned
-/// so the flip is seen when Kiln records it.
+/// K3 case (WP-249 oracle, `render_sfh1_*`): Kiln WP-4290 supplies the
+/// anonymous-record step for both spellings. The qualified class L row
+/// proposes a reroot and has no claim site.
 #[test]
-fn rq_k3_anonymous_union_member_has_no_route() {
+fn rq_k3_anonymous_union_route_has_no_claim_site() {
     let a = "namespace legacy {\nstatic union { int au; };\ninline int ua() { return au; }\n}\nint f() { return legacy::au + legacy::ua(); }\n";
     let s = one("rq-k3-anon-union", &[("a.cpp", a)], None, "");
     let rows = dump(&s);
     let qualified = s.row(5, "legacy::au");
     assert_eq!(
-        (qualified.class, qualified.proposal_text.as_str()),
-        (RowClass::L, "unseen"),
+        (qualified.class, qualified.proposal, qualified.site),
+        (RowClass::L, Proposal::Reroot, false),
         "{rows}"
     );
     let plain = s.row(3, "au");
-    assert_eq!((plain.class, plain.proposal_text.as_str()), (RowClass::L, "keep"), "{rows}");
+    assert_eq!(
+        (plain.class, plain.proposal, plain.site),
+        (RowClass::L, Proposal::Keep, false),
+        "{rows}"
+    );
+    for row in [qualified, plain] {
+        assert!(
+            row.facts.contains(
+                "routes=Complete[\"legacy::(anonymous union)::au@a.cpp:2 steps=anon\"] sel=*"
+            ),
+            "{rows}"
+        );
+    }
     assert!(s.claims().iter().all(|c| c.text != "legacy::au" && c.text != "au"), "{rows}");
 }
 
-/// WP-4290 records the anonymous union and nested struct on the route.
+/// Kiln WP-4290 records the anonymous union and nested struct. WP-305
+/// retargets the client directive, so its qualified member name holds.
 #[test]
 fn wp291_namespace_anonymous_record_routes() {
     let cpp = "namespace legacy { static union { struct { int au; }; float bu; }; int read() { return au; } }
@@ -6056,9 +6065,15 @@ int d() { union { int local; float x; }; return local; }
     assert_eq!(direct.proposal, Proposal::Reroot);
     assert!(direct.facts.contains(" steps=anon>anon\""), "{direct:?}");
     let via = seen.row(5, "client::au");
-    assert_eq!(via.proposal_text, "spell_m");
-    assert_eq!(via.view, "legacy");
+    assert_eq!((via.class, via.proposal, via.site), (RowClass::L, Proposal::Keep, false));
     assert!(via.facts.contains(" steps=udir>anon>anon\""), "{via:?}");
+    let replacements: Vec<_> = seen
+        .claims()
+        .iter()
+        .filter(|claim| claim.stance == Stance::Replace)
+        .map(|claim| (claim.text.as_str(), claim.image.as_str()))
+        .collect();
+    assert_eq!(replacements, [("legacy", "acme"), ("legacy", "acme")]);
     assert_eq!(seen.row(1, "au").proposal, Proposal::Keep);
     let outside = seen.row(6, "outer::v");
     assert_eq!(outside.proposal, Proposal::Keep);
