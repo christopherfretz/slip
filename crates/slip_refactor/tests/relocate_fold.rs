@@ -1445,6 +1445,45 @@ fn fold_wp217_n1_followup_constant_static_read() {
     assert!(m_stays("wp217_n1_k_fold", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])]));
 }
 
+/// WP-295 diagnosis, follow-up "name-wide friend tie" (ledger row 113): WJ3 ties a hidden
+/// friend of a class template to every namespace-scope function of its name, so a
+/// staying `operator==(S, S)` keeps `It` (S7) although `It`'s friend, whose parameters
+/// are `It<T>`, can never redeclare it. On LLVM `lib/Support` (`Twine` -> `operator+`
+/// -> `StringRef` -> `operator==(StringRef, StringRef)` -> `DenseMapIterator` and
+/// every iterator template with a hidden-friend `operator==` or `operator<`) this held
+/// about 190 units. Pins today's over-tie until Kiln records which namespace-scope
+/// functions a hidden friend's instantiations redeclare; it never fails open.
+#[test]
+fn fold_wp295_followup_friend_tie_name_wide() {
+    // The control: a friend of another name ties `It` to nothing that stays.
+    for (tag, op, it_stays) in [("same_name", "==", true), ("other_name", "!=", false)] {
+        let h = format!(
+            "namespace legacy {{\nstruct S {{ int n; }};\ninline bool operator==(S, S) {{ return true; }}\n\
+             template <class T> struct It {{ T v; friend bool operator{op}(const It &, const It &) \
+             {{ return true; }} }};\nstruct Other {{}};\n}}\n"
+        );
+        let a = format!(
+            "#include \"h.h\"\nint f() {{ legacy::S a{{1}}, b{{2}}; legacy::It<int> i{{0}}, j{{0}}; \
+             legacy::Other o; (void)o; return (a == b) + (i {op} j); }}\n"
+        );
+        let fx = Fixture::build(
+            &format!("wp295_friend_wide_{tag}"),
+            &[("h.h", &h), ("a.cpp", &a)],
+            &[("a.cpp", &[])],
+        );
+        let mut opts = fx.opts();
+        opts.policy = Policy::parse("stay legacy::operator==(legacy::S, legacy::S)\n").unwrap();
+        let out = fx.fold_with(&mut opts).unwrap();
+        let it = out.stay_set.get(&fx.key_named("legacy::It"));
+        if it_stays {
+            assert_eq!(it, Some(&[StayReason::S7Primary][..]), "{tag}");
+        } else {
+            assert_eq!(it, None, "{tag}");
+        }
+        assert!(!out.stay_set.contains(&fx.key_named("legacy::Other")), "{tag}");
+    }
+}
+
 /// Review N-1, follow-up "unselected overloads": `h.update(s)` selects `update(S)`
 /// (defined), and the scan also records the declared-only `update(A)`, which is not
 /// selected and which clang++-19 does not need (LLVM: `MD5::update`). Kiln does not
