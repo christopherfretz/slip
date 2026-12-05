@@ -12,6 +12,8 @@
 
 mod common;
 
+use common::proc;
+
 use slip_exec::jobserver::{self, Pool};
 use slip_exec::process::{Child, Io, Limits};
 use slip_exec::signals::{self, Timing};
@@ -78,7 +80,7 @@ fn probe() {
                 let script = format!("echo $$ >> {}", dir.join("spawned").display());
                 loop {
                     let _t = pool.acquire();
-                    let mut c = Command::new("sh");
+                    let mut c = proc::tool("sh");
                     c.args(["-c", &script, &marker(dir)]);
                     let Ok(mut c) = Child::spawn(&c, Io::null(), &Limits::default()) else {
                         return;
@@ -116,7 +118,7 @@ fn marker(dir: &Path) -> String {
 fn stub(dir: &Path, i: usize) -> Command {
     let pid_file = dir.join(format!("stub{i}.pid"));
     let script = format!("echo $$ > {}; while :; do sleep 0.1; done", pid_file.display());
-    let mut c = Command::new("sh");
+    let mut c = proc::tool("sh");
     c.args(["-c", &script, &marker(dir)]);
     c
 }
@@ -157,7 +159,7 @@ impl Drop for Guard {
         let marker = marker(&self.dir);
         for pid in pids(&self.dir) {
             if alive(pid, &marker) {
-                let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+                let _ = proc::tool("kill").args(["-KILL", &pid.to_string()]).status();
             }
         }
     }
@@ -175,7 +177,7 @@ fn wait_for(what: &str, g: &mut Guard, mut ready: impl FnMut() -> bool) {
 }
 
 fn send(pid: u32, sig: i32) {
-    let ok = Command::new("kill").args([format!("-{sig}"), pid.to_string()]).status();
+    let ok = proc::tool("kill").args([format!("-{sig}"), pid.to_string()]).status();
     assert!(ok.is_ok_and(|s| s.success()), "kill -{sig} {pid}");
 }
 
@@ -223,11 +225,11 @@ fn run(case: &Case) -> (case_scratch::Scratch, Outcome) {
             .unwrap();
     let mut g = Guard { probe: None, dir: dir.to_path_buf() };
     let fifo = dir.join("fifo");
-    assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success(), "mkfifo");
+    assert!(proc::tool("mkfifo").arg(&fifo).status().unwrap().success(), "mkfifo");
     let mut holder = std::fs::OpenOptions::new().read(true).write(true).open(&fifo).unwrap();
     holder.write_all(&[b'+'; POOL]).unwrap();
 
-    let mut cmd = Command::new(std::env::current_exe().unwrap());
+    let mut cmd = proc::program(std::env::current_exe().unwrap());
     cmd.args(["--exact", "probe", "--nocapture", "--test-threads=1", "-q"])
         .env(PROBE, case.phase)
         .env(PROBE_DIR, dir.path())

@@ -491,6 +491,13 @@ fn module_dir(path: &Path) -> PathBuf {
     }
 }
 
+/// Out-of-line modules named by a Rust file included in a test crate.
+pub(super) fn linked_test_modules(path: &Path, toks: &[Token<'_>]) -> Vec<String> {
+    let mut scopes = Scopes { toks, ranges: Vec::new(), external: Vec::new() };
+    scopes.walk(0..toks.len(), &module_dir(path), path.parent().expect("Rust source parent"), true);
+    scopes.external.iter().filter_map(|child| module_key(child)).collect()
+}
+
 pub fn check(repo: &Repo) -> Vec<Violation> {
     let mut pending: VecDeque<_> = repo
         .files()

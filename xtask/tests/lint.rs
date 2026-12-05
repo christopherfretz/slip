@@ -59,7 +59,7 @@ fn s3_kiln_boundary_kiln_crates() {
         "crates/slip_model/Cargo.toml",
         "[package]\nname = \"slip_model\"\n\n[dependencies]\nkiln_ast.workspace = true\n\n\
          [target.'cfg(unix)'.dev-dependencies]\nlex = { path = \"../x\", package = \"kiln_lex\" }\n\
-         \n[build-dependencies.kiln_pp]\npath = \"../y\"\n",
+         \n[build-dependencies.kiln_pp]\npath = \"../y\"\n\n[lints]\nworkspace = true\n",
     );
     assert_eq!(
         lint(&f),
@@ -83,17 +83,17 @@ fn s3_kiln_boundary_dependents() {
     f.write(
         "crates/slip_refactor/Cargo.toml",
         "[package]\nname = \"slip_refactor\"\n\n[dependencies]\nslip_kiln.workspace = true\n\
-         slip_digest = { path = \"x\" }\n",
+         slip_digest = { path = \"x\" }\n\n[lints]\nworkspace = true\n",
     );
     // Direct.
     f.write(
         "crates/slip_cdb/Cargo.toml",
-        "[package]\nname = \"slip_cdb\"\n\n[dependencies]\nslip_kiln.workspace = true\n",
+        "[package]\nname = \"slip_cdb\"\n\n[dependencies]\nslip_kiln.workspace = true\n\n[lints]\nworkspace = true\n",
     );
     // Indirect, through slip_digest, as a dev-dependency.
     f.write(
         "xtask/Cargo.toml",
-        "[package]\nname = \"xtask\"\n\n[dev-dependencies]\nslip_digest = { path = \"x\" }\n",
+        "[package]\nname = \"xtask\"\n\n[dev-dependencies]\nslip_digest = { path = \"x\" }\n\n[lints]\nworkspace = true\n",
     );
     assert_eq!(
         lint(&f),
@@ -838,6 +838,328 @@ fn s3_retired_causes() {
             format!(
                 "docs/requests/kiln-workarounds.md:3: retired-causes: names `{head}`, {by_rows}"
             ),
+        ]
+    );
+}
+
+#[test]
+fn wp283_oracle_spawn_keeps_the_rule_on() {
+    let f = Fixture::new("oracle-spawn-guards");
+    assert_eq!(lint(&f), none());
+    let attrs = r##"#![allow(clippy::disallowed_methods)]
+#[expect(clippy::disallowed_methods, reason = "example")]
+#![allow(clippy::all)]
+#[allow(clippy::style)]
+#![allow(warnings)]
+#[cfg_attr(test, allow(clippy::disallowed_methods))]
+#[cfg_attr(test, expect(r#clippy::r#style, reason = "example"))]
+#[allow(dead_code)]
+#[allow(dead_code, reason = "clippy::all and warnings")]
+// #[allow(warnings)]
+const EXAMPLE: &str = "#![allow(warnings)]";
+"##;
+    f.write("crates/a/tests/attrs.rs", attrs);
+    f.write("crates/a/src/lib.rs", &format!("#![forbid(unsafe_code)]\n{attrs}"));
+    f.write("tests/common/proc.rs", attrs);
+    f.write("clippy.toml", "# disallowed-methods = [\"std::process::Command::new\"]\n");
+    f.remove("xtask/clippy.toml");
+    f.write("crates/a/clippy.toml", "");
+    f.write("crates/a/tests/.clippy.toml", "");
+    f.write("crates/a/tests/run.sh", "echo ok\n");
+    f.write("crates/a/tests/run-bash.bash", "");
+    f.write("crates/a/tests/run-zsh.zsh", "");
+    f.write("crates/a/tests/run-perl.pl", "");
+    f.write("tests/common/run", "#!/bin/sh\n");
+    f.write("crates/slip_digest/tests/gen/new.py", "#!/usr/bin/env python3\n");
+    f.write("crates/slip_digest/tests/gen/types.py", "#!/usr/bin/env python3\n");
+    f.write("crates/a/src/run.sh", "#!/bin/sh\n");
+    f.write("xtask/tests/stand_in.sh", "#!/bin/sh\n");
+    f.write("crates/a/Cargo.toml", "[package]\nname = \"a\"\n[lints]\nworkspace = false\n");
+
+    let script_msg =
+        "a script in a test tree; a test starts processes itself, through tests/common/";
+    let mut expected = vec![
+        "clippy.toml: oracle-spawn: the entry for std::process::Command::new is missing".to_owned(),
+        "crates/a/Cargo.toml: oracle-spawn: inherit workspace lints with `[lints] workspace = true`"
+            .to_owned(),
+        "crates/a/clippy.toml: oracle-spawn: an extra Clippy configuration".to_owned(),
+        "crates/a/tests/.clippy.toml: oracle-spawn: an extra Clippy configuration".to_owned(),
+    ];
+    expected.extend((1..=7).map(|line| process_attribute("crates/a/tests/attrs.rs", line)));
+    expected.extend(
+        [
+            "crates/a/tests/run-bash.bash",
+            "crates/a/tests/run-perl.pl",
+            "crates/a/tests/run-zsh.zsh",
+            "crates/a/tests/run.sh",
+            "crates/slip_digest/tests/gen/new.py",
+            "tests/common/run",
+        ]
+        .map(|path| format!("{path}: oracle-spawn: {script_msg}")),
+    );
+    expected
+        .push("xtask/clippy.toml: oracle-spawn: the harness configuration is missing".to_owned());
+    assert_eq!(lint(&f), expected);
+
+    // A path named inside a reason does not configure the Clippy rule.
+    f.write(
+        "clippy.toml",
+        r#"disallowed-methods = [{ path = "std::env::var", reason = 'example, path = "std::process::Command::new"' }]"#,
+    );
+    assert_eq!(lint(&f), expected);
+    // Either documented Clippy entry form can supply the path. Other entries
+    // and a comma in an inline reason do not change which path is configured.
+    for config in [
+        r#"disallowed-methods = [{ path = "std::env::var", reason = "a,b" }, "std::process::Command::new"]"#,
+        r#"disallowed-methods = ["std::env::var", { reason = "a,b", path = "std::process::Command::new" }]"#,
+    ] {
+        f.write("clippy.toml", config);
+        assert_eq!(lint(&f), expected[1..]);
+    }
+}
+
+fn process_attribute(path: &str, line: usize) -> String {
+    format!(
+        "{path}:{line}: oracle-spawn: a test crate may not switch off the process rule \
+         (disallowed_method*, clippy::all, clippy::style, warnings or renamed_and_removed_lints)"
+    )
+}
+
+#[test]
+fn wp283_refuses_the_renamed_process_lint_and_rename_warning_suppression() {
+    let f = Fixture::new("wp283-renamed-lint");
+    let path = "crates/slip_kiln/tests/renamed.rs";
+    // Exact forms in review 283r2 SF-2a, with aliases and negative controls.
+    f.write(
+        path,
+        r#"#![allow(renamed_and_removed_lints)]
+#[allow(clippy::disallowed_method)]
+fn f() {}
+#[cfg_attr(test, expect(r#clippy::r#disallowed_methods, reason = "legacy spelling"))]
+fn g() {}
+#[expect(r#renamed_and_removed_lints, reason = "legacy spelling")]
+fn h() {}
+#[deny(clippy::disallowed_methods)]
+fn i() {}
+#[allow(clippy::pedantic, reason = "disallowed_method")]
+fn j() {}
+"#,
+    );
+    assert_eq!(lint(&f), [1, 2, 4, 6].map(|line| process_attribute(path, line)));
+}
+
+#[test]
+fn wp283_common_alias_and_linked_modules_hold_the_process_rule_on() {
+    let f = Fixture::new("wp283-common-alias");
+    // The SF-3 alias contributes no lexical Command::new token run.
+    let launch = "use std::process::Command as Launch;\n\
+                  #[allow(clippy::disallowed_methods)]\n\
+                  pub fn compiler(name: &str) -> Launch { Launch::new(name) }\n";
+    f.write("tests/common/launch.rs", launch);
+    f.write("tests/common/nested/proc.rs", launch);
+    f.write("tests/common/oracle.rs", launch);
+    f.write("tests/common/proc.rs", launch);
+    f.write("crates/a/support/unreferenced.rs", launch);
+    f.write("crates/a/tests/launch.rs", "#[path = \"../support/launch.rs\"] mod launch;\n");
+    f.write(
+        "crates/a/support/launch.rs",
+        "#[path = r\"nested/launch.rs\"] mod nested;\n#[expect(clippy::all)]\nfn f() {}\n",
+    );
+    f.write("crates/a/support/nested/launch.rs", launch);
+    assert_eq!(
+        lint(&f),
+        [
+            process_attribute("crates/a/support/launch.rs", 2),
+            process_attribute("crates/a/support/nested/launch.rs", 2),
+            process_attribute("tests/common/launch.rs", 2),
+            process_attribute("tests/common/nested/proc.rs", 2),
+        ]
+    );
+}
+
+/// Run the real lint CLI with a single Python executable, or none.
+fn lint_cli_with_python(f: &Fixture, python: Option<&str>) -> (bool, String) {
+    let bin = f.path("fakebin");
+    std::fs::create_dir_all(&bin).unwrap();
+    if let Some(body) = python {
+        common::make_script(&bin.join("python3"), body);
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .env_clear()
+        .env("PATH", &bin)
+        .env("CARGO_MANIFEST_DIR", f.path("xtask"))
+        .current_dir(f.root())
+        .arg("lint")
+        .output()
+        .unwrap();
+    let text =
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    (out.status.success(), text)
+}
+
+/// Missing or incompatible Python and an invalid parser response must
+/// each refuse the manifest check.
+#[test]
+fn wp283_manifest_parser_fails_closed() {
+    let real = xtask::corpus::find_tool("python3", std::env::var_os("PATH").as_deref()).unwrap();
+    let real = real.to_string_lossy().replace('\'', "'\"'\"'");
+    let old = format!(
+        "exec '{real}' -I -S -c 'import sys; sys.modules[\"tomllib\"] = None; code = sys.argv[4]; \
+         sys.argv = [\"-c\"] + sys.argv[5:]; exec(compile(code, \"<c>\", \"exec\"))' \"$@\"\n"
+    );
+    let control = Fixture::new("wp283-python-control");
+    let (ok, text) = lint_cli_with_python(&control, Some(&format!("exec '{real}' \"$@\"\n")));
+    assert!(ok, "working Python through the same PATH: {text}");
+    for (case, python) in [
+        ("missing Python", None),
+        ("parser exit 1", Some("exit 1\n")),
+        ("no output", Some("exit 0\n")),
+        ("invalid JSON", Some("echo nope\n")),
+        ("no tomllib", Some(old.as_str())),
+    ] {
+        let f = Fixture::new("wp283-python-error");
+        let (ok, text) = lint_cli_with_python(&f, python);
+        assert!(!ok, "{case}: lint passed\n{text}");
+        assert!(text.contains("Cargo.toml: oracle-spawn"), "{case}: {text}");
+    }
+}
+
+#[test]
+fn wp283_workspace_and_crate_manifests_cannot_lower_process_lints() {
+    let f = Fixture::new("wp283-manifest-lints");
+    assert_eq!(lint(&f), none());
+    let root = std::fs::read_to_string(f.path("Cargo.toml")).unwrap();
+    f.write(
+        "Cargo.toml",
+        &format!(
+            r#"{root}
+[workspace.lints.clippy]
+disallowed_methods = "allow"
+style = {{ level = "allow", priority = -1 }}
+all = 'allow'
+pedantic = "allow"
+"#
+        ),
+    );
+    assert_eq!(
+        lint(&f),
+        [
+            "Cargo.toml: oracle-spawn: `workspace.lints.clippy.disallowed_methods` lowers the process lint below warn",
+            "Cargo.toml: oracle-spawn: `workspace.lints.clippy.style` lowers the process lint below warn",
+            "Cargo.toml: oracle-spawn: `workspace.lints.clippy.all` lowers the process lint below warn",
+        ]
+    );
+    f.write("Cargo.toml", &root);
+    let member = "crates/slip_model/Cargo.toml";
+    f.write(
+        member,
+        r#"
+lints.clippy."disallowed\u005fmethods" = { "level" = "allow", priority = 3 }
+lints.clippy."disallowed-method" = "allow"
+lints.clippy."style" = "allow"
+lints.clippy.all = "allow"
+[package]
+name = "slip_model"
+"#,
+    );
+    assert_eq!(
+        lint(&f),
+        [
+            format!(
+                "{member}: oracle-spawn: inherit workspace lints with `[lints] workspace = true`"
+            ),
+            format!(
+                "{member}: oracle-spawn: `lints.clippy.disallowed_methods` lowers the process lint below warn"
+            ),
+            format!(
+                "{member}: oracle-spawn: `lints.clippy.disallowed-method` lowers the process lint below warn"
+            ),
+            format!(
+                "{member}: oracle-spawn: `lints.clippy.style` lowers the process lint below warn"
+            ),
+            format!(
+                "{member}: oracle-spawn: `lints.clippy.all` lowers the process lint below warn"
+            ),
+        ]
+    );
+
+    // Cargo accepts both the inline inheritance table and the dotted form.
+    f.write(member, "lints = { workspace = true }\n[package]\nname = \"slip_model\"\n");
+    f.write("xtask/Cargo.toml", "lints.workspace = true\n[package]\nname = \"xtask\"\n");
+    f.write(
+        "Cargo.toml",
+        &format!(
+            r#"{root}
+[workspace.lints.clippy]
+"disallowed_methods" = {{ level = "warn", priority = 2 }}
+style = 'deny'
+all = "forbid"
+pedantic = "allow"
+# disallowed_methods = "allow"
+"#
+        ),
+    );
+    assert_eq!(lint(&f), none());
+}
+
+#[test]
+fn wp283_spawn_census_matches() {
+    let f = Fixture::new("spawn-census");
+    let source = "fn start() { std::process::Command /* same path */ :: new(\"tool\"); }\n";
+    f.write("crates/a/src/low.rs", source);
+    f.write("tests/common/high.rs", &format!("{source}{source}"));
+    f.write("xtask/src/unlisted.rs", source);
+    f.write(
+        "xtask/src/ignored_words.rs",
+        "// Command::new(\"tool\")\nconst NAME: &str = \"Command::new\";\n",
+    );
+    f.write("xtask/tests/stand_in.rs", source);
+    f.write(
+        "xtask/spawn-census.txt",
+        "# Process constructor census\n\
+         crates/a/src/low.rs 2 subject\n\
+         tests/common/high.rs 1 oracle\n\
+         xtask/src/gone.rs 1 build\n",
+    );
+    assert_eq!(
+        lint(&f),
+        [
+            "crates/a/src/low.rs: spawn-census: 1 process constructor(s), the census says 2",
+            "tests/common/high.rs: spawn-census: 2 process constructor(s), the census says 1",
+            "xtask/src/gone.rs: spawn-census: 0 process constructor(s), the census says 1",
+            "xtask/src/unlisted.rs: spawn-census: 1 process constructor(s), the census says 0",
+        ]
+    );
+    f.write(
+        "xtask/spawn-census.txt",
+        "crates/a/src/low.rs 1 subject\n\
+         tests/common/high.rs 2 oracle\n\
+         xtask/src/unlisted.rs 1 gate # reason for a direct invocation\n",
+    );
+    assert_eq!(lint(&f), none());
+}
+
+/// WP-283 fix round 1, Q4(4): `oracle::user_config_premise` (no
+/// `--no-default-config`) is allowed only in g1's `config_dirs_refused`.
+#[test]
+fn wp283_oracle_spawn_holds_the_config_premise_to_its_test() {
+    let f = Fixture::new("wp283-premise");
+    let src = "fn config_dirs_refused() {\n    oracle::oracle().user_config_premise();\n}\n\
+               fn other() {\n    oracle::oracle().user_config_premise();\n}\n";
+    f.write("crates/slip_cli/tests/g2.rs", src);
+    f.write(
+        "crates/slip_cli/tests/g1.rs",
+        &format!("{src}use crate::oracle::user_config_premise;\n"),
+    );
+    let message = "`Oracle::user_config_premise` reads configuration files; it is only for \
+                   `config_dirs_refused` in crates/slip_cli/tests/g1.rs";
+    assert_eq!(
+        lint(&f),
+        [
+            format!("crates/slip_cli/tests/g1.rs:5: oracle-spawn: {message}"),
+            format!("crates/slip_cli/tests/g1.rs:7: oracle-spawn: {message}"),
+            format!("crates/slip_cli/tests/g2.rs:2: oracle-spawn: {message}"),
+            format!("crates/slip_cli/tests/g2.rs:5: oracle-spawn: {message}"),
         ]
     );
 }

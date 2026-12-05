@@ -51,6 +51,9 @@
 //! against the `host:` line's `clang++-19.path` and `clang++-19` fields.
 //! With `SLIP_BLESS` set (even empty), no step runs and the gate fails.
 
+mod probe_cache;
+pub use probe_cache::ProbeCache;
+
 use crate::ci_session;
 use crate::ci_shard;
 use crate::lint;
@@ -153,6 +156,9 @@ pub struct Options {
     /// `--shard K/N`: the `test` and `kiln` steps run slice `K` of `N`
     /// ([`ci_shard`]); `None` (or `1/1`) runs them whole.
     pub shard: Option<ci_shard::Shard>,
+    /// `--quick`: no Kiln toolchain query, so the `test` step's clang oracle
+    /// is not identified (`spec/harness.md` §2, WP-283).
+    pub quick: bool,
     /// `--accounting <dir>`: the `test` and `kiln` steps write their
     /// accounting file there (`docs/design/notes/258r2-test-step-accounting.md`
     /// §6).
@@ -230,7 +236,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         return Err("`--shard` slices the `test` and `kiln` steps; neither is selected".into());
     }
     let shard = shard.filter(|s| s.n > 1);
-    Ok(Options { steps, keep_going, require_no_skips, shard, accounting })
+    Ok(Options { steps, keep_going, require_no_skips, shard, quick, accounting })
 }
 
 /// Exact environment variable names passed unchanged from the caller into the
@@ -284,8 +290,8 @@ pub const GATE_ENV_PREFIXES: &[&str] = &["CARGO_", "RUSTUP_"];
 pub const GATE_BUILD_DEFAULTS: &[(&str, &str)] =
     &[("CARGO_PROFILE_DEV_DEBUG", "0"), ("CARGO_INCREMENTAL", "0")];
 
-/// An explicit empty flag value shadows Cargo's config-file flags.
-pub const GATE_FLAG_DEFAULTS: [&str; 2] = ["RUSTFLAGS", "RUSTDOCFLAGS"];
+/// An explicit empty value shadows Cargo's config-file flags or wrapper.
+pub const GATE_FLAG_DEFAULTS: [&str; 3] = ["RUSTFLAGS", "RUSTDOCFLAGS", "RUSTC_WRAPPER"];
 
 /// Whether `name` is on the gate environment's allow-list.
 pub fn is_gate_env_var(name: &OsStr) -> bool {
@@ -560,6 +566,12 @@ pub struct HostInfo {
     /// preflight and oracle steps report it instead of claiming `clang++-19`
     /// is missing (WP-278 SF-1).
     pub oracle_probe_error: Option<String>,
+    /// The oracle's `InstalledDir:` line from each `-v` probe, by the
+    /// probe's flags (`None`: the probe printed no single such line). Each
+    /// must be the directory of `realpath(kiln.clangxx)` (WP-283).
+    pub oracle_installed_dirs: Vec<(Vec<String>, Option<PathBuf>)>,
+    /// Configuration files reported by the probes that read any, by flags.
+    pub oracle_config_files: Vec<(Vec<String>, Vec<PathBuf>)>,
     pub kiln_pin: Option<String>,
     /// Exact `slip` executable path built via [`crate::transform::BUILD_SLIP_ARGS`]
     /// and directly spawned for `slip toolchain --json` (WP-257 MF-1 / N-e).
@@ -638,14 +650,14 @@ fn probe_host_inner(root: &Path, cargo: Option<&OsStr>, env: &StepEnv) -> HostIn
             _ => default_probe_flag_vecs(),
         };
         let oracle = clang_pp_19_resolved.as_deref().map_or_else(OracleToolchain::default, |p| {
-            probe_clang_oracle_toolchain(p, &probe_flags, &work_base)
+            probe_clang_oracle_toolchain(p, &probe_flags, &work_base, None)
         });
         (oracle, slip_exe, pin, ktc)
     } else {
         // When the caller supplies no cargo, observe `clang++-19`
         // only through `oracles::clang_command` (Design 257r §2 D2).
         let oracle = clang_pp_19_resolved.as_deref().map_or_else(OracleToolchain::default, |p| {
-            probe_clang_oracle_toolchain(p, &[Vec::new()], &work_base)
+            probe_clang_oracle_toolchain(p, &[Vec::new()], &work_base, None)
         });
         (
             OracleToolchain {
@@ -653,6 +665,8 @@ fn probe_host_inner(root: &Path, cargo: Option<&OsStr>, env: &StepEnv) -> HostIn
                 search: None,
                 gcc: oracle.gcc,
                 probe_error: oracle.probe_error,
+                installed_dirs: oracle.installed_dirs,
+                config_files: oracle.config_files,
             },
             None,
             probe_kiln_pin(root, env.lookup_env("SLIP_KILN_PIN").as_deref(), env),
@@ -668,6 +682,8 @@ fn probe_host_inner(root: &Path, cargo: Option<&OsStr>, env: &StepEnv) -> HostIn
         oracle_search: oracle.search,
         oracle_gcc: oracle.gcc,
         oracle_probe_error: oracle.probe_error,
+        oracle_installed_dirs: oracle.installed_dirs,
+        oracle_config_files: oracle.config_files,
         kiln_pin,
         slip_exe,
         kiln_toolchain,
@@ -927,12 +943,58 @@ pub fn cargo_profile_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String>
     refused
 }
 
-/// Reports verdict-changing rustc and rustdoc switches passed through
-/// Cargo's flags environment variables. Linker arguments remain usable.
-fn rustflags_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String> {
+fn process_rule_lint(lint: &str) -> bool {
+    let lint = lint.replace('-', "_");
+    matches!(lint.as_str(), "warnings" | "renamed_and_removed_lints")
+        || lint.strip_prefix("clippy::").is_some_and(|lint| {
+            matches!(lint, "all" | "style") || lint.starts_with("disallowed_method")
+        })
+}
+
+fn lint_level_flag<'a>(
+    arg: &'a str,
+    short: Option<&'a str>,
+    args: &mut impl Iterator<Item = &'a str>,
+) -> Option<(&'a str, Option<&'a str>)> {
+    let (flag, inline) = arg.split_once('=').map_or((arg, None), |(f, v)| (f, Some(v)));
+    match (flag, short) {
+        ("--allow" | "--warn" | "--cap-lints" | "--force-warn", _) => {
+            Some((flag, inline.or_else(|| args.next())))
+        }
+        (_, Some(short)) if short.starts_with(['A', 'W']) => {
+            let (level, value) = short.split_at(1);
+            let flag = if level == "A" { "--allow" } else { "--warn" };
+            let value = if value.is_empty() { args.next() } else { Some(value) };
+            Some((flag, value))
+        }
+        _ => None,
+    }
+}
+
+/// Refuse caller compiler settings that can weaken the process rule. Full
+/// preflight also reports the verdict-changing codegen switches (WP-275).
+/// Each flag source uses Cargo's argument boundaries, including linker operands.
+fn compiler_options_preflight(
+    gate_env: &[(OsString, OsString)],
+    check_codegen: bool,
+) -> Vec<String> {
     let mut refused = Vec::new();
     for (name, value) in gate_env {
         let Some(name) = name.to_str() else { continue };
+        if !value.is_empty()
+            && matches!(
+                name,
+                "RUSTC_WRAPPER"
+                    | "RUSTC_WORKSPACE_WRAPPER"
+                    | "CARGO_BUILD_RUSTC_WRAPPER"
+                    | "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"
+            )
+        {
+            refused.push(format!(
+                "preflight: {name} is set: a rustc wrapper can change the gate's compiler invocation; unset it"
+            ));
+        }
+
         let encoded = matches!(name, "CARGO_ENCODED_RUSTFLAGS" | "CARGO_ENCODED_RUSTDOCFLAGS");
         let target = name
             .strip_prefix("CARGO_TARGET_")
@@ -953,6 +1015,7 @@ fn rustflags_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String> {
             .split(|c: char| if encoded { c == '\x1f' } else { c.is_ascii_whitespace() })
             .filter(|arg| !arg.is_empty());
         let mut keys = BTreeSet::new();
+        let mut lint_levels = BTreeSet::new();
         while let Some(arg) = args.next() {
             if arg == "--" {
                 break;
@@ -963,13 +1026,24 @@ fn rustflags_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String> {
                 .strip_prefix('-')
                 .filter(|arg| !arg.starts_with('-'))
                 .map(|arg| arg.trim_start_matches(['g', 'v', 'V', 'h']));
+            if let Some((flag, value)) = lint_level_flag(arg, short, &mut args) {
+                if name.ends_with("RUSTFLAGS")
+                    && let Some(value) = value.filter(|&value| match flag {
+                        "--cap-lints" => matches!(value, "allow" | "warn"),
+                        _ => process_rule_lint(value),
+                    })
+                {
+                    lint_levels.insert(format!("{flag} {value}"));
+                }
+                continue;
+            }
             let option = match (arg, short) {
                 (_, Some(short)) if short.starts_with('O') => {
                     keys.insert("opt-level".to_owned());
                     continue;
                 }
                 ("--codegen", _) | (_, Some("C")) => args.next(),
-                (_, Some("L" | "l" | "o" | "A" | "W" | "D" | "F" | "Z")) => {
+                ("--deny" | "--forbid", _) | (_, Some("L" | "l" | "o" | "D" | "F" | "Z")) => {
                     args.next();
                     None
                 }
@@ -985,11 +1059,18 @@ fn rustflags_preflight(gate_env: &[(OsString, OsString)]) -> Vec<String> {
                 }
             }
         }
-        if !keys.is_empty() {
+        if check_codegen && !keys.is_empty() {
             let keys: Vec<_> = keys.into_iter().collect();
             refused.push(format!(
                 "preflight: {name} sets codegen options that can change what the tests check: {}; unset them",
                 keys.join(", ")
+            ));
+        }
+        if !lint_levels.is_empty() {
+            let lint_levels: Vec<_> = lint_levels.into_iter().collect();
+            refused.push(format!(
+                "preflight: {name} sets lint levels that can weaken the gate's process rule: {}; unset them",
+                lint_levels.join(", ")
             ));
         }
     }
@@ -1006,7 +1087,7 @@ pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
     check_preflight_path_entries(path_env.as_deref(), &mut missing);
     missing.extend(rss_cap_preflight(env.rss_cap_kb.as_deref(), info.own_status.as_deref()));
     missing.extend(cargo_profile_preflight(&env.gate_env));
-    missing.extend(rustflags_preflight(&env.gate_env));
+    missing.extend(compiler_options_preflight(&env.gate_env, true));
 
     if let Some(err) = &info.oracle_probe_error {
         missing.push(format!("preflight: {err}"));
@@ -1026,24 +1107,7 @@ pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
         );
     }
 
-    let oracle_major = info
-        .clang_pp_19
-        .as_deref()
-        .and_then(parse_clang_major)
-        .unwrap_or(EXPECTED_ORACLE_LLVM_MAJOR);
-    if let Some(ver) = info.clang_pp_19.as_deref()
-        && let Some(parsed) = parse_clang_major(ver)
-        && parsed != EXPECTED_ORACLE_LLVM_MAJOR
-    {
-        let clang_path = info
-            .clang_pp_19_path
-            .as_deref()
-            .map_or_else(|| "clang++-19".to_owned(), |p| p.display().to_string());
-        missing.push(format!(
-            "preflight: `clang++-19` oracle at {clang_path} reports LLVM major {parsed}, \
-             expected {EXPECTED_ORACLE_LLVM_MAJOR}"
-        ));
-    }
+    missing.extend(oracle_major_failure(info, "preflight"));
 
     match &info.kiln_toolchain {
         KilnToolchainProbe::NotQueried => {
@@ -1057,7 +1121,7 @@ pub fn check_preflight(info: &HostInfo, env: &StepEnv) -> Vec<String> {
             ));
         }
         KilnToolchainProbe::Ok(tc) => {
-            check_preflight_kiln_toolchain(info, tc, oracle_major, &mut missing);
+            check_preflight_kiln_toolchain(info, tc, &mut missing);
         }
     }
 
@@ -1211,20 +1275,29 @@ pub fn verify_clang_identity(
     }
 }
 
-/// Runs `slip toolchain --json` on an existing `slip` executable and parses
-/// Kiln's resolved host toolchain (`spec/exec.md` §8.15, Design 257r §3).
-/// Uses the corpus command's current directory and optional PATH override.
+/// Runs `slip toolchain --json` on an existing `slip` executable for a corpus
+/// judge and parses Kiln's resolved host toolchain (`spec/exec.md` §8.15,
+/// Design 257r §3): the caller's environment and current directory, with
+/// `PATH` set to `judge_path`, the `PATH` the judge's compilers are looked up
+/// in (both judges pass it, WP-283 N-A), when given.
 pub fn query_kiln_toolchain(
     slip: &Path,
-    path_env: Option<&OsStr>,
+    judge_path: Option<&OsStr>,
 ) -> Result<KilnToolchain, String> {
-    let desc = format!("{} toolchain --json", slip.display());
     let caller_env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     let mut cmd = test_runner::command_with_env(slip, &caller_env);
-    cmd.args(["toolchain", "--json"]).stdin(Stdio::null());
-    if let Some(path) = path_env {
+    if let Some(path) = judge_path {
         cmd.env("PATH", path);
     }
+    run_kiln_toolchain_query(cmd, slip)
+}
+
+/// Runs `cmd` (`slip` in the caller's environment and directory) with
+/// `toolchain --json` and parses its report: the one spawn-and-parse path of
+/// the gate's probe and the corpus judges (WP-283 N-B).
+fn run_kiln_toolchain_query(mut cmd: Command, slip: &Path) -> Result<KilnToolchain, String> {
+    let desc = format!("{} toolchain --json", slip.display());
+    cmd.args(["toolchain", "--json"]);
     let (stdout, stderr_bytes, status) = run_cmd_capture(&cmd, &desc)?;
     if !status.success() {
         let stderr = String::from_utf8_lossy(&stderr_bytes);
@@ -1248,6 +1321,10 @@ fn check_preflight_oracle_identity(
     };
     if let Err(e) = verify_clang_identity(oracle_path, kiln_clangxx, clang_desc, "preflight") {
         missing.push(e);
+        return;
+    }
+    if info.oracle_probe_error.is_none() && info.clang_pp_19.is_some() {
+        missing.extend(installed_dir_failures(info, kiln_clangxx, "preflight"));
     }
 }
 
@@ -1490,12 +1567,7 @@ fn check_preflight_path_entries(path_env: Option<&OsStr>, missing: &mut Vec<Stri
     }
 }
 
-fn check_preflight_kiln_toolchain(
-    info: &HostInfo,
-    tc: &KilnToolchain,
-    oracle_major: u32,
-    missing: &mut Vec<String>,
-) {
+fn check_preflight_kiln_toolchain(info: &HostInfo, tc: &KilnToolchain, missing: &mut Vec<String>) {
     let clang_desc = info
         .clang_pp_19_path
         .as_deref()
@@ -1511,18 +1583,7 @@ fn check_preflight_kiln_toolchain(
                 .to_owned(),
         );
     }
-    if let (Some(dir), Some(major)) = (&tc.llvm_dir, tc.llvm_major)
-        && major != oracle_major
-    {
-        missing.push(format!(
-            "preflight: Kiln selected LLVM {major} ({}) while the clang oracle \
-             ({clang_desc}) is LLVM {oracle_major}; Slip and the oracle must parse \
-             against the same LLVM toolchain (put LLVM {oracle_major}'s bin directory \
-             first on PATH, remove LLVM {major} from PATH, or align the oracle with \
-             LLVM {major})",
-            dir.display()
-        ));
-    }
+    missing.extend(kiln_major_failure(info, tc, "preflight"));
     check_preflight_oracle_identity(info, tc, &clang_desc, missing);
 
     // 2. Design 257r §2 D4 checks 1–3 + host-label membership (§3).
@@ -1673,12 +1734,194 @@ fn parse_clang_selected_gcc(stderr: &str) -> Option<PathBuf> {
     None
 }
 
+/// The path of clang's one `InstalledDir: <path>` line in `-v` or `-###`
+/// standard error (a trailing `\r` dropped); `None` when there is no such
+/// line, more than one, or its path is empty. Clang derives it from the real
+/// path of its executable, or, with `-no-canonical-prefixes`, from the path
+/// it was run by; it finds its headers and resource directory from it.
+pub fn parse_clang_installed_dir(stderr: &str) -> Option<PathBuf> {
+    let mut found = None;
+    for raw in stderr.lines() {
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        if let Some(rest) = line.strip_prefix("InstalledDir: ") {
+            if rest.is_empty() || found.is_some() {
+                return None;
+            }
+            found = Some(PathBuf::from(rest));
+        }
+    }
+    found
+}
+
+/// Configuration files clang says it read, in the order reported.
+pub fn parse_clang_config_files(stderr: &str) -> Vec<PathBuf> {
+    stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("Configuration file: "))
+        .map(PathBuf::from)
+        .collect()
+}
+
+pub(crate) fn verify_no_clang_config_files(
+    files: &[PathBuf],
+    oracle_desc: &str,
+    flags: &str,
+    context: &str,
+) -> Result<(), String> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let paths = files.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(", ");
+    Err(format!(
+        "{context}: clang oracle ({oracle_desc}) run with {flags} reported `Configuration file:` for {paths}"
+    ))
+}
+
+#[cfg(test)]
+mod config_file_tests {
+    use super::*;
+
+    #[test]
+    fn wp283_config_file_line_shapes() {
+        assert!(parse_clang_config_files("clang version 19\nInstalledDir: /a\n").is_empty());
+        assert_eq!(
+            parse_clang_config_files("Configuration file: /a.cfg\n"),
+            [PathBuf::from("/a.cfg")]
+        );
+        assert_eq!(
+            parse_clang_config_files(
+                "Configuration file: /a b.cfg\r\n Configuration file: /lookalike.cfg\nConfiguration file: /b.cfg\n",
+            ),
+            [PathBuf::from("/a b.cfg"), PathBuf::from("/b.cfg")]
+        );
+    }
+}
+
+/// The `InstalledDir:` every clang oracle must report: the directory of
+/// `realpath(kiln_clangxx)` (WP-283).
+pub fn kiln_installed_dir(kiln_clangxx: &Path, context: &str) -> Result<PathBuf, String> {
+    let real = std::fs::canonicalize(kiln_clangxx).map_err(|e| {
+        format!(
+            "{context}: cannot resolve real path of Kiln's selected clang++ ({}): {e}",
+            kiln_clangxx.display()
+        )
+    })?;
+    real.parent().map(Path::to_path_buf).ok_or_else(|| {
+        format!("{context}: Kiln's selected clang++ ({}) has no directory", real.display())
+    })
+}
+
+/// Verifies that a clang oracle run with `flags` reported `InstalledDir:`
+/// `expected` exactly (WP-283, one check for FU-1 and FU-2): a wrapper that
+/// runs another clang reports that clang's directory, and a driver run by a
+/// path in another directory with `-no-canonical-prefixes` reports that
+/// directory, from which it would read other headers. No canonicalization:
+/// clang reports the canonical directory unless told not to.
+pub fn verify_installed_dir(
+    reported: Option<&Path>,
+    expected: &Path,
+    oracle_desc: &str,
+    flags: &str,
+    context: &str,
+) -> Result<(), String> {
+    match reported {
+        Some(dir) if dir == expected => Ok(()),
+        Some(dir) => Err(format!(
+            "{context}: clang oracle ({oracle_desc}) run with {flags} reports InstalledDir {}, \
+             not {}, the directory of Kiln's selected clang++; it is another clang or \
+             reads another installation",
+            dir.display(),
+            expected.display(),
+        )),
+        None => Err(format!(
+            "{context}: clang oracle ({oracle_desc}) run with {flags} reported no single \
+             `InstalledDir:` line; its installation cannot be identified"
+        )),
+    }
+}
+
+/// The oracle's own LLVM major check (`clang++-19 --version` against
+/// [`EXPECTED_ORACLE_LLVM_MAJOR`]), shared by `preflight` and every step that
+/// runs the oracle (WP-283 N-1).
+fn oracle_major_failure(info: &HostInfo, context: &str) -> Option<String> {
+    let parsed = parse_clang_major(info.clang_pp_19.as_deref()?)?;
+    if parsed == EXPECTED_ORACLE_LLVM_MAJOR {
+        return None;
+    }
+    let clang_path = info
+        .clang_pp_19_path
+        .as_deref()
+        .map_or_else(|| "clang++-19".to_owned(), |p| p.display().to_string());
+    Some(format!(
+        "{context}: `clang++-19` oracle at {clang_path} reports LLVM major {parsed}, \
+         expected {EXPECTED_ORACLE_LLVM_MAJOR}"
+    ))
+}
+
+/// The oracle's LLVM major ([`EXPECTED_ORACLE_LLVM_MAJOR`] when it cannot be
+/// read).
+fn oracle_major(info: &HostInfo) -> u32 {
+    info.clang_pp_19.as_deref().and_then(parse_clang_major).unwrap_or(EXPECTED_ORACLE_LLVM_MAJOR)
+}
+
+/// Kiln's selected LLVM major against the oracle's, shared by `preflight`
+/// and every step that runs the oracle (WP-283 N-1).
+fn kiln_major_failure(info: &HostInfo, tc: &KilnToolchain, context: &str) -> Option<String> {
+    let oracle_major = oracle_major(info);
+    let (Some(dir), Some(major)) = (&tc.llvm_dir, tc.llvm_major) else { return None };
+    if major == oracle_major {
+        return None;
+    }
+    let clang_desc = info
+        .clang_pp_19_path
+        .as_deref()
+        .map_or_else(|| "clang++-19".to_owned(), |p| p.display().to_string());
+    Some(format!(
+        "{context}: Kiln selected LLVM {major} ({}) while the clang oracle \
+         ({clang_desc}) is LLVM {oracle_major}; Slip and the oracle must parse \
+         against the same LLVM toolchain (put LLVM {oracle_major}'s bin directory \
+         first on PATH, remove LLVM {major} from PATH, or align the oracle with \
+         LLVM {major})",
+        dir.display()
+    ))
+}
+
+/// Every probe's `InstalledDir:` against Kiln's `clangxx` (WP-283).
+fn installed_dir_failures(info: &HostInfo, kiln_clangxx: &Path, context: &str) -> Vec<String> {
+    let oracle_desc = info
+        .clang_pp_19_path
+        .as_deref()
+        .map_or_else(|| "clang++-19".to_owned(), |p| p.display().to_string());
+    let expected = match kiln_installed_dir(kiln_clangxx, context) {
+        Ok(dir) => dir,
+        Err(e) => return vec![e],
+    };
+    if info.oracle_installed_dirs.is_empty() {
+        return vec![format!(
+            "{context}: clang oracle ({oracle_desc}) was not probed for `InstalledDir:`"
+        )];
+    }
+    info.oracle_installed_dirs
+        .iter()
+        .filter_map(|(flags, dir)| {
+            let flags = format!("the probe flags {flags:?}");
+            verify_installed_dir(dir.as_deref(), &expected, &oracle_desc, &flags, context).err()
+        })
+        .chain(info.oracle_config_files.iter().filter_map(|(flags, files)| {
+            let flags = format!("the probe flags {flags:?}");
+            verify_no_clang_config_files(files, &oracle_desc, &flags, context).err()
+        }))
+        .collect()
+}
+
 #[derive(Default)]
 struct OracleToolchain {
     version: Option<String>,
     search: Option<Vec<SearchListReport>>,
     gcc: Option<PathBuf>,
     probe_error: Option<String>,
+    installed_dirs: Vec<(Vec<String>, Option<PathBuf>)>,
+    config_files: Vec<(Vec<String>, Vec<PathBuf>)>,
 }
 
 static PREFLIGHT_ORACLE_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -1704,6 +1947,7 @@ fn probe_clang_oracle_toolchain(
     clang_pp_19: &Path,
     probe_flags: &[Vec<String>],
     work_base: &Path,
+    probe_cache: Option<&ProbeCache>,
 ) -> OracleToolchain {
     let Some(first_flags) = probe_flags.first() else { return OracleToolchain::default() };
     let probe_name = |flags: &[String]| {
@@ -1724,6 +1968,8 @@ fn probe_clang_oracle_toolchain(
         };
     }
 
+    let cached =
+        probe_cache.and_then(|cache| cache.key(clang_pp_19, probe_flags).map(|key| (cache, key)));
     let mut oracle = OracleToolchain::default();
     let mut reports = Vec::with_capacity(probe_flags.len());
     for (idx, flags) in probe_flags.iter().enumerate() {
@@ -1732,7 +1978,11 @@ fn probe_clang_oracle_toolchain(
         let mut cmd =
             crate::transform::oracles::clang_command(clang_pp_19, &args, &dir, &tmp, None);
         cmd.stdin(Stdio::null());
-        let out = match cmd.output() {
+        let raw = match &cached {
+            Some((cache, key)) => cache.output(key, idx, || cmd.output()),
+            None => cmd.output(),
+        };
+        let out = match raw {
             Ok(out) => out,
             Err(e) => {
                 oracle.probe_error = Some(format!("{} failed to run: {e}", probe_name(flags)));
@@ -1766,6 +2016,11 @@ fn probe_clang_oracle_toolchain(
                 return oracle;
             }
             oracle.gcc = parse_clang_selected_gcc(&stderr);
+        }
+        oracle.installed_dirs.push((flags.clone(), parse_clang_installed_dir(&stderr)));
+        let config_files = parse_clang_config_files(&stderr);
+        if !config_files.is_empty() {
+            oracle.config_files.push((flags.clone(), config_files));
         }
         let Some((quote, angled)) = parse_clang_v_search_lists(&stderr) else {
             oracle.probe_error = Some(format!(
@@ -2015,25 +2270,11 @@ fn probe_kiln_toolchain(
         Ok(p) => p,
         Err(e) => return (None, KilnToolchainProbe::Failed(e)),
     };
-    let desc = format!("{} toolchain --json", slip_exe.display());
     let mut cmd = test_runner::command_with_env(&slip_exe, &env.gate_env);
-    cmd.args(["toolchain", "--json"]).current_dir(root);
-    let (stdout, stderr_bytes, status) = match run_cmd_capture(&cmd, &desc) {
-        Ok(res) => res,
-        Err(e) => return (Some(slip_exe), KilnToolchainProbe::Failed(e)),
-    };
-    if !status.success() {
-        let stderr = String::from_utf8_lossy(&stderr_bytes);
-        let detail =
-            if stderr.trim().is_empty() { String::new() } else { format!(": {}", stderr.trim()) };
-        return (
-            Some(slip_exe),
-            KilnToolchainProbe::Failed(format!("`{desc}` failed ({status}){detail}")),
-        );
-    }
-    let probe = match parse_kiln_toolchain_json(&stdout) {
+    cmd.current_dir(root);
+    let probe = match run_kiln_toolchain_query(cmd, &slip_exe) {
         Ok(tc) => KilnToolchainProbe::Ok(Box::new(tc)),
-        Err(e) => KilnToolchainProbe::Failed(format!("malformed toolchain JSON: {e}")),
+        Err(e) => KilnToolchainProbe::Failed(e),
     };
     (Some(slip_exe), probe)
 }
@@ -2162,8 +2403,23 @@ pub fn run(
         let _ = out.flush();
         return false;
     }
-    let needs_kiln_toolchain =
-        opts.steps.iter().any(|&s| matches!(s, "preflight" | "kiln" | "transform" | "clang-lint"));
+    // Standalone and quick invocations can omit the preflight step. Check
+    // before the entry probe or any other Cargo process uses the caller's flags.
+    let compiler_options = compiler_options_preflight(&env.gate_env, false);
+    if !compiler_options.is_empty() {
+        for message in compiler_options {
+            let _ = writeln!(out, "{message}");
+        }
+        let _ = writeln!(out, "ci: FAILED (preflight)");
+        let _ = out.flush();
+        return false;
+    }
+    // The `test` step's binaries spawn clang too (WP-283), so it is
+    // identified like `kiln`, except under `--quick`, which builds no `slip`.
+    let needs_kiln_toolchain = opts.steps.iter().any(|&s| {
+        matches!(s, "preflight" | "kiln" | "transform" | "clang-lint")
+            || (s == "test" && !opts.quick)
+    });
     let needs_cargo_probe = opts.steps.iter().any(|&s| s != "lint");
 
     let Ok(reentry) = snapshot_reentry(opts, root, cargo, xtask, env, out) else {
@@ -2411,8 +2667,20 @@ fn run_step(
         "clippy" => {
             run_clippy_step(cargo, root, &[&["clippy"][..], &clippy_tail].concat(), env, out)
         }
-        "test" => run_test_step("test", shard, root, cargo, xtask, &[], env, accounting, &[], out),
+        // Both test steps run binaries that spawn the clang oracle through
+        // `tests/common/oracle.rs`: it is identified before any of them runs
+        // (Design 257r D1, WP-283), except under `--quick` (no Kiln query).
+        "test" => {
+            if !test_step_oracle(opts.quick, host_info, out) {
+                return StepOutcome::failed();
+            }
+            run_test_step("test", shard, root, cargo, xtask, &[], env, accounting, &[], out)
+        }
+        // Sliced, the clippy runs in slice 1 only (spec/harness.md §2.1).
         "kiln" => {
+            if !verify_step_oracle_identity("kiln", host_info, out) {
+                return StepOutcome::failed();
+            }
             let clippy = [&["clippy"][..], &kiln_packages, &clippy_tail].concat();
             run_kiln_step(&clippy, shard, root, cargo, xtask, env, accounting, out)
         }
@@ -2472,6 +2740,20 @@ fn run_step(
     }
 }
 
+/// The `test` step's oracle check: [`verify_step_oracle_identity`], or under
+/// `--quick` (which queries no Kiln toolchain) a note that it is not done.
+fn test_step_oracle(quick: bool, host_info: &HostInfo, out: &mut dyn Write) -> bool {
+    if quick {
+        let _ = writeln!(
+            out,
+            "test: note: the clang oracle is not identified under `--quick` (spec/harness.md §2)"
+        );
+        return true;
+    }
+    verify_step_oracle_identity("test", host_info, out)
+}
+
+/// Prints `error: <e>` and fails the step.
 fn run_clippy_step(
     cargo: &OsStr,
     root: &Path,
@@ -3895,70 +4177,111 @@ fn cargo_ok_with_env(
     }
 }
 
-/// Verifies oracle identity and search-list agreement from the run's probed
-/// [`HostInfo`] before any step that spawns the clang oracle (`transform` or
-/// `clang-lint`), so step-selected runs (`--step transform`, `--step clang-lint`)
-/// never pass with an unidentified wrapper or mismatched toolchain even when
-/// `preflight` was not selected (WP-278 FU-1).
+/// Verifies the oracle from the run's probed [`HostInfo`] before any step
+/// that spawns it (`test` and `kiln`, whose binaries spawn it through
+/// `tests/common/oracle.rs`, `transform` and `clang-lint`), so step-selected
+/// runs never pass with an unidentified wrapper or mismatched toolchain even
+/// when `preflight` was not selected (WP-278 FU-1, WP-283): prints each of
+/// [`oracle_identity_failures`] and passes when there is none.
 fn verify_step_oracle_identity(step_name: &str, host_info: &HostInfo, out: &mut dyn Write) -> bool {
-    if let Some(err) = &host_info.oracle_probe_error {
-        let _ = writeln!(out, "{step_name}: {err}");
-        return false;
+    let failures = oracle_identity_failures(step_name, host_info);
+    for msg in &failures {
+        let _ = writeln!(out, "{msg}");
+    }
+    failures.is_empty()
+}
+
+/// The one identity check of a clang oracle against Kiln's selection, shared
+/// by every gate step that runs the oracle and both corpus judges
+/// (`corpus::judge`; WP-283 and its fix round 1, WA-1): from `info` (the
+/// gate's [`probe_host`], or a judge's [`probe_oracle`] of its driver) the
+/// oracle's LLVM major and Kiln's (N-1), `realpath` identity with
+/// `kiln.clangxx` (D3), each probe's `InstalledDir:` (FU-1, FU-2) and the
+/// search lists (D4 checks 1-3 and the host labels). Each failure is one
+/// message prefixed with `context`; none: identified.
+pub fn oracle_identity_failures(context: &str, info: &HostInfo) -> Vec<String> {
+    if let Some(err) = &info.oracle_probe_error {
+        return vec![format!("{context}: {err}")];
     }
     let (Some(oracle_path), Some(_)) =
-        (host_info.clang_pp_19_path.as_deref(), host_info.clang_pp_19.as_deref())
+        (info.clang_pp_19_path.as_deref(), info.clang_pp_19.as_deref())
     else {
-        let _ = writeln!(
-            out,
-            "{step_name}: cannot verify clang oracle: `clang++-19` is missing from PATH"
-        );
-        return false;
+        return vec![format!(
+            "{context}: cannot verify clang oracle: `clang++-19` is missing from PATH"
+        )];
     };
-    let tc = match &host_info.kiln_toolchain {
+    let tc = match &info.kiln_toolchain {
         KilnToolchainProbe::NotQueried => {
-            let _ = writeln!(
-                out,
-                "{step_name}: cannot verify clang oracle identity: Kiln toolchain was not \
+            return vec![format!(
+                "{context}: cannot verify clang oracle identity: Kiln toolchain was not \
                  queried via `slip toolchain --json`"
-            );
-            return false;
+            )];
         }
         KilnToolchainProbe::Failed(err) => {
-            let _ = writeln!(
-                out,
-                "{step_name}: cannot verify clang oracle identity: failed to query Kiln \
+            return vec![format!(
+                "{context}: cannot verify clang oracle identity: failed to query Kiln \
                  toolchain via `slip toolchain --json`: {err}"
-            );
-            return false;
+            )];
         }
         KilnToolchainProbe::Ok(tc) => tc,
     };
     let Some(kiln_clangxx) = tc.clangxx.as_deref() else {
-        let _ = writeln!(
-            out,
-            "{step_name}: cannot verify clang oracle identity: Kiln selected no LLVM \
+        return vec![format!(
+            "{context}: cannot verify clang oracle identity: Kiln selected no LLVM \
              installation (no clang++ driver)"
-        );
-        return false;
+        )];
     };
     let mut failures = Vec::new();
     let clang_desc = oracle_path.display().to_string();
-    if let Err(msg) = verify_clang_identity(oracle_path, kiln_clangxx, &clang_desc, step_name) {
+    failures.extend(oracle_major_failure(info, context));
+    failures.extend(kiln_major_failure(info, tc, context));
+    if let Err(msg) = verify_clang_identity(oracle_path, kiln_clangxx, &clang_desc, context) {
         failures.push(msg);
+    } else {
+        failures.extend(installed_dir_failures(info, kiln_clangxx, context));
     }
     let mut list_failures = Vec::new();
-    check_preflight_search_lists(host_info, tc, &clang_desc, &mut list_failures);
+    check_preflight_search_lists(info, tc, &clang_desc, &mut list_failures);
     for msg in list_failures {
         let body = msg.strip_prefix("preflight: ").unwrap_or(&msg);
-        failures.push(format!("{step_name}: {body}"));
+        failures.push(format!("{context}: {body}"));
     }
-    if failures.is_empty() {
-        return true;
+    failures
+}
+
+/// A corpus judge's driver probed as the gate probes `clang++-19`
+/// ([`probe_host`]): its `-v` probes through
+/// [`crate::transform::oracles::clang_command`] with the flags of Kiln's
+/// search table `tc` (the four expected sets when it has other ones), in a
+/// scratch directory under `work_base`, and `tc` as Kiln's selection; the
+/// input of [`oracle_identity_failures`] (WP-283 fix round 1, WA-1).
+pub fn probe_oracle(driver: &Path, tc: &KilnToolchain, work_base: &Path) -> HostInfo {
+    probe_oracle_with_cache(driver, tc, work_base, None)
+}
+
+pub(crate) fn probe_oracle_with_cache(
+    driver: &Path,
+    tc: &KilnToolchain,
+    work_base: &Path,
+    probe_cache: Option<&ProbeCache>,
+) -> HostInfo {
+    let probe_flags = if search_table_matches_expected(&tc.search) {
+        tc.search.iter().map(|s| s.flags.clone()).collect()
+    } else {
+        default_probe_flag_vecs()
+    };
+    let oracle = probe_clang_oracle_toolchain(driver, &probe_flags, work_base, probe_cache);
+    HostInfo {
+        clang_pp_19: oracle.version,
+        clang_pp_19_path: Some(driver.to_path_buf()),
+        oracle_search: oracle.search,
+        oracle_gcc: oracle.gcc,
+        oracle_probe_error: oracle.probe_error,
+        oracle_installed_dirs: oracle.installed_dirs,
+        oracle_config_files: oracle.config_files,
+        kiln_toolchain: KilnToolchainProbe::Ok(Box::new(tc.clone())),
+        ..HostInfo::default()
     }
-    for msg in &failures {
-        let _ = writeln!(out, "{msg}");
-    }
-    false
 }
 
 /// Verifies that `transform` or `clang-lint` printed a single
@@ -4173,6 +4496,10 @@ pub fn list_binaries(
         "kiln" => KILN_CRATES,
         _ => return Err(format!("`--list-binaries` takes `test` or `kiln`, not `{step}`")),
     };
+    let compiler_options = compiler_options_preflight(&env.gate_env, false);
+    if !compiler_options.is_empty() {
+        return Err(compiler_options.join("\n"));
+    }
     let pkg_args: Vec<&str> = selected.iter().flat_map(|c| ["-p", c]).collect();
     let step_env = test_step_env(env);
     let a0_args =

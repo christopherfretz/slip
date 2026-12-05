@@ -8,10 +8,14 @@
 //! - Both policy errors of `09` §3.1 exit 3 with exact stderr messages.
 //! - Both `--format text` and `--format json` (`slip.survey.v1`) are valid and deterministic.
 
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
+
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use slip_exec::store::{Access, Store};
 use slip_model::json;
@@ -45,7 +49,7 @@ fn write_cdb(dir: &Path, files: &[&str]) -> PathBuf {
 }
 
 fn run_slip(args: &[OsString]) -> (i32, String, String) {
-    let out = Command::new(slip_bin()).args(args).output().unwrap();
+    let out = proc::program(slip_bin()).args(args).output().unwrap();
     (
         out.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -251,7 +255,8 @@ fn assert_policy_errors(root: &Path, base_args: &[OsString]) {
 // ===========================================================================
 
 fn clang_syntax_only(root: &Path, tu: &Path) {
-    let out = Command::new("clang++-19")
+    let out = oracle::oracle()
+        .compile()
         .arg("-std=c++20")
         .arg("-fsyntax-only")
         .arg(format!("-I{}", root.display()))

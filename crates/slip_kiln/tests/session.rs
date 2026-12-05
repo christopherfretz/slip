@@ -7,6 +7,8 @@
 
 mod common;
 
+use common::proc;
+
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1457,7 +1459,7 @@ fn wp163_kiln_switch_in_environment_refuses_the_compile() {
         return;
     }
     for var in ["KILN_VERIFY_SUBST_FAILED", "KILN_FN_NAMES_VERIFY"] {
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
+        let out = proc::program(std::env::current_exe().unwrap())
             .args(["wp163_kiln_switch_in_environment_refuses_the_compile", "--exact"])
             .args(["--test-threads=1", "--nocapture"])
             .env(CHILD, var)

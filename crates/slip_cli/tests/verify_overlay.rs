@@ -9,9 +9,13 @@
 #![cfg(target_os = "linux")]
 
 mod common;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use slip_exec::store::{Access, Store};
@@ -60,7 +64,7 @@ impl Tree {
     }
 
     fn slip(&self, args: &[&str]) -> (Option<i32>, String, String) {
-        let mut child = Command::new(SLIP)
+        let mut child = proc::program(SLIP)
             .args(args)
             .current_dir(&self.root)
             .stdin(Stdio::null())

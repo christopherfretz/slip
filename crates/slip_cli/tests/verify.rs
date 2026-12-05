@@ -14,6 +14,10 @@
 //! about an indeterminate unit.
 
 mod common;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 #[path = "verify/wp268_attributes.rs"]
 mod wp268_attributes;
@@ -135,7 +139,7 @@ impl Fixture {
     }
 
     fn slip(&self, args: &[&str]) -> Out {
-        let mut cmd = Command::new(SLIP);
+        let mut cmd = proc::program(SLIP);
         cmd.args(args).current_dir(&self.root);
         run_bounded(cmd)
     }

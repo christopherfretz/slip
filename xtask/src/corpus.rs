@@ -25,13 +25,16 @@
 //! target list for the generate step. A step that runs first removes the
 //! stamps of the steps after it.
 
+pub mod build_env;
 pub mod build_tree;
+pub mod judge;
 pub mod migrate;
 pub mod migrate_plot;
 pub mod rename;
 pub mod rows;
 pub mod survey;
 
+use build_env::{BuildEnv, Jobserver};
 pub use rows::Corpus;
 
 use std::ffi::{OsStr, OsString};
@@ -450,8 +453,22 @@ pub struct Configured {
 /// `corpus configure`: fetch (a no-op when present), cmake with
 /// `CMAKE_EXPORT_COMPILE_COMMANDS=ON`, then `make` of the generate
 /// targets, then the generated check.
-pub fn configure(c: &Corpus, ctx: &mut Ctx) -> Result<Configured, String> {
+pub fn configure(c: &Corpus, ctx: &mut Ctx, jobs: &Jobserver) -> Result<Configured, String> {
+    let tmp = ctx.layout.dir.join("configure-tmp");
+    let build_env = BuildEnv::new(ctx.path.as_deref().unwrap_or_default(), &tmp, jobs)?;
     let _lock = Lock::take(&ctx.layout)?;
+    std::fs::create_dir_all(&tmp).map_err(|e| format!("cannot create {}: {e}", tmp.display()))?;
+    let outcome = configure_in(c, ctx, &build_env, jobs);
+    let _ = std::fs::remove_dir_all(&tmp);
+    outcome
+}
+
+fn configure_in(
+    c: &Corpus,
+    ctx: &mut Ctx,
+    build_env: &BuildEnv,
+    jobs: &Jobserver,
+) -> Result<Configured, String> {
     fetch_locked(c, ctx)?;
     let layout = ctx.layout.clone();
     let Some(commit) = stamped_commit(c, &layout) else {
@@ -481,7 +498,7 @@ pub fn configure(c: &Corpus, ctx: &mut Ctx) -> Result<Configured, String> {
         ));
         let start = Instant::now();
         run_logged(
-            Command::new(&cmake).args(&args).current_dir(&layout.build),
+            build_env.command(&cmake).args(&args).current_dir(&layout.build),
             "cmake",
             &log,
             ctx,
@@ -503,7 +520,7 @@ pub fn configure(c: &Corpus, ctx: &mut Ctx) -> Result<Configured, String> {
         Done::Current
     } else {
         remove_stamp(&layout.generate_stamp())?;
-        run_generate(&plan, &make, ctx)?;
+        run_generate(&plan, &make, ctx, build_env, jobs)?;
         Done::Ran
     };
     let missing: Vec<&PathBuf> = promised.iter().filter(|p| !p.is_file()).collect();
@@ -536,16 +553,17 @@ pub fn configure(c: &Corpus, ctx: &mut Ctx) -> Result<Configured, String> {
 }
 
 /// The generate step's `make` runs, logged to `build/generate.log`.
-fn run_generate(plan: &build_tree::Plan, make: &Path, ctx: &mut Ctx) -> Result<(), String> {
+fn run_generate(
+    plan: &build_tree::Plan,
+    make: &Path,
+    ctx: &mut Ctx,
+    build_env: &BuildEnv,
+    jobs: &Jobserver,
+) -> Result<(), String> {
     let layout = ctx.layout.clone();
     let log = layout.build.join("generate.log");
     let _ = std::fs::remove_file(&log);
-    let jobserver = std::env::var("MAKEFLAGS")
-        .ok()
-        .filter(|m| m.contains("--jobserver-auth="))
-        .map_or("no jobserver in MAKEFLAGS: make runs one job".to_owned(), |_| {
-            "jobs from the MAKEFLAGS jobserver".to_owned()
-        });
+    let jobserver = jobs.progress();
     ctx.say(&format!(
         "generate: make {} targets ({jobserver}; log {})",
         plan.targets.len() + plan.files.len(),
@@ -555,7 +573,7 @@ fn run_generate(plan: &build_tree::Plan, make: &Path, ctx: &mut Ctx) -> Result<(
     // No `-j`: make takes its parallelism from MAKEFLAGS.
     if !plan.targets.is_empty() {
         run_logged(
-            Command::new(make).args(&plan.targets).current_dir(&layout.build),
+            build_env.command(make).args(&plan.targets).current_dir(&layout.build),
             "make",
             &log,
             ctx,
@@ -563,7 +581,7 @@ fn run_generate(plan: &build_tree::Plan, make: &Path, ctx: &mut Ctx) -> Result<(
     }
     for (makefile, file) in &plan.files {
         run_logged(
-            Command::new(make).args(["-f", makefile, file]).current_dir(&layout.build),
+            build_env.command(make).args(["-f", makefile, file]).current_dir(&layout.build),
             "make",
             &log,
             ctx,
@@ -713,6 +731,10 @@ pub fn main(repo: &Path, args: &[String]) -> ExitCode {
             eprintln!("xtask corpus: {e}\n{USAGE}");
             ExitCode::from(2)
         }
+        Err(Failure::Jobserver(e)) => {
+            eprintln!("xtask corpus: {e}");
+            ExitCode::from(2)
+        }
         Err(Failure::Error(e)) => {
             eprintln!("xtask corpus: {e}");
             ExitCode::from(1)
@@ -722,6 +744,7 @@ pub fn main(repo: &Path, args: &[String]) -> ExitCode {
 
 enum Failure {
     Usage(String),
+    Jobserver(String),
     Error(String),
 }
 
@@ -755,7 +778,11 @@ fn run(
     let mut ctx = Ctx { layout: layout.clone(), path, out: &mut stdout };
     match cmd {
         "fetch" => fetch(c, &mut ctx).map(|_| ()).map_err(Failure::Error),
-        "configure" => configure(c, &mut ctx).map(|_| ()).map_err(Failure::Error),
+        "configure" => {
+            let jobs = Jobserver::of_caller(std::env::var_os("MAKEFLAGS").as_deref())
+                .map_err(Failure::Jobserver)?;
+            configure(c, &mut ctx, &jobs).map(|_| ()).map_err(Failure::Error)
+        }
         "status" => {
             print!("{}", render_status(c, &layout, &status(c, &layout)));
             Ok(())

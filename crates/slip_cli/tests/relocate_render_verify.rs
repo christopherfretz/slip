@@ -21,7 +21,7 @@ mod executable;
 
 use std::path::Path;
 
-use cases::common::{self, verify_cli};
+use cases::common::{self, proc, verify_cli};
 use slip_model::json;
 use verify_cli::{Class, Image, Outcome, Pin, Rejection};
 
@@ -1436,7 +1436,7 @@ fn slip_is_never_taken_from_path() {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs = vec![root.to_path_buf()];
     dirs.extend(std::env::split_paths(&path));
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
+    let out = proc::program(std::env::current_exe().unwrap())
         .args(["--exact", "hook_sees_a_mismatch", "--test-threads", "1"])
         .env("PATH", std::env::join_paths(dirs).unwrap())
         .env("SLIP_BIN", &decoy)
