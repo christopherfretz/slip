@@ -492,6 +492,7 @@ fn assert_child_passed(mut command: Command) {
 #[test]
 fn wp283_oracle_processes_have_their_exact_shape() {
     const CHILD: &str = "SLIP_WP283_HEADER_ENV_CHILD";
+    const LINK_ARGS: &[&str] = &["--no-default-config", "-fno-crash-diagnostics", "-fuse-ld=lld"];
     if let Some(root) = std::env::var_os(CHILD) {
         let root = PathBuf::from(root);
         let tmp = root.join("caller-tmp");
@@ -502,14 +503,13 @@ fn wp283_oracle_processes_have_their_exact_shape() {
         let subject = oracle::find_subject_on(Some(&subject_path), &["wp283-print-env"]).unwrap();
         assert_eq!(subject.path(), exe);
         let compiler_args = ["--no-default-config", "-fno-crash-diagnostics"];
-        let link_args = ["--no-default-config", "-fno-crash-diagnostics", "-fuse-ld=lld"];
 
         let mut expected = b"TMPDIR=".to_vec();
         expected.extend_from_slice(tmp.as_os_str().as_encoded_bytes());
         expected.push(0);
         for (mut command, program, args) in [
             (driver.compile(), install.join("clang++-19"), compiler_args.as_slice()),
-            (driver.link(), install.join("clang++-19"), link_args.as_slice()),
+            (driver.link(), install.join("clang++-19"), LINK_ARGS),
             (driver.tool(oracle::LlvmTool::Nm), install.join("llvm-nm"), &[]),
             (proc::built(&exe), exe.clone(), &[]),
             (subject.command(), exe, &[]),
@@ -537,7 +537,9 @@ fn wp283_oracle_processes_have_their_exact_shape() {
     )
     .unwrap();
     let exe = scratch.0.join("wp283-print-env");
-    let output = oracle::oracle().link().arg(&source).arg("-o").arg(&exe).output().unwrap();
+    let mut link = oracle::oracle().link();
+    assert_eq!(link.get_args().collect::<Vec<_>>(), LINK_ARGS);
+    let output = link.arg(&source).arg("-o").arg(&exe).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 
     let install = scratch.0.join("fixture-install");
