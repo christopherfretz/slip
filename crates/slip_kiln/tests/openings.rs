@@ -37,7 +37,8 @@ fn with_unit<R: Send>(
     errors_ok: bool,
     f: impl FnOnce(&Unit<'_>) -> R + Send,
 ) -> R {
-    let tree = Tree::new(&common::work_root(), &format!("k37-{tag}"), files).unwrap();
+    let parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&parent, &format!("k37-{tag}"), files).unwrap();
     let obs = tree.observer(main, "c++20", &[]);
     let mut opts = ParseOptions::default();
     opts.pp_record = true;
@@ -709,12 +710,10 @@ fn placement_pl_macro_member() {
 /// A unit parsed without the preprocessing record: `NoRecord`.
 #[test]
 fn placement_without_a_record() {
-    let tree = Tree::new(
-        &common::work_root(),
-        "k37-pl-norecord",
-        &[("a.cpp", b"namespace legacy {\nint m1();\n}\n")],
-    )
-    .unwrap();
+    let parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree =
+        Tree::new(&parent, "k37-pl-norecord", &[("a.cpp", b"namespace legacy {\nint m1();\n}\n")])
+            .unwrap();
     let obs = tree.observer("a.cpp", "c++20", &[]);
     let mut opts = ParseOptions::default();
     opts.written = true;
@@ -810,8 +809,9 @@ fn plain_variants_must_be_plain() {
 #[test]
 fn kiln_rejects_a_standard_attribute_after_the_name() {
     let (errors, got) = {
+        let parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
         let tree = Tree::new(
-            &common::work_root(),
+            &parent,
             "k37-attr-after-name",
             &[("a.cpp", b"namespace l2 [[deprecated]] { int b; }\n")],
         )
@@ -826,3 +826,6 @@ fn kiln_rejects_a_standard_attribute_after_the_name() {
     };
     assert!(errors > 0, "Kiln now accepts it: assert {got:?} is `l2: not_plain:attrs`");
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

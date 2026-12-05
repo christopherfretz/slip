@@ -5195,7 +5195,7 @@ fn wa_j7_an_imported_record_refuses_to_ambiguous_end_to_end() {
 /// the mutant "`!= Some(Inline)` → `== Some(Plain)`" (R7).
 #[test]
 fn n1_an_imported_declaration_without_a_record_refuses_inline_mismatch() {
-    let dir = common::work_root().join("k37-n1-pcm");
+    let dir = case_scratch::Scratch::from_root(common::work_root, "k37-n1-pcm").unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     let src = dir.join("m.cppm");
     std::fs::write(&src, "export module m;\nexport inline namespace legacy { int v = 42; }\n")
