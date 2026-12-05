@@ -908,6 +908,8 @@ fn forms() {
     let _ = env!(r"CARGO_TARGET_TMPDIR");
     command.env("SLIP_TEST_ROOT", "an environment write");
 }
+fn r#work_root() {}
+use std::process::{r#id as raw_id};
 "#,
     );
     assert_eq!(
@@ -921,6 +923,7 @@ fn forms() {
             (6, SCRATCH_ENV),
             (7, SCRATCH_ENV),
             (8, SCRATCH_CARGO),
+            (12, SCRATCH_PID),
         ]
         .map(|(line, message)| scratch_diagnostic(path, line, message))
     );

@@ -36,9 +36,13 @@ fn env_macro(toks: &[Token<'_>], i: usize, name: &str) -> bool {
         && string(value(toks, i + 3)) == Some(name)
 }
 
+fn identifier(toks: &[Token<'_>], i: usize, name: &str) -> bool {
+    at(toks, i, &[name]) || at(toks, i, &["r", "#", name])
+}
+
 /// An import of the item is the source in an aliased or braced use tree.
 fn named_item(toks: &[Token<'_>], i: usize, module: &str, item: &str) -> bool {
-    if at(toks, i, &[module, "::", item]) {
+    if at(toks, i, &[module, "::"]) && identifier(toks, i + 2, item) {
         return true;
     }
     if !at(toks, i, &[module, "::", "{"]) {
@@ -47,7 +51,7 @@ fn named_item(toks: &[Token<'_>], i: usize, module: &str, item: &str) -> bool {
     let end = skip_balanced(toks, i + 2, "{", "}");
     let mut j = i + 3;
     while j < end {
-        if value(toks, j) == item && matches!(value(toks, j - 1), "{" | ",") {
+        if identifier(toks, j, item) && matches!(value(toks, j - 1), "{" | ",") {
             return true;
         }
         if value(toks, j) == "{" {
@@ -64,6 +68,7 @@ fn source(toks: &[Token<'_>], i: usize) -> Option<&'static str> {
     if matches!(name, "work_root" | "work_root_or" | "folding_root")
         && at(toks, i + 1, &["("])
         && !(i > 0 && at(toks, i - 1, &["fn"]))
+        && !(i >= 3 && at(toks, i - 3, &["fn", "r", "#"]))
     {
         return Some("calls a shared test work root");
     }
