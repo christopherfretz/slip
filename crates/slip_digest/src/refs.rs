@@ -29,13 +29,18 @@ impl Walk<'_> {
     /// `Ref::template_param`, `Ref::local` or the mapped key. Writing the
     /// key of an implicit entity makes it a derived unit (digest §2.2).
     pub(crate) fn write_ref(&mut self, s: &mut Stream, d: DeclId) {
+        self.write_found_ref(s, self.ast.strip_shadow(d));
+    }
+
+    /// A reference to the declaration lookup found, including a
+    /// using-shadow when it differs from the bound entity (§2.5).
+    pub(crate) fn write_found_ref(&mut self, s: &mut Stream, d: DeclId) {
         // Numbering an owner reads no reference (`local.rs`).
         if crate::local::numbering_mode(self) {
             s.uv(REF_NONE);
             return;
         }
         let ast = self.ast;
-        let d = ast.strip_shadow(d);
         match crate::units::failed_substitution(ast, d) {
             crate::units::FailedSubst::Yes => {
                 s.uv(REF_NONE).indeterminate(Cause::Unaccounted("ref/failed-substitution"));

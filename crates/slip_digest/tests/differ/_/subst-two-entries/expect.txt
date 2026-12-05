@@ -1,0 +1,5 @@
+# WP-267: the substitution unit of the match differs (WP-153 §8), and no other derived unit.
+exact derived
+derived-changed bindings in the match of two<type-parameter-0-0, type-parameter-0-1, void> for <n::S, n::S2, void>
+changed n::S2::t
+changed n::S::t

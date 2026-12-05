@@ -2,7 +2,7 @@
 # For each case: pre (no -DB) and post (-DB) compile; with -DPROOF the
 # static_assert passes on pre and fires on post ("MEANING CHANGED"), or,
 # for a "compiles" case, both just compile.
-import subprocess, os
+import subprocess, os, tempfile
 OUT = os.path.dirname(os.path.abspath(__file__))
 CLANG = "/usr/bin/clang++-19"
 HEAD = r'''struct B0 { using type = void; static constexpr int value = 0; };
@@ -70,6 +70,26 @@ C['r_noexcept_operand'] = partial("void_t<void (*)() noexcept(noexcept(typename 
 C['r_designator'] = ("struct Agg { int a; };\n"
     + partial("void_t<decltype(Agg{.a = T::k})>", CHK_K))
 C['r_alignof_in_bound'] = partial("void_t<char[alignof(typename T::X)]>", CHK_X)
+# --- fix round 3 (design 267r2 step 4, MF-1): re-check 1's probes, landed ---
+C['wa2_control_no_bound_type'] = partial("sizeof(W<F<typename T::X>::value>) * 0", CHK_X, SZ)
+C['wa2_control_no_bound_value'] = partial("sizeof(W<T::k>) * 0", CHK_K, SZ)
+C['template_name_in_qualifier'] = partial("typename T::X::template Z<int>::type", CHK_Z)
+C['decltype_in_alias_arg'] = partial("void_t<decltype(typename F<typename T::X>::type())>", CHK_X)
+C['using_decl_dependent_base'] = ("template <class U> struct G : U { using typename U::X; };\n"
+    + partial("typename F<typename G<T>::X>::type", CHK_X))
+C['nested_alias_underlying'] = ("template <class U> using A1 = typename F<typename U::X>::type;\n"
+    "template <class U> using A2 = A1<U>;\n" + partial("void_t<A2<T>>", CHK_X))
+# --- fix round 3 (step 8, N-1): a qualified template name in a dependent qualifier ---
+C['qtn_qualifier_argument'] = ("template <class> struct E4 { template <class> struct Z : B0 {}; };\n"
+    + partial("typename E4<typename T::X>::template Z<int>::type", CHK_X))
+# --- fix round 3 (N-5 variants): a binding in a root's bound that no
+#     ordinary operand holds: a function type's `noexcept` operand, a
+#     vector size (folded), a lambda's `noexcept` (closure owner) ---
+C['noexcept_in_root'] = partial("void_t<void (*)() noexcept(sizeof(typename T::X) > 0)>", CHK_X)
+C['vector_size_in_root'] = partial(
+    "void_t<int __attribute__((vector_size(sizeof(typename T::X) * 4)))>", CHK_X)
+C['lambda_noexcept_in_root'] = partial(
+    "void_t<decltype([]() noexcept(sizeof(typename T::X) > 0) {})>", CHK_X)
 # --- compiles only: an entry the match does not reach (an empty expansion) ---
 N = {}
 N['r_empty_expansion_not_reached'] = (
@@ -87,7 +107,7 @@ for name, body in C.items():
     open(p, "w").write(HEAD + body)
     pre, _ = run(p); post, _ = run(p, "-DB")
     ppre, _ = run(p, "-DPROOF"); ppost, why = run(p, "-DPROOF", "-DB")
-    ok = pre and post and ppre and not ppost
+    ok = pre and post and ppre and not ppost and any("binds Base::" in line for line in why)
     bad += not ok
     lines.append(f"{name:36} pre={pre} post={post} proof_pre={ppre} proof_post_fires={not ppost} -> {'MEANING CHANGED' if ok else 'NOT PROVED'}")
     lines += [f"    {w}" for w in why]
@@ -98,6 +118,92 @@ for name, body in N.items():
     bad += not (pre and post)
     lines.append(f"{name:36} pre={pre} post={post} -> {'COMPILES' if pre and post else 'FAILS'}")
     lines += [f"    {w}" for w in e1 + e2]
-lines.append(f"{len(C) + len(N)} cases, {bad} not proved")
+# --- fix round 3: whole files with their own head (rule tables in the tests) ---
+# enum_in_qualifier_arg (step 4): `-DB` renames the enumeration `K` to `h6`.
+# rows_keep_their_order_image (step 12): `-DB` exchanges what `X` and `Y`
+# declare, so the partial's two rows bind the other member each.
+W = {}
+W['enum_in_qualifier_arg'] = (HEAD.replace(
+    "struct Base { struct X", "struct Base { enum K { k0 }; struct X").replace(
+    "  static constexpr int k = 0;\n#else", "  static constexpr int k = 0;\n  enum K { k0 };\n#else").replace(
+    "  static constexpr int h7 = 0;\n#endif", "  static constexpr int h7 = 0;\n  enum h6 { k0 };\n#endif")
+    + partial("typename F<typename T::K>::type",
+              'static_assert(!__is_same(typename T::K, Base::K), "binds Base::K");'),
+    "binds Base::K")
+W['rows_keep_their_order_image'] = (r"""template <class...> using void_t = void;
+namespace n { struct S {
+#ifndef B
+  struct X { char a[1]; };
+  struct Y { char a[2]; };
+#else
+  struct Y { char a[1]; };
+  struct X { char a[2]; };
+#endif
+}; }
+template <class T, class = void> struct PP { static constexpr int v = 0; };
+template <class T> struct PP<T, void_t<typename T::X, typename T::Y>> { static constexpr int v = 1;
+#ifdef PROOF
+ static_assert(sizeof(typename T::X) == 1, "binds the other member");
+#endif
+};
+static_assert(PP<n::S>::v == 1, "the partial is selected");
+""", "binds the other member")
+for name, (text, want) in W.items():
+    p = os.path.join(OUT, name + ".cpp")
+    open(p, "w").write(text)
+    pre, _ = run(p); post, _ = run(p, "-DB")
+    ppre, _ = run(p, "-DPROOF"); ppost, why = run(p, "-DPROOF", "-DB")
+    ok = pre and post and ppre and not ppost and any(want in line for line in why)
+    bad += not ok
+    lines.append(f"{name:36} pre={pre} post={post} proof_pre={ppre} proof_post_fires={not ppost} -> {'MEANING CHANGED' if ok else 'NOT PROVED'}")
+    lines += [f"    {w}" for w in why]
+fixed = "r_bound_selection_in_root"
+path = os.path.join(OUT, fixed + ".cpp")
+pre, _ = run(path)
+post, _ = run(path, "-DB")
+proof_pre, _ = run(path, "-DPROOF")
+proof_post, diagnostics = run(path, "-DPROOF", "-DB")
+ok = pre and post and proof_pre and not proof_post and any(
+    "binds Base::operator int" in line for line in diagnostics
+)
+bad += not ok
+lines.append(f"{fixed:36} pre={pre} post={post} proof_pre={proof_pre} proof_post_fires={not proof_post} -> {'MEANING CHANGED' if ok else 'NOT PROVED'}")
+lines.extend(f"    {line}" for line in diagnostics)
+with open(os.path.join(OUT, "positions-head.h")) as f:
+    position_head = f.read()
+with open(os.path.join(OUT, "positions.tsv")) as f:
+    positions = [line.strip().split("\t") for line in f]
+with open(os.path.join(OUT, "positions-wrappers.txt")) as f:
+    wrappers = [line.strip() for line in f]
+assert (len(positions), len(wrappers)) == (9, 4), "incomplete binding position cross"
+checks = {"X": CHK_X, "X::Z": CHK_Z, "k": CHK_K}
+with tempfile.TemporaryDirectory() as scratch:
+    for position, (_, member, ty) in enumerate(positions, 1):
+        for wrapper, form in enumerate(wrappers, 1):
+            slot = form.replace("{type}", ty)
+            label = f"position-{position}-wrapper-{wrapper}"
+            path = os.path.join(scratch, label + ".cpp")
+            with open(path, "w") as f:
+                f.write(position_head + f"""
+template<class T> struct P<T, {slot}> {{
+  static constexpr int v = 1;
+#ifdef PROOF
+  {checks[member]}
+#endif
+}};
+static_assert(P<n::S>::v == 1);
+""")
+            pre, _ = run(path)
+            post, _ = run(path, "-DB")
+            proof_pre, _ = run(path, "-DPROOF")
+            proof_post, diagnostics = run(path, "-DPROOF", "-DB")
+            ok = pre and post and proof_pre and not proof_post and any(
+                f"binds Base::{member}" in line for line in diagnostics
+            )
+            bad += not ok
+            lines.append(f"{label:36} pre={pre} post={post} proof_pre={proof_pre} proof_post_fires={not proof_post} -> {'MEANING CHANGED' if ok else 'NOT PROVED'}")
+            lines.extend(f"    {line.replace(path, label + '.cpp')}" for line in diagnostics)
+lines.append(f"{len(C) + len(N) + len(W) + 1 + len(positions) * len(wrappers)} cases, {bad} not proved")
 open(os.path.join(OUT, "proofs.txt"), "w").write("\n".join(lines) + "\n")
 print("\n".join(lines))
+raise SystemExit(1 if bad else 0)
