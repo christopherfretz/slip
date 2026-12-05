@@ -3408,8 +3408,8 @@ template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
 }
 
 /// WP-231: an alias template with a dependent default argument used with an
-/// owned type verifies on a good relocation and is rejected determinately
-/// (`derived_changed` on `Al::<operands>`) on a wrong image.
+/// owned type has unread Alias (Kiln WP-4479) and DefaultArg (Kiln WP-4481)
+/// substitutions. The wrong image also changes `Al::<operands>` determinately.
 #[test]
 fn wp231_used_alias_template_good_and_wrong() {
     let used_hdr = "\
@@ -3443,6 +3443,10 @@ template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
         args.extend(["--declared", "d.decl"]);
         f.verify_report(&plan, &args)
     };
+    let unread = [
+        ("derived_indeterminate", "<substitution kind alias>"),
+        ("derived_indeterminate", "<substitution kind default_arg>"),
+    ];
 
     // Good image
     let (out, rep) = run_case(
@@ -3455,8 +3459,14 @@ template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
          Al<acme::S> a;\n",
         "relocate legacy => :: acme\n",
     );
-    assert_eq!(out.code(), Some(0), "{out:?}");
-    assert_eq!(rep.get("verdict").and_then(Value::as_str), Some("verified"), "{rep:?}");
+    assert_verdict(&out, &rep, "not_verified");
+    assert_eq!(states(&rep), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
+    assert_eq!(u64_at(&rep, "observers.indeterminate_only"), 1, "{out:?}");
+    assert_eq!(
+        groups(&rep),
+        unread.map(|(kind, name)| (kind.to_owned(), name.to_owned())),
+        "{out:?}"
+    );
 
     // Wrong image: `legacy::S::X` renamed to `h`, so `Al<legacy::S>` silently binds `Base::X`.
     let (out, rep) = run_case(
@@ -3469,12 +3479,14 @@ template <class T, unsigned long N = alignof(typename T::X)> using Al = W<N>;
          Al<legacy::S> a;\n",
         "relocate legacy::S::X => legacy::S :: h\n",
     );
-    assert_eq!(out.code(), Some(1), "wrong alias image must fail: {out:?}");
-    assert_eq!(rep.get("verdict").and_then(Value::as_str), Some("not_verified"), "{rep:?}");
-    assert!(
-        out.stdout.contains("finding derived_changed") && out.stdout.contains("Al::<operands>"),
-        "expected derived_changed on Al::<operands>, got: {}",
-        out.stdout
+    assert_verdict(&out, &rep, "not_verified");
+    assert_eq!(states(&rep), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
+    assert_eq!(u64_at(&rep, "observers.indeterminate_only"), 0, "{out:?}");
+    let expected = [("derived_changed", "Al::<operands>"), unread[0], unread[1]];
+    assert_eq!(
+        groups(&rep),
+        expected.map(|(kind, name)| (kind.to_owned(), name.to_owned())),
+        "{out:?}"
     );
 }
 
