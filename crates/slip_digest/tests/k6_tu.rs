@@ -46,11 +46,16 @@ int use() { return p3.first + std::get<0>(t2) + v[0].second + o->first; }
 /// Digests `PLAIN` (with `extra` appended) under `std` and `stdlib`, and
 /// returns (the number of units, the number with any cause, the number
 /// with a cause that names K6).
-fn run(name: &str, std: &str, libcxx: bool, extra: &str) -> (usize, usize, usize) {
-    let dir = common::work_root().join("k6-tu").join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
+fn run(
+    name: &str,
+    std: &str,
+    libcxx: bool,
+    extra: &str,
+) -> (case_scratch::Scratch, (usize, usize, usize)) {
+    let dir = case_scratch::Scratch::from_root(common::work_root, &format!("k6-tu-{name}"))
+        .unwrap()
+        .canonicalized()
+        .unwrap();
     std::fs::write(dir.join("main.cpp"), format!("{PLAIN}{extra}")).unwrap();
     let mut argv = vec!["clang++".to_owned(), format!("-std={std}")];
     if libcxx {
@@ -113,8 +118,7 @@ fn run(name: &str, std: &str, libcxx: bool, extra: &str) -> (usize, usize, usize
         v.dedup();
         v.len()
     };
-    let _ = std::fs::remove_dir_all(&dir);
-    (units, keys(false), keys(true))
+    (dir, (units, keys(false), keys(true)))
 }
 
 #[test]
@@ -125,10 +129,10 @@ fn wp218_k6_tu_standard_headers_not_refused() {
     );
     for (std, lib) in [("c++17", false), ("c++20", false), ("c++17", true), ("c++20", true)] {
         let tag = format!("{std}-{}", if lib { "libcxx" } else { "libstdcxx" });
-        let (units, plain_any, k6) = run(&format!("{tag}-plain"), std, lib, "");
+        let (_plain_scratch, (units, plain_any, k6)) = run(&format!("{tag}-plain"), std, lib, "");
         assert!(units > 1000, "{tag}: the standard headers were digested: {units}");
         assert_eq!(k6, 0, "{tag}: no K6 cause");
-        let (units, any, k6) = run(&format!("{tag}-site"), std, lib, SITE);
+        let (_site_scratch, (units, any, k6)) = run(&format!("{tag}-site"), std, lib, SITE);
         assert_eq!(k6, 0, "{tag}: a copy-initialization CTAD site names no K6 cause");
         assert!(any < units, "{tag}: the site does not refuse the TU whole: {any} of {units}");
         eprintln!(
@@ -140,5 +144,8 @@ fn wp218_k6_tu_standard_headers_not_refused() {
 // spec/harness.md §11.5: this crate's work directories follow the rule.
 #[test]
 fn s11_5_work_root() {
-    common::work_root::self_test(env!("CARGO_TARGET_TMPDIR"));
+    common::work_root::assert_work_root();
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

@@ -1291,7 +1291,7 @@ fn f3_a_recoded_file_on_disk_is_not_seen() {
     use slip_kiln::{ParseOptions, parse_observer_with};
     use slip_model::{Command, FileRef, Language, Observer, Origin, Phase, Status};
     let bytes = b"// \xff\nint g(int);\nint f;\nint u() { return g(f); }\n";
-    let dir = common::work_root().join(format!("wp096-recoded-{}", std::process::id()));
+    let dir = case_scratch::Scratch::from_root(common::work_root, "wp096-recoded").unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     let dir = std::fs::canonicalize(&dir).unwrap();
     std::fs::write(dir.join("main.cpp"), bytes).unwrap();
@@ -1641,3 +1641,6 @@ fn wp141_a5_using_declaration_scope_fails_with_another_view_key() {
     );
     assert!(fails(&got[0]).is_some(), "{got:?}");
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

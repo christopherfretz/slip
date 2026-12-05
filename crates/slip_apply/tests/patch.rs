@@ -9,7 +9,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use common::{Mem, Rng};
@@ -168,13 +168,8 @@ fn s7_2_stale_pre_image_and_bad_blob() {
 // ---------------------------------------------------------------------------
 // The property, through the tools.
 
-fn scratch(name: &str) -> PathBuf {
-    let d = common::work_root().join(format!("wp063-patch-{name}-{}", std::process::id()));
-    if d.exists() {
-        common::remove_tree(&d);
-    }
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn scratch(name: &str) -> case_scratch::Scratch {
+    case_scratch::Scratch::from_root(common::work_root, &format!("wp063-patch-{name}")).unwrap()
 }
 
 fn have(tool: &str) -> bool {
@@ -271,7 +266,12 @@ fn mutate(rng: &mut Rng, pre: &[u8], alphabet: &[u8]) -> Vec<u8> {
     lines.concat()
 }
 
-fn round_trip(tool: &str, alphabet: &[u8], cases: usize, seed: u64) -> usize {
+fn round_trip(
+    tool: &str,
+    alphabet: &[u8],
+    cases: usize,
+    seed: u64,
+) -> (case_scratch::Scratch, usize) {
     let dir = scratch(&format!("{tool}-{seed}"));
     let mut rng = Rng(seed);
     let mut checked = 0;
@@ -311,8 +311,7 @@ fn round_trip(tool: &str, alphabet: &[u8], cases: usize, seed: u64) -> usize {
         common::remove_tree(dir.join(format!("c{case}")));
         common::remove_tree(dir.join("w"));
     }
-    common::remove_tree(&dir);
-    checked
+    (dir, checked)
 }
 
 // §7.2, the property: `patch -p0` (relative) and `patch -p1` (absolute
@@ -321,14 +320,18 @@ fn round_trip(tool: &str, alphabet: &[u8], cases: usize, seed: u64) -> usize {
 #[test]
 fn s7_2_patch_applies_with_patch_1() {
     assert!(have("patch"), "patch(1) is required (checked by `cargo xtask ci` preflight)");
-    assert_eq!(round_trip("patch", b"ab \t{}", 150, 0x63_0001), 300);
+    let (scratch, checked) = round_trip("patch", b"ab \t{}", 150, 0x63_0001);
+    assert_eq!(checked, 300);
+    common::remove_tree(&scratch);
 }
 
 // §7.2, the same property through a second tool, `git apply`.
 #[test]
 fn s7_2_patch_applies_with_git_apply() {
     assert!(have("git"), "git is required (checked by `cargo xtask ci` preflight)");
-    assert_eq!(round_trip("git", b"ab \t{}", 150, 0x63_0002), 300);
+    let (scratch, checked) = round_trip("git", b"ab \t{}", 150, 0x63_0002);
+    assert_eq!(checked, 300);
+    common::remove_tree(&scratch);
 }
 
 // §7.2 and §7.4: a file with NUL bytes or invalid UTF-8 is written the
@@ -381,5 +384,8 @@ fn s7_2_large_files() {
 // spec/harness.md §11.5: this crate's work directories follow the rule.
 #[test]
 fn s11_5_work_root() {
-    common::work_root::self_test(env!("CARGO_TARGET_TMPDIR"));
+    common::work_root::assert_work_root();
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

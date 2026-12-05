@@ -125,7 +125,7 @@ fn strip_marks(src: &str) -> (String, Vec<Mark>) {
 /// Per `(file, open_offset)`: the views `(namespace_path, in_included_root)` observed.
 type Views = BTreeMap<(Vec<u8>, u64), BTreeSet<(Vec<Vec<u8>>, bool)>>;
 
-struct Fixture {
+pub(crate) struct Fixture {
     tree: Tree,
     store: Store,
     shards: BuiltShards,
@@ -141,7 +141,10 @@ struct Fixture {
     /// parses them again (WP-249 item 6).
     observers: Vec<(String, Vec<String>)>,
     std: String,
+    _tree_parent: case_scratch::Scratch,
 }
+
+type ExtractFailure = (Tree, case_scratch::Scratch, String);
 
 impl Fixture {
     fn build(name: &str, files: &[(&str, &str)], observers: &[(&str, &[&str])]) -> Fixture {
@@ -155,7 +158,7 @@ impl Fixture {
         std: &str,
     ) -> Fixture {
         Fixture::try_build_std(name, files, observers, std)
-            .unwrap_or_else(|e| panic!("{name}: {e}"))
+            .unwrap_or_else(|(_tree, _scratch, e)| panic!("{name}: {e}"))
     }
 
     fn build_rule(
@@ -165,7 +168,7 @@ impl Fixture {
         observers: &[(&str, &[&str])],
     ) -> Fixture {
         Fixture::try_build_rule(name, r, files, observers, "c++20")
-            .unwrap_or_else(|e| panic!("{name}: {e}"))
+            .unwrap_or_else(|(_tree, _scratch, e)| panic!("{name}: {e}"))
     }
 
     /// [`Fixture::build`], with an extract that fails closed returned as `Err`.
@@ -173,7 +176,7 @@ impl Fixture {
         name: &str,
         files: &[(&str, &str)],
         observers: &[(&str, &[&str])],
-    ) -> Result<Fixture, String> {
+    ) -> Result<Fixture, ExtractFailure> {
         Fixture::try_build_std(name, files, observers, "c++20")
     }
 
@@ -182,7 +185,7 @@ impl Fixture {
         files: &[(&str, &str)],
         observers: &[(&str, &[&str])],
         std: &str,
-    ) -> Result<Fixture, String> {
+    ) -> Result<Fixture, ExtractFailure> {
         Fixture::try_build_rule(name, &rule(), files, observers, std)
     }
 
@@ -192,7 +195,7 @@ impl Fixture {
         files: &[(&str, &str)],
         observers: &[(&str, &[&str])],
         std: &str,
-    ) -> Result<Fixture, String> {
+    ) -> Result<Fixture, ExtractFailure> {
         let sources: Vec<(String, String, Vec<Mark>)> = files
             .iter()
             .map(|&(rel, src)| {
@@ -202,7 +205,9 @@ impl Fixture {
             .collect();
         let owned_files: Vec<(&str, &[u8])> =
             sources.iter().map(|(p, s, _)| (p.as_str(), s.as_bytes())).collect();
-        let tree = Tree::new(&common::work_root(), name, &owned_files).expect("create tree");
+        let tree_parent =
+            case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+        let tree = Tree::new(&tree_parent, name, &owned_files).expect("create tree");
         let root_str = tree.root().to_string_lossy().into_owned();
         let rebuilt = if tree.root().join("gen").is_dir() {
             vec![format!("{root_str}/gen").into_bytes()]
@@ -249,7 +254,10 @@ impl Fixture {
                 .join()
                 .expect("join thread")
                 .expect("parse observer");
-            let facts = obs_res.expect("unit produced")?;
+            let facts = match obs_res.expect("unit produced") {
+                Ok(facts) => facts,
+                Err(e) => return Err((tree, tree_parent, e)),
+            };
             shard.facts = Some(publish_facts(&facts, &mut store).expect("publish_facts"));
             let bytes = shard.to_bytes();
             assert!(Shard::from_bytes(&bytes).unwrap().facts.is_some());
@@ -270,6 +278,7 @@ impl Fixture {
                 .map(|&(m, a)| (m.to_owned(), a.iter().map(|&w| w.to_owned()).collect()))
                 .collect(),
             std: std.to_owned(),
+            _tree_parent: tree_parent,
         })
     }
 
@@ -825,6 +834,7 @@ impl<'a> PreImage<'a> {
 
     /// Runs `f` on this image's build ([`PreBuild`]), made if it is not there.
     fn with<R>(&self, f: impl FnOnce(&mut PreBuild, &Path) -> R) -> R {
+        static CACHE_ROOT: std::sync::OnceLock<case_scratch::Scratch> = std::sync::OnceLock::new();
         static CACHE: std::sync::OnceLock<
             std::sync::Mutex<BTreeMap<Digest, std::sync::Arc<std::sync::Mutex<PreBuild>>>>,
         > = std::sync::OnceLock::new();
@@ -835,11 +845,11 @@ impl<'a> PreImage<'a> {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             c.entry(self.key)
                 .or_insert_with(|| {
-                    let dir = common::work_root()
-                        .join("zz_link_cache")
-                        .join(std::process::id().to_string())
-                        .join(self.key.to_string());
-                    let _ = std::fs::remove_dir_all(&dir);
+                    let root = CACHE_ROOT.get_or_init(|| {
+                        case_scratch::Scratch::from_root(common::work_root, "zz_link_cache")
+                            .expect("allocate object cache")
+                    });
+                    let dir = root.join(self.key.to_string());
                     std::sync::Arc::new(std::sync::Mutex::new(PreBuild {
                         objs: dir,
                         ..PreBuild::default()
@@ -1253,9 +1263,10 @@ pub(crate) fn planner_kept(
     files: &[(&str, &str)],
     obs: &[(&str, &[&str])],
     policy: &str,
-) -> Vec<Digest> {
+) -> (Fixture, Vec<Digest>) {
     let done = converge(tag, files, obs, policy);
-    stayer_unit_ids(&done.out.stay_set, done.fx.tree.root(), done.fx.tree.root())
+    let kept = stayer_unit_ids(&done.out.stay_set, done.fx.tree.root(), done.fx.tree.root());
+    (done.fx, kept)
 }
 
 /// [`planner_kept`] for hand-made image trees: the planner's stayers as a function of an
@@ -1270,8 +1281,11 @@ pub(crate) fn planner_kept_for(
     policy: &str,
 ) -> impl Fn(&Path) -> Vec<Digest> {
     let done = converge(tag, files, obs, policy);
-    let (st, root) = (done.out.stay_set.clone(), done.fx.tree.root().to_path_buf());
-    move |image| stayer_unit_ids(&st, &root, image)
+    let (fixture, stay) = (done.fx, done.out.stay_set);
+    move |image| {
+        let fixture = &fixture;
+        stayer_unit_ids(&stay, fixture.tree.root(), image)
+    }
 }
 
 /// What the fold binds each policy entry to (`FoldOutput::bindings`: the target as
@@ -1285,11 +1299,12 @@ pub(crate) fn with_planner_bindings<R>(
     obs: &[(&str, &[&str])],
     policy: &str,
     f: impl FnOnce(&Path, &[(String, Vec<Digest>)]) -> R,
-) -> R {
+) -> (Fixture, R) {
     let done = converge(tag, files, obs, policy);
     let bound: Vec<(String, Vec<Digest>)> =
         done.out.bindings.iter().map(|b| (b.entry.target.clone(), b.units.clone())).collect();
-    f(done.fx.tree.root(), &bound)
+    let result = f(done.fx.tree.root(), &bound);
+    (done.fx, result)
 }
 
 /// The planner's stayers as unit ids (`spec/model.md` §3.1, design 224r §2, §5): the
@@ -1512,6 +1527,7 @@ fn reusable<'a>(
 /// The engine's run of a case (WP-249 item 6): where its image is, and what clang and
 /// verify said of it.
 struct EngineRun {
+    _reduction: case_scratch::Scratch,
     /// `zz_engine` under the fixture's root (its pre image is `zz_epre`).
     dir: PathBuf,
     /// The edit set was accepted (else `dir` holds the pre image).
@@ -1579,6 +1595,13 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         .values()
         .any(|p| p.blocks.iter().any(|b| b.disposition == BlockDisposition::Mixed));
     let label = if mixed { "mixed (K6a) " } else { "" };
+    let reduction = match case_scratch::Scratch::from_root(common::work_root, "engine-reduce") {
+        Ok(dir) => dir,
+        Err(e) => {
+            oracle_record(tag, &format!("{label}error mkdir scratch: {e}"));
+            return None;
+        }
+    };
     let img = match common::migrate_driver::engine_image(
         tag,
         &observers,
@@ -1588,6 +1611,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         &done.out.parts_bytes,
         &fx.files_map,
         &root_s,
+        &reduction,
     ) {
         Ok(img) => img,
         Err(e) => {
@@ -1620,6 +1644,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
     if img.state != slip_model::editset::SetState::Accepted {
         oracle_record(tag, &format!("{label}refused [{}] {counts}", refusals.join("; ")));
         return Some(EngineRun {
+            _reduction: reduction,
             dir,
             accepted: false,
             refusals,
@@ -1655,6 +1680,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
     if !pre_ok {
         oracle_record(tag, &format!("{label}pre image rejected by clang 19: not judged"));
         return Some(EngineRun {
+            _reduction: reduction,
             dir,
             accepted: true,
             refusals,
@@ -1773,6 +1799,7 @@ fn engine_oracle(tag: &str, done: &Done, policy: &str) -> Option<EngineRun> {
         outcome,
     };
     Some(EngineRun {
+        _reduction: reduction,
         dir,
         accepted: true,
         refusals,
@@ -3883,10 +3910,15 @@ fn render_sfe2_friend_in_outside_specialisation() {
 
 /// Extracts and folds `files` once and returns the error, the extract's (prefixed
 /// `extract: `) or the fold's: the case must fail closed.
-fn fold_error(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy: &str) -> String {
+fn fold_error(
+    tag: &str,
+    files: &[(&str, &str)],
+    obs: &[(&str, &[&str])],
+    policy: &str,
+) -> ExtractFailure {
     let fx = match Fixture::try_build(tag, files, obs) {
         Ok(fx) => fx,
-        Err(e) => return format!("extract: {e}"),
+        Err((tree, scratch, e)) => return (tree, scratch, format!("extract: {e}")),
     };
     let mut opts = FoldOptions::new(rule(), fx.ownership.clone(), Wraps::Wired, Derived::Unwired);
     opts.policy = Policy::parse(policy).unwrap();
@@ -3895,7 +3927,10 @@ fn fold_error(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy
             "{tag}: expected the fold to fail closed; it gave {:?}",
             out.file_parts.values().map(|p| &p.blocks).collect::<Vec<_>>()
         ),
-        Err(e) => e.to_string(),
+        Err(e) => {
+            let Fixture { tree, _tree_parent: scratch, .. } = fx;
+            (tree, scratch, e.to_string())
+        }
     }
 }
 
@@ -3975,7 +4010,8 @@ fn render_mff1_root_by_headers_fails_closed() {
         "#include \"x.h\"\nint f(legacy::Y &y) { return y.v; }\nnamespace legacy {\nstruct Mine {};\n}\n\
          legacy::Mine gm;\n",
     );
-    let e = fold_error("mff1_root_by_headers_no_stayer", &[begin, end, x, a], &one("a.cpp"), "");
+    let (_tree, _scratch, e) =
+        fold_error("mff1_root_by_headers_no_stayer", &[begin, end, x, a], &one("a.cpp"), "");
     assert!(e.contains("unit_unknown: owned unit legacy::Y"), "{e}");
     let x2 = ("x.h", "#include \"begin.h\"\nstruct Y { int v; };\nint w();\n#include \"end.h\"\n");
     let a2 = (
@@ -3983,7 +4019,8 @@ fn render_mff1_root_by_headers_fails_closed() {
         "#include \"x.h\"\nint f(legacy::Y &y) { return y.v + legacy::w(); }\n\
          namespace legacy {\nstruct Mine {};\n}\nlegacy::Mine gm;\n",
     );
-    let e = fold_error("mff1_root_by_headers_s2", &[begin, end, x2, a2], &one("a.cpp"), "");
+    let (_tree, _scratch, e) =
+        fold_error("mff1_root_by_headers_s2", &[begin, end, x2, a2], &one("a.cpp"), "");
     assert!(e.contains("unit_unknown"), "{e}");
     // An explicit specialisation (a unit the fold's mover check does not see) of a template
     // declared in an opening, written between the headers: the extract fails closed.
@@ -3997,7 +4034,8 @@ fn render_mff1_root_by_headers_fails_closed() {
         "#include \"x.h\"\nint f(legacy::P<int> &p) { return p.v; }\nnamespace legacy {\nstruct Mine {};\n}\n\
          legacy::Mine gm;\n",
     );
-    let e = fold_error("mff1_root_by_headers_spec", &[begin, end, x4, a4], &one("a.cpp"), "");
+    let (_tree, _scratch, e) =
+        fold_error("mff1_root_by_headers_spec", &[begin, end, x4, a4], &one("a.cpp"), "");
     assert!(e.contains("unit_unknown: owned unit legacy::P"), "{e}");
     // In a dependency the same headers are no error: nothing there moves.
     let xd = ("dep/x.h", "#include \"../begin.h\"\nstruct Y { int v; };\n#include \"../end.h\"\n");
@@ -4885,7 +4923,7 @@ fn render_sfg1_linkage_blocks_in_the_root() {
 #[test]
 #[allow(clippy::many_single_char_names, reason = "the files are named x, a, b and the like")]
 fn render_sfg2_completeness_fails_closed() {
-    let e = fold_error(
+    let (_tree, _scratch, e) = fold_error(
         "sfg2_owned_in_read_only_opening",
         &[
             ("dep/w.h", "namespace legacy {\n#include \"y.h\"\n}\n"),
@@ -4904,7 +4942,7 @@ fn render_sfg2_completeness_fails_closed() {
         ("variable", "inline int yv = 1;\n", "legacy::yv", "legacy::yv"),
     ] {
         let a = format!("#include \"dep/w.h\"\nint f() {{ return {uses}; }}\n");
-        let e = fold_error(
+        let (_tree, _scratch, e) = fold_error(
             &format!("sfg2_owned_{n}_in_read_only_opening"),
             &[("dep/w.h", "namespace legacy {\n#include \"y.h\"\n}\n"), ("y.h", y), ("a.cpp", &a)],
             &one("a.cpp"),
@@ -4966,7 +5004,7 @@ fn render_sfg3_keyword_in_header() {
     }
     // N-G1: the root's keyword alone in a header (`kw.h` = `namespace legacy`): no opening
     // of any file holds `Y`; the extract fails closed and its message says so.
-    let e = fold_error(
+    let (_tree, _scratch, e) = fold_error(
         "sfg3_kw_root",
         &[
             ("kw.h", "namespace legacy\n"),
@@ -5123,7 +5161,8 @@ fn render_mfh1_wh1_block_scope_ties() {
         link(tag, &r, &A4_MAINS);
     }
     // A bare `stay x` still names nothing (the policy names entities by qualified name).
-    let e = fold_error("mfh1_a4_stay_x_bare", &a4_files(false), &A4_OBS, "stay x\n");
+    let (_tree, _scratch, e) =
+        fold_error("mfh1_a4_stay_x_bare", &a4_files(false), &A4_OBS, "stay x\n");
     assert_eq!(e, "policy: stay x names no entity", "{e}");
 
     // The same-TU block function declaration: `hh` is declared in `g2` and defined after it.
@@ -5471,7 +5510,7 @@ fn render_mfh1_writers() {
     let x = format!(
         "{k}int u();\nstatic_assert([] {{ extern int aa; return sizeof(aa) == 4; }}());\n}}\n"
     );
-    let e = fold_error(
+    let (_tree, _scratch, e) = fold_error(
         "mfh1_writer_static_assert",
         &[
             ("x.h", &x),
@@ -5679,7 +5718,7 @@ fn render_mfi1_alias_and_requires() {
     }
     let x = "namespace legacy {\nint h();\ntemplate <class T> requires ([] { int h(); return true; }()) \
              int rf(T) { return 0; }\n}\n";
-    let e = fold_error(
+    let (_tree, _scratch, e) = fold_error(
         "mfi1_requires",
         &[("x.h", x), DH9, ("m.cpp", "#include \"x.h\"\nint main() { return legacy::rf(0); }\n")],
         &obs,
@@ -5756,7 +5795,7 @@ fn render_sfi3_block_first_bare_names() {
     assert!(r.out.stay_set.contains(&lx) && r.stays("legacy::g"), "sfi4_inner_moves: {s}");
     link("sfi4_inner_moves", &r, &["g.cpp", "m.cpp"]);
     for pol in ["stay x\n", "moves x\n"] {
-        let e = fold_error("sfi3_bare", &files, &obs, pol);
+        let (_tree, _scratch, e) = fold_error("sfi3_bare", &files, &obs, pol);
         assert_eq!(e, format!("policy: {} names no entity", pol.trim_end()), "{pol}");
     }
 }
@@ -7651,7 +7690,7 @@ fn render_fr12_keyless_unheld_fails_closed() {
     let y = "#include \"r.h\"\nnamespace legacy {\ntemplate int sp(decltype([] { return 0; }));\nstruct Q { int v = 2; };\n}\n\
              int yv() { return legacy::Q{}.v; }\n";
     let m = "#include \"r.h\"\nint yv();\nint main() { return yv() == 2 && legacy::K{}.v == 0 ? 0 : 1; }\n";
-    let e = fold_error(
+    let (_tree, _scratch, e) = fold_error(
         "fr12_wk1_unheld",
         &[("x.h", x), ("r.h", &r), ("y.cpp", y), ("m.cpp", m)],
         &[("y.cpp", &[]), ("m.cpp", &[])],
@@ -7668,7 +7707,7 @@ fn render_fr12_keyless_unheld_fails_closed() {
     let y2 = "#pragma once\n#include \"x.h\"\nnamespace legacy {\nstatic_assert([] { namespace L = ::legacy; return \
               L::rf(0) == 3; }());\nstruct Q { int v = 2; };\n}\n";
     let m2 = "#include \"y.h\"\nint main() { return legacy::Q{}.v == 2 && legacy::K{}.v == 0 ? 0 : 1; }\n";
-    let e = fold_error(
+    let (_tree, _scratch, e) = fold_error(
         "fr12_wk2_unheld",
         &[("x.h", &x2), ("y.h", y2), ("m.cpp", m2)],
         &one("m.cpp"),
@@ -7682,8 +7721,9 @@ fn render_fr12_keyless_unheld_fails_closed() {
         "{e}"
     );
     let cc = compiler();
+    let t_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let t = Tree::new(
-        &common::work_root(),
+        &t_parent,
         "fr12_unheld_pre",
         &[
             ("x.h", x.as_bytes()),
@@ -9153,7 +9193,7 @@ fn render_wp228_extra_variants() {
              namespace inner { struct I { int i; }; }\n}\n",
         ),
     ] {
-        let Err(e) = Fixture::try_build(
+        let Err((_tree, _scratch, e)) = Fixture::try_build(
             &format!("wp228_{tag}"),
             &[("x.h", x_bad), ("m.cpp", m_empty)],
             &one("m.cpp"),
@@ -9291,7 +9331,7 @@ fn render_wp228_parent_of_members_variants() {
                    #define M(n) using namespace inner; struct n { int v; }\nM(A);\n\
                    namespace inner::deep { struct D { int d; }; }\n}\n";
     let m_after = "#include \"x.h\"\nint main() { return 0; }\n";
-    let Err(e) = Fixture::try_build(
+    let Err((_tree, _scratch, e)) = Fixture::try_build(
         "wp228_parent_populated_after",
         &[("x.h", x_after), ("m.cpp", m_after)],
         &one("m.cpp"),
@@ -9712,7 +9752,7 @@ fn render_wp228_unkeyed_member_in_target_ns_fails_closed() {
          M(A);\nstruct K {{ int k; }};\n}}\n"
     );
     let m_indet = "#include \"x.h\"\nint main() { return 0; }\n";
-    let Err(e) = Fixture::try_build(
+    let Err((_tree, _scratch, e)) = Fixture::try_build(
         "wp228_n1_indet_member",
         &[("x.h", &x_indet), ("m.cpp", m_indet)],
         &one("m.cpp"),
@@ -9729,7 +9769,7 @@ fn render_wp228_unkeyed_member_in_target_ns_fails_closed() {
                      namespace inner { static_assert(true); }\n\
                      #define M(n) using namespace inner; struct n { int v; }\n\
                      M(A);\nstruct K { int k; };\n}\n";
-    let Err(e2) = Fixture::try_build(
+    let Err((_tree, _scratch, e2)) = Fixture::try_build(
         "wp228_n1_only_static_assert",
         &[("x.h", x_only_sa), ("m.cpp", m_indet)],
         &one("m.cpp"),
@@ -10074,8 +10114,9 @@ fn render_wp221_kiln_km1_extracts() {
         let m = "#include \"x.h\"\nint main() { return 0; }\n";
         let mut fs: Vec<(&str, &str)> = files.iter().map(|(a, b)| (*a, b.as_str())).collect();
         fs.push(("m.cpp", m));
-        Fixture::try_build(&format!("wp221_km1_{t}"), &fs, &one("m.cpp"))
-            .unwrap_or_else(|e| panic!("{t}: extract failed after Kiln WP-3874: {e}"));
+        Fixture::try_build(&format!("wp221_km1_{t}"), &fs, &one("m.cpp")).unwrap_or_else(
+            |(_tree, _scratch, e)| panic!("{t}: extract failed after Kiln WP-3874: {e}"),
+        );
     }
 }
 
@@ -10346,8 +10387,9 @@ fn render_wp232_friend_requalified_not_kept() {
     );
     // Confirm on a live Kiln parse that `FriendForm` in `legacy::FS`'s pattern already
     // records `entity = Some(first(fsp))` and `found = [first(fsp)]`.
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(
-        &common::work_root(),
+        &tree_parent,
         "wp232_kiln_friend_form",
         &[
             (
@@ -12413,7 +12455,9 @@ fn render_wp232r_tu_local_include_in_unnamed_fails_closed() {
     let m = "#include \"x.h\"\n\
              int use() { return $(legacy::S){{1}}.x.e + $(legacy::M){2}.m; }\n";
     let files = [("u.h", u), ("inner.inc", inc), ("x.h", x), ("m.cpp", m)];
-    let Err(e) = Fixture::try_build("wp232r_tu_inc_unnamed", &files, &one("m.cpp")) else {
+    let Err((_tree, _scratch, e)) =
+        Fixture::try_build("wp232r_tu_inc_unnamed", &files, &one("m.cpp"))
+    else {
         panic!("expected the extract to fail closed with `unit_unknown: unnamed_scope`");
     };
     assert!(e.contains("unit_unknown: unnamed_scope"), "{e}");
@@ -13121,6 +13165,8 @@ fn own_g_rebuilt_root_kitchen_sink_verify() {
     assert!(!r.stays("legacy::mv()"), "{}", r.summary());
 }
 
+use common::case_scratch;
+
 // ---------------------------------------------------------------------------
 // WP-249 (195-K K2): the requalifier's claims, judged by clang and verify (J0).
 // Each case converges by the fold and is planned by the engine (`engine_oracle`);
@@ -13469,8 +13515,7 @@ fn rq_two_view_detail_on_both_sides() {
 fn rq_195k_cxx_probes_keep_their_clang_status() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/design/notes/195k-cxx");
     let results = std::fs::read_to_string(dir.join("RESULTS.txt")).unwrap();
-    let work = common::work_root().join("rq_195k_cxx");
-    std::fs::create_dir_all(&work).unwrap();
+    let work = case_scratch::Scratch::from_root(common::work_root, "rq_195k_cxx").unwrap();
     let mut n = 0;
     for line in results.lines() {
         let (file, want) = line.split_once(": ").unwrap();
@@ -13600,11 +13645,8 @@ fn rq_d04_definition_renamed_from_its_staying_declaration_does_not_link() {
 }
 
 /// A fresh directory `name` under the test root, for a test's hand-made images.
-fn test_root(name: &str) -> PathBuf {
-    let d = common::work_root().join(name);
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn test_root(name: &str) -> case_scratch::Scratch {
+    case_scratch::Scratch::from_root(common::work_root, name).unwrap()
 }
 
 /// WP-249 FR2 (CI cost): the marks' check reuses the engine's compile, exit and

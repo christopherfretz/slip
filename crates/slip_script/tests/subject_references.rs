@@ -619,7 +619,7 @@ fn s5_4_interim_begin_and_end_out_of_order() {
 fn s5_4_interim_embed_tokens_are_no_name() {
     let main = "constexpr int c = 1;\nconst int d[] = {\n#embed \"d.bin\"\n, c};\nint u = c;\n";
     let files: [(&str, &[u8]); 2] = [("main.cpp", main.as_bytes()), ("d.bin", b"AB")];
-    let got = on_disk("wp085-embed", &files, "c++26", |s| {
+    let (_scratch, _tree, got) = on_disk("wp085-embed", &files, "c++26", |s| {
         let r = s.references_to(one(s, "c"));
         let shown: Vec<String> = r.iter().map(|&x| show(s, name(s, x))).collect();
         let bad = all(s)
@@ -642,8 +642,9 @@ fn on_disk<R: Send>(
     files: &[(&str, &[u8])],
     std: &str,
     f: impl FnOnce(&KilnSubject<'_>) -> R + Send,
-) -> R {
-    let tree = Tree::new(&common::work_root(), name, files).unwrap();
+) -> (case_scratch::Scratch, Tree, R) {
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, name, files).unwrap();
     let observer = tree.observer(files[0].0, std, &[]);
     let (_, got) = tree
         .parse(&observer, &written_options(), |unit| {
@@ -651,7 +652,7 @@ fn on_disk<R: Send>(
             f(&KilnSubject::new(unit, &owned).expect("a unit with tables"))
         })
         .expect("the unit parses");
-    got.expect("the closure ran")
+    (tree_parent, tree, got.expect("the closure ran"))
 }
 
 fn written_options() -> slip_kiln::ParseOptions<'static> {
@@ -1173,7 +1174,7 @@ fn s5_4_a_recoded_file_gives_no_range() {
         ("main.cpp", b"int c;\n#include \"bad.h\"\nint v = c;\n"),
         ("bad.h", b"// \xFF\xFE\nint u = c;\n"),
     ];
-    let got = on_disk("wp085-recoded", &files, "c++20", |s| {
+    let (_scratch, _tree, got) = on_disk("wp085-recoded", &files, "c++20", |s| {
         s.references_to(one(s, "c"))
             .into_iter()
             .map(|r| (show(s, name(s, r)), show(s, extent(s, r)), place(s, Value::Reference(r))))
@@ -1844,8 +1845,9 @@ fn run_tree_side<R: Send>(
 #[test]
 #[should_panic(expected = "wp168 tree_side sentinel")]
 fn wp168_tree_side_propagates_callback_panic() {
-    let tree = Tree::new(&common::work_root(), "wp168-tree-side", &[("main.cpp", b"int x = 1;\n")])
-        .expect("tree");
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree =
+        Tree::new(&tree_parent, "wp168-tree-side", &[("main.cpp", b"int x = 1;\n")]).expect("tree");
     let observer = tree.observer("main.cpp", "c++20", &[]);
     let _ = run_tree_side(&tree, &observer, "wp168-sentinel", |_| {
         assert_eq!(1, 2, "wp168 tree_side sentinel");
@@ -1877,8 +1879,9 @@ fn wp085_one_name_rule_with_sites_over_digest_pair_tests() {
             }
             let files: Vec<(&str, &[u8])> =
                 side.files.iter().map(|(p, t)| (p.as_str(), t.as_bytes())).collect();
-            let Ok(tree) = Tree::new(&common::work_root(), &format!("wp085-rule-{k}-{i}"), &files)
-            else {
+            let tree_parent =
+                case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+            let Ok(tree) = Tree::new(&tree_parent, &format!("wp085-rule-{k}-{i}"), &files) else {
                 skipped += 1;
                 continue;
             };
@@ -1908,3 +1911,6 @@ fn wp085_one_name_rule_with_sites_over_digest_pair_tests() {
         &failures[..failures.len().min(30)]
     );
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

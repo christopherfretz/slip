@@ -745,8 +745,10 @@ impl Shards for Store {
 pub fn scratch(name: &str) -> PathBuf {
     static CALL: AtomicU64 = AtomicU64::new(0);
     let call = CALL.fetch_add(1, Ordering::Relaxed);
+    // test-scratch: atomic sequence: each returned spill path includes its invocation counter.
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("slip-reduce")
+        // test-scratch: atomic sequence: the spill name uses this PID and the invocation counter.
         .join(format!("{name}-{}-{call}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir

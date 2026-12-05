@@ -17,9 +17,14 @@ use slip_model::{Digest, Status, digests::Unit};
 /// The digest and determinacy of the unit named `name` in `source`,
 /// parsed as C++14, and the translation unit's count of site-1 operands
 /// (`digest.operands.site.1`; 0 when absent).
-fn unit_of(label: &str, source: &str, name: &str) -> (Digest, bool, u64) {
-    let tree = Tree::new(&common::work_root(), label, &[("main.cpp", source.as_bytes())])
-        .expect("the tree");
+fn unit_of(
+    label: &str,
+    source: &str,
+    name: &str,
+) -> (case_scratch::Scratch, Tree, (Digest, bool, u64)) {
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree =
+        Tree::new(&tree_parent, label, &[("main.cpp", source.as_bytes())]).expect("the tree");
     let observer = tree.observer("main.cpp", "c++14", &[]);
     // Every digested parse records the written-reference table (L0).
     let mut parse = ParseOptions::default();
@@ -75,7 +80,7 @@ fn unit_of(label: &str, source: &str, name: &str) -> (Digest, bool, u64) {
         })
         .expect("the unit parses");
     assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
-    got.expect("the closure ran")
+    (tree_parent, tree, got.expect("the closure ran"))
 }
 
 const INT: &str = "void h();\nvoid g() throw(int) { h(); }\n";
@@ -83,9 +88,9 @@ const LONG: &str = "void h();\nvoid g() throw(long) { h(); }\n";
 
 #[test]
 fn an_own_dynamic_exception_specification_is_written_before_cxx17() {
-    let a = unit_of("wp041-dyn14-int", INT, "g()");
-    let b = unit_of("wp041-dyn14-long", LONG, "g()");
-    let again = unit_of("wp041-dyn14-int-again", INT, "g()");
+    let (_a_scratch, _a_tree, a) = unit_of("wp041-dyn14-int", INT, "g()");
+    let (_b_scratch, _b_tree, b) = unit_of("wp041-dyn14-long", LONG, "g()");
+    let (_again_scratch, _again_tree, again) = unit_of("wp041-dyn14-int-again", INT, "g()");
     assert!(!a.1 && !b.1, "both determinate: {a:?} {b:?}");
     assert_ne!(a.0, b.0, "throw(int) against throw(long)");
     assert_eq!(a.0, again.0, "the same specification twice");
@@ -103,11 +108,15 @@ fn an_own_dynamic_exception_specification_is_written_before_cxx17() {
 fn a5_a_dynamic_exception_specification_holds_its_operands() {
     const BEFORE: &str = "int make(long);\nint make(int);\nvoid g() throw(decltype(make(0)));\n";
     const AFTER: &str = "int make(long);\nvoid g() throw(decltype(make(0)));\nint make(int);\n";
-    let a = unit_of("wp156-a5-before", BEFORE, "g()::<operands>");
-    let b = unit_of("wp156-a5-after", AFTER, "g()::<operands>");
-    let again = unit_of("wp156-a5-before-again", BEFORE, "g()::<operands>");
+    let (_a_scratch, _a_tree, a) = unit_of("wp156-a5-before", BEFORE, "g()::<operands>");
+    let (_b_scratch, _b_tree, b) = unit_of("wp156-a5-after", AFTER, "g()::<operands>");
+    let (_again_scratch, _again_tree, again) =
+        unit_of("wp156-a5-before-again", BEFORE, "g()::<operands>");
     assert!(!a.1 && !b.1, "both determinate: {a:?} {b:?}");
     assert_ne!(a.0, b.0, "make(int) against make(long)");
     assert_eq!(a.0, again.0, "the same binding twice");
     assert_eq!((a.2, b.2), (1, 1), "the dynamic specification's operand is read (site 1)");
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

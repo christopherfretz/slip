@@ -2,7 +2,6 @@
 //! command-line parser as the authority on flags and language.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use slip_cdb::check::{ByExtension, FrontEndCheck, Rejection};
 use slip_kiln::{KilnCheck, parse_observer};
@@ -26,16 +25,8 @@ fn check(args: &[&str]) -> Result<Language, Rejection> {
 
 /// Parses `args` in a fresh directory where each relative argument that
 /// does not start with `-` is an empty file.
-fn parse_in_fixture(args: &[&str]) -> Shard {
-    static N: AtomicU32 = AtomicU32::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "slip-kiln-check-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
+fn parse_in_fixture(args: &[&str]) -> (case_scratch::Scratch, Shard) {
+    let dir = case_scratch::Scratch::in_temp("slip-kiln-check").unwrap().canonicalized().unwrap();
     for a in &args[1..] {
         let p = Path::new(a);
         if a.starts_with('-') || p.is_absolute() || a.contains("..") || a.is_empty() {
@@ -56,8 +47,7 @@ fn parse_in_fixture(args: &[&str]) -> Shard {
         origins: vec![Origin { configuration: 0, entry: 0 }],
     };
     let shard = parse_observer(&o, Phase::Map, 0);
-    let _ = std::fs::remove_dir_all(&dir);
-    shard.expect("parse_observer")
+    (dir, shard.expect("parse_observer"))
 }
 
 /// The parse refused the command for a reason of §6.2 rejection 3: what
@@ -74,7 +64,7 @@ fn refused_by_entry(shard: &Shard) -> bool {
 /// reason of rejection 3.
 fn agree(args: &[&str], result: &Result<Language, Rejection>) {
     if result.is_ok() {
-        let shard = parse_in_fixture(args);
+        let (_scratch, shard) = parse_in_fixture(args);
         assert!(!refused_by_entry(&shard), "KilnCheck accepts {args:?}: {:?}", shard.outcome);
     }
 }
@@ -377,7 +367,7 @@ fn s6_2_rejection_3_front_end_refusals() {
             // No input: the entry says `NotSyntaxOnly` before it counts.
             continue;
         }
-        let shard = parse_in_fixture(argv);
+        let (_scratch, shard) = parse_in_fixture(argv);
         assert!(refused_by_entry(&shard), "{argv:?}: {:?}", shard.outcome);
     }
     // What the parse used to rely on and no longer does is accepted: the
@@ -423,7 +413,7 @@ fn s6_1_checked_line() {
 // `@` word without reading the response file.
 #[test]
 fn s6_2_unmodelled_flag_in_relative_rsp_is_refused() {
-    let dir = std::env::temp_dir().join(format!("slip-kiln-check-rsp-{}", std::process::id()));
+    let dir = case_scratch::Scratch::in_temp("slip-kiln-check-rsp").unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let dir = std::fs::canonicalize(&dir).unwrap();
@@ -473,7 +463,7 @@ fn s6_2_kiln_fba458ceb_unmodelled_flags_refused_by_check_and_parse() {
             Err(Rejection::UnsupportedFlag(flag.into())),
             "{argv:?}"
         );
-        let shard = parse_in_fixture(&argv);
+        let (_scratch, shard) = parse_in_fixture(&argv);
         assert_eq!(shard.outcome.status, Status::Rejected, "{argv:?}: {:?}", shard.outcome);
         assert!(
             shard.outcome.message.contains(flag),
@@ -483,3 +473,6 @@ fn s6_2_kiln_fba458ceb_unmodelled_flags_refused_by_check_and_parse() {
     }
     assert_eq!(check(&["clang++", "-fkiln-pp-record=full", "a.cpp"]), Ok(Language::Cxx));
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;
