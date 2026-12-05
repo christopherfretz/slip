@@ -480,7 +480,16 @@ pub fn run_inline_case_wraps(
         args: Vec::new(),
         tus: Vec::new(),
         owned: vec![".".to_owned()],
-        readonly: if has_dep { vec!["dep".to_owned()] } else { Vec::new() },
+        // `dep` and the absolute target of a `dep/@@dirlink` ([`dirlinks`]): files
+        // reached through the link may be recorded at their real path (a module
+        // image's source, WP-298 N-1).
+        readonly: if has_dep {
+            let link =
+                pre_map.get("dep/@@dirlink").map(|t| String::from_utf8_lossy(t).into_owned());
+            std::iter::once("dep".to_owned()).chain(link.filter(|t| t.starts_with('/'))).collect()
+        } else {
+            Vec::new()
+        },
         rebuilt: rebuilt.iter().map(|path| (*path).to_owned()).collect(),
         policy: None,
         post_none: expected_post_overrides.is_empty() && expected_state != "refused",
@@ -658,6 +667,8 @@ fn run_pipeline_in(
     let resolve_rel = |rel: &str| -> Vec<u8> {
         if rel == "." || rel.is_empty() {
             root_str.as_bytes().to_vec()
+        } else if rel.starts_with('/') {
+            rel.as_bytes().to_vec()
         } else {
             format!("{root_str}/{rel}").into_bytes()
         }
