@@ -2555,6 +2555,14 @@ read_elsewhere sema_resolved_lookup rules/views/t5-replace-legacy-with-acme (A) 
 read_elsewhere sema_resolved_lookup rules/views/t5-replace-legacy-with-acme (B) main.cpp:4:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/t6-alternate-other-file (A) main.cpp:10:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/t6-alternate-other-file (B) main.cpp:10:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/type-visibility-owned-kept (A) main.cpp:4:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/type-visibility-owned-kept (A) main.cpp:4:27 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/type-visibility-owned-kept (B) main.cpp:5:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/type-visibility-owned-kept (B) main.cpp:5:27 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/type-visibility-readonly-opening (A) main.cpp:4:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/type-visibility-readonly-opening (A) main.cpp:4:27 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/type-visibility-readonly-opening (B) main.cpp:5:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/type-visibility-readonly-opening (B) main.cpp:5:27 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/using-declaration-redirected (A) main.cpp:4:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/using-declaration-redirected (B) main.cpp:4:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/v1-header-directive-o0 (A) main.cpp:4:18 UnresolvedLookupExpr

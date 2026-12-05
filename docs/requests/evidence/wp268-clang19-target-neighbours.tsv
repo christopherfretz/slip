@@ -1,0 +1,22 @@
+# clang++ 19.1.7 (/usr/lib/llvm-19/bin) -std=c++20 on review-probes/268r2 (0a630a5e7) probes retargeted with --target (the flags column); columns as in wp268-clang19-r2-probes.tsv
+# probe	flags	pre_syntax	pre_c	post_syntax	post_c	post_first_error	pre_undefined	post_undefined
+y15-android-future-nonstrict-extern-fn-weak	--target=aarch64-linux-gnu	0	0	0	0	-	GLOBAL _ZN6legacy1aEv	GLOBAL _ZN4acme1aEv
+y15-android-future-nonstrict-extern-fn-weak	--target=aarch64-linux-android31	0	0	0	0	-	GLOBAL _ZN6legacy1aEv	GLOBAL _ZN4acme1aEv
+y16-android-future-nonstrict-extern-var-weak	--target=aarch64-linux-gnu	0	0	0	0	-	GLOBAL _ZN6legacy1vE	GLOBAL _ZN4acme1vE
+y16-android-future-nonstrict-extern-var-weak	--target=aarch64-linux-android31	0	0	0	0	-	GLOBAL _ZN6legacy1vE	GLOBAL _ZN4acme1vE
+y17-android-future-nonstrict-ns-extern-weak	--target=aarch64-linux-gnu	0	0	0	0	-	GLOBAL _ZN6legacy1aEv	GLOBAL _ZN4acme1aEv
+y17-android-future-nonstrict-ns-extern-weak	--target=aarch64-linux-android31	0	0	0	0	-	GLOBAL _ZN6legacy1aEv	GLOBAL _ZN4acme1aEv
+x16-android-unavailable-var	--target=aarch64-linux-android30	0	0	1	1	'v' is unavailable: not available on Android	-	-
+x16-android-unavailable-var	--target=aarch64-linux-gnu	0	0	0	0	-	-	-
+x22-android-unavailable-fn-template	--target=aarch64-linux-android30	0	0	1	1	'a<int>' is unavailable: not available on Android	-	-
+x22-android-unavailable-fn-template	--target=aarch64-linux-gnu	0	0	0	0	-	-	-
+x31-pragma-avail-android-fn	--target=aarch64-linux-android30	0	0	1	1	'a' is unavailable: not available on Android	-	-
+x31-pragma-avail-android-fn	--target=aarch64-linux-gnu	0	0	0	0	-	-	-
+x01-cxx11-clang-objc-root-class-ns	--target=aarch64-linux-gnu	0	0	1	1	'objc_root_class' attribute only applies to Objective-C interfaces	-	-
+x01-cxx11-clang-objc-root-class-ns	--target=aarch64-linux-android31	0	0	1	1	'objc_root_class' attribute only applies to Objective-C interfaces	-	-
+x34-reinitializes-ns-cxx11	--target=aarch64-linux-gnu	0	0	1	1	'reinitializes' attribute only applies to non-static non-const member functions	-	-
+x34-reinitializes-ns-cxx11	--target=aarch64-linux-android31	0	0	1	1	'reinitializes' attribute only applies to non-static non-const member functions	-	-
+x14b-bare-availability-ns-android	--target=aarch64-linux-gnu	0	0	1	1	'availability' attribute takes one argument	-	-
+x14b-bare-availability-ns-android	--target=x86_64-linux-android31	0	0	1	1	'availability' attribute takes one argument	-	-
+x14c-bare-availability-fn	--target=aarch64-linux-android31	0	0	1	1	'availability' attribute takes one argument	-	-
+x35-try-acquire-capability-args-ns	--target=aarch64-linux-android31	0	0	1	1	'try_acquire_capability' attribute only applies to functions	-	-

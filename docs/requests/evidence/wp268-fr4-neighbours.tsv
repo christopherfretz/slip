@@ -1,0 +1,615 @@
+# WP-268 FR4 neighbour hunt. One row per family-spelling-entity-position; the four letters of each
+# result column are the targets x86_64-linux-android30, aarch64-linux-android30, x86_64-unknown-linux-gnu,
+# aarch64-unknown-linux-gnu. clang: clang++ 19.1.7 -std=c++20 on both images (R post rejected by
+# -fsyntax-only, C rejected by -c only, D both compile and the defined/undefined symbols differ, S same).
+# slip: verdict at the Kiln pin d3d1d6964 (V verified, N not_verified). kiln: Kiln main 889e6a2a0 on the
+# post-image at its default -fclang-compat=22 (R/C/D/S as for clang; D: the undefined acme symbol is WEAK);
+# kiln19: the same at -fclang-compat=19 (-fsyntax-only only). Every pre-image compiles with clang and Kiln.
+# Errors: the first error on a rejecting target; "=" the same as clang_error. pin: the ignored test in
+# crates/slip_cli/tests/verify/wp268_neighbours.rs that holds every R/C/D-with-V key of the row.
+# sources-fnv1a64 d254dfad20a050c9 (key NUL pre NUL post NUL, in this file's key order)
+shape	clang	slip	kiln	kiln19	clang_error	kiln_error	kiln19_error	pin
+unav-gnu-fn-first	RRSS	VVVV	RRSS	RRSS	'a' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-gnu-fn-redb	RRSS	VVVV	RRSS	RRSS	'a' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-gnu-fn-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-gnu-fn-def	RRSS	VVVV	RRSS	RRSS	'a' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-gnu-var-first	RRSS	VVVV	RRSS	RRSS	'v' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-gnu-var-redb	RRSS	VVVV	RRSS	RRSS	'v' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-gnu-var-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-gnu-var-def	RRSS	VVVV	RRSS	RRSS	'v' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-gnu-rec-first	RRSS	VVVV	RRSS	RRSS	'S' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-gnu-rec-redb	RRSS	VVVV	RRSS	RRSS	'S' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-gnu-rec-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-gnu-rec-def	RRSS	VVVV	RRSS	RRSS	'S' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-gnu-enr-def	RRSS	VVVV	RRSS	RRSS	'e' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-gnu-ns-first	RRSS	VVVV	RRSS	RRSS	'acme' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-gnu-ns-redb	RRSS	VVVV	RRSS	RRSS	'acme' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-gnu-ns-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxgnu-fn-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxgnu-fn-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxgnu-fn-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxgnu-fn-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxgnu-var-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxgnu-var-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxgnu-var-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxgnu-var-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxgnu-rec-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxgnu-rec-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxgnu-rec-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxgnu-rec-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxgnu-enr-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxgnu-ns-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxgnu-ns-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxgnu-ns-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxclang-fn-first	RRSS	VVVV	RRSS	RRSS	'a' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-cxxclang-fn-redb	RRSS	VVVV	RRSS	RRSS	'a' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-cxxclang-fn-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxclang-fn-def	RRSS	VVVV	RRSS	RRSS	'a' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-cxxclang-var-first	RRSS	VVVV	RRSS	RRSS	'v' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-cxxclang-var-redb	RRSS	VVVV	RRSS	RRSS	'v' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-cxxclang-var-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxclang-var-def	RRSS	VVVV	RRSS	RRSS	'v' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-cxxclang-rec-first	RRSS	VVVV	RRSS	RRSS	'S' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-cxxclang-rec-redb	RRSS	VVVV	RRSS	RRSS	'S' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-cxxclang-rec-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-cxxclang-rec-def	RRSS	VVVV	RRSS	RRSS	'S' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-cxxclang-enr-def	RRSS	VVVV	RRSS	RRSS	'e' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-cxxclang-ns-first	RRSS	VVVV	RRSS	RRSS	'acme' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-cxxclang-ns-redb	RRSS	VVVV	RRSS	RRSS	'acme' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-cxxclang-ns-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-pragma-fn-first	RRSS	VVVV	RRSS	RRSS	'a' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-pragma-fn-redb	RRSS	VVVV	RRSS	RRSS	'a' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-pragma-fn-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-pragma-fn-def	RRSS	VVVV	RRSS	RRSS	'a' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-pragma-var-first	RRSS	VVVV	RRSS	RRSS	'v' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-pragma-var-redb	RRSS	VVVV	RRSS	RRSS	'v' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-pragma-var-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-pragma-var-def	RRSS	VVVV	RRSS	RRSS	'v' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-pragma-rec-first	RRSS	VVVV	RRSS	RRSS	'S' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-pragma-rec-redb	RRSS	VVVV	RRSS	RRSS	'S' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-pragma-rec-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+unav-pragma-rec-def	RRSS	VVVV	RRSS	RRSS	'S' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-pragma-enr-def	RRSS	VVVV	RRSS	RRSS	'e' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-pragma-ns-first	RRSS	VVVV	RRSS	RRSS	'acme' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-pragma-ns-redb	RRSS	VVVV	RRSS	RRSS	'acme' is unavailable: not available on Android	=	=	android_availability_neighbours
+unav-pragma-ns-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-gnu-fn-first	RRSS	VVVV	RRSS	RRSS	'a' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-gnu-fn-redb	RRSS	VVVV	RRSS	RRSS	'a' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-gnu-fn-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-gnu-fn-def	RRSS	VVVV	RRSS	RRSS	'a' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-gnu-var-first	RRSS	VVVV	RRSS	RRSS	'v' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-gnu-var-redb	RRSS	VVVV	RRSS	RRSS	'v' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-gnu-var-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-gnu-var-def	RRSS	VVVV	RRSS	RRSS	'v' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-gnu-rec-first	RRSS	VVVV	RRSS	RRSS	'S' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-gnu-rec-redb	RRSS	VVVV	RRSS	RRSS	'S' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-gnu-rec-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-gnu-rec-def	RRSS	VVVV	RRSS	RRSS	'S' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-gnu-enr-def	RRSS	VVVV	RRSS	RRSS	'e' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-gnu-ns-first	RRSS	VVVV	RRSS	RRSS	'acme' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-gnu-ns-redb	RRSS	VVVV	RRSS	RRSS	'acme' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-gnu-ns-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxgnu-fn-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxgnu-fn-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxgnu-fn-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxgnu-fn-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxgnu-var-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxgnu-var-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxgnu-var-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxgnu-var-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxgnu-rec-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxgnu-rec-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxgnu-rec-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxgnu-rec-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxgnu-enr-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxgnu-ns-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxgnu-ns-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxgnu-ns-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxclang-fn-first	RRSS	VVVV	RRSS	RRSS	'a' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-cxxclang-fn-redb	RRSS	VVVV	RRSS	RRSS	'a' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-cxxclang-fn-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxclang-fn-def	RRSS	VVVV	RRSS	RRSS	'a' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-cxxclang-var-first	RRSS	VVVV	RRSS	RRSS	'v' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-cxxclang-var-redb	RRSS	VVVV	RRSS	RRSS	'v' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-cxxclang-var-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxclang-var-def	RRSS	VVVV	RRSS	RRSS	'v' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-cxxclang-rec-first	RRSS	VVVV	RRSS	RRSS	'S' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-cxxclang-rec-redb	RRSS	VVVV	RRSS	RRSS	'S' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-cxxclang-rec-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-cxxclang-rec-def	RRSS	VVVV	RRSS	RRSS	'S' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-cxxclang-enr-def	RRSS	VVVV	RRSS	RRSS	'e' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-cxxclang-ns-first	RRSS	VVVV	RRSS	RRSS	'acme' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-cxxclang-ns-redb	RRSS	VVVV	RRSS	RRSS	'acme' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-cxxclang-ns-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-pragma-fn-first	RRSS	VVVV	RRSS	RRSS	'a' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-pragma-fn-redb	RRSS	VVVV	RRSS	RRSS	'a' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-pragma-fn-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-pragma-fn-def	RRSS	VVVV	RRSS	RRSS	'a' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-pragma-var-first	RRSS	VVVV	RRSS	RRSS	'v' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-pragma-var-redb	RRSS	VVVV	RRSS	RRSS	'v' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-pragma-var-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-pragma-var-def	RRSS	VVVV	RRSS	RRSS	'v' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-pragma-rec-first	RRSS	VVVV	RRSS	RRSS	'S' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-pragma-rec-redb	RRSS	VVVV	RRSS	RRSS	'S' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-pragma-rec-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+sfut-pragma-rec-def	RRSS	VVVV	RRSS	RRSS	'S' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-pragma-enr-def	RRSS	VVVV	RRSS	RRSS	'e' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-pragma-ns-first	RRSS	VVVV	RRSS	RRSS	'acme' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-pragma-ns-redb	RRSS	VVVV	RRSS	RRSS	'acme' is unavailable: introduced in Android 31 android	=	=	android_availability_neighbours
+sfut-pragma-ns-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-gnu-fn-first	DDSS	VVVV	DDSS	SSSS	-	-	-	android_future_weak_import_neighbours
+fut-gnu-fn-redb	DDSS	VVVV	DDSS	SSSS	-	-	-	android_future_weak_import_neighbours
+fut-gnu-fn-reda	SSSS	VVVV	DDSS	SSSS	-	-	-	-
+fut-gnu-fn-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-gnu-var-first	DDSS	VVVV	DDSS	SSSS	-	-	-	android_future_weak_import_neighbours
+fut-gnu-var-redb	DDSS	VVVV	DDSS	SSSS	-	-	-	android_future_weak_import_neighbours
+fut-gnu-var-reda	SSSS	VVVV	DDSS	SSSS	-	-	-	-
+fut-gnu-var-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-gnu-rec-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-gnu-rec-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-gnu-rec-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-gnu-rec-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-gnu-enr-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-gnu-ns-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-gnu-ns-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-gnu-ns-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxgnu-fn-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxgnu-fn-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxgnu-fn-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxgnu-fn-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxgnu-var-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxgnu-var-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxgnu-var-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxgnu-var-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxgnu-rec-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxgnu-rec-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxgnu-rec-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxgnu-rec-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxgnu-enr-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxgnu-ns-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxgnu-ns-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxgnu-ns-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxclang-fn-first	DDSS	VVVV	DDSS	SSSS	-	-	-	android_future_weak_import_neighbours
+fut-cxxclang-fn-redb	DDSS	VVVV	DDSS	SSSS	-	-	-	android_future_weak_import_neighbours
+fut-cxxclang-fn-reda	SSSS	VVVV	DDSS	SSSS	-	-	-	-
+fut-cxxclang-fn-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxclang-var-first	DDSS	VVVV	DDSS	SSSS	-	-	-	android_future_weak_import_neighbours
+fut-cxxclang-var-redb	DDSS	VVVV	DDSS	SSSS	-	-	-	android_future_weak_import_neighbours
+fut-cxxclang-var-reda	SSSS	VVVV	DDSS	SSSS	-	-	-	-
+fut-cxxclang-var-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxclang-rec-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxclang-rec-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxclang-rec-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxclang-rec-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxclang-enr-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxclang-ns-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxclang-ns-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-cxxclang-ns-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-pragma-fn-first	DDSS	VVVV	DDSS	SSSS	-	-	-	android_future_weak_import_neighbours
+fut-pragma-fn-redb	DDSS	VVVV	DDSS	SSSS	-	-	-	android_future_weak_import_neighbours
+fut-pragma-fn-reda	SSSS	VVVV	DDSS	SSSS	-	-	-	-
+fut-pragma-fn-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-pragma-var-first	DDSS	VVVV	DDSS	SSSS	-	-	-	android_future_weak_import_neighbours
+fut-pragma-var-redb	DDSS	VVVV	DDSS	SSSS	-	-	-	android_future_weak_import_neighbours
+fut-pragma-var-reda	SSSS	VVVV	DDSS	SSSS	-	-	-	-
+fut-pragma-var-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-pragma-rec-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-pragma-rec-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-pragma-rec-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-pragma-rec-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-pragma-enr-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-pragma-ns-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-pragma-ns-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+fut-pragma-ns-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+bare-gnu-fn-first	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-gnu-fn-redb	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-gnu-fn-reda	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-gnu-fn-def	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-gnu-var-first	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-gnu-var-redb	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-gnu-var-reda	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-gnu-var-def	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-gnu-rec-first	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-gnu-rec-redb	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-gnu-rec-reda	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-gnu-rec-def	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-gnu-enr-def	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-gnu-ns-first	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-gnu-ns-redb	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-gnu-ns-reda	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-cxxgnu-fn-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+bare-cxxgnu-fn-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+bare-cxxgnu-fn-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+bare-cxxgnu-fn-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+bare-cxxgnu-var-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+bare-cxxgnu-var-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+bare-cxxgnu-var-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+bare-cxxgnu-var-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+bare-cxxgnu-rec-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+bare-cxxgnu-rec-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+bare-cxxgnu-rec-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+bare-cxxgnu-rec-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+bare-cxxgnu-enr-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+bare-cxxgnu-ns-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+bare-cxxgnu-ns-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+bare-cxxgnu-ns-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+bare-cxxclang-fn-first	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-cxxclang-fn-redb	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-cxxclang-fn-reda	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-cxxclang-fn-def	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-cxxclang-var-first	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-cxxclang-var-redb	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-cxxclang-var-reda	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-cxxclang-var-def	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-cxxclang-rec-first	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-cxxclang-rec-redb	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-cxxclang-rec-reda	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-cxxclang-rec-def	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-cxxclang-enr-def	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-cxxclang-ns-first	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-cxxclang-ns-redb	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-cxxclang-ns-reda	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-pragma-fn-first	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-pragma-fn-redb	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-pragma-fn-reda	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-pragma-fn-def	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-pragma-var-first	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-pragma-var-redb	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-pragma-var-reda	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-pragma-var-def	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-pragma-rec-first	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-pragma-rec-redb	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-pragma-rec-reda	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-pragma-rec-def	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-pragma-enr-def	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-pragma-ns-first	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-pragma-ns-redb	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+bare-pragma-ns-reda	RRRR	VVVV	SSSS	SSSS	'availability' attribute takes one argument	-	-	bare_availability_neighbours
+err-gnu-fn-first	CCCC	VVVV	CCCC	SSSS	call to 'acme::a()' declared with 'error' attribute: boom	call to acme::a() marked "dontcall-error": boom	-	error_attribute_on_a_called_function
+err-gnu-fn-redb	RRRR	VVVV	RRRR	RRRR	'error' attribute does not appear on the first declaration	=	=	error_attribute_on_a_redeclaration
+err-gnu-fn-reda	RRRR	VVVV	RRRR	RRRR	'error' attribute does not appear on the first declaration	=	=	error_attribute_on_a_redeclaration
+err-gnu-fn-def	CCCC	VVVV	CCCC	SSSS	call to 'acme::a()' declared with 'error' attribute: boom	call to acme::a() marked "dontcall-error": boom	-	error_attribute_on_a_called_function
+err-gnu-var-first	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+err-gnu-var-redb	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+err-gnu-var-reda	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+err-gnu-var-def	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+err-gnu-rec-first	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+err-gnu-rec-redb	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+err-gnu-rec-reda	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+err-gnu-rec-def	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+err-gnu-enr-def	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+err-gnu-ns-first	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+err-gnu-ns-redb	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+err-gnu-ns-reda	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+err-cxxgnu-fn-first	CCCC	VVVV	CCCC	SSSS	call to 'acme::a()' declared with 'error' attribute: boom	call to acme::a() marked "dontcall-error": boom	-	error_attribute_on_a_called_function
+err-cxxgnu-fn-redb	RRRR	VVVV	RRRR	RRRR	'error' attribute does not appear on the first declaration	'gnu::error' attribute does not appear on the first declaration	=	error_attribute_on_a_redeclaration
+err-cxxgnu-fn-reda	RRRR	VVVV	RRRR	RRRR	'error' attribute does not appear on the first declaration	'gnu::error' attribute does not appear on the first declaration	=	error_attribute_on_a_redeclaration
+err-cxxgnu-fn-def	CCCC	VVVV	CCCC	SSSS	call to 'acme::a()' declared with 'error' attribute: boom	call to acme::a() marked "dontcall-error": boom	-	error_attribute_on_a_called_function
+err-cxxgnu-var-first	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	'gnu::error' attribute only applies to functions	=	error_attribute_on_a_non_function
+err-cxxgnu-var-redb	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	'gnu::error' attribute only applies to functions	=	error_attribute_on_a_non_function
+err-cxxgnu-var-reda	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	'gnu::error' attribute only applies to functions	=	error_attribute_on_a_non_function
+err-cxxgnu-var-def	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	'gnu::error' attribute only applies to functions	=	error_attribute_on_a_non_function
+err-cxxgnu-rec-first	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	'gnu::error' attribute only applies to functions	=	error_attribute_on_a_non_function
+err-cxxgnu-rec-redb	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	'gnu::error' attribute only applies to functions	=	error_attribute_on_a_non_function
+err-cxxgnu-rec-reda	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	'gnu::error' attribute only applies to functions	=	error_attribute_on_a_non_function
+err-cxxgnu-rec-def	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	'gnu::error' attribute only applies to functions	=	error_attribute_on_a_non_function
+err-cxxgnu-enr-def	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	'gnu::error' attribute only applies to functions	=	error_attribute_on_a_non_function
+err-cxxgnu-ns-first	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	'gnu::error' attribute only applies to functions	=	error_attribute_on_a_non_function
+err-cxxgnu-ns-redb	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	'gnu::error' attribute only applies to functions	=	error_attribute_on_a_non_function
+err-cxxgnu-ns-reda	RRRR	VVVV	RRRR	RRRR	'error' attribute only applies to functions	'gnu::error' attribute only applies to functions	=	error_attribute_on_a_non_function
+err-cxxclang-fn-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+err-cxxclang-fn-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+err-cxxclang-fn-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+err-cxxclang-fn-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+err-cxxclang-var-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+err-cxxclang-var-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+err-cxxclang-var-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+err-cxxclang-var-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+err-cxxclang-rec-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+err-cxxclang-rec-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+err-cxxclang-rec-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+err-cxxclang-rec-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+err-cxxclang-enr-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+err-cxxclang-ns-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+err-cxxclang-ns-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+err-cxxclang-ns-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+err-pragma-fn-first	CCCC	VVVV	CCCC	SSSS	call to 'acme::a()' declared with 'error' attribute: boom	call to acme::a() marked "dontcall-error": boom	-	error_attribute_on_a_called_function
+err-pragma-fn-redb	RRRR	VVVV	RRRR	RRRR	'error' attribute does not appear on the first declaration	=	=	error_attribute_on_a_redeclaration
+err-pragma-fn-reda	RRRR	VVVV	RRRR	RRRR	'error' attribute does not appear on the first declaration	=	=	error_attribute_on_a_redeclaration
+err-pragma-fn-def	CCCC	VVVV	CCCC	SSSS	call to 'acme::a()' declared with 'error' attribute: boom	call to acme::a() marked "dontcall-error": boom	-	error_attribute_on_a_called_function
+err-pragma-var-first	RRRR	NNNN	RRRR	RRRR	attribute 'error' can't be applied to 'variable(is_global)'	=	=	-
+err-pragma-var-redb	RRRR	NNNN	RRRR	RRRR	attribute 'error' can't be applied to 'variable(is_global)'	=	=	-
+err-pragma-var-reda	RRRR	NNNN	RRRR	RRRR	attribute 'error' can't be applied to 'variable(is_global)'	=	=	-
+err-pragma-var-def	RRRR	NNNN	RRRR	RRRR	attribute 'error' can't be applied to 'variable(is_global)'	=	=	-
+err-pragma-rec-first	RRRR	NNNN	RRRR	RRRR	attribute 'error' can't be applied to 'record'	=	=	-
+err-pragma-rec-redb	RRRR	NNNN	RRRR	RRRR	attribute 'error' can't be applied to 'record'	=	=	-
+err-pragma-rec-reda	RRRR	NNNN	RRRR	RRRR	attribute 'error' can't be applied to 'record'	=	=	-
+err-pragma-rec-def	RRRR	NNNN	RRRR	RRRR	attribute 'error' can't be applied to 'record'	=	=	-
+err-pragma-enr-def	RRRR	NNNN	RRRR	RRRR	attribute 'error' can't be applied to 'enum_constant'	=	=	-
+err-pragma-ns-first	RRRR	NNNN	RRRR	RRRR	attribute 'error' can't be applied to 'namespace'	=	=	-
+err-pragma-ns-redb	RRRR	NNNN	RRRR	RRRR	attribute 'error' can't be applied to 'namespace'	=	=	-
+err-pragma-ns-reda	RRRR	NNNN	RRRR	RRRR	attribute 'error' can't be applied to 'namespace'	=	=	-
+warn-gnu-fn-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-gnu-fn-redb	RRRR	VVVV	RRRR	RRRR	'warning' attribute does not appear on the first declaration	=	=	error_attribute_on_a_redeclaration
+warn-gnu-fn-reda	RRRR	VVVV	RRRR	RRRR	'warning' attribute does not appear on the first declaration	=	=	error_attribute_on_a_redeclaration
+warn-gnu-fn-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-gnu-var-first	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+warn-gnu-var-redb	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+warn-gnu-var-reda	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+warn-gnu-var-def	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+warn-gnu-rec-first	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+warn-gnu-rec-redb	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+warn-gnu-rec-reda	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+warn-gnu-rec-def	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+warn-gnu-enr-def	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+warn-gnu-ns-first	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+warn-gnu-ns-redb	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+warn-gnu-ns-reda	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	=	=	error_attribute_on_a_non_function
+warn-cxxgnu-fn-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-cxxgnu-fn-redb	RRRR	VVVV	RRRR	RRRR	'warning' attribute does not appear on the first declaration	'gnu::warning' attribute does not appear on the first declaration	=	error_attribute_on_a_redeclaration
+warn-cxxgnu-fn-reda	RRRR	VVVV	RRRR	RRRR	'warning' attribute does not appear on the first declaration	'gnu::warning' attribute does not appear on the first declaration	=	error_attribute_on_a_redeclaration
+warn-cxxgnu-fn-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-cxxgnu-var-first	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	'gnu::warning' attribute only applies to functions	=	error_attribute_on_a_non_function
+warn-cxxgnu-var-redb	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	'gnu::warning' attribute only applies to functions	=	error_attribute_on_a_non_function
+warn-cxxgnu-var-reda	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	'gnu::warning' attribute only applies to functions	=	error_attribute_on_a_non_function
+warn-cxxgnu-var-def	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	'gnu::warning' attribute only applies to functions	=	error_attribute_on_a_non_function
+warn-cxxgnu-rec-first	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	'gnu::warning' attribute only applies to functions	=	error_attribute_on_a_non_function
+warn-cxxgnu-rec-redb	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	'gnu::warning' attribute only applies to functions	=	error_attribute_on_a_non_function
+warn-cxxgnu-rec-reda	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	'gnu::warning' attribute only applies to functions	=	error_attribute_on_a_non_function
+warn-cxxgnu-rec-def	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	'gnu::warning' attribute only applies to functions	=	error_attribute_on_a_non_function
+warn-cxxgnu-enr-def	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	'gnu::warning' attribute only applies to functions	=	error_attribute_on_a_non_function
+warn-cxxgnu-ns-first	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	'gnu::warning' attribute only applies to functions	=	error_attribute_on_a_non_function
+warn-cxxgnu-ns-redb	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	'gnu::warning' attribute only applies to functions	=	error_attribute_on_a_non_function
+warn-cxxgnu-ns-reda	RRRR	VVVV	RRRR	RRRR	'warning' attribute only applies to functions	'gnu::warning' attribute only applies to functions	=	error_attribute_on_a_non_function
+warn-cxxclang-fn-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-cxxclang-fn-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-cxxclang-fn-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-cxxclang-fn-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-cxxclang-var-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-cxxclang-var-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-cxxclang-var-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-cxxclang-var-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-cxxclang-rec-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-cxxclang-rec-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-cxxclang-rec-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-cxxclang-rec-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-cxxclang-enr-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-cxxclang-ns-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-cxxclang-ns-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-cxxclang-ns-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-pragma-fn-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-pragma-fn-redb	RRRR	VVVV	RRRR	RRRR	'warning' attribute does not appear on the first declaration	=	=	error_attribute_on_a_redeclaration
+warn-pragma-fn-reda	RRRR	VVVV	RRRR	RRRR	'warning' attribute does not appear on the first declaration	=	=	error_attribute_on_a_redeclaration
+warn-pragma-fn-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+warn-pragma-var-first	RRRR	NNNN	RRRR	RRRR	attribute 'warning' can't be applied to 'variable(is_global)'	=	=	-
+warn-pragma-var-redb	RRRR	NNNN	RRRR	RRRR	attribute 'warning' can't be applied to 'variable(is_global)'	=	=	-
+warn-pragma-var-reda	RRRR	NNNN	RRRR	RRRR	attribute 'warning' can't be applied to 'variable(is_global)'	=	=	-
+warn-pragma-var-def	RRRR	NNNN	RRRR	RRRR	attribute 'warning' can't be applied to 'variable(is_global)'	=	=	-
+warn-pragma-rec-first	RRRR	NNNN	RRRR	RRRR	attribute 'warning' can't be applied to 'record'	=	=	-
+warn-pragma-rec-redb	RRRR	NNNN	RRRR	RRRR	attribute 'warning' can't be applied to 'record'	=	=	-
+warn-pragma-rec-reda	RRRR	NNNN	RRRR	RRRR	attribute 'warning' can't be applied to 'record'	=	=	-
+warn-pragma-rec-def	RRRR	NNNN	RRRR	RRRR	attribute 'warning' can't be applied to 'record'	=	=	-
+warn-pragma-enr-def	RRRR	NNNN	RRRR	RRRR	attribute 'warning' can't be applied to 'enum_constant'	=	=	-
+warn-pragma-ns-first	RRRR	NNNN	RRRR	RRRR	attribute 'warning' can't be applied to 'namespace'	=	=	-
+warn-pragma-ns-redb	RRRR	NNNN	RRRR	RRRR	attribute 'warning' can't be applied to 'namespace'	=	=	-
+warn-pragma-ns-reda	RRRR	NNNN	RRRR	RRRR	attribute 'warning' can't be applied to 'namespace'	=	=	-
+reinit-gnu-fn-first	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-gnu-fn-redb	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-gnu-fn-reda	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-gnu-fn-def	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-gnu-var-first	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-gnu-var-redb	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-gnu-var-reda	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-gnu-var-def	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-gnu-rec-first	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-gnu-rec-redb	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-gnu-rec-reda	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-gnu-rec-def	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-gnu-enr-def	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-gnu-ns-first	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-gnu-ns-redb	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-gnu-ns-reda	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-cxxgnu-fn-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+reinit-cxxgnu-fn-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+reinit-cxxgnu-fn-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+reinit-cxxgnu-fn-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+reinit-cxxgnu-var-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+reinit-cxxgnu-var-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+reinit-cxxgnu-var-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+reinit-cxxgnu-var-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+reinit-cxxgnu-rec-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+reinit-cxxgnu-rec-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+reinit-cxxgnu-rec-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+reinit-cxxgnu-rec-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+reinit-cxxgnu-enr-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+reinit-cxxgnu-ns-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+reinit-cxxgnu-ns-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+reinit-cxxgnu-ns-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+reinit-cxxclang-fn-first	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-cxxclang-fn-redb	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-cxxclang-fn-reda	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-cxxclang-fn-def	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-cxxclang-var-first	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-cxxclang-var-redb	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-cxxclang-var-reda	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-cxxclang-var-def	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-cxxclang-rec-first	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-cxxclang-rec-redb	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-cxxclang-rec-reda	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-cxxclang-rec-def	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-cxxclang-enr-def	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-cxxclang-ns-first	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-cxxclang-ns-redb	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-cxxclang-ns-reda	RRRR	VVVV	SSSS	SSSS	'reinitializes' attribute only applies to non-static non-const member functions	-	-	reinitializes_neighbours
+reinit-pragma-fn-first	RRRR	NNNN	RRRR	RRRR	attribute 'reinitializes' is not supported by '#pragma clang attribute'	=	=	-
+reinit-pragma-fn-redb	RRRR	NNNN	RRRR	RRRR	attribute 'reinitializes' is not supported by '#pragma clang attribute'	=	=	-
+reinit-pragma-fn-reda	RRRR	NNNN	RRRR	RRRR	attribute 'reinitializes' is not supported by '#pragma clang attribute'	=	=	-
+reinit-pragma-fn-def	RRRR	NNNN	RRRR	RRRR	attribute 'reinitializes' is not supported by '#pragma clang attribute'	=	=	-
+reinit-pragma-var-first	RRRR	NNNN	RRRR	RRRR	attribute 'reinitializes' is not supported by '#pragma clang attribute'	=	=	-
+reinit-pragma-var-redb	RRRR	NNNN	RRRR	RRRR	attribute 'reinitializes' is not supported by '#pragma clang attribute'	=	=	-
+reinit-pragma-var-reda	RRRR	NNNN	RRRR	RRRR	attribute 'reinitializes' is not supported by '#pragma clang attribute'	=	=	-
+reinit-pragma-var-def	RRRR	NNNN	RRRR	RRRR	attribute 'reinitializes' is not supported by '#pragma clang attribute'	=	=	-
+reinit-pragma-rec-first	RRRR	NNNN	RRRR	RRRR	attribute 'reinitializes' is not supported by '#pragma clang attribute'	=	=	-
+reinit-pragma-rec-redb	RRRR	NNNN	RRRR	RRRR	attribute 'reinitializes' is not supported by '#pragma clang attribute'	=	=	-
+reinit-pragma-rec-reda	RRRR	NNNN	RRRR	RRRR	attribute 'reinitializes' is not supported by '#pragma clang attribute'	=	=	-
+reinit-pragma-rec-def	RRRR	NNNN	RRRR	RRRR	attribute 'reinitializes' is not supported by '#pragma clang attribute'	=	=	-
+reinit-pragma-enr-def	RRRR	NNNN	RRRR	RRRR	attribute 'reinitializes' is not supported by '#pragma clang attribute'	=	=	-
+reinit-pragma-ns-first	RRRR	NNNN	RRRR	RRRR	attribute 'reinitializes' is not supported by '#pragma clang attribute'	=	=	-
+reinit-pragma-ns-redb	RRRR	NNNN	RRRR	RRRR	attribute 'reinitializes' is not supported by '#pragma clang attribute'	=	=	-
+reinit-pragma-ns-reda	RRRR	NNNN	RRRR	RRRR	attribute 'reinitializes' is not supported by '#pragma clang attribute'	=	=	-
+tacq-gnu-fn-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-gnu-fn-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-gnu-fn-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-gnu-fn-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-gnu-var-first	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-gnu-var-redb	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-gnu-var-reda	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-gnu-var-def	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-gnu-rec-first	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-gnu-rec-redb	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-gnu-rec-reda	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-gnu-rec-def	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-gnu-enr-def	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-gnu-ns-first	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-gnu-ns-redb	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-gnu-ns-reda	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-cxxgnu-fn-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxgnu-fn-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxgnu-fn-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxgnu-fn-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxgnu-var-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxgnu-var-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxgnu-var-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxgnu-var-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxgnu-rec-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxgnu-rec-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxgnu-rec-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxgnu-rec-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxgnu-enr-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxgnu-ns-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxgnu-ns-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxgnu-ns-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxclang-fn-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxclang-fn-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxclang-fn-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxclang-fn-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacq-cxxclang-var-first	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-cxxclang-var-redb	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-cxxclang-var-reda	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-cxxclang-var-def	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-cxxclang-rec-first	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-cxxclang-rec-redb	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-cxxclang-rec-reda	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-cxxclang-rec-def	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-cxxclang-enr-def	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-cxxclang-ns-first	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-cxxclang-ns-redb	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-cxxclang-ns-reda	RRRR	VVVV	SSSS	RRRR	'try_acquire_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacq-pragma-fn-first	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacq-pragma-fn-redb	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacq-pragma-fn-reda	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacq-pragma-fn-def	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacq-pragma-var-first	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacq-pragma-var-redb	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacq-pragma-var-reda	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacq-pragma-var-def	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacq-pragma-rec-first	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacq-pragma-rec-redb	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacq-pragma-rec-reda	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacq-pragma-rec-def	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacq-pragma-enr-def	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacq-pragma-ns-first	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacq-pragma-ns-redb	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacq-pragma-ns-reda	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacqs-gnu-fn-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-gnu-fn-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-gnu-fn-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-gnu-fn-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-gnu-var-first	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-gnu-var-redb	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-gnu-var-reda	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-gnu-var-def	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-gnu-rec-first	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-gnu-rec-redb	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-gnu-rec-reda	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-gnu-rec-def	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-gnu-enr-def	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-gnu-ns-first	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-gnu-ns-redb	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-gnu-ns-reda	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-cxxgnu-fn-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxgnu-fn-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxgnu-fn-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxgnu-fn-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxgnu-var-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxgnu-var-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxgnu-var-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxgnu-var-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxgnu-rec-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxgnu-rec-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxgnu-rec-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxgnu-rec-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxgnu-enr-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxgnu-ns-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxgnu-ns-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxgnu-ns-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxclang-fn-first	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxclang-fn-redb	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxclang-fn-reda	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxclang-fn-def	SSSS	VVVV	SSSS	SSSS	-	-	-	-
+tacqs-cxxclang-var-first	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-cxxclang-var-redb	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-cxxclang-var-reda	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-cxxclang-var-def	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-cxxclang-rec-first	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-cxxclang-rec-redb	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-cxxclang-rec-reda	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-cxxclang-rec-def	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-cxxclang-enr-def	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-cxxclang-ns-first	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-cxxclang-ns-redb	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-cxxclang-ns-reda	RRRR	VVVV	SSSS	RRRR	'try_acquire_shared_capability' attribute only applies to functions	-	=	compat_level_subject_neighbours
+tacqs-pragma-fn-first	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacqs-pragma-fn-redb	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacqs-pragma-fn-reda	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacqs-pragma-fn-def	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacqs-pragma-var-first	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacqs-pragma-var-redb	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacqs-pragma-var-reda	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacqs-pragma-var-def	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacqs-pragma-rec-first	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacqs-pragma-rec-redb	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacqs-pragma-rec-reda	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacqs-pragma-rec-def	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacqs-pragma-enr-def	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacqs-pragma-ns-first	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacqs-pragma-ns-redb	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	=	=	-
+tacqs-pragma-ns-reda	RRRR	NNNN	RRRR	RRRR	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	=	=	-
+ptt-gnu-mfpvar-def	RRRR	VVVV	SSSS	RRRR	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+ptt-gnu-mfpsm-def	RRRR	VVVV	SSSS	RRRR	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+ptt-gnu-mfpfield-def	RRRR	VVVV	SSSS	RRRR	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+ptt-gnu-mfpparam-def	RRRR	VVVV	SSSS	RRRR	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+ptt-gnu-mfptd-def	RRRR	VVVV	SSSS	RRRR	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+ptt-gnu-mfpalias-def	RRRR	VVVV	SSSS	RRRR	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+ptt-gnu-mfplocal-def	RRRR	VVVV	SSSS	RRRR	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+ptt-cxxclang-mfpvar-def	RRRR	VVVV	SSSS	RRRR	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+ptt-cxxclang-mfpsm-def	RRRR	VVVV	SSSS	RRRR	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+ptt-cxxclang-mfpfield-def	RRRR	VVVV	SSSS	RRRR	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+ptt-cxxclang-mfpparam-def	RRRR	VVVV	SSSS	RRRR	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+ptt-cxxclang-mfptd-def	RRRR	VVVV	SSSS	RRRR	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+ptt-cxxclang-mfpalias-def	RRRR	VVVV	SSSS	RRRR	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+ptt-cxxclang-mfplocal-def	RRRR	VVVV	SSSS	RRRR	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+att-gnu-mfpvar-def	RRRR	VVVV	SSSS	RRRR	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+att-gnu-mfpsm-def	RRRR	VVVV	SSSS	RRRR	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+att-gnu-mfpfield-def	RRRR	VVVV	SSSS	RRRR	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+att-gnu-mfpparam-def	RRRR	VVVV	SSSS	RRRR	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+att-gnu-mfptd-def	RRRR	VVVV	SSSS	RRRR	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+att-gnu-mfpalias-def	RRRR	VVVV	SSSS	RRRR	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+att-gnu-mfplocal-def	RRRR	VVVV	SSSS	RRRR	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+att-cxxclang-mfpvar-def	RRRR	VVVV	SSSS	RRRR	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+att-cxxclang-mfpsm-def	RRRR	VVVV	SSSS	RRRR	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+att-cxxclang-mfpfield-def	RRRR	VVVV	SSSS	RRRR	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+att-cxxclang-mfpparam-def	RRRR	VVVV	SSSS	RRRR	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+att-cxxclang-mfptd-def	RRRR	VVVV	SSSS	RRRR	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+att-cxxclang-mfpalias-def	RRRR	VVVV	SSSS	RRRR	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
+att-cxxclang-mfplocal-def	RRRR	VVVV	SSSS	RRRR	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	=	compat_level_subject_neighbours
