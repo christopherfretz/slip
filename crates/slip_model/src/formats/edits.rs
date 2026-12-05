@@ -73,7 +73,6 @@ impl Enumeration for Reason {
         (Reason::UnkeyedUnit, 26, "unkeyed_unit"),
         (Reason::InlineMismatch, 27, "inline_mismatch"),
         (Reason::ToAmbiguous, 28, "to_ambiguous"),
-        (Reason::InlineUnknown, 29, "inline_unknown"),
         (Reason::StayNotHonoured, 31, "stay_not_honoured"),
         (Reason::RouteUnseen, 40, "route_unseen"),
         (Reason::FoundSplit, 41, "found_split"),
@@ -91,7 +90,7 @@ impl Enumeration for Reason {
          \"mixed_set\", \"mixed_instances\", \"directive\", \"instantiated\", \"rebuilt\", \
          \"captured_at_instance\", \"unsupported_role\", \"outcome_only\", \"include_split\", \
          \"nested_opening\", \"unkeyed_unit\", \"inline_mismatch\", \"to_ambiguous\", \
-         \"inline_unknown\", \"stay_not_honoured\", \"route_unseen\", \"found_split\", \
+         \"stay_not_honoured\", \"route_unseen\", \"found_split\", \
          \"view_split\", \"tag_declares\", \"spell_rejected\", \"inline_view\", \
          \"unnamed_view\", \"shadow_declined\", \"comment_in_name\"";
 }
