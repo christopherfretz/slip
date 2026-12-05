@@ -4,7 +4,9 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use super::{Run, case_scratch::Scratch, common, fixtures, json_string, path_str, run, slip};
+use super::{
+    Run, case_scratch::Scratch, common, fixtures, json_string, oracle, path_str, proc, run, slip,
+};
 use slip_model::json::{self, Value};
 
 const VARIABLE: &str = "wp291/variable-template-inline-parent";
@@ -13,20 +15,10 @@ const FRIEND_ACCESS: &str = "wp291/friend-inline-parent-private-access";
 
 pub(super) const FIXTURES: &[&str] = &[VARIABLE, FRIEND, FRIEND_ACCESS];
 
-fn clang(work: &Path) -> Command {
-    let mut command = Command::new("clang++-19");
-    command.env_clear().env("TMPDIR", work).args([
-        "--no-default-config",
-        "-fno-crash-diagnostics",
-        "-std=c++20",
-    ]);
-    command
-}
-
 fn link_run(command: &mut Command, source: &Path, exe: &Path, expected: i32) {
-    let output = command.args(["-fuse-ld=lld", "-o"]).arg(exe).arg(source).output().unwrap();
+    let output = command.args(["-std=c++20", "-o"]).arg(exe).arg(source).output().unwrap();
     assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
-    let status = Command::new(exe).env_clear().status().unwrap();
+    let status = proc::built(exe).status().unwrap();
     assert_eq!(status.code(), Some(expected), "{}: {status:?}", source.display());
 }
 
@@ -41,20 +33,36 @@ fn assert_report(run: &Run, code: i32, verdict: &str, state: &str, findings: &[(
 }
 
 /// Kiln WP-4543. The hand-edited parent qualifier collides with the directly
-/// declared variable template. Clang diagnoses it, while Kiln accepts it and
-/// Slip verifies it. When Kiln diagnoses it, this pin should become `not_parsed`.
+/// declared variable template. Both compilers diagnose the collision.
 #[test]
-fn wp291_wp4543_variable_template_inline_parent_known_wrong_verify() {
+fn wp291_wp4543_variable_template_inline_parent_is_not_parsed() {
     let work = Scratch::from_root(common::work_root, "wp291-wp4543-variable-parent").unwrap();
     let fixture = fixtures().join(VARIABLE);
-    link_run(&mut clang(&work), &fixture.join("pre/m.cpp"), &work.join("pre"), 0);
-    let post = clang(&work).arg("-fsyntax-only").arg(fixture.join("post/m.cpp")).output().unwrap();
+    let clang = oracle::oracle();
+    link_run(clang.link().env("TMPDIR", &*work), &fixture.join("pre/m.cpp"), &work.join("pre"), 0);
+    let post = clang
+        .compile()
+        .env("TMPDIR", &*work)
+        .args(["-std=c++20", "-fsyntax-only"])
+        .arg(fixture.join("post/m.cpp"))
+        .output()
+        .unwrap();
     assert_eq!(post.status.code(), Some(1), "{post:?}");
     let stderr = String::from_utf8_lossy(&post.stderr);
     assert!(stderr.contains("error: redefinition of 'vt' as different kind of symbol"), "{stderr}");
 
-    let report = run(VARIABLE, &work.join("verify"));
-    assert_report(&report, 0, "verified", "verified", &[]);
+    let verify = work.join("verify");
+    let report = run(VARIABLE, &verify);
+    assert_report(&report, 1, "not_verified", "not_parsed", &[]);
+    let raw = json::parse(&fs::read(verify.join("rep.json")).unwrap()).unwrap();
+    let [rejection] = raw.get("not_verified").and_then(Value::as_array).unwrap() else {
+        panic!("expected one rejection: {raw:?}");
+    };
+    assert_eq!(
+        rejection.get("message").and_then(Value::as_str),
+        Some("m.cpp:6:26: redefinition of 'vt' as different kind of symbol"),
+        "{rejection:?}"
+    );
 }
 
 /// Kiln WP-4527. The parent template declared first wins the friend lookup.
@@ -64,8 +72,14 @@ fn wp291_wp4543_variable_template_inline_parent_known_wrong_verify() {
 fn wp291_wp4527_qualified_friend_parent_rebinding_is_rejected() {
     let work = Scratch::from_root(common::work_root, "wp291-wp4527-friend-rebinding").unwrap();
     let fixture = fixtures().join(FRIEND);
-    link_run(&mut clang(&work), &fixture.join("pre/m.cpp"), &work.join("pre"), 0);
-    link_run(&mut clang(&work), &fixture.join("post/m.cpp"), &work.join("post"), 1);
+    let clang = oracle::oracle();
+    link_run(clang.link().env("TMPDIR", &*work), &fixture.join("pre/m.cpp"), &work.join("pre"), 0);
+    link_run(
+        clang.link().env("TMPDIR", &*work),
+        &fixture.join("post/m.cpp"),
+        &work.join("post"),
+        1,
+    );
 
     let report = run(FRIEND, &work.join("verify"));
     assert_report(
@@ -79,7 +93,6 @@ fn wp291_wp4527_qualified_friend_parent_rebinding_is_rejected() {
             ("removed", "N::S::<friend template <class> int N::I::g(type-parameter-0-0)>"),
             ("added", "N::S::<friend template <class> int N::g(type-parameter-0-0)>"),
             ("derived_changed", "N::I::g<N::S>(N::S)::<definition>"),
-            ("indeterminate", "main()"),
         ],
     );
 }
@@ -90,8 +103,15 @@ fn wp291_wp4527_qualified_friend_parent_rebinding_is_rejected() {
 fn wp291_wp4527_qualified_friend_parent_private_access_is_not_parsed() {
     let work = Scratch::from_root(common::work_root, "wp291-wp4527-friend-access").unwrap();
     let fixture = fixtures().join(FRIEND_ACCESS);
-    link_run(&mut clang(&work), &fixture.join("pre/m.cpp"), &work.join("pre"), 0);
-    let post = clang(&work).arg("-fsyntax-only").arg(fixture.join("post/m.cpp")).output().unwrap();
+    let clang = oracle::oracle();
+    link_run(clang.link().env("TMPDIR", &*work), &fixture.join("pre/m.cpp"), &work.join("pre"), 0);
+    let post = clang
+        .compile()
+        .env("TMPDIR", &*work)
+        .args(["-std=c++20", "-fsyntax-only"])
+        .arg(fixture.join("post/m.cpp"))
+        .output()
+        .unwrap();
     assert_eq!(post.status.code(), Some(1), "{post:?}");
     let stderr = String::from_utf8_lossy(&post.stderr);
     assert!(stderr.contains("error: 'secret' is a private member of 'N::S'"), "{stderr}");
@@ -145,35 +165,21 @@ fn assert_sibling_verification(work: &Path, source_dir: &Path, overlay: &str) {
             "1",
         ],
     );
-    assert_eq!(verdict.code(), Some(1), "{}\n{}", verdict.stdout, verdict.stderr);
+    assert_eq!(verdict.code(), Some(0), "{}\n{}", verdict.stdout, verdict.stderr);
     let report = json::parse(&fs::read(work.join("verify.json")).unwrap()).unwrap();
-    assert_eq!(report.get("verdict").and_then(Value::as_str), Some("not_verified"), "{report:?}");
+    assert_eq!(report.get("verdict").and_then(Value::as_str), Some("verified"), "{report:?}");
     let observers = report.get("observers").unwrap();
-    for count in ["selected", "mismatch", "indeterminate_only"] {
+    for count in ["selected", "verified"] {
         assert_eq!(observers.get(count).and_then(Value::as_u64), Some(1), "{report:?}");
     }
     let findings = report.get("findings").unwrap();
-    assert_eq!(findings.get("total").and_then(Value::as_u64), Some(1), "{report:?}");
-    let [group] = findings.get("groups").and_then(Value::as_array).unwrap() else {
-        panic!("expected one finding: {report:?}");
-    };
-    assert_eq!(group.get("kind").and_then(Value::as_str), Some("indeterminate"), "{group:?}");
-    assert_eq!(group.get("name").and_then(Value::as_str), Some("main()"), "{group:?}");
-    for image in ["pre", "post"] {
-        let location = group.get("where").and_then(|locations| locations.get(image)).unwrap();
-        assert_eq!(
-            location.get("what").and_then(Value::as_str),
-            Some("unaccounted ExprNode/CallExpr.bits"),
-            "{group:?}"
-        );
-    }
+    assert_eq!(findings.get("total").and_then(Value::as_u64), Some(0), "{report:?}");
+    assert!(findings.get("groups").and_then(Value::as_array).unwrap().is_empty(), "{report:?}");
 }
 
 /// The supported sibling rename rewrites both qualified declarations to J.
 /// Its generated image retains the variable value and the friend access.
-/// Batch 56's independent verifier refuses on the `CallExpr` cause owned by
-/// Kiln WP-4544.
-/// Kiln WP-4544 leaves the call in `main` indeterminate on both images.
+/// The independent verifier accepts it with Kiln WP-4544's CallExpr ABI fact.
 #[test]
 fn wp291_inline_sibling_migration_preserves_template_qualifiers() {
     let work = Scratch::from_root(common::work_root, "wp291-inline-sibling-migration")
@@ -185,11 +191,13 @@ fn wp291_inline_sibling_migration_preserves_template_qualifiers() {
     let source = source_dir.join("m.cpp");
     let pre = include_str!("wp291_inline_sibling.cpp");
     fs::write(&source, pre).unwrap();
-    link_run(&mut clang(&work), &source, &work.join("pre"), 0);
+    let clang = oracle::oracle();
+    link_run(clang.link().env("TMPDIR", &*work), &source, &work.join("pre"), 0);
 
     let cdb = format!(
-        "[{{\"directory\": {}, \"file\": \"m.cpp\", \"command\": \"clang++ -std=c++20 -c m.cpp\"}}]\n",
-        json_string(path_str(&source_dir))
+        "[{{\"directory\": {}, \"file\": \"m.cpp\", \"arguments\": [{}, \"--no-default-config\", \"-std=c++20\", \"-c\", \"m.cpp\"]}}]\n",
+        json_string(path_str(&source_dir)),
+        json_string(path_str(clang.as_command_word()))
     );
     fs::write(work.join("cdb.json"), cdb).unwrap();
     let out = slip(
@@ -246,7 +254,7 @@ fn wp291_inline_sibling_migration_preserves_template_qualifiers() {
         "{patch}"
     );
     link_run(
-        clang(&work).arg("-ivfsoverlay").arg(work.join("sibling.vfs")),
+        clang.link().env("TMPDIR", &*work).arg("-ivfsoverlay").arg(work.join("sibling.vfs")),
         &source,
         &work.join("sibling"),
         0,

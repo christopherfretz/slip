@@ -1228,11 +1228,11 @@ mod tests {
         assert!(e.starts_with("cannot read "), "{e}");
     }
 
-    // WP-291, Kiln WP-4401/WP-4402: the generated PCH carries the
-    // aligned-type snapshot ABI. Slip still rejects a PCH observer.
+    // WP-291, Kiln WP-4560: the generated snapshot carries the
+    // deferred friend binding status. Slip still rejects a PCH observer.
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-251");
+        let base = test_dir("pch-260");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1251,8 +1251,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &251u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0x378b_ec76_1223_b551u64.to_le_bytes());
+        assert_eq!(&header[..4], &260u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x1d29_d4b9_7aaf_0225u64.to_le_bytes());
     }
 
     // spec/model.md §8.4 (WP-173 item 4): a module declaration image at the
@@ -1291,13 +1291,15 @@ mod tests {
         let code = kiln_driver::run_as("kiln++", &precompile_args, io);
         assert_eq!(code, 0, "precompiling module interface failed");
 
-        let mut capsule = kiln_pp::bmi::read(&std::fs::read(&pcm).unwrap()).unwrap();
+        let bytes = std::fs::read(&pcm).unwrap();
+        assert_eq!(&bytes[8..12], &3u32.to_le_bytes(), "expected current capsule format 3");
+        let mut capsule = kiln_pp::bmi::read(&bytes).unwrap();
         let img = capsule
             .sections
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &138u32.to_le_bytes(), "expected current image format 138");
+        assert_eq!(&img.bytes[..4], &147u32.to_le_bytes(), "expected current image format 147");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1306,7 +1308,7 @@ mod tests {
             super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
         };
 
-        // Kiln WP-4401/WP-4402 advance the image format to 138.
+        // Kiln WP-4560 advances the image format to carry deferred friend bindings.
         let good = parse_with_pcm(&pcm);
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
