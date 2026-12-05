@@ -1230,7 +1230,8 @@ fn s6_sampler_rejects_zombie_between_reads() {
 /// WP-265 (carried from WP-266 review): a fake worker with an empty
 /// `/proc/<pid>/environ` passes both `worker_image` checks and has non-empty
 /// `limits`, yet must NOT be recorded or release a barrier gate. Kills mutant
-/// E (dropping `!environ.is_empty()` from [`FakeSampler::sample`]).
+/// E (dropping `!environ.is_empty()` from
+/// [`FakeSampler::record_worker`]).
 #[test]
 fn s6_sampler_rejects_empty_environ() {
     let dir = scratch("empty-env");
