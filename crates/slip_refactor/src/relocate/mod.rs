@@ -31,7 +31,8 @@ use slip_digest::query::{Keys, NoKey, NoUnitId};
 use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, FriendTarget, NamespaceData};
+use slip_kiln::kiln::ast::friend_form::{FriendBindingRule, FriendFormFlags};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
 use slip_kiln::kiln::ast::templates::SpecKind;
@@ -216,7 +217,7 @@ pub fn extract_facts_from_digest(
         used_unconfirmed,
         used_attributed,
     } = defined::collect(unit, rule, pp_complete, &mut keys, &mut ns_cache, &mut file_cache)?;
-    let mut ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache);
+    let mut ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
     block_scope_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::specialisation_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
     keyless::use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
@@ -881,64 +882,72 @@ impl FriendTies {
     }
 }
 
-/// Collects the [`FriendTies`] of one translation unit: functions, function templates,
-/// classes and class templates under `--from` first declared by a friend declaration.
-///
-/// WJ3 (FR11): a friend function (or function template) first declared in a class
-/// template's pattern, or in a class nested in one, is an entity of its own in Kiln (as
-/// in clang: the pattern's friend is not the namespace-scope function it will name once
-/// instantiated), with a key no namespace-scope declaration shares. The functions and
-/// function templates of its name in its namespace are tied to the class as well (every
-/// overload: the friend may name any of them once instantiated, and a wider tie only keeps
-/// more units together).
+/// Collects the ties from Kiln's resolved friends in this observer.
 pub(super) fn friend_ties(
     unit: &Unit<'_>,
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-) -> FriendTies {
+) -> Result<FriendTies, String> {
     let ast = unit.ast();
     let mut out = FriendTies::default();
-    // WJ3: (namespace path, name) -> the namespace-scope functions and function templates
-    // of that name under `--from`, built when the first templated friend is met.
-    let mut by_name: Option<FunctionsByName> = None;
     for d in ast.decls.ids() {
         let node = ast.decls.get(d);
-        if node.misc().friend() != FriendKind::Undeclared || is_synthetic_or_invalid(ast, d) {
+        if node.kind() != DeclKind::Friend || is_synthetic_or_invalid(ast, d) {
             continue;
         }
-        let Some(class) = ast.decls.lexical_ctx(d) else { continue };
-        if ast.decls.record(class).is_none() {
-            continue;
-        }
-        // A friend function template's (or class template's) pattern stands for its template.
-        let target = ast.described_template(d).unwrap_or(d);
-        let friend_ent = namespace_scope_unit(ast, keys, target);
-        if !ns_cache.under_from(ast, friend_ent) {
-            continue;
-        }
+        let Some(class) = node.ctx() else { continue };
         let class_ent = namespace_scope_unit(ast, keys, class);
         if !ns_cache.under_from(ast, class_ent) {
             continue;
         }
-        let mut targets = vec![friend_ent];
-        if matches!(ast.decls.get(target).kind(), DeclKind::Function | DeclKind::FunctionTemplate)
-            && in_templated_class(ast, class)
-        {
-            let map = by_name.get_or_insert_with(|| functions_by_name(ast, keys, ns_cache));
-            let key = (ns_cache.path_with_anon(ast, target), ast.decls.get(target).name());
-            targets.extend(map.get(&key).into_iter().flatten().copied());
-            targets.sort_unstable();
-            targets.dedup();
+
+        let binding = ast.friend_binding(d);
+        if binding.rule == FriendBindingRule::Qualified {
+            continue;
         }
-        for friend_ent in targets {
-            if class_ent == friend_ent {
+        let Some(bound) = binding.bound else {
+            let dependent_form = ast
+                .friend_form_row(d)
+                .is_some_and(|row| row.flags.contains(FriendFormFlags::DEPENDENT));
+            let dependent_type = matches!(
+                ast.decls.friend_target(d),
+                FriendTarget::Type { ty, .. } if ast.types.is_dependent(ty)
+            );
+            if dependent_form || dependent_type {
                 continue;
             }
+            return Err(format!(
+                "unit_unknown: friend of {} under --from has no recorded binding",
+                slip_digest::display_name(ast, class_ent)
+            ));
+        };
+
+        let mut tie_to = |target| {
+            let target = ast.described_template(target).unwrap_or(target);
+            let friend_ent = namespace_scope_unit(ast, keys, target);
             friend_tie(unit, keys, file_cache, &mut out, node.loc(), friend_ent, class_ent);
+        };
+        if binding.introduces {
+            for redecl in ast.redecls_of(bound) {
+                let row = ast.decls.get(redecl);
+                if row.misc().friend() == FriendKind::None
+                    && row.ctx().is_some_and(|c| {
+                        let scope = ast.redecl_context(c);
+                        matches!(
+                            ast.decls.get(scope).kind(),
+                            DeclKind::Namespace | DeclKind::TranslationUnit
+                        )
+                    })
+                {
+                    tie_to(redecl);
+                }
+            }
+        } else {
+            tie_to(bound);
         }
     }
-    out
+    Ok(out)
 }
 
 /// One friend tie: `friend_ent` is written by `class_ent`'s text (WB4, FR10).
@@ -986,48 +995,6 @@ fn friend_tie(
     out.links.insert((fk, ck, file));
     out.endpoints.entry(fk).or_insert(friend_ent);
     out.endpoints.entry(ck).or_insert(class_ent);
-}
-
-/// WJ3: whether `class` is a class template's pattern or partial specialisation, or a
-/// class nested in one (its friends are declared by every instantiation).
-fn in_templated_class(ast: &Ast, class: DeclId) -> bool {
-    let mut cur = Some(class);
-    for _ in 0..256 {
-        let Some(c) = cur else { return false };
-        match ast.decls.get(c).kind() {
-            DeclKind::Namespace | DeclKind::TranslationUnit => return false,
-            _ => {}
-        }
-        if ast.described_template(c).is_some() || ast.partial_spec_info(c).is_some() {
-            return true;
-        }
-        cur = ast.decls.get(c).ctx();
-    }
-    false
-}
-
-/// WJ3: namespace path and name -> the unit entities of the functions and function
-/// templates of that name declared at namespace scope there.
-type FunctionsByName = HashMap<(Vec<Vec<u8>>, DeclName), BTreeSet<DeclId>>;
-
-/// WJ3: the namespace-scope functions and function templates under `--from` (their
-/// unit entities), by enclosing namespace path and name.
-fn functions_by_name(ast: &Ast, keys: &Keys<'_>, ns_cache: &mut NsCache<'_>) -> FunctionsByName {
-    let mut m: FunctionsByName = HashMap::new();
-    for g in ast.decls.ids() {
-        let n = ast.decls.get(g);
-        if !matches!(n.kind(), DeclKind::Function | DeclKind::FunctionTemplate)
-            || is_synthetic_or_invalid(ast, g)
-            || !ns_cache.under_from(ast, g)
-            || !n.ctx().is_some_and(|c| matches!(ast.decls.get(c).kind(), DeclKind::Namespace))
-        {
-            continue;
-        }
-        let target = ast.described_template(g).unwrap_or(g);
-        let ent = namespace_scope_unit(ast, keys, target);
-        m.entry((ns_cache.path_with_anon(ast, g), n.name())).or_default().insert(ent);
-    }
-    m
 }
 
 /// MF-H1 (FR8, WH1): ties every block-scope `extern` variable and block-scope function
