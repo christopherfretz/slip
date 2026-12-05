@@ -1,0 +1,400 @@
+//! Run archived wrap fixtures on the current planner, Clang, and Slip verify.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use slip_kiln::tree::Tree;
+use slip_model::editset::{Cause, SetState};
+use slip_model::migrate::MigrateRule;
+
+use crate::common::{
+    migrate_driver::{CaseResult, run_inline_case},
+    verify_cli::{self, Image, Outcome},
+};
+use crate::scratch::Scratch;
+use slip_model::migrate::{Policy, PolicyKind};
+
+pub fn rule() -> MigrateRule {
+    MigrateRule::parse("legacy", "acme").unwrap()
+}
+
+pub type Files<'a> = &'a [(&'a str, &'a str)];
+pub type Views<'a> = &'a [(&'a str, &'a [&'a str])];
+
+/// One check of a variant: the entity's display name as a pin renders it
+/// (`legacy::m()`), its name relative to the root (`m`, `v1::m`), whether it is a
+/// type, and the `-D` macro without which it is not declared (if any).
+#[derive(Clone, Copy)]
+pub struct Chk {
+    pub display: &'static str,
+    pub rel: &'static str,
+    pub ty: bool,
+    pub only_with: Option<&'static str>,
+}
+
+pub const fn f(display: &'static str, rel: &'static str) -> Chk {
+    Chk { display, rel, ty: false, only_with: None }
+}
+
+pub const fn f_if(display: &'static str, rel: &'static str, def: &'static str) -> Chk {
+    Chk { display, rel, ty: false, only_with: Some(def) }
+}
+
+pub struct Variant<'a> {
+    pub class: &'a str,
+    pub name: &'a str,
+    pub policy: &'a str,
+    pub files: Files<'a>,
+    /// `None`: every `.cpp` with no flags.
+    pub views: Option<Views<'a>>,
+    /// The headers the check TU includes.
+    pub include: &'a [&'a str],
+    pub checks: &'a [Chk],
+    /// The pre-image is ill-formed (the variant checks only that Slip converges
+    /// without writing anything).
+    pub pre_ill_formed: bool,
+}
+
+/// `clang++-19 -std=c++20 -fsyntax-only` on a check TU over `files`: `Ok` or the
+/// first error line.
+pub fn clang_check(
+    tag: &str,
+    files: &BTreeMap<String, Vec<u8>>,
+    flags: &[&str],
+    check: &str,
+) -> String {
+    let mut pairs: Vec<(String, Vec<u8>)> =
+        files.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    pairs.push(("wrap_check.cpp".to_owned(), check.as_bytes().to_vec()));
+    let refs: Vec<(&str, &[u8])> = pairs.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
+    let scratch = case_scratch(tag);
+    let tree = Tree::new(scratch.path(), "clang", &refs).unwrap();
+    let root = tree.root();
+    let out = std::process::Command::new("clang++-19")
+        .current_dir(root)
+        .args(["-std=c++20", "-fsyntax-only", "-Wno-everything"])
+        .arg(format!("-I{}", root.display()))
+        .arg(format!("-I{}/dep", root.display()))
+        .args(flags.iter().map(|flag| flag.replace("@ROOT@", &root.to_string_lossy())))
+        .arg(root.join("wrap_check.cpp"))
+        .output()
+        .expect("clang++-19 must be installed");
+    if out.status.success() {
+        return "ok".to_owned();
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    let line = err.lines().find(|l| l.contains("error:")).unwrap_or("error").to_owned();
+    format!("ERR({})", line.split("error: ").nth(1).unwrap_or(&line))
+}
+
+/// The check TU for one view: every check whose macro the view defines, each
+/// stayer under `legacy` and each mover under `moved_ns`.
+pub fn check_tu(v: &Variant<'_>, flags: &[&str], stays: &[&str], moved_ns: &str) -> String {
+    let mut s = String::new();
+    for h in v.include {
+        writeln!(s, "#include \"{h}\"").unwrap();
+    }
+    s.push_str("inline void wrap_check() {\n");
+    for c in v.checks {
+        if let Some(d) = c.only_with
+            && !flags.contains(&format!("-D{d}").as_str())
+        {
+            continue;
+        }
+        let disp_no_parens = c.display.split('(').next().unwrap_or(c.display);
+        let disp_elided = c.display.replace("::v1::", "::");
+        let disp_elided_no_parens = disp_elided.split('(').next().unwrap_or(&disp_elided);
+        let is_stay = stays.iter().any(|&s| {
+            let s_no_parens = s.split('(').next().unwrap_or(s);
+            s == c.display
+                || s == disp_elided
+                || s_no_parens == disp_no_parens
+                || s_no_parens == disp_elided_no_parens
+        });
+        let ns = if is_stay { "legacy" } else { moved_ns };
+        if c.ty {
+            writeln!(s, "  (void)sizeof({ns}::{});", c.rel).unwrap();
+        } else {
+            writeln!(s, "  (void)&{ns}::{};", c.rel).unwrap();
+        }
+    }
+    s.push_str("}\n");
+    s
+}
+
+pub fn pins_of(res: &CaseResult) -> Vec<String> {
+    let mut out = Vec::new();
+    for r in &res.rendered_refusals {
+        if let Some(idx) = r.find(" pin ") {
+            for p in r[idx + 5..].split(", ") {
+                let p = p.trim();
+                if !p.is_empty() && p != "none" {
+                    out.push(p.to_owned());
+                }
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// `true` iff `res` is accepted, or refused only because nothing is left to
+/// move (every refusal `no_edit` or `no_subject`).
+pub fn converged(res: &CaseResult) -> bool {
+    let Some(set) = &res.edit_set else { return false };
+    res.rendered_refusals.is_empty()
+        && (set.state == SetState::Accepted
+            || set.refusals.iter().all(|r| matches!(r.cause, Cause::NoEdit | Cause::NoSubject)))
+}
+
+pub fn run_once(
+    name: &str,
+    policy: &str,
+    files: Files<'_>,
+    views: Option<Views<'_>>,
+) -> CaseResult {
+    run_once_with(&rule(), name, policy, files, views)
+}
+
+/// [`run_once`] under the rule `r`.
+pub fn run_once_with(
+    r: &MigrateRule,
+    name: &str,
+    policy: &str,
+    files: Files<'_>,
+    views: Option<Views<'_>>,
+) -> CaseResult {
+    run_inline_case(name, r.clone(), policy, files, &[], "verified", &[], views)
+        .unwrap_or_else(|e| panic!("{name}: driver error {e}"))
+}
+
+/// The most rounds a cure loop may take before it is a failure.
+pub const MAX_ROUNDS: usize = 8;
+
+/// Runs the cure loop of WP-194 fix round 2, ruling 3 (WB3), to a fixed point:
+/// each round's pins become `stay` lines of the next. Fails if a round's refusal
+/// pins nothing (`pin none`), if a round pins an entity the policy already keeps
+/// (the pins did not cure), or if no fixed point is reached in [`MAX_ROUNDS`].
+/// Returns every round and the final policy.
+pub fn cure_loop(
+    name: &str,
+    policy: &str,
+    files: Files<'_>,
+    views: Option<Views<'_>>,
+) -> (Vec<CaseResult>, String) {
+    cure_loop_with(&rule(), name, policy, files, views)
+}
+
+/// [`cure_loop`] under the rule `r`.
+pub fn cure_loop_with(
+    r: &MigrateRule,
+    name: &str,
+    policy: &str,
+    files: Files<'_>,
+    views: Option<Views<'_>>,
+) -> (Vec<CaseResult>, String) {
+    let rule = r;
+    let mut policy = policy.to_owned();
+    let mut rounds: Vec<CaseResult> = Vec::new();
+    for round in 0..MAX_ROUNDS {
+        let r = run_once_with(rule, &format!("{name}-r{round}"), &policy, files, views);
+        assert!(r.fold_error.is_none(), "{name}: fold error {:?}", r.fold_error);
+        for refusal in &r.rendered_refusals {
+            assert!(
+                !refusal.ends_with("pin none"),
+                "{name} round {round}: a refusal pins nothing: {:?}",
+                r.rendered_refusals
+            );
+        }
+        let pins = pins_of(&r);
+        let done = r.rendered_refusals.is_empty();
+        rounds.push(r);
+        if done {
+            return (rounds, policy);
+        }
+        let kept: Vec<&str> = policy.lines().filter_map(|l| l.strip_prefix("stay ")).collect();
+        for p in &pins {
+            assert!(
+                !kept.contains(&p.as_str()),
+                "{name} round {round}: pins {p}, which the policy already keeps: {:?}",
+                rounds[round].rendered_refusals
+            );
+        }
+        for p in pins {
+            if !policy.is_empty() && !policy.ends_with('\n') {
+                policy.push('\n');
+            }
+            writeln!(policy, "stay {p}").unwrap();
+        }
+    }
+    panic!(
+        "{name}: no fixed point in {MAX_ROUNDS} rounds: {}",
+        rounds.iter().map(|r| format!("{:?}", r.rendered_refusals)).collect::<Vec<_>>().join(" | ")
+    );
+}
+
+fn case_scratch(tag: &str) -> Scratch {
+    // test-scratch: one case owner: Scratch allocates a unique directory for this probe.
+    Scratch::new(&crate::common::work_root(), tag).unwrap()
+}
+
+/// Run the real CLI verifier on the same input images, observers, and policy.
+fn verify_check(
+    tag: &str,
+    pre: Files<'_>,
+    result: &CaseResult,
+    views: Views<'_>,
+    rule: &MigrateRule,
+    policy: &str,
+) -> Outcome {
+    let scratch = case_scratch(tag);
+    let pre_files: Vec<_> = pre.iter().map(|(name, text)| (*name, text.as_bytes())).collect();
+    let post_files: Vec<_> =
+        result.actual_post.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())).collect();
+    let pre = Tree::new(scratch.path(), "pre", &pre_files).unwrap();
+    let post = Tree::new(scratch.path(), "post", &post_files).unwrap();
+    let policy = Policy::parse(policy).unwrap();
+    let stays: Vec<_> = policy
+        .entries
+        .iter()
+        .filter(|entry| entry.kind == PolicyKind::Stay)
+        .map(|entry| entry.target.as_str())
+        .collect();
+    let (leaf, parent) = rule.to.split_last().expect("a target name");
+    let declared = format!(
+        "relocate {} => {} :: {}\n",
+        MigrateRule::format_path(&rule.from),
+        MigrateRule::format_path(parent),
+        String::from_utf8_lossy(leaf),
+    );
+    let (stay_set, plan_root) = result.stay_set.as_ref().expect("a converged case has a basis");
+    let pre_root = pre.root().canonicalize().unwrap();
+    let from = format!("{plan_root}/");
+    let to = format!("{}/", pre_root.to_string_lossy());
+    let local = stay_set.local_kept.iter().map(|key| {
+        let path = match key.file.strip_prefix(from.as_bytes()) {
+            Some(relative) => [to.as_bytes(), relative].concat(),
+            None => key.file.clone(),
+        };
+        slip_model::migrate::local_unit_key(&key.key, &path)
+    });
+    let kept: Vec<_> = stay_set.kept.iter().copied().chain(local).collect();
+    // The shared verifier writes a command-string CDB. Preserve each original
+    // argument, including a `-D` replacement list containing spaces.
+    let words: Vec<Vec<String>> = views
+        .iter()
+        .map(|(_, flags)| {
+            flags
+                .iter()
+                .map(|flag| {
+                    let flag = flag.replace("@ROOT@", &pre.root().to_string_lossy());
+                    format!("'{}'", flag.replace('\'', "'\\''"))
+                })
+                .collect()
+        })
+        .collect();
+    let refs: Vec<Vec<&str>> =
+        words.iter().map(|flags| flags.iter().map(String::as_str).collect()).collect();
+    let observers: Vec<_> =
+        views.iter().zip(&refs).map(|((name, _), flags)| (*name, flags.as_slice())).collect();
+    verify_cli::verify_image(
+        &scratch.path().join("proof"),
+        &Image {
+            pre: pre.root(),
+            post: post.root(),
+            observers: &observers,
+            declared: &declared,
+            kept_keys: &kept,
+            stays: &stays,
+            std: "c++20",
+        },
+    )
+}
+
+fn image_digest(files: &BTreeMap<String, Vec<u8>>) -> String {
+    use slip_model::hash::content_digest;
+    files
+        .iter()
+        .map(|(name, bytes)| format!("{name}={}", content_digest(bytes)))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Produce an exact comparable record of the case on the unwired planner.
+pub fn observe(v: &Variant<'_>) -> String {
+    observe_with(v, &rule(), None)
+}
+
+pub fn observe_with(v: &Variant<'_>, rule: &MigrateRule, check: Option<&str>) -> String {
+    let pre: BTreeMap<String, Vec<u8>> =
+        v.files.iter().map(|&(name, body)| (name.to_owned(), body.as_bytes().to_vec())).collect();
+    if v.pre_ill_formed {
+        let run = run_once_with(rule, v.name, v.policy, v.files, v.views);
+        assert!(
+            run.fold_error.as_deref().is_some_and(|error| error.contains("has errors")),
+            "{}: {}",
+            v.name,
+            run.summary()
+        );
+        assert_eq!(run.actual_post, pre, "{}: an ill-formed input was edited", v.name);
+        return format!("{}\t{}\tinput-refused\t{}", v.class, v.name, image_digest(&pre));
+    }
+    let (rounds, policy) = cure_loop_with(rule, v.name, v.policy, v.files, v.views);
+    let result = rounds.last().unwrap();
+    assert!(converged(result), "{}: {}", v.name, result.summary());
+    let defaults: Vec<_> = v
+        .files
+        .iter()
+        .filter(|(name, _)| name.ends_with(".cpp"))
+        .map(|(name, _)| (*name, &[][..]))
+        .collect();
+    let views = v.views.unwrap_or(&defaults);
+    let policy_record = Policy::parse(&policy).unwrap();
+    let stays: Vec<_> = policy_record
+        .entries
+        .iter()
+        .filter(|entry| entry.kind == PolicyKind::Stay)
+        .map(|entry| entry.target.as_str())
+        .collect();
+    let classification = if rounds.len() > 1 { "refuse-cure" } else { "rename-owner" };
+    let states = rounds
+        .iter()
+        .map(|round| {
+            let state = round.edit_set.as_ref().map(|set| set.state);
+            format!("{state:?}:{:?}", round.rendered_refusals)
+        })
+        .collect::<Vec<_>>();
+    let mut clang = Vec::new();
+    for (index, &(name, flags)) in views.iter().enumerate() {
+        let tag = format!("{}-{index}", v.name);
+        let include = format!("#include \"{name}\"\n");
+        let pre_result = clang_check(&format!("{tag}-pre"), &pre, flags, &include);
+        let post_result = clang_check(&format!("{tag}-post"), &result.actual_post, flags, &include);
+        let moved_ns = if result.actual_post == pre { "legacy" } else { "acme" };
+        let named_check = if let Some(check) = check {
+            clang_check(&format!("{tag}-names"), &result.actual_post, &[], check)
+        } else if v.checks.is_empty() {
+            "unchecked".to_owned()
+        } else {
+            clang_check(
+                &format!("{tag}-names"),
+                &result.actual_post,
+                flags,
+                &check_tu(v, flags, &stays, moved_ns),
+            )
+        };
+        clang.push((name, pre_result, post_result, named_check));
+    }
+    let verify = match verify_check(v.name, v.files, result, views, rule, &policy) {
+        Outcome::Verified => "verified".into(),
+        Outcome::Rejected(rejection) => format!("{:?}", rejection.lines),
+        Outcome::Failed(error) => panic!("{}: verification could not run: {error}", v.name),
+    };
+    format!(
+        "{}\t{}\t{classification}\t{states:?}\t{}\t{clang:?}\t{verify}",
+        v.class,
+        v.name,
+        image_digest(&result.actual_post)
+    )
+}
