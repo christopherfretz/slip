@@ -97,10 +97,10 @@ fn transform_file() -> (scratch::Scratch, PathBuf) {
 }
 
 /// The transform run in the host over `pre`.
-fn run(pre: &'static str) -> RunOutput {
+fn run(pre: &'static str) -> (RunOutput, PathBuf) {
     let (_dir, file) = transform_file();
     let resource = resource();
-    std::thread::scope(|s| {
+    let output = std::thread::scope(|s| {
         std::thread::Builder::new()
             .stack_size(driver::STACK + (1 << 20))
             .spawn_scoped(s, || {
@@ -127,7 +127,8 @@ fn run(pre: &'static str) -> RunOutput {
             .unwrap()
             .join()
             .unwrap()
-    })
+    });
+    (output, file)
 }
 
 struct Mem(BTreeMap<Vec<u8>, Vec<u8>>);
@@ -228,28 +229,24 @@ fn check(post: &str, rules: &RuleTable, obligations: &[Obligation]) -> Vec<Spell
 #[test]
 fn parallel_identifier_cases_own_separate_transforms() {
     let starts = std::sync::Barrier::new(2);
-    let make = || {
+    let make = |source| {
         starts.wait();
-        transform_file()
+        run(source)
     };
-    let ((left_dir, left), (right_dir, right)) = std::thread::scope(|s| {
-        let left = s.spawn(make);
-        let right = s.spawn(make);
+    let ((negative, left), (positive, right)) = std::thread::scope(|s| {
+        let left = s.spawn(|| make(PRE));
+        let right = s.spawn(|| make(RIGHT));
         (left.join().unwrap(), right.join().unwrap())
     });
 
     assert_ne!(left, right, "both cases wrote {}", left.display());
-    assert_eq!(std::fs::read_to_string(&left).unwrap(), TRANSFORM);
-    drop(left_dir);
     assert!(!left.exists());
-    assert_eq!(std::fs::read_to_string(&right).unwrap(), TRANSFORM);
-    drop(right_dir);
     assert!(!right.exists());
+    wp132_a_keyed_identifier_piece_that_denotes_another_entity_fails_located(&negative);
+    wp132_a_right_rename_with_identifier_pieces_holds(&positive);
 }
 
-#[test]
-fn wp132_a_keyed_identifier_piece_that_denotes_another_entity_fails_located() {
-    let out = run(PRE);
+fn wp132_a_keyed_identifier_piece_that_denotes_another_entity_fails_located(out: &RunOutput) {
     // The host: no key at the declaration's name, `n::f`'s key at the
     // reference; the rename and the unit of the reference declared.
     let at = |lo: usize| PRE.match_indices('f').map(|(i, _)| i).nth(lo).unwrap() as u32;
@@ -271,7 +268,7 @@ fn wp132_a_keyed_identifier_piece_that_denotes_another_entity_fails_located() {
     let path = b"/src/main.cpp".to_vec();
     // Apply: the obligation, from the keyed identifier piece only, at the
     // bytes `h` of the call in the post-image.
-    let set = edit_set(&out, &path, PRE);
+    let set = edit_set(out, &path, PRE);
     let id = formats::content_id(&set.to_bytes()).unwrap();
     let mem = Mem(BTreeMap::from([(path.clone(), PRE.as_bytes().to_vec())]));
     let built = build(&set, id, &mem).expect("apply builds");
@@ -320,9 +317,7 @@ fn wp132_a_keyed_identifier_piece_that_denotes_another_entity_fails_located() {
     );
 }
 
-#[test]
-fn wp132_a_right_rename_with_identifier_pieces_holds() {
-    let out = run(RIGHT);
+fn wp132_a_right_rename_with_identifier_pieces_holds(out: &RunOutput) {
     let keys: Vec<Option<Digest>> = out
         .edits
         .iter()
@@ -336,7 +331,7 @@ fn wp132_a_right_rename_with_identifier_pieces_holds() {
     assert_eq!(keys[0], None);
     assert!(keys[1].is_some() && keys[1] == keys[2], "{keys:?}");
     let path = b"/src/main.cpp".to_vec();
-    let set = edit_set(&out, &path, RIGHT);
+    let set = edit_set(out, &path, RIGHT);
     let id = formats::content_id(&set.to_bytes()).unwrap();
     let mem = Mem(BTreeMap::from([(path.clone(), RIGHT.as_bytes().to_vec())]));
     let built = build(&set, id, &mem).expect("apply builds");

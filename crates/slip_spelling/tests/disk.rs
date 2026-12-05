@@ -50,6 +50,7 @@ impl Scratch {
     fn new(base: &Path, name: &str) -> Option<Scratch> {
         static N: AtomicU32 = AtomicU32::new(0);
         let n = N.fetch_add(1, Ordering::Relaxed);
+        // test-scratch: The per-call atomic sequence separates fixtures in this process.
         let made = Scratch(base.join(format!("slip-spelling-{name}-{}-{n}", std::process::id())));
         std::fs::create_dir(&made.0).ok()?;
         let real = std::fs::canonicalize(&made.0).ok()?;

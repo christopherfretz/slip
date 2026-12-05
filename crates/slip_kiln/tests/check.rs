@@ -30,6 +30,7 @@ fn parse_in_fixture(args: &[&str]) -> Shard {
     static N: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
         "slip-kiln-check-{}-{}",
+        // test-scratch: The per-call atomic sequence separates fixtures in this process.
         std::process::id(),
         N.fetch_add(1, Ordering::Relaxed)
     ));
@@ -420,6 +421,7 @@ fn s6_1_checked_line() {
 // `@` word without reading the response file.
 #[test]
 fn s6_2_unmodelled_flag_in_relative_rsp_is_refused() {
+    // test-scratch: This directory has one case owner in the binary.
     let dir = std::env::temp_dir().join(format!("slip-kiln-check-rsp-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

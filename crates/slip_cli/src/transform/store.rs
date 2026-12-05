@@ -368,6 +368,7 @@ mod tests {
     // `NotFound`.
     #[test]
     fn the_journal_is_created_in_place() {
+        // test-scratch: This directory has one case owner in the binary.
         let d = std::env::temp_dir().join(format!("slip-cli-journal-unit-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         let store = Store::open(&d, Access::Exclusive).unwrap();
@@ -391,6 +392,7 @@ mod tests {
         use slip_model::{Command, FileRef, Language};
         use slip_reduce::Shards as _;
 
+        // test-scratch: This directory has one case owner in the binary.
         let d = std::env::temp_dir().join(format!("slip-cli-shards-file-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         let store = Store::open(&d, Access::Exclusive).unwrap();

@@ -37,6 +37,7 @@ impl Fixture {
     fn new(name: &str) -> Fixture {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        // test-scratch: The per-call atomic sequence separates fixtures in this process.
         let root = std::env::temp_dir().join(format!("slip-cli-{}-{n}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
@@ -594,16 +595,19 @@ fn s8_5_input_errors() {
     // A store whose lock names a live process: this test's own.
     let planned = f.slip(&["plan", "--db", "cdb.json", "--store", "store"]);
     assert_eq!(planned.code(), Some(0), "{planned:?}");
+    // test-scratch: The PID says who holds the case-local lock.
     std::fs::write(f.store().join("lock"), format!("{}\n", std::process::id())).unwrap();
     let out = f.slip(&["parse", "--db", "cdb.json", "--store", "store"]);
     assert_input(&out, "slip: ");
     assert!(
+        // test-scratch: The PID says who holds the case-local lock.
         out.stderr.contains("busy") && out.stderr.contains(&std::process::id().to_string()),
         "{}",
         out.stderr
     );
     assert_eq!(
         std::fs::read_to_string(f.store().join("lock")).unwrap(),
+        // test-scratch: The PID says who holds the case-local lock.
         format!("{}\n", std::process::id()),
         "a busy store's lock is left alone"
     );
@@ -922,6 +926,7 @@ fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(std::env::temp_dir);
+    // test-scratch: This directory has one case owner in the binary.
     let root = base.join(format!("slip-cli-wp257-tc-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();

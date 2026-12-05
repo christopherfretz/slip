@@ -42,6 +42,7 @@ impl Drop for Scratch {
 fn scratch(tag: &str) -> Scratch {
     static N: AtomicUsize = AtomicUsize::new(0);
     let n = N.fetch_add(1, Ordering::SeqCst);
+    // test-scratch: The per-call atomic sequence separates fixtures in this process.
     let d = common::work_root().join(format!("slip-exec-store-{}-{tag}-{n}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
@@ -565,6 +566,7 @@ const HOLDER: &str = "SLIP_EXEC_STORE_LOCK_HOLDER";
 fn lock_holder() {
     let Some(dir) = std::env::var_os(HOLDER) else { return };
     let store = Store::open(Path::new(&dir), Access::Exclusive).unwrap();
+    // test-scratch: The PID says who holds the case-local lock.
     println!("locked {}", std::process::id());
     std::io::stdout().flush().unwrap();
     let mut line = String::new();
@@ -682,6 +684,7 @@ fn s2_busy_within_one_process() {
     let s = scratch("busy-self");
     let first = Store::open(&s, Access::Exclusive).unwrap();
     match Store::open(&s, Access::Exclusive) {
+        // test-scratch: The PID says who holds the case-local lock.
         Err(StoreError::Busy { holder, .. }) => assert_eq!(holder, Some(std::process::id())),
         other => panic!("expected Busy, got {other:?}"),
     }
@@ -695,6 +698,7 @@ fn s2_dead_lock_taken_over_and_stale_tmp_removed() {
     let s = scratch("stale");
     drop(Store::open(&s, Access::Shared).unwrap());
     let dead = dead_pid();
+    // test-scratch: The PID says who holds the case-local lock.
     let me = std::process::id();
     fs::write(s.join("lock"), format!("{dead}\n")).unwrap();
     let tmp = s.join("tmp");
@@ -751,6 +755,7 @@ fn s2_remove_entries_of_one_process() {
     let s = scratch("remove-of");
     let store = Store::open(&s, Access::Shared).unwrap();
     let tmp = s.join("tmp");
+    // test-scratch: The PID is data for assertions on process-owned store entries.
     let me = std::process::id();
     // Alive or not does not matter: the caller vouches for it.
     let pid = me + 1;
@@ -804,6 +809,7 @@ fn s2_drop_removes_lock_tmp_files_and_scratch() {
     let s = scratch("drop");
     let store = Store::open(&s, Access::Exclusive).unwrap();
     let scratch_dir = store.scratch_dir().unwrap();
+    // test-scratch: The PID is data for assertions on process-owned store entries.
     assert_eq!(scratch_dir, s.join("tmp").join(format!("{}.d", std::process::id())));
     assert!(scratch_dir.is_dir());
     // Idempotent.
@@ -855,6 +861,7 @@ fn s2_lock_of_another_process_survives_drop() {
 // its write (empty, or digits without the newline) is taken over.
 #[test]
 fn s2_empty_or_partial_lock_taken_over() {
+    // test-scratch: The PID says who holds the case-local lock.
     let me = std::process::id();
     for left in ["", "123", "4294967295", "123 ", "123 456"] {
         let s = scratch("partial-lock");
@@ -907,6 +914,7 @@ fn lock_racer() {
     }
     match Store::open(&dir, Access::Exclusive) {
         Ok(store) => {
+            // test-scratch: The PID says who holds the case-local lock.
             println!("locked {}", std::process::id());
             std::io::stdout().flush().unwrap();
             let mut line = String::new();
@@ -1023,6 +1031,7 @@ fn s2_openers_racing_for_a_stale_lock() {
 #[test]
 fn s2_reopen_after_a_close_that_left_the_lock() {
     let s = scratch("reopen");
+    // test-scratch: The PID says who holds the case-local lock.
     let me = std::process::id();
     let first = Store::open(&s, Access::Exclusive).unwrap();
     let line = fs::read_to_string(s.join("lock")).unwrap();
@@ -1061,6 +1070,7 @@ fn s2_reopen_after_a_close_that_left_the_lock() {
 #[test]
 fn s2_two_spellings_of_one_store_in_one_process() {
     let s = scratch("two-spellings");
+    // test-scratch: The PID says who holds the case-local lock.
     let me = std::process::id();
     let real = s.join("store");
     let linked = s.join("link");

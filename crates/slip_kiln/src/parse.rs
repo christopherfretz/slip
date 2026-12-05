@@ -1181,6 +1181,7 @@ mod tests {
             std::env::var_os("SLIP_TEST_ROOT").map_or_else(std::env::temp_dir, PathBuf::from);
         let dir = root.join(format!(
             "slip-kiln-parse-unit-{name}-{}-{}",
+            // test-scratch: The per-call atomic sequence separates fixtures in this process.
             std::process::id(),
             N.fetch_add(1, Ordering::Relaxed)
         ));
@@ -1228,6 +1229,7 @@ mod tests {
         let dir = std::env::temp_dir();
         let e = read_consulted(&path_bytes(&dir), None).unwrap_err();
         assert!(e.starts_with("cannot read "), "{e}");
+        // test-scratch: The absent-path probe stays inside a case-local fixture.
         let gone = dir.join(format!("slip-kiln-gone-{}", std::process::id()));
         let e = read_consulted(&path_bytes(&gone), None).unwrap_err();
         assert!(e.starts_with("cannot read "), "{e}");

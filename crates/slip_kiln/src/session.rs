@@ -1388,6 +1388,7 @@ mod tests {
 
         let root = std::env::var_os("SLIP_TEST_ROOT")
             .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
+        // test-scratch: This directory has one case owner in the binary.
         let dir = root.join(format!("slip-kiln-session-wp173-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

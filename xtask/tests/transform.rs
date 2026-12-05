@@ -2050,6 +2050,7 @@ const CLEANUP_TOKEN_ENV: &str = "SLIP_TRANSFORM_CLEANUP_TOKEN";
 fn next_cleanup_token(tag: &str) -> String {
     static NEXT_TOKEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let seq = NEXT_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // test-scratch: The process marker includes a per-call atomic sequence.
     format!("{tag}-{}-{seq}", std::process::id())
 }
 
@@ -2295,6 +2296,7 @@ impl FallbackTokenCleanup {
 
 impl Drop for FallbackTokenCleanup {
     fn drop(&mut self) {
+        // test-scratch: The PID identifies a process or group in a signal or liveness check.
         let own_pg = proc_state_and_pgrp(&std::process::id().to_string()).map(|(_, pg)| pg);
         let Ok(rd) = std::fs::read_dir("/proc") else {
             return;

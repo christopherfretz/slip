@@ -18,6 +18,16 @@ pub struct Token<'a> {
 
 /// The tokens of `src`, in order.
 pub fn tokens(src: &str) -> Vec<Token<'_>> {
+    lex(src, false)
+}
+
+/// The same lexical stream, retaining string tokens for lints that need
+/// to recognize literal method arguments.
+pub fn tokens_with_strings(src: &str) -> Vec<Token<'_>> {
+    lex(src, true)
+}
+
+fn lex(src: &str, retain_strings: bool) -> Vec<Token<'_>> {
     let b = src.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -55,7 +65,13 @@ pub fn tokens(src: &str) -> Vec<Token<'_>> {
                     }
                 }
             }
-            b'"' => i = skip_string(b, i + 1, &mut line),
+            b'"' => {
+                let (start, token_line) = (i, line);
+                i = skip_string(b, i + 1, &mut line);
+                if retain_strings {
+                    out.push(Token { text: &src[start..i], line: token_line });
+                }
+            }
             b'\'' => i = skip_quote(b, i, &mut line),
             b':' if b.get(i + 1) == Some(&b':') => {
                 out.push(Token { text: &src[i..i + 2], line });
@@ -63,6 +79,7 @@ pub fn tokens(src: &str) -> Vec<Token<'_>> {
             }
             c if ident(c) => {
                 let start = i;
+                let token_line = line;
                 while i < b.len() && ident(b[i]) {
                     i += 1;
                 }
@@ -72,8 +89,14 @@ pub fn tokens(src: &str) -> Vec<Token<'_>> {
                 let next = b.get(i).copied();
                 if raw && matches!(next, Some(b'"' | b'#')) && raw_start(b, i) {
                     i = skip_raw(b, i, &mut line);
+                    if retain_strings {
+                        out.push(Token { text: &src[start..i], line: token_line });
+                    }
                 } else if matches!(word, "b" | "c") && next == Some(b'"') {
                     i = skip_string(b, i + 1, &mut line);
+                    if retain_strings {
+                        out.push(Token { text: &src[start..i], line: token_line });
+                    }
                 } else if word == "b" && next == Some(b'\'') {
                     i = skip_quote(b, i, &mut line);
                 } else {

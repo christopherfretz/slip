@@ -944,6 +944,7 @@ fn run_pipeline(
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let scratch = ScratchGuard(
+        // test-scratch: The per-call atomic sequence separates fixtures in this process.
         work_root().join(format!("drv-reduce-{case_name}-{}-{call}", std::process::id())),
     );
     let _ = fs::remove_dir_all(&scratch.0);

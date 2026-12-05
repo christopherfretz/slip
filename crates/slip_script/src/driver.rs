@@ -1302,6 +1302,7 @@ mod tests {
             .unwrap()
             .parent()
             .unwrap()
+            // test-scratch: Each caller uses a distinct case label within this binary.
             .join(format!("driver-unit-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("t.cpp");

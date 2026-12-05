@@ -961,6 +961,7 @@ fn file_ref_is_the_shard_input() {
 
 #[test]
 fn tree_directories_are_fresh_and_removed_on_drop() {
+    // test-scratch: This parent holds children allocated independently by Tree.
     let base = common::work_root().join("trees");
     let a =
         Tree::new(&base, "same", &[("a/b/c.h", b"x"), ("a/d.h", b"y"), ("m.cpp", b"")]).unwrap();
@@ -977,6 +978,7 @@ fn tree_directories_are_fresh_and_removed_on_drop() {
 
 #[test]
 fn tree_refuses_paths_outside_it() {
+    // test-scratch: This parent holds children allocated independently by Tree.
     let base = common::work_root().join("trees");
     for bad in ["/abs.h", "../up.h", "a/../b.h", "./a.h", ""] {
         let e = Tree::new(&base, "bad", &[(bad, b"")]).unwrap_err();
@@ -989,6 +991,7 @@ fn tree_refuses_paths_outside_it() {
 // Review finding F7: a tree's name is one normal path component.
 #[test]
 fn tree_refuses_names_that_are_not_one_component() {
+    // test-scratch: This parent holds children allocated independently by Tree.
     let base = common::work_root().join("trees");
     for bad in ["", ".", "..", "a/b", "/abs", "a/", "../x", "./a"] {
         let e = Tree::new(&base, bad, &[("m.cpp", b"")]).unwrap_err();

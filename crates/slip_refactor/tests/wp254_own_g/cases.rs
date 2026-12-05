@@ -996,6 +996,7 @@ fn pipeline_with(
     args: &[&str],
     policy: Option<&str>,
 ) -> Pipeline {
+    // test-scratch: Each caller uses a distinct case label within this binary.
     let case = common::work_root().join(format!("own-g-pipeline-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&case);
     for (rel, text) in files {

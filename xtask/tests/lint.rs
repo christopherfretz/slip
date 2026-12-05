@@ -841,3 +841,88 @@ fn s3_retired_causes() {
         ]
     );
 }
+
+/// The WP-286 review's three failing shapes, including a PID hidden
+/// behind a helper instead of named at the join.
+#[test]
+fn wp289_test_scratch_rejects_review_variants() {
+    let f = Fixture::new("test-scratch-review");
+    let path = "crates/slip_cli/tests/scratch_probe.rs";
+    f.write(
+        path,
+        r#"
+fn pid() -> u32 {
+    std::process::id()
+}
+fn through_helper() -> PathBuf {
+    let dir = common::work_root().join(format!("zz286-helper-{}", pid()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("f.txt")
+}
+fn fixed_name() -> PathBuf {
+    let dir = common::work_root().join("zz286-fixed");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("f.txt")
+}
+fn target_tmp() -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("zz286-target");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("f.txt")
+}
+"#,
+    );
+    let pid = "uses a process ID in test code";
+    let fixed = "joins a literal child to a shared test work root";
+    let remedy = "use Scratch or justify with `// test-scratch: <reason>` above";
+    assert_eq!(
+        lint(&f),
+        [(3, pid), (11, fixed), (16, fixed)]
+            .map(|(n, msg)| format!("{path}:{n}: test-scratch: {msg}; {remedy}")),
+    );
+}
+
+#[test]
+fn wp289_test_scratch_limits_matches_to_test_code_and_real_tokens() {
+    let f = Fixture::new("test-scratch-boundaries");
+    let path = "xtask/src/scratch_probe.rs";
+    f.write(
+        path,
+        r##"fn production() {
+    let _ = std::process::id();
+    let _ = common::work_root().join("production");
+}
+#[cfg(all(unix, test))]
+mod tests {
+    const CPP: &str = r#"fn pid() { std::process::id(); work_root().join("example"); }"#;
+    fn aliases() {
+        // let _ = process::id();
+        let own = Scratch::new(&work_root(), "one").unwrap();
+        let _ = own.join("main.cpp");
+        let root: PathBuf = PathBuf::from(env!(r"CARGO_TARGET_TMPDIR"));
+        let root = root
+            .join(r#"shared"#,);
+        let _ = root.join("inside");
+    }
+    fn allowances() {
+        // test-scratch: published lock contents name the active holder.
+        let pid = std::process::id();
+        // test-scratch:
+        let _ = std::process::id();
+        // test-scratch: one parent containing independently allocated cases.
+        let _ = work_root().join("parents");
+    }
+}
+fn production_again() { let _ = std::process::id(); }
+"##,
+    );
+    let remedy = "use Scratch or justify with `// test-scratch: <reason>` above";
+    assert_eq!(
+        lint(&f),
+        [
+            format!(
+                "{path}:14: test-scratch: joins a literal child to a shared test work root; {remedy}"
+            ),
+            format!("{path}:21: test-scratch: uses a process ID in test code; {remedy}"),
+        ],
+    );
+}

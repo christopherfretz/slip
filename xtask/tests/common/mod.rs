@@ -119,6 +119,7 @@ impl Fixture {
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .map_or_else(std::env::temp_dir, |p| p.join("xtask"));
+        // test-scratch: The per-call atomic sequence separates fixtures in this process.
         let root = base.join(format!("slip-xtask-{tag}-{}-{n}", std::process::id()));
         if root.exists() {
             std::fs::remove_dir_all(&root).unwrap();

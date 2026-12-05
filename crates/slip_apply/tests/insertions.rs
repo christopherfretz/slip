@@ -450,6 +450,7 @@ fn insert_patch_form() {
         "patch(1) is required (checked by `cargo xtask ci` preflight)"
     );
     let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
+        // test-scratch: This directory has one case owner in the binary.
         .join(format!("wp174-patch-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("a.h"), pre.as_bytes()).unwrap();
@@ -2524,6 +2525,7 @@ fn fr3_same(name: &str, pre: &[u8], inss: &[InsertEdit], wraps: &[Vec<Edit>]) ->
 /// directory of their own accepts the program. Gate prerequisite (WP-240).
 fn fr3_clang(name: &str, files: &[(&str, &[u8])], args: &[&str]) {
     let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
+        // test-scratch: The phase and case label distinguish the Clang scratch inputs.
         .join(format!("wp174-fr3-{}", std::process::id()))
         .join(name);
     std::fs::create_dir_all(&dir).unwrap();
@@ -3161,6 +3163,7 @@ fn fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own() {
 /// `clang++-19 -E <args>` of `src` (gate prerequisite, WP-240).
 fn fr4_preprocess(name: &str, src: &[u8], args: &[&str]) -> String {
     let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
+        // test-scratch: The phase and case label distinguish the Clang scratch inputs.
         .join(format!("wp174-fr4-{}", std::process::id()))
         .join(name);
     std::fs::create_dir_all(&dir).unwrap();

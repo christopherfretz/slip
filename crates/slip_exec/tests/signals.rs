@@ -214,6 +214,7 @@ fn has_thread(pid: u32, name: &str) -> bool {
 fn run(case: &Case) -> Outcome {
     let tag = format!(
         "{}-{}-{}{}{}",
+        // test-scratch: The signal, phase and outcome tuple names a single test invocation.
         std::process::id(),
         case.phase,
         case.signal,

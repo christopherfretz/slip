@@ -3642,6 +3642,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
     use slip_kiln::{ParseOptions, parse_observer_with};
     use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
 
+    // test-scratch: This directory has one case owner in the binary.
     let work = common::work_root().join("wp189-stage0-post");
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).unwrap();

@@ -196,6 +196,7 @@ mod tests {
     fn root(name: &str) -> PathBuf {
         let exe = std::env::current_exe().unwrap();
         let target = exe.parent().and_then(|d| d.parent()).and_then(|d| d.parent()).unwrap();
+        // test-scratch: Each caller uses a distinct case label within this binary.
         let r = target.join("tmp").join(format!("slip-apply-fs-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&r);
         std::fs::create_dir_all(&r).unwrap();

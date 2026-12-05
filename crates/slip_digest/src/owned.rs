@@ -2387,6 +2387,7 @@ mod tests {
     fn wp216_a_file_is_kilns_origin_not_its_name() {
         let root = std::env::var_os("SLIP_TEST_ROOT")
             .map_or_else(std::env::temp_dir, std::path::PathBuf::from)
+            // test-scratch: This directory has one case owner in the binary.
             .join(format!("wp216-buffer-of-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("<o>.h"), "int x;\n").unwrap();

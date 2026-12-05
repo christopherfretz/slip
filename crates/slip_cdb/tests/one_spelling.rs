@@ -23,6 +23,7 @@ struct Dir(PathBuf);
 impl Dir {
     fn new(name: &str) -> Dir {
         let p = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            // test-scratch: Each caller uses a distinct case label within this binary.
             .join(format!("slip-cdb-one-spelling-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();

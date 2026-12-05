@@ -1291,6 +1291,7 @@ fn f3_a_recoded_file_on_disk_is_not_seen() {
     use slip_kiln::{ParseOptions, parse_observer_with};
     use slip_model::{Command, FileRef, Language, Observer, Origin, Phase, Status};
     let bytes = b"// \xff\nint g(int);\nint f;\nint u() { return g(f); }\n";
+    // test-scratch: This directory has one case owner in the binary.
     let dir = common::work_root().join(format!("wp096-recoded-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let dir = std::fs::canonicalize(&dir).unwrap();

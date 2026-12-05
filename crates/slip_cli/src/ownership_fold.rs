@@ -952,6 +952,7 @@ mod tests {
             std::env::var_os("SLIP_TEST_ROOT").map_or_else(std::env::temp_dir, PathBuf::from);
         let dir = root.join(format!(
             "wp150-part-{name}-{}-{}",
+            // test-scratch: The per-call atomic sequence separates fixtures in this process.
             std::process::id(),
             N.fetch_add(1, Ordering::Relaxed)
         ));

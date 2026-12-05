@@ -32,6 +32,7 @@ struct Fixture {
 impl Fixture {
     fn new(name: &str) -> Fixture {
         let base =
+            // test-scratch: Each caller uses a distinct case label within this binary.
             std::env::temp_dir().join(format!("slip-digest-map-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();

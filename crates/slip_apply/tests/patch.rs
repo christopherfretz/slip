@@ -169,6 +169,7 @@ fn s7_2_stale_pre_image_and_bad_blob() {
 // The property, through the tools.
 
 fn scratch(name: &str) -> PathBuf {
+    // test-scratch: Each caller uses a distinct case label within this binary.
     let d = common::work_root().join(format!("wp063-patch-{name}-{}", std::process::id()));
     if d.exists() {
         common::remove_tree(&d);

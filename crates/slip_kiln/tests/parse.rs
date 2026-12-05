@@ -30,6 +30,7 @@ impl Fixture {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let base =
+            // test-scratch: The per-call atomic sequence separates fixtures in this process.
             common::work_root().join(format!("slip-kiln-parse-{}-{n}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("work")).unwrap();
@@ -635,6 +636,7 @@ fn s1_unit_order_forced_include_comes_before_the_main_file() {
     use slip_kiln::ranges::unit_order;
     use std::cmp::Ordering;
     let dir =
+        // test-scratch: This directory has one case owner in the binary.
         common::work_root().join(format!("slip-kiln-wp084-forced-include-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -1222,6 +1224,7 @@ fn s8_4_two_directories_concurrently() {
     use std::sync::{Arc, Barrier};
 
     let before_cwd = std::env::current_dir().unwrap();
+    // test-scratch: This directory has one case owner in the binary.
     let base = common::work_root().join(format!("slip-kiln-two-dirs-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let dir_a = base.join("dir_a");
@@ -1286,6 +1289,7 @@ fn s8_4_two_directories_concurrently() {
 fn s6_2_working_directory_flag_is_refused() {
     use slip_cdb::check::Rejection;
 
+    // test-scratch: This directory has one case owner in the binary.
     let base = common::work_root().join(format!("slip-kiln-wd-flag-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(base.join("sub/generated")).unwrap();

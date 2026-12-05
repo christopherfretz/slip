@@ -1300,6 +1300,7 @@ int y = TWICE(g(1));
 /// tree on disk.
 #[test]
 fn wp084_point6_a_recoded_file_gives_no_extent() {
+    // test-scratch: This directory has one case owner in the binary.
     let dir = common::work_root().join("wp086-recoded");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("main.cpp"), b"int f(int);\n// \xff\nint y = f(1);\n").unwrap();
@@ -2709,6 +2710,7 @@ using AT = A<k(9)>;
         args: Vec::new(),
         target: None,
     };
+    // test-scratch: This directory has one case owner in the binary.
     let dir = common::work_root().join("wp086-review");
     let d = differential(&side, &dir, "review");
     assert!(d.not_parsed.is_empty(), "{:?}", d.not_parsed);
@@ -2764,6 +2766,7 @@ fn review086_differential_refuses_an_oversized_dump() {
         args: Vec::new(),
         target: None,
     };
+    // test-scratch: This directory has one case owner in the binary.
     let dir = common::work_root().join("wp086-oversized");
     let d = differential(&side, &dir, "chain");
     assert!(d.not_parsed.is_empty(), "{:?}", d.not_parsed);
@@ -2820,6 +2823,7 @@ fn item7_differential_against_clang() {
             jobs.extend(kiln_sides(&d, "c++26"));
         }
     }
+    // test-scratch: This directory has one case owner in the binary.
     let scratch = common::work_root().join("wp086-differential");
     let next = std::sync::atomic::AtomicUsize::new(0);
     let diffs: Vec<Diff> = std::thread::scope(|scope| {
@@ -2961,6 +2965,7 @@ fn wp167_clang_dump_crash_child() {
         digest.join("differ/_/name-value-source-location-key-moved"),
         digest.join("differ/_/spelling-prefix-pack-indexing"),
     ];
+    // test-scratch: This directory has one case owner in the binary.
     let scratch = common::work_root().join(format!("wp167-child-{}", std::process::id()));
     for (idx, dir) in cases.iter().enumerate() {
         let sides = pair_sides(dir, &[]);
@@ -3105,6 +3110,7 @@ fn wp171_differential_records_clang_crash_separately_from_errors() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = root.join("../slip_digest/tests/differ/_/spelling-prefix-pack-indexing");
     let sides = pair_sides(&dir, &[]);
+    // test-scratch: This directory has one case owner in the binary.
     let scratch = common::work_root().join(format!("wp171-diff-crash-{}", std::process::id()));
     let d = differential(&sides[0], &scratch, "spelling-prefix-pack-indexing side 0");
     assert_eq!(d.clang_errors, 0, "crash must not be filed under clang_errors");

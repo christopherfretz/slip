@@ -27,6 +27,7 @@ use verify_cli::{Class, Image, Outcome, Pin, Rejection};
 
 /// A tree `pre/a.cpp`, `post/a.cpp` under the work root.
 fn tree(name: &str, pre: &str, post: &str) -> PathBuf {
+    // test-scratch: The fixed component groups children with distinct case names.
     let root = common::work_root().join("verify-hook").join(name);
     let _ = std::fs::remove_dir_all(&root);
     for (d, t) in [("pre", pre), ("post", post)] {
@@ -44,6 +45,7 @@ const POST_WRONG: &str = "namespace acme { constexpr int f() { return 2; } }\n\
 
 /// Writes `files` under `<work root>/verify-hook/<name>/{pre,post}`.
 fn trees(name: &str, pre: &[(&str, &str)], post: &[(&str, &str)]) -> PathBuf {
+    // test-scratch: The fixed component groups children with distinct case names.
     let root = common::work_root().join("verify-hook").join(name);
     let _ = std::fs::remove_dir_all(&root);
     for (side, files) in [("pre", pre), ("post", post)] {
@@ -1235,6 +1237,7 @@ fn assert_units_name_parity(
 ) -> Vec<(String, Vec<slip_model::Digest>)> {
     let policy: String = targets.iter().flat_map(|t| ["stay ", *t, "\n"]).collect();
     cases::with_planner_bindings(tag, files, obs, &policy, |root, fold| {
+        // test-scratch: The fixed component groups children with distinct case names.
         let base = common::work_root().join("verify-hook").join(tag.replace('_', "-"));
         let _ = std::fs::remove_dir_all(&base);
         // The post-image: a tree with none of the target's units.
@@ -1392,6 +1395,7 @@ fn planner_c_linkage_stayer_is_rejected() {
 /// passes, and the decoy never ran.
 #[test]
 fn slip_is_never_taken_from_path() {
+    // test-scratch: This directory has one case owner in the binary.
     let root = common::work_root().join("verify-hook").join("decoy");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();

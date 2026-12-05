@@ -4921,6 +4921,7 @@ fn wa_j5_a_dependency_reopening_spelled_in_macro_arguments_refuses() {
 /// opening refuses `to_ambiguous`, end to end. Fix round 9 left this gap open.
 #[test]
 fn wa_j7_an_imported_record_refuses_to_ambiguous_end_to_end() {
+    // test-scratch: This directory has one case owner in the binary.
     let dir = common::work_root().join("k1-j7-pcm");
     std::fs::create_dir_all(&dir).unwrap();
     let src = dir.join("m.cppm");

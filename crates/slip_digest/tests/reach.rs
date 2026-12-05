@@ -634,6 +634,7 @@ fn assert_stdlib_exact_kiln2(label: &str, s: &StdlibSummary) {
 /// records for non-expression dependent names covered by WP-041's rules.
 #[test]
 fn wp122_item6_non_expression_written_refs() {
+    // test-scratch: This directory has one case owner in the binary.
     let dir = common::work_root().join("reach-item6");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

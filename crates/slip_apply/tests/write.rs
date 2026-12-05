@@ -1756,6 +1756,7 @@ mod disk {
     /// `root` under `base`: the folding root for a test about spelling on
     /// a volume that folds (`common::folding_root`).
     pub fn root_in(base: &Path, name: &str) -> PathBuf {
+        // test-scratch: Each caller uses a distinct case label within this binary.
         let d = base.join(format!("wp063-write-{name}-{}", std::process::id()));
         if d.exists() {
             common::remove_tree(&d);

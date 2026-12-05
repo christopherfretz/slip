@@ -449,6 +449,7 @@ fn demo1_names_report() {
 /// passes on a string that does not change (no note).
 #[test]
 fn measure_on_a_small_corpus() {
+    // test-scratch: This directory has one case owner in the binary.
     let base = common::work_root().join(format!("wp112-small-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let corpus = base.join("corpus");

@@ -228,6 +228,7 @@ impl Fx {
     fn new_in(base: &Path, name: &str) -> Fx {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        // test-scratch: The per-call atomic sequence separates fixtures in this process.
         let root = base.join(format!("wp075-{name}-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("src")).unwrap();

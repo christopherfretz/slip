@@ -14,6 +14,7 @@ fn strs(items: &[&str]) -> Vec<String> {
 fn temp_corpus_root(label: &str) -> PathBuf {
     let base = std::env::var_os("SLIP_TEST_ROOT")
         .map_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")), PathBuf::from);
+    // test-scratch: Each caller uses a distinct case label within this binary.
     let dir = base.join(format!("xtask-corpus-survey-{label}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

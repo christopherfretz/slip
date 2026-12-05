@@ -32,6 +32,7 @@ fn write_case(root: &Path, name: &str, body: &str, proof: &str, headers: &[(&str
 
 fn proof_root(name: &str) -> PathBuf {
     let work = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"));
+    // test-scratch: Each caller supplies a different proof-case label.
     let root = work.join(format!("k7-proof-{name}-{}", std::process::id()));
     fs::create_dir(&root).expect("new Clang proof directory");
     root

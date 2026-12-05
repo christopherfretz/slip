@@ -37,6 +37,7 @@ pub fn old_shard(
         .collect::<Result<_, _>>()?;
     let (argv0, rest) = words.split_first().ok_or("no argv[0]")?;
     let directory = PathBuf::from(String::from_utf8(observer.command.directory.clone()).unwrap());
+    // test-scratch: The probe writes serially inside its caller’s unique case directory.
     let dep = scratch.join(format!("oracle-{}.d", std::process::id()));
     std::fs::write(&dep, b"").map_err(|e| e.to_string())?;
 

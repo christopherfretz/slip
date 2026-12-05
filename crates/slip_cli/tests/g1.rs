@@ -73,6 +73,7 @@ fn d(b: u8) -> Digest {
 }
 
 fn scratch(name: &str) -> PathBuf {
+    // test-scratch: Each caller uses a distinct case label within this binary.
     let dir = common::work_root().join(format!("wp174-g1-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();

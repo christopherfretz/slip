@@ -746,7 +746,9 @@ pub fn scratch(name: &str) -> PathBuf {
     static CALL: AtomicU64 = AtomicU64::new(0);
     let call = CALL.fetch_add(1, Ordering::Relaxed);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        // test-scratch: The shared spill parent holds children keyed by an atomic call ID.
         .join("slip-reduce")
+        // test-scratch: The per-call atomic sequence separates fixtures in this process.
         .join(format!("{name}-{}-{call}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir

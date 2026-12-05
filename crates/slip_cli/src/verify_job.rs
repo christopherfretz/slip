@@ -2180,6 +2180,7 @@ mod tests {
             },
             PathBuf::from,
         );
+        // test-scratch: This directory has one case owner in the binary.
         let dir = base.join(format!("wp164-err-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -2224,6 +2225,7 @@ mod tests {
             },
             PathBuf::from,
         );
+        // test-scratch: Each caller uses a distinct case label within this binary.
         let dir = base.join(format!("wp150-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

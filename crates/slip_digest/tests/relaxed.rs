@@ -287,6 +287,7 @@ fn string_literal_candidate_replaces_type_and_bytes_and_tracks_decay() {
     let run_one = |src: &str| {
         let root = std::env::var_os("SLIP_TEST_ROOT")
             .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
+        // test-scratch: The case keys files by input size and uses repeated keys serially.
         let dir = root.join(format!("slip-wp187-str-{}-{}", std::process::id(), src.len()));
         let _ = std::fs::create_dir_all(&dir);
         let main_path = dir.join("main.cpp");
@@ -832,6 +833,7 @@ fn m4_marked_content_unmarked_stretch_is_length_prefixed() {
     let opts = default_opts(&rules, Detail::All);
     let root = std::env::var_os("SLIP_TEST_ROOT")
         .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
+    // test-scratch: This directory has one case owner in the binary.
     let dir = root.join(format!("slip-wp187-m4-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let main_path = dir.join("main.cpp");
@@ -959,6 +961,7 @@ fn relax_tables_from_unit_checks_written_and_pp_record() {
     let src = "template <class T> void pat(T x) { f(x); }\n";
     let root = std::env::var_os("SLIP_TEST_ROOT")
         .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
+    // test-scratch: This directory has one case owner in the binary.
     let dir = root.join(format!("slip-wp187-from-unit-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let main_path = dir.join("main.cpp");
@@ -1029,6 +1032,7 @@ fn s1_marked_and_unmarked_parts_are_distinct() {
     let opts = default_opts(&rules, Detail::All);
     let root = std::env::var_os("SLIP_TEST_ROOT")
         .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
+    // test-scratch: This directory has one case owner in the binary.
     let dir = root.join(format!("slip-wp188-s1-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let main_path = dir.join("main.cpp");

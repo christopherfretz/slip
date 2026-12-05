@@ -44,6 +44,7 @@ impl Tree {
     fn new(name: &str, pre: &str, post: &str) -> Tree {
         static N: AtomicUsize = AtomicUsize::new(0);
         let n = N.fetch_add(1, Ordering::SeqCst);
+        // test-scratch: The per-call atomic sequence separates fixtures in this process.
         let base = common::work_root().join(format!("wp054-{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();

@@ -19,6 +19,7 @@ impl TempDir {
             .map_or(0, |d| d.as_nanos());
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir()
+            // test-scratch: The per-call atomic sequence separates fixtures in this process.
             .join(format!("slip_cdb-test-{tag}-{}-{nanos}-{n}", std::process::id()));
         std::fs::create_dir_all(&path).expect("create temporary directory");
         TempDir { path }

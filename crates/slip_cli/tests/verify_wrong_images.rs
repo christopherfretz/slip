@@ -434,6 +434,7 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
 
 /// The test of the fixture `rel`.
 fn check(rel: &str) {
+    // test-scratch: The fixed component groups children with distinct case names.
     let work = common::work_root().join("verify-wrong-images").join(rel.replace('/', "__"));
     let _ = std::fs::remove_dir_all(&work);
     let r = run(rel, &work);
@@ -540,6 +541,7 @@ fn copy_tree(from: &Path, to: &Path) {
 #[test]
 fn wp194_q3a_identity_image_takes_every_kept_line() {
     let rel = "wp194/q3a-keep-whole-in-one-view-rename-in-other";
+    // test-scratch: This directory has one case owner in the binary.
     let work = common::work_root().join("verify-wrong-images").join("q3a-identity");
     let _ = std::fs::remove_dir_all(&work);
     let identity = work.join("identity-post");
@@ -555,6 +557,7 @@ fn wp194_q3a_identity_image_takes_every_kept_line() {
 #[test]
 fn owner_stays_right_keeps_the_owner_once() {
     let rel = "unobserved/owner-stays-right";
+    // test-scratch: This directory has one case owner in the binary.
     let work = common::work_root().join("verify-wrong-images").join("owner-once");
     let _ = std::fs::remove_dir_all(&work);
     let r = run(rel, &work);
@@ -902,6 +905,7 @@ wrong_images! {
 #[test]
 fn wp241_requalified_dependent_friend_right_accepted_since_kiln_wp4018() {
     let rel = "wp232/requalified-dependent-friend-right";
+    // test-scratch: This directory has one case owner in the binary.
     let work = common::work_root().join("verify-wrong-images").join("wp238-wp4018-exact");
     let _ = std::fs::remove_dir_all(&work);
     let r = run(rel, &work);

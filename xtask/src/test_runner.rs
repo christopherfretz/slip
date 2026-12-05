@@ -3030,6 +3030,7 @@ mod scratch_cleanup_tests {
             })
             .unwrap_or_else(|| PathBuf::from("target"));
         let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
+        // test-scratch: The per-call atomic sequence separates fixtures in this process.
         let dir = root.join(format!("xtask-scratch-reg-{}-{tag}-{seq}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

@@ -345,6 +345,7 @@ mod tests {
             // temporary directory.
             let root =
                 std::env::var_os("SLIP_TEST_ROOT").map_or_else(std::env::temp_dir, PathBuf::from);
+            // test-scratch: Each caller uses a distinct case label within this binary.
             let dir = root.join(format!("wp254-survey-key-{tag}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();

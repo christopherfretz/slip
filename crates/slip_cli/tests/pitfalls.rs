@@ -1499,6 +1499,7 @@ fn manifest() -> PathBuf {
 fn work_dir(name: &str) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    // test-scratch: The per-call atomic sequence separates fixtures in this process.
     let root = common::work_root().join(format!("pitfalls-{name}-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("make the work directory");

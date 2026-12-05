@@ -557,6 +557,7 @@ mod tests {
     // filter is tested here, over a store whose files are put in place.
     #[test]
     fn s7_map_shard_of_the_observer_phase_and_round() {
+        // test-scratch: This directory has one case owner in the binary.
         let dir = std::env::temp_dir().join(format!("slip-wp053-map-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let store = Store::open(&dir, Access::Exclusive).unwrap();

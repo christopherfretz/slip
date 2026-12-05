@@ -35,6 +35,7 @@ fn scratch(tag: &str) -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);
     let n = N.fetch_add(1, Ordering::SeqCst);
     let dir =
+        // test-scratch: The per-call atomic sequence separates fixtures in this process.
         common::work_root().join(format!("slip-exec-jobserver-{}-{tag}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

@@ -1530,6 +1530,7 @@ fn wp230_c_linkage_in_c_tu() {
     use slip_model::hash::content_digest;
     use slip_model::{Command, FileRef, Language, Observer, Phase};
 
+    // test-scratch: This directory has one case owner in the binary.
     let dir = common::work_root().join(format!("wp230-c-tu-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("mkdir");

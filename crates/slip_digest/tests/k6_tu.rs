@@ -47,6 +47,7 @@ int use() { return p3.first + std::get<0>(t2) + v[0].second + o->first; }
 /// returns (the number of units, the number with any cause, the number
 /// with a cause that names K6).
 fn run(name: &str, std: &str, libcxx: bool, extra: &str) -> (usize, usize, usize) {
+    // test-scratch: The fixed component groups children with distinct case names.
     let dir = common::work_root().join("k6-tu").join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

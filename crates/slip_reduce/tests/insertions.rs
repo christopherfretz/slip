@@ -45,6 +45,7 @@ fn d(b: u8) -> Digest {
 /// `CARGO_TARGET_TMPDIR` (`spec/harness.md` §11.5), never the system's.
 fn scratch(name: &str) -> PathBuf {
     let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
+        // test-scratch: Each caller uses a distinct case label within this binary.
         .join(format!("wp174-reduce-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir

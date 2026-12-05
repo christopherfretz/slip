@@ -21,6 +21,7 @@ use slip_reduce::survey::{CENSUS_JSON_FORMAT, SURVEY_JSON_FORMAT};
 
 fn test_root(name: &str) -> PathBuf {
     let base = std::env::var_os("SLIP_TEST_ROOT").map_or_else(std::env::temp_dir, PathBuf::from);
+    // test-scratch: Each caller uses a distinct case label within this binary.
     let dir = base.join(format!("slip-cli-wp192-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();

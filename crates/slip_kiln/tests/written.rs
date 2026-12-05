@@ -33,6 +33,7 @@ use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, St
 
 /// A directory under the work root, emptied first.
 fn tree(name: &str) -> PathBuf {
+    // test-scratch: The fixed component groups children with distinct case names.
     let dir = common::work_root().join("written").join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

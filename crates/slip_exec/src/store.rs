@@ -1579,6 +1579,7 @@ mod tests {
 
     fn scratch(tag: &str) -> PathBuf {
         let d =
+            // test-scratch: Each caller uses a distinct case label within this binary.
             std::env::temp_dir().join(format!("slip-exec-store-unit-{}-{tag}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
@@ -1589,6 +1590,7 @@ mod tests {
     // same for every name of the process, and the pid what cleaning reads.
     #[test]
     fn tmp_names_carry_the_process_token() {
+        // test-scratch: The PID is data for assertions on process-owned store entries.
         let pid = std::process::id();
         let t = process_token();
         assert!(t > 0);
@@ -1607,6 +1609,7 @@ mod tests {
     fn an_earlier_process_names_are_not_made_again() {
         let d = scratch("earlier");
         let store = Store::open(&d, Access::Shared).unwrap();
+        // test-scratch: The PID is data for assertions on process-owned store entries.
         let pid = std::process::id();
         let next = TMP_SEQ.load(Ordering::SeqCst);
         let old: Vec<PathBuf> = (next..next + 64)
@@ -1646,6 +1649,7 @@ mod tests {
         use std::os::unix::fs::MetadataExt as _;
         let d = scratch("lock");
         let store = Store::open(&d, Access::Exclusive).unwrap();
+        // test-scratch: The PID says who holds the case-local lock.
         let pid = std::process::id();
         let text = fs::read_to_string(d.join("lock")).unwrap();
         let nonce = store.inner.lock.as_ref().unwrap().nonce;

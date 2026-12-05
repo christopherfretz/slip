@@ -1155,6 +1155,7 @@ fn reduced(name: &str, t: &Transform, shards: Vec<slip_model::Shard>) -> slip_re
     static CALLS: AtomicU64 = AtomicU64::new(0);
     let seq = CALLS.fetch_add(1, Ordering::Relaxed);
     let id = slip_model::formats::content_id(&t.to_bytes()).unwrap();
+    // test-scratch: The per-call atomic sequence separates fixtures in this process.
     let scratch = common::work_root().join(format!("{name}-scratch-{}-{seq}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap();
     let options = slip_reduce::Options::new(scratch.clone());

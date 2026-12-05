@@ -1136,6 +1136,7 @@ mod tests {
         files: &[(&str, &str)],
         argv: &[&str],
     ) -> Result<slip_model::Shard, String> {
+        // test-scratch: Each caller uses a distinct case label within this binary.
         let dir: PathBuf = test_root().join(format!("slip-cli-map-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1333,6 +1334,7 @@ template <class T> struct P;
 template <class T> requires (sizeof(f(T())) == 1) struct P<T*>;
 template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
 ";
+        // test-scratch: This directory has one case owner in the binary.
         let root = test_root().join(format!("slip-worker-m1-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
@@ -1397,6 +1399,7 @@ template <class T> requires (sizeof(f(T())) == 1) struct P<T*>;
 template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
 int use() { return hdr_a() + hdr_b(); }
 ";
+        // test-scratch: This directory has one case owner in the binary.
         let root = test_root().join(format!("slip-worker-m1-adv-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
@@ -1488,6 +1491,7 @@ int use() { return hdr_a() + hdr_b(); }
         use slip_model::keys::{Key, KeyKind, Name, Parent};
         use slip_model::owned_lists::{OwnedList, Space};
 
+        // test-scratch: This directory has one case owner in the binary.
         let root = test_root().join(format!("slip-cli-wp172-pub-fail-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let store = Store::open(&root, Access::Exclusive).unwrap();

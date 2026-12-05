@@ -80,6 +80,7 @@ fn run_once(
 
 #[test]
 fn wp067_written_changes_only_the_ledger_cause() {
+    // test-scratch: This directory has one case owner in the binary.
     let dir = common::work_root().join("written-on-off");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
