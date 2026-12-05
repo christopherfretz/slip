@@ -1701,20 +1701,17 @@ fn fold_wp217_fr2_extern_template_emitted_here_moves() {
         let h = format!("struct Z {{ Z(); ~Z(); }};\nnamespace legacy {{\n{body}\n}}\n");
         let u = format!("#include \"h.h\"\nZ::Z() {{}}\nZ::~Z() {{}}\n{pre}{use_}\n");
         let files = [("h.h", h.as_str()), ("u.cpp", u.as_str())];
-        // WP-217-I: under a class-level `extern template struct TM<int>;` with no
-        // explicit instantiation definition in the plan, the class arm records
-        // `TM<int>` itself as a virtual declared-only member of `TM` (its vtable group;
-        // ledger row 43), which these non-dynamic classes do not have: the documented
-        // over-pin keeps `TM`. Kiln's `vtable_emission` (WP-3867) answers
-        // `NoSymbol(NotDynamic)` and these flip back to moving. The function arm's
-        // answer, which this test is about, is read from the extract: the class is the
-        // only declared-only member, so every member function is recorded `defined`.
-        let overpinned = body.contains(et) && pre.is_empty();
+        // Until WP-295 the class arm recorded `TM<int>` under a class-level `extern
+        // template struct TM<int>;` as a virtual declared-only member of `TM` (an
+        // over-pin: these classes have no vtable; ledger row 43). Kiln's
+        // `vtable_emission` answers `NoSymbol(NotDynamic)`: no record. The function
+        // arm's answer, which this test is about, is read from the extract: no member
+        // is declared only, and `TM` moves.
         let f = try_extract(&format!("wp217_fr2_mx_{tag}"), &files, "u.cpp").expect(tag);
-        assert_eq!(declared_only_members(&f), usize::from(overpinned), "{tag}");
+        assert_eq!(declared_only_members(&f), 0, "{tag}");
         assert_eq!(
             stay_of(&format!("wp217_fr2_m_{tag}"), &files, &[("u.cpp", &[])], "legacy::TM"),
-            overpinned.then(|| vec![StayReason::S2DeclaredOnly]),
+            None,
             "{tag}"
         );
     }
@@ -1805,7 +1802,8 @@ fn fold_wp217_fr2_throw_use_in_header_blob() {
 
 // ---------------------------------------------------------------------------
 // WP-217-I (design revisit 217r §3, §5; re-check c of fix round 2): WA-2 closed by an
-// over-pin, WA-4 refused, WA-3 and W-5 open (ledger row 43, Kiln WP-3867).
+// over-pin (Kiln's `vtable_emission` since WP-295), WA-4 refused, WA-3 open, W-5 closed
+// by WP-295 (ledger row 43, Kiln WP-3867).
 
 /// A `Z` with every special member user-provided, and its definitions (re-check c's
 /// probe prelude): a member of type `Z` makes a defaulted special member non-trivial.
@@ -2019,11 +2017,12 @@ fn fold_wp217_fr3_extern_template_vtable_variants() {
     }
 }
 
-/// The documented over-pin of WP-217-I (ledger row 43): the class arm reads only the
-/// class's own explicit instantiation kind, not whether it is dynamic, so a class
-/// template with no vtable under `extern template` stays too, used or not. When Kiln's
-/// `vtable_emission` lands (WP-3867), `P<int>` answers `NoSymbol(NotDynamic)` and this
-/// assertion flips: `P` moves.
+/// WP-217-I's documented over-pin (ledger row 43), closed by WP-295 D-B: the class arm
+/// read only the class's own explicit instantiation kind, so a class template with no
+/// vtable under `extern template` stayed, used or not. Kiln's `vtable_emission`
+/// answers `NoSymbol(NotDynamic)` for `P<int>`: no record, and `P`, which nothing
+/// uses, moves. (A used member of it is held by its own record:
+/// `fold_wp295_extern_template_variant_stays`.)
 #[test]
 fn fold_wp217_fr3_extern_template_nondynamic_overpin() {
     let h = "namespace legacy { template <class T> struct P { int i; };\n\
@@ -2031,7 +2030,7 @@ fn fold_wp217_fr3_extern_template_nondynamic_overpin() {
     let u = "#include \"h.h\"\nint f() { return 0; }\n";
     assert_eq!(
         stay_of("wp217_fr3_overpin", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])], "legacy::P"),
-        Some(vec![StayReason::S2DeclaredOnly])
+        None
     );
 }
 
@@ -2227,11 +2226,10 @@ fn fold_wp217_fr3_keyless_class_declaration_refuses() {
 /// class-level `extern template struct TM<int>;`; the member-level declaration is
 /// `var/w5m`): binary A (`a.o` alone) links before and after; binary B (`b.o` with the
 /// old library) links before, and after the move fails with an undefined reference to
-/// `acme::TM<int>::h()`; with the library rebuilt, B links. The class-level shape is
-/// held today by the class arm's over-pin
-/// (`fold_wp217_fr3_implicit_instantiation_class_level_overpinned`).
+/// `acme::TM<int>::h()`; with the library rebuilt, B links. Closed by WP-295 D-B:
+/// `a.cpp`'s `h` answers `OnUse(ImplicitInstantiation)` from an owned pattern and
+/// records nothing, so it no longer cancels `b.cpp`'s declared-only record.
 #[test]
-#[ignore = "W-5 open: ledger row 43; needs Kiln WP-3867 (fn_emission's OnUse(ImplicitInstantiation), N1)"]
 fn fold_wp217_fr3_implicit_instantiation_does_not_provide() {
     let h = "namespace legacy { template <class T> struct TM { int h() { return 1; } }; }\n";
     let a = "#include \"h.h\"\nint fa() { legacy::TM<int> x; return x.h(); }\n";
@@ -2255,11 +2253,12 @@ fn fold_wp217_fr3_implicit_instantiation_does_not_provide() {
 }
 
 /// W-5 with the class-level `extern template struct TM<int>;` in `b.cpp` (the shape of
-/// the design and of the clang proof `.build/impl-217i/clang/w5/`): `TM` stays today,
-/// held by the class arm's record of `TM<int>` in `b.cpp`, which `a.cpp`'s implicit
-/// instantiation does not cancel. The answer is right, and stays right under Kiln's
-/// query (`b.cpp`'s `h` is `Elsewhere`, `a.cpp`'s `OnUse(ImplicitInstantiation)`
-/// cancels nothing). With the definition in the plan, `TM` moves.
+/// the design and of the clang proof `.build/impl-217i/clang/w5/`): `TM` stays. Until
+/// WP-295 the class arm's record of `TM<int>` in `b.cpp` (an over-pin: `TM<int>` has no
+/// vtable) held it; under Kiln's query (WP-295 D-B) `b.cpp`'s `h` is
+/// `Elsewhere(ExplicitInstDeclaration)`, declared only and used, and `a.cpp`'s
+/// `OnUse(ImplicitInstantiation)` records nothing to cancel it. With the definition in
+/// the plan, `TM` moves.
 #[test]
 fn fold_wp217_fr3_implicit_instantiation_class_level_overpinned() {
     let h = "namespace legacy { template <class T> struct TM { int h() { return 1; } }; }\n";
@@ -4317,9 +4316,12 @@ fn fold_adversarial_w4_variants() {
 /// and policy/observer order independence.
 #[test]
 fn fold_adversarial_sf2_and_order_variants() {
-    // V5a: real C++ zero-error per-observer `incomplete` (via `CXXDependentScopeMemberExpr`
-    // with non-identifier conversion-function name `t.operator int()`), tested in BOTH
-    // observer orders `[a.cpp, b.cpp]` and `[b.cpp, a.cpp]`.
+    // V5a: a `CXXDependentScopeMemberExpr` with a non-identifier conversion-function name
+    // (`t.operator int()`) in an uninstantiated pattern, in BOTH observer orders
+    // `[a.cpp, b.cpp]` and `[b.cpp, a.cpp]`. It made `b.cpp`'s use record incomplete
+    // and pinned `Ov` until WP-295 (D-B): a dependent access in a pattern is no use (its
+    // instantiations are scanned), so nothing is pinned. Per-observer incompleteness
+    // (SF2') is covered on synthetic facts in `slip_reduce`'s fold tests.
     let files_v5a: &[(&str, &str)] = &[
         (
             "nc.h",
@@ -4348,8 +4350,8 @@ fn fold_adversarial_sf2_and_order_variants() {
     );
     assert_eq!(
         out_ab.stay_set.get(&k_ov),
-        Some(&[StayReason::S2DeclaredOnly][..]),
-        "V5a: b.cpp's incomplete use record MUST pin Ov seen by b.cpp"
+        None,
+        "V5a: a dependent conversion in an uninstantiated pattern does not pin Ov (WP-295)"
     );
     assert_eq!(
         out_ab.stay_set, out_ba.stay_set,
@@ -7675,4 +7677,217 @@ fn own_g_unlisted_macro_made_decl_names_spelling_file() {
         }
         other => panic!("expected UnlistedDeclaringFiles, got {other:?}"),
     }
+}
+
+/// The reproduction of WP-295's D-B (`docs/design/notes/295-repro/src/`): `V` is
+/// entirely inline in an owned header. `a.cpp` does not instantiate `V<int>::get()` or
+/// `never()`, and `to_address`'s pattern accesses `P.operator->()`, a dependent member
+/// access with an operator name. Before WP-295 `a.cpp` recorded the two members
+/// declared-only (an uninstantiated member of an implicit instantiation) and the access
+/// made its use record incomplete, so `V` stayed (S2). Now every unit that uses such a
+/// member emits it from the pattern's body (Kiln's `fn_emission`:
+/// `OnUse(ImplicitInstantiation)`), and a dependent access in a pattern is no use: no
+/// class stays, with or without the `to_address` line.
+#[test]
+fn fold_wp295_db_repro_moves() {
+    let h = "#pragma once\nnamespace legacy {\ntemplate <class T> struct V {\n  void push(T) {}\n  \
+             T get() const { return T(); }\n  void never() {}\n};\nstruct S {\n  \
+             template <class T> bool as(T &r) const { r = T(); return true; }\n  \
+             int n() const { return 0; }\n};\nstruct P { int q; };\n}\nnamespace legacy {\n\
+             template <class T> void destroy(T *p) { p->~T(); }\n}\n";
+    let ta = "namespace legacy {\ntemplate <class Ptr> auto to_address(const Ptr &P) \
+              { return P.operator->(); }\n}\n";
+    let a = "#include \"h.h\"\nint f() { legacy::V<int> v; v.push(1); legacy::S s; int x; \
+             s.as(x); legacy::P p{1}; return x + p.q; }\n";
+    let b = "#include \"h.h\"\nint g() { legacy::V<int> v; return v.get(); }\n";
+    for (tag, h) in [("with_to_address", format!("{h}{ta}")), ("without", h.to_owned())] {
+        let files = [("h.h", h.as_str()), ("a.cpp", a), ("b.cpp", b)];
+        let obs: &[(&str, &[&str])] = &[("a.cpp", &[]), ("b.cpp", &[])];
+        let fx = Fixture::build(&format!("wp295_db_{tag}"), &files, obs);
+        let out = fx.fold_default();
+        let s2: Vec<_> = out
+            .stay_set
+            .entries
+            .iter()
+            .filter(|e| e.reasons.contains(&StayReason::S2DeclaredOnly))
+            .collect();
+        assert!(s2.is_empty(), "{tag}: {s2:?}");
+        let facts = try_extract(&format!("wp295_db_{tag}_a"), &files, "a.cpp").unwrap();
+        assert!(
+            used_rows(&facts).iter().all(|(_, _, incomplete)| !incomplete),
+            "{tag}: a dependent access in a pattern makes no use record incomplete: {:?}",
+            used_rows(&facts)
+        );
+    }
+}
+
+/// D-B (b) alone (kills the mutant "`incomplete` blankets again"): `W` has a member
+/// declared and never defined that nothing uses, which S2 does not hold. A dependent
+/// access with an operator name in an uninstantiated pattern is no use: it does not
+/// count every declared-only member as used, and `W` moves.
+#[test]
+fn fold_wp295_dependent_operator_access_is_no_use() {
+    let h = "namespace legacy {\nstruct W { void unused(); int n() const { return 0; } };\n\
+             template <class Ptr> auto to_address(const Ptr &P) { return P.operator->(); }\n}\n";
+    let u = "#include \"h.h\"\nint f() { legacy::W w; return w.n(); }\n";
+    assert_eq!(
+        stay_of("wp295_dep_op", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])], "legacy::W"),
+        None
+    );
+    // Variant: the access is in a member function template of a class template.
+    let h = "namespace legacy {\nstruct W { void unused(); int n() const { return 0; } };\n\
+             template <class T> struct Q { template <class U> auto get(U &u) \
+             { return u.operator[](0) + u.template operator()<T>(); } };\n}\n";
+    let u = "#include \"h.h\"\nint f() { legacy::W w; legacy::Q<int> q; (void)q; return w.n(); }\n";
+    assert_eq!(
+        stay_of("wp295_dep_op_member", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])], "legacy::W"),
+        None
+    );
+}
+
+/// D-B (a) alone (kills the mutant "`OnUse(ImplicitInstantiation)` declared-only"): an
+/// uninstantiated pattern's dependent access `t.never()` matches every declared-only
+/// member named `never` by spelling (an over-pin the scan keeps). `V<int>::never()`,
+/// which `u.cpp` does not instantiate, is emitted from its owned pattern by any unit
+/// that uses it, so it is not declared only and `V` moves.
+#[test]
+fn fold_wp295_uninstantiated_member_is_not_declared_only() {
+    let h = "namespace legacy {\ntemplate <class T> struct V { int get() { return 1; } void never() {} };\n\
+             template <class T> void call(T &t) { t.never(); }\n}\n";
+    let u = "#include \"h.h\"\nint f() { legacy::V<int> v; return v.get(); }\n";
+    assert_eq!(
+        stay_of("wp295_uninst", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])], "legacy::V"),
+        None
+    );
+    let facts = try_extract("wp295_uninst_x", &[("h.h", h), ("u.cpp", u)], "u.cpp").unwrap();
+    assert_eq!(declared_only_members(&facts), 0);
+    // A virtual member that `u.cpp` does not instantiate (`V<int>`'s vtable is
+    // emitted, with `f`, by every unit that uses it) holds nothing either.
+    let h = "namespace legacy {\ntemplate <class T> struct V { virtual int f() { return 1; } int get() { return 2; } };\n}\n";
+    let u = "#include \"h.h\"\nint g(legacy::V<int> *v) { return v->get(); }\n";
+    assert_eq!(
+        stay_of(
+            "wp295_uninst_virtual",
+            &[("h.h", h), ("u.cpp", u)],
+            &[("u.cpp", &[])],
+            "legacy::V"
+        ),
+        None
+    );
+}
+
+/// The unsound direction, `extern template` (WP-295 D-B; kills the mutant "the
+/// `Elsewhere` arm treated as defined"): under an explicit instantiation declaration
+/// whose definition is in a library the plan does not rebuild, `V<int>`'s members are
+/// `Elsewhere(ExplicitInstDeclaration)`: declared only, used, `V` stays (S2 = 1). With
+/// the explicit instantiation definition in the plan, `V` moves.
+#[test]
+fn fold_wp295_extern_template_variant_stays() {
+    let h = "namespace legacy {\ntemplate <class T> struct V { void push(T) {} T get() const { return T(); } \
+             void never() {} };\nextern template struct V<int>;\n}\n";
+    let u = "#include \"h.h\"\nint f() { legacy::V<int> v; v.push(1); return v.get(); }\n";
+    let l = "#include \"h.h\"\ntemplate struct legacy::V<int>;\n";
+    let files = [("h.h", h), ("u.cpp", u), ("lib.cpp", l)];
+    assert_eq!(
+        stay_of("wp295_eit", &files, &[("u.cpp", &[])], "legacy::V"),
+        Some(vec![StayReason::S2DeclaredOnly])
+    );
+    assert_eq!(
+        stay_of("wp295_eit_in_plan", &files, &[("u.cpp", &[]), ("lib.cpp", &[])], "legacy::V"),
+        None
+    );
+    // The member-level declaration alone, the member not instantiated in `u.cpp`.
+    let h =
+        "namespace legacy {\ntemplate <class T> struct V { T get() const { return T(); } };\n}\n";
+    let u = "#include \"h.h\"\nnamespace legacy { extern template int V<int>::get() const; }\n\
+             int f() { legacy::V<int> v; return v.get(); }\n";
+    assert_eq!(
+        stay_of("wp295_eit_member", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])], "legacy::V"),
+        Some(vec![StayReason::S2DeclaredOnly])
+    );
+}
+
+/// The unsound direction, members with no definition the plan moves (WP-295 D-B): a
+/// member declared and never defined that is used (non-template and template), an
+/// explicit specialization of a member declared in the owned header and defined in a
+/// library: each class stays (S2). (`V<int>::g()` of the template case answers
+/// `Elsewhere(NoDefinition)`, the explicit specialization is no instantiation.)
+#[test]
+fn fold_wp295_declared_never_defined_member_stays() {
+    for (tag, h, u) in [
+        (
+            "plain",
+            "namespace legacy {\nstruct V { int g(); };\n}\n",
+            "#include \"h.h\"\nint f() { legacy::V v; return v.g(); }\n",
+        ),
+        (
+            "template",
+            "namespace legacy {\ntemplate <class T> struct V { int g(); };\n}\n",
+            "#include \"h.h\"\nint f() { legacy::V<int> v; return v.g(); }\n",
+        ),
+        (
+            "explicit_specialization",
+            "namespace legacy {\ntemplate <class T> struct V { int g() { return 1; } };\n\
+             template <> int V<int>::g();\n}\n",
+            "#include \"h.h\"\nint f() { legacy::V<int> v; return v.g(); }\n",
+        ),
+    ] {
+        let files = [("h.h", h), ("u.cpp", u)];
+        assert_eq!(
+            stay_of(&format!("wp295_never_{tag}"), &files, &[("u.cpp", &[])], "legacy::V"),
+            Some(vec![StayReason::S2DeclaredOnly]),
+            "{tag}"
+        );
+    }
+}
+
+/// The unsound direction, virtual members (WP-295 D-B): a virtual member whose body is
+/// in a file the plan does not rewrite holds its class, used or not: the class's vtable
+/// names it. Non-template, and a class template whose pattern's body and explicit
+/// instantiation definition are in the library (`B<int>::f()` answers
+/// `Elsewhere(NoDefinition)`; the vtable, `OnUse(ImplicitInstantiation)`, names it).
+#[test]
+fn fold_wp295_virtual_member_defined_unowned_stays() {
+    for (tag, h, dep) in [
+        (
+            "plain",
+            "namespace legacy {\nstruct B { virtual int f(); int g() { return 1; } };\n}\n",
+            "#include \"../h.h\"\nint legacy::B::f() { return 2; }\n",
+        ),
+        (
+            "template",
+            "namespace legacy {\ntemplate <class T> struct B { virtual int f(); int g() { return 1; } };\n}\n",
+            "#include \"../h.h\"\ntemplate <class T> int legacy::B<T>::f() { return 2; }\n\
+             template struct legacy::B<int>;\n",
+        ),
+    ] {
+        let u = if tag == "plain" {
+            "#include \"h.h\"\nint f() { legacy::B b; return b.g(); }\n"
+        } else {
+            "#include \"h.h\"\nint f() { legacy::B<int> b; return b.g(); }\n"
+        };
+        let files = [("h.h", h), ("u.cpp", u), ("dep/b.cpp", dep)];
+        assert_eq!(
+            stay_of(&format!("wp295_virtual_{tag}"), &files, &[("u.cpp", &[])], "legacy::B"),
+            Some(vec![StayReason::S2DeclaredOnly]),
+            "{tag}"
+        );
+    }
+}
+
+/// The unsound direction, W-5 without a use (WP-295 D-B): `a.cpp` sees `TM<int>` and
+/// does not use `h()`, so it emits no `h`; `b.cpp` needs `h` from the explicit
+/// instantiation definition (member-level `extern template`). `a.cpp` records nothing
+/// for `h` (neither declared only nor defined), so `b.cpp`'s record holds `TM`.
+#[test]
+fn fold_wp295_unused_implicit_member_does_not_provide() {
+    let h = "namespace legacy { template <class T> struct TM { int h() { return 1; } int k() { return 2; } }; }\n";
+    let a = "#include \"h.h\"\nint fa() { legacy::TM<int> x; return x.k(); }\n";
+    let b = "#include \"h.h\"\nnamespace legacy { extern template int TM<int>::h(); }\n\
+             int fb() { legacy::TM<int> x; return x.h(); }\n";
+    let files = [("h.h", h), ("a.cpp", a), ("b.cpp", b)];
+    assert_eq!(
+        stay_of("wp295_w5_unused", &files, &[("a.cpp", &[]), ("b.cpp", &[])], "legacy::TM"),
+        Some(vec![StayReason::S2DeclaredOnly])
+    );
 }
