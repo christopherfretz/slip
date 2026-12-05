@@ -61,8 +61,8 @@ impl BuildEnv {
     pub fn new(path: &OsStr, tmp: &Path, jobs: &Jobserver) -> Result<Self, String> {
         if let Some(entry) = std::env::split_paths(path).find(|entry| !entry.is_absolute()) {
             return Err(format!(
-                "build PATH: every entry must be an absolute path; got {:?}",
-                entry.as_os_str()
+                "build PATH: every entry must be an absolute path; got `{}`",
+                entry.display()
             ));
         }
         let mut vars = BTreeMap::from([
