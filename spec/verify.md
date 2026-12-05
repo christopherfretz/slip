@@ -3612,7 +3612,8 @@ finding has a name.
 // slip_digest::trace
 pub struct Mark  { pub offset: u64, pub node: &'static str, pub file: Vec<u8>, pub line: u64, pub column: u64 }
 pub struct RefAt { pub offset: u64, pub len: u64, pub key: Digest }
-pub struct Trace { pub key: Digest, pub digest: Digest, pub stream: Vec<u8>, pub marks: Vec<Mark>, pub refs: Vec<RefAt> }
+pub struct Trace { pub key: Digest, pub digest: Digest, pub stream: Vec<u8>, pub marks: Vec<Mark>, pub refs: Vec<RefAt>,
+                   pub sections: Vec<(&'static str, u64)> } // a substitution unit's sections (digest.md §2.5); trace only, not hashed, no mark
 pub struct Traced { pub output: Output, pub traces: Vec<Trace>, pub panicked: bool } // traces sorted by (key, digest)
 /// `output` is `digest(input, options)`, byte for byte; `traces` has one
 /// entry per unit whose key is in `keys` (sorted, no duplicates).

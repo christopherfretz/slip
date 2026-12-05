@@ -846,17 +846,30 @@ substituted it", not "nothing substituted it" (an unused alias template
 such as libstdc++'s `std::aligned_storage_t` contributes nothing). The
 cases not covered are named limits:
 
-- `spec-rows-set-semantics`: rows keyed by a template are compared as a
-  set over its specialisations. An image that permutes which
-  specialisation resolves to which entity, leaving the set equal,
-  verifies. Closed by per-specialisation alias keys (Kiln KR-F,
-  WP-3550). Pinned by
+- `spec-rows-set-semantics`: Kiln keys three substitutions by the
+  template and not by the arguments (Kiln `spec/ast.md` §18.9.2): an
+  alias template's type-id, a default template argument, and a
+  constraint. Their `specs()` rows are compared as a set over the
+  template's substitutions, so an image that changes which substitution
+  resolves to which entity, leaving the set equal, verifies. One class
+  moved between two namespaces that each declare the function an alias
+  finds by argument-dependent lookup is enough (`move_plain`). Inside a
+  partial-specialisation match the limit does not apply: the match's key
+  is not whole and its unit refuses (§2.5). Outside one it is closed kind
+  by kind as Kiln commits a key per substitution: alias templates
+  (KR-267r2-1), default template arguments (KR-267r2-2), constraints
+  (Kiln WP-3550). Pinned by
+  `subst_keyed::move_plain_verifies_until_kiln_alias_keys_everywhere`,
+  `…move_default_plain_verifies_until_kiln_default_keys_everywhere`,
+  `…move_concept_plain_verifies_until_kiln_wp3550` and
   `head_coverage::lset_swap_pin_verifies_until_alias_keys`.
-- `partial-match-macro-args-unrowed` (Kiln WP-4456): a macro-written
-  dependent name in a partial's written argument list can get a miss
-  instead of a keyed row. Its substitution unit refuses through
-  `substitution/row-miss`, including a binding-preserving relocation.
-  The tests named `verifies_once_kiln_wp4456_lands` pin that refusal.
+- `partial-match-args-unrowed`: a dependent name in a partial's written
+  argument list for which Kiln notes a miss instead of a keyed row: one
+  written through a macro (Kiln WP-4456), a qualified template name in a
+  dependent qualifier (Kiln WP-4470). Its substitution unit refuses
+  through `substitution/row-miss`, including a binding-preserving
+  relocation. The tests named `verifies_once_kiln_wp4456_lands` and
+  `qtn_refused_until_kiln_wp4470` pin that refusal.
 
 **Trust boundary.** These records prove that every substitution Kiln
 performed is compared. They do not prove that Kiln performed every
@@ -1010,7 +1023,14 @@ what   := 1, ref (the entity), then 0 or 1 and a ref (what lookup found,
         | 2   a built-in operator
         | 3   still dependent after the substitution
         | 4   indeterminate (substitution/row-unresolved)
+        | 5   indeterminate (substitution/row-namespace)
 ```
+
+A trace of the unit (`spec/verify.md` §6.1, `Trace::sections`) cuts its
+stream into three sections: `head` (`k`, `form`, `outcome`, `deduced`),
+`slots` and `rows`, each with the offset where it begins. The sections
+are trace only, not hashed; tests use them to say which section carries
+a difference (design 267r2 §3 step 6).
 
 **Rows.** The rows of `subst_rows(key)`, in Kiln's order, which is the order
 the substitution reached the names and depends on the pattern and the
@@ -1021,9 +1041,9 @@ reached through an alias template the pattern keeps as its expansion
 (`SUBST_EXPANDED`), bit 1 rewritten, bit 2 reversed (an operator's). The
 entity and what lookup found are each a `ref` (§4), so a rule maps them as
 it maps any reference. A row whose entity is a namespace or a namespace
-alias is not written (L1 of §2.4): a dependent lookup names no namespace, so
-it is the pattern's own spelling, which the partial specialisation's unit
-holds. How lookup found the entity (`how`, `udir`, `adl`, the routes, the
+alias is `what` 5 and makes the unit indeterminate
+(`substitution/row-namespace`): a dependent lookup names no namespace, so
+the record is not one this unit knows how to read. How lookup found the entity (`how`, `udir`, `adl`, the routes, the
 naming class) is not written, as for a specialisation's own row (§2.4).
 
 A real instantiation the match triggers is not the match's: its names are
@@ -1049,7 +1069,10 @@ indeterminate (`substitution/folded`). The match also substitutes the
 partial specialisation's own non-type parameter types (Kiln WP-4210), for
 which a root has no slot: their names are rows; when such a type holds an
 expression operand the unit is indeterminate (`substitution/head-operand`,
-until Kiln gives the slot, KR-267r-2).
+until Kiln gives the slot, KR-267r-2). `substitution/head-operand` is
+wider than the bindings it protects: a literal in such a type is an
+operand and refuses (`head_literal_operand_verifies_once_kiln_kr267r2_lands`).
+Slip does not decide which expressions can hold a selection.
 
 A slot is one written argument of the partial specialisation; Kiln's
 `Args` slot holds a list (a pack expansion's elements, possibly none),
@@ -1061,13 +1084,15 @@ specialisation in a slot (`void_t<typename T::X>`) are read: the
 binding of `T::X` is in the unit even though the slot's canonical type
 is `void`.
 
-**The key's account.** Kiln exposes `SubstKey::unaccounted()` through
-its per-key completeness account (Kiln §18.14.11, WP-4245). Only a
-present zero certifies full coverage. A positive count or an absent
-account makes the substitution unit indeterminate
-(`substitution/unaccounted`). Kiln accounts for slots it marks as
-not reached separately from the keyed lookup rows. A `SpecMiss`
-for the partial still gives `substitution/row-miss`.
+**The key's account.** Kiln states for each committed key whether its
+rows and its recorded delegations are everything the substitution bound
+(`SubstKey::unaccounted()`, Kiln §18.14.11). Only a present zero says
+so. A positive count or an absent account makes the unit indeterminate
+(`substitution/unaccounted`). The count includes a sub-substitution Kiln
+delegated and has no key for: an alias template's type-id, a default
+template argument, a constraint. So a match that binds a name through
+one of those is refused, not read as a match that bound nothing. A
+`SpecMiss` for the key's template still gives `substitution/row-miss`.
 
 **What a slot holds (Kiln's limit).** An `Args` slot holds each
 argument as the substitution built it, before its conversion to the
@@ -1095,9 +1120,10 @@ partial-specialisation matching (`templ/order.rs`, all `PartialMatch`),
 but its own tests already open `Alias` and `DefaultArg` scopes. A Kiln
 pin that ships those would fail every translation unit closed. So a pin
 move checks, before it lands, that no key of another kind is committed:
-`other_keys` in `slip_digest/tests/subst_partial_match.rs`, asserted 0
-for every case, and the counters `digest.substitution.unread.*` on the
-corpus.
+the per-case key counts by kind in `slip_digest/tests/subst_partial_match.rs`
+(the front end's own count, asserted equal to
+`digest.substitution.keys.<kind>`), and the counters
+`digest.substitution.unread.*` on the corpus.
 
 The rows of the other kinds are still in Kiln's table, and they make
 the table "not whole" for two other readers, a conservative direction
@@ -1124,6 +1150,9 @@ Inside a unit, these make the unit indeterminate:
 - a miss Kiln notes for `D` (`substitution/row-miss`);
 - a row with no entity, built-in mark or dependent mark
   (`substitution/row-unresolved`);
+- a row whose entity is a namespace or a namespace alias
+  (`substitution/row-namespace`);
+- a key whose account is absent or not zero (`substitution/unaccounted`);
 - a value in a root whose expression Kiln did not keep (`substitution/folded`);
 - an expression operand in a non-type parameter type of `D` that the match
   substitutes (`substitution/head-operand`).
@@ -1151,6 +1180,12 @@ probe completes both. WP-136's pairs
 verify: their only difference is one-sided substitution units.
 
 **Limits.**
+- `partial-match-delegations-unkeyed`: a match that delegates to an alias
+  template, a default template argument or a constraint for which Kiln
+  commits no key is refused (`substitution/unaccounted`), a
+  binding-preserving relocation included. Closed per kind by Kiln
+  WP-4432 with the `Alias` units, Kiln WP-4465 with the `DefaultArg`
+  units, Kiln WP-3550 for constraints.
 - `substitution-rows-not-read-by-relocate`: relocate's class-A test
   (`requalify/rows.rs` `is_adl`) reads `specs()` rows and not a key's
   rows (`SubstRef`). A name found by argument-dependent lookup only in a
@@ -3576,9 +3611,11 @@ comparison of unit sets (`verify.md`).
 | `digest.substitution.local` | keys of a local template, not written (WP-153 §6.4) |
 | `digest.substitution.sentinels` | sentinel units (§2.5 "What fails closed") |
 | `digest.substitution.rows` and `.rows.role.<role>` | keyed rows written, and the same rows by Kiln role |
-| `digest.substitution.rows.expanded`, `.rows.dependent`, `.rows.builtin`, `.rows.namespace` | alias-expansion, dependent, built-in and skipped namespace rows |
+| `digest.substitution.rows.expanded`, `.rows.dependent`, `.rows.builtin` | alias-expansion, dependent and built-in rows |
+| `digest.substitution.row_namespace` | units refused for a row whose entity is a namespace (`substitution/row-namespace`) |
 | `digest.substitution.row_miss`, `.head_operand`, `.folded` | units with each refusal in §2.5 |
 | `digest.substitution.unaccounted` | keys with a missing or nonzero completeness account |
+| `digest.substitution.unaccounted.none` | of those, keys whose account is absent |
 | `digest.operands.units` | operand units (§2.4, WP-156). Present only when not 0, as each `digest.operands` counter |
 | `digest.operands.site.<n>` | written operands of site `n` (1, 2, 3, 4, 6, 8; §2.4), nested ones included; site 9, the written names no stream walked (§2.4 site 9) |
 | `digest.operands.unreferenced` | operands of sites 1, 2, 4 and 6 not written because their walk wrote no reference (§2.4 "What is written") |

@@ -9,12 +9,11 @@
 //! then is distinct from the selected partial, which the specialisation's
 //! unit records. This module writes one derived unit per committed
 //! `PartialMatch` key. The root supplies selections and the keyed rows
-//! supply name lookups (design 267r §2). Kiln supplies an account for
-//! every key whose names are fully covered.
+//! supply name lookups (design 267r §2).
 //!
 //! ```text
 //! key    := kind 34 substitution, parent Unit(key of D), name 16 substitution(k), disc
-//! stream := k: uv, form: uv (1 root), outcome: uv, deduced: list<ArgView>,
+//! stream := k: uv, form: uv 4, outcome: uv, deduced: list<ArgView>,
 //!           slots: list<Slot>, rows: list<Row>
 //! Slot   := 0 not reached | 1 failed | 2 list<Root>
 //! Root   := 1 expression: child, operands
@@ -24,7 +23,14 @@
 //!         | 5 pack: indeterminate (substitution/pack-root)
 //! operands := count, then each entry as an operand unit writes it (§3.7)
 //! Row    := entry ordinal, role, flags, entity and found or a tagged cause
+//!           (5: a namespace, indeterminate `substitution/row-namespace`)
 //! ```
+//!
+//! The key's account (Kiln §18.14.11) decides whether the rows and the
+//! root are all the match bound: a unit whose key has no account, or a
+//! positive one, is indeterminate (`substitution/unaccounted`; design
+//! 267r2 §2 I-whole). A traced writing marks where `head`, `slots` and
+//! `rows` begin (`Trace::sections`), which no digest reads.
 //!
 //! `D` is the partial specialisation (its first declaration, Kiln's
 //! `SubstKey::template`); `disc` is the digest of the key's canonical
@@ -99,6 +105,10 @@ const ROW_UNRESOLVED: Cause = Cause::Unaccounted("substitution/row-unresolved");
 const FOLDED: Cause = Cause::Unaccounted("substitution/folded");
 const HEAD_OPERAND: Cause = Cause::Unaccounted("substitution/head-operand");
 const UNACCOUNTED: Cause = Cause::Unaccounted("substitution/unaccounted");
+/// A keyed row whose entity is a namespace or a namespace alias (design
+/// 267r2 §3 step 10): no dependent lookup names one, so the record is not
+/// one this unit knows how to read.
+const ROW_NAMESPACE: Cause = Cause::Unaccounted("substitution/row-namespace");
 
 /// What a substitution unit is (`WrittenPart::substitution`), so that its
 /// key can be formed again (`demand::part_key`), its stream written again
@@ -142,7 +152,10 @@ pub(crate) struct Counts {
     row_miss: u64,
     head_operand: u64,
     folded: u64,
+    row_namespace: u64,
     unaccounted: u64,
+    /// Of `unaccounted`, the units whose key has no account at all.
+    unaccounted_none: u64,
 }
 
 #[derive(Debug, Default)]
@@ -151,7 +164,7 @@ struct Rows {
     expanded: u64,
     dependent: u64,
     builtin: u64,
-    namespace: u64,
+    namespace: bool,
 }
 
 impl Rows {
@@ -162,7 +175,6 @@ impl Rows {
         self.expanded += other.expanded;
         self.dependent += other.dependent;
         self.builtin += other.builtin;
-        self.namespace += other.namespace;
     }
 }
 
@@ -173,6 +185,7 @@ struct Evidence {
     folded: bool,
     head_operand: bool,
     unaccounted: bool,
+    unaccounted_none: bool,
 }
 
 /// The index of `kind` in [`Counts`]' arrays.
@@ -408,7 +421,9 @@ fn partial_match(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
     w.subst_counts.row_miss += u64::from(row_miss);
     w.subst_counts.head_operand += u64::from(evidence.head_operand);
     w.subst_counts.folded += u64::from(evidence.folded);
+    w.subst_counts.row_namespace += u64::from(evidence.rows.namespace);
     w.subst_counts.unaccounted += u64::from(evidence.unaccounted);
+    w.subst_counts.unaccounted_none += u64::from(evidence.unaccounted_none);
     if !evidence.bound {
         w.subst_counts.empty += 1;
     }
@@ -460,6 +475,9 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
     }
     crate::operands::begin_inline(w);
     let refs = w.op_refs;
+    // Sections (design 267r2 §3 step 6): marks of a traced stream only,
+    // so that a test can say which part of the unit carries a difference.
+    s.section("head");
     s.uv(PARTIAL_MATCH).uv(FORM_B);
     s.uv(match key.outcome {
         SubstOutcome::Substituted => 1,
@@ -472,6 +490,7 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
         }
     }
     let slots = w.ast.written_refs.subst_root(id).to_vec();
+    s.section("slots");
     s.count(slots.len());
     let was_root = std::mem::replace(&mut w.in_root, true);
     for slot in slots {
@@ -503,8 +522,13 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
         s.indeterminate(FOLDED);
     }
     evidence.bound = w.op_refs != refs;
+    s.section("rows");
     write_rows(w, s, id, &mut evidence.rows);
-    evidence.unaccounted = key.unaccounted() != Some(0);
+    // The key's account (Kiln §18.14.11): only a present zero says the rows
+    // and the root are everything the match bound.
+    let account = key.unaccounted();
+    evidence.unaccounted = account != Some(0);
+    evidence.unaccounted_none = account.is_none();
     if evidence.unaccounted {
         s.indeterminate(UNACCOUNTED);
     }
@@ -530,18 +554,17 @@ fn head_has_operand(w: &mut Walk<'_>, template: DeclId) -> bool {
 }
 
 /// The keyed names in Kiln's reach order, with ordinals local to this
-/// stream. A namespace is only a qualifier (digest §2.4 L1).
+/// stream. A row naming a namespace refuses (`what` 5): no dependent lookup
+/// names one (design 267r2 §3 step 10).
 fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Rows) {
     let ast = w.ast;
     let rows = ast.written_refs.subst_rows(id);
     let namespace = |d: DeclId| {
         matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
     };
-    let kept: Vec<_> = rows.iter().filter(|row| !row.entity.is_some_and(namespace)).collect();
-    counts.namespace = (rows.len() - kept.len()) as u64;
-    s.count(kept.len());
+    s.count(rows.len());
     let mut ordinals = FastMap::default();
-    for row in kept {
+    for row in rows {
         let next = ordinals.len() as u64;
         let ordinal = *ordinals.entry(row.entry).or_insert(next);
         let role = ast.written_refs.get(row.entry).role;
@@ -552,7 +575,10 @@ fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Row
             | (u64::from(row.flags & REF_REVERSED != 0) << 2);
         counts.expanded += u64::from(expanded);
         s.uv(ordinal).uv(role as u64).uv(flags);
-        if let Some(entity) = row.entity {
+        if row.entity.is_some_and(namespace) {
+            s.uv(5).indeterminate(ROW_NAMESPACE);
+            counts.namespace = true;
+        } else if let Some(entity) = row.entity {
             s.uv(1);
             w.write_ref(s, w.entity(entity));
             s.opt(row.found.is_some());
@@ -672,12 +698,13 @@ pub(crate) fn counters(w: &Walk<'_>, out: &mut Vec<slip_model::Counter>) {
     push("rows.expanded".to_owned(), c.rows.expanded);
     push("rows.builtin".to_owned(), c.rows.builtin);
     push("rows.dependent".to_owned(), c.rows.dependent);
-    push("rows.namespace".to_owned(), c.rows.namespace);
     for role in RefRole::ALL {
         push(format!("rows.role.{}", role.spelling()), c.rows.roles[role as usize]);
     }
     push("row_miss".to_owned(), c.row_miss);
     push("head_operand".to_owned(), c.head_operand);
     push("folded".to_owned(), c.folded);
+    push("row_namespace".to_owned(), c.row_namespace);
     push("unaccounted".to_owned(), c.unaccounted);
+    push("unaccounted.none".to_owned(), c.unaccounted_none);
 }
