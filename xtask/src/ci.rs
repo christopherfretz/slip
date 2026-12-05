@@ -51,18 +51,22 @@
 //! against the `host:` line's `clang++-19.path` and `clang++-19` fields.
 //! With `SLIP_BLESS` set (even empty), no step runs and the gate fails.
 
+use crate::ci_session;
 use crate::ci_shard;
 use crate::lint;
 use crate::test_runner::{self, WorkspaceMeta};
 use slip_exec::jobserver;
 use slip_exec::process::{Child, Io, Killed, Limits};
 use slip_exec::signals;
+use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
+use std::hash::BuildHasher as _;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 /// The crates that link Kiln, which the `kiln` step checks (the same list
@@ -80,13 +84,10 @@ pub const KILN_CRATES: &[&str] = lint::KILN_LINKING;
 ///   the `slip` it runs is `CARGO_BIN_EXE_slip` (WP-220 fix round 2).
 pub const NOT_IN_GATE: &[(&str, &str)] = &[("slip_refactor", "relocate_render")];
 
-/// Removes the targets of [`NOT_IN_GATE`] from `specs` and `expected`,
-/// after the cross-check of the built targets against `cargo metadata` (so
-/// a target that is no longer built still fails it); returns the removed
-/// ones as `<package>/<target>`.
+/// Removes the targets of [`NOT_IN_GATE`] from `specs` (deferred mode only);
+/// returns the removed ones as `<package>/<target>`.
 pub fn drop_not_in_gate(
     specs: &mut Vec<test_runner::BinarySpec>,
-    expected: &mut BTreeSet<test_runner::TargetKey>,
     meta: &WorkspaceMeta,
 ) -> Vec<String> {
     let skipped = |k: &test_runner::TargetKey| {
@@ -104,7 +105,6 @@ pub fn drop_not_in_gate(
         .collect();
     dropped.sort();
     specs.retain(|s| !s.target_key.as_ref().is_some_and(skipped));
-    expected.retain(|k| !skipped(k));
     dropped
 }
 
@@ -129,7 +129,7 @@ pub const STEPS: &[Step] = &[
     Step { name: "release", quick: false },
 ];
 
-const USAGE: &str = "usage: cargo xtask ci [--quick] [--step <name>]… [--shard K/N] [--keep-going] [--require-no-skips <reason>]…\n\
+const USAGE: &str = "usage: cargo xtask ci [--quick] [--step <name>]… [--shard K/N] [--accounting <dir>] [--keep-going] [--require-no-skips <reason>]…\n\
                      \x20      cargo xtask ci --list-binaries test|kiln\n\
                      steps: preflight, lint, fmt, clippy, test, kiln, transform, clang-lint, release";
 
@@ -153,6 +153,10 @@ pub struct Options {
     /// `--shard K/N`: the `test` and `kiln` steps run slice `K` of `N`
     /// ([`ci_shard`]); `None` (or `1/1`) runs them whole.
     pub shard: Option<ci_shard::Shard>,
+    /// `--accounting <dir>`: the `test` and `kiln` steps write their
+    /// accounting file there (`docs/design/notes/258r2-test-step-accounting.md`
+    /// §6).
+    pub accounting: Option<PathBuf>,
 }
 
 /// Parses the arguments after `ci`; `Err` is the usage error's message.
@@ -162,6 +166,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut named: Vec<&str> = Vec::new();
     let mut require_no_skips: Vec<String> = Vec::new();
     let mut shard = None;
+    let mut accounting = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -175,6 +180,14 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
                 let Some(s) = it.next() else { return Err("`--shard` needs K/N".into()) };
                 if shard.replace(ci_shard::Shard::parse(s)?).is_some() {
                     return Err("`--shard` given twice".into());
+                }
+            }
+            "--accounting" => {
+                let Some(dir) = it.next().filter(|d| !d.is_empty()) else {
+                    return Err("`--accounting` needs a directory".into());
+                };
+                if accounting.replace(PathBuf::from(dir)).is_some() {
+                    return Err("`--accounting` given twice".into());
                 }
             }
             "--require-no-skips" => {
@@ -217,7 +230,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         return Err("`--shard` slices the `test` and `kiln` steps; neither is selected".into());
     }
     let shard = shard.filter(|s| s.n > 1);
-    Ok(Options { steps, keep_going, require_no_skips, shard })
+    Ok(Options { steps, keep_going, require_no_skips, shard, accounting })
 }
 
 /// Exact environment variable names passed unchanged from the caller into the
@@ -272,7 +285,7 @@ pub const GATE_BUILD_DEFAULTS: &[(&str, &str)] =
     &[("CARGO_PROFILE_DEV_DEBUG", "0"), ("CARGO_INCREMENTAL", "0")];
 
 /// An explicit empty flag value shadows Cargo's config-file flags.
-const GATE_FLAG_DEFAULTS: [&str; 2] = ["RUSTFLAGS", "RUSTDOCFLAGS"];
+pub const GATE_FLAG_DEFAULTS: [&str; 2] = ["RUSTFLAGS", "RUSTDOCFLAGS"];
 
 /// Whether `name` is on the gate environment's allow-list.
 pub fn is_gate_env_var(name: &OsStr) -> bool {
@@ -334,11 +347,8 @@ pub struct StepEnv {
     pub test_root: Option<PathBuf>,
     /// `CARGO_TARGET_DIR` fallback when `cargo metadata` has no `target_directory`.
     pub cargo_target_dir: Option<PathBuf>,
-    /// `CARGO_HOME` (or `$HOME/.cargo`) searched for `.cargo/config.toml`.
-    pub cargo_home: Option<PathBuf>,
     /// The allow-listed gate environment passed to every process the gate
-    /// starts and consulted by runner resolution and host probes (Design 246r
-    /// §2.1).
+    /// starts and consulted by host probes (Design 246r §2.1).
     pub gate_env: Vec<(OsString, OsString)>,
     /// Sorted `SLIP_*` / `KILN_*` variable names from the caller's environment
     /// that were excluded from `gate_env` (reported on the informational
@@ -404,10 +414,6 @@ impl StepEnv {
         let lookup_str =
             |name: &str| -> Option<String> { lookup_os(name).and_then(|v| v.into_string().ok()) };
 
-        let cargo_home =
-            lookup_os("CARGO_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| {
-                lookup_os("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".cargo"))
-            });
         let require_no_skips =
             parse_require_no_skips_env(lookup_str(REQUIRE_NO_SKIPS_ENV).as_deref());
 
@@ -423,7 +429,6 @@ impl StepEnv {
             cargo_target_dir: lookup_os("CARGO_TARGET_DIR")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
-            cargo_home,
             gate_env,
             dropped_slip_kiln_vars: dropped.into_iter().collect(),
             require_no_skips,
@@ -1992,7 +1997,7 @@ fn build_slip_for_probe(cargo: &OsStr, root: &Path, env: &StepEnv) -> Result<Pat
     let stream =
         String::from_utf8(stdout).map_err(|_| format!("`{desc}`: standard output is not UTF-8"))?;
     let parsed = test_runner::parse_cargo_messages(&stream)?;
-    let meta = query_metadata(cargo, root, env)?;
+    let meta = query_metadata(cargo, root, &env.gate_env)?;
     parsed.verify_gate_profiles(&meta)?;
     crate::transform::slip_from_parsed_build(&parsed)
 }
@@ -2195,28 +2200,10 @@ pub fn run(
         let _ = writeln!(out, "==> {name}");
         let _ = out.flush();
         let start = Instant::now();
-        let outcome =
-            run_step(name, opts.shard, root, cargo, xtask, env, &host_info, &host_line, out);
+        let outcome = run_step(name, opts, root, cargo, xtask, env, &host_info, &host_line, out);
         all_skips.extend(outcome.skips);
         if outcome.ok {
-            let secs = start.elapsed().as_secs_f64();
-            match outcome.test_stats {
-                Some((count, Some((longest_name, longest_dur)))) => {
-                    let word = if count == 1 { "binary" } else { "binaries" };
-                    let _ = writeln!(
-                        out,
-                        "{name}: ok ({secs:.1}s; {count} {word}, longest {longest_name} {:.1}s)",
-                        longest_dur.as_secs_f64()
-                    );
-                }
-                Some((count, None)) => {
-                    let word = if count == 1 { "binary" } else { "binaries" };
-                    let _ = writeln!(out, "{name}: ok ({secs:.1}s; {count} {word})");
-                }
-                None => {
-                    let _ = writeln!(out, "{name}: ok ({secs:.1}s)");
-                }
-            }
+            write_step_ok(name, start, outcome.test_stats, out);
         } else {
             let _ = writeln!(out, "{name}: FAILED");
             failed.push(name);
@@ -2245,6 +2232,43 @@ pub fn run(
     }
     let _ = out.flush();
     failed.is_empty()
+}
+
+enum TestStepStats {
+    Deferred { binaries_run: usize, longest: Option<(String, Duration)> },
+    PlainCargoTest,
+}
+
+fn write_step_ok(
+    name: &str,
+    start: Instant,
+    test_stats: Option<TestStepStats>,
+    out: &mut dyn Write,
+) {
+    let secs = start.elapsed().as_secs_f64();
+    match test_stats {
+        Some(TestStepStats::Deferred {
+            binaries_run,
+            longest: Some((longest_name, longest_dur)),
+        }) => {
+            let word = if binaries_run == 1 { "binary" } else { "binaries" };
+            let _ = writeln!(
+                out,
+                "{name}: ok ({secs:.1}s; {binaries_run} {word}, longest {longest_name} {:.1}s)",
+                longest_dur.as_secs_f64()
+            );
+        }
+        Some(TestStepStats::Deferred { binaries_run, longest: None }) => {
+            let word = if binaries_run == 1 { "binary" } else { "binaries" };
+            let _ = writeln!(out, "{name}: ok ({secs:.1}s; {binaries_run} {word})");
+        }
+        Some(TestStepStats::PlainCargoTest) => {
+            let _ = writeln!(out, "{name}: ok ({secs:.1}s; cargo test)");
+        }
+        None => {
+            let _ = writeln!(out, "{name}: ok ({secs:.1}s)");
+        }
+    }
 }
 
 fn write_skips_summary(skips: &[test_runner::SkipEvent], out: &mut dyn Write) {
@@ -2295,7 +2319,7 @@ fn check_require_no_skips(
 
 struct StepOutcome {
     ok: bool,
-    test_stats: Option<(usize, Option<(String, Duration)>)>,
+    test_stats: Option<TestStepStats>,
     skips: Vec<test_runner::SkipEvent>,
 }
 
@@ -2309,10 +2333,31 @@ impl StepOutcome {
     }
 }
 
+/// The `kiln` step: its clippy, then its tests. Sliced, the clippy runs in
+/// slice 1 only and is accounted there as `once` (spec/harness.md §2.1).
+#[allow(clippy::too_many_arguments, reason = "explicit gate step inputs with no ambient env reads")]
+fn run_kiln_step(
+    clippy: &[&str],
+    shard: Option<ci_shard::Shard>,
+    root: &Path,
+    cargo: &OsStr,
+    xtask: &Path,
+    env: &StepEnv,
+    accounting: Option<&Path>,
+    out: &mut dyn Write,
+) -> StepOutcome {
+    let first = shard.is_none_or(|s| s.k == 1);
+    if first && !run_clippy_step(cargo, root, clippy, env, out).ok {
+        return StepOutcome::failed();
+    }
+    let once: &[&str] = if first { &["clippy"] } else { &[] };
+    run_test_step("kiln", shard, root, cargo, xtask, KILN_CRATES, env, accounting, once, out)
+}
+
 #[allow(clippy::too_many_arguments, reason = "explicit gate step inputs with no ambient env reads")]
 fn run_step(
     name: &str,
-    shard: Option<ci_shard::Shard>,
+    opts: &Options,
     root: &Path,
     cargo: &OsStr,
     xtask: &Path,
@@ -2321,6 +2366,7 @@ fn run_step(
     host_line: &str,
     out: &mut dyn Write,
 ) -> StepOutcome {
+    let (shard, accounting) = (opts.shard, opts.accounting.as_deref());
     let clippy_tail =
         ["--all-targets", "--message-format=json-render-diagnostics", "--", "-D", "warnings"];
     let kiln_packages: Vec<&str> = KILN_CRATES.iter().flat_map(|c| ["-p", c]).collect();
@@ -2351,15 +2397,10 @@ fn run_step(
         "clippy" => {
             run_clippy_step(cargo, root, &[&["clippy"][..], &clippy_tail].concat(), env, out)
         }
-        "test" => run_test_step("test", shard, root, cargo, &[], env, out),
-        // Sliced, the clippy runs in slice 1 only (spec/harness.md §2.1).
+        "test" => run_test_step("test", shard, root, cargo, xtask, &[], env, accounting, &[], out),
         "kiln" => {
             let clippy = [&["clippy"][..], &kiln_packages, &clippy_tail].concat();
-            if shard.is_none_or(|s| s.k == 1) && !run_clippy_step(cargo, root, &clippy, env, out).ok
-            {
-                return StepOutcome::failed();
-            }
-            run_test_step("kiln", shard, root, cargo, KILN_CRATES, env, out)
+            run_kiln_step(&clippy, shard, root, cargo, xtask, env, accounting, out)
         }
         // spec/harness.md §2: direct spawn of `<xtask> transform` over the
         // tests of `tests/transform/`, and today's line while there are none.
@@ -2425,11 +2466,11 @@ fn run_clippy_step(
     env: &StepEnv,
     out: &mut dyn Write,
 ) -> StepOutcome {
-    let Some(stream) = cargo_stdout(cargo, root, args, env, out) else {
+    let Some(stream) = cargo_stdout_with_env(cargo, root, args, &env.gate_env, out) else {
         return StepOutcome::failed();
     };
     let checked = test_runner::parse_cargo_check_messages(&stream)
-        .and_then(|build| build.verify_gate_profiles(&query_metadata(cargo, root, env)?));
+        .and_then(|build| build.verify_gate_profiles(&query_metadata(cargo, root, &env.gate_env)?));
     match checked {
         Ok(()) => StepOutcome::plain(true),
         Err(error) => step_error(out, &error),
@@ -2442,191 +2483,848 @@ fn step_error(out: &mut dyn Write, e: &str) -> StepOutcome {
     StepOutcome::failed()
 }
 
-/// The binaries of slice `shard` of a step (spec/harness.md §2.1), after
-/// printing the selection's notes.
-fn slice_of(
-    specs: Vec<test_runner::BinarySpec>,
-    shard: ci_shard::Shard,
-    step_name: &str,
-    root: &Path,
-    runner: Option<&[OsString]>,
-    env: &StepEnv,
-    out: &mut dyn Write,
-) -> Result<Vec<test_runner::BinarySpec>, String> {
-    let table = ci_shard::CostTable::load(root)?;
-    let selection = ci_shard::select(specs, shard, step_name, &table, runner, &env.gate_env)?;
-    for note in &selection.notes {
-        let _ = writeln!(out, "{note}");
-    }
-    Ok(selection.specs)
+static NONCE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Generates a 16-hex-digit per-step nonce for Cargo's sentinel `cfg` runner
+/// key (`docs/design/notes/258r-test-step-from-cargo.md` §4).
+pub fn generate_step_nonce() -> String {
+    let seq = NONCE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let n = RandomState::new().hash_one(seq);
+    format!("{n:016x}")
 }
 
-/// Runs the step's (or slice's) binaries and checks the results against the
-/// expected set: the summary and whether the check passed. An empty slice
-/// runs nothing and passes; a whole step never is empty (the cross-check
-/// refuses 0 binaries).
-fn run_and_count(
-    specs: Vec<test_runner::BinarySpec>,
-    sliced: bool,
-    step_name: &str,
-    (pool, run_opts): (&jobserver::Pool, &test_runner::RunOptions<'_>),
-    expected: &BTreeSet<test_runner::TargetKey>,
-    out: &mut dyn Write,
-) -> (test_runner::RunSummary, bool) {
-    if sliced && specs.is_empty() {
-        let _ = writeln!(out, "{step_name}: note: this slice holds no binary");
-        let summary = test_runner::RunSummary {
-            ok: true,
-            binaries_run: 0,
-            longest: None,
-            results: Vec::new(),
-            failures: Vec::new(),
-            skips: Vec::new(),
-        };
-        return (summary, true);
+/// Formats Cargo's `--config` override installing `wrapper_path` (`ci-run-test`)
+/// under a per-step `cfg(not(slip_ci_<nonce>))` key.
+pub fn sentinel_cfg_override(wrapper_path: &str, nonce: &str) -> String {
+    format!("target.'cfg(not(slip_ci_{nonce}))'.runner=['{wrapper_path}','{CI_RUN_TEST}']")
+}
+
+type EnvPairs = Vec<(OsString, OsString)>;
+
+/// `OVERRIDE_ENV` and the restore list (note §4.1): every non-empty
+/// `CARGO_TARGET_*_RUNNER` gets `<wrapper> ci-run-test ` in front, and
+/// `SLIP_CI_TEST_PLAN` holds `<socket path>:<token>`.
+fn build_override_env(
+    step_env: &[(OsString, OsString)],
+    wrapper_path: &str,
+    plan_value: &OsStr,
+) -> (EnvPairs, EnvPairs) {
+    let mut override_env = Vec::with_capacity(step_env.len() + 1);
+    let mut restore = Vec::new();
+    let plan_key = OsStr::new(CI_TEST_PLAN_ENV);
+    for (k, v) in step_env {
+        if k.as_os_str() == plan_key {
+            continue;
+        }
+        if let Some(ks) = k.to_str()
+            && ks.starts_with("CARGO_TARGET_")
+            && ks.ends_with("_RUNNER")
+            && let Some(vs) = v.to_str()
+            && !vs.is_empty()
+        {
+            restore.push((k.clone(), v.clone()));
+            override_env
+                .push((k.clone(), OsString::from(format!("{wrapper_path} {CI_RUN_TEST} {vs}"))));
+        } else {
+            override_env.push((k.clone(), v.clone()));
+        }
     }
-    let summary = test_runner::run_binaries_with_options(specs, pool, run_opts, out);
-    match test_runner::verify_results_match_expected(&summary, expected) {
-        Ok(()) => (summary, true),
-        Err(e) => {
-            let _ = writeln!(out, "error: {e}");
-            let _ = out.flush();
-            (summary, false)
+    override_env.push((OsString::from(CI_TEST_PLAN_ENV), plan_value.to_os_string()));
+    (override_env, restore)
+}
+
+fn drain_skip_lines(
+    step_name: &str,
+    buf: &mut Vec<u8>,
+    flush_tail: bool,
+    skips: &mut Vec<test_runner::SkipEvent>,
+) {
+    while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+        let line_bytes: Vec<u8> = buf.drain(..=pos).collect();
+        let text = String::from_utf8_lossy(&line_bytes);
+        let line = text.trim_end_matches(['\r', '\n']);
+        if let Some(reason) = test_runner::parse_skip_reason(line) {
+            skips.push(test_runner::SkipEvent {
+                binary: step_name.to_owned(),
+                line: line.trim().to_owned(),
+                reason,
+            });
+        }
+    }
+    if flush_tail && !buf.is_empty() {
+        let line_bytes = std::mem::take(buf);
+        let text = String::from_utf8_lossy(&line_bytes);
+        let line = text.trim_end_matches(['\r', '\n']);
+        if let Some(reason) = test_runner::parse_skip_reason(line) {
+            skips.push(test_runner::SkipEvent {
+                binary: step_name.to_owned(),
+                line: line.trim().to_owned(),
+                reason,
+            });
         }
     }
 }
 
-/// Builds the test binaries with `cargo test --no-run --message-format=json-render-diagnostics`,
-/// verifies them against `cargo metadata`, runs the collected executables
-/// concurrently, writes `<target>/slip-ci-times.json`, and runs doc tests via
-/// `cargo test --doc`.
+fn pump_pipe_chunks<R: Read>(
+    pipe: Option<R>,
+    is_stderr: bool,
+    tx: &mpsc::Sender<(bool, Result<Vec<u8>, std::io::Error>)>,
+) {
+    let Some(mut r) = pipe else {
+        return;
+    };
+    let mut chunk = [0u8; 8192];
+    loop {
+        match r.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                if tx.send((is_stderr, Ok(chunk[..n].to_vec()))).is_err() {
+                    break;
+                }
+            }
+            Err(e) => {
+                let _ = tx.send((is_stderr, Err(e)));
+                break;
+            }
+        }
+    }
+}
+
+fn run_cargo_test_b(
+    step_name: &str,
+    cargo: &OsStr,
+    root: &Path,
+    args: &[&str],
+    env_vars: &[(OsString, OsString)],
+    out: &mut dyn Write,
+) -> (bool, Vec<test_runner::SkipEvent>) {
+    let _ = out.flush();
+    let mut cmd = test_runner::command_with_env(cargo, env_vars);
+    gate_cargo_args(&mut cmd, args);
+    cmd.current_dir(root);
+    // Note §7: every process of the test step reads `/dev/null`.
+    let io = Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::piped() };
+    let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
+        Ok(c) => c,
+        Err(e) => {
+            let _ =
+                writeln!(out, "cannot run `{} {}`: {e}", cargo.to_string_lossy(), args.join(" "));
+            return (false, Vec::new());
+        }
+    };
+
+    let out_pipe = child.take_stdout();
+    let err_pipe = child.take_stderr();
+    let mut skips = Vec::new();
+    let mut read_err = false;
+
+    std::thread::scope(|s| {
+        let (tx, rx) = mpsc::channel::<(bool, Result<Vec<u8>, std::io::Error>)>();
+        let tx_out = tx.clone();
+        s.spawn(move || pump_pipe_chunks(out_pipe, false, &tx_out));
+        let tx_err = tx.clone();
+        s.spawn(move || pump_pipe_chunks(err_pipe, true, &tx_err));
+        drop(tx);
+
+        let mut out_line_buf = Vec::new();
+        let mut err_line_buf = Vec::new();
+        for (is_stderr, res) in rx {
+            match res {
+                Ok(bytes) => {
+                    let _ = out.write_all(&bytes);
+                    let _ = out.flush();
+                    let buf = if is_stderr { &mut err_line_buf } else { &mut out_line_buf };
+                    buf.extend_from_slice(&bytes);
+                    drain_skip_lines(step_name, buf, false, &mut skips);
+                }
+                Err(e) => {
+                    read_err = true;
+                    let _ = writeln!(
+                        out,
+                        "error reading output from `{} {}`: {e}",
+                        cargo.to_string_lossy(),
+                        args.join(" ")
+                    );
+                }
+            }
+        }
+        drain_skip_lines(step_name, &mut out_line_buf, true, &mut skips);
+        drain_skip_lines(step_name, &mut err_line_buf, true, &mut skips);
+    });
+
+    if read_err {
+        child.kill(Killed::Signal);
+        let _ = child.wait();
+        return (false, skips);
+    }
+    let ok = match child.wait() {
+        Ok(status) => status.success(),
+        Err(e) => {
+            let _ = writeln!(
+                out,
+                "cannot wait for `{} {}`: {e}",
+                cargo.to_string_lossy(),
+                args.join(" ")
+            );
+            false
+        }
+    };
+    (ok, skips)
+}
+
+/// The `test` and `kiln` steps' environment: the gate's, with
+/// `SLIP_REQUIRE_ALL=1`.
+fn test_step_env(env: &StepEnv) -> Vec<(OsString, OsString)> {
+    let mut step_env: Vec<(OsString, OsString)> = env
+        .gate_env
+        .iter()
+        .filter(|(k, _)| k.as_os_str() != OsStr::new(REQUIRE_ALL))
+        .cloned()
+        .collect();
+    step_env.push((OsString::from(REQUIRE_ALL), OsString::from("1")));
+    step_env
+}
+
+/// What follows B (`docs/design/notes/258r2-test-step-accounting.md` §4.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AfterB {
+    /// The step fails with `error: <line>`; nothing runs again.
+    Fail(String),
+    /// The attempt is void for this reason: nothing of B is used and the
+    /// step runs plain.
+    Void(String),
+    /// `R = E` and no violation: the gate replays the records.
+    Replay,
+}
+
+/// What a void reason says of the members of `E` the gate holds no record
+/// of: the two causes it cannot tell apart.
+pub const NO_RECORD_CAUSES: &str =
+    ": cargo ran them itself or their wrapper did not reach the gate";
+
+/// The table of note §4.1, first matching row wins:
+/// - a violation: [`AfterB::Fail`] (`test accounting: <first violation>`);
+/// - the attempt is void, or the keys of the records (`record_keys`, the
+///   members of `E` by index) are not exactly `0..e_len`: under
+///   `--shard K/N` with `N > 1` [`AfterB::Fail`] (`cannot slice: <reason>`),
+///   otherwise [`AfterB::Void`]; the reason is the void one, or `no record
+///   of <n − r> of <n> test binaries: cargo ran them itself or their
+///   wrapper did not reach the gate` (the gate cannot tell which: a
+///   wrapper that cannot connect leaves no trace in the session, re-check
+///   e N1);
+/// - otherwise [`AfterB::Replay`].
+pub fn next_after_b(
+    violations: &[String],
+    void: Option<&str>,
+    record_keys: &[usize],
+    e_len: usize,
+    shard: Option<ci_shard::Shard>,
+) -> AfterB {
+    if let Some(first) = violations.first() {
+        return AfterB::Fail(format!("test accounting: {first}"));
+    }
+    let complete = record_keys.iter().copied().eq(0..e_len);
+    let reason = match void {
+        Some(v) => v.to_owned(),
+        None if !complete => {
+            let r = record_keys.iter().filter(|&&k| k < e_len).count();
+            format!(
+                "no record of {} of {e_len} test binaries{NO_RECORD_CAUSES}",
+                e_len.saturating_sub(r)
+            )
+        }
+        None => return AfterB::Replay,
+    };
+    without_attempt(reason, shard)
+}
+
+/// A reason the step cannot replay: under `--shard K/N` with `N > 1` the
+/// step fails (a slice cannot run a share of a plain `cargo test`),
+/// otherwise it runs plain.
+fn without_attempt(reason: String, shard: Option<ci_shard::Shard>) -> AfterB {
+    if shard.is_some_and(|s| s.n > 1) {
+        AfterB::Fail(format!("cannot slice: {reason}"))
+    } else {
+        AfterB::Void(reason)
+    }
+}
+
+/// A cargo run's verdict and the skip lines it printed.
+type CargoRun = (bool, Vec<test_runner::SkipEvent>);
+
+/// The step's outcome from [`AfterB`]: a failure, the plain run's status
+/// and skip lines alone (nothing of B: not `B_ok`, not a record, not a
+/// skip line), or the replay of B's records.
+fn outcome_after_b(
+    step_name: &str,
+    after: AfterB,
+    b: CargoRun,
+    plain: impl FnOnce(&mut dyn Write) -> CargoRun,
+    replay: impl FnOnce(CargoRun, &mut dyn Write) -> StepOutcome,
+    out: &mut dyn Write,
+) -> StepOutcome {
+    match after {
+        AfterB::Fail(line) => {
+            drop(b);
+            step_error(out, &line)
+        }
+        AfterB::Void(reason) => {
+            drop(b);
+            let _ = writeln!(out, "{step_name}: note: running through cargo, serially ({reason})");
+            let _ = out.flush();
+            let (ok, skips) = plain(out);
+            StepOutcome { ok, test_stats: Some(TestStepStats::PlainCargoTest), skips }
+        }
+        AfterB::Replay => replay(b, out),
+    }
+}
+
+/// What the replay does with one member of `E` (note §4.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Selected {
+    /// This slice runs it (whole, or the part of a split binary).
+    Run,
+    /// Dropped by name ([`NOT_IN_GATE`]).
+    NotInGate,
+    /// Under `--shard`: slice `k` runs it.
+    OtherSlice(usize),
+}
+
+/// One member of `E` in the ledger.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// Selected, ran, and its exit status was success.
+    Passed,
+    /// Selected, and it failed or could not be started (the reason).
+    Failed(String),
+    /// Dropped by name, printed.
+    NotInGate,
+    /// Under `--shard`: slice `k` runs it.
+    OtherSlice(usize),
+}
+
+/// The ledger (note §4.1): one [`Outcome`] for each member of `E` (`e`,
+/// the members' timing keys, in `E`'s order), from the records' keys, the
+/// selection (one entry per member) and the results of the replay, matched
+/// by the member's index, never by a name. An error, and the step fails,
+/// if the selection is not one entry per member, a member has no record,
+/// a selected member has no result or two, a result names a member that
+/// is not selected or not in `E`, or (`shard` 1/1 or none) a member is
+/// in another slice.
+pub fn ledger(
+    e: &[String],
+    records: &[usize],
+    selection: &[Selected],
+    results: &[test_runner::BinaryResult],
+    shard: Option<ci_shard::Shard>,
+) -> Result<Vec<Outcome>, String> {
+    if selection.len() != e.len() {
+        return Err(format!(
+            "the selection holds {} entries for {} test binaries",
+            selection.len(),
+            e.len()
+        ));
+    }
+    if !records.iter().copied().eq(0..e.len()) {
+        return Err("a test binary has no record".to_owned());
+    }
+    let mut by_member: Vec<Vec<&test_runner::BinaryResult>> = vec![Vec::new(); e.len()];
+    for r in results {
+        let Some(slot) = by_member.get_mut(r.member) else {
+            return Err(format!("a result for `{}` names no test binary of the step", r.name));
+        };
+        slot.push(r);
+    }
+    let sliced = shard.filter(|s| s.n > 1);
+    let mut outcomes = Vec::with_capacity(e.len());
+    for ((key, sel), got) in e.iter().zip(selection).zip(&by_member) {
+        outcomes.push(match (sel, got.as_slice()) {
+            (Selected::Run, [r]) if r.passed() => Outcome::Passed,
+            (Selected::Run, [r]) => Outcome::Failed(
+                r.failure().map_or_else(|| "failed".to_owned(), |reason| reason.to_string()),
+            ),
+            (Selected::Run, []) => return Err(format!("`{key}` was selected and has no result")),
+            (Selected::Run, _) => return Err(format!("`{key}` has {} results", got.len())),
+            (_, [_, ..]) => return Err(format!("`{key}` was not selected and has a result")),
+            (Selected::NotInGate, []) => Outcome::NotInGate,
+            (&Selected::OtherSlice(k), []) => match sliced {
+                Some(s) if k != s.k && (1..=s.n).contains(&k) => Outcome::OtherSlice(k),
+                _ => return Err(format!("`{key}` is in slice {k}, which is not another slice")),
+            },
+        });
+    }
+    Ok(outcomes)
+}
+
+/// The accounting file of one slice of a step (note §6), written with
+/// `--accounting <dir>` as `<dir>/<step>.<K>-of-<N>.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Accounting {
+    pub step: String,
+    /// `(K, N)`; an unsharded run is `(1, 1)`.
+    pub shard: (usize, usize),
+    /// `deferred` or `plain`.
+    pub mode: &'static str,
+    pub b_ok: bool,
+    pub ok: bool,
+    /// The step's complete sorted item list, a split binary's tests as
+    /// `<key>::<test>`; empty in plain mode.
+    pub items: Vec<String>,
+    /// This slice's items and whether each passed.
+    pub ran: Vec<(String, bool)>,
+    pub not_in_gate: Vec<String>,
+    /// Work outside the test binaries run once per step (`clippy`).
+    pub once: Vec<String>,
+}
+
+impl Accounting {
+    /// The file's JSON.
+    pub fn to_json(&self) -> Result<String, String> {
+        use slip_model::json::Value;
+        let strs = |v: &[String]| Value::Array(v.iter().cloned().map(Value::Str).collect());
+        let int = |n: usize| Value::Int(i128::try_from(n).unwrap_or(i128::MAX));
+        let value = Value::Object(vec![
+            ("schema".into(), Value::Int(1)),
+            ("step".into(), Value::Str(self.step.clone())),
+            (
+                "shard".into(),
+                Value::Object(vec![
+                    ("k".into(), int(self.shard.0)),
+                    ("n".into(), int(self.shard.1)),
+                ]),
+            ),
+            ("mode".into(), Value::Str(self.mode.to_owned())),
+            ("b_ok".into(), Value::Bool(self.b_ok)),
+            ("ok".into(), Value::Bool(self.ok)),
+            ("items".into(), strs(&self.items)),
+            (
+                "ran".into(),
+                Value::Array(
+                    self.ran
+                        .iter()
+                        .map(|(item, ok)| {
+                            Value::Object(vec![
+                                ("item".into(), Value::Str(item.clone())),
+                                ("ok".into(), Value::Bool(*ok)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+            ("not_in_gate".into(), strs(&self.not_in_gate)),
+            ("once".into(), strs(&self.once)),
+        ]);
+        slip_model::json::write_pretty(&value).map_err(|e| format!("{e:?}"))
+    }
+
+    /// Writes `<dir>/<step>.<K>-of-<N>.json`.
+    pub fn write(&self, dir: &Path) -> Result<PathBuf, String> {
+        let path = dir.join(format!("{}.{}-of-{}.json", self.step, self.shard.0, self.shard.1));
+        let text = self.to_json()?;
+        std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&path, text))
+            .map_err(|e| format!("cannot write the accounting file {}: {e}", path.display()))?;
+        Ok(path)
+    }
+}
+
+/// The inputs of one run of the `test` or `kiln` step.
+struct TestStep<'a> {
+    name: &'a str,
+    shard: Option<ci_shard::Shard>,
+    root: &'a Path,
+    cargo: &'a OsStr,
+    env: &'a StepEnv,
+    step_env: Vec<(OsString, OsString)>,
+    pkg_args: Vec<&'a str>,
+    /// `--accounting <dir>`.
+    accounting: Option<&'a Path>,
+    /// Names for the accounting file's `once` (the `kiln` step's clippy
+    /// in its first slice).
+    once: &'a [&'a str],
+}
+
+impl TestStep<'_> {
+    fn shard_pair(&self) -> (usize, usize) {
+        self.shard.map_or((1, 1), |s| (s.k, s.n))
+    }
+
+    /// Writes the accounting file when `--accounting` is given; a failure
+    /// to write it fails the step.
+    fn account(&self, acc: &Accounting, out: &mut dyn Write) -> bool {
+        let Some(dir) = self.accounting else { return true };
+        match acc.write(dir) {
+            Ok(_) => true,
+            Err(e) => {
+                let _ = writeln!(out, "error: {e}");
+                false
+            }
+        }
+    }
+
+    /// The plain run: `cargo test --no-fail-fast SEL -- --show-output` in
+    /// the step's environment, stdin `/dev/null`.
+    fn run_plain(&self, out: &mut dyn Write) -> CargoRun {
+        let args =
+            [&["test", "--no-fail-fast"][..], &self.pkg_args, &["--", "--show-output"]].concat();
+        let (ok, skips) =
+            run_cargo_test_b(self.name, self.cargo, self.root, &args, &self.step_env, out);
+        let acc = Accounting {
+            step: self.name.to_owned(),
+            shard: self.shard_pair(),
+            mode: "plain",
+            b_ok: ok,
+            ok,
+            once: self.once.iter().map(|s| (*s).to_owned()).collect(),
+            ..Accounting::default()
+        };
+        (self.account(&acc, out) && ok, skips)
+    }
+}
+
+/// A0's metadata and the timing key of each member of `E`, in `E`'s order.
+/// Fails when an artifact lacks the gate's profile (spec/harness.md §2
+/// "Build settings") or two members have one key.
+fn a0_meta_and_keys(
+    cargo: &OsStr,
+    root: &Path,
+    step_env: &[(OsString, OsString)],
+    parsed: &test_runner::ParsedBuild,
+) -> Result<(WorkspaceMeta, Vec<String>), String> {
+    let meta = query_metadata(cargo, root, step_env)?;
+    parsed.verify_gate_profiles(&meta)?;
+    let keys: Vec<String> =
+        parsed.tests.iter().map(|t| test_runner::timing_key(t, &meta)).collect();
+    let mut seen = BTreeSet::new();
+    if let Some(dup) = keys.iter().find(|k| !seen.insert(k.as_str())) {
+        return Err(format!("two test executables have the key `{dup}`"));
+    }
+    Ok((meta, keys))
+}
+
+/// Runs the `test` or `kiln` step
+/// (`docs/design/notes/258r2-test-step-accounting.md` §4): A0
+/// (`cargo test --no-run --message-format=json-render-diagnostics`, whose
+/// test executables are `E`; [`a0_meta_and_keys`]), the session, B (`cargo test --no-fail-fast …
+/// -- --show-output` with every test binary handed to `xtask ci-run-test`),
+/// then [`next_after_b`]: a failure, the plain run, or the replay of the
+/// records the gate holds, accounted for by [`ledger`].
+#[allow(clippy::too_many_arguments, reason = "the step's inputs")]
 fn run_test_step(
     step_name: &str,
     shard: Option<ci_shard::Shard>,
     root: &Path,
     cargo: &OsStr,
+    xtask: &Path,
     selected_packages: &[&str],
     env: &StepEnv,
+    accounting: Option<&Path>,
+    once: &[&str],
     out: &mut dyn Write,
 ) -> StepOutcome {
-    let pkg_args: Vec<&str> = selected_packages.iter().flat_map(|c| ["-p", c]).collect();
-    let build_args =
-        [&["test", "--no-run", "--message-format=json-render-diagnostics"][..], &pkg_args].concat();
-    let Some(json_stdout) = cargo_stdout(cargo, root, &build_args, env, out) else {
-        return StepOutcome::failed();
+    let step = TestStep {
+        name: step_name,
+        shard,
+        root,
+        cargo,
+        env,
+        step_env: test_step_env(env),
+        pkg_args: selected_packages.iter().flat_map(|c| ["-p", c]).collect(),
+        accounting,
+        once,
     };
 
+    // A0, build and list: `E`.
+    let a0_args =
+        [&["test", "--no-run", "--message-format=json-render-diagnostics"][..], &step.pkg_args]
+            .concat();
+    let Some(json_stdout) = cargo_stdout_with_env(cargo, root, &a0_args, &step.step_env, out)
+    else {
+        return StepOutcome::failed();
+    };
     let parsed = match test_runner::parse_cargo_messages(&json_stdout) {
         Ok(p) => p,
         Err(e) => return step_error(out, &e),
     };
-
-    let meta = match query_metadata(cargo, root, env) {
-        Ok(m) => m,
+    if parsed.tests.is_empty() {
+        return step_error(out, "cargo test --no-run reported 0 test executables");
+    }
+    let (meta, keys) = match a0_meta_and_keys(cargo, root, &step.step_env, &parsed) {
+        Ok(v) => v,
         Err(e) => return step_error(out, &e),
     };
-
-    if let Err(error) = parsed.verify_gate_profiles(&meta) {
-        return step_error(out, &error);
-    }
-
     let target_dir = meta
         .target_directory
         .clone()
         .or_else(|| env.cargo_target_dir.clone())
         .unwrap_or_else(|| root.join("target"));
-    let times_path = target_dir.join(test_runner::TIMES_FILE);
-
-    let mut specs = match test_runner::build_specs(&parsed, &meta, cargo, root) {
-        Ok(s) => s,
-        Err(e) => return step_error(out, &e),
-    };
-    for spec in &mut specs {
-        spec.args.push(OsString::from("--show-output"));
-        spec.env.push((OsString::from(REQUIRE_ALL), OsString::from("1")));
-    }
-    let prev_times = test_runner::load_times(&times_path);
-    test_runner::order_longest_first(&mut specs, &prev_times);
-
-    let mut expected_targets =
-        match test_runner::verify_specs_match_metadata(&specs, &meta, selected_packages) {
-            Ok(exp) => exp,
-            Err(e) => {
-                let _ = writeln!(out, "error: {e}");
-                let _ = out.flush();
-                return StepOutcome::failed();
-            }
-        };
-
-    let dropped = drop_not_in_gate(&mut specs, &mut expected_targets.expected, &meta);
-    if !dropped.is_empty() {
-        let _ = writeln!(
-            out,
-            "{step_name}: note: not run in the gate (NOT_IN_GATE): {}",
-            dropped.join(", ")
-        );
-        let _ = out.flush();
-    }
-
-    if let Some(note) =
-        test_runner::format_skipped_features_note(step_name, &expected_targets.skipped_by_features)
-    {
-        let _ = writeln!(out, "{note}");
-        let _ = out.flush();
-    }
-
-    let (pool, max_parallel, limit, runner) = match resolve_step_runtime(root, env) {
+    let runtime = match resolve_step_runtime(env) {
         Ok(rt) => rt,
         Err(e) => return step_error(out, &e),
     };
 
-    // A slice runs its binaries (spec/harness.md §2.1): the cross-check
-    // above covered the whole step; the expected set becomes the slice's.
-    if let Some(shard) = shard {
-        specs = match slice_of(specs, shard, step_name, root, runner.as_deref(), env, out) {
-            Ok(s) => s,
+    // The session: a safe `P`, a listening socket, a token.
+    let opened = wrapper_path(xtask, env).and_then(|w| Ok((w, ci_session::open()?)));
+    let (wrapper, listening) = match opened {
+        Ok(v) => v,
+        Err(reason) => {
+            return outcome_after_b(
+                step_name,
+                without_attempt(reason, shard),
+                (false, Vec::new()),
+                |out| step.run_plain(out),
+                |_, _| unreachable!("no attempt has no replay"),
+                out,
+            );
+        }
+    };
+    let (override_env, restore) =
+        build_override_env(&step.step_env, wrapper, &listening.plan_value());
+    let cfg_override = sentinel_cfg_override(wrapper, &generate_step_nonce());
+    let session = listening.start(ci_session::executables_as_bytes(&parsed.tests), restore);
+
+    // B, run.
+    let b_args = [
+        &["test", "--no-fail-fast"][..],
+        &step.pkg_args,
+        &["--config", cfg_override.as_str(), "--", "--show-output"],
+    ]
+    .concat();
+    let b = run_cargo_test_b(step_name, cargo, root, &b_args, &override_env, out);
+    let state = session.finish();
+
+    let record_keys: Vec<usize> = state.records.keys().copied().collect();
+    let after = next_after_b(
+        &state.violations,
+        state.void.as_deref(),
+        &record_keys,
+        parsed.tests.len(),
+        shard,
+    );
+    let replay = Replay {
+        step: &step,
+        parsed: &parsed,
+        meta: &meta,
+        keys: &keys,
+        target_dir: &target_dir,
+        runtime,
+    };
+    outcome_after_b(
+        step_name,
+        after,
+        b,
+        |out| step.run_plain(out),
+        |b, out| replay.run(&state.records, b, out),
+        out,
+    )
+}
+
+/// `P`, the wrapper: `ci`'s own executable, in the safe byte set (258r
+/// §4), or the reason the step runs plain.
+fn wrapper_path<'a>(xtask: &'a Path, env: &'a StepEnv) -> Result<&'a str, String> {
+    let wrapper_bin = env
+        .probe_runner
+        .as_deref()
+        .or_else(|| (!xtask.as_os_str().is_empty()).then_some(xtask))
+        .ok_or_else(|| "xtask executable path unavailable".to_owned())?;
+    if !test_runner::is_safe_runner_path(wrapper_bin) {
+        return Err(format!(
+            "xtask path `{}` is outside the safe runner byte set",
+            wrapper_bin.display()
+        ));
+    }
+    Ok(wrapper_bin.to_str().expect("is_safe_runner_path requires UTF-8"))
+}
+
+/// The replay's inputs (note §4.1).
+struct Replay<'a> {
+    step: &'a TestStep<'a>,
+    parsed: &'a test_runner::ParsedBuild,
+    meta: &'a WorkspaceMeta,
+    /// The members' timing keys, in `E`'s order.
+    keys: &'a [String],
+    target_dir: &'a Path,
+    runtime: StepRuntime,
+}
+
+impl Replay<'_> {
+    /// For each member of `E` the gate holds one record. Drops the
+    /// `NOT_IN_GATE` ones, selects this slice's items under `--shard`,
+    /// runs them longest first, and computes the verdict from the
+    /// [`ledger`]: `B_ok` and every outcome `Passed`, `NotInGate` or
+    /// `OtherSlice`.
+    fn run(
+        &self,
+        records: &BTreeMap<usize, test_runner::CapturedInvocation>,
+        (b_ok, mut b_skips): CargoRun,
+        out: &mut dyn Write,
+    ) -> StepOutcome {
+        let step = self.step;
+        let step_name = step.name;
+        let record_keys: Vec<usize> = records.keys().copied().collect();
+        let batch =
+            match test_runner::build_deferred_specs(self.parsed, records, self.meta, step.root) {
+                Ok(b) => b,
+                Err(e) => return step_error(out, &e),
+            };
+        let mut specs = batch.specs;
+
+        let dropped = drop_not_in_gate(&mut specs, self.meta);
+        if !dropped.is_empty() {
+            let _ = writeln!(
+                out,
+                "{step_name}: note: not run in the gate (NOT_IN_GATE): {}",
+                dropped.join(", ")
+            );
+            let _ = out.flush();
+        }
+        let mut selection = vec![Selected::NotInGate; self.keys.len()];
+        for spec in &specs {
+            selection[spec.member] = Selected::Run;
+        }
+        let mut not_in_gate: Vec<String> = selection
+            .iter()
+            .zip(self.keys)
+            .filter(|(s, _)| **s == Selected::NotInGate)
+            .map(|(_, k)| k.clone())
+            .collect();
+        not_in_gate.sort();
+
+        let (specs, items, mine) = match self.slice(specs, &mut selection, out) {
+            Ok(v) => v,
             Err(e) => return step_error(out, &e),
         };
-        expected_targets.expected = specs.iter().filter_map(|s| s.target_key.clone()).collect();
+
+        let results = if specs.is_empty() {
+            test_runner::RunSummary::default()
+        } else {
+            self.run_specs(specs, &batch.runner_desc, out)
+        };
+        b_skips.extend(results.skips.iter().cloned());
+
+        let outcomes =
+            match ledger(self.keys, &record_keys, &selection, &results.results, step.shard) {
+                Ok(o) => o,
+                Err(e) => return step_error(out, &format!("test accounting: {e}")),
+            };
+        let count = |f: fn(&Outcome) -> bool| outcomes.iter().filter(|o| f(o)).count();
+        let run = count(|o| matches!(o, Outcome::Passed | Outcome::Failed(_)));
+        let skipped = count(|o| matches!(o, Outcome::NotInGate));
+        let elsewhere = count(|o| matches!(o, Outcome::OtherSlice(_)));
+        let n = outcomes.len();
+        let other = if step.shard.is_some() {
+            format!(", other slices {elsewhere}")
+        } else {
+            String::new()
+        };
+        let _ = writeln!(
+            out,
+            "{step_name}: accounted {n}/{n} (run {run}, not in gate {skipped}{other})"
+        );
+        let ok = b_ok && !outcomes.iter().any(|o| matches!(o, Outcome::Failed(_)));
+
+        let passed: BTreeMap<&str, bool> = self
+            .keys
+            .iter()
+            .zip(&outcomes)
+            .map(|(k, o)| (k.as_str(), *o == Outcome::Passed))
+            .collect();
+        // Note 258r2 §6: the complete item list, sorted (`ci_shard::items`
+        // puts a split binary's tests after the whole binaries).
+        let mut item_names: Vec<String> = items.iter().map(ci_shard::Item::name).collect();
+        item_names.sort();
+        let acc = Accounting {
+            step: step_name.to_owned(),
+            shard: step.shard_pair(),
+            mode: "deferred",
+            b_ok,
+            ok,
+            items: item_names,
+            ran: mine
+                .iter()
+                .map(|i| (i.name(), passed.get(i.binary()).copied().unwrap_or(false)))
+                .collect(),
+            not_in_gate,
+            once: step.once.iter().map(|s| (*s).to_owned()).collect(),
+        };
+        let written = step.account(&acc, out);
+
+        StepOutcome {
+            ok: ok && written,
+            test_stats: Some(TestStepStats::Deferred {
+                binaries_run: results.binaries_run,
+                longest: results.longest,
+            }),
+            skips: b_skips,
+        }
     }
-    let doc_tests = shard.is_none_or(|s| s.k == 1);
 
-    let header =
-        test_runner::format_step_header(step_name, specs.len(), limit, &pool, runner.as_deref());
-    let _ = writeln!(out, "{header}");
-    let _ = out.flush();
+    /// The items of the step, this slice's share of them and its specs
+    /// (spec/harness.md §2.1); marks the members other slices run.
+    /// Unsharded, every item is this run's and nothing is split.
+    #[allow(clippy::type_complexity, reason = "the three parts of a selection")]
+    fn slice(
+        &self,
+        specs: Vec<test_runner::BinarySpec>,
+        selection: &mut [Selected],
+        out: &mut dyn Write,
+    ) -> Result<(Vec<test_runner::BinarySpec>, Vec<ci_shard::Item>, Vec<ci_shard::Item>), String>
+    {
+        let step = self.step;
+        let Some(shard) = step.shard else {
+            let mut items: Vec<ci_shard::Item> =
+                specs.iter().map(|s| ci_shard::Item::Binary(s.timing_key.clone())).collect();
+            items.sort();
+            return Ok((specs, items.clone(), items));
+        };
+        let table = ci_shard::CostTable::load(step.root)?;
+        let member_of: BTreeMap<String, usize> =
+            specs.iter().map(|s| (s.timing_key.clone(), s.member)).collect();
+        let mut sel = ci_shard::select(specs, shard, step.name, &table)?;
+        for note in &sel.notes {
+            let _ = writeln!(out, "{note}");
+        }
+        for (key, &m) in &member_of {
+            let held = |slice: &[ci_shard::Item]| slice.iter().any(|i| i.binary() == key);
+            if !held(&sel.slices[shard.k - 1]) {
+                let k = sel.slices.iter().position(|s| held(s)).map_or(0, |i| i + 1);
+                selection[m] = Selected::OtherSlice(k);
+            }
+        }
+        if sel.specs.is_empty() {
+            let _ = writeln!(out, "{}: note: this slice holds no binary", step.name);
+        }
+        let mine = sel.slices.swap_remove(shard.k - 1);
+        Ok((sel.specs, sel.items, mine))
+    }
 
-    let scratch_base = env.test_root.clone().unwrap_or_else(|| target_dir.clone());
-    let mut run_opts = test_runner::RunOptions::new(max_parallel, runner.as_deref());
-    run_opts.scratch_base = Some(&scratch_base);
-    run_opts.filter_show_output = true;
-    run_opts.base_env = &env.gate_env;
-    // Validated by `resolve_concurrency` above; 0 is no cap.
-    run_opts.rss_cap_kb = env.rss_cap_kb.as_deref().and_then(|v| v.trim().parse::<u64>().ok());
-    let (summary, count_ok) = run_and_count(
-        specs,
-        shard.is_some(),
-        step_name,
-        (&pool, &run_opts),
-        &expected_targets.expected,
-        out,
-    );
-
-    save_step_times(&summary, &target_dir, &times_path);
-
-    // Sliced, the doc tests run in slice 1 only (spec/harness.md §2.1).
-    let doc_args = [&["test", "--doc"][..], &pkg_args].concat();
-    let doc_ok =
-        !doc_tests || cargo_ok_with_env(cargo, root, &doc_args, env, &[(REQUIRE_ALL, "1")], out);
-    if !doc_ok {
-        let _ = writeln!(out, "error: doc tests failed");
+    /// Runs `specs` longest first through `run_binaries_with_options`:
+    /// each record's argv, cwd and environment, stdin `/dev/null`.
+    fn run_specs(
+        &self,
+        mut specs: Vec<test_runner::BinarySpec>,
+        runner_desc: &str,
+        out: &mut dyn Write,
+    ) -> test_runner::RunSummary {
+        let env = self.step.env;
+        let times_path = self.target_dir.join(test_runner::TIMES_FILE);
+        let prev_times = test_runner::load_times(&times_path);
+        test_runner::order_longest_first(&mut specs, &prev_times);
+        let (pool, max_parallel, limit) = &self.runtime;
+        let header =
+            test_runner::format_step_header(self.step.name, specs.len(), *limit, pool, runner_desc);
+        let _ = writeln!(out, "{header}");
         let _ = out.flush();
-    }
-
-    StepOutcome {
-        ok: summary.ok && count_ok && doc_ok,
-        test_stats: Some((summary.binaries_run, summary.longest)),
-        skips: summary.skips,
+        let scratch_base = env.test_root.clone().unwrap_or_else(|| self.target_dir.to_path_buf());
+        let mut run_opts = test_runner::RunOptions::new(*max_parallel);
+        run_opts.scratch_base = Some(&scratch_base);
+        run_opts.filter_show_output = true;
+        run_opts.base_env = &env.gate_env;
+        // Validated by `resolve_concurrency`; 0 is no cap.
+        run_opts.rss_cap_kb = env.rss_cap_kb.as_deref().and_then(|v| v.trim().parse::<u64>().ok());
+        let summary = test_runner::run_binaries_with_options(specs, pool, &run_opts, out);
+        save_step_times(&summary, self.target_dir, &times_path);
+        summary
     }
 }
 
@@ -2641,9 +3339,9 @@ fn save_step_times(summary: &test_runner::RunSummary, target_dir: &Path, times_p
     }
 }
 
-type StepRuntime = (jobserver::Pool, usize, test_runner::ConcurrencyLimit, Option<Vec<OsString>>);
+type StepRuntime = (jobserver::Pool, usize, test_runner::ConcurrencyLimit);
 
-fn resolve_step_runtime(root: &Path, env: &StepEnv) -> Result<StepRuntime, String> {
+fn resolve_step_runtime(env: &StepEnv) -> Result<StepRuntime, String> {
     let limit = test_runner::resolve_concurrency(
         env.ci_jobs.as_deref(),
         env.est_rss_kb.as_deref(),
@@ -2653,13 +3351,17 @@ fn resolve_step_runtime(root: &Path, env: &StepEnv) -> Result<StepRuntime, Strin
     )?;
     let (pool, max_parallel) =
         test_runner::resolve_pool(env.makeflags.as_deref(), limit.max_parallel);
-    let runner = test_runner::resolve_runner(root, env.cargo_home.as_deref(), &env.gate_env)?;
-    Ok((pool, max_parallel, limit, runner))
+    Ok((pool, max_parallel, limit))
 }
 
-fn query_metadata(cargo: &OsStr, root: &Path, env: &StepEnv) -> Result<WorkspaceMeta, String> {
+fn query_metadata(
+    cargo: &OsStr,
+    root: &Path,
+    env_vars: &[(OsString, OsString)],
+) -> Result<WorkspaceMeta, String> {
     let args = ["metadata", "--no-deps", "--format-version", "1"];
-    let cmd = cargo_command(cargo, root, &args, env);
+    let mut cmd = test_runner::command_with_env(cargo, env_vars);
+    cmd.args(args).current_dir(root);
     let io = Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::piped() };
     let mut child = Child::spawn(&cmd, io, &Limits::default())
         .map_err(|e| format!("cannot run `{} {}`: {e}", cargo.to_string_lossy(), args.join(" ")))?;
@@ -2880,6 +3582,14 @@ pub fn find_cargo_env_injections(
 /// The hidden command that is the entry probe's target runner
 /// (`spec/harness.md` §2, WP-256 N-a).
 pub const CI_ENV_EXEC: &str = "ci-env-exec";
+
+/// The hidden command that postpones each test binary's `(argv, cwd, restored env)`
+/// directly from Cargo (`docs/design/notes/258r-test-step-from-cargo.md` §4).
+pub const CI_RUN_TEST: &str = "ci-run-test";
+
+/// Private environment variable carrying the deferred test plan directory to
+/// `xtask ci-run-test`; removed by the wrapper before recording or exec'ing.
+pub const CI_TEST_PLAN_ENV: &str = "SLIP_CI_TEST_PLAN";
 
 /// The target runner of the `ci-env` entry probe, as the value of
 /// `CARGO_TARGET_<TRIPLE>_RUNNER` (cargo splits it at whitespace): a
@@ -3319,20 +4029,22 @@ fn xtask_ok_collect_skips(
     (ok, skips)
 }
 
-/// Runs `cargo` through [`slip_exec::process::Child`] with inherited stderr
-/// (so compiler progress and rendered diagnostics stream normally) and
-/// captures stdout, returning `Some(stdout)` only on exit status 0 with valid
-/// UTF-8 and no pipe-read error.
-fn cargo_stdout(
+/// Runs `cargo` through [`slip_exec::process::Child`] with explicit `env_vars`,
+/// stdin `/dev/null`, inherited stderr (so compiler progress and rendered diagnostics stream
+/// normally), and captured stdout, returning `Some(stdout)` only on exit status
+/// 0 with valid UTF-8 and no pipe-read error.
+fn cargo_stdout_with_env(
     cargo: &OsStr,
     root: &Path,
     args: &[&str],
-    env: &StepEnv,
+    env_vars: &[(OsString, OsString)],
     out: &mut dyn Write,
 ) -> Option<String> {
     let _ = out.flush();
-    let cmd = cargo_command(cargo, root, args, env);
-    let io = Io { stdin: Stdio::inherit(), stdout: Stdio::piped(), stderr: Stdio::inherit() };
+    let mut cmd = test_runner::command_with_env(cargo, env_vars);
+    gate_cargo_args(&mut cmd, args);
+    cmd.current_dir(root);
+    let io = Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::inherit() };
     let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
         Ok(c) => c,
         Err(e) => {
@@ -3383,10 +4095,10 @@ fn cargo_stdout(
     }
 }
 
-/// `cargo xtask ci …`.
 /// `ci --list-binaries <step>`: the keys (`<package>::<kind>::<target>`)
-/// of the binaries the `test` or `kiln` step runs, sorted, from `cargo
-/// metadata` (without [`NOT_IN_GATE`]): what `--shard` partitions.
+/// of the test binaries cargo builds for the `test` or `kiln` step (A0's
+/// `E`, `cargo test --no-run`), sorted, without [`NOT_IN_GATE`]: what
+/// `--shard` partitions.
 pub fn list_binaries(
     step: &str,
     root: &Path,
@@ -3398,18 +4110,26 @@ pub fn list_binaries(
         "kiln" => KILN_CRATES,
         _ => return Err(format!("`--list-binaries` takes `test` or `kiln`, not `{step}`")),
     };
-    let meta = query_metadata(cargo, root, env)?;
-    let expected = test_runner::expected_test_targets(&meta, selected)?.expected;
-    let mut keys: Vec<String> = expected
+    let pkg_args: Vec<&str> = selected.iter().flat_map(|c| ["-p", c]).collect();
+    let step_env = test_step_env(env);
+    let a0_args =
+        [&["test", "--no-run", "--message-format=json-render-diagnostics"][..], &pkg_args].concat();
+    let mut log = Vec::new();
+    let json = cargo_stdout_with_env(cargo, root, &a0_args, &step_env, &mut log)
+        .ok_or_else(|| String::from_utf8_lossy(&log).trim().to_owned())?;
+    let parsed = test_runner::parse_cargo_messages(&json)?;
+    let meta = query_metadata(cargo, root, &step_env)?;
+    let mut keys: Vec<String> = parsed
+        .tests
         .iter()
-        .filter_map(|k| {
-            let pkg = meta.packages.get(&k.package_id)?.name.as_str();
-            let skipped = NOT_IN_GATE.iter().any(|(p, t)| *p == pkg && *t == k.name);
-            let kind = k.kind.first().map_or("test", String::as_str);
-            (!skipped).then(|| format!("{pkg}::{kind}::{}", k.name))
+        .filter(|art| {
+            let pkg = meta.packages.get(&art.package_id).map_or("", |p| p.name.as_str());
+            !NOT_IN_GATE.iter().any(|(p, t)| *p == pkg && *t == art.target_name)
         })
+        .map(|art| test_runner::timing_key(art, &meta))
         .collect();
     keys.sort();
+    keys.dedup();
     Ok(keys)
 }
 
@@ -3452,4 +4172,282 @@ pub fn main(root: &Path, args: &[String]) -> ExitCode {
         ExitCode::from(1)
     };
     signals::finish(code)
+}
+
+#[cfg(test)]
+mod wp258_tests {
+    //! The test step's accounting rules without cargo
+    //! (`docs/design/notes/258r2-test-step-accounting.md`, "Tests").
+
+    use super::*;
+    use std::os::unix::process::ExitStatusExt as _;
+    use std::process::ExitStatus;
+
+    const S12: Option<ci_shard::Shard> = Some(ci_shard::Shard { k: 1, n: 2 });
+    const S11: Option<ci_shard::Shard> = Some(ci_shard::Shard { k: 1, n: 1 });
+
+    fn exited(code: i32) -> ExitStatus {
+        ExitStatus::from_raw(code << 8)
+    }
+
+    fn killed(signal: i32) -> ExitStatus {
+        ExitStatus::from_raw(signal)
+    }
+
+    fn result(
+        name: &str,
+        member: usize,
+        status: Result<ExitStatus, String>,
+    ) -> test_runner::BinaryResult {
+        test_runner::BinaryResult {
+            name: name.to_owned(),
+            timing_key: format!("p::test::{name}"),
+            display_path: name.to_owned(),
+            target_key: None,
+            duration: Duration::ZERO,
+            member,
+            status,
+            refused: None,
+            has_runner: false,
+        }
+    }
+
+    fn skip(line: &str) -> test_runner::SkipEvent {
+        test_runner::SkipEvent {
+            binary: "b".to_owned(),
+            line: line.to_owned(),
+            reason: line.to_owned(),
+        }
+    }
+
+    /// Runs [`outcome_after_b`] with a plain run that answers `plain` and
+    /// a replay that answers `B_ok`: (outcome, plain ran, replay ran, text).
+    fn after(a: AfterB, b: CargoRun, plain: CargoRun) -> (StepOutcome, bool, bool, String) {
+        let mut out = Vec::new();
+        let mut plain_ran = false;
+        let mut replay_ran = false;
+        let o = outcome_after_b(
+            "test",
+            a,
+            b,
+            |_| {
+                plain_ran = true;
+                plain
+            },
+            |(b_ok, skips), _| {
+                replay_ran = true;
+                StepOutcome { ok: b_ok, test_stats: None, skips }
+            },
+            &mut out,
+        );
+        (o, plain_ran, replay_ran, String::from_utf8(out).unwrap())
+    }
+
+    /// `next_after_b` (note §4.1): violations fail; a void attempt or
+    /// `R ≠ E` runs plain, or under `--shard 1/2` fails; only `R = E` with
+    /// no violation reaches the replay, whatever `B_ok` is.
+    #[test]
+    fn wp258_after_b_table() {
+        // (violations, void, R, |E|) and the expected AfterB per shard.
+        type Row<'a> = (&'a [String], Option<&'a str>, &'a [usize], usize, &'a str);
+        let v = vec!["bad token".to_owned()];
+        let none: Vec<String> = Vec::new();
+        let rows: &[Row<'_>] = &[
+            (&v, None, &[0, 1, 2], 3, "violation"),
+            (&v, Some("relative runner path"), &[], 3, "violation"),
+            (&v, None, &[], 3, "violation"),
+            (&none, Some("relative runner path"), &[0, 1, 2], 3, "void"),
+            (&none, None, &[], 3, "short"),
+            (&none, None, &[0, 1], 3, "short"),
+            (&none, None, &[0, 2], 3, "short"),
+            (&none, None, &[1, 2, 3], 3, "short"),
+            (&none, None, &[0, 1, 2], 3, "replay"),
+        ];
+        for &(viol, void, r, e, kind) in rows {
+            for shard in [None, S11, S12] {
+                for b_ok in [true, false] {
+                    let a = next_after_b(viol, void, r, e, shard);
+                    let sliced = shard == S12;
+                    let want = match kind {
+                        "violation" => AfterB::Fail("test accounting: bad token".to_owned()),
+                        "void" if sliced => {
+                            AfterB::Fail("cannot slice: relative runner path".to_owned())
+                        }
+                        "void" => AfterB::Void("relative runner path".to_owned()),
+                        "short" => {
+                            let mine = r.iter().filter(|&&k| k < e).count();
+                            let reason = format!(
+                                "no record of {} of {e} test binaries{NO_RECORD_CAUSES}",
+                                e - mine
+                            );
+                            if sliced {
+                                AfterB::Fail(format!("cannot slice: {reason}"))
+                            } else {
+                                AfterB::Void(reason)
+                            }
+                        }
+                        _ => AfterB::Replay,
+                    };
+                    assert_eq!(a, want, "{kind} {r:?} {shard:?}");
+                    let (o, plain, replay, text) =
+                        after(a.clone(), (b_ok, vec![skip("from b")]), (false, Vec::new()));
+                    assert_eq!(replay, kind == "replay", "{kind} {r:?} {shard:?} {b_ok}");
+                    assert_eq!(plain, matches!(a, AfterB::Void(_)), "{kind} {r:?} {shard:?}");
+                    match a {
+                        AfterB::Replay => assert_eq!(o.ok, b_ok),
+                        // The plain run said no: nothing of B rescues it.
+                        AfterB::Void(_) => assert!(!o.ok, "{text}"),
+                        AfterB::Fail(line) => {
+                            assert!(!o.ok);
+                            assert!(text.contains(&format!("error: {line}")), "{text}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// After a void attempt the outcome is the plain run's status and skip
+    /// lines alone: none of B's.
+    #[test]
+    fn wp258_void_attempt_uses_nothing_of_b() {
+        for (b_ok, plain_ok) in [(true, false), (false, true), (true, true), (false, false)] {
+            let b = (b_ok, vec![skip("skipped: from b")]);
+            let plain = (plain_ok, vec![skip("skipped: from plain")]);
+            let (o, plain_ran, replay_ran, text) = after(
+                AfterB::Void(format!("no record of 1 of 1 test binaries{NO_RECORD_CAUSES}")),
+                b,
+                plain,
+            );
+            assert!(plain_ran && !replay_ran);
+            assert_eq!(o.ok, plain_ok, "B_ok {b_ok}: {text}");
+            assert_eq!(o.skips, vec![skip("skipped: from plain")]);
+            assert!(matches!(o.test_stats, Some(TestStepStats::PlainCargoTest)));
+            assert!(
+                text.contains("test: note: running through cargo, serially (no record of 1 of 1"),
+                "{text}"
+            );
+        }
+    }
+
+    fn keys(n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("p::test::t{i}")).collect()
+    }
+
+    /// The ledger is total over `E` and matches by index: every way a
+    /// member can lack its one result is an error, never a pass.
+    #[test]
+    fn wp258_ledger_is_total_over_e() {
+        use Selected::{NotInGate, OtherSlice, Run};
+        let e = keys(3);
+        let ok = |m| result(&format!("t{m}"), m, Ok(exited(0)));
+        let all = [0, 1, 2];
+
+        // The neighbour that passes: one result per selected member.
+        let o = ledger(&e, &all, &[Run, NotInGate, Run], &[ok(0), ok(2)], None).unwrap();
+        assert_eq!(o, vec![Outcome::Passed, Outcome::NotInGate, Outcome::Passed]);
+        let o = ledger(&e, &all, &[Run, OtherSlice(2), Run], &[ok(2), ok(0)], S12).unwrap();
+        assert_eq!(o, vec![Outcome::Passed, Outcome::OtherSlice(2), Outcome::Passed]);
+
+        let err = |sel: &[Selected], res: &[test_runner::BinaryResult], shard, rec: &[usize]| {
+            ledger(&e, rec, sel, res, shard).expect_err(&format!("{sel:?} {res:?} {shard:?}"))
+        };
+        // A missing result.
+        err(&[Run, Run, Run], &[ok(0), ok(2)], None, &all);
+        // A doubled result.
+        err(&[Run, Run, Run], &[ok(0), ok(1), ok(1), ok(2)], None, &all);
+        // A result for an unselected member.
+        err(&[Run, NotInGate, Run], &[ok(0), ok(1), ok(2)], None, &all);
+        err(&[Run, OtherSlice(2), Run], &[ok(0), ok(1), ok(2)], S12, &all);
+        // A result naming no member.
+        err(&[Run, Run, Run], &[ok(0), ok(1), ok(2), ok(3)], None, &all);
+        // An empty selection under 1/1 and unsharded.
+        err(&[], &[], S11, &all);
+        err(&[], &[], None, &all);
+        // Another slice where there is none, or this slice, or no slice.
+        err(&[Run, OtherSlice(2), Run], &[ok(0), ok(2)], S11, &all);
+        err(&[Run, OtherSlice(2), Run], &[ok(0), ok(2)], None, &all);
+        err(&[Run, OtherSlice(1), Run], &[ok(0), ok(2)], S12, &all);
+        err(&[Run, OtherSlice(3), Run], &[ok(0), ok(2)], S12, &all);
+        err(&[Run, OtherSlice(0), Run], &[ok(0), ok(2)], S12, &all);
+        // A member with no record.
+        err(&[Run, Run, Run], &[ok(0), ok(1), ok(2)], None, &[0, 2]);
+
+        // Two members with one target name: matched by index, not name.
+        let e2 = keys(2);
+        let pass = result("same", 0, Ok(exited(0)));
+        let fail = result("same", 1, Ok(exited(101)));
+        let o = ledger(&e2, &[0, 1], &[Run, Run], &[fail.clone(), pass.clone()], None).unwrap();
+        assert_eq!(o[0], Outcome::Passed);
+        assert!(matches!(o[1], Outcome::Failed(_)), "{o:?}");
+        let mut twice = pass.clone();
+        twice.member = 0;
+        ledger(&e2, &[0, 1], &[Run, Run], &[pass, twice], None)
+            .expect_err("two results for member 0, none for member 1");
+    }
+
+    /// One pass predicate (note §7): only exit status 0 passes, with or
+    /// without a runner, in `passed()` and in the ledger.
+    #[test]
+    fn wp258_replay_pass_is_exit_status_success() {
+        let cases: Vec<(&str, Result<ExitStatus, String>, bool)> = vec![
+            ("0", Ok(exited(0)), true),
+            ("1", Ok(exited(1)), false),
+            ("101", Ok(exited(101)), false),
+            ("134", Ok(exited(134)), false),
+            ("137", Ok(exited(137)), false),
+            ("SIGABRT", Ok(killed(6)), false),
+            ("SIGKILL", Ok(killed(9)), false),
+            ("SIGSEGV core", Ok(ExitStatus::from_raw(0xb | 0x80)), false),
+            ("spawn error", Err("No such file or directory".to_owned()), false),
+        ];
+        for (what, status, pass) in cases {
+            for runner in [false, true] {
+                let mut r = result("t", 0, status.clone());
+                r.has_runner = runner;
+                assert_eq!(r.passed(), pass, "{what} runner {runner}");
+                assert_eq!(r.failure().is_none(), pass, "{what} runner {runner}");
+                let o = ledger(&keys(1), &[0], &[Selected::Run], &[r.clone()], None).unwrap();
+                assert_eq!(o[0] == Outcome::Passed, pass, "{what} runner {runner}: {o:?}");
+                // A refusal fails even status 0.
+                r.refused = Some(test_runner::FailureReason::Capture("gone".to_owned()));
+                assert!(!r.passed(), "{what} refused");
+                let o = ledger(&keys(1), &[0], &[Selected::Run], &[r], None).unwrap();
+                assert!(matches!(o[0], Outcome::Failed(_)), "{what} refused: {o:?}");
+            }
+        }
+    }
+
+    /// Source pins: the wrapper and the session keep no evidence on disk,
+    /// the wrapper's one success is the `P` arm, and a capture read error
+    /// is never turned into empty output.
+    #[test]
+    fn wp258_test_step_keeps_no_evidence_on_disk() {
+        let wrapper = include_str!("ci_env_exec.rs");
+        let session = include_str!("ci_session.rs");
+        for (file, src) in [("ci_env_exec.rs", wrapper), ("ci_session.rs", session)] {
+            for name in ["\"records\"", "\"executables\"", "\"restore\"", "\"fallback\""] {
+                assert!(!src.contains(name), "{file} names the file {name}");
+            }
+            assert!(!src.contains("read_dir"), "{file} reads a directory");
+            // Fix round 5 (re-check e MF1): no socket file, so no path.
+            assert!(!src.contains("create_dir"), "{file} makes a directory");
+            assert!(!src.contains("UnixListener::bind("), "{file} binds a path");
+            assert!(!src.contains("UnixStream::connect("), "{file} connects to a path");
+        }
+        let successes: Vec<&str> =
+            wrapper.lines().filter(|l| l.contains("ExitCode::SUCCESS")).collect();
+        assert_eq!(successes.len(), 1, "{successes:?}");
+        assert!(successes[0].contains("Some(Reply::Pass) =>"), "{successes:?}");
+        let runner = include_str!("test_runner.rs");
+        let mut reads = 0;
+        for (at, _) in runner.match_indices("read_back(&mut") {
+            reads += 1;
+            let rest = &runner[at..];
+            let stmt = &rest[..rest.find(';').unwrap_or(rest.len())];
+            assert!(!stmt.contains("unwrap_or_default"), "{stmt}");
+            assert!(!stmt.contains("unwrap_or_else"), "{stmt}");
+        }
+        assert!(reads >= 2, "the capture files are read through `read_back`");
+    }
 }
