@@ -515,16 +515,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let spec_adl = spec_adl_entries(&ast.written_refs);
         let targets = targets(ast);
         let declarators = declarators(ast);
-        Classifier {
-            unit,
-            ast,
-            rule,
-            tokens: unit.tokens(),
-            spec_adl,
-            targets,
-            declarators,
-            udirs,
-        }
+        Classifier { unit, ast, rule, tokens: unit.tokens(), spec_adl, targets, declarators, udirs }
     }
 
     /// Every row of the unit, in `WrittenRefId` order, classified and proposed,
@@ -1413,7 +1404,7 @@ struct WalkCx<'w, 'u, 'n, 'f> {
     route_decls: Vec<DeclId>,
     /// U1 (WP-305): for each namespace under the root, not the root, whether some
     /// opening of it is placed `S` and some `M` in this unit (built on first use).
-    presence: Option<HashMap<Vec<Vec<u8>>, (bool, bool)>>,
+    presence: Option<NsPresence>,
     /// U1: the after-image directives the routes walked used, in the order met;
     /// each name takes its own share.
     applied: Vec<DeclId>,
@@ -1421,6 +1412,9 @@ struct WalkCx<'w, 'u, 'n, 'f> {
     /// target) could not be walked through in the image: the unit keeps them.
     demote: BTreeSet<DeclId>,
 }
+
+/// U1: per namespace path, whether some opening is placed `S`, some `M`.
+type NsPresence = HashMap<Vec<Vec<u8>>, (bool, bool)>;
 
 /// One written name's walk and outcome ([`Classifier::name_outcome`]).
 struct Named {

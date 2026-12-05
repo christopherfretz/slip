@@ -82,7 +82,10 @@ fn u1_pair_nested_namespace_on_both_sides_is_spelled() {
     let files = [
         ("lib.h", lib),
         ("t.h", T_H),
-        ("h.h", "#pragma once\nnamespace legacy { namespace sub { inline int h() { return 1; } } }\n"),
+        (
+            "h.h",
+            "#pragma once\nnamespace legacy { namespace sub { inline int h() { return 1; } } }\n",
+        ),
         (
             "m.cpp",
             "#include \"lib.h\"\nusing namespace legacy;\n\
@@ -146,7 +149,10 @@ fn u1_readonly_directive_falls_back_per_use() {
     let files = [
         ("lib.h", LIB),
         ("t.h", T_H),
-        ("dep/d.h", "#pragma once\nnamespace legacy { inline int d() { return 1; } }\nusing namespace legacy;\n"),
+        (
+            "dep/d.h",
+            "#pragma once\nnamespace legacy { inline int d() { return 1; } }\nusing namespace legacy;\n",
+        ),
         (
             "m.cpp",
             "#include \"lib.h\"\n#include \"dep/d.h\"\n\

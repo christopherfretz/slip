@@ -49,7 +49,13 @@ pub(super) enum UdirEdit {
     /// Replace `[lo, hi)` of `file` (the root's components of the target name).
     Retarget { file: FileId, lo: u64, hi: u64, pieces: Vec<Piece> },
     /// Insert after the directive's `;` (`[semi_lo, at)`); apply writes it as its own line.
-    Pair { file: FileId, at: u64, semi_lo: u64, pieces: Vec<Piece>, subjects: Vec<(Digest, String)> },
+    Pair {
+        file: FileId,
+        at: u64,
+        semi_lo: u64,
+        pieces: Vec<Piece>,
+        subjects: Vec<(Digest, String)>,
+    },
 }
 
 /// One directive of the after-image: the fold's decision and its edit.
@@ -108,17 +114,15 @@ pub(super) fn after_image<L: BasisPartLoader>(
         }
         let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
         let Some((_, off)) = sm.offset_of(exp) else { continue };
-        let decisions = match by_file.get(&path) {
-            Some(x) => x,
-            None => {
-                let row = basis.file_extension(&path, BASIS_EXT_DIRECTIVES)?;
-                let dec = row
-                    .map(|b| DirectiveDecisions::from_bytes(&b))
-                    .transpose()
-                    .map_err(|e| format!("basis extension 21 of a file: {e}"))?;
-                by_file.entry(path).or_insert(dec)
-            }
-        };
+        if !by_file.contains_key(&path) {
+            let row = basis.file_extension(&path, BASIS_EXT_DIRECTIVES)?;
+            let dec = row
+                .map(|b| DirectiveDecisions::from_bytes(&b))
+                .transpose()
+                .map_err(|e| format!("basis extension 21 of a file: {e}"))?;
+            by_file.insert(path.clone(), dec);
+        }
+        let decisions = &by_file[&path];
         let Some(decision) = decisions.as_ref().and_then(|x| x.at(u64::from(off))) else {
             continue;
         };
@@ -132,9 +136,9 @@ pub(super) fn after_image<L: BasisPartLoader>(
             None
         } else {
             match after {
-                DirectiveAfter::Retarget => targets
-                    .get(&d)
-                    .and_then(|&t| retarget_edit(unit, rule, t, ns_cache)),
+                DirectiveAfter::Retarget => {
+                    targets.get(&d).and_then(|&t| retarget_edit(unit, rule, t, ns_cache))
+                }
                 DirectiveAfter::Pair => {
                     // The target's root must be spelled too: the kept directive keeps
                     // the stayers' view only when its own name does not follow another
@@ -310,6 +314,9 @@ fn pair_edit(
     })
 }
 
+/// The counters `m4.rq.udir.*` of one unit's [`classify`].
+pub(super) type UdirCounters = Vec<(&'static str, u64)>;
+
 /// A unit's rows walked with its after-image directive set (WP-305): the set read
 /// from the basis ([`after_image`]), less every directive a directive's or alias's
 /// target could not be walked through in the image (each walk drops at least one,
@@ -326,7 +333,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     world: &mut World<'_>,
     file_cache: &mut FileCache<'_>,
     ns_cache: &mut NsCache<'_>,
-) -> Result<(Classifier<'u, 'c>, RowsOut, AfterImage, Vec<(&'static str, u64)>), String> {
+) -> Result<(Classifier<'u, 'c>, RowsOut, AfterImage, UdirCounters), String> {
     let (mut set, read) = after_image(unit, rule, basis, file_cache, ns_cache)?;
     let mut demoted = 0u64;
     loop {

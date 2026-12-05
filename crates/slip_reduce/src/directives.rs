@@ -66,16 +66,17 @@ impl U1Directives {
     }
 }
 
+/// `ns_stays(path)` in [`decide`]: (a stayer is declared directly in namespace
+/// `path`, a stayer is declared in a namespace nested in it).
+pub type NsStays<'a> = dyn Fn(&[Vec<u8>]) -> (bool, bool) + 'a;
+
 /// The decision for one directive from its observers' records under `stays`
 /// (module docs). `residents`: the destination already holds entities.
-///
-/// `ns_stays(path)`: (some stayer is declared directly in namespace `path`, some
-/// stayer is declared in a namespace nested in it).
 pub fn decide(
     seen: &[SeenDirective<'_>],
     residents: bool,
     stays: &dyn Fn(&Digest) -> bool,
-    ns_stays: &dyn Fn(&[Vec<u8>]) -> (bool, bool),
+    ns_stays: &NsStays<'_>,
 ) -> DirectiveAfter {
     let Some(first) = seen.first() else { return DirectiveAfter::Keep };
     if residents || seen.iter().any(|s| s.nominated != first.nominated) {
@@ -99,16 +100,15 @@ pub fn decide(
         before_unkeyed |= s.before_unkeyed;
         // The movers' view: some member declared before the directive moves.
         view &= s.before_sample.iter().any(|k| !stays(k));
-        sample_stay |= s.before_sample.iter().any(|k| stays(k)) || (s.has_more_before && direct);
+        sample_stay |= s.before_sample.iter().any(stays) || (s.has_more_before && direct);
     }
     if !view {
         return DirectiveAfter::Keep;
     }
     match (moves, stay || before_unkeyed || sample_stay || nested) {
-        (true, false) => DirectiveAfter::Retarget,
         (true, true) => DirectiveAfter::Pair,
-        // Reaches nothing: retarget only when the image lacks the stayers' view.
-        (false, false) => DirectiveAfter::Retarget,
+        // Movers only, or reaches nothing and the image lacks the stayers' view.
+        (_, false) => DirectiveAfter::Retarget,
         (false, true) => DirectiveAfter::Keep,
     }
 }
@@ -242,7 +242,11 @@ mod tests {
     }
 
     /// One observer: reaches `reached`, its before-sample is `before`.
-    fn seen<'a>(nominated: &'a [Vec<u8>], reached: &'a [Digest], before: &'a [Digest]) -> SeenDirective<'a> {
+    fn seen<'a>(
+        nominated: &'a [Vec<u8>],
+        reached: &'a [Digest],
+        before: &'a [Digest],
+    ) -> SeenDirective<'a> {
         SeenDirective {
             nominated,
             reached,
@@ -270,7 +274,12 @@ mod tests {
         assert_eq!(decide(&[seen(&legacy, &st, &both)], false, &stays, &none_below), Keep);
         // The union over observers: one sees the mover, one the stayer.
         assert_eq!(
-            decide(&[seen(&legacy, &mv, &both), seen(&legacy, &st, &both)], false, &stays, &none_below),
+            decide(
+                &[seen(&legacy, &mv, &both), seen(&legacy, &st, &both)],
+                false,
+                &stays,
+                &none_below
+            ),
             Pair
         );
         // An unkeyed reach or an unkeyed member before it rules out retarget.
@@ -282,10 +291,21 @@ mod tests {
         assert_eq!(decide(&[s], false, &stays, &none_below), Pair);
         // No mover declared before it in some observer: the image lacks the view.
         assert_eq!(decide(&[seen(&legacy, &mv, &st)], false, &stays, &none_below), Keep);
-        assert_eq!(decide(&[seen(&legacy, &mv, &mv), seen(&legacy, &mv, &none)], false, &stays, &none_below), Keep);
+        assert_eq!(
+            decide(
+                &[seen(&legacy, &mv, &mv), seen(&legacy, &mv, &none)],
+                false,
+                &stays,
+                &none_below
+            ),
+            Keep
+        );
         // Residents in the destination, or observers naming different namespaces: keep.
         assert_eq!(decide(&[seen(&legacy, &mv, &mv)], true, &stays, &none_below), Keep);
-        assert_eq!(decide(&[seen(&legacy, &mv, &mv), seen(&other, &mv, &mv)], false, &stays, &none_below), Keep);
+        assert_eq!(
+            decide(&[seen(&legacy, &mv, &mv), seen(&other, &mv, &mv)], false, &stays, &none_below),
+            Keep
+        );
         // A stayer's view before it (in the sample) rules out retarget: pair.
         assert_eq!(decide(&[seen(&legacy, &mv, &both)], false, &stays, &none_below), Pair);
         // Past the sample (`has_more_before`): a stayer declared in the namespace

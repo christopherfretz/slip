@@ -22,9 +22,7 @@ use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, RefUdirPath, Written
 use slip_kiln::kiln::pp::{Origin, PpRecord};
 use slip_kiln::kiln::source::{Loc, SourceManager};
 use slip_kiln::ranges::unit_order;
-use slip_kiln::written::{
-    DetailedRef, DirectivePath, Lookup, all_dependent_names, decl_names,
-};
+use slip_kiln::written::{DetailedRef, DirectivePath, Lookup, all_dependent_names, decl_names};
 use slip_model::Digest;
 use slip_model::migrate::{
     AliasEntry, AliasesFact, DIRECTIVE_BEFORE_SAMPLE_MAX, DirectiveEntry, DirectiveScope,
