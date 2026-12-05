@@ -1,0 +1,20 @@
+diff --git a/crates/slip_refactor/src/relocate/mod.rs b/crates/slip_refactor/src/relocate/mod.rs
+index 8c92e6e9e..b86bb244f 100644
+--- a/crates/slip_refactor/src/relocate/mod.rs
++++ b/crates/slip_refactor/src/relocate/mod.rs
+@@ -947,6 +947,15 @@ pub(super) fn friend_ties(
+                 FriendTarget::Type { ty, .. } if ast.types.is_dependent(ty)
+             );
+             if dependent_form || dependent_type {
++                if let Some(candidate) = ast.decls.friend_form_row(d)
++                    .and_then(|row| ast.lists.iter::<DeclId>(row.found).next())
++                {
++                    let candidate = ast.described_template(candidate).unwrap_or(candidate);
++                    let friend_ent = namespace_scope_unit(ast, keys, candidate);
++                    record_friend_unit(
++                        unit, keys, file_cache, &mut out, FriendPlacement::Binding(node.loc()), friend_ent, class_ent,
++                    );
++                }
+                 continue;
+             }
+             // WP-4560: a pattern's unqualified declaration can be deferred

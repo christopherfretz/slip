@@ -29,8 +29,8 @@ pub(super) fn collect(
     let sm = unit.sm();
     let mut by_file: BTreeMap<Vec<u8>, BTreeSet<PrimaryLink>> = BTreeMap::new();
 
-    // WB4 (`09` §7 U4 as amended): a friend-first entity is tied to its class both ways,
-    // carried as an S7 link (the fold's S7 is an "iff").
+    // WB4 and WJ3 share the bidirectional stay worklist. Definitions written
+    // in a class carry a physical annotation alongside their kind 4 link.
     for (friend, class, file) in &ties.links {
         by_file
             .entry(file.clone())

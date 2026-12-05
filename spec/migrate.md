@@ -62,7 +62,7 @@ Invariants checked by `FactBlob::from_bytes` and `FactBlob::validate`:
 | 3 | `rows` is non-empty | `Malformed` |
 | 4 | Every `row.kind >= 1` | `Malformed` |
 | 5 | `rows` are strictly ascending by `kind` | `Malformed` |
-| 6 | For built-in kinds `1..=7`, `16..=28`, `32` and `33`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
+| 6 | For built-in kinds `1..=7`, `16..=28` and `32..=34`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
 | 7 | For other kinds (`8..=15`, `29..=31` and `>= 34`), `row.payload` is accepted verbatim | — |
 
 Rule 7 guarantees forward extensibility: later packages add new fact kinds in
@@ -95,23 +95,13 @@ Records entities under `from` observed in `file`, read from `slip_digest`'s
   declaring file so unrelated translation units defining the same local name
   stay independent (`local_unit_key(key, file) = H("slip.migrate.local_unit.v1",
   key ‖ bytes(file))`; `09` §8), and
-- every program-wide unit a friend tie (kind 4, WB4 and WJ3) names that no
-  list above gives (a TU-local one is in
-  `local` by the item above, a pattern's friend included), filed under the
-  file of its declaration, `dependency` iff it is not owned (`Keys::owned`), as for any
-  other entity (WP-175, WP-192 review C2). The case known to arise is a friend
-  first declared in a class template's pattern, a partial specialisation's, or
-  a class nested in one (WJ3, §2.2 kind 3): an entity of its own that the
-  digest lists nowhere, since it is a pattern member. Its link to its class
-  carries it into the stay set by S7 whenever the class stays; without an
-  entry the fold reads it as owned (no observer says it is a dependency), so
-  a hidden friend in a read-only class template (every std-like library has
-  one) failed the WA3 guard below although it is read-only and stays with the
-  rest of its class's text. With the entry it is a dependency, exempt from
-  that guard; an owned one is recorded at its class's spans (kind 3, WB4) and
-  meets it. Its display name is the pattern's (`legacy::get(const
-  legacy::R<type-parameter-0-0> &)`), so a policy naming the function by its
-  base name names it too, and pins its class.
+- every program-wide endpoint of a friend edge (kind 4, WB4 and WJ3)
+  absent from the lists above. File the endpoint under its declaration's
+  file and mark it `dependency` iff `Keys::owned` says it is a dependency.
+  TU-local endpoints are in `local`. The members fact records the text a
+  hidden friend contributes at its class's spans (kind 3). Definitions
+  contained in those spans follow the class through physical placement
+  (kind 34). Separate bindings participate in S7.
 
 ```
 OwnershipFact  := entities: list<OwnershipEntry>   program-wide; strictly ascending by `key`
@@ -334,9 +324,9 @@ included root, as it is when `v.h` is included directly in the root (WP-175
 fix round 8, SF-H2). A unit under `from` written in this file
 outside every opening under `from` (a qualified file-scope declaration:
 `template <> struct legacy::P<int> { … };`, an explicit instantiation) is
-listed in `outside`: status `outside_opening` (`09` §5.1 M7). An entity
-tied to a class by a friend-first declaration (`09` §7 U4) is recorded as a
-member at each of its class's spans (and in `outside` with a class there).
+listed in `outside`: status `outside_opening` (`09` §5.1 M7). A hidden
+entity written by a friend declaration is recorded as a member at each
+of its class's spans (and in `outside` with a class there).
 So is an entity under `from` declared by a **block-scope** `extern` variable
 or function declaration (WP-175 fix round 8, MF-H1): such a declaration
 names a member of the innermost enclosing namespace and its declarator
@@ -674,11 +664,21 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   WP-245, not only its innermost link). A reference that no declaration holds
   (an opening's own text, such as an explicit instantiation of a function) is
   an `UnkeyedUnit` entry at the innermost member span holding its location.
-- **WJ3:** a friend function or function template first declared in a class
-  template's pattern (or a class nested in one) is its own entity, with a
-  key no namespace-scope declaration shares; every namespace-scope function
-  and function template of its name in its namespace is tied to the class
-  (WB4, both ways; to a keyless class as a partner).
+- **WJ3 (WP-304):** read Kiln's `friend_binding` for each friend of a
+  class under `from`, including substituted rows. An unqualified friend
+  binds the class's unit to the recorded entity's unit. If it introduces
+  an entity, the edge comes only from an ordinary namespace-scope
+  redeclaration of that entity. A deferred pattern with no binding waits
+  for its instance rows, and the fold unions their edges across observers.
+  An unqualified hidden declaration in a dependent class pattern with no
+  binding or `FriendForm` keeps the legacy WJ3 ties until Kiln WP-4560. The
+  migration run counts its survey rows in `ft1_unbound_pattern_fallback`.
+  Other unbound friends with no recorded deferral refuse with `unit_unknown`.
+  A qualified friend is an ordinary reference.
+  A hidden declaration written by the class still contributes its member
+  span there. A friend definition whose recorded extent lies inside its
+  lexical class's body shares that class's disposition through a physical
+  link, counted apart from S7.
 
 **Aliases and directives that reach a keyless unit (WP-175 re-check l,
 WL1; the review of its follow-ups, WF1; the WP-192 review, WA3 and WA4).**
@@ -794,24 +794,29 @@ same rule until the first release; after it, a new code bumps
 
 #### Kind 4 — `primaries` (`FACT_KIND_PRIMARIES`)
 
-Records S7 template dependency edges from explicit or partial specialisations,
-explicit instantiations and written deduction guides to their primary template
-(and any intermediate partial specialisation), and (WP-175 fix round 4, `09`
-§7 U4) one edge `dependent = entity, primary = class` for each entity whose
-first declaration is an unqualified friend declaration in a class under
-`from` (written to the file of the friend declaration), and (fix round 8,
-MF-H1) one edge `dependent = entity, primary = writer` for each block-scope
+Records edges from explicit or partial specialisations, explicit
+instantiations and written deduction guides to their primary template
+(and any intermediate partial specialisation). WJ3 writes a friend edge
+`dependent = entity, primary = class` to the file of the friend declaration.
+MF-H1 writes one edge `dependent = entity, primary = writer` for each block-scope
 `extern` variable or function declaration of an entity under `from`, in every
 translation unit that has one, whatever the declaration order (`writer` as in
-kind 3; written to the file of the block declaration). The fold's S7 iff
-gives the pair one disposition across translation units; the tie guard
-(§4.3) checks both ends:
+kind 3; written to the file of the block declaration). The fixed point gives
+each pair one disposition across translation units. The tie guard (§4.3)
+checks both ends:
 
 ```
 PrimariesFact := links: list<PrimaryLink>   non-empty; strictly ascending by (dependent, primary)
 PrimaryLink   := dependent: digest
                  primary:   digest          dependent != primary
 ```
+
+Kind 34 (`FACT_KIND_PHYSICAL_FRIENDS`) uses the same payload for the subset of
+kind 4 edges in that file's blob backed by a friend definition inside its
+lexical class. The fold carries these edges in the same worklist and reports
+`PhysicalFriend` when the edge adds a stay. The kind 4 row lets older folds keep
+the same pair together. A reader that predates stay reason code 9 refuses a
+basis using that reason.
 
 *Version rule (fix round 8).* The block-scope tie is a new use of the
 existing `PrimaryLink`, and the `is_unit` and anonymous-union changes are in
@@ -1588,7 +1593,7 @@ specialisation pins its template's family.
 `stay` and `moves` entry (`form` is `Key`, `Wildcard`, `Name`, or `Label`;
 `units` are the distinct bound unit ids in ascending order).
 
-### 4.3 Stay set fixed point (S1, S1g, S2, S3, S6, S7 + pluggable rules)
+### 4.3 Stay set fixed point (S1, S1g, S2, S3, S6, S7, physical friends and pluggable rules)
 
 `FoldOptions::derived: Derived` (`Derived::Unwired | Derived::Wired`, with no
 `Default`: every caller chooses explicitly; WP-254, OWN-G3) controls whether
@@ -2234,6 +2239,7 @@ StayEntry   := key:     digest
 StayReason  := s1_dependency = 1 | s2_declared_only = 2 | s3_policy = 3
              | s4_adl = 4 | s5_collision = 5 | s6_pin = 6 | s7_primary = 7
              | s1g_generated = 8
+             | physical_friend = 9
 ```
 
 `StaySetPart.kept` (and `local_kept`) is the planner's single-source kept export

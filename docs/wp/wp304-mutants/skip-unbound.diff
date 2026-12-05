@@ -1,0 +1,16 @@
+diff --git a/crates/slip_refactor/src/relocate/mod.rs b/crates/slip_refactor/src/relocate/mod.rs
+index 8c92e6e9e..aab23da8b 100644
+--- a/crates/slip_refactor/src/relocate/mod.rs
++++ b/crates/slip_refactor/src/relocate/mod.rs
+@@ -970,10 +970,7 @@ pub(super) fn friend_ties(
+                 );
+                 continue;
+             }
+-            return Err(format!(
+-                "unit_unknown: friend of {} under --from has no recorded binding",
+-                slip_digest::display_name(ast, class_ent)
+-            ));
++            continue;
+         };
+
+         let mut tie_to = |target| {

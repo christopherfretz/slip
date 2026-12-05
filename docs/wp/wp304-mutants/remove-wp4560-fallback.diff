@@ -1,0 +1,40 @@
+diff --git a/crates/slip_refactor/src/relocate/mod.rs b/crates/slip_refactor/src/relocate/mod.rs
+index 8c92e6e9e..57018e0b3 100644
+--- a/crates/slip_refactor/src/relocate/mod.rs
++++ b/crates/slip_refactor/src/relocate/mod.rs
+@@ -906,7 +906,6 @@ pub(super) fn friend_ties(
+ ) -> Result<FriendTies, String> {
+     let ast = unit.ast();
+     let mut out = FriendTies::default();
+-    let mut by_name = None;
+     for d in ast.decls.ids() {
+         let node = ast.decls.get(d);
+         if node.kind() != DeclKind::Friend || is_synthetic_or_invalid(ast, d) {
+@@ -949,27 +948,6 @@ pub(super) fn friend_ties(
+             if dependent_form || dependent_type {
+                 continue;
+             }
+-            // WP-4560: a pattern's unqualified declaration can be deferred
+-            // without a producer record of that deferral. Keep the old ties
+-            // only for the written hidden declaration in that pattern.
+-            if binding.rule == FriendBindingRule::InnermostNamespace
+-                && binding.via.is_none()
+-                && !binding.introduces
+-                && form.is_none()
+-                && ast.decls.get(class).has(DeclFlags::DEPENDENT_CTX)
+-                && let FriendTarget::Decl(target) = written_target
+-                && let Some(target) = legacy_pattern_target(ast, keys, ns_cache, class, target)
+-            {
+-                record_unbound_pattern_ties(
+-                    unit,
+-                    (keys, ns_cache, file_cache),
+-                    &mut out,
+-                    &mut by_name,
+-                    target,
+-                    class_ent,
+-                );
+-                continue;
+-            }
+             return Err(format!(
+                 "unit_unknown: friend of {} under --from has no recorded binding",
+                 slip_digest::display_name(ast, class_ent)

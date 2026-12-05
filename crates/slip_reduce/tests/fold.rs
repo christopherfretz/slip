@@ -391,6 +391,93 @@ fn fold_fixed_point_three_steps() {
     assert!(out.fixed_point_steps >= 4, "expected >= 4 steps, got {}", out.fixed_point_steps);
 }
 
+#[test]
+fn wp304_physical_friend_links_share_closure_with_ordinary_links() {
+    let (class, friend, target) = (d(1), d(2), d(3));
+    let mut store = BTreeMap::new();
+    let physical = PrimariesFact { links: vec![PrimaryLink { dependent: friend, primary: class }] };
+    let class_blob = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/class.h".to_vec(),
+            vec![
+                members_row(&[class, friend]),
+                physical.into_row(),
+                physical.into_physical_friends_row(),
+            ],
+        ),
+    );
+    let reverse = PrimariesFact { links: vec![PrimaryLink { dependent: class, primary: friend }] };
+    let other_view = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/other.cpp".to_vec(),
+            vec![
+                members_row(&[target]),
+                PrimariesFact {
+                    links: vec![
+                        reverse.links[0],
+                        PrimaryLink { dependent: target, primary: friend },
+                    ],
+                }
+                .into_row(),
+                reverse.into_physical_friends_row(),
+            ],
+        ),
+    );
+    let shards = VecShards {
+        items: vec![
+            (d(0x10), Some(make_shard(d(0x10), true, vec![class_blob]))),
+            (d(0x11), Some(make_shard(d(0x11), true, vec![other_view]))),
+        ],
+    };
+
+    for (seed, physical_stayer, semantic_stayer, neighbour) in
+        [(class, friend, target, class), (target, class, friend, friend)]
+    {
+        let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+        opts.pins = vec![seed];
+        let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
+        assert_eq!(out.stay_set.get(&seed), Some(&[StayReason::S6Pin][..]));
+        assert_eq!(out.stay_set.get(&physical_stayer), Some(&[StayReason::PhysicalFriend][..]));
+        assert_eq!(out.stay_set.get(&semantic_stayer), Some(&[StayReason::S7Primary][..]));
+        let why = out.stay_why.iter().find(|why| why.key == physical_stayer).unwrap();
+        assert_eq!(why.rule, Some(StayReason::PhysicalFriend));
+        assert_eq!(why.arm, "physical_friend");
+        assert_eq!(why.via, [(neighbour, String::new())]);
+        assert_eq!(out.physical_friend_links, 1);
+        assert_eq!(
+            out.counters
+                .iter()
+                .find(|c| c.name == "m4.fold.physical_friend_links")
+                .map(|c| c.value),
+            Some(1)
+        );
+    }
+}
+
+#[test]
+fn wp304_physical_friend_annotation_requires_the_link_in_the_same_blob() {
+    let mut store = BTreeMap::new();
+    let physical = PrimariesFact { links: vec![PrimaryLink { dependent: d(2), primary: d(1) }] };
+    let annotation = put_blob(
+        &mut store,
+        &FactBlob::new(b"/src/friend.h".to_vec(), vec![physical.into_physical_friends_row()]),
+    );
+    let primary =
+        put_blob(&mut store, &FactBlob::new(b"/src/class.h".to_vec(), vec![physical.into_row()]));
+    let shards = VecShards {
+        items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![annotation, primary])))],
+    };
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    let err = fold(&shards, &store, &NoFiles, &mut opts).unwrap_err();
+    assert!(matches!(
+        err,
+        FoldError::BadBlob { blob, detail }
+        if blob == annotation && detail.contains("is missing from this blob's primaries row")
+    ));
+}
+
 // ---------------------------------------------------------------------------
 // WP-175 named test: `basis-digest-stable-under-observer-order`
 
