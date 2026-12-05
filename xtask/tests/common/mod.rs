@@ -12,7 +12,6 @@ mod executable;
 pub use executable::{copy_executable, write_executable, write_new_executable};
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Toolchain base environment for tests that start the gate or real `cargo`
 /// (`docs/design/notes/258r-test-step-from-cargo.md` §6).
@@ -71,10 +70,9 @@ pub fn remove_fixture_env(env: &mut Vec<(OsString, OsString)>, key: impl AsRef<O
     env.retain(|(k, _)| k.as_os_str() != key);
 }
 
-static NEXT: AtomicUsize = AtomicUsize::new(0);
-
 pub struct Fixture {
     pub root: PathBuf,
+    _scratch: case_scratch::Scratch,
 }
 
 /// The files of the passing fixture.
@@ -171,18 +169,12 @@ impl Fixture {
     /// An empty new directory, under `$SLIP_TEST_ROOT/xtask` when
     /// `SLIP_TEST_ROOT` is set and absolute (else `std::env::temp_dir()`).
     pub fn empty(tag: &str) -> Fixture {
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let base = std::env::var_os("SLIP_TEST_ROOT")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .map_or_else(std::env::temp_dir, |p| p.join("xtask"));
-        let root = base.join(format!("slip-xtask-{tag}-{}-{n}", std::process::id()));
-        if root.exists() {
-            std::fs::remove_dir_all(&root).unwrap();
-        }
-        std::fs::create_dir_all(&root).unwrap();
-        Fixture { root }
+        let scratch = case_scratch::Scratch::in_absolute_test_root_or_temp(
+            &format!("slip-xtask-{tag}"),
+            "xtask",
+        )
+        .unwrap();
+        Fixture { root: scratch.to_path_buf(), _scratch: scratch }
     }
 
     pub fn write(&self, rel: &str, text: &str) {
@@ -204,11 +196,8 @@ impl Fixture {
     }
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
+#[path = "../../../tests/common/scratch.rs"]
+pub mod case_scratch;
 
 /// Writes an executable POSIX shell script with a `--probe` fast-path,
 /// published without a writable descriptor in this process
@@ -316,6 +305,7 @@ pub fn wp258_ref_and_gate_envs(
     set_fixture_env(&mut base, "CARGO_HOME", cargo_home);
     set_fixture_env(&mut base, "HOME", empty_home);
     set_fixture_env(&mut base, "CARGO_TARGET_DIR", target_dir);
+    // test-scratch: one case owner: the environment map supplies this fixture's private root.
     set_fixture_env(&mut base, "SLIP_TEST_ROOT", scratch);
     remove_fixture_env(&mut base, "CARGO_BUILD_TARGET");
     set_gate_build_settings(&mut base);

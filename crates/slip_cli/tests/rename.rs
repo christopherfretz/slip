@@ -13,7 +13,6 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use slip_exec::store::{Access, Store};
@@ -30,23 +29,26 @@ const SLIP: &str = env!("CARGO_BIN_EXE_slip");
 const BOUND: Duration = Duration::from_mins(3);
 
 struct Tree {
-    root: PathBuf,
+    root: case_scratch::Scratch,
 }
 
 impl Tree {
     fn new(name: &str) -> Tree {
-        Tree::new_in(&common::work_root(), name)
+        Self::new_in(
+            case_scratch::Scratch::from_root(common::work_root, &format!("wp076-{name}")).unwrap(),
+        )
     }
 
-    /// A tree under `base`: the work root, or the folding root for a test
-    /// about spelling on a volume that folds (`common::folding_root`).
-    fn new_in(base: &Path, name: &str) -> Tree {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = base.join(format!("wp076-{}-{n}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        Tree { root: std::fs::canonicalize(&root).unwrap() }
+    fn new_folding(name: &str) -> Self {
+        Self::new_in(
+            case_scratch::Scratch::from_root(common::folding_root, &format!("wp076-{name}"))
+                .unwrap(),
+        )
+    }
+
+    fn new_in(scratch: case_scratch::Scratch) -> Tree {
+        let root = scratch.canonicalized().unwrap();
+        Tree { root }
     }
 
     fn path(&self, rel: &str) -> PathBuf {
@@ -134,12 +136,6 @@ impl Tree {
 
     fn store(&self, name: &str) -> Store {
         Store::open(&self.path(name), Access::Shared).unwrap()
-    }
-}
-
-impl Drop for Tree {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 
@@ -1318,7 +1314,7 @@ fn s10_6_rename_interrupted_after_its_verify_phase() {
 fn unchanged_by_identity(name: &str, spelled: &str, link: bool) -> Option<TransformResult> {
     // A hard link only under the work root; another case only where the
     // volume folds (the folding root, which never holds a link).
-    let t = if link { Tree::new(name) } else { Tree::new_in(&common::folding_root(), name) };
+    let t = if link { Tree::new(name) } else { Tree::new_folding(name) };
     let h = "#pragma once\n#ifdef B_SIDE\ninline int k() { return 1; }\n#endif\n";
     t.write("src/h.h", h);
     if link {
@@ -1409,6 +1405,7 @@ fn unchanged_by_identity(name: &str, spelled: &str, link: bool) -> Option<Transf
 
 #[test]
 fn s8_2_unchanged_by_identity_case_spelling() {
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     if common::folding_volume("s8_2_unchanged_by_identity_case_spelling").is_none() {
         return;
     }
@@ -2025,6 +2022,7 @@ fn s8_4_the_scan_refuses_a_file_changed_since_the_map_phase() {
 /// gate's host when the folding root does not fold, and says when a test
 /// skips); the tree must be under the folding root.
 fn case_insensitive(t: &Tree, test: &str) -> bool {
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     let folds = common::folding_volume(test).is_some();
     assert!(!folds || t.path("src/H.h").exists(), "{test}: the tree does not fold");
     folds
@@ -2036,7 +2034,7 @@ fn case_insensitive(t: &Tree, test: &str) -> bool {
 // writes nothing.
 #[test]
 fn s8_2_case_spelling_is_not_unchanged() {
-    let t = Tree::new_in(&common::folding_root(), "case-spelling");
+    let t = Tree::new_folding("case-spelling");
     let h = "#pragma once\nint f(int);\n#ifdef B_SIDE\ninline int k() { return 1; }\n#endif\n";
     t.write("src/h.h", h);
     if !case_insensitive(&t, "s8_2_case_spelling_is_not_unchanged") {
@@ -2095,7 +2093,7 @@ fn s8_2_case_spelling_is_not_unchanged() {
 // WP-151.)
 #[test]
 fn s8_1_one_file_under_two_spellings_in_the_set() {
-    let t = Tree::new_in(&common::folding_root(), "case-two-spellings");
+    let t = Tree::new_folding("case-two-spellings");
     t.write("src/h.h", "#pragma once\nint f(int);\n");
     if !case_insensitive(&t, "s8_1_one_file_under_two_spellings_in_the_set") {
         return;
@@ -2249,12 +2247,13 @@ fn s10_1_rename_dependent_default_leaves_the_name() {
 // another case than on disk still strips the prefix from detail lines.
 #[test]
 fn s2_1_rename_relative_to_in_another_case() {
-    let t = Tree::new_in(&common::folding_root(), "rename-rel-case");
+    let t = Tree::new_folding("rename-rel-case");
     t.write(
         "src/main.cpp",
         "namespace m { struct A {}; int h(A) { return 1; } }\ntemplate <class T> int call(T t) { \
          return h(t); }\nint u() { return call(m::A()); }\n",
     );
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     if common::folding_volume("s2_1_rename_relative_to_in_another_case").is_none() {
         return;
     }
@@ -2713,3 +2712,6 @@ fn wp180_ne2_refusal_names_cause_across_paths() {
         stale_app.stderr
     );
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

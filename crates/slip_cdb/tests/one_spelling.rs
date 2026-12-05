@@ -18,15 +18,13 @@ use slip_cdb::plan::{Source, Tool, build};
 /// A directory of its own under the target directory, removed on drop by
 /// its path (retrying the mount's occasional `ENOTEMPTY` on a directory
 /// just emptied, as `slip_script`'s tests do).
-struct Dir(PathBuf);
+struct Dir(case_scratch::Scratch);
 
 impl Dir {
     fn new(name: &str) -> Dir {
-        let p = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("slip-cdb-one-spelling-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).unwrap();
-        Dir(std::fs::canonicalize(&p).unwrap())
+        let scratch =
+            case_scratch::Scratch::in_target(&format!("slip-cdb-one-spelling-{name}")).unwrap();
+        Dir(scratch.canonicalized().unwrap())
     }
 
     fn write(&self, rel: &str, text: &str) -> PathBuf {
@@ -55,6 +53,9 @@ impl Dir {
 
 impl Drop for Dir {
     fn drop(&mut self) {
+        if std::thread::panicking() {
+            return;
+        }
         for _ in 0..20 {
             match std::fs::remove_dir_all(&self.0) {
                 Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
@@ -132,3 +133,6 @@ fn s7_plan_names_each_file_once() {
     assert_eq!(mains, [d.abs("proj/a.cc"), d.abs("proj/a.cc")], "one name for the main file");
     assert_eq!(text(&plan.configurations[0].database.path), d.abs("db.json"));
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

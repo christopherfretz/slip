@@ -13,9 +13,9 @@
 //! binary exits: it holds a lock on its file `.lock` for the life of the
 //! process, and the first call of every later process of the package
 //! removes each sibling whose lock is free (its process has ended) and
-//! older than [`STALE`]. The root so holds the directories of running and
-//! of the last ended processes, never more. On a file system where a lock
-//! does not exclude another (the workspace's mount: a second `flock` of a
+//! older than [`STALE`]. A directory containing scratch kept by a failing
+//! case survives for 24 hours after the last failure. On a file system
+//! where a lock does not exclude another (the workspace's mount: a second `flock` of a
 //! held file succeeds) nothing is removed.
 //!
 //! [`folding_root_or`] is the other root, for the tests that are ABOUT
@@ -47,6 +47,54 @@ pub const LOCK: &str = ".lock";
 /// directory younger than this may be one whose process has made it and
 /// not yet taken its lock.
 pub const STALE: Duration = Duration::from_secs(10);
+
+const KEPT_STALE: Duration = Duration::from_hours(24);
+
+fn kept_failure_is_recent(dir: &Path) -> bool {
+    // Scratch::drop refreshes the marker after each failure.
+    match fs::metadata(dir.join(".kept-failure")).and_then(|metadata| metadata.modified()) {
+        Ok(modified) => !modified.elapsed().is_ok_and(|age| age >= KEPT_STALE),
+        Err(err) => err.kind() != io::ErrorKind::NotFound,
+    }
+}
+
+#[allow(
+    clippy::option_env_unwrap,
+    reason = "Cargo supplies this for integration tests only; unit tests use the explicit fallback adapters"
+)]
+fn target_tmpdir() -> &'static str {
+    option_env!("CARGO_TARGET_TMPDIR").expect("a test target supplies CARGO_TARGET_TMPDIR")
+}
+
+#[allow(dead_code, reason = "test crates use a subset of the shared root adapters")]
+pub fn work_root() -> PathBuf {
+    work_root_or(target_tmpdir())
+}
+
+#[allow(dead_code, reason = "test crates use a subset of the shared root adapters")]
+pub fn folding_root() -> PathBuf {
+    folding_root_or(target_tmpdir())
+}
+
+#[allow(dead_code, reason = "test crates use a subset of the shared root adapters")]
+pub fn folding_volume(test: &str) -> Option<PathBuf> {
+    folding_volume_or(target_tmpdir(), test)
+}
+
+#[allow(dead_code, reason = "test crates use a subset of the shared root adapters")]
+pub fn folding_checked(test: &str) -> (PathBuf, bool) {
+    folding_checked_or(target_tmpdir(), test)
+}
+
+#[allow(dead_code, reason = "only one target per crate runs the root self-test")]
+pub fn assert_work_root() {
+    self_test(target_tmpdir());
+}
+
+#[allow(dead_code, reason = "only one target per crate runs the folding root guard")]
+pub fn assert_folding_root() {
+    folding_guard(target_tmpdir());
+}
 
 /// The root of this process's work directories: under `$SLIP_TEST_ROOT`
 /// when it is set and not empty ([`under`]), else `fallback`.
@@ -111,8 +159,9 @@ pub fn folding_root_or(target_tmp: &str) -> PathBuf {
 /// Removes every directory of `parent` (the folding directories of a
 /// package) but `keep` whose twin of the same name in `twins` (the
 /// package's [`work_root_or`] directories) is gone or holds a free
-/// [`LOCK`], and that is older than `stale`. Removes nothing unless a lock
-/// excludes another in `twins` (checked through `keep`'s twin, held by
+/// [`LOCK`], and that is older than `stale` with no recent kept failure.
+/// Removes nothing unless a lock excludes another in `twins` (checked
+/// through `keep`'s twin, held by
 /// this process). Returns the directories removed.
 pub fn sweep_folding(parent: &Path, keep: &Path, twins: &Path, stale: Duration) -> Vec<PathBuf> {
     let mut removed = Vec::new();
@@ -141,7 +190,7 @@ pub fn sweep_folding(parent: &Path, keep: &Path, twins: &Path, stale: Duration) 
             Ok(lock) => lock.try_lock().is_ok(),
             Err(err) => err.kind() == io::ErrorKind::NotFound,
         };
-        if ended && fs::remove_dir_all(&dir).is_ok() {
+        if ended && !kept_failure_is_recent(&dir) && fs::remove_dir_all(&dir).is_ok() {
             removed.push(dir);
         }
     }
@@ -288,8 +337,8 @@ fn make(root: &Path) -> io::Result<(PathBuf, File)> {
 }
 
 /// Removes every directory of `parent` but `keep` that has a [`LOCK`]
-/// file, free and older than `stale`; first checks, through a second
-/// handle on `keep`'s held lock, that a lock excludes another here, and
+/// file, free and older than `stale` with no recent kept failure. First
+/// checks, through a second handle on `keep`'s held lock, that a lock excludes another here, and
 /// removes nothing if it does not. Returns the directories removed.
 pub fn sweep(parent: &Path, keep: &Path, stale: Duration) -> Vec<PathBuf> {
     let mut removed = Vec::new();
@@ -313,7 +362,11 @@ pub fn sweep(parent: &Path, keep: &Path, stale: Duration) -> Vec<PathBuf> {
             .ok()
             .and_then(|t| t.elapsed().ok())
             .is_some_and(|age| age >= stale);
-        if old && lock.try_lock().is_ok() && fs::remove_dir_all(&dir).is_ok() {
+        if old
+            && lock.try_lock().is_ok()
+            && !kept_failure_is_recent(&dir)
+            && fs::remove_dir_all(&dir).is_ok()
+        {
             removed.push(dir);
         }
     }

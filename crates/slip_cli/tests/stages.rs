@@ -16,7 +16,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use slip_apply::journal::{Journal, JournalEntry, staged_name};
@@ -66,13 +65,7 @@ const ROUND: u64 = 1;
 // The fixture
 
 struct Fx {
-    root: PathBuf,
-}
-
-impl Drop for Fx {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
+    root: case_scratch::Scratch,
 }
 
 /// What a finished `slip` did.
@@ -220,19 +213,25 @@ impl S {
 
 impl Fx {
     fn new(name: &str) -> Fx {
-        Fx::new_in(&common::work_root(), name)
+        Self::new_in(Self::scratch(name))
     }
 
-    /// A fixture under `base`: the work root, or the folding root for a
-    /// test about spelling on a volume that folds (`common::folding_root`).
-    fn new_in(base: &Path, name: &str) -> Fx {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = base.join(format!("wp075-{name}-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+    fn scratch(name: &str) -> case_scratch::Scratch {
+        case_scratch::Scratch::from_root(common::work_root, &format!("wp075-{name}")).unwrap()
+    }
+
+    fn folding_scratch(name: &str) -> case_scratch::Scratch {
+        case_scratch::Scratch::from_root(common::folding_root, &format!("wp075-{name}")).unwrap()
+    }
+
+    fn new_folding(name: &str) -> Self {
+        Self::new_in(Self::folding_scratch(name))
+    }
+
+    fn new_in(scratch: case_scratch::Scratch) -> Fx {
+        let root = scratch.canonicalized().unwrap();
         fs::create_dir_all(root.join("src")).unwrap();
-        // Real paths: the store, the shards and the overlay name them.
-        let fx = Fx { root: fs::canonicalize(&root).unwrap() };
+        let fx = Fx { root };
         fx.reset_tree();
         fx
     }
@@ -933,12 +932,15 @@ fn s10_5_reduce_report_lines_and_the_cut() {
 
 /// A fixture with the agreed rename reduced, its overlay published.
 fn agreed(name: &str, request: fn(&Fx) -> Transform) -> (Fx, Digest, Digest) {
-    agreed_in(&common::work_root(), name, request)
+    agreed_in(Fx::scratch(name), request)
 }
 
-/// [`agreed`] under `base`.
-fn agreed_in(base: &Path, name: &str, request: fn(&Fx) -> Transform) -> (Fx, Digest, Digest) {
-    let fx = Fx::new_in(base, name);
+/// [`agreed`] using the supplied scratch.
+fn agreed_in(
+    scratch: case_scratch::Scratch,
+    request: fn(&Fx) -> Transform,
+) -> (Fx, Digest, Digest) {
+    let fx = Fx::new_in(scratch);
     let (_, set_id, out) = fx.reduced(&request(&fx), &agreeing());
     out.expect(0);
     let (overlay, _) = fx.overlay(set_id);
@@ -1519,7 +1521,7 @@ fn s2_1_the_volume_of_the_tests() {
     let work = Fx::new("volume");
     let kind = if work.case_insensitive() { "case-insensitive" } else { "case-sensitive" };
     eprintln!("the volume of the work root {} is {kind}", work.root.display());
-    let fx = Fx::new_in(&common::folding_root(), "volume");
+    let fx = Fx::new_folding("volume");
     let kind = if fx.case_insensitive() { "case-insensitive" } else { "case-sensitive" };
     eprintln!("the volume of the folding root {} is {kind}", fx.root.display());
     if let Ok(want) = std::env::var("SLIP_TEST_VOLUME") {
@@ -1532,6 +1534,7 @@ fn s2_1_the_volume_of_the_tests() {
 /// Through `common::folding_volume`, which panics on the gate's host when
 /// the folding root does not fold; `fx` must be under it.
 fn skip_unless_case_insensitive(fx: &Fx, test: &str) -> bool {
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     let folds = common::folding_volume(test).is_some();
     assert!(!folds || fx.case_insensitive(), "{test}: {} does not fold", fx.root.display());
     !folds
@@ -1545,7 +1548,7 @@ fn skip_unless_case_insensitive(fx: &Fx, test: &str) -> bool {
 /// written. The control: the exact spelling is `not_owned`.
 #[test]
 fn s2_1_another_case_of_a_readonly_directory_refused() {
-    let fx = Fx::new_in(&common::folding_root(), "case-readonly");
+    let fx = Fx::new_folding("case-readonly");
     if skip_unless_case_insensitive(&fx, "s2_1_another_case_of_a_readonly_directory_refused") {
         return;
     }
@@ -1585,7 +1588,7 @@ fn s2_1_another_case_of_a_readonly_directory_refused() {
 /// `src/a.cc`) is refused, `not_canonical`; the tree is untouched.
 #[test]
 fn s2_1_a_file_name_in_another_case_refused() {
-    let (fx, set, _) = agreed_in(&common::folding_root(), "case-file", Fx::rename);
+    let (fx, set, _) = agreed_in(Fx::folding_scratch("case-file"), Fx::rename);
     if skip_unless_case_insensitive(&fx, "s2_1_a_file_name_in_another_case_refused") {
         return;
     }
@@ -1606,7 +1609,7 @@ fn s2_1_a_file_name_in_another_case_refused() {
 /// staged: no staged file, no journal, the file its pre-image.
 #[test]
 fn s2_1_two_spellings_of_one_file_refused_before_staging() {
-    let (fx, set, _) = agreed_in(&common::folding_root(), "case-two", Fx::rename);
+    let (fx, set, _) = agreed_in(Fx::folding_scratch("case-two"), Fx::rename);
     if skip_unless_case_insensitive(&fx, "s2_1_two_spellings_of_one_file_refused_before_staging") {
         return;
     }
@@ -1705,7 +1708,7 @@ fn s7_3_recover_refuses_a_journal_not_of_its_overlay() {
 /// overlay) naming `src/A.cc` is refused, status 3, the journal kept.
 #[test]
 fn s7_3_recover_refuses_a_path_not_spelled_as_on_disk() {
-    let (fx, set, _) = agreed_in(&common::folding_root(), "recover-case", Fx::rename);
+    let (fx, set, _) = agreed_in(Fx::folding_scratch("recover-case"), Fx::rename);
     if skip_unless_case_insensitive(&fx, "s7_3_recover_refuses_a_path_not_spelled_as_on_disk") {
         return;
     }
@@ -1847,7 +1850,7 @@ fn s8_help_lists_reduce_and_apply() {
 /// by bytes, and `apply` exited 2 ("not inside `--relative-to`").
 #[test]
 fn s7_2_relative_to_in_another_case() {
-    let (fx, set, overlay) = agreed_in(&common::folding_root(), "relative-case", Fx::rename);
+    let (fx, set, overlay) = agreed_in(Fx::folding_scratch("relative-case"), Fx::rename);
     if skip_unless_case_insensitive(&fx, "s7_2_relative_to_in_another_case") {
         return;
     }
@@ -2024,7 +2027,7 @@ fn s10_5_mixed_follower_refusal_prints_display() {
 /// says which kind each root is.
 #[test]
 fn s11_5_folding_root() {
-    common::work_root::folding_guard(env!("CARGO_TARGET_TMPDIR"));
+    common::work_root::assert_folding_root();
 }
 
 /// `src/dep/x.h` and `src/café/y.h` (NFC): directories a request carves
@@ -2126,7 +2129,7 @@ fn s2_1_a_request_entry_that_does_not_exist() {
 /// is. On the folding root; skipped on a volume that does not fold.
 #[test]
 fn s2_1_a_request_entry_not_spelled_on_disk() {
-    let fx = Fx::new_in(&common::folding_root(), "t1-case");
+    let fx = Fx::new_folding("t1-case");
     if skip_unless_case_insensitive(&fx, "s2_1_a_request_entry_not_spelled_on_disk") {
         return;
     }
@@ -2135,7 +2138,7 @@ fn s2_1_a_request_entry_not_spelled_on_disk() {
         format!("is not spelled as on disk ({})", fx.root.join("src").join(rel).display())
     };
     refused_at_each(&fx, src_entry(&fx, "DEP"), &disk("dep"));
-    let fx = Fx::new_in(&common::folding_root(), "t1-nfd");
+    let fx = Fx::new_folding("t1-nfd");
     with_dependencies(&fx);
     let disk = |rel: &str| {
         format!("is not spelled as on disk ({})", fx.root.join("src").join(rel).display())
@@ -2143,7 +2146,7 @@ fn s2_1_a_request_entry_not_spelled_on_disk() {
     refused_at_each(&fx, src_entry(&fx, "cafe\u{301}"), &disk("caf\u{e9}"));
 
     // The owned entry, in another case.
-    let fx = Fx::new_in(&common::folding_root(), "t1-owned");
+    let fx = Fx::new_folding("t1-owned");
     let mut request = fx.rename();
     let upper = bytes_of(&fx.root.join("SRC"));
     request.ownership.owned = vec![upper.clone()];
@@ -2163,7 +2166,7 @@ fn s2_1_a_request_entry_not_spelled_on_disk() {
     for (name, rel, on_disk) in
         [("t1-rebuilt", "DEP", Some("dep")), ("t1-rebuilt-gone", "nope", None)]
     {
-        let fx = Fx::new_in(&common::folding_root(), name);
+        let fx = Fx::new_folding(name);
         with_dependencies(&fx);
         let mut request = fx.rename();
         let entry = src_entry(&fx, rel);
@@ -2240,11 +2243,12 @@ fn forged_entry_refused_by_apply(fx: &Fx, entry: &[u8]) -> Out {
 #[test]
 fn s2_1_a_forged_entry_in_another_case_is_refused_by_apply() {
     let Some(base) =
+        // test-scratch: one case owner: only this fixture creates a unique child of the checked root.
         common::folding_volume("s2_1_a_forged_entry_in_another_case_is_refused_by_apply")
     else {
         return;
     };
-    let fx = Fx::new_in(&base, "forged-case");
+    let fx = Fx::new_in(case_scratch::Scratch::new(&base, "wp075-forged-case").unwrap());
     let out = forged_entry_refused_by_apply(&fx, &bytes_of(&fx.root.join("SRC/Vendor")));
     let disk = format!("is not spelled as on disk ({})", fx.root.join("src/vendor").display());
     assert!(out.stderr.contains(&disk), "{out:#?}");
@@ -2281,3 +2285,6 @@ fn s7_3_recover_refused_until_the_entry_exists_again() {
     assert!(!fx.store().journal_path().exists(), "{out:#?}");
     assert_eq!(fs::read_to_string(fx.root.join("src/vendor/x.h")).unwrap(), "int v;\n");
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

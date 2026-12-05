@@ -1110,24 +1110,16 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
 }
 
 #[cfg(test)]
+use crate::case_scratch;
+
+#[cfg(test)]
 mod tests {
     //! `spec/model.md` §8.5 "The walk" and "The shard": the map task's
     //! composition of the parse task and the walk.
 
-    use std::path::PathBuf;
-
     use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Status};
 
     use super::{checked_edits, map_observer};
-
-    /// The directory test files go under: `SLIP_TEST_ROOT` when set and not
-    /// empty (the host's build volume), else the system temporary directory
-    /// (WP-122 FR3 N3).
-    fn test_root() -> PathBuf {
-        std::env::var_os("SLIP_TEST_ROOT")
-            .filter(|v| !v.is_empty())
-            .map_or_else(std::env::temp_dir, PathBuf::from)
-    }
 
     /// Writes `files` to a directory of its own and returns the map shard
     /// of `argv` there.
@@ -1135,11 +1127,12 @@ mod tests {
         name: &str,
         files: &[(&str, &str)],
         argv: &[&str],
-    ) -> Result<slip_model::Shard, String> {
-        let dir: PathBuf = test_root().join(format!("slip-cli-map-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let dir = std::fs::canonicalize(&dir).unwrap();
+    ) -> (super::case_scratch::Scratch, Result<slip_model::Shard, String>) {
+        let dir =
+            super::case_scratch::Scratch::in_test_root_or_temp(&format!("slip-cli-map-{name}"))
+                .unwrap()
+                .canonicalized()
+                .unwrap();
         for (rel, text) in files {
             std::fs::write(dir.join(rel), text).unwrap();
         }
@@ -1156,8 +1149,7 @@ mod tests {
             origins: vec![Origin { configuration: 0, entry: 0 }],
         };
         let shard = map_observer(&observer, 2, true);
-        let _ = std::fs::remove_dir_all(&dir);
-        shard
+        (dir, shard)
     }
 
     fn names(shard: &slip_model::Shard) -> Vec<&str> {
@@ -1168,8 +1160,9 @@ mod tests {
     // parse task's counters with the walk's, sorted by name.
     #[test]
     fn s8_5_ok_shard_has_digests_and_counters() {
-        let shard =
-            map_in("ok", &[("a.cpp", "int f() { return 1; }\n")], &["c++", "a.cpp"]).unwrap();
+        let (_scratch, shard) =
+            map_in("ok", &[("a.cpp", "int f() { return 1; }\n")], &["c++", "a.cpp"]);
+        let shard = shard.unwrap();
         shard.validate().unwrap();
         assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
         assert_eq!(shard.round, 2);
@@ -1186,8 +1179,9 @@ mod tests {
     // parse task's (`diagnosed`, no `digests`, no digest counter).
     #[test]
     fn s8_5_walk_skipped_on_a_unit_with_errors() {
-        let shard =
-            map_in("diag", &[("a.cpp", "int f() { return nope; }\n")], &["c++", "a.cpp"]).unwrap();
+        let (_scratch, shard) =
+            map_in("diag", &[("a.cpp", "int f() { return nope; }\n")], &["c++", "a.cpp"]);
+        let shard = shard.unwrap();
         assert_eq!(shard.outcome.status, Status::Diagnosed, "{:?}", shard.outcome);
         assert!(shard.digests.is_none());
         assert_eq!(names(&shard), ["inputs.bytes", "inputs.files", "pp.tokens"]);
@@ -1198,12 +1192,12 @@ mod tests {
     // task's, `diagnosed` (review F2).
     #[test]
     fn s8_5_unit_with_errors_and_too_little_stack_is_diagnosed() {
-        let shard = map_in(
+        let (_scratch, shard) = map_in(
             "diag-stack",
             &[("a.cpp", "int f() { return nope; }\n")],
             &["c++", "-fkiln-stack-size=8M", "a.cpp"],
-        )
-        .unwrap();
+        );
+        let shard = shard.unwrap();
         assert_eq!(shard.outcome.status, Status::Diagnosed, "{:?}", shard.outcome);
         assert!(shard.digests.is_none());
     }
@@ -1211,9 +1205,9 @@ mod tests {
     // §8.5 "The stack": a walk that reports an error fails the job.
     #[test]
     fn s8_5_too_little_stack_fails_the_job() {
-        let e =
-            map_in("stack", &[("a.cpp", "int x;\n")], &["c++", "-fkiln-stack-size=8M", "a.cpp"])
-                .unwrap_err();
+        let (_scratch, shard) =
+            map_in("stack", &[("a.cpp", "int x;\n")], &["c++", "-fkiln-stack-size=8M", "a.cpp"]);
+        let e = shard.unwrap_err();
         assert!(e.starts_with("the front end's thread has "), "{e}");
     }
 
@@ -1333,9 +1327,7 @@ template <class T> struct P;
 template <class T> requires (sizeof(f(T())) == 1) struct P<T*>;
 template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
 ";
-        let root = test_root().join(format!("slip-worker-m1-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let root = super::case_scratch::Scratch::in_test_root_or_temp("slip-worker-m1").unwrap();
         std::fs::write(root.join("a.cpp"), src).unwrap();
         let obs = Observer {
             id: Digest([7; 32]),
@@ -1397,9 +1389,8 @@ template <class T> requires (sizeof(f(T())) == 1) struct P<T*>;
 template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
 int use() { return hdr_a() + hdr_b(); }
 ";
-        let root = test_root().join(format!("slip-worker-m1-adv-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let root =
+            super::case_scratch::Scratch::in_test_root_or_temp("slip-worker-m1-adv").unwrap();
         std::fs::write(root.join("hdr.h"), hdr).unwrap();
         std::fs::write(root.join("a.cpp"), main).unwrap();
         let obs = Observer {
@@ -1488,8 +1479,8 @@ int use() { return hdr_a() + hdr_b(); }
         use slip_model::keys::{Key, KeyKind, Name, Parent};
         use slip_model::owned_lists::{OwnedList, Space};
 
-        let root = test_root().join(format!("slip-cli-wp172-pub-fail-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root =
+            super::case_scratch::Scratch::in_test_root_or_temp("slip-cli-wp172-pub-fail").unwrap();
         let store = Store::open(&root, Access::Exclusive).unwrap();
         // Replace `<store>/blobs` with a regular file so `publish_blob` fails
         // reliably even when running as root.

@@ -24,6 +24,16 @@ fn img(
     let mut q: Vec<(&str, &str)> = vec![("dep/d.h", DEP)];
     q.extend_from_slice(post);
     let root = trees(name, &p, &q);
+    img_in(name, &root, obs, stays, kept)
+}
+
+fn img_in(
+    name: &str,
+    root: &Path,
+    obs: &[(&str, &[&str])],
+    stays: &[&str],
+    kept: &[slip_model::Digest],
+) -> (Outcome, String) {
     let (pp, qq, work) = (root.join("pre"), root.join("post"), root.join("work"));
     let image = Image {
         pre: &pp,
@@ -204,14 +214,7 @@ fn known_limit_tu_local_at_split_across_files_rejected() {
         assert_eq!(ids.len(), 2, "{ids:?}");
         for id in &ids {
             let d = slip_model::Digest::from_hex(id).unwrap();
-            let (o, decl) = img(
-                &name,
-                &[("a.cpp", a), ("b.cpp", b)],
-                &[("a.cpp", a_img), ("b.cpp", b_img)],
-                &obs,
-                &[],
-                &[d],
-            );
+            let (o, decl) = img_in(&name, &root, &obs, &[], &[d]);
             assert!(matches!(o, Outcome::Rejected(_)), "{name} {}: {o:?}\n{decl}", &id[..16]);
             // One `stayer` line, the `KeyId`'s: both `counter`s are kept.
             assert_eq!(stayers(&decl), 1, "{decl}");
@@ -234,12 +237,10 @@ const RB_B: &str = "#include \"h.h\"\nnamespace legacy { static int sf() { retur
 
 fn rb_img(
     name: &str,
-    post: &[(&str, &str)],
+    root: &Path,
     stays: &[&str],
     kept: &[slip_model::Digest],
 ) -> (Outcome, String) {
-    let pre = [("h.h", RB_H), ("a.cpp", RB_A), ("b.cpp", RB_B)];
-    let root = trees(name, &pre, post);
     let obs: [(&str, &[&str]); 2] = [("a.cpp", &[]), ("b.cpp", &[])];
     let (pp, qq, work) = (root.join("pre"), root.join("post"), root.join("work"));
     let image = Image {
@@ -258,10 +259,8 @@ fn rb_img(
     (o, declared)
 }
 
-/// The unit ids `stay legacy::sf` binds in the pre-image of tree `name`.
-fn rb_ids(name: &str) -> Vec<String> {
-    let pre = [("h.h", RB_H), ("a.cpp", RB_A), ("b.cpp", RB_B)];
-    let root = trees(name, &pre, &pre);
+/// The unit ids `stay legacy::sf` binds in the pre-image of `root`.
+fn rb_ids(root: &Path) -> Vec<String> {
     let obs: [(&str, &[&str]); 2] = [("a.cpp", &[]), ("b.cpp", &[])];
     let image = Image {
         pre: &root.join("pre"),
@@ -288,13 +287,17 @@ fn pb_recheck_b_h_header_first_split_rejected() {
         "#pragma once\nnamespace legacy { static int sf(); }\nnamespace acme { int m(); }\n";
     let b_wrong = "#include \"h.h\"\nnamespace acme { static int sf() { return 7; } }\nint fb() { return acme::sf(); }\n";
     let b_right = RB_B;
-    // The same tree name for ids and images: a TU-local id hashes the absolute path.
+    // Keep the same pre-image for the ID lookup and verify. A TU-local ID hashes its path.
     for (pn, b_img, want_reject) in [("wrong", b_wrong, true), ("right", b_right, false)] {
         let name = format!("pb-rb-h-hdr-first-{pn}");
-        let ids = rb_ids(&name);
+        let pre = [("h.h", RB_H), ("a.cpp", RB_A), ("b.cpp", RB_B)];
+        let root = trees(&name, &pre, &pre);
+        let ids = rb_ids(&root);
         eprintln!("pb-recheck-b {name}: ids {ids:?}");
         assert_eq!(ids.len(), 1, "one id, the header's: {ids:?}");
-        let post = [("h.h", h_post), ("a.cpp", a_post), ("b.cpp", b_img)];
+        for (rel, text) in [("h.h", h_post), ("a.cpp", a_post), ("b.cpp", b_img)] {
+            std::fs::write(root.join("post").join(rel), text).unwrap();
+        }
         let d = slip_model::Digest::from_hex(&ids[0]).unwrap();
         let at = format!("@{}", &ids[0][..16]);
         for (how, stays, kept) in [
@@ -302,7 +305,7 @@ fn pb_recheck_b_h_header_first_split_rejected() {
             ("kept", vec![], vec![d]),
             ("at", vec![at.as_str()], vec![]),
         ] {
-            let (o, decl) = rb_img(&name, &post, &stays, &kept);
+            let (o, decl) = rb_img(&name, &root, &stays, &kept);
             eprintln!("pb-recheck-b {name} {how}: stayers {}", stayers(&decl));
             if want_reject {
                 assert!(matches!(o, Outcome::Rejected(_)), "{name} {how}: {o:?}\n{decl}");

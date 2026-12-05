@@ -9,9 +9,8 @@ mod common;
 
 use std::fs;
 use std::io::{self, Cursor};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 
@@ -28,28 +27,10 @@ use slip_model::{
 // ---------------------------------------------------------------------------
 // Helpers
 
-struct Scratch(PathBuf);
-
-impl std::ops::Deref for Scratch {
-    type Target = Path;
-    fn deref(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use case_scratch::Scratch;
 
 fn scratch(tag: &str) -> Scratch {
-    static N: AtomicUsize = AtomicUsize::new(0);
-    let n = N.fetch_add(1, Ordering::SeqCst);
-    let d = common::work_root().join(format!("slip-exec-worker-{}-{tag}-{n}", std::process::id()));
-    let _ = fs::remove_dir_all(&d);
-    fs::create_dir_all(&d).unwrap();
-    Scratch(d)
+    Scratch::from_root(common::work_root, &format!("slip-exec-worker-{tag}")).unwrap()
 }
 
 fn d(n: u8) -> Digest {
@@ -941,3 +922,6 @@ fn fixture_fake_worker_misbehaviours() {
     w.send(&ToWorker::Job(Box::new(job(&s, "no-such"))));
     assert!(matches!(w.recv(), Some(ToCoordinator::Failed { .. })));
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

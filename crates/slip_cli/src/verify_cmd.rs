@@ -449,6 +449,9 @@ pub(crate) fn beside(path: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
+use crate::case_scratch;
+
+#[cfg(test)]
 mod tests {
     //! `spec/verify.md` §7 "This run's shard", which the executable cannot
     //! reach (between the pool's return and the reading of the shards
@@ -557,7 +560,7 @@ mod tests {
     // filter is tested here, over a store whose files are put in place.
     #[test]
     fn s7_map_shard_of_the_observer_phase_and_round() {
-        let dir = std::env::temp_dir().join(format!("slip-wp053-map-{}", std::process::id()));
+        let dir = case_scratch::Scratch::in_temp("slip-wp053-map").unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         let store = Store::open(&dir, Access::Exclusive).unwrap();
         let plan = Digest([9; 32]);

@@ -22,14 +22,14 @@ fn checked_file(path: &str) -> bool {
 }
 
 /// Whether `toks[i..]` starts with the outer attribute `#[cfg(test)]`.
-fn is_cfg_test(toks: &[Token<'_>], i: usize) -> bool {
+pub(super) fn is_cfg_test(toks: &[Token<'_>], i: usize) -> bool {
     const ATTR: [&str; 7] = ["#", "[", "cfg", "(", "test", ")", "]"];
     toks.get(i..i + ATTR.len()).is_some_and(|s| s.iter().zip(ATTR).all(|(t, w)| t.text == w))
 }
 
 /// Starting at `open` (`toks[i].text == open`), the index after its
 /// matching `close` (or `toks.len()` if unbalanced).
-fn skip_balanced(toks: &[Token<'_>], mut i: usize, open: &str, close: &str) -> usize {
+pub(super) fn skip_balanced(toks: &[Token<'_>], mut i: usize, open: &str, close: &str) -> usize {
     let mut depth = 0usize;
     while i < toks.len() {
         if toks[i].text == open {
@@ -48,8 +48,7 @@ fn skip_balanced(toks: &[Token<'_>], mut i: usize, open: &str, close: &str) -> u
 /// Starting at `#[cfg(test)]`, the index after the annotated item (including
 /// any stacked outer attributes and its `{ ... }` body, terminating `;` or
 /// `,`, or stopping before an enclosing `}` that was not opened here).
-fn skip_cfg_test_item(toks: &[Token<'_>], mut i: usize) -> usize {
-    i += 7;
+pub(super) fn skip_annotated_item(toks: &[Token<'_>], mut i: usize) -> usize {
     while toks.get(i).is_some_and(|t| t.text == "#")
         && toks.get(i + 1).is_some_and(|t| t.text == "[")
     {
@@ -103,7 +102,7 @@ fn bad_lines(text: &str) -> Vec<usize> {
     let mut i = 0;
     while i < toks.len() {
         if is_cfg_test(&toks, i) {
-            i = skip_cfg_test_item(&toks, i);
+            i = skip_annotated_item(&toks, i + 7);
             continue;
         }
         if toks[i].text == "canonicalize" {

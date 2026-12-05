@@ -2050,6 +2050,7 @@ const CLEANUP_TOKEN_ENV: &str = "SLIP_TRANSFORM_CLEANUP_TOKEN";
 fn next_cleanup_token(tag: &str) -> String {
     static NEXT_TOKEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let seq = NEXT_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // test-scratch: atomic sequence: this process marker includes the invocation counter.
     format!("{tag}-{}-{seq}", std::process::id())
 }
 
@@ -2295,6 +2296,7 @@ impl FallbackTokenCleanup {
 
 impl Drop for FallbackTokenCleanup {
     fn drop(&mut self) {
+        // test-scratch: not a path: the PID identifies the process or group this case checks.
         let own_pg = proc_state_and_pgrp(&std::process::id().to_string()).map(|(_, pg)| pg);
         let Ok(rd) = std::fs::read_dir("/proc") else {
             return;
@@ -4340,6 +4342,7 @@ fn s11_5_work_directories_under_slip_test_root() {
     b.write("post/a.cpp", POST);
     b.write("expect.txt", &golden(&main_out(&r)));
 
+    // test-scratch: one case owner: the environment map supplies this fixture's private root.
     let env = [("SLIP_TEST_ROOT", test_root.to_str().unwrap())];
     let (code, out, _) = xtask_env(&root, &["--slip", FAKE, "--no-clang"], &env);
     let base = test_root.join("transform").join(root.file_name().unwrap()).join("rename");
@@ -4360,6 +4363,7 @@ fn s11_5_work_directories_under_slip_test_root() {
     let (code, out, _) = xtask_env(&root, &["--slip", FAKE, "--no-clang", "--only", "a-"], &env);
     assert_eq!(code, Some(0), "{out}");
     // A relative value is refused before any test runs.
+    // test-scratch: never written: the relative root is refused before the test writes.
     let (code, out, _) = xtask_env(&root, &["--slip", FAKE], &[("SLIP_TEST_ROOT", "rel")]);
     assert_eq!(
         (code, out.as_str()),
@@ -4406,6 +4410,7 @@ fn s6_2_require_case_insensitive() {
     let (c, _) =
         standard_in(Case::under("req-ci", &test_root), &txt, &[("a.cpp", PRE, POST)], |g| g);
     assert_eq!(c.test().require, [Capability::CaseInsensitive]);
+    // test-scratch: one case owner: the environment map supplies this fixture's private root.
     let env = [("SLIP_TEST_ROOT", test_root.to_str().unwrap())];
     if folds {
         // On a case-folding volume the test runs and passes.
@@ -4430,6 +4435,7 @@ fn s6_2_require_case_insensitive() {
         let (code, out, _) = xtask_env(
             &c.root,
             &["--slip", FAKE, "--no-clang"],
+            // test-scratch: one case owner: the environment map supplies this fixture's private root.
             &[("SLIP_TEST_ROOT", test_root.to_str().unwrap()), ("SLIP_REQUIRE_ALL", "1")],
         );
         assert_eq!(code, Some(1), "{out}");
@@ -5959,6 +5965,7 @@ fn wp246_transform_prints_resolved_clang_oracle_line() {
     let resolved =
         xtask::transform::resolve_clang_path(&clang, Path::new("/"), path_env.as_deref());
     let cwd = std::env::current_dir().unwrap();
+    // test-scratch: never written: the version invocation performs no compilation.
     let ver = xtask::transform::probe_clang_version(&resolved, &cwd, &std::env::temp_dir())
         .expect("clang --version");
     let expected = xtask::transform::format_clang_oracle(&resolved, &ver);
