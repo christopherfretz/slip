@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{FORMS, Form, K, M, Nttp, Outcome, V, Wrap, nttp};
+use super::{FORMS, Form, K, Nttp, Outcome, V, Wrap, nttp};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
@@ -147,23 +147,23 @@ const EXPECTED: &[HostRow] = &[
     ),
     (
         "MemberVar",
-        [V, M, M, M, V, M, M, M, V, M, M, M, M, V, M],
-        [M, M, M, M, M, M, M, M, M, M, M, M, M, M, M],
+        [V, K, K, K, V, K, K, K, V, K, K, K, K, V, K],
+        [K, K, K, K, K, K, K, K, K, K, K, K, K, K, K],
     ),
     (
         "MemberVarOut",
-        [V, M, M, M, V, M, M, M, V, M, M, M, M, V, M],
-        [M, M, M, M, M, M, M, M, M, M, M, M, M, M, M],
+        [V, K, K, K, V, K, K, K, V, K, K, K, K, V, K],
+        [K, K, K, K, K, K, K, K, K, K, K, K, K, K, K],
     ),
     (
         "NtInTmpl",
-        [V, M, M, M, V, M, M, M, V, M, M, M, M, V, M],
-        [M, M, M, M, M, M, M, M, M, M, M, M, M, M, M],
+        [V, K, K, K, V, K, K, K, V, K, K, K, K, V, K],
+        [K, K, K, K, K, K, K, K, K, K, K, K, K, K, K],
     ),
     (
         "NtInTmplVar",
-        [V, M, M, M, V, M, M, M, V, M, M, M, M, V, M],
-        [M, M, M, M, M, M, M, M, M, M, M, M, M, M, M],
+        [V, K, K, K, V, K, K, K, V, K, K, K, K, V, K],
+        [K, K, K, K, K, K, K, K, K, K, K, K, K, K, K],
     ),
     (
         "NtOutClass",

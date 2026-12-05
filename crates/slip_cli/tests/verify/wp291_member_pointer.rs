@@ -1,15 +1,15 @@
-//! Kiln WP-4282. The substituted member-pointer qualifier still has no
-//! binding row. Its unaccounted substitution makes verification refuse.
+//! Kiln WP-4282 records the operand binding of a substituted member-pointer
+//! qualifier. The verification groups include its change, alongside any
+//! unread substitution keys reported by the same case.
 
-use std::process::Command;
-
-use super::{Fixture, assert_verdict, groups, run_bounded, states, wp261_run};
+use super::{Fixture, assert_verdict, groups, oracle, run_bounded, states, wp261_run};
 
 const SUBJECT: &str = "namespace n { struct S { struct X {}; }; }\n";
 const INHERITED_SUBJECT: &str = "struct Base { struct X {}; };\n\
     namespace n { struct S : Base { struct X {}; }; }\n";
 const CONCEPT_FINDINGS: &[(&str, &str)] = &[
     ("changed", "b"),
+    ("derived_changed", "HasMP::<operands>"),
     ("derived_changed", "b::<value>"),
     ("derived_indeterminate", "<substitution kind satisfaction>"),
 ];
@@ -25,12 +25,8 @@ fn check(name: &str, subject: &str, body: &str, witnesses: [&str; 2], expected: 
     for (side, source, witness) in [("pre", &pre, witnesses[0]), ("post", &post, witnesses[1])] {
         let path = proof.join(format!("{side}.cpp"));
         std::fs::write(&path, format!("{source}static_assert({witness});\n")).unwrap();
-        let mut clang = Command::new("clang++-19");
-        clang
-            .env_clear()
-            .env("TMPDIR", proof.path())
-            .args(["--no-default-config", "-fno-crash-diagnostics", "-std=c++20", "-fsyntax-only"])
-            .arg(path);
+        let mut clang = oracle::oracle().compile();
+        clang.env("TMPDIR", proof.path()).args(["-std=c++20", "-fsyntax-only"]).arg(path);
         let out = run_bounded(clang);
         assert_eq!(out.code(), Some(0), "{name}, {side}: {out:?}");
     }
@@ -86,10 +82,6 @@ fn wp291_wp4282_variable_partial_member_pointer_is_refused() {
             ("derived_changed", "b::<value>"),
             ("derived_changed", "v<n::S, void>::<definition>"),
             ("derived_changed", "v<n::S, void>::<value>"),
-            (
-                "derived_indeterminate",
-                "bindings in the match of v<type-parameter-0-0, decltype(void(sizeof(int T::X::*)))> for <n::S, void>",
-            ),
         ],
     );
 }
@@ -102,6 +94,10 @@ fn wp291_wp4282_class_default_member_pointer_is_refused() {
         "template<class T, class U = int T::X::*> struct C { using type = U; };\n\
          using Observed = C<n::S>;\n",
         ["!__is_same(Observed::type, int Base::X::*)", "__is_same(Observed::type, int Base::X::*)"],
-        &[("changed", "Observed"), ("derived_indeterminate", "<substitution kind default_arg>")],
+        &[
+            ("changed", "Observed"),
+            ("derived_changed", "C::<operands>"),
+            ("derived_indeterminate", "<substitution kind default_arg>"),
+        ],
     );
 }

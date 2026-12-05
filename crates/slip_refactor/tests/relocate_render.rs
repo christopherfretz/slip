@@ -7489,7 +7489,13 @@ fn render_wp217_adl_partner_through_inline_namespace() {
         &[("x.h", &x), ("a.h", a), ("c.cpp", c), ("m.cpp", m)],
         &["c.cpp", "m.cpp"],
         &[("none", ""), P_K],
-        |pn, d| assert!(stays_either(d, "legacy::A"), "{pn}: A moves:\n{}", d.summary()),
+        |pn, d| {
+            assert!(
+                d.reasons("legacy::A").contains(&StayReason::S4Adl),
+                "{pn}: kind 7 lost the non-member ADL hold:\n{}",
+                d.summary()
+            );
+        },
     );
 }
 
@@ -11765,7 +11771,8 @@ fn over_refusal() {
 }
 
 /// Review 232b Q2 control: no staying copy; the directive-only block moves and `M`
-/// keeps finding `ext::E` in `acme`.
+/// keeps finding `ext::E` in `acme`. Kiln WP-4536's ordinary type route
+/// reaches P0 without making `M` an ADL stayer.
 #[test]
 fn empty_root_control() {
     let x = "#pragma once\n\
@@ -11777,6 +11784,8 @@ fn empty_root_control() {
              int use() { return $(legacy::S){1}.s + $(legacy::M){{2}}.y.e; }\n";
     let r = run("wp232b_empty_ctl", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), "stay legacy::S\n");
     assert!(r.stays("legacy::S") && !r.stays("legacy::M"), "{}", r.summary());
+    let post = post_of(&r, "m.cpp");
+    assert!(post.contains("acme::M"), "{post}");
 }
 
 /// Review 232b Q2: a staying copy and a directive-only block. Fix round 1 kept the

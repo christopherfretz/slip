@@ -1,0 +1,2 @@
+changed template <class> int P<type-parameter-0-0 *>::call() requires (f(P<T *>::n) > 0)
+indeterminate <substitution kind satisfaction> (unaccounted substitution/kind)
