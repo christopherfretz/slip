@@ -1,2 +1,4 @@
 exact derived
 derived-changed S::S<T>()::<operands>
+indeterminate-a <substitution kind alias> (unaccounted substitution/kind)
+indeterminate-b <substitution kind alias> (unaccounted substitution/kind)

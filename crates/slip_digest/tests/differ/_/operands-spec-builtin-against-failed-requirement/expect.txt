@@ -6,3 +6,5 @@ added <static_assert>
 removed <static_assert>
 # `Add<E>`'s row of `+` names nothing (`builtin`) on side A; side B has no row.
 derived-removed Add::<operands>
+indeterminate-a <substitution kind satisfaction> (unaccounted substitution/kind)
+indeterminate-b <substitution kind satisfaction> (unaccounted substitution/kind)

@@ -1,12 +1,7 @@
 # Un-pended at Kiln pin fba458ceb (Kiln WP-3740 / #972 + own_spelling::collect_decl_spelling).
 added f(long)
 changed template <class> requires (sizeof (f(T())) == 1) P<type-parameter-0-0 *>
-# WP-267 fix round 3 (form B; coordinator's ruling of 2026-12-05): side A's
-# match of the constrained partial for `<long *>` has a Kiln account that is
-# not whole. Kiln `07530ba1e` gives `unaccounted=1 unlinked_sat=1`: the
-# requires-clause's satisfaction is delegated with no key. So the match's unit
-# fails closed (`substitution/unaccounted`). Side B selects the primary and
-# has no match. The lines above are the fixture's own expectation. When Kiln
-# WP-3550 stage 2 (`Satisfaction` keys) is on the pin, delete this note and
-# the `indeterminate-a` line below.
-indeterminate-a bindings in the match of template <class> requires (sizeof (f(T())) == 1) P<type-parameter-0-0 *> for <long *> (unaccounted substitution/unaccounted)
+# WP-4483 links the former unaccounted match to a Satisfaction key. Slip
+# still refuses that key kind.
+indeterminate-a <substitution kind satisfaction> (unaccounted substitution/kind)
+indeterminate-b <substitution kind satisfaction> (unaccounted substitution/kind)

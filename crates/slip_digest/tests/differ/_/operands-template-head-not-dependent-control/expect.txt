@@ -10,3 +10,5 @@ derived-removed ntc<int, 1>()
 derived-removed ntc<int, 1>()::<definition>
 derived-added ntc<int, 1>()
 derived-added ntc<int, 1>()::<definition>
+indeterminate-a <substitution kind satisfaction> (unaccounted substitution/kind)
+indeterminate-b <substitution kind satisfaction> (unaccounted substitution/kind)
