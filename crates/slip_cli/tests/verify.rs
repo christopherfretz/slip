@@ -5083,154 +5083,134 @@ fn wp268_subject_matrix(cases: &[(&str, &str, &str)]) {
 }
 
 // These rows emit the exact post-image diagnostics at `1ff41c089`.
+const WP4307_NAMESPACE_SUBJECTS: &[(&str, &str, &str)] = &wp268_namespace_subjects![
+    (
+        "amdgpu_flat_work_group_size(1,64)",
+        "'amdgpu_flat_work_group_size' attribute only applies to kernel functions"
+    ),
+    (
+        "amdgpu_max_num_work_groups(1)",
+        "'amdgpu_max_num_work_groups' attribute only applies to kernel functions"
+    ),
+    ("amdgpu_num_sgpr(1)", "'amdgpu_num_sgpr' attribute only applies to kernel functions"),
+    ("amdgpu_num_vgpr(1)", "'amdgpu_num_vgpr' attribute only applies to kernel functions"),
+    ("amdgpu_waves_per_eu(1)", "'amdgpu_waves_per_eu' attribute only applies to kernel functions"),
+    (
+        "argument_with_type_tag(mpi,1,2)",
+        "'argument_with_type_tag' attribute only applies to non-K&R-style functions"
+    ),
+    (
+        "available_only_in_default_eval_method",
+        "'available_only_in_default_eval_method' attribute only applies to typedefs"
+    ),
+    (
+        "capability(\"x\")",
+        "'capability' attribute only applies to structs, unions, classes, and typedefs"
+    ),
+    (
+        "carries_dependency",
+        "'carries_dependency' attribute only applies to parameters, Objective-C methods, and functions"
+    ),
+    ("cf_audited_transfer", "'cf_audited_transfer' attribute only applies to functions"),
+    ("cf_unknown_transfer", "'cf_unknown_transfer' attribute only applies to functions"),
+    ("error(\"x\")", "'error' attribute only applies to functions"),
+    (
+        "intel_reqd_sub_group_size(8)",
+        "'intel_reqd_sub_group_size' attribute only applies to functions"
+    ),
+    ("ns_error_domain(X)", "'ns_error_domain' attribute only applies to enums"),
+    (
+        "objc_arc_weak_reference_unavailable",
+        "'objc_arc_weak_reference_unavailable' attribute only applies to Objective-C interfaces"
+    ),
+    ("objc_boxable", "'objc_boxable' attribute only applies to structs, unions, and classes"),
+    (
+        "objc_bridge(X)",
+        "'objc_bridge' attribute only applies to structs, unions, classes, and typedefs"
+    ),
+    (
+        "objc_bridge_mutable(X)",
+        "'objc_bridge_mutable' attribute only applies to structs, unions, and classes"
+    ),
+    ("objc_class_stub", "'objc_class_stub' attribute only applies to Objective-C interfaces"),
+    (
+        "objc_designated_initializer",
+        "'objc_designated_initializer' attribute only applies to Objective-C methods"
+    ),
+    ("objc_exception", "'objc_exception' attribute only applies to Objective-C interfaces"),
+    ("objc_method_family", "'objc_method_family' attribute only applies to Objective-C methods"),
+    ("objc_ownership(strong)", "'objc_ownership' attribute only applies to variables"),
+    ("objc_precise_lifetime", "'objc_precise_lifetime' attribute only applies to variables"),
+    (
+        "objc_protocol_requires_explicit_implementation",
+        "'objc_protocol_requires_explicit_implementation' attribute only applies to Objective-C protocols"
+    ),
+    (
+        "objc_requires_property_definitions",
+        "'objc_requires_property_definitions' attribute only applies to Objective-C interfaces"
+    ),
+    ("objc_requires_super", "'objc_requires_super' attribute only applies to Objective-C methods"),
+    (
+        "objc_returns_inner_pointer",
+        "'objc_returns_inner_pointer' attribute only applies to Objective-C methods and Objective-C properties"
+    ),
+    ("objc_root_class", "'objc_root_class' attribute only applies to Objective-C interfaces"),
+    (
+        "objc_runtime_name",
+        "'objc_runtime_name' attribute only applies to Objective-C interfaces and Objective-C protocols"
+    ),
+    (
+        "objc_runtime_visible",
+        "'objc_runtime_visible' attribute only applies to Objective-C interfaces"
+    ),
+    (
+        "objc_subclassing_restricted",
+        "'objc_subclassing_restricted' attribute only applies to Objective-C interfaces"
+    ),
+    ("opencl_unroll_hint", "'opencl_unroll_hint' attribute cannot be applied to a declaration"),
+    (
+        "pointer_with_type_tag(mpi,1,2)",
+        "'pointer_with_type_tag' attribute only applies to non-K&R-style functions"
+    ),
+    ("preferred_type", "'preferred_type' attribute only applies to bit-field data members"),
+    ("reqd_work_group_size(1,1,1)", "'reqd_work_group_size' attribute only applies to functions"),
+    (
+        "shared_capability(\"x\")",
+        "'shared_capability' attribute only applies to structs, unions, classes, and typedefs"
+    ),
+    (
+        "swift_async_name(\"f()\")",
+        "'swift_async_name' attribute only applies to Objective-C methods and functions"
+    ),
+    (
+        "swift_bridge(\"x\")",
+        "'swift_bridge' attribute only applies to tag types, typedefs, Objective-C interfaces, and Objective-C protocols"
+    ),
+    ("swift_bridged_typedef", "'swift_bridged_typedef' attribute only applies to typedefs"),
+    ("swift_error", "'swift_error' attribute only applies to functions and Objective-C methods"),
+    ("swift_newtype", "'swift_newtype' attribute only applies to typedefs"),
+    ("swift_objc_members", "'swift_objc_members' attribute only applies to Objective-C interfaces"),
+    ("swift_wrapper", "'swift_wrapper' attribute only applies to typedefs"),
+    (
+        "type_tag_for_datatype(mpi, int)",
+        "'type_tag_for_datatype' attribute only applies to variables"
+    ),
+    ("vec_type_hint", "'vec_type_hint' attribute only applies to functions"),
+    ("vecreturn", "'vecreturn' attribute only applies to classes"),
+    ("warning(\"x\")", "'warning' attribute only applies to functions"),
+    ("work_group_size_hint(1,1,1)", "'work_group_size_hint' attribute only applies to functions"),
+];
+
 #[test]
 #[ignore = "Kiln WP-4307"]
 fn wp268_fr3_wp4307_attribute_subject_matrix() {
-    let namespaces = wp268_namespace_subjects![
-        (
-            "amdgpu_flat_work_group_size(1,64)",
-            "'amdgpu_flat_work_group_size' attribute only applies to kernel functions"
-        ),
-        (
-            "amdgpu_max_num_work_groups(1)",
-            "'amdgpu_max_num_work_groups' attribute only applies to kernel functions"
-        ),
-        ("amdgpu_num_sgpr(1)", "'amdgpu_num_sgpr' attribute only applies to kernel functions"),
-        ("amdgpu_num_vgpr(1)", "'amdgpu_num_vgpr' attribute only applies to kernel functions"),
-        (
-            "amdgpu_waves_per_eu(1)",
-            "'amdgpu_waves_per_eu' attribute only applies to kernel functions"
-        ),
-        (
-            "argument_with_type_tag(mpi,1,2)",
-            "'argument_with_type_tag' attribute only applies to non-K&R-style functions"
-        ),
-        (
-            "available_only_in_default_eval_method",
-            "'available_only_in_default_eval_method' attribute only applies to typedefs"
-        ),
-        (
-            "capability(\"x\")",
-            "'capability' attribute only applies to structs, unions, classes, and typedefs"
-        ),
-        (
-            "carries_dependency",
-            "'carries_dependency' attribute only applies to parameters, Objective-C methods, and functions"
-        ),
-        ("cf_audited_transfer", "'cf_audited_transfer' attribute only applies to functions"),
-        ("cf_unknown_transfer", "'cf_unknown_transfer' attribute only applies to functions"),
-        ("error(\"x\")", "'error' attribute only applies to functions"),
-        (
-            "intel_reqd_sub_group_size(8)",
-            "'intel_reqd_sub_group_size' attribute only applies to functions"
-        ),
-        ("ns_error_domain(X)", "'ns_error_domain' attribute only applies to enums"),
-        (
-            "objc_arc_weak_reference_unavailable",
-            "'objc_arc_weak_reference_unavailable' attribute only applies to Objective-C interfaces"
-        ),
-        ("objc_boxable", "'objc_boxable' attribute only applies to structs, unions, and classes"),
-        (
-            "objc_bridge(X)",
-            "'objc_bridge' attribute only applies to structs, unions, classes, and typedefs"
-        ),
-        (
-            "objc_bridge_mutable(X)",
-            "'objc_bridge_mutable' attribute only applies to structs, unions, and classes"
-        ),
-        ("objc_class_stub", "'objc_class_stub' attribute only applies to Objective-C interfaces"),
-        (
-            "objc_designated_initializer",
-            "'objc_designated_initializer' attribute only applies to Objective-C methods"
-        ),
-        ("objc_exception", "'objc_exception' attribute only applies to Objective-C interfaces"),
-        (
-            "objc_method_family",
-            "'objc_method_family' attribute only applies to Objective-C methods"
-        ),
-        ("objc_ownership(strong)", "'objc_ownership' attribute only applies to variables"),
-        ("objc_precise_lifetime", "'objc_precise_lifetime' attribute only applies to variables"),
-        (
-            "objc_protocol_requires_explicit_implementation",
-            "'objc_protocol_requires_explicit_implementation' attribute only applies to Objective-C protocols"
-        ),
-        (
-            "objc_requires_property_definitions",
-            "'objc_requires_property_definitions' attribute only applies to Objective-C interfaces"
-        ),
-        (
-            "objc_requires_super",
-            "'objc_requires_super' attribute only applies to Objective-C methods"
-        ),
-        (
-            "objc_returns_inner_pointer",
-            "'objc_returns_inner_pointer' attribute only applies to Objective-C methods and Objective-C properties"
-        ),
-        ("objc_root_class", "'objc_root_class' attribute only applies to Objective-C interfaces"),
-        (
-            "objc_runtime_name",
-            "'objc_runtime_name' attribute only applies to Objective-C interfaces and Objective-C protocols"
-        ),
-        (
-            "objc_runtime_visible",
-            "'objc_runtime_visible' attribute only applies to Objective-C interfaces"
-        ),
-        (
-            "objc_subclassing_restricted",
-            "'objc_subclassing_restricted' attribute only applies to Objective-C interfaces"
-        ),
-        ("opencl_unroll_hint", "'opencl_unroll_hint' attribute cannot be applied to a declaration"),
-        (
-            "pointer_with_type_tag(mpi,1,2)",
-            "'pointer_with_type_tag' attribute only applies to non-K&R-style functions"
-        ),
-        ("preferred_type", "'preferred_type' attribute only applies to bit-field data members"),
-        (
-            "reqd_work_group_size(1,1,1)",
-            "'reqd_work_group_size' attribute only applies to functions"
-        ),
-        (
-            "shared_capability(\"x\")",
-            "'shared_capability' attribute only applies to structs, unions, classes, and typedefs"
-        ),
-        (
-            "swift_async_name(\"f()\")",
-            "'swift_async_name' attribute only applies to Objective-C methods and functions"
-        ),
-        (
-            "swift_bridge(\"x\")",
-            "'swift_bridge' attribute only applies to tag types, typedefs, Objective-C interfaces, and Objective-C protocols"
-        ),
-        ("swift_bridged_typedef", "'swift_bridged_typedef' attribute only applies to typedefs"),
-        (
-            "swift_error",
-            "'swift_error' attribute only applies to functions and Objective-C methods"
-        ),
-        ("swift_newtype", "'swift_newtype' attribute only applies to typedefs"),
-        (
-            "swift_objc_members",
-            "'swift_objc_members' attribute only applies to Objective-C interfaces"
-        ),
-        ("swift_wrapper", "'swift_wrapper' attribute only applies to typedefs"),
-        (
-            "type_tag_for_datatype(mpi, int)",
-            "'type_tag_for_datatype' attribute only applies to variables"
-        ),
-        ("vec_type_hint", "'vec_type_hint' attribute only applies to functions"),
-        ("vecreturn", "'vecreturn' attribute only applies to classes"),
-        ("warning(\"x\")", "'warning' attribute only applies to functions"),
-        (
-            "work_group_size_hint(1,1,1)",
-            "'work_group_size_hint' attribute only applies to functions"
-        ),
-    ];
     let on_function = (
         "vecreturn on a function",
         "namespace acme { __attribute__((vecreturn)) int a() { return 1; } }\n\
          int u() { return acme::a(); }\n",
         "'vecreturn' attribute only applies to classes",
     );
-    wp268_subject_matrix(&[namespaces.as_slice(), &[on_function]].concat());
+    wp268_subject_matrix(&[WP4307_NAMESPACE_SUBJECTS, &[on_function]].concat());
 }
 
 // These five rows still verify at `1ff41c089`. The strings pin the Clang
