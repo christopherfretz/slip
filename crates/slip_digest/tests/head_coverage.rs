@@ -26,6 +26,10 @@
 mod cases;
 #[path = "common/head231r.rs"]
 mod head231r;
+#[path = "head_coverage/k7-partial/cross.rs"]
+mod k7_partial_cross;
+#[path = "head_coverage/k7-partial/fixtures.rs"]
+mod k7_partial_fixtures;
 #[path = "head_coverage/k7-partial/matrix.rs"]
 mod k7_partial_matrix;
 
@@ -365,6 +369,7 @@ fn k7_partial_macro_form_head_context_matrix() {
         (EnableIf, [V, V, V, V, V]),
         (TwoNttps, [V, V, V, V, MISS]),
     ];
+    assert_eq!(matrix.map(|(head, _)| head).as_slice(), k7_partial_matrix::HEADS);
     for (head, row) in matrix {
         for (form, expected) in MACRO_FORMS.into_iter().zip(row) {
             let name = format!("{head:?}-{form:?}");
@@ -382,70 +387,46 @@ fn k7_partial_macro_form_head_context_matrix() {
     }
 }
 
+/// WP-4224 moves the keys-off miss only at particular intersections of
+/// the partial's host, NTTP type wrapper, and macro spelling.
+#[test]
+fn k7_partial_host_wrapper_form_matrix() {
+    for (name, body, expected) in k7_partial_cross::cells() {
+        let p = pair(&Case::new(&name, "", cases::Nope::Accepts, &body));
+        assert_eq!(
+            (p.verdict, p.facts.x_rows, p.facts.misses),
+            expected,
+            "{name}: {PARTIAL_LIMIT}, ledger row 100: {p:#?}"
+        );
+    }
+}
+
+/// Keep the on-disk fixture corpus and its exact verdict inventory in step.
+#[test]
+fn k7_partial_fixed_fixture_inventory() {
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/head_coverage/k7-partial");
+    let cpp = std::ffi::OsStr::new("cpp");
+    let mut on_disk = std::fs::read_dir(&dir)
+        .expect("K7 fixture directory")
+        .map(|entry| entry.expect("K7 fixture entry").path())
+        .filter(|file| file.extension() == Some(cpp))
+        .map(|file| file.file_stem().unwrap().to_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    on_disk.sort_unstable();
+    let mut listed = k7_partial_fixtures::FIXTURES.iter().map(|entry| entry.0).collect::<Vec<_>>();
+    listed.sort_unstable();
+    assert_eq!(on_disk, listed, "K7 fixture inventory (.cpp files vs. literal expectations)");
+}
+
 /// The review fixtures are also pinned as written. They include mixed
 /// spellings, repeated occurrences, a macro spelling the whole partial,
 /// and constraints whose `X` is outside the NTTP type. WP-267 must flip
 /// the wrong images that still verify, while preserving the rejections.
 #[test]
 fn k7_partial_neighbours_verify_until_partial_match_units() {
-    macro_rules! fixture {
-        ($name:literal, $verdict:ident, $rows:literal, $misses:literal) => {
-            (
-                $name,
-                include_str!(concat!("head_coverage/k7-partial/", $name, ".cpp")),
-                (VerdictKind::$verdict, $rows, $misses),
-            )
-        };
-    }
-    for (name, body, expected) in [
-        fixture!("a_class_x1_mx", Verified, 0, 0),
-        fixture!("a_var_x1_mx", Verified, 0, 0),
-        fixture!("b_class_mixed", Verified, 0, 0),
-        fixture!("b_var_mixed", Verified, 0, 0),
-        fixture!("c2_class_mx_param", Verified, 0, 0),
-        fixture!("c_class_mx_whole", Mismatch, 0, 1),
-        fixture!("d_member_x1", Verified, 0, 0),
-        fixture!("d_member_x2_mx", Mismatch, 0, 1),
-        fixture!("e_nested_ns_x1", Verified, 0, 0),
-        fixture!("e_nested_ns_x2_mx", Verified, 0, 0),
-        fixture!("f_fnptr_x1", Verified, 0, 0),
-        fixture!("f_fnptr_x2_mx", Verified, 0, 0),
-        fixture!("g_in_fn_x2_mx", Verified, 0, 0),
-        fixture!("j_class_x2_mx_value", Verified, 0, 0),
-        fixture!("ours_class_alias_pack_mx", Mismatch, 0, 1),
-        fixture!("ours_class_qualifier_mx", Verified, 0, 0),
-        fixture!("ours_member_var_x2_mx", Mismatch, 0, 1),
-        fixture!("ours_nested_var_name_mx", Verified, 0, 0),
-        fixture!("r1_alias_tmpl_mx", Mismatch, 1, 0),
-        fixture!("r1_alias_tmpl_plain", Mismatch, 1, 0),
-        fixture!("r1_const_ref_mx", Verified, 0, 0),
-        fixture!("r1_decltype_mx", Mismatch, 0, 1),
-        fixture!("r1_decltype_plain", Verified, 0, 0),
-        fixture!("r1_deep_member_x1_mx", Mismatch, 0, 1),
-        fixture!("r1_default_args_mx", Verified, 0, 0),
-        fixture!("r1_enable_if_mx", Verified, 0, 0),
-        fixture!("r1_macro_whole_partial", Verified, 0, 0),
-        fixture!("r1_member_var_x1_mx", Mismatch, 0, 1),
-        fixture!("r1_member_x1_mx", Mismatch, 0, 1),
-        fixture!("r1_name_only_x1_mx", Verified, 0, 0),
-        fixture!("r1_nested_macro_x2", Verified, 0, 0),
-        fixture!("r1_object_macro_x1", Verified, 0, 0),
-        fixture!("r1_object_macro_x2", Verified, 0, 0),
-        fixture!("r1_qual_prefix_mx", Verified, 0, 0),
-        fixture!("r1_qualifier_x2", Verified, 0, 0),
-        fixture!("r1_requires_clause_mx", Mismatch, 1, 0),
-        fixture!("r1_requires_clause_plain", Mismatch, 1, 0),
-        fixture!("r1_requires_mx", Verified, 0, 0),
-        fixture!("r1_ttp_mx", Verified, 0, 0),
-        fixture!("r1_two_nttps_mx", Verified, 0, 0),
-        fixture!("r1_var_nested_ns_x1_mx", Verified, 0, 0),
-        fixture!("r1_xfile", Verified, 0, 0),
-    ] {
-        let files: &[(&str, &str)] = if name == "r1_xfile" {
-            &[("r1_xfile_w.h", include_str!("head_coverage/k7-partial/r1_xfile_w.h"))]
-        } else {
-            &[]
-        };
+    for &(name, body, expected) in k7_partial_fixtures::FIXTURES {
+        let files = k7_partial_fixtures::headers(name);
         let p = pair(&Case { files, ..Case::new(name, "", cases::Nope::Accepts, body) });
         assert_eq!(
             (p.verdict, p.facts.x_rows, p.facts.misses),

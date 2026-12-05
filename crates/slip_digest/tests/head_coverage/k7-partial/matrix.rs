@@ -18,7 +18,7 @@ pub const MACRO_FORMS: [MacroForm; 5] = [
     MacroForm::WholeType,
 ];
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Head {
     Class,
     Variable,
@@ -37,6 +37,25 @@ pub enum Head {
     EnableIf,
     TwoNttps,
 }
+
+pub const HEADS: &[Head; 16] = &[
+    Head::Class,
+    Head::Variable,
+    Head::MemberClass,
+    Head::MemberVariable,
+    Head::NestedNamespace,
+    Head::InFunction,
+    Head::IncludedHeader,
+    Head::Requires,
+    Head::DefaultArgs,
+    Head::TemplateTemplateParameter,
+    Head::FunctionPointer,
+    Head::ConstPointer,
+    Head::Decltype,
+    Head::Alias,
+    Head::EnableIf,
+    Head::TwoNttps,
+];
 
 pub struct Source {
     pub main: String,
