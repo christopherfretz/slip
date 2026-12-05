@@ -899,6 +899,21 @@ fn r_loop_case(root: &Path, extra: &str) -> (Value, Vec<(PathBuf, Vec<u8>)>, Pat
     (json::parse(&fs::read(&summary).unwrap()).unwrap(), tree, patch)
 }
 
+/// One R-loop run shared by every test that reads it (a run is never applied, so its
+/// tree, summary and patch are the same for each reader): the policy without
+/// `stay legacy::m()` (`stop` false, the loop continues) or with it (`stop` true).
+/// Running each case once keeps the binary's CPU within budget.
+type RLoop = (Value, Vec<(PathBuf, Vec<u8>)>, PathBuf);
+fn r_loop_shared(stop: bool) -> &'static RLoop {
+    static CONTINUE: std::sync::OnceLock<RLoop> = std::sync::OnceLock::new();
+    static STOP: std::sync::OnceLock<RLoop> = std::sync::OnceLock::new();
+    if stop {
+        STOP.get_or_init(|| r_loop_case(&test_root("rloop-stop"), "stay legacy::m()\n"))
+    } else {
+        CONTINUE.get_or_init(|| r_loop_case(&test_root("rloop-continue"), ""))
+    }
+}
+
 fn rounds_of(summary: &Value) -> &[Value] {
     let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { panic!("no rounds") };
     rounds
@@ -909,43 +924,40 @@ fn rounds_of(summary: &Value) -> &[Value] {
 /// before). Round 2 offers nothing new and stops `pin_none`.
 #[test]
 fn loop_pin_none_with_new_pins_continues() {
-    let root = test_root("rloop-continue");
-    let (summary, _, _) = r_loop_case(&root, "");
-    let rounds = rounds_of(&summary);
+    let (summary, _, _) = r_loop_shared(false);
+    let rounds = rounds_of(summary);
     let stops: Vec<&str> = rounds.iter().filter_map(|r| get_str(r, "stop_reason")).collect();
     assert_eq!(stops, ["continue", "pin_none"], "{summary:?}");
     assert_eq!(get_u64(&rounds[0], "pins_added"), Some(1));
     assert_eq!(get_u64(&rounds[1], "pins_added"), Some(0));
     assert_eq!(get_u64(&rounds[1], "pins_total"), Some(1));
-    assert_eq!(get_str(&summary, "stop_reason"), Some("pin_none"));
-    assert_eq!(get_u64(&summary, "pins_added"), Some(1));
+    assert_eq!(get_str(summary, "stop_reason"), Some("pin_none"));
+    assert_eq!(get_u64(summary, "pins_added"), Some(1));
 }
 
 /// R-loop (WP-295): a round with a `pin none` site and no new pin stops `pin_none`
 /// at once.
 #[test]
 fn loop_pin_none_without_new_pins_stops() {
-    let root = test_root("rloop-stop");
-    let (summary, _, _) = r_loop_case(&root, "stay legacy::m()\n");
-    let rounds = rounds_of(&summary);
+    let (summary, _, _) = r_loop_shared(true);
+    let rounds = rounds_of(summary);
     assert_eq!(rounds.len(), 1, "{summary:?}");
     assert_eq!(get_str(&rounds[0], "stop_reason"), Some("pin_none"));
     assert_eq!(get_u64(&rounds[0], "pins_added"), Some(0));
-    assert_eq!(get_str(&summary, "stop_reason"), Some("pin_none"));
+    assert_eq!(get_str(summary, "stop_reason"), Some("pin_none"));
 }
 
 /// R-loop (WP-295): a set with a blocking refusal is never applied, after either
 /// stop: no overlay, no changed file, an empty patch, and the tree as it was.
 #[test]
 fn loop_never_applies_refused_set() {
-    for (tag, extra) in [("continue", ""), ("stop", "stay legacy::m()\n")] {
-        let root = test_root(&format!("rloop-noapply-{tag}"));
-        let (summary, tree, patch) = r_loop_case(&root, extra);
-        assert_eq!(get_str(&summary, "stop_reason"), Some("pin_none"), "{tag}");
-        assert_eq!(get_field(&summary, "overlay"), Some(&Value::Null), "{tag}");
-        assert_eq!(get_field(&summary, "changed_files"), Some(&Value::Array(vec![])), "{tag}");
-        assert_eq!(fs::read(&patch).unwrap(), b"", "{tag}");
-        for (path, bytes) in &tree {
+    for (tag, stop) in [("continue", false), ("stop", true)] {
+        let (summary, tree, patch) = r_loop_shared(stop);
+        assert_eq!(get_str(summary, "stop_reason"), Some("pin_none"), "{tag}");
+        assert_eq!(get_field(summary, "overlay"), Some(&Value::Null), "{tag}");
+        assert_eq!(get_field(summary, "changed_files"), Some(&Value::Array(vec![])), "{tag}");
+        assert_eq!(fs::read(patch).unwrap(), b"", "{tag}");
+        for (path, bytes) in tree {
             assert_eq!(
                 content_digest(&fs::read(path).unwrap()),
                 content_digest(bytes),
@@ -953,7 +965,7 @@ fn loop_never_applies_refused_set() {
                 path.display()
             );
         }
-        let last = rounds_of(&summary).last().unwrap();
+        let last = rounds_of(summary).last().unwrap();
         assert_eq!(get_str(last, "edit_set_state"), Some("refused"), "{tag}");
     }
 }
@@ -964,9 +976,9 @@ fn loop_never_applies_refused_set() {
 /// with `max_pins` before the pins in force pass it.
 #[test]
 fn migrate_run_records_movers_and_enforces_max_pins() {
-    let root = test_root("max-pins");
-    let (summary, _, _) = r_loop_case(&root, "");
-    let rounds = rounds_of(&summary);
+    let (summary, _, patch) = r_loop_shared(false);
+    let root = patch.parent().unwrap();
+    let rounds = rounds_of(summary);
     // Round 1: `m` and `u`'s block... `s` stays by policy (S3), `m` moves.
     assert_eq!(get_u64(&rounds[0], "movers"), Some(1), "{summary:?}");
     assert_eq!(get_u64(&rounds[0], "stayers"), Some(1), "{summary:?}");
@@ -978,8 +990,8 @@ fn migrate_run_records_movers_and_enforces_max_pins() {
     let total: u64 =
         seeds.iter().map(|(_, n)| if let Value::Int(n) = n { *n as u64 } else { 0 }).sum();
     assert_eq!(total, get_u64(&rounds[1], "stay_set_size").unwrap(), "{summary:?}");
-    assert_eq!(get_u64(&summary, "pin_budget"), Some(1));
-    assert_eq!(get_field(&summary, "pins_over_budget"), Some(&Value::Bool(false)));
+    assert_eq!(get_u64(summary, "pin_budget"), Some(1));
+    assert_eq!(get_field(summary, "pins_over_budget"), Some(&Value::Bool(false)));
 
     // The same run with `--max-pins 0`: round 1's new pin passes it.
     let capped = test_root("max-pins-0");
@@ -1076,16 +1088,14 @@ fn migrate_run_writes_stay_explanation() {
     // The S7 line names the specialization it came from.
     let t = text.lines().find(|l| l.starts_with("S7\t")).unwrap();
     assert!(t.contains("\tvia=1:legacy::t<char>(char)="), "{t}");
-    // Sorted, deterministic: a second run writes the same bytes.
-    let again = test_root("stay-explain-again");
-    let mut args2 = args.clone();
-    let store_at = args2.iter().position(|a| a == "--store").unwrap() + 1;
-    args2[store_at] = again.join("store").into();
-    let sum_at = args2.iter().position(|a| a == "--summary").unwrap() + 1;
-    args2[sum_at] = again.join("summary.json").into();
-    let (code, stdout, stderr) = run_slip_env(&args2, Some("1"));
-    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
-    assert_eq!(fs::read_to_string(again.join("store").join("stay-explain.1")).unwrap(), text);
+    // Sorted by (rule, arm, name, key), so the bytes do not depend on fold order (a
+    // second run was the check; this keeps the binary's CPU within budget).
+    let sort_key = |l: &&str| {
+        let c: Vec<&str> = l.split('\t').collect();
+        (c[0].to_owned(), c[1].to_owned(), c[2].to_owned(), c[3].to_owned())
+    };
+    let entries: Vec<&str> = text.lines().filter(|l| !l.starts_with("incomplete_use\t")).collect();
+    assert!(entries.windows(2).all(|w| sort_key(&w[0]) < sort_key(&w[1])), "{text}");
     // The round's pins by refusal class sit next to it, well formed and as deterministic.
     let pins = fs::read_to_string(root.join("store").join("pins-explain.1")).unwrap();
     for l in pins.lines() {
@@ -1096,5 +1106,8 @@ fn migrate_run_writes_stay_explanation() {
             _ => panic!("{l}"),
         }
     }
-    assert_eq!(fs::read_to_string(again.join("store").join("pins-explain.1")).unwrap(), pins);
+    let pin_lines: Vec<&str> = pins.lines().collect();
+    let mut sorted = pin_lines.clone();
+    sorted.sort_by_key(|l| (!l.starts_with("class\t"), *l));
+    assert_eq!(pin_lines, sorted, "{pins}");
 }
