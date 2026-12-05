@@ -1577,18 +1577,15 @@ fn initialise(root: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
-    fn scratch(tag: &str) -> PathBuf {
-        let d =
-            std::env::temp_dir().join(format!("slip-exec-store-unit-{}-{tag}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        d
+    fn scratch(tag: &str) -> case_scratch::Scratch {
+        case_scratch::Scratch::in_temp(&format!("slip-exec-store-unit-{tag}")).unwrap()
     }
 
     // spec/exec.md §2.1 "`tmp/` names": `<pid>.<t>.<n>.tmp`, the token the
     // same for every name of the process, and the pid what cleaning reads.
     #[test]
     fn tmp_names_carry_the_process_token() {
+        // test-scratch: not a path: the PID is used only to compare the temporary-name text.
         let pid = std::process::id();
         let t = process_token();
         assert!(t > 0);
@@ -1607,6 +1604,7 @@ mod tests {
     fn an_earlier_process_names_are_not_made_again() {
         let d = scratch("earlier");
         let store = Store::open(&d, Access::Shared).unwrap();
+        // test-scratch: one case owner: this case asserts the process-owned store entry.
         let pid = std::process::id();
         let next = TMP_SEQ.load(Ordering::SeqCst);
         let old: Vec<PathBuf> = (next..next + 64)
@@ -1646,6 +1644,7 @@ mod tests {
         use std::os::unix::fs::MetadataExt as _;
         let d = scratch("lock");
         let store = Store::open(&d, Access::Exclusive).unwrap();
+        // test-scratch: not a path: the PID is lock-owner data in this case.
         let pid = std::process::id();
         let text = fs::read_to_string(d.join("lock")).unwrap();
         let nonce = store.inner.lock.as_ref().unwrap().nonce;
@@ -2261,3 +2260,7 @@ mod tests {
         assert!(holds_take(&w, &a));
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

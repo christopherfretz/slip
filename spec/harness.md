@@ -864,6 +864,7 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
 | `metered` | The metered views behind the digest and inclusion cost guards cannot be bypassed: `crates/slip_digest/src/units.rs` (`mod chain_list`), `crates/slip_digest/src/walk.rs` (`mod metered`) and `crates/slip_kiln/src/inclusions.rs` (`mod metered`) keep their module, read none of its guarded fields outside it, implement no borrowing trait for a metered list and define no `as_slice` (WP-235). |
 | `retired-causes` | No digest cause deleted from the code (the table `RETIRED` of `xtask/src/lint/retired_causes.rs`) is named in a listed file under `spec/`, `docs/` or `crates/*/src/`, except the dated records `spec/landed/`, `docs/wp/` and `docs/design/notes/` (WP-231). |
+| `test-scratch` | Rust test code uses per-invocation scratch. A shared root source or process ID requires an applicable reason in a standalone line comment on the preceding line (§3.2). |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -1017,6 +1018,48 @@ in both places.
   lint's own tests may spell the causes. A retired cause left in a spec, a
   ledger row or a request reads as a guard that still fails closed (WP-231
   re-check c N1); reviving one means taking it off the table.
+
+- **`test-scratch`.** Reads Rust tokens under `tests/`, `benches/`
+  and `src/` test items, including an external module declared with
+  `#[cfg(test)]`. It reports each source of a potentially shared scratch
+  path, regardless of the expression that uses it. The sources are
+  `env!("CARGO_TARGET_TMPDIR")`, `std::env::temp_dir`, and references
+  and imports of `process::id`. A renamed, glob, or public import
+  is reported when the imported path or glob base ends in
+  `process`, `env`, `work_root`, or `folding_root`, regardless of
+  its prefix. The source rule also reports a path ending in
+  `work_root::VAR` or a
+  `"SLIP_TEST_ROOT"` literal except when the literal is the key of
+  `.env(…)` or `.env_remove(…)`.
+  It reports calls and renamed imports of `work_root`,
+  `work_root_or`, `folding_root`, `folding_volume` and
+  `folding_checked`. A non-call root-provider reference is
+  allowed as the direct argument to `Scratch::from_root` or
+  `Scratch::from_cargo_root`. A direct Cargo fallback passed to
+  `work_root_or` counts as part of that one call.
+  The shared `Scratch` and `work_root` implementations own the underlying
+  allocations. A helper that returns results derived from scratch work
+  accepts or returns the guard so it stays alive through the caller's
+  assertions. Both
+  the ordinary and folding work root sweeps retain marked failed
+  scratch for 24 hours. Hard-coded absolute paths in test code are left
+  to review.
+
+  The import and call checks use the spelled tokens. Review uses of an
+  alias that no longer carries a named source tail, macro fragments
+  that assemble a source path, and `concat!` keys. The checks also
+  leave a shadowing type named `Scratch` and a local method named
+  `env` or `env_remove` to review.
+
+  A standalone `// test-scratch: <reason>: <explanation>` line comment
+  on the preceding line covers one occurrence. The closed reasons are
+  `atomic sequence` when the same function uses `fetch_add`,
+  `one case owner` for a path exclusive to one test case,
+  `never written` for a read-only use, `not a path` for a process ID
+  used as data, and `tool allocates` for a directory given to a tool
+  that makes unique names or takes locks. The test never writes a fixed
+  name in that directory. A tool allocation comment
+  has the form `// test-scratch: tool allocates: <tool>: <explanation>`.
 
 ## 4. Work packages
 

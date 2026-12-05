@@ -213,8 +213,34 @@ fn burn_cpu(ticks: u64) {
     }
 }
 
+#[derive(Debug)]
+struct CaseEvidence {
+    tree: Tree,
+    _tree_parent: case_scratch::Scratch,
+    reduction: Option<case_scratch::Scratch>,
+}
+
+#[derive(Debug)]
+pub struct CaseError {
+    message: String,
+    _evidence: Option<Box<CaseEvidence>>,
+}
+
+impl From<String> for CaseError {
+    fn from(message: String) -> Self {
+        Self { message, _evidence: None }
+    }
+}
+
+impl std::fmt::Display for CaseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CaseResult {
+    _evidence: Option<std::sync::Arc<CaseEvidence>>,
     pub case: String,
     pub passed: bool,
     pub expected_state: String,
@@ -281,25 +307,29 @@ impl CaseResult {
 }
 
 /// Runs a `tests/transform/migrate/<case>` directory through the in-process driver.
-pub fn run_case(case_dir: &Path) -> Result<CaseResult, String> {
+pub fn run_case(case_dir: &Path) -> Result<CaseResult, CaseError> {
     run_case_with(case_dir, false, 0)
 }
 
 /// [`run_case`] with `ticks` of on-CPU time burnt at the end of every
 /// `parse_observer_with` callback, on the thread Kiln runs it on (WP-235 FR2
 /// MF-1): the test that [`CaseResult::thread_cpu_ticks`] sees that thread.
-pub fn run_case_burning(case_dir: &Path, ticks: u64) -> Result<CaseResult, String> {
+pub fn run_case_burning(case_dir: &Path, ticks: u64) -> Result<CaseResult, CaseError> {
     run_case_with(case_dir, false, ticks)
 }
 
 /// [`run_case`] with `stay <from>::*` appended to the case's policy: every unit
 /// under `--from` stays (WP-193 FR4, WD4: whether some stay set cures a refusal
 /// rendered `pin none`).
-pub fn run_case_staying_everything(case_dir: &Path) -> Result<CaseResult, String> {
+pub fn run_case_staying_everything(case_dir: &Path) -> Result<CaseResult, CaseError> {
     run_case_with(case_dir, true, 0)
 }
 
-fn run_case_with(case_dir: &Path, stay_everything: bool, burn: u64) -> Result<CaseResult, String> {
+fn run_case_with(
+    case_dir: &Path,
+    stay_everything: bool,
+    burn: u64,
+) -> Result<CaseResult, CaseError> {
     let t0 = Instant::now();
     let case_name = case_dir
         .file_name()
@@ -325,6 +355,7 @@ fn run_case_with(case_dir: &Path, stay_everything: bool, burn: u64) -> Result<Ca
         Err(e) => {
             // Policy parse error (e.g. `state: input` cases like `migrate-policy-unknown-entry`).
             return Ok(CaseResult {
+                _evidence: None,
                 case: case_name,
                 passed: cfg.state == "input",
                 expected_state: cfg.state,
@@ -394,7 +425,7 @@ pub fn run_inline_case(
     expected_state: &str,
     expected_refusals: &[&str],
     observers: Option<&[(&str, &[&str])]>,
-) -> Result<CaseResult, String> {
+) -> Result<CaseResult, CaseError> {
     run_inline_case_wraps(
         name,
         rule,
@@ -425,7 +456,7 @@ pub fn run_inline_case_wraps(
     observers: Option<&[(&str, &[&str])]>,
     wraps: Wraps,
     rebuilt: &[&str],
-) -> Result<CaseResult, String> {
+) -> Result<CaseResult, CaseError> {
     let t0 = Instant::now();
     let policy = Policy::parse(policy_text).map_err(|e| e.to_string())?;
     let pre_map: BTreeMap<String, Vec<u8>> =
@@ -564,7 +595,7 @@ impl Shards for MemShards {
     }
 }
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines, clippy::items_after_statements)]
+#[allow(clippy::too_many_arguments)]
 fn run_pipeline(
     case_name: &str,
     cfg: &TestConfig,
@@ -575,11 +606,44 @@ fn run_pipeline(
     cdb_raw: Option<&str>,
     t0: Instant,
     burn: u64,
-) -> Result<CaseResult, String> {
+) -> Result<CaseResult, CaseError> {
     let file_pairs: Vec<(&str, &[u8])> =
         pre_files.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
-    let tree = Tree::new(&work_root(), &format!("drv-{case_name}"), &file_pairs)
+    let tree_parent = case_scratch::Scratch::from_root(work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, &format!("drv-{case_name}"), &file_pairs)
         .map_err(|e| format!("create temp tree for {case_name}: {e}"))?;
+    let mut evidence = CaseEvidence { tree, _tree_parent: tree_parent, reduction: None };
+    match run_pipeline_in(
+        case_name,
+        cfg,
+        policy,
+        pre_files,
+        expected_post,
+        expected_refusals,
+        cdb_raw,
+        t0,
+        burn,
+        &mut evidence,
+    ) {
+        Ok(result) => Ok(CaseResult { _evidence: Some(std::sync::Arc::new(evidence)), ..result }),
+        Err(message) => Err(CaseError { message, _evidence: Some(Box::new(evidence)) }),
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines, clippy::items_after_statements)]
+fn run_pipeline_in(
+    case_name: &str,
+    cfg: &TestConfig,
+    policy: &Policy,
+    pre_files: &BTreeMap<String, Vec<u8>>,
+    expected_post: &BTreeMap<String, Vec<u8>>,
+    expected_refusals: &BTreeSet<String>,
+    cdb_raw: Option<&str>,
+    t0: Instant,
+    burn: u64,
+    evidence: &mut CaseEvidence,
+) -> Result<CaseResult, String> {
+    let tree = &evidence.tree;
     dirlinks(tree.root(), pre_files);
     let root_str = tree.root().to_string_lossy().into_owned();
     let root_prefix = format!("{root_str}/");
@@ -602,7 +666,7 @@ fn run_pipeline(
     rebuilt.dedup();
     let ownership = Ownership { owned, readonly, rebuilt };
 
-    let observers = build_observers(&tree, &root_str, cfg, pre_files, cdb_raw)?;
+    let observers = build_observers(tree, &root_str, cfg, pre_files, cdb_raw)?;
     let mut by_abs: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
     for (rel, bytes) in pre_files {
         by_abs.insert(format!("{root_str}/{rel}").into_bytes(), bytes.clone());
@@ -690,6 +754,7 @@ fn run_pipeline(
                 let coord_dt = coord_cpu0.zip(thread_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
                 let total_cpu = coord_dt.zip(worker_cpu_ticks).map(|(a, b)| a.saturating_add(b));
                 return Ok(CaseResult {
+                    _evidence: None,
                     case: case_name.to_owned(),
                     passed: cfg.state == "input",
                     expected_state: cfg.state.clone(),
@@ -780,6 +845,7 @@ fn run_pipeline(
             let coord_dt = coord_cpu0.zip(thread_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
             let total_cpu = coord_dt.zip(worker_cpu_ticks).map(|(a, b)| a.saturating_add(b));
             return Ok(CaseResult {
+                _evidence: None,
                 case: case_name.to_owned(),
                 passed: cfg.state == "input" && is_input,
                 expected_state: cfg.state.clone(),
@@ -945,26 +1011,20 @@ fn run_pipeline(
         }
     };
 
-    // Reduce round-1 shards into EditSet (checks EDTS section 3 round-trip!).
-    // One directory per call with an RAII Drop guard so concurrent threads
-    // never collide and early errors never leak scratch directories (WP-229).
-    struct ScratchGuard(PathBuf);
-    impl Drop for ScratchGuard {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-    let call = ENGINE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let scratch = ScratchGuard(
-        work_root().join(format!("drv-reduce-{case_name}-{}-{call}", std::process::id())),
-    );
-    let _ = fs::remove_dir_all(&scratch.0);
-    fs::create_dir_all(&scratch.0).map_err(|e| format!("mkdir scratch: {e}"))?;
+    // Keep reduction files with the fixture on both success and refusal.
+    let scratch = case_scratch::Scratch::from_root(work_root, &format!("drv-reduce-{case_name}"))
+        .map_err(|e| format!("mkdir scratch: {e}"))?;
+    let scratch = evidence.reduction.insert(scratch);
     let plan_id = content_digest(case_name.as_bytes());
-    let reduced =
-        reduce(&request, request_id, plan_id, 1, &r1_table, &ReduceOptions::new(scratch.0.clone()))
-            .map_err(|e| format!("reduce: {e}"))?;
-    drop(scratch);
+    let reduced = reduce(
+        &request,
+        request_id,
+        plan_id,
+        1,
+        &r1_table,
+        &ReduceOptions::new(scratch.to_path_buf()),
+    )
+    .map_err(|e| format!("reduce: {e}"))?;
     let edit_set = reduced.edits;
     let edit_set_bytes = edit_set.to_bytes();
     let edit_set_id = slip_model::formats::content_id(&edit_set_bytes)
@@ -1030,6 +1090,7 @@ fn run_pipeline(
     let coord_dt = coord_cpu0.zip(thread_cpu_ticks()).map(|(a, b)| b.saturating_sub(a));
     let total_cpu = coord_dt.zip(worker_cpu_ticks).map(|(a, b)| a.saturating_add(b));
     Ok(CaseResult {
+        _evidence: None,
         case: case_name.to_owned(),
         passed,
         expected_state: cfg.state.clone(),
@@ -1456,6 +1517,8 @@ pub fn dirlinks(root: &Path, files: &BTreeMap<String, Vec<u8>>) {
     }
 }
 
+use super::case_scratch;
+
 /// What the engine writes over a basis the fold already converged (WP-249 item 6,
 /// the harness oracle): every claim writer on the branch (`plan_unit`, the
 /// requalifier included), reduced and applied.
@@ -1472,12 +1535,9 @@ pub struct EngineImage {
     pub counters: BTreeMap<String, u64>,
 }
 
-/// Counts pipeline and [`engine_image`] calls, so each gets its own scratch directory.
-static ENGINE_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 /// Runs round 1 of a migration on `observers` under a converged `basis` (its parts
 /// `parts`), then reduce and apply, over `files` (absolute path to bytes). `tag`
-/// names the scratch directory.
+/// identifies the reduction plan; the caller owns the reduction scratch.
 ///
 /// # Errors
 ///
@@ -1496,6 +1556,7 @@ pub fn engine_image(
     parts: &BTreeMap<Digest, Vec<u8>>,
     files: &BTreeMap<Vec<u8>, Vec<u8>>,
     root: &str,
+    scratch: &case_scratch::Scratch,
 ) -> Result<EngineImage, String> {
     let request = Transform {
         kind: TransformKind::Script,
@@ -1559,10 +1620,6 @@ pub fn engine_image(
         shard.counters = plan.counters;
         shards.push((obs.id, shard.to_bytes(), String::new()));
     }
-    let call = ENGINE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let scratch = work_root().join(format!("engine-reduce-{tag}-{}-{call}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
-    fs::create_dir_all(&scratch).map_err(|e| format!("mkdir scratch: {e}"))?;
     let table = MemShards { items: shards };
     let reduced = reduce(
         &request,
@@ -1570,9 +1627,8 @@ pub fn engine_image(
         content_digest(tag.as_bytes()),
         1,
         &table,
-        &ReduceOptions::new(scratch.clone()),
+        &ReduceOptions::new(scratch.to_path_buf()),
     );
-    let _ = fs::remove_dir_all(&scratch);
     let edit_set = reduced.map_err(|e| format!("reduce: {e}"))?.edits;
     let mut refusals = Vec::new();
     for r in &edit_set.refusals {

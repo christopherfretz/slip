@@ -226,7 +226,8 @@ fn unjudged_row(case: &Variant<'_>, rebuilt: &[&str]) -> String {
         rebuilt,
     )
     .expect_err("the earlier H-M guard must refuse this keyless rebuilt unit");
-    let (diagnostic, location) = error.split_once("root opening at ").unwrap();
+    let message = error.to_string();
+    let (diagnostic, location) = message.split_once("root opening at ").unwrap();
     let (scratch, detail) = location.split_once("/gen/u.h:2:1").unwrap();
     // test-scratch: never written: this assertion compares the initialized root to a reported path.
     let root = crate::common::work_root();

@@ -1749,20 +1749,23 @@ mod disk {
         }
     }
 
-    pub fn root(name: &str) -> PathBuf {
-        root_in(&common::work_root(), name)
+    pub fn root(name: &str) -> case_scratch::Scratch {
+        let scratch =
+            case_scratch::Scratch::from_root(common::work_root, &format!("wp063-write-{name}"))
+                .unwrap();
+        prepare_root(scratch)
     }
 
-    /// `root` under `base`: the folding root for a test about spelling on
-    /// a volume that folds (`common::folding_root`).
-    pub fn root_in(base: &Path, name: &str) -> PathBuf {
-        let d = base.join(format!("wp063-write-{name}-{}", std::process::id()));
-        if d.exists() {
-            common::remove_tree(&d);
-        }
-        std::fs::create_dir_all(d.join("tree/sub")).unwrap();
-        std::fs::create_dir_all(d.join("store")).unwrap();
-        std::fs::canonicalize(&d).unwrap()
+    /// Root for a test about spelling on a volume that folds.
+    pub fn root_in(base: &Path, name: &str) -> case_scratch::Scratch {
+        let scratch = case_scratch::Scratch::new(base, &format!("wp063-write-{name}")).unwrap();
+        prepare_root(scratch)
+    }
+
+    fn prepare_root(scratch: case_scratch::Scratch) -> case_scratch::Scratch {
+        std::fs::create_dir_all(scratch.join("tree/sub")).unwrap();
+        std::fs::create_dir_all(scratch.join("store")).unwrap();
+        scratch.canonicalized().unwrap()
     }
 
     pub fn bytes(p: &Path) -> Vec<u8> {
@@ -2327,6 +2330,7 @@ fn s2_1_a_missing_path_is_left_to_the_checks_after() {
 /// write is `StaleFile`. Either way nothing is written.
 #[test]
 fn s2_1_disk_another_case() {
+    // test-scratch: one case owner: only this fixture creates a unique child of the checked root.
     let (base, folds) = common::folding_checked("s2_1_disk_another_case");
     let r = disk::root_in(&base, "case");
     std::fs::create_dir_all(r.join("tree/vendor")).unwrap();
@@ -2376,6 +2380,7 @@ fn s2_1_disk_another_case() {
 /// exist". Never `Ok`, and nothing written.
 #[test]
 fn s2_1_disk_readonly_entry_in_another_case() {
+    // test-scratch: one case owner: only this fixture creates a unique child of the checked root.
     let (base, probed) = common::folding_checked("s2_1_disk_readonly_entry_in_another_case");
     let r = disk::root_in(&base, "entry");
     std::fs::create_dir_all(r.join("tree/vendor")).unwrap();
@@ -2476,6 +2481,7 @@ fn s2_1_disk_entry_through_a_link() {
 /// On a volume that does not fold, the path finds nothing: `StaleFile`.
 #[test]
 fn s2_1_disk_another_normalisation() {
+    // test-scratch: one case owner: only this fixture creates a unique child of the checked root.
     let (base, probed) = common::folding_checked("s2_1_disk_another_normalisation");
     let r = disk::root_in(&base, "nfd");
     let (nfc, nfd) = ("tree/caf\u{e9}.h", "tree/cafe\u{301}.h");
@@ -2899,5 +2905,8 @@ fn s7_3_recover_reports_a_path_the_walk_finds_missing() {
 /// says which kind each root is.
 #[test]
 fn s11_5_folding_root() {
-    common::work_root::folding_guard(env!("CARGO_TARGET_TMPDIR"));
+    common::work_root::assert_folding_root();
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

@@ -23,12 +23,9 @@
 #[path = "../../../slip_kiln/tests/common/work_root.rs"]
 pub mod work_root;
 
-/// The directory under which a test makes the trees a front end, `slip`
-/// or `slip_apply` reads: under `$SLIP_TEST_ROOT` when set, else
-/// `CARGO_TARGET_TMPDIR` (`spec/harness.md` §11.5).
-pub fn work_root() -> PathBuf {
-    work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
-}
+#[allow(unused_imports, reason = "the test targets use a subset of the shared root adapters")]
+// test-scratch: never written: this unchanged provider name leaves its uses visible.
+pub use work_root::work_root;
 
 pub mod pairs;
 pub mod rules;

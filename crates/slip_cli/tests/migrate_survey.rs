@@ -19,12 +19,11 @@ use slip_model::migrate::{BasisRoot, BlockDisposition, BlockRefusalKind, FileBas
 use slip_model::{Phase, Plan, Shard};
 use slip_reduce::survey::{CENSUS_JSON_FORMAT, SURVEY_JSON_FORMAT};
 
-fn test_root(name: &str) -> PathBuf {
-    let base = std::env::var_os("SLIP_TEST_ROOT").map_or_else(std::env::temp_dir, PathBuf::from);
-    let dir = base.join(format!("slip-cli-wp192-{}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    slip_spelling::real_path(&dir).unwrap()
+fn test_root(name: &str) -> case_scratch::Scratch {
+    case_scratch::Scratch::in_test_root_or_temp(&format!("slip-cli-wp192-{name}"))
+        .unwrap()
+        .canonicalized()
+        .unwrap()
 }
 
 fn slip_bin() -> PathBuf {
@@ -114,7 +113,7 @@ int use_all() {
         "--store".into(),
         store_dir.clone().into(),
         "--relative-to".into(),
-        root.clone().into(),
+        root.to_path_buf().into(),
         "-j".into(),
         "1".into(),
     ];
@@ -443,7 +442,7 @@ fn own_g_unlisted_readonly_flag_restores() {
         "--store".into(),
         store_dir.into(),
         "--relative-to".into(),
-        root.clone().into(),
+        root.to_path_buf().into(),
     ];
     let (code_txt, stdout_txt, stderr_txt) = run_slip(&base_args);
     assert_eq!(code_txt, 0, "stderr:\n{stderr_txt}\nstdout:\n{stdout_txt}");
@@ -769,7 +768,7 @@ fn own_g_longest_entry_readonly_inside_rebuilt() {
 /// `<x>.h` (an input that is not the main file, whose content is in the plan), defining
 /// one of them and probing an absent `neg_<x>.h` (a negative input).
 struct KeyTree {
-    root: PathBuf,
+    root: case_scratch::Scratch,
     db: PathBuf,
     src: PathBuf,
     build: PathBuf,
@@ -1252,3 +1251,6 @@ fn survey_store_key_matrix() {
         }
     }
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

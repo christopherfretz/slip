@@ -288,8 +288,7 @@ fn cure_until(
 }
 
 fn case_scratch(tag: &str) -> Scratch {
-    // test-scratch: one case owner: Scratch allocates a unique directory for this probe.
-    Scratch::new(&crate::common::work_root(), tag).unwrap()
+    Scratch::from_root(crate::common::work_root, tag).unwrap()
 }
 
 /// Run the real CLI verifier on the same input images, observers, and policy.

@@ -356,6 +356,9 @@ pub(crate) fn lossy(path: &[u8]) -> String {
 
 /// `spec/landed/harness/WP-159.md` item 4, the journal's sequence.
 #[cfg(test)]
+use crate::case_scratch;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use slip_apply::JournalStore as _;
@@ -368,7 +371,7 @@ mod tests {
     // `NotFound`.
     #[test]
     fn the_journal_is_created_in_place() {
-        let d = std::env::temp_dir().join(format!("slip-cli-journal-unit-{}", std::process::id()));
+        let d = case_scratch::Scratch::in_temp("slip-cli-journal-unit").unwrap();
         let _ = fs::remove_dir_all(&d);
         let store = Store::open(&d, Access::Exclusive).unwrap();
         let j = StoreJournal(&store);
@@ -391,7 +394,7 @@ mod tests {
         use slip_model::{Command, FileRef, Language};
         use slip_reduce::Shards as _;
 
-        let d = std::env::temp_dir().join(format!("slip-cli-shards-file-{}", std::process::id()));
+        let d = case_scratch::Scratch::in_temp("slip-cli-shards-file").unwrap();
         let _ = fs::remove_dir_all(&d);
         let store = Store::open(&d, Access::Exclusive).unwrap();
         let mk_obs = |path: &[u8], tag: u8| {
