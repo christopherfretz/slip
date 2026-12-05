@@ -3198,7 +3198,11 @@ need(p):  alive iff p == Out or p == cur;  else Dead
   and the view semantic, and where they part P0 cannot say which view holds
   it (`rq_placement_view_mismatch_is_unseen`; the parsed case is the
   enumerators of an enumeration defined at file scope,
-  `rq_placement_enumerator_of_file_scope_enum_is_unseen`).
+  `rq_placement_enumerator_of_file_scope_enum_is_unseen`). For a block
+  using-directive, its placement and the starting view of its target use
+  the holder side of the directive's function recorded by
+  `Ast::using_directive_scopes`. A definition outside its namespace can
+  have a different lexical side from that function's holder side (WP-306).
 - A step's alive routes must leave one view, else the name is `unseen`
   (`step_disagree`, RQ-26: the direct spelling would repeat the ambiguity
   when the second declaration is in the same inline namespace set,
@@ -3241,7 +3245,8 @@ WP-4004 and WP-4142):
 routes_of(c):
   route_state(c) == Incomplete, or route_flags(c) & ROUTES_AMBIGUOUS       → Unseen(route_incomplete)
   route_state(c) == Complete:
-      each Route → (found, qual_steps(route), route_selected)              Ordinary and Qualified alike
+      each Ordinary or Qualified Route → (found, qual_steps(route), route_selected)
+      a complete set of Member routes → keep its class lookup with no namespace placement need
       a complete empty set → read as NotInScope, below, over the declarations the row records
   route_state(c) == NotInScope:
       c's lookup is in a namespace or global, and c found something        → Unseen(route_missing)   (a Kiln defect)
@@ -3276,7 +3281,12 @@ the row records, so the found set is the same whichever record gave it. Since
 Kiln K-g (WP-4163) an unqualified namespace or alias name has a route set, so
 exposure (a) is left to rows Kiln still gives only a first-path record; a
 qualified step reached through a written directive stays exposed (b)
-(`rq_step_qualified_two_paths_not_reroot`).
+(`rq_step_qualified_two_paths_not_reroot`). Namespace-qualified operator
+declarator-ids use their recorded redeclaration routes (Kiln WP-4535). A
+`Member` route (Kiln WP-4537) keeps the selected member of the type-valued
+qualifier. Its operand's written names retain their own outcomes. An
+unresolved pattern with only a generic specifier link still refuses as
+`specifier` (Kiln WP-4626).
 
 **The outcome**, the first row that matches:
 
