@@ -107,6 +107,12 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
         if get_str(&val, "status") == Some("error") && totals.total == 0 {
             continue;
         }
+        // A run stopped by `max_rounds` never reached its fixed point (WP-295, part C):
+        // its totals are a measurement of wherever the cap cut the loop, not a result,
+        // so it is not a point on the convergence curve. The history keeps the line.
+        if get_str(&val, "status") == Some("unfinished") {
+            continue;
+        }
         let wall_ns = get_u64(&val, "wall_ns").unwrap_or(0);
         let peak_rss = get_u64(&val, "peak_rss").unwrap_or(0);
         points.push(HistoryPoint {

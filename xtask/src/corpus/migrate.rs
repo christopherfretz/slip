@@ -25,7 +25,7 @@ use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use slip_exec::jobserver::Pool;
@@ -37,7 +37,7 @@ use slip_model::json::{self, Value};
 use slip_model::overlay::Overlay;
 use slip_model::{Digest, Language, Observer, Phase, Plan, RunRecord};
 
-use crate::corpus::{self, Corpus, Layout, rename, rows};
+use crate::corpus::{self, Corpus, Layout, judge, rename, rows};
 use crate::slip_run;
 use crate::transform::run::{Bounded, Finished, run_measured, run_sampled};
 
@@ -47,8 +47,10 @@ usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--only <substring>]… [--max-rounds <n>] [-j <n>]
                [--slip <path>] [--verify-timeout <seconds>] [--keep]";
 
-/// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1).
-pub const DEFAULT_MAX_ROUNDS: u64 = 4;
+/// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1). WP-295
+/// (conv-plan-2 §2): 8, so that a run reaches its fixed point; a run that stops on
+/// `max_rounds` is recorded `unfinished`, a measurement and not a result.
+pub const DEFAULT_MAX_ROUNDS: u64 = 8;
 
 /// Default `--owned` list for `llvm` (`docs/design/notes/195ka-h-at-fold-names-macros.md`
 /// §5, §6.2; `spec/harness.md` §6.6): whole `src/llvm` tree (with `build` as
@@ -87,6 +89,25 @@ pub struct Env {
     pub corpus_dir: Option<OsString>,
     pub target_dir: Option<OsString>,
     pub path: Option<OsString>,
+    /// The test fixture may supply a cache for raw real-driver identity probes.
+    pub probe_cache: Option<Arc<crate::ci::ProbeCache>>,
+}
+
+impl Env {
+    fn from_process() -> Self {
+        Self {
+            corpus_dir: std::env::var_os("SLIP_CORPUS_DIR"),
+            target_dir: std::env::var_os("CARGO_TARGET_DIR"),
+            path: std::env::var_os("PATH"),
+            probe_cache: None,
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn wp283_probe_cache_main_env_is_uncached() {
+    assert!(Env::from_process().probe_cache.is_none());
 }
 
 /// Failure modes of [`run`].
@@ -424,11 +445,7 @@ pub fn main(repo: &Path, args: &[String]) -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    let env = Env {
-        corpus_dir: std::env::var_os("SLIP_CORPUS_DIR"),
-        target_dir: std::env::var_os("CARGO_TARGET_DIR"),
-        path: std::env::var_os("PATH"),
-    };
+    let env = Env::from_process();
     let mut stdout = std::io::stdout();
     match run(repo, args, &env, &mut stdout) {
         Ok(true) => ExitCode::SUCCESS,
@@ -756,34 +773,51 @@ fn execute_run(
     let mut clang_verdicts = BTreeMap::new();
     let mut clang_rss = RssPeaks::default();
     if !edited_units.is_empty() && summary.overlay_id.is_some() {
-        let cc_raw = corpus::find_tool(&c.c_compiler, env.path.as_deref())?;
-        let cxx_raw = corpus::find_tool(&c.cxx_compiler, env.path.as_deref())?;
-        let cc = crate::transform::resolve_clang_path(&cc_raw, repo, env.path.as_deref());
-        let cxx = crate::transform::resolve_clang_path(&cxx_raw, repo, env.path.as_deref());
-        let mut jobs_list: Vec<ClangJob> = Vec::with_capacity(edited_units.len());
+        // Only the drivers of edited units are resolved and identified
+        // (`corpus::judge`, the rule `corpus rename --accept` follows too).
+        let mut edited_obs = Vec::with_capacity(edited_units.len());
         for u in &edited_units {
             let obs = obs_by_id
                 .get(&u.observer)
                 .ok_or_else(|| format!("observer {} missing from plan", u.observer))?;
-            let compiler = if matches!(obs.language, Language::C | Language::ObjC) {
-                cc.clone()
+            let name = if matches!(obs.language, Language::C | Language::ObjC) {
+                c.c_compiler.as_str()
             } else {
-                cxx.clone()
+                c.cxx_compiler.as_str()
             };
-            jobs_list.push(ClangJob {
+            edited_obs.push((*u, *obs, name));
+        }
+        let drivers =
+            judge::resolve_drivers(edited_obs.iter().map(|e| e.2), repo, env.path.as_deref())?;
+        let jobs_list: Vec<ClangJob> = edited_obs
+            .iter()
+            .map(|(u, obs, name)| ClangJob {
                 observer: u.observer.clone(),
                 main: u.main_path.clone(),
-                compiler,
+                compiler: drivers[name].clone(),
                 command: obs.command.clone(),
-            });
-        }
-        verify_judge_clang_identity(slip, &jobs_list)?;
+            })
+            .collect();
+        let judges: Vec<&Path> = drivers.values().map(PathBuf::as_path).collect();
+        let clang_tmp = work_dir.join("clang-tmp");
+        let identified = judge::identify_with_probe_cache(
+            slip,
+            &judges,
+            env.path.as_deref(),
+            &clang_tmp,
+            "corpus migrate",
+            env.probe_cache.as_deref(),
+        );
+        let identified = match identified {
+            Ok(id) => id,
+            Err(e) => {
+                let _ = fs::remove_dir_all(&clang_tmp);
+                return Err(e.into());
+            }
+        };
         let pool = Pool::from_env();
         let max_jobs = opts.jobs.unwrap_or_else(|| pool.jobs()).max(1);
         let pool = pool.with_jobs(max_jobs);
-        let clang_tmp = work_dir.join("clang-tmp");
-        fs::create_dir_all(&clang_tmp)
-            .map_err(|e| format!("cannot create {}: {e}", clang_tmp.display()))?;
         say(
             out,
             &format!(
@@ -791,7 +825,8 @@ fn execute_run(
                 jobs_list.len()
             ),
         );
-        let verdicts = run_clang_judge(&jobs_list, &vfs_path, &clang_tmp, &pool, max_jobs);
+        let verdicts =
+            run_clang_judge(&jobs_list, &identified, &vfs_path, &clang_tmp, &pool, max_jobs);
         let _ = fs::remove_dir_all(&clang_tmp);
         (clang_verdicts, clang_rss) = verdicts?;
         say(out, &format!("step clang: done ({} unit(s))", clang_verdicts.len()));
@@ -940,6 +975,10 @@ fn execute_run(
     // ----- Step 3: mutually exclusive per-TU classification ------------------
     let prefixes = corpus_prefixes(layout);
     let mut unit_results: Vec<UnitResult> = Vec::with_capacity(summary.units.len());
+    // Units whose final image both judges decided (WP-295, conv-plan-2 §2: a report
+    // says "wrong 0 of <judged> judged"): clang returned a verdict and verify accepted
+    // or rejected. A verify-indeterminate unit is not judged.
+    let mut judged = 0u64;
     for u in &summary.units {
         let ev = UnitEvidence {
             edited: u.edited,
@@ -949,6 +988,12 @@ fn execute_run(
             clang: clang_verdicts.get(&u.observer),
             verify: verify_verdicts.get(&u.observer),
         };
+        if ev.edited
+            && ev.clang.is_some()
+            && matches!(ev.verify, Some(VerifyVerdict::Accepted | VerifyVerdict::Rejected { .. }))
+        {
+            judged += 1;
+        }
         let (outcome, cause) = classify_unit(&ev);
         let cause = cause.map(|c| strip_prefixes(&c, &prefixes));
         unit_results.push(UnitResult {
@@ -1008,7 +1053,15 @@ fn execute_run(
 
     let summary_by_id: BTreeMap<_, _> =
         summary.units.iter().map(|unit| (unit.observer.as_str(), unit)).collect();
-    let status = if fold_failed || totals.wrong > 0 { "error" } else { "ok" };
+    // A run stopped by `max_rounds` did not reach its fixed point: a measurement, not
+    // a result (WP-295, conv-plan-2 §2).
+    let status = if fold_failed || totals.wrong > 0 {
+        "error"
+    } else if summary.stop_reason == "max_rounds" {
+        "unfinished"
+    } else {
+        "ok"
+    };
 
     let result_doc = obj(vec![
         ("corpus", Value::Str(c.name.clone())),
@@ -1096,27 +1149,31 @@ fn execute_run(
     write_file_atomic(&res_path, res_text.as_bytes())?;
     say(out, &format!("result {}", res_path.strip_prefix(repo).unwrap_or(&res_path).display()));
 
-    let history = vec![
+    let mut history = vec![
         ("rounds", u64_val(summary.rounds_run)),
         ("stop_reason", Value::Str(summary.stop_reason)),
         ("status", Value::Str(status.to_owned())),
         ("blocked_by_fold", u64_val(if fold_failed { totals.total } else { 0 })),
         ("totals", totals_json(&totals)),
+        ("judged", u64_val(judged)),
         ("top_causes", top_causes_json(&top_causes)),
         ("wall_ns", u64_val(total_wall_ns)),
         ("peak_rss", u64_val(rss.max)),
         ("peak_rss_max", u64_val(rss.max)),
         ("peak_rss_sum", u64_val(rss.sum)),
     ];
+    history.extend(summary.pins.fields());
 
     if fold_failed {
         say(out, "corpus migrate: FAILED (fold_error)");
     } else if totals.wrong > 0 {
         say(out, &format!("corpus migrate: FAILED (wrong={})", totals.wrong));
+    } else if status == "unfinished" {
+        say(out, "corpus migrate: unfinished (max_rounds; not a result)");
     } else {
         say(out, "corpus migrate: ok");
     }
-    Ok((status == "ok", history))
+    Ok((status != "error", history))
 }
 
 /// Appends one compact JSON line to the convergence history file (`O_APPEND`,
@@ -1194,25 +1251,6 @@ struct ClangJob {
     command: slip_model::Command,
 }
 
-/// Verifies every distinct judge compiler against `slip toolchain --json`
-/// (`realpath(judge) == realpath(kiln.clangxx)`, Design 257r §2 D3).
-fn verify_judge_clang_identity(slip: &Path, jobs_list: &[ClangJob]) -> Result<(), String> {
-    let tc = crate::ci::query_kiln_toolchain(slip, None)?;
-    let Some(kiln_clangxx) = tc.clangxx.as_deref() else {
-        return Err(
-            "corpus migrate: Kiln's selected toolchain (`slip toolchain --json`) reports no \
-             `clangxx` binary; cannot verify clang judge identity"
-                .to_owned(),
-        );
-    };
-    let compilers: BTreeSet<&Path> = jobs_list.iter().map(|j| j.compiler.as_path()).collect();
-    for compiler in compilers {
-        let desc = compiler.display().to_string();
-        crate::ci::verify_clang_identity(compiler, kiln_clangxx, &desc, "corpus migrate")?;
-    }
-    Ok(())
-}
-
 #[derive(Default)]
 struct ConcurrentRss {
     pids: BTreeSet<u32>,
@@ -1256,15 +1294,18 @@ impl Drop for ClangSample<'_> {
 
 fn run_one_clang(
     job: &ClangJob,
+    identified: &judge::Identified,
     vfs: &Path,
     tmp: &Path,
     concurrent: &Mutex<ConcurrentRss>,
 ) -> Result<(ClangVerdict, u64), String> {
     let mut args: Vec<OsString> =
         job.command.argv.iter().skip(1).map(|a| OsStr::from_bytes(a).to_owned()).collect();
+    let dir = Path::new(OsStr::from_bytes(&job.command.directory));
     args.push(OsString::from("-ivfsoverlay"));
     args.push(vfs.as_os_str().to_owned());
-    let dir = Path::new(OsStr::from_bytes(&job.command.directory));
+    // Its own installation on standard error (`judge::Identified::check_run`).
+    args.push(OsString::from(judge::VERBOSE));
     // D1 (`spec/harness.md` §6.6, Design 257r §2): `env_clear()`, `TMPDIR` only,
     // `--no-default-config` first, `-fsyntax-only`, `-fno-crash-diagnostics`,
     // absolute compiler path.
@@ -1273,23 +1314,25 @@ fn run_one_clang(
     match run_sampled(cmd, Some(CLANG_TIMEOUT), |pid| sample.sample(pid)) {
         Ok(f) => {
             let err = String::from_utf8_lossy(&f.stderr);
+            identified.check_run(&job.compiler, &err, &job.main)?;
             if rename::has_crash_text(&err) {
                 return Err(format!(
                     "clang crashed on {} (exit {:?}): {}",
                     job.main,
                     f.status.code(),
-                    first_error_line(&err)
+                    judge::first_error_line(&err)
                 ));
             }
             match f.status.code() {
                 Some(0) => Ok((ClangVerdict::Accepted, f.peak_rss)),
-                Some(1) => {
-                    Ok((ClangVerdict::Rejected { detail: first_error_line(&err) }, f.peak_rss))
-                }
+                Some(1) => Ok((
+                    ClangVerdict::Rejected { detail: judge::first_error_line(&err) },
+                    f.peak_rss,
+                )),
                 Some(other) => Err(format!(
                     "clang abnormal exit {other} on {}: {}",
                     job.main,
-                    first_error_line(&err)
+                    judge::first_error_line(&err)
                 )),
                 None => Err(format!("clang killed by signal on {}", job.main)),
             }
@@ -1301,20 +1344,9 @@ fn run_one_clang(
     }
 }
 
-fn first_error_line(stderr: &str) -> String {
-    stderr
-        .lines()
-        .find(|l| rename::CRASH_MARKERS.iter().any(|m| l.contains(m)))
-        .or_else(|| stderr.lines().find(|l| l.contains("error:")))
-        .or_else(|| stderr.lines().find(|l| l.contains("error")))
-        .or_else(|| stderr.lines().next())
-        .unwrap_or("")
-        .trim()
-        .to_owned()
-}
-
 fn run_clang_judge(
     jobs_list: &[ClangJob],
+    identified: &judge::Identified,
     vfs: &Path,
     tmp: &Path,
     pool: &Pool,
@@ -1334,7 +1366,7 @@ fn run_clang_judge(
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some(job) = jobs_list.get(i) else { break };
                     let token = pool.acquire();
-                    let r = run_one_clang(job, vfs, tmp, concurrent);
+                    let r = run_one_clang(job, identified, vfs, tmp, concurrent);
                     drop(token);
                     if tx.send((job.observer.clone(), r)).is_err() {
                         break;
@@ -1645,6 +1677,10 @@ struct MigrateSummary {
     plan_id: String,
     rounds_run: u64,
     stop_reason: String,
+    /// WP-295 (D-C): the pins every round added, the run's pin budget (design 09
+    /// §11.3) and whether the pins passed it; the last round's movers, stayers and
+    /// stay set by first rule.
+    pins: PinRecord,
     overlay_id: Option<String>,
     changed_files: Vec<String>,
     rounds_raw: Value,
@@ -1653,6 +1689,124 @@ struct MigrateSummary {
     apply: PhaseMetrics,
     coordinator: PhaseMetrics,
     units: Vec<SummaryUnit>,
+}
+
+/// The pin and stay-set fields of a convergence point (WP-295, D-C), and the floor,
+/// site and pin-split fields of conv-plan-2 §2.
+struct PinRecord {
+    pins_added: u64,
+    pin_budget: u64,
+    pins_over_budget: bool,
+    movers: u64,
+    stayers: u64,
+    stay_seeds_by_rule: Value,
+    /// Round 1's movers and stay set by first rule, and its refused sites by class.
+    movers_round1: u64,
+    stay_seeds_round1: Value,
+    sites_round1: Value,
+    /// The last round's `pin none` sites by class, their sum and their files.
+    floor: Value,
+    floor_sites: u64,
+    floor_files: u64,
+    /// Per round: new pins some class other than H-F pins, new pins only H-F pins,
+    /// H-F roots.
+    pins_per_use: Vec<u64>,
+    pins_hf_only: Vec<u64>,
+    hf_roots: Vec<u64>,
+}
+
+/// An object of non-negative counts in `round` and their sum.
+fn round_counts(round: &Value, field: &str) -> Result<(Value, u64), String> {
+    let counts = required(
+        get_field(round, field).filter(|counts| {
+            matches!(counts, Value::Object(fields) if fields.iter().all(|(_, n)| {
+                matches!(n, Value::Int(n) if u64::try_from(*n).is_ok())
+            }))
+        }),
+        field,
+        "an object of non-negative counts",
+    )?;
+    let sum = match counts {
+        Value::Object(fields) => {
+            fields.iter().filter_map(|(_, n)| get_count(n)).fold(0u64, u64::saturating_add)
+        }
+        _ => 0,
+    };
+    Ok((counts.clone(), sum))
+}
+
+fn get_count(n: &Value) -> Option<u64> {
+    if let Value::Int(n) = n { u64::try_from(*n).ok() } else { None }
+}
+
+impl PinRecord {
+    /// Reads the run's pin fields from summary `v`, round 1's and the last round's
+    /// fields from `rounds` and the split from every round (none, all zero: a run
+    /// that planned no round).
+    fn parse(v: &Value, rounds: &[Value]) -> Result<Self, String> {
+        let empty = || Value::Object(Vec::new());
+        let mut rec = PinRecord {
+            pins_added: summary_number(v, "pins_added")?,
+            pin_budget: summary_number(v, "pin_budget")?,
+            pins_over_budget: summary_bool(v, "pins_over_budget")?,
+            movers: 0,
+            stayers: 0,
+            stay_seeds_by_rule: empty(),
+            movers_round1: 0,
+            stay_seeds_round1: empty(),
+            sites_round1: empty(),
+            floor: empty(),
+            floor_sites: 0,
+            floor_files: 0,
+            pins_per_use: Vec::with_capacity(rounds.len()),
+            pins_hf_only: Vec::with_capacity(rounds.len()),
+            hf_roots: Vec::with_capacity(rounds.len()),
+        };
+        for round in rounds {
+            round_counts(round, "sites_by_reason")?;
+            round_counts(round, "pin_none_by_reason")?;
+            summary_number(round, "pin_none_files")?;
+            rec.pins_per_use.push(summary_number(round, "pins_per_use")?);
+            rec.pins_hf_only.push(summary_number(round, "pins_hf_only")?);
+            rec.hf_roots.push(summary_number(round, "hf_roots")?);
+        }
+        if let Some(first) = rounds.first() {
+            rec.movers_round1 = summary_number(first, "movers")?;
+            rec.stay_seeds_round1 = round_counts(first, "stay_seeds_by_rule")?.0;
+            rec.sites_round1 = round_counts(first, "sites_by_reason")?.0;
+        }
+        if let Some(last) = rounds.last() {
+            rec.movers = summary_number(last, "movers")?;
+            rec.stayers = summary_number(last, "stayers")?;
+            rec.stay_seeds_by_rule = round_counts(last, "stay_seeds_by_rule")?.0;
+            (rec.floor, rec.floor_sites) = round_counts(last, "pin_none_by_reason")?;
+            rec.floor_files = summary_number(last, "pin_none_files")?;
+        }
+        Ok(rec)
+    }
+
+    fn fields(&self) -> Vec<(&'static str, Value)> {
+        let per_round = |v: &[u64]| Value::Array(v.iter().map(|&n| u64_val(n)).collect());
+        vec![
+            ("movers", u64_val(self.movers)),
+            ("stayers", u64_val(self.stayers)),
+            ("stay_seeds_by_rule", self.stay_seeds_by_rule.clone()),
+            ("pins_added", u64_val(self.pins_added)),
+            ("pin_budget", u64_val(self.pin_budget)),
+            ("pins_over_budget", Value::Bool(self.pins_over_budget)),
+            ("movers_round1", u64_val(self.movers_round1)),
+            ("movers_final", u64_val(self.movers)),
+            ("loss", u64_val(self.movers_round1.saturating_sub(self.movers))),
+            ("stay_seeds_round1", self.stay_seeds_round1.clone()),
+            ("sites_round1", self.sites_round1.clone()),
+            ("floor", self.floor.clone()),
+            ("floor_sites", u64_val(self.floor_sites)),
+            ("floor_files", u64_val(self.floor_files)),
+            ("pins_per_use", per_round(&self.pins_per_use)),
+            ("pins_hf_only", per_round(&self.pins_hf_only)),
+            ("hf_roots", per_round(&self.hf_roots)),
+        ]
+    }
 }
 
 fn required<T>(value: Option<T>, field: &str, kind: &str) -> Result<T, String> {
@@ -1716,6 +1870,7 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
     if members(&rounds_raw).is_none_or(|rounds| rounds.len() as u64 != rounds_run) {
         return Err("migration summary `rounds_run` does not match `rounds`".to_owned());
     }
+    let pins = PinRecord::parse(v, members(&rounds_raw).unwrap_or(&[]))?;
     let phases = required(
         get_field(v, "phases").filter(|value| matches!(value, Value::Object(_))),
         "phases",
@@ -1774,6 +1929,7 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
         plan_id,
         rounds_run,
         stop_reason,
+        pins,
         overlay_id,
         changed_files,
         rounds_raw,

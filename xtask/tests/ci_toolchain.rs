@@ -1047,12 +1047,16 @@ fn wp257_fake_include_list_failures(
              for a in \"$@\"; do\n\
                case \"$a\" in -stdlib=libc++) is_lc=1 ;; -nobuiltininc) no_b=1 ;; esac\n\
              done\n\
-             printf 'Debian clang version 19.1.7 (fake)\\nSelected GCC installation: {g}\\n#include \"...\" search starts here:\\n{q}#include <...> search starts here:\\n' >&2\n\
+             printf 'Debian clang version 19.1.7 (fake)\\nSelected GCC installation: {g}\\nInstalledDir: {inst}\\n#include \"...\" search starts here:\\n{q}#include <...> search starts here:\\n' >&2\n\
              if [ \"$is_lc\" = 1 ]; then printf '{olc}' >&2; else printf '{d}' >&2; fi\n\
              if [ \"$no_b\" = 0 ]; then printf ' {ob}\\n' >&2; fi\n\
              printf '{osys}End of search list.\\n' >&2\n\
              exit 0\n",
             g = gcc.display(),
+            inst = {
+                std::fs::create_dir_all(f.path("bin")).unwrap();
+                f.path("bin").canonicalize().unwrap().display().to_string()
+            },
             q = list(quote_dirs),
             olc = list(oracle_lc),
             d = list(default),
@@ -1708,6 +1712,15 @@ fn wp257_preflight_probes_use_the_oracle_spawn() {
         &format!("dump_env_seq={}|preflight-oracle\nexec={}\n", dumps.display(), inner.display()),
     );
     let standin_real = standin.canonicalize().unwrap();
+    // The stand-in is the compiled `fake-cargo` (its real file is in the
+    // target directory): the clang it fronts reports that directory as
+    // `InstalledDir:`, as a real driver reports its own (WP-283).
+    let fake_bin_real = host.bin_dir.canonicalize().unwrap();
+    let text = std::fs::read_to_string(&inner).unwrap();
+    let from = format!("InstalledDir: %s\\n' '{}'", fake_bin_real.display());
+    assert!(text.contains(&from), "the stub prints its InstalledDir: {text}");
+    let to = format!("InstalledDir: %s\\n' '{}'", standin_real.parent().unwrap().display());
+    std::fs::write(&inner, text.replace(&from, &to)).unwrap();
     host.write_toolchain_json(&format!(
         r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":"{}","llvm_major":19,"clangxx":"{}","libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}","search":{}}}"#,
         json_escape(&host.llvm_dir.to_string_lossy()),
@@ -1817,7 +1830,7 @@ fn wp257_builtin_slot_is_compared() {
                  for a in \"$@\"; do\n\
                    case \"$a\" in -stdlib=libc++) is_lc=1 ;; -nobuiltininc) no_b=1 ;; esac\n\
                  done\n\
-                 printf 'Debian clang version 19.1.7 (fake)\\nSelected GCC installation: {g}\\n#include \"...\" search starts here:\\n#include <...> search starts here:\\n' >&2\n\
+                 printf 'Debian clang version 19.1.7 (fake)\\nSelected GCC installation: {g}\\nInstalledDir: {inst}\\n#include \"...\" search starts here:\\n#include <...> search starts here:\\n' >&2\n\
                  if [ \"$is_lc\" = 1 ]; then\n\
                    printf ' {lc}\\n' >&2\n\
                    if [ \"$no_b\" = 0 ]; then printf ' {ob1}\\n' >&2; fi\n\
@@ -1830,6 +1843,7 @@ fn wp257_builtin_slot_is_compared() {
                  printf 'End of search list.\\n' >&2\n\
                  exit 0\n",
                 g = host.gcc_dir.display(),
+                inst = host.bin_dir.canonicalize().unwrap().display(),
                 lc = lc.display(),
                 ob1 = ob1.display(),
                 local = local.display(),
@@ -2725,9 +2739,10 @@ fn wp257_failing_oracle_probe_is_named_not_missing() {
                 "for a in \"$@\"; do\n\
                    if [ \"$a\" = -stdlib=libc++ ]; then echo 'zz: libcxx probe died' >&2; exit 42; fi\n\
                  done\n\
-                 printf 'Debian clang version 19.1.7 (fake)\\nSelected GCC installation: {g}\\n#include \"...\" search starts here:\\n#include <...> search starts here:\\n {lstd}\\n {sys}\\nEnd of search list.\\n' >&2\n\
+                 printf 'Debian clang version 19.1.7 (fake)\\nSelected GCC installation: {g}\\nInstalledDir: {inst}\\n#include \"...\" search starts here:\\n#include <...> search starts here:\\n {lstd}\\n {sys}\\nEnd of search list.\\n' >&2\n\
                  exit 0\n",
                 g = host.gcc_dir.display(),
+                inst = host.bin_dir.canonicalize().unwrap().display(),
                 lstd = host.libstdcxx_dir.display(),
                 sys = host.sys_dir.display(),
             ),
@@ -2997,10 +3012,11 @@ fn wp257_strict_v_parser_fails_closed() {
             &host.f,
             "fake_bin/clang++-19",
             &format!(
-                "printf 'Debian clang version 19.1.7 (fake)\\nSelected GCC installation: {g}\\n' >&2\n\
+                "printf 'Debian clang version 19.1.7 (fake)\\nSelected GCC installation: {g}\\nInstalledDir: {inst}\\n' >&2\n\
                  printf '%s' '{escaped}' >&2\n\
                  exit 0\n",
                 g = host.gcc_dir.display(),
+                inst = host.bin_dir.canonicalize().unwrap().display(),
             ),
         )
         .canonicalize()
@@ -3030,4 +3046,474 @@ fn wp257_strict_v_parser_fails_closed() {
             "{tag}: identity must pass so the strict -v parser is the sole failure:\n{joined}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// WP-283: every clang oracle the gate runs is identified before it runs.
+
+/// Runs `steps` (`--quick` when `quick`) through a `fake-cargo` that records
+/// every cargo command but the gate's own (`ci-env`, the `slip` build) in
+/// `_cargo_calls/`, and a stand-in xtask that leaves `_xtask_ran`. Kiln is
+/// the real `slip` when `slip` is given, else the host's cached toolchain.
+/// Returns (verdict, output, recorded cargo commands, xtask ran).
+fn run_steps_recording(
+    f: &Fixture,
+    steps: Vec<&'static str>,
+    quick: bool,
+    slip: Option<&Path>,
+    env: &ci::StepEnv,
+) -> (bool, String, Vec<String>, bool) {
+    let calls = f.path("_cargo_calls");
+    std::fs::create_dir_all(&calls).unwrap();
+    let kiln = if let Some(slip) = slip {
+        format!("slip_bin={}", slip.display())
+    } else {
+        let tc = f.path("_host_tc.json");
+        std::fs::write(&tc, host_slip_toolchain_json()).unwrap();
+        format!("slip_toolchain_json={}", tc.display())
+    };
+    let fake_cargo = write_fake_cargo(
+        f,
+        "_recording_cargo",
+        &format!(
+            "real_xtask={}\n{kiln}\ndump_env_cargo_dir={}\n",
+            env!("CARGO_BIN_EXE_xtask"),
+            calls.display()
+        ),
+    );
+    let marker = f.path("_xtask_ran");
+    let xtask = write_script(f, "_xtask", &format!(": > '{}'\nexit 0\n", marker.display()));
+    let opts = Options { steps, quick, keep_going: false, ..Options::default() };
+    let mut out = Vec::new();
+    let ok = ci::run(&opts, repo_root(), fake_cargo.as_os_str(), &xtask, env, &mut out);
+    (ok, String::from_utf8(out).unwrap(), step_cargo_calls(&calls), marker.exists())
+}
+
+/// The cargo calls a `dump_env_cargo_dir` fake recorded in `dir`, sorted,
+/// without the host probe's `metadata --no-deps` (WP-281's check of the
+/// `slip` build that answers `slip toolchain --json`, made before any step).
+/// A step's own `metadata` query always follows another cargo call of that
+/// step (clippy, `test --no-run`), so a step that ran still shows.
+fn step_cargo_calls(dir: &Path) -> Vec<String> {
+    let mut recorded: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name != "cargo-metadata---no-deps.env")
+        .collect();
+    recorded.sort();
+    recorded
+}
+
+/// Item 1 (SF-2): the `kiln` and `test` steps run test binaries that spawn
+/// `clang++-19` (through `tests/common/oracle.rs`), so each identifies the
+/// oracle before cargo runs anything: a `-DZZ` wrapper first on `PATH`
+/// refuses the step alone, before clippy or a test build. Without the
+/// wrapper the same steps go on to cargo; under `--quick` (no Kiln query)
+/// the `test` step says the oracle is not identified, the written limit.
+#[test]
+fn wp283_kiln_and_test_steps_identify_the_oracle_before_any_test_binary() {
+    let real = host_kiln_clangxx();
+    for step in ["kiln", "test"] {
+        let f = Fixture::empty(&format!("wp283-step-{step}-wrapper"));
+        let _ = write_script(
+            &f,
+            "bin/clang++-19",
+            &format!("exec '{}' -DZZ_WP283=1 \"$@\"\n", real.display()),
+        );
+        let mut env = real_host_step_env();
+        prepend_gate_path(&mut env, &f.path("bin"));
+        let (ok, text, calls, _) = run_steps_recording(&f, vec![step], false, None, &env);
+        assert!(!ok, "--step {step} passed with an unidentified oracle:\n{text}");
+        assert!(
+            text.contains(&format!("{step}: `clang++-19` oracle"))
+                || text.contains(&format!("{step}: clang oracle")),
+            "the refusal names the step:\n{text}"
+        );
+        assert!(
+            text.contains("is not the clang++ of Kiln's selected LLVM")
+                && text.contains(&format!("{step}: FAILED"))
+                && text.contains(&format!("ci: FAILED ({step})")),
+            "expected the identity refusal for --step {step}:\n{text}"
+        );
+        assert!(calls.is_empty(), "--step {step} ran cargo before refusing: {calls:?}\n{text}");
+
+        // The neighbour: the host's own oracle goes on to cargo.
+        let g = Fixture::empty(&format!("wp283-step-{step}-host"));
+        let (_, text, calls, _) =
+            run_steps_recording(&g, vec![step], false, None, &real_host_step_env());
+        assert!(!text.contains("is not the clang++") && !text.contains("InstalledDir"), "{text}");
+        assert!(!calls.is_empty(), "--step {step} with the host's oracle ran no cargo:\n{text}");
+    }
+
+    let f = Fixture::empty("wp283-step-test-quick");
+    let _ = write_script(
+        &f,
+        "bin/clang++-19",
+        &format!("exec '{}' -DZZ_WP283=1 \"$@\"\n", real.display()),
+    );
+    let mut env = real_host_step_env();
+    prepend_gate_path(&mut env, &f.path("bin"));
+    let (_, text, calls, _) = run_steps_recording(&f, vec!["test"], true, None, &env);
+    assert!(
+        text.contains("test: note: the clang oracle is not identified under `--quick`"),
+        "{text}"
+    );
+    assert!(!calls.is_empty(), "{text}");
+}
+
+/// Item 2 (FU-2; `zz_review278_kiln_selected_wrapper_is_the_oracle`): an
+/// `llvm-config` first on `PATH` makes Kiln select a fake LLVM 19 prefix
+/// whose `bin/clang++` is a wrapper (`-DZZ_R278=1`) around the real driver,
+/// with `include` and `lib` linked to the real LLVM's, and `clang++-19`
+/// links to that wrapper. Identity (same real file) and the search lists
+/// pass; clang reports its own installation, not the prefix's `bin`, so
+/// every step that runs the oracle refuses before it runs. The neighbour (the
+/// prefix's `bin/clang++` a link to the real driver) goes on.
+#[test]
+fn wp283_kiln_selected_wrapper_is_refused_by_installed_dir() {
+    let real = std::fs::canonicalize(host_kiln_clangxx()).unwrap();
+    let llvm = real.parent().unwrap().parent().unwrap().to_path_buf();
+    for wrapper in [true, false] {
+        let f = Fixture::empty(&format!("wp283-kiln-selected-{wrapper}"));
+        let p = f.path("llvm-19");
+        std::fs::create_dir_all(p.join("bin")).unwrap();
+        let p = p.canonicalize().unwrap();
+        for t in ["opt", "llc"] {
+            let _ = write_script(&f, &format!("llvm-19/bin/{t}"), "exit 0\n");
+        }
+        let _ = write_script(
+            &f,
+            "llvm-19/bin/llvm-config",
+            &format!(
+                "case \"$1\" in --version) echo 19.1.7;; --prefix) echo '{}';; *) exit 0;; esac\n",
+                p.display()
+            ),
+        );
+        if wrapper {
+            let _ = write_script(
+                &f,
+                "llvm-19/bin/clang++",
+                &format!("exec '{}' -DZZ_R278=1 \"$@\"\n", real.display()),
+            );
+        } else {
+            std::os::unix::fs::symlink(&real, p.join("bin/clang++")).unwrap();
+        }
+        std::os::unix::fs::symlink(p.join("bin/clang++"), p.join("bin/clang++-19")).unwrap();
+        std::os::unix::fs::symlink(llvm.join("include"), p.join("include")).unwrap();
+        std::os::unix::fs::symlink(llvm.join("lib"), p.join("lib")).unwrap();
+        let mut env = real_host_step_env();
+        prepend_gate_path(&mut env, &p.join("bin"));
+
+        if wrapper {
+            // The wrapper changes a verdict.
+            let src = f.path("src");
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::write(src.join("t.cpp"), "#ifdef ZZ_R278\n#error wrapped\n#endif\nint x;\n")
+                .unwrap();
+            let tmp = f.path("tmp");
+            std::fs::create_dir_all(&tmp).unwrap();
+            let wrapped = xtask::transform::oracles::clang_command(
+                &p.join("bin/clang++-19"),
+                &["t.cpp"],
+                &src,
+                &tmp,
+                None,
+            )
+            .output()
+            .unwrap();
+            assert!(!wrapped.status.success(), "the wrapper must change the verdict");
+            for step in ["preflight", "transform", "clang-lint", "kiln", "test"] {
+                let g = Fixture::empty(&format!("wp283-kiln-selected-wrapper-{step}"));
+                let (ok, text, calls, xtask_ran) =
+                    run_steps_recording(&g, vec![step], false, Some(host_slip_exe()), &env);
+                assert!(!ok, "--step {step} accepted a wrapper Kiln selected:\n{text}");
+                assert!(
+                    text.contains(&format!("kiln.clangxx={}", p.join("bin/clang++").display())),
+                    "Kiln selects the prefix:\n{text}"
+                );
+                assert!(
+                    text.contains(&format!(
+                        "{step}: clang oracle ({}) run with the probe flags [] reports \
+                         InstalledDir {}, not {}",
+                        p.join("bin/clang++-19").display(),
+                        real.parent().unwrap().display(),
+                        p.join("bin").display()
+                    )),
+                    "--step {step}: expected the InstalledDir refusal:\n{text}"
+                );
+                assert!(!text.contains("is not the clang++"), "identity itself passes:\n{text}");
+                assert!(calls.is_empty() && !xtask_ran, "--step {step} ran: {calls:?}\n{text}");
+            }
+        } else {
+            let (ok, text, _, _) =
+                run_steps_recording(&f, vec!["preflight"], false, Some(host_slip_exe()), &env);
+            assert!(ok, "a prefix linking the real driver must pass preflight:\n{text}");
+            let g = Fixture::empty("wp283-kiln-selected-link-kiln");
+            let (_, text, calls, _) =
+                run_steps_recording(&g, vec!["kiln"], false, Some(host_slip_exe()), &env);
+            assert!(!text.contains("InstalledDir"), "{text}");
+            assert!(!calls.is_empty(), "the kiln step stopped before cargo:\n{text}");
+        }
+    }
+}
+
+/// Item 2 (FU-1; `zz_review278_judge_identity_vs_installed_dir`): a link to
+/// the real driver in another directory is the same file, so the corpus
+/// judge's identity passes; with `-no-canonical-prefixes` in the unit's own
+/// arguments clang takes its installation from the link's directory and
+/// reads another libc++ (here a poisoned one). The judge's per-unit check
+/// refuses that unit; without the flag the same link passes.
+#[test]
+fn wp283_judge_refuses_a_unit_whose_flags_move_the_installation() {
+    let f = Fixture::empty("wp283-judge-installdir");
+    let real = host_kiln_clangxx();
+    let real_dir = std::fs::canonicalize(&real).unwrap().parent().unwrap().to_path_buf();
+    let link = f.path("fake/bin/clang++-19");
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    std::fs::create_dir_all(f.path("fake/include/c++/v1")).unwrap();
+    std::fs::write(f.path("fake/include/c++/v1/vector"), "#error POISONED_LIBCXX\n").unwrap();
+    let src = f.path("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(src.join("t.cpp"), "#include <vector>\nstd::vector<int> v;\n").unwrap();
+    let tmp = f.path("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let ncp = OsString::from("-no-canonical-prefixes");
+    let libcxx = OsString::from("-stdlib=libc++");
+    let file = OsString::from("t.cpp");
+    let moved = [ncp.as_os_str(), libcxx.as_os_str(), file.as_os_str()];
+    let plain = [libcxx.as_os_str(), file.as_os_str()];
+
+    // The hazard: the verdicts differ.
+    let via_link =
+        xtask::transform::oracles::clang_command(&link, &moved, &src, &tmp, None).output().unwrap();
+    let via_kiln =
+        xtask::transform::oracles::clang_command(&real, &moved, &src, &tmp, None).output().unwrap();
+    assert!(!via_link.status.success() && via_kiln.status.success(), "{via_link:?}");
+
+    let path = std::env::var_os("PATH");
+    let id = xtask::corpus::judge::identify(
+        host_slip_exe(),
+        &[link.as_path()],
+        path.as_deref(),
+        &f.path("work"),
+        "accept",
+    )
+    .expect("the link is Kiln's clang++");
+    // A verdict run as the judges make it: the unit's arguments plus `-v`,
+    // whose own report is checked.
+    let verdict = |driver: &Path, args: &[&std::ffi::OsStr]| {
+        let mut a: Vec<&std::ffi::OsStr> = args.to_vec();
+        a.insert(a.len() - 1, std::ffi::OsStr::new(xtask::corpus::judge::VERBOSE));
+        let out = xtask::transform::oracles::clang_command(driver, &a, &src, &tmp, None)
+            .output()
+            .unwrap();
+        id.check_run(driver, &String::from_utf8_lossy(&out.stderr), "t.cpp")
+    };
+    let err = verdict(&link, &moved).unwrap_err();
+    let link_dir = link.parent().unwrap();
+    assert_eq!(
+        err,
+        format!(
+            "accept: clang oracle ({}) run with the arguments of t.cpp reports InstalledDir {}, \
+             not {}, the directory of Kiln's selected clang++; it is another clang or reads \
+             another installation",
+            link.display(),
+            link_dir.display(),
+            real_dir.display()
+        )
+    );
+    verdict(&link, &plain).expect("the link alone passes");
+    verdict(&real, &moved).expect("Kiln's own driver with the flag passes");
+}
+
+/// Item 3 (N-1): each step that runs the oracle repeats preflight's two
+/// major checks. Kiln selecting LLVM 18, or the oracle reporting LLVM 18,
+/// refuses `--step clang-lint` and `--step kiln` alone before they run; the
+/// unchanged host goes on.
+#[test]
+fn wp283_each_step_repeats_the_major_checks() {
+    for case in ["kiln-18", "oracle-18", "control"] {
+        for step in ["clang-lint", "kiln"] {
+            let host = FakeHost::complete(&format!("wp283-major-{case}-{step}"));
+            match case {
+                "kiln-18" => {
+                    let text = std::fs::read_to_string(&host.toolchain_json).unwrap();
+                    assert!(text.contains("\"llvm_major\":19"));
+                    host.write_toolchain_json(
+                        &text.replace("\"llvm_major\":19", "\"llvm_major\":18"),
+                    );
+                }
+                "oracle-18" => {
+                    let script =
+                        std::fs::read_to_string(host.f.path("fake_bin/clang++-19")).unwrap();
+                    let body = script
+                        .strip_prefix("#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n")
+                        .expect("stub header");
+                    assert!(body.contains("clang version 19.1.7"));
+                    let _ = replace_fixture_script(
+                        &host.f,
+                        "fake_bin/clang++-19",
+                        &body.replace("clang version 19.1.7", "clang version 18.1.8"),
+                    );
+                }
+                _ => {}
+            }
+            let env = host.step_env();
+            let calls = host.f.path("_cargo_calls");
+            std::fs::create_dir_all(&calls).unwrap();
+            let cfg = std::fs::read_to_string(host.f.path("fake_cargo.cfg")).unwrap();
+            std::fs::write(
+                host.f.path("fake_cargo.cfg"),
+                format!("{cfg}dump_env_cargo_dir={}\n", calls.display()),
+            )
+            .unwrap();
+            let marker = host.f.path("xtask-ran");
+            let xtask =
+                write_script(&host.f, "fake-xtask", &format!(": > '{}'\n", marker.display()));
+            let opts = Options { steps: vec![step], ..Options::default() };
+            let mut out = Vec::new();
+            let ok =
+                ci::run(&opts, host.f.root(), host.fake_cargo.as_os_str(), &xtask, &env, &mut out);
+            let text = String::from_utf8(out).unwrap();
+            let ran = marker.exists() || !step_cargo_calls(&calls).is_empty();
+            let kiln_msg = format!("{step}: Kiln selected LLVM 18 (");
+            let oracle_msg = format!("{step}: `clang++-19` oracle at ");
+            match case {
+                "kiln-18" => {
+                    assert!(!ok && text.contains(&kiln_msg), "{case} {step}:\n{text}");
+                    assert!(text.contains("is LLVM 19"), "{text}");
+                }
+                "oracle-18" => {
+                    assert!(
+                        !ok && text.contains(&oracle_msg)
+                            && text.contains("reports LLVM major 18, expected 19"),
+                        "{case} {step}:\n{text}"
+                    );
+                }
+                _ => {
+                    assert!(
+                        !text.contains(&kiln_msg) && !text.contains("reports LLVM major"),
+                        "{text}"
+                    );
+                    assert!(ran, "control {step}: the step did not go on:\n{text}");
+                }
+            }
+            if case != "control" {
+                assert!(!ran, "{case} {step}: the step ran before refusing:\n{text}");
+            }
+        }
+    }
+}
+
+/// WP-283 S3: the gate refuses a config reported by a non-default probe,
+/// even when all four runs report the correct installation and search lists.
+#[test]
+fn wp283_gate_refuses_a_probe_reporting_a_configuration_file() {
+    let host = FakeHost::complete("wp283-gate-probe-config");
+    let env = host.step_env();
+    let probe = || ci::probe_host_with_cargo(host.f.root(), host.fake_cargo.as_os_str(), &env);
+    let control = probe();
+    assert!(ci::oracle_identity_failures("test", &control).is_empty(), "{control:?}");
+
+    let original = std::fs::read_to_string(&host.clangxx_path).unwrap();
+    let gcc_line = "printf 'Selected GCC installation:";
+    assert_eq!(original.matches(gcc_line).count(), 1);
+    std::fs::write(
+        &host.clangxx_path,
+        original.replacen(
+            gcc_line,
+            "if [ \"$is_libcxx\" = 1 ] && [ \"$no_builtin\" = 1 ]; then\n             printf 'Configuration file: /x/clang++ probe.cfg\n' >&2\nfi\n             printf 'Selected GCC installation:",
+            1,
+        ),
+    )
+    .unwrap();
+    let with_config = probe();
+    for failures in [
+        ci::check_preflight(&with_config, &env),
+        ci::oracle_identity_failures("test", &with_config),
+    ] {
+        assert!(
+            failures.iter().any(|error| {
+                error.contains("-stdlib=libc++")
+                    && error.contains("-nobuiltininc")
+                    && error.contains("reported `Configuration file:` for /x/clang++ probe.cfg")
+            }),
+            "{failures:?}"
+        );
+    }
+}
+
+/// `InstalledDir:` is read as clang prints it: exactly one non-empty line.
+#[test]
+fn wp283_installed_dir_line_shapes() {
+    let ok = |s: &str| ci::parse_clang_installed_dir(s);
+    assert_eq!(
+        ok("clang version 19\nThread model: posix\nInstalledDir: /usr/lib/llvm-19/bin\n"),
+        Some(PathBuf::from("/usr/lib/llvm-19/bin"))
+    );
+    assert_eq!(ok("InstalledDir: /a b/bin\r\n"), Some(PathBuf::from("/a b/bin")));
+    for bad in [
+        "",
+        "clang version 19\n",
+        "InstalledDir: \n",
+        "InstalledDir:/usr/bin\n",
+        "InstalledDir: /a\nInstalledDir: /a\n",
+        "InstalledDir: /a\nInstalledDir: /b\n",
+        " InstalledDir: /a\n",
+    ] {
+        assert_eq!(ok(bad), None, "{bad:?}");
+    }
+}
+
+/// Fix round 1, WA-1 (review probe
+/// `zz_review283_judge_accepts_kiln_selecting_another_llvm`): Kiln selects a
+/// fake LLVM 22 prefix (its `llvm-config` first on the judge's `PATH`) whose
+/// `bin/clang++` is a link to the real clang 19 and whose libc++ is its own.
+/// The judge's `clang++-19` is the same real file and reports the same
+/// `InstalledDir:`, so realpath and `InstalledDir:` alone identified it; the
+/// gate's identity (`ci::oracle_identity_failures`, which `judge::identify`
+/// now runs) refuses it by Kiln's LLVM major and the search lists. On the
+/// unchanged host the same call identifies the driver.
+#[test]
+fn wp283_judge_refuses_kiln_selecting_another_llvm() {
+    let f = Fixture::empty("wp283-judge-major");
+    let prefix = make_fake_llvm_prefix(&f, "llvm-22", 22, "22.1.0");
+    let real = std::fs::canonicalize(host_kiln_clangxx()).unwrap();
+    std::fs::remove_file(prefix.join("bin/clang++")).unwrap();
+    std::os::unix::fs::symlink(&real, prefix.join("bin/clang++")).unwrap();
+    let sys = std::env::var_os("PATH").unwrap_or_default();
+    let path: OsString = std::env::join_paths(
+        std::iter::once(prefix.join("bin")).chain(std::env::split_paths(&sys)),
+    )
+    .unwrap();
+    let tc = ci::query_kiln_toolchain(host_slip_exe(), Some(&path)).unwrap();
+    // The premise: Kiln selected the prefix, LLVM 22, and its own libc++.
+    assert_eq!(tc.llvm_major, Some(22), "{tc:?}");
+    assert_eq!(tc.clangxx.as_deref(), Some(prefix.join("bin/clang++").as_path()), "{tc:?}");
+    let driver = xtask::corpus::find_tool("clang++-19", Some(&path)).unwrap();
+    let err = xtask::corpus::judge::identify(
+        host_slip_exe(),
+        &[driver.as_path()],
+        Some(&path),
+        &f.path("work"),
+        "corpus migrate",
+    )
+    .unwrap_err();
+    assert!(err.contains("corpus migrate: Kiln selected LLVM 22"), "{err}");
+    assert!(err.contains("search list"), "{err}");
+    // The control: the host's own selection identifies the same driver.
+    let driver = xtask::corpus::find_tool("clang++-19", Some(&sys)).unwrap();
+    xtask::corpus::judge::identify(
+        host_slip_exe(),
+        &[driver.as_path()],
+        Some(&sys),
+        &f.path("work"),
+        "corpus migrate",
+    )
+    .expect("the host's clang++-19 is Kiln's");
+    assert!(
+        std::fs::read_dir(f.path("work")).unwrap().next().is_none(),
+        "the identity probes left their scratch"
+    );
 }

@@ -244,6 +244,10 @@ fn journal(store: &Store, me: u32, i: u64, c: &mut Counts, out: &mut dyn io::Wri
 // ---------------------------------------------------------------------------
 // The parent
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the standalone soak example restarts its own executable"
+)]
 fn spawn(dir: &Path, rounds: u64, tx: &Sender<String>) -> io::Result<Child> {
     // Its name as started: on the workspace mount `/proc/self/exe` can read
     // `… (deleted)` for a binary just linked (its inode number changed,

@@ -149,6 +149,13 @@ pub trait FoldRule {
     /// engine repeats until a full round adds nothing.
     fn step_stay(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<(Digest, StayReason)>, String>;
 
+    /// Why the rule added `key` to the stay set, for the stay explanation
+    /// ([`FoldOutput::stay_why`]; WP-295): the arm, the staying keys it came through,
+    /// and a witnessing `(file, offset)`. `None` by default.
+    fn explain(&self, _key: &Digest) -> Option<StayLink> {
+        None
+    }
+
     /// Optional report lines emitted into [`FoldOutput::notes`] once the stay set
     /// has converged.
     fn report_notes(&mut self, _ctx: &FoldContext<'_>) -> Vec<String> {
@@ -570,6 +577,77 @@ impl fmt::Display for FoldError {
 
 impl std::error::Error for FoldError {}
 
+/// Why one stay-set entry stays (WP-295; `spec/harness.md` §6.6): the arm of its first
+/// (lowest) rule that put it there, and the keys and file it came through. Diagnostic
+/// only: nothing reads it back, and it is no part of the basis.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StayWhy {
+    pub key: Digest,
+    /// The entity's name, as the fold knows it (empty for an unnamed unit).
+    pub name: String,
+    /// The entry's first (lowest) reason.
+    pub rule: Option<StayReason>,
+    /// The arm: `dependency` (S1); `rebuilt_opening` (S1g); `declared_only` (S2, a
+    /// namespace-scope unit); `member[virtual=…,used=…,incomplete=…]` (S2, the class
+    /// held by its declared-only members, counted by the first arm that holds each:
+    /// virtual, used by some observer, or counted as used by an observer whose use
+    /// record is incomplete); `policy` (S3); `pin` (S6); `primary_to_dependent`,
+    /// `dependent_to_primary`, `unit_text` or `unnamed_positional` (S7); a rule's own
+    /// (S4: `adl:<hold class>`).
+    pub arm: String,
+    /// The keys it came through, with their names: the holding members (S2, at most
+    /// three, those of the first arm by name), the neighbour (S7), the row's staying
+    /// units (S4).
+    pub via: Vec<(Digest, String)>,
+    /// How many keys hold it under the arm (S2: members).
+    pub via_count: u64,
+    /// Where it was recorded: S2, the least file that declares it (or its first member)
+    /// only; S4, the witnessing site; S7 `unnamed_positional`, the unit's file and offset.
+    pub at: Option<(Vec<u8>, u64)>,
+}
+
+/// What a [`FoldRule`] says about a key it added to the stay set (WP-295): the arm, the
+/// staying keys it came through and a witnessing `(file, offset)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StayLink {
+    pub arm: String,
+    pub via: Vec<Digest>,
+    pub at: Option<(Vec<u8>, u64)>,
+}
+
+/// Where a fixed-point addition came from (WP-295): a neighbour over an S7 edge, or the
+/// index of the rule that added it.
+#[derive(Clone, Copy, Debug)]
+enum Came {
+    Edge(Digest, &'static str),
+    Rule(usize),
+}
+
+/// Where a stay reason came from, before names are resolved (WP-295).
+#[derive(Clone, Debug)]
+struct Prov {
+    arm: String,
+    via: Vec<Digest>,
+    via_count: u64,
+    at: Option<(Vec<u8>, u64)>,
+}
+
+impl Prov {
+    fn arm(arm: &str) -> Self {
+        Prov { arm: arm.to_owned(), via: Vec::new(), via_count: 0, at: None }
+    }
+}
+
+fn note_least(map: &mut BTreeMap<Digest, Vec<u8>>, key: Digest, file: &[u8]) {
+    match map.get_mut(&key) {
+        Some(cur) if file < cur.as_slice() => file.clone_into(cur),
+        Some(_) => {}
+        None => {
+            map.insert(key, file.to_vec());
+        }
+    }
+}
+
 /// Exact work counters recorded during [`fold`] (test and diagnostic use only, WP-235).
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -636,8 +714,15 @@ pub struct FoldOutput {
     /// `m4.fold.macro_name`; WP-252: `m4.fold.stay_not_honoured` (root openings refused
     /// by rule H-F) and `m4.fold.mixed_roots` (root openings whose disposition is
     /// `Mixed`; under `Wraps::Unwired` the two are equal); WP-254:
-    /// `m4.fold.generated_held` and `m4.fold.unlisted_root_files`.
+    /// `m4.fold.generated_held` and `m4.fold.unlisted_root_files`; WP-295: `m4.fold.movers`
+    /// and `m4.fold.stayers` (owned units under `--from` the stay set does not, resp. does,
+    /// hold).
     pub counters: Vec<Counter>,
+    /// WP-295: why each stay-set entry stays, in `stay_set.entries` order (the stay
+    /// explanation, `spec/harness.md` §6.6).
+    pub stay_why: Vec<StayWhy>,
+    /// WP-295: the files whose use record (`used_declared_only`) is incomplete, sorted.
+    pub incomplete_use_files: Vec<Vec<u8>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1050,6 +1135,12 @@ fn fold_from_summary(
     // ONLY per observer to the declared-only members that observer saw.
     let mut blob_doms: HashMap<u32, Vec<Digest>> = HashMap::new();
     let mut incomplete_blob_ids: HashSet<u32> = HashSet::new();
+    // WP-295 stay explanation: the least file each declared-only key or member was
+    // recorded in, the files whose use record is incomplete, and the members only an
+    // incomplete use record counts as used.
+    let mut declared_only_file: BTreeMap<Digest, Vec<u8>> = BTreeMap::new();
+    let mut incomplete_use_files: BTreeSet<Vec<u8>> = BTreeSet::new();
+    let mut used_by_incomplete: BTreeSet<Digest> = BTreeSet::new();
     let mut blocks_by_file: BTreeMap<Vec<u8>, BTreeMap<u64, BlockAcc>> = BTreeMap::new();
     let mut primary_to_dependents: BTreeMap<Digest, BTreeSet<Digest>> = BTreeMap::new();
     // WA4: reverse map for S7 "iff" propagation (dependent -> primary).
@@ -1285,6 +1376,12 @@ fn fold_from_summary(
                         FoldError::BadBlob { blob: blob_id, detail: format!("defined row: {e}") }
                     })?;
                     all_defined.extend(fact.defined);
+                    for k in &fact.declared_only {
+                        note_least(&mut declared_only_file, *k, &blob.file);
+                    }
+                    for dm in &fact.declared_only_members {
+                        note_least(&mut declared_only_file, dm.member, &blob.file);
+                    }
                     all_declared_only.extend(fact.declared_only);
                     if !fact.declared_only_members.is_empty() {
                         let members_here: Vec<Digest> =
@@ -1313,6 +1410,7 @@ fn fold_from_summary(
                     all_used_declared_only.extend(fact.used);
                     if fact.incomplete {
                         incomplete_blob_ids.insert(blob_idx);
+                        incomplete_use_files.insert(blob.file.clone());
                     }
                 }
                 FACT_KIND_MEMBERS => {
@@ -1526,7 +1624,11 @@ fn fold_from_summary(
             if obs_blobs.iter().any(|b| incomplete_blob_ids.contains(b)) {
                 for b in obs_blobs {
                     if let Some(members_here) = blob_doms.get(b) {
-                        all_used_declared_only.extend(members_here.iter().copied());
+                        for &m in members_here {
+                            if all_used_declared_only.insert(m) {
+                                used_by_incomplete.insert(m);
+                            }
+                        }
                     }
                 }
             }
@@ -1627,6 +1729,8 @@ fn fold_from_summary(
 
     // Pass 4: compute stay set to a fixed point (S1, S2, S3, S6, S7 + pluggable rules).
     let mut stay_set: BTreeMap<Digest, BTreeSet<StayReason>> = BTreeMap::new();
+    // WP-295: where each (key, reason) came from, the first time it was added.
+    let mut prov: BTreeMap<(Digest, StayReason), Prov> = BTreeMap::new();
 
     // S1: dependency entity in any observer (program-wide and file-scoped TU-local; MF-B).
     for (key, info) in &entities {
@@ -1686,16 +1790,31 @@ fn fold_from_summary(
             }
         }
     }
+    for (key, reasons) in &stay_set {
+        for (r, arm) in [
+            (StayReason::S1Dependency, "dependency"),
+            (StayReason::S1gGenerated, "rebuilt_opening"),
+        ] {
+            if reasons.contains(&r) {
+                prov.entry((*key, r)).or_insert_with(|| Prov::arm(arm));
+            }
+        }
+    }
     // S2 (namespace-scope): declared in owned code and defined in no observer (unless policy `moves`).
     for key in &all_declared_only {
         if !all_defined.contains(key) && !policy_moves.contains(key) {
             stay_set.entry(*key).or_default().insert(StayReason::S2DeclaredOnly);
+            let mut p = Prov::arm("declared_only");
+            p.at = declared_only_file.get(key).map(|f| (f.clone(), 0));
+            prov.entry((*key, StayReason::S2DeclaredOnly)).or_insert(p);
         }
     }
     // S2 (class members, hidden friends, template instantiations, `09` §4 S2, WA3 & WA5):
     // holds its enclosing class or primary template unit iff virtual, used in some observer,
     // or seen by an observer with an incomplete use record. Skipped if defined in any observer
     // or declared at namespace scope in any observer (not a hidden friend).
+    // WP-295: the members holding each unit, by arm (0 virtual, 1 used, 2 incomplete).
+    let mut member_holds: BTreeMap<Digest, Vec<(u8, Digest)>> = BTreeMap::new();
     for (member, &(unit, is_virtual)) in &all_declared_only_members {
         if all_defined.contains(member) || all_declared_only.contains(member) {
             continue;
@@ -1705,11 +1824,39 @@ fn fold_from_summary(
             && !policy_moves.contains(&unit)
         {
             stay_set.entry(unit).or_default().insert(StayReason::S2DeclaredOnly);
+            let arm = if is_virtual {
+                0
+            } else if used_by_incomplete.contains(member) {
+                2
+            } else {
+                1
+            };
+            member_holds.entry(unit).or_default().push((arm, *member));
         }
     }
+    for (unit, holds) in &member_holds {
+        let mut counts = [0u64; 3];
+        for (arm, _) in holds {
+            counts[usize::from(*arm)] += 1;
+        }
+        let first = holds.iter().map(|(a, _)| *a).min().unwrap_or(0);
+        let via: Vec<Digest> = holds.iter().filter(|(a, _)| *a == first).map(|(_, m)| *m).collect();
+        let at = via.iter().find_map(|m| declared_only_file.get(m)).map(|f| (f.clone(), 0));
+        prov.entry((*unit, StayReason::S2DeclaredOnly)).or_insert(Prov {
+            arm: format!(
+                "member[virtual={},used={},incomplete={}]",
+                counts[0], counts[1], counts[2]
+            ),
+            via,
+            via_count: holds.len() as u64,
+            at,
+        });
+    }
+    drop(member_holds);
     // S3: policy `stay` (including `stay <namespace>::*`).
     for key in &policy_stay {
         stay_set.entry(*key).or_default().insert(StayReason::S3Policy);
+        prov.entry((*key, StayReason::S3Policy)).or_insert_with(|| Prov::arm("policy"));
     }
     // S6: pins from earlier rounds.
     let mut pins_sorted: Vec<Digest> = options.pins.clone();
@@ -1717,6 +1864,7 @@ fn fold_from_summary(
     pins_sorted.dedup();
     for key in &pins_sorted {
         stay_set.entry(*key).or_default().insert(StayReason::S6Pin);
+        prov.entry((*key, StayReason::S6Pin)).or_insert_with(|| Prov::arm("pin"));
     }
 
     // Fixed-point loop: bidirectional S7 (worklist, O(V + E) total, WA4) + pluggable rules,
@@ -1729,7 +1877,9 @@ fn fold_from_summary(
         if fixed_point_steps > options.max_fixed_point_steps {
             return Err(FoldError::FixedPointLimit { limit: options.max_fixed_point_steps });
         }
-        let mut additions: Vec<(Digest, StayReason)> = Vec::new();
+        // WP-295: each addition with where it came from (a neighbour over an S7 edge, or
+        // the index of the rule that added it).
+        let mut additions: Vec<(Digest, StayReason, Came)> = Vec::new();
 
         // S7 (`09` §4 S7): bidirectional "iff" propagation between a primary template and its
         // specialisations, partial specialisations, deduction guides and explicit instantiations.
@@ -1739,14 +1889,22 @@ fn fold_from_summary(
             if let Some(dependents) = primary_to_dependents.get(&node) {
                 for &dep in dependents {
                     if !stay_set.contains_key(&dep) {
-                        additions.push((dep, StayReason::S7Primary));
+                        additions.push((
+                            dep,
+                            StayReason::S7Primary,
+                            Came::Edge(node, "primary_to_dependent"),
+                        ));
                     }
                 }
             }
             if let Some(primaries) = dependent_to_primaries.get(&node) {
                 for &prim in primaries {
                     if !stay_set.contains_key(&prim) {
-                        additions.push((prim, StayReason::S7Primary));
+                        additions.push((
+                            prim,
+                            StayReason::S7Primary,
+                            Came::Edge(node, "dependent_to_primary"),
+                        ));
                     }
                 }
             }
@@ -1763,18 +1921,30 @@ fn fold_from_summary(
                 residents: &residents,
                 local_residents: &local_residents,
             };
-            for rule in &mut options.rules {
+            for (i, rule) in options.rules.iter_mut().enumerate() {
                 let extra = rule
                     .step_stay(&ctx)
                     .map_err(|detail| FoldError::RuleError { rule: rule.name(), detail })?;
-                additions.extend(extra);
+                additions.extend(extra.into_iter().map(|(k, r)| (k, r, Came::Rule(i))));
             }
         }
 
         let mut changed = false;
-        for (key, reason) in additions {
+        for (key, reason, came) in additions {
             if stay_set.entry(key).or_default().insert(reason) {
                 changed = true;
+                let p = match came {
+                    Came::Edge(from, edge) => {
+                        Prov { arm: edge.to_owned(), via: vec![from], via_count: 1, at: None }
+                    }
+                    Came::Rule(i) => match options.rules[i].explain(&key) {
+                        Some(StayLink { arm, via, at }) => {
+                            Prov { arm, via_count: via.len() as u64, via, at }
+                        }
+                        None => Prov::arm(options.rules[i].name()),
+                    },
+                };
+                prov.entry((key, reason)).or_insert(p);
             }
             if s7_propagated.insert(key) {
                 s7_frontier.push(key);
@@ -1814,6 +1984,17 @@ fn fold_from_summary(
     }
     for key in joined {
         stay_set.entry(key).or_default().insert(StayReason::S7Primary);
+        let via: Vec<Digest> = entities
+            .get(&key)
+            .or_else(|| scoped_to_local.get(&key).and_then(|lp| local_entities.get(lp)))
+            .map(|i| i.units.iter().copied().collect())
+            .unwrap_or_default();
+        prov.entry((key, StayReason::S7Primary)).or_insert(Prov {
+            arm: "unit_text".to_owned(),
+            via_count: via.len() as u64,
+            via,
+            at: None,
+        });
     }
 
     // Post-fixpoint `adl_hold` guard (`spec/migrate.md` §4.3, F1-ADL §3.3):
@@ -1892,14 +2073,31 @@ fn fold_from_summary(
     // class) is not. The extract's completeness check is the first line (`spec/migrate.md`
     // §2.2, kind 3); this is the second.
     let checked = |info: &EntityInfo| info.ever_owned && info.ever_unit;
+    // WP-295 (D-C): the owned units under `--from`, split by the stay set, for the pin
+    // budget and the convergence history (`m4.fold.movers`, `m4.fold.stayers`).
+    let (mut movers, mut stayers) = (0u64, 0u64);
     for (key, info) in &entities {
-        if checked(info) && !stay_set.contains_key(key) && !all_member_units.contains(key) {
+        if !checked(info) {
+            continue;
+        }
+        if stay_set.contains_key(key) {
+            stayers += 1;
+        } else if all_member_units.contains(key) {
+            movers += 1;
+        } else {
             return Err(FoldError::MoverUnknown { key: *key, name: Some(info.name.clone()) });
         }
     }
     for ((raw_key, file), info) in &local_entities {
+        if !checked(info) {
+            continue;
+        }
         let scoped = local_unit_key(raw_key, file);
-        if checked(info) && !stay_set.contains_key(&scoped) && !all_member_units.contains(&scoped) {
+        if stay_set.contains_key(&scoped) {
+            stayers += 1;
+        } else if all_member_units.contains(&scoped) {
+            movers += 1;
+        } else {
             return Err(FoldError::MoverUnknown { key: scoped, name: Some(info.name.clone()) });
         }
     }
@@ -2651,6 +2849,10 @@ fn fold_from_summary(
                 }
                 let id = unnamed_unit_id(u, pf.file);
                 entries_map.entry(id).or_insert_with(|| vec![StayReason::S7Primary]);
+                prov.entry((id, StayReason::S7Primary)).or_insert_with(|| Prov {
+                    at: Some((pf.file.clone(), u.lo)),
+                    ..Prov::arm("unnamed_positional")
+                });
                 if u.tu_local() {
                     local_kept_set.insert(LocalResident { key: u.key, file: pf.file.clone() });
                 } else {
@@ -2752,6 +2954,36 @@ fn fold_from_summary(
 
     let unlisted_root_files: Vec<Vec<u8>> = unlisted_root_files.into_iter().collect();
     let unlisted_root_files_count = unlisted_root_files.len() as u64;
+    // WP-295: the stay explanation, one row per stay-set entry.
+    let name_of = |k: &Digest| {
+        entities
+            .get(k)
+            .or_else(|| scoped_to_local.get(k).and_then(|lp| local_entities.get(lp)))
+            .map(|i| i.name.clone())
+            .unwrap_or_default()
+    };
+    let stay_why: Vec<StayWhy> = stay_part
+        .entries
+        .iter()
+        .map(|e| {
+            let rule = e.reasons.first().copied();
+            let p = rule.and_then(|r| prov.get(&(e.key, r)));
+            let mut via: Vec<(Digest, String)> =
+                p.map(|p| p.via.iter().map(|k| (*k, name_of(k))).collect()).unwrap_or_default();
+            via.sort_by(|a, b| (&a.1, a.0).cmp(&(&b.1, b.0)));
+            via.truncate(3);
+            StayWhy {
+                key: e.key,
+                name: name_of(&e.key),
+                rule,
+                arm: p.map_or_else(|| "unrecorded".to_owned(), |p| p.arm.clone()),
+                via,
+                via_count: p.map_or(0, |p| p.via_count),
+                at: p.and_then(|p| p.at.clone()),
+            }
+        })
+        .collect();
+    drop(prov);
     Ok(FoldOutput {
         basis,
         root_digest,
@@ -2770,6 +3002,8 @@ fn fold_from_summary(
         unkeyed_blocks,
         provisional_collisions,
         unlisted_root_files,
+        stay_why,
+        incomplete_use_files: incomplete_use_files.into_iter().collect(),
         counters: vec![
             Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },
             Counter { name: "m4.fold.opaque_reading".to_owned(), value: opaque_blocks },
@@ -2784,6 +3018,8 @@ fn fold_from_summary(
                 value: stay_not_honoured_roots,
             },
             Counter { name: "m4.fold.mixed_roots".to_owned(), value: mixed_roots },
+            Counter { name: "m4.fold.movers".to_owned(), value: movers },
+            Counter { name: "m4.fold.stayers".to_owned(), value: stayers },
         ],
     })
 }
@@ -3401,6 +3637,33 @@ pub struct S4AdlWitness {
     pub file: Vec<u8>,
     pub site: u64,
     pub class: HoldClass,
+    /// The row's keyed units that stayed when the rule added the unit: what killed the
+    /// row's routes (the stay explanation, WP-295).
+    pub staying: Vec<Digest>,
+}
+
+/// The keyed units of `row` that stay under `stays`, sorted (WP-295).
+fn row_staying_units(row: &HoldRow, stays: &dyn Fn(&Digest) -> bool) -> Vec<Digest> {
+    let mut out: BTreeSet<Digest> = BTreeSet::new();
+    let mut note = |u: UnitRef| {
+        if let UnitRef::Keyed(k) = u
+            && stays(&k)
+        {
+            out.insert(k);
+        }
+    };
+    if let Some(h) = row.holder {
+        note(h);
+    }
+    for r in &row.routes {
+        note(r.found);
+        match &r.kind {
+            RouteKind::AdlNs { bringers } => bringers.iter().for_each(|&b| note(b)),
+            RouteKind::OrdNs => {}
+            RouteKind::OrdUdir { directives } => directives.iter().for_each(|&d| note(d)),
+        }
+    }
+    out.into_iter().collect()
 }
 
 /// Fold rule `S4Adl` (`spec/migrate.md` §4.3, F1-ADL §3.3).
@@ -3484,12 +3747,22 @@ impl FoldRule for S4Adl {
                             file: file.clone(),
                             site: row.site,
                             class: row.class,
+                            staying: row_staying_units(row, &stays),
                         });
                     }
                 }
             }
         }
         Ok(to_add.into_iter().map(|k| (k, StayReason::S4Adl)).collect())
+    }
+
+    fn explain(&self, key: &Digest) -> Option<StayLink> {
+        let w = self.witnesses.get(key)?;
+        Some(StayLink {
+            arm: format!("adl:{}", w.class.name()),
+            via: w.staying.clone(),
+            at: Some((w.file.clone(), w.site)),
+        })
     }
 
     fn report_notes(&mut self, ctx: &FoldContext<'_>) -> Vec<String> {

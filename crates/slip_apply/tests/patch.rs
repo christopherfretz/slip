@@ -5,12 +5,16 @@
 //! `cargo xtask ci` preflight).
 
 mod common;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::collections::BTreeMap;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use common::{Mem, Rng};
 use slip_apply::{ApplyError, patch};
@@ -173,7 +177,7 @@ fn scratch(name: &str) -> case_scratch::Scratch {
 }
 
 fn have(tool: &str) -> bool {
-    Command::new(tool)
+    proc::tool(tool)
         .arg("--version")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -198,12 +202,12 @@ fn apply_with(
     let patch_file = dir.join("the.patch");
     std::fs::write(&patch_file, diff).unwrap();
     let mut cmd = if tool == "patch" {
-        let mut c = Command::new("patch");
+        let mut c = proc::tool("patch");
         c.args([strip, "--batch", "--forward", "--no-backup-if-mismatch", "-s", "-i"])
             .arg(&patch_file);
         c
     } else {
-        let mut c = Command::new("git");
+        let mut c = proc::tool("git");
         // Not inside the repository the target directory lies in.
         c.env("GIT_CEILING_DIRECTORIES", dir.parent().unwrap())
             .args(["apply", strip])
@@ -211,7 +215,7 @@ fn apply_with(
         c
     };
     if diff.is_empty() {
-        cmd = Command::new("true");
+        cmd = proc::tool("true");
     }
     let out = cmd.current_dir(dir).output().unwrap();
     std::fs::remove_file(&patch_file).unwrap();

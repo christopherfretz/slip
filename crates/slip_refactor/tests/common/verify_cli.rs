@@ -22,10 +22,11 @@
 //! `slip_cli` test target: write the pre and post trees, then call [`assert_verifies`] with the
 //! rule's `relocate` line, the stayers' keys and the policy's `stay` lines.
 
+use super::proc;
 use std::fmt::Write as _;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use slip_model::Digest;
@@ -320,7 +321,7 @@ fn wait_bounded(child: &mut Child) -> Result<ExitStatus, String> {
 }
 
 fn run(bin: &Path, dir: &Path, args: &[&str]) -> Result<Out, String> {
-    let mut cmd = Command::new(bin);
+    let mut cmd = proc::program(bin);
     cmd.args(args).current_dir(dir);
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("cannot start {cmd:?}: {e}"))?;
@@ -357,8 +358,13 @@ fn utf8(p: &Path) -> Result<&str, String> {
 /// Runs `slip verify` on `img`, with its databases, store and report under
 /// `work` (made here, removed when the image verifies).
 pub fn verify_image(work: &Path, img: &Image<'_>) -> Outcome {
+    verify_image_with_rebuilt(work, img, conventional_rebuilt(img))
+}
+
+/// Verify with the same rebuilt roots the planner used for this fixture.
+pub fn verify_image_with_rebuilt(work: &Path, img: &Image<'_>, rebuilt: &[&str]) -> Outcome {
     let bin = slip_bin();
-    match try_verify(&bin, work, img) {
+    match try_verify_with_rebuilt(&bin, work, img, rebuilt) {
         Ok(o) => {
             if o == Outcome::Verified {
                 let _ = std::fs::remove_dir_all(work);
@@ -638,6 +644,7 @@ fn parse_pre(
     bin: &Path,
     work: &Path,
     img: &Image<'_>,
+    rebuilt: &[&str],
 ) -> Result<(PathBuf, PathBuf, String), String> {
     let _ = std::fs::remove_dir_all(work);
     std::fs::create_dir_all(work).map_err(|e| format!("{}: {e}", work.display()))?;
@@ -668,15 +675,14 @@ fn parse_pre(
         .map_err(|e| e.to_string())?;
     let dep = pre.join("dep");
     let dep_s = utf8(&dep)?;
-    let gen_dir = pre.join("gen");
-    let gen_s = utf8(&gen_dir)?;
+    let rebuilt: Vec<_> = rebuilt.iter().map(|path| pre.join(path)).collect();
     let mut parse_args =
         vec!["parse", "--db", "cdb.json", "--store", "store", "-j", "1", "--owned", pre_s];
     if dep.is_dir() {
         parse_args.extend(["--readonly", dep_s]);
     }
-    if gen_dir.is_dir() {
-        parse_args.extend(["--rebuilt", gen_s]);
+    for path in &rebuilt {
+        parse_args.extend(["--rebuilt", utf8(path)?]);
     }
     let out = run(bin, work, &parse_args)?;
     if out.status.code() != Some(0) {
@@ -696,22 +702,34 @@ fn parse_pre(
 /// that compares the harness's binding with the fold's.
 pub fn stay_bindings(work: &Path, img: &Image<'_>) -> Result<Vec<(String, Binding)>, String> {
     let bin = slip_bin();
-    let (pre, post, plan) = parse_pre(&bin, work, img)?;
+    let (pre, post, plan) = parse_pre(&bin, work, img, conventional_rebuilt(img))?;
     let image = ["--root", utf8(&pre)?, "--post", utf8(&post)?];
     let bound = bindings(&bin, work, &plan, image, img.stays)?;
     Ok(bound.into_iter().map(|(t, b)| (t.to_owned(), b)).collect())
 }
 
-#[allow(clippy::too_many_lines, reason = "the five commands of one image, in order")]
+fn conventional_rebuilt(img: &Image<'_>) -> &'static [&'static str] {
+    if img.pre.join("gen").is_dir() { &["gen"] } else { &[] }
+}
+
 /// [`verify_image`] without its clean-up: `work` (with `declared.txt`) stays whatever
 /// the outcome, for a test that reads the lines the harness wrote.
 pub fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, String> {
-    let (pre, post, plan) = parse_pre(bin, work, img)?;
+    try_verify_with_rebuilt(bin, work, img, conventional_rebuilt(img))
+}
+
+#[allow(clippy::too_many_lines, reason = "the five commands of one image, in order")]
+fn try_verify_with_rebuilt(
+    bin: &Path,
+    work: &Path,
+    img: &Image<'_>,
+    rebuilt: &[&str],
+) -> Result<Outcome, String> {
+    let (pre, post, plan) = parse_pre(bin, work, img, rebuilt)?;
     let (pre_s, post_s) = (utf8(&pre)?, utf8(&post)?);
     let dep = pre.join("dep");
     let dep_s = utf8(&dep)?;
-    let gen_dir = pre.join("gen");
-    let gen_s = utf8(&gen_dir)?;
+    let rebuilt: Vec<_> = rebuilt.iter().map(|path| pre.join(path)).collect();
     let image = ["--root", pre_s, "--post", post_s];
     // The user's lines (no target), then the harness's.
     let mut lines: Vec<(String, Option<String>)> =
@@ -747,8 +765,8 @@ pub fn try_verify(bin: &Path, work: &Path, img: &Image<'_>) -> Result<Outcome, S
         if dep.is_dir() {
             args.extend(["--readonly", dep_s]);
         }
-        if gen_dir.is_dir() {
-            args.extend(["--rebuilt", gen_s]);
+        for path in &rebuilt {
+            args.extend(["--rebuilt", utf8(path)?]);
         }
         args.extend(image);
         let out = run(bin, work, &args)?;

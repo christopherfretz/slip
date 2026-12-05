@@ -11,10 +11,12 @@
 //!    `slip_digest` under the inverse rule.
 
 mod common;
+
+use common::oracle;
 mod wp222_oracle;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::ParseOptions;
@@ -60,23 +62,9 @@ impl Shards for VecShards {
     }
 }
 
-fn compiler() -> PathBuf {
-    if let Some(path) = std::env::var_os("PATH") {
-        for name in ["clang++-19", "clang++"] {
-            for d in std::env::split_paths(&path) {
-                let p = d.join(name);
-                if p.is_file() {
-                    return p;
-                }
-            }
-        }
-    }
-    panic!("clang++-19 (or clang++) is required on PATH (checked by `cargo xtask ci` preflight)");
-}
-
 fn check_clang(dir: &Path, main: &str, label: &str) {
-    let cc = compiler();
-    let o = std::process::Command::new(&cc)
+    let o = oracle::oracle()
+        .compile()
         .args(["-std=c++20", "-fsyntax-only", "-Wno-everything"])
         .arg(format!("-I{}", dir.display()))
         .arg(format!("-I{}/dep", dir.display()))

@@ -18,8 +18,9 @@
 //! whose scope holds the directive), **R4** for an unqualified one, and **`Split`**
 //! (`operator_split`) where neither can be written (an operator, a name written in a
 //! macro body or in a read-only file). A `FailClosed` path (Kiln found a path it could not
-//! verify) is never kept and never requalified on its strength: `Split`. An `Absent` path
-//! is not this rule's: `Keep`.
+//! verify) is never kept and never requalified on its strength: `FailClosed`
+//! (`path_fail_closed`, a refusal of its own, as the requalifier's cause of that name). An
+//! `Absent` path is not this rule's: `Keep`.
 //!
 //! The chain condition. 232r §3.4 states condition 2 for Dn alone. For a path of more than
 //! one link, Di+1 is found only while it lies in the namespace Di nominates: a link that
@@ -110,6 +111,20 @@ pub enum DirectiveKeep {
     R3,
     /// Neither can be written: `operator_split`, a refusal.
     Split,
+    /// Kiln found a path it could not verify: `path_fail_closed`, a refusal.
+    FailClosed,
+}
+
+impl DirectiveKeep {
+    /// The refusal's cause: `operator_split` for [`Self::Split`], `path_fail_closed` for
+    /// [`Self::FailClosed`]; `None` for a name kept or requalified.
+    pub fn refusal(self) -> Option<&'static str> {
+        match self {
+            Self::Keep | Self::R4 | Self::R3 => None,
+            Self::Split => Some("operator_split"),
+            Self::FailClosed => Some("path_fail_closed"),
+        }
+    }
 }
 
 /// Decides DU-1 for one name (design 232r §3.4; see the module documentation).
@@ -124,7 +139,7 @@ pub fn directive_keep<N: PartialEq>(
 ) -> DirectiveKeep {
     let links = match path {
         PathView::Absent => return DirectiveKeep::Keep,
-        PathView::FailClosed => return DirectiveKeep::Split,
+        PathView::FailClosed => return DirectiveKeep::FailClosed,
         PathView::Complete(links) => links,
     };
     if keeps(links, name, referent_post, &capture) {
@@ -300,8 +315,9 @@ mod tests {
         );
     }
 
-    /// The outcomes: R4 unqualified, R3 qualified, `Split` for an operator or a name the
-    /// transform cannot write, `Split` for `FailClosed` (M3: never `Keep`), `Keep` for
+    /// The outcomes: R4 unqualified, R3 qualified, `Split` (`operator_split`) for an
+    /// operator or a name the transform cannot write, `FailClosed` (`path_fail_closed`, its
+    /// own cause: review 245 SF-2) for a `FailClosed` path (M3: never `Keep`), `Keep` for
     /// `Absent`.
     #[test]
     fn outcomes() {
@@ -322,12 +338,14 @@ mod tests {
         );
         let macro_body = NameCtx { writable: false, ..ctx(Side::Stay, NameForm::Unqualified) };
         assert_eq!(directive_keep(p, &macro_body, r, none), DirectiveKeep::Split);
+        assert_eq!(DirectiveKeep::Split.refusal(), Some("operator_split"));
         for side in [Side::Stay, Side::Move] {
+            for form in [NameForm::Unqualified, NameForm::Qualified, NameForm::Operator] {
+                let c = ctx(side, form);
+                let k = directive_keep(PathView::<&str>::FailClosed, &c, r, none);
+                assert_eq!((k, k.refusal()), (DirectiveKeep::FailClosed, Some("path_fail_closed")));
+            }
             let c = ctx(side, NameForm::Unqualified);
-            assert_eq!(
-                directive_keep(PathView::<&str>::FailClosed, &c, r, none),
-                DirectiveKeep::Split
-            );
             assert_eq!(directive_keep(PathView::<&str>::Absent, &c, r, none), DirectiveKeep::Keep);
         }
         assert_eq!(

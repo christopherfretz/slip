@@ -97,7 +97,7 @@ pub fn strings(value: &str) -> Vec<String> {
 /// a string, if it is one.
 pub fn inline_string(value: &str, key: &str) -> Option<String> {
     let inner = value.trim().strip_prefix('{')?.strip_suffix('}')?;
-    for part in inner.split(',') {
+    for part in comma_parts(inner) {
         if let Some((k, v)) = split_key(part)
             && unquote(k.trim()) == key
         {
@@ -105,6 +105,38 @@ pub fn inline_string(value: &str, key: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// The items of an array value, separated outside nested values and strings.
+pub fn array_items(value: &str) -> impl Iterator<Item = &str> {
+    let inner = value.trim().strip_prefix('[').and_then(|v| v.strip_suffix(']')).unwrap_or("");
+    comma_parts(inner).map(str::trim).filter(|part| !part.is_empty())
+}
+
+fn comma_parts(value: &str) -> impl Iterator<Item = &str> {
+    let mut depth = 0;
+    let mut quote = None;
+    let mut escaped = false;
+    value.split(move |c| {
+        if escaped {
+            escaped = false;
+        } else if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            } else if q == '"' && c == '\\' {
+                escaped = true;
+            }
+        } else {
+            match c {
+                '"' | '\'' => quote = Some(c),
+                '[' | '{' => depth += 1,
+                ']' | '}' => depth -= 1,
+                ',' if depth == 0 => return true,
+                _ => {}
+            }
+        }
+        false
+    })
 }
 
 fn split_key(line: &str) -> Option<(&str, &str)> {

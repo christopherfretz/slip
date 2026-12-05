@@ -234,26 +234,38 @@ WP-217 fix round 2). A function defaulted on its first declaration is not
 user-provided and is emitted with every use, so it counts as defined whatever
 governs it. Where Kiln's record does not answer (a function instantiated from a
 pattern with no template link), the extract refuses (`kiln/explicit-inst`).
+An implicit instantiation of a function template, or a member of an implicit
+instantiation, that Kiln's emission query answers `OnUse(ImplicitInstantiation)`
+(`fn_emission`, Kiln WP-3867: every translation unit that uses it emits it from
+its pattern's body), with that body in an owned file, is recorded in neither
+`defined` nor `declared_only_members`, whether this translation unit instantiated
+it or not (WP-295, D-B): its definition moves with its template, and a unit's
+discardable copy does not provide the symbol to another observer that needs it
+from elsewhere (W-5). Under an explicit instantiation declaration the answer is
+`Elsewhere(ExplicitInstDeclaration)`, and with no pattern body here
+`Elsewhere(NoDefinition)`: declared only, as above. An `Unknown(…)` answer for an
+instantiation fails the extract (`unit_unknown: kiln/emission: <reason>`).
 A class's own symbols (its vtable group: vtable, VTT, construction vtables and
-typeinfo) are recorded through the class (WP-217-I, ledger row 43): a class
-template specialisation or a member class of one whose own explicit instantiation
-kind (Kiln's `Ast::spec_info`, `Ast::member_spec_info`, on its first declaration)
-is a definition (`template struct TM<int>;`) has its key in `defined`; one whose
-own kind is a declaration (`extern template struct TM<int>;`) is a
+typeinfo) are recorded through the class, by Kiln's `vtable_emission` on its first
+declaration (WP-295, D-B; ledger row 43; WP-217-I read only the class's own
+explicit instantiation kind and over-pinned a class with no vtable):
+`Always(WeakOdr)` (an explicit instantiation definition, `template struct
+TM<int>;`) puts its key in `defined`; `Elsewhere(ExplicitInstDeclaration)`
+(`extern template struct TM<int>;`, itself or an enclosing class) makes it a
 `DeclaredOnlyMember` of its primary template's unit (or enclosing class's unit)
 with `is_virtual` set, so that unit stays unless some observer records the class
-`defined`. Whether the class is dynamic is not read, so a class with no vtable is
-over-pinned; Kiln's emission query (`vtable_emission`, Kiln WP-3867) replaces the
-predicate. A class under an explicit instantiation declaration that has no key,
-or whose unit has none, fails the extract (`unit_unknown: class_key`); one under a
-definition with no key records nothing (a missing `defined` record can only hold
-more). A function with external linkage
+`defined`; `Unknown(…)` fails the extract (`unit_unknown: kiln/emission`); any
+other answer, a class with no vtable included, records nothing (a vtable whose key
+function is defined elsewhere is held by that function's own record). A class
+under an explicit instantiation declaration that has no key, or whose unit has
+none, fails the extract (`unit_unknown: class_key`); one under a definition with no
+key records nothing (a missing `defined` record can only hold more). A function with external linkage
 under `from`, declared in an owned file with `gnu_inline` on any declaration,
 fails the extract (`unit_unknown: kiln/emission: gnu_inline: <name>`): its
 definition is not emitted here. Open (ledger row 43): a pure function counts as
-defined even when its body is in a library the plan does not rebuild (WA-3), and
-an implicit instantiation's definition counts as providing the symbol to every
-observer, though observers are not one link unit (W-5).
+defined even when its body is in a library the plan does not rebuild (WA-3).
+W-5 (an implicit instantiation's definition counted as providing the symbol to
+every observer, though observers are not one link unit) is closed by WP-295.
 Open (ledger row 44, G-1): no record ties a unit to the symbols whose mangled
 names mention it, so a unit named in the signature of a function or static data
 member defined in no plan translation unit (`int g(legacy::X);` with `g`'s body in
@@ -628,7 +640,7 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   lookup (alone or with ordinary lookup), or qualified with a relative
   outermost component (unresolved, a namespace strictly inside `from`, or a
   namespace alias declared under `from`; a leading `::`, a class or the
-  `from` root itself finds the same entity from anywhere). A use whose Kiln row has a lookup-route set (`spec/ast.md` §18.16: an unqualified call, an operator, a literal operator, a token-less selection) is **not** tied here: its hold row (kind 7) names the keyless unit as `found: pinned`, and the fold keeps one bringer or the holder with it. WJ2 ties the holders of the other uses (names that are not functions, relatively qualified names) as before. A closure type, which is no unit, is held by the declaration
+  `from` root itself finds the same entity from anywhere). A use whose Kiln row has a lookup-route set (`spec/ast.md` §18.16: an unqualified call, an operator, a literal operator, a token-less selection) is **not** tied here: its hold row (kind 7) names the keyless unit as `found: pinned`, and the fold keeps one bringer or the holder with it. WJ2 ties the holders of the other uses (names that are not functions, relatively qualified names) as before, and, for a use found through using-directives, the unit of every directive of its path under `from` (WP-245); a use whose path is `FailClosed` names no directive to tie and fails the extract closed (`unit_unknown`). A closure type, which is no unit, is held by the declaration
   owning its lambda (`inline auto mk = [] {...};`, `using L =
   decltype([] {...});`: fix round 12, WK1), through closure owners as for a
   reference's holder (past a requires-expression's body at namespace scope,
@@ -686,8 +698,10 @@ re-declarations; the fields are WP-192's):
   use's path (Kiln's `udir_path`, `spec_udir_path` for a per-specialisation
   row; `spec/ast.md` §18.16.4; WP-245), a namespace-name referent included
   (its unit is unkeyed, so it sets `reached_unkeyed`); a row whose path is
-  `FailClosed` (a path exists but Kiln could not verify it) fails the extract
-  closed (`lookup_unknown`), and nothing is credited from it;
+  `FailClosed` (a path exists but Kiln could not verify it) credits nothing,
+  and fails the extract closed (`lookup_unknown`) only when the unit writes a
+  using-directive under `from` (the fact's `udir_decls` is non-empty): with
+  none, no fact is written and nothing reads the reach;
 - the `directives` fact (kind 21) **must** carry `reached_unkeyed`, set
   when any unit reached through the directive has no unit key, and
   `before_unkeyed`, set when a member of the nominated namespace declared
@@ -855,6 +869,23 @@ declaration), per translation unit (WP-217; fix round 1):
   extract fails closed (`unit_unknown: use_unplaced`), naming the member. A
   virtual member is exempt (it holds its class anyway), and so is a
   translation unit whose use record is already incomplete.
+A dependent member access (`CXXDependentScopeMemberExpr`, which Kiln builds
+type-dependent: it is in an uninstantiated template pattern) is no use: its
+instantiations resolve it and are scanned. Its name, an identifier, still marks
+the declared-only members of that name used (an over-pin); any other name
+(`P.operator->()`) marks nothing and does not make the use record incomplete
+(WP-295, D-B; before, it did, and every declared-only member the observer saw
+counted as used). An incomplete use record comes from the translation unit as a
+whole (incomplete preprocessing, errors, an invalid owned declaration), where no
+member can be classified. A silent substitution failure is not an invalid owned
+declaration in this sense: an invalid declaration Kiln marks
+`DeclArena::subst_failed` (made under a SFINAE trap, no error printed) is overload
+resolution discarding a candidate, and leaves the record complete (WP-295 B2; on LLVM
+`lib/Support` such candidates in `STLFunctionalExtras.h`, `raw_ostream.h`,
+`Hashing.h` and `StringRef.h` made 119 of 151 records incomplete). Kiln's invariant
+is that without a diagnosed error every invalid declaration carries the mark, so any
+other invalid owned declaration comes with an error.
+
 - **The scan found a use and Kiln does not mark it** (an unevaluated
   operand, a template never instantiated, a dependent name matched by
   spelling, a constant-expression read of a static data member, an overload
@@ -939,7 +970,7 @@ Invariants checked by `LookupHoldsFact::from_bytes` and `LookupHoldsFact::valida
 
 - *Rows.* A row whose route set is complete and non-empty gets a hold unless it is a named call in editable text outside a macro body, `how` `Unqualified` or `Both`, every route's `found` a declaration of the entity itself (otherwise failing closed with `lookup_unknown`), and the entity a keyed fold unit under `from` (`09` R2–R6a and R9 decide it). A `c_linkage`-keyed entity under `from` that is not owned has no fold entity (and no requalifier currently rewrites calls to it), so `uref` treats it as `pinned` and the row is classified `h_ent` (fail closed; narrowed back when the requalification engine handles `c_linkage` rows). Classes: `h_op` (role `Operator`, `UdSuffix`), `h_imp` (token-less), `h_ro` (read-only text or a macro body), `h_ent` (a route found a using-shadow, or the entity is keyless, a hidden friend, an unowned `c_linkage` entity, or outside `from`), `h_dep` (a per-specialisation or substitution row found by `Adl` alone), `h_named` (an entry found by `Adl` alone); the first that applies.
 - *Units.* `found` is the unit of the declaration lookup returned (a using-shadow's using-declaration); bringers are `AdlSet::bringers(ns)`; the holder is the entry's (`holders`, `enclosing`), the pattern entry's for a per-specialisation or substitution row, and the token-less row's `holder`. A declaration outside `from` is `fixed`, a keyless unit or an unowned declaration under `from` with no fold entity (a dependency `c_linkage` entity, using-declaration, or namespace alias) is `pinned`, a content-keyed holder `pinned` with an `unkeyed` entry at the site (when the row has an `adl_ns` route its ordinary routes are dropped instead and it has no holder). An explicit namespace-scope using-directive under `from` is content-keyed and recorded `pinned` with an `unkeyed` entry at its span (dropping its ordinary route when an `adl_ns` route is present); an implicit using-directive of an unnamed namespace (`DeclFlags::IMPLICIT`) has no separate declaration and is translated as `ord_ns`.
-- *Routes.* `AdlFriend` and a block-scope `Ordinary` route are always alive. `AdlNamespace { ns }` is `adl_ns(found, bringers)`. `Ordinary { scope, udir }` is `ord_ns(found, holder)` or `ord_udir(found, directives, holder)`, `directives` the units of **every** directive on the route's using-directive path (`route_udirs`, Kiln `spec/ast.md` §18.16.4; WP-245: a path of more than one directive no longer fails closed), deduplicated and ascending; when `found` is `fixed` it is always alive iff `scope` is the translation unit or a namespace whose path is `to` or a proper prefix of it, and with directives it is then `ord_ns(directive, holder)` when they are one unit, else `ord_udir(d, directives, holder)` with `d` the least directive unit standing in for `found`. A route whose units are all constant (`fixed`, `pinned`) or all one unit is always alive, as is an `adl_ns` route whose `found` is one of its bringers. A row with an always-alive route is not written.
+- *Routes.* `AdlFriend` and a block-scope `Ordinary` route are always alive. `AdlNamespace { ns }` is `adl_ns(found, bringers)`. `Ordinary { scope, udir }` is `ord_ns(found, holder)` or `ord_udir(found, directives, holder)`, `directives` the units of **every** directive on the route's using-directive path (`route_udirs`, Kiln `spec/ast.md` §18.16.4; WP-245: a path of more than one directive no longer fails closed), deduplicated and ascending; when `found` is `fixed` it is always alive iff `scope` is the translation unit or a namespace whose path is `to` or a proper prefix of it, and with directives it is then `ord_ns(directive, holder)` when the path has exactly one directive (counted **before** deduplication: two directives of one unit give `ord_udir(d, {d}, holder)`), else `ord_udir(d, directives, holder)` with `d` the least directive unit standing in for `found`. A route whose units are all constant (`fixed`, `pinned`) or all one unit is always alive, as is an `adl_ns` route whose `found` is one of its bringers. A row with an always-alive route is not written.
 - *Fail closed* (`lookup_unknown`): (1) a route set that is not complete; (2) `how` `Adl` or `Both` with no route set; (3) a call (an ADL set is recorded) not found as a member or by a qualified name, with no route set; (4) an `Operator` or `UdSuffix` row selecting a non-member function, not qualified, with no route set; (5) a token-less row needing a holder that Kiln does not give; (6) an associated namespace with no bringer, or a bringer, found declaration or directive that no declaration holds; (7) a non-shadow route `found` that is not a declaration of the row's `entity`.
 - *Boundary.* A template that no observer instantiates (or whose only instantiations select built-ins) has no row; because `slip_digest` digests the pattern's definition-context found set, verify reports `changed` on the template pattern when a declaration in that found set moves away from the staying pattern.
 
@@ -2461,6 +2492,9 @@ combines their pin sets per site as a commutative, associative join:
   the reduce (the run files' `ClaimVal`), never part of a shard or EDTS
   payload.
 
+A `pin none` site does not end the pin loop while other sites of the round
+still offer new pins (WP-295, R-loop; design 09 §11.3).
+
 ## 9. Map-phase block dispositions and renames (M1–M6)
 
 Under a folded `BasisRoot` (`§5`), `slip_refactor::relocate::blocks::plan_blocks`
@@ -3628,7 +3662,18 @@ One claim per claim site: refuse over replace over keep, pins unioned; two
 different `replace`s at one site fail the map. A `keep` at a site the block
 plan already claims adds nothing; a `replace` there fails the map. A
 `replace` is only made at the claim site of a class D or N row whose P0
-proposes an edit (§11.4). A refusal names its pins as its subjects.
+proposes an edit (§11.4). A refusal names its pins as its subjects. A
+`replace` names as its subjects the pins a refusal of the same name would
+have by §11.9: the movers among the units of its holder and found
+declarations, else the movers declaring a name it looked up (WP-295, D-A).
+A `contested` site therefore pins them (§8.3): staying them takes the
+`replace` away in the next round, and the site is kept. A `replace` can have
+no such mover (its spelling can change because a namespace on its route
+moves, a using-directive hop for one); it then names no subject.
+The tests check that no `contested` range or insertion site of a driven case
+(`relocate_refusals`, `relocate_blocks`, `relocate_render`) is `pin none`;
+that reaches only the cases where two observers contest a site (WP-295 review,
+SF-3).
 
 ### 11.9 Reasons and pins
 
@@ -3669,7 +3714,7 @@ place, so nothing asks `placement_admissible`. The floor check (design
 ### 11.12 DU-1: names found through a using-directive path (WP-245, design 232r §3.4)
 
 `slip_refactor::relocate::directives::directive_keep(path, name, referent_post,
-capture) -> {Keep, R4, R3, Split}` decides one name whose Kiln row has a
+capture) -> {Keep, R4, R3, Split, FailClosed}` decides one name whose Kiln row has a
 using-directive path (`udir_path_status`, `spec_udir_path_status`; `spec/ast.md`
 §18.16.4). It reads only the path's links (each link's side, the namespace it
 inhabits and the one it nominates, both post-image), the name's context
@@ -3677,8 +3722,9 @@ inhabits and the one it nominates, both post-image), the name's context
 namespace and the capture set; it calls no lookup and rebuilds no link.
 
 - `Absent` (no directive on the way): `Keep`, DU-1 does not apply.
-- `FailClosed` (a path exists that Kiln could not verify): `Split`, never kept
-  and never requalified on its strength.
+- `FailClosed` (a path exists that Kiln could not verify): `FailClosed`, a
+  refusal with its own cause `path_fail_closed` (as the requalifier's, §11.3),
+  never kept and never requalified on its strength.
 - `Complete(D₁…Dₙ)`: the name is **kept** iff
   1. every link under the rule root ends on the side of the name's context
      (232r Rule C, positional: a directive stays iff its text stays; a link above
@@ -3691,7 +3737,8 @@ namespace and the capture set; it calls no lookup and rebuilds no link.
 - Otherwise `R4` (an unqualified name: written whole from the global namespace),
   `R3` (a qualified name whose scope holds the directive), or `Split` for an
   operator or a name that cannot be written (a macro body, a referent with no
-  spellable name), which is a refusal.
+  spellable name), which is a refusal with the cause `operator_split`
+  (`DirectiveKeep::refusal`).
 
 The reference render (`relocate_render.rs`) applies it to every unmarked name
 with a path. No engine path calls it yet: it is the R2(c) arm design 195-K's

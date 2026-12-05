@@ -24,7 +24,9 @@
 //! `inline_view`, of every declaration on the routes read, and the holder; for
 //! a rooted X name, the found units only),
 //! then the movers declaring a name the written name looked up, then `pin
-//! none`, counted.
+//! none`, counted. A `replace` names the same movers (holder and found, then
+//! the looked-up names) as its subjects (§11.8; WP-295 D-A), so that the
+//! `contested` refusal a `keep` elsewhere makes of it pins them (§8.3, WD4).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -74,8 +76,19 @@ struct Pins {
 #[derive(Clone, Debug)]
 enum Stance {
     Keep,
-    Replace { pieces: Vec<Piece>, rung: u8, unkeyed: bool },
-    Refuse { reason: Reason, pins: Pins },
+    /// `pins`: what the claim names as its subjects, §11.9 (1) and (3) as for a
+    /// refusal of the same name (spec/migrate.md §11.8; WP-295 D-A), so that a
+    /// `contested` site pins them (§8.3).
+    Replace {
+        pieces: Vec<Piece>,
+        rung: u8,
+        unkeyed: bool,
+        pins: Pins,
+    },
+    Refuse {
+        reason: Reason,
+        pins: Pins,
+    },
 }
 
 /// A name's claim: the anchor row's id and the stance at `at`.
@@ -212,6 +225,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 pieces: s.pieces,
                                 rung: s.rung,
                                 unkeyed: s.unkeyed,
+                                pins: holder_and_found(&classifier, ast, keys, row, false),
                             },
                             // R4 (WP-249 FR1, MF-1): the route the name binds
                             // through (an alias, a directive, a using-declaration)
@@ -317,14 +331,28 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 builder.push_keep(file, lo, hi, tier, macro_site, files)?;
                 *counters.entry("m4.rq.keep".to_owned()).or_default() += 1;
             }
-            Stance::Replace { pieces, rung, unkeyed } => {
+            Stance::Replace { pieces, rung, unkeyed, pins } => {
                 if taken {
                     return Err(format!(
                         "requalify: a replace at {file:?}+{lo}..{hi} meets a claim of the \
                          block plan (fail closed)"
                     ));
                 }
-                let subjects = Vec::new();
+                // §11.8 (WP-295 D-A): a `replace` names the movers its refusal would
+                // pin, so a `contested` site pins them (§8.3, WD4).
+                let keys_pinned = resolve_pins(
+                    unit,
+                    &mut world,
+                    keys,
+                    basis,
+                    &mut file_cache,
+                    &pins,
+                    &mut movers_by_name,
+                )?;
+                for (k, disp) in &keys_pinned {
+                    builder.ensure_subject(*k, disp.clone());
+                }
+                let subjects: Vec<Digest> = keys_pinned.into_iter().map(|(k, _)| k).collect();
                 builder.push_replace(file, lo, hi, pieces, subjects, tier, macro_site, files)?;
                 *counters.entry(format!("m4.rq.edits.rung{rung}")).or_default() += 1;
                 if unkeyed {
@@ -453,13 +481,18 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
             a.names.extend(b.names);
             prev.x_arm |= c.x_arm;
         }
-        (Stance::Replace { pieces: a, .. }, Stance::Replace { pieces: b, .. }) => {
+        (
+            Stance::Replace { pieces: a, pins: pa, .. },
+            Stance::Replace { pieces: b, pins: pb, .. },
+        ) => {
             if *a != b {
                 return Err(format!(
                     "requalify: two names write different text at {:?}+{}..{} (fail closed)",
                     prev.at.file, prev.at.lo, prev.at.hi
                 ));
             }
+            pa.units.extend(pb.units);
+            pa.names.extend(pb.names);
         }
         (_, s) => {
             if rank(&s) > rank(&prev.stance) {

@@ -137,6 +137,9 @@ struct Seen {
     planted: Vec<Result<(), String>>,
     /// The requalifier's claims on the unwaived plan (WP-249), or its error.
     claims: Result<Vec<ClaimView>, String>,
+    /// The fold's block refusals, as (file base name, kind), in file then block order
+    /// (set by [`run`]; review 245 MF-1).
+    fold_refusals: Vec<(String, BlockRefusalKind)>,
 }
 
 /// One claim of the requalifier (WP-249), as a test reads it.
@@ -294,6 +297,7 @@ fn failed_survey(e: String) -> Seen {
         macro_roots: Vec::new(),
         planted: Vec::new(),
         claims: Err("no survey".to_owned()),
+        fold_refusals: Vec::new(),
     }
 }
 
@@ -407,6 +411,7 @@ fn observe(
         macro_roots,
         planted,
         claims,
+        fold_refusals: Vec::new(),
     }
 }
 
@@ -642,6 +647,18 @@ fn facts(unit: &Unit<'_>, id: WrittenRefId) -> String {
     )
 }
 
+/// The fold's block refusals, as (file base name, kind), in file then block order.
+fn refusals_of(parts: &BTreeMap<Vec<u8>, FileBasisPart>) -> Vec<(String, BlockRefusalKind)> {
+    let mut out = Vec::new();
+    for (file, part) in parts {
+        let base = String::from_utf8_lossy(file).rsplit('/').next().unwrap_or("").to_owned();
+        for b in &part.blocks {
+            out.extend(b.refusals.iter().map(|r| (base.clone(), r.kind)));
+        }
+    }
+    out
+}
+
 /// Folds the case (round 0) and runs K1 on every main file (round 1).
 fn run(c: &Case<'_>) -> Vec<Seen> {
     let file_pairs: Vec<(&str, &[u8])> = c.files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
@@ -694,6 +711,7 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
     let mut opts = FoldOptions::new(rule_from(&from), ownership.clone(), c.wraps, Derived::Unwired);
     opts.policy = policy;
     let folded = fold(&TestShards(r0), &store, &mem_files, &mut opts).unwrap();
+    let fold_refusals = refusals_of(&folded.file_parts);
     let mut root_part = folded.basis.clone();
     let mut parts = folded.parts_bytes.clone();
     if let Some(patch) = c.patch_a {
@@ -730,7 +748,11 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
             .join()
             .unwrap()
             .unwrap();
-        out.push(Seen { _fixture: Some(fixture.clone()), ..seen.expect("the unit parsed") });
+        out.push(Seen {
+            _fixture: Some(fixture.clone()),
+            fold_refusals: fold_refusals.clone(),
+            ..seen.expect("the unit parsed")
+        });
     }
     out
 }
@@ -4235,8 +4257,9 @@ fn rq_unqualified_udir_outer_link_other_side_not_keep() {
 /// directive, as one directive does in `rq_route_unqualified_udir_held_caller_keeps`
 /// (p8): `g1`, the first directive a read-only dependency's, keeps
 /// `legacy::g()` on S; `g2`, all owned, keeps `legacy::g()` and `legacy::mv()`
-/// on S (the outer link `A2 → x` lies outside the root and is held as a fixed
-/// unit, which pins the holder: an open reach limit, WP-305 notes), and the
+/// on S (the owned `using namespace A2;` in `legacy` is content-keyed and pins
+/// its root, as its single-link twin is refused `unkeyed_unit`; not the `Fixed`
+/// outer link: review 245 N-5, WP-305 notes), and the
 /// plan refuses the opening (`UnkeyedUnit`, pinned by `legacy::mv()`). No
 /// claim replaces anything, so `keep` is right and the image is the pre-image:
 /// clang 19 pre and post exit 1 (`x::f(int)`) in both. `slip verify` with the
@@ -4266,6 +4289,42 @@ fn rq_unqualified_udir_outer_link_calls_held_keep() {
         "g2: {:#?}",
         s.claims()
     );
+}
+
+/// Review 245 MF-1, end-to-end pin `t10_block_chain_capture` of the fold's
+/// every-link liveness check (kind 7 `ord_udir`, `route_is_alive`), folded
+/// `Unwired` as production folds. `f` calls `h(1)`, found as `ext::h(int)`
+/// through a path of two directives: the block-scope `using namespace ::hub;`
+/// in the moving `f` and `hub`'s `using namespace ::ext;` above the root. The
+/// read-only `acme` declares `h(long)`, which would capture the call once `f`
+/// sits in `acme`. The hold keeps `f`, the root is `Mixed` and refuses
+/// `stay_not_honoured`, so nothing is edited. With `all` -> `any` in
+/// `route_is_alive` (mutant R2) the run edited the root and the program changed
+/// (exit 15 -> 39); only `slip verify` stopped it.
+#[test]
+fn rq_udir_block_chain_capture_refused_stay_not_honoured() {
+    let dep = "#pragma once\nnamespace acme { constexpr int h(long) { return 3; } struct E { int e = 9; }; }\n";
+    let a = "#include \"dep/acme.h\"\nnamespace ext { constexpr int h(int) { return 1; } struct E { int e = 5; }; }\nnamespace hub { using namespace ::ext; }\nnamespace legacy {\ninline int f() { using namespace ::hub; return h(1); }\ninline int t() { using namespace ::hub; E x; return x.e; }\n}\nint main() { return legacy::f() * 10 + legacy::t(); }\n";
+    let s = run(&Case {
+        name: "rq-t10",
+        files: &[("dep/acme.h", dep), ("a.cpp", a)],
+        readonly: Some("dep"),
+        policy: "",
+        mains: &["a.cpp"],
+        patch_a: None,
+        from: "legacy",
+        rebuilt: None,
+        plants: &[],
+        wraps: Wraps::Unwired,
+        decline: &[],
+    })
+    .pop()
+    .unwrap();
+    let d = dump(&s);
+    assert_eq!(s.fold_refusals, [("a.cpp".to_owned(), BlockRefusalKind::StayNotHonoured)], "{d}");
+    assert!(s.refused, "{d}");
+    assert_eq!(s.refused_roots.len(), 1, "{d}");
+    assert!(s.refused_roots[0].path.ends_with(b"/a.cpp"), "{d}");
 }
 
 /// Design 253r2 §2.2, §8 (proof `un_*`; mutant M2): `v` in `x`'s unnamed

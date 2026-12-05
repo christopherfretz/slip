@@ -5,6 +5,10 @@
 //! the item of the package's test list.
 
 mod common;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::collections::HashSet;
 
@@ -2371,10 +2375,9 @@ fn clang_dump_command(
     tmp: &std::path::Path,
 ) -> std::process::Command {
     let target = side.target.as_deref().unwrap_or("x86_64-unknown-linux-gnu");
-    let mut cmd = std::process::Command::new(CLANG);
+    let mut cmd = oracle::oracle().compile();
     cmd.current_dir(dir)
         .env("TMPDIR", tmp)
-        .arg("-fno-crash-diagnostics")
         .arg(format!("-std={}", side.std))
         .arg(format!("--target={target}"))
         .args(&side.args)
@@ -2673,10 +2676,7 @@ fn kiln_sides(dir: &std::path::Path, std: &str) -> Vec<(String, Vec<Side>)> {
 #[test]
 fn review086_differential_on_the_review_programs() {
     assert!(
-        std::process::Command::new(CLANG)
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success()),
+        oracle::oracle().compile().arg("--version").output().is_ok_and(|o| o.status.success()),
         "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
     );
     let src = "\
@@ -2752,10 +2752,7 @@ fn review086_differential_refuses_an_oversized_dump() {
     });
     assert_eq!(calls, Ok(0));
     assert!(
-        std::process::Command::new(CLANG)
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success()),
+        oracle::oracle().compile().arg("--version").output().is_ok_and(|o| o.status.success()),
         "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
     );
     let side = Side {
@@ -2780,7 +2777,7 @@ fn review086_differential_refuses_an_oversized_dump() {
 #[test]
 #[allow(clippy::too_many_lines, reason = "the run, then the report of both directions")]
 fn item7_differential_against_clang() {
-    let version = std::process::Command::new(CLANG).arg("--version").output().map_or_else(
+    let version = oracle::oracle().compile().arg("--version").output().map_or_else(
         |e| panic!("`{CLANG}` is required (checked by `cargo xtask ci` preflight): {e}"),
         |o| String::from_utf8_lossy(&o.stdout).into_owned(),
     );
@@ -2989,7 +2986,7 @@ fn child_ran_exactly(stdout: &str, expected: usize) -> bool {
 /// one test (`1 passed; 0 failed;`).
 fn run_isolated_child_test(child_name: &str, scratch_tag: &str) -> Vec<std::ffi::OsString> {
     let isolated_tmp = common::scratch(scratch_tag);
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
+    let out = proc::program(std::env::current_exe().unwrap())
         .args(["--exact", child_name, "--ignored", "--nocapture"])
         .env("TMPDIR", &isolated_tmp)
         .output()
@@ -3020,10 +3017,7 @@ fn run_isolated_child_test(child_name: &str, scratch_tag: &str) -> Vec<std::ffi:
 #[test]
 fn wp167_clang_dump_crash_leaves_no_tmp_files() {
     assert!(
-        std::process::Command::new(CLANG)
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success()),
+        oracle::oracle().compile().arg("--version").output().is_ok_and(|o| o.status.success()),
         "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
     );
     let leaked = run_isolated_child_test("wp167_clang_dump_crash_child", "wp167-isolated-tmp");
@@ -3097,10 +3091,7 @@ fn wp171_clang_crash_classification_and_allowlist() {
 #[test]
 fn wp171_differential_records_clang_crash_separately_from_errors() {
     assert!(
-        std::process::Command::new(CLANG)
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success()),
+        oracle::oracle().compile().arg("--version").output().is_ok_and(|o| o.status.success()),
         "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
     );
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

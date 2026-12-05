@@ -152,7 +152,9 @@ nothing runs.
   Every `PATH` entry must be an absolute path (any relative or empty
   `PATH` entry fails closed so Kiln's toolchain selection cannot depend
   on working directory), and `clang++-19`, `clang-19`, `patch`, `df`,
-  `git`, `python3`, `cmake`, and `make` must be on `PATH`. Kiln's own
+  `git`, `python3`, `cmake`, and `make` must be on `PATH`. The manifest
+  lint requires Python 3.11 or later with its standard-library `tomllib`.
+  Kiln's own
   host toolchain is queried by building `slip` with
   `cargo build -p slip_cli --message-format=json-render-diagnostics` and
   spawning the reported `slip` executable directly (no `cargo run`, no
@@ -162,7 +164,10 @@ nothing runs.
   in the gate, Kiln must select an LLVM 19 installation (`opt`, `llc`,
   and `clang++` in `bin/`, apt package `llvm-19`), and the oracle is the
   `clang++` of the LLVM installation Kiln selected (same real path:
-  `realpath(clang++-19 on PATH) == realpath(kiln.clangxx)`), started
+  `realpath(clang++-19 on PATH) == realpath(kiln.clangxx)`, and clang's
+  `-v` output for each probe command reports as `InstalledDir:` exactly
+  the directory of `realpath(kiln.clangxx)`, so a wrapper Kiln itself
+  selected, which runs another clang, is refused; WP-283), started
   only by `oracles::clang_command` (§6.4): an exact environment
   (`TMPDIR`), `--no-default-config`, and the arguments xtask gives it.
   Preflight observes the oracle only through that same constructor, in a
@@ -193,6 +198,23 @@ nothing runs.
 - `kiln` runs the same clippy and test with
   `-p slip_kiln -p slip_digest -p slip_script -p slip_refactor -p slip_cli`,
   the test only if clippy passed.
+- **Each step that runs the oracle identifies it first (WP-283).** The test
+  binaries of `test` and `kiln` start `clang++-19` only through
+  `tests/common/oracle.rs` (§6.4): no test crate can construct a process
+  outside `tests/common/` (the `clippy` and `kiln` steps refuse
+  `std::process::Command::new` there, §3.2), and the oracle is a value with
+  no path, so the only processes that can be made of it are the four that
+  file makes. The `transform` and `clang-lint` steps start it through
+  `xtask transform`.
+  Before running anything, each of these steps repeats preflight's
+  checks of the oracle: the probes ran, `clang++-19` is on `PATH`, Kiln's
+  toolchain query succeeded and names a `clangxx`, the identity, the
+  `InstalledDir:` of every probe command, the oracle's LLVM major (19)
+  and Kiln's `llvm_major` against it, and the search lists. Any failure
+  is printed as `<step>: <reason>` and fails the step before cargo or
+  `xtask transform` runs. Under `--quick` the `test` step builds no
+  `slip` and does not identify the oracle; it prints
+  ``test: note: the clang oracle is not identified under `--quick` (spec/harness.md §2)``.
 - The `test` and `kiln` steps build every test target and do not run those
   of `NOT_IN_GATE` (`xtask/src/ci.rs`), each covered whole by another
   target the gate runs; the step prints `<step>: note: not run in the gate
@@ -252,7 +274,8 @@ POSIX locale. Cargo is `$CARGO` if set and non-empty, else `cargo` on
 **What a green gate does not show.** The gate is built against the
 configuration a host happens to have, not against one made to fool it.
 (1) Preflight refuses any wrapper, copy, or other driver for `clang++-19`
-whose real path differs from `kiln.clangxx`, whereas `clang-19` and the
+whose real path differs from `kiln.clangxx` or that reports another
+`InstalledDir:`, whereas `clang-19` and the
 other tools are still only recorded or required (see L7). Nor does it
 record what else the `PATH` that cargo's children see selects: the
 linker (`cc`) rustc runs and the programs a build script runs (`git`, a
@@ -265,8 +288,8 @@ target directory through `build.target-dir`, `CARGO_BUILD_TARGET_DIR`
 or `CARGO_TARGET_DIR`. The `host:` line’s `rustc=` field names `$RUSTC`
 or the `rustc` on `PATH`. The line omits Cargo flags, wrappers, profiles
 and patches. **Compiler selection limit.** The hosted jobs pin the
-toolchain and wrapper inputs in their environment. The local gate permits
-Cargo's compiler selection and `RUSTC_WRAPPER`, which can be sccache.
+toolchain in their environment. The local gate permits Cargo's compiler
+selection. Gate entry refuses nonempty caller compiler wrappers.
 Each test step names its runner in its header. (3) An `[env]`
 entry named like a variable cargo or rustup sets itself is not seen by
 the entry check, and neither is a plain (not forced) `[env]` entry
@@ -314,11 +337,15 @@ and `clang++` in `/usr/lib/llvm-19/bin`) so Kiln selects LLVM 19 and
 exposes `kiln.clangxx` for preflight's identity check. Even with a green
 preflight, the following remain outside what the gate checks:
 
-- **L1, files (extends limit 4).** Identity is a path, not contents. A
-  changed driver file at the selected installation's `bin/clang++`, or
-  changed files inside a compared directory or inside either resource
-  directory, are not seen. The canary (§6.4) still fails an oracle that
-  cannot reject.
+- **L1, files (extends limit 4).** Identity is a path and clang's own
+  report of its installation (`InstalledDir:`), not contents. A wrapper
+  at the selected installation's `bin/clang++` that runs another clang is
+  refused (that clang reports its own directory), but a changed driver
+  that still reports the selected directory (a binary rebuilt in place, or
+  a wrapper running clang with `-no-canonical-prefixes` and its own path
+  as `argv[0]`), or changed files inside a compared directory or inside
+  either resource directory, are not seen. The canary (§6.4) still fails
+  an oracle that cannot reject.
 - **L2, builtin headers.** Kiln's and clang's builtin headers are
   different files by design. Preflight compares where they are searched,
   not what they hold; a header only one of them ships resolves
@@ -344,6 +371,27 @@ preflight, the following remain outside what the gate checks:
   (`KILN_RESOURCE_DIR`, `KILN_LLVM_DIR`) work there as before.
 - **L7, other tools.** Identity covers `clang++-19` only. `clang-19` and
   the remaining tools are recorded or required, not identified.
+- **L8, `--quick`.** The commit tier's `test` step identifies no oracle
+  (above); a test binary's clang is then whatever `clang++-19` is first
+  on `PATH`.
+- **L9, the test crates' processes.** What the compiler checks is that a
+  test crate starts a process only through `tests/common/` and starts the
+  oracle only in the constructor's shape (§3.2). It does not see what a
+  process does once started. A shell command string (`proc::tool("sh")`
+  with `-c`), a launcher such as `env`, `xargs`, `nice` or `timeout`, or a
+  compiler copy under another name can start an unidentified compiler in
+  the test's environment. `Subject`s
+  (`crates/slip_script/tests/header.rs`'s `g++` and other clangs) are not
+  identified. `InstalledDir:` is checked for the four probe commands, not
+  for each test's own flags (L4), and a test's own `-B`, `--ld-path` or
+  `-fuse-ld=` chooses its linker. `xtask`'s own tests start stand-ins and
+  clang as the subjects of the harness they test and are outside the rule.
+- **L10, the build's linker and conductors.** `corpus rename --build`
+  identifies both CMake drivers; `cmake`, `make`, `patch`, the shell,
+  `python3`, the archiver and **the linker** are the first of their names on
+  `PATH` and are not identified. A silent `ld` earlier on `PATH` links
+  anything. The compiles of a build carry no report of their own; their
+  flags are the database's, which Kiln's driver accepted (§6.5 check 1).
 
 A cargo that cannot be started fails the step with
 ``cannot run `<cargo> <args>`: <error>``.
@@ -577,6 +625,16 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   rustflags and rustdocflags and `[target.'cfg(..)']` rustflags from
   Cargo configuration files. Caller flags, including linker flags,
   remain subject to the existing preflight checks.
+  Gate entry also checks caller Rust flag variables, including encoded
+  and target-specific forms, before Cargo starts. It refuses `allow`,
+  `warn` and `force-warn` levels for the protected lint names (§3.2),
+  and caps of `allow` or `warn`. Joined and split option arguments use
+  their Cargo argument boundaries. Entry and `--list-binaries` also
+  refuse nonempty `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` and their
+  `CARGO_BUILD_` equivalents. The gate supplies an empty `RUSTC_WRAPPER`
+  when absent, so Cargo opts out of a configured `build.rustc-wrapper`.
+  Cargo's `build.rustc-workspace-wrapper` remains outside this environment
+  check.
 - On `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT`, all live child process groups
   are killed and reaped, all held jobserver tokens are returned, and active
   scratch directories and the session directory are removed; stale
@@ -864,6 +922,8 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
 | `metered` | The metered views behind the digest and inclusion cost guards cannot be bypassed: `crates/slip_digest/src/units.rs` (`mod chain_list`), `crates/slip_digest/src/walk.rs` (`mod metered`) and `crates/slip_kiln/src/inclusions.rs` (`mod metered`) keep their module, read none of its guarded fields outside it, implement no borrowing trait for a metered list and define no `as_slice` (WP-235). |
 | `retired-causes` | No digest cause deleted from the code (the table `RETIRED` of `xtask/src/lint/retired_causes.rs`) is named in a listed file under `spec/`, `docs/` or `crates/*/src/`, except the dated records `spec/landed/`, `docs/wp/` and `docs/design/notes/` (WP-231). |
+| `oracle-spawn` | Protects Clippy's process rule against test attributes, Cargo manifest lint levels and extra Clippy configuration. It also checks test-tree scripts and the sole use of `user_config_premise` (§3.2, WP-283, Design 283r). |
+| `spawn-census` | Every file under `xtask/src/`, `crates/*/src/` and `tests/common/` that constructs a `Command` is listed in `xtask/spawn-census.txt` with its count and kind, and the counts are the files' (§3.2). |
 | `test-scratch` | Rust test code uses per-invocation scratch. A shared root source or process ID requires an applicable reason in a standalone line comment on the preceding line (§3.2). |
 
 Lints read the files tracked by git, so build output and worktrees are
@@ -1018,6 +1078,50 @@ in both places.
   lint's own tests may spell the causes. A retired cause left in a spec, a
   ledger row or a request reads as a guard that still fails closed (WP-231
   re-check c N1); reviving one means taking it off the table.
+- **`oracle-spawn`.** The enforcement is the compiler's, not this lint's:
+  the root `clippy.toml` disallows `std::process::Command::new`, and the
+  gate's `clippy` and `kiln` steps run clippy over every target with
+  warnings denied, so a test crate that names that function by any spelling
+  does not pass. `xtask/` has its own `clippy.toml` without the entry (the
+  harness and its tests start stand-ins and the tools under test). A product
+  crate that starts processes allows the lint at its crate root with a
+  reason, scoped to that crate's product code. The threat model covers
+  honest code that bypasses the oracle rule by accident. The lint checks
+  the following paths and settings.
+
+  1. Under `crates/*/tests/`, `tests/common/` and modules those files
+     include with `#[path]`, `allow` and `expect` attributes cannot name
+     a lint starting `disallowed_method` or name `clippy::all`,
+     `clippy::style`, `warnings` or `renamed_and_removed_lints`. The shared
+     constructors `tests/common/oracle.rs` and `tests/common/proc.rs` may
+     allow the Clippy process rule.
+  2. Cargo manifests inherit the workspace lints and cannot lower
+     `disallowed_methods`, `style` or `all` below `warn` in the workspace
+     or a crate's Clippy settings. `python3 -I -S` with `tomllib` reads the
+     manifest tables in one invocation with an empty environment.
+  3. `clippy.toml` at the root holds the entry for
+     `std::process::Command::new`. The only other tracked Clippy
+     configuration is `xtask/clippy.toml`.
+  4. Under `crates/*/tests/` and `tests/common/`, extensions `sh`, `bash`,
+     `zsh` and `pl` and script shebangs are refused. The lint lists the
+     permitted generated-fixture tools by path
+     (`crates/slip_digest/tests/gen/*.py`).
+  5. `user_config_premise` is named only in `config_dirs_refused` of
+     `crates/slip_cli/tests/g1.rs`.
+
+  Messages: `<path>:<line>: oracle-spawn: a test crate may not switch off
+  the process rule (…)`, `<path>: oracle-spawn: a script in a test tree; a
+  test starts processes itself, through tests/common/`, `clippy.toml:
+  oracle-spawn: the entry for std::process::Command::new is missing`. The
+  lint knows no compiler's name.
+- **`spawn-census`.** `xtask/spawn-census.txt`: lines `<path> <count>
+  <kind>`, sorted by path, `<kind>` one of `oracle`, `build`, `subject`,
+  `gate`; `#` starts a comment. `<count>` is the number of token runs
+  `Command :: new` in the file (comments and strings are not tokens). A
+  listed file with another count, a listed file that is gone, and an
+  unlisted file under `xtask/src/`, `crates/*/src/` or `tests/common/` with
+  such a run are violations: `<path>: spawn-census: <n> process
+  constructor(s), the census says <m>`.
 
 - **`test-scratch`.** Reads Rust tokens under `tests/`, `benches/`
   and `src/` test items, including an external module declared with
@@ -1448,9 +1552,28 @@ runs that absolute program path with a cleared environment holding
 `TMPDIR` only, `--no-default-config` as its first argument, the command
 arguments, `-fsyntax-only`, `-fno-crash-diagnostics`, and (on written
 trees) `-MD -MF`. A compiler needing more environment, or older than
-clang 16 (`--no-default-config`), is not supported as the oracle. When a
-compiler is selected, `xtask transform`
-(normal runs and `--clang-lint`) prints
+clang 16 (`--no-default-config`), is not supported as the oracle.
+In the test crates the oracle is a value, `oracle::oracle()`: the first
+executable `clang++-19` on `PATH` (the one the gate's `test` and `kiln`
+steps identify, §2) and the directory of its real path. It has no public
+path but `as_command_word`, the driver's path as a word of a compile command
+a test writes. It makes four processes and no other: `compile` (absolute
+program, an environment holding `TMPDIR` only, `--no-default-config` first,
+then `-fno-crash-diagnostics`), `link` (`compile` and `-fuse-ld=lld`: the
+linker is the installation's `ld.lld`, since there is no `PATH` to find
+another), `tool` (an installation tool of the closed list `LlvmTool`, today
+`llvm-nm`; `TMPDIR` only) and `user_config_premise` (`compile` without
+`--no-default-config`, for the one premise "clang reads `<dir>/clang++.cfg`
+under `--config-user-dir=<dir>`", §3.2). Every other process of a test crate
+comes from `tests/common/proc.rs`: `program` and `tool` (the test's own
+environment; they refuse, by value, the oracle's driver and any file of its
+installation directory), `built` (a program the oracle linked: absolute
+path, `TMPDIR` only), and `oracle::Subject` (another compiler a test
+examines, found by name, never the oracle: `TMPDIR` only, not identified).
+No script is run with the oracle (§3.2).
+
+When a compiler is selected, `xtask transform` (normal runs and
+`--clang-lint`) prints
 `clang: <resolved-abs-path> (<--version>)`, the path resolved as on the
 gate's `host:` line (§2). Before the first oracle compile it runs the
 compiler, through `oracles::clang_command`, on three sources of its own:
@@ -1542,11 +1665,40 @@ checks, in order:
    `frontend command failed due to signal`) fails the check, naming the
    command, even when both images fail the same way (the two units
    clang rejects in `llvm`, §8.7, must be rejected with status 1 the
-   same way);
-5. with `--build`: the patch is applied to a copy of the source
-   directory under the corpus's build directory; the copy is configured
-   and generated as the corpus is (§8.3) and built with clang (`all`);
-   the build succeeds;
+   same way). Before any of it, the drivers the plan's commands use (and
+   only those) are resolved on `PATH` and identified as `corpus migrate`'s
+   judge does (§6.6); each verdict run adds `-v` and counts only if that
+   run reports the directory of `realpath(kiln.clangxx)` as
+   `InstalledDir:` and reports no `Configuration file:` line (a file a
+   unit's own flags name is read even under `--no-default-config`);
+5. with `--build`: before anything is configured, both CMake drivers
+   (`c_compiler` and `cxx_compiler`: the build compiles C files with the C
+   driver whatever the plan judged) are resolved and identified as in check
+   4, with or without `--accept`, and each is then run once in the build
+   environment itself (`-v -fsyntax-only` on an empty file of its language)
+   and must exit 0 and report the identified `InstalledDir:` with no
+   `Configuration file:` line. The patch is applied to a copy of the
+   source directory under the corpus's build directory. The copy is
+   configured and generated as the corpus is (§8.3) and built with clang
+   (`all`). `cmake`, every `make`, `patch` and `df` run in **the build
+   environment**.
+
+   The build environment starts empty and contains exactly `PATH`,
+   `TMPDIR`, `PYTHONDONTWRITEBYTECODE=1`, `CLANG_NO_DEFAULT_CONFIG=1`
+   and, if the caller names a jobserver fifo, the single
+   `MAKEFLAGS=--jobserver-auth=fifo:<path>` word. `PATH` is the one used
+   to find the tools. A non-absolute entry stops the command. `TMPDIR`
+   is `rename/build-tmp`, removed afterwards. `CLANG_NO_DEFAULT_CONFIG=1`
+   disables default configuration files for the build's compilers. The
+   build inherits only the fifo word of the caller's `MAKEFLAGS`. All
+   other caller variables (`GNUMAKEFLAGS`, `MAKEFILES`, `CC`, `CXXFLAGS`,
+   `CPATH`, `CCC_*`, …) and make flags (`n`, `i`, `t`, `k`, `-- VAR=value`,
+   …) are excluded. The fifo path must be absolute and name an existing
+   fifo. White space and the characters `$`, `\`, `'`, `"` and `#` are
+   rejected because make interprets them. An invalid fifo path stops
+   the command with exit 2. With no fifo word, `MAKEFLAGS` is absent and
+   `make` runs one job (`no jobserver fifo: make runs one job`). The build
+   succeeds. §2 L10 describes the limits of this check.
 6. with `--build`, **back**: the inverse rename over the copy's database,
    with `--write`, leaves every file of the copy byte-identical to the
    corpus's source.
@@ -1697,7 +1849,8 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
   applied with `patch -p0 --batch --forward --no-backup-if-mismatch`.
   cmake runs with §8.3's arguments over the copy, then `make` of the
   `generate` entries (§8.3, without its promised-file check) and
-  `make all`, with no `-j` (the jobserver in `MAKEFLAGS` bounds them).
+  `make all`, with no `-j` (the fifo word of the build environment bounds
+  them).
 - **6 (`back`).** Runs the same compilation-database pre-flight check as
   above on `rename-build/compile_commands.json` (failing `back` with
   `database: …` before `slip` runs if any entry cannot run), then runs
@@ -1759,12 +1912,60 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   invokes `slip migrate run` with `SLIP_HARNESS=1`. `slip migrate run` is
   absent from `--help`, rejects `--write`, and refuses to run without
   `SLIP_HARNESS=1` with an error naming N-D2. It runs round 0 survey and then
-  rounds `1..=--max-rounds` (default `4`): fold, the product `plan_unit` claim builder with
+  rounds `1..=--max-rounds` (default `4`; the harness passes its own
+  `--max-rounds`, default `8`, so that a run reaches its fixed point): fold, the product `plan_unit` claim builder with
   `requalify::survey` attached, `verify_basis`, `reduce`, refusal-pin collection, and
-  the next round, stopping at a refusal-free round, `pin none`, a fixed-point
-  stall, or `--max-rounds`. It writes each round's JSON record plus the final
-  round's unified patch, clang VFS overlay JSON (in §6.5's shape), `DECL`
-  container, and summary JSON.
+  the next round (R-loop, WP-295; design 09 §11.3):
+  - a round with blocking refusals joins every pin set its refusals offer and
+    runs again;
+  - it stops with `pin_none` when the round's refusals include a `pin none`
+    site and the round offers no pin that is not already in force;
+  - it stops with `stuck` when no refusal is `pin none` and no pin is new;
+  - it stops with `max_pins` when `--max-pins <n>` is given and the new pins
+    would take the pins in force past `n`, and with `max_rounds` in round
+    `--max-rounds`;
+  - a set with a blocking refusal is never applied.
+
+  It writes each round's JSON record plus the final round's unified patch,
+  clang VFS overlay JSON (in §6.5's shape), `DECL` container, and summary
+  JSON. Each round records `pins_added`, `pins_total` (the pins in force),
+  `movers` and `stayers` (the owned units under `--from` its basis moves and
+  keeps, the fold's `m4.fold.movers` and `m4.fold.stayers`) and
+  `stay_seeds_by_rule` (the stay set's entries, each counted once under its
+  lowest rule: `S1` … `S7`, `S1g`). The summary records `pins_added` over
+  every round, `pin_budget` (design 09 §11.3's default `--max-pins`: 2% of
+  round 1's movers, rounded up) and `pins_over_budget` (`pins_added` above
+  it). The harness passes no `--max-pins`: the budget is recorded and the
+  run keeps measuring past it (WP-295, D-C). Each round also records
+  (WP-295, conv-plan-2 §2) `sites_by_reason`, its blocking refused sites by
+  class (a site refusal's reason, any other refusal's cause), `pin_none_by_reason`,
+  those of them with `pin none`, `pin_none_files`, the number of files they are
+  in, and the pin split of the round's new pins (those not already in force):
+  `pins_per_use`, the keys some class other than rule H-F's
+  (`stay_not_honoured`) pins, `pins_hf_only`, the keys only H-F pins, and
+  `hf_roots`, H-F's refused sites. A round that joins its pins adds
+  `pins_per_use + pins_hf_only` of them.
+  Each round also writes the stay explanation `stay-explain.<round>` into
+  its store (kept with `--keep`; diagnostic, read by nothing): a line
+  `incomplete_use TAB <file>` per file whose use record is incomplete, then
+  a line per stay-set entry, sorted by rule, arm, name and key, giving its
+  lowest rule, the arm of that rule that put it there (`declared_only`;
+  `member[virtual=…,used=…,incomplete=…]`, its declared-only members counted
+  by the first arm that holds each; `policy`; `pin`; `primary_to_dependent`,
+  `dependent_to_primary`, `unit_text` or `unnamed_positional`; `adl:<hold
+  class>`; `dependency`; `rebuilt_opening`), its name and key, what it came
+  through (`via=<count>:` and at most three `<name>=<key>`: the holding
+  members, the S7 neighbour, the S4 row's staying units) and where it was
+  recorded (`at=<file>@<offset>`). Beside it, the pin explanation
+  `pins-explain.<round>`: a line `class TAB <class> TAB sites=… TAB
+  pin_none=… TAB pins=… TAB only=…` per class of blocking refusal (a site
+  refusal's reason, any other refusal's cause; `only` counts the keys no
+  other class pins), then a line `site TAB <cause> TAB <reason> TAB <file>
+  TAB <lo> TAB <hi> TAB <name> TAB pins=<n> TAB obs=<n> TAB
+  macro=true|false` per blocking refused site, in the edit set's order (an
+  insertion site's `lo` and `hi` both its offset; `name` the subject's display
+  name or empty), then a line `pin TAB <key> TAB sites=… TAB
+  classes=<a>,<b>` per pinned key, by key (WP-295).
 - **Defaults and read-only corpus trees.** Relative paths given to `--owned`,
   `--readonly`, and `--rebuilt` resolve under `<corpus>` (`$SLIP_CORPUS_DIR`
   or `.corpus/<corpus>/`). For `llvm`, defaults match Design 195-Ka §6.2:
@@ -1778,12 +1979,25 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   including when an earlier run's directory was kept.
 - **Judges on the final image.** For each selected TU whose inputs include a
   file changed in the final overlay:
-  - **(a) `clang`:** resolves the corpus's `c_compiler` / `cxx_compiler` to
-    absolute paths (`resolve_clang_path`), verifies every distinct judge
-    compiler's canonical path equals Kiln's selected `clang++` from
-    `slip toolchain --json` (`realpath(judge) == realpath(kiln.clangxx)`,
-    Design 257r §2 D3 — refusing wrappers, copies, and other drivers before
-    spawning), and spawns each TU's compile command strictly through
+  - **(a) `clang`:** resolves the drivers the edited TUs use (the corpus's
+    `c_compiler` for C, `cxx_compiler` otherwise; a driver no edited TU
+    uses is not looked up) to absolute paths (`resolve_clang_path`), asks
+    Kiln once (`slip toolchain --json` with `PATH` set to the one the
+    drivers were found in), verifies every distinct judge compiler's
+    canonical path equals Kiln's selected `clang++`
+    (`realpath(judge) == realpath(kiln.clangxx)`, Design 257r §2 D3 —
+    refusing wrappers, copies, and other drivers before spawning; a failed
+    or malformed query, or no `clangxx`, refuses too), then probes each
+    as the gate probes `clang++-19` (the four `-v` probe commands of
+    Design 257r D4, through the same constructor) and requires the
+    gate's own oracle checks (`ci::oracle_identity_failures`, the check
+    every gate step runs, §2: the oracle's LLVM major is 19 and Kiln's
+    `llvm_major` equals it, `InstalledDir:` of every probe is the
+    directory of `realpath(kiln.clangxx)`, and the search lists match
+    Kiln's), adds `-v` to each TU's verdict run and counts its verdict
+    only when that same run reports that `InstalledDir:` (whatever its
+    exit status; WP-283: `-no-canonical-prefixes` with a link elsewhere
+    would read another installation), and spawns each TU's compile command strictly through
     `oracles::clang_command` (Design 257r §2 D1: `env_clear()`, `TMPDIR` only,
     `--no-default-config` first, `-fsyntax-only`, `-fno-crash-diagnostics`,
     plus `-ivfsoverlay <vfs>`), bounded by the jobserver and `-j`, matching
@@ -1898,11 +2112,29 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `merge=union`. Each run appends one locked write containing a compact JSON
     line and its newline. Every point carries UTC date, commit, Kiln pin,
     Slip digest, `from`/`to`, selection, rounds, stop reason, status, totals,
-    top causes, wall time, and both RSS peaks over the phases. `peak_rss`
+    top causes, wall time, and both RSS peaks over the phases; from WP-295 a
+    completed run's point also carries `movers`, `stayers` and
+    `stay_seeds_by_rule` of the last round and the summary's `pins_added`,
+    `pin_budget` and `pins_over_budget`, and a summary missing any of them is
+    a failed run. From WP-295 (conv-plan-2 §2) a completed point also carries
+    `judged` (the edited units whose final image both judges decided: clang
+    returned a verdict and verify accepted or rejected it; a unit verify
+    leaves indeterminate is not judged. A report says "wrong 0 of `judged`
+    judged"),
+    `movers_round1`, `movers_final` (the last round's `movers`) and `loss`
+    (their difference), `stay_seeds_round1` and `sites_round1` (round 1's
+    `stay_seeds_by_rule` and `sites_by_reason`), the floor: `floor`,
+    `floor_sites` and `floor_files` (the last round's `pin_none_by_reason`, its
+    sum and `pin_none_files`), and `pins_per_use`, `pins_hf_only` and
+    `hf_roots`, each an array with one count per round; a round missing any of
+    its fields is a failed run. A run that stops with `max_rounds` did not
+    reach its fixed point: its point records `status: "unfinished"` (a
+    measurement, not a result) and the command does not fail on it. `peak_rss`
     retains the individual process maximum for existing plots. Failed runs
     record `status: "error"` and exit nonzero. The plot requires every total
     and rejects counts whose sum differs from the denominator. It omits
-    failed runs with no observer denominator.
+    failed runs with no observer denominator, and `unfinished` runs (not a
+    result: their totals are wherever the cap cut the loop).
   - `cargo xtask corpus migrate-plot <corpus>` reads the history JSONL, writes
     a hand-written self-contained SVG (no third-party plotting crates, §3.1) to
     `bench/results/<corpus>.migrate.history.svg` showing `% verified`,
@@ -2270,7 +2502,10 @@ runs in `<root>/<name>/`; then `HEAD` is checked against the tag as above,
 
 **configure.** Runs fetch first (a no-op when present), then needs
 `cmake`, `make`, and the two compilers on `PATH`, each resolved to its
-absolute path. The CMake arguments are, in order:
+absolute path. `cmake` and `make` run in the build environment of §6.5
+check 5 (`TMPDIR` under the corpus directory), so a corpus and a copy of
+it are configured in the same environment. The CMake arguments are, in
+order:
 
 ```
 --fresh -S <src>[/<source_subdir>] -B <build> -G "Unix Makefiles"
@@ -2289,13 +2524,13 @@ rule (a line `<file>:`) in its target's `build.make`, else an error before
 anything is built. If the generate stamp is current nothing is built;
 otherwise `make <targets…>` (the plain entries, if any) and then, per
 `<target>:<file>` entry in order, `make -f <dir>/build.make <file>` run in
-`build/`. xtask never passes `-j`: make inherits `MAKEFLAGS` and
-takes its parallelism from the jobserver named there (one job without
-one). Then the generated check (§8.6) runs, whether or not make ran; if it
-fails, the generate stamp is removed and configure fails. Otherwise the
-stamp is written (if make ran) and configure prints the number of generated
-files checked and the number of database entries (the objects of its
-top-level JSON array; anything else is an error).
+`build/`. xtask passes no `-j`. The fifo word of the build environment
+bounds make (one job without it). Then the generated check (§8.6) runs,
+whether or not make ran. If the check fails, the generate stamp is
+removed and configure fails. Otherwise, if make ran, the stamp is
+written. Configure prints the number of generated files checked and
+the number of database entries (the objects of its top-level JSON
+array; anything else is an error).
 
 **status.** Runs nothing; prints `corpus`, `directory`, `source` (present
 at the stamped commit, present but not stamped for this pin, or absent),
@@ -3299,6 +3534,39 @@ such tests prints which kind each root is, and fails in the same case.
 - The corpus runs themselves (`invariants a llvm`, `invariants b llvm`,
   `demo 1`) are not in the gate: they need the corpus, and are run and
   recorded by the packages that land them and by the merge tier (§2).
+
+### WP-283
+
+- Build environment and jobserver.
+  `wp283_build_makeflags_is_the_fifo_word_only`,
+  `wp283_jobserver_fifo_path_shapes`,
+  `wp283_build_env_equals_its_list_under_a_hostile_caller`,
+  `wp283_real_make_and_cmake_under_a_hostile_caller` and
+  `wp283_corpus_configure_runs_in_the_build_environment`.
+- Clang configuration reports.
+  `wp283_build_probe_refuses_a_configuration_file`,
+  `wp283_clang_no_default_config_is_honoured`,
+  `wp283_accept_refuses_a_run_reporting_a_configuration_file`,
+  `wp283_migrate_refuses_a_run_reporting_a_configuration_file`,
+  `wp283_gate_refuses_a_probe_reporting_a_configuration_file` and
+  `wp283_config_file_line_shapes`.
+- Process constructors and their enforcement.
+  `wp283_clippy_refuses_every_spelling`,
+  `wp283_oracle_spawn_keeps_the_rule_on`,
+  `wp283_oracle_spawn_holds_the_config_premise_to_its_test`,
+  `wp283_proc_refuses_the_oracle_by_value`,
+  `wp283_oracle_processes_have_their_exact_shape`,
+  `wp283_link_oracle_ignores_path_ld` and `wp283_spawn_census_matches`.
+- K7 proofs. `k7_partial_wrong_images_rebind_in_clang19`,
+  `clang_proof_cohort_rejects_a_macro_leak`, `wp283_k7_proof_judge_rejects`,
+  `wp283_k7_proof_inventory_checks_names_and_disk` and
+  `wp283_k7_proof_macro_dump_compares_whole_lines`.
+- Probe cache. `wp283_probe_cache_mtime_change_misses`,
+  `wp283_probe_cache_preserves_raw_bytes_and_exact_flags`,
+  `wp283_probe_cache_main_env_is_uncached`,
+  `wp283_probe_cache_uncached_identity_control`,
+  `wp283_probe_cache_never_caches_stand_ins` and
+  `wp283_migrate_judge_identity_is_the_gates`.
 
 ## Open questions
 

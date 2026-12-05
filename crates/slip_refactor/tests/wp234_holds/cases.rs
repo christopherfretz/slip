@@ -148,11 +148,11 @@ fn run_full_expect_verify_rejected(
         }
         posts.push(format!("--- {rel}\n{post}"));
     }
-    let cc = compiler();
+    let cc = oracle::oracle();
     for &(main, args) in obs {
-        let (ok, diag) = clang(&cc, &pre_dir, main, args);
+        let (ok, diag) = clang(cc, &pre_dir, main, args);
         assert!(ok, "{tag}: pre image of {main} failed to compile:\n{diag}");
-        let (ok, diag) = clang(&cc, &post_dir, main, args);
+        let (ok, diag) = clang(cc, &post_dir, main, args);
         assert!(ok, "{tag}: post image of {main} failed to compile:\n{diag}\n{}", posts.join("\n"));
     }
     link_run(tag, &done, mains);
@@ -213,10 +213,11 @@ fn run_full_rule(
 /// Verifies with `nm -C` on the post-image executable (compiled with `-O0` so moved non-inline
 /// functions remain visible symbols) that every `expected` demangled symbol substring is present.
 fn assert_nm_post(tag: &str, done: &Done, mains: &[&str], expected: &[&str]) {
-    let cc = compiler();
+    let cc = oracle::oracle();
     let post_dir = done.fx.tree.root().join("zz_post");
     let bin = post_dir.join("nm_check.out");
-    let st = std::process::Command::new(&cc)
+    let st = cc
+        .link()
         .args(["-std=c++20", "-O0", "-Wno-everything"])
         .arg(format!("-I{}", post_dir.display()))
         .arg(format!("-I{}/dep", post_dir.display()))
@@ -230,7 +231,10 @@ fn assert_nm_post(tag: &str, done: &Done, mains: &[&str], expected: &[&str]) {
         "{tag}: nm_check compile failed:\n{}",
         String::from_utf8_lossy(&st.stderr)
     );
-    let nm = std::process::Command::new("nm").args(["-C"]).arg(&bin).output().expect("run nm -C");
+    // `llvm-nm` of the oracle's own installation (beside the real file of
+    // the identified `clang++-19`, its `InstalledDir:`), not an `nm` from
+    // `PATH` (WP-283 fix round 1, N-2).
+    let nm = cc.tool(oracle::LlvmTool::Nm).arg("-C").arg(&bin).output().expect("run llvm-nm -C");
     assert!(nm.status.success(), "{tag}: nm failed");
     let syms = String::from_utf8_lossy(&nm.stdout);
     for needle in expected {
@@ -1419,7 +1423,7 @@ fn adl_hold_f1() {
     assert!(r.reasons("legacy::operator|").contains(&StayReason::S4Adl), "{}", r.summary());
     assert!(!stays_either(&r, "legacy::K"), "K over-stays:\n{}", r.summary());
 
-    let cc = compiler();
+    let cc = oracle::oracle();
     let bad_dir = r.fx.tree.root().join("bad_post");
     std::fs::create_dir_all(&bad_dir).unwrap();
     let bad_x = "namespace acme {\nnamespace detail {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
@@ -1429,7 +1433,8 @@ fn adl_hold_f1() {
     std::fs::write(bad_dir.join("x.h"), bad_x).unwrap();
     std::fs::write(bad_dir.join("m.cpp"), bad_m).unwrap();
     let bin = bad_dir.join("bad.out");
-    let st = std::process::Command::new(&cc)
+    let st = cc
+        .link()
         .args(["-std=c++20", "-I"])
         .arg(&bad_dir)
         .arg(bad_dir.join("m.cpp"))
@@ -1438,7 +1443,7 @@ fn adl_hold_f1() {
         .status()
         .expect("compile bad image");
     assert!(st.success(), "wrong split image should compile");
-    let run_st = std::process::Command::new(&bin).status().expect("run bad.out");
+    let run_st = proc::built(&bin).status().expect("run bad.out");
     assert_eq!(run_st.code(), Some(1), "wrong split image must exit 1");
 }
 
@@ -2323,10 +2328,11 @@ fn adl_hold_f1_var1_extern_c_variable() {
             std::fs::write(d.join(rel), text).unwrap();
         }
     }
-    let cc = compiler();
+    let cc = oracle::oracle();
     let run_exe = |dir: &Path| -> i32 {
         let bin = dir.join("p.out");
-        let o = std::process::Command::new(&cc)
+        let o = cc
+            .link()
             .args(["-std=c++20", "-O0", "-Wno-everything"])
             .arg(format!("-I{}", dir.display()))
             .arg(format!("-I{}/dep", dir.display()))
@@ -2336,7 +2342,7 @@ fn adl_hold_f1_var1_extern_c_variable() {
             .output()
             .expect("compile var1b");
         assert!(o.status.success(), "compile failed:\n{}", String::from_utf8_lossy(&o.stderr));
-        std::process::Command::new(&bin).status().expect("run var1b").code().unwrap_or(-1)
+        proc::built(&bin).status().expect("run var1b").code().unwrap_or(-1)
     };
     assert_eq!(run_exe(&pre_dir), 0, "pre must exit 0");
     assert_eq!(run_exe(&bad_dir), 2, "un-requalified post silently picks shadow::cv == 2");

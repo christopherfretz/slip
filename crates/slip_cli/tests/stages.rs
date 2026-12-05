@@ -9,6 +9,10 @@
 //! bounded.
 
 mod common;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::fs;
 use std::io::Read;
@@ -139,7 +143,7 @@ fn wait_bounded(child: &mut Child) -> ExitStatus {
 
 /// `slip <args>` outside any fixture (usage errors, `--help`).
 fn slip(args: &[&str]) -> Out {
-    let mut cmd = Command::new(SLIP);
+    let mut cmd = proc::program(SLIP);
     cmd.args(args);
     run_bounded(cmd)
 }
@@ -266,7 +270,7 @@ impl Fx {
 
     /// `slip <args> --store <store>`, run in the fixture's directory.
     fn slip(&self, args: &[&str]) -> Out {
-        let mut cmd = Command::new(SLIP);
+        let mut cmd = proc::program(SLIP);
         cmd.args(args).arg("--store").arg(self.store_dir()).current_dir(&self.root);
         run_bounded(cmd)
     }
@@ -1006,7 +1010,7 @@ fn s7_2_apply_verified_patch() {
     for (n, t) in [("h.h", H), ("a.cc", A), ("b.cc", B)] {
         fs::write(copy.join("src").join(n), t).unwrap();
     }
-    let status = Command::new("patch")
+    let status = proc::tool("patch")
         .args(["-p0", "-s", "-i"])
         .arg(&patch)
         .current_dir(&copy)
