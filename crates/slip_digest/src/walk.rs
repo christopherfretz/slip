@@ -840,6 +840,7 @@ impl std::fmt::Debug for Walk<'_> {
 }
 
 impl<'a> Walk<'a> {
+    #[allow(clippy::too_many_lines, reason = "one line per field of `Walk`")]
     pub(crate) fn new(input: &Input<'a>, rules: &'a RuleTable) -> Walk<'a> {
         Walk {
             ast: input.ast,
