@@ -6,10 +6,12 @@
 
 mod common;
 
+use common::proc;
+
 use std::fs;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -141,7 +143,7 @@ fn names(dir: &Path) -> Vec<String> {
 
 /// The pid of a process that has exited and been reaped.
 fn dead_pid() -> u32 {
-    let mut c = Command::new("true").spawn().unwrap();
+    let mut c = proc::tool("true").spawn().unwrap();
     let pid = c.id();
     c.wait().unwrap();
     pid
@@ -576,7 +578,7 @@ const HOLDER_DEADLINE: Duration = Duration::from_mins(1);
 type Lines = Receiver<String>;
 
 fn hold_lock(dir: &Path) -> (Holder, Lines) {
-    let mut c = Command::new(std::env::current_exe().unwrap())
+    let mut c = proc::program(std::env::current_exe().unwrap())
         .args(["--exact", "lock_holder", "--nocapture", "--test-threads=1"])
         .env(HOLDER, dir)
         .stdin(Stdio::piped())
@@ -922,7 +924,7 @@ fn race(dir: &Path, n: usize) -> Vec<String> {
                 .next()
                 .map_or_else(|| std::env::current_exe().unwrap(), PathBuf::from);
             let spawn = || {
-                Command::new(&exe)
+                proc::program(&exe)
                     .args(["--exact", "lock_racer", "--nocapture", "--test-threads=1"])
                     .env(RACER, dir)
                     .stdin(Stdio::piped())

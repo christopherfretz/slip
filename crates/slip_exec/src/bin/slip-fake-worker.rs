@@ -47,6 +47,10 @@
 //! the coordinator captures to the attempt's log.
 
 #![forbid(unsafe_code)]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "the test worker binary simulates termination by signal"
+)]
 
 use std::io::Write as _;
 use std::process::ExitCode;

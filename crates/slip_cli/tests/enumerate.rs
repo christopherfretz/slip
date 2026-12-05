@@ -5,10 +5,14 @@
 //! staleness checks and fail-closed corruption/missing-data guards).
 
 mod common;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use slip_exec::store::{Access, Store};
 use slip_model::declared::Declared;
@@ -65,7 +69,7 @@ impl Fixture {
     }
 
     fn slip(&self, args: &[&str]) -> Output {
-        Command::new(SLIP).args(args).current_dir(&self.root).output().unwrap()
+        proc::program(SLIP).args(args).current_dir(&self.root).output().unwrap()
     }
 }
 
@@ -3745,7 +3749,7 @@ kept acme::sub::(anonymous namespace)::h3()
 /// Runs `clang++-19 -std=c++20 -fsyntax-only` on a TU (if `clang++-19` is on
 /// PATH, which the gate requires) and panics if the TU is not valid C++20.
 fn assert_clang19_valid(dir: &Path, main_rel: &str, extra_args: &[&str]) {
-    let mut cmd = Command::new("clang++-19");
+    let mut cmd = oracle::oracle().compile();
     cmd.arg("-std=c++20").arg("-fsyntax-only").args(extra_args).arg(main_rel).current_dir(dir);
     match cmd.output() {
         Ok(out) => {

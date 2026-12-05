@@ -9,3 +9,8 @@ pub mod work_root;
 #[allow(unused_imports, reason = "the test targets use a subset of the shared root adapters")]
 // test-scratch: never written: this unchanged provider name leaves its uses visible.
 pub use work_root::work_root;
+
+#[path = "../../../../tests/common/oracle.rs"]
+pub mod oracle;
+#[path = "../../../../tests/common/proc.rs"]
+pub mod proc;

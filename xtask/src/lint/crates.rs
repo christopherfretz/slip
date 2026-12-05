@@ -54,7 +54,7 @@ struct Dep {
     line: usize,
 }
 
-fn members(repo: &Repo) -> Vec<Member> {
+pub(super) fn workspace_manifests(repo: &Repo) -> Vec<String> {
     let Some(text) = repo.read("Cargo.toml") else { return Vec::new() };
     let (headers, entries) = manifest::parse(&text);
     let list = |key: &str| -> Vec<String> {
@@ -65,19 +65,26 @@ fn members(repo: &Repo) -> Vec<Member> {
             .unwrap_or_default()
     };
     let (include, exclude) = (list("members"), list("exclude"));
-    let mut dirs: Vec<String> = repo
+    let mut manifests: Vec<String> = repo
         .files()
-        .filter_map(|f| f.strip_suffix("/Cargo.toml"))
-        .filter(|d| include.iter().any(|p| glob(p, d)) && !exclude.iter().any(|p| glob(p, d)))
+        .filter(|f| {
+            f.strip_suffix("/Cargo.toml").is_some_and(|d| {
+                include.iter().any(|p| glob(p, d)) && !exclude.iter().any(|p| glob(p, d))
+            })
+        })
         .map(str::to_owned)
         .collect();
     if headers.iter().any(|h| h.table == "package") {
-        dirs.insert(0, String::new());
+        manifests.insert(0, "Cargo.toml".to_owned());
     }
-    dirs.into_iter()
-        .filter_map(|dir| {
-            let manifest =
-                if dir.is_empty() { "Cargo.toml".to_owned() } else { format!("{dir}/Cargo.toml") };
+    manifests
+}
+
+fn members(repo: &Repo) -> Vec<Member> {
+    workspace_manifests(repo)
+        .into_iter()
+        .filter_map(|manifest| {
+            let dir = manifest.strip_suffix("/Cargo.toml").unwrap_or("").to_owned();
             let text = repo.read(&manifest)?;
             let (headers, entries) = manifest::parse(&text);
             let name = entries

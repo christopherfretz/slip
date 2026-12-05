@@ -25,3 +25,8 @@ pub mod verify_cli_part2;
 
 #[path = "../../../../tests/common/scratch.rs"]
 pub mod case_scratch;
+
+#[path = "../../../../tests/common/oracle.rs"]
+pub mod oracle;
+#[path = "../../../../tests/common/proc.rs"]
+pub mod proc;

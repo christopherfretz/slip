@@ -15,7 +15,7 @@
 mod ci_support;
 mod common;
 
-use ci_support::host_target_triple;
+use ci_support::{host_target_triple, write_proxy_slip_cli};
 use common::{
     Fixture, PathAdj, make_script, wp258_ref_and_gate_envs, wp258_run_ref_and_gate_path,
     write_xtask_stub,
@@ -948,6 +948,11 @@ fn wp258_differential_lane_b() {
                 ],
             );
         }
+        // The kiln lane identifies an oracle without adding a test executable.
+        write_proxy_slip_cli(&ws);
+        let mut manifest =
+            std::fs::OpenOptions::new().append(true).open(ws.join("slip_cli/Cargo.toml")).unwrap();
+        writeln!(manifest, "test = false").unwrap();
         let mut w7_members = vec!["p1", "p2", "failing_other"];
         w7_members.extend_from_slice(KILN_CRATES);
         select_ws(&ws, &w7_members, &["p1", "p2"]);
@@ -1579,7 +1584,7 @@ fn wp258_differential_lane_d() {
     lane.finish();
 }
 
-/// `xtask ci --step test` in `repo` with `env`, its stdin set as `how`.
+/// Runs the test-only Cargo gate with `env` and stdin set as `how`.
 fn run_gate_with_stdin(
     xtask_bin: &Path,
     repo: &Path,
@@ -1594,7 +1599,7 @@ fn run_gate_with_stdin(
         }
         _ => Command::new(xtask_bin),
     };
-    cmd.args(["ci", "--step", "test"])
+    cmd.args(["ci", "--quick", "--step", "test"])
         .current_dir(repo)
         .env_clear()
         .envs(env.iter().cloned())

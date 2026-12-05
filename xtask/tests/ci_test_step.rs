@@ -8,7 +8,7 @@
 mod ci_support;
 mod common;
 
-use ci_support::host_target_triple;
+use ci_support::{host_target_triple, write_cargo_script};
 use common::{
     Fixture, PathAdj, make_script, wp258_real_workspace, wp258_run_ref_and_gate,
     wp258_run_ref_and_gate_path, write_xtask_stub,
@@ -37,7 +37,8 @@ fn real_cargo_ci(
     common::set_fixture_env(&mut base, "SLIP_TEST_ROOT", scratch);
     common::remove_fixture_env(&mut base, "CARGO_BUILD_TARGET");
     let mut cmd = Command::new(&real_cargo);
-    cmd.arg("xtask").arg("ci");
+    // These workspaces exercise the Cargo contract without a Clang oracle.
+    cmd.args(["xtask", "ci", "--quick"]);
     for step in steps {
         cmd.args(["--step", step]);
     }
@@ -153,7 +154,7 @@ fn wp258_two_build_script_runs_receive_cargos_exact_env() {
             common::set_fixture_env(&mut base, "CARGO_BUILD_TARGET", &triple);
         }
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_xtask"));
-        cmd.args(["ci", "--step", "test"]).current_dir(&repo).env_clear().envs(base);
+        cmd.args(["ci", "--quick", "--step", "test"]).current_dir(&repo).env_clear().envs(base);
         let out = cmd.output().unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -300,7 +301,7 @@ fn wp258_config_runners_are_cargos() {
         let mut gate_env = base.clone();
         common::set_fixture_env(&mut gate_env, "CARGO_MANIFEST_DIR", repo.join("xtask"));
         let gate_out = Command::new(env!("CARGO_BIN_EXE_xtask"))
-            .args(["ci", "--step", "test"])
+            .args(["ci", "--quick", "--step", "test"])
             .current_dir(&repo)
             .env_clear()
             .envs(gate_env)
@@ -382,7 +383,7 @@ fn wp258_config_runners_are_cargos() {
     common::set_fixture_env(&mut base, "CARGO_MANIFEST_DIR", repo.join("xtask"));
     common::set_fixture_env(&mut base, &runner_var, &env_r);
     let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .args(["ci", "--step", "test"])
+        .args(["ci", "--quick", "--step", "test"])
         .current_dir(&repo)
         .env_clear()
         .envs(base)
@@ -501,7 +502,7 @@ fn wp258_vpa_cargo_pkg_metadata_and_no_xtask_leak() {
     // test-scratch: one case owner: the environment map supplies this fixture's private root.
     common::set_fixture_env(&mut base, "SLIP_TEST_ROOT", &outer);
     let out = Command::new(&real_cargo)
-        .args(["xtask", "ci", "--step", "test"])
+        .args(["xtask", "ci", "--quick", "--step", "test"])
         .current_dir(&repo)
         .env_clear()
         .envs(base)
@@ -749,7 +750,7 @@ fn wp258_vpa_build_script_env_does_not_override_cargo_pkg() {
     let mut gate_env = base;
     common::set_fixture_env(&mut gate_env, "CARGO_MANIFEST_DIR", repo.join("xtask"));
     let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .args(["ci", "--step", "test"])
+        .args(["ci", "--quick", "--step", "test"])
         .current_dir(&repo)
         .env_clear()
         .envs(gate_env)
@@ -1301,7 +1302,7 @@ fn wp258_test_processes_see_what_cargo_gives() {
         let mut gate_env = base;
         common::set_fixture_env(&mut gate_env, "CARGO_MANIFEST_DIR", repo.join("xtask"));
         let gate_out = Command::new(xtask_bin)
-            .args(["ci", "--step", "test"])
+            .args(["ci", "--quick", "--step", "test"])
             .current_dir(&repo)
             .env_clear()
             .envs(gate_env)
@@ -1545,15 +1546,11 @@ fn wp258_query_metadata_sets_slip_require_all() {
     )
     .unwrap();
 
-    let fake_cargo = outer.join("bin/fake-cargo-meta");
-    make_script(
-        &fake_cargo,
+    let fake_cargo = write_cargo_script(
+        &f,
+        "bin/fake-cargo-meta",
         &format!(
-            "if [ \"$1\" = run ]; then\n\
-               unset PWD SHLVL _\n\
-               exec '{}' ci-env\n\
-             fi\n\
-             if [ \"$1\" = metadata ]; then\n\
+            "if [ \"$1\" = metadata ]; then\n\
                printf 'metadata SLIP_REQUIRE_ALL=%s\\n' \"${{SLIP_REQUIRE_ALL-unset}}\" >> '{}'\n\
                cat '{}'\n\
                exit 0\n\
@@ -1567,7 +1564,6 @@ fn wp258_query_metadata_sets_slip_require_all() {
                exit 0\n\
              fi\n\
              exit 0\n",
-            env!("CARGO_BIN_EXE_xtask"),
             seen_log.display(),
             meta_json.display(),
             artifacts_json.display(),
@@ -1657,7 +1653,7 @@ fn wp258_replayed_tests_get_null_stdin() {
     common::remove_fixture_env(&mut base, "CARGO_BUILD_TARGET");
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .args(["ci", "--step", "test"])
+        .args(["ci", "--quick", "--step", "test"])
         .current_dir(&repo)
         .env_clear()
         .envs(base)
@@ -2419,7 +2415,7 @@ fn wp258_slice_cannot_run_plain() {
     common::remove_fixture_env(&mut base, "CARGO_BUILD_TARGET");
     for shard in ["1/2", "2/2"] {
         let out = Command::new(&spaced)
-            .args(["ci", "--step", "test", "--shard", shard])
+            .args(["ci", "--quick", "--step", "test", "--shard", shard])
             .current_dir(&repo)
             .env_clear()
             .envs(base.clone())
@@ -2434,7 +2430,7 @@ fn wp258_slice_cannot_run_plain() {
     }
     // The neighbour: unsharded, the same gate runs plain and passes.
     let out = Command::new(&spaced)
-        .args(["ci", "--step", "test"])
+        .args(["ci", "--quick", "--step", "test"])
         .current_dir(&repo)
         .env_clear()
         .envs(base)

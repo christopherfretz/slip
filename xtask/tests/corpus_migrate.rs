@@ -15,6 +15,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 use common::Fixture;
 use slip_exec::store::{Access, Object, Store};
@@ -26,6 +27,7 @@ use slip_model::{
     Command as Cmd, Configuration, Digest, End, Excluded, FileRef, Job, Language, Observer, Origin,
     Phase, Plan, Reason, Run, RunRecord,
 };
+use xtask::ci::ProbeCache;
 use xtask::corpus::Layout;
 use xtask::corpus::migrate::{
     self, ClangVerdict, DEFAULT_MAX_ROUNDS, Env, Failure, LLVM_DEFAULT_OWNED, OutcomeTotals,
@@ -48,6 +50,22 @@ fn find_clangxx() -> (PathBuf, String) {
         }
     }
     panic!("clang++-19 or clang++ not found on PATH");
+}
+
+/// A stand-in judge script: with `-v` (every judge run has it) reports a
+/// version 19 banner and its real directory as `InstalledDir:` (as clang
+/// does; WP-283's identity check), answers an identity probe (`empty.cpp`)
+/// with [`common::standin_probe_report`]'s lists, else runs `body`.
+fn judge_script(body: &str) -> String {
+    format!(
+        "#!/bin/sh\nverbose=; libcxx=; nobuiltin=; probe=\nfor a in \"$@\"; do\n  case \"$a\" in\n    \
+         -v) verbose=1 ;;\n    -stdlib=libc++) libcxx=1 ;;\n    -nobuiltininc) nobuiltin=1 ;;\n    \
+         */empty.cpp) probe=1 ;;\n  esac\ndone\nif [ -n \"$verbose\" ]; then\n  \
+         echo 'clang version 19.1.7 (stand-in)' >&2\n  \
+         printf 'InstalledDir: %s\\n' \"$(dirname \"$(readlink -f \"$0\")\")\" >&2\nfi\n\
+         if [ -n \"$probe\" ]; then\n{}  exit 0\nfi\n{body}",
+        common::standin_probe_sh()
+    )
 }
 
 fn strs(items: &[&str]) -> Vec<String> {
@@ -108,7 +126,16 @@ fn add_unsupported_compiler_entry(entries: &mut Vec<Value>, dir: &Path) -> Exclu
     }
 }
 
+/// Writes the stand-in `slip toolchain --json` answer naming `clangxx`, with
+/// its search table: the real clang's lists when `clangxx` is the real clang,
+/// else the stand-in judges' ([`common::standin_search_json`]).
 fn write_toolchain_json(stage: &Path, clangxx: &Path) {
+    let real = fs::canonicalize(find_clangxx().0).unwrap();
+    let search = if fs::canonicalize(clangxx).is_ok_and(|c| c == real) {
+        common::real_search_json(&real)
+    } else {
+        common::standin_search_json()
+    };
     let doc = Value::Object(vec![
         ("target".to_owned(), Value::Str("aarch64-unknown-linux-gnu".to_owned())),
         ("kiln_pin".to_owned(), Value::Str("89a60edbe".to_owned())),
@@ -121,21 +148,33 @@ fn write_toolchain_json(stage: &Path, clangxx: &Path) {
         ("gcc".to_owned(), Value::Null),
         ("libstdcxx_include_dirs".to_owned(), Value::Array(Vec::new())),
         ("resource_dir".to_owned(), Value::Str("/usr/lib/llvm-19/lib/clang/19".to_owned())),
-        ("search".to_owned(), Value::Array(Vec::new())),
+        ("search".to_owned(), json::parse(search.as_bytes()).unwrap()),
     ]);
     fs::write(stage.join("toolchain.json"), json::write_pretty(&doc).unwrap()).unwrap();
 }
 
 impl MigrateFixture {
     fn new(planted_wrong: bool) -> Self {
-        Self::with_options(FixtureEdits::All { planted_wrong }, "corpora", false)
+        Self::with_options(FixtureEdits::All { planted_wrong }, "corpora", false, None)
+    }
+
+    /// With `c_name`, the corpus's C driver is that name (else the C++
+    /// driver's) and `ok_tu.cpp`, an edited unit, is a C unit, so the clang
+    /// judge runs both drivers (WP-283 SF-A).
+    fn new_c(planted_wrong: bool, c_name: Option<&str>) -> Self {
+        Self::with_options(FixtureEdits::All { planted_wrong }, "corpora", false, c_name)
     }
 
     fn one_edit() -> Self {
-        Self::with_options(FixtureEdits::OnlyOk, "corpora", false)
+        Self::with_options(FixtureEdits::OnlyOk, "corpora", false, None)
     }
 
-    fn with_options(edits: FixtureEdits, directory: &str, unsupported_compiler: bool) -> Self {
+    fn with_options(
+        edits: FixtureEdits,
+        directory: &str,
+        unsupported_compiler: bool,
+        c_name: Option<&str>,
+    ) -> Self {
         let all_edits = matches!(edits, FixtureEdits::All { .. });
         let planted_wrong = matches!(edits, FixtureEdits::All { planted_wrong: true });
         let edited_count = match edits {
@@ -155,9 +194,10 @@ impl MigrateFixture {
         fs::create_dir_all(repo.join("kiln/scripts/oss")).unwrap();
 
         let (clangxx, clangxx_name) = find_clangxx();
+        let c_name = c_name.unwrap_or(&clangxx_name);
         let corpora_toml = format!(
             "[mini]\nkiln = \"mini_project\"\ncxx_std = 20\nbuild_type = \"Release\"\n\
-             c_compiler = \"{clangxx_name}\"\ncxx_compiler = \"{clangxx_name}\"\n\
+             c_compiler = \"{c_name}\"\ncxx_compiler = \"{clangxx_name}\"\n\
              configure = []\ngenerate = [\"gen\"]\n"
         );
         fs::write(repo.join("kiln/scripts/oss/projects.toml"), KILN_ROWS).unwrap();
@@ -281,7 +321,11 @@ impl MigrateFixture {
                     content: content_digest(&raw),
                     size: raw.len() as u64,
                 },
-                language: Language::Cxx,
+                language: if c_name != clangxx_name && *name == "ok_tu.cpp" {
+                    Language::C
+                } else {
+                    Language::Cxx
+                },
                 command,
                 cost_hint: 100,
                 origins: vec![Origin { configuration: 0, entry: idx as u64 }],
@@ -797,10 +841,14 @@ esac
     }
 
     fn env(&self) -> Env {
+        static REAL_PROBES: OnceLock<Arc<ProbeCache>> = OnceLock::new();
         Env {
             corpus_dir: Some(OsString::from(&self.corpus_root)),
             target_dir: Some(OsString::from(self.repo.join("target"))),
             path: std::env::var_os("PATH"),
+            probe_cache: Some(Arc::clone(
+                REAL_PROBES.get_or_init(|| Arc::new(ProbeCache::new(&self.clangxx).unwrap())),
+            )),
         }
     }
 }
@@ -1035,7 +1083,7 @@ fn corpus_migrate_fails_on_abnormal_clang_exit_or_crash_text() {
     let crashing_cc = fake_bin.join(&fx.clangxx_name);
     common::write_executable(
         &crashing_cc,
-        "#!/bin/sh\necho 'PLEASE submit a bug report to https://llvm.org' >&2\nexit 1\n",
+        judge_script("echo 'PLEASE submit a bug report to https://llvm.org' >&2\nexit 1\n"),
     )
     .unwrap();
     let env = compiler_env(&fx, &fake_bin, &crashing_cc);
@@ -1127,8 +1175,17 @@ fn corpus_migrate_clang_judge_uses_d1_env_clear_and_no_default_config() {
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fake-cargo"), &standin).unwrap();
         let mut cfg_path = standin.as_os_str().to_os_string();
         cfg_path.push(".cfg");
-        fs::write(PathBuf::from(cfg_path), format!("dump_env_seq={}|judge\n", dumps.display()))
-            .unwrap();
+        // It answers `-v` with its real directory, as clang does (WP-283).
+        let standin_dir = fs::canonicalize(&standin).unwrap().parent().unwrap().to_owned();
+        fs::write(
+            PathBuf::from(cfg_path),
+            format!(
+                "dump_env_seq={}|judge\ninstalled_dir={}\n",
+                dumps.display(),
+                standin_dir.display()
+            ),
+        )
+        .unwrap();
         fx.set_reported_clangxx(&standin);
 
         let mut env = fx.env();
@@ -1163,28 +1220,45 @@ fn corpus_migrate_clang_judge_uses_d1_env_clear_and_no_default_config() {
         .unwrap();
         assert!(ok, "stand-in run failed:\n{}", String::from_utf8_lossy(&out));
 
-        let seen_env =
-            xtask::ci::parse_nul_env(&fs::read(dumps.join("judge-0.env")).unwrap()).unwrap();
-        assert_eq!(
-            seen_env.len(),
-            1,
-            "judge clang must see ONLY TMPDIR (D1 env_clear), got: {seen_env:?}"
-        );
-        assert!(
-            seen_env.contains_key(std::ffi::OsStr::new("TMPDIR")),
-            "judge clang env must contain TMPDIR: {seen_env:?}"
-        );
-        let raw_args = fs::read(dumps.join("judge-0.args")).unwrap();
-        let argv: Vec<String> = raw_args
-            .split(|&b| b == 0)
-            .filter(|s| !s.is_empty())
-            .map(|s| String::from_utf8_lossy(s).into_owned())
-            .collect();
-        assert_eq!(
-            argv.first().map(String::as_str),
-            Some("--no-default-config"),
-            "first arg of judge clang must be --no-default-config (D1): {argv:?}"
-        );
+        // The driver's 4 identity probes (`-v` on `empty.cpp`), then one
+        // verdict run per edited unit with the overlay and `-v`; all D1-shaped.
+        let mut count = 0usize;
+        while dumps.join(format!("judge-{count}.env")).is_file() {
+            let idx = count;
+            count += 1;
+            let seen_env = xtask::ci::parse_nul_env(
+                &fs::read(dumps.join(format!("judge-{idx}.env"))).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                seen_env.len(),
+                1,
+                "judge clang {idx} must see ONLY TMPDIR (D1 env_clear), got: {seen_env:?}"
+            );
+            assert!(
+                seen_env.contains_key(std::ffi::OsStr::new("TMPDIR")),
+                "judge clang {idx} env must contain TMPDIR: {seen_env:?}"
+            );
+            let raw_args = fs::read(dumps.join(format!("judge-{idx}.args"))).unwrap();
+            let argv: Vec<String> = raw_args
+                .split(|&b| b == 0)
+                .filter(|s| !s.is_empty())
+                .map(|s| String::from_utf8_lossy(s).into_owned())
+                .collect();
+            assert_eq!(
+                argv.first().map(String::as_str),
+                Some("--no-default-config"),
+                "first arg of judge clang {idx} must be --no-default-config (D1): {argv:?}"
+            );
+            let probe = argv.iter().any(|a| a.ends_with("/empty.cpp"));
+            assert!(argv.iter().any(|a| a == "-v"), "judge clang {idx} must pass -v: {argv:?}");
+            assert_eq!(
+                (probe, argv.iter().any(|a| a == "-ivfsoverlay")),
+                (idx < 4, idx >= 4),
+                "judge clang {idx}: expected 4 probes, then the verdict runs, got {argv:?}"
+            );
+        }
+        assert!(count >= 5, "judge spawns: {count}");
     }
 
     // (b) End-to-end subprocess with real `clang++` and poisoned caller environment
@@ -1867,14 +1941,13 @@ fn abnormal_clang_status_cannot_accept_an_image() {
     let fx = MigrateFixture::new(false);
     let dir = fx.repo.join("fake-bin");
     fs::create_dir_all(&dir).unwrap();
-    for (name, script, expected) in [
-        ("exit", "#!/bin/sh\nexit 7\n", "abnormal exit 7"),
-        ("signal", "#!/bin/sh\nkill -TERM $$\n", "killed by signal"),
-    ] {
+    for (name, script, expected) in
+        [("exit", "exit 7\n", "abnormal exit 7"), ("signal", "kill -TERM $$\n", "killed by signal")]
+    {
         let case = dir.join(name);
         fs::create_dir(&case).unwrap();
         let compiler = case.join(&fx.clangxx_name);
-        common::write_executable(&compiler, script).unwrap();
+        common::write_executable(&compiler, judge_script(script)).unwrap();
         let env = compiler_env(&fx, &case, &compiler);
         assert!(
             matches!(run_fixture(&fx, &env), Err(Failure::Error(msg)) if msg.contains(expected))
@@ -2280,7 +2353,7 @@ fn judged_children_reject_records_from_the_opposite_phase() {
 #[test]
 fn judged_children_accept_one_record_of_the_expected_phase() {
     const MIB: u64 = 1024 * 1024;
-    let fx = MigrateFixture::with_options(FixtureEdits::OnlyOk, "corpora\nwith\\path", false);
+    let fx = MigrateFixture::with_options(FixtureEdits::OnlyOk, "corpora\nwith\\path", false, None);
     let summary = read_json(&fx.stage.join("summary.json"));
     let unit = row_named(&summary, "main_path", "ok_tu.cpp");
     let id = get_field(unit, "observer").and_then(Value::as_str).unwrap();
@@ -2299,6 +2372,11 @@ fn judged_children_accept_one_record_of_the_expected_phase() {
     assert!(run_fixture(&fx, &fx.env()).unwrap());
     let result = fixture_result(&fx);
     assert_eq!(get_u64(get_field(&result, "totals").unwrap(), "verified"), Some(1));
+    for phase in ["parse", "verify"] {
+        let line =
+            fs::read_to_string(fx.stage.join(format!("{phase}-published-run-line"))).unwrap();
+        assert!(line.contains(r"corpora\x0awith\x5cpath"), "{phase}: {line:?}");
+    }
     let verify = get_field(get_field(&result, "phases").unwrap(), "verify").unwrap();
     assert_eq!(get_u64(verify, "peak_rss_max"), Some(100 * MIB));
     assert_eq!(get_u64(verify, "peak_rss_sum"), Some(110 * MIB));
@@ -2559,7 +2637,7 @@ fn missing_judge_parse_plan_is_an_error() {
 
 #[test]
 fn runs_without_judges_keep_migrate_plan_exclusions() {
-    let fx = MigrateFixture::with_options(FixtureEdits::None, "corpora", true);
+    let fx = MigrateFixture::with_options(FixtureEdits::None, "corpora", true, None);
     assert!(run_fixture(&fx, &fx.env()).unwrap());
     assert!(!fx.stage.join("parse-published-run-line").exists());
     assert_eq!(
@@ -2774,7 +2852,7 @@ fn judged_children_use_the_plan_announced_by_parse() {
 fn parse_accepts_exit_zero_and_one_with_evidence_and_rejects_four() {
     for status in [0, 1, 4] {
         let excluded = status == 1;
-        let fx = MigrateFixture::with_options(FixtureEdits::OnlyOk, "corpora", excluded);
+        let fx = MigrateFixture::with_options(FixtureEdits::OnlyOk, "corpora", excluded, None);
         fs::write(fx.stage.join("parse-exit"), status.to_string()).unwrap();
         if excluded {
             let summary_path = fx.stage.join("summary.json");
@@ -3175,7 +3253,21 @@ fn migration_records_judge_worker_and_coordinator_peaks() {
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-int main(void) {
+int main(int argc, char **argv) {
+    int verbose = 0, libcxx = 0, nobuiltin = 0, probe = 0;
+    for (int i = 1; i < argc; ++i) {
+        size_t n = strlen(argv[i]);
+        if (strcmp(argv[i], "-v") == 0) verbose = 1;
+        if (strcmp(argv[i], "-stdlib=libc++") == 0) libcxx = 1;
+        if (strcmp(argv[i], "-nobuiltininc") == 0) nobuiltin = 1;
+        if (n >= 10 && strcmp(argv[i] + n - 10, "/empty.cpp") == 0) probe = 1;
+    }
+    if (verbose) fprintf(stderr, "clang version 19.1.7 (stand-in)\nInstalledDir: @INSTALLED_DIR@\n");
+    if (probe) {
+        const char *report[4] = {@REPORTS@};
+        fputs(report[libcxx * 2 + nobuiltin], stderr);
+        return 0;
+    }
     size_t bytes = 16 * 1024 * 1024;
     volatile char *memory = malloc(bytes);
     if (!memory) return 9;
@@ -3203,7 +3295,14 @@ int main(void) {
     }
     return 5;
 }
-"#,
+"#
+        .replace("@INSTALLED_DIR@", &fs::canonicalize(&bin).unwrap().display().to_string())
+        .replace("@REPORTS@", &{
+            let c_literal = |s: String| format!("\"{}\"", s.replace('"', "\\\"").replace('\n', "\\n"));
+            [(false, false), (false, true), (true, false), (true, true)]
+                .map(|(l, n)| c_literal(common::standin_probe_report(l, n)))
+                .join(", ")
+        }),
     )
     .unwrap();
     let compile = Command::new(&fx.clangxx)
@@ -3301,4 +3400,378 @@ int main(void) {
     let verify = get_field(get_field(&result, "phases").unwrap(), "verify").unwrap();
     assert_eq!(get_u64(verify, "peak_rss_max"), Some(192 * MIB));
     assert_eq!(get_u64(verify, "peak_rss_sum"), Some(192 * MIB));
+}
+
+// ---------------------------------------------------------------------------
+// WP-283: the judge's identity (SF-A, FU-3, N-A; review-278 r1 probes made
+// permanent). One rule with `corpus rename --accept` (`corpus::judge`).
+
+/// Runs the fixture with `-j 1` and `slip` as the stand-in `slip`.
+fn run_with_slip(fx: &MigrateFixture, env: &Env, slip: &Path) -> (Result<bool, Failure>, String) {
+    let mut args = fixture_args(fx, "1");
+    let i = args.iter().position(|a| a == "--slip").unwrap();
+    args[i + 1] = slip.display().to_string();
+    let mut out = Vec::new();
+    let r = migrate::run(&fx.repo, &args, env, &mut out);
+    (r, String::from_utf8_lossy(&out).into_owned())
+}
+
+/// A wrapper at `path` that leaves `marker` and runs `real`.
+fn marker_wrapper(path: &Path, marker: &Path, real: &Path) {
+    common::write_executable(
+        path,
+        format!("#!/bin/sh\n: > '{}'\nexec '{}' \"$@\"\n", marker.display(), real.display()),
+    )
+    .unwrap();
+}
+
+/// `env` with `dir` first on its `PATH`.
+fn with_path_first(fx: &MigrateFixture, dir: &Path) -> Env {
+    let mut env = fx.env();
+    let mut p = OsString::from(dir);
+    p.push(":");
+    p.push(env.path.clone().unwrap());
+    env.path = Some(p);
+    env
+}
+
+/// SF-A (kills M-MIG1 and M-MIG-LAST): with distinct C and C++ drivers,
+/// each one the judge runs is identified. Both a link to Kiln's `clang++`:
+/// accepted. A wrapper on the first-sorted driver (`clang++-19`, C++) or on
+/// the last-sorted one (`zzcc`, C): refused, and the wrapper never runs.
+#[test]
+fn wp283_migrate_each_driver_identified() {
+    for case in ["both", "c-wrapper", "cxx-wrapper"] {
+        let fx = MigrateFixture::new_c(false, Some("zzcc"));
+        assert!(fx.clangxx_name.as_str() < "zzcc", "the C driver sorts last");
+        let bin = fx.repo.join(format!("drivers-{case}"));
+        fs::create_dir_all(&bin).unwrap();
+        let marker = fx.repo.join(format!("wrapper-ran-{case}"));
+        let real = fs::canonicalize(&fx.clangxx).unwrap();
+        if case == "c-wrapper" {
+            marker_wrapper(&bin.join("zzcc"), &marker, &real);
+        } else {
+            std::os::unix::fs::symlink(&fx.clangxx, bin.join("zzcc")).unwrap();
+        }
+        if case == "cxx-wrapper" {
+            marker_wrapper(&bin.join(&fx.clangxx_name), &marker, &real);
+        }
+        let env = with_path_first(&fx, &bin);
+        let (r, out) = run_with_slip(&fx, &env, &fx.slip);
+        if case == "both" {
+            assert!(matches!(r, Ok(true)), "{case}: {r:?}\n{out}");
+            assert!(out.contains("step clang: done"), "{case}: {out}");
+        } else {
+            let wrapper =
+                if case == "c-wrapper" { bin.join("zzcc") } else { bin.join(&fx.clangxx_name) };
+            assert!(
+                matches!(&r, Err(Failure::Error(m))
+                    if m.contains("is not the clang++ of Kiln's selected LLVM")
+                        && m.contains(&wrapper.display().to_string())),
+                "{case}: {r:?}\n{out}"
+            );
+            assert!(!marker.exists(), "{case}: the wrapper ran");
+        }
+    }
+}
+
+/// FU-3: a C driver no edited unit uses decides nothing, even when no such
+/// program is on `PATH` (as `corpus rename --accept`).
+#[test]
+fn wp283_migrate_unused_c_driver_absent() {
+    let fx = MigrateFixture::new_c(false, Some("wp283-missing-cc"));
+    // Control: the same driver absent, with a C unit edited, refuses.
+    let (r, out) = run_with_slip(&fx, &fx.env(), &fx.slip);
+    assert!(
+        matches!(&r, Err(Failure::Error(m)) if m.contains("wp283-missing-cc")),
+        "a used absent driver must refuse: {r:?}\n{out}"
+    );
+    let fx = MigrateFixture::new(false);
+    let toml = fx.repo.join("bench/corpora.toml");
+    let text = fs::read_to_string(&toml).unwrap();
+    let from = format!("c_compiler = \"{}\"", fx.clangxx_name);
+    assert!(text.contains(&from));
+    fs::write(&toml, text.replacen(&from, "c_compiler = \"wp283-missing-cc\"", 1)).unwrap();
+    let (r, out) = run_with_slip(&fx, &fx.env(), &fx.slip);
+    assert!(matches!(r, Ok(true)), "an unused absent C driver must not decide: {r:?}\n{out}");
+}
+
+/// A `slip` that answers `toolchain` with `toolchain_body` and runs the
+/// fixture's stand-in otherwise.
+fn slip_wrapper(fx: &MigrateFixture, tag: &str, toolchain_body: &str) -> PathBuf {
+    let p = fx.repo.join(format!("slip-{tag}"));
+    common::write_executable(
+        &p,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = toolchain ]; then\n{toolchain_body}\nfi\nexec '{}' \"$@\"\n",
+            fx.slip.display()
+        ),
+    )
+    .unwrap();
+    p
+}
+
+/// SF-A (kills M-MIG-NOCLANGXX): a failing, killed, malformed, truncated or
+/// empty toolchain query, or one with a null or missing `clangxx`, refuses
+/// before the judge runs.
+#[test]
+fn wp283_migrate_toolchain_query_failures_refuse() {
+    for (tag, body, needle) in [
+        ("exit-3", "echo boom >&2; exit 3", "failed (exit status: 3): boom"),
+        ("signal", "kill -KILL $$", "failed (signal: 9"),
+        ("malformed", "echo '{not json'; exit 0", "malformed toolchain JSON"),
+        ("truncated", "head -c 40 \"$STAGE/toolchain.json\"; exit 0", "malformed toolchain JSON"),
+        ("empty", "exit 0", "malformed toolchain JSON"),
+        (
+            "null-clangxx",
+            "sed 's#\"clangxx\": \"[^\"]*\"#\"clangxx\": null#' \"$STAGE/toolchain.json\"; exit 0",
+            "reports no `clangxx` binary",
+        ),
+        ("missing-clangxx", "grep -v '\"clangxx\"' \"$STAGE/toolchain.json\"; exit 0", "clangxx"),
+    ] {
+        let fx = MigrateFixture::new(false);
+        let body = body.replace("$STAGE", &fx.stage.display().to_string());
+        let slip = slip_wrapper(&fx, tag, &body);
+        let (r, out) = run_with_slip(&fx, &fx.env(), &slip);
+        assert!(
+            matches!(&r, Err(Failure::Error(m)) if m.starts_with("corpus migrate: ") && m.contains(needle)),
+            "{tag}: expected a refusal naming `{needle}`: {r:?}\n{out}"
+        );
+        assert!(!out.contains("step clang"), "{tag}: the judge ran:\n{out}");
+    }
+}
+
+/// N-A (kills M-QPATH): Kiln is asked with `PATH` set to the one the
+/// judge's drivers are looked up in (`env.path`), not the caller's.
+#[test]
+fn wp283_migrate_query_sees_the_judge_path() {
+    let fx = MigrateFixture::new(false);
+    let seen = fx.repo.join("query-path");
+    let slip = slip_wrapper(&fx, "path", &format!("printf '%s' \"$PATH\" > '{}'", seen.display()));
+    let bin = fx.repo.join("empty-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let env = with_path_first(&fx, &bin);
+    assert_ne!(env.path, std::env::var_os("PATH"));
+    let (r, out) = run_with_slip(&fx, &env, &slip);
+    assert!(matches!(r, Ok(true)), "{r:?}\n{out}");
+    assert_eq!(
+        OsString::from(fs::read_to_string(&seen).unwrap()),
+        env.path.unwrap(),
+        "the toolchain query's PATH"
+    );
+}
+
+/// D6. The fixture's real-clang identity control exercises the uncached path.
+#[test]
+fn wp283_probe_cache_uncached_identity_control() {
+    let fx = MigrateFixture::one_edit();
+    let mut env = fx.env();
+    env.probe_cache = None;
+    let (r, out) = run_with_slip(&fx, &env, &fx.slip);
+    assert!(matches!(r, Ok(true)) && out.contains("step clang: done"), "{r:?}\n{out}");
+}
+
+/// D6. Even with a warm real-driver cache, a stand-in that remains unchanged
+/// between migrations is probed four times on each run.
+#[test]
+fn wp283_probe_cache_never_caches_stand_ins() {
+    let fx = MigrateFixture::one_edit();
+    let (warm, out) = run_with_slip(&fx, &fx.env(), &fx.slip);
+    assert!(matches!(warm, Ok(true)), "{warm:?}\n{out}");
+
+    let bin = fx.repo.join("probe-bin");
+    fs::create_dir(&bin).unwrap();
+    let judge = bin.join(&fx.clangxx_name);
+    let calls = fx.repo.join("probe-calls");
+    let script = probe_passing_judge("printf 'InstalledDir: %s\n' \"$here\" >&2\nexit 0\n")
+        .replacen(
+            "if [ -n \"$probe\" ]; then",
+            &format!("if [ -n \"$probe\" ]; then\nprintf '%s\\n' probe >> '{}'", calls.display()),
+            1,
+        );
+    common::write_executable(&judge, script).unwrap();
+    let env = compiler_env(&fx, &bin, &judge);
+    for count in [4, 8] {
+        let (r, out) = run_with_slip(&fx, &env, &fx.slip);
+        assert!(matches!(r, Ok(true)), "{r:?}\n{out}");
+        assert_eq!(fs::read_to_string(&calls).unwrap().lines().count(), count);
+    }
+}
+
+/// The neighbour of the wrapper cases: a judge reached through a two-link
+/// symlink chain ending at Kiln's real `clang++` is the same file and is
+/// accepted; a chain ending at a wrapper is refused.
+#[test]
+fn wp283_migrate_symlink_chain() {
+    for (tag, to_wrapper) in [("chain-real", false), ("chain-wrapper", true)] {
+        let fx = MigrateFixture::new(false);
+        let bin = fx.repo.join("chain-bin");
+        let mid = fx.repo.join("chain-mid");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(&mid).unwrap();
+        let marker = fx.repo.join("chain-ran");
+        let real = fs::canonicalize(&fx.clangxx).unwrap();
+        let end = if to_wrapper {
+            let w = mid.join("wrapper");
+            marker_wrapper(&w, &marker, &real);
+            w
+        } else {
+            real.clone()
+        };
+        std::os::unix::fs::symlink(&end, mid.join("link2")).unwrap();
+        std::os::unix::fs::symlink(mid.join("link2"), bin.join(&fx.clangxx_name)).unwrap();
+        let env = with_path_first(&fx, &bin);
+        let (r, out) = run_with_slip(&fx, &env, &fx.slip);
+        if to_wrapper {
+            assert!(
+                matches!(&r, Err(Failure::Error(m)) if m.contains("is not the clang++")),
+                "{tag}: {r:?}\n{out}"
+            );
+            assert!(!marker.exists(), "{tag}: the wrapper ran");
+        } else {
+            assert!(matches!(r, Ok(true)), "{tag}: {r:?}\n{out}");
+        }
+    }
+}
+
+/// A relative `clangxx` that does not resolve from xtask's directory refuses.
+#[test]
+fn wp283_migrate_unresolvable_relative_kiln_clangxx_refuses() {
+    let fx = MigrateFixture::new(false);
+    fx.set_reported_clangxx(Path::new("wp283-no-such-dir/clang++"));
+    let (r, out) = run_with_slip(&fx, &fx.env(), &fx.slip);
+    assert!(
+        matches!(&r, Err(Failure::Error(m))
+            if m.contains("cannot resolve real path of Kiln's selected clang++")),
+        "{r:?}\n{out}"
+    );
+}
+
+/// A stand-in judge that passes the identity probes as Kiln's `clang++`
+/// (its real directory as `InstalledDir:`, the stand-in lists) and runs
+/// `verdict` for every verdict run (after its `-v` banner).
+fn probe_passing_judge(verdict: &str) -> String {
+    format!(
+        "#!/bin/sh\nlibcxx=; nobuiltin=; probe=\nfor a in \"$@\"; do\n  case \"$a\" in\n    \
+         -stdlib=libc++) libcxx=1 ;;\n    -nobuiltininc) nobuiltin=1 ;;\n    \
+         */empty.cpp) probe=1 ;;\n  esac\ndone\n\
+         echo 'clang version 19.1.7 (stand-in)' >&2\n\
+         here=$(dirname \"$(readlink -f \"$0\")\")\n\
+         if [ -n \"$probe\" ]; then\n  printf 'InstalledDir: %s\\n' \"$here\" >&2\n{}  exit 0\nfi\n{verdict}",
+        common::standin_probe_sh()
+    )
+}
+
+/// Fix round 1, SF-2 (the review's R-MIG-IGN and R-STATUS): a verdict run
+/// counts only when that very run reports the identified `InstalledDir:`,
+/// whatever its exit status. A judge that passes identity but whose verdict
+/// run reports another directory (exit 0), or none (exit 1), refuses the
+/// migration naming the unit; the same judge reporting its own directory
+/// gives verdicts.
+#[test]
+fn wp283_migrate_refuses_a_verdict_run_reporting_another_installation() {
+    for (tag, verdict, needle) in [
+        (
+            "wrong",
+            "printf 'InstalledDir: /opt/elsewhere/bin\\n' >&2\nexit 0\n",
+            Some("reports InstalledDir /opt/elsewhere/bin"),
+        ),
+        (
+            "none",
+            "echo 'clang: error: no installation' >&2\nexit 1\n",
+            Some("reported no single `InstalledDir:` line"),
+        ),
+        ("control", "printf 'InstalledDir: %s\\n' \"$here\" >&2\nexit 0\n", None),
+    ] {
+        let fx = MigrateFixture::one_edit();
+        let bin = fx.repo.join(format!("judge-{tag}"));
+        fs::create_dir_all(&bin).unwrap();
+        let judge = bin.join(&fx.clangxx_name);
+        common::write_executable(&judge, probe_passing_judge(verdict)).unwrap();
+        let env = compiler_env(&fx, &bin, &judge);
+        let (r, out) = run_with_slip(&fx, &env, &fx.slip);
+        match needle {
+            Some(needle) => assert!(
+                matches!(&r, Err(Failure::Error(m))
+                    if m.contains(&format!("corpus migrate: clang oracle ({})", judge.display()))
+                        && m.contains("run with the arguments of ")
+                        && m.contains("ok_tu.cpp")
+                        && m.contains(needle)),
+                "{tag}: {r:?}\n{out}"
+            ),
+            None => assert!(r.is_ok(), "{tag}: {r:?}\n{out}"),
+        }
+    }
+}
+
+/// WP-283 T6: the same run whose status would count as a verdict must
+/// report no config file, even when its compiler reports exit 1.
+#[test]
+fn wp283_migrate_refuses_a_run_reporting_a_configuration_file() {
+    for (tag, code, config) in
+        [("exit-zero", 0, true), ("exit-one", 1, true), ("control", 0, false)]
+    {
+        let fx = MigrateFixture::one_edit();
+        let bin = fx.repo.join(format!("judge-config-{tag}"));
+        fs::create_dir_all(&bin).unwrap();
+        let judge = bin.join(&fx.clangxx_name);
+        let report =
+            if config { "printf 'Configuration file: /x/clang++.cfg\n' >&2\n" } else { "" };
+        let verdict = format!("printf 'InstalledDir: %s\n' \"$here\" >&2\n{report}exit {code}\n");
+        common::write_executable(&judge, probe_passing_judge(&verdict)).unwrap();
+        let env = compiler_env(&fx, &bin, &judge);
+        let (result, out) = run_with_slip(&fx, &env, &fx.slip);
+        if config {
+            assert!(
+                matches!(&result, Err(Failure::Error(message))
+                    if message.contains(&format!("corpus migrate: clang oracle ({})", judge.display()))
+                        && message.contains("ok_tu.cpp")
+                        && message.contains("reported `Configuration file:` for /x/clang++.cfg")),
+                "{tag}: {result:?}\n{out}"
+            );
+        } else {
+            assert!(result.is_ok(), "{tag}: {result:?}\n{out}");
+        }
+    }
+}
+
+/// Fix round 1, WA-1 (the bug class: a verdict computed by a compiler
+/// identified less strictly than the gate does): the judge's identity is the
+/// gate's (`ci::oracle_identity_failures`), not the realpath alone. The real
+/// clang, the very file Kiln names, is refused when Kiln reports another
+/// LLVM major or other search lists than the clang's own; unchanged, it
+/// passes.
+#[test]
+fn wp283_migrate_judge_identity_is_the_gates() {
+    let fx = MigrateFixture::one_edit();
+    let mut env = fx.env();
+    env.probe_cache = Some(Arc::new(ProbeCache::new(&fx.clangxx).unwrap()));
+    let (warm, out) = run_with_slip(&fx, &env, &fx.slip);
+    assert!(matches!(warm, Ok(true)), "{warm:?}\n{out}");
+    let path = fx.stage.join("toolchain.json");
+    let correct = fs::read(&path).unwrap();
+    for (tag, needle) in
+        [("kiln-major-22", "Kiln selected LLVM 22"), ("search-lists", "search list")]
+    {
+        let mut doc = json::parse(&correct).unwrap();
+        let Value::Object(fields) = &mut doc else { panic!("toolchain JSON object") };
+        for (k, v) in fields.iter_mut() {
+            match (tag, k.as_str()) {
+                ("kiln-major-22", "llvm_major") => *v = Value::Int(22),
+                ("kiln-major-22", "llvm_dir") => *v = Value::Str("/usr/lib/llvm-22".to_owned()),
+                ("search-lists", "search") => {
+                    *v = json::parse(common::standin_search_json().as_bytes()).unwrap();
+                }
+                _ => {}
+            }
+        }
+        fs::write(&path, json::write_pretty(&doc).unwrap()).unwrap();
+        let (r, out) = run_with_slip(&fx, &env, &fx.slip);
+        assert!(
+            matches!(&r, Err(Failure::Error(m))
+                if m.starts_with("corpus migrate: ") && m.contains(needle)),
+            "{tag}: {r:?}\n{out}"
+        );
+        assert!(!out.contains("step clang: started"), "{tag}: {out}");
+    }
 }
