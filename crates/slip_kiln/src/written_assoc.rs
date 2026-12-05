@@ -104,9 +104,22 @@ impl AssocSet {
     pub fn is_empty(&self) -> bool {
         self.namespaces.is_empty() && self.classes.is_empty() && self.enums.is_empty()
     }
+
+    /// True when `self` and `other` hold the exact same sets of associated
+    /// namespaces, classes, and enumerations, regardless of discovery order.
+    pub fn same_elements(&self, other: &AssocSet) -> bool {
+        fn same_slice(a: &[DeclId], b: &[DeclId]) -> bool {
+            let sa: FxHashSet<DeclId> = a.iter().copied().collect();
+            let sb: FxHashSet<DeclId> = b.iter().copied().collect();
+            sa == sb
+        }
+        same_slice(&self.namespaces, &other.namespaces)
+            && same_slice(&self.classes, &other.classes)
+            && same_slice(&self.enums, &other.enums)
+    }
 }
 
-/// Why [`associated_set`] failed closed with [`AssocSetResult::Unknown`].
+/// Why an associated set is [`AssocSetResult::Unknown`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AssocUnknown {
     /// An operand type, base class, or template argument is dependent,
@@ -127,6 +140,15 @@ pub enum AssocUnknown {
     MissingNamespace,
     /// Type, namespace, or base-hierarchy recursion limit exceeded.
     DepthLimit,
+    /// Kiln's KM1 operator ADL row and Slip's associated-set walk disagreed
+    /// (release fail-closed cross-check, WP-191 item 3; e.g. Kiln WP-3730).
+    KilnWalkDisagreement,
+    /// Non-member operator lookup ran argument-dependent lookup
+    /// (`[over.match.oper]/3.2`), but Kiln's operator row carries no
+    /// associated set (a member operator row, a `co_await` with no entry or
+    /// a `SPEC_BUILTIN` row with none, Kiln `spec/ast.md` §18.13.6–§18.13.7),
+    /// so the set would rest on Slip's walk alone (WP-191 fix round 2 MF-A).
+    NoKilnSet,
 }
 
 impl AssocUnknown {
@@ -140,6 +162,8 @@ impl AssocUnknown {
             Self::UnresolvedOverloadSet => "assoc/unresolved-overload-set",
             Self::MissingNamespace => "assoc/missing-namespace",
             Self::DepthLimit => "assoc/depth-limit",
+            Self::KilnWalkDisagreement => "assoc/kiln-walk-disagreement",
+            Self::NoKilnSet => "assoc/no-kiln-set",
         }
     }
 }
@@ -194,6 +218,7 @@ impl AssocSetResult {
 #[derive(Default)]
 pub(crate) struct AssocCache {
     types: FxHashMap<TypeId, Result<Rc<CachedAssoc>, AssocUnknown>>,
+    pub(crate) work_steps: u64,
 }
 
 struct CachedAssoc {
@@ -207,11 +232,28 @@ struct CachedAssoc {
 ///
 /// Fails closed with [`AssocSetResult::Unknown`] if any type cannot be
 /// expanded.
+///
+/// Test and diagnostic use only (WP-191 fix round 3 N-a): this is the
+/// walk's set alone, never cross-checked against Kiln's. Production code
+/// uses [`OperatorExpr::assoc`](crate::written::OperatorExpr::assoc), which
+/// goes through `cross_check_assoc`.
+#[doc(hidden)]
 pub fn associated_set(unit: &Unit<'_>, types: &[QualType]) -> AssocSetResult {
     associated_set_of_types(unit.ast(), types)
 }
 
-/// [`associated_set`] directly over an [`Ast`].
+/// [`associated_set`] together with the exact count of `expand_type_cached`
+/// visits (`work_steps`). Test and diagnostic use only (WP-235).
+#[doc(hidden)]
+pub fn associated_set_counted(unit: &Unit<'_>, types: &[QualType]) -> (AssocSetResult, u64) {
+    let mut cache = AssocCache::default();
+    let res = associated_set_of_types_cached(unit.ast(), types, &mut cache);
+    (res, cache.work_steps)
+}
+
+/// [`associated_set`] directly over an [`Ast`]. Test and diagnostic use
+/// only, as [`associated_set`].
+#[doc(hidden)]
 pub fn associated_set_of_types(ast: &Ast, types: &[QualType]) -> AssocSetResult {
     let mut cache = AssocCache::default();
     associated_set_of_types_cached(ast, types, &mut cache)
@@ -257,6 +299,17 @@ pub(crate) fn associated_set_of_types_cached(
         AssocSet::default()
     };
     AssocSetResult::Known(out)
+}
+
+/// Collects the operand types of `exprs` for ADL associated-set computation,
+/// handling overload-set arguments (`f`, `&f`) as `[basic.lookup.argdep]/3`
+/// and [`operator_exprs`](crate::written::operator_exprs) do.
+pub fn collect_operand_types(ast: &Ast, exprs: &[ExprId]) -> Result<Vec<QualType>, AssocUnknown> {
+    let mut types = Vec::with_capacity(exprs.len());
+    for &e in exprs {
+        collect_expr_types(ast, e, &mut types)?;
+    }
+    Ok(types)
 }
 
 /// Computes the associated set of operand expressions `exprs`, handling
@@ -466,6 +519,7 @@ fn expand_type_cached(
     cache: &mut AssocCache,
     in_progress: &mut FxHashSet<TypeId>,
 ) -> Result<Rc<CachedAssoc>, AssocUnknown> {
+    cache.work_steps += 1;
     if depth > MAX_DEPTH {
         return Err(AssocUnknown::DepthLimit);
     }

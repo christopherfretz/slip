@@ -7,12 +7,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::edits::{
-    Failure, FailureKind, GroupMember, HostRefusal, InsertStance, MacroSite, Piece, Place, Reason,
-    Report, Severity, Side, SourcePlace, Stance, TokenRange,
+    Failure, FailureKind, GroupMember, HostRefusal, InsertStance, MacroSite, Piece, PinEntry,
+    PinSite, Place, Reason, Report, Severity, Side, SourcePlace, Stance, TokenRange,
 };
 use slip_model::editset::{
-    Cause, Edit, EditSet, Exempt, Failed, InsertEdit, InsertRefusal, InsertSite, Refusal, Reported,
-    SCHEME, Seen, SetInsertions, SetState,
+    Cause, Edit, EditSet, Exempt, FIRST_MAX, Failed, InsertEdit, InsertRefusal, InsertSite,
+    Refusal, Reported, SCHEME, Seen, SetInsertions, SetState,
 };
 use slip_model::{Counter, Digest, FileRef};
 
@@ -23,7 +23,7 @@ use crate::geometry::{
 use crate::groups::Ties;
 use crate::outcome::{InsertOutcome, Outcome, insert_site, site};
 use crate::records::{
-    ClaimVal, Entry, FailVal, IEntry, ISite, KPiece, Key, Sample, Site, Val, identity,
+    ClaimVal, Entry, FailVal, IEntry, ISite, KPiece, Key, PinVal, Sample, Site, Val, identity,
     insert_identity,
 };
 
@@ -168,6 +168,7 @@ struct InsertSiteRefusal {
     sample: Sample,
     other: Option<Span>,
     other_insert: Option<PSite>,
+    pins: Option<PinVal>,
 }
 
 /// A refusal of a site made by the table.
@@ -182,6 +183,7 @@ struct SiteRefusal {
     subject: Option<Digest>,
     sample: Sample,
     other: Option<Span>,
+    pins: Option<PinVal>,
 }
 
 type PPlace = (u32, u64, u64);
@@ -430,7 +432,7 @@ impl Builder {
                 self.sites_unresolved += 1;
                 self.unresolved.push((pid, s.lo, s.hi));
             }
-            Outcome::Rejected { cause, reason, macro_site, sample } => {
+            Outcome::Rejected { cause, reason, macro_site, sample, pins } => {
                 self.refusals.push(SiteRefusal {
                     pid,
                     lo: s.lo,
@@ -441,6 +443,7 @@ impl Builder {
                     subject: out.least_subject,
                     sample,
                     other: None,
+                    pins,
                 });
             }
             Outcome::Nothing => {}
@@ -524,7 +527,7 @@ impl Builder {
                 self.sites_unresolved += 1;
                 self.insert_unresolved.push(psite);
             }
-            InsertOutcome::Rejected { cause, reason, macro_site, sample } => {
+            InsertOutcome::Rejected { cause, reason, macro_site, sample, pins } => {
                 self.insert_refusals.push(InsertSiteRefusal {
                     site: psite,
                     cause,
@@ -534,6 +537,7 @@ impl Builder {
                     sample,
                     other: None,
                     other_insert: None,
+                    pins,
                 });
             }
             InsertOutcome::Nothing => {}
@@ -949,6 +953,9 @@ pub(crate) struct Parts<'a> {
     pub subject_refusals: Vec<crate::subjects::SubjectRefusal>,
     pub no_observer: bool,
     pub rule_conflict: bool,
+    /// Guard G1 (§4.2; WP-174 I0): refuses a set that would be accepted
+    /// with an insertion edit.
+    pub header_units: Option<&'a crate::HeaderUnits>,
     pub unparsed: Vec<Digest>,
     pub counters: BTreeMap<String, u64>,
     pub observer: &'a dyn Fn(u64) -> Digest,
@@ -964,11 +971,15 @@ impl Builder {
     #[allow(clippy::too_many_lines)]
     pub fn assemble(self, mut parts: Parts<'_>) -> EditSet {
         let first = |s: &Sample| s.first.iter().map(|&i| (parts.observer)(i)).collect::<Vec<_>>();
-        let set_refused =
+        let refused_otherwise =
             !parts.subject_refusals.is_empty() || parts.no_observer || parts.rule_conflict;
         let finals: Vec<&Live> = self.live.iter().filter(|l| l.alive()).collect();
         let final_inserts: Vec<&LiveInsert> =
             self.live_inserts.iter().filter(|l| l.alive()).collect();
+        // G1: the set would be accepted with an insertion edit.
+        let header_units =
+            parts.header_units.filter(|_| !refused_otherwise && !final_inserts.is_empty());
+        let set_refused = refused_otherwise || header_units.is_some();
         let accepted = !set_refused && (!finals.is_empty() || !final_inserts.is_empty());
         let finals: Vec<&Live> = if accepted { finals } else { Vec::new() };
         let final_inserts: Vec<&LiveInsert> = if accepted { final_inserts } else { Vec::new() };
@@ -987,6 +998,7 @@ impl Builder {
                     subject: l.least_subject,
                     sample: r.sample.clone().unwrap_or_else(|| l.val.sample.clone()),
                     other: r.other,
+                    pins: None,
                 });
             } else if l.gone && !parts.indivisible {
                 // Taken down with its group (§5.5): named by a refusal of
@@ -1012,6 +1024,7 @@ impl Builder {
                     subject: l.least_subject,
                     sample: l.val.sample.clone(),
                     other,
+                    pins: None,
                 });
             }
         }
@@ -1027,6 +1040,7 @@ impl Builder {
                     sample: r.sample.clone().unwrap_or_else(|| l.val.sample.clone()),
                     other: r.other,
                     other_insert: None,
+                    pins: None,
                 });
             } else if l.gone && !parts.indivisible {
                 let (other, other_insert) =
@@ -1044,6 +1058,7 @@ impl Builder {
                     sample: l.val.sample.clone(),
                     other,
                     other_insert,
+                    pins: None,
                 });
             }
         }
@@ -1248,6 +1263,13 @@ impl Builder {
         if parts.rule_conflict {
             refusals.push(alone(Cause::RuleConflict));
         }
+        if let Some(g) = header_units {
+            refusals.push(Refusal {
+                observers: g.observers,
+                first: g.first.iter().copied().take(FIRST_MAX).collect(),
+                ..alone(Cause::HeaderUnits)
+            });
+        }
         if self.replaces == 0 && self.insert_claims == 0 {
             refusals.push(alone(Cause::NoEdit));
         }
@@ -1438,6 +1460,31 @@ impl Builder {
         let counters: Vec<Counter> =
             parts.counters.into_iter().map(|(name, value)| Counter { name, value }).collect();
 
+        // Pin sets (EDTS section 3, WP-193): per-site join over refusing
+        // observers, with empty (`pin none`, incurable) absorbing (`spec/migrate.md` §8.3).
+        let mut pin_map: BTreeMap<PinSite, (BTreeSet<Digest>, BTreeSet<Reason>)> = BTreeMap::new();
+        for r in &site_refusals {
+            if let Some(ps) = &r.pins {
+                let site =
+                    PinSite::Range(Place { file: index[r.pid as usize], lo: r.lo, hi: r.hi });
+                merge_pins(&mut pin_map, site, ps);
+            }
+        }
+        for r in &insert_site_refusals {
+            if let Some(ps) = &r.pins {
+                let site = PinSite::Insert(isite(r.site));
+                merge_pins(&mut pin_map, site, ps);
+            }
+        }
+        let pins: Vec<PinEntry> = pin_map
+            .into_iter()
+            .map(|(site, (ks, rs))| PinEntry {
+                site,
+                pins: ks.into_iter().collect(),
+                reasons: rs.into_iter().collect(),
+            })
+            .collect();
+
         EditSet {
             scheme: SCHEME,
             plan: parts.plan,
@@ -1467,6 +1514,28 @@ impl Builder {
                 unresolved: self.insert_unresolved.iter().map(|&s| isite(s)).collect(),
                 refusals: insert_refusals,
             },
+            pins,
+        }
+    }
+}
+
+fn merge_pins(
+    map: &mut BTreeMap<PinSite, (BTreeSet<Digest>, BTreeSet<Reason>)>,
+    site: PinSite,
+    (ps, rs): &PinVal,
+) {
+    match map.entry(site) {
+        std::collections::btree_map::Entry::Vacant(e) => {
+            e.insert((ps.iter().copied().collect(), rs.iter().copied().collect()));
+        }
+        std::collections::btree_map::Entry::Occupied(mut e) => {
+            let (keys, reasons) = e.get_mut();
+            if ps.is_empty() || keys.is_empty() {
+                keys.clear();
+            } else {
+                keys.extend(ps.iter().copied());
+            }
+            reasons.extend(rs.iter().copied());
         }
     }
 }

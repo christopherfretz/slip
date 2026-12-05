@@ -32,6 +32,7 @@ the **verify** phase with the commands `verify`, `declare` and `units`
   VERSION                                   the text "2\n"
   plans/<plan id>.plan                      PLAN containers, named by content id
   declared/<declared id>.decl               DECL containers (spec/verify.md §2), named by content id
+  existing/<declared id>                    ExistingRecord staleness metadata (WP-172 Stage 2)
   shards/<plan id>/<phase>.<round>/<observer id>.shard
   runs/<plan id>/<phase>.<round>.<started_unix_ns>.run
   logs/<plan id>/<phase>.<round>/<observer id>.<attempt>.log     worker stderr, kept only for failed attempts
@@ -1170,7 +1171,7 @@ slip verify --plan <id or file> [--round <n>] [--declared <file>]
 slip declare --plan <id or file> --from <file> --out <file>
            [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
            [--root <dir>]… [--post <dir>]… [--store <dir>] [--only <substring>]… [--limit <n>]
-slip units --plan <id or file> [--post-image] [--root <dir>]… [--post <dir>]…
+slip units --plan <id or file> [--post-image] [--key-fields] [--root <dir>]… [--post <dir>]…
            [--store <dir>] [--only <substring>]… [--limit <n>] [--match <substring>]…
 slip map   (--plan <id or file> | --db [<name>=]<compile_commands.json>…)
            (--from <qualified name> --to <identifier> [--kind function|variable]
@@ -1195,6 +1196,7 @@ slip apply --result <id> (--write | --patch <file>) [--relative-to <dir>]
 slip apply --recover [--store <dir>]
 slip dump  <file>
 slip resource --write <dir>
+slip toolchain [--json]
 slip --version
 slip --help
 ```
@@ -1407,9 +1409,13 @@ output.
   failure is `Err` (`Failed`) before parsing. On an `ok` unit it publishes
   each per-file `OwnedList` blob (skipping ids already published by this
   worker to the open store, clearing that cache on store switch), writes
-  section 43 (`spec/model.md` §8.10) and emits the six `map.owned.*`
-  counters. A map job with a `script` transform forms section 43 under the
-  request's ownership the same way; a native `rename` transform does not.
+  section 43 (`spec/model.md` §8.12) and emits the six `map.owned.*`
+  counters; if owned-list formation is incomplete (`owned_unkeyed > 0` or
+  any post-`Output` `owned_causes`), it publishes no partial blob (`lists`
+  is empty) and emits `map.owned.incomplete = 1` plus `map.owned.cause.*`
+  counters so Stage 2 enumeration fails closed. A map job with a `script`
+  transform forms section 43 under the request's ownership the same way; a
+  native `rename` transform does not.
 - **A job that does not fit its phase** (a map job with a `post`, a map
   job with both `files` and a `transform`, a verify job with a
   `transform`, a verify job with `files`) is `Err`, naming the field.
@@ -1638,6 +1644,10 @@ observers of a plan, and prints the run's report (`spec/verify.md` §7).
 - `--findings`, `--locate`: `limit` and `locate` of `spec/verify.md` §5.
 - `--report <file>`: the JSON report is written there (to a file beside
   it, then renamed).
+- `--strict-names`: name-derived string notes (`names_changed`) become findings
+  (`spec/verify.md` §7.1).
+- `--strict-strings`: stringised macro-argument notes (`strings_changed`)
+  become findings (`spec/verify.md` §7.1, WP-188).
 - The other options are those of `parse`, with the same meaning.
 
 In this order: the store is opened exclusively and the signal handling
@@ -1658,6 +1668,7 @@ Input errors (status 3), each `slip: verify: <message>` unless a form of
 | the image is refused | `image: <ImageError>` |
 | the store has no run record of phase `map` for the plan | `plan <id> has no map run in the store <root>; run slip parse first` |
 | the plan or its latest map run record was made with another Kiln identity (`tool_kiln`) | names both the recorded `tool_kiln` and the running binary's `tool_kiln` (`plan <id> was made with kiln <recorded>, but this slip links kiln <current>; ...` or `plan <id>'s latest map run was made with kiln <recorded>, but this slip links kiln <current>; ...`) |
+| `<store>/existing/<declared id>` exists and names another map run than the plan's latest map run (WP-172) | `the existing entries of <file> were enumerated from map run <a>; the plan's latest map run is <b>; run slip declare again` (status 3 before any job starts; a corrupt record also fails closed with status 3; a `DECL` with no record runs as it is) |
 | the store has a transform run record of the plan and this round | `round <n> of plan <id> is the round of a transform's run; slip verify does not replace its shards` |
 
 The worker command is that of `parse` followed by `--findings <n>` and
@@ -1710,16 +1721,61 @@ as a `DECL` container to `--out`.
   Without a `relocate` line the options may be left out; given, they are
   checked and not written. The container's `files` are these lists when
   it has a rule, and none otherwise (`spec/verify.md` §2, rule 6).
-- The store is opened shared; no shard is read or written.
+- The store is opened shared; no shard is written, and none is read
+  without an `enumerate` line (WP-172).
+- With an `enumerate` line (`spec/verify.md` §2.3, WP-172 Stage 2):
+  - `--existing-list <file>` writes a human-reviewable listing beside
+    `<file>` and renames it into place (first line `source <map run>
+    files <files id> observers <n> lists <n>`, then one line per entry
+    sorted by `(name, key)`: `whole`, `entity`, `local`, `given`,
+    `unlisted`, `members`, `opening`, where `given` names an `existing`
+    entry the enumeration did not list itself, `members <key, 16 hex>
+    <name> <entries>` reports each space in a produced space's scope
+    overridden by an explicit `members` line, printing `0` entries when
+    the space is not moved, is `unlisted`, or is a moved overridden space
+    whose members are all produced or `unlisted` (or has no direct
+    members), and `opening <key, 16 hex> <name> @ <file>` reports each
+    empty pre-existing owned namespace opening recorded in
+    `Declared.existing_openings` (WP-223)). `--existing-list`
+    without `enumerate` is a usage error.
+  - `--members-only` disables whole-namespace entries (W6: every target
+    space is enumerated by its members). `--members-only` without
+    `enumerate` is a usage error.
+  - `-j <n>` / `--jobs <n>` caps CPU tokens acquired without waiting
+    (as `slip plan` does, §8.1) for reading round-0 map shards and the
+    two enumeration passes over distinct `OwnedList` blobs.
+  - The command reads the round-0 map shard of **every observer of the
+    plan** (not only `--only`/`--limit`). An observer with no shard or a
+    non-`ok` shard contributes nothing and is counted in `skipped`. Any
+    missing map run, corrupt/mismatched shard, `ok` shard without
+    section 43 (`the map shard of <main file> has no owned lists; run
+    slip parse with --owned`), section 43 with mismatched `files` id
+    (naming both ids), `ok` shard with incomplete owned lists
+    (`map.owned.incomplete > 0`, `map.owned.unkeyed > 0`, or any
+    `map.owned.cause.* > 0`), or missing/corrupt/hash-mismatched/wrong-
+    scheme `OwnedList` blob (naming the list id and the first observer
+    in plan order that names it) is an input error (status 3) and
+    **nothing is written** (`--out`, `--existing-list`, and
+    `<store>/existing/` are untouched).
+  - Enumeration runs before resolving `created`/`placed` lines in
+    post-images. On success, `<store>/existing/<declared id>` is
+    published with the latest map run id, `files` id, and counts.
 - For each selected observer, in plan order: the pre-image is parsed and
   its unit records taken (`slip_digest::records`), with no rules; if the
   text has a `relocate` with a parent, the post-image is parsed with no
   rules (a `created` line is resolved only in the records under the
-  rules, `spec/verify.md` §2.3); if it has a `created` or `kept` line, the
-  post-image is parsed again with the rules (and any `existing` lists) the
-  file gave and
+  rules, `spec/verify.md` §2.3); if it has a `created` or `placed` line,
+  the post-image is parsed again with the rules (and any `existing`
+  lists) the file gave and
   the run's files, each buffer decided by the subject path of its real
-  path as the verify job decides it (`spec/verify.md` §2.1). Every
+  path as the verify job decides it (`spec/verify.md` §2.1). A `kept`
+  line is resolved in the pre-images' records with no rules (WP-220 fix
+  round 2, `spec/verify.md` §2.3: a stayer the edit moved binds there and
+  is stale in verify, not refused here), and so is a `stayer` line (WP-220
+  fix round 4, its cover written into `kept`); only when a `kept` line names no unit of
+  them, and no post-image parse with no rules was made, are the
+  post-images parsed with no rules, for the message's `placed` hint.
+  Every
   post-image parse of `declare` and `units --post-image` with an image
   other than the identity is checked by the guards of the verify job
   that need only that parse, in its order: G1, L1, G4, G5 and G6
@@ -1760,6 +1816,26 @@ as a `DECL` container to `--out`.
   `spec/verify.md` §2.3. Records of one `KeyId` from several observers
   are one record (except that local units retain the files their
   declarations lie in, merged across all matching records of that key).
+- An `@<hex>` entity (design 224r §2) is a prefix of a **unit id**
+  (`spec/model.md` §3.1), resolved by `slip_model::unit_ref::resolve`
+  over the unit ids of the line's set of records (`Record::unit_id`, from
+  `slip_digest::query::unit_id_of`, the function the fold's unit keys
+  take theirs from): a TU-local record's (`Record::tu_local`: internal
+  linkage or in an unnamed namespace, a using-declaration in an unnamed
+  namespace included) is `local_unit_key(KeyId, f)`, `f` the file of its
+  first declaration in its translation unit, so a `static` declared in a
+  header and defined in two files is one id, the header's; any other
+  record's is its `KeyId` (a using-declaration or a namespace alias
+  outside unnamed namespaces, local in the sense of WP-144 but not
+  TU-local, included). A TU-local unit id hashes an absolute path: it is
+  per checkout, and a declared file or policy that carries one is not
+  portable (in another tree it is `NoUnit`, with the hint below). One id: the records it is the id of. Two or
+  more: `Ambiguous`, ``<n> unit ids of the <set> start with `@<hex>`:
+  @<id>, …``, each id in full (64 digits), ascending. None: `NoUnit`,
+  ``no unit of the <set> has a unit id `@<hex>…` ``; when the digits start the
+  raw `KeyId` of TU-local records, it adds `; it starts the KeyId of
+  TU-local units, which a unit id names: @<id> (<file>), …`. A raw
+  `KeyId` of a TU-local unit never binds.
 
 Standard output:
 
@@ -1772,7 +1848,15 @@ removed <n>
 kept <n>
 existing <n>           when either `existing` list is not empty (WP-144)
 existing_local <n>     when either `existing` list is not empty (WP-144)
+existing_openings <n>  when `existing_openings` is not empty (WP-223; written by `slip declare` only from `enumerate`)
+enumerated <whole> <keys> <local> from <lists> lists of <observers> observers, <skipped> without an ok map shard   with `enumerate` (WP-172)
+members <key, 16 hex> <name> <entries>   one per space in a produced space's scope overridden by an explicit `members` line (0 entries when not moved, `unlisted`, or a moved overridden space whose members are all produced or `unlisted`, or empty), sorted by `(name, key)` (WP-172)
+<word> <key, 16 hex> [<kind>] <name> pre|post   one per `changed`, `removed`, `kept`, `created` and `placed` line, in file order: the unit it bound and the images it was bound in (WP-220 fix round 2)
+stayer <key, 16 hex> [<kind>] <name> pre => <cover, 16 hex> own|owner|unfit   one per `stayer` line, in file order with the lines above: the unit it bound and its cover (`spec/verify.md` §2.3; WP-220 fix round 4)
 ```
+
+`kept <n>` counts `Declared.kept`, the `placed` keys included, and
+`created <n>` counts `Declared.created`, the `placed` keys included.
 
 A `relocate` line that writes no rule (`spec/verify.md` §2.3: an entity
 with C language linkage moved without a new name) is said on standard
@@ -1783,7 +1867,13 @@ no key, and the line writes no rule`. It adds nothing to the count
 `rules`.
 
 An error of §2.3 is `slip: <text file>:<line>: <error>: <detail>` on
-standard error, status 1, and nothing is written. An unreadable text
+standard error, status 1, and nothing is written. Before the container is
+written, every `stayer` line's cover must be in its `kept` list
+(`spec/verify.md` §2.3, WP-220 fix round 4): a stayer whose cover is not
+is `slip: declare: stayer <key, 16 hex> is covered by no kept key` on
+standard error, one line per such stayer, status 2, and nothing is
+written. It is a check of the command against itself (a cover dropped
+between resolution and the container), not of the text. An unreadable text
 file, a text that is not UTF-8 and an unwritable `--out` are input
 errors.
 
@@ -1796,19 +1886,76 @@ declared file or reading a report.
   with the same bound on the selection and the same in-process parses.
 - Without `--post-image` the pre-image's records are printed; with it,
   the post-image's (no rules).
+- `--name <target>` (repeats; design 224r §5) keeps the records the
+  fold's name step binds `stay <target>` to (`spec/migrate.md` §7 step
+  4): the target is trimmed of blanks and loses one leading `::`, and a
+  record is kept when its designator (`slip_model::designator`, from
+  `Keys::designator`, the fold's own) has a rendering byte-equal to it,
+  through the fold's `designator::Index`. A record with no designator
+  (a class member, a shadow, a using-declaration at class or block scope,
+  a part unit, a derived unit: an implicit instantiation, an implicit
+  special member, a builtin) is never kept, and
+  no label, wildcard or `@` form is read: what the fold would bind by its
+  label step is not listed. Repeated, the union. It answers "what will
+  `stay <target>` bind"; a policy writer and the verify harness read the
+  pre-image's (`spec/verify.md` §2.3).
 - `--match` keeps the records whose name contains the substring (any of
-  them, if repeated).
+  them, if repeated), after `--name`.
 
-One line per record, sorted by `(name, key)`, records of one `KeyId` from
-several observers once:
+One line per **unit id** (`spec/model.md` §3.1, `Record::unit_id`, the
+fold's), sorted by `(name, unit id)`, records of one unit id from several
+observers once: a TU-local record (§8.8) has the unit id of the file of
+its first declaration in its translation unit (a `static` declared in a
+header and defined in two files is one line, the header's id; one
+declared first in each `.cpp` is a line per file), and a TU-local record
+of no file is one line whose id is `-`; any other record is one line, its
+id its `KeyId`:
 
 ```
-<key, 16 hexadecimal digits> <kind> <declared|derived|tu> <flags> <name>
+<unit id, 16 hexadecimal digits> <kind> <declared|derived|tu> <flags> <name>
 ```
 
-`<flags>` is `-`, or `i` for an indeterminate unit and `f` for a fallback
-key (both: `if`). Status 0; an observer that does not parse is the
-warning of §8.8.
+The unit id is printed by its first 16 digits; when two ids of the
+listing share them, each such id is printed in full (64 digits,
+`unit_ref::short_labels`). `<flags>` is `-`, or `i` for an indeterminate
+unit and `f` for a fallback key (both: `if`). `<name>` and the fields
+below are written as `spec/verify.md` §7.1 writes a path (a byte below
+0x20, 0x7f, a backslash, a C1 control or a byte that is not UTF-8 is
+`\xNN`). Status 0; an observer that does not parse is the warning of
+§8.8.
+
+With `--fields` (design 224r §2), each line is tab-separated, for a
+program to read:
+
+```
+<unit id, 64 hex> \t <KeyId, 64 hex> \t <kind> \t <declared|derived|tu> \t <flags> \t <designator> \t <file> \t <name>
+```
+
+- `<designator>`: the designator's full rendering (every inline segment
+  written, an unnamed one as `(anonymous namespace)`), or `-` for none.
+- `<file>`: for a TU-local unit, the file its unit id is of (its first
+  declaration's in its translation unit); `-` otherwise.
+- `--fields` and `--key-fields` together are a usage error.
+
+With `--key-fields` (WP-220 fix round 3), each line also gives two fields
+of the unit's `Key` (`spec/digest.md` §3), before the name:
+
+```
+<key, 16 hexadecimal digits> <kind> <declared|derived|tu> <flags> <parent> <simple name> <name>
+```
+
+- `<parent>`: `root`, `c_linkage`, `builtin`, or the first 16
+  hexadecimal digits of the parent unit's `KeyId`.
+- `<simple name>`: the `Key`'s name. An identifier is its spelling,
+  written as `<name>` is; any other form is `#<form>:<the name's
+  encoding, lower-case hexadecimal>` (`<form>` as `digest-kinds.md` §3.2
+  names it), so two fields are equal exactly when the names are.
+- Both are `-` for a fallback key (no `Key`).
+
+They are the records the walk keys the unit by, not a reading of
+`<name>`: they tell which units share a parent and a name. (The verify
+harness of WP-220 used them to bind a `stay` target until design 224r
+§5, which binds by `--name`.)
 
 ### 8.10 `resource`
 
@@ -1868,6 +2015,44 @@ there; any ownership conflict or unkeyable entry makes the run
 Writes the post-image of a published result to the working tree, or as a
 patch; `--recover` finishes an interrupted write (`spec/edits.md` §7.2,
 §7.3, §10.2).
+
+### 8.15 `toolchain`
+
+`slip toolchain [--json]` queries Kiln's own host toolchain selection
+(`kiln_driver::toolchain::Toolchain` for the host target in the process's
+environment: `PATH`, `KILN_LLVM_DIR`, `KILN_RESOURCE_DIR`) and prints it
+to standard output, exiting with status 0.
+
+- With `--json`, standard output is one JSON object with keys: `target`
+  (string), `kiln_pin` (9-hex-digit string compiled into `slip`),
+  `clang_compat` (integer: Kiln's default `-fclang-compat` major),
+  `llvm_dir` (string or null), `llvm_major` (integer or null), `clangxx`
+  (string or null: `clang++` of Kiln's selected LLVM installation),
+  `libcxx_include_base` (string or null; `<base>/c++/v1` from Kiln
+  WP-4157's `Toolchain::libcxx_include_base()` accessor, canonicalized
+  when present on disk — not derived from `system_include_specs`),
+  `libcxx_include_dirs` (ordered array of canonicalized existing libc++
+  include directories from Kiln WP-4157's `Toolchain::cxx_stdlib_dirs`,
+  including any per-target directory), `gcc` (null or object with
+  `path`, `triple`, `version`), `libstdcxx_include_dirs` (ordered array
+  of canonicalized existing libstdc++ include directories from
+  `Toolchain::cxx_stdlib_dirs`), `resource_dir` (string), and `search`
+  (ordered array of four objects
+  `{"flags":[...],"quote":[...],"angled":[...]}` for the probe flag sets
+  `[]`, `["-nobuiltininc"]`, `["-stdlib=libc++"]`, and
+  `["-stdlib=libc++","-nobuiltininc"]`, taken verbatim from Kiln's
+  lookup log for an empty C++ file parsed through the transform's parse
+  entry).
+- Without `--json`, standard output is one `<key> <value>` line per
+  field (`target`, `kiln_pin`, `clang_compat`, `llvm_dir`, `llvm_major`,
+  `clangxx`, `libcxx_include_base`, `gcc`, `resource_dir`), using
+  `missing` when absent.
+- Any unknown option, repeated `--json`, or positional argument is a
+  usage error (status 2).
+- If Kiln's toolchain query or lookup-log search probe fails (for example,
+  an invalid `KILN_LLVM_DIR`, missing `KILN_RESOURCE_DIR` predefines, or
+  an unusable probe scratch directory), `slip toolchain` reports the
+  error on standard error and exits with status 3.
 
 ## Tests
 

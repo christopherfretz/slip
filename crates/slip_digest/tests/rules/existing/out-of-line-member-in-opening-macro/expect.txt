@@ -1,0 +1,2 @@
+# WP-209: out-of-line member definition reached through a macro inside a namespace opening.
+use 1 via 1 direct 0

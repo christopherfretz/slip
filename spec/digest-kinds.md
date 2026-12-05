@@ -7,8 +7,10 @@ payload, side record and cold map it says whether the fact enters the
 digest and how. `digest.md` defines everything the tables plug into (units,
 keys, streams, references); section numbers written "digest §N" are
 sections of that file. The Kiln revision described is the one the `kiln`
-submodule pins (`040bc36bf`, Kiln's `main`, since WP-173,
-`spec/landed/digest-kinds/WP-173.md`; before it `60fb5ab9d`, WP-163; `4a83f6e3c`, WP-066; first written against `4bfd999da`); the facts were first collected in
+submodule pins (`49015a109`, Kiln `release/1.4` RC#3, since WP-218 merge
+round 2, and `76435783a`, the Kiln 1.4.0 release candidate, since
+WP-218, `docs/wp/WP-218.md`; before it `fba458ceb`, PR #61; `fd3b10ed0`,
+WP-191, `spec/landed/digest-kinds/WP-191.md`; `040bc36bf`, WP-173; `60fb5ab9d`, WP-163; `4a83f6e3c`, WP-066; first written against `4bfd999da`); the facts were first collected in
 `research/kiln-ast-inventory.md` of the context repository and then checked
 against the Kiln source, which wins where the two differ (§13).
 
@@ -317,6 +319,10 @@ which is keyed in its namespace (§2.4): `tag 1538`, then
      are at file scope; `enclosing/implicit-align-val-t-beside-written`),
      and one would make the unit indeterminate, never a wrong equal.
 
+An opening's `visibility` and `type_visibility` are written by this
+row, in the unit of each declaration they apply to, and by no
+namespace's unit (§10.1, "A namespace"; WP-261).
+
 A namespace's unit has no such row: a namespace has no symbol, its own
 linkage is read by reflection alone (`has_internal_linkage(^^n)`), whose
 result is a value of the unit that asks, and its unit is one for every
@@ -512,7 +518,7 @@ parent key and nothing else.
 | `deduction_guide` | the `Ref` of the template deduced, then as `function` |
 | `function` | parameter types in order (`type*`), variadic, cv- and ref-qualifiers, explicit-object flag, trailing requires-clause (`profile?`); then, only for a friend whose parent is the class that befriends it (a member-like friend, or a friend every declaration of which is in a templated class), `uv` 1, so that it never has the key of a member of that class with the same name and signature; absent for a function with C language linkage |
 | `field` | for a name-independent member (P2169: Kiln's `DeclMisc` `name_independent`, a member named `_` in C++26), `uv` its ordinal: the number of members before it, in member order (`Ast::members`), that have its `DeclKind`, its name and the name-independent bit. The members are those of the definition of the record it is a member of (for a member of a class template that is the pattern, for an instantiation's member the instantiation's own members), else, when it is not among them, those of the definition of that record's entity. An `IndirectField` counts only among `IndirectField`s and a `Field` only among `Field`s. If it is in neither list (no case is known; it would be an AST whose member is not in its parent's members) the ordinal is `uv` 2^64−1 and the unit is indeterminate, cause `Unaccounted("key/name-independent")`. Absent for any other member |
-| `function_template` | the template head (§9, `TemplateParamList`), then the function's discriminator, then its return type |
+| `function_template` | the template head (§9, `TemplateParamList`), then, for a deduction guide template, the `Ref` of the template deduced, then the function's discriminator, then its return type |
 | `class_template`, `variable_template`, `alias_template`, `concept` | the template head |
 | `specialisation` | the canonical template arguments (`enum ArgView*`) |
 | `partial_specialisation` | the template head, then the argument pattern (`enum ArgView*`) |
@@ -803,9 +809,10 @@ Derived from a node's operands by Kiln when the node is built.
 | `BitInt` | type | in | tag 1027 |  |
 | `BitInt.signed` | flag | in | bool |  |
 | `BitInt.width` | value | in | uv |  |
+| `BitInt.width_expr` | written | out | - | the width as written (Kiln WP-3784, `kiln_ast/src/types/context.rs:67`): sugar, absent in a canonical node, and `width` is the fact. A canonical walk that meets it is indeterminate (`BitInt/width_expr`); §4.4 *Spellings* rule 7 reads it as a constant array's bound, and the operand scan as a bound beside the folded `width`, which keeps L4's trigger T3 (`operands/slots.rs`; WP-218: not the array bound's named limit) |
 | `DependentBitInt` | type | in | tag 1028 |  |
 | `DependentBitInt.signed` | flag | in | bool |  |
-| `DependentBitInt.width` | value | in | profile |  |
+| `DependentBitInt.width` | value | in | enum ExprOperand | `ExprOperand::Profile` on canonical types; `ExprOperand::Expr` sugar rejected in canonical walk (Kiln WP-3736) |
 | `Pointer` | type | in | tag 1029 |  |
 | `Pointer.0` | type | in | type |  |
 | `LValueRef` | type | in | tag 1030 |  |
@@ -842,6 +849,7 @@ Derived from a node's operands by Kiln when the node is built.
 | `Vector` | type | in | tag 1044 |  |
 | `Vector.elem` | type | in | type |  |
 | `Vector.count` | value | in | uv |  |
+| `Vector.size_expr` | written | out | - | the size or count attribute argument as written (`vector_size`, `ext_vector_type`, NEON, SVE; Kiln WP-3784, `kiln_ast/src/types/context.rs:104`): sugar, absent in a canonical node, and `count` is the fact. A canonical walk that meets it is indeterminate (`Vector/size_expr`); §4.4 *Spellings* rule 7 reads it as a constant array's bound, and the operand scan as a bound beside the folded `count`, which keeps L4's trigger T3 (`operands/slots.rs`; WP-218) |
 | `Vector.kind` | flag | in | enum VectorKind |  |
 | `DependentVector` | type | in | tag 1045 |  |
 | `DependentVector.elem` | type | in | type |  |
@@ -925,8 +933,8 @@ Derived from a node's operands by Kiln when the node is built.
 | `Auto.args` | value | in | enum ArgView*? |  |
 | `Auto.pack` | flag | in | bool |  |
 | `DeducedTemplateSpecialization` | type | in | tag 1067 |  |
-| `DeducedTemplateSpecialization.name` | entity | in | enum TemplateName | canonical only when undeduced |
-| `DeducedTemplateSpecialization.deduced` | written | out | - | sugar only |
+| `DeducedTemplateSpecialization.name` | entity | in | enum TemplateName | canonical when undeduced or deduced as dependent |
+| `DeducedTemplateSpecialization.deduced` | flag | in | bool | true: the placeholder of a templated entity deduced as dependent (`QualType::DEPENDENT`, Kiln WP-3710); any other deduced type is sugar (the canonical type is the deduced type) and is not written |
 | `Attributed` | written | out | - | sugar: canonical is the equivalent type, which holds what the attribute did to the type (calling convention, `noreturn`); nullability, `noderef` and `lifetimebound` change no generated code |
 | `Attributed.kind` | written | out | - | sugar |
 | `Attributed.modified` | written | out | - | sugar |
@@ -1157,8 +1165,8 @@ written like any other builtin.
 |---|---|---|---|---|
 | `Expr` | written | out | - | sugar |
 | `Expr.0` | written | out | - | sugar |
-| `Type` | written | out | - | sugar: `typeof(type)` is canonically the type |
-| `Type.0` | written | out | - | sugar |
+| `Type` | value | in | tag 2 | canonical only for dependent `typeof_unqual(T)` (Kiln WP-3736); plain `typeof(T)` is canonically `T` |
+| `Type.0` | type | in | type | canonical operand type |
 | `Profile` | value | in | tag 3 |  |
 | `Profile.0` | value | in | profile |  |
 
@@ -1218,7 +1226,6 @@ children.
 | `nns?` | `:322` | `opt`, §4.6 qualifier | `DependentScopeDeclRefExpr` |
 | `spelled-nns` | `:190-224` | `count` of levels, then each level outermost first: global `uv 1`; namespace `uv 2`, `decl-name-or-ref` of the namespace; namespace alias `uv 3`, `decl-name-or-ref` of the alias; a type written without `template` whose name is one identifier (a template type parameter, a record, an enum, a typedef or using-declaration, through elaboration without keyword or qualifier; not a specialisation) `uv 4`, `sym`; an identifier `uv 5`, `sym`; any other type, or a splice, `uv 6` and §4.6 qualifier of that level | `spelled-nns`, `spelled-nns-namespace` |
 | `decl-name-or-ref` | `:190-224` | a declaration named by an identifier: `uv 0`, `sym`; otherwise `uv 1`, `ref` | `spelled-nns-namespace` |
-| `ctad` | `:303-312` | `opt`: present when the type is a deduced class template specialisation not yet deduced (or deduced as dependent), then §4.6 template name | `ctad` |
 
 #### Kinds
 
@@ -1283,7 +1290,7 @@ reflection facts (`:792-837`).
 | `CXXReinterpretCastExpr` | `:624-636` | as `CStyleCastExpr` | `CXXReinterpretCastExpr` |
 | `CXXDynamicCastExpr` | `:624-636` | as `CStyleCastExpr` | `CXXDynamicCastExpr` |
 | `BuiltinBitCastExpr` | `:624-636` | as `CStyleCastExpr` | `BuiltinBitCastExpr` |
-| `CXXUnresolvedConstructExpr` | `:637-641` | `tag K`, `bool` list-initialisation (`aux` bit 0), `type` written, `ctad`, `list` of `a` | `CXXUnresolvedConstructExpr`, `ctad` |
+| `CXXUnresolvedConstructExpr` | `:622-626` | `tag K`, `bool` list-initialisation (`aux` bit 0), `type` written, `list` of `a` | `CXXUnresolvedConstructExpr`, `ctad` |
 | `CXXParenListInitExpr` | `:642-646` | `tag K`, `type`, `list` of `a` | `CXXParenListInitExpr` |
 | `CXXConstructExpr` | `:647-651` | `tag K`, `type`, `decl` of the constructor, `list` of `b` | `CXXConstructExpr` |
 | `CXXTemporaryObjectExpr` | `:647-651` | as `CXXConstructExpr` | `CXXTemporaryObjectExpr` |
@@ -1438,15 +1445,19 @@ The rest of profile mode:
      written once, after the unit stream (`UnitState::facts`,
      `units::write`, `Walk::content_hash`): `count`, then per entry
      `uv` kind (`1` `Found`, `2` `Oper`, `3` `Alias`, `4` `Chosen`,
-     `5` `Profile`, `6` `Round`) and its payload: `ref*sorted` (sorted by
+     `5` `Profile`, `6` `Round`, `7` `Redecl`) and its payload: `ref*sorted` (sorted by
      the `Ref`'s bytes, duplicates removed, a using-shadow written as its
      target, as the full walk writes an `UnresolvedLookupExpr`) for `Found`
      and `Oper`, `ref` for `Alias`, `count` and `ref?` each (allocation
-     then deallocation function) for `Chosen`, `bytes` for `Profile`, and
+     then deallocation function) for `Chosen`, `bytes` for `Profile`,
      for `Round` `uv` the reading's ordinal in the unit, `count`, then per
      node `uv` its pre-order ordinal in the reading and `tag` its
-     `FpRound`. The list is written only when an entry is due: a non-empty
-     set, a chosen function, an alias, a profile, a rounding. A unit with no
+     `FpRound`, and for `Redecl` `count` and `bytes` each (the encoded
+     fact list of each distinct non-defining redeclaration of a templated
+     entity whose spellings differ from the defining declaration's, sorted
+     and deduplicated, rule 13). The list is written only when an entry is due: a non-empty
+     set, a chosen function, an alias, a profile, a rounding, a differing
+     redeclaration. A unit with no
      such entry writes nothing more, so its bytes are those it had before
      spellings were written. The trigger is the unit's own spelling, not
      the mark: a unit whose own spelling found declarations where the
@@ -1481,7 +1492,9 @@ The rest of profile mode:
      `operator==` for `!=` and `operator<=>` for `<`, `>`, `<=`, `>=`;
      empty when nothing is found, absent for `.*` and `=`, and recorded
      even when no operand is type-dependent, which can only add
-     differences). In the full
+     differences; from Kiln pin `fba458ceb` absent too when no written
+     operand can overload, and then a fold over `->*` is indeterminate,
+     `kiln/fold-arrow-star-no-oper-set`, `digest.md` §8.1). In the full
      walk `templ::expr_maps` writes that set (`ref*sorted?`), and in
      profile mode `oper_left_out` raises the mark while `own_spelling`
      reads it as a `Fact::Oper` entry, identically to a dependent binary
@@ -1547,11 +1560,50 @@ The rest of profile mode:
      - a destructor named by member access (`q->~X<..>()`): Kiln keeps
        the destructor, not the name as written: `spelling/destructor-name`,
        in the full walk and in rule 1's reading;
-     - a friend whose befriended declaration, or unsugared class or
-       enumeration type, is a class member or a template
-       specialisation, or whose target is a function type (Kiln's form
-       of `friend void h<..>();`): Kiln keeps no qualifier and no
-       arguments: `spelling/friend-name`;
+     - a friend whose written form Kiln does not carry (`Ast::friend_form(fd)`
+       answers `FriendFormAnswer::NotCarried`, from a module image, Kiln
+       `spec/ast.md` §23.5): `spelling/friend-name`. Otherwise
+       `own_spelling::friend_name` (WP-126) reads `Ast::friend_form(fd)`
+       directly: `FriendFormAnswer::None` has no written parts beyond
+       `FriendTarget` (a qualified class or enum friend without an own head
+       keeps its written qualifier as sugar on `FriendTarget::Type`, which
+       `Walk::write_type` already reads; for an unqualified `ClassTemplate`
+       friend, it writes the target's own template-head in forced key form
+       with relative depth so requalification to a qualified
+       `FriendFormKind::Class` row stays equal; note that for an unqualified
+       friend naming a member class template of an enclosing class, Kiln
+       currently discards the friend's own head unchecked without a row, so
+       mismatched heads on that form are pending a Kiln fix). For
+       `FriendFormAnswer::Row(view)`, a `Class` row carrying `requires` is
+       indeterminate (`FriendForm/class-requires`, as Kiln never sets
+       `FriendForm::requires` on a `Class` row); a resolved friend
+       (`FriendTarget::Decl`, not `DEPENDENT`) emits
+       `FriendFormFlags/every-spec-resolved` if `EVERY_SPEC` is set without
+       `DEPENDENT`, reads its written `qualifier` and `args` into the unit's
+       own-spelling list (or raises the mark off unit level; per design 232r
+       §2.3, `found` is not written on the resolved path because target
+       selection already ran), and for
+       `FriendFormKind::Class` writes its own `heads` in forced key form
+       (omitting defaults on both outer and nested
+       template-template-parameter heads, with depths relative to the
+       outermost written head) when non-empty (e.g. a qualified friend class
+       template `template<class U> friend class N::X;`; resolved
+       `FriendFormKind::Function` writes nothing extra because the
+       `FunctionTemplate` target key already carries its heads and requires),
+       while an unresolved or per-specialisation friend
+       (`FriendFormFlags::DEPENDENT`, or a function-type target) writes its
+       `kind`, `EVERY_SPEC`/`DEPENDENT` flags, its `qualifier` (for
+       `FriendFormKind::Specialization` rows only, `write_written_nns` when
+       `nns_has_type_component`, dropping pure-namespace/`::` qualifiers; for
+       every other `FriendFormKind`, `write_written_nns` unconditionally so
+       the canonical namespace referent is written; FD-1, WP-238), `args` as
+       written (`write_args`), `entity`, sorted `found`,
+       `name` (when both `entity` is none and `found` is empty; empty
+       allowed for `Constructor`/`Destructor`/`Conversion`), `heads` and
+       `requires` into the friend unit's stream. Resolved and
+       `default_argument` units likewise write their own-spelling list at the
+       end of their stream (`demand::write_part`, both first writing and
+       trace);
      - an explicit specialisation declared in a template (a member of a
        pattern): Kiln keeps its converted arguments, not the expressions
        written: `spelling/specialisation-arguments`.
@@ -1600,6 +1652,47 @@ The rest of profile mode:
      parenthesis (`It<T, (n::k)>` against `It<T, n::k>`) is a difference:
      a known false mismatch, the loud direction, and the profile of the
      pin before (`differ/_/converted-arg-paren`).
+  13. *Non-defining redeclarations of a templated entity* (WP-122).
+     Because a unit's stream is read from its defining declaration
+     (`units::read_decl`), an overload declared between a forward (or
+     in-class) declaration of a templated entity and its definition
+     changes the earlier declaration's found sets or instantiation-dependent
+     spellings without changing the defining declaration's. For any
+     templated entity with multiple non-implicit, non-instantiated
+     declarations in `Walk::redecls(e)` (`!IMPLICIT && !made_by_instantiation`,
+     pinned by the unit test
+     `reach::tests::s1_q4g_redecl_skips_instantiated_member_template`; the
+     pair `differ/_/spelling-redecl-nested-class-tmpl` exercises it but
+     passes without the filter too),
+     `own_spelling::redecl_spellings` reads each redeclaration's
+     written signature (`ty`, parameter `original_ty`, `own_proto`
+     exception specification, template head `requires`/parameter constraints,
+     and `trailing_requires`) and emits a sorted, deduplicated `Redecl`
+     entry (tag `7`) for every redeclaration whose encoded facts differ
+     from the read declaration's (`differ/_/spelling-redecl-*`). When
+     every redeclaration agrees with the read declaration, nothing is
+     written (`equal/_/spelling-redecl-identical`). **Limitation (Kiln #2,
+     WP-122 W1):** redeclared class template partial specialisations are not
+     yet covered because Kiln matches against the forward declaration's head
+     and drops the definition's `TemplateParamList` and `args_as_written`
+     (`kiln_sema/src/templ/spec.rs:632-656`); pinned as `# pending`
+     (`# needs: kiln`) in `differ/_/spelling-redecl-partial-spec-{requires,args}`
+     with no Slip workaround. This is a wrong answer, not only a gap: with
+     the reach net off, `use()` in `differ/_/spelling-redecl-partial-spec-requires`
+     stays `equal` (Kiln takes the forward declaration's `requires` for
+     the definition's, so `P<long*>::v` is 1 on both sides where clang
+     gives 0 on side B) until Kiln #2 (Kiln WP-3714, fixed by Kiln #972) is
+     pinned. With the net on, `P<T*>` is refused (the definition's dropped
+     `requires` is unreached) but `use()` is still `equal`: Kiln
+     instantiates the wrong specialisation, a front-end answer no digest
+     can correct. Under the opt-in reach net
+     (`Options::reach_net`, `reach.rs`), `UnitLocator` locates strictly
+     by exact `decl_extents` (including explicit instantiations' own written
+     extents): any unit (templated or non-templated) whose exact extent holds
+     an unaccounted unreached audited expression node becomes indeterminate
+     with `Cause::Unaccounted("spelling/unreached")`, and any unaccounted
+     node with no exact owner (including when the locator skipped a non-friend
+     `Derived` owner) fails closed across every unit of the TU.
   A key reads no spelling: two declarations are one entity by
   [temp.over.link] whatever their found sets, and a difference in the
   sets is a difference of the units. No hazard of first spellings is
@@ -2085,6 +2178,7 @@ properties of the command line, and a digest is relative to its command
 | `intptr_t` | type | out | - | target, from the command line |
 | `pointer_bytes` | value | out | - | target, from the command line |
 | `max_atomic_inline_bytes` | value | out | - | target, from the command line |
+| `bit_int_max_align_bits` | value | out | - | target, from the command line (Kiln WP-3758) |
 
 ### `kiln_ast::types::layout::FloatFormat`
 
@@ -2217,13 +2311,28 @@ Further rules:
   holds a `Ref` to it; the walk finds that out from the streams it writes,
   not from `DeclFlags` (`0-used`, `0-referenced`). The same holds for a
   lazily declared builtin and for a `TemplateParamObject`.
-- A unit under `Parent::c_linkage` is a function or variable whose first
-  declaration is lexically inside a `LinkageSpec` of language `C`
-  (`ScopeData`, `aux-lang`; a block-scope declaration looks through the
-  functions around it), that is not a class member, and whose name has
-  external linkage (not `static`, not a member of an unnamed namespace,
-  not a namespace-scope `const` or `constexpr` variable without `extern`):
-  only such names have a language linkage ([dcl.link]/1).
+- A unit under `Parent::c_linkage` is a function or variable (kind
+  `Function` or `Var`) whose language linkage is C by Kiln's
+  `Ast::language_linkage` ([dcl.link]; WP-219 T1, WP-230). The digest
+  decides none of it: Kiln gives none to a class member or to a name
+  without external linkage (`static`, a `const` variable or array without
+  `extern` or `inline`, `__attribute__((internal_linkage))`), and gives C
+  to a function or variable first declared in an `extern "C"` context
+  through the namespaces, classes and functions around it (a friend
+  declared in a class there, a block-scope declaration in a function
+  there, and, as clang, one in an unnamed namespace there). A
+  structured-binding holder (Kiln's `DeclArena::is_decomposition`) is
+  never under `c_linkage`, whatever its language linkage: its name is
+  unique ([dcl.struct.bind]/1) and only declarations with the same name
+  are one C-linkage entity ([dcl.link]/7), so it is keyed under its
+  namespace like any other (WP-219 fix round 1; GCC emits
+  `_ZN1ADC1p1qEE` and `_ZN1BDC1p1qEE` for holders in `A` and `B` inside
+  `extern "C"`, clang 19 wrongly one `_ZDC1p1qE`). The holding variables
+  of a tuple-like binding ([dcl.struct.bind]/4) are not holders: in an
+  `extern "C"` context they are under `c_linkage` by their names, so two
+  with the same name in different namespaces share one key, as clang (one
+  unmangled symbol), Kiln (`is_unmangled`) and GCC (which rejects the
+  pair as conflicting C language linkage) agree (WP-219 fix round 2).
 - An injected-class-name is not a unit and a `Ref` never names one.
 - An entity with an effective kind (§11.10) is a declared unit when that
   kind is an explicit instantiation (declaration or definition) or an
@@ -2895,13 +3004,12 @@ A local enumeration (§2.4) writes its enumerators in place as `decl*`.
 
 The list a constructor holds (`ColdDeclData` `ctor_inits`) is in
 initialisation order. Kiln stores it only for a definition it checks
-(`Sema::act_on_mem_initializers`, `check_mem_inits_of`); for a
-constructor definition that is `INVALID`, whose class is
-`DEPENDENT_CTX`, or that is `DEPENDENT_CTX` itself (made while a
-template head was open), the written list is kept outside the AST, and
-the stream that writes `ctor_inits` for it is indeterminate,
-`Unsupported("kiln/pattern-mem-initializers")`, with a ctor-initializer
-or without (`spec/landed/digest/WP-124.md`).
+(`Sema::act_on_mem_initializers`, `check_mem_inits_of`); a constructor
+definition that is `INVALID`, whose class is `DEPENDENT_CTX`, or that is
+`DEPENDENT_CTX` itself (made while a template head was open) has no
+resolved list, and its ctor-initializer as written is the record
+`PatternMemInits` (`TemplateTables` `pattern_mem_inits`, §9.5, the rule
+there; `spec/landed/digest/WP-214.md`).
 
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
@@ -2995,25 +3103,30 @@ The value `Ast::linkage` returns, written in the row `enclosing` of §1.7.
 A friend's written form (Kiln WP-3164, `kiln_ast/src/friend_form.rs:113`,
 Kiln `spec/ast.md` §23): kept for a friend named by a qualified name, a
 template-id, a constructor, destructor or conversion function, or a
-class friend with a template-head of its own. What the friend declares
+class friend with a template-head of its own. What a resolved friend declares
 is the friend declaration, its target (`FriendTarget`) and the class's
-`friends` row; the form is how it was written. Where the written form
-can hold an operand the target does not (an instantiation-dependent
-qualifier or argument in templated code), the friend is indeterminate,
-`spelling/friend-name` (§4.4 "Spellings"); reading the form there is
-`docs/wp/WP-126.md`'s.
+`friends` row; the form is how it was written, so its rows are `out` as
+ordinary stream fields and are read by `own_spelling::friend_name` (§4.4
+"Spellings" rule 11, WP-126): for a resolved friend, `qualifier` and `args`
+feed the unit's own-spelling list without making requalification or
+written-vs-deduced non-dependent arguments differ, and any own `heads` or
+trailing `requires` on the row are written into the friend unit's stream; for
+an unresolved or per-specialisation friend (`DEPENDENT` or a function-type
+target), the row's semantic parts are written into the friend unit's stream.
+`NotCarried` (from a module image) stays indeterminate (`spelling/friend-name`).
 
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
 | `kind` | written | out | - | which form was written: it follows from the name and the target |
 | `flags` | written | out | - | `FriendFormFlags` |
+| `specs` | written | out | - | `FriendDeclSpecBits`: function-friend decl-specifiers (`constexpr`, `consteval`, `inline`, Kiln WP-3732); resolved targets carry them on the target declaration |
 | `name` | written | out | - | the befriended name as written; the target is the fact |
 | `name_loc` | location | out | - |  |
 | `qualifier` | written | out | - | the qualifier as written, sugar kept; the target is the fact |
 | `qualifier_loc` | location | out | - |  |
 | `args` | written | out | - | a template-id's arguments as written; the target, a specialisation, holds the converted ones |
 | `entity` | entity | out | - | what the written name refers to, when it is not the target: a candidate per specialisation; the friend declaration and its target are written |
-| `found` | entity | out | - | the function templates lookup of a template-id's name found ([temp.friend]/1.3): the target is the specialisation chosen |
+| `found` | entity | out | - | the first declarations lookup of the written name found: function templates for a specialisation ([temp.friend]/1.3; the target is the specialisation chosen) and functions and function templates for a dependent function friend (Kiln WP-4058) |
 | `heads` | written | out | - | the friend's own template-heads, which the friend declaration holds and its unit writes |
 | `requires` | child | out | - | the friend's trailing requires-clause, which the friend declaration holds (`TemplateTables` `trailing_requires`) |
 
@@ -3023,7 +3136,25 @@ qualifier or argument in templated code), the friend is indeterminate,
 
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
-| `0` | written | out | - | a leading `::`, a `template` keyword, a friend of every specialisation (its own head deduces the qualifier's arguments, which the friend declaration's head holds), matched per specialisation, accepted with clang's `-Wunsupported-friend` warning: the form, read with `FriendForm` |
+| `0` | written | out | - | a leading `::`, a `template` keyword, a friend of every specialisation (its own head deduces the qualifier's arguments, which the friend declaration's head holds), matched per specialisation, accepted with clang's `-Wunsupported-friend` warning, or whether a dependent function friend's definition-time `found` set is complete (Kiln WP-4058): the form, read with `FriendForm` |
+
+### `kiln_ast::friend_form::FriendDeclSpecBits`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `0` | written | out | - | `constexpr`/`consteval`/`inline` bitset on a friend declaration (Kiln WP-3732) |
+
+### `kiln_ast::friend_form::FriendDeclSpecLocs`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `constexpr_loc` | location | out | - |  |
+| `consteval_loc` | location | out | - |  |
+| `inline_loc` | location | out | - |  |
 
 ### `kiln_ast::friend_form::FriendFormKind`
 
@@ -3037,6 +3168,36 @@ qualifier or argument in templated code), the friend is indeterminate,
 | `Destructor` | flag | out | - | read with `FriendForm` |
 | `Conversion` | flag | out | - | read with `FriendForm` |
 | `Class` | flag | out | - | read with `FriendForm` |
+
+### `kiln_ast::friend_form::FriendBinding`
+
+`kind=struct; pin=schema`
+
+How a friend declaration's name was looked up and what it bound (Kiln
+WP-4003, WP-4009, `kiln_ast/src/friend_form.rs:46`, Kiln `spec/ast.md`
+§23.7). What a friend declares is the friend declaration, its target
+(`FriendTarget`) and its redeclaration chain; the binding records how lookup
+reached them, so its rows are `out` (parity with the old pin).
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `rule` | flag | out | - | `FriendBindingRule`: which lookup the friend's name took |
+| `bound` | entity | out | - | the first declaration of the entity bound (a candidate in a dependent pattern); the friend's target and chain are the facts |
+| `via` | entity | out | - | the using-declaration whose shadow lookup went through: how the name was reached (digest §1 rule 2), as `shadow_named` |
+| `introduces` | flag | out | - | whether the friend introduced a new entity in the innermost scope; the friend's chain says the same |
+
+### `kiln_ast::friend_form::FriendBindingRule`
+
+`kind=enum; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `InnermostNamespace` | flag | out | - | read with `FriendBinding` |
+| `Ordinary` | flag | out | - | read with `FriendBinding` |
+| `Qualified` | flag | out | - | read with `FriendBinding` |
+| `EnclosingClass` | flag | out | - | read with `FriendBinding` |
+| `Implicit` | flag | out | - | read with `FriendBinding` |
+| `InnermostNamespaceSubtree` | flag | out | - | read with `FriendBinding` |
 
 ### 5.7 Cold maps and the arena
 
@@ -3062,7 +3223,7 @@ map keyed by `DeclId`, and its row says what an entry's value is.
 | `begin_loc` | location | out | - |  |
 | `delete_message` | child | in | child? |  |
 | `explicit_expr` | child | in | child? |  |
-| `ctor_inits` | child | in | record CtorInit* |  |
+| `ctor_inits` | child | in | record CtorInit* | for a constructor, `TemplateTables` `pattern_mem_inits` follows it (§9.5) |
 | `overrides` | entity | in | ref*sorted | the functions this one overrides: filled when the member is declared, also for an implicitly declared one (§11.5). Read from the first declaration, whose list a redeclaration copies |
 | `friends` | entity | in | key*sorted | the class's `Friend` units |
 | `key_function` | entity | demand | - | §11.5 |
@@ -3098,11 +3259,22 @@ map keyed by `DeclId`, and its row says what an entry's value is.
 | `friend_form` | bookkeeping | out | - | index of the friend's written form in `DeclArena` `friend_forms` (Kiln WP-3164, `decl.rs:1921`); the form's rows are `FriendForm`'s |
 | `subst_failed` | flag | out | - | what failed to form, silently, in an invalid declaration (Kiln WP-3281, `decl.rs:1925`; WP-136, digest §2.1, §8, §10): read by the walk to classify `DeclFlags` `0-invalid` — kinds 1, 2, 3 and 5 are no entity and no unit (a `Ref` to one is `Unaccounted("ref/failed-substitution")`), kind 4 is written as a never-instantiated class specialisation, kind 6 is `Unaccounted("decl/trapped")`; never written into a stream |
 | `written_decl_type` | written | unsupported | - | the declared type as written (sugar and placeholder included) of a deduced-placeholder variable or deduced-return function when the deduced part contains a written expression (Kiln WP-3640, `kiln_ast/src/decl.rs:1945`): read by `docs/wp/WP-156.md` (not read here; parity with the old pin) |
+| `decl_qualifier` | written | unsupported | - | the nested-name-specifier written on a declaration's declarator-id, tag head, `using enum`, or qualified friend (Kiln WP-3690, WP-3721, `kiln_ast/src/decl.rs:1952`): read by `docs/wp/WP-126.md` and `docs/wp/WP-156.md` (not read here; parity with the old pin) |
+| `friend_spec_locs` | location | out | - | token locations of the decl-specifiers recorded in `FriendForm::specs` (Kiln WP-3732) |
+| `friend_bindings` | entity | out | - | a friend's lookup rule, bound entity and using-declaration `via` (Kiln WP-4003, WP-4009, `kiln_ast/src/decl.rs:1952`); the rows are `FriendBinding`'s |
+| `friend_spec_using_candidates` | entity | out | - | the using-declarations, parallel to `FriendForm::found`, along a dependent friend template-id's candidates (Kiln WP-4003, `kiln_ast/src/decl.rs:1955`): how the candidates were reached, as `shadow_named` |
 
 `lexical_ctx` is written as `ref*sorted`: for each declaration counted,
 a `Ref` to the nearest context that encloses the place it was written
 and is not transparent (§5.2), when that context is not the entity's
-semantic context (`Ref::none` for the global namespace). With a
+semantic context (`Ref::none` for the global namespace; when that
+context is a namespace under namespace rules, outside probe writing and
+numbering mode, it is written in the same
+view — mapped or unmapped — as the entity's semantic parent chain uses
+for its enclosing namespaces, or §3.4's C-linkage membership view for
+an entity with C language linkage, failing closed with
+`Unaccounted("lexical-ctx/no-view")` if no anchor exists — unreachable
+for valid C++ — `digest.md` §3.4, WP-209). With a
 definition the one declaration counted is the one the walk reads (§2.3),
 so the row holds at most one `Ref`; without one, every declaration of the
 entity counts, except a class declaration that a friend declaration made
@@ -3158,6 +3330,7 @@ were trapped (Kiln WP-3281, `kiln_ast/src/decl.rs:401`). Read with
 | `fn_def_insts` | bookkeeping | demand | - | §11: function definitions in the order they were instantiated |
 | `cold` | bookkeeping | out | - | the cold maps: `ColdDeclData` |
 | `ty_journal` | bookkeeping | out | - | the log of in-place type rewrites |
+| `decl_gen` | bookkeeping | out | - | monotonic declaration generation counter invalidating memoised substitution failures after new declarations (Kiln WP-3697, `kiln_ast/src/decl.rs:2105`) |
 | `friend_forms` | bookkeeping | out | - | arena of friends' written forms (Kiln WP-3164, `kiln_ast/src/decl.rs:2062`): reached through `ColdDeclData` `friend_form` |
 | `friend_form_decls` | bookkeeping | out | - | the friend of each `friend_forms` row: the inverse of `ColdDeclData` `friend_form` |
 
@@ -3404,6 +3577,10 @@ The implicit variables and the `cond` and `inc` expressions hold the
 | `body` | child | in | child |  |
 | `colon` | location | out | - |  |
 
+Between `loop_var` and `body` the walk writes the statement's
+`OperLookups::by_stmt` (`kiln_ast::oper_lookup::OperLookups`): `opt`,
+then, when present, the `ref*sorted` of every candidate.
+
 ### `kiln_ast::stmt::ExpansionForm`
 
 `kind=enum; pin=extra`
@@ -3536,6 +3713,7 @@ comes from the assertion's position or spelling.
 | `asm_operands` | bookkeeping | out | - | arena |
 | `coros` | bookkeeping | out | - | arena |
 | `fp_overrides` | bookkeeping | out | - | arena: reached through `CompoundStmt.aux` |
+| `end_locs` | location | out | - | sparse sorted `(StmtId, Loc)` statement end locations (Kiln WP-3702) |
 
 ### 6.1 Floating-point state
 
@@ -3807,7 +3985,7 @@ Rules the rows refer to:
 | `CharacterLiteral.aux` | flag | in | enum CharKind |  |
 | `CharacterLiteral.a` | value | in | uv | the code unit's value |
 | `StringLiteral.aux` | flag | in | enum StringKind |  |
-| `StringLiteral.a` | value | in | string | `(L)` candidate with `StringLiteral`'s `ty` and `aux` under `Relax` (`digest.md` §8.1, §9) |
+| `StringLiteral.a` | value | in | string | `(L)` candidate with `StringLiteral`'s `ty` and `aux` under `Relax` (`digest.md` §8.1, §9; G-str WP-188) |
 | `CXXBoolLiteralExpr.a` | value | in | bool |  |
 | `ImaginaryLiteral.a` | child | in | child |  |
 | `DeclRefExpr.bits-names-closure-copy` | flag | in | bit | bit 4 |
@@ -3861,6 +4039,7 @@ Rules the rows refer to:
 | `ArraySubscriptExpr.b` | child | in | child |  |
 | `ParenExpr.a` | child | in | child |  |
 | `ParenExpr.b` | location | out | - | the closing parenthesis |
+| `CallExpr.bits-member-syntax` | location | out | - | bit 4: call of an explicit-object member function written with member syntax (`s.f(x)`, `p->f(x)`; Kiln WP-3691, `kiln_ast/src/expr.rs:302`); read only by `Ast::begin_loc` and `WrittenExtents`, not code generation or Oven |
 | `CallExpr.bits-adl` | bookkeeping | out | - | bit 5: found by argument-dependent lookup; the callee is the fact (digest §6). Only Kiln's dump reads it, not instantiation or code generation |
 | `CallExpr.bits-assume-ignored` | flag | in | bit | bit 6 |
 | `CallExpr.a` | child | in | child | the callee |
@@ -3985,7 +4164,7 @@ Rules the rows refer to:
 | `ConceptSpecializationExpr.b` | value | in | enum ArgView* | a raw `ArgListId` |
 | `LambdaExpr.a` | child | in | decl | the closure type of the `LambdaData` that `a` indexes, written whole (§2.4); its `RecordData` `lambda` row writes the rest of the record (§10.4) |
 | `PackExpansionExpr.a` | child | in | child |  |
-| `CXXFoldExpr.aux` | flag | in | enum BinaryOp | definition-context operator set in `TemplateTables` `oper_lookups` (§9.5, WP-138) |
+| `CXXFoldExpr.aux` | flag | in | enum BinaryOp | definition-context operator set in `TemplateTables` `oper_lookups` (§9.5, WP-138); a fold over `->*` with no `oper_lookups` entry is indeterminate, `kiln/fold-arrow-star-no-oper-set`, in the full walk and in a profile (`digest.md` §8.1, WD1) |
 | `CXXFoldExpr.a` | child | in | child? |  |
 | `CXXFoldExpr.b` | child | in | child? |  |
 | `PackIndexingExpr.a` | child | in | child |  |
@@ -3995,10 +4174,10 @@ Rules the rows refer to:
 | `CoawaitExpr.aux-implicit` | flag | in | bit | bit 0 |
 | `CoawaitExpr.aux-suspend` | flag | in | enum SuspendKind | bits 1-2 |
 | `CoawaitExpr.a` | child | in | child* | elements two to five of the list (`CoawaitParts`): the first, the operand as written, is a node of `common`; the sixth, the placeholder for the awaiter, is reached from the calls |
-| `DependentCoawaitExpr.a` | child | in | child |  |
+| `DependentCoawaitExpr.a` | child | in | child | its `oper_lookups` set is read as any other (`digest.md` §8.1, WC1) |
 | `CoyieldExpr.aux-implicit` | flag | in | bit | bit 0 |
 | `CoyieldExpr.aux-suspend` | flag | in | enum SuspendKind | bits 1-2 |
-| `CoyieldExpr.a` | child | in | child* | as `CoawaitExpr.a`; in a template pattern the operand alone |
+| `CoyieldExpr.a` | child | in | child* | as `CoawaitExpr.a`; in a template pattern the operand alone (`digest.md` §8.1, WC1) |
 | `ConstantExpr.aux-elided` | flag | in | bit | bit 0 |
 | `ConstantExpr.aux-value-hidden` | flag | in | bit | bit 1 |
 | `ConstantExpr.a` | child | in | child |  |
@@ -4711,7 +4890,8 @@ One element of `ColdExprData` `use_imm` (Kiln WP-3278, `expr.rs:1706`).
 | `use_imm` | value | out | - | the value at one use of each immediate invocation of a default argument or default member initialiser with source-location values (Kiln WP-3278, `expr.rs:1546`; CWG 2631). Nothing reads it: each value is a function of where the use is (a location, `out`) and of the declaration it is in (the using unit, whose key holds it), and the default argument or initialiser is written once, its source-location builtins symbolic (`source_loc`). `equal/_/use-imm-line` moves the use |
 | `union_field` | entity | in | ref |  |
 | `cast_written-unresolved-construct` | type | in | type? | on a `CXXUnresolvedConstructExpr`: the type as written, which instantiation and mangling use |
-| `cast_written-cast` | type | in | type? | on an explicit cast: the type as written, with the qualifiers and the reference the node's type drops. Partial ordering, the search for unexpanded packs and the normal form of a constraint read it |
+| `cast_written-cast` | type | in | type? | on an explicit cast: the type as written, with the qualifiers and the reference the node's type drops. Partial ordering, the search for unexpanded packs and the normal form of a constraint read it. On a `CXXNewExpr` Kiln keeps the type as written before a placeholder or class template argument deduction when it holds expressions (`new C<f(1L)> auto(0)`, Kiln WP-3784): it is not written there (the row is absent, the deduced allocated type is written) and its names are site-9 entries under T4, as a placeholder variable's `written_decl_type` (WP-218) |
+| `dtor_written_type` | written | out | - | the destroyed type as written of a destructor `MemberExpr` (`p->~X<f(1L)>()`), recorded only when it holds a written expression (Kiln WP-3784, `kiln_ast/src/expr.rs:1578`): the destructor the member names is the fact; the expressions written in the name are read by no stream (parity with the old pin, where Kiln kept none) |
 | `compound_literal_written` | written | out | - | the type a compound literal wrote when its node's type is not it (Kiln WP-3589, `expr.rs:1559`): `(T[]){1, 2}`, whose node type is `T[2]`. The node's type is what code generation reads; reading the written type is `docs/wp/WP-156.md`'s (operand units) |
 | `offsetof_pattern-type` | type | in | type? | a value-dependent `OffsetOfExpr`: the operand type |
 | `offsetof_pattern-components` | name | in | enum OffsetofComponent* | its designator as written |
@@ -4721,6 +4901,8 @@ One element of `ColdExprData` `use_imm` (Kiln WP-3278, `expr.rs:1706`).
 | `splice_args` | value | unsupported | - | reflection (§12) |
 | `default_arg_rewritten` | child | in | child? | the initialiser rebuilt for this use |
 | `fp_round` | flag | in | enum FpRound? |  |
+| `fp_env` | flag | out | - | whether the expression was built under an environment-dependent FP scope (`FpOptions::env_dependent`, Kiln WP-3742): determined by the enclosing `CompoundStmt.aux` `fp_overrides`, `ColdDeclData::init_fp`, or command-line FP options |
+| `string_token_locs` | location | out | - | source-order token locations of a concatenated `StringLiteral` (Kiln WP-3716) |
 
 ### `kiln_ast::expr::OverloadedMember`
 
@@ -4747,6 +4929,7 @@ One element of `ColdExprData` `use_imm` (Kiln WP-3278, `expr.rs:1706`).
 | `lambdas` | bookkeeping | out | - | arena: `LambdaArena` (§10.4) |
 | `cold` | bookkeeping | out | - | the cold maps: `ColdExprData` |
 | `round_scope` | bookkeeping | out | - | the builder's state while parsing; not stored (`snap(skip)`) |
+| `fp_env_scope` | bookkeeping | out | - | the builder's state while parsing; not stored (`snap(skip)`, Kiln WP-3742) |
 
 ## 8. Constant values
 
@@ -5336,15 +5519,15 @@ a namespace), which an instantiation set there, is written absent.
 `kind=struct; pin=schema`
 
 A pattern constructor's ctor-initializer as written (Kiln WP-3026,
-WP-3200, `kiln_ast/src/templates.rs:293`). Read only with
-`TemplateTables` `pattern_mem_inits` (`unsupported`, `docs/wp/WP-124.md`
-item 5), so no row below reaches a stream.
+WP-3200, `kiln_ast/src/templates.rs:293`), read with `TemplateTables`
+`pattern_mem_inits` (the rule under that table;
+`spec/landed/digest/WP-214.md`).
 
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
-| `colon` | location | out | - |  |
-| `failed` | flag | out | - | read with `pattern_mem_inits` |
-| `inits` | child | out | - | read with `pattern_mem_inits` |
+| `colon` | location | out | - | whether a ctor-initializer is written is the count of `inits`: a written one holds at least one mem-initializer ([class.base.init]/1), and Kiln's record of `S() {}` is the empty list. They can disagree only in a `failed` record (a mem-initializer whose packs are ill-formed is left out), which is indeterminate |
+| `failed` | flag | unsupported | - | a mem-initializer failed its definition-time check (diagnosed; the instantiations then add no implicit initializers): `true` is indeterminate, `Unsupported("PatternMemInits/failed")` |
+| `inits` | child | in | record PatternMemInit* | in written order (the rule under `TemplateTables`) |
 
 ### `kiln_ast::templates::PatternMemInit`
 
@@ -5352,11 +5535,11 @@ item 5), so no row below reaches a stream.
 
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
-| `id` | entity | out | - | read with `pattern_mem_inits` |
+| `id` | entity | in | enum PatternMemInitId |  |
 | `loc` | location | out | - |  |
 | `end` | location | out | - |  |
-| `pack_expansion` | flag | out | - | read with `pattern_mem_inits` |
-| `init` | child | out | - | read with `pattern_mem_inits` |
+| `pack_expansion` | flag | in | bool | `B(args)...` ([temp.variadic]/5): each instantiation makes one mem-initializer per element |
+| `init` | child | in | enum PatternMemInitArgs |  |
 
 ### `kiln_ast::templates::PatternMemInitId`
 
@@ -5364,13 +5547,13 @@ item 5), so no row below reaches a stream.
 
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
-| `Member` | entity | out | - | read with `pattern_mem_inits` |
-| `Member.0` | entity | out | - | read with `pattern_mem_inits` |
-| `Type` | entity | out | - | read with `pattern_mem_inits` |
-| `Type.ty` | type | out | - | read with `pattern_mem_inits` |
-| `Type.ident` | name | out | - | read with `pattern_mem_inits` |
-| `Ident` | name | out | - | read with `pattern_mem_inits` |
-| `Ident.0` | name | out | - | read with `pattern_mem_inits` |
+| `Member` | entity | in | tag 1 | a non-static data member of the class (`Field`), or of an anonymous union or struct in it (`IndirectField`), found at the definition |
+| `Member.0` | entity | in | ref | the member: its key, as `CtorInit` `Field.target` |
+| `Type` | entity | in | tag 2 | a base or the class itself (a delegating constructor), dependent types included |
+| `Type.ty` | type | in | type | the type as the definition resolved it, canonical like every type (`B<type-parameter-0-0>`, `decltype(e)` by its operand, a dependent name by its qualifier and identifier); its written names are the operand unit's (digest §2.4: the written type is a holder, as a base specifier's) |
+| `Type.ident` | written | out | - | the identifier the type was written as (absent for a qualified name, a template-id, `decltype`); a mem-initializer-id is a non-dependent name, bound at the definition ([temp.res.general]), and `Type.ty` is what it found, so `X(1)` and `legacy::X(1)` for the same base are equal (rule below) |
+| `Ident` | name | unsupported | - | an identifier the definition could not resolve: diagnosed there and the record is `failed` (Kiln §8.6), so the stream is already indeterminate; `Unsupported("PatternMemInitId/Ident")` |
+| `Ident.0` | name | out | - | read only with `Ident`, which is unsupported |
 
 ### `kiln_ast::templates::PatternMemInitArgs`
 
@@ -5378,12 +5561,12 @@ item 5), so no row below reaches a stream.
 
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
-| `Paren` | child | out | - | read with `pattern_mem_inits` |
-| `Paren.args` | child | out | - | read with `pattern_mem_inits` |
+| `Paren` | child | in | tag 1 | `( expression-list )`, possibly empty: direct-initialisation |
+| `Paren.args` | child | in | child* | the arguments as built at the definition (a pack expansion is one `PackExpansionExpr`, a braced argument a type-`void` `InitListExpr`) |
 | `Paren.lparen` | location | out | - |  |
 | `Paren.rparen` | location | out | - |  |
-| `List` | child | out | - | read with `pattern_mem_inits` |
-| `List.0` | child | out | - | read with `pattern_mem_inits` |
+| `List` | child | in | tag 2 | a braced-init-list: direct-list-initialisation, which can choose another constructor and refuses narrowing |
+| `List.0` | child | in | child | the type-`void` `InitListExpr` |
 
 ### `kiln_ast::templates::TemplateTables`
 
@@ -5399,10 +5582,10 @@ item 5), so no row below reaches a stream.
 | `defaults` | value | in | enum ArgView? | by parameter; rule above |
 | `inherited_defaults` | bookkeeping | out | - | which earlier parameter owns the default `defaults` writes |
 | `trailing_requires` | child | in | child? | by function; also in the key as a profile (§3.3) |
-| `pattern_mem_inits` | child | unsupported | - | the ctor-initializer of a constructor definition in a template, as written (Kiln WP-3026, WP-3200, `kiln_ast/src/templates.rs:396`): reading it is `docs/wp/WP-124.md` item 5. Every constructor definition that has an entry is indeterminate (`kiln/pattern-mem-initializers`, `decl_class.rs` `mem_inits_outside_ast`, the condition under which Kiln keeps the list here and not in `ctor_inits`) |
+| `pattern_mem_inits` | child | in | record PatternMemInits? | by constructor definition: its ctor-initializer as written, when Kiln did not resolve it (Kiln WP-3026, WP-3200, `kiln_ast/src/templates.rs:396`); written after `ColdDeclData` `ctor_inits` by every stream that writes that row for a constructor (rule below) |
 | `expr_targs` | value | in | enum ArgView*? | the explicit template arguments of a dependent or unresolved name |
 | `expr_nns` | name | in | enum Nns? | the qualifier of a dependent or unresolved name |
-| `oper_lookups` | entity | in | record OperLookups | the definition-context lookup set of a dependent operator expression (rule below) |
+| `oper_lookups` | entity | in | record OperLookups | the definition-context lookup set of a dependent operator expression (rule below; `(S)` candidate under `Relax`, `digest.md` §8.1, joined via `PatternNode::Oper`; none where no user-defined operator can be selected, Kiln `spec/ast.md` §8.5) |
 | `expr_begin` | location | out | - |  |
 | `size_of_pack_origin` | entity | in | ref | the pack a substituted `sizeof...` named: the literal still mangles by it |
 | `size_of_pack_partial` | value | in | enum ArgView*? | the partly substituted arguments of a `sizeof...`: mangled |
@@ -5420,6 +5603,9 @@ item 5), so no row below reaches a stream.
 | `dependent_depth` | bookkeeping | out | - | state of the builder |
 | `specs` | bookkeeping | out | - | arena: reached through `TemplLink` |
 | `member_specs` | bookkeeping | out | - | arena: reached through `TemplLink` |
+| `explicit_inst_qualifiers` | written | unsupported | - | every explicit instantiation targeting a declaration in source order as `(directive_loc, Option<NnsId>)`, keyed on `first(d)`, no-effect ones included (Kiln WP-3721, `kiln_ast/src/templates.rs:475`): read by `docs/wp/WP-156.md` / written-spelling packages (not read here; parity with the old pin) |
+| `explicit_inst_types` | written | unsupported | - | the declarator types of explicit instantiations that hold written expressions (`template void g<int>(int) noexcept(noexcept(f(1L)));`), keyed on `first(d)`, in source order as `(directive_loc, QualType)` (Kiln WP-3784, `kiln_ast/src/templates.rs:486`): read by `docs/wp/WP-156.md` / written-spelling packages (not read here; parity with the old pin, as `explicit_inst_qualifiers`) |
+| `spec_written_args` | written | unsupported | - | per-declaration written template arguments of explicit specializations and instantiations in source order (Kiln WP-3766): read by `docs/wp/WP-156.md` / written-spelling packages (not read here; parity with the old pin) |
 | `explicit_member_insts` | bookkeeping | out | - | where an explicitly instantiated member is emitted; that it is explicitly instantiated is its `MemberSpecInfo` `kind` or its class's `SpecInfo` `kind` |
 | `end_of_tu_defs` | bookkeeping | demand | - | §11: the definitions instantiated at the end of the translation unit, in instantiation order |
 | `ref_var_insts` | bookkeeping | demand | - | §11: the variables instantiated at a reference, with the declaration each is emitted beside |
@@ -5439,6 +5625,67 @@ item 5), so no row below reaches a stream.
 | `partial_map` | bookkeeping | out | - | lookup table for redeclarations of a partial specialisation |
 | `param_objects` | bookkeeping | out | - | the inverse of `param_object_values` |
 | `param_object_values` | value | in | value? | by `TemplateParamObject`: the object's value, which is its unit's whole stream |
+
+`pattern_mem_inits` is read for a constructor only, by the two streams
+that write its `ColdDeclData` `ctor_inits` (its own unit, and its
+resolved unit `definition` when it is of the definition class, §11.9),
+right after that row; a declaration that is no constructor writes
+nothing for it. The record is present when the definition is one Kiln
+does not resolve (`decl_class::mem_inits_outside_ast`: a constructor
+with a body that is `INVALID`, or `DEPENDENT_CTX`, or whose class is;
+Kiln's `check_mem_inits_of`) and absent otherwise. Kiln's resolved list
+of such a definition is empty, so a pattern writes `ctor_inits` as the
+empty list and then the presence byte 1, and a constructor that is no
+pattern writes its list and then the presence byte 0: the presence byte
+follows a list that delimits itself, so the two forms never share their
+bytes, and a pattern never compares equal to a constructor that is no
+pattern whatever their lists hold.
+
+- A definition of that condition with no record. Since Kiln WP-3200
+  every pattern constructor definition has one, the empty list included
+  (`S() {}` is `colon` `None` and no mem-initializers), so an absent
+  record never means "no ctor-initializer". An `INVALID` constructor
+  (Kiln keeps a record for it only when a mem-initializer failed, and
+  then no list) is indeterminate as an invalid declaration (digest
+  §10: its `invalid_cause`, else `Cause::Error`), with a record or
+  without; any other is `Unaccounted("PatternMemInits/missing")`, a
+  disagreement between this condition and Kiln's.
+- A constructor that is not of that condition with a record anyway is
+  `Unaccounted("PatternMemInits/unexpected")`, the same disagreement the
+  other way: it would otherwise write "no pattern" for a constructor
+  Kiln instantiates from its record (no source reaches it;
+  `decl_class::tests::pattern_record_on_a_resolved_constructor_is_unaccounted`).
+- `failed` is indeterminate (its row). So is an `Ident`, which Kiln
+  makes only in a `failed` record.
+- `Type.ident` is out (WP-214 fix round 2). A mem-initializer-id is a
+  non-dependent name, so the definition binds it ([temp.res.general])
+  and every instantiation initialises what `Type.ty` names (clang 19
+  agrees on every pair tried, `spec/landed/digest/WP-214.md` §6–7).
+  Kiln looks the identifier up again on each instantiation
+  (`Sema::mem_init_named`), so that a member of a dependent base, a
+  dominating typedef or a later declaration can change what it
+  initialises; that is a Kiln defect, reported, not a meaning. The
+  digest does not repeat Kiln's lookup to guess where that happens (it
+  would be a second reader of a Kiln decision). The defect still shows
+  where it acts: the instantiation's resolved list (its `definition`
+  unit) differs, as `differ/_/wp214-fr1-relookup-*` pin.
+- `inits` is in written order, not in initialisation order as
+  `ctor_inits` is. At the definition the initialisation order is not
+  known: a dependent base (`B<T>`), a pack expansion (`Bs(a)...`) and an
+  identifier looked up again name bases whose place in the base list
+  only an instantiation fixes, so no canonical order follows from the
+  record, and an order by encoded bytes would number the locals of a
+  lambda in an argument by a sort. Reordering mem-initializers changes
+  no instantiation's behaviour (initialisation follows the declaration
+  order, [class.base.init]/13; only a warning sees the written order), so
+  the cost is a `changed` pattern for an edit that means nothing, a
+  difference on the safe side; the instantiations' resolved lists (their
+  `definition` units) are in initialisation order and stay equal.
+- An argument is an expression of the definition, walked as any
+  expression of a template is (`expr::child`, the constructor's
+  parameters numbered by the unit): a dependent call by its found set,
+  a dependent operator by `oper_lookups`, a member of the current
+  instantiation by its declaration.
 
 `oper_lookups` holds, for a unary, binary or compound-assignment
 operator expression with a type-dependent operand in a template, and for
@@ -5463,6 +5710,7 @@ and `DeclRefExtra` `found_decl`, which is `out`.
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
 | `by_expr` | entity | in | ref*sorted? | by expression: the `decl` of each candidate of its set (rule above; payload after `opt` is an `(S)` candidate under `Relax`, `digest.md` §8.1) |
+| `by_stmt` | entity | in | ref*sorted? | by statement (`CXXForRangeStmt`): the `decl` of each definition-context operator candidate (`!=`, `==`, `++`, `*`, Kiln WP-3706), every candidate, absent when non-dependent. Written in the statement's stream, in `RangeForData` after `loop_var` and before `body` (see there). Not a Relax `(S)` candidate, unlike `by_expr` (`digest.md` §8.1): a candidate joins a pattern node, and Kiln's written-reference table has none for a statement (`PatternNode` is `Expr`, `Type`, `Decl` or `Oper` of an expression), nor a written operator token for the implicit `!=`, `++` and `*`; it would only be refused (`not_admitted`), so it stays strict and a changed set is `Changed` |
 | `sets` | bookkeeping | out | - | interning: equal sets are stored once |
 | `cands` | bookkeeping | out | - | interning |
 | `index` | bookkeeping | out | - | interning; not stored (`snap(skip)`) |
@@ -5528,7 +5776,7 @@ The encoding `attrs` writes an attribute list: a count, then each node as
   `definition`'s: for a class every node, for a function the nodes of
   kinds `WEAK` and `PRAGMA_CLANG_SECTION`; and the annotations of a
   class's declaration made by instantiation are `definition`'s too.
-- For a declaration other than a parameter, `attrs` is three parts:
+- For a declaration other than a parameter or a namespace, `attrs` is three parts:
   the own lists of the declarations before the defining one (all of them
   when there is none), empty lists left out, preceded by their count;
   `opt`, present when there is a defining declaration, with its own
@@ -5558,6 +5806,36 @@ The encoding `attrs` writes an attribute list: a count, then each node as
   reads, which makes a move between declarations a reported difference.
   Within a list the order is kept: Kiln mangles the `enable_if`
   conditions of a function in it (kiln_abi `mangle.rs:1904`).
+- **A namespace** (WP-261, `docs/design/notes/261-view-attributes.md`):
+  its chain is its openings, first opening first, and each opening's
+  own list is sorted by the node's kind into three classes, which
+  replace the three parts above:
+  1. **opening-scoped**, kinds `VISIBILITY` and `TYPE_VISIBILITY`: not
+     written. They apply to the declarations of their own opening (and
+     of the openings nested in it), whose units write the visibility
+     pair they take (row `enclosing`, §1.7), never to the namespace,
+     which has no symbol. Each node is still read as `record AttrNode`
+     is, and a cause it raises (an unchecked node, a visibility word
+     outside 0–2) is the unit's;
+  2. **availability**, kinds `DEPRECATED` and `UNAVAILABLE`: a set,
+     `count` then each distinct node over every opening, each encoded
+     alone as `record AttrNode`, sorted by its encoded bytes, equal
+     encodings written once. clang reads them as a fact of the
+     namespace where it is named; which opening holds one is not read;
+  3. **every other kind** Kiln attaches (`ABI_TAG`, `ANNOTATE`, and any
+     kind added later, unless a design names it for class 1 or 2): the
+     openings whose list of these nodes is not empty, preceded by their
+     count, each written as `bool` (the opening is the namespace's
+     first declaration, `Ast::first`), then the list (`count`, then
+     each node as `record AttrNode`, in stored order). The mark is
+     read: clang and Kiln's mangler take an inline namespace's
+     `abi_tag` from its first opening only (`kiln_abi` `mangle.rs`
+     `write_abi_tags`), so a tag moved between the first opening and a
+     reopening is a difference.
+
+  Then the annotations of the chain, as one list (§10.5). With no node
+  and no annotation on any opening the stream is `count 0`, `count 0`,
+  `count 0`.
 - For a parameter of a function, the lists are those of parameter *i*
   (its `ParamData` `index`) of the declarations of the function's chain
   except those at block scope (`decl_func::param_decls`), instantiated
@@ -6139,10 +6417,13 @@ field as owner, and the field's stream walks the width). A consteval
 block's synthesized lambda is the block's (digest §4.3 "An owner keyed
 by its content"). An owner that is a namespace, a class, an
 enumeration or the translation unit (a lambda-expression in a
-`static_assert`, in a base-specifier, in an enumerator's initialiser)
-has no stream that numbers the closure: the closure has no key, and
-what refers to it is indeterminate
-(`Unsupported("local/closure-owner")`).
+`static_assert`, in a base-specifier, in an enumerator's initialiser),
+or a parameter linked to no function (a prototype parameter of a friend
+specialisation such as
+`struct FL { friend void ftn<>(int (*)[sizeof([] { return X{}; }())]); };`,
+or a parameter of a function-pointer type), has no stream that numbers
+the closure: the closure has no key, and what refers to it is
+indeterminate (`Unsupported("local/closure-owner")`).
 
 A capture's `var` is `Ref::local` in the stream that holds the
 lambda-expression. An init-capture declares its variable: the variable
@@ -6541,6 +6822,22 @@ rows hold.
 Three fields of `Ast` are options of the compilation, not facts of any
 declaration: `contract_semantic`, `lang_c` and `freestanding`. They are
 not written: a digest is relative to its command (digest §1 rule 8).
+`dependent_libraries` (Kiln WP-4111) is a fact of the source, but of no
+declaration: the libraries `#pragma comment(lib, ...)` asks the linker
+for. It is `unsupported`, not `out`: on ELF clang writes the list into
+`.deplibs` and lld honours it, so an image that drops or changes such a
+pragma links differently, and leaving the list out would let verify
+accept it (WP-270 round 2, the coordinator's ruling). No declaration
+holds it, so the unit of the top level holds it (digest §10, "No unit
+vanishes"): when the list is non-empty, `<order>` is indeterminate with
+cause `Ast/dependent_libraries`, and a pair whose images have a
+non-empty list in either is never `equal`. An empty list changes
+nothing. Which pragma moved, and whether the list is the same, is not
+compared: the fact is refused, not digested
+(`indeterminate/Ast/dependent_libraries`,
+`indeterminate/_/wp270-dependent-libraries-*`,
+`equal/_/wp270-dependent-libraries-none`,
+`tests/dependent_libraries.rs`).
 
 ### `kiln_ast::ast::Ast`
 
@@ -6575,11 +6872,17 @@ not written: a digest is relative to its command (digest §1 rule 8).
 | `symbols` | bookkeeping | out | - | `Interner` |
 | `inst` | bookkeeping | out | - | `InstantiationMeter` |
 | `decl_extents` | location | out | - | `DeclExtents`: the extents of each declaration as written, off unless a client turns it on |
+| `clause_extents` | location | out | - | `ClauseExtents`: opt-in clause extents table (mem-inits, bases, template args, captures, attributes, Kiln WP-3703), off unless a client turns it on |
+| `eval_rejected` | bookkeeping | out | - | `EvalRejected`: the pre-evaluated constants whose evaluation relied on behaviour `-fclang-compat=22` rejects (Kiln WP-3772, `kiln_ast/src/ast.rs:146`): how a value was computed, for a diagnostic; the values are the facts (`consts`, the expressions' values) |
 | `split_greaters` | location | out | - | the `>` tokens split off a `>>`, `>=` or `>>=` to close a template argument list, by location (Kiln WP-2542, `kiln_ast/src/ast.rs:110`): where a token ends, which no unit holds |
+| `dependent_libraries` | value | unsupported | - | the libraries `#pragma comment(lib, "...")` names, in source order (Kiln WP-4111, `kiln_ast/src/ast.rs:154`): a request to the linker, not a fact of any declaration; a non-empty list makes `<order>` indeterminate (rule above) |
 
 `Ast` `written_refs`, the table of references as written, is transient
 and has no descriptor; like `decl_extents` it records positions only and
-is off unless a client turns it on, so neither is written. `Ast`
+is off unless a client turns it on, so neither is written. In
+`WrittenRefs`, `SpecRef::naming_class` and `SubstRef::naming_class`
+(Kiln WP-3695, `kiln_ast/src/written_refs.rs`) are `unsupported` (not
+read here; a later package — WP-152's follow-up — reads them). `Ast`
 `static_init_facts` (Kiln WP-3650, `kiln_ast/src/ast.rs:137`) is likewise
 transient and off by default.
 
@@ -6595,6 +6898,8 @@ transient and off by default.
 | `more` | location | out | - | the later rows of a declaration written more than once under one `DeclId` (Kiln WP-2470) |
 | `modules` | location | out | - | `ModuleDeclExtent`: the module and import declarations as written (Kiln WP-2091); what they declare is in `ModuleTable` (§13) |
 | `attrs` | location | out | - | `WrittenAttr`: the attributes written on an explicit instantiation, as written (Kiln WP-2541); the attributes the walk reads are the specialisation's own list (§10.1) |
+| `ns_heads` | location | out | - | `NamespaceHead`: per-opening namespace header records as written (Kiln WP-3850, WP-3875); off unless a client turns declaration extents on |
+| `imported_ranges` | location | out | - | pre-computed `Result<FileRange, FileRangeError>` verdicts for declarations imported from a module image (Kiln WP-3875); off unless a client turns declaration extents on |
 
 ### `kiln_ast::decl_extents::DeclExtent`
 
@@ -6609,6 +6914,162 @@ transient and off by default.
 | `body` | location | out | - |  |
 | `specs_end` | location | out | - |  |
 | `end` | location | out | - | which token ends the declaration text |
+
+### `kiln_ast::clause_extents::ClauseExtents`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `on` | bookkeeping | out | - | whether clause extents are recorded (Kiln WP-3703) |
+| `mem_inits` | location | out | - |  |
+| `mem_init_index` | bookkeeping | out | - |  |
+| `bases` | location | out | - |  |
+| `base_index` | bookkeeping | out | - |  |
+| `targs` | location | out | - |  |
+| `targs_by_langle` | bookkeeping | out | - |  |
+| `targs_by_rangle` | bookkeeping | out | - |  |
+| `targs_by_name` | bookkeeping | out | - |  |
+| `targs_by_decl` | bookkeeping | out | - |  |
+| `lambdas` | location | out | - |  |
+| `lambda_index` | bookkeeping | out | - |  |
+| `attrs` | location | out | - |  |
+| `attr_by_id` | bookkeeping | out | - |  |
+
+### `kiln_ast::clause_extents::MemInitItemExtent`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `first` | location | out | - |  |
+| `last` | location | out | - |  |
+| `comma` | location | out | - |  |
+
+### `kiln_ast::clause_extents::MemInitListExtent`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `colon` | location | out | - |  |
+| `items` | location | out | - |  |
+
+### `kiln_ast::clause_extents::BaseItemExtent`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `first` | location | out | - |  |
+| `last` | location | out | - |  |
+| `comma` | location | out | - |  |
+
+### `kiln_ast::clause_extents::BaseClauseExtent`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `colon` | location | out | - |  |
+| `items` | location | out | - |  |
+
+### `kiln_ast::clause_extents::TemplateArgItemExtent`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `first` | location | out | - |  |
+| `last` | location | out | - |  |
+| `comma` | location | out | - |  |
+
+### `kiln_ast::clause_extents::TemplateArgListExtent`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `name_loc` | location | out | - |  |
+| `langle` | location | out | - |  |
+| `rangle` | location | out | - |  |
+| `items` | location | out | - |  |
+
+### `kiln_ast::clause_extents::LambdaCaptureItemExtent`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `first` | location | out | - |  |
+| `last` | location | out | - |  |
+| `comma` | location | out | - |  |
+
+### `kiln_ast::clause_extents::LambdaCaptureListExtent`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `lbracket` | location | out | - |  |
+| `rbracket` | location | out | - |  |
+| `default_loc` | location | out | - |  |
+| `default_comma` | location | out | - |  |
+| `items` | location | out | - |  |
+
+### `kiln_ast::clause_extents::AttrSpecifierSyntax`
+
+`kind=enum; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `Cxx11` | location | out | - |  |
+| `Gnu` | location | out | - |  |
+| `Declspec` | location | out | - |  |
+| `Alignas` | location | out | - |  |
+
+### `kiln_ast::clause_extents::AttrTarget`
+
+`kind=enum; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `Unknown` | location | out | - |  |
+| `Decl` | location | out | - |  |
+| `Decl.0` | location | out | - |  |
+| `Stmt` | location | out | - |  |
+| `Stmt.0` | location | out | - |  |
+| `Base` | location | out | - |  |
+| `Base.0` | location | out | - |  |
+| `Base.1` | location | out | - |  |
+| `Type` | location | out | - |  |
+| `Type.0` | location | out | - |  |
+| `DeclaratorPart` | location | out | - |  |
+| `DeclaratorPart.decl` | location | out | - |  |
+| `DeclaratorPart.at` | location | out | - |  |
+
+### `kiln_ast::clause_extents::AttrItemExtent`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `first` | location | out | - |  |
+| `last` | location | out | - |  |
+| `comma` | location | out | - |  |
+| `attr` | location | out | - |  |
+
+### `kiln_ast::clause_extents::AttrSpecifierExtent`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `syntax` | location | out | - |  |
+| `first` | location | out | - |  |
+| `last` | location | out | - |  |
+| `target` | location | out | - |  |
+| `items` | location | out | - |  |
 
 ### `kiln_ast::decl_extents::ModuleDeclExtent`
 
@@ -6656,6 +7117,40 @@ transient and off by default.
 | `Semi` | location | out | - |  |
 | `Brace` | location | out | - |  |
 
+### `kiln_ast::decl_extents::NamespaceHead`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `namespace_kw` | location | out | - |  |
+| `inline_kw` | location | out | - |  |
+| `rbrace` | location | out | - |  |
+| `flags` | location | out | - | `HAS_ATTRS`, `NOT_SPELLED` (Kiln WP-3850, WP-3875) |
+
+### `kiln_ast::decl_extents::FileRange`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `file` | location | out | - |  |
+| `start` | location | out | - |  |
+| `end` | location | out | - |  |
+
+### `kiln_ast::decl_extents::FileRangeError`
+
+`kind=enum; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `NoExtent` | location | out | - |  |
+| `SpansFiles` | location | out | - |  |
+| `MacroSpansFiles` | location | out | - |  |
+| `Synthetic` | location | out | - |  |
+| `Imported` | location | out | - |  |
+| `StaleFile` | location | out | - |  |
+
 ### `kiln_source::loc::Span`
 
 `kind=struct; pin=schema`
@@ -6664,6 +7159,15 @@ transient and off by default.
 |---|---|---|---|---|
 | `lo` | location | out | - |  |
 | `hi` | location | out | - |  |
+
+### `kiln_ast::ast::EvalRejected`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `decls` | bookkeeping | out | - | by first declaration of a variable: the reliance flags of its stored value |
+| `exprs` | bookkeeping | out | - | by `ConstantExpr` or non-type template argument: the reliance flags of its evaluation |
 
 ### `kiln_ast::ast::InstantiationMeter`
 
@@ -6702,6 +7206,14 @@ transient and off by default.
 | `0` | name | in | sym |  |
 
 ### `kiln_source::loc::Loc`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `0` | location | out | - |  |
+
+### `kiln_source::loc::FileId`
 
 `kind=struct; pin=schema`
 
@@ -7326,11 +7838,7 @@ kind** (`demand::effective_kind`), computed from facts that do not move:
 - a member whose `MemberSpecInfo` kind is `ExplicitSpecialization` has
   that kind;
 - any other member of a class or enumeration that has the effective kind
-  of an instantiation has the greater of its own `MemberSpecInfo` kind
-  and the effective kind of its class, in the order
-  `ImplicitInstantiation` < `ExplicitInstantiationDeclaration` <
-  `ExplicitInstantiationDefinition` (`Undeclared` and no kind count as
-  least);
+  of an instantiation has the kind of an instantiation too;
 - a member of an explicit specialisation, or of a class that is not
   made by instantiation, has none (it is written in source);
 - a declaration that is no member (a friend an instantiation declared)
@@ -7339,6 +7847,17 @@ kind** (`demand::effective_kind`), computed from facts that do not move:
   outside-only rule's (§2.2);
 - a local entity has none: it is written in full in the stream of what
   holds it.
+
+Which kind of instantiation an entity made by instantiation has is
+Kiln's answer, not the digest's (WP-219 T6):
+`Ast::governing_explicit_inst_kind` of the innermost declaration among
+the entity and its classes that has a `SpecInfo` or a `MemberSpecInfo`
+(a field, which has neither, takes its class's), and
+`ImplicitInstantiation` when it gives none. Kiln propagates an explicit
+instantiation of a class to its members ([temp.explicit]/10) and leaves
+out a member declared `exclude_from_explicit_instantiation` (libc++'s
+`_LIBCPP_HIDE_FROM_ABI`), or one in a member class so declared, which
+stays an implicit instantiation.
 
 `MemberSpecInfo` and `SpecInfo` are read from the entity's first
 declaration, which Kiln keys them by. What reads the effective kind:

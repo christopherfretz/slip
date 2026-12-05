@@ -55,7 +55,9 @@
 //! - **No predefined macros**: the predefines buffer is empty (`kiln` reads
 //!   it from its resource directory), so `__cplusplus`, `__x86_64__`,
 //!   `__aarch64__`, `__GNUC__` and the rest are not defined, whatever the
-//!   arguments and the target. The builtin macros the preprocessor
+//!   arguments and the target. `<built-in>` holds only
+//!   [`Extra::defines`] and [`Extra::undefines`], as `-D` / `-U` would
+//!   write them. The builtin macros the preprocessor
 //!   defines itself (`__FILE__`, `__LINE__`, `__COUNTER__`,
 //!   `__has_include`, `__FLT_EVAL_METHOD__`, …) are.
 //! - **No header search**: includes resolve only among the snippet's files
@@ -228,6 +230,7 @@ pub struct Parsed<'r> {
     /// Every diagnostic as Kiln's text sink renders it, in order.
     pub diagnostics: String,
     paths: &'r HashMap<FileId, &'r str>,
+    inclusions: &'r crate::inclusions::Inclusions,
     unit: crate::Unit<'r>,
 }
 
@@ -249,6 +252,12 @@ impl<'r> Parsed<'r> {
         self.paths.get(&file).copied()
     }
 
+    /// The inclusion rows recorded during preprocessing (`spec/verify.md`
+    /// §2.1, WP-180).
+    pub fn inclusions(&self) -> &'r crate::inclusions::Inclusions {
+        self.inclusions
+    }
+
     /// The unit as [`crate::parse_observer_with`]'s closure would see it
     /// (`Unit::token_end`, `crate::ranges`): no preprocessing record and
     /// no inputs, so `Unit::real_path` is `None` for every buffer.
@@ -268,6 +277,17 @@ pub struct Extra<'a> {
     /// A target triple Kiln's driver knows; `None` is
     /// `x86_64-unknown-linux-gnu`.
     pub target: Option<&'a str>,
+    /// Command-line macros, each as `-D` spells its value (`NAME`, which
+    /// is `NAME 1`, or `NAME=VALUE`): `PpOptions::defines`, so they are
+    /// made in `<built-in>` after its (empty) predefines, as `kiln -D`
+    /// makes them. `-D` itself stays refused among [`Extra::args`]: a
+    /// test that wants a macro of its own writes `#define`; these are for
+    /// a test that needs a macro no file of the snippet makes (a build's
+    /// configuration switch).
+    pub defines: &'a [&'a str],
+    /// Command-line `-U NAME`s (`PpOptions::undefines`), after
+    /// [`Extra::defines`].
+    pub undefines: &'a [&'a str],
 }
 
 /// Parses `snippet` for x86-64 Linux and calls `f` when the AST is final
@@ -344,6 +364,7 @@ fn parse_on<R>(
         warnings: done.warnings,
         diagnostics: done.diagnostics,
         paths: &paths,
+        inclusions: &done.inclusions,
         unit: crate::Unit::of_snippet(
             &done.ast,
             &done.sm,
@@ -351,8 +372,10 @@ fn parse_on<R>(
             &done.interner,
             done.lex,
             done.main_file,
+            snippet.main,
             done.errors,
-        ),
+        )
+        .with_inclusions(&done.inclusions),
     };
     catch_unwind(AssertUnwindSafe(|| f(&parsed)))
         .map_err(|payload| format!("the callback panicked: {}", text_of(&*payload)))
@@ -585,6 +608,8 @@ struct Done {
     /// for [`Parsed::unit`].
     interner: Arc<Interner>,
     lex: kiln_lex::LexOptions,
+    /// Inclusion rows extracted from the preprocessing record (WP-180).
+    inclusions: crate::inclusions::Inclusions,
 }
 
 /// The language options of `kiln -std=<std> [--target=<t>] <args>
@@ -595,6 +620,9 @@ struct Language {
     args: Args,
     std: LangStd,
     target: DriverTarget,
+    /// [`Extra::defines`] and [`Extra::undefines`].
+    defines: Vec<(String, Option<String>)>,
+    undefines: Vec<String>,
 }
 
 impl Language {
@@ -680,7 +708,8 @@ impl Language {
                  written (`Args::{field}`), and a snippet's files are its only input"
             ));
         }
-        Ok(Language { line, args, std: lang, target })
+        let (defines, undefines) = command_line_macros(extra)?;
+        Ok(Language { line, args, std: lang, target, defines, undefines })
     }
 
     fn x86(&self) -> bool {
@@ -695,8 +724,9 @@ impl Language {
     /// Sema's target (`SyntaxJob::target`).
     fn sema_target(&self) -> Result<Target, String> {
         let a = &self.args;
-        let mut target = Target::from_triple(self.target.triple)
-            .map_err(|_| format!("Kiln has no target {}", self.target.triple))?;
+        let mut target = Target::from_triple(self.target.triple).map_err(|_| {
+            format!("unsupported target {} (Kiln's `Target::from_triple`)", self.target.triple)
+        })?;
         target.types.char_signed = a.predef.char_signed.unwrap_or(target.types.char_signed);
         target.default_new_align = a.predef.new_alignment.unwrap_or(target.default_new_align);
         if kiln_driver::features::resolve(a, &self.target).0.x86_cx16() {
@@ -790,6 +820,8 @@ impl Language {
         o.main_is_header = false;
         o.meta_hint = None;
         o.predefines = String::new();
+        o.defines.clone_from(&self.defines);
+        o.undefines.clone_from(&self.undefines);
         o.parser_pragmas = true;
         o.preprocessed_output = false;
         if std.cxx20() {
@@ -851,6 +883,38 @@ impl Language {
         };
         Ok(features.with_target_builtins(builtins))
     }
+}
+
+/// `extra`'s command-line macros, each name checked to be an identifier:
+/// `NAME` or `NAME=VALUE` definitions and `NAME` undefinitions.
+#[allow(clippy::type_complexity, reason = "the two lists PpOptions takes")]
+fn command_line_macros(
+    extra: &Extra<'_>,
+) -> Result<(Vec<(String, Option<String>)>, Vec<String>), String> {
+    let ident = |n: &str| {
+        let mut c = n.chars();
+        c.next().is_some_and(|f| f == '_' || f.is_ascii_alphabetic())
+            && c.all(|x| x == '_' || x.is_ascii_alphanumeric())
+    };
+    let mut defines = Vec::with_capacity(extra.defines.len());
+    for &d in extra.defines {
+        let (name, value) = match d.split_once('=') {
+            Some((n, v)) => (n, Some(v.to_owned())),
+            None => (d, None),
+        };
+        if !ident(name) {
+            return Err(format!("define `{d}`: `{name}` is not an identifier"));
+        }
+        defines.push((name.to_owned(), value));
+    }
+    let mut undefines = Vec::with_capacity(extra.undefines.len());
+    for &u in extra.undefines {
+        if !ident(u) {
+            return Err(format!("undefine `{u}` is not an identifier"));
+        }
+        undefines.push(u.to_owned());
+    }
+    Ok((defines, undefines))
 }
 
 /// Why an argument is refused by its spelling alone: the ones whose effect
@@ -1195,8 +1259,11 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         no_builtin_names: _,
         dump_written_refs,
         decl_extents,
+        clause_extents,
         dump_decl_extents,
         pp_record,
+        pp_record_scope,
+        pp_record_resolve_skipped,
         dump_pp_record,
         host_call_test_handler,
         host_calls_visible,
@@ -1204,6 +1271,7 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         no_side_outputs,
         written_refs,
         dump_expr_extents,
+        dump_stmt_extents,
         dump_pp_record_source_order,
         working_directory,
         work_dir,
@@ -1211,12 +1279,17 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         fn_names,
         dump_fn_names,
         dump_friend_forms,
+        dump_friend_bindings,
         builtin_literals,
         imacros,
         iprefix,
         prefixed_dirs,
         verify_subst_failed,
         static_init_facts,
+        written_ref_marks,
+        pp_shadow_volatile,
+        pp_shadow_havoc,
+        pp_shadow_params,
     } = a;
     macro_rules! io {
         ($($field:ident),* $(,)?) => {
@@ -1338,6 +1411,26 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         // Kiln 040bc36bf: static-initialization facts recorded for a tooling
         // client (`-fkiln-static-init-facts`, WP-3650).
         static_init_facts,
+        // Kiln fba458ceb: clause-extent table (`-fkiln-clause-extents`,
+        // WP-3703), statement-extent dump (`-fkiln-dump-stmt-extents`,
+        // WP-3702), and preprocessing-record scope (`-fkiln-pp-record=full` /
+        // `structure`, WP-3729).
+        clause_extents,
+        dump_stmt_extents,
+        pp_record_scope,
+        // Kiln 7445c40de: opt-in skipped-inclusion resolution (`-fkiln-pp-record-resolve-skipped`,
+        // WP-3865).
+        pp_record_resolve_skipped,
+        // Kiln ad39b2f43 (batch 6/7): opt-in written-reference marks
+        // (`-fkiln-written-ref-marks`, WP-3918) and shadow-preprocessing flags
+        // (`-fkiln-pp-shadow-*`, WP-3906).
+        written_ref_marks,
+        pp_shadow_volatile,
+        pp_shadow_havoc,
+        pp_shadow_params,
+        // Kiln 9ba2e8364 (batch 10): the friend-binding dump
+        // (`-fkiln-dump-friend-bindings`, WP-4003).
+        dump_friend_bindings,
     );
     // The parts of three option groups that are files or reports; their
     // limits and the sanitizer set are the language's.
@@ -1387,17 +1480,21 @@ fn front_end(
         .map_err(|_| "the source manager's location space is exhausted".to_owned())?;
     let loaded = std::rc::Rc::new(std::cell::RefCell::new(vec![(main_file, checked.main)]));
 
-    let (tu, lex, errors, warnings) = {
+    let (tu, lex, inclusions, errors, warnings) = {
         let engine = DiagEngine::new(&sm, &diag_opts, TextSink::new(buffer.clone(), &diag_opts));
-        let mut pp = Preprocessor::new(&sm, &engine, &interner, lang.pp_options());
+        let mut ppo = lang.pp_options();
+        ppo.pp_record = true;
+        ppo.pp_record_scope = kiln_pp::PpRecordScope::Full;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, ppo);
         configure(&mut pp, snippet, checked, lang, &loaded, features);
         pp.enter_main_file(main_file);
         let (tu, pp) =
             parse_preprocessed(pp, Arc::clone(&interner), &engine, target, &popts, limits);
         let lex = *pp.lex_options();
+        let inclusions = extract_inclusions(pp.record(), &sm, &interner, main_file)?;
         drop(pp);
         engine.flush();
-        (tu, lex, engine.error_count(), engine.warning_count())
+        (tu, lex, inclusions, engine.error_count(), engine.warning_count())
     };
     let diagnostics = buffer.contents();
     let loaded = loaded.borrow().clone();
@@ -1412,7 +1509,23 @@ fn front_end(
         loaded,
         interner,
         lex,
+        inclusions,
     })
+}
+
+/// Extracts the snippet's inclusion table from the preprocessor's record,
+/// failing closed (`Err`) if no record was kept rather than returning an empty
+/// table (WP-180 fix round 1, N2).
+fn extract_inclusions(
+    record: Option<&kiln_pp::PpRecord>,
+    sm: &SourceManager,
+    interner: &Interner,
+    main_file: FileId,
+) -> Result<crate::inclusions::Inclusions, String> {
+    match record {
+        Some(r) => Ok(crate::inclusions::Inclusions::from_record(r, sm, interner, Some(main_file))),
+        None => Err("the preprocessor recorded no preprocessing record".to_owned()),
+    }
 }
 
 /// `#if`'s integer model for the target (`Job::configure_preprocessor`).
@@ -1546,7 +1659,7 @@ mod tests {
         target: Option<&str>,
     ) -> Result<(u32, String), String> {
         let files = [("main.cpp", text)];
-        parse_with(&one(&files, std), &Extra { args, target }, |p| {
+        parse_with(&one(&files, std), &Extra { args, target, ..Default::default() }, |p| {
             (p.errors, p.diagnostics.clone())
         })
     }
@@ -1652,12 +1765,16 @@ mod tests {
         "-fdump-record-layouts",
         "-fkiln-dump-cfg",
         "-fkiln-memory-report",
-        // The preprocessing record (Kiln WP-2110, WP-101).
+        // The preprocessing record (Kiln WP-2110, WP-101; WP-3729 scopes).
         "-fkiln-pp-record",
+        "-fkiln-pp-record=full",
+        "-fkiln-pp-record=structure",
         "-fkiln-dump-pp-record",
-        // Kiln WP-2320, WP-2327, WP-2112, WP-2121 (WP-066).
+        // Kiln WP-2320, WP-2327, WP-2112, WP-2121 (WP-066); WP-3702, WP-3703.
         "-fkiln-written-refs",
+        "-fkiln-clause-extents",
         "-fkiln-dump-expr-extents",
+        "-fkiln-dump-stmt-extents",
         "-fkiln-dump-pp-record=source-order",
         "-working-directory=/",
         "-ftime-trace",
@@ -1879,7 +1996,9 @@ mod tests {
     // `-ffp-eval-method=`'s `__FLT_EVAL_METHOD__`.
     #[test]
     fn wp038_fields_set_by_hand() {
-        let lang = |args: &[&str], target| Language::new("c++20", &Extra { args, target }).unwrap();
+        let lang = |args: &[&str], target| {
+            Language::new("c++20", &Extra { args, target, ..Default::default() }).unwrap()
+        };
         assert!(!lang(&[], None).parse_options().complex_promoted);
         assert!(lang(&["-fcomplex-arithmetic=promoted"], None).parse_options().complex_promoted);
         assert!(!lang(&["-fcomplex-arithmetic=basic"], None).parse_options().complex_promoted);
@@ -1952,7 +2071,11 @@ mod tests {
                 )
             })
             .collect();
-        let extra = Extra { args: &["-fcontracts", "-frounding-math"], target: Some("aarch64") };
+        let extra = Extra {
+            args: &["-fcontracts", "-frounding-math"],
+            target: Some("aarch64"),
+            ..Default::default()
+        };
         let digest = |text: &str| {
             let files = [("main.cpp", text)];
             parse_with(&one(&files, "c++23"), &extra, |p| {
@@ -1985,12 +2108,41 @@ mod tests {
         }
     }
 
+    // WP-180 fix round 3 (SF-C4): `Extra::defines` / `Extra::undefines`
+    // are `-D` / `-U`: made in `<built-in>`, `NAME` is `NAME 1`, the
+    // undefines after the defines; a name that is no identifier is
+    // refused, and `-D` stays refused among the arguments.
+    #[test]
+    fn wp180_defines_are_command_line_macros() {
+        let text = "#if X == 1 && Y == 7 && !defined(Z)\nint ok;\n#else\n#error wrong\n#endif\n";
+        let files = [("main.cpp", text)];
+        let extra = Extra { defines: &["X", "Y=7", "Z"], undefines: &["Z"], ..Default::default() };
+        let got = parse_with(&one(&files, "c++20"), &extra, |p| {
+            let builtin = p.inclusions().stream.events.iter().any(|e| {
+                e.ctx == crate::inclusions::PpCtx::Builtin
+                    && matches!(e.kind, crate::inclusions::PpEventKind::Define { .. })
+            });
+            (p.errors, p.diagnostics.clone(), builtin)
+        })
+        .unwrap();
+        assert_eq!((got.0, got.2), (0, true), "{}", got.1);
+        let wrong = parse_with(&one(&files, "c++20"), &Extra::default(), |p| p.errors).unwrap();
+        assert!(wrong > 0, "without the defines the `#error` is reached");
+        for (d, u) in [(&["1X"][..], &[][..]), (&["X-Y=1"][..], &[][..]), (&[][..], &["Y=1"][..])] {
+            let extra = Extra { defines: d, undefines: u, ..Default::default() };
+            assert!(Language::new("c++20", &extra).is_err(), "{d:?} {u:?}");
+        }
+        let extra = Extra { args: &["-DX=1"], ..Default::default() };
+        assert!(Language::new("c++20", &extra).is_err());
+    }
+
     // WP-173 fix round 1 (item 2, kills M2 & M4): `snippet` keeps
     // `static_init_facts` off in `Language::parse_options` and refuses
     // `-fkiln-static-init-facts` through `io_change`.
     #[test]
     fn wp173_snippet_static_init_facts_is_off_and_flag_refused() {
-        let extra = Extra { args: &["-fkiln-static-init-facts"], target: None };
+        let extra =
+            Extra { args: &["-fkiln-static-init-facts"], target: None, ..Default::default() };
         let Err(err) = Language::new("c++20", &extra) else {
             panic!("-fkiln-static-init-facts must be refused by io_change");
         };
@@ -2013,5 +2165,17 @@ mod tests {
         })
         .expect("snippet::parse");
         assert_eq!((flag, any_fact, errors), (false, false, 0));
+    }
+
+    // WP-180 fix round 1 (N2): missing preprocessing record fails closed
+    // instead of returning an empty `Inclusions` table.
+    #[test]
+    fn wp180_missing_pp_record_fails_closed() {
+        let sm = SourceManager::new();
+        let interner = Interner::new();
+        let main = sm.add_virtual("main.cpp", String::new()).unwrap();
+        let err = extract_inclusions(None, &sm, &interner, main)
+            .expect_err("missing pp_record must fail closed, not return default");
+        assert!(err.contains("preprocessing record"), "{err}");
     }
 }

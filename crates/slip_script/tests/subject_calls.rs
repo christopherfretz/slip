@@ -29,7 +29,7 @@ fn with_args<R>(
     f: impl FnOnce(&Parsed<'_>, &KilnSubject<'_>) -> R,
 ) -> R {
     let snippet = Snippet { files, main: files[0].0, include: &[], std: "c++23" };
-    let extra = Extra { args, target: None };
+    let extra = Extra { args, target: None, ..Default::default() };
     parse_with_tables(&snippet, &extra, |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
         let owned = |_: &[u8]| true;
@@ -166,14 +166,12 @@ int g(S s) { return s.f(2); }
     });
 }
 
-/// Kiln hole (`docs/wp/WP-148.md` "For Kiln" #2, `kiln_ast/src/expr_extent.rs:238`):
+/// Kiln WP-3691 (pinned in WP-191, fixing WP-148 "For Kiln" #2):
 /// `WrittenExtents::written_first` starts an explicit-object-parameter member
-/// call `s.f(2)` at the callee `f` rather than the object `s`, returning `f(2)`
-/// instead of `s.f(2)`. `calls::expr_tokens` adjusts `first` for `Object::Before`
-/// (`calls.rs:1038-1049`). This test pins the defect so it fails once Kiln fixes
-/// it and the adjustment can be deleted.
+/// call `s.f(2)` at the object `s` (returning `"s.f(2)"`, not `"f(2)"`), so
+/// `calls::expr_tokens` no longer needs an `Object::Before` adjustment.
 #[test]
-fn kiln_hole_explicit_object_call_written_extent_starts_at_callee() {
+fn wp191_explicit_object_call_written_extent_starts_at_object() {
     use slip_kiln::kiln::ast::expr::ExprKind;
     use slip_kiln::kiln::ast::ids::ExprId;
     use slip_kiln::kiln::parse::ExprExtents;
@@ -191,10 +189,7 @@ int g(S s) { return s.f(2); }
         let (first, last) = ee.written_extent(call).expect("written extent");
         let r = slip_kiln::ranges::file_range(u, first, last).expect("file range");
         let text = &u.sm().text(r.file)[r.lo as usize..r.hi as usize];
-        assert_eq!(
-            text, "f(2)",
-            "Kiln fixed WrittenExtents::written_first: delete calls.rs Object::Before adjustment"
-        );
+        assert_eq!(text, "s.f(2)");
     });
 }
 
@@ -1089,11 +1084,9 @@ call_in_type!(
     "auto lam = []() -> decltype(f(1)) { return 0; };"
 );
 
-/// §6.7 rule 3, a hole of version 0: an array bound written in a
-/// declarator. Kiln keeps the value of a constant bound but not the
-/// expression (`size_expr` is `None`), so the call is not in the tree.
+/// §6.7 rule 3: an array bound written in a declarator (un-ignored in WP-233:
+/// stale ignore; already met at 49015a109, Kiln WP-3015 `5f12f8708`).
 #[test]
-#[ignore = "pending Kiln: no expression for a constant array bound (docs/wp/WP-086.md \"For Kiln\")"]
 fn s6_7_rule3_pending_in_an_array_bound() {
     // The reviewer's lines.
     let src = "\
@@ -2448,7 +2441,7 @@ fn run_differential_parse(
         side.files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: &side.std };
     let args: Vec<&str> = side.args.iter().map(String::as_str).collect();
-    let extra = Extra { args: &args, target: side.target.as_deref() };
+    let extra = Extra { args: &args, target: side.target.as_deref(), ..Default::default() };
     if let Err(e) = parse_with_tables(&snippet, &extra, |p| f(p, d)) {
         // `parse_with_tables`' own errors (`slip_kiln::snippet`): a callback
         // or front-end panic must fail the test rather than being counted as
@@ -2675,16 +2668,17 @@ fn kiln_sides(dir: &std::path::Path, std: &str) -> Vec<(String, Vec<Side>)> {
 /// spelled), and the reverse direction finds every call clang has with
 /// its `)` written, also through a macro (finding 2) and in a template
 /// head, an `alignas` and an alias (finding 4, the forms clang's dump
-/// holds). Skipped visibly without clang.
+/// holds). Requires `clang++-19` on `PATH` (checked by `cargo xtask ci`
+/// preflight); panics if absent.
 #[test]
 fn review086_differential_on_the_review_programs() {
-    if std::process::Command::new(CLANG).arg("--version").output().is_err() {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no {CLANG}");
-        eprintln!(
-            "SKIP subject_calls.rs review086_differential_on_the_review_programs: no {CLANG}"
-        );
-        return;
-    }
+    assert!(
+        std::process::Command::new(CLANG)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success()),
+        "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
+    );
     let src = "\
 struct O { bool a = false; long b = 0; };
 int f(const O&);
@@ -2742,13 +2736,14 @@ fn typedef_chain(n: usize) -> String {
 /// chain of 4,200 took the host's memory before the bound): the
 /// differential refuses it at [`DUMP_LIMIT`] and counts it, without
 /// reading it whole. The subject's own walk of the digest's chain stays
-/// small. Skipped visibly without clang.
+/// small. Requires `clang++-19` on `PATH` (checked by `cargo xtask ci`
+/// preflight); panics if absent.
 #[test]
 fn review086_differential_refuses_an_oversized_dump() {
     let src = typedef_chain(4200);
     let files = [("main.cpp", src.as_str())];
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
-    let extra = Extra { args: &[], target: None };
+    let extra = Extra { args: &[], target: None, ..Default::default() };
     let calls = parse_with_tables(&snippet, &extra, |p| {
         assert_eq!(p.errors, 0);
         let owned = |_: &[u8]| true;
@@ -2756,13 +2751,13 @@ fn review086_differential_refuses_an_oversized_dump() {
         s.call_sites().len()
     });
     assert_eq!(calls, Ok(0));
-    if std::process::Command::new(CLANG).arg("--version").output().is_err() {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no {CLANG}");
-        eprintln!(
-            "SKIP subject_calls.rs review086_differential_refuses_an_oversized_dump: no {CLANG}"
-        );
-        return;
-    }
+    assert!(
+        std::process::Command::new(CLANG)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success()),
+        "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
+    );
     let side = Side {
         files: vec![("main.cpp".to_owned(), typedef_chain(200))],
         std: "c++20".to_owned(),
@@ -2780,21 +2775,15 @@ fn review086_differential_refuses_an_oversized_dump() {
 /// Item 7: the extents of calls and arguments against clang 19, over
 /// every pair-test snippet of the digest (both sides) and every test of
 /// Kiln's `tests/codegen` (C++26); with `SLIP_WP086_CONFORMANCE=1`, also
-/// every test of Kiln's `tests/conformance`. A missing clang is a
-/// visible skip, and an error under `SLIP_REQUIRE_ALL=1`.
+/// every test of Kiln's `tests/conformance`. Requires `clang++-19` on `PATH`
+/// (checked by `cargo xtask ci` preflight); panics if absent.
 #[test]
 #[allow(clippy::too_many_lines, reason = "the run, then the report of both directions")]
 fn item7_differential_against_clang() {
-    let version = std::process::Command::new(CLANG).arg("--version").output();
-    let Ok(version) = version.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()) else {
-        let reason = format!("no {CLANG} on PATH");
-        assert!(
-            std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"),
-            "SLIP_REQUIRE_ALL=1 and {reason}"
-        );
-        eprintln!("SKIP subject_calls.rs item7_differential_against_clang: {reason}");
-        return;
-    };
+    let version = std::process::Command::new(CLANG).arg("--version").output().map_or_else(
+        |e| panic!("`{CLANG}` is required (checked by `cargo xtask ci` preflight): {e}"),
+        |o| String::from_utf8_lossy(&o.stdout).into_owned(),
+    );
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let tests = root.join("../slip_digest/tests");
     let mut support: Vec<(String, String)> = Vec::new();
@@ -3029,11 +3018,13 @@ fn run_isolated_child_test(child_name: &str, scratch_tag: &str) -> Vec<std::ffi:
 /// files in the inherited `TMPDIR`.
 #[test]
 fn wp167_clang_dump_crash_leaves_no_tmp_files() {
-    if std::process::Command::new(CLANG).arg("--version").output().is_err() {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no {CLANG}");
-        eprintln!("SKIP subject_calls.rs wp167_clang_dump_crash_leaves_no_tmp_files: no {CLANG}");
-        return;
-    }
+    assert!(
+        std::process::Command::new(CLANG)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success()),
+        "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
+    );
     let leaked = run_isolated_child_test("wp167_clang_dump_crash_child", "wp167-isolated-tmp");
     assert!(leaked.is_empty(), "clang_dump leaked files into inherited TMPDIR: {leaked:?}");
 }
@@ -3104,13 +3095,13 @@ fn wp171_clang_crash_classification_and_allowlist() {
 /// `d.crashed`, not `d.clang_errors`.
 #[test]
 fn wp171_differential_records_clang_crash_separately_from_errors() {
-    if std::process::Command::new(CLANG).arg("--version").output().is_err() {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no {CLANG}");
-        eprintln!(
-            "SKIP subject_calls.rs wp171_differential_records_clang_crash_separately_from_errors: no {CLANG}"
-        );
-        return;
-    }
+    assert!(
+        std::process::Command::new(CLANG)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success()),
+        "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
+    );
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = root.join("../slip_digest/tests/differ/_/spelling-prefix-pack-indexing");
     let sides = pair_sides(&dir, &[]);

@@ -90,43 +90,95 @@ impl Walk<'_> {
     /// of its own (`DeclNode` `ty-type`). Memoised per parse, or per unit
     /// when the type holds a reference to one of the unit's local
     /// entities (digest §4.2).
+    fn lookup_type_memo(&mut self, raw: u32, unit_key: u64, no_exc: bool) -> Option<TypeRef> {
+        let memo = if no_exc { &self.type_memo_no_exc } else { &self.type_memo };
+        if let Some(&(t, height)) = memo.get(&raw)
+            && self.fits_depth(height)
+        {
+            self.left_out += u64::from(t.spelling);
+            self.op_refs += u64::from(t.refs);
+            return Some(t);
+        }
+        if let Some(&(t, height)) = self.unit.types.get(&unit_key)
+            && self.fits_depth(height)
+        {
+            self.unit.local_uses += 1;
+            self.left_out += u64::from(t.spelling);
+            self.op_refs += u64::from(t.refs);
+            return Some(t);
+        }
+        // A pure abort that may be served here (`pure.rs`).
+        let at = (raw, no_exc, self.depth);
+        if let Some((t, f)) = self.abort_memo.get(&at)
+            && self.pure_serves(f)
+        {
+            let (t, f) = (*t, f.clone());
+            self.pure_hit(&f);
+            self.aborts += 1;
+            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
+            self.left_out += u64::from(t.spelling);
+            self.op_refs += u64::from(t.refs);
+            return Some(t);
+        }
+        // The unit's own map: its entries were stored, and are served,
+        // while this unit is current, and every computation that puts an
+        // entity in progress takes the unit first (`take_unit`), so the
+        // sets are the same at both points and the check never fails. It
+        // is kept so that every abort hit passes one rule (`pure.rs`).
+        if let Some((t, f)) = self.unit.abort_types.get(&at)
+            && self.pure_serves(f)
+        {
+            let (t, f) = (*t, f.clone());
+            self.pure_hit(&f);
+            self.aborts += 1;
+            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
+            self.unit.local_uses += 1;
+            self.left_out += u64::from(t.spelling);
+            self.op_refs += u64::from(t.refs);
+            return Some(t);
+        }
+        None
+    }
+
     #[allow(
         clippy::many_single_char_names,
         reason = "the names of digest-kinds: s stream, d declaration, e entity, n node, q type"
     )]
     pub(crate) fn type_digest(&mut self, q: QualType, no_exc: bool) -> TypeRef {
+        self.bump_type_steps(1);
         // Numbering an owner reads no type (`local.rs`).
         if crate::local::numbering_mode(self) {
             return TypeRef { digest: Digest([0; 32]), cause: None, spelling: false, refs: false };
         }
+        self.type_digest_inner(q, no_exc)
+    }
+
+    #[allow(
+        clippy::many_single_char_names,
+        reason = "the names of digest-kinds: s stream, d declaration, e entity, n node, q type"
+    )]
+    fn type_digest_inner(&mut self, q: QualType, no_exc: bool) -> TypeRef {
         if let Some(t) = self.aligned_sugar_digest(q, no_exc) {
             return t;
         }
         let c = self.ast.types.canonical(q);
         let raw = c.to_raw();
-        let memo = if no_exc { &self.type_memo_no_exc } else { &self.type_memo };
-        if let Some(&t) = memo.get(&raw) {
-            self.left_out += u64::from(t.spelling);
-            self.op_refs += u64::from(t.refs);
-            return t;
-        }
         let unit_key = u64::from(raw) | (u64::from(no_exc) << 32);
-        if let Some(&t) = self.unit.types.get(&unit_key) {
-            self.unit.local_uses += 1;
-            self.left_out += u64::from(t.spelling);
-            self.op_refs += u64::from(t.refs);
+        // A friend class template's head writes template parameter depths
+        // relative to its own (`Walk::head_depth_base`, WP-126 fix round
+        // 2): a type that holds a template parameter is written there
+        // without the memos. A type that holds none (neither dependent
+        // nor instantiation-dependent, its canonical form) writes no depth,
+        // so the memos serve it as anywhere (fix round 3, SF1: a reused
+        // non-dependent type was otherwise written once per use).
+        let use_memo = self.head_depth_base.is_none()
+            || !self.ast.types.flags(c.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION);
+        if use_memo && let Some(t) = self.lookup_type_memo(raw, unit_key, no_exc) {
             return t;
         }
-        if let Some(&(t, local)) = self.abort_memo.get(&(raw, no_exc)) {
-            // Computed below a limit hit within this outermost call: the
-            // same result, the same hit (F4).
-            self.aborts += 1;
-            self.unit.local_uses += u64::from(local);
-            self.left_out += u64::from(t.spelling);
-            self.op_refs += u64::from(t.refs);
-            return t;
-        }
+        let h_mark = self.start_height();
         if !self.enter() {
+            let _ = self.finish_height(h_mark);
             return TypeRef {
                 digest: Digest([0; 32]),
                 cause: Some(TOO_DEEP),
@@ -135,10 +187,13 @@ impl Walk<'_> {
             };
         }
         let aborts = self.aborts;
+        let cycle_aborts = self.cycle_aborts;
+        let node_aborts = self.node_aborts;
         let uses = self.unit.local_uses;
         let rooted = self.local.self_rooted;
         let left_out = self.left_out;
         let refs = self.op_refs;
+        let mark = self.pure_start();
         let mut s = Stream::new();
         // The expression state is the unit's: a memoised type must not
         // depend on it (`Walk::take_expr_state`).
@@ -147,14 +202,21 @@ impl Walk<'_> {
         self.local.in_type += 1;
         self.type_nesting += 1;
         // A type is memoised per parse and names what it holds by value
-        // (a template argument), whoever asks (digest §9).
+        // (a template argument), whoever asks (digest §9). Put the
+        // unit's local state (holder, scopes, content, generic) aside
+        // while writing the type so that a profile's full-walked operand
+        // (e.g. `ChooseExpr` holding `__builtin_FUNCTION()`) or a
+        // rule-11 `templated_at` check cannot read the unit that asked
+        // first and corrupt the parse-wide `type_memo` (WP-106, WP-123).
         self.by_value += 1;
-        self.type_stream(&mut s, c, no_exc);
+        crate::local::detached(self, |w| w.type_stream(&mut s, c, no_exc));
         self.by_value -= 1;
         self.type_nesting -= 1;
         self.local.in_type -= 1;
         self.unit.expr = expr;
         self.leave();
+        let height = self.finish_height(h_mark);
+        let filter = self.pure_end(mark, self.aborts == aborts);
         let h = s.finish(TYPE_TAG);
         let h = self.hashed(h);
         let t = TypeRef {
@@ -163,20 +225,28 @@ impl Walk<'_> {
             spelling: self.left_out != left_out,
             refs: self.op_refs != refs,
         };
-        let local = self.unit.local_uses != uses || self.local.self_rooted != rooted;
-        if self.aborts == aborts {
-            if local {
-                self.unit.types.insert(unit_key, t);
-            } else if no_exc {
-                self.type_memo_no_exc.insert(raw, t);
-            } else {
-                self.type_memo.insert(raw, t);
+        let used_local = self.unit.local_uses != uses;
+        let same_root = self.local.self_rooted == rooted;
+        let local = used_local || !same_root;
+        if use_memo {
+            if self.aborts == aborts {
+                if local {
+                    self.unit.types.insert(unit_key, (t, height));
+                } else if no_exc {
+                    self.type_memo_no_exc.insert(raw, (t, height));
+                } else {
+                    self.type_memo.insert(raw, (t, height));
+                }
+            } else if self.cycle_aborts == cycle_aborts
+                && self.node_aborts == node_aborts
+                && same_root
+            {
+                if used_local {
+                    self.unit.abort_types.insert((raw, no_exc, h_mark.1), (t, filter));
+                } else {
+                    self.abort_memo.insert((raw, no_exc, h_mark.1), (t, filter));
+                }
             }
-        } else if self.type_nesting > 0 {
-            self.abort_memo.insert((raw, no_exc), (t, local));
-        }
-        if self.type_nesting == 0 {
-            self.abort_memo.clear();
         }
         t
     }
@@ -235,9 +305,6 @@ impl Walk<'_> {
         self.leave();
         let h = s.finish(TYPE_TAG);
         let h = self.hashed(h);
-        if self.type_nesting == 0 {
-            self.abort_memo.clear();
-        }
         Some(TypeRef { digest: h.digest, cause: h.cause, spelling: inner.spelling, refs: false })
     }
 
@@ -293,6 +360,29 @@ impl Walk<'_> {
         })
     }
 
+    /// Read-only lookup of a `StringLiteral`'s element type digest (without its
+    /// array bound; `m4-trusted-base-gaps.md` §4.2, WP-188).
+    ///
+    /// Called immediately after `write_type(s, n.ty)` has already memoised
+    /// `ConstantArray { elem, .. }` and `elem`, so reading `self.type_memo`
+    /// mutates nothing (no `digest.bytes` bump, no memo change, no worklist
+    /// side effect).
+    pub(crate) fn string_elem_type_digest(&self, expr: ExprId) -> Option<Digest> {
+        let ty = self.ast.exprs.get(expr).ty();
+        let c = self.ast.types.canonical(ty);
+        let TypeView::ConstantArray(slip_kiln::kiln::ast::types::ConstArray {
+            elem,
+            size: _,
+            size_expr: None,
+        }) = self.ast.types.view(c.ty())
+        else {
+            return None;
+        };
+        let elem_c = self.ast.types.canonical(elem);
+        let &(tr, _) = self.type_memo.get(&elem_c.to_raw())?;
+        tr.cause.is_none().then_some(tr.digest)
+    }
+
     /// The stream of canonical type `c`: `Quals`, then `enum TypeView`.
     fn type_stream(&mut self, s: &mut Stream, c: QualType, no_exc: bool) {
         debug_assert!(
@@ -326,12 +416,15 @@ impl Walk<'_> {
                     s.indeterminate(Cause::Unsupported("BuiltinType"));
                 }
             }
-            TypeView::BitInt { signed, width } => {
+            TypeView::BitInt { signed, width, width_expr } => {
                 s.tag(type_view::BIT_INT).bool(signed).uv(u64::from(width));
+                if width_expr.is_some() {
+                    s.indeterminate(sugar("BitInt/width_expr"));
+                }
             }
             TypeView::DependentBitInt { signed, width } => {
                 s.tag(type_view::DEPENDENT_BIT_INT).bool(signed);
-                crate::expr_dep::profile(self, s, width);
+                self.write_expr_operand(s, width);
             }
             TypeView::Pointer(x) => {
                 s.tag(type_view::POINTER);
@@ -399,10 +492,13 @@ impl Walk<'_> {
                 s.tag(type_view::ATOMIC);
                 self.write_type(s, x);
             }
-            TypeView::Vector { elem, count, kind } => {
+            TypeView::Vector { elem, count, kind, size_expr } => {
                 s.tag(type_view::VECTOR);
                 self.write_type(s, elem);
                 s.uv(u64::from(count)).tag(vector_kind::row(&kind));
+                if size_expr.is_some() {
+                    s.indeterminate(sugar("Vector/size_expr"));
+                }
             }
             TypeView::DependentVector { elem, size, kind } => {
                 s.tag(type_view::DEPENDENT_VECTOR);
@@ -437,10 +533,9 @@ impl Walk<'_> {
                     .indeterminate(sugar("TypeView/TemplateTypeParm"));
             }
             TypeView::CanonTemplateTypeParm { depth, index, pack } => {
-                s.tag(type_view::CANON_TEMPLATE_TYPE_PARM)
-                    .uv(u64::from(depth))
-                    .uv(u64::from(index))
-                    .bool(pack);
+                s.tag(type_view::CANON_TEMPLATE_TYPE_PARM);
+                crate::templ::write_head_depth(self, s, depth);
+                s.uv(u64::from(index)).bool(pack);
             }
             TypeView::SubstTemplateTypeParm {
                 replacement: _,
@@ -511,7 +606,7 @@ impl Walk<'_> {
             }
             TypeView::TypeOf { operand, underlying, unqual } => {
                 s.tag(type_view::TYPE_OF);
-                self.write_type_of_operand(s, operand);
+                self.write_type_of_operand(s, operand, unqual);
                 s.bool(unqual);
                 if underlying.is_some() {
                     s.indeterminate(sugar("TypeView/TypeOf.underlying"));
@@ -544,7 +639,12 @@ impl Walk<'_> {
             TypeView::DeducedTemplateSpecialization { name, deduced } => {
                 s.tag(type_view::DEDUCED_TEMPLATE_SPECIALIZATION);
                 self.write_template_name(s, name);
-                if deduced.is_some() {
+                // The placeholder of a templated entity deduced as dependent is
+                // canonical with `deduced` the builtin dependent type (Kiln
+                // WP-3710, `kiln_ast/src/types/canon.rs`, `dtst_node`).
+                let dependent = deduced == Some(QualType::DEPENDENT);
+                s.bool(dependent);
+                if deduced.is_some() && !dependent {
                     s.indeterminate(sugar("TypeView/DeducedTemplateSpecialization.deduced"));
                 }
             }
@@ -571,13 +671,15 @@ impl Walk<'_> {
         }
     }
 
-    /// `enum TypeOfOperand`: a canonical type holds `Profile`.
-    fn write_type_of_operand(&mut self, s: &mut Stream, op: TypeOfOperand) {
+    /// `enum TypeOfOperand`: a canonical type holds `Profile`, or `Type` for a
+    /// dependent `typeof_unqual(T)` (Kiln WP-3736).
+    fn write_type_of_operand(&mut self, s: &mut Stream, op: TypeOfOperand, unqual: bool) {
         s.tag(type_of_operand::row(&op));
         match op {
             TypeOfOperand::Expr(_) => {
                 s.indeterminate(sugar("TypeOfOperand/Expr"));
             }
+            TypeOfOperand::Type(t) if unqual => self.write_type(s, t),
             TypeOfOperand::Type(_) => {
                 s.indeterminate(sugar("TypeOfOperand/Type"));
             }
@@ -706,7 +808,8 @@ impl Walk<'_> {
             return;
         }
         let types = &self.ast.types;
-        let view = types.nns_view(types.canonical_nns(n));
+        let canon = types.canonical_nns(n);
+        let view = types.nns_view(canon);
         s.tag(nns::row(&view));
         match view {
             Nns::Global => {}
@@ -771,7 +874,8 @@ impl Walk<'_> {
             return;
         }
         let types = &self.ast.types;
-        let view = types.template_name_view(types.canonical_template_name(n));
+        let canon = types.canonical_template_name(n);
+        let view = types.template_name_view(canon);
         s.tag(template_name::row(&view));
         match view {
             TemplateName::Template(d) => self.write_ref(s, d),
@@ -791,7 +895,8 @@ impl Walk<'_> {
                 s.indeterminate(sugar("TemplateName/TemplateTemplateParm"));
             }
             TemplateName::CanonTemplateTemplateParm { depth, index, pack } => {
-                s.uv(u64::from(depth)).uv(u64::from(index)).bool(pack);
+                crate::templ::write_head_depth(self, s, depth);
+                s.uv(u64::from(index)).bool(pack);
             }
             TemplateName::SubstTemplateTemplateParm { replacement: _, associated: _, index: _ } => {
                 s.indeterminate(sugar("TemplateName/SubstTemplateTemplateParm"));
@@ -842,10 +947,19 @@ impl Walk<'_> {
             return;
         }
         let types = &self.ast.types;
+        // Walk `l` itself rather than `canonical_args(l)` so each
+        // `ArgView::Expr { expr, profile: Some(_) }` profiles `expr` (this
+        // site's own expression) rather than `ProfileEntry::first_expr` (an
+        // earlier spelling's expression). Each argument's bytes are canonical
+        // (matching `canonical_args(l)` byte-for-byte), while `left_out` raises
+        // and `operands::mark_in_head` stay on this site's own AST nodes.
         let views: Vec<ArgView> = types
-            .args(types.canonical_args(l))
+            .args(l)
             .iter()
-            .map(slip_kiln::kiln::ast::types::TemplateArg::view)
+            .map(|&a| match a.view() {
+                ArgView::Expr { profile: Some(_), .. } | ArgView::Pack(_) => a.view(),
+                _ => types.canonical_arg(a).view(),
+            })
             .collect();
         s.count(views.len());
         for v in views {
@@ -881,7 +995,17 @@ impl Walk<'_> {
                     s.uv(u64::from(n));
                 }
             }
-            ArgView::Expr { expr, profile: _ } => {
+            ArgView::Expr { expr, profile: Some(_) } => {
+                // Canonicalised to `ArgView::Profile` (same tag and bytes as
+                // `expr_dep::profile`), walking `expr` itself rather than
+                // `ProfileEntry::first_expr` so `left_out` and `head_claims`
+                // stay on this spelling's own nodes.
+                s.tag(arg_view::PROFILE);
+                self.spelling_off += 1;
+                crate::expr_dep::profile_expr(self, s, expr);
+                self.spelling_off -= 1;
+            }
+            ArgView::Expr { expr, profile: None } => {
                 // An argument Kiln never converted; a canonical list holds
                 // no profile with it (`canonical_arg`).
                 s.tag(arg_view::EXPR);
@@ -1118,4 +1242,648 @@ fn declaration_aligned(ast: &slip_kiln::kiln::ast::Ast, r: DeclId) -> bool {
         .iter::<slip_kiln::kiln::ast::AttrId>(ast.attrs.of_decl(r))
         .any(|a| ast.attrs.get(a).kind == AttrKind::ALIGNED)
         || ast.decls.cold.alignment.get(r).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use slip_kiln::kiln::ast::QualType;
+    use slip_kiln::kiln::ast::decl::DeclKind;
+    use slip_kiln::kiln::ast::ids::DeclId;
+    use slip_kiln::kiln::ast::types::TypeView;
+    use slip_model::Digest;
+    use slip_model::keys::RuleTable;
+
+    use crate::walk::Walk;
+    use crate::{Cause, Detail, Input, Options};
+
+    type UnitMap = BTreeMap<Digest, (Digest, Option<Cause>)>;
+
+    fn walk_in_two_orders(src: &str) -> (UnitMap, UnitMap) {
+        walk_files_in_two_orders(&[("main.cpp", src)])
+    }
+
+    fn walk_files_in_two_orders(files: &[(&str, &str)]) -> (UnitMap, UnitMap) {
+        std::thread::scope(|sc| {
+            std::thread::Builder::new()
+                .stack_size(crate::STACK_SIZE)
+                .spawn_scoped(sc, || {
+                    let snippet = slip_kiln::snippet::Snippet {
+                        files,
+                        main: "main.cpp",
+                        include: &[""],
+                        std: "c++20",
+                    };
+                    slip_kiln::snippet::parse(&snippet, |p| {
+                        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                        let path = |_| Vec::new();
+                        let input = Input {
+                            ast: p.ast,
+                            sm: p.sm,
+                            subject_path: &path,
+                            inclusions: Some(p.inclusions()),
+                        };
+                        let rules = RuleTable::empty();
+                        let options = Options {
+                            rules: &rules,
+                            read_only: crate::ReadOnly::NO_FILE,
+                            detail: Detail::None,
+                            names: false,
+                            rule_use: false,
+                            existing: &[],
+                            existing_local: &[],
+                            existing_openings: &[],
+                            owned_lists: false,
+                            reach_net: false,
+                        };
+                        let collect = |reverse: bool| {
+                            let mut w = Walk::new(&input, &rules);
+                            crate::units::collect(&mut w);
+                            crate::local::number_all(&mut w);
+                            if reverse {
+                                w.queue.reverse();
+                            }
+                            let mut written = Vec::new();
+                            let mut i = 0;
+                            while i < w.queue.len() {
+                                let (e, class) = w.queue[i];
+                                i += 1;
+                                if let Some(u) = crate::units::write(&mut w, e, class) {
+                                    written.push(u);
+                                }
+                            }
+                            let _ = &options;
+                            written
+                                .into_iter()
+                                .map(|u| (u.key, (u.digest, u.cause())))
+                                .collect::<BTreeMap<_, _>>()
+                        };
+                        (collect(false), collect(true))
+                    })
+                    .expect("parses")
+                })
+                .expect("a thread")
+                .join()
+                .expect("the walk")
+        })
+    }
+
+    // WP-106 item 6: digesting the units of one source in forward and
+    // reverse order must produce identical digests for every unit,
+    // including when a canonical type's profile contains a full-walked
+    // expression shared between a namespace-scope unit and a local class.
+    #[test]
+    fn type_memo_independent_of_unit_order() {
+        let src = "\
+            template <class T> using D = decltype(__builtin_choose_expr(true, __builtin_FUNCTION(), \"\"), T());\n\
+            template <class T> struct Box { D<T> *p; };\n\
+            template <class T> void ft() {\n\
+                struct L {\n\
+                    D<T> *p;\n\
+                };\n\
+            }\n";
+        let (fwd, rev) = walk_in_two_orders(src);
+        assert_eq!(fwd, rev, "unit digests must not depend on which unit asked for a type first");
+    }
+
+    // WP-106 item 6 & mutation check: a type digest that references a
+    // local entity of its unit is memoised in `unit.types`, never in the
+    // parse-wide `type_memo`.
+    #[test]
+    fn local_type_memo_is_per_unit() {
+        let src = "\
+            template <class T> void f(T t) {\n\
+                int a = 0;\n\
+                int b = 1;\n\
+                decltype(a + t) x;\n\
+                decltype(b + t) y;\n\
+                (void)x; (void)y;\n\
+            }\n";
+        std::thread::scope(|sc| {
+            std::thread::Builder::new()
+                .stack_size(crate::STACK_SIZE)
+                .spawn_scoped(sc, || {
+                    let files = [("main.cpp", src)];
+                    let snippet = slip_kiln::snippet::Snippet {
+                        files: &files,
+                        main: "main.cpp",
+                        include: &[""],
+                        std: "c++20",
+                    };
+                    slip_kiln::snippet::parse(&snippet, |p| {
+                        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                        let path = |_| Vec::new();
+                        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+                        let rules = RuleTable::empty();
+                        let mut w = Walk::new(&input, &rules);
+                        // Find the `DependentDecltype` type of `x`.
+                        let x_ty = p
+                            .ast
+                            .decls
+                            .ids()
+                            .find_map(|d: DeclId| {
+                                let n = p.ast.decls.get(d);
+                                (n.kind() == DeclKind::Var
+                                    && n.name().as_ident().is_some_and(|s| {
+                                        p.ast.symbols().as_str(s) == "x"
+                                    }))
+                                .then(|| n.ty())
+                                .flatten()
+                            })
+                            .expect("local var x");
+                        let c = p.ast.types.canonical(x_ty);
+                        assert!(
+                            matches!(p.ast.types.view(c.ty()), TypeView::DependentDecltype(_)),
+                            "expected DependentDecltype"
+                        );
+                        // Digesting `x_ty` in a unit where `a` has ordinal 0 vs ordinal 1:
+                        let t0 = w.type_digest(x_ty, false);
+                        assert!(
+                            !w.type_memo.contains_key(&c.to_raw()),
+                            "a type referencing a local variable must not enter parse-wide type_memo"
+                        );
+                        assert!(
+                            w.unit.types.contains_key(&u64::from(c.to_raw())),
+                            "must be memoised in unit.types"
+                        );
+                        // Start a fresh unit where `next_local` is already 5:
+                        drop(w.take_unit());
+                        w.unit.next_local = 5;
+                        let t5 = w.type_digest(x_ty, false);
+                        assert_ne!(
+                            t0.digest, t5.digest,
+                            "type referencing a local variable must reflect the asking unit's ordinal"
+                        );
+                    })
+                    .expect("parses");
+                })
+                .expect("a thread")
+                .join()
+                .expect("the walk");
+        });
+    }
+
+    // Kiln WP-3736 (`typeof_unqual`) and WP-3710 (dependent CTAD): both are
+    // canonical, determinate, and distinct from `T` / `QualType::DEPENDENT` /
+    // a different class template.
+    #[test]
+    fn dependent_typeof_unqual_and_ctad_are_canonical_and_distinct() {
+        let src = "\
+            template <class T> struct A { A(T); };\n\
+            template <class T> struct B { B(T); };\n\
+            template <class T> struct S {\n\
+                __typeof_unqual__(T) u;\n\
+                T plain;\n\
+            };\n\
+            template <class T> void f(T t) { A x(t); B y(t); (void)x; (void)y; }\n";
+        std::thread::scope(|sc| {
+            std::thread::Builder::new()
+                .stack_size(crate::STACK_SIZE)
+                .spawn_scoped(sc, || {
+                    let files = [("main.cpp", src)];
+                    let snippet = slip_kiln::snippet::Snippet {
+                        files: &files,
+                        main: "main.cpp",
+                        include: &[""],
+                        std: "c++20",
+                    };
+                    slip_kiln::snippet::parse(&snippet, |p| {
+                        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                        let path = |_| Vec::new();
+                        let input = Input {
+                            ast: p.ast,
+                            sm: p.sm,
+                            subject_path: &path,
+                            inclusions: Some(p.inclusions()),
+                        };
+                        let rules = RuleTable::empty();
+                        let mut w = Walk::new(&input, &rules);
+                        let find_ty = |name: &str| {
+                            p.ast
+                                .decls
+                                .ids()
+                                .find_map(|d: DeclId| {
+                                    let n = p.ast.decls.get(d);
+                                    n.name()
+                                        .as_ident()
+                                        .is_some_and(|s| p.ast.symbols().as_str(s) == name)
+                                        .then(|| n.ty())
+                                        .flatten()
+                                })
+                                .unwrap_or_else(|| panic!("decl {name}"))
+                        };
+                        let u_ty = find_ty("u");
+                        let plain_ty = find_ty("plain");
+                        let x_ty = find_ty("x");
+                        let y_ty = find_ty("y");
+                        let tu = w.type_digest(u_ty, false);
+                        let tp = w.type_digest(plain_ty, false);
+                        assert_eq!(tu.cause, None, "__typeof_unqual__(T) is determinate (WP-3736)");
+                        assert_eq!(tp.cause, None, "plain T is determinate");
+                        assert_ne!(
+                            tu.digest, tp.digest,
+                            "__typeof_unqual__(T) must differ from plain T"
+                        );
+                        let tx = w.type_digest(x_ty, false);
+                        let ty = w.type_digest(y_ty, false);
+                        let tdep = w.type_digest(QualType::DEPENDENT, false);
+                        assert_eq!(tx.cause, None, "dependent CTAD A is determinate (WP-3710)");
+                        assert_eq!(ty.cause, None, "dependent CTAD B is determinate (WP-3710)");
+                        assert_eq!(tdep.cause, None, "QualType::DEPENDENT is determinate");
+                        assert_ne!(tx.digest, tdep.digest, "A x(t) must differ from DEPENDENT");
+                        assert_ne!(tx.digest, ty.digest, "A x(t) must differ from B y(t)");
+                    })
+                    .expect("parses");
+                })
+                .expect("a thread")
+                .join()
+                .expect("the walk");
+        });
+    }
+
+    // WP-106 item 7: synthetic AST coverage for §4.3/§4.5/§4.6 rows that
+    // Kiln's C++ frontend never produces from source (`untested.txt`).
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "covers unreachable synthetic rows in one Ast")]
+    fn unreachable_rows_are_written() {
+        use std::sync::Arc;
+
+        use slip_kiln::kiln::ast::types::{
+            AutoKeyword, CallConv, ExcSpec, FuncInfo, Nns, TagKeyword, TemplateArg, TemplateName,
+            TypeContext,
+        };
+        use slip_kiln::kiln::ast::{Ast, QualType};
+        use slip_kiln::kiln::source::SourceManager;
+        use slip_kiln::kiln::source::symbol::Interner;
+
+        use crate::stream::Stream;
+
+        let interner = Arc::new(Interner::new());
+        let sym_x = interner.intern("x");
+        let mut ast = Ast::new(interner, TypeContext::default());
+
+        // CallConv::{C, SysV, Aapcs, AapcsVfp}
+        let fn_cc = |ast: &mut Ast, cc: CallConv| {
+            let fi = FuncInfo::default().with_cc(cc);
+            ast.types.function(QualType::VOID, &[], fi, ExcSpec::None)
+        };
+        let fn_def = fn_cc(&mut ast, CallConv::Default);
+        let fn_c = fn_cc(&mut ast, CallConv::C);
+        let fn_sysv = fn_cc(&mut ast, CallConv::SysV);
+        let fn_aapcs = fn_cc(&mut ast, CallConv::Aapcs);
+        let fn_aapcs_vfp = fn_cc(&mut ast, CallConv::AapcsVfp);
+
+        // FuncInfo::no_proto -> Cause::Unsupported("FuncInfo/0-no-proto")
+        let fn_noproto = ast.types.function(
+            QualType::INT,
+            &[],
+            FuncInfo::default().with_no_proto(true),
+            ExcSpec::None,
+        );
+
+        // TagKeyword::Interface against TagKeyword::Struct
+        let t_parm = ast.types.canon_template_type_parm(0, 0, false);
+        let t_parm_pack = ast.types.canon_template_type_parm(0, 0, true);
+        let t_nns =
+            ast.types.nns(Nns::Type { prefix: None, ty: t_parm.into(), template_kw: false });
+        let dep_iface = ast.types.dependent_name(TagKeyword::Interface, t_nns, sym_x);
+        let dep_struct = ast.types.dependent_name(TagKeyword::Struct, t_nns, sym_x);
+
+        // PackExpansion.num_expansions isolated (same pattern: None vs Some(2) vs Some(3))
+        let pe_none = ast.types.pack_expansion(t_parm_pack.into(), None);
+        let pe_2 = ast.types.pack_expansion(t_parm_pack.into(), Some(2));
+        let pe_3 = ast.types.pack_expansion(t_parm_pack.into(), Some(3));
+
+        // TypeView::Auto.pack: true vs false
+        let auto_pack = ast.types.auto_type(AutoKeyword::Auto, None, None, None, true);
+        let auto_plain = ast.types.auto_type(AutoKeyword::Auto, None, None, None, false);
+
+        // CanonTemplateTemplateParm.pack isolated, ArgView::Null, and
+        // ArgView::TemplateExpansion.num_expansions isolated
+        let ttp_single = ast.types.template_name(TemplateName::CanonTemplateTemplateParm {
+            depth: 0,
+            index: 0,
+            pack: false,
+        });
+        let ttp = ast.types.template_name(TemplateName::CanonTemplateTemplateParm {
+            depth: 0,
+            index: 0,
+            pack: true,
+        });
+        let args_null = ast.types.arg_list(&[TemplateArg::NULL]);
+        let args_te_none = ast.types.arg_list(&[TemplateArg::template_expansion(ttp, None)]);
+        let args_te_2 = ast.types.arg_list(&[TemplateArg::template_expansion(ttp, Some(2))]);
+        let args_te_3 = ast.types.arg_list(&[TemplateArg::template_expansion(ttp, Some(3))]);
+
+        // TemplateName::Overloaded (empty vs distinct sets are handled by write_refs_sorted)
+        let overloaded = ast.types.overloaded_template_name(&[]);
+
+        let sm = SourceManager::new();
+        let rules = RuleTable::empty();
+        let path = |_| Vec::new();
+        let input = Input { ast: &ast, sm: &sm, subject_path: &path, inclusions: None };
+        let mut w = Walk::new(&input, &rules);
+
+        let mut s_inv = Stream::new();
+        w.write_view(&mut s_inv, TypeView::Invalid, false);
+        assert_eq!(
+            s_inv.finish(crate::stream::TYPE_TAG).cause,
+            Some(Cause::Unsupported("TypeView/Invalid"))
+        );
+        assert_eq!(
+            w.type_digest(fn_noproto, false).cause,
+            Some(Cause::Unsupported("FuncInfo/0-no-proto"))
+        );
+
+        let ccs =
+            [fn_def, fn_c, fn_sysv, fn_aapcs, fn_aapcs_vfp].map(|q| w.type_digest(q, false).digest);
+        for i in 0..ccs.len() {
+            for j in (i + 1)..ccs.len() {
+                assert_ne!(ccs[i], ccs[j], "CallConv variants {i} and {j} must differ");
+            }
+        }
+
+        assert_ne!(
+            w.type_digest(dep_iface, false).digest,
+            w.type_digest(dep_struct, false).digest,
+            "TagKeyword::Interface must differ from Struct"
+        );
+        assert_ne!(
+            w.type_digest(t_parm.into(), false).digest,
+            w.type_digest(t_parm_pack.into(), false).digest,
+            "CanonTemplateTypeParm.pack false vs true must differ"
+        );
+        let d_pe_none = w.type_digest(pe_none, false).digest;
+        let d_pe_2 = w.type_digest(pe_2, false).digest;
+        let d_pe_3 = w.type_digest(pe_3, false).digest;
+        assert_ne!(d_pe_none, d_pe_2, "PackExpansion num_expansions None vs Some(2)");
+        assert_ne!(d_pe_2, d_pe_3, "PackExpansion num_expansions Some(2) vs Some(3)");
+        assert_ne!(
+            w.type_digest(auto_pack, false).digest,
+            w.type_digest(auto_plain, false).digest,
+            "Auto.pack true vs false must differ"
+        );
+
+        let bytes_of_args = |w: &mut Walk<'_>, l| {
+            let mut s = Stream::new();
+            w.write_args(&mut s, l);
+            s.as_bytes().to_vec()
+        };
+        let b_null = bytes_of_args(&mut w, args_null);
+        let b_te_none = bytes_of_args(&mut w, args_te_none);
+        let b_te_2 = bytes_of_args(&mut w, args_te_2);
+        let b_te_3 = bytes_of_args(&mut w, args_te_3);
+        assert_ne!(b_null, b_te_none);
+        assert_ne!(b_te_none, b_te_2);
+        assert_ne!(b_te_2, b_te_3);
+
+        let mut s_ov = Stream::new();
+        w.write_template_name(&mut s_ov, overloaded);
+        let mut s_ttp = Stream::new();
+        w.write_template_name(&mut s_ttp, ttp);
+        let mut s_ttp_single = Stream::new();
+        w.write_template_name(&mut s_ttp_single, ttp_single);
+        assert_ne!(s_ov.as_bytes(), s_ttp.as_bytes());
+        assert_ne!(
+            s_ttp_single.as_bytes(),
+            s_ttp.as_bytes(),
+            "CanonTemplateTemplateParm.pack false vs true must differ"
+        );
+    }
+
+    // WP-106 FR1: pin `BuiltinType::{BoundMember, BuiltinFn, Overload}` so
+    // both skipping the row tag and writing any constant tag fail, and verify
+    // W3 memo-independence in both declaration orders (`f` first and `g` first).
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "pins placeholders, R05 Using, and W1/W2/W3 paths")]
+    fn isolated_builtin_placeholders_and_w3_memo_order() {
+        use std::sync::Arc;
+
+        use slip_kiln::kiln::ast::types::TypeContext;
+        use slip_kiln::kiln::ast::{Ast, QualType};
+        use slip_kiln::kiln::source::SourceManager;
+        use slip_kiln::kiln::source::symbol::Interner;
+
+        use crate::stream::{FlagWord, Stream, TYPE_TAG};
+        use crate::tables::{builtin_type, type_view};
+
+        let interner = Arc::new(Interner::new());
+        let ast = Ast::new(interner, TypeContext::default());
+        let sm = SourceManager::new();
+        let rules = RuleTable::empty();
+        let path = |_| Vec::new();
+        let input = Input { ast: &ast, sm: &sm, subject_path: &path, inclusions: None };
+        let mut w = Walk::new(&input, &rules);
+
+        let placeholders = [
+            (QualType::BOUND_MEMBER, builtin_type::BOUND_MEMBER, "BoundMember"),
+            (QualType::BUILTIN_FN, builtin_type::BUILTIN_FN, "BuiltinFn"),
+            (QualType::OVERLOAD, builtin_type::OVERLOAD, "Overload"),
+            (QualType::DEPENDENT, builtin_type::DEPENDENT, "Dependent"),
+            (QualType::VOID, builtin_type::VOID, "Void"),
+            (QualType::INT, builtin_type::INT, "Int"),
+        ];
+        let mut digests = Vec::new();
+        for &(qt, row, name) in &placeholders {
+            let got = w.type_digest(qt, false);
+            assert_eq!(got.cause, None, "{name} must be determinate");
+            let mut expected = Stream::new();
+            expected
+                .flags(FlagWord::new().bit(false).bit(false).bit(false))
+                .tag(type_view::BUILTIN)
+                .tag(row);
+            assert_eq!(
+                got.digest,
+                expected.finish(TYPE_TAG).digest,
+                "{name} must encode exact BuiltinType tag (kills skip and constant mutations)"
+            );
+            digests.push((got.digest, name));
+        }
+        for i in 0..digests.len() {
+            for j in (i + 1)..digests.len() {
+                assert_ne!(
+                    digests[i].0, digests[j].0,
+                    "BuiltinType {} and {} must have distinct digests",
+                    digests[i].1, digests[j].1
+                );
+            }
+        }
+    }
+
+    // WP-106 mutation checks for `write_canonical_args` (`ArgView::Expr`
+    // with profile normalises to `ArgView::Profile`), `write_canonical_nns`
+    // (sugar prefix on `Nns::Type` is stripped), and `TypeFlags::CONTAINS_ERROR`
+    // on a canonical type without `BuiltinType::Error`.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "tests canonical_args, canonical_nns and CONTAINS_ERROR"
+    )]
+    fn canonical_nns_args_and_error_flag() {
+        use slip_kiln::kiln::ast::types::{TypeFlags, TypeView};
+
+        use crate::stream::Stream;
+
+        let src = "\
+            namespace n { template <class T> struct Box { using x = int; }; }\n\
+            template <int N> struct A {};\n\
+            template <int N, class T> void f(A<N + 1> a, typename n::Box<T>::x b) { (void)a; (void)b; }\n";
+        std::thread::scope(|sc| {
+            std::thread::Builder::new()
+                .stack_size(crate::STACK_SIZE)
+                .spawn_scoped(sc, || {
+                    let files = [("main.cpp", src)];
+                    let snippet = slip_kiln::snippet::Snippet {
+                        files: &files,
+                        main: "main.cpp",
+                        include: &[""],
+                        std: "c++20",
+                    };
+                    slip_kiln::snippet::parse(&snippet, |p| {
+                        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                        let find_ty = |name: &str| {
+                            p.ast
+                                .decls
+                                .ids()
+                                .find_map(|d: DeclId| {
+                                    let n = p.ast.decls.get(d);
+                                    n.name()
+                                        .as_ident()
+                                        .is_some_and(|s| p.ast.symbols().as_str(s) == name)
+                                        .then(|| n.ty())
+                                        .flatten()
+                                })
+                                .unwrap_or_else(|| panic!("param {name}"))
+                        };
+                        let a_ty = find_ty("a");
+                        let b_ty = find_ty("b");
+                        let l_written = match p.ast.types.view(a_ty.ty()) {
+                            TypeView::TemplateSpecialization { args, .. } => args,
+                            other => panic!("expected TemplateSpecialization, got {other:?}"),
+                        };
+                        let l_canon = p.ast.types.canonical_args(l_written);
+                        assert_ne!(l_written, l_canon, "expected non-canonical arg list");
+                        let nns_written = match p.ast.types.view(b_ty.ty()) {
+                            TypeView::DependentName { nns, .. } => nns,
+                            other => panic!("expected DependentName, got {other:?}"),
+                        };
+                        let nns_canon = p.ast.types.canonical_nns(nns_written);
+                        assert_ne!(nns_written, nns_canon, "expected non-canonical Nns");
+                        let rules = RuleTable::empty();
+                        let path = |_| Vec::new();
+                        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+                        let mut w = Walk::new(&input, &rules);
+                        let mut s1 = Stream::new();
+                        w.write_canonical_args(&mut s1, l_written);
+                        let mut s2 = Stream::new();
+                        w.write_canonical_args(&mut s2, l_canon);
+                        assert_eq!(
+                            s1.as_bytes(),
+                            s2.as_bytes(),
+                            "canonical_args must normalise written Expr{{profile: Some(p)}} to Profile(p)"
+                        );
+                        let mut n1 = Stream::new();
+                        w.write_canonical_nns(&mut n1, nns_written);
+                        let mut n2 = Stream::new();
+                        w.write_canonical_nns(&mut n2, nns_canon);
+                        assert_eq!(
+                            n1.as_bytes(),
+                            n2.as_bytes(),
+                            "canonical_nns must strip sugar prefix on Nns::Type"
+                        );
+                    })
+                    .expect("parses");
+
+                    // Now test `TypeFlags::CONTAINS_ERROR` on a pointer to an error
+                    // type: `type_stream` checks `CONTAINS_ERROR` before recursing
+                    // into `BuiltinType::Error`, so the cause must be `Cause::Error`
+                    // (not `Cause::Unsupported("BuiltinType/Error")`).
+                    let err_src = "decltype(undeclared) *v;\n";
+                    let err_files = [("main.cpp", err_src)];
+                    let err_snip = slip_kiln::snippet::Snippet {
+                        files: &err_files,
+                        main: "main.cpp",
+                        include: &[""],
+                        std: "c++20",
+                    };
+                    slip_kiln::snippet::parse(&err_snip, |p| {
+                        assert!(p.errors > 0, "expected undeclared_t error");
+                        let rules = RuleTable::empty();
+                        let path = |_| Vec::new();
+                        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+                        let mut w = Walk::new(&input, &rules);
+                        let ptr_ty = p
+                            .ast
+                            .decls
+                            .ids()
+                            .find_map(|d: DeclId| {
+                                let n = p.ast.decls.get(d);
+                                n.name()
+                                    .as_ident()
+                                    .is_some_and(|s| p.ast.symbols().as_str(s) == "v")
+                                    .then(|| n.ty())
+                                    .flatten()
+                            })
+                            .expect("var v");
+                        let c = p.ast.types.canonical(ptr_ty);
+                        assert!(
+                            p.ast.types.flags(c.ty()).contains(TypeFlags::CONTAINS_ERROR),
+                            "expected CONTAINS_ERROR on pointer type"
+                        );
+                        assert_eq!(w.type_digest(ptr_ty, false).cause, Some(Cause::Error));
+                    })
+                    .expect("parses");
+                })
+                .expect("a thread")
+                .join()
+                .expect("the walk");
+        });
+    }
+
+    // Kiln WP-3736: dependent `typeof_unqual(T)` in `DependentBitInt`, across
+    // headers, and in `_Generic` is canonical, determinate, and order-independent.
+    #[test]
+    fn adversarial_order_independence() {
+        let bitint_plain_first = "\
+            template <class T> void f(T, _BitInt(8 + __is_same(T, int)));\n\
+            template <class T> void g(T, _BitInt(8 + __is_same(__typeof_unqual__(T), int)));\n";
+        let bitint_unqual_first = "\
+            template <class T> void g(T, _BitInt(8 + __is_same(__typeof_unqual__(T), int)));\n\
+            template <class T> void f(T, _BitInt(8 + __is_same(T, int)));\n";
+        for (label, src) in
+            [("bitint-f-first", bitint_plain_first), ("bitint-g-first", bitint_unqual_first)]
+        {
+            let (fwd, rev) = walk_in_two_orders(src);
+            assert_eq!(fwd, rev, "{label}: digests/causes must not depend on unit walk order");
+            assert!(
+                fwd.values().all(|(_, c)| c.is_none()),
+                "{label}: all units must be determinate at WP-3736"
+            );
+        }
+
+        // Cross-header dependent `typeof_unqual(T)` vs plain `T` in both unit orders:
+        let dep_h = "\
+            template <class T> auto hdr_g(T t) -> decltype(static_cast<__typeof_unqual__(T)>(t));\n";
+        let main_cpp = "\
+            #include \"dep.h\"\n\
+            template <class T> auto main_f(T t) -> decltype(static_cast<T>(t));\n";
+        let (fwd, rev) = walk_files_in_two_orders(&[("dep.h", dep_h), ("main.cpp", main_cpp)]);
+        assert_eq!(fwd, rev, "cross-header dependent typeof_unqual must be order-independent");
+        assert!(fwd.values().all(|(_, c)| c.is_none()), "both hdr_g and main_f are determinate");
+
+        // Reversed _Generic association order (default first vs last, type vs expr control):
+        let generic_orders = "\
+            template <class T> auto e_last(T t) -> decltype(_Generic(t, __typeof_unqual__(T): 1, default: 2.0));\n\
+            template <class T> auto e_first(T t) -> decltype(_Generic(t, default: 2.0, __typeof_unqual__(T): 1));\n\
+            template <class T> auto t_last(T) -> decltype(_Generic(T, __typeof_unqual__(T): 1, default: 2.0));\n\
+            template <class T> auto t_first(T) -> decltype(_Generic(T, default: 2.0, __typeof_unqual__(T): 1));\n\
+            template <class T> auto clean_first(T) -> decltype(_Generic(T, default: 2.0, int: 1));\n";
+        let (fwd, rev) = walk_in_two_orders(generic_orders);
+        assert_eq!(fwd, rev, "_Generic association order must be unit-walk order-independent");
+        assert!(
+            fwd.values().all(|(_, c)| c.is_none()),
+            "all _Generic typeof_unqual units must be determinate at WP-3736"
+        );
+    }
 }

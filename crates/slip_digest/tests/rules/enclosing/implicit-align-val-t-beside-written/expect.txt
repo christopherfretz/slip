@@ -2,9 +2,10 @@
 # std with no attribute) before the source writes `enum class align_val_t` in a hidden opening (a)
 # or a plain one (b). clang++-19: no symbol of std::align_val_t; `::operator new(n,
 # std::align_val_t(16))` is UND DEFAULT _ZnwmSt11align_val_t on both sides, with and without
-# -fvisibility=hidden. The closest shape to a compiler-made declaration beside a written one at
-# namespace scope (WP-113 re-check 2, R2-07): Kiln's chain of std::align_val_t holds the implicit
-# declaration alone, so std::align_val_t is equal and determinate on both sides; only the namespace
-# (its attribute) differs. The global operator new/delete Kiln declares are beside written ones in
-# <new>, at file scope (no pair either way).
-changed std
+# -fvisibility=hidden.
+# Kiln WP-3874 (pin 7445c40de): forward redeclarations of opaque enumerations now create their own
+# redeclaration DeclId in the opening where they are written rather than reusing the first
+# declaration's DeclId. On side A, std::align_val_t's redeclaration chain now holds the implicit
+# declaration in the plain opening AND the written redeclaration in the hidden opening, so
+# enclosing::chain_pair_with marks std::align_val_t indeterminate (`VisibilityByUse`).
+indeterminate std::align_val_t

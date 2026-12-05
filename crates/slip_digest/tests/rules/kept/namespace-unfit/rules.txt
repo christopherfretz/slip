@@ -1,0 +1,4 @@
+# WP-220 fix round 2 (re-check b q1_k): a kept key of kind namespace is of a kind a `kept` line
+# cannot name (its members move with it, spec/verify.md §9.2): the walk says `unfit`, and counts no
+# rule's kept_via for it.
+relocate legacy => :: acme

@@ -1,2 +1,4 @@
+# WP-218: restored from `indeterminate/_/k9-was-spelling-site-addr-space` (WP-106 fix round 5 had
+# moved it there for Kiln K9); Kiln WP-3800 fixed K9 at `76435783a`.
 added f(long)
 changed template <class> void g(type-parameter-0-0, void (*)(int ** __attribute__((address_space(sizeof (f(T())))))))

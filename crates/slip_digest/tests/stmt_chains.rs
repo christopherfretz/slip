@@ -6,9 +6,8 @@
 mod common;
 
 use std::fmt::Write as _;
-use std::time::{Duration, Instant};
 
-use slip_digest::{Cause, Detail, Input, Options, Output};
+use slip_digest::{Cause, Detail, DigestWork, Input, Options, Output};
 use slip_model::keys::RuleTable;
 
 /// `if (0) ; else if (1) ; … else ;`, `n` `if`s: each one's `else` is
@@ -48,9 +47,9 @@ fn statements(n: usize) -> String {
     s
 }
 
-/// The output of digesting `src` (the same in each of three walks), the
-/// fastest walk's time, and `digest.bytes`.
-fn digest(src: &str) -> (Output, Duration, u64) {
+/// The output of digesting `src` (identical across two walks), its exact
+/// [`DigestWork`], and `digest.bytes` (WP-235: no wall-clock timing).
+fn digest(src: &str) -> (Output, DigestWork, u64) {
     let files = [("main.cpp", src)];
     let snippet = slip_kiln::snippet::Snippet {
         files: &files,
@@ -63,33 +62,27 @@ fn digest(src: &str) -> (Output, Duration, u64) {
         let (ast, sm) = (p.ast, p.sm);
         common::on_walk_stack(|| {
             let path = |_| Vec::new();
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: None };
             let rules = RuleTable::empty();
             let options = Options {
                 rules: &rules,
                 read_only: slip_digest::ReadOnly::NO_FILE,
                 existing: &[],
                 existing_local: &[],
+                existing_openings: &[],
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
+                reach_net: false,
                 owned_lists: false,
             };
-            let mut best = Duration::MAX;
-            let mut out: Option<Output> = None;
-            for _ in 0..3 {
-                let t = Instant::now();
-                let o = slip_digest::digest(&input, &options);
-                best = best.min(t.elapsed());
-                if let Some(before) = &out {
-                    assert!(before.digests == o.digests, "the digests of two walks differ");
-                }
-                out = Some(o);
-            }
-            let out = out.expect("three walks");
+            let (out, work) = slip_digest::digest_counted(&input, &options);
+            let (out2, work2) = slip_digest::digest_counted(&input, &options);
+            assert!(out.digests == out2.digests, "the digests of two walks differ");
+            assert_eq!(work, work2, "work counts of two identical walks differ");
             let bytes =
                 out.counters.iter().find(|c| c.name == "digest.bytes").map_or(0, |c| c.value);
-            (out, best, bytes)
+            (out, work, bytes)
         })
     })
     .expect("parses")
@@ -103,18 +96,29 @@ fn determinate(o: &Output) {
 }
 
 fn linear(make: fn(usize) -> String, small_n: usize) {
-    let (small, t_small, b_small) = digest(&make(small_n));
-    let (large, t_large, b_large) = digest(&make(small_n * 10));
+    let (small, w_small, b_small) = digest(&make(small_n));
+    let (large, w_large, b_large) = digest(&make(small_n * 10));
     determinate(&small);
     determinate(&large);
     // Ten times the length: the bytes written grow by about ten, and the
-    // time by well under the hundred a quadratic walk would take.
+    // exact walk work by well under the hundred a quadratic walk would take.
     assert!(
         b_large >= b_small * 9 && b_large <= b_small * 11,
         "digest.bytes {b_small} -> {b_large}"
     );
-    let limit = t_small * 25 + Duration::from_millis(20);
-    assert!(t_large <= limit, "time {t_small:?} -> {t_large:?}");
+    assert!(w_small.total() > 0 && w_small.stmt_steps > 0);
+    assert!(
+        w_large.total() <= w_small.total() * 25,
+        "total work {} -> {} (small={w_small:?}, large={w_large:?})",
+        w_small.total(),
+        w_large.total(),
+    );
+    assert!(
+        w_large.stmt_steps <= w_small.stmt_steps * 25,
+        "stmt_steps {} -> {}",
+        w_small.stmt_steps,
+        w_large.stmt_steps,
+    );
 }
 
 #[test]

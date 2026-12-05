@@ -1,0 +1,5 @@
+declare ok
+states verified
+stale observers 1
+stale moved modern::y(acme::S)
+kept via

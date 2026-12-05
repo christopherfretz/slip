@@ -1,0 +1,4 @@
+changed S
+added S::<friend Bq<8>::E>
+added f(long)
+removed S::<friend Bq<8>::E>

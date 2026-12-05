@@ -1,0 +1,820 @@
+//! Permanent integration tests for hidden harness-only `slip migrate run`
+//! (`docs/wp/WP-272.md`, `spec/migrate.md` §9 N-D2).
+//!
+//! Verifies with the real `slip` executable (`CARGO_BIN_EXE_slip`) and real
+//! `clang++` (no mocking):
+//! - N-D2 gate refuses `slip migrate run` without `SLIP_HARNESS=1` (with args,
+//!   without args, and with `SLIP_HARNESS=0`), naming `N-D2` in stderr.
+//! - `slip migrate run` is absent from `slip --help` and `slip migrate --help`.
+//! - `--write` is rejected cleanly both with and without `SLIP_HARNESS=1`.
+//! - Multi-round pin loop runs survey -> fold -> plan -> reduce -> pin -> round 2,
+//!   writes per-round JSON records, unified patch, clang VFS overlay JSON, `DECL`
+//!   container, and run summary JSON without mutating any source file.
+//! - End-to-end 5-TU fixture corpus exercising all five real outcomes against
+//!   real `slip migrate run`, real `clang++ -fsyntax-only -ivfsoverlay`, and real
+//!   `slip verify --overlay`:
+//!   `verified`, `unchanged`, `refused`, `clang_rejected`, and `verify_rejected`.
+//! - `--max-rounds 1` stops after round 1 with `stop_reason == "max_rounds"`.
+
+use std::ffi::OsString;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use slip_exec::store::{Access, Object, Store};
+use slip_model::hash::content_digest;
+use slip_model::json::{self, Value};
+use slip_model::overlay::Overlay;
+use slip_model::{Digest, Phase, RunRecord};
+
+fn test_root(name: &str) -> PathBuf {
+    let base = std::env::var_os("SLIP_TEST_ROOT").map_or_else(std::env::temp_dir, PathBuf::from);
+    let dir = base.join(format!("slip-cli-wp272-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    slip_spelling::real_path(&dir).unwrap()
+}
+
+fn slip_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_slip"))
+}
+
+fn find_clangxx() -> PathBuf {
+    for candidate in ["clang++-19", "clang++"] {
+        if let Some(paths) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&paths) {
+                let p = dir.join(candidate);
+                if p.is_file() {
+                    return p;
+                }
+            }
+        }
+    }
+    panic!("clang++-19 or clang++ not found on PATH");
+}
+
+fn write_cdb(dir: &Path, compiler: &Path, files: &[&str]) -> PathBuf {
+    let dir_s = dir.to_string_lossy();
+    let cc = compiler.to_string_lossy();
+    let mut entries = Vec::new();
+    for f in files {
+        let abs = format!("{dir_s}/{f}");
+        entries.push(format!(
+            "  {{\"directory\": \"{dir_s}\", \"file\": \"{abs}\", \"arguments\": [\"{cc}\", \"-std=c++20\", \"-I{dir_s}\", \"-c\", \"{abs}\"]}}"
+        ));
+    }
+    let db = dir.join("compile_commands.json");
+    fs::write(&db, format!("[\n{}\n]\n", entries.join(",\n"))).unwrap();
+    db
+}
+
+fn run_slip_env(args: &[OsString], harness: Option<&str>) -> (i32, String, String) {
+    let mut cmd = Command::new(slip_bin());
+    cmd.args(args);
+    cmd.env_remove("SLIP_HARNESS");
+    if let Some(v) = harness {
+        cmd.env("SLIP_HARNESS", v);
+    }
+    let out = cmd.output().unwrap();
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn os(items: &[&str]) -> Vec<OsString> {
+    items.iter().map(OsString::from).collect()
+}
+
+fn get_field<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
+    let Value::Object(entries) = v else { return None };
+    entries.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+}
+
+fn get_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    match get_field(v, key) {
+        Some(Value::Str(s)) => Some(s.as_str()),
+        _ => None,
+    }
+}
+
+fn get_u64(v: &Value, key: &str) -> Option<u64> {
+    match get_field(v, key) {
+        Some(Value::Int(n)) => u64::try_from(*n).ok(),
+        _ => None,
+    }
+}
+
+#[test]
+fn migrate_run_refuses_without_harness_env_and_names_nd2() {
+    for harness in [None, Some(""), Some("0"), Some("true")] {
+        let (code, _out, err) = run_slip_env(&os(&["migrate", "run"]), harness);
+        assert_eq!(code, 3, "expected status 3 for SLIP_HARNESS={harness:?}, stderr={err}");
+        assert!(
+            err.contains("N-D2"),
+            "error must explicitly name N-D2 for SLIP_HARNESS={harness:?}, got: {err}"
+        );
+        assert!(err.contains("SLIP_HARNESS=1"), "error must name SLIP_HARNESS=1, got: {err}");
+    }
+
+    // Also with valid-looking flags: gate fires before running anything.
+    let (code, _out, err) = run_slip_env(
+        &os(&[
+            "migrate",
+            "run",
+            "--db",
+            "/nonexistent",
+            "--from",
+            "a",
+            "--to",
+            "b",
+            "--owned",
+            "/nonexistent",
+        ]),
+        None,
+    );
+    assert_eq!(code, 3);
+    assert!(err.contains("N-D2"), "stderr={err}");
+}
+
+#[test]
+fn migrate_run_is_hidden_from_help() {
+    let (code, out, err) = run_slip_env(&os(&["--help"]), None);
+    assert_eq!(code, 0, "stderr={err}");
+    assert!(
+        !out.contains("migrate run"),
+        "`slip --help` must not mention hidden `migrate run`: {out}"
+    );
+    assert!(
+        !err.contains("migrate run"),
+        "`slip --help` stderr must not mention hidden `migrate run`: {err}"
+    );
+
+    let (code, out, err) = run_slip_env(&os(&["migrate", "--help"]), Some("1"));
+    assert_ne!(code, 0);
+    assert!(
+        !out.contains("migrate run") && !err.contains("migrate run"),
+        "`slip migrate --help` must not mention hidden `migrate run`: out={out} err={err}"
+    );
+}
+
+#[test]
+fn migrate_run_rejects_write_flag() {
+    let (code, _out, err) = run_slip_env(
+        &os(&[
+            "migrate", "run", "--db", "cdb.json", "--from", "legacy", "--to", "acme", "--owned",
+            "src", "--write",
+        ]),
+        Some("1"),
+    );
+    assert_eq!(code, 2, "expected usage error status 2 for --write, stderr={err}");
+    assert!(err.contains("--write"), "stderr should reject --write: {err}");
+}
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end 5-outcome real slip + clang + verify test")]
+fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
+    let root = test_root("five-outcomes");
+    let src = root.join("src");
+    let dep = src.join("dep");
+    let migrate_store = root.join("migrate-store");
+    let verify_store = root.join("verify-store");
+    let rounds_dir = root.join("rounds");
+    let patch_path = root.join("final.patch");
+    let vfs_path = root.join("vfs.json");
+    let decl_path = root.join("declared.decl");
+    let summary_path = root.join("summary.json");
+    let report_path = root.join("verify-report.json");
+    fs::create_dir_all(&dep).unwrap();
+
+    // Read-only dependency header keeping `legacy::dep_anchor` in `legacy`.
+    let dep_keep = dep.join("keep.h");
+    fs::write(&dep_keep, "#pragma once\nnamespace legacy {\nint dep_anchor();\n}\n").unwrap();
+
+    // 1. `verified`: clean rename, clang accepts & verify accepts.
+    let ok_tu = src.join("ok_tu.cpp");
+    fs::write(&ok_tu, "namespace legacy {\nint ok_fn() { return 1; }\n}\n").unwrap();
+
+    // 2. `unchanged`: unrelated namespace, untouched with no refusal.
+    let unchanged_tu = src.join("unchanged_tu.cpp");
+    fs::write(&unchanged_tu, "namespace other {\nint untouched() { return 2; }\n}\n").unwrap();
+
+    // 3. `refused`: Mixed root (read-only stayer `dep_anchor` + owned mover `local_mover`)
+    //    -> refused `stay_not_honoured` in round 1, pinned in round 2 -> unedited with refusal.
+    let refused_tu = src.join("refused_tu.cpp");
+    fs::write(
+        &refused_tu,
+        "#include \"dep/keep.h\"\nnamespace legacy {\nint dep_anchor();\nint local_mover() { return 3; }\n}\n",
+    )
+    .unwrap();
+
+    // 4. `clang_rejected`: unqualified/qualified caller `legacy::cr_fn()` breaks after
+    //    block rename (requalify not yet wired) -> clang exits 1, verify reports `not_parsed`.
+    let clang_rej_tu = src.join("clang_rejected_tu.cpp");
+    fs::write(
+        &clang_rej_tu,
+        "namespace legacy {\nint cr_fn() { return 4; }\n}\nint cr_caller() { return legacy::cr_fn(); }\n",
+    )
+    .unwrap();
+
+    // 5. `verify_rejected`: `using namespace legacy;` still compiles (thanks to `dep/keep.h`
+    //    declaring `namespace legacy`) and silently resolves `vr_pick(0)` to `::vr_pick(long)`
+    //    instead of `legacy::vr_pick(int)`! Clang accepts (exit 0), verify catches `mismatch`!
+    let verify_rej_tu = src.join("verify_rejected_tu.cpp");
+    fs::write(
+        &verify_rej_tu,
+        "#include \"dep/keep.h\"\nint vr_pick(long) { return 10; }\nnamespace legacy {\nint vr_pick(int) { return 20; }\n}\nint vr_caller() {\n  using namespace legacy;\n  return vr_pick(0);\n}\n",
+    )
+    .unwrap();
+
+    // Record pre-image hashes to prove source tree is strictly untouched.
+    let tracked_files =
+        [&dep_keep, &ok_tu, &unchanged_tu, &refused_tu, &clang_rej_tu, &verify_rej_tu];
+    let pre_hashes: Vec<Digest> =
+        tracked_files.iter().map(|p| content_digest(&fs::read(p).unwrap())).collect();
+
+    let clangxx = find_clangxx();
+    let cdb = write_cdb(
+        &src,
+        &clangxx,
+        &[
+            "ok_tu.cpp",
+            "unchanged_tu.cpp",
+            "refused_tu.cpp",
+            "clang_rejected_tu.cpp",
+            "verify_rejected_tu.cpp",
+        ],
+    );
+
+    let (code, stdout, stderr) = run_slip_env(
+        &[
+            "migrate".into(),
+            "run".into(),
+            "--db".into(),
+            cdb.clone().into(),
+            "--from".into(),
+            "legacy".into(),
+            "--to".into(),
+            "acme".into(),
+            "--owned".into(),
+            src.clone().into(),
+            "--readonly".into(),
+            dep.clone().into(),
+            "--store".into(),
+            migrate_store.clone().into(),
+            "--max-rounds".into(),
+            "4".into(),
+            "--patch".into(),
+            patch_path.clone().into(),
+            "--vfs".into(),
+            vfs_path.clone().into(),
+            "--declared".into(),
+            decl_path.clone().into(),
+            "--rounds-dir".into(),
+            rounds_dir.clone().into(),
+            "--summary".into(),
+            summary_path.clone().into(),
+            "--relative-to".into(),
+            src.clone().into(),
+            "-j".into(),
+            "1".into(),
+        ],
+        Some("1"),
+    );
+    assert_eq!(code, 0, "slip migrate run failed:\nstdout={stdout}\nstderr={stderr}");
+
+    // Source tree must remain byte-for-byte identical.
+    for (p, pre) in tracked_files.iter().zip(&pre_hashes) {
+        let post = content_digest(&fs::read(p).unwrap());
+        assert_eq!(*pre, post, "source file {} was mutated!", p.display());
+    }
+
+    // Verify 2 rounds ran: round 1 refused `stay_not_honoured` and pinned; round 2 was refusal-free.
+    assert!(rounds_dir.join("round-1.json").is_file());
+    assert!(rounds_dir.join("round-2.json").is_file());
+    let r1 = json::parse(&fs::read(rounds_dir.join("round-1.json")).unwrap()).unwrap();
+    let r2 = json::parse(&fs::read(rounds_dir.join("round-2.json")).unwrap()).unwrap();
+    assert_eq!(get_str(&r1, "stop_reason"), Some("continue"));
+    assert!(
+        get_u64(&r1, "stay_not_honoured").unwrap_or(0) >= 1,
+        "round 1 should record stay_not_honoured: {r1:?}"
+    );
+    assert!(get_u64(&r1, "pins_added").unwrap_or(0) >= 1);
+    assert_eq!(get_str(&r2, "stop_reason"), Some("rq_unemitted"));
+    assert_eq!(get_u64(&r2, "stay_not_honoured"), Some(0));
+
+    // Patch and VFS overlay were written in exact expected formats.
+    let patch_text = fs::read_to_string(&patch_path).unwrap();
+    assert!(patch_text.contains("ok_tu.cpp"), "patch={patch_text}");
+    assert!(patch_text.contains("acme"), "patch={patch_text}");
+    assert!(!patch_text.contains("unchanged_tu.cpp"), "patch={patch_text}");
+    assert!(!patch_text.contains("refused_tu.cpp"), "patch={patch_text}");
+
+    let vfs_val = json::parse(&fs::read(&vfs_path).unwrap()).unwrap();
+    assert_eq!(get_u64(&vfs_val, "version"), Some(0));
+
+    let summary = json::parse(&fs::read(&summary_path).unwrap()).unwrap();
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(2));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("rq_unemitted"));
+    let ov_hex = get_str(&summary, "overlay").expect("accepted overlay digest");
+    let ov_id = Digest::from_hex(ov_hex).unwrap();
+
+    // Verify `refused_tu.cpp` recorded `stay_not_honoured` and `edited == false`,
+    // while `unchanged_tu.cpp` recorded no refusals and `edited == false`.
+    let Value::Array(units) = get_field(&summary, "units").unwrap() else {
+        panic!("summary missing units");
+    };
+    let find_unit = |suffix: &str| -> &Value {
+        units
+            .iter()
+            .find(|u| get_str(u, "main_path").is_some_and(|p| p.ends_with(suffix)))
+            .unwrap_or_else(|| panic!("unit {suffix} not found in summary"))
+    };
+    assert_eq!(get_field(find_unit("ok_tu.cpp"), "edited"), Some(&Value::Bool(true)));
+    assert_eq!(get_field(find_unit("unchanged_tu.cpp"), "edited"), Some(&Value::Bool(false)));
+    assert_eq!(get_field(find_unit("refused_tu.cpp"), "edited"), Some(&Value::Bool(false)));
+    assert_eq!(get_field(find_unit("clang_rejected_tu.cpp"), "edited"), Some(&Value::Bool(true)));
+    assert_eq!(get_field(find_unit("verify_rejected_tu.cpp"), "edited"), Some(&Value::Bool(true)));
+    assert!(
+        strs(find_unit("clang_rejected_tu.cpp"), "final_refusal_reasons")
+            .iter()
+            .any(|reason| reason == "rq_unemitted")
+    );
+    let Some(Value::Array(rq_rounds)) =
+        get_field(find_unit("clang_rejected_tu.cpp"), "round_evidence")
+    else {
+        panic!("missing requalification evidence");
+    };
+    let dropped = get_field(rq_rounds.last().unwrap(), "rq_dropped").unwrap();
+    assert_eq!(get_u64(dropped, "reroot"), Some(1));
+
+    let Value::Array(ref_reasons) =
+        get_field(find_unit("refused_tu.cpp"), "refusal_reasons").unwrap()
+    else {
+        panic!("missing refusal_reasons");
+    };
+    assert!(
+        ref_reasons.iter().any(|v| v == &Value::Str("stay_not_honoured".to_owned())),
+        "refused_tu should record stay_not_honoured: {ref_reasons:?}"
+    );
+    let Value::Array(unch_reasons) =
+        get_field(find_unit("unchanged_tu.cpp"), "refusal_reasons").unwrap()
+    else {
+        panic!("missing refusal_reasons");
+    };
+    assert!(unch_reasons.is_empty(), "unchanged_tu must have no refusals: {unch_reasons:?}");
+
+    // Judge edited units with real `clang++ -fsyntax-only -ivfsoverlay`.
+    let clang_exit = |tu: &Path| -> i32 {
+        Command::new(&clangxx)
+            .args(["-std=c++20", "-fsyntax-only", "-fno-crash-diagnostics"])
+            .arg(format!("-I{}", src.display()))
+            .arg("-ivfsoverlay")
+            .arg(&vfs_path)
+            .arg(tu)
+            .output()
+            .unwrap()
+            .status
+            .code()
+            .unwrap_or(-1)
+    };
+    assert_eq!(clang_exit(&ok_tu), 0, "ok_tu must compile cleanly on post-image");
+    assert_eq!(
+        clang_exit(&verify_rej_tu),
+        0,
+        "verify_rejected_tu must compile cleanly (silent fallback)"
+    );
+    assert_eq!(clang_exit(&clang_rej_tu), 1, "clang_rejected_tu must be rejected by clang");
+
+    // Judge edited units with real `slip parse` + `slip verify --overlay`.
+    let (p_code, p_out, p_err) = run_slip_env(
+        &[
+            "parse".into(),
+            "--db".into(),
+            cdb.clone().into(),
+            "--store".into(),
+            verify_store.clone().into(),
+            "--owned".into(),
+            src.clone().into(),
+            "--readonly".into(),
+            dep.clone().into(),
+            "-j".into(),
+            "1".into(),
+        ],
+        None,
+    );
+    assert_eq!(p_code, 0, "slip parse failed: out={p_out} err={p_err}");
+    let plan_line = p_out
+        .lines()
+        .find_map(|l| l.strip_prefix("plan "))
+        .expect("plan line from slip parse")
+        .trim()
+        .to_owned();
+
+    // Copy OVLY + post blobs from migrate_store into verify_store.
+    {
+        let mstore = Store::open(&migrate_store, Access::Shared).unwrap();
+        let ov_bytes = mstore.read_object(Object::Overlay, &ov_id).unwrap().unwrap();
+        let ov = Overlay::from_bytes(&ov_bytes).unwrap();
+        let vstore = Store::open(&verify_store, Access::Exclusive).unwrap();
+        for f in &ov.files {
+            if f.post.content != f.pre.content {
+                let blob = mstore.read_blob(&f.post.content).unwrap().unwrap();
+                vstore.publish_blob(&blob).unwrap();
+            }
+        }
+        vstore.publish_object(Object::Overlay, &ov_bytes).unwrap();
+    }
+
+    let Some(Value::Array(units)) = get_field(&summary, "units") else {
+        panic!("missing summary units")
+    };
+    let ids: Vec<_> = units
+        .iter()
+        .filter(|unit| get_field(unit, "edited") == Some(&Value::Bool(true)))
+        .map(|unit| get_str(unit, "observer").unwrap())
+        .collect();
+    let selection = root.join("verify-observers");
+    fs::write(&selection, ids.join("\n")).unwrap();
+
+    let (v_code, v_out, v_err) = run_slip_env(
+        &[
+            "verify".into(),
+            "--plan".into(),
+            plan_line.into(),
+            "--round".into(),
+            "1".into(),
+            "--store".into(),
+            verify_store.clone().into(),
+            "--declared".into(),
+            decl_path.clone().into(),
+            "--overlay".into(),
+            ov_id.to_string().into(),
+            "--findings".into(),
+            "100000".into(),
+            "--locate".into(),
+            "16".into(),
+            "--harness-selection".into(),
+            selection.into(),
+            "--report".into(),
+            report_path.clone().into(),
+            "-j".into(),
+            "1".into(),
+        ],
+        Some("1"),
+    );
+    assert_eq!(v_code, 1, "expected not_verified (exit 1): out={v_out} err={v_err}");
+
+    let rep = json::parse(&fs::read(&report_path).unwrap()).unwrap();
+    assert_eq!(strs(&rep, "selected_observers"), ids);
+    assert_eq!(
+        strs(&rep, "accepting_observers"),
+        [get_str(find_unit("ok_tu.cpp"), "observer").unwrap()]
+    );
+    assert_eq!(get_u64(get_field(&rep, "observers").unwrap(), "selected"), Some(3));
+    let Value::Array(not_ver) = get_field(&rep, "not_verified").unwrap() else {
+        panic!("missing not_verified in verify report");
+    };
+    let not_ver_state = |suffix: &str| -> Option<String> {
+        not_ver
+            .iter()
+            .find(|e| get_str(e, "main").is_some_and(|m| m.ends_with(suffix)))
+            .and_then(|e| get_str(e, "state").map(str::to_owned))
+    };
+    assert_eq!(not_ver_state("ok_tu.cpp"), None, "ok_tu must verify cleanly");
+    assert_eq!(
+        not_ver_state("verify_rejected_tu.cpp").as_deref(),
+        Some("mismatch"),
+        "verify_rejected_tu must be caught as mismatch by slip verify"
+    );
+    assert_eq!(
+        not_ver_state("clang_rejected_tu.cpp").as_deref(),
+        Some("not_parsed"),
+        "clang_rejected_tu must fail post-image parse in slip verify (never accepted!)"
+    );
+}
+
+#[test]
+fn migrate_run_respects_max_rounds_cap() {
+    let root = test_root("max-rounds");
+    let src = root.join("src");
+    let dep = src.join("dep");
+    let store = root.join("store");
+    let rounds_dir = root.join("rounds");
+    let summary_path = root.join("summary.json");
+    fs::create_dir_all(&dep).unwrap();
+
+    fs::write(dep.join("keep.h"), "#pragma once\nnamespace legacy {\nint dep_anchor();\n}\n")
+        .unwrap();
+    fs::write(
+        src.join("mixed.cpp"),
+        "#include \"dep/keep.h\"\nnamespace legacy {\nint dep_anchor();\nint local_mover() { return 1; }\n}\n",
+    )
+    .unwrap();
+    let clangxx = find_clangxx();
+    let cdb = write_cdb(&src, &clangxx, &["mixed.cpp"]);
+
+    let (code, stdout, stderr) = run_slip_env(
+        &[
+            "migrate".into(),
+            "run".into(),
+            "--db".into(),
+            cdb.into(),
+            "--from".into(),
+            "legacy".into(),
+            "--to".into(),
+            "acme".into(),
+            "--owned".into(),
+            src.clone().into(),
+            "--readonly".into(),
+            dep.into(),
+            "--store".into(),
+            store.into(),
+            "--max-rounds".into(),
+            "1".into(),
+            "--rounds-dir".into(),
+            rounds_dir.clone().into(),
+            "--summary".into(),
+            summary_path.clone().into(),
+            "-j".into(),
+            "1".into(),
+        ],
+        Some("1"),
+    );
+    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
+    let summary = json::parse(&fs::read(&summary_path).unwrap()).unwrap();
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(1));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("max_rounds"));
+    assert!(rounds_dir.join("round-1.json").is_file());
+    assert!(!rounds_dir.join("round-2.json").is_file());
+}
+
+fn strs(v: &Value, key: &str) -> Vec<String> {
+    match get_field(v, key) {
+        Some(Value::Array(xs)) => xs
+            .iter()
+            .filter_map(|x| if let Value::Str(s) = x { Some(s.clone()) } else { None })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn run_migrate(
+    root: &Path,
+    src: &Path,
+    files: &[&str],
+    policy: Option<&str>,
+    max_rounds: Option<u64>,
+) -> Value {
+    let cdb = write_cdb(src, &find_clangxx(), files);
+    let summary = root.join("summary.json");
+    let mut args: Vec<OsString> = ["migrate", "run", "--db"].iter().map(OsString::from).collect();
+    args.push(cdb.into());
+    for a in ["--from", "legacy", "--to", "acme", "--owned"] {
+        args.push(a.into());
+    }
+    args.push(src.into());
+    args.push("--store".into());
+    args.push(root.join("store").into());
+    args.push("--rounds-dir".into());
+    args.push(root.join("rounds").into());
+    args.push("--summary".into());
+    args.push(summary.clone().into());
+    args.push("--vfs".into());
+    args.push(root.join("vfs.json").into());
+    args.push("-j".into());
+    args.push("1".into());
+    if let Some(p) = policy {
+        let pf = root.join("policy.txt");
+        fs::write(&pf, p).unwrap();
+        args.push("--policy".into());
+        args.push(pf.into());
+    }
+    if let Some(max_rounds) = max_rounds {
+        args.push("--max-rounds".into());
+        args.push(max_rounds.to_string().into());
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_slip"))
+        .args(&args)
+        .env("SLIP_HARNESS", "1")
+        .output()
+        .unwrap();
+    let so = String::from_utf8_lossy(&out.stdout);
+    let se = String::from_utf8_lossy(&out.stderr);
+    eprintln!("status={:?}\nstdout={so}\nstderr={se}", out.status);
+    assert!(out.status.success(), "migrate run failed");
+    json::parse(&fs::read(&summary).unwrap()).unwrap()
+}
+
+fn unit<'a>(summary: &'a Value, suffix: &str) -> &'a Value {
+    let Some(Value::Array(units)) = get_field(summary, "units") else { panic!("no units") };
+    units
+        .iter()
+        .find(|u| matches!(get_field(u, "main_path"), Some(Value::Str(p)) if p.ends_with(suffix)))
+        .unwrap_or_else(|| panic!("no unit {suffix}"))
+}
+
+#[test]
+fn failed_round_map_keeps_a_refusal_and_cannot_be_refusal_free() {
+    let root = test_root("s1");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    // relocate_refusals::sf_b2_nested_opening_read_under_two_views_fails_closed:
+    // b.cpp's round-1 map fails closed with `unplanned_refusal` at sub.h:3:1.
+    fs::write(
+        src.join("sub.h"),
+        "namespace sub {\ninline int f() { return 1; }\ninline int s() { return 2; }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("a.cpp"),
+        "namespace legacy {\n#include \"sub.h\"\n}\nint ua() { return legacy::sub::f(); }\n",
+    )
+    .unwrap();
+    fs::write(
+        src.join("b.cpp"),
+        "namespace legacy {\nnamespace w {\n#include \"sub.h\"\n}\n}\nint ub() { return legacy::w::sub::f(); }\n",
+    )
+    .unwrap();
+    let policy = Some("stay legacy::sub::s()\n");
+    let summary = run_migrate(&root, &src, &["a.cpp", "b.cpp"], policy, None);
+    let rounds = get_field(&summary, "rounds").unwrap();
+    let Value::Array(rs) = rounds else { panic!() };
+    let unparsed_any =
+        rs.iter().any(|r| matches!(get_field(r, "unparsed"), Some(Value::Int(n)) if *n > 0));
+    let b = unit(&summary, "/b.cpp");
+    assert!(unparsed_any, "precondition: b.cpp failed its round-N map");
+    assert!(strs(b, "refusal_reasons").iter().any(|reason| reason == "unplanned_refusal"));
+    for round in rs.iter().filter(|r| get_u64(r, "unparsed").unwrap() > 0) {
+        assert_ne!(get_str(round, "stop_reason"), Some("refusal_free"));
+        assert_eq!(get_field(round, "basis_verified"), Some(&Value::Bool(false)));
+    }
+    let Some(Value::Array(evidence)) = get_field(b, "round_evidence") else {
+        panic!("missing evidence")
+    };
+    assert!(
+        evidence
+            .iter()
+            .filter_map(|round| get_str(round, "map_failure"))
+            .any(|message| message.contains("include_split"))
+    );
+    assert_eq!(get_field(b, "final_map_failed"), Some(&Value::Bool(true)));
+
+    // The first round's pin resolves a.cpp's refusal in the second round.
+    // b.cpp's map still fails, so its final failure is retained.
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(2));
+    let a = unit(&summary, "/a.cpp");
+    assert_eq!(strs(a, "refusal_reasons"), ["stay_not_honoured"]);
+    assert_eq!(get_field(a, "final_refusal_reasons"), Some(&Value::Array(vec![])));
+    assert_eq!(get_field(a, "final_map_failed"), Some(&Value::Bool(false)));
+
+    let capped = run_migrate(&root, &src, &["a.cpp", "b.cpp"], policy, Some(1));
+    assert_eq!(get_u64(&capped, "rounds_run"), Some(1));
+    let b = unit(&capped, "/b.cpp");
+    assert_eq!(get_field(b, "final_map_failed"), Some(&Value::Bool(true)));
+    assert!(strs(b, "final_refusal_reasons").iter().any(|reason| reason == "unplanned_refusal"));
+    let a = unit(&capped, "/a.cpp");
+    assert_eq!(strs(a, "final_refusal_reasons"), ["stay_not_honoured"]);
+}
+
+#[test]
+fn an_observer_edited_only_through_a_header_is_still_edited() {
+    let root = test_root("s2");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        src.join("h.h"),
+        "#pragma once\nnamespace legacy {\ninline int f() { return 1; }\n}\n",
+    )
+    .unwrap();
+    fs::write(src.join("d.cpp"), "#include \"h.h\"\nint g() { return 0; }\n").unwrap();
+    fs::write(src.join("e.cpp"), "#include \"h.h\"\nint e() { return legacy::f(); }\n").unwrap();
+    let summary = run_migrate(&root, &src, &["d.cpp", "e.cpp"], None, None);
+    let d = unit(&summary, "/d.cpp");
+    assert_eq!(get_field(d, "edited"), Some(&Value::Bool(true)), "header-only edit not seen");
+    assert_eq!(get_field(d, "final_map_failed"), Some(&Value::Bool(false)));
+}
+
+#[test]
+fn migration_phase_peaks_match_worker_runs() {
+    let root = test_root("phase-peaks");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    let mut source = String::from(
+        "namespace acme { int existing; }\ninline namespace legacy { int local() { return 1; } }\n",
+    );
+    // Give even a cold worker enough AST work to span the pool's RSS sample interval.
+    for i in 0..2_000 {
+        writeln!(source, "struct Padding{i} {{ int value; }};").unwrap();
+    }
+    fs::write(src.join("a.cpp"), source).unwrap();
+    let cold = run_migrate(&root, &src, &["a.cpp"], None, None);
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let plan = Digest::from_hex(get_str(&cold, "plan").unwrap()).unwrap();
+    let run_of = |round| {
+        RunRecord::from_bytes(
+            &store.latest_run_of_round(&plan, Phase::Map, round).unwrap().unwrap(),
+        )
+        .unwrap()
+    };
+    let run_peaks = |run: &RunRecord| {
+        let max = run.jobs.iter().map(|job| job.peak_rss).max().unwrap();
+        (max, run.run.peak_rss_sum.max(max))
+    };
+    let json_peaks = |value: &Value| {
+        (get_u64(value, "peak_rss_max").unwrap(), get_u64(value, "peak_rss_sum").unwrap())
+    };
+    let survey_run = run_of(0);
+    let survey = run_peaks(&survey_run);
+    assert!(
+        survey.0 > 0 && survey_run.run.peak_rss_sum > 0,
+        "cold survey workers must be sampled: {:?}",
+        survey_run.run
+    );
+    let phases = get_field(&cold, "phases").unwrap();
+    assert_eq!(json_peaks(get_field(phases, "survey").unwrap()), survey);
+    let Some(Value::Array(rounds)) = get_field(&cold, "rounds") else { panic!("missing rounds") };
+    assert_eq!(rounds.len(), 2, "the inline mismatch pins a mover in round one");
+    let mut plan_peaks = (0, 0);
+    let mut sampled_plan_rss = 0;
+    for round in rounds {
+        let run = run_of(get_u64(round, "round").unwrap());
+        let expected = run_peaks(&run);
+        assert_eq!(json_peaks(round), expected);
+        plan_peaks = (plan_peaks.0.max(expected.0), plan_peaks.1.max(expected.1));
+        sampled_plan_rss = sampled_plan_rss.max(run.run.peak_rss_sum);
+    }
+    assert!(plan_peaks.0 > 0 && sampled_plan_rss > 0, "plan workers must be sampled");
+    assert_eq!(json_peaks(get_field(phases, "plan").unwrap()), plan_peaks);
+    assert_eq!(json_peaks(get_field(phases, "apply").unwrap()), (0, 0));
+    let coordinator = get_field(phases, "coordinator").unwrap();
+    let coordinator_peak = json_peaks(coordinator);
+    assert!(coordinator_peak.0 > 0);
+    assert_eq!(coordinator_peak.0, coordinator_peak.1);
+    for phase in ["survey", "plan", "apply", "coordinator"] {
+        assert!(get_u64(get_field(phases, phase).unwrap(), "wall_ns").unwrap() > 0);
+    }
+
+    let warm = run_migrate(&root, &src, &["a.cpp"], None, None);
+    let warm_survey = get_field(get_field(&warm, "phases").unwrap(), "survey").unwrap();
+    assert_eq!(json_peaks(warm_survey), (0, 0));
+    assert_eq!(run_of(0).run.started_unix_ns, survey_run.run.started_unix_ns);
+}
+
+/// §6.6, selection. OWN-G2 is an input error; an ordinary fold error
+/// produces a summary with one blocked observer and a stable, path-free kind.
+#[test]
+fn migration_run_distinguishes_unlisted_declarations_from_other_fold_errors() {
+    for (case, source, code) in [
+        ("unlisted", "#include \"../outside.h\"\n", 2),
+        ("destination", "struct acme {}; namespace legacy { int f() { return 1; } }\n", 1),
+    ] {
+        let root = test_root(case);
+        let src = root.join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(root.join("outside.h"), "namespace legacy { inline int f() { return 1; } }\n")
+            .unwrap();
+        fs::write(src.join("a.cpp"), source).unwrap();
+        let cdb = write_cdb(&src, &find_clangxx(), &["a.cpp"]);
+        let summary = root.join("summary.json");
+        let (status, stdout, stderr) = run_slip_env(
+            &[
+                "migrate".into(),
+                "run".into(),
+                "--db".into(),
+                cdb.into(),
+                "--from".into(),
+                "legacy".into(),
+                "--to".into(),
+                "acme".into(),
+                "--owned".into(),
+                src.into(),
+                "--store".into(),
+                root.join("store").into(),
+                "--summary".into(),
+                summary.clone().into(),
+                "-j".into(),
+                "1".into(),
+            ],
+            Some("1"),
+        );
+        assert_eq!(status, code, "{case}: {stdout}\n{stderr}");
+        if case == "unlisted" {
+            assert!(stderr.contains("unlisted_declaring_file"), "{stderr}");
+            assert!(!summary.exists());
+        } else {
+            let report = json::parse(&fs::read(&summary).unwrap()).unwrap();
+            assert_eq!(get_str(&report, "stop_reason"), Some("fold_error"));
+            let Some(Value::Array(rounds)) = get_field(&report, "rounds") else {
+                panic!("missing rounds")
+            };
+            assert_eq!(get_u64(&rounds[0], "blocked_by_fold"), Some(1));
+            assert_eq!(get_str(&rounds[0], "fold_error"), Some("to_not_namespace"));
+            let unit = unit(&report, "/a.cpp");
+            assert_eq!(strs(unit, "refusal_reasons"), ["to_not_namespace"]);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+}

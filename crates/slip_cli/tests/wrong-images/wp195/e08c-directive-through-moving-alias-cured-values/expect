@@ -1,0 +1,5 @@
+declare ok
+states mismatch
+finding changed legacy::inner::s()
+finding derived_changed zz_check_0::<value>
+stale kept_via

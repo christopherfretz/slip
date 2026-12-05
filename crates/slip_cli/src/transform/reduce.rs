@@ -36,6 +36,11 @@ pub type Reduced = (Digest, EditSet, Option<(Digest, Declared)>);
 /// (`EDTS`) and, if it is accepted, its declared changes (`DECL`). The
 /// edit set depends on neither `threads` nor the scratch directory (§5.3).
 ///
+/// Under guard G1 (`spec/edits.md` §4.2): when an observer of `plan`,
+/// selected or not, could know a header unit (`guard::header_units`), a
+/// set that would be accepted with an insertion edit is refused with
+/// `header_units`.
+///
 /// A shard reduce refuses, a shard of another request included (§5.7), is
 /// an `Input` error naming the observer, its main file and its shard; two
 /// files of the edit set that are one file now
@@ -53,24 +58,35 @@ pub fn reduce_round(
     let shards = StoreShards::new(store, plan_id, plan, round, selected);
     let scratch = store.scratch_dir().map_err(|e| store_error(store, &e))?;
     let options = Options { fan_in: FAN_IN, threads: threads.max(1), scratch };
-    let reduced = slip_reduce::reduce(request.1, request.0, plan_id, round, &shards, &options)
-        .map_err(|e| match e {
-            ReduceError::Input { observer, message } => {
-                let main = plan
-                    .observers
-                    .iter()
-                    .find(|o| o.id == observer)
-                    .map_or_else(String::new, |o| super::store::lossy(&o.main.path));
-                let path = store.shard_path(&plan_id, slip_model::Phase::Map, round, &observer);
-                CommandError::Input(format!(
-                    "{}: the map shard of observer {observer} ({main}): {message}",
-                    path.display()
-                ))
-            }
-            e @ (ReduceError::Io(_) | ReduceError::Options(_)) => {
-                CommandError::Input(e.to_string())
-            }
-        })?;
+    // Guard G1 (`spec/edits.md` §4.2; WP-174 I0), decided from the plan:
+    // every set reduced from shards (`reduce`, `rename`) is made here.
+    let g1 = super::guard::header_units(plan);
+    let reduced = slip_reduce::reduce_guarded(
+        request.1,
+        request.0,
+        plan_id,
+        round,
+        &shards,
+        &options,
+        g1.as_ref(),
+    )
+    .map_err(|e| match e {
+        ReduceError::Input { observer, message } => {
+            let main = plan
+                .observers
+                .iter()
+                .find(|o| o.id == observer)
+                .map_or_else(String::new, |o| super::store::lossy(&o.main.path));
+            let path = store.shard_path(&plan_id, slip_model::Phase::Map, round, &observer);
+            CommandError::Input(format!(
+                "{}: the map shard of observer {observer} ({main}): {message}",
+                path.display()
+            ))
+        }
+        e @ (ReduceError::Io(_)
+        | ReduceError::Options(_)
+        | ReduceError::DependentWithInsertions) => CommandError::Input(e.to_string()),
+    })?;
     // An overlay names a file once (`spec/edits.md` §7.1; WP-151 item 3):
     // two files of the set that are one file (two hard links) are refused
     // before anything of the set is published.

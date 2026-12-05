@@ -114,7 +114,7 @@ pub(crate) fn resolved_units(w: &mut Walk<'_>, e: DeclId, owner: &Written, out: 
     // Resolved units belong to entities' units only (not to the order
     // unit, nor to another resolved or `default_argument` unit: the arm
     // that writes a `default_argument` unit writes its resolved units).
-    if owner.entity != Some(e) || owner.resolved.is_some() || owner.default_argument.is_some() {
+    if owner.entity != Some(e) || owner.resolved().is_some() || owner.default_argument().is_some() {
         return;
     }
     for p in Property::ALL {
@@ -210,14 +210,16 @@ fn write_part(
     w.relax_begin(&stream);
     body(w, &mut stream);
     w.relax_mark_stream_end(&stream);
+    crate::own_spelling::write_unit_list(w, &mut stream);
     let relaxed = w.relax_finish(&stream);
     let emits = std::mem::take(&mut w.unit.emits);
+    let stream_generic = w.unit.has_templated_stream;
     // The part's stream ends before its operand unit's begins (an armed
     // stream module records one stream at a time, `trace.rs`).
     let finished = stream.finish(UNIT_TAG);
     // Its operand unit, in its state (`operands.rs`, S6).
     let operands = crate::operands::finish(w);
-    w.unit = saved;
+    w.restore_unit(saved);
     // Rule 1 of the mark "emitted unreferenced" (`emitted.rs`, WP-155).
     let emitted = crate::emitted::written(w, e, emits);
     let h = w.hashed(finished);
@@ -226,8 +228,8 @@ fn write_part(
         w.hashed(d).digest
     });
     let key = Key { kind, parent: Parent::Unit(owner.key), name, disc: disc_digest };
-    let key = w.rules.map(key);
-    w.bytes += key.to_bytes().len() as u64;
+    let key = w.map_rule(key);
+    let key_id = w.key_id(&key);
     // The cause the owner's key carries, which its parent passes on.
     let key_cause = match w.key(e) {
         KeyRes::Key { cause, .. } => cause,
@@ -239,37 +241,39 @@ fn write_part(
     }
     let file = match owner.class {
         // A namespace's unit is of the `tu` group: no origin file.
-        GroupClass::Tu => Vec::new(),
+        GroupClass::Tu => crate::units::empty_file(),
         GroupClass::Declared | GroupClass::Derived => {
             crate::units::origin_file(w, owner.read.unwrap_or(e))
         }
     };
+    let resolved = match what {
+        Part::Resolved(r) => Some(r),
+        Part::DefaultArgument(_) => None,
+    };
+    let default_argument = match what {
+        Part::DefaultArgument(i) => Some(i),
+        Part::Resolved(_) => owner.default_argument(),
+    };
     let u = Written {
         entity: Some(e),
         read: owner.read,
-        key: key.id(),
+        key: key_id,
         kind,
         digest: h.digest,
-        cause,
         class: GroupClass::Derived,
         file,
-        resolved: match what {
-            Part::Resolved(r) => Some(r),
-            Part::DefaultArgument(_) => None,
-        },
-        default_argument: match what {
-            Part::DefaultArgument(i) => Some(i),
-            Part::Resolved(_) => owner.default_argument,
-        },
-        owner: Some(owner.key),
         collided: false,
         view: None,
         stays: false,
-        denotes: None,
         emitted,
+        templated_stream: owner.templated_stream || stream_generic,
         operands: None,
-        relaxed,
-        alternates: Vec::new(),
+        part: Some(Box::new(crate::units::WrittenPart {
+            owner: owner.key,
+            resolved,
+            default_argument,
+        })),
+        cold: Written::make_cold(cause, relaxed),
     };
     // The part's operand unit, which the arm's caller takes
     // (`Walk::part_operands`).
@@ -295,27 +299,27 @@ fn disc_hashed(n: u64) -> crate::stream::Hashed {
 /// is none of these (its key is `entity`). For unit records
 /// (`records.rs`); hashes into no unit.
 pub(crate) fn part_key(w: &Walk<'_>, entity: Key, u: &Written) -> Option<Key> {
-    if u.default_argument.is_none() && u.resolved.is_none() && u.operands.is_none() {
+    if u.default_argument().is_none() && u.resolved().is_none() && u.operands.is_none() {
         return None;
     }
     let mut key = entity;
-    if let Some(i) = u.default_argument {
+    if let Some(i) = u.default_argument() {
         let k = Key {
             kind: KeyKind::DefaultArgument,
             parent: Parent::Unit(key.id()),
             name: Name::Parameter(i),
             disc: None,
         };
-        key = w.rules.map(k);
+        key = w.map_rule(k);
     }
-    if let Some(r) = u.resolved {
+    if let Some(r) = u.resolved() {
         let k = Key {
             kind: KeyKind::Resolved,
             parent: Parent::Unit(key.id()),
             name: Name::Property(u64::from(r.property.number())),
             disc: r.disc.map(|n| disc_hashed(n).digest),
         };
-        key = w.rules.map(k);
+        key = w.map_rule(k);
     }
     // An operand unit is keyed under its parent (`operands::unit`).
     if u.operands.is_some() {
@@ -325,7 +329,7 @@ pub(crate) fn part_key(w: &Walk<'_>, entity: Key, u: &Written) -> Option<Key> {
             name: Name::Operands,
             disc: None,
         };
-        key = w.rules.map(k);
+        key = w.map_rule(k);
     }
     Some(key)
 }
@@ -564,36 +568,19 @@ const PLACEHOLDER_LIMIT: usize = 256;
 /// Contexts deeper than this are not climbed by [`effective_kind`].
 const KIND_LIMIT: usize = 256;
 
-/// The rank of a kind in the order of decision 1 of
-/// `docs/wp/WP-045.md`: `ImplicitInstantiation` <
-/// `ExplicitInstantiationDeclaration` < `ExplicitInstantiationDefinition`,
-/// with `Undeclared` and no kind least. `ExplicitSpecialization` is never
-/// compared (it decides before any comparison).
-fn rank(k: Option<SpecKind>) -> u8 {
-    match k {
-        None | Some(SpecKind::Undeclared) => 0,
-        Some(SpecKind::ImplicitInstantiation) => 1,
-        Some(SpecKind::ExplicitInstantiationDeclaration) => 2,
-        Some(SpecKind::ExplicitInstantiationDefinition | SpecKind::ExplicitSpecialization) => 3,
-    }
-}
-
 /// The *effective kind* of entity `e` (`spec/digest-kinds.md` §11.10):
 /// the one specialisation kind the digest reads for it, from facts no use
 /// moves.
 ///
+/// Which entities have one is read off Kiln's records, innermost first:
+///
 /// - An entity with its own `SpecInfo` (a specialisation of a template)
-///   has that kind.
+///   has one; so has a member (`MemberSpecInfo`) of a class or
+///   enumeration that has the kind of an instantiation.
 /// - A member whose `MemberSpecInfo` kind is `ExplicitSpecialization` has
 ///   that kind, and so has a member template of an implicit instantiation
 ///   that `template <> template <...>` specialises (Kiln gives it no
 ///   `SpecInfo`: `units::specialised_member_template`).
-/// - Any other member of a class or enumeration that has an effective
-///   kind of an instantiation has the greater of its own `MemberSpecInfo`
-///   kind (none counts as least) and that of its class: Kiln leaves a
-///   member class defined before an explicit instantiation of its class
-///   `ImplicitInstantiation` (`kiln_sema/src/templ/spec.rs:1366-1398`), a
-///   member function too, and gives a field none.
 /// - A member of an explicit specialisation, or of a class that is not
 ///   made by instantiation, has none: it is written in source.
 /// - A declaration that is no member (a friend an instantiation
@@ -603,6 +590,16 @@ fn rank(k: Option<SpecKind>) -> u8 {
 /// - A local entity has none: anything declared in a function body is
 ///   written in full, in the stream of what holds the body.
 ///
+/// For an entity made by instantiation, which kind it has is Kiln's
+/// answer, not the walk's (WP-219 T6): `Ast::governing_explicit_inst_kind`
+/// of the innermost declaration on the way out with a `SpecInfo` or a
+/// `MemberSpecInfo` (a field, which has neither, takes its class's),
+/// `ImplicitInstantiation` when it gives none. Kiln propagates an explicit
+/// instantiation of a class to its members and
+/// leaves out a member declared `exclude_from_explicit_instantiation`
+/// (libc++'s `_LIBCPP_HIDE_FROM_ABI`), which stays an implicit
+/// instantiation.
+///
 /// `MemberSpecInfo` and `SpecInfo` are keyed by the entity's first
 /// declaration.
 pub(crate) fn effective_kind(w: &Walk<'_>, e: DeclId) -> Option<SpecKind> {
@@ -611,27 +608,37 @@ pub(crate) fn effective_kind(w: &Walk<'_>, e: DeclId) -> Option<SpecKind> {
     if w.is_local(e) {
         return None;
     }
-    // The members' own kinds, innermost first, up to the context that
-    // decides.
-    let mut owns: Vec<Option<SpecKind>> = Vec::new();
+    // The innermost member with Kiln's record: the declaration Kiln
+    // answers the governing kind of.
+    let mut subject = None;
     let mut x = e;
-    let mut base = None;
     for _ in 0..KIND_LIMIT {
         if let Some((_, i)) = ast.spec_info(x) {
-            base = Some(i.kind);
-            break;
+            return match i.kind {
+                SpecKind::ImplicitInstantiation
+                | SpecKind::ExplicitInstantiationDeclaration
+                | SpecKind::ExplicitInstantiationDefinition => Some(
+                    ast.governing_explicit_inst_kind(subject.unwrap_or(x))
+                        .unwrap_or(SpecKind::ImplicitInstantiation),
+                ),
+                // A member of an explicit specialisation is written in
+                // source.
+                k @ (SpecKind::ExplicitSpecialization | SpecKind::Undeclared) => {
+                    (x == e).then_some(k)
+                }
+            };
         }
         // A member template of an implicit instantiation that
         // `template <> template <...>` specialises is written in source,
         // and Kiln gives it no `SpecInfo` (`units::specialised_member_template`).
-        if crate::units::specialised_member_template(w, x) {
-            base = Some(SpecKind::ExplicitSpecialization);
-            break;
-        }
         let own = ast.member_spec_info(x).map(|(_, i)| i.kind);
-        if own == Some(SpecKind::ExplicitSpecialization) {
-            base = own;
-            break;
+        if crate::units::specialised_member_template(w, x)
+            || own == Some(SpecKind::ExplicitSpecialization)
+        {
+            return (x == e).then_some(SpecKind::ExplicitSpecialization);
+        }
+        if own.is_some() && subject.is_none() {
+            subject = Some(x);
         }
         let class = ast
             .decls
@@ -639,33 +646,13 @@ pub(crate) fn effective_kind(w: &Walk<'_>, e: DeclId) -> Option<SpecKind> {
             .ctx()
             .filter(|&c| ast.decls.record(c).is_some() || ast.decls.enumeration(c).is_some());
         match class {
-            Some(c) => {
-                owns.push(own);
-                x = w.entity(c);
-            }
+            Some(c) => x = w.entity(c),
             // No member (a friend an instantiation declared): its kind
             // is not the entity's, which `units::outside_only` decides.
-            None => break,
+            None => return None,
         }
     }
-    let mut kind = base;
-    for own in owns.into_iter().rev() {
-        kind = match kind {
-            Some(
-                c @ (SpecKind::ImplicitInstantiation
-                | SpecKind::ExplicitInstantiationDeclaration
-                | SpecKind::ExplicitInstantiationDefinition),
-            ) => {
-                if rank(own) > rank(Some(c)) {
-                    own
-                } else {
-                    Some(c)
-                }
-            }
-            Some(SpecKind::ExplicitSpecialization | SpecKind::Undeclared) | None => None,
-        };
-    }
-    kind
+    None
 }
 
 /// Whether entity `e` is of the *definition class* (§11.9): Kiln makes
@@ -1208,20 +1195,16 @@ pub(crate) fn local_owner(w: &mut Walk<'_>, e: DeclId) -> Written {
         key,
         kind,
         digest: slip_model::Digest([0; 32]),
-        cause: None,
         class: GroupClass::Derived,
         file: crate::units::origin_file(w, e),
-        resolved: None,
-        default_argument: None,
-        owner: None,
         collided: false,
         view: None,
         stays: false,
-        denotes: None,
         emitted: false,
+        templated_stream: crate::own_spelling::templated_decl_chain(w, e),
         operands: None,
-        relaxed: None,
-        alternates: Vec::new(),
+        part: None,
+        cold: None,
     }
 }
 
@@ -1275,7 +1258,7 @@ fn default_argument(
         crate::expr::child(w, s, x);
         values = w.unit.expr.imms.take().unwrap_or_default();
     });
-    let imms = immediates_unit(w, e, &u, disc, values, u.cause);
+    let imms = immediates_unit(w, e, &u, disc, values, u.cause());
     out.push(u);
     out.extend(imms);
 }
@@ -1445,15 +1428,22 @@ mod tests {
             |p| {
                 assert_eq!(p.errors, 0, "{}", p.diagnostics);
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = crate::Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = crate::Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let options = crate::Options {
                     rules: &rules,
                     read_only: crate::ReadOnly::NO_FILE,
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: crate::Detail::All,
                     names: true,
                     rule_use: false,
+                    reach_net: false,
                     owned_lists: false,
                 };
                 let o = crate::digest(&input, &options);

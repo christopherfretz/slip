@@ -23,22 +23,23 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use slip_digest::map::{counters as walk_counters, with_input};
-use slip_digest::spelling::{Spelling, check_spellings};
+use slip_digest::spelling::{Spelling, check_pre_string_claims, check_spellings};
 use slip_digest::{
-    Detail, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, Relax, RelaxTables, digest,
-    digest_kept, digest_relaxed,
+    Detail, MarkableEdit, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, Relax, RelaxScope,
+    RelaxSide, RelaxTables, digest, digest_kept, digest_relaxed, markable_edits_from_overlay,
 };
 use slip_exec::store::Store;
 use slip_exec::worker::Job;
 use slip_kiln::{Lookups, ParseOptions};
 use slip_model::agreement::{Binding, Declares, ExistingUse, RebuiltUse, RuleUse, Surplus, Use};
-use slip_model::declared::Declared;
+use slip_model::declared::{Declared, ExistingOpening};
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
 use slip_model::formats::{clip_message, content_id};
 use slip_model::hash::content_digest;
 use slip_model::keys::{KeyKind, RuleTable};
 use slip_model::names::{NameNote, Names, NamesEntry};
 use slip_model::overlay::Overlay;
+use slip_model::owned_lists::OwnedList;
 use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
 use slip_model::relaxed::{Accepted, RelaxedUnit};
 use slip_model::spellings::{Failed, Span, Spellings};
@@ -50,7 +51,9 @@ use slip_verify::compare::{
     comparable, compare_groups_full, compare_groups_with_alternates, names_changed, unverifiable,
     verdict, verified,
 };
-use slip_verify::guards::{OverlayGuard, overlay_inputs};
+use slip_verify::guards::{
+    OverlayGuard, SPANS_MISMATCH_REASON, check_overlay_spans, overlay_inputs,
+};
 
 use crate::image::{Image, Resolver, Side, show_path};
 use crate::worker::post::{Loaded, Read, reads};
@@ -102,8 +105,11 @@ type Compared = (Result<Comparison, CompareError>, Option<locate::Side>);
 /// A failure of the job, never a verdict: a job that is not of phase
 /// `verify` or has a `transform`; a store that cannot be read; a pre shard
 /// that is there but is not a valid shard of this observer, phase `map`
-/// and round `params.pre`; a parse that fails (`Image::parse`); a
-/// `CompareError` (step 5), with the observer's main file.
+/// and round `params.pre`; an `OwnedList` blob named by the pre shard's
+/// section 43 (`owned_lists`) that cannot be read from `store`, is missing,
+/// or cannot be decoded when `Declared.existing_openings` is not empty; a
+/// parse that fails (`Image::parse`); a `CompareError` (step 5), with the
+/// observer's main file.
 #[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
 pub fn verify(store: &Store, job: &Job, params: &Params) -> Result<Shard, String> {
     verify_caching(store, job, params, &mut HashSet::new())
@@ -116,7 +122,10 @@ pub fn verify(store: &Store, job: &Job, params: &Params) -> Result<Shard, String
 ///
 /// # Errors
 ///
-/// As [`verify`], plus a failure publishing an ownership list blob.
+/// As [`verify`] (including an `OwnedList` blob named by section 43 that
+/// cannot be read, is missing, or cannot be decoded when
+/// `Declared.existing_openings` is not empty), plus a failure publishing an
+/// ownership list blob.
 #[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
 pub fn verify_caching<S: BuildHasher>(
     store: &Store,
@@ -142,6 +151,15 @@ pub fn verify_caching<S: BuildHasher>(
         .as_ref()
         .filter(|p| p.shard.outcome.status == Status::Ok)
         .and_then(|p| p.shard.digests.as_ref());
+    // WP-223 FR1 (WA1): an entry `(n, F)` in `Declared.existing_openings`
+    // applies to this observer ONLY if its own pre-image map shard records
+    // an owned opening of `n` in `F` (section 43 `owned_lists`).
+    let active_openings = active_existing_openings(
+        store,
+        pre.as_ref().map(|p| &p.shard),
+        files,
+        params.declared.existing_openings(),
+    )?;
 
     // Step 1: the post-image, with detail `differing` from the pre shard's
     // sums when it is usable.
@@ -152,7 +170,7 @@ pub fn verify_caching<S: BuildHasher>(
     // file of the overlay if the pre shard is not usable)" first.
     let first = pre_digests.and(pre.as_ref()).and_then(|p| p.shard.inputs.as_deref());
     let (mut shard, output, mut through) =
-        step_1(store, params, observer, job.round, detail, first)?;
+        step_1(store, params, observer, job.round, detail, first, &active_openings)?;
     if shard.outcome.status != Status::Ok {
         // `not_parsed`: the parse task's shard, no digests, no verdict.
         return Ok(shard);
@@ -174,6 +192,7 @@ pub fn verify_caching<S: BuildHasher>(
     };
     let mut post = Post::new(&mut shard, output, rules_id, !rules.is_empty());
     post.rebuilt_use = rebuilt_section(&walked_rebuilt, files, &observer.command.directory);
+    post.read_only_cuts = read_only_cuts_section(&walked_rebuilt.cut_details);
     post.spellings = through.as_mut().and_then(|t| t.spellings.take());
     post.ownership = ownership;
     let unverifiable_now = |post: Post, mut shard: Shard, reason: &str| -> Result<Shard, String> {
@@ -241,8 +260,28 @@ pub fn verify_caching<S: BuildHasher>(
     // Step 4: the pre-image, and R1, G2, R2.
     let ns_used =
         post.rule_use.as_ref().is_some_and(|ru| namespace_rule_used(&params.declared, &ru.uses));
-    let parsed =
-        pre_image(observer, params, &pre, &g, &post.digests, &post.relaxed_units, ns_used)?;
+    let edits =
+        overlay_markable_edits(&params.declared, through.as_ref().map(|t| t.loaded.overlay()));
+    let mut post_held = HashSet::new();
+    if let Some((spellings, _)) = &post.spellings {
+        for span in &spellings.held {
+            for idx in span.first..span.first.saturating_add(span.count) {
+                post_held.insert(idx);
+            }
+        }
+    }
+    let parsed = pre_image(
+        observer,
+        params,
+        &pre,
+        &g,
+        &post.digests,
+        &post.relaxed_units,
+        post.relax_scope.as_ref(),
+        ns_used,
+        &edits,
+        &post_held,
+    )?;
     post.reparsed += 1;
     let (comparison, pre_side) = match parsed {
         Ok(parsed) => parsed,
@@ -267,7 +306,7 @@ pub fn verify_caching<S: BuildHasher>(
         let existing = params.declared.existing();
         let existing_local = params.declared.existing_local();
         let take = |input: &slip_digest::Input<'_>| {
-            locate::take(input, rules, files, existing, existing_local, &keys)
+            locate::take(input, rules, files, existing, existing_local, &active_openings, &keys)
         };
         let again = post_again(params, through.as_ref(), observer, job.round, take);
         post.reparsed += 1;
@@ -295,11 +334,38 @@ pub(crate) fn has_namespace_rule(declared: &Declared) -> bool {
     declared.rules().rules().iter().any(|r| r.kind == KeyKind::Namespace)
 }
 
+/// Whether relaxed-pair recording and walking are active for `declared` given
+/// `sites_enabled` ([`Relax::any_site_enabled`] in production).
+pub fn relaxed_active_for(declared: &Declared, sites_enabled: bool) -> bool {
+    sites_enabled && has_namespace_rule(declared)
+}
+
 /// Whether relaxed-pair recording and walking are active for `declared`:
 /// requires BOTH a relaxed site kind enabled in production
 /// ([`Relax::any_site_enabled`]) AND at least one namespace rule in `declared`.
-fn relaxed_active(declared: &Declared) -> bool {
-    Relax::any_site_enabled() && has_namespace_rule(declared)
+pub fn relaxed_active(declared: &Declared) -> bool {
+    relaxed_active_for(declared, Relax::any_site_enabled())
+}
+
+/// Parse options for `post_walk`, `overlay_walk`, and `pre_image`
+/// (`spec/verify.md` §5.2; `m4-trusted-base-gaps.md` §1.1 S7; WP-187 S2):
+/// enables `written` and `pp_record` on top of `base` iff
+/// [`relaxed_active_for`] holds, leaving `base` untouched otherwise.
+pub fn job_parse_options_for<'a>(
+    declared: &Declared,
+    mut base: ParseOptions<'a>,
+    sites_enabled: bool,
+) -> ParseOptions<'a> {
+    if relaxed_active_for(declared, sites_enabled) {
+        base.written = true;
+        base.pp_record = true;
+    }
+    base
+}
+
+/// Production [`job_parse_options_for`] using [`Relax::any_site_enabled`].
+pub fn job_parse_options<'a>(declared: &Declared, base: ParseOptions<'a>) -> ParseOptions<'a> {
+    job_parse_options_for(declared, base, Relax::any_site_enabled())
 }
 
 /// Parse options for step 4 (`spec/verify.md` §5.2; `m4-trusted-base-gaps.md` §1.1 S7;
@@ -307,19 +373,30 @@ fn relaxed_active(declared: &Declared) -> bool {
 /// rows) and the preprocessing record are enabled whenever a relaxed site kind is
 /// on and `declared` has a namespace rule, and off otherwise.
 pub fn step4_parse_options(declared: &Declared) -> ParseOptions<'static> {
-    step4_parse_options_for(declared, Relax::any_site_enabled())
+    job_parse_options(declared, ParseOptions::default())
 }
 
 /// [`step4_parse_options`] with `sites_enabled` supplied explicitly (used by
 /// tests to verify the enabled path while no site kind is switched on in
 /// production).
 pub fn step4_parse_options_for(declared: &Declared, sites_enabled: bool) -> ParseOptions<'static> {
-    let mut opts = ParseOptions::default();
-    if sites_enabled && has_namespace_rule(declared) {
-        opts.written = true;
-        opts.pp_record = true;
+    job_parse_options_for(declared, ParseOptions::default(), sites_enabled)
+}
+
+/// Markable edits for G-str (`m4-trusted-base-gaps.md` §4.2, §5.1; WP-188):
+/// non-empty only when `declared` has a namespace rule and the post-image is
+/// an `OVLY` v2 overlay with at least one markable span.
+fn overlay_markable_edits(declared: &Declared, overlay: Option<&Overlay>) -> Vec<MarkableEdit> {
+    if !has_namespace_rule(declared) {
+        return Vec::new();
     }
-    opts
+    overlay.map(markable_edits_from_overlay).unwrap_or_default()
+}
+
+/// Whether any relaxed site kind can fire for a job with `edits`: set sites
+/// (WP-189/WP-190) OR string sites (WP-188) when `edits` is non-empty.
+fn sites_enabled_for_edits(edits: &[MarkableEdit]) -> bool {
+    Relax::set_sites_enabled() || (Relax::string_sites_enabled() && !edits.is_empty())
 }
 
 /// Whether `uses` records at least one namespace rule with a non-zero count
@@ -333,6 +410,75 @@ fn namespace_rule_used(declared: &Declared, uses: &[Use]) -> bool {
             .is_some_and(|r| r.kind == KeyKind::Namespace)
             && (u.via > 0 || u.direct > 0 || u.kept_via > 0)
     })
+}
+
+/// Filters `declared_openings` (`Declared.existing_openings`) down to those
+/// `(key, file)` pairs for which this observer's pre-image map shard records
+/// an owned opening (`Space::opened == true` in an `OwnedList` blob of
+/// section 43, formed under matching `Ownership` and complete) — WP-223 FR1
+/// (WA1): presence is per observer, from its own pre-image, and never matches
+/// post-image openings alone.
+///
+/// Returns an empty list (inert / fail-closed) when `declared_openings` is
+/// empty, when `pre_shard` is missing or not `ok`, when `pre_shard` has no
+/// complete section 43 under matching `files`, or when `files` is `None`.
+///
+/// # Errors
+///
+/// A blob named by `pre_shard.owned_lists` cannot be read from `store` or
+/// cannot be decoded.
+pub(crate) fn active_existing_openings(
+    store: &Store,
+    pre_shard: Option<&Shard>,
+    files: Option<&Ownership>,
+    declared_openings: &[ExistingOpening],
+) -> Result<Vec<ExistingOpening>, String> {
+    if declared_openings.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(shard) = pre_shard.filter(|s| s.outcome.status == Status::Ok) else {
+        return Ok(Vec::new());
+    };
+    let Some(files) = files else {
+        return Ok(Vec::new());
+    };
+    let Some(ol) = shard.owned_lists.as_ref() else {
+        return Ok(Vec::new());
+    };
+    if ol.files != content_digest(&files.to_bytes()) {
+        return Ok(Vec::new());
+    }
+    let incomplete = shard.counters.iter().any(|c| {
+        (c.name == "map.owned.incomplete"
+            || c.name == "map.owned.unkeyed"
+            || c.name.starts_with("map.owned.cause."))
+            && c.value > 0
+    });
+    if incomplete {
+        return Ok(Vec::new());
+    }
+    let mut pre_openings: HashSet<(Digest, Vec<u8>)> = HashSet::new();
+    for list_id in &ol.lists {
+        let bytes = store
+            .read_blob(list_id)
+            .map_err(|e| format!("cannot read owned list {list_id}: {e}"))?
+            .ok_or_else(|| format!("owned list {list_id} is missing from the store"))?;
+        let list = OwnedList::from_bytes(&bytes)
+            .map_err(|e| format!("owned list {list_id} cannot be decoded: {e}"))?;
+        if !declared_openings.iter().any(|eo| eo.file == list.file) {
+            continue;
+        }
+        for sp in &list.spaces {
+            if sp.opened {
+                pre_openings.insert((sp.space.id(), list.file.clone()));
+            }
+        }
+    }
+    Ok(declared_openings
+        .iter()
+        .filter(|eo| pre_openings.contains(&(eo.key, eo.file.clone())))
+        .cloned()
+        .collect())
 }
 
 /// Step 1 (§5.2): the post-image parsed and walked under the declared
@@ -349,42 +495,23 @@ fn post_walk(
     observer: &Observer,
     round: u64,
     detail: Detail<'_>,
+    existing_openings: &[ExistingOpening],
 ) -> Result<(Shard, Option<(Output, Lookups)>), String> {
     let (rules, files) = (params.declared.rules(), params.declared.files());
     let kept = params.declared.kept();
     let existing = params.declared.existing();
     let existing_local = params.declared.existing_local();
-    let relax_on = relaxed_active(&params.declared);
-    if !relax_on {
-        return params
-            .image
-            .parse_looking(observer, Side::Post, Phase::Verify, round, |input| {
-                let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
-                let options = Options {
-                    rules,
-                    read_only: ReadOnly::files(&read_only),
-                    existing,
-                    existing_local,
-                    detail,
-                    names: false,
-                    rule_use: !rules.is_empty(),
-                    owned_lists: false,
-                };
-                // `Declared.kept` decides a namespace rule's `direct` and
-                // `kept_via` (§9.2, WP-111).
-                digest_kept(input, &options, kept)
-            })
-            .map(|(mut shard, output)| {
-                if shard.outcome.status != Status::Failed {
-                    shard.binding = Some(binding(params));
-                }
-                (shard, output)
-            });
-    }
-    let mut parse_opts = ParseOptions::default();
-    parse_opts.lookups = true;
-    parse_opts.written = true;
-    parse_opts.pp_record = true;
+    // Tree form has no overlay spans, so G-str is inactive there (`O5`).
+    let sites_on = Relax::set_sites_enabled();
+    let relax_on = relaxed_active_for(&params.declared, sites_on);
+    let mut base = ParseOptions::default();
+    base.lookups = true;
+    // The digest's ledger of written names reads the table (L0, `image::parse_with`).
+    base.written = true;
+    let mut parse_opts = job_parse_options_for(&params.declared, base, sites_on);
+    // The ownership walk's skipped-group checks, and section 44's pending
+    // causes, read the preprocessing record under any rule (WP-180).
+    parse_opts.pp_record |= !rules.is_empty();
     let (mut shard, walked) = params.image.parse_unit(
         observer,
         Side::Post,
@@ -393,7 +520,7 @@ fn post_walk(
         parse_opts,
         |unit, subject| {
             (unit.errors() == 0).then(|| {
-                let tables = RelaxTables::from_unit(unit);
+                let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                 let out = with_input(unit, subject, |input| {
                     let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
                     let options = Options {
@@ -401,12 +528,24 @@ fn post_walk(
                         read_only: ReadOnly::files(&read_only),
                         existing,
                         existing_local,
+                        existing_openings,
                         detail,
                         names: false,
                         rule_use: !rules.is_empty(),
+                        reach_net: false,
                         owned_lists: false,
                     };
-                    digest_relaxed(input, &options, kept, Relax::production(tables))
+                    // `Declared.kept` decides a namespace rule's `direct` and
+                    // `kept_via` (§9.2, WP-111).
+                    match tables {
+                        Some(t) => digest_relaxed(
+                            input,
+                            &options,
+                            kept,
+                            Relax::production(t).with_main(unit.private_main_file()),
+                        ),
+                        None => digest_kept(input, &options, kept),
+                    }
                 });
                 (out, unit.lookups().cloned())
             })
@@ -450,15 +589,16 @@ fn step_1<'o>(
     round: u64,
     detail: Detail<'_>,
     first: Option<&[FileRef]>,
+    existing_openings: &[ExistingOpening],
 ) -> Result<Step1<'o>, String> {
     match params.image.overlay_of() {
         None => {
-            let (shard, output) = post_walk(params, observer, round, detail)?;
+            let (shard, output) = post_walk(params, observer, round, detail, existing_openings)?;
             Ok((shard, output, None))
         }
         Some((id, overlay)) => {
             let loaded = Loaded::new(overlay, id);
-            overlay_walk(store, params, loaded, observer, round, detail, first)
+            overlay_walk(store, params, loaded, observer, round, detail, first, existing_openings)
         }
     }
 }
@@ -501,6 +641,11 @@ type LoopParse = (Vec<Read>, Vec<usize>, Option<(Result<Checked, String>, Option
 ///
 /// [`Loaded::load`]'s (a blob absent or invalid: the job fails); the
 /// parse's; the walk's.
+#[allow(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "overlay loading loop, relaxed walk, and spelling check"
+)]
 fn overlay_walk<'o>(
     store: &Store,
     params: &Params,
@@ -509,6 +654,7 @@ fn overlay_walk<'o>(
     round: u64,
     detail: Detail<'_>,
     first: Option<&[FileRef]>,
+    existing_openings: &[ExistingOpening],
 ) -> Result<Step1<'o>, String> {
     // One `stat` per entry: two entries of one file fail the job; an entry
     // with no file now is never given (`Loaded::index`).
@@ -522,16 +668,19 @@ fn overlay_walk<'o>(
     let existing = params.declared.existing();
     let existing_local = params.declared.existing_local();
     let limit = params.image.loading_limit();
-    let relax_on = relaxed_active(&params.declared);
+    let edits = overlay_markable_edits(&params.declared, Some(loaded.overlay()));
+    let sites_on = sites_enabled_for_edits(&edits);
+    let relax_on = relaxed_active_for(&params.declared, sites_on);
     let mut parses = 0usize;
     loop {
         parses += 1;
         let stop = limit.is_some_and(|n| parses >= n);
         let l = &loaded;
-        let mut options = l.parse_options();
-        options.lookups = true;
-        options.written |= relax_on;
-        options.pp_record |= relax_on;
+        let mut base = l.parse_options();
+        base.lookups = true;
+        let mut options = job_parse_options_for(&params.declared, base, sites_on);
+        // As in `post_walk`: the record under any rule (WP-180).
+        options.pp_record |= !rules.is_empty();
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
             Side::Post,
@@ -552,13 +701,21 @@ fn overlay_walk<'o>(
                         read_only: ReadOnly::files(&read_only),
                         existing,
                         existing_local,
+                        existing_openings,
                         detail,
                         names: false,
                         rule_use: !rules.is_empty(),
+                        reach_net: false,
                         owned_lists: false,
                     };
                     let output = match tables {
-                        Some(t) => digest_relaxed(input, &options, kept, Relax::production(t)),
+                        Some(t) => digest_relaxed(
+                            input,
+                            &options,
+                            kept,
+                            Relax::for_strings(t, RelaxSide::Post, &edits)
+                                .with_main(unit.private_main_file()),
+                        ),
                         None => digest_kept(input, &options, kept),
                     };
                     let checked = (!l.overlay().spellings.is_empty()).then(|| {
@@ -571,6 +728,7 @@ fn overlay_walk<'o>(
                             ro,
                             existing,
                             existing_local,
+                            existing_openings,
                             &obligations,
                         );
                         Ok((res, indices))
@@ -646,7 +804,14 @@ fn post_again<R: Send>(
     f: impl FnOnce(&slip_digest::Input<'_>) -> R + Send,
 ) -> Result<(Shard, Option<R>), String> {
     match through {
-        None => params.image.parse(observer, Side::Post, Phase::Verify, round, f),
+        None => params.image.parse_pp(
+            observer,
+            Side::Post,
+            Phase::Verify,
+            round,
+            !params.declared.rules().is_empty(),
+            f,
+        ),
         Some(t) => overlay_again(params, &t.loaded, observer, round, f),
     }
 }
@@ -665,12 +830,14 @@ fn overlay_again<R: Send>(
     round: u64,
     f: impl FnOnce(&slip_digest::Input<'_>) -> R + Send,
 ) -> Result<(Shard, Option<R>), String> {
+    let mut options = loaded.parse_options();
+    options.pp_record |= !params.declared.rules().is_empty();
     let (shard, ran) = params.image.parse_unit(
         observer,
         Side::Post,
         Phase::Verify,
         round,
-        loaded.parse_options(),
+        options,
         |unit, subject| (unit.errors() == 0).then(|| with_input(unit, subject, f)),
     )?;
     let value = ran.flatten().transpose()?;
@@ -730,6 +897,7 @@ fn spellings_section(
 /// without error).
 #[allow(
     clippy::too_many_lines,
+    clippy::too_many_arguments,
     reason = "step 4 pre-image parse, step 1a/2r compare, and R1/G2/R2 guards"
 )]
 fn pre_image(
@@ -739,7 +907,10 @@ fn pre_image(
     g: &[(GroupClass, Vec<u8>)],
     post_digests: &Digests,
     post_relaxed: &[RelaxedUnit],
+    post_relax_scope: Option<&RelaxScope>,
     namespace_rule_used: bool,
+    edits: &[MarkableEdit],
+    post_held: &HashSet<u64>,
 ) -> Result<Result<Compared, String>, String> {
     let in_g = |grp: &&Group| {
         g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(grp.class, &grp.file))).is_ok()
@@ -753,14 +924,20 @@ fn pre_image(
         read_only: ReadOnly::EVERY_FILE,
         existing: &[],
         existing_local: &[],
+        existing_openings: &[],
         detail: Detail::Groups(g),
         names: false,
         rule_use: false,
+        reach_net: false,
         owned_lists: false,
     };
-    let relax_on = relaxed_active(&params.declared);
-    let (pre_shard, parsed): (Shard, Option<PreParse>) = if relax_on {
-        let parse_opts = step4_parse_options(&params.declared);
+    let sites_on = sites_enabled_for_edits(edits);
+    let relax_on = relaxed_active_for(&params.declared, sites_on);
+    let mut base = ParseOptions::default();
+    // L0: the digest's ledger of written names reads the table (`image::parse_with`).
+    base.written = true;
+    let parse_opts = job_parse_options_for(&params.declared, base, sites_on);
+    let (pre_shard, parsed): (Shard, Option<PreParse>) = {
         let (shard, ran) = params.image.parse_unit(
             observer,
             Side::Pre,
@@ -769,34 +946,72 @@ fn pre_image(
             parse_opts,
             |unit, subject| {
                 (unit.errors() == 0).then(|| {
-                    let tables = RelaxTables::from_unit(unit);
+                    let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                     with_input(unit, subject, |input| {
-                        let out = digest_relaxed(input, &options, &[], Relax::production(tables));
-                        let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
-                        let claim_holds = |_: u64| false;
-                        let rcx = RelaxedContext {
-                            pre: &out.relaxed,
-                            post: post_relaxed,
-                            has_namespace_rule: true,
-                            namespace_rule_used,
-                            claim_holds: &claim_holds,
+                        let out = match (tables, post_relax_scope) {
+                            (Some(t), Some(scope)) => {
+                                // Classify every pre-image buffer against the run's ownership so
+                                // G-pat's post-walk `scoped_of_entity` distinguishes owned movers
+                                // from read-only source members (WP-189 FR1 MF1 / WA1). Strict
+                                // digests remain invariant because `rules` is empty and
+                                // `owned_lists` is false.
+                                let classify_path =
+                                    |file| unit.real_path(file).map(subject).unwrap_or_default();
+                                let ro_files = ReadOnlyFiles::new(
+                                    params.declared.files(),
+                                    input.sm,
+                                    &classify_path,
+                                );
+                                let pre_opts =
+                                    Options { read_only: ReadOnly::files(&ro_files), ..options };
+                                digest_relaxed(
+                                    input,
+                                    &pre_opts,
+                                    &[],
+                                    Relax::for_pre(t, scope, edits)
+                                        .with_main(unit.private_main_file()),
+                                )
+                            }
+                            (Some(t), None) => digest_relaxed(
+                                input,
+                                &options,
+                                &[],
+                                Relax::for_strings(t, RelaxSide::Pre, edits)
+                                    .with_main(unit.private_main_file()),
+                            ),
+                            (None, _) => digest(input, &options),
                         };
+                        let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
                         let post_alts =
                             post_digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
-                        let comparison = compare_groups_full(
-                            &pre_g,
-                            &post_g,
-                            post_alts,
-                            &exemptions,
-                            Some(&rcx),
-                        );
+                        let comparison = if relax_on {
+                            let pre_held = check_pre_string_claims(unit, input, edits);
+                            let claim_holds =
+                                |id: u64| post_held.contains(&id) && pre_held.contains(&id);
+                            let pre_alts = out
+                                .digests
+                                .alt
+                                .as_ref()
+                                .map_or(&[][..], |a| a.alternates.as_slice());
+                            let rcx = RelaxedContext {
+                                pre: &out.relaxed,
+                                post: post_relaxed,
+                                pre_alternates: pre_alts,
+                                has_namespace_rule: true,
+                                namespace_rule_used,
+                                claim_holds: &claim_holds,
+                            };
+                            compare_groups_full(&pre_g, &post_g, post_alts, &exemptions, Some(&rcx))
+                        } else {
+                            compare_groups_with_alternates(&pre_g, &post_g, post_alts, &exemptions)
+                        };
                         let side = match &comparison {
                             Ok(c) if !c.findings.is_empty() && locate_n > 0 => {
                                 let keys = locate::wanted(
                                     &c.findings[..c.findings.len().min(limit)],
                                     locate_n,
                                 );
-                                Some(locate::take(input, &no_rules, None, &[], &[], &keys))
+                                Some(locate::take(input, &no_rules, None, &[], &[], &[], &keys))
                             }
                             _ => None,
                         };
@@ -811,22 +1026,6 @@ fn pre_image(
             _ => None,
         };
         (shard, value)
-    } else {
-        params.image.parse(observer, Side::Pre, Phase::Map, params.pre, |input| {
-            let out = digest(input, &options);
-            let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
-            let post_alts = post_digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
-            let comparison =
-                compare_groups_with_alternates(&pre_g, &post_g, post_alts, &exemptions);
-            let side = match &comparison {
-                Ok(c) if !c.findings.is_empty() && locate_n > 0 => {
-                    let keys = locate::wanted(&c.findings[..c.findings.len().min(limit)], locate_n);
-                    Some(locate::take(input, &no_rules, None, &[], &[], &keys))
-                }
-                _ => None,
-            };
-            (out.digests, comparison, side)
-        })?
     };
     // R1.
     if pre_shard.outcome.status != Status::Ok {
@@ -898,10 +1097,34 @@ struct Post {
     ownership: Option<(Vec<Digest>, Vec<Counter>)>,
     /// Post-image relaxed units from step 1 (`spec/digest.md` §8, WP-187).
     relaxed_units: Vec<RelaxedUnit>,
-    /// Section 42 (WP-187): accepted relaxed-pair differences from step 2r.
+    /// Used-namespace-rule scope from step 1 for step 4 (`spec/digest.md` §8.1, WP-189).
+    relax_scope: Option<RelaxScope>,
+    /// Section 45 (WP-187): accepted relaxed-pair differences from step 2r.
     relaxed: Vec<Accepted>,
     /// Step 2r counters (`verify.relaxed.*`, emitted when non-zero).
     relaxed_stats: RelaxedStats,
+    /// Section 44 (WP-180 fix round 4, MF-D1): the skipped-group causes
+    /// step 1's walk dropped because no rule matched a key of the unit,
+    /// under a rule table that is not empty.
+    ownership_pending: Option<slip_model::ownership::Pending>,
+    /// Section 47 (WP-180 limit (iii) option (c)): read-only skipped
+    /// conditional groups hidden by a command-line `-D` or `-U` under a
+    /// non-empty rule table, and their summed count for
+    /// `verify.ownership.cmdline_skipped_groups`.
+    cmdline_skipped: Option<Vec<slip_model::ownership::CmdlineSkipped>>,
+    cmdline_skipped_count: u64,
+    /// `verify.ownership.predefine_skipped_includes` (WP-216 round 4, option
+    /// B): predefine-only read-only skipped groups that hold a skipped
+    /// inclusion, counted under a non-empty rule table.
+    predefine_skipped_count: u64,
+    /// `verify.ownership.cmdline_once_guard_skips` (WP-247 fix round 1,
+    /// limit (iii)): command-line-decided guard and once skips of read-only
+    /// files, counted under a non-empty rule table.
+    cmdline_once_guard_count: u64,
+    /// Section 64 (ignorable): read-only files that cut an include chain to
+    /// owned or rebuilt code (entered directly or WP-180 guard-skip tainted),
+    /// regardless of `cmd.directory` or `--readonly`.
+    read_only_cuts: Option<slip_model::ownership::ReadOnlyCuts>,
 }
 
 impl Post {
@@ -915,12 +1138,25 @@ impl Post {
         counters.extend(walk_counters(&output));
         let surplus = (!output.namespace_surplus.is_empty()).then_some(output.namespace_surplus);
         let existing_use = (!output.existing_use.is_empty()).then_some(output.existing_use);
+        let ownership_pending =
+            output.ownership_pending.as_ref().filter(|_| counted).map(pending_section);
+        let cmdline_skipped = if counted && !output.cmdline_skipped_groups.is_empty() {
+            cmdline_skipped_section(&output.cmdline_skipped_groups)
+        } else {
+            None
+        };
+        let cmdline_skipped_count: u64 =
+            cmdline_skipped.as_ref().map_or(0, |v| v.iter().map(|c| c.count).sum());
+        let predefine_skipped_count = if counted { output.predefine_skipped_includes } else { 0 };
+        let cmdline_once_guard_count = if counted { output.cmdline_once_guard_skips } else { 0 };
         Post {
             counters,
             rule_use: counted.then_some(RuleUse {
                 rules: rules_id,
                 uses: output.rule_use,
                 kept: output.kept,
+                named: output.named,
+                named_more: output.named_more,
             }),
             digests: output.digests,
             differing: 0,
@@ -945,8 +1181,15 @@ impl Post {
             existing_use,
             ownership: None,
             relaxed_units: output.relaxed,
+            relax_scope: output.relax_scope,
             relaxed: Vec::new(),
             relaxed_stats: RelaxedStats::default(),
+            ownership_pending,
+            cmdline_skipped,
+            cmdline_skipped_count,
+            predefine_skipped_count,
+            cmdline_once_guard_count,
+            read_only_cuts: None,
         }
     }
 
@@ -987,8 +1230,15 @@ impl Post {
             existing_use,
             ownership,
             relaxed_units: _,
+            relax_scope: _,
             relaxed,
             relaxed_stats,
+            ownership_pending,
+            cmdline_skipped,
+            cmdline_skipped_count,
+            predefine_skipped_count,
+            cmdline_once_guard_count,
+            read_only_cuts,
         } = self;
         let by_name = [
             ("verify.groups.differing", differing),
@@ -1011,6 +1261,9 @@ impl Post {
             ("verify.relaxed.patterns", relaxed_stats.patterns),
             ("verify.relaxed.strings", relaxed_stats.strings),
             ("verify.relaxed.refused", relaxed_stats.refused),
+            (slip_verify::run::CMDLINE_SKIPPED_COUNTER, cmdline_skipped_count),
+            (slip_verify::run::PREDEFINE_SKIPPED_COUNTER, predefine_skipped_count),
+            (slip_verify::run::CMDLINE_ONCE_GUARD_COUNTER, cmdline_once_guard_count),
         ] {
             if value > 0 {
                 counters.push(Counter { name: name.to_owned(), value });
@@ -1051,8 +1304,61 @@ impl Post {
         out.existing_use = existing_use;
         out.ownership = ownership;
         out.relaxed = (!relaxed.is_empty() && compared).then_some(relaxed);
+        out.ownership_pending = ownership_pending;
+        out.cmdline_skipped = cmdline_skipped;
+        out.read_only_cuts = read_only_cuts;
         out
     }
+}
+
+/// Section 44 of the walk's dropped skipped-group finding (`spec/model.md`
+/// §8, `spec/verify.md` §9.3; WP-180 fix round 4, MF-D1): the causes as the
+/// walk prints them, sorted and without duplicates, and the opener.
+fn pending_section(p: &slip_digest::OwnershipPending) -> slip_model::ownership::Pending {
+    let mut causes: Vec<String> =
+        p.causes.iter().map(|c| clip_message(&c.to_string()).to_owned()).collect();
+    causes.sort();
+    causes.dedup();
+    let (file, line, column) = p.opener.clone().unwrap_or_default();
+    let (line, column) = if line == 0 || column == 0 { (0, 0) } else { (line, column) };
+    slip_model::ownership::Pending { causes, file, line, column }
+}
+
+/// Section 47 of the walk's command-line-hidden read-only skipped groups
+/// (`spec/model.md` §8, `spec/verify.md` §2.1 limit (iii); WP-180 limit (iii)
+/// option (c)): strictly ascending by `(file, line, column)` with sorted,
+/// deduplicated, non-empty macro names clipped to `MESSAGE_MAX`.
+fn cmdline_skipped_section(
+    groups: &[slip_digest::CmdlineSkippedGroup],
+) -> Option<Vec<slip_model::ownership::CmdlineSkipped>> {
+    type SiteMap = BTreeMap<(Vec<u8>, u64, u64), (u64, std::collections::BTreeSet<String>)>;
+    let mut by_site: SiteMap = BTreeMap::new();
+    for g in groups {
+        if g.count == 0 {
+            continue;
+        }
+        let (line, column) = if g.line == 0 || g.column == 0 { (0, 0) } else { (g.line, g.column) };
+        let entry = by_site.entry((g.file.clone(), line, column)).or_default();
+        entry.0 = entry.0.saturating_add(g.count);
+        for m in &g.macros {
+            let clipped = clip_message(m);
+            if !clipped.is_empty() {
+                entry.1.insert(clipped.to_owned());
+            }
+        }
+    }
+    let out: Vec<slip_model::ownership::CmdlineSkipped> = by_site
+        .into_iter()
+        .filter(|(_, (count, macros))| *count > 0 && !macros.is_empty())
+        .map(|((file, line, column), (count, macros))| slip_model::ownership::CmdlineSkipped {
+            file,
+            line,
+            column,
+            count,
+            macros: macros.into_iter().collect(),
+        })
+        .collect();
+    (!out.is_empty()).then_some(out)
 }
 
 /// Groups the walk's `made` and `fixed` entries by `(file, through)`,
@@ -1212,6 +1518,49 @@ fn rebuilt_section(
         hints_more: more,
     };
     (!section.is_empty()).then_some(section)
+}
+
+/// Section 64 (`read_only_cuts`, ignorable) of an `ok` verify shard
+/// (`spec/model.md` §8, `spec/verify.md` §9.3, §9.4): read-only files that cut
+/// an include chain to owned or rebuilt code (entered directly or WP-180
+/// guard-skip tainted), regardless of `cmd.directory` or `--readonly`.
+fn read_only_cuts_section(
+    details: &[slip_digest::CutDetail],
+) -> Option<slip_model::ownership::ReadOnlyCuts> {
+    use slip_model::ownership::{ReadOnlyCut, ReadOnlyCuts};
+    use slip_model::transform::is_file_path;
+    let mut cuts = Vec::new();
+    let mut cuts_more: u64 = 0;
+    for d in details {
+        if !is_file_path(&d.file) {
+            continue;
+        }
+        let has_any =
+            d.entered.iter().any(|p| is_file_path(p)) || d.tainted.iter().any(|p| is_file_path(p));
+        if !has_any {
+            continue;
+        }
+        if cuts.len() >= ReadOnlyCut::CUTS_MAX {
+            cuts_more = cuts_more.saturating_add(1);
+            continue;
+        }
+        let mut entered: Vec<Vec<u8>> =
+            d.entered.iter().filter(|p| is_file_path(p)).cloned().collect();
+        let entered_more = entered.len().saturating_sub(ReadOnlyCut::FILES_MAX) as u64;
+        entered.truncate(ReadOnlyCut::FILES_MAX);
+        let mut tainted: Vec<Vec<u8>> =
+            d.tainted.iter().filter(|p| is_file_path(p)).cloned().collect();
+        let tainted_more = tainted.len().saturating_sub(ReadOnlyCut::FILES_MAX) as u64;
+        tainted.truncate(ReadOnlyCut::FILES_MAX);
+        cuts.push(ReadOnlyCut {
+            file: d.file.clone(),
+            entered,
+            entered_more,
+            tainted,
+            tainted_more,
+        });
+    }
+    (!cuts.is_empty()).then_some(ReadOnlyCuts { cuts, cuts_more })
 }
 
 /// Guard RB (WP-118 R6.3): no `declares` row with `left > 0` names a file
@@ -1496,6 +1845,31 @@ fn overlay_guards(
             "pre-image: the overlay was made from another {} than the map phase read",
             show_path(&f.path)
         ));
+    }
+    // OVLY v2 span guard (`spec/edits.md` §7.1, `spec/verify.md` §5.3, WP-188):
+    // outside each file's spans, pre and post bytes must be equal gap by gap.
+    if overlay.has_spans() {
+        for &(path, ref post_bytes) in loaded.entries() {
+            let Some(i) = overlay.find(path) else { continue };
+            let file = &overlay.files[i];
+            let Ok(pre_bytes) = std::fs::read(OsStr::from_bytes(path)) else {
+                return Some(format!("pre-image: {} changed since the map phase", show_path(path)));
+            };
+            if pre_bytes.len() as u64 != file.pre.size
+                || content_digest(&pre_bytes) != file.pre.content
+            {
+                if pre_inputs.iter().any(|p| p.path == path) {
+                    return Some(format!(
+                        "pre-image: {} changed since the map phase",
+                        show_path(path)
+                    ));
+                }
+                return Some(SPANS_MISMATCH_REASON.to_owned());
+            }
+            if !check_overlay_spans(&pre_bytes, post_bytes, &file.spans) {
+                return Some(SPANS_MISMATCH_REASON.to_owned());
+            }
+        }
     }
     let mut resolver = params.image.resolver();
     if let Some((path, how)) = left_behind(&mut resolver, post_inputs, pre_inputs) {
@@ -1870,6 +2244,7 @@ mod tests {
         let (dir, store) = test_store("dedup");
         let mut published = HashSet::new();
         let key = Digest([0x42; 32]);
+        let dummy_entity = slip_digest::DeclId::new(1);
         let made_entry = |rule, post, line| slip_digest::Made {
             key,
             rule,
@@ -1878,6 +2253,7 @@ mod tests {
             line,
             column: 1,
             name: "a".to_owned(),
+            entity: dummy_entity,
         };
         let fixed_entry = |as_, line, name: &str| slip_digest::Fixed {
             key,
@@ -1887,6 +2263,7 @@ mod tests {
             column: 1,
             name: name.to_owned(),
             through: Vec::new(),
+            entity: dummy_entity,
         };
         let made = vec![
             made_entry(0, None, 1),
@@ -1947,6 +2324,7 @@ mod tests {
             column: 1,
             name,
             through: Vec::new(),
+            entity: slip_digest::DeclId::new(1),
         };
 
         let exact_4096 = "a".repeat(MESSAGE_MAX);
@@ -2003,6 +2381,7 @@ mod tests {
             column: 1,
             name: "old::hook(int)".to_owned(),
             through: Vec::new(),
+            entity: slip_digest::DeclId::new(1),
         }];
         let mut published = HashSet::new();
         let err = publish_ownership_lists(&store, &[], &fixed, &mut published).unwrap_err();

@@ -182,20 +182,85 @@ pub fn find_clang(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     if let Some(c) = env("SLIP_CLANG").filter(|c| !c.is_empty()) {
         return Some(PathBuf::from(c));
     }
-    let path = env("PATH")?;
-    for name in ["clang++-19", "clang++"] {
-        for dir in std::env::split_paths(&path) {
-            let p = dir.join(name);
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-    }
-    None
+    let cwd = std::env::current_dir().ok()?;
+    let path_env = env("PATH");
+    ["clang++-19", "clang++"]
+        .into_iter()
+        .find_map(|name| find_executable_on_path(Path::new(name), &cwd, path_env.as_deref()))
 }
 
-/// The cargo target directory: `$CARGO_TARGET_DIR` (relative to `root`)
-/// if set and not empty, else `<root>/target`.
+pub(crate) fn find_executable_on_path(
+    prog: &Path,
+    cwd: &Path,
+    path_env: Option<&OsStr>,
+) -> Option<PathBuf> {
+    std::env::split_paths(path_env?)
+        .map(|dir| cwd.join(dir).join(prog))
+        .find(|path| crate::test_runner::is_executable_file(path))
+}
+
+/// Resolves `prog` to an absolute path: a bare name (one component) is looked
+/// up on `path_env`, a relative path is joined against `cwd`, and the parent
+/// directory is canonicalized while keeping the final file name intact (so
+/// symlinks like `/usr/bin/clang++-19 -> ../lib/llvm-19/bin/clang++` keep
+/// their `clang++-19` name and remain distinct from `/usr/bin/clang-19` or a
+/// wrapper script).
+pub fn resolve_clang_path(prog: &Path, cwd: &Path, path_env: Option<&OsStr>) -> PathBuf {
+    let candidate = if prog.components().count() == 1 {
+        find_executable_on_path(prog, cwd, path_env)
+            .or_else(|| {
+                std::env::split_paths(path_env?)
+                    .map(|dir| cwd.join(dir).join(prog))
+                    .find(|p| p.is_file())
+            })
+            .unwrap_or_else(|| prog.to_path_buf())
+    } else {
+        prog.to_path_buf()
+    };
+    let abs = if candidate.is_absolute() { candidate } else { cwd.join(candidate) };
+    if let (Some(parent), Some(name)) = (abs.parent(), abs.file_name())
+        && let Ok(canon_parent) = std::fs::canonicalize(parent)
+    {
+        return canon_parent.join(name);
+    }
+    abs
+}
+
+/// Queries the oracle's version through the same spawn as its verdict runs.
+pub fn probe_clang_version(prog: &Path, cwd: &Path, tmp: &Path) -> Option<String> {
+    let mut cmd = oracles::clang_command(prog, &["--version"], cwd, tmp, None);
+    cmd.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    stdout.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned)
+}
+
+/// Formats the deterministic clang oracle line printed by `xtask transform`
+/// and `xtask transform --clang-lint` and verified by `xtask ci`:
+/// `clang: <resolved-abs-path> (<--version first line>)`.
+pub fn format_clang_oracle(path: &Path, version: &str) -> String {
+    format!("clang: {} ({version})", path.display())
+}
+
+/// Parses a `clang: <path> (<version>)` oracle line into `(path, version)`.
+pub fn parse_clang_oracle(line: &str) -> Option<(&str, &str)> {
+    let rest = line.strip_prefix("clang: ")?;
+    let inner = rest.strip_suffix(')')?;
+    let (path, version) = inner.split_once(" (")?;
+    if path.is_empty() || version.is_empty() {
+        return None;
+    }
+    Some((path, version))
+}
+
+/// The default base of the work directories: `$CARGO_TARGET_DIR`
+/// (relative to `root`) if set and not empty, else `<root>/target`. It
+/// names where scratch goes, never where cargo put an executable: the
+/// `slip` the runner builds is the one cargo reports ([`slip_from_cargo_messages`],
+/// `spec/landed/harness/WP-256.md`).
 pub fn target_dir(root: &Path) -> PathBuf {
     match std::env::var_os("CARGO_TARGET_DIR").filter(|d| !d.is_empty()) {
         Some(d) => root.join(d),
@@ -207,8 +272,7 @@ pub fn target_dir(root: &Path) -> PathBuf {
 /// `<test_root>/transform/<checkout>` when `test_root` (the value of
 /// `$SLIP_TEST_ROOT`) is given and not empty, `<checkout>` the last
 /// component of `root`; else `<target>/transform` ([`target_dir`]). A
-/// `test_root` that is not absolute is an error. The `slip` the runner
-/// builds stays the target directory's.
+/// `test_root` that is not absolute is an error.
 pub fn work_base(root: &Path, test_root: Option<&OsStr>) -> Result<PathBuf, String> {
     let Some(test_root) = test_root.filter(|v| !v.is_empty()) else {
         return Ok(target_dir(root).join("transform"));
@@ -337,6 +401,15 @@ pub fn run_clang_lint(root: &Path, opts: &Options) -> bool {
             return false;
         }
     };
+    let cwd = std::env::current_dir().unwrap_or_else(|_| root.to_path_buf());
+    let path_env = std::env::var_os("PATH");
+    let clang = resolve_clang_path(&clang, &cwd, path_env.as_deref());
+    let version = probe_clang_version(&clang, &cwd, &base);
+    println!("{}", format_clang_oracle(&clang, version.as_deref().unwrap_or("unknown")));
+    if let Err(msg) = oracles::check_clang_canary("clang-lint", &clang, &base) {
+        println!("{msg}");
+        return false;
+    }
     let pool = Pool::from_env();
     let jobs = opts.jobs.unwrap_or_else(|| pool.jobs()).min(selected.len()).max(1);
     let next = AtomicUsize::new(0);
@@ -456,7 +529,14 @@ pub fn run_all(root: &Path, opts: &Options) -> bool {
             }
         },
     };
-    let clang = if opts.no_clang { None } else { find_clang(&|n| std::env::var_os(n)) };
+    let path_env = std::env::var_os("PATH");
+    let cwd = std::env::current_dir().unwrap_or_else(|_| root.to_path_buf());
+    let clang = if opts.no_clang {
+        None
+    } else {
+        find_clang(&|n| std::env::var_os(n))
+            .map(|c| resolve_clang_path(&c, &cwd, path_env.as_deref()))
+    };
     let base = match work_base(root, std::env::var_os("SLIP_TEST_ROOT").as_deref()) {
         Ok(b) => b,
         Err(e) => {
@@ -464,6 +544,16 @@ pub fn run_all(root: &Path, opts: &Options) -> bool {
             return false;
         }
     };
+    if let Some(ref c) = clang
+        && !selected.is_empty()
+    {
+        let version = probe_clang_version(c, &cwd, &base);
+        println!("{}", format_clang_oracle(c, version.as_deref().unwrap_or("unknown")));
+        if let Err(msg) = oracles::check_clang_canary("transform", c, &base) {
+            println!("{msg}");
+            return false;
+        }
+    }
 
     let pool = Pool::from_env();
     let jobs = opts.jobs.unwrap_or_else(|| pool.jobs()).min(selected.len()).max(1);
@@ -615,16 +705,46 @@ fn one(
     (report, made.then_some(work))
 }
 
-/// `cargo build -p slip_cli` under the jobserver; the path of `slip`.
+/// The arguments of the build of `slip` (`spec/landed/harness/WP-256.md`).
+pub const BUILD_SLIP_ARGS: [&str; 4] =
+    ["build", "-p", "slip_cli", "--message-format=json-render-diagnostics"];
+
+/// The `slip` executable cargo reports in `stream`, the standard output of
+/// `cargo` [`BUILD_SLIP_ARGS`] (`spec/landed/harness/WP-256.md`): the
+/// `executable` of the one `compiler-artifact` message for a `bin` target
+/// named `slip`. The path is cargo's, never derived from the target
+/// directory. A malformed stream, a failed build, no such artifact or more
+/// than one is an error.
+pub fn slip_from_cargo_messages(stream: &str) -> Result<PathBuf, String> {
+    let parsed = crate::test_runner::parse_cargo_messages(stream)?;
+    let mut slips =
+        parsed.bin_exes.iter().filter(|((_, name), _)| name == "slip").map(|(_, exe)| exe);
+    match (slips.next(), slips.next()) {
+        (Some(exe), None) => Ok(exe.clone()),
+        (None, _) => Err("`cargo build -p slip_cli` reported no `slip` executable".into()),
+        (Some(_), Some(_)) => {
+            Err("`cargo build -p slip_cli` reported more than one `slip` executable".into())
+        }
+    }
+}
+
+/// `cargo build -p slip_cli` under the jobserver; the path of `slip` as
+/// cargo reports it ([`slip_from_cargo_messages`]), wherever the cargo
+/// configuration put the build.
 fn build_slip(root: &Path) -> Result<PathBuf, String> {
     let cargo = crate::ci::cargo();
-    let status = std::process::Command::new(&cargo)
-        .args(["build", "-p", "slip_cli"])
+    let shown = || format!("{} {}", cargo.to_string_lossy(), BUILD_SLIP_ARGS.join(" "));
+    let out = std::process::Command::new(&cargo)
+        .args(BUILD_SLIP_ARGS)
         .current_dir(root)
-        .status()
-        .map_err(|e| format!("cannot run `{} build -p slip_cli`: {e}", cargo.to_string_lossy()))?;
-    if !status.success() {
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .map_err(|e| format!("cannot run `{}`: {e}", shown()))?;
+    if !out.status.success() {
         return Err("`cargo build -p slip_cli` failed".into());
     }
-    Ok(target_dir(root).join("debug").join("slip"))
+    let stream = String::from_utf8(out.stdout)
+        .map_err(|_| format!("`{}`: standard output is not UTF-8", shown()))?;
+    slip_from_cargo_messages(&stream)
 }

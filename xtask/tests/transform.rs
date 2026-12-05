@@ -213,6 +213,7 @@ fn empty_set() -> EditSet {
         instances: Vec::new(),
         unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
+        pins: Vec::new(),
     }
 }
 
@@ -265,6 +266,7 @@ fn overlay_with(c: &Case, set: &EditSet, files: &[(&str, &str, &str)]) -> Overla
                 path: c.tree_path(path),
                 pre: Content { size: pre.len() as u64, content: content_digest(pre.as_bytes()) },
                 post: Content { size: post.len() as u64, content: content_digest(post.as_bytes()) },
+                spans: Vec::new(),
             })
             .collect(),
         spellings,
@@ -317,6 +319,7 @@ fn result_of(
         residue: Vec::new(),
         exempt: Vec::new(),
         tokens: result::Tokens::default(),
+        unwitnessed_patterns: Vec::new(),
     }
 }
 
@@ -1997,13 +2000,435 @@ fn s6_killed() {
 
 // F6 of the review: each invocation has a timeout (600 s, or `timeout:`);
 // at its end the process group is killed and the test is KILLED, also
-// when a grandchild holds the output open.
+// when a grandchild holds the output open. Every potentially blocking call
+// runs under [`within_backstop`] (`rx.recv_timeout`, WP-263 SF-1) so a
+// hang backstop fires *while* the call is blocked rather than only after
+// it returns.
+
+/// Result of running a blocking call on a worker thread with a real hang
+/// backstop (`rx.recv_timeout`, WP-263 SF-1).
+enum Backstop<T> {
+    Done(T),
+    Hung { handle: std::thread::JoinHandle<()>, rx: std::sync::mpsc::Receiver<T> },
+}
+
+fn run_with_backstop<T: Send + 'static>(
+    backstop: std::time::Duration,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Backstop<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        let out = f();
+        let _ = tx.send(out);
+    });
+    match rx.recv_timeout(backstop) {
+        Ok(val) => {
+            let _ = handle.join();
+            Backstop::Done(val)
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Backstop::Hung { handle, rx },
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => match handle.join() {
+            Ok(()) => panic!("backstop worker exited without sending a value"),
+            Err(payload) => std::panic::resume_unwind(payload),
+        },
+    }
+}
+
+fn within_backstop<T: Send + 'static>(
+    backstop: std::time::Duration,
+    msg: &str,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    match run_with_backstop(backstop, f) {
+        Backstop::Done(v) => v,
+        Backstop::Hung { .. } => panic!("{msg}"),
+    }
+}
+
+const CLEANUP_TOKEN_ENV: &str = "SLIP_TRANSFORM_CLEANUP_TOKEN";
+
+fn next_cleanup_token(tag: &str) -> String {
+    static NEXT_TOKEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let seq = NEXT_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{tag}-{}-{seq}", std::process::id())
+}
+
+fn proc_state_and_pgrp(pid: &str) -> Option<(char, String)> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = stat.rsplit_once(") ")?.1;
+    let mut fields = rest.split_ascii_whitespace();
+    let state = fields.next()?.chars().next()?;
+    let _ppid = fields.next()?;
+    let pgrp = fields.next()?.to_owned();
+    Some((state, pgrp))
+}
+
+fn proc_state(pid: &str) -> Option<char> {
+    proc_state_and_pgrp(pid).map(|(st, _)| st)
+}
+
+fn proc_is_dead(pid: &str) -> bool {
+    proc_state(pid).is_none_or(|c| matches!(c, 'Z' | 'X' | 'x'))
+}
+
+fn proc_cmdline_contains(pid: &str, needle: &[u8]) -> bool {
+    std::fs::read(format!("/proc/{pid}/cmdline"))
+        .is_ok_and(|bytes| bytes.windows(needle.len()).any(|w| w == needle))
+}
+
+fn proc_environ_contains(pid: &str, needle: &[u8]) -> bool {
+    std::fs::read(format!("/proc/{pid}/environ"))
+        .is_ok_and(|bytes| bytes.windows(needle.len()).any(|w| w == needle))
+}
+
+fn wait_proc_dead(pid: &str, label: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+    let mut ended = proc_is_dead(pid);
+    while !ended && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        ended = proc_is_dead(pid);
+    }
+    assert!(ended, "{label} {pid} still runs (state: {:?})", proc_state(pid));
+}
+
+fn force_kill_group(pgid: &str) {
+    let _ = Command::new(xtask::transform::run::kill_program())
+        .args(["-KILL", "--", &format!("-{pgid}")])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+fn force_kill_pid(pid: &str) {
+    let _ = Command::new(xtask::transform::run::kill_program())
+        .args(["-KILL", pid])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
+    payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .unwrap_or("")
+}
+
+/// WP-263 FR2 N-3: asserts `res` panicked with `expected` (exact or substring),
+/// re-raising any other panic payload so unexpected assertion failures are
+/// never swallowed by `catch_unwind`.
+fn expect_panic_exact<T>(res: std::thread::Result<T>, expected: &str) {
+    match res {
+        Ok(_) => panic!("expected panic `{expected}`, but closure succeeded"),
+        Err(payload) => {
+            if panic_message(&*payload) != expected {
+                std::panic::resume_unwind(payload);
+            }
+        }
+    }
+}
+
+fn expect_panic_contains<T>(res: std::thread::Result<T>, expected: &str) {
+    match res {
+        Ok(_) => panic!("expected panic containing `{expected}`, but closure succeeded"),
+        Err(payload) => {
+            if !panic_message(&*payload).contains(expected) {
+                std::panic::resume_unwind(payload);
+            }
+        }
+    }
+}
+
+/// Provenance check for [`GroupCleanup`] (WP-263 FR2 N-1 & N-2): identifies
+/// processes belonging to this exact test run so unrelated/recycled PIDs are
+/// never signalled, even when a group's leader has already been reaped.
+enum GroupIdentity {
+    /// Per-test unique `SLIP_TRANSFORM_CLEANUP_TOKEN=<id>` inherited by the
+    /// leader and every descendant in the process group.
+    EnvToken(Vec<u8>),
+    /// Per-test unique canonical working directory (`c.tree()`) plus expected
+    /// command line (used for `run_one`, which sets `current_dir(&c.tree())`).
+    WorkDirAndCmdline { dir: PathBuf, cmdline: &'static [u8] },
+}
+
+impl GroupIdentity {
+    fn from_token(token: &str) -> Self {
+        Self::EnvToken(format!("{CLEANUP_TOKEN_ENV}={token}\0").into_bytes())
+    }
+
+    fn matches(&self, pid: &str) -> bool {
+        match self {
+            Self::EnvToken(needle) => proc_environ_contains(pid, needle),
+            Self::WorkDirAndCmdline { dir, cmdline } => {
+                std::fs::read_link(format!("/proc/{pid}/cwd")).is_ok_and(|cwd| cwd == *dir)
+                    && proc_cmdline_contains(pid, cmdline)
+            }
+        }
+    }
+}
+
+/// Returns true if any live (non-`Z`/`X`/`x`) member of process group `pg`
+/// matches `identity` — checking `pg` itself first, and scanning `/proc` when
+/// the leader has already been reaped (WP-263 FR2 N-2).
+fn group_has_matching_live_member(pg: &str, identity: &GroupIdentity) -> bool {
+    if let Some((st, pgrp)) = proc_state_and_pgrp(pg)
+        && !matches!(st, 'Z' | 'X' | 'x')
+        && pgrp == pg
+        && identity.matches(pg)
+    {
+        return true;
+    }
+    let Ok(rd) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    for entry in rd.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name.to_str() else {
+            continue;
+        };
+        if !pid.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        if let Some((st, pgrp)) = proc_state_and_pgrp(pid)
+            && !matches!(st, 'Z' | 'X' | 'x')
+            && pgrp == pg
+            && identity.matches(pid)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// RAII cleanup so a stopped or surviving process group (or grandchild) is
+/// always killed on unwind (e.g. when a backstop fires or an assertion fails).
+///
+/// WP-263 FR2 N-1 + N-2: verifies provenance via [`GroupIdentity`] (per-test
+/// env token or per-test canonical `cwd` + cmdline) before sending any signal,
+/// and restores group kill for leaderless groups whose live members still match
+/// this test's provenance. Passing paths send zero signals; unrelated/recycled
+/// PIDs are spared.
+struct GroupCleanup {
+    pgid_file: Option<PathBuf>,
+    pid_file: Option<PathBuf>,
+    identity: GroupIdentity,
+}
+
+impl GroupCleanup {
+    fn group(group_file: PathBuf, grandchild_file: Option<PathBuf>, token: &str) -> Self {
+        Self {
+            pgid_file: Some(group_file),
+            pid_file: grandchild_file,
+            identity: GroupIdentity::from_token(token),
+        }
+    }
+
+    fn grandchild_with_token(grandchild_file: PathBuf, token: &str) -> Self {
+        Self {
+            pgid_file: None,
+            pid_file: Some(grandchild_file),
+            identity: GroupIdentity::from_token(token),
+        }
+    }
+
+    fn grandchild_in_dir(
+        grandchild_file: PathBuf,
+        work_dir: PathBuf,
+        cmdline_needle: &'static [u8],
+    ) -> Self {
+        Self {
+            pgid_file: None,
+            pid_file: Some(grandchild_file),
+            identity: GroupIdentity::WorkDirAndCmdline { dir: work_dir, cmdline: cmdline_needle },
+        }
+    }
+}
+
+impl Drop for GroupCleanup {
+    fn drop(&mut self) {
+        let recorded_pg = self
+            .pgid_file
+            .as_ref()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+
+        if let Some(pg) = &recorded_pg
+            && group_has_matching_live_member(pg, &self.identity)
+        {
+            force_kill_group(pg);
+        }
+
+        if let Some(pf) = &self.pid_file
+            && let Ok(raw) = std::fs::read_to_string(pf)
+        {
+            let pid = raw.trim();
+            if !pid.is_empty()
+                && let Some((st, pgrp)) = proc_state_and_pgrp(pid)
+                && !matches!(st, 'Z' | 'X' | 'x')
+                && recorded_pg.as_deref().is_none_or(|pg| pgrp == pg)
+                && self.identity.matches(pid)
+            {
+                force_kill_pid(pid);
+            }
+        }
+    }
+}
+
+/// Independent fallback cleanup guard (WP-263 FR2 F-1 / F-4) placed *outside*
+/// `catch_unwind` in tests of `GroupCleanup` itself: does not share code with
+/// `GroupCleanup::drop` or `force_kill_*`, so even when a mutant makes
+/// `GroupCleanup::drop` a no-op or turns its kill into signal 0, zero stray
+/// processes survive the test failure.
+struct FallbackTokenCleanup {
+    needle: Vec<u8>,
+}
+
+impl FallbackTokenCleanup {
+    fn new(token: &str) -> Self {
+        Self { needle: format!("{CLEANUP_TOKEN_ENV}={token}\0").into_bytes() }
+    }
+}
+
+impl Drop for FallbackTokenCleanup {
+    fn drop(&mut self) {
+        let own_pg = proc_state_and_pgrp(&std::process::id().to_string()).map(|(_, pg)| pg);
+        let Ok(rd) = std::fs::read_dir("/proc") else {
+            return;
+        };
+        let mut killed = Vec::new();
+        for entry in rd.flatten() {
+            let name = entry.file_name();
+            let Some(pid) = name.to_str() else {
+                continue;
+            };
+            if !pid.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            if let Some((st, pgrp)) = proc_state_and_pgrp(pid)
+                && !matches!(st, 'Z' | 'X' | 'x')
+                && proc_environ_contains(pid, &self.needle)
+            {
+                if own_pg.as_deref() != Some(pgrp.as_str()) {
+                    let _ = Command::new(xtask::transform::run::kill_program())
+                        .args(["-KILL", "--", &format!("-{pgrp}")])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status();
+                    let _ = Command::new(xtask::transform::run::kill_program())
+                        .args(["-CONT", "--", &format!("-{pgrp}")])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status();
+                }
+                let _ = Command::new(xtask::transform::run::kill_program())
+                    .args(["-KILL", pid])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+                killed.push(pid.to_owned());
+            }
+        }
+        let dl = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while killed.iter().any(|p| !proc_is_dead(p)) && std::time::Instant::now() < dl {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
+
+/// Independent 60 s watchdog for `-STOP` backstop tests (WP-263 FR2 F-3):
+/// if a broken `run_with_backstop` (mutant R1) blocks in `handle.join()` on a
+/// stopped child, the watchdog sends `SIGKILL` + `SIGCONT` to the recorded group
+/// after `after` so the test fails cleanly in ~60 s instead of hanging forever.
+/// Cancelled immediately on drop in passing runs.
+struct GroupWatchdog {
+    cancel: Option<std::sync::mpsc::Sender<()>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl GroupWatchdog {
+    fn start(pgid_file: PathBuf, token: &str, after: std::time::Duration) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let identity = GroupIdentity::from_token(token);
+        let handle = std::thread::spawn(move || {
+            if matches!(rx.recv_timeout(after), Err(std::sync::mpsc::RecvTimeoutError::Timeout))
+                && let Ok(raw) = std::fs::read_to_string(&pgid_file)
+            {
+                let pg = raw.trim();
+                if !pg.is_empty() && group_has_matching_live_member(pg, &identity) {
+                    let _ = Command::new(xtask::transform::run::kill_program())
+                        .args(["-KILL", "--", &format!("-{pg}")])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status();
+                    let _ = Command::new(xtask::transform::run::kill_program())
+                        .args(["-CONT", "--", &format!("-{pg}")])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status();
+                }
+            }
+        });
+        Self { cancel: Some(tx), handle: Some(handle) }
+    }
+}
+
+impl Drop for GroupWatchdog {
+    fn drop(&mut self) {
+        if let Some(tx) = self.cancel.take() {
+            let _ = tx.send(());
+        }
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+/// A kill program that stops the process group (`-STOP`) instead of killing it,
+/// recording the group id to `pgid_file` and exiting 0.
+fn make_stop_kill_program(f: &Fixture, name: &str, pgid_file: &Path) -> PathBuf {
+    let p = f.path(name);
+    common::write_executable(
+        &p,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n\
+             pg=${{3#-}}\n\
+             '{kill}' -STOP -- \"-$pg\"\n\
+             printf '%s' \"$pg\" > '{pg}'\n\
+             exit 0\n",
+            kill = xtask::transform::run::kill_program(),
+            pg = pgid_file.display(),
+        ),
+    )
+    .unwrap();
+    p
+}
+
+#[derive(Clone, Copy)]
+enum FakeState {
+    /// Fake has already ended (`Z`/`X`/gone) while grandchild holds stdout open.
+    Ended,
+    /// Both fake and grandchild are live when the group kill fires (WP-263 N-1).
+    Alive,
+}
+
 #[test]
 fn s6_timeout() {
     let txt = format!("{TEST_TXT}timeout: 1\nxfail: known\n");
-    let (c, _) = standard("sleeps", &txt, |_| "== rename *\nout plan x\nsleep 30\n".into());
-    let start = std::time::Instant::now();
-    match c.run() {
+    let (c, _) = standard("sleeps", &txt, |_| "== rename *\nout plan x\nsleep 120\n".into());
+    match within_backstop(
+        std::time::Duration::from_mins(1),
+        "s6_timeout hung (60s backstop)",
+        move || c.run(),
+    ) {
         Outcome::Killed(m) => assert!(
             m.starts_with("`slip rename --from a::f --to g")
                 && m.ends_with("did not end within 1 s; its process group was killed"),
@@ -2011,33 +2436,476 @@ fn s6_timeout() {
         ),
         o => panic!("{o:?}"),
     }
-    assert!(start.elapsed() < std::time::Duration::from_secs(20));
     // The fake ends at once; its grandchild keeps standard output open.
+    // KILLED whether or not the deadline came before the fake reached
+    // `spawn-sleep`; that the group kill takes the grandchild is shown
+    // below, with the kill held until the grandchild runs.
+    // WP-263 SF-2b + FR2 N-1: `_grandchild_cleanup` is declared AFTER `c` so on
+    // failure (e.g. mutant M4 leaving `sleep 120` alive) it verifies the live
+    // process's `cwd == c.tree()` and cmdline `sleep 120` BEFORE `c`'s
+    // `Fixture::drop` removes the tree.
     let (c, _) = standard("grandchild", &txt, |_| {
-        "== rename *\nout plan x\nspawn-sleep 30 pid.txt\nexit 0\n".into()
+        "== rename *\nout plan x\nspawn-sleep 120 pid.txt\nexit 0\n".into()
     });
-    let start = std::time::Instant::now();
-    assert!(matches!(c.run(), Outcome::Killed(m) if m.ends_with("its process group was killed")));
-    assert!(start.elapsed() < std::time::Duration::from_secs(20));
-    let pid = std::fs::read_to_string(c.tree().join("pid.txt")).unwrap();
-    // The grandchild was in the group: it is gone, or a zombie no one has
-    // reaped yet (`Z`), or one being reaped (`X`: the kernel's dead state,
-    // seen between a zombie and no entry at all). The answer that ends the
-    // wait is the one asserted: a second look could meet `X` after `Z`.
-    let gone = || {
-        std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |s| {
-            s.rsplit_once(") ").is_some_and(|(_, r)| r.starts_with(['Z', 'X', 'x']))
-        })
-    };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    let mut ended = gone();
-    while !ended && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        ended = gone();
+    let _grandchild_cleanup =
+        GroupCleanup::grandchild_in_dir(c.tree().join("pid.txt"), c.tree(), b"sleep\x00120\0");
+    let test = c.test();
+    let work = c.work();
+    let outcome = within_backstop(
+        std::time::Duration::from_mins(1),
+        "s6_timeout grandchild hung (60s backstop)",
+        move || run_one(&test, Path::new(FAKE), &work, None, false),
+    );
+    assert!(matches!(outcome, Outcome::Killed(m) if m.ends_with("its process group was killed")));
+    // WP-262: the kill at the deadline takes the whole group, including a
+    // grandchild that holds standard output open after the fake ended. The
+    // verdict must not depend on how fast the fake reaches `spawn-sleep`
+    // (under load the deadline came first, and there was no `pid.txt`), so
+    // the kill program the run is given holds the kill until the fake has
+    // written the grandchild's pid and ended. A fake slow before or after
+    // `spawn-sleep` (2 s, past the 1 s timeout) shows it.
+    for (k, (before, after)) in [("", ""), ("sleep 2\n", ""), ("", "sleep 2\n")].iter().enumerate()
+    {
+        let script =
+            format!("== rename *\nout plan x\n{before}spawn-sleep 300 pid.txt\n{after}exit 0\n");
+        held_group_kill(&c, k, &script, FakeState::Ended);
     }
-    assert!(ended, "the grandchild {pid} still runs");
     // The default.
     assert_eq!(standard("default-timeout", TEST_TXT, |g| g).0.test().timeout, 600);
+}
+
+// WP-263 N-1: held variants that kill the process group while BOTH the fake
+// and the grandchild are live (`sleep 300` after `spawn-sleep`, longer than
+// every backstop here, with and without a 2 s pre-delay before `spawn-sleep`).
+// Verifies that `run_bounded_with` kills and reaps the live fake AND kills
+// its live grandchild in the same process group.
+#[test]
+fn s6_timeout_held_live_fake_and_grandchild() {
+    let txt = format!("{TEST_TXT}timeout: 1\nxfail: known\n");
+    let (c, _) = standard("live-both", &txt, |g| g);
+    for (k, before) in ["", "sleep 2\n"].iter().enumerate() {
+        let script = format!(
+            "== rename *\nout plan x\n{before}spawn-sleep 300 pid.txt\nsleep 300\nexit 0\n"
+        );
+        held_group_kill(&c, k, &script, FakeState::Alive);
+    }
+}
+
+/// Runs the fake with `script` under [`run_bounded_with`] (1 s), its kill
+/// program a wrapper of the real one that waits (a hang backstop of 60 s)
+/// until `pid.txt` is written, the grandchild runs, and the fake is in
+/// `fake_state` ([`FakeState::Ended`] or [`FakeState::Alive`]); then asserts
+/// that both the fake and the grandchild are dead. The grandchild (and live
+/// fake) sleeps 300 s, longer than every backstop here, so one the kill
+/// missed is seen running.
+fn held_group_kill(c: &Case, k: usize, script: &str, fake_state: FakeState) {
+    let dir = c.root.join(format!("held-{k}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("fake.txt"), script).unwrap();
+    let grandchild_file = dir.join("pid.txt");
+    let group_file = dir.join("pgid.txt");
+    let held = dir.join("held");
+    let token = next_cleanup_token(&format!("held-{k}"));
+    let _cleanup = GroupCleanup::group(group_file.clone(), Some(grandchild_file.clone()), &token);
+    let kill = c.root.join(format!("bin/held-kill-{k}"));
+    let fake_cond = match fake_state {
+        FakeState::Ended => r#"dead "$pg""#,
+        FakeState::Alive => r#"! dead "$pg""#,
+    };
+    common::write_executable(
+        &kill,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n\
+             dead() {{ case \"$(cat /proc/$1/stat 2>/dev/null)\" in\n\
+             ''|*') Z '*|*') X '*|*') x '*) return 0;; esac; return 1; }}\n\
+             pg=${{3#-}}\nprintf '%s' \"$pg\" > '{pg}'\ni=0\n\
+             while [ $i -lt 6000 ]; do\n\
+             if [ -s '{p}' ] && {fake_cond} && ! dead \"$(cat '{p}')\"; then : > '{h}'; break; fi\n\
+             i=$((i+1)); sleep 0.01\n\
+             done\nexec '{kill}' \"$@\"\n",
+            pg = group_file.display(),
+            p = grandchild_file.display(),
+            h = held.display(),
+            kill = xtask::transform::run::kill_program(),
+        ),
+    )
+    .unwrap();
+    let mut cmd = Command::new(FAKE);
+    cmd.args(["rename", "--store"])
+        .arg(dir.join("store"))
+        .current_dir(&dir)
+        .env(CLEANUP_TOKEN_ENV, &token);
+    let kill_for_thread = kill.clone();
+    let got = within_backstop(
+        std::time::Duration::from_mins(2),
+        &format!("{k}: held run hung (120s backstop)"),
+        move || run_bounded_with(cmd, std::time::Duration::from_secs(1), &kill_for_thread),
+    );
+    assert!(matches!(got, Err(Bounded::TimedOut { group: true })), "{k}: {got:?}");
+    assert!(
+        held.exists(),
+        "{k}: the kill was not held for the expected fake and live grandchild state"
+    );
+    let leader = std::fs::read_to_string(&group_file).unwrap();
+    let grandchild = std::fs::read_to_string(&grandchild_file).unwrap();
+    wait_proc_dead(leader.trim(), &format!("{k}: the fake"));
+    wait_proc_dead(grandchild.trim(), &format!("{k}: the grandchild"));
+}
+
+// WP-263 SF-1 + FR2 F-3: when the kill program sends `-STOP` instead of `-KILL`
+// and exits 0, `run_bounded_with` blocks forever in `child.wait()`. The thread
+// hang backstop MUST fire while the call is blocked (not hang), and each part
+// has a 60 s watchdog that SIGKILLs + SIGCONTs the stopped group so a broken
+// `run_with_backstop` (mutant R1) fails cleanly at ~60 s with zero strays.
+#[test]
+fn s6_timeout_backstop_fires_when_kill_stops_instead_of_killing() {
+    let f = Fixture::empty("transform-stop-kill");
+
+    // Part 1: verify `run_with_backstop` returns `Hung` while `run_bounded_with`
+    // is blocked on the stopped group, then kill the stopped group and verify
+    // `run_bounded_with` unblocks cleanly.
+    let pgid_file = f.path("stopped1.pid");
+    let token1 = next_cleanup_token("stop-kill-1");
+    let _fallback1 = FallbackTokenCleanup::new(&token1);
+    let _cleanup1 = GroupCleanup::group(pgid_file.clone(), None, &token1);
+    let _watchdog1 =
+        GroupWatchdog::start(pgid_file.clone(), &token1, std::time::Duration::from_mins(1));
+    let stop_kill = make_stop_kill_program(&f, "bin/stop-kill-1", &pgid_file);
+    let tok1_child = token1.clone();
+    let (handle, rx) = match run_with_backstop(std::time::Duration::from_secs(1), move || {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("300").env(CLEANUP_TOKEN_ENV, tok1_child);
+        run_bounded_with(cmd, std::time::Duration::from_millis(200), &stop_kill)
+    }) {
+        Backstop::Done(got) => panic!("expected hang backstop to fire on -STOP kill, got {got:?}"),
+        Backstop::Hung { handle, rx } => (handle, rx),
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+    let pg = loop {
+        if let Ok(s) = std::fs::read_to_string(&pgid_file) {
+            let s = s.trim().to_owned();
+            if !s.is_empty() && proc_state(&s) == Some('T') {
+                break s;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "hung waiting for -STOP kill program to stop the child"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    assert!(
+        matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)),
+        "run_bounded_with returned while process group {pg} was still stopped"
+    );
+    force_kill_group(&pg);
+    let got = rx
+        .recv_timeout(std::time::Duration::from_mins(1))
+        .expect("run_bounded_with hung even after SIGKILL to stopped group");
+    let _ = handle.join();
+    assert!(matches!(got, Err(Bounded::TimedOut { group: true })), "{got:?}");
+    wait_proc_dead(&pg, "stopped group leader");
+
+    // Part 2: verify `within_backstop` (the exact helper used by `s6_timeout`)
+    // fails cleanly by panicking instead of hanging.
+    let pgid_file2 = f.path("stopped2.pid");
+    let token2 = next_cleanup_token("stop-kill-2");
+    let _fallback2 = FallbackTokenCleanup::new(&token2);
+    let _cleanup2 = GroupCleanup::group(pgid_file2.clone(), None, &token2);
+    let _watchdog2 =
+        GroupWatchdog::start(pgid_file2.clone(), &token2, std::time::Duration::from_mins(1));
+    let stop_kill2 = make_stop_kill_program(&f, "bin/stop-kill-2", &pgid_file2);
+    let tok2_child = token2.clone();
+    let panicked = std::panic::catch_unwind(move || {
+        within_backstop(std::time::Duration::from_secs(1), "stop-kill backstop fired", move || {
+            let mut cmd = Command::new("sleep");
+            cmd.arg("300").env(CLEANUP_TOKEN_ENV, tok2_child);
+            run_bounded_with(cmd, std::time::Duration::from_millis(200), &stop_kill2)
+        })
+    });
+    expect_panic_contains(panicked, "stop-kill backstop fired");
+    let deadline2 = std::time::Instant::now() + std::time::Duration::from_mins(1);
+    while std::fs::read_to_string(&pgid_file2).is_ok_and(|s| s.trim().is_empty())
+        || !pgid_file2.exists()
+    {
+        assert!(
+            std::time::Instant::now() < deadline2,
+            "hung waiting for stop-kill-2 to record pgid"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let pg2 = std::fs::read_to_string(&pgid_file2).unwrap();
+    force_kill_group(pg2.trim());
+    wait_proc_dead(pg2.trim(), "stopped group leader 2");
+}
+
+// WP-263 FR1 MF-1 + FR2 F-1/F-3/F-4/N-3 (kills R2, GC-sig0-group, GC-sig0-pid,
+// and R1 cleanly in ~60 s with 0 strays):
+// `GroupCleanup` alone MUST kill a stopped process group and a live grandchild
+// when the scope unwinds on panic. Exact panic payloads are matched (N-3) so
+// unexpected panics (such as R1 failing the `Backstop::Hung` check) re-raise.
+#[test]
+fn s6_timeout_group_cleanup_kills_on_unwind() {
+    // 1. Stopped group leader killed solely by `GroupCleanup::drop` on unwind.
+    let f = Fixture::empty("transform-group-cleanup");
+    let pgid_file = f.path("stopped.pid");
+    let token = next_cleanup_token("gc-unwind-group");
+    let _fallback = FallbackTokenCleanup::new(&token);
+    let watchdog =
+        GroupWatchdog::start(pgid_file.clone(), &token, std::time::Duration::from_mins(1));
+    let kill = make_stop_kill_program(&f, "bin/stop-kill", &pgid_file);
+    let pf = pgid_file.clone();
+    let tok_inner = token.clone();
+    let unwound = std::panic::catch_unwind(move || {
+        let _cleanup = GroupCleanup::group(pf.clone(), None, &tok_inner);
+        let tok_cmd = tok_inner.clone();
+        let hung = run_with_backstop(std::time::Duration::from_secs(1), move || {
+            let mut cmd = Command::new("sleep");
+            cmd.arg("300").env(CLEANUP_TOKEN_ENV, tok_cmd);
+            run_bounded_with(cmd, std::time::Duration::from_millis(200), &kill)
+        });
+        assert!(matches!(hung, Backstop::Hung { .. }), "the -STOP kill must hang the call");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+        loop {
+            let s = std::fs::read_to_string(&pf).unwrap_or_default();
+            if !s.trim().is_empty() && proc_state(s.trim()) == Some('T') {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the group never stopped");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the backstop fired");
+    });
+    // Cancel the R1 watchdog before checking `wait_proc_dead`, so it cannot
+    // kill a process that a broken `GroupCleanup` (R2 / signal-0) left alive.
+    drop(watchdog);
+    expect_panic_exact(unwound, "the backstop fired");
+    let pg = std::fs::read_to_string(&pgid_file).unwrap();
+    wait_proc_dead(pg.trim(), "GroupCleanup left the stopped group leader");
+
+    // 2. SF-2b / F-4 shape: `GroupCleanup::grandchild_with_token` kills a
+    // matching live grandchild on unwind (kills GC-sig0-pid with 0 strays).
+    let gc_pid_file = f.path("gc.pid");
+    let gc_token = next_cleanup_token("gc-unwind-pid");
+    let _gc_fallback = FallbackTokenCleanup::new(&gc_token);
+    let mut gc_child = Command::new("sleep")
+        .arg("300")
+        .env(CLEANUP_TOKEN_ENV, &gc_token)
+        .stdin(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let gc_pid = gc_child.id().to_string();
+    let gc_needle = format!("{CLEANUP_TOKEN_ENV}={gc_token}\0").into_bytes();
+    let dl = std::time::Instant::now() + std::time::Duration::from_mins(1);
+    while !proc_environ_contains(&gc_pid, &gc_needle) {
+        assert!(std::time::Instant::now() < dl, "hung waiting for /proc/{gc_pid}/environ");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    std::fs::write(&gc_pid_file, &gc_pid).unwrap();
+    let gc_pf = gc_pid_file.clone();
+    let gc_tok_inner = gc_token.clone();
+    let unwound_gc = std::panic::catch_unwind(move || {
+        let _cleanup = GroupCleanup::grandchild_with_token(gc_pf, &gc_tok_inner);
+        panic!("simulated assertion failure");
+    });
+    expect_panic_exact(unwound_gc, "simulated assertion failure");
+    wait_proc_dead(&gc_pid, "GroupCleanup::grandchild_with_token left grandchild alive");
+    let _ = gc_child.wait();
+}
+
+/// Ends `child` with `SIGTERM` (if still alive) and returns the signal it died
+/// of: `Some(9)` means something else sent `SIGKILL` first, `Some(15)` means it
+/// was still alive and spared.
+fn end_and_signal(mut child: std::process::Child) -> Option<i32> {
+    use std::os::unix::process::ExitStatusExt as _;
+    if matches!(child.try_wait(), Ok(None)) {
+        let _ = Command::new(xtask::transform::run::kill_program())
+            .args(["-TERM", &child.id().to_string()])
+            .status();
+    }
+    child.wait().unwrap().signal()
+}
+
+fn spawn_sleep_leader(arg: &str) -> std::process::Child {
+    use std::os::unix::process::CommandExt as _;
+    let mut c = Command::new("sleep");
+    c.arg(arg).process_group(0).stdin(std::process::Stdio::null());
+    c.spawn().unwrap()
+}
+
+fn wait_sleep_running(pid: &str) {
+    let dl = std::time::Instant::now() + std::time::Duration::from_mins(1);
+    while !proc_cmdline_contains(pid, b"sleep\0") {
+        assert!(std::time::Instant::now() < dl, "{pid} never exec'd sleep");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+// WP-263 FR2 N-1 (from `review-probes/263r1`): the pgid file names a live
+// group leader NOT belonging to the guarded run (the shape of a recycled PID).
+// `GroupCleanup::group` MUST spare it (`sig == Some(15)`).
+#[test]
+fn s6_timeout_group_cleanup_spares_an_unrelated_group_leader() {
+    let f = Fixture::empty("transform-recycled-leader");
+    let pgid_file = f.path("pgid.txt");
+    let other = spawn_sleep_leader("300");
+    let other_pid = other.id().to_string();
+    wait_sleep_running(&other_pid);
+    std::fs::write(&pgid_file, &other_pid).unwrap();
+    let token = next_cleanup_token("unrelated-leader");
+    drop(GroupCleanup::group(pgid_file, None, &token));
+    let sig = end_and_signal(other);
+    assert_eq!(sig, Some(15), "GroupCleanup::group SIGKILLed unrelated group leader {other_pid}");
+}
+
+// WP-263 FR2 N-1 (from `review-probes/263r1`): an unrelated `sleep 120` in a
+// different working directory (and without this guard's token) MUST be spared
+// by `GroupCleanup::grandchild_in_dir` and `GroupCleanup::grandchild_with_token`.
+#[test]
+fn s6_timeout_grandchild_only_spares_an_unrelated_sleep_120() {
+    let f = Fixture::empty("transform-recycled-gc");
+    let pid_file = f.path("pid.txt");
+    let other = spawn_sleep_leader("120");
+    let other_pid = other.id().to_string();
+    wait_sleep_running(&other_pid);
+    std::fs::write(&pid_file, &other_pid).unwrap();
+    let guarded_dir = f.path("guarded-tree");
+    std::fs::create_dir_all(&guarded_dir).unwrap();
+    drop(GroupCleanup::grandchild_in_dir(
+        pid_file.clone(),
+        guarded_dir.canonicalize().unwrap(),
+        b"sleep\x00120\0",
+    ));
+    let token = next_cleanup_token("unrelated-gc");
+    drop(GroupCleanup::grandchild_with_token(pid_file, &token));
+    let sig = end_and_signal(other);
+    assert_eq!(sig, Some(15), "grandchild cleanup SIGKILLed unrelated `sleep 120` {other_pid}");
+}
+
+// WP-263 FR2 N-2 (from `review-probes/263r1`): once the group leader has exited
+// and been reaped, `GroupCleanup::group` MUST still kill live members of that
+// recorded group that carry this test's provenance token (not listed in
+// `pid_file`), while still sparing unrelated groups.
+#[test]
+fn s6_timeout_group_cleanup_kills_members_after_leader_is_reaped() {
+    use std::os::unix::process::CommandExt as _;
+    let f = Fixture::empty("transform-leaderless");
+    let pgid_file = f.path("pgid.txt");
+    let token = next_cleanup_token("leaderless-group");
+    let _fallback = FallbackTokenCleanup::new(&token);
+    let mut leader = Command::new("sh");
+    leader
+        .args(["-c", "read -r _"])
+        .process_group(0)
+        .env(CLEANUP_TOKEN_ENV, &token)
+        .stdin(std::process::Stdio::piped());
+    let mut leader = leader.spawn().unwrap();
+    let pg = leader.id();
+    let mut member = Command::new("sleep");
+    member
+        .arg("300")
+        .process_group(i32::try_from(pg).unwrap())
+        .env(CLEANUP_TOKEN_ENV, &token)
+        .stdin(std::process::Stdio::null());
+    let member = member.spawn().unwrap();
+    let member_pid = member.id().to_string();
+    wait_sleep_running(&member_pid);
+    drop(leader.stdin.take());
+    leader.wait().unwrap();
+    assert!(proc_is_dead(&pg.to_string()));
+    std::fs::write(&pgid_file, pg.to_string()).unwrap();
+    drop(GroupCleanup::group(pgid_file, None, &token));
+    let sig = end_and_signal(member);
+    assert_eq!(
+        sig,
+        Some(9),
+        "GroupCleanup left group {pg} member {member_pid} alive (leader reaped)"
+    );
+}
+
+// WP-263 FR1 SF-3 + FR2 F-3 (kills mutant R1): `run_with_backstop` and
+// `within_backstop` MUST fire *while* the call is still blocked — both for a
+// channel-blocked worker and for a stopped (`-STOP`) child process (F-3 variant
+// probe). Independent 60 s watchdogs release/kill the blocked call so R1 fails
+// cleanly at ~60 s instead of hanging forever.
+#[test]
+fn s6_timeout_backstop_fires_before_the_call_returns() {
+    // 1. Channel-blocked worker under `run_with_backstop`.
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let watchdog_tx = release_tx.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_mins(1));
+        let _ = watchdog_tx.send(());
+    });
+    let got = run_with_backstop(std::time::Duration::from_millis(100), move || {
+        let _ = release_rx.recv();
+        "released"
+    });
+    let _ = release_tx.send(());
+    match got {
+        Backstop::Hung { handle, rx } => {
+            assert_eq!(rx.recv_timeout(std::time::Duration::from_mins(1)), Ok("released"));
+            handle.join().unwrap();
+        }
+        Backstop::Done(v) => panic!("the backstop did not fire while the call blocked: {v}"),
+    }
+
+    // 2. Channel-blocked worker under `within_backstop`.
+    let (send_unblock, recv_unblock) = std::sync::mpsc::channel::<()>();
+    let watchdog_unblock = send_unblock.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_mins(1));
+        let _ = watchdog_unblock.send(());
+    });
+    let res = std::panic::catch_unwind(move || {
+        within_backstop(std::time::Duration::from_millis(100), "within_backstop fired", move || {
+            let _ = recv_unblock.recv();
+            "released"
+        })
+    });
+    let _ = send_unblock.send(());
+    expect_panic_exact(res, "within_backstop fired");
+
+    // 3. Class F-3 variant probe: stopped (not sleeping) child whose wait
+    // blocks forever until the 60 s watchdog SIGKILLs + SIGCONTs its group.
+    let f = Fixture::empty("transform-backstop-stopped-child");
+    let pgid_file = f.path("stopped.pid");
+    let token = next_cleanup_token("backstop-stopped");
+    let _fallback = FallbackTokenCleanup::new(&token);
+    let _watchdog =
+        GroupWatchdog::start(pgid_file.clone(), &token, std::time::Duration::from_mins(1));
+    let stop_kill = make_stop_kill_program(&f, "bin/stop-kill", &pgid_file);
+    let tok_child = token.clone();
+    let got_stopped = run_with_backstop(std::time::Duration::from_secs(1), move || {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("300").env(CLEANUP_TOKEN_ENV, tok_child);
+        run_bounded_with(cmd, std::time::Duration::from_millis(200), &stop_kill)
+    });
+    match got_stopped {
+        Backstop::Hung { handle, rx } => {
+            let dl = std::time::Instant::now() + std::time::Duration::from_mins(1);
+            let pg = loop {
+                if let Ok(s) = std::fs::read_to_string(&pgid_file) {
+                    let s = s.trim().to_owned();
+                    if !s.is_empty() && proc_state(&s) == Some('T') {
+                        break s;
+                    }
+                }
+                assert!(std::time::Instant::now() < dl, "stopped child never reached state T");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            };
+            force_kill_group(&pg);
+            let done = rx
+                .recv_timeout(std::time::Duration::from_mins(1))
+                .expect("stopped child did not unblock after SIGKILL");
+            handle.join().unwrap();
+            assert!(matches!(done, Err(Bounded::TimedOut { group: true })), "{done:?}");
+            wait_proc_dead(&pg, "backstop stopped child");
+        }
+        Backstop::Done(v) => {
+            panic!("the backstop did not fire while waiting on a stopped child: {v:?}")
+        }
+    }
 }
 
 // 4(a) of the second review: with no `kill` program (or one that fails),
@@ -2046,22 +2914,26 @@ fn s6_timeout() {
 #[test]
 fn s6_timeout_without_a_kill_program() {
     for kill in ["/nonexistent/kill", "/bin/false"] {
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let mut cmd = Command::new("sleep");
-            cmd.arg("30");
-            let _ = tx.send(run_bounded_with(
-                cmd,
-                std::time::Duration::from_millis(200),
-                Path::new(kill),
-            ));
-        });
-        let got = rx.recv_timeout(std::time::Duration::from_secs(20)).expect("the wait ended");
+        let got = within_backstop(
+            std::time::Duration::from_mins(1),
+            "run_bounded_with hung (60s backstop)",
+            move || {
+                let mut cmd = Command::new("sleep");
+                cmd.arg("120");
+                run_bounded_with(cmd, std::time::Duration::from_millis(200), Path::new(kill))
+            },
+        );
         assert!(matches!(got, Err(Bounded::TimedOut { group: false })), "{kill}: {got:?}");
     }
-    let mut cmd = Command::new("sleep");
-    cmd.arg("30");
-    let got = run_bounded_with(cmd, std::time::Duration::from_millis(200), Path::new("/bin/kill"));
+    let got = within_backstop(
+        std::time::Duration::from_mins(1),
+        "run_bounded_with (/bin/kill) hung (60s backstop)",
+        || {
+            let mut cmd = Command::new("sleep");
+            cmd.arg("120");
+            run_bounded_with(cmd, std::time::Duration::from_millis(200), Path::new("/bin/kill"))
+        },
+    );
     assert!(matches!(got, Err(Bounded::TimedOut { group: true })), "{got:?}");
 }
 
@@ -2395,10 +3267,10 @@ fn fake_clang(c: &Case) -> PathBuf {
     let p = c.root.join("bin/clang");
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     let log = c.root.join("clang.log");
-    std::fs::write(
+    common::write_executable(
         &p,
         format!(
-            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"$(pwd -P) $*\" >> '{}'\n\
+            "#!/bin/sh\nPATH=/usr/bin:/bin\n[ \"$1\" = --probe ] && exit 0\necho \"$(pwd -P) $*\" >> '{}'\n\
              prev=; mf=; for a in \"$@\"; do [ \"$prev\" = -c ] && f=$a; [ \"$prev\" = -MF ] && mf=$a; prev=$a; done\n\
              if grep -q CLANG_REJECTS \"$f\"; then echo \"$f: rejected\" >&2; exit 1; fi\n\
              [ -n \"$mf\" ] && printf 'dep: %s \\\\\\n  %s\\n' \"$f\" \"$CLANG_ALSO\" > \"$mf\"\nexit 0\n",
@@ -2406,8 +3278,6 @@ fn fake_clang(c: &Case) -> PathBuf {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&p);
     p
 }
 
@@ -2424,8 +3294,9 @@ fn s6_4_clang() {
     assert!(!r.clang_skipped && skips(&r).is_empty(), "{r:?}");
     let (t, w) = (c.tree(), c.work());
     let (t, w) = (t.display(), w.display());
-    let line =
-        format!("{t} -std=c++20 -I{t} -I{t}/dep -c a.cpp -fsyntax-only -fno-crash-diagnostics");
+    let line = format!(
+        "{t} --no-default-config -std=c++20 -I{t} -I{t}/dep -c a.cpp -fsyntax-only -fno-crash-diagnostics"
+    );
     assert_eq!(
         std::fs::read_to_string(c.root.join("clang.log")).unwrap(),
         format!("{line}\n{line} -MD -MF {w}/clang/0.d -MT dep\n")
@@ -2504,10 +3375,11 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
     // file into `$TMPDIR`, and succeeds normally.
     let clang_ok = c.root.join("bin/clang-tmp");
     std::fs::create_dir_all(clang_ok.parent().unwrap()).unwrap();
-    std::fs::write(
+    common::write_executable(
         &clang_ok,
         "#!/bin/sh\n\
          [ \"$1\" = --probe ] && exit 0\n\
+         [ \"$2\" = --version ] && { echo 'fake clang 19'; exit 0; }\n\
          no_crash=; prev=; mf=; f=\n\
          for a in \"$@\"; do\n\
            [ \"$a\" = -fno-crash-diagnostics ] && no_crash=1\n\
@@ -2516,13 +3388,16 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
            prev=$a\n\
          done\n\
          [ -n \"$no_crash\" ] || { echo 'missing -fno-crash-diagnostics' >&2; exit 99; }\n\
+         if [ -n \"$f\" ] && [ -f \"$f\" ]; then\n\
+           while IFS= read -r line; do\n\
+             case \"$line\" in *'not an int'*) exit 1 ;; esac\n\
+           done < \"$f\"\n\
+         fi\n\
          : > \"$TMPDIR/main-deadbe.cpp\"\n\
          [ -n \"$mf\" ] && printf 'dep: %s\\n' \"$f\" > \"$mf\"\n\
          exit 0\n",
     )
     .unwrap();
-    std::fs::set_permissions(&clang_ok, std::fs::Permissions::from_mode(0o755)).unwrap();
-    common::wait_executable(&clang_ok);
 
     let (code, out, err) = xtask_env(
         &c.root,
@@ -2542,10 +3417,11 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
     let make_crash_clang = |case: &Case| -> PathBuf {
         let p = case.root.join("bin/clang-crash");
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(
+        common::write_executable(
             &p,
             "#!/bin/sh\n\
              [ \"$1\" = --probe ] && exit 0\n\
+             [ \"$2\" = --version ] && { echo 'fake clang 19'; exit 0; }\n\
              prev=; mf=; f=\n\
              for a in \"$@\"; do\n\
                [ \"$prev\" = -c ] && f=$a\n\
@@ -2554,6 +3430,7 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
              done\n\
              crash=\n\
              while IFS= read -r line; do\n\
+               case \"$line\" in *'not an int'*) exit 1 ;; esac\n\
                case \"$line\" in *CLANG_CRASH*) crash=1 ;; esac\n\
              done < \"$f\"\n\
              if [ -n \"$crash\" ]; then\n\
@@ -2565,8 +3442,6 @@ fn s6_4_clang_tmp_isolated_and_crash_reported() {
              exit 0\n",
         )
         .unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        common::wait_executable(&p);
         p
     };
 
@@ -2616,16 +3491,20 @@ fn s6_4_find_clang() {
     let (a, b) = (f.path("a"), f.path("b"));
     std::fs::create_dir_all(&a).unwrap();
     std::fs::create_dir_all(&b).unwrap();
-    std::fs::write(b.join("clang++"), "").unwrap();
+    let executable = |path: &Path| {
+        std::fs::write(path, "").unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    executable(&b.join("clang++"));
     let path = std::env::join_paths([&a, &b]).unwrap();
     let env = |vars: Vec<(&'static str, std::ffi::OsString)>| {
         move |n: &str| vars.iter().find(|(k, _)| *k == n).map(|(_, v)| v.clone())
     };
     assert_eq!(find_clang(&env(vec![("PATH", path.clone())])), Some(b.join("clang++")));
-    std::fs::write(a.join("clang++-19"), "").unwrap();
+    executable(&a.join("clang++-19"));
     assert_eq!(find_clang(&env(vec![("PATH", path.clone())])), Some(a.join("clang++-19")));
-    std::fs::write(b.join("clang++-19"), "").unwrap();
-    std::fs::remove_file(a.join("clang++-19")).unwrap();
+    executable(&b.join("clang++-19"));
+    std::fs::set_permissions(a.join("clang++-19"), std::fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(find_clang(&env(vec![("PATH", path.clone())])), Some(b.join("clang++-19")));
     assert_eq!(
         find_clang(&env(vec![("PATH", path.clone()), ("SLIP_CLANG", "/x/clang".into())])),
@@ -3729,7 +4608,7 @@ fn s6_3_missing_command_xfail() {
 // combinations. `judge` also checks `migrate` fixtures with clang (catching bad
 // `post/` and bad `pre/` on refused cases) and records `clang_skipped` when
 // clang is absent. Compiler-free assertions run first; clang-requiring checks
-// report SKIP when no compiler is found, failing only under `SLIP_REQUIRE_ALL=1`.
+// panic if no clang++ is found (checked by `cargo xtask ci` preflight).
 #[test]
 fn s6_4_clang_lint() {
     assert!(parse_args(&["--clang-lint".into()]).unwrap().clang_lint);
@@ -3873,16 +4752,10 @@ fn s6_4_clang_lint() {
     assert_eq!(code, Some(0), "missing clang with --no-clang passes: out={out}");
     assert!(out.contains("clang oracle skipped: 1 (--no-clang)"), "{out}");
 
-    // SF-B: report skip when clang is absent, failing only under SLIP_REQUIRE_ALL=1.
-    let Some(clang) = find_clang(&|n| std::env::var_os(n)) else {
-        let reason = "no clang++ ($SLIP_CLANG, clang++-19, or clang++)";
-        assert!(
-            std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"),
-            "s6_4_clang_lint: required by SLIP_REQUIRE_ALL=1 but cannot run: {reason}"
-        );
-        eprintln!("SKIP s6_4_clang_lint: {reason}");
-        return;
-    };
+    // Gate prerequisite (WP-240): clang++ must be present; never skip.
+    let clang = find_clang(&|n| std::env::var_os(n)).expect(
+        "s6_4_clang_lint: no clang++ ($SLIP_CLANG, clang++-19, or clang++) (checked by `cargo xtask ci` preflight)",
+    );
     let clang_env = [("SLIP_CLANG", clang.to_str().unwrap())];
 
     let lint = |d: &Path| {
@@ -3927,9 +4800,13 @@ fn s6_4_clang_lint() {
     );
 
     // End-to-end CLI invocation of `cargo xtask transform --clang-lint --only migrate/ok`.
+    let path_env = std::env::var_os("PATH");
+    let resolved_clang = xtask::transform::resolve_clang_path(&clang, &root, path_env.as_deref());
+    let clang_ver = xtask::transform::probe_clang_version(&resolved_clang, &root, &root).unwrap();
+    let expected_oracle = xtask::transform::format_clang_oracle(&resolved_clang, &clang_ver);
     let (code, out, err) = xtask_env(&root, &["--clang-lint", "--only", "migrate/ok"], &clang_env);
     assert_eq!((code, err.as_str()), (Some(0), ""), "out={out}");
-    assert_eq!(out, "clang-lint: 1 passed, 0 failed\n");
+    assert_eq!(out, format!("{expected_oracle}\nclang-lint: 1 passed, 0 failed\n"));
     let (code, out, _) =
         xtask_env(&root, &["--clang-lint", "--only", "migrate/bad-post"], &clang_env);
     assert_eq!(code, Some(1), "out={out}");
@@ -3960,7 +4837,7 @@ fn s6_4_clang_lint() {
     std::fs::write(r_dir.join("pre/a.cpp"), "not valid c++ at all {\n").unwrap();
     let (code, out, err) = xtask_env(&def_root, &["--clang-lint"], &clang_env);
     assert_eq!((code, err.as_str()), (Some(0), ""), "out={out}");
-    assert_eq!(out, "clang-lint: 1 passed, 0 failed\n");
+    assert_eq!(out, format!("{expected_oracle}\nclang-lint: 1 passed, 0 failed\n"));
 }
 
 // WP-177 FR1 (MF-1, SF-2, SF-3): migrate `expect.txt` set-matching and
@@ -4217,17 +5094,13 @@ fn make_migrate_case(
     dir
 }
 
-fn require_clang_or_skip(test_name: &str) -> Option<PathBuf> {
-    if let Some(clang) = find_clang(&|n| std::env::var_os(n)) {
-        return Some(clang);
-    }
-    let reason = "no clang++ ($SLIP_CLANG, clang++-19, or clang++)";
-    assert!(
-        std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"),
-        "{test_name}: required by SLIP_REQUIRE_ALL=1 but cannot run: {reason}"
-    );
-    eprintln!("SKIP {test_name}: {reason}");
-    None
+fn require_clang(test_name: &str) -> PathBuf {
+    find_clang(&|n| std::env::var_os(n)).unwrap_or_else(|| {
+        panic!(
+            "{test_name}: no clang++ ($SLIP_CLANG, clang++-19, or clang++) \
+             (checked by `cargo xtask ci` preflight)"
+        )
+    })
 }
 
 // Adversarial variant (axis: another file / `#include`): pre/post across header
@@ -4323,11 +5196,7 @@ fn wp178_fr2_variant_include_header_readonly_and_missing() {
     assert_eq!(parsed_ok.readonly, ["dep"]);
     assert_eq!(parsed_ok.tu, ["a.cpp"]);
 
-    let Some(clang) =
-        require_clang_or_skip("wp178_fr2_variant_include_header_readonly_and_missing")
-    else {
-        return;
-    };
+    let clang = require_clang("wp178_fr2_variant_include_header_readonly_and_missing");
     let lint = |d: &Path| {
         let t = parse_test(d).unwrap();
         let work = root.join("target/transform/migrate").join(&t.name);
@@ -4433,9 +5302,7 @@ fn wp178_fr2_variant_macro_expansion() {
     assert!(parse_test(&ok).is_ok());
     assert!(parse_test(&bad_pre_refused).is_ok());
 
-    let Some(clang) = require_clang_or_skip("wp178_fr2_variant_macro_expansion") else {
-        return;
-    };
+    let clang = require_clang("wp178_fr2_variant_macro_expansion");
     let lint = |d: &Path| {
         let t = parse_test(d).unwrap();
         let work = root.join("target/transform/migrate").join(&t.name);
@@ -4533,9 +5400,7 @@ fn wp178_fr2_variant_template_instantiation() {
     // Compiler-free: template-id pin syntax accepted in `expect.txt`.
     assert!(parse_test(&tmpl_ref).is_ok());
 
-    let Some(clang) = require_clang_or_skip("wp178_fr2_variant_template_instantiation") else {
-        return;
-    };
+    let clang = require_clang("wp178_fr2_variant_template_instantiation");
     let lint = |d: &Path| {
         let t = parse_test(d).unwrap();
         let work = root.join("target/transform/migrate").join(&t.name);
@@ -4632,10 +5497,7 @@ fn wp178_fr2_variant_unnamed_and_inline_namespace() {
         )],
     );
 
-    let Some(clang) = require_clang_or_skip("wp178_fr2_variant_unnamed_and_inline_namespace")
-    else {
-        return;
-    };
+    let clang = require_clang("wp178_fr2_variant_unnamed_and_inline_namespace");
     let lint = |d: &Path| {
         let t = parse_test(d).unwrap();
         let work = root.join("target/transform/migrate").join(&t.name);
@@ -4753,9 +5615,7 @@ fn wp178_fr2_variant_nesting_multifile_and_dirs() {
     );
     assert!(parse_test(&nested_ref).is_ok());
 
-    let Some(clang) = require_clang_or_skip("wp178_fr2_variant_nesting_multifile_and_dirs") else {
-        return;
-    };
+    let clang = require_clang("wp178_fr2_variant_nesting_multifile_and_dirs");
     let lint = |d: &Path| {
         let t = parse_test(d).unwrap();
         let work = root.join("target/transform/migrate").join(&t.name);
@@ -4879,6 +5739,7 @@ fn wp178_fr2_variant_both_orders() {
             path: v_tree_a,
             pre: Content { size: v_pre.len() as u64, content: content_digest(v_pre.as_bytes()) },
             post: Content { size: v_post.len() as u64, content: content_digest(v_post.as_bytes()) },
+            spans: Vec::new(),
         }],
         spellings: vec![Obligation { file: 0, lo: 10, hi: 14, key: d(KEY) }],
     };
@@ -5015,9 +5876,7 @@ fn wp178_fr2_variant_both_orders() {
     assert!(parse_test(&pol_dir).unwrap_err().contains("requires at least one `refuse(` line"));
 
     // 4. Multi-observer `cdb.json` ordering + pre-vs-post error reporting order (clang).
-    let Some(clang) = require_clang_or_skip("wp178_fr2_variant_both_orders") else {
-        return;
-    };
+    let clang = require_clang("wp178_fr2_variant_both_orders");
     let obs1 = "{\"directory\":\"@ROOT@\",\"arguments\":[\"kiln\",\"-std=c++20\",\"-DCONF=1\",\"-I@ROOT@\",\"-c\",\"a.cpp\"],\"file\":\"a.cpp\"}";
     let obs2 = "{\"directory\":\"@ROOT@\",\"arguments\":[\"kiln\",\"-std=c++20\",\"-DCONF=2\",\"-I@ROOT@\",\"-c\",\"a.cpp\"],\"file\":\"a.cpp\"}";
     let multi_obs_dir = make_migrate_case(
@@ -5086,4 +5945,501 @@ fn wp178_fr2_variant_both_orders() {
         run_test(&bb_t, Path::new(FAKE), &bb_work, Some(&clang), false).outcome,
         Outcome::Error(m) if m.contains("the pre-image is not accepted by clang")
     ));
+}
+
+// WP-246 FR1 F0: both `xtask transform` and `xtask transform --clang-lint`
+// print a deterministic `clang: <resolved-abs-path> (<--version first line>)`
+// oracle line naming the exact compiler they used, and `parse_clang_oracle`
+// round-trips valid lines (including nested parens in clang's version string)
+// while rejecting malformed lines.
+#[test]
+fn wp246_transform_prints_resolved_clang_oracle_line() {
+    let clang = require_clang("wp246_transform_prints_resolved_clang_oracle_line");
+    let path_env = std::env::var_os("PATH");
+    let resolved =
+        xtask::transform::resolve_clang_path(&clang, Path::new("/"), path_env.as_deref());
+    let cwd = std::env::current_dir().unwrap();
+    let ver = xtask::transform::probe_clang_version(&resolved, &cwd, &std::env::temp_dir())
+        .expect("clang --version");
+    let expected = xtask::transform::format_clang_oracle(&resolved, &ver);
+
+    // Round-trip including nested parens in Debian/Ubuntu clang versions.
+    assert_eq!(
+        xtask::transform::parse_clang_oracle(&expected),
+        Some((resolved.to_string_lossy().as_ref(), ver.as_str()))
+    );
+    for bad in [
+        "",
+        "clang: /usr/bin/clang++-19",
+        "clang: /usr/bin/clang++-19 ()",
+        "clang:  (19.1.7)",
+        "not-clang: /usr/bin/clang++-19 (19.1.7)",
+    ] {
+        assert_eq!(xtask::transform::parse_clang_oracle(bad), None, "{bad:?}");
+    }
+
+    // `xtask transform` prints the oracle line when clang is enabled.
+    let (c, _) = standard("wp246-oracle-line", TEST_TXT, |g| g);
+    let (code, out, err) =
+        xtask_env(&c.root, &["--slip", FAKE], &[("SLIP_CLANG", clang.to_str().unwrap())]);
+    assert_eq!((code, err.as_str()), (Some(0), ""), "out={out}");
+    assert_eq!(
+        out.lines().next(),
+        Some(expected.as_str()),
+        "first line of `xtask transform` must be the clang oracle line:\n{out}"
+    );
+
+    // Wrapper script with identical `--version` reports its OWN resolved path,
+    // never the underlying `clang++-19` path.
+    let wrap = c.root.join("wrap/decoy-clang++");
+    std::fs::create_dir_all(wrap.parent().unwrap()).unwrap();
+    common::write_executable(
+        &wrap,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\nexec '{}' \"$@\"\n",
+            resolved.display()
+        ),
+    )
+    .unwrap();
+    let (code_w, out_w, err_w) =
+        xtask_env(&c.root, &["--slip", FAKE], &[("SLIP_CLANG", wrap.to_str().unwrap())]);
+    assert_eq!((code_w, err_w.as_str()), (Some(0), ""), "out={out_w}");
+    let expected_wrap = xtask::transform::format_clang_oracle(&wrap, &ver);
+    assert_eq!(
+        out_w.lines().next(),
+        Some(expected_wrap.as_str()),
+        "wrapper must report its own resolved path:\n{out_w}"
+    );
+    assert_ne!(expected_wrap, expected);
+
+    // A symlink directly to `clang++-19` (or `clang-19`, which shares the same
+    // canonical LLVM binary on Debian/Ubuntu) stays distinct from `clang++-19`.
+    let link = c.root.join("wrap/link-clang++");
+    std::os::unix::fs::symlink(&resolved, &link).unwrap();
+    let resolved_link = xtask::transform::resolve_clang_path(&link, &c.root, path_env.as_deref());
+    assert_eq!(resolved_link, link);
+    assert_ne!(resolved_link, resolved);
+}
+
+// WP-246 FR2 G1 (Design 246r §2.5 & §4): the oracle canary catches an oracle
+// that accepts everything (whether via `CCC_OVERRIDE_OPTIONS="# +-E"` or an
+// accept-all `SLIP_CLANG` wrapper) AND an oracle that rejects everything
+// (reject-all wrapper), in BOTH normal `xtask transform` runs AND
+// `xtask transform --clang-lint`, failing before any test is judged.
+#[test]
+#[allow(clippy::too_many_lines, reason = "tests canary across transform and clang-lint modes")]
+fn wp246_clang_oracle_canary_fails_an_oracle_that_accepts_everything() {
+    let clang = require_clang("wp246_clang_oracle_canary_fails_an_oracle_that_accepts_everything");
+    let path_env = std::env::var_os("PATH");
+    let resolved =
+        xtask::transform::resolve_clang_path(&clang, Path::new("/"), path_env.as_deref());
+
+    // Normal `xtask transform` fixture (standard valid case).
+    let (c, _) = standard("wp246-canary-run", TEST_TXT, |g| g);
+    // Add a `migrate` fixture under the same root for `--clang-lint`, with a
+    // deliberately BROKEN post-image so an unguarded accept-all oracle would
+    // falsely pass it.
+    let _mig = make_migrate_case(
+        &c.root,
+        "broken-post",
+        "spec: namespace-migration §5.1\nrun: migrate --from legacy --to acme\n\
+         state: verified\nxfail: fixture only\n",
+        "state verified\n",
+        &[("a.cpp", "namespace legacy { int f() { return 1; } }\n")],
+        &[("a.cpp", "namespace acme { int f() { int bad = \"not an int\"; return bad; } }\n")],
+    );
+
+    let accept_all = c.root.join("wrap/accept-all-clang++");
+    let reject_all = c.root.join("wrap/reject-all-clang++");
+    std::fs::create_dir_all(accept_all.parent().unwrap()).unwrap();
+    common::write_executable(
+        &accept_all,
+        "#!/bin/sh\n\
+         [ \"$1\" = --probe ] && exit 0\n\
+         [ \"$2\" = --version ] && { echo 'fake accept-all 19'; exit 0; }\n\
+         prev=; mf=; f=\n\
+         for a in \"$@\"; do [ \"$prev\" = -c ] && f=$a; [ \"$prev\" = -MF ] && mf=$a; prev=$a; done\n\
+         [ -n \"$mf\" ] && printf 'dep: %s\\n' \"$f\" > \"$mf\"\n\
+         exit 0\n",
+    )
+    .unwrap();
+
+    common::write_executable(
+        &reject_all,
+        "#!/bin/sh\n\
+         [ \"$1\" = --probe ] && exit 0\n\
+         [ \"$2\" = --version ] && { echo 'fake reject-all 19'; exit 0; }\n\
+         exit 1\n",
+    )
+    .unwrap();
+
+    let ccc_wrap = c.root.join("wrap/ccc-override-clang++");
+    common::write_executable(
+        &ccc_wrap,
+        format!(
+            "#!/bin/sh\n\
+             [ \"$1\" = --probe ] && exit 0\n\
+             [ \"$2\" = --version ] && exec '{}' --version\n\
+             CCC_OVERRIDE_OPTIONS='# +-E +-Wno-unused-command-line-argument' exec '{}' \"$@\"\n",
+            resolved.display(),
+            resolved.display(),
+        ),
+    )
+    .unwrap();
+
+    let modes: &[(&str, &[&str], &str)] = &[
+        ("transform", &["--slip", FAKE], "transform: "),
+        ("clang-lint", &["--clang-lint"], "clang-lint: "),
+    ];
+
+    for &(step, args, summary_prefix) in modes {
+        // (a) Wrapper injecting `CCC_OVERRIDE_OPTIONS="# +-E"` internally ->
+        //     real clang stops checking and the canary catches it (caller-exported
+        //     `CCC_OVERRIDE_OPTIONS` is already blocked by `clang_command`'s
+        //     `env_clear()`, Design 257r D1).
+        let (code, out, err) =
+            xtask_env(&c.root, args, &[("SLIP_CLANG", ccc_wrap.to_str().unwrap())]);
+        assert_eq!(code, Some(1), "{step}/ccc: expected failure:\nout={out}\nerr={err}");
+        let want_not_checking = format!(
+            "{step}: ERROR the clang oracle is not checking: {} accepted an ill-formed program",
+            ccc_wrap.display()
+        );
+        assert!(
+            out.contains(&want_not_checking),
+            "{step}/ccc: missing `{want_not_checking}` in:\n{out}"
+        );
+        assert!(
+            !out.contains(&format!("{summary_prefix}0 passed"))
+                && !out.contains(&format!("{summary_prefix}1 passed")),
+            "{step}/ccc: no test may be judged:\n{out}"
+        );
+
+        // (b) `SLIP_CLANG` pointing to an accept-all wrapper.
+        let (code_a, out_a, err_a) =
+            xtask_env(&c.root, args, &[("SLIP_CLANG", accept_all.to_str().unwrap())]);
+        assert_eq!(
+            code_a,
+            Some(1),
+            "{step}/accept-all: expected failure:\nout={out_a}\nerr={err_a}"
+        );
+        let want_accept = format!(
+            "{step}: ERROR the clang oracle is not checking: {} accepted an ill-formed program",
+            accept_all.display()
+        );
+        assert!(
+            out_a.contains(&want_accept),
+            "{step}/accept-all: missing `{want_accept}` in:\n{out_a}"
+        );
+        assert!(
+            !out_a.contains(&format!("{summary_prefix}0 passed"))
+                && !out_a.contains(&format!("{summary_prefix}1 passed")),
+            "{step}/accept-all: no test may be judged:\n{out_a}"
+        );
+
+        // (c) `SLIP_CLANG` pointing to a reject-all wrapper -> "cannot run" line.
+        let (code_r, out_r, err_r) =
+            xtask_env(&c.root, args, &[("SLIP_CLANG", reject_all.to_str().unwrap())]);
+        assert_eq!(
+            code_r,
+            Some(1),
+            "{step}/reject-all: expected failure:\nout={out_r}\nerr={err_r}"
+        );
+        let want_reject = format!(
+            "{step}: ERROR the clang oracle cannot run: {} rejected `int slip_canary = 0;`",
+            reject_all.display()
+        );
+        assert!(
+            out_r.contains(&want_reject),
+            "{step}/reject-all: missing `{want_reject}` in:\n{out_r}"
+        );
+        assert!(
+            !out_r.contains(&format!("{summary_prefix}0 passed"))
+                && !out_r.contains(&format!("{summary_prefix}1 passed")),
+            "{step}/reject-all: no test may be judged:\n{out_r}"
+        );
+    }
+}
+
+/// WP-246 FR3 N1 (kills mutant N1-M): a clang wrapper that injects
+/// `-fdelayed-template-parsing` passes the well-formed canary AND still
+/// rejects the top-level ill-formed canary, but accepts uninstantiated
+/// template bodies — caught by the template-body canary in both `transform`
+/// and `transform --clang-lint` before any test is judged.
+#[test]
+fn wp246_fr3_n1_template_body_canary_catches_delayed_template_parsing() {
+    let clang = require_clang("wp246_fr3_n1_template_body_canary_catches_delayed_template_parsing");
+    let resolved = xtask::transform::resolve_clang_path(
+        &clang,
+        Path::new("/"),
+        std::env::var_os("PATH").as_deref(),
+    );
+
+    let (c, _) = standard("wp246-n1-tpl-run", TEST_TXT, |g| g);
+    let _mig = make_migrate_case(
+        &c.root,
+        "one",
+        "spec: namespace-migration §5.1\nrun: migrate --from legacy --to acme\n\
+         state: verified\nxfail: fixture only\n",
+        "state verified\n",
+        &[("a.cpp", "namespace legacy { int f() { return 1; } }\n")],
+        &[("a.cpp", "namespace acme { int f() { return 1; } }\n")],
+    );
+
+    let delayed_wrap = c.root.join("delayed-clang++");
+    common::write_executable(
+        &delayed_wrap,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\nexec '{}' -fdelayed-template-parsing \"$@\"\n",
+            resolved.display()
+        ),
+    )
+    .unwrap();
+
+    for (step, args, summary_prefix) in [
+        ("transform", &["--slip", FAKE][..], "transform: "),
+        ("clang-lint", &["--clang-lint"][..], "clang-lint: "),
+    ] {
+        let (code, out, err) =
+            xtask_env(&c.root, args, &[("SLIP_CLANG", delayed_wrap.to_str().unwrap())]);
+        assert_eq!(
+            code,
+            Some(1),
+            "{step}: -fdelayed-template-parsing must fail:\nout={out}\nerr={err}"
+        );
+        let want = format!(
+            "{step}: ERROR the clang oracle is not checking: {} accepted an ill-formed template body",
+            delayed_wrap.display()
+        );
+        assert!(out.contains(&want), "{step}: missing `{want}` in:\n{out}");
+        assert!(
+            !out.contains(&format!("{summary_prefix}0 passed"))
+                && !out.contains(&format!("{summary_prefix}1 passed")),
+            "{step}: no test may be judged:\n{out}"
+        );
+    }
+}
+
+/// The host triple, from `rustc -vV` with the test's own environment.
+fn host_triple() -> String {
+    let env: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
+    xtask::test_runner::target_triple_with_env(&env).expect("rustc -vV names the host triple")
+}
+
+/// WP-256 Scope 1 and 2 (`spec/landed/harness/WP-256.md`; flips WP-246's
+/// residue pin `wp246_residue_transform_slip_path_is_derived`): with real
+/// cargo and a planted `<root>/target/debug/slip` that exits 99, every cargo
+/// configuration that builds `slip_cli` somewhere else makes `xtask
+/// transform` run the `slip` cargo reports, never the planted one:
+/// `[build] target-dir`, `CARGO_BUILD_TARGET_DIR`, `[build] target` and
+/// `CARGO_BUILD_TARGET` (a triple subdirectory of `<root>/target`).
+/// `CARGO_TARGET_DIR` is unset in every case, so the old derivation
+/// (`$CARGO_TARGET_DIR`, else `<root>/target`, then `debug/slip`) names the
+/// planted binary each time. Kills the mutant that derives the path again.
+#[test]
+fn wp256_transform_runs_the_slip_cargo_reports() {
+    // (tag, cargo config text, extra env, where cargo puts `slip`).
+    type Variant = (&'static str, String, Vec<(&'static str, String)>, PathBuf);
+    let triple = host_triple();
+    let f = Fixture::empty("wp256-slip-from-cargo");
+    let outer = f.root().canonicalize().unwrap();
+    let toml_esc = |p: &Path| p.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+    let mut variants: Vec<Variant> = Vec::new();
+    for tag in
+        ["config-target-dir", "env-build-target-dir", "config-build-target", "env-build-target"]
+    {
+        let v = outer.join(tag);
+        let other = v.join("other-target");
+        let (cfg, env, built) = match tag {
+            "config-target-dir" => (
+                format!("[build]\ntarget-dir = \"{}\"\n", toml_esc(&other)),
+                vec![],
+                other.join("debug/slip"),
+            ),
+            "env-build-target-dir" => (
+                String::new(),
+                vec![("CARGO_BUILD_TARGET_DIR", other.to_string_lossy().into_owned())],
+                other.join("debug/slip"),
+            ),
+            "config-build-target" => (
+                format!("[build]\ntarget = \"{triple}\"\n"),
+                vec![],
+                v.join("repo/target").join(&triple).join("debug/slip"),
+            ),
+            _ => (
+                String::new(),
+                vec![("CARGO_BUILD_TARGET", triple.clone())],
+                v.join("repo/target").join(&triple).join("debug/slip"),
+            ),
+        };
+        variants.push((tag, cfg, env, built));
+    }
+
+    for (tag, cfg, extra_env, built) in variants {
+        let v = outer.join(tag);
+        let repo = v.join("repo");
+        let cargo_home = v.join("cargo-home");
+        std::fs::create_dir_all(repo.join("crates/slip_cli/src")).unwrap();
+        std::fs::create_dir_all(repo.join("target/debug")).unwrap();
+        std::fs::create_dir_all(&cargo_home).unwrap();
+        std::fs::write(cargo_home.join("config.toml"), &cfg).unwrap();
+        std::fs::write(
+            repo.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/slip_cli\"]\nresolver = \"2\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("crates/slip_cli/Cargo.toml"),
+            "[package]\nname = \"slip_cli\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [[bin]]\nname = \"slip\"\npath = \"src/main.rs\"\n",
+        )
+        .unwrap();
+        // The real `slip`: satisfies the `state: usage` test (exit 2, no
+        // output) and leaves a marker.
+        let real_marker = v.join("real-slip.ran");
+        std::fs::write(
+            repo.join("crates/slip_cli/src/main.rs"),
+            format!(
+                "fn main() {{\n\
+                     if std::env::args().nth(1).as_deref() == Some(\"--probe\") {{ return; }}\n\
+                     let _ = std::fs::write(\"{}\", \"real\");\n\
+                     std::process::exit(2);\n\
+                 }}\n",
+                toml_esc(&real_marker)
+            ),
+        )
+        .unwrap();
+        let case_dir = repo.join("tests/transform/rename/one");
+        std::fs::create_dir_all(case_dir.join("pre")).unwrap();
+        std::fs::write(
+            case_dir.join("test.txt"),
+            "spec: harness §6.2\nrun: rename --from a::f --to g\nstate: usage\nexit: 2\n",
+        )
+        .unwrap();
+        std::fs::write(case_dir.join("pre/a.cpp"), "namespace a { int f() { return 1; } }\n")
+            .unwrap();
+        std::fs::write(case_dir.join("expect.txt"), "").unwrap();
+
+        // The planted `slip` at the derived path: logs and exits 99.
+        let stale_log = v.join("stale.log");
+        let stale_slip = repo.join("target/debug/slip");
+        common::write_executable(
+            &stale_slip,
+            format!(
+                "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho \"$*\" >> '{}'\nexit 99\n",
+                stale_log.display()
+            ),
+        )
+        .unwrap();
+
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_xtask"));
+        cmd.args(["transform", "--no-clang"])
+            .current_dir(&repo)
+            .env("CARGO", xtask::ci::cargo())
+            .env("CARGO_MANIFEST_DIR", repo.join("xtask"))
+            .env("CARGO_HOME", &cargo_home)
+            .env("SLIP_TEST_ROOT", &v)
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_BUILD_TARGET_DIR")
+            .env_remove("CARGO_BUILD_TARGET")
+            .env_remove("MAKEFLAGS");
+        for (k, val) in &extra_env {
+            cmd.env(k, val);
+        }
+        let out = cmd.output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(built.is_file(), "{tag}: cargo must have built {}:\n{stderr}", built.display());
+        assert_ne!(built, stale_slip, "{tag}: the variant must build away from the derived path");
+        assert!(
+            !stale_log.exists(),
+            "{tag}: the planted <root>/target/debug/slip ran:\n{stdout}\n{stderr}"
+        );
+        assert!(real_marker.is_file(), "{tag}: the slip cargo built never ran:\n{stdout}");
+        assert_eq!(out.status.code(), Some(0), "{tag}:\nstdout:\n{stdout}\nstderr:\n{stderr}");
+        assert!(stdout.contains("transform: 1 passed"), "{tag}:\n{stdout}");
+    }
+}
+
+/// WP-256 Scope 1 (`spec/landed/harness/WP-256.md` item 2 and 3): the `slip`
+/// is the `executable` of the one `bin` artifact named `slip` in cargo's
+/// messages; no such artifact, two, a failed build or a malformed stream is
+/// an error, and a fresh artifact counts like a built one.
+#[test]
+fn wp256_slip_from_cargo_messages_takes_the_reported_executable() {
+    use xtask::transform::slip_from_cargo_messages;
+    let art = |name: &str, kind: &str, exe: &str, fresh: bool| {
+        format!(
+            r#"{{"reason":"compiler-artifact","package_id":"path+file:///w/crates/{name}#0.1.0","manifest_path":"/w/crates/{name}/Cargo.toml","target":{{"kind":["{kind}"],"name":"{name}","src_path":"/w/src/main.rs"}},"profile":{{"test":false}},"executable":{exe},"fresh":{fresh}}}"#
+        )
+    };
+    let lib = art("slip_model", "lib", "null", true);
+    let slip = art("slip", "bin", r#""/elsewhere/x86/debug/slip""#, true);
+    let other_bin = art("other", "bin", r#""/elsewhere/debug/other""#, false);
+    let done = r#"{"reason":"build-finished","success":true}"#;
+    let stream = format!("{lib}\n{other_bin}\n{slip}\n{done}\n");
+    assert_eq!(slip_from_cargo_messages(&stream), Ok(PathBuf::from("/elsewhere/x86/debug/slip")));
+
+    let none = format!("{lib}\n{other_bin}\n{done}\n");
+    let e = slip_from_cargo_messages(&none).unwrap_err();
+    assert!(e.contains("reported no `slip` executable"), "{e}");
+
+    let slip2 = art("slip", "bin", r#""/other/debug/slip""#, false)
+        .replace("crates/slip\"", "crates/slip2\"")
+        .replace("crates/slip#", "crates/slip2#");
+    let two = format!("{slip}\n{slip2}\n{done}\n");
+    let e = slip_from_cargo_messages(&two).unwrap_err();
+    assert!(e.contains("more than one `slip` executable"), "{e}");
+
+    let failed = format!("{slip}\n{{\"reason\":\"build-finished\",\"success\":false}}\n");
+    assert!(slip_from_cargo_messages(&failed).is_err());
+    assert!(slip_from_cargo_messages("not json\n").is_err());
+    // A `slip` library (no executable) is not the executable.
+    let slip_lib = art("slip", "lib", "null", false);
+    assert!(slip_from_cargo_messages(&format!("{slip_lib}\n{done}\n")).is_err());
+    // A `slip` example has an executable but is not the `bin` (review 256
+    // N): alone it is "no `slip`", beside the bin the bin is taken.
+    let slip_example = art("slip", "example", r#""/elsewhere/debug/examples/slip""#, false);
+    let e = slip_from_cargo_messages(&format!("{slip_example}\n{done}\n")).unwrap_err();
+    assert!(e.contains("reported no `slip` executable"), "{e}");
+    for stream in
+        [format!("{slip_example}\n{slip}\n{done}\n"), format!("{slip}\n{slip_example}\n{done}\n")]
+    {
+        assert_eq!(
+            slip_from_cargo_messages(&stream),
+            Ok(PathBuf::from("/elsewhere/x86/debug/slip")),
+            "{stream}"
+        );
+    }
+}
+
+/// WP-256 fix round 1, review 256 SF (`spec/landed/harness/WP-256.md`, "The
+/// build of `slip`" item 3): two `bin` artifacts named `slip` of ONE package
+/// (cargo's shape for `build.target = [a, b]`) are "more than one", an
+/// error, not collapsed onto the last by the parser's map. Bug class:
+/// uniqueness counted over a de-duplicated map.
+#[test]
+fn wp256_slip_from_cargo_messages_refuses_two_slips_of_one_package() {
+    use xtask::transform::slip_from_cargo_messages;
+    let art = |exe: &str| {
+        format!(
+            r#"{{"reason":"compiler-artifact","package_id":"path+file:///w/crates/slip_cli#0.1.0","manifest_path":"/w/crates/slip_cli/Cargo.toml","target":{{"kind":["bin"],"name":"slip","src_path":"/w/src/main.rs"}},"profile":{{"test":false}},"executable":"{exe}","fresh":true}}"#
+        )
+    };
+    let done = r#"{"reason":"build-finished","success":true}"#;
+    let a = art("/t/x86_64-unknown-linux-gnu/debug/slip");
+    let b = art("/t/aarch64-unknown-linux-gnu/debug/slip");
+    // Different executables, either order, and the same one twice: each is
+    // two artifacts.
+    for stream in [
+        format!("{a}\n{b}\n{done}\n"),
+        format!("{b}\n{a}\n{done}\n"),
+        format!("{a}\n{a}\n{done}\n"),
+    ] {
+        let e = slip_from_cargo_messages(&stream).unwrap_err();
+        assert!(e.contains("a second `bin` artifact `slip` of package"), "{e}");
+    }
+    assert_eq!(
+        slip_from_cargo_messages(&format!("{a}\n{done}\n")),
+        Ok(PathBuf::from("/t/x86_64-unknown-linux-gnu/debug/slip"))
+    );
 }

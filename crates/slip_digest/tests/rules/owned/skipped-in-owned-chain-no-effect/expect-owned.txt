@@ -1,0 +1,4 @@
+# Every file owned: identical to expect.txt.
+use 1 via 1 direct 0
+made acme::OwnedA
+made acme::OwnedB

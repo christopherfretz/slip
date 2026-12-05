@@ -600,7 +600,9 @@ fn source_loc_expr_of(s: &mut Stream, n: &Node) {
 pub(crate) fn cxx_noexcept_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     let n = node(w, e);
     check_bits(s, &n, 0, Cause::Unaccounted("ExprNode/CXXNoexceptExpr.bits"));
+    w.unit.s6_unevaluated += 1;
     child_word(w, s, n.a, Cause::Unaccounted("ExprNode/CXXNoexceptExpr.a"));
+    w.unit.s6_unevaluated -= 1;
     bool_word(s, n.b, Cause::Unaccounted("ExprNode/CXXNoexceptExpr.b"));
 }
 
@@ -626,7 +628,11 @@ pub(crate) fn cxx_typeid_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
             s.tag(typeid_operand::row(&op));
             match op {
                 TypeidOperand::Type(ty) => w.write_type(s, ty),
-                TypeidOperand::Expr(operand) => child(w, s, operand),
+                TypeidOperand::Expr(operand) => {
+                    w.unit.s6_unevaluated += 1;
+                    child(w, s, operand);
+                    w.unit.s6_unevaluated -= 1;
+                }
             }
             let ty = match op {
                 TypeidOperand::Type(ty) => ty,
@@ -663,7 +669,9 @@ pub(crate) fn unary_expr_or_type_trait_expr(w: &mut Walk<'_>, s: &mut Stream, e:
     if is_type {
         type_word(w, s, n.a, Cause::Unaccounted("ExprNode/UnaryExprOrTypeTraitExpr.a-type"));
     } else {
+        w.unit.s6_unevaluated += 1;
         child_word(w, s, n.a, Cause::Unaccounted("ExprNode/UnaryExprOrTypeTraitExpr.a-expr"));
+        w.unit.s6_unevaluated -= 1;
     }
 }
 
@@ -849,7 +857,7 @@ fn suspend(aux: u8) -> Option<SuspendKind> {
 ///
 /// `a` of a resolved expression is elements two to five of the list
 /// `[operand, common, ready, suspend, resume, opaque]` (`kiln_sema`
-/// coroutine.rs:716, `kiln_ast` builder.rs:3345). The operand is a node
+/// `build_resolved_coawait`, `kiln_ast` `Builder::coawait_expr`). The operand is a node
 /// of `common`: `common` is the operand itself, its materialisation, or
 /// a call with it as argument (`build_resolved_coawait`,
 /// `build_unresolved_coawait`, `build_coyield`), so it is not written
@@ -857,7 +865,8 @@ fn suspend(aux: u8) -> Option<SuspendKind> {
 /// and the three calls name it: `common` takes its opaque number before
 /// it is written, so the calls' opaque values write the number alone and
 /// `common` is written once. A `CoyieldExpr` of a template pattern holds the operand alone
-/// (builder.rs:3376), written as a list of one.
+/// (`kiln_ast` `Builder::dependent_coawait`, builder.rs:3459-3472 at pin
+/// `fba458ceb`), written as a list of one.
 fn coawait(w: &mut Walk<'_>, s: &mut Stream, n: Node, yield_: bool) {
     let (bits, aux, suspend_row, list) = if yield_ {
         (
@@ -887,7 +896,12 @@ fn coawait(w: &mut Walk<'_>, s: &mut Stream, n: Node, yield_: bool) {
             opaque_source(w, es[1]);
             crate::expr::children(w, s, &es[1..5]);
         }
-        1 if yield_ => crate::expr::children(w, s, &es),
+        1 if yield_ => {
+            // The pattern's `co_yield` (Kiln's list of one): the operand.
+            // Kiln records its definition-context `operator co_await` set
+            // (WP-3805; ledger row 1 removed by WP-218 fix round 1).
+            crate::expr::children(w, s, &es);
+        }
         _ => {
             s.indeterminate(Cause::Unaccounted(list));
             crate::expr::children(w, s, &es);
@@ -900,7 +914,10 @@ pub(crate) fn coawait_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     coawait(w, s, node(w, e), false);
 }
 
-/// `DependentCoawaitExpr`: `a`, the operand.
+/// `DependentCoawaitExpr`: `a`, the operand. Its definition-context
+/// `operator co_await` set is read where `oper_lookups` sets are (Kiln
+/// WP-3805 records it whatever the operand; ledger row 1 and its
+/// `kiln/coawait-no-oper-set` gate removed by WP-218 fix round 1).
 pub(crate) fn dependent_coawait_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     let n = node(w, e);
     check_bits(s, &n, 0, Cause::Unaccounted("ExprNode/DependentCoawaitExpr.bits"));
@@ -1348,7 +1365,12 @@ mod tests {
             &slip_kiln::snippet::Extra::default(),
             |p| {
                 let path = |_| Vec::new();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let rules = RuleTable::empty();
                 f(&input, &rules);
             },

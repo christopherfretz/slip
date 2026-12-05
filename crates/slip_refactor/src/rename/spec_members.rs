@@ -34,17 +34,19 @@
 //!   the rule renames the plain name to the old one and keeps the parent,
 //!   as the pattern member's rule renames its name. So it is not flagged
 //!   for that (until WP-119 it was `unsupported`).
-//! - **`unreachable` for a member's explicit instantiation** (part B):
-//!   `template void S<long>::f();` marks the follower
-//!   `ExplicitInstantiationDefinition` (or `…Declaration`) and Kiln
-//!   records its name in neither table (no extent row; the written
-//!   reference of role `SpecTarget` is Kiln's stage 3, WP-1932, not in the
-//!   pin). An explicit specialisation of a member
-//!   (`template <> void S<int>::f() {}`) has an extent row and is claimed
-//!   by `decls` (a `replace` with a literal piece); it is `unreachable`
-//!   only when the row has no `decl_names` entry (a name a macro spells),
-//!   as `subjects::flag_unreachable` decides for a function template's
-//!   specialisation.
+//! - **`unreachable` for a member's explicit instantiation or specialisation**
+//!   (part B): Kiln records a declaration-extent row (Kiln `spec/ast.md` §19.1,
+//!   WP-2470) for every written member explicit instantiation
+//!   (`template void S<long>::f();`) and explicit specialisation
+//!   (`template <> void S<int>::f() {}`), and `Ast::explicit_inst_qualifiers`
+//!   (WP-3721) records each written explicit instantiation (unlike
+//!   `member_spec_info`, which since Kiln WP-3954 also reflects an enclosing
+//!   class's explicit instantiation `template struct S<short>;`). A written
+//!   member explicit instantiation or specialisation is claimed by `decls`
+//!   (a `replace` with a literal piece), and flagged `unreachable` when its
+//!   extent row has no `decl_names` entry (or an explicit specialisation has
+//!   no `decl_names` entry on any redeclaration), as `subjects::flag_unreachable`
+//!   decides for a function template's specialisation.
 //!
 //! - **Names in no table flag the subjects in class patterns** (fix
 //!   round; a subject in a pattern is unflagged only when every place the
@@ -291,25 +293,24 @@ fn key_named_old(ctx: &mut Ctx<'_, '_, '_>, e: DeclId) -> bool {
 }
 
 /// A declaration of follower `e` names it where `decl_names` does not give
-/// the name: an explicit instantiation or explicit specialisation of the
-/// member whose row has no `decl_names` entry, or that no declaration
-/// names. Every explicit instantiation of a member that Kiln records in
-/// `written_refs` (`Role::SpecTarget`) also gets a declaration-extent row
-/// (`note_explicit_inst_named`), so `named` already covers it.
+/// the name: a declaration-extent row with no `decl_names` entry (covering
+/// every written member explicit instantiation, since Kiln records an extent
+/// row on `first(m)` for each one per Kiln `spec/ast.md` §19.1, WP-2470), or
+/// an explicit specialisation that no `decl_names` entry names.
+///
+/// Class-level explicit instantiations (`template struct S<short>;`, Kiln
+/// WP-3954) propagate `ExplicitInstantiation*` onto `member_spec_info`
+/// without naming the member in source or adding an `explicit_inst_qualifiers`
+/// entry, so `member_spec_info`'s `ExplicitInstantiation*` kinds are not
+/// treated as hidden member declarations.
 fn hidden(ctx: &Ctx<'_, '_, '_>, named: &HashSet<DeclId>, e: DeclId) -> bool {
     let unit = ctx.unit;
     let ast = unit.ast();
-    let mut explicit_inst = false;
     let mut specialised = false;
     let mut any = false;
     for d in ast.redecls_of(e) {
-        match ast.member_spec_info(d).map(|(_, m)| m.kind) {
-            Some(
-                SpecKind::ExplicitInstantiationDeclaration
-                | SpecKind::ExplicitInstantiationDefinition,
-            ) => explicit_inst = true,
-            Some(SpecKind::ExplicitSpecialization) => specialised = true,
-            _ => {}
+        if ast.member_spec_info(d).map(|(_, m)| m.kind) == Some(SpecKind::ExplicitSpecialization) {
+            specialised = true;
         }
         let has = named.contains(&d);
         any |= has;
@@ -317,5 +318,5 @@ fn hidden(ctx: &Ctx<'_, '_, '_>, named: &HashSet<DeclId>, e: DeclId) -> bool {
             return true;
         }
     }
-    (explicit_inst || specialised) && !any
+    specialised && !any
 }

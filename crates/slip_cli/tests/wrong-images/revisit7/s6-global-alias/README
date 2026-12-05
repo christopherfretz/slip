@@ -1,0 +1,5 @@
+Wrong image from revisit §7 (WP-220): a namespace-scope global namespace alias (acme::detail::v2, then acme::v2) compared as a unit; text identical, meaning changed, post compiles
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: compiles.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['mismatch']; changed `A`.

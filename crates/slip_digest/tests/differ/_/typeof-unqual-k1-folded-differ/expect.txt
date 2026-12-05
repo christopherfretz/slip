@@ -1,0 +1,14 @@
+changed w1
+changed w3
+changed w4
+changed f5()
+changed w6
+added P<_Atomic(int)>
+added P<_Atomic(int)>::x
+removed P<int>
+removed P<int>::x
+changed D7
+changed NT
+changed w8
+changed w10
+changed f11()

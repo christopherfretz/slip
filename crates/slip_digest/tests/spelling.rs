@@ -101,7 +101,8 @@ fn with_unit<R>(
                 .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
                 .collect();
         let path = |f: FileId| paths.get(f.index()).cloned().unwrap_or_default();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         f(p.unit(), &input)
     };
     let r = if tables {
@@ -193,13 +194,29 @@ fn run_with(c: &Case<'_>, extra: &[Obligation]) -> (Vec<Obligation>, Vec<Spellin
     let table = RuleTable::new(rules).expect("the rules make a table");
     let got = with_unit(&post, c.std, c.tables, |unit, input| {
         let files = read_only_files(input, c.read_only);
-        let got =
-            check_spellings(unit, input, &table, ReadOnly::files(&files), &[], &[], &obligations);
+        let got = check_spellings(
+            unit,
+            input,
+            &table,
+            ReadOnly::files(&files),
+            &[],
+            &[],
+            &[],
+            &obligations,
+        );
         // WP-110: with an empty read-only list every answer is what it
         // was before ownership, with every file owned.
         if c.read_only.is_empty() {
-            let all =
-                check_spellings(unit, input, &table, ReadOnly::NO_FILE, &[], &[], &obligations);
+            let all = check_spellings(
+                unit,
+                input,
+                &table,
+                ReadOnly::NO_FILE,
+                &[],
+                &[],
+                &[],
+                &obligations,
+            );
             assert_eq!(got, all, "an empty read-only list is every file owned");
         }
         got
@@ -908,13 +925,13 @@ fn attack_a_refused_table() {
             Obligation { file: b"main.cpp".to_vec(), lo: call, hi: call + 1, key: k },
             Obligation { file: b"main.cpp".to_vec(), lo: call, hi: call + 2, key: k },
         ];
-        let got = check_spellings(unit, input, &table, ReadOnly::NO_FILE, &[], &[], &obs);
+        let got = check_spellings(unit, input, &table, ReadOnly::NO_FILE, &[], &[], &[], &obs);
         assert_eq!(got[0], Spelling::Fails { found: None, found_name: "f(int)".into() });
         assert_eq!(got[1], NotSeen);
         // The same obligation holds under no rule.
         let none = RuleTable::empty();
         assert_eq!(
-            check_spellings(unit, input, &none, ReadOnly::NO_FILE, &[], &[], &obs[..1]),
+            check_spellings(unit, input, &none, ReadOnly::NO_FILE, &[], &[], &[], &obs[..1]),
             [Holds]
         );
     });
@@ -931,7 +948,16 @@ fn s10_6_unit_and_input_of_two_parses() {
     with_unit(&[("main.cpp", src)], "c++20", true, |unit, _| {
         with_unit(&[("main.cpp", src)], "c++20", true, |_, other| {
             let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                check_spellings(unit, other, &RuleTable::empty(), ReadOnly::NO_FILE, &[], &[], &ob)
+                check_spellings(
+                    unit,
+                    other,
+                    &RuleTable::empty(),
+                    ReadOnly::NO_FILE,
+                    &[],
+                    &[],
+                    &[],
+                    &ob,
+                )
             }));
             // A debug build asserts; a release build answers `NotSeen`.
             let debug = cfg!(debug_assertions);
@@ -1291,7 +1317,7 @@ fn f3_a_recoded_file_on_disk_is_not_seen() {
         let path = |f: FileId| -> Vec<u8> {
             if sm.file_name(f).ends_with("main.cpp") { b"main.cpp".to_vec() } else { Vec::new() }
         };
-        let input = Input { ast: unit.ast(), sm, subject_path: &path };
+        let input = Input { ast: unit.ast(), sm, subject_path: &path, inclusions: None };
         let mut keys = Keys::new(&input);
         let g = entity(&keys, &input, "g(int)");
         let f = entity(&keys, &input, "f");
@@ -1304,6 +1330,7 @@ fn f3_a_recoded_file_on_disk_is_not_seen() {
             &input,
             &RuleTable::empty(),
             ReadOnly::NO_FILE,
+            &[],
             &[],
             &[],
             &obligations,

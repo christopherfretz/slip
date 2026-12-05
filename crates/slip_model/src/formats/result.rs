@@ -6,7 +6,7 @@ use crate::Digest;
 use crate::json::Value;
 use crate::result::{
     Category, FailedSpelling, FailedTokenRow, Residue, RunVerdict, SCHEME, Spellings, Stale, State,
-    Tally, TokenSummary, Tokens, TransformResult, Why, residue_reasons,
+    Tally, TokenSummary, Tokens, TransformResult, UnwitnessedPattern, Why, residue_reasons,
 };
 use crate::transform::is_file_path;
 use crate::wire::{Decoder, Encoder, Error, ErrorKind};
@@ -18,8 +18,8 @@ use super::common::{
 };
 use super::edits::{ascending, enc_opt, record};
 use super::{
-    At, Extra, JsonFormError, OwnedExtras, SectionName, open, read_container, render_container,
-    seal,
+    At, Extra, JsonFormError, MESSAGE_MAX, OwnedExtras, SectionName, open, read_container,
+    render_container, seal,
 };
 
 /// The section id (§8.5).
@@ -146,6 +146,9 @@ enum Loc {
     TokenReason(usize),
     TokenFailed(usize),
     TokenFailedObservers(usize),
+    UnwitnessedPatterns,
+    UnwitnessedPattern(usize),
+    UnwitnessedPatternName(usize),
 }
 
 const TALLY: [&str; 11] = [
@@ -210,8 +213,15 @@ impl Loc {
             Loc::TokenReason(i) => format!("{S}.tokens.tokens[{i}].reason"),
             Loc::TokenFailed(i) => format!("{S}.tokens.failed[{i}]"),
             Loc::TokenFailedObservers(i) => format!("{S}.tokens.failed[{i}].observers"),
+            Loc::UnwitnessedPatterns => format!("{S}.unwitnessed_patterns"),
+            Loc::UnwitnessedPattern(i) => format!("{S}.unwitnessed_patterns[{i}]"),
+            Loc::UnwitnessedPatternName(i) => format!("{S}.unwitnessed_patterns[{i}].name"),
         }
     }
+}
+
+fn needs_v4(x: &TransformResult) -> bool {
+    !x.unwitnessed_patterns.is_empty()
 }
 
 fn needs_v3(x: &TransformResult) -> bool {
@@ -219,7 +229,13 @@ fn needs_v3(x: &TransformResult) -> bool {
 }
 
 fn version_of(x: &TransformResult) -> u32 {
-    if needs_v3(x) { TransformResult::VERSION } else { 2 }
+    if needs_v4(x) {
+        4
+    } else if needs_v3(x) {
+        3
+    } else {
+        2
+    }
 }
 
 /// The first violation: `scheme`, then the invariants of §8.5 in its order
@@ -402,11 +418,38 @@ fn tokens_violation(x: &TransformResult, version: u32) -> Option<(Loc, &'static 
             return Some((Loc::TokenFailed(i), "failed token row names a token with no summary"));
         }
     }
-    if version >= 3 && !needs_v3(x) {
+    if version == 3 && !needs_v3(x) {
         return Some((Loc::Tokens, "a version 3 result has no token and no residue reason"));
     }
     if version < 3 && needs_v3(x) {
         return Some((Loc::Tokens, "a version 2 result has a token or residue reason"));
+    }
+    let up = &x.unwitnessed_patterns;
+    for (i, u) in up.iter().enumerate() {
+        if i > 0 {
+            let p = &up[i - 1];
+            if (p.key, p.index, &p.file, &p.name) >= (u.key, u.index, &u.file, &u.name) {
+                return Some((
+                    Loc::UnwitnessedPattern(i),
+                    "unwitnessed patterns are not strictly ascending by (key, index, file, name)",
+                ));
+            }
+        }
+        if u.name.len() > MESSAGE_MAX {
+            return Some((
+                Loc::UnwitnessedPatternName(i),
+                "unwitnessed pattern name is longer than 4096 bytes",
+            ));
+        }
+    }
+    if version == 4 && !needs_v4(x) {
+        return Some((Loc::UnwitnessedPatterns, "a version 4 result has no unwitnessed pattern"));
+    }
+    if version < 4 && needs_v4(x) {
+        return Some((
+            Loc::UnwitnessedPatterns,
+            "a version below 4 result has an unwitnessed pattern",
+        ));
     }
     None
 }
@@ -445,7 +488,8 @@ fn verdict_violation(x: &TransformResult) -> Option<(Loc, &'static str)> {
     if contradicts {
         return Some((Loc::State, "the state is not the one the verdict and the tally give"));
     }
-    let residue = x.residue.iter().any(|r| r.category != Category::Mention);
+    let residue = x.residue.iter().any(|r| r.category != Category::Mention)
+        || !x.unwitnessed_patterns.is_empty();
     if x.state == State::Verified
         && (residue || x.tally.failed_runs != 0 || x.tally.error_reports != 0)
     {
@@ -535,6 +579,12 @@ pub(super) fn encode(x: &TransformResult, extras: &[Extra<'_>]) -> Vec<u8> {
             e.str(&f.name).uv(f.observers).digest(&f.first);
         }
     }
+    if version >= 4 {
+        e.count(x.unwitnessed_patterns.len());
+        for u in &x.unwitnessed_patterns {
+            e.digest(&u.key).bytes(&u.file).str(&u.name).uv(u.index);
+        }
+    }
     seal(TransformResult::KIND, version, &[(RESULT, e.as_bytes())], extras)
 }
 
@@ -558,6 +608,8 @@ struct Offsets {
     tokens: usize,
     token: Vec<[usize; 2]>,
     token_failed: Vec<[usize; 2]>,
+    unwitnessed_patterns: usize,
+    unwitnessed_pattern: Vec<[usize; 2]>,
 }
 
 impl Offsets {
@@ -588,6 +640,9 @@ impl Offsets {
             Loc::TokenReason(i) => self.token[i][1],
             Loc::TokenFailed(i) => self.token_failed[i][0],
             Loc::TokenFailedObservers(i) => self.token_failed[i][1],
+            Loc::UnwitnessedPatterns => self.unwitnessed_patterns,
+            Loc::UnwitnessedPattern(i) => self.unwitnessed_pattern[i][0],
+            Loc::UnwitnessedPatternName(i) => self.unwitnessed_pattern[i][1],
         }
     }
 }
@@ -740,6 +795,21 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(TransformResult, Vec<Extra<'_>>, D
     } else {
         Tokens::default()
     };
+    o.unwitnessed_patterns = d.offset();
+    let unwitnessed_patterns = if opened.version >= 4 {
+        dec_list(d, None, |d| {
+            let start = d.offset();
+            let key = d.digest()?;
+            let file = d.bytes()?.to_vec();
+            let name_at = d.offset();
+            let name = d.str()?.to_owned();
+            let index = d.uv()?;
+            o.unwitnessed_pattern.push([start, name_at]);
+            Ok(UnwitnessedPattern { key, file, name, index })
+        })?
+    } else {
+        Vec::new()
+    };
     section.finish()?;
     let x = TransformResult {
         scheme,
@@ -760,6 +830,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(TransformResult, Vec<Extra<'_>>, D
         residue,
         exempt,
         tokens,
+        unwitnessed_patterns,
     };
     if let Some((l, what)) = violation(&x, opened.version) {
         return Err(malformed(o.of(l), what));
@@ -811,6 +882,28 @@ const FIELDS_V3: [&str; 18] = [
     "exempt",
     "tokens",
 ];
+const FIELDS_V4: [&str; 19] = [
+    "scheme",
+    "plan",
+    "round",
+    "transform",
+    "edits",
+    "declared",
+    "overlay",
+    "state",
+    "partial",
+    "allow_unparsed",
+    "verdict",
+    "tally",
+    "agreement",
+    "unused",
+    "spellings",
+    "residue",
+    "exempt",
+    "tokens",
+    "unwitnessed_patterns",
+];
+const UNWITNESSED_PATTERN: [&str; 4] = ["key", "file", "name", "index"];
 const STALE: [&str; 4] = ["rule", "observer", "direct", "kept_via"];
 const SPELLINGS: [&str; 3] = ["obligations", "passed", "failed"];
 const FAILED: [&str; 6] = ["obligation", "why", "observers", "first", "found", "name"];
@@ -943,8 +1036,26 @@ pub(super) fn render(x: &TransformResult, extras: &[Extra<'_>]) -> Value {
             record(TOKENS_FIELDS, [Value::Array(token_summaries), Value::Array(failed_rows)]),
         ));
     }
+    if version >= 4 {
+        let up = x
+            .unwitnessed_patterns
+            .iter()
+            .map(|u| {
+                record(
+                    UNWITNESSED_PATTERN,
+                    [
+                        json_digest(&u.key),
+                        json_bytes(&u.file),
+                        Value::Str(u.name.clone()),
+                        json_uv(u.index),
+                    ],
+                )
+            })
+            .collect();
+        members.push(("unwitnessed_patterns", Value::Array(up)));
+    }
     let result = super::common::object(members);
-    render_container(TransformResult::KIND, version, vec![("result", result)], extras)
+    render_container(TransformResult::KIND, version, &NAMES, vec![("result", result)], extras)
 }
 
 /// The result and the unknown ignorable sections of a JSON rendering.
@@ -985,7 +1096,53 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
             exempt,
         ],
         tokens_v,
-    ) = if s.version >= 3 {
+        unwitnessed_v,
+    ) = if s.version >= 4 {
+        let [
+            scheme,
+            plan,
+            round,
+            transform,
+            edits,
+            declared,
+            overlay,
+            state,
+            partial,
+            allow_unparsed,
+            verdict,
+            tally,
+            agreement,
+            unused,
+            spellings,
+            residue,
+            exempt,
+            tokens,
+            unwitnessed,
+        ] = read_record(section, &at, FIELDS_V4)?;
+        (
+            [
+                scheme,
+                plan,
+                round,
+                transform,
+                edits,
+                declared,
+                overlay,
+                state,
+                partial,
+                allow_unparsed,
+                verdict,
+                tally,
+                agreement,
+                unused,
+                spellings,
+                residue,
+                exempt,
+            ],
+            Some(tokens),
+            Some(unwitnessed),
+        )
+    } else if s.version >= 3 {
         let [
             scheme,
             plan,
@@ -1027,9 +1184,10 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
                 exempt,
             ],
             Some(tokens),
+            None,
         )
     } else {
-        (read_record(section, &at, FIELDS)?, None)
+        (read_record(section, &at, FIELDS)?, None, None)
     };
     let tally_at = at.key("tally");
     let members = read_record(tally, &tally_at, TALLY)?;
@@ -1162,6 +1320,18 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
                 }
             }
         },
+        unwitnessed_patterns: match unwitnessed_v {
+            None => Vec::new(),
+            Some(uv_val) => read_list(uv_val, &at.key("unwitnessed_patterns"), |v, at| {
+                let [key, file, name, index] = read_record(v, at, UNWITNESSED_PATTERN)?;
+                Ok(UnwitnessedPattern {
+                    key: read_digest(key, &at.key("key"))?,
+                    file: read_bytes(file, &at.key("file"))?,
+                    name: read_str(name, &at.key("name"))?.to_owned(),
+                    index: read_uv(index, &at.key("index"))?,
+                })
+            })?,
+        },
     };
     if let Some((l, what)) = violation(&x, s.version) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
@@ -1210,6 +1380,7 @@ mod tests {
                     first: d(0xa0),
                 }],
             },
+            unwitnessed_patterns: Vec::new(),
         };
         assert!(needs_v3(&x), "non-empty tokens.failed requires version 3");
         assert_eq!(version_of(&x), 3);

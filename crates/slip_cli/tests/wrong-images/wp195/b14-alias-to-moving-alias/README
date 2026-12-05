@@ -1,0 +1,5 @@
+Wrong image from review-195/b probe b14-alias-to-moving-alias (review-195c/crates/slip_refactor/tests/zz_review195c.rs); policy: 'stay legacy::sub::y\nstay legacy::f()'; clang post: a.cpp: a.cpp:3:32: error: no namespace named 'sub'; did you mean 'legacy::sub'?
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: a.cpp:3:32: error: no namespace named 'sub'; did you mean 'legacy::sub'?.
+slip (WP-220 run): declare dropped ['kept legacy::sub::y', 'kept legacy::f()']; verify `not_verified`, observers ['not_parsed'].

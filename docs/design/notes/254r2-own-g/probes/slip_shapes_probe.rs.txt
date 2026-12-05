@@ -1,0 +1,46 @@
+// ===== Fable 254r2 probes (not for merge) =====
+#[test]
+fn zz_fable254r2_probe_shapes() {
+    let t = "#pragma once\nnamespace legacy { template <class T> int kf(T) { return 2; } template <class T> struct KT { int m() { return 0; } }; struct S { int m(); }; int mv(); }\n";
+    let cases: Vec<(&str, Vec<(&str, &str)>, Vec<&str>)> = vec![
+        ("d03_in_root_inst", vec![
+            ("api.h", t),
+            ("gen/inst.h", "#pragma once\n#include \"api.h\"\nnamespace legacy { template int kf<int>(int); template struct KT<int>; }\n"),
+            ("a.cpp", "#include \"gen/inst.h\"\nnamespace legacy { int mv() { return 2; } }\nint main() { return $(legacy::kf|legacy::kf)(1) + $(legacy::mv|legacy::mv)(); }\n"),
+        ], vec!["legacy::kf", "legacy::KT", "legacy::mv()"]),
+        ("d06_frag_full_qual", vec![
+            ("api.h", t),
+            ("gen/frag.inc", "int legacy::S::m() { return 2; }\n"),
+            ("a.cpp", "#include \"api.h\"\nnamespace legacy {\n#include \"gen/frag.inc\"\nint mv() { return 1; }\n}\nint main() { return $(legacy::mv|legacy::mv)(); }\n"),
+        ], vec!["legacy::S", "legacy::mv()"]),
+        ("d09_friend_class", vec![
+            ("api.h", t),
+            ("gen/f.h", "#pragma once\n#include \"api.h\"\nstruct G { friend struct legacy::S; };\n"),
+            ("a.cpp", "#include \"gen/f.h\"\nnamespace legacy { int mv() { return 2; } }\nint main() { return $(legacy::mv|legacy::mv)(); }\n"),
+        ], vec!["legacy::S", "legacy::mv()"]),
+        ("d08_dep_friend_member", vec![
+            ("api.h", t),
+            ("gen/f.h", "#pragma once\n#include \"api.h\"\ntemplate <class T> struct G { friend int legacy::KT<T>::m(); };\n"),
+            ("a.cpp", "#include \"gen/f.h\"\nnamespace legacy { int mv() { return 2; } }\nint main() { return $(legacy::mv|legacy::mv)(); }\n"),
+        ], vec!["legacy::KT", "legacy::mv()"]),
+        ("d10_unqual_friend_in_root", vec![
+            ("api.h", "#pragma once\nnamespace legacy { int fr(int); int mv(); }\n"),
+            ("gen/g.h", "#pragma once\n#include \"api.h\"\nnamespace legacy { struct G { friend int fr(int); int secret = 7; }; }\n"),
+            ("a.cpp", "#include \"gen/g.h\"\nnamespace legacy { int fr(int) { return 1; } int mv() { return 2; } }\nint main() { return $(legacy::fr|legacy::fr)(1) + $(legacy::mv|legacy::mv)(); }\n"),
+        ], vec!["legacy::fr(int)", "legacy::G", "legacy::mv()"]),
+        ("ro_file_opening_owned_fragment", vec![
+            ("dep/open.h", "#pragma once\nnamespace legacy {\n#include \"../frag.inc\"\n}\n"),
+            ("frag.inc", "int of();\n"),
+            ("a.cpp", "#include \"dep/open.h\"\nnamespace legacy { int of() { return 1; } int mv() { return 2; } }\nint main() { return $(legacy::of|legacy::of)() + $(legacy::mv|legacy::mv)(); }\n"),
+        ], vec!["legacy::of()", "legacy::mv()"]),
+    ];
+    for (tag, files, names) in cases {
+        let res = std::panic::catch_unwind(|| {
+            let d = conv(&format!("zzf254r2_{tag}"), &files, &one("a.cpp"), "");
+            for n in &names {
+                eprintln!("ZZF254R2 {tag}: {n} {:?}", rs(&d, n));
+            }
+        });
+        eprintln!("ZZF254R2 {tag}: completed={}", res.is_ok());
+    }
+}

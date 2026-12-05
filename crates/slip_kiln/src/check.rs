@@ -79,13 +79,16 @@ fn refused(args: &Args, whole: bool) -> bool {
 ///   a table or a check changes what Kiln records or reports in a way
 ///   Slip's reading of the AST does not know.
 pub(crate) fn not_modelled(args: &Args) -> Option<&'static str> {
-    let flags: [(bool, &'static str); 11] = [
+    let flags: [(bool, &'static str); 14] = [
         (args.working_directory.is_some(), "-working-directory"),
         (!args.imacros.is_empty(), "-imacros"),
         (!args.prefixed_dirs.is_empty(), "-iwithprefix"),
         (!args.iprefix.is_empty(), "-iprefix"),
         (args.written_ref_keys, "-fkiln-written-ref-keys"),
         (args.static_init_facts, "-fkiln-static-init-facts"),
+        (args.clause_extents, "-fkiln-clause-extents"),
+        (args.dump_stmt_extents, "-fkiln-dump-stmt-extents"),
+        (args.pp_record_scope != kiln_pp::PpRecordScope::Full, "-fkiln-pp-record=structure"),
         (args.dump_fn_names, "-fkiln-dump-fn-names"),
         (args.fn_names, "-fkiln-fn-names"),
         (args.builtin_literals, "-fkiln-builtin-literals"),

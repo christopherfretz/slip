@@ -33,26 +33,33 @@
 use slip_kiln::kiln::ast::decl::{DeclKind, FriendTarget};
 use slip_kiln::kiln::ast::expr::{Designator, ExprDeps, ExprFlags, ExprKind as K, TypeidOperand};
 use slip_kiln::kiln::ast::fp::FpRound;
+use slip_kiln::kiln::ast::friend_form::{
+    FriendForm, FriendFormAnswer, FriendFormFlags, FriendFormKind,
+};
+use slip_kiln::kiln::ast::lookup::LookupFlags;
 use slip_kiln::kiln::ast::templates::{Requirement, SpecKind};
 use slip_kiln::kiln::ast::types::{
-    ArgView, ExcSpec, ExprOperand, Nns, NoexceptValue, TagKeyword, TemplateArg, TemplateName,
-    TypeFlags, TypeOfOperand, TypeView,
+    ArgView, ExcSpec, ExprOperand, Nns, NoexceptValue, TemplateArg, TemplateName, TypeFlags,
+    TypeOfOperand, TypeView,
 };
-use slip_kiln::kiln::ast::{ArgListId, DeclId, ExprId, ListId, NnsId, QualType, TemplateNameId};
+use slip_kiln::kiln::ast::{
+    ArgListId, Ast, DeclId, ExprId, ListId, NnsId, QualType, TemplateNameId, TemplateParamListId,
+};
 
 use crate::Cause;
-use crate::stream::Stream;
+use crate::stream::{FlagWord, Stream};
 use crate::walk::{TOO_DEEP, Walk};
 
 /// One fact a profile leaves out, as the unit's spelling holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Fact {
     /// The declarations an unresolved name found (possibly none), with its
-    /// pattern expression id (for `relax.rs`, WP-187).
-    Found(ExprId, Vec<DeclId>),
+    /// pattern expression id (for `relax.rs`, WP-187) and whether S6 excludes
+    /// this site (`m4-trusted-base-gaps.md` §3.1, WP-189).
+    Found(ExprId, Vec<DeclId>, bool),
     /// The non-member operator functions a dependent operator found
-    /// (`oper_lookups`, possibly none), with its expression id.
-    Oper(ExprId, Vec<DeclId>),
+    /// (`oper_lookups`, possibly none), with its expression id and S6 flag.
+    Oper(ExprId, Vec<DeclId>, bool),
     /// The allocation and deallocation functions a resolved `new`, or
     /// the deallocation function a resolved `delete`, chose where it was
     /// written (`NewExtra::operator_new`, `operator_delete`,
@@ -71,6 +78,12 @@ pub(crate) enum Fact {
     /// expression's position among the expressions the unit reads, then
     /// each node's position in that expression's reading and its mode.
     Round(u64, Vec<(u64, FpRound)>),
+    /// The own-spelling facts of non-defining redeclarations of a templated
+    /// entity whose spellings differ from the defining declaration's
+    /// (digest-kinds §4.4 "Spellings", rule 13, WP-122): each element is the
+    /// encoded list of one distinct differing redeclaration, sorted and
+    /// deduplicated.
+    Redecl(Vec<Vec<u8>>),
 }
 
 /// The kind tags of a list entry (§4.4 "Spellings").
@@ -80,15 +93,17 @@ pub(crate) const FACT_ALIAS: u64 = 3;
 pub(crate) const FACT_CHOSEN: u64 = 4;
 pub(crate) const FACT_PROFILE: u64 = 5;
 pub(crate) const FACT_ROUND: u64 = 6;
+pub(crate) const FACT_REDECL: u64 = 7;
 
 impl Fact {
     /// Whether the fact makes a list due: a non-empty set, or an alias
     /// (pushed only when its own spelling makes a list due).
     fn due(&self) -> bool {
         match self {
-            Fact::Found(_, ds) | Fact::Oper(_, ds) => !ds.is_empty(),
+            Fact::Found(_, ds, _) | Fact::Oper(_, ds, _) => !ds.is_empty(),
             Fact::Chosen(ds) => ds.iter().any(Option::is_some),
             Fact::Alias(_) | Fact::Profile(_) | Fact::Round(_, _) => true,
+            Fact::Redecl(bs) => !bs.is_empty(),
         }
     }
 }
@@ -109,6 +124,10 @@ thread_local! {
     /// Display names of content-keyed units that wrote a list (decision 2's test).
     pub(crate) static CONTENT_LIST_NAMES: std::cell::RefCell<std::collections::BTreeSet<String>> =
         const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+    /// Tests only (WP-122): disables Rule 13 (`redecl_spellings`) to verify the reach net catches Hole #1.
+    pub(crate) static NO_REDECL_SPELLINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Tests only (WP-122): disables `lost_form` indeterminate marks to verify the reach net catches G1.
+    pub(crate) static NO_LOST_FORM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Where the mark of a canonical operand is read: the type around it, or
@@ -257,13 +276,24 @@ pub(crate) fn left_out_of_arg(w: &mut Walk<'_>, s: &mut Stream, a: TemplateArg, 
 /// The end of a unit stream: when the unit's spellings hold a non-empty
 /// set, `count` and per fact its kind tag and payload, in walk order; else
 /// nothing (digest-kinds §4.4 "Spellings").
+#[allow(
+    clippy::too_many_lines,
+    reason = "single sequential dispatch over Fact variants for strict, predicate-relaxed, and production-relaxed fact lists"
+)]
 pub(crate) fn write_unit_list(w: &mut Walk<'_>, s: &mut Stream) {
     let facts = std::mem::take(&mut w.unit.facts);
     let due = std::mem::take(&mut w.unit.facts_due);
-    let relax_active = w.unit.relax.as_ref().is_some_and(|ur| ur.stream_id() == s.id());
+    let relax_prod =
+        w.unit.relax.as_ref().is_some_and(|ur| ur.stream_id() == s.id() && ur.is_production());
+    let relax_predicate =
+        w.unit.relax.as_ref().is_some_and(|ur| ur.stream_id() == s.id() && !ur.is_production());
     if !due {
-        if relax_active && !facts.is_empty() {
-            write_relaxed_undue_list(w, s, &facts);
+        if !facts.is_empty() {
+            if relax_prod {
+                record_pending_undue_list(w, &facts);
+            } else if relax_predicate {
+                write_relaxed_undue_list(w, s, &facts);
+            }
         }
         return;
     }
@@ -273,7 +303,11 @@ pub(crate) fn write_unit_list(w: &mut Walk<'_>, s: &mut Stream) {
             return;
         }
         LISTS.with(|c| c.set(c.get() + 1));
+        // A content-keyed declaration inside a local class (`w.is_local(e)`)
+        // is not a unit of the digest output (its key is written in place into
+        // its enclosing function's unit), so it has no key in `moved`.
         if let Some(e) = w.unit.local.content
+            && !w.is_local(e)
             && let crate::keys::Role::Content(kind) =
                 crate::keys::info(w.ast.decls.get(e).kind()).role
         {
@@ -283,34 +317,55 @@ pub(crate) fn write_unit_list(w: &mut Walk<'_>, s: &mut Stream) {
             });
         }
     }
-    let mut list_prime = relax_active.then(|| {
+    encode_facts(w, s, facts, relax_predicate, relax_prod);
+}
+
+/// Encodes `facts` into `s` in walk order (`write_unit_list` and rule 13's
+/// `redecl_spellings`): `relax_predicate` builds `list'` now (test-predicate
+/// mode), `relax_prod` records pending facts (production G-pat mode).
+fn encode_facts(
+    w: &mut Walk<'_>,
+    s: &mut Stream,
+    facts: Vec<Fact>,
+    relax_predicate: bool,
+    relax_prod: bool,
+) {
+    let mut list_prime = relax_predicate.then(|| {
         let mut e = slip_model::wire::Encoder::new();
         e.count(facts.len());
         e
     });
+    let mut pending_facts = relax_prod.then(|| Vec::with_capacity(facts.len()));
+    let mut has_pending_site = false;
     let mut has_list_site = false;
     s.count(facts.len());
     for f in facts {
         match f {
-            Fact::Found(expr, ds) => write_set_fact(
+            Fact::Found(expr, ds, s6) => write_set_fact(
                 w,
                 s,
                 &mut list_prime,
                 &mut has_list_site,
+                &mut pending_facts,
+                &mut has_pending_site,
                 FACT_FOUND,
                 crate::relax::CandidateKind::FactFound,
                 expr,
-                &ds,
+                ds,
+                s6,
             ),
-            Fact::Oper(expr, ds) => write_set_fact(
+            Fact::Oper(expr, ds, s6) => write_set_fact(
                 w,
                 s,
                 &mut list_prime,
                 &mut has_list_site,
+                &mut pending_facts,
+                &mut has_pending_site,
                 FACT_OPER,
                 crate::relax::CandidateKind::FactOper,
                 expr,
-                &ds,
+                ds,
+                s6,
             ),
             other => {
                 let start = s.as_bytes().len();
@@ -334,7 +389,13 @@ pub(crate) fn write_unit_list(w: &mut Walk<'_>, s: &mut Stream) {
                             s.uv(at).tag(crate::tables::fp_round::row(&mode));
                         }
                     }
-                    Fact::Found(_, _) | Fact::Oper(_, _) => unreachable!(),
+                    Fact::Redecl(blobs) => {
+                        s.uv(FACT_REDECL).count(blobs.len());
+                        for b in blobs {
+                            s.bytes(&b);
+                        }
+                    }
+                    Fact::Found(_, _, _) | Fact::Oper(_, _, _) => unreachable!(),
                 }
                 let end = s.as_bytes().len();
                 if let Some(lp) = &mut list_prime {
@@ -342,11 +403,17 @@ pub(crate) fn write_unit_list(w: &mut Walk<'_>, s: &mut Stream) {
                         lp.u8(b);
                     }
                 }
+                if let Some(pf) = &mut pending_facts {
+                    pf.push(crate::relax::PendingFact::Raw(s.as_bytes()[start..end].to_vec()));
+                }
             }
         }
     }
     if let (Some(lp), Some(ur)) = (list_prime, &mut w.unit.relax) {
         ur.set_list_prime(lp.into_bytes(), has_list_site);
+    }
+    if let (Some(pf), Some(ur)) = (pending_facts, &mut w.unit.relax) {
+        ur.set_pending_facts(pf, true, has_pending_site);
     }
 }
 
@@ -356,19 +423,22 @@ fn write_set_fact(
     s: &mut Stream,
     list_prime: &mut Option<slip_model::wire::Encoder>,
     has_list_site: &mut bool,
+    pending_facts: &mut Option<Vec<crate::relax::PendingFact>>,
+    has_pending_site: &mut bool,
     tag: u64,
     kind: crate::relax::CandidateKind,
     expr: ExprId,
-    ds: &[DeclId],
+    ds: Vec<DeclId>,
+    s6: bool,
 ) {
     s.uv(tag);
     let start = s.as_bytes().len();
-    w.write_refs_sorted(s, ds);
+    let encoded = w.write_refs_sorted_encoded(s, &ds);
     let end = s.as_bytes().len();
     if let Some(lp) = list_prime {
         lp.uv(tag);
         let strict = &s.as_bytes()[start..end];
-        if w.relax_fact_candidate(s, kind, expr, strict) {
+        if w.relax_fact_candidate(s, kind, expr, strict, &encoded) {
             lp.u8(1);
             *has_list_site = true;
         } else {
@@ -377,6 +447,78 @@ fn write_set_fact(
                 lp.u8(b);
             }
         }
+    }
+    if let Some(pf) = pending_facts {
+        let join = w.eval_production_set_join(kind, expr, &ds, s6);
+        if join.is_admitted() {
+            *has_pending_site = true;
+        }
+        pf.push(crate::relax::PendingFact::Set {
+            tag,
+            decls: ds,
+            strict_bytes: s.as_bytes()[start..end].to_vec(),
+            join,
+        });
+    }
+}
+
+/// Records pending facts when the strict fact list is not due (`!due`) in
+/// production G-pat mode, so an empty `Found` or `Oper` fact that becomes a
+/// set site builds `list'` matching a `due` image (`spec/digest.md` §8; WP-189).
+fn record_pending_undue_list(w: &mut Walk<'_>, facts: &[Fact]) {
+    let mut pending = Vec::with_capacity(facts.len());
+    let mut any_site = false;
+    for f in facts {
+        match f {
+            Fact::Found(expr, ds, s6) => {
+                let join = w.eval_production_set_join(
+                    crate::relax::CandidateKind::FactFound,
+                    *expr,
+                    ds,
+                    *s6,
+                );
+                if join.is_admitted() {
+                    any_site = true;
+                }
+                pending.push(crate::relax::PendingFact::Set {
+                    tag: FACT_FOUND,
+                    decls: ds.clone(),
+                    strict_bytes: vec![0],
+                    join,
+                });
+            }
+            Fact::Oper(expr, ds, s6) => {
+                let join = w.eval_production_set_join(
+                    crate::relax::CandidateKind::FactOper,
+                    *expr,
+                    ds,
+                    *s6,
+                );
+                if join.is_admitted() {
+                    any_site = true;
+                }
+                pending.push(crate::relax::PendingFact::Set {
+                    tag: FACT_OPER,
+                    decls: ds.clone(),
+                    strict_bytes: vec![0],
+                    join,
+                });
+            }
+            Fact::Chosen(ds) => {
+                let mut e = slip_model::wire::Encoder::new();
+                e.uv(FACT_CHOSEN).count(ds.len());
+                for _ in ds {
+                    e.uv(crate::refs::REF_NONE);
+                }
+                pending.push(crate::relax::PendingFact::Raw(e.into_bytes()));
+            }
+            Fact::Alias(_) | Fact::Profile(_) | Fact::Round(_, _) | Fact::Redecl(_) => {
+                unreachable!("due == false excludes Alias, Profile, Round and Redecl")
+            }
+        }
+    }
+    if let Some(ur) = &mut w.unit.relax {
+        ur.set_pending_facts(pending, false, any_site);
     }
 }
 
@@ -389,13 +531,25 @@ fn write_relaxed_undue_list(w: &mut Walk<'_>, s: &Stream, facts: &[Fact]) {
     let mut any_site = false;
     for f in facts {
         let hit = match *f {
-            Fact::Found(expr, _) => {
-                w.relax_fact_candidate(s, crate::relax::CandidateKind::FactFound, expr, EMPTY_SET)
-            }
-            Fact::Oper(expr, _) => {
-                w.relax_fact_candidate(s, crate::relax::CandidateKind::FactOper, expr, EMPTY_SET)
-            }
-            Fact::Chosen(_) | Fact::Alias(_) | Fact::Profile(_) | Fact::Round(_, _) => false,
+            Fact::Found(expr, _, _) => w.relax_fact_candidate(
+                s,
+                crate::relax::CandidateKind::FactFound,
+                expr,
+                EMPTY_SET,
+                &[],
+            ),
+            Fact::Oper(expr, _, _) => w.relax_fact_candidate(
+                s,
+                crate::relax::CandidateKind::FactOper,
+                expr,
+                EMPTY_SET,
+                &[],
+            ),
+            Fact::Chosen(_)
+            | Fact::Alias(_)
+            | Fact::Profile(_)
+            | Fact::Round(_, _)
+            | Fact::Redecl(_) => false,
         };
         any_site |= hit;
         is_site.push(hit);
@@ -407,7 +561,7 @@ fn write_relaxed_undue_list(w: &mut Walk<'_>, s: &Stream, facts: &[Fact]) {
     lp.count(facts.len());
     for (f, site) in facts.iter().zip(is_site) {
         match f {
-            Fact::Found(_, _) => {
+            Fact::Found(_, _, _) => {
                 lp.uv(FACT_FOUND);
                 if site {
                     lp.u8(1);
@@ -416,7 +570,7 @@ fn write_relaxed_undue_list(w: &mut Walk<'_>, s: &Stream, facts: &[Fact]) {
                     lp.count(0);
                 }
             }
-            Fact::Oper(_, _) => {
+            Fact::Oper(_, _, _) => {
                 lp.uv(FACT_OPER);
                 if site {
                     lp.u8(1);
@@ -431,13 +585,163 @@ fn write_relaxed_undue_list(w: &mut Walk<'_>, s: &Stream, facts: &[Fact]) {
                     lp.uv(crate::refs::REF_NONE);
                 }
             }
-            Fact::Alias(_) | Fact::Profile(_) | Fact::Round(_, _) => {
-                unreachable!("due == false excludes Alias, Profile and Round")
+            Fact::Alias(_) | Fact::Profile(_) | Fact::Round(_, _) | Fact::Redecl(_) => {
+                unreachable!("due == false excludes Alias, Profile, Round and Redecl")
             }
         }
     }
     if let Some(ur) = &mut w.unit.relax {
         ur.set_list_prime(lp.into_bytes(), true);
+    }
+}
+
+/// Rule 13 (WP-122): own-spelling facts of non-defining redeclarations of a
+/// templated entity `e` whose stream is read from `d` (a forward declaration
+/// of a function/class/variable template, or an in-class declaration of a
+/// member of a class template defined out of line).
+///
+/// Each declaration's written signature (`ty`, parameter `original_ty`,
+/// `own_proto` `noexcept`, template head `requires`/param constraints, and
+/// `trailing_requires`) is read in own-spelling mode. Any redeclaration `x != d`
+/// whose encoded facts differ from `d`'s contributes a sorted, deduplicated
+/// entry in `Fact::Redecl`; when every redeclaration agrees with `d`, nothing
+/// is written, keeping redundant forward declarations equal.
+pub(crate) fn redecl_spellings(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, e: DeclId) {
+    #[cfg(test)]
+    if NO_REDECL_SPELLINGS.with(std::cell::Cell::get) {
+        return;
+    }
+    if !w.unit_level() || crate::local::numbering_mode(w) {
+        return;
+    }
+    // A template's pattern is covered by its enclosing template's call.
+    if w.ast.described_template(d).is_some() {
+        return;
+    }
+    let redecls = w.redecls(e);
+    if redecls.len() <= 1 || !templated_at(w, Some(d)) {
+        return;
+    }
+    let others: Vec<DeclId> = redecls
+        .into_iter()
+        .filter(|&x| {
+            x != d
+                && !w.ast.decls.get(x).has(slip_kiln::kiln::ast::decl::DeclFlags::IMPLICIT)
+                && !crate::templ::made_by_instantiation(w, x)
+        })
+        .collect();
+    if others.is_empty() {
+        return;
+    }
+    let (def_blob, def_due, def_cause) = decl_spelling_blob(w, d);
+    // `def_cause` is already absorbed by `d`'s own walk when it differs;
+    // ignore here so we do not add causes `d`'s walk intentionally skips.
+    let _ = def_cause;
+    let mut differing: Vec<Vec<u8>> = Vec::new();
+    for x in others {
+        let (x_blob, x_due, x_cause) = decl_spelling_blob(w, x);
+        s.absorb(x_cause);
+        if (x_due || def_due) && x_blob != def_blob {
+            differing.push(x_blob);
+        }
+    }
+    if !differing.is_empty() {
+        differing.sort();
+        differing.dedup();
+        push(w, Fact::Redecl(differing));
+    }
+}
+
+/// Encodes the own-spelling facts of declaration `x` (and its template head
+/// and pattern when `x` is a template) into a self-contained byte vector.
+fn decl_spelling_blob(w: &mut Walk<'_>, x: DeclId) -> (Vec<u8>, bool, Option<Cause>) {
+    let saved_facts = std::mem::take(&mut w.unit.facts);
+    let saved_due = std::mem::take(&mut w.unit.facts_due);
+    let saved_roots = std::mem::take(&mut w.unit.roots);
+    let mut scratch = Stream::new();
+    collect_decl_spelling(w, &mut scratch, x);
+    let facts = std::mem::replace(&mut w.unit.facts, saved_facts);
+    let due = std::mem::replace(&mut w.unit.facts_due, saved_due);
+    w.unit.roots = saved_roots;
+    let cause = scratch.cause();
+    if !due {
+        return (Vec::new(), false, cause);
+    }
+    let mut enc = Stream::new();
+    encode_facts(w, &mut enc, facts, false, false);
+    let cause = cause.or(enc.cause());
+    (enc.as_bytes().to_vec(), true, cause)
+}
+
+/// Collects the own-spelling facts of one declaration `x` (its template head,
+/// its pattern if a template, its partial specialization head and written
+/// arguments if a partial specialization, its written type, its parameters'
+/// written types, its own exception specification, and its trailing
+/// requires-clause).
+fn collect_decl_spelling(w: &mut Walk<'_>, s: &mut Stream, x: DeclId) {
+    let walk_head = |w: &mut Walk<'_>, s: &mut Stream, params_id: TemplateParamListId| {
+        let head = *w.ast.templates.param_list(params_id);
+        let params: Vec<DeclId> = w.ast.lists.iter::<DeclId>(head.params).collect();
+        for p in params {
+            if let Some(q) = w.ast.decls.get(p).ty() {
+                ty(w, s, q, None);
+            }
+            if let Some(c) = w.ast.template_parm(p).and_then(|tp| tp.constraint) {
+                written_expr(w, s, c, Ctx::Known(false));
+            }
+        }
+        if let Some(req) = head.requires {
+            written_expr(w, s, req, Ctx::Known(false));
+        }
+    };
+    if let Some(info) = w.ast.template_info(x) {
+        walk_head(w, s, info.params);
+        if let Some(pat) = info.pattern {
+            collect_non_template_decl_spelling(w, s, pat);
+        }
+    } else if let Some((_, pi)) = w.ast.partial_spec_info(x) {
+        // Kiln WP-3740 (#972): each redeclaration of a class/variable partial
+        // specialization has its own `PartialSpecInfo` head and
+        // `args_as_written` list.
+        walk_head(w, s, pi.params);
+        if let Some(wa) = w.ast.templates.args_as_written(x) {
+            args(w, s, wa, Ctx::Known(false));
+        }
+        collect_non_template_decl_spelling(w, s, x);
+    } else {
+        collect_non_template_decl_spelling(w, s, x);
+    }
+}
+
+fn collect_non_template_decl_spelling(w: &mut Walk<'_>, s: &mut Stream, decl: DeclId) {
+    let decl_node = *w.ast.decls.get(decl);
+    let kind = decl_node.kind();
+    let is_fn = crate::keys::info(kind).function || kind == DeclKind::CXXDeductionGuide;
+    if let Some(q) = decl_node.ty() {
+        ty(w, s, q, is_fn.then_some(decl));
+    }
+    if is_fn {
+        if let Some(func) = w.ast.decls.function(decl) {
+            let params: Vec<DeclId> = w.ast.lists.iter::<DeclId>(func.params).collect();
+            for param in params {
+                let pq = w
+                    .ast
+                    .decls
+                    .param(param)
+                    .and_then(|pd| pd.original_ty)
+                    .or_else(|| w.ast.decls.get(param).ty());
+                if let Some(pq) = pq {
+                    ty(w, s, pq, None);
+                }
+            }
+        }
+        if let Some(proto) = w.own_proto(decl) {
+            let exc_spec = w.ast.types.exc_spec(&proto);
+            exc(w, s, exc_spec, Ctx::Known(false), false);
+        }
+    }
+    if let Some(req) = w.ast.templates.trailing_requires.get(decl).copied() {
+        written_expr(w, s, req, Ctx::Known(false));
     }
 }
 
@@ -459,10 +763,14 @@ fn alias_due(w: &mut Walk<'_>, d: DeclId) -> bool {
     let due = std::mem::take(&mut w.unit.facts_due);
     let roots = std::mem::take(&mut w.unit.roots);
     let depth = std::mem::take(&mut w.depth);
+    let max_depth = std::mem::take(&mut w.max_depth);
     let node_depth = std::mem::take(&mut w.node_depth);
     let mut scratch = Stream::new();
+    w.dropped += 1;
     ty(w, &mut scratch, underlying, None);
+    w.dropped -= 1;
     w.depth = depth;
+    w.max_depth = max_depth;
     w.node_depth = node_depth;
     let mine = w.unit.facts_due || scratch.cause().is_some();
     w.unit.facts = facts;
@@ -528,11 +836,14 @@ fn ty(w: &mut Walk<'_>, s: &mut Stream, q: QualType, own_fn: Option<DeclId>) {
             // Kiln interns the node with the first spelling's operand.
             no_spelling(w, s, here, "spelling/bit-int");
         }
-        TypeView::BitInt { signed: _, width: _ } => {
+        TypeView::BitInt { signed: _, width: _, width_expr } => match width_expr {
+            // The width as written (Kiln WP-3784), as a constant array's
+            // bound.
+            Some(e) => written_expr(w, s, e, here),
             // An instantiation-dependent width Kiln computed: the written
             // expression is not held.
-            unreachable_operand(w, s, q, "spelling/bit-int-width");
-        }
+            None => unreachable_operand(w, s, q, "spelling/bit-int-width"),
+        },
         TypeView::Pointer(x)
         | TypeView::LValueRef(x)
         | TypeView::RValueRef(x)
@@ -541,13 +852,20 @@ fn ty(w: &mut Walk<'_>, s: &mut Stream, q: QualType, own_fn: Option<DeclId>) {
         | TypeView::Atomic(x)
         | TypeView::ExtQual { base: x, word: _ }
         | TypeView::PackExpansion { pattern: x, num_expansions: _ }
-        | TypeView::Vector { elem: x, count: _, kind: _ }
         | TypeView::SubstTemplateTypeParm {
             replacement: x,
             associated: _,
             index: _,
             pack_index: _,
         } => ty(w, s, x, None),
+        TypeView::Vector { elem, count: _, kind: _, size_expr } => {
+            ty(w, s, elem, None);
+            // The size or count attribute argument as written (Kiln
+            // WP-3784), as a constant array's bound.
+            if let Some(e) = size_expr {
+                written_expr(w, s, e, here);
+            }
+        }
         TypeView::QualifiedArray { quals: _, base } => ty(w, s, QualType::unqual(base), None),
         TypeView::Paren(x) => ty(w, s, x, own_fn),
         TypeView::Attributed { kind: _, modified, equivalent: _ } => ty(w, s, modified, own_fn),
@@ -662,10 +980,18 @@ fn ty(w: &mut Walk<'_>, s: &mut Stream, q: QualType, own_fn: Option<DeclId>) {
                 operand(w, s, index, here, "spelling/pack-index");
             }
         }
-        TypeView::Decltype { expr: e, underlying: _ } => expr(w, s, e, here),
+        TypeView::Decltype { expr: e, underlying: _ } => {
+            w.unit.s6_unevaluated += 1;
+            expr(w, s, e, here);
+            w.unit.s6_unevaluated -= 1;
+        }
         TypeView::DependentDecltype(_) => no_spelling(w, s, here, "spelling/decltype"),
         TypeView::TypeOf { operand: op, underlying: _, unqual: _ } => match op {
-            TypeOfOperand::Expr(e) => expr(w, s, e, here),
+            TypeOfOperand::Expr(e) => {
+                w.unit.s6_unevaluated += 1;
+                expr(w, s, e, here);
+                w.unit.s6_unevaluated -= 1;
+            }
             TypeOfOperand::Type(t) => ty(w, s, t, None),
             TypeOfOperand::Profile(_) => no_spelling(w, s, here, "spelling/typeof"),
         },
@@ -1110,63 +1436,463 @@ pub(crate) const USING_ENUM: Cause = Cause::Unaccounted("spelling/using-enum");
 /// qualifier, and keeps only the function type of a specialisation's.
 pub(crate) const FRIEND_NAME: Cause = Cause::Unaccounted("spelling/friend-name");
 
-/// A friend whose written name Kiln did not keep (rule 11, [`FRIEND_NAME`]),
-/// in a templated stream or declaration ([`templated_at`]):
-/// `spelling/friend-name` in a unit stream; elsewhere the mark. Lost:
-/// a befriended declaration that is a class member (named through a
-/// qualifier, which can be a specialisation, an alias or a `decltype`)
-/// or a template specialisation (named with arguments); a befriended
-/// class or enumeration type with no sugar that is either; a befriended
-/// function type (Kiln's `Type` target for `friend void h<..>();`). A
-/// friend found by an unqualified name, or a namespace member named
-/// through namespaces only, holds no operand; a type with sugar is read
-/// as written (rule 2).
+/// A friend's written form (`Ast::friend_form`, Kiln WP-3164, `spec/ast.md`
+/// §23; digest-kinds §4.4 "Spellings" rule 11, WP-126).
+///
+/// - `FriendFormAnswer::None`: no written parts beyond `target` (a qualified
+///   class or enum friend without an own head keeps its qualifier as sugar on
+///   `FriendTarget::Type`, which `Walk::write_type` already read). Nothing
+///   lost.
+/// - `FriendFormAnswer::NotCarried`: the friend came from a module image,
+///   which does not carry rows; whether it had written parts is unknown, so it
+///   stays indeterminate (`FRIEND_NAME`) at unit level (raises the mark
+///   elsewhere).
+/// - `FriendFormAnswer::Row(view)`:
+///   - When the friend is **unresolved** (`FriendFormFlags::DEPENDENT`, or a
+///     function type target whose specialisation/member is matched per
+///     specialisation), `FriendTarget` alone does not hold the friend's
+///     meaning (its qualifier, template arguments, template heads, trailing
+///     requires-clause, or candidate/found templates): the row's semantic parts
+///     are written into `s` by referent (FD-1, design 232r §2.3 & §6.4; WP-238
+///     FR1 V1). For `FriendFormKind::Specialization` rows (always a non-empty
+///     `found`), only the type components of `qualifier` are written (whether a
+///     qualifier is written, its namespace components, and `GLOBAL` are
+///     spelling). For every other `FriendFormKind` (e.g. dependent `Function`
+///     or function-template rows), clang binds each specialisation by qualified
+///     lookup in that namespace, so the canonical `qualifier` is written.
+///   - When the friend is **resolved** (`FriendTarget::Decl` and not
+///     `DEPENDENT`), `FriendTarget` holds the entity, and the row's written
+///     `qualifier` and `args` are read into the unit's own-spelling list (or
+///     raise the mark off unit level), so requalification or writing vs
+///     deducing non-dependent arguments does not change the digest while any
+///     instantiation-dependent operand or found set is captured. Per design
+///     232r §2.3 (WP-238 FR1 N1), `found` is not written on the resolved path:
+///     deduction has already selected the winning `FriendTarget::Decl`, so any
+///     arrival that changes the winner changes the target, while a losing
+///     candidate has no effect. `EVERY_SPEC`
+///     without `DEPENDENT` is unexpected and emits
+///     `Unaccounted("FriendFormFlags/every-spec-resolved")`. For a resolved
+///     friend **class template** (`FriendFormKind::Class`, whose
+///     `ClassTemplate` target key does not carry its own template-head), the
+///     friend's own `heads` are written in forced key form
+///     (`write_friend_heads_key`: omitting defaults on both outer and nested
+///     template-template-parameter heads, with depths relative to the
+///     outermost written head); a `Class` row never carries trailing
+///     `requires` in Kiln, so `requires.is_some()` emits
+///     `Unaccounted("FriendForm/class-requires")`. The matching
+///     `FriendFormAnswer::None` path writes the `ClassTemplate` target's own
+///     head in the same form so requalifying `template<class U> friend class X;`
+///     to `N::X` (or `friend struct In;` to `O::In`, even inside an enclosing
+///     class template or with nested TTP defaults) stays equal while any
+///     mismatched head or head requires-clause on a qualified `Class` row
+///     differs. (An unqualified friend class template naming a member template
+///     of an enclosing class currently has its own head discarded unchecked by
+///     Kiln without a row, so `FriendFormAnswer::None` sees only the target's
+///     head; that mismatch is pending a Kiln fix.) For a resolved friend
+///     function or function template (`FriendFormKind::Function`), the
+///     target's key already carries its heads and requires, so nothing extra
+///     is written (keeping requalification of `template<class T> friend int
+///     peek(const T &);` to `legacy::peek` equal, pitfall N25). A qualified
+///     friend into a namespace with an inline namespace binds the entity
+///     `clang++-19` binds from Kiln 1.4.0 on (Kiln WP-3799, WP-3806, WP-3825:
+///     the first-declared one, `[dcl.meaning]`), so its target is the fact
+///     and no guard is needed (WP-218 retired ledger row 7, WB1's
+///     `resolved_friend_has_inline_ns`).
 pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: FriendTarget) {
     let ast = w.ast;
-    let named = |x: DeclId| {
-        ast.spec_info(x).is_some()
-            || ast.decls.get(x).ctx().is_some_and(|c| {
-                !matches!(
-                    ast.decls.get(c).kind(),
-                    DeclKind::TranslationUnit
-                        | DeclKind::Namespace
-                        | DeclKind::LinkageSpec
-                        | DeclKind::Export
-                )
-            })
-    };
-    let lost = match target {
-        FriendTarget::Decl(x) => named(x),
-        FriendTarget::Type { ty, owned_tag: _ } => {
-            // An elaborated-type-specifier with a class-key (`friend
-            // struct Bq<..>::Y;`) is the class itself. At `4a83f6e3c` Kiln
-            // built it without its qualifier; since WP-3164 (`2af5deebd`)
-            // the type keeps the written qualifier, which this rule does
-            // not read (parity, WP-163: reading a friend's written form is
-            // WP-126's). A `typename` one (`friend typename Bq<..>::Y;`)
-            // kept its qualifier at both pins and is sugar, read as written.
-            let mut view = ast.types.view(ty.ty());
-            if let TypeView::Elaborated { keyword, nns, named } = view
-                && (nns.is_none()
-                    || matches!(
-                        keyword,
-                        TagKeyword::Struct
-                            | TagKeyword::Class
-                            | TagKeyword::Union
-                            | TagKeyword::Enum
-                    ))
+    let view = match ast.friend_form(d) {
+        FriendFormAnswer::None => {
+            if let FriendTarget::Decl(t) = target
+                && ast.decls.get(t).kind() == DeclKind::ClassTemplate
             {
-                view = ast.types.view(named.ty());
+                // An instantiated friend of a namespace class template keeps
+                // the pattern's unsubstituted redeclaration on the unqualified
+                // spelling while the qualified spelling targets the template
+                // itself (`kiln_sema/src/templ/subst/decls.rs:2301-2319`):
+                // normalise both to the representative's head (WP-211, MF-B).
+                let head_decl =
+                    if crate::templ::made_by_instantiation(w, d) { w.representative(t) } else { t };
+                if let Some(info) = ast.template_info(head_decl) {
+                    write_friend_heads_key(w, s, &[info.params]);
+                }
             }
-            match view {
-                TypeView::Record(x) | TypeView::Enum(x) => named(x),
-                TypeView::Function(_) => true,
-                _ => false,
+            return;
+        }
+        FriendFormAnswer::NotCarried => {
+            lost_form(w, s, FRIEND_NAME);
+            return;
+        }
+        FriendFormAnswer::Row(v) => v,
+    };
+    let form = *view.form();
+    let FriendForm {
+        kind,
+        flags,
+        specs: _,
+        name: _,
+        name_loc: _,
+        qualifier,
+        qualifier_loc: _,
+        args,
+        entity: _,
+        found: _,
+        heads,
+        requires,
+    } = form;
+    let known = FriendFormFlags::GLOBAL
+        | FriendFormFlags::TEMPLATE_KW
+        | FriendFormFlags::EVERY_SPEC
+        | FriendFormFlags::DEPENDENT
+        | FriendFormFlags::UNSUPPORTED
+        | FriendFormFlags::FOUND_COMPLETE;
+    if flags.bits() & !known.bits() != 0 {
+        s.indeterminate(Cause::Unaccounted("FriendFormFlags/0"));
+    }
+    if kind == FriendFormKind::Class && requires.is_some() {
+        s.indeterminate(Cause::Unaccounted("FriendForm/class-requires"));
+    }
+    let unqualified_fn_lookup_row = kind == FriendFormKind::Function
+        && qualifier.is_none()
+        && args.is_none()
+        && !flags.contains(FriendFormFlags::EVERY_SPEC)
+        && matches!(target, FriendTarget::Decl(_));
+    let unresolved = (flags.contains(FriendFormFlags::DEPENDENT) && !unqualified_fn_lookup_row)
+        || matches!(target, FriendTarget::Type { ty, .. } if ast.types.is_function(ty));
+    let head_list: Vec<TemplateParamListId> =
+        ast.lists.iter::<TemplateParamListId>(heads).collect();
+    let take_resolved = !unresolved || resolved_friend_fn_template(w, d, target, form);
+    if take_resolved {
+        if flags.contains(FriendFormFlags::EVERY_SPEC) {
+            s.indeterminate(Cause::Unaccounted("FriendFormFlags/every-spec-resolved"));
+        }
+        if w.unit_level() {
+            if let Some(qual) = qualifier {
+                nns(w, s, qual);
+            }
+            if let Some(arg_list) = args {
+                self::args(w, s, arg_list, Ctx::Known(true));
+            }
+        } else if qualifier.is_some_and(|qual| nns_left_out(w, qual)) || args.is_some() {
+            w.left_out += 1;
+        }
+        if kind == FriendFormKind::Class && !head_list.is_empty() {
+            write_friend_heads_key(w, s, &head_list);
+        }
+        return;
+    }
+    write_unresolved_friend_form(w, s, form, &head_list);
+}
+
+/// Whether a `DEPENDENT` `Function` friend-form row inside a class template
+/// names, through its qualifier, the very function template its unqualified
+/// spelling would redeclare (WP-211, Q4; fix round 1 & follow-ups).
+///
+/// Kiln defers matching a qualified friend function template inside a class
+/// template (`kiln_sema/src/decl.rs:5561`): the qualified spelling records a
+/// `DEPENDENT` row, the unqualified one `FriendFormAnswer::None`, and both
+/// create a `FunctionTemplate` target. The two spellings name one template
+/// only when the set each one searches is the same set:
+///
+/// - The unqualified spelling redeclares a matching template declared
+///   directly in the innermost namespace enclosing the befriending class, or
+///   declares a new one there; an inline namespace is not transparent
+///   ([namespace.memdef]/3). So the qualifier must name exactly that namespace
+///   (`home_namespace`): a class in `N::M` or in inline `N::I` befriends
+///   `N::M::peek` or `N::I::peek` unqualified, while `N::peek` names `N`'s
+///   (WA-2). The target's own context says nothing here, since Kiln places a
+///   qualified friend's target in the qualifier's namespace whatever the
+///   class's.
+/// - The qualified spelling `N::peek` searches `N` and every element of its
+///   inline namespace set, and must not settle on a declaration a
+///   using-declaration introduces ([dcl.meaning]/1). Where several match,
+///   the qualified spelling binds the first declared, possibly the inline
+///   namespace's `I::peek` (as Kiln does from 1.4.0, WP-3799/WP-3806), which
+///   the unqualified spelling never names. So every entry of
+///   `lookup_local(N, name)` other than the friend's own target must be a
+///   direct, visible declaration of a namespace-scope `FunctionTemplate` of
+///   `N`: an inline-namespace member (`VIA_INLINE`), a hidden friend first
+///   declared in a class (`ADL_ONLY`), a using-shadow, or any other
+///   non-`FunctionTemplate` entry fails closed (WA-1). Note on `ADL_ONLY`
+///   (SF-B2, review mutant RB2): returning `false` on `ADL_ONLY` rather than
+///   skipping it with `continue` only over-refuses when a matching visible
+///   direct `FunctionTemplate` coexists with an unrelated hidden friend of
+///   another signature — skipping `ADL_ONLY` cannot admit a wrong `equal`
+///   (when only the hidden friend matches, `matched` stays `false` and the
+///   function still fails closed; removing the `ADL_ONLY` check altogether
+///   is killed by `wp211-q4-hidden-friend-{plain,tmpl}-differs`).
+/// - One of those must have `ft`'s relative-depth head, function type and
+///   trailing requires-clause (`fn_template_relative_sig`). Kiln constructs
+///   both `ft`'s `template_info.params` and `form.heads` from the same
+///   `Option<TemplateParamListId>` (`kiln_sema/src/class/friend.rs:511,529`,
+///   and `record_instantiated_friend_form` is never called for
+///   `FriendTarget::Decl`), so `form.heads` is always `[ft_info.params]`
+///   (SF-B2, review note RB6).
+///
+/// Anything else (signature or requires mismatch, outer-parameter
+/// dependence, member friend, local class) returns `false` and fails closed
+/// through `write_unresolved_friend_form`.
+fn resolved_friend_fn_template(
+    w: &mut Walk<'_>,
+    d: DeclId,
+    target: FriendTarget,
+    form: FriendForm,
+) -> bool {
+    let ast = w.ast;
+    if form.kind != FriendFormKind::Function
+        || form.flags.contains(FriendFormFlags::EVERY_SPEC)
+        || form.args.is_some()
+    {
+        return false;
+    }
+    let FriendTarget::Decl(ft) = target else { return false };
+    if ast.decls.get(ft).kind() != DeclKind::FunctionTemplate {
+        return false;
+    }
+    let Some(qual) = form.qualifier else { return false };
+    let Some(ns) = pure_namespace_nns(ast, qual) else { return false };
+    if home_namespace(ast, d).is_none_or(|h| ast.first(h) != ast.first(ns)) {
+        return false;
+    }
+    let Some(ft_info) = ast.template_info(ft) else { return false };
+    let Some(ft_pat) = ft_info.pattern else { return false };
+    if form.requires != ast.templates.trailing_requires.get(ft_pat).copied()
+        || ast.definition(ft_pat).is_some()
+    {
+        return false;
+    }
+    let Some(ft_sig) = fn_template_relative_sig(w, ft) else { return false };
+    let entries: Vec<(DeclId, LookupFlags)> =
+        ast.lookup_local(ns, ast.decls.get(ft).name()).iter_with_flags().collect();
+    let mut matched = false;
+    for (cand, lf) in entries {
+        if ast.first(cand) == ast.first(ft) {
+            continue;
+        }
+        if lf.contains(LookupFlags::VIA_INLINE)
+            || lf.contains(LookupFlags::ADL_ONLY)
+            || ast.decls.get(cand).kind() != DeclKind::FunctionTemplate
+        {
+            return false;
+        }
+        let rep = w.representative(ast.first(cand));
+        if !matched && fn_template_relative_sig(w, rep).as_deref() == Some(ft_sig.as_slice()) {
+            matched = true;
+        }
+    }
+    matched
+}
+
+/// The namespace an unqualified friend function declaration in the class
+/// that holds `Friend` `d` declares into: the innermost namespace (or the
+/// translation unit) enclosing the class, through enclosing classes, linkage
+/// specifications and `export`, with an inline namespace not transparent
+/// ([namespace.memdef]/3). `None` for a class local to a function, whose
+/// unqualified friend is looked up in the block ([class.friend]/11).
+fn home_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let mut c = ast.semantic_parent(d)?;
+    for _ in 0..4096 {
+        match ast.decls.get(c).kind() {
+            DeclKind::Namespace | DeclKind::TranslationUnit => return Some(c),
+            DeclKind::CXXRecord
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization => c = ast.semantic_parent(c)?,
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// The target namespace (or translation unit) of nested-name-specifier `n`
+/// when every component is a non-dependent namespace, namespace alias, or `::`.
+fn pure_namespace_nns(ast: &Ast, n: NnsId) -> Option<DeclId> {
+    if ast.types.nns_flags(n).intersects(TypeFlags::DEPENDENT) {
+        return None;
+    }
+    let (target, mut cur) = match ast.types.nns_view(n) {
+        Nns::Global => (ast.tu, None),
+        Nns::Namespace { prefix, ns } | Nns::NamespaceAlias { prefix, ns, .. } => (ns, prefix),
+        Nns::Type { .. } | Nns::Identifier { .. } | Nns::Splice(_) => return None,
+    };
+    for _ in 0..4096 {
+        let Some(p) = cur else { return Some(target) };
+        cur = match ast.types.nns_view(p) {
+            Nns::Global => None,
+            Nns::Namespace { prefix, .. } | Nns::NamespaceAlias { prefix, .. } => prefix,
+            Nns::Type { .. } | Nns::Identifier { .. } | Nns::Splice(_) => return None,
+        };
+    }
+    None
+}
+
+/// Normalised key-form signature bytes of `FunctionTemplate` `t`, with
+/// template parameter depths written relative to `t`'s own head depth
+/// (`Walk::head_depth_base`). Outer template parameters (`< base`) encode as
+/// `(false, depth)`, so a friend template depending on an enclosing class
+/// template's parameter never matches a namespace-scope template at depth 0.
+fn fn_template_relative_sig(w: &mut Walk<'_>, t: DeclId) -> Option<Vec<u8>> {
+    let ast = w.ast;
+    let info = ast.template_info(t)?;
+    let pat = info.pattern?;
+    let pat_ty = ast.decls.get(pat).ty()?;
+    let depth = u32::from(ast.templates.param_list(info.params).depth);
+    let req = ast.templates.trailing_requires.get(pat).copied();
+    let saved_unit = w.take_unit();
+    let saved_types = w.take_types();
+    let names = w.names_off();
+    w.in_key += 1;
+    w.dropped += 1;
+    w.spelling_off += 1;
+    w.head_depth_base = Some(depth);
+    w.head_key_mode += 1;
+    let mut s = Stream::new();
+    crate::templ::template_head(w, &mut s, info.params);
+    w.write_type(&mut s, pat_ty);
+    s.opt(req.is_some());
+    if let Some(r) = req {
+        crate::expr_dep::profile_expr(w, &mut s, r);
+    }
+    w.spelling_off -= 1;
+    w.dropped -= 1;
+    w.in_key -= 1;
+    w.names_end(names);
+    w.restore_types(saved_types);
+    w.unit = saved_unit;
+    s.cause().is_none().then(|| s.as_bytes().to_vec())
+}
+
+/// Whether nested-name-specifier `n` carries any type, dependent-identifier, or
+/// splice component (anything beyond namespace, namespace-alias, and `::`).
+///
+/// `TypeContext::canonical_nns` strips namespace and `::` prefixes from
+/// `Nns::Namespace` / `Nns::NamespaceAlias` and from `Nns::Type`, so checking
+/// the canonical component decides this in O(1): only a pure namespace or
+/// global qualifier canonicalizes to `Nns::Global`, `Nns::Namespace`, or
+/// `Nns::NamespaceAlias` (FD-1, design 232r §2.3 & §6.4).
+pub(crate) fn nns_has_type_component(ast: &Ast, n: NnsId) -> bool {
+    !matches!(
+        ast.types.nns_view(ast.types.canonical_nns(n)),
+        Nns::Global | Nns::Namespace { .. } | Nns::NamespaceAlias { .. }
+    )
+}
+
+fn write_unresolved_friend_form(
+    w: &mut Walk<'_>,
+    s: &mut Stream,
+    form: FriendForm,
+    head_list: &[TemplateParamListId],
+) {
+    let FriendForm {
+        kind,
+        flags,
+        specs: _,
+        name,
+        name_loc: _,
+        qualifier,
+        qualifier_loc: _,
+        args,
+        entity,
+        found,
+        heads: _,
+        requires,
+    } = form;
+    s.tag(crate::tables::friend_form_kind::row(&kind));
+    s.flags(
+        FlagWord::new()
+            .bit(flags.contains(FriendFormFlags::EVERY_SPEC))
+            .bit(flags.contains(FriendFormFlags::DEPENDENT)),
+    );
+    // FD-1 (design 232r §2.3, §6.4; WP-238 FR1 V1 & N2): for `Specialization`
+    // rows (always a non-empty `found`), drop pure-namespace/`::` qualifiers —
+    // whether a qualifier is written, its namespace components, and `GLOBAL`
+    // are spelling, and a pure-namespace NNS carries no own-spelling facts so
+    // no fallback walk is needed. For every other `FriendFormKind` (e.g.
+    // dependent `Function` and function-template rows), clang binds each
+    // specialisation by qualified lookup in that namespace, so the canonical
+    // qualifier is the referent and must be written. `write_written_nns`
+    // canonicalizes away leading namespace/`::` prefixes of a type qualifier
+    // while recording any written type's own-spelling facts.
+    let qual = if kind == FriendFormKind::Specialization {
+        qualifier.filter(|&q| nns_has_type_component(w.ast, q))
+    } else {
+        qualifier
+    };
+    s.opt(qual.is_some());
+    if let Some(qual) = qual {
+        w.write_written_nns(s, qual);
+    }
+    s.opt(args.is_some());
+    if let Some(arg_list) = args {
+        w.write_args(s, arg_list);
+    }
+    let found_decls: Vec<DeclId> = w.ast.lists.iter::<DeclId>(found).collect();
+    w.write_ref_opt(s, entity);
+    w.write_refs_sorted(s, &found_decls);
+    if entity.is_none() && found_decls.is_empty() {
+        match crate::expr_dep::decl_name(w, name.to_raw()) {
+            Some((decl_name, cause)) => {
+                s.opt(true).name(&decl_name).absorb(cause);
+            }
+            // Kiln leaves `name` empty for an unmatched special-member friend
+            // (`kiln_sema/src/class/friend.rs:652`); `kind`, `qualifier` and
+            // `FriendTarget::Type` already identify the constructor,
+            // destructor or conversion function.
+            None if matches!(
+                kind,
+                FriendFormKind::Constructor
+                    | FriendFormKind::Destructor
+                    | FriendFormKind::Conversion
+            ) =>
+            {
+                s.opt(false);
+            }
+            None => {
+                s.opt(false).indeterminate(Cause::Unaccounted("FriendForm/name"));
             }
         }
-    };
-    if lost && templated_at(w, Some(d)) {
-        lost_form(w, s, FRIEND_NAME);
+    }
+    write_friend_heads_and_requires(w, s, head_list, requires);
+}
+
+fn write_friend_heads_key(w: &mut Walk<'_>, s: &mut Stream, head_list: &[TemplateParamListId]) {
+    let saved_base = w.head_depth_base;
+    let saved_key_mode = w.head_key_mode;
+    let saved_claims = w.head_claims;
+    // The names the head's profiles write are the friend's (its rows of
+    // the ledger, `operands::ledger::FriendHeads`), met where they are
+    // written (WP-126 fix round 3, MF1).
+    w.head_claims = crate::operands::collecting(w);
+    w.head_depth_base = head_list.first().map(|&h| u32::from(w.ast.templates.param_list(h).depth));
+    w.head_key_mode += 1;
+    s.count(head_list.len());
+    for &head in head_list {
+        crate::templ::template_head(w, s, head);
+    }
+    w.head_key_mode = saved_key_mode;
+    w.head_claims = saved_claims;
+    w.head_depth_base = saved_base;
+}
+
+fn write_friend_heads_and_requires(
+    w: &mut Walk<'_>,
+    s: &mut Stream,
+    head_list: &[TemplateParamListId],
+    requires: Option<ExprId>,
+) {
+    s.count(head_list.len());
+    for &head in head_list {
+        if w.in_key > 0 {
+            crate::templ::template_head(w, s, head);
+        } else {
+            crate::templ::template_head_unit(w, s, head);
+        }
+    }
+    s.opt(requires.is_some());
+    if let Some(req) = requires {
+        if w.in_key > 0 {
+            crate::expr_dep::profile_expr(w, s, req);
+        } else {
+            crate::expr::requires_clause(w, s, req);
+        }
     }
 }
 
@@ -1248,6 +1974,10 @@ fn holds_value(w: &Walk<'_>, l: ArgListId) -> bool {
 /// A form whose written spelling Kiln did not keep, in a templated
 /// stream: `cause` in a unit stream; elsewhere the mark.
 fn lost_form(w: &mut Walk<'_>, s: &mut Stream, cause: Cause) {
+    #[cfg(test)]
+    if NO_LOST_FORM.with(std::cell::Cell::get) {
+        return;
+    }
     if w.unit_level() {
         s.indeterminate(cause);
     } else {
@@ -1266,6 +1996,10 @@ fn lost_form(w: &mut Walk<'_>, s: &mut Stream, cause: Cause) {
 /// context is the pattern of `S`), so the semantic chain is what tells
 /// it. A chain that does not end within the bound is templated: what
 /// cannot be decided is never taken as not templated.
+pub(crate) fn templated_decl_chain(w: &Walk<'_>, d: DeclId) -> bool {
+    templated(w, d)
+}
+
 fn templated(w: &Walk<'_>, d: DeclId) -> bool {
     let decls = &w.ast.decls;
     let mut todo = vec![d];
@@ -1388,6 +2122,7 @@ enum I {
     T(QualType),
     A(ArgListId),
     N(NnsId),
+    EndUneval,
 }
 
 fn list_raw(w: &Walk<'_>, raw: u32, out: &mut Vec<I>) {
@@ -1426,6 +2161,7 @@ fn expr(w: &mut Walk<'_>, s: &mut Stream, root: ExprId, ctx: Ctx) {
             I::T(q) => ty(w, s, q, None),
             I::A(l) => args(w, s, l, ctx),
             I::N(n) => nns(w, s, n),
+            I::EndUneval => w.unit.s6_unevaluated -= 1,
         }
     }
     if !modes.is_empty() {
@@ -1447,13 +2183,21 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
     let opt = |kids: &mut Vec<I>, e: Option<ExprId>| kids.extend(e.map(I::E));
     // The set a dependent operator or fold expression's lookup found at
     // the definition (`oper_lookups`, digest-kinds §9.5): left out of
-    // every profile.
-    if let Some(cands) = ast.templates.oper_lookups.of(e) {
+    // every profile for the four operator kinds whose profile leaves it out
+    // (`expr_profile::oper_left_out`). `DependentCoawaitExpr` takes `P::Full`
+    // in `expr_profile`, so its `oper_lookups` is already in the profile.
+    if matches!(
+        k,
+        K::UnaryOperator | K::BinaryOperator | K::CompoundAssignOperator | K::CXXFoldExpr
+    ) && let Some(cands) = ast.templates.oper_lookups.of(e)
+    {
         let ds: Vec<DeclId> = cands.iter().map(|c| c.decl).collect();
         record(e);
-        push(w, Fact::Oper(e, ds));
+        let s6 = w.is_s6_excluded();
+        push(w, Fact::Oper(e, ds, s6));
     }
     let cast_written = || x.cast_written_type(e);
+    let mut mark_reached = true;
     match k {
         K::SubstNonTypeTemplateParmExpr => opt(kids, id(n.b())),
         K::OpaqueValueExpr => opt(kids, x.opaque_source(e)),
@@ -1511,7 +2255,8 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
                 .is_some_and(|&d| ast.decls.get(d).kind() == DeclKind::TemplateTemplateParm);
             if !ttp {
                 record(e);
-                push(w, Fact::Found(e, found));
+                let s6 = w.is_s6_excluded();
+                push(w, Fact::Found(e, found, s6));
             }
             kids.extend(ast.templates.expr_nns.get(e).copied().map(I::N));
             kids.extend(ast.templates.expr_targs.get(e).copied().map(I::A));
@@ -1533,8 +2278,14 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
         | K::UnaryOperator
         | K::ParenExpr
         | K::PackExpansionExpr
-        | K::CXXNoexceptExpr
         | K::IntegerPackExpr => opt(kids, id(n.a())),
+        K::CXXNoexceptExpr => {
+            if let Some(o) = id(n.a()) {
+                w.unit.s6_unevaluated += 1;
+                kids.push(I::E(o));
+                kids.push(I::EndUneval);
+            }
+        }
         K::CXXDeleteExpr => {
             if let Some(d) = DeclId::try_new(n.b()) {
                 record(e);
@@ -1638,13 +2389,19 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
         }
         K::CXXTypeidExpr => match x.typeid_operand(e) {
             TypeidOperand::Type(t) => kids.push(I::T(t)),
-            TypeidOperand::Expr(o) => kids.push(I::E(o)),
+            TypeidOperand::Expr(o) => {
+                w.unit.s6_unevaluated += 1;
+                kids.push(I::E(o));
+                kids.push(I::EndUneval);
+            }
         },
         K::UnaryExprOrTypeTraitExpr => {
             if n.has(ExprFlags::ARG_IS_TYPE) {
                 kids.extend(x.trait_type_arg(e).map(I::T));
-            } else {
-                opt(kids, id(n.a()));
+            } else if let Some(o) = id(n.a()) {
+                w.unit.s6_unevaluated += 1;
+                kids.push(I::E(o));
+                kids.push(I::EndUneval);
             }
         }
         K::TypeTraitExpr => {
@@ -1655,8 +2412,9 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
             opt(kids, x.array_trait(e).dim);
         }
         K::ExpressionTraitExpr => kids.push(I::E(x.expression_trait_operand(e))),
-        K::RequiresExpr => match ast.requires_of(e).copied() {
-            Some(r) => {
+        K::RequiresExpr => {
+            if let Some(r) = ast.requires_of(e).copied() {
+                w.unit.s6_unevaluated += 1;
                 for p in ast.lists.iter::<DeclId>(r.params) {
                     kids.extend(ast.decls.get(p).ty().map(I::T));
                 }
@@ -1670,15 +2428,19 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
                         }
                     }
                 }
+                kids.push(I::EndUneval);
+            } else {
+                no_spelling(w, s, ctx, "spelling/full");
+                mark_reached = false;
             }
-            None => no_spelling(w, s, ctx, "spelling/full"),
-        },
+        }
         K::ConceptSpecializationExpr => {
             kids.extend(ArgListId::try_new(n.b()).map(I::A));
         }
         // Walked in full by profile mode (`expr_profile.rs`): their
         // found sets are in the bytes; a set left out of a type nested in
         // one is not read here (rule 5 when it is marked).
+        // `full()` writes no lookup facts of `e`, so `e` is NOT marked reached.
         K::CXXReflectExpr
         | K::CXXSpliceExpr
         | K::UserDefinedLiteral
@@ -1703,7 +2465,13 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
         | K::ConvertVectorExpr
         | K::ExtVectorElementExpr
         | K::RecoveryExpr
-        | K::CXXExpansionSelectExpr => full(w, s, e),
+        | K::CXXExpansionSelectExpr => {
+            full(w, s, e);
+            mark_reached = false;
+        }
+    }
+    if mark_reached {
+        w.record_reach(e);
     }
 }
 
@@ -1715,7 +2483,9 @@ fn full(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     let left_out = w.left_out;
     let saved = w.take_unit();
     w.in_key += 1;
+    w.dropped += 1;
     crate::expr_dep::profile_expr(w, &mut Stream::new(), e);
+    w.dropped -= 1;
     w.in_key -= 1;
     w.unit = saved;
     let marked = w.left_out != left_out;

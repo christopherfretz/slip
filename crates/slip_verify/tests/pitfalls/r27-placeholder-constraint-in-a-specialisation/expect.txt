@@ -1,7 +1,7 @@
-# R27 (WP-156 fix round 5, WA-B): a dependent type in a placeholder's type-constraint, `C<typename T::X> auto`, in a specialisation (`fb<n::S>`, subject 1; the variable template `vt<n::S>`, subject 2). Renaming `n::S::X` to `h` makes `T::X` find `Base::X`. Kiln records no per-specialisation row for that name, so the specialisation's operand unit fails closed (`unsupported kiln/placeholder-constraint-spec-rows`) on both trees until a later package reads the declaration's type as written (`DeclArena::written_decl_type`, KT1 2.1).
+# R27 (WP-156 fix round 5, WA-B; determinate since Kiln WP-3919/WP-3920 at pin ad39b2f43): a dependent type in a placeholder's type-constraint, `C<typename T::X> auto`, in a specialisation (`fb<n::S>`, subject 1; the variable template `vt<n::S>`, subject 2). Renaming `n::S::X` to `h` makes `T::X` find `Base::X`; Kiln WP-3919/WP-3920 now records the per-specialisation `SpecRef` row, so both `bad` trees report `derived_changed` on the specialisation's operand unit.
 good: verified
-bad: mismatch derived_indeterminate fb<n::S>()::<operands>
+bad: mismatch derived_changed fb<n::S>()::<operands>
 good-2: verified
-bad-2: mismatch derived_indeterminate vt<n::S>::<operands>
-xfail good: indeterminate (unsupported kiln/placeholder-constraint-spec-rows) until a later package reads DeclArena::written_decl_type (KT1 2.1)
-xfail good-2: as good
+bad-2: mismatch derived_changed vt<n::S>::<operands>
+xfail good: dependent name spelling in the pattern (`T::X` -> `T::h`) changes `template <class> int fb()` (pattern spelling is not relaxed)
+xfail good-2: as good (changes `vt`)

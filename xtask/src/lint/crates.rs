@@ -229,14 +229,17 @@ fn kiln_modules(repo: &Repo) -> Vec<Violation> {
     out
 }
 
-/// Every `slip_kiln::kiln`, `slip_kiln::snippet`, `slip_kiln::ranges`,
-/// `slip_kiln::sites` and `slip_kiln::written` in Rust source `text`, as the module named and the line of its name: the
-/// path form, and the items of a `slip_kiln::{…}` group that start with
-/// one. Comments and
-/// literals are not code.
+/// Every `slip_kiln::kiln`, `slip_kiln::inclusions`, `slip_kiln::snippet`,
+/// `slip_kiln::ranges`, `slip_kiln::sites` and `slip_kiln::written` in Rust
+/// source `text`, as the module named and the line of its name: the path
+/// form, and the items of a `slip_kiln::{…}` group that start with one.
+/// Comments and literals are not code.
 fn kiln_module_paths(text: &str) -> Vec<(&'static str, usize)> {
-    let module =
-        |t: &str| ["kiln", "snippet", "ranges", "sites", "written"].into_iter().find(|&m| m == t);
+    let module = |t: &str| {
+        ["kiln", "inclusions", "snippet", "ranges", "sites", "written"]
+            .into_iter()
+            .find(|&m| m == t)
+    };
     let toks = super::rust_tokens::tokens(text);
     let mut out = Vec::new();
     for (i, t) in toks.iter().enumerate() {

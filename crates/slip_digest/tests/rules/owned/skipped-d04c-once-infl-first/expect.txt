@@ -1,0 +1,6 @@
+# WP-180 fix round 4 (review D's d04c): the #pragma once form of d04 in one read-only dep.h,
+# first included under the taken #ifdef Y_H, then unconditionally. An accepted over-refusal
+# (spec/verify.md §9.2 (f)).
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

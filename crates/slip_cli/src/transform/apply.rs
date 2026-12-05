@@ -270,7 +270,7 @@ pub(crate) fn patch_leftovers(file: &Path) -> Vec<PathBuf> {
 /// §7.2: the patch written to a temporary file beside `file` and renamed
 /// to it, so that `file` is the whole patch or is left as it was. `Some`:
 /// a file is not the pre-image (`stale_file`), and no patch was written.
-fn write_patch(
+pub(crate) fn write_patch(
     store: &Store,
     overlay: &Overlay,
     file: &Path,
@@ -398,11 +398,17 @@ pub(crate) fn main(
     match applied {
         Applied::Written(_) | Applied::Patch(_) => Ok(status::OK),
         Applied::NotPermitted(state) => {
+            let pending = if state == State::NotVerified {
+                ownership_pending_count(&store, &result)
+            } else {
+                0
+            };
             let _ = writeln!(
                 err,
-                "slip: result {result_id}: its state `{}` does not permit `{asked}` with the \
-                 options given; nothing was written",
-                state.name()
+                "{}",
+                super::report::not_permitted_message(
+                    result_id, state, asked, &result, None, pending, allow,
+                )
             );
             Ok(status::FINDINGS)
         }
@@ -414,6 +420,44 @@ pub(crate) fn main(
             Ok(status::FINDINGS)
         }
     }
+}
+
+/// Counts observers whose accepted `ok` verify shard for `result`'s
+/// `(plan, round, declared, overlay)` carries section 44 (`ownership_pending`),
+/// so `slip apply` names `ownership pending <n>` on stderr as `slip rename`
+/// does (WP-180 N-F4).
+fn ownership_pending_count(store: &Store, result: &TransformResult) -> usize {
+    let Some(declared) = result.declared else { return 0 };
+    let Ok(Some(run_bytes)) =
+        store.latest_run_of_round(&result.plan, slip_model::Phase::Verify, result.round)
+    else {
+        return 0;
+    };
+    let Ok(run) = slip_model::RunRecord::from_bytes(&run_bytes) else { return 0 };
+    let last = crate::verify_cmd::last_shards(&run);
+    let want = slip_model::Binding { declared, overlay: result.overlay, pre: result.round };
+    let mut pending = 0usize;
+    for (observer, expected_id) in last {
+        let Some(expected_id) = expected_id else { continue };
+        let Ok(Some(bytes)) =
+            store.read_shard(&result.plan, slip_model::Phase::Verify, result.round, &observer)
+        else {
+            continue;
+        };
+        if slip_model::formats::content_id(&bytes).ok() != Some(expected_id) {
+            continue;
+        }
+        let Ok(shard) = slip_model::Shard::from_bytes(&bytes) else { continue };
+        if shard.phase == slip_model::Phase::Verify
+            && shard.validate().is_ok()
+            && shard.outcome.status == slip_model::Status::Ok
+            && shard.binding.as_ref() == Some(&want)
+            && shard.ownership_pending.is_some()
+        {
+            pending += 1;
+        }
+    }
+    pending
 }
 
 /// The one result whose id starts with `prefix` (4 to 64 lower-case

@@ -1,0 +1,8 @@
+# WP-106 fix round 4 (MF): this unit holds a `__typeof_unqual__` the scan
+# does not prove harmless and an `_Atomic` or address-space type, so every
+# unit of it is refused (`walk::refuse_k1_tu`, `templ::unkept_args`),
+# wherever the sugar is.
+# WP-218: Kiln WP-3800 fixed K9, so the TU is no longer refused whole;
+# what stays indeterminate is for its own cause.
+indeterminate template <class> int deep_default_arm(type-parameter-0-0)
+indeterminate template <class> int deep_default_arm(type-parameter-0-0)::<operands>

@@ -91,10 +91,15 @@ pub(crate) fn each_input(dir: &Path, mut f: impl FnMut(&Input<'_>)) {
             include: &[""],
             std: &std,
         };
-        let extra = slip_kiln::snippet::Extra { args: &args, target };
+        let extra = slip_kiln::snippet::Extra { args: &args, target, ..Default::default() };
         slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
             let path = |_| Vec::new();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             f(&input);
         })
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
@@ -120,9 +125,11 @@ fn causes_of(input: &Input<'_>, name: &str) -> Vec<Vec<crate::Cause>> {
             read_only: crate::ReadOnly::NO_FILE,
             existing: &[],
             existing_local: &[],
+            existing_openings: &[],
             detail: crate::Detail::All,
             names: true,
             rule_use: false,
+            reach_net: false,
             owned_lists: false,
         },
     );
@@ -438,6 +445,11 @@ const PAIR_CEILINGS: &[(&str, usize)] = &[
     // call operator owned by that failed specialisation, never walked by
     // any unit; 6 of 79 983).
     ("Unaccounted(\"ref/failed-substitution\")", 1),
+    // WP-106 fix rounds 1–2 + adversarial sweep: `indeterminate/_/typeof-unqual-*`
+    // (written `__typeof_unqual__` in casts, functional casts, template args,
+    // traits, bit-ints, `_Atomic`/address-space pairs, and adversarial variants;
+    // 366 of 90 379).
+    ("Unaccounted(\"TypeView/TypeOf.unqual\")", 5),
 ];
 
 /// The same for `OWN`.
@@ -477,8 +489,10 @@ fn digest_filtered(
     digest_all(src).into_iter().filter(|(_, n, _)| keep(n)).map(|(k, _, c)| (k, c)).collect()
 }
 
-/// Digests `src` with names: each unit's key, name and causes.
-fn digest_all(src: &str) -> Vec<(slip_model::Digest, String, Vec<crate::Cause>)> {
+/// Digests `src` with names: each unit's key, name, causes, and exact [`crate::DigestWork`].
+fn digest_all_counted(
+    src: &str,
+) -> (Vec<(slip_model::Digest, String, Vec<crate::Cause>)>, crate::DigestWork) {
     let files = [("main.cpp", src)];
     let snippet = slip_kiln::snippet::Snippet {
         files: &files,
@@ -489,30 +503,40 @@ fn digest_all(src: &str) -> Vec<(slip_model::Digest, String, Vec<crate::Cause>)>
     slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
         let path = |_| Vec::new();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let rules = RuleTable::empty();
-        let o = crate::digest(
+        let (o, work) = crate::digest_counted(
             &input,
             &crate::Options {
                 rules: &rules,
                 read_only: crate::ReadOnly::NO_FILE,
                 existing: &[],
                 existing_local: &[],
+                existing_openings: &[],
                 detail: crate::Detail::All,
                 names: true,
                 rule_use: false,
+                reach_net: false,
                 owned_lists: false,
             },
         );
-        o.names
+        let units = o
+            .names
             .iter()
             .map(|(k, n)| {
                 let causes = o.causes.iter().filter(|(c, _)| c == k).map(|(_, c)| *c).collect();
                 (*k, n.clone(), causes)
             })
-            .collect()
+            .collect();
+        (units, work)
     })
     .expect("the snippet parses")
+}
+
+/// Digests `src` with names: each unit's key, name and causes.
+fn digest_all(src: &str) -> Vec<(slip_model::Digest, String, Vec<crate::Cause>)> {
+    digest_all_counted(src).0
 }
 
 /// F1: `h`'s found set is left out of its profile, so its key is the
@@ -557,7 +581,7 @@ fn a_left_out_found_set_marks_the_unit() {
                 .facts
                 .iter()
                 .filter_map(|f| match f {
-                    crate::own_spelling::Fact::Found(_, ds) => Some(ds.len()),
+                    crate::own_spelling::Fact::Found(_, ds, _) => Some(ds.len()),
                     _ => None,
                 })
                 .collect();
@@ -589,26 +613,41 @@ fn chain(n: usize) -> String {
 }
 
 /// F4: a type met again below a depth-limit hit is not walked again
-/// within one outermost type digest: each chain is digested in a bounded
-/// time, and the ones deeper than `DEPTH_LIMIT` are too deep.
+/// within one outermost type digest: each chain is digested in linear
+/// walk steps (exact work counter, WP-235; plus 60 s hang backstop), and
+/// the ones deeper than `DEPTH_LIMIT` are too deep.
 #[test]
 fn a_chain_at_the_depth_limit_is_linear() {
-    for (n, deep) in [(190, false), (205, true), (400, true)] {
+    // Tightened to ~2.4-3.3x over measured type_steps (n=190: 955, n=205: 4590,
+    // n=400: 82785; WP-235 N-8).
+    for (n, deep, budget) in [(190, false, 3_000u64), (205, true, 15_000), (400, true, 200_000)] {
         let src = chain(n);
-        // On a thread of its own, so that a walk that does not end fails
-        // the test instead of hanging it.
+        // On a thread of its own with a 60 s hang backstop, so an exponential
+        // regression fails cleanly instead of hanging the test binary.
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .stack_size(crate::STACK_SIZE)
             .spawn(move || {
-                let _ = tx.send(digest_named(&src, "f("));
+                let (units, work) = digest_all_counted(&src);
+                let f: Vec<_> = units
+                    .into_iter()
+                    .filter(|(_, nm, _)| names(nm, "f(") && !nm.ends_with("::<operands>"))
+                    .map(|(k, _, c)| (k, c))
+                    .collect();
+                let _ = tx.send((f, work));
             })
             .expect("a thread");
-        let f = rx
+        let (f, work) = rx
             .recv_timeout(std::time::Duration::from_mins(1))
-            .unwrap_or_else(|_| panic!("n = {n}: not done in 60 s"));
+            .unwrap_or_else(|_| panic!("n = {n}: hung (not done in 60 s)"));
         assert_eq!(f.len(), 1, "n = {n}");
         assert_eq!(f[0].1.contains(&crate::walk::TOO_DEEP), deep, "n = {n}: {:?}", f[0].1);
+        eprintln!("expr_profile n={n}: type_steps={} work={work:?}", work.type_steps);
+        assert!(
+            work.type_steps > 0 && work.type_steps <= budget,
+            "n = {n}: type_steps={} exceeded budget <= {budget} ({work:?})",
+            work.type_steps
+        );
     }
 }
 
@@ -708,7 +747,8 @@ fn unit_digest(src: &str, name: &str) -> slip_model::Digest {
     };
     slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
         let path = |_| Vec::new();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let rules = RuleTable::empty();
         let o = crate::digest(
             &input,
@@ -717,9 +757,11 @@ fn unit_digest(src: &str, name: &str) -> slip_model::Digest {
                 read_only: crate::ReadOnly::NO_FILE,
                 existing: &[],
                 existing_local: &[],
+                existing_openings: &[],
                 detail: crate::Detail::All,
                 names: true,
                 rule_use: false,
+                reach_net: false,
                 owned_lists: false,
             },
         );
@@ -892,7 +934,10 @@ const SAMPLES: &[(&str, &str)] = &[
     ("CXXOperatorCallExpr", "template<class T> auto f(T t) -> decltype(t + (S() + 1));"),
     ("CXXRewrittenBinaryOperator", "template<class T> auto f(T t) -> decltype(t + (S() != S()));"),
     ("BinaryConditionalOperator", "template<class T> auto f(T t) -> decltype(t ?: 1);"),
-    ("ParenListExpr", "template<class T> auto f(T t) -> decltype(new (t) S());"),
+    // A type-dependent initializer: since Kiln WP-3902 (#1073 `0225e8e62`) a
+    // non-dependent allocated type builds a non-dependent `()` initializer in the
+    // pattern, so `new (t) S()` no longer keeps a `ParenListExpr`.
+    ("ParenListExpr", "template<class T> auto f(T t) -> decltype(new (t) S(t));"),
     ("InitListExpr", "template<class T> auto f(T t) -> decltype(T{t, 1});"),
     (
         "DesignatedInitExpr",
@@ -973,7 +1018,8 @@ fn sample_bytes(src: &str) -> Result<(Vec<String>, HashSet<String>), String> {
             return Err(p.diagnostics.clone());
         }
         let path = |_| Vec::new();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let w = &mut Walk::new(&input, &rules);
         let named = crate::decl_func::tests::named;
         let mut fs = named(w, "f", DeclKind::Function);

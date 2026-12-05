@@ -902,8 +902,65 @@ fn children_with(pid: u32, arg: &str) -> Vec<u32> {
         .collect()
 }
 
-/// Starts `slip args` in the tree, waits for a worker, interrupts it with
-/// `SIGINT` and returns its output.
+/// Wait channels for opening a named FIFO (`open(fifo, O_RDONLY|O_WRONLY)`):
+/// `wait_for_partner` / `fifo_open` never fire on an anonymous pipe (whose
+/// read wait channel is `pipe_read` on Linux >= 5.9 or `pipe_wait` on < 5.9).
+const FIFO_OPEN_WCHANS: &[&str] = &["wait_for_partner", "fifo_open"];
+
+/// Wait channels for a process with no open anonymous pipes (such as the
+/// `slip rename` coordinator after verify, with `stdin = Stdio::null()`):
+/// accepts `pipe_wait` (kernels < 5.9) in addition to [`FIFO_OPEN_WCHANS`] (N-4).
+const COORDINATOR_FIFO_WCHANS: &[&str] = &["wait_for_partner", "fifo_open", "pipe_wait"];
+
+/// Snapshot of `(comm, wchan)` for every thread of `pid`, for timeout diagnostics (N-4).
+fn task_wchans(pid: u32) -> Vec<(String, String)> {
+    let Ok(dir) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+        return Vec::new();
+    };
+    dir.flatten()
+        .map(|entry| {
+            let comm = std::fs::read_to_string(entry.path().join("comm"))
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            let wchan = std::fs::read_to_string(entry.path().join("wchan"))
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            (comm, wchan)
+        })
+        .collect()
+}
+
+/// Whether any thread of process `pid` is currently blocked in one of the
+/// kernel wait channels `expected` (e.g. `wait_for_partner` / `fifo_open`
+/// when blocked opening a FIFO; WP-229).
+fn any_task_wchan(pid: u32, expected: &[&str]) -> bool {
+    let Ok(dir) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+        return false;
+    };
+    dir.flatten().any(|entry| {
+        std::fs::read_to_string(entry.path().join("wchan"))
+            .is_ok_and(|w| expected.contains(&w.trim()))
+    })
+}
+
+/// The kernel wait channel (`wchan`) of the thread of `pid` whose `/proc`
+/// `comm` equals `name`, if that thread currently exists (WP-229).
+fn named_task_wchan(pid: u32, name: &str) -> Option<String> {
+    let dir = std::fs::read_dir(format!("/proc/{pid}/task")).ok()?;
+    for entry in dir.flatten() {
+        let comm = std::fs::read_to_string(entry.path().join("comm")).unwrap_or_default();
+        if comm.trim() == name {
+            let wchan = std::fs::read_to_string(entry.path().join("wchan")).unwrap_or_default();
+            return Some(wchan.trim().to_owned());
+        }
+    }
+    None
+}
+
+/// Starts `slip args` in the tree, waits for a worker to block on its FIFO,
+/// interrupts it with `SIGINT`, and returns its output.
 fn interrupted(t: &Tree, args: &[&str]) -> Out {
     let mut cmd = Command::new(SLIP);
     cmd.args(args)
@@ -916,12 +973,18 @@ fn interrupted(t: &Tree, args: &[&str]) -> Out {
     let stderr = reader(child.stderr.take().unwrap());
     let pid = child.id();
     let deadline = Instant::now() + Duration::from_mins(1);
-    while children_with(pid, "__worker").is_empty() {
-        assert!(Instant::now() < deadline, "no worker started");
-        std::thread::sleep(Duration::from_millis(20));
+    while !children_with(pid, "__worker").iter().any(|&w| any_task_wchan(w, FIFO_OPEN_WCHANS)) {
+        if Instant::now() >= deadline {
+            let workers: Vec<_> =
+                children_with(pid, "__worker").into_iter().map(|w| (w, task_wchans(w))).collect();
+            panic!(
+                "no worker blocked on fifo (expected {FIFO_OPEN_WCHANS:?}); \
+                 coordinator={:?}, workers={workers:?}",
+                task_wchans(pid)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
-    // The worker blocks on the pipe; give it the time to get there.
-    std::thread::sleep(Duration::from_millis(300));
     let sent = Command::new("kill").args(["-INT", &pid.to_string()]).status().unwrap();
     assert!(sent.success());
     let status = wait_bounded(&mut child, Duration::from_mins(1));
@@ -1118,16 +1181,74 @@ fn drain_fifo(path: &Path, bound: Duration) -> Vec<u8> {
 // concludes `incomplete`, never `verified`: nothing is written, and the
 // result cannot be applied. The signal path waits for the result to be
 // published (`PUBLISH_WAIT`): at 0 there is no result and this fails.
+/// Waits until `slip-cleanup` has been spawned (strictly AFTER
+/// `INTERRUPTED.store(SIGINT, SeqCst)` so `Scan` is guaranteed skipped) AND
+/// stays continuously parked in `wait_published` (`futex*`) with the store
+/// lock still held for 300 ms (well inside `PUBLISH_WAIT = 5s`). Under
+/// `PUBLISH_WAIT == 0` (M8), `wait_published` returns immediately without
+/// parking, `slip-cleanup` removes the store lock, and `slip` exits within
+/// milliseconds — failing this check 100% deterministically (WP-229 FR1, MF-1).
+fn wait_for_cleanup_publish_wait(child: &mut Child, pid: u32, lock_path: &Path) {
+    let sig_deadline = Instant::now() + Duration::from_mins(1);
+    let mut parked_since: Option<Instant> = None;
+    loop {
+        if let Some(st) = child.try_wait().unwrap() {
+            panic!(
+                "slip exited ({st}) before report fifo was drained \
+                 (signal cleanup did not wait for publication)"
+            );
+        }
+        let in_futex =
+            named_task_wchan(pid, "slip-cleanup").is_some_and(|w| w.starts_with("futex"));
+        if in_futex && lock_path.exists() {
+            let start = *parked_since.get_or_insert_with(Instant::now);
+            if start.elapsed() >= Duration::from_millis(300) {
+                break;
+            }
+        } else {
+            parked_since = None;
+        }
+        assert!(
+            Instant::now() < sig_deadline,
+            "slip-cleanup never stayed parked in wait_published; lock_exists={}, wchans={:?}",
+            lock_path.exists(),
+            task_wchans(pid)
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn s10_6_rename_interrupted_after_its_verify_phase() {
     use std::os::unix::process::ExitStatusExt as _;
     let t = Tree::three_files("sigint-scan");
     let plan = t.plan("store");
     let before = t.snapshot();
-    let mut cmd = Command::new(SLIP);
+    // Create `.rep.json.<pid>.tmp` as a FIFO BEFORE `exec`ing `slip` so its
+    // PID matches `$$` and the FIFO is guaranteed to exist before `slip`
+    // starts (WP-229).
+    let mut cmd = Command::new("sh");
     cmd.args([
-        "rename", "--plan", &plan, "--from", "f", "--to", "renamed", "--owned", "src", "--store",
-        "store", "-j", "2", "--report", "rep.json", "--write",
+        "-c",
+        "mkfifo \".rep.json.$$.tmp\" && exec \"$@\"",
+        "_",
+        SLIP,
+        "rename",
+        "--plan",
+        &plan,
+        "--from",
+        "f",
+        "--to",
+        "renamed",
+        "--owned",
+        "src",
+        "--store",
+        "store",
+        "-j",
+        "2",
+        "--report",
+        "rep.json",
+        "--write",
     ])
     .current_dir(&t.root)
     .stdin(Stdio::null())
@@ -1135,10 +1256,7 @@ fn s10_6_rename_interrupted_after_its_verify_phase() {
     .stderr(Stdio::piped());
     let mut child = cmd.spawn().unwrap();
     let pid = child.id();
-    // The map phase alone takes far longer than this: the fifo is there
-    // before the report is written (the read below proves it).
     let tmp = format!(".rep.json.{pid}.tmp");
-    mkfifo(&t, &tmp);
     let stdout = reader(child.stdout.take().unwrap());
     let stderr = reader(child.stderr.take().unwrap());
     let runs = t.path("store").join("runs").join(&plan);
@@ -1148,16 +1266,26 @@ fn s10_6_rename_interrupted_after_its_verify_phase() {
             d.flatten().any(|e| e.file_name().to_str().unwrap().starts_with("verify.1."))
         })
     };
-    while !verified() {
-        assert!(Instant::now() < deadline, "no verify phase record");
-        std::thread::sleep(Duration::from_millis(20));
+    // Wait until the verify phase record is published AND `slip` is blocked
+    // inside `write_report` opening `.rep.json.<pid>.tmp` (FIFO) — never send
+    // SIGINT on a wall-clock sleep.
+    while !(verified() && any_task_wchan(pid, COORDINATOR_FIFO_WCHANS)) {
+        if let Some(st) = child.try_wait().unwrap() {
+            panic!("slip exited prematurely ({st}) before blocking on report fifo");
+        }
+        assert!(
+            Instant::now() < deadline,
+            "slip never blocked on report fifo after verify (expected \
+             {COORDINATOR_FIFO_WCHANS:?}); verified={}, wchans={:?}",
+            verified(),
+            task_wchans(pid)
+        );
+        std::thread::sleep(Duration::from_millis(10));
     }
-    std::thread::sleep(Duration::from_millis(300));
     let sent = Command::new("kill").args(["-INT", &pid.to_string()]).status().unwrap();
     assert!(sent.success());
-    // Well inside the signal path's wait for the result.
-    std::thread::sleep(Duration::from_secs(1));
-    let report = drain_fifo(&t.path(&tmp), Duration::from_secs(10));
+    wait_for_cleanup_publish_wait(&mut child, pid, &t.path("store").join("lock"));
+    let report = drain_fifo(&t.path(&tmp), Duration::from_mins(1));
     assert!(!report.is_empty());
     let status = wait_bounded(&mut child, Duration::from_mins(1));
     let out = Out { status, stdout: stdout.join().unwrap(), stderr: stderr.join().unwrap() };
@@ -1294,10 +1422,12 @@ fn s8_2_unchanged_by_identity_hard_link() {
 
 // ----- an interrupted map (WP-076 fix round, should-fix 4) ------------------
 
-/// The map shards of round 1 of `plan` in the store.
+/// The published map shards of round 1 of `plan` in the store.
 fn map_shards(t: &Tree, plan: &str) -> usize {
     let dir = t.path("store").join("shards").join(plan).join("map.1");
-    std::fs::read_dir(dir).map_or(0, |d| d.flatten().count())
+    std::fs::read_dir(dir).map_or(0, |d| {
+        d.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "shard")).count()
+    })
 }
 
 /// WP-076's should-fix 4 (WP-157's fixture): `map -j 1` over four
@@ -1347,13 +1477,30 @@ fn interrupted_map(name: &str, call: &str) -> (Tree, String, Vec<String>) {
     .stdout(Stdio::null())
     .stderr(Stdio::null());
     let mut child = cmd.spawn().unwrap();
+    let pid = child.id();
     let deadline = Instant::now() + Duration::from_mins(1);
-    while map_shards(&t, &plan) < 2 {
-        assert!(Instant::now() < deadline, "no two map shards");
-        std::thread::sleep(Duration::from_millis(20));
+    // Wait until BOTH first two shards are published AND the third observer's
+    // worker is explicitly blocked in the kernel opening its FIFO header
+    // (WP-229: no wall-clock sleep).
+    while !(map_shards(&t, &plan) == 2
+        && children_with(pid, "__worker").iter().any(|&w| any_task_wchan(w, FIFO_OPEN_WCHANS)))
+    {
+        if let Some(st) = child.try_wait().unwrap() {
+            panic!("slip map exited prematurely ({st}) before third worker blocked on fifo");
+        }
+        if Instant::now() >= deadline {
+            let workers: Vec<_> =
+                children_with(pid, "__worker").into_iter().map(|w| (w, task_wchans(w))).collect();
+            panic!(
+                "third worker never blocked on fifo after two shards (expected \
+                 {FIFO_OPEN_WCHANS:?}); shards={}, coordinator={:?}, workers={workers:?}",
+                map_shards(&t, &plan),
+                task_wchans(pid)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
-    std::thread::sleep(Duration::from_millis(300));
-    let sent = Command::new("kill").args(["-INT", &child.id().to_string()]).status().unwrap();
+    let sent = Command::new("kill").args(["-INT", &pid.to_string()]).status().unwrap();
     assert!(sent.success());
     let status = wait_bounded(&mut child, Duration::from_mins(1));
     assert_eq!(status.signal(), Some(2));
@@ -2168,4 +2315,401 @@ fn s2_1_rename_relative_to_through_symlink() {
     assert_eq!(out.code(), Some(0), "{out:?}");
     let patch = std::fs::read_to_string(p.path("out.patch")).unwrap();
     assert!(patch.starts_with("--- a.cpp\n+++ a.cpp\n"), "{patch}");
+}
+
+/// Helper for WP-180 re-check e (SF-E3, N-E2, WA-E1): `src/h.h` declares
+/// `int f(int);`, `src/a.cpp` defines it, read-only `src/dep/dep.h` includes
+/// `h.h` and calls `f(1)` inside `#ifndef DEP_NO_F`, and `src/b.cpp` sets
+/// `DEP_NO_F` either via `#define` in source (`b_define`) or via command-line
+/// flags (`b_flags`).
+fn wp180_rename_f_tree(name: &str, b_flags: &str, b_define: bool) -> Tree {
+    let t = Tree::new(name);
+    t.write("src/h.h", "#pragma once\nint f(int);\n");
+    t.write("src/a.cpp", "#include \"h.h\"\nint f(int x) { return x + 1; }\n");
+    t.write(
+        "src/dep/dep.h",
+        "#ifndef DEP_NO_F\n#include \"../h.h\"\ninline int dep_call() { return f(1); }\n#endif\n\
+         int dep_other();\n",
+    );
+    let def = if b_define { "#define DEP_NO_F 1\n" } else { "" };
+    t.write(
+        "src/b.cpp",
+        &format!("{def}#include \"dep/dep.h\"\nint g() {{ return dep_other(); }}\n"),
+    );
+    let dir = t.root.to_str().unwrap().to_owned();
+    let items: Vec<String> = ["src/a.cpp", "src/b.cpp"]
+        .iter()
+        .map(|u| {
+            let flags = if *u == "src/b.cpp" { b_flags } else { "" };
+            format!(
+                "{{\"directory\": \"{dir}\", \"file\": \"{u}\", \"command\": \"clang++ \
+                 -std=c++17 {flags} -c {u}\"}}"
+            )
+        })
+        .collect();
+    t.write("cdb.json", &format!("[\n{}\n]\n", items.join(",\n")));
+    t
+}
+
+/// WP-180 re-check e SF-E3 + N-E2: section 44 (`ownership_pending`) driven end
+/// to end through `slip rename --write` / `slip check` / `conclude::permits`.
+/// Prints `ownership pending: 1 observer(s)` BEFORE `state not_verified`, prints
+/// the `ownership pending ... dep/dep.h:1:1` detail line, refuses `--write` with
+/// stderr naming `ownership pending 1`, and leaves the tree untouched. Also
+/// verifies `slip apply --write` names a cause on stderr.
+#[test]
+fn wp180_sf_e3_and_ne2_rename_witness_pending_names_cause() {
+    let t = wp180_rename_f_tree("wp180-sf-e3-pending", "", true);
+    let plan = t.plan("store");
+    let before = t.snapshot();
+    let out = rename(&t, &plan, &["--readonly", "src/dep", "--write"]);
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert_eq!(last_state(&out), Some("not_verified"), "{out:?}");
+    // N-E2 tally line appears BEFORE `state not_verified`.
+    let tally_pos = out
+        .stdout
+        .find("ownership pending: 1 observer(s)\n")
+        .unwrap_or_else(|| panic!("missing ownership pending tally before state:\n{}", out.stdout));
+    let state_pos = out.stdout.find("state not_verified\n").unwrap();
+    assert!(tally_pos < state_pos, "tally must precede state:\n{}", out.stdout);
+    // Detail line after state names the cause and opener location.
+    assert!(
+        out.stdout.contains(
+            "ownership pending unsupported ownership/skipped-group-reads-owned-macro at "
+        ) && out.stdout.contains("dep/dep.h:1:1"),
+        "{}",
+        out.stdout
+    );
+    // N-E2 stderr refusal names `ownership pending 1`.
+    assert!(
+        out.stderr
+            .contains("its state `not_verified` (ownership pending 1) does not permit `--write`"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(t.snapshot(), before, "tree must not be written");
+
+    // N-F4: `slip apply --write` (and `--patch`) on the stored result names
+    // `ownership pending 1` on stderr, matching `slip rename`.
+    let result_id = out.id("result");
+    let app = t.slip(&["apply", "--result", &result_id, "--write", "--store", "store"]);
+    assert_eq!(app.code(), Some(1), "{app:?}");
+    assert!(
+        app.stderr
+            .contains("its state `not_verified` (ownership pending 1) does not permit `--write`"),
+        "{}",
+        app.stderr
+    );
+    let patch_path = t.path("out.patch");
+    let app_patch = t.slip(&[
+        "apply",
+        "--result",
+        &result_id,
+        "--patch",
+        patch_path.to_str().unwrap(),
+        "--store",
+        "store",
+    ]);
+    assert_eq!(app_patch.code(), Some(1), "{app_patch:?}");
+    assert!(
+        app_patch
+            .stderr
+            .contains("its state `not_verified` (ownership pending 1) does not permit `--patch`"),
+        "{}",
+        app_patch.stderr
+    );
+    assert!(!patch_path.exists(), "patch file must not be written");
+    assert_eq!(t.snapshot(), before, "tree must still not be written");
+}
+
+/// WP-180 limit (iii) option (c) — WA-E1 (`rename_f` with `-DDEP_NO_F=1`):
+/// indeterminate since WP-216 (D2: `state not_verified`, exit 1, the
+/// pending cause `kiln/skipped-include-rows`), records
+/// `verify.ownership.cmdline_skipped_groups` and per-site note naming
+/// `dep/dep.h:1:1 (DEP_NO_F)`, and emits neither counter nor note on a clean
+/// rename without cmdline-hidden read-only skipped groups.
+#[test]
+fn wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes() {
+    let t = wp180_rename_f_tree("wp180-wa-e1-cmdline", "-DDEP_NO_F=1", false);
+    let plan = t.plan("store");
+    let rep = t.path("report.json");
+    let out = rename(&t, &plan, &["--readonly", "src/dep", "--report", rep.to_str().unwrap()]);
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert_eq!(last_state(&out), Some("not_verified"), "{out:?}");
+    assert!(
+        out.stdout.contains("ownership pending unsupported kiln/skipped-include-rows at "),
+        "{out:?}"
+    );
+    assert!(
+        out.stdout.contains("note: verify.ownership.cmdline_skipped_groups 1 across 1 site(s)"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains("note: cmdline skipped group at ")
+            && out.stdout.contains("dep/dep.h:1:1 (DEP_NO_F) in 1 observer(s)"),
+        "{}",
+        out.stdout
+    );
+    let report = slip_model::json::parse(&std::fs::read(&rep).unwrap()).unwrap();
+    let cs = report
+        .get("agreement")
+        .and_then(|a| a.get("cmdline_skipped"))
+        .expect("agreement.cmdline_skipped");
+    assert_eq!(cs.get("groups").and_then(slip_model::json::Value::as_u64), Some(1));
+    assert_eq!(cs.get("sites").and_then(slip_model::json::Value::as_u64), Some(1));
+    assert_eq!(
+        report
+            .get("ownership")
+            .and_then(|o| o.get("counters"))
+            .and_then(|c| c.get("verify.ownership.cmdline_skipped_groups"))
+            .and_then(slip_model::json::Value::as_u64),
+        Some(1)
+    );
+
+    // Control: clean rename with a read-only header that has no cmdline-skipped group.
+    let c = Tree::new("wp180-wa-e1-clean");
+    c.write("src/h.h", "#pragma once\nint f(int);\n");
+    c.write("src/a.cpp", "#include \"h.h\"\nint f(int x) { return x + 1; }\n");
+    c.write("src/dep/dep.h", "int dep_other();\n");
+    c.write("src/b.cpp", "#include \"dep/dep.h\"\nint g() { return dep_other(); }\n");
+    c.db(&["src/a.cpp", "src/b.cpp"]);
+    let cplan = c.plan("store");
+    let crep = c.path("report.json");
+    let cout = rename(&c, &cplan, &["--readonly", "src/dep", "--report", crep.to_str().unwrap()]);
+    assert_eq!(cout.code(), Some(0), "{cout:?}");
+    assert_eq!(last_state(&cout), Some("verified"), "{cout:?}");
+    assert!(!cout.stdout.contains("cmdline"), "{}", cout.stdout);
+    let creport = slip_model::json::parse(&std::fs::read(&crep).unwrap()).unwrap();
+    assert!(creport.get("agreement").and_then(|a| a.get("cmdline_skipped")).is_none());
+    assert!(
+        creport
+            .get("ownership")
+            .and_then(|o| o.get("counters"))
+            .and_then(|x| x.get("verify.ownership.cmdline_skipped_groups"))
+            .is_none()
+    );
+}
+
+/// WP-216 round 5, re-check N-2: `slip rename` and `slip check` print the
+/// predefine counter's note (through `transform/report.rs::details`, as
+/// they print section 47's), and stay verified. `dep/dep.h`'s `#if
+/// __cplusplus < 201103L` group reads only a predefine and holds a skipped
+/// `#include` of the owned `h.h`: counted, not pending (ledger row 86).
+/// The note names no site: the counter has no per-site attribution yet
+/// (`docs/wp/WP-216.md`, round 5 open items).
+#[test]
+fn wp216_r5_rename_and_check_print_the_predefine_note() {
+    const NOTE: &str = "note: verify.ownership.predefine_skipped_includes 1 (predefine ";
+    let t = wp180_rename_f_tree("wp216-r5-predefine-note", "", false);
+    t.write(
+        "src/dep/dep.h",
+        "#if __cplusplus < 201103L\n#include \"../h.h\"\ninline int dep_call() { return f(1); }\n\
+         #endif\nint dep_other();\n",
+    );
+    let plan = t.plan("store");
+    let rep = t.path("report.json");
+    let out = rename(&t, &plan, &["--readonly", "src/dep", "--report", rep.to_str().unwrap()]);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(last_state(&out), Some("verified"), "{out:?}");
+    assert!(out.stdout.lines().any(|l| l.starts_with(NOTE)), "{}", out.stdout);
+    assert!(!out.stdout.contains("cmdline"), "{}", out.stdout);
+    assert!(!out.stdout.contains("ownership pending"), "{}", out.stdout);
+    let report = slip_model::json::parse(&std::fs::read(&rep).unwrap()).unwrap();
+    assert_eq!(
+        report
+            .get("ownership")
+            .and_then(|o| o.get("counters"))
+            .and_then(|c| c.get("verify.ownership.predefine_skipped_includes"))
+            .and_then(slip_model::json::Value::as_u64),
+        Some(1)
+    );
+
+    let check = t.slip(&[
+        "check",
+        "--plan",
+        &plan,
+        "--round",
+        "1",
+        "--edits",
+        &out.id("edits"),
+        "--store",
+        "store",
+    ]);
+    assert_eq!(check.code(), Some(0), "{check:?}");
+    assert_eq!(last_state(&check), Some("verified"), "{check:?}");
+    assert!(check.stdout.lines().any(|l| l.starts_with(NOTE)), "{}", check.stdout);
+    assert_eq!(check.id("result"), out.id("result"), "{check:?}");
+}
+
+/// WP-247 re-check 247c N4: `slip rename` and `slip check` print the
+/// `verify.ownership.cmdline_once_guard_skips` note (through
+/// `transform/report.rs::details`, as they print the predefine note), and
+/// stay verified. Read-only `dep/o.h` has its `#pragma once` under `#if
+/// defined(CMD_ONCE)`; `dep/dep.h` includes it twice; `b.cpp` is built
+/// `-DCMD_ONCE`: the second inclusion is a once skip Kiln marks
+/// `CMDLINE`, counted 1 (limit (iii)), not pending.
+#[test]
+fn wp247_rename_and_check_print_the_cmdline_once_guard_note() {
+    const NOTE: &str = "note: verify.ownership.cmdline_once_guard_skips 1 (guard or once ";
+    let t = wp180_rename_f_tree("wp247-cmdline-once-note", "-DCMD_ONCE", false);
+    t.write("src/dep/dep.h", "#include \"o.h\"\n#include \"o.h\"\nint dep_other();\n");
+    t.write("src/dep/o.h", "#if defined(CMD_ONCE)\n#pragma once\n#endif\nint dep_o();\n");
+    let plan = t.plan("store");
+    let rep = t.path("report.json");
+    let out = rename(&t, &plan, &["--readonly", "src/dep", "--report", rep.to_str().unwrap()]);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(last_state(&out), Some("verified"), "{out:?}");
+    assert!(out.stdout.lines().any(|l| l.starts_with(NOTE)), "{}", out.stdout);
+    assert!(!out.stdout.contains("ownership pending"), "{}", out.stdout);
+    let report = slip_model::json::parse(&std::fs::read(&rep).unwrap()).unwrap();
+    assert_eq!(
+        report
+            .get("ownership")
+            .and_then(|o| o.get("counters"))
+            .and_then(|c| c.get("verify.ownership.cmdline_once_guard_skips"))
+            .and_then(slip_model::json::Value::as_u64),
+        Some(1)
+    );
+
+    let check = t.slip(&[
+        "check",
+        "--plan",
+        &plan,
+        "--round",
+        "1",
+        "--edits",
+        &out.id("edits"),
+        "--store",
+        "store",
+    ]);
+    assert_eq!(check.code(), Some(0), "{check:?}");
+    assert_eq!(last_state(&check), Some("verified"), "{check:?}");
+    assert!(check.stdout.lines().any(|l| l.starts_with(NOTE)), "{}", check.stdout);
+    assert_eq!(check.id("result"), out.id("result"), "{check:?}");
+}
+
+/// WP-180 re-check e N-E2: stderr refusal names its concrete cause across
+/// non-permitted states (`residue`, `partial selection`, and `not_verified`
+/// `mismatch`/`not_parsed`/`stale`) for both `slip rename --write` and
+/// `slip apply --write`.
+#[allow(clippy::too_many_lines, reason = "checks 4 N-E2 refusal cause paths end to end")]
+#[test]
+fn wp180_ne2_refusal_names_cause_across_paths() {
+    // 1. Residue (`verified_with_residue` without `--allow-residue`).
+    let dep_tree = dependent_tree("ne2-residue");
+    let dep_plan = dep_tree.plan("store");
+    let out = dep_tree.slip(&[
+        "rename",
+        "--plan",
+        &dep_plan,
+        "--from",
+        "m::h",
+        "--to",
+        "k",
+        "--owned",
+        "src",
+        "--store",
+        "store",
+        "--dependent",
+        "offer",
+        "--write",
+    ]);
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert!(
+        out.stderr.contains("its state `verified_with_residue` (residue ")
+            || out.stderr.contains("its state `not_verified` ("),
+        "{}",
+        out.stderr
+    );
+    // Dependent-leave produces `not_verified` with `not_parsed 1`.
+    let out_leave = rename_dependent(&dep_tree, &["--write"]);
+    assert_eq!(out_leave.code(), Some(1), "{out_leave:?}");
+    assert!(
+        out_leave
+            .stderr
+            .contains("its state `not_verified` (not_parsed 1) does not permit `--write`"),
+        "{}",
+        out_leave.stderr
+    );
+    let rid = out_leave.id("result");
+    let app = dep_tree.slip(&["apply", "--result", &rid, "--write", "--store", "store"]);
+    assert_eq!(app.code(), Some(1), "{app:?}");
+    assert!(
+        app.stderr.contains("its state `not_verified` (not_parsed 1) does not permit `--write`"),
+        "{}",
+        app.stderr
+    );
+
+    // 2. Partial selection (`--only a.cpp` leaves `b.cpp` as `not_compiled` residue too):
+    // without `--allow-residue` names both `residue 1, partial selection`; with
+    // `--allow-residue` names `partial selection` alone.
+    let partial_tree = Tree::three_files("ne2-partial");
+    let partial_plan = partial_tree.plan("store");
+    let partial_out = rename(&partial_tree, &partial_plan, &["--only", "a.cpp", "--write"]);
+    assert_eq!(partial_out.code(), Some(1), "{partial_out:?}");
+    assert!(
+        partial_out.stderr.contains(
+            "its state `verified_with_residue` (residue 1, partial selection) does not permit `--write`"
+        ),
+        "{}",
+        partial_out.stderr
+    );
+    let partial_rid = partial_out.id("result");
+    let partial_app = partial_tree.slip(&[
+        "apply",
+        "--result",
+        &partial_rid,
+        "--write",
+        "--allow-residue",
+        "--store",
+        "store",
+    ]);
+    assert_eq!(partial_app.code(), Some(1), "{partial_app:?}");
+    assert!(
+        partial_app.stderr.contains(
+            "its state `verified_with_residue` (partial selection) does not permit `--write`"
+        ),
+        "{}",
+        partial_app.stderr
+    );
+
+    // 3. `refused` (`edit set refused` — read-only code calls owned `f` without `-DDEP_NO_F`).
+    let refused_tree = wp180_rename_f_tree("ne2-refused", "", false);
+    let refused_plan = refused_tree.plan("store");
+    let refused_out = rename(&refused_tree, &refused_plan, &["--readonly", "src/dep", "--write"]);
+    assert_eq!(refused_out.code(), Some(1), "{refused_out:?}");
+    assert!(
+        refused_out
+            .stderr
+            .contains("its state `refused` (edit set refused) does not permit `--write`"),
+        "{}",
+        refused_out.stderr
+    );
+
+    // 4. `not_verified` from `stale 1` (checked edit set drops a.cpp's edits so a.cpp stays stale).
+    let stale_tree = Tree::three_files("ne2-stale");
+    let stale_plan = stale_tree.plan("store");
+    let stale_ren = rename(&stale_tree, &stale_plan, &[]);
+    let mut set = edit_set(&stale_tree, "store", &stale_ren.id("edits"));
+    let file_a = file_of(&set, &stale_tree, "src/a.cpp");
+    set.edits.retain(|e| e.file != file_a);
+    set.files.remove(file_a as usize);
+    for e in &mut set.edits {
+        if e.file > file_a {
+            e.file -= 1;
+        }
+    }
+    let chk = check_with(&stale_tree, &stale_plan, &set, "stale.edts");
+    let stale_rid = chk.id("result");
+    let stale_app =
+        stale_tree.slip(&["apply", "--result", &stale_rid, "--write", "--store", "store"]);
+    assert_eq!(stale_app.code(), Some(1), "{stale_app:?}");
+    assert!(
+        stale_app.stderr.contains("its state `not_verified` (")
+            && stale_app.stderr.contains("stale 1")
+            && stale_app.stderr.contains("does not permit `--write`"),
+        "{}",
+        stale_app.stderr
+    );
 }

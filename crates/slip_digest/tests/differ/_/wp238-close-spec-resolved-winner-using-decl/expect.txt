@@ -1,0 +1,5 @@
+changed acme::C
+added acme::<shadow template <class> requires true int b::g(type-parameter-0-0)>
+added acme::<using b::g>
+added acme::C::<friend b::g<acme::C>(acme::C)>
+removed acme::C::<friend a::g<acme::C>(acme::C)>

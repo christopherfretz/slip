@@ -245,10 +245,14 @@ fn decl_words(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
             };
             let (depth, index, pack) = (p.depth, p.index, p.pack);
             if node.kind() == DeclKind::NonTypeTemplateParm {
-                s.uv(D_NTTP).uv(u64::from(depth)).uv(u64::from(index)).bool(pack);
+                s.uv(D_NTTP);
+                crate::templ::write_head_depth(w, s, u32::from(depth));
+                s.uv(u64::from(index)).bool(pack);
                 nttp_type(w, s, node.ty());
             } else {
-                s.uv(D_TEMPLATE_PARM).uv(u64::from(depth)).uv(u64::from(index)).bool(pack);
+                s.uv(D_TEMPLATE_PARM);
+                crate::templ::write_head_depth(w, s, u32::from(depth));
+                s.uv(u64::from(index)).bool(pack);
             }
         }
         DeclKind::ParmVar => {
@@ -320,11 +324,20 @@ fn push_args(w: &mut Walk<'_>, s: &mut Stream, l: Option<ArgListId>, stack: &mut
         return;
     };
     let types = &w.ast.types;
-    let canon = types.canonical_args(l);
-    let args: Vec<TemplateArg> = types.args(canon).to_vec();
+    // Read `l` itself rather than `canonical_args(l)` so `ArgView::Expr` with
+    // a profile keeps this site's own `expr` (written with `arg_view::PROFILE`
+    // via `write_arg`), matching `own_spelling::args`.
+    let args: Vec<TemplateArg> = types
+        .args(l)
+        .iter()
+        .map(|&a| match a.view() {
+            ArgView::Expr { .. } | ArgView::Pack(_) => a,
+            _ => types.canonical_arg(a),
+        })
+        .collect();
     if !args.iter().any(|a| matches!(a.view(), ArgView::Expr { profile: None, .. })) {
         s.uv(ARGS_LIST);
-        w.write_args(s, canon);
+        w.write_args(s, l);
         return;
     }
     s.uv(ARGS_EACH).count(args.len());
@@ -438,22 +451,6 @@ fn spelled_type_name(
     }
 }
 
-/// The template of a class template name to deduce (Kiln's `ctad_word`).
-fn ctad(w: &mut Walk<'_>, s: &mut Stream, q: QualType) {
-    let ast = w.ast;
-    match ast.types.view(q.ty()) {
-        TypeView::DeducedTemplateSpecialization { name, deduced }
-            if deduced.is_none_or(|d| d == QualType::DEPENDENT) =>
-        {
-            s.opt(true);
-            w.write_template_name(s, name);
-        }
-        _ => {
-            s.opt(false);
-        }
-    }
-}
-
 /// A tag of a decoded `aux`, or `uv 0` and `cause`.
 fn aux_tag(s: &mut Stream, row: Option<crate::tables::Row>, cause: &'static str) {
     match row {
@@ -492,6 +489,7 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
     let aux = n.aux();
     let id = ExprId::try_new;
     let mark = stack.len();
+    crate::operands::mark_in_head(w, e);
     if may_round_here(w, e) {
         raise_unlisted(w);
     }
@@ -591,7 +589,8 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
                 raise_unlisted(w);
             }
             // An overloaded member's qualifier (rule 11).
-            if let Some(q) = x.cold.member_overload.get(e).and_then(|m| m.qualifier)
+            if let Some(m) = x.cold.member_overload.get(e)
+                && let Some(q) = m.qualifier
                 && crate::own_spelling::nns_left_out(w, q)
             {
                 raise_unlisted(w);
@@ -731,13 +730,14 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
         }
         K::CXXFoldExpr => {
             tag(s, k);
-            aux_tag(
-                s,
-                BinaryOp::from_u8(aux).map(|o| binary_op::row(&o)),
-                "profile/CXXFoldExpr.aux",
-            );
+            let op = BinaryOp::from_u8(aux);
+            aux_tag(s, op.map(|o| binary_op::row(&o)), "profile/CXXFoldExpr.aux");
             // The fold's definition-context operator set (`oper_lookups`,
-            // Kiln WP-2625) is left out as a dependent operator's is (WP-138).
+            // Kiln WP-2625) is left out as a dependent operator's is (WP-138);
+            // a fold over `->*` without one is refused, as in the full walk.
+            if let Some(op) = op {
+                crate::expr_dep::fold_set_or_refuse(w, s, e, op);
+            }
             oper_left_out(w, e);
             stack.extend([P::Opt(id(n.a())), P::Opt(id(n.b()))]);
         }
@@ -805,7 +805,6 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
             tag(s, k);
             s.bool(aux & 1 != 0);
             w.write_type(s, t);
-            ctad(w, s, t);
             push_list_raw(w, n.a(), stack);
         }
         K::CXXParenListInitExpr => {

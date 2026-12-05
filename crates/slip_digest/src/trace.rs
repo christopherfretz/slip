@@ -181,11 +181,13 @@ fn traces_into(w: &mut Walk<'_>, written: &[Written], keys: &[Digest], out: &mut
         if keys.binary_search(&u.key).is_err() {
             continue;
         }
-        let again = match (u.entity, u.owner) {
+        let again = match (u.entity, u.owner()) {
             (None, Some(_)) if u.operands.is_some() => Some(crate::operands::order_again(w)),
             (None, _) => Some(order(w)),
             (Some(e), Some(parent))
-                if u.operands.is_some() && u.resolved.is_none() && u.default_argument.is_none() =>
+                if u.operands.is_some()
+                    && u.resolved().is_none()
+                    && u.default_argument().is_none() =>
             {
                 operand_unit(w, written, u, parent, e)
             }
@@ -202,7 +204,7 @@ fn traces_into(w: &mut Walk<'_>, written: &[Written], keys: &[Digest], out: &mut
         }
         // `<order>`'s operand unit has its site-9 entries' marks.
         let first_only = (u.entity.is_none() && u.operands.is_none())
-            || (u.owner.is_none() && content(w, u.entity));
+            || (u.owner().is_none() && content(w, u.entity));
         out.push(made(w, u, again, first_only, &unit_keys));
         #[cfg(test)]
         tests::panic_at(tests::IN_THE_LOOP);
@@ -285,7 +287,7 @@ fn content_again(w: &mut Walk<'_>, e: DeclId, operands: bool) -> Recording {
     w.restore_types(types);
     w.unit = saved;
     if fresh {
-        w.content_in_progress.remove(&e);
+        w.content_in_progress.remove(e);
     }
     if let Some(h) = memo {
         w.content.insert(e, h);
@@ -336,7 +338,7 @@ fn part(
     if let std::collections::hash_map::Entry::Vacant(slot) = parts.entry(e) {
         let owner = written
             .iter()
-            .find(|o| o.entity == Some(e) && o.owner.is_none() && o.kind != KeyKind::Order);
+            .find(|o| o.entity == Some(e) && o.owner().is_none() && o.kind != KeyKind::Order);
         match owner {
             Some(owner) => slot.insert(parts_again(w, e, owner)),
             // A local function an instantiation made, whose
@@ -353,7 +355,9 @@ fn part(
     again
         .iter()
         .find(|(q, _)| {
-            q.key == u.key && q.resolved == u.resolved && q.default_argument == u.default_argument
+            q.key == u.key
+                && q.resolved() == u.resolved()
+                && q.default_argument() == u.default_argument()
         })
         .map(|(_, r)| r.clone())
 }
@@ -605,7 +609,12 @@ int v = h(1);
             |p| {
                 assert_eq!(p.errors, 0, "{}", p.diagnostics);
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 f(&input)
             },
         )
@@ -626,9 +635,11 @@ int v = h(1);
             read_only: ReadOnly::NO_FILE,
             existing: &[],
             existing_local: &[],
+            existing_openings: &[],
             detail: Detail::All,
             names: true,
             rule_use: false,
+            reach_net: false,
             owned_lists: false,
         }
     }

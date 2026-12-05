@@ -1,10 +1,11 @@
 //! The overlay, kind `OVLY` (`spec/edits.md` §7.1, `spec/verify.md` §10.1).
-//! Work package WP-061; the order of checks, the messages and the JSON form
-//! are `spec/landed/edits/WP-061.md` §3.
+//! Work package WP-061 (version 1) and WP-188 (version 2: per-file edit
+//! `spans`); the order of checks, the messages and the JSON form are
+//! `spec/landed/edits/WP-061.md` §3 and `spec/edits.md` §7.1.
 
 use crate::Digest;
 use crate::json::Value;
-use crate::overlay::{Content, Obligation, Overlay, OverlayFile};
+use crate::overlay::{Content, Obligation, Overlay, OverlayFile, OverlaySpan};
 use crate::transform::is_file_path;
 use crate::wire::{Decoder, Encoder};
 
@@ -21,10 +22,17 @@ use super::{
 /// The section id (§7.1).
 const OVERLAY: u64 = 1;
 
+/// The version an overlay is written in: version 2 iff any file carries
+/// `spans`, else version 1 (preserving version 1 bytes and content ids).
+fn version_of(x: &Overlay) -> u32 {
+    if x.has_spans() { Overlay::VERSION } else { 1 }
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Loc {
     Files,
     File(usize),
+    Span(usize, usize),
     Spelling(usize),
 }
 
@@ -34,16 +42,19 @@ impl Loc {
         match self {
             Loc::Files => format!("{S}.files"),
             Loc::File(i) => format!("{S}.files[{i}]"),
+            Loc::Span(i, j) => format!("{S}.files[{i}].spans[{j}]"),
             Loc::Spelling(i) => format!("{S}.spellings[{i}]"),
         }
     }
 }
 
 /// The first violation, each rule over its whole list before the next:
-/// `files` not empty, canonical paths of files, strictly ascending by path; `spellings`
-/// strictly ascending, each `file` an index of `files`, `lo < hi <=
-/// post.size`.
-fn violation(x: &Overlay) -> Option<(Loc, &'static str)> {
+/// `files` not empty, canonical paths of files, strictly ascending by path;
+/// version/spans rules (`OVLY` v2: spans in bounds, non-empty in at least one
+/// coordinate, strictly ascending and disjoint in both coordinates);
+/// `spellings` strictly ascending, each `file` an index of `files`,
+/// `lo < hi <= post.size`.
+fn violation(x: &Overlay, version: u32) -> Option<(Loc, &'static str)> {
     if x.files.is_empty() {
         return Some((Loc::Files, "an overlay has no file"));
     }
@@ -52,6 +63,43 @@ fn violation(x: &Overlay) -> Option<(Loc, &'static str)> {
     }
     if let Some(i) = (1..x.files.len()).find(|&i| x.files[i - 1].path >= x.files[i].path) {
         return Some((Loc::File(i), "files are not strictly ascending by path"));
+    }
+    if version == 1
+        && let Some(i) = x.files.iter().position(|f| !f.spans.is_empty())
+    {
+        return Some((Loc::Span(i, 0), "a version 1 container has a span"));
+    }
+    if version >= 2 && !x.has_spans() {
+        return Some((Loc::Files, "a version 2 container has no span"));
+    }
+    for (i, f) in x.files.iter().enumerate() {
+        for (j, s) in f.spans.iter().enumerate() {
+            if s.pre_lo > s.pre_hi || s.pre_hi > f.pre.size {
+                return Some((Loc::Span(i, j), "a span's pre range is inverted or past pre.size"));
+            }
+            if s.post_lo > s.post_hi || s.post_hi > f.post.size {
+                return Some((
+                    Loc::Span(i, j),
+                    "a span's post range is inverted or past post.size",
+                ));
+            }
+            if s.pre_lo == s.pre_hi && s.post_lo == s.post_hi {
+                return Some((Loc::Span(i, j), "a span is empty in both coordinates"));
+            }
+            if j > 0 {
+                let prev = f.spans[j - 1];
+                let pre_ok =
+                    prev.pre_hi <= s.pre_lo && (prev.pre_lo, prev.pre_hi) < (s.pre_lo, s.pre_hi);
+                let post_ok = prev.post_hi <= s.post_lo
+                    && (prev.post_lo, prev.post_hi) < (s.post_lo, s.post_hi);
+                if !pre_ok || !post_ok {
+                    return Some((
+                        Loc::Span(i, j),
+                        "spans are not strictly ascending and disjoint in both coordinates",
+                    ));
+                }
+            }
+        }
     }
     let s = &x.spellings;
     if let Some(i) = (1..s.len()).find(|&i| s[i - 1] >= s[i]) {
@@ -76,13 +124,17 @@ fn violation(x: &Overlay) -> Option<(Loc, &'static str)> {
 }
 
 pub(super) fn check(x: &Overlay) -> std::result::Result<(), (String, &'static str)> {
-    violation(x).map_or(Ok(()), |(l, what)| Err((l.path(), what)))
+    violation(x, version_of(x)).map_or(Ok(()), |(l, what)| Err((l.path(), what)))
 }
 
 // ---------------------------------------------------------------------------
 // Binary
 
 pub(super) fn encode(x: &Overlay, extras: &[Extra<'_>]) -> Vec<u8> {
+    encode_as(x, extras, version_of(x))
+}
+
+pub(super) fn encode_as(x: &Overlay, extras: &[Extra<'_>], version: u32) -> Vec<u8> {
     let mut e = Encoder::new();
     e.digest(&x.edits).count(x.files.len());
     for f in &x.files {
@@ -91,28 +143,53 @@ pub(super) fn encode(x: &Overlay, extras: &[Extra<'_>]) -> Vec<u8> {
             .digest(&f.pre.content)
             .uv(f.post.size)
             .digest(&f.post.content);
+        if version >= 2 {
+            e.count(f.spans.len());
+            for s in &f.spans {
+                e.uv(s.pre_lo).uv(s.pre_hi).uv(s.post_lo).uv(s.post_hi);
+            }
+        }
     }
     e.count(x.spellings.len());
     for o in &x.spellings {
         e.uv(o.file).uv(o.lo).uv(o.hi).digest(&o.key);
     }
-    seal(Overlay::KIND, Overlay::VERSION, &[(OVERLAY, e.as_bytes())], extras)
+    seal(Overlay::KIND, version, &[(OVERLAY, e.as_bytes())], extras)
 }
 
 fn dec_content(d: &mut Decoder<'_>) -> Result<Content> {
     Ok(Content { size: d.uv()?, content: d.digest()? })
 }
 
-/// The overlay, its unknown ignorable sections and its content id.
-pub(super) fn decode(bytes: &[u8]) -> Result<(Overlay, Vec<Extra<'_>>, Digest)> {
+/// The overlay, its unknown ignorable sections, its content id, and its container version.
+pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Overlay, Vec<Extra<'_>>, Digest, u32)> {
     let opened = open(bytes, Overlay::KIND, Overlay::VERSION, [OVERLAY])?;
+    let version = opened.version;
     let [section] = opened.sections;
     let mut d = super::required(section, opened.end, "overlay has no overlay section")?;
     let edits = d.digest()?;
     let files_at = d.offset();
     let mut file_offsets = Vec::new();
+    let mut span_offsets: Vec<Vec<usize>> = Vec::new();
     let files = dec_list(&mut d, Some(&mut file_offsets), |d| {
-        Ok(OverlayFile { path: d.bytes()?.to_vec(), pre: dec_content(d)?, post: dec_content(d)? })
+        let path = d.bytes()?.to_vec();
+        let pre = dec_content(d)?;
+        let post = dec_content(d)?;
+        let mut s_offs = Vec::new();
+        let spans = if version >= 2 {
+            dec_list(d, Some(&mut s_offs), |d| {
+                Ok(OverlaySpan {
+                    pre_lo: d.uv()?,
+                    pre_hi: d.uv()?,
+                    post_lo: d.uv()?,
+                    post_hi: d.uv()?,
+                })
+            })?
+        } else {
+            Vec::new()
+        };
+        span_offsets.push(s_offs);
+        Ok(OverlayFile { path, pre, post, spans })
     })?;
     let mut spelling_offsets = Vec::new();
     let spellings = dec_list(&mut d, Some(&mut spelling_offsets), |d| {
@@ -120,15 +197,22 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Overlay, Vec<Extra<'_>>, Digest)> 
     })?;
     d.finish()?;
     let x = Overlay { edits, files, spellings };
-    if let Some((l, what)) = violation(&x) {
+    if let Some((l, what)) = violation(&x, version) {
         let at = match l {
             Loc::Files => files_at,
             Loc::File(i) => file_offsets[i],
+            Loc::Span(i, j) => span_offsets[i][j],
             Loc::Spelling(i) => spelling_offsets[i],
         };
         return Err(malformed(at, what));
     }
-    Ok((x, opened.extras, opened.content_id))
+    Ok((x, opened.extras, opened.content_id, version))
+}
+
+/// The overlay, its unknown ignorable sections and its content id.
+pub(super) fn decode(bytes: &[u8]) -> Result<(Overlay, Vec<Extra<'_>>, Digest)> {
+    let (x, extras, id, _) = decode_versioned(bytes)?;
+    Ok((x, extras, id))
 }
 
 // ---------------------------------------------------------------------------
@@ -136,19 +220,44 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Overlay, Vec<Extra<'_>>, Digest)> 
 
 const NAMES: [SectionName; 1] = [SectionName { id: OVERLAY, name: "overlay", required: true }];
 const FIELDS: [&str; 3] = ["edits", "files", "spellings"];
-const FILE: [&str; 3] = ["path", "pre", "post"];
+const FILE_V1: [&str; 3] = ["path", "pre", "post"];
+const FILE_V2: [&str; 4] = ["path", "pre", "post", "spans"];
 const CONTENT: [&str; 2] = ["size", "content"];
+const SPAN: [&str; 4] = ["pre_lo", "pre_hi", "post_lo", "post_hi"];
 const OBLIGATION: [&str; 4] = ["file", "lo", "hi", "key"];
 
 fn json_content(c: &Content) -> Value {
     record(CONTENT, [json_uv(c.size), json_digest(&c.content)])
 }
 
+fn json_span(s: &OverlaySpan) -> Value {
+    record(SPAN, [json_uv(s.pre_lo), json_uv(s.pre_hi), json_uv(s.post_lo), json_uv(s.post_hi)])
+}
+
 pub(super) fn render(x: &Overlay, extras: &[Extra<'_>]) -> Value {
+    render_as(x, extras, version_of(x))
+}
+
+pub(super) fn render_as(x: &Overlay, extras: &[Extra<'_>], version: u32) -> Value {
     let files = x
         .files
         .iter()
-        .map(|f| record(FILE, [json_bytes(&f.path), json_content(&f.pre), json_content(&f.post)]))
+        .map(|f| {
+            if version >= 2 {
+                let spans = f.spans.iter().map(json_span).collect();
+                record(
+                    FILE_V2,
+                    [
+                        json_bytes(&f.path),
+                        json_content(&f.pre),
+                        json_content(&f.post),
+                        Value::Array(spans),
+                    ],
+                )
+            } else {
+                record(FILE_V1, [json_bytes(&f.path), json_content(&f.pre), json_content(&f.post)])
+            }
+        })
         .collect();
     let spellings = x
         .spellings
@@ -159,7 +268,7 @@ pub(super) fn render(x: &Overlay, extras: &[Extra<'_>]) -> Value {
         .collect();
     let overlay =
         record(FIELDS, [json_digest(&x.edits), Value::Array(files), Value::Array(spellings)]);
-    render_container(Overlay::KIND, Overlay::VERSION, vec![("overlay", overlay)], extras)
+    render_container(Overlay::KIND, version, &NAMES, vec![("overlay", overlay)], extras)
 }
 
 fn read_content(v: &Value, at: &At<'_>) -> JResult<Content> {
@@ -170,9 +279,20 @@ fn read_content(v: &Value, at: &At<'_>) -> JResult<Content> {
     })
 }
 
-/// The overlay and the unknown ignorable sections of a JSON rendering.
-pub(super) fn read(v: &Value) -> JResult<(Overlay, OwnedExtras)> {
+fn read_span(v: &Value, at: &At<'_>) -> JResult<OverlaySpan> {
+    let [pre_lo, pre_hi, post_lo, post_hi] = read_record(v, at, SPAN)?;
+    Ok(OverlaySpan {
+        pre_lo: read_uv(pre_lo, &at.key("pre_lo"))?,
+        pre_hi: read_uv(pre_hi, &at.key("pre_hi"))?,
+        post_lo: read_uv(post_lo, &at.key("post_lo"))?,
+        post_hi: read_uv(post_hi, &at.key("post_hi"))?,
+    })
+}
+
+/// The overlay, its unknown ignorable sections, and container version from JSON.
+pub(super) fn read_versioned(v: &Value) -> JResult<(Overlay, OwnedExtras, u32)> {
     let s = read_container(v, Overlay::KIND, Overlay::VERSION, &NAMES)?;
+    let version = s.version;
     let [Some(section)] = s.known else {
         unreachable!("read_container returns every required section")
     };
@@ -183,12 +303,23 @@ pub(super) fn read(v: &Value) -> JResult<(Overlay, OwnedExtras)> {
     let x = Overlay {
         edits: read_digest(edits, &at.key("edits"))?,
         files: read_list(files, &at.key("files"), |v, at| {
-            let [path, pre, post] = read_record(v, at, FILE)?;
-            Ok(OverlayFile {
-                path: read_bytes(path, &at.key("path"))?,
-                pre: read_content(pre, &at.key("pre"))?,
-                post: read_content(post, &at.key("post"))?,
-            })
+            if version >= 2 {
+                let [path, pre, post, spans] = read_record(v, at, FILE_V2)?;
+                Ok(OverlayFile {
+                    path: read_bytes(path, &at.key("path"))?,
+                    pre: read_content(pre, &at.key("pre"))?,
+                    post: read_content(post, &at.key("post"))?,
+                    spans: read_list(spans, &at.key("spans"), read_span)?,
+                })
+            } else {
+                let [path, pre, post] = read_record(v, at, FILE_V1)?;
+                Ok(OverlayFile {
+                    path: read_bytes(path, &at.key("path"))?,
+                    pre: read_content(pre, &at.key("pre"))?,
+                    post: read_content(post, &at.key("post"))?,
+                    spans: Vec::new(),
+                })
+            }
         })?,
         spellings: read_list(spellings, &at.key("spellings"), |v, at| {
             let [file, lo, hi, key] = read_record(v, at, OBLIGATION)?;
@@ -200,8 +331,14 @@ pub(super) fn read(v: &Value) -> JResult<(Overlay, OwnedExtras)> {
             })
         })?,
     };
-    if let Some((l, what)) = violation(&x) {
+    if let Some((l, what)) = violation(&x, version) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
     }
-    Ok((x, s.extras))
+    Ok((x, s.extras, version))
+}
+
+/// The overlay and the unknown ignorable sections of a JSON rendering.
+pub(super) fn read(v: &Value) -> JResult<(Overlay, OwnedExtras)> {
+    let (x, extras, _) = read_versioned(v)?;
+    Ok((x, extras))
 }

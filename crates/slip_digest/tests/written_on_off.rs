@@ -53,15 +53,17 @@ fn run_once(
             std::thread::Builder::new()
                 .stack_size(slip_digest::STACK_SIZE)
                 .spawn_scoped(scope, || {
-                    let input = Input { ast, sm, subject_path: &path };
+                    let input = Input { ast, sm, subject_path: &path, inclusions: None };
                     let options = Options {
                         rules: &rules,
                         read_only: slip_digest::ReadOnly::NO_FILE,
                         existing: &[],
                         existing_local: &[],
+                        existing_openings: &[],
                         detail: Detail::All,
                         names: true,
                         rule_use: false,
+                        reach_net: false,
                         owned_lists: false,
                     };
                     (slip_digest::digest(&input, &options), ast.decls.len())

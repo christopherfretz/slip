@@ -1,0 +1,2 @@
+# WP-209: out-of-line members defined in nested and outer staying openings.
+use 1 via 1 direct 0

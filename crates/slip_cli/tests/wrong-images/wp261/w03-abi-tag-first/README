@@ -1,0 +1,4 @@
+Design 261 w03 (V4): abi_tag moves from a reopening of the inline namespace b::v1 to its
+first opening. The rule moves only legacy. clang++-19: _ZN1b2v11fB2T1Ev -> _ZN1b2v11fEv (a tag on
+a reopening is read by nothing; on the first opening it suppresses the implicit tag from X).
+Verified before WP-261: a FALSE ACCEPTANCE. Rejected by the first-opening bit: changed b::v1.

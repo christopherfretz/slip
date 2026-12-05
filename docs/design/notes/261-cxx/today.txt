@@ -1,0 +1,46 @@
+[k01-ignored-attrs] exit=1 : 1 finding(s), 0 indeterminate
+   added legacy
+[t01-r5] exit=1 : 1 finding(s), 0 indeterminate
+   added legacy
+[t02-r6] exit=1 : 1 finding(s), 0 indeterminate
+   changed legacy
+[t03-hidden-kept] exit=1 : 1 finding(s), 0 indeterminate
+   changed legacy
+[t04-abi-tag-kept] exit=0 verdict verified
+[t05-deprecated-kept] exit=1 : 1 finding(s), 0 indeterminate
+   changed legacy
+[t06-inline-kept] exit=0 verdict verified
+[t07-extern-c-kept] exit=0 verdict verified
+[t08-pragma-vis-kept] exit=0 verdict verified
+[w01-hidden-dropped] exit=1 : 3 finding(s), 0 indeterminate
+   changed legacy
+   changed legacy::S
+   changed legacy::mine()
+[w02-hidden-swapped] exit=1 : 2 finding(s), 0 indeterminate
+   changed legacy::mine()
+   changed legacy::other()
+[w03-abi-tag-first] exit=0 verdict verified
+[w04-abi-tag-lost] exit=1 : 1 finding(s), 0 indeterminate
+   added legacy::v1
+[w05-deprecated-lost] exit=1 : 1 finding(s), 0 indeterminate
+   changed legacy
+[w06-inline-lost] exit=1 : 2 finding(s), 0 indeterminate
+   changed u()
+   added legacy::v1
+[w07-extern-c-lost] exit=1 : 3 finding(s), 0 indeterminate
+   changed u()
+   removed legacy::mine(int)
+   added acme::mine(int)
+[w08-pragma-vis-suspended] exit=1 : 2 finding(s), 0 indeterminate
+   changed legacy::mine()
+   added legacy
+[w09-hidden-swapped-kinds] exit=1 : 16 finding(s), 0 indeterminate
+   changed legacy::C, legacy::E, legacy::TC, legacy::TC<char>, legacy::def(), legacy::evar, legacy::ft<long>(long),
+   legacy::ivar, legacy::lam, legacy::plain(), legacy::und(), legacy::uses(), legacy::var, template ft
+   derived_changed legacy::TC<int>, legacy::ft<int>(int)
+[w10-type-visibility-swapped] exit=1 : the same 16 findings
+[w11-hidden-outer-swapped] exit=1 : 2 finding(s), 0 indeterminate
+   changed legacy::in::mine()
+   changed legacy::in::other()
+[s-r1] (relocate std => :: acme) exit=1 : added std          | with shadow-novis: verdict verified
+[s-r2] (relocate std => :: acme) exit=1 : added std + 4 known libstdc++ indeterminates | with shadow-novis: the 4 indeterminates only

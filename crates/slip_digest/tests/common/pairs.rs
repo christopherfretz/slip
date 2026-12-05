@@ -64,7 +64,8 @@ fn hard(a: &Digested, b: &Digested) -> Vec<String> {
 /// rule 3, WP-124): every unit of either side flagged for a cause other
 /// than `Pending` must be named by one, as `<name>` or as `<name>
 /// (<cause>)`, and every line must name such a unit on both sides (on
-/// side B, by name or by the key the line named on side A). The
+/// side B, by name or by the key the line named on side A;
+/// `indeterminate-a` and `indeterminate-b` lines on that side only). The
 /// keys of the units the lines name are left out of the comparison (an
 /// indeterminate unit equals nothing). Returns the problems and those keys.
 fn held_indeterminate(
@@ -72,17 +73,31 @@ fn held_indeterminate(
     a: &Digested,
     b: &Digested,
 ) -> (Vec<String>, BTreeSet<Digest>) {
-    let lines: BTreeSet<&str> = expect
+    let lines_both: BTreeSet<&str> = expect
         .iter()
         .filter_map(|e| if let Expect::Indeterminate(n) = e { Some(n.as_str()) } else { None })
         .collect();
+    let lines_a: BTreeSet<&str> = expect
+        .iter()
+        .filter_map(|e| match e {
+            Expect::Indeterminate(n) | Expect::IndeterminateA(n) => Some(n.as_str()),
+            _ => None,
+        })
+        .collect();
+    let lines_b: BTreeSet<&str> = expect
+        .iter()
+        .filter_map(|e| match e {
+            Expect::Indeterminate(n) | Expect::IndeterminateB(n) => Some(n.as_str()),
+            _ => None,
+        })
+        .collect();
     let mut problems = Vec::new();
     let mut held = BTreeSet::new();
-    // The keys side A's lines named: on side B a line also names the
-    // unit of such a key, which a rename of the relocation spells
+    // The keys side A's `indeterminate` lines named: on side B a line also
+    // names the unit of such a key, which a rename of the relocation spells
     // otherwise (`f()::<operands>` on A is `start()::<operands>` on B).
     let mut by_key: BTreeMap<Digest, &str> = BTreeMap::new();
-    for (side, d) in [("A", a), ("B", b)] {
+    for (side, d, lines) in [("A", a, &lines_a), ("B", b, &lines_b)] {
         let mut named = BTreeSet::new();
         for (k, v) in &d.units {
             for u in v {
@@ -97,7 +112,7 @@ fn held_indeterminate(
                     Some(l) => {
                         named.insert(l);
                         held.insert(*k);
-                        if side == "A" {
+                        if side == "A" && lines_both.contains(l) {
                             by_key.insert(*k, l);
                         }
                     }
@@ -128,7 +143,12 @@ fn held_indeterminate(
 pub fn differ(dir: &Path) -> Result<Vec<String>, String> {
     let expect = expect(dir)?;
     let exact = exact_derived(dir)?;
-    if expect.iter().all(|e| matches!(e, Expect::Indeterminate(_))) {
+    if expect.iter().all(|e| {
+        matches!(
+            e,
+            Expect::Indeterminate(_) | Expect::IndeterminateA(_) | Expect::IndeterminateB(_)
+        )
+    }) {
         return Err(if exact {
             "a differ test needs at least one line in expect.txt besides `exact derived` and `indeterminate`".into()
         } else {
@@ -176,8 +196,16 @@ pub fn judge_differ(
     } else {
         got.extend(expect.iter().filter(|e| holds_loosely(e, &dd)).cloned());
     }
-    let want: BTreeSet<Expect> =
-        expect.iter().filter(|e| !matches!(e, Expect::Indeterminate(_))).cloned().collect();
+    let want: BTreeSet<Expect> = expect
+        .iter()
+        .filter(|e| {
+            !matches!(
+                e,
+                Expect::Indeterminate(_) | Expect::IndeterminateA(_) | Expect::IndeterminateB(_)
+            )
+        })
+        .cloned()
+        .collect();
     if got != want {
         let missing: Vec<_> = want.difference(&got).collect();
         let extra: Vec<_> = got.difference(&want).collect();
@@ -330,12 +358,19 @@ pub fn lines_read(
 /// derived, that only one side has makes them differ. `expect.txt` has
 /// no line (comments and `# pending` only).
 pub fn equal(dir: &Path) -> Result<(), String> {
+    equal_counted(dir).map(|_| ())
+}
+
+/// As [`equal`], returning both sides' exact [`slip_digest::DigestWork`] (WP-235).
+pub fn equal_counted(
+    dir: &Path,
+) -> Result<(slip_digest::DigestWork, slip_digest::DigestWork), String> {
     let lines = lines_read(dir, "an equal test", Expect::is_names)?;
     let a = digest_side(dir, Side::A)?;
     let b = digest_side(dir, Side::B)?;
     let mut problems: Vec<String> = judge_equal(&a, &b).err().into_iter().collect();
     problems.extend(judge_names(&lines, &a, &b, true));
-    if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) }
+    if problems.is_empty() { Ok((a.work, b.work)) } else { Err(problems.join("\n")) }
 }
 
 /// The lines of `all` but the `names-changed` lines.

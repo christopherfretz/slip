@@ -41,8 +41,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, NamespaceData};
+use slip_kiln::kiln::ast::{Ast, DeclId};
 use slip_kiln::kiln::source::FileId;
 use slip_model::Digest;
 use slip_model::agreement::Surplus;
@@ -67,6 +67,15 @@ const NO_VIEW_KEY: Cause = Cause::Unaccounted("ref/namespace-view");
 
 /// The bound on the namespaces a route through using-directives visits.
 const ROUTE_LIMIT: usize = 4096;
+
+/// The primary declaration of the namespace entity `d` is a member of,
+/// through transparent contexts (`LinkageSpec`, `Export`) via Kiln's
+/// `Ast::semantic_parent` and `Ast::primary_context`; `None` for the global
+/// namespace or any non-namespace scope (WP-230).
+pub(crate) fn enclosing_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let c = ast.semantic_parent(d)?;
+    (ast.decls.get(c).kind() == DeclKind::Namespace).then(|| ast.primary_context(c))
+}
 
 /// What the walk keeps for this module: the table, made on first need,
 /// and two counters.
@@ -210,7 +219,8 @@ struct Table {
 }
 
 impl Table {
-    /// `ns` and its inline namespace set, transitively ([namespace.def]).
+    /// `ns` and its inline namespace set, transitively ([namespace.def];
+    /// ledger row 57).
     fn inline_set(&self, ns: DeclId) -> Vec<DeclId> {
         let mut out = vec![ns];
         let mut i = 0;
@@ -230,7 +240,8 @@ impl Table {
     /// Whether qualified lookup in `t` follows using-directives to
     /// namespace `c` ([namespace.qual]/2): `c` is in the inline set of `t`
     /// or of a namespace nominated, transitively, by the directives of
-    /// one visited. `None`: the bound was reached.
+    /// one visited. `None`: the bound was reached. The route is Slip's, not
+    /// the one Kiln's lookup took (ledger row 57).
     fn reaches(&self, t: DeclId, c: DeclId) -> Option<bool> {
         let mut seen: Vec<DeclId> = Vec::new();
         let mut stack = vec![t];
@@ -375,6 +386,38 @@ impl Walk<'_> {
         if self.ns_own_view(ns) == view { self.key(ns) } else { self.view_key(ns, view) }
     }
 
+    /// Writes a reference to namespace `ns` in `view` (`true`: mapped,
+    /// `false`: unmapped), absorbing `view_cause` if any (`spec/digest.md`
+    /// §3.4, WP-209): used by stream rows that write an enclosing namespace
+    /// scope (`ColdDeclData::lexical_ctx`) so the namespace is written in
+    /// the same view as the entity's semantic parent chain rather than the
+    /// namespace's own view.
+    pub(crate) fn write_ns_in_view(
+        &mut self,
+        s: &mut Stream,
+        ns: DeclId,
+        view: bool,
+        view_cause: Option<Cause>,
+    ) {
+        if self.probe > 0 || !self.ns_rules() || crate::local::numbering_mode(self) {
+            self.write_ref(s, ns);
+            return;
+        }
+        self.op_refs += 1;
+        s.absorb(view_cause);
+        let ns = self.entity(self.ast.resolve_alias(ns));
+        match self.ns_view_key(ns, view) {
+            KeyRes::Key { id, cause, .. } => {
+                s.uv(REF_UNIT).digest(&id).absorb(cause);
+                crate::units::demand(self, ns);
+            }
+            KeyRes::None(cause) => {
+                s.uv(REF_NONE);
+                s.indeterminate(cause.unwrap_or(Cause::Unaccounted("ref/no-key")));
+            }
+        }
+    }
+
     /// R1: `ns` named to find members, `found` what the lookup found
     /// (`spec/digest.md` §3.4, addenda A1 and 2). With one view key (or
     /// under no namespace rule) the reference is `write_ref`'s. Else each
@@ -494,26 +537,28 @@ impl Walk<'_> {
     }
 
     /// The namespace entity `d` is a member of, through transparent
-    /// contexts (a linkage specification, an export); `None` for the
-    /// global namespace or any other scope.
-    fn enclosing_namespace(&self, d: DeclId) -> Option<DeclId> {
-        let ast = self.ast;
-        let mut c = ast.decls.get(d).ctx();
-        for _ in 0..ROUTE_LIMIT {
-            let x = c?;
-            match info(ast.decls.get(x).kind()).role {
-                Role::Transparent => c = ast.decls.get(x).ctx(),
-                Role::Entity(KeyKind::Namespace) => return Some(self.entity(x)),
-                Role::Root
-                | Role::Entity(_)
-                | Role::Content(_)
-                | Role::Nothing
-                | Role::Local
-                | Role::InParent
-                | Role::Unsupported(_) => return None,
-            }
+    /// contexts (`LinkageSpec`, `Export`) via Kiln's `Ast::redecl_context`
+    /// and `Ast::primary_context`; `None` for the global namespace or any
+    /// other scope.
+    pub(crate) fn enclosing_namespace(&self, d: DeclId) -> Option<DeclId> {
+        enclosing_namespace(self.ast, d)
+    }
+
+    /// §3.4 C-linkage membership view for declaration `d` in its semantic
+    /// enclosing namespace `n`: mapped iff `d` lies in an owned file and `n`
+    /// is not listed whole, with any probe-abort cause from `listed_res(n)`
+    /// (merging `probe_causes` when not listed).
+    pub(crate) fn c_linkage_ns_view(&mut self, d: DeclId, n: DeclId) -> (bool, Option<Cause>) {
+        if !self.in_owned_file(d) {
+            return (false, None);
         }
-        None
+        let (n_listed, n_cause) = self.listed_res(n);
+        if n_listed {
+            (false, None)
+        } else {
+            let cause = n_cause.or_else(|| self.existing_state.probe_causes.get(&n).copied());
+            (true, cause)
+        }
     }
 
     /// R2: namespace `target` named whole by `d` (a using-directive at
@@ -647,26 +692,17 @@ impl Walk<'_> {
         self.buffer_of(self.sm.expansion_loc(loc))
     }
 
-    /// The enclosing namespace of using-directive `d`, through
-    /// transparent contexts; `None` if it is not at namespace scope.
+    /// The enclosing namespace of using-directive `d`, through transparent
+    /// contexts via Kiln's `Ast::semantic_parent` and `Ast::primary_context`;
+    /// `None` if it is not at namespace scope.
     fn directive_scope(&self, d: DeclId) -> Option<NsScope> {
         let ast = self.ast;
-        let mut c = ast.decls.get(d).ctx();
-        for _ in 0..ROUTE_LIMIT {
-            let Some(x) = c else { return Some(NsScope::Global) };
-            match info(ast.decls.get(x).kind()).role {
-                Role::Root => return Some(NsScope::Global),
-                Role::Transparent => c = ast.decls.get(x).ctx(),
-                Role::Entity(KeyKind::Namespace) => return Some(NsScope::In(self.entity(x))),
-                Role::Entity(_)
-                | Role::Content(_)
-                | Role::Nothing
-                | Role::Local
-                | Role::InParent
-                | Role::Unsupported(_) => return None,
-            }
+        let Some(x) = ast.semantic_parent(d) else { return Some(NsScope::Global) };
+        match ast.decls.get(x).kind() {
+            DeclKind::TranslationUnit => Some(NsScope::Global),
+            DeclKind::Namespace => Some(NsScope::In(ast.primary_context(x))),
+            _ => None,
         }
-        None
     }
 
     /// Builds `ns_table` eagerly at depth 0 (WP-144 N1) when namespace rules
@@ -697,7 +733,13 @@ impl Walk<'_> {
         let mut dirs: HashMap<DeclId, Vec<(DeclId, bool, Option<Cause>)>> = HashMap::new();
         let mut seen: HashSet<DeclId> = HashSet::new();
         let ids: Vec<DeclId> = ast.decls.ids().collect();
-        // Pass 1: namespaces (`owned`, `listed`, from chains alone).
+        let mut openings_of: HashMap<DeclId, Vec<DeclId>> = HashMap::new();
+        for &d in &ids {
+            if ast.decls.get(d).kind() == DeclKind::Namespace {
+                openings_of.entry(self.entity(d)).or_default().push(d);
+            }
+        }
+        // Pass 1: namespaces (`owned`, `listed`, `existing_openings`, from chains alone).
         for &d in &ids {
             if ast.decls.get(d).kind() != DeclKind::Namespace {
                 continue;
@@ -706,8 +748,32 @@ impl Walk<'_> {
             if info_of.contains_key(&e) {
                 continue;
             }
+            // WP-251: skip namespace entities whose every declaration is
+            // implicit (Kiln's `hidden_namespace` around `AArch64`'s
+            // `std::__va_list`, or an unextended `implicit_std` for
+            // `std::align_val_t`). Even when a directive nominates an
+            // implicitly-defined `std` (which clang accepts with a warning) or
+            // a rule targets its key (`relocate std => …`, moving only owned
+            // entities), an all-implicit namespace holds no owned entities and
+            // is never split, so references to it are `Plain` in any image
+            // where it is all-implicit;
+            // keeping it out of `info_of` and `E(k)` prevents it from
+            // polluting `E(K_std)` for a separate written `namespace std`.
+            // Once any written opening extends it, `all_implicit` is `false`
+            // and it stays in `E(k)`.
+            if crate::units::all_implicit(self, e) {
+                continue;
+            }
             let owned = self.owned(e);
             let (listed, listed_cause) = self.listed_res(e);
+            let (has_opening, opening_cause) = if listed {
+                (false, None)
+            } else {
+                let ops = openings_of.get(&e).map_or(&[][..], Vec::as_slice);
+                self.has_existing_opening_res(e, ops)
+            };
+            let stays = listed || has_opening;
+            let stays_cause = if stays { None } else { listed_cause.or(opening_cause) };
             let chain = self.chain(e);
             let mut inline = false;
             if chain.len() <= REDECL_LIMIT {
@@ -720,22 +786,24 @@ impl Walk<'_> {
             let parent = self.directive_scope(e).and_then(NsScope::ns);
             // WP-144 amendment 4: a listed namespace holds in the
             // dependency view even when empty, as a read-only opening does.
+            // WP-223: an owned opening listed in `Declared.existing_openings`
+            // sets `stays` and `member[0]` (presence-only) without setting `listed`.
             info_of.insert(
                 e,
                 NsInfo {
                     owned,
                     listed,
                     listed_cause,
-                    stays: listed,
-                    stays_cause: if listed { None } else { listed_cause },
+                    stays,
+                    stays_cause,
                     inline,
                     parent,
-                    member: [listed, false],
+                    member: [stays, false],
                     clean_member_mapped: false,
                     holds: [false; 2],
                     owned_opening: false,
                     clean_holds_mapped: false,
-                    holds0_cause: if listed { None } else { listed_cause },
+                    holds0_cause: stays_cause,
                     holds1_cause: None,
                     probe_cause: None,
                 },
@@ -806,14 +874,11 @@ impl Walk<'_> {
             // [namespace.udir]). Counted there, per declaration, in the
             // ownership of the declaration's file (or unmapped if the
             // namespace is listed whole, WP-144 limit 5).
-            if info(kind).c_linkage && self.in_c_linkage(e) {
+            if self.keyed_c_linkage(e) {
                 if let Some(n) = self.enclosing_namespace(d)
                     && info_of.contains_key(&n)
                 {
-                    let in_owned = self.in_owned_file(d);
-                    let (n_listed, n_cause) =
-                        if in_owned { self.listed_res(n) } else { (false, None) };
-                    let b = in_owned && !n_listed;
+                    let (b, n_cause) = self.c_linkage_ns_view(d, n);
                     if let Some(i) = info_of.get_mut(&n) {
                         i.member[usize::from(b)] = true;
                         if b {
@@ -1109,8 +1174,8 @@ pub(crate) fn notes(w: &mut Walk<'_>, written: &[crate::units::Written]) -> Vec<
     for u in written {
         let Some(d) = u.entity else { continue };
         if u.view.is_some()
-            || u.resolved.is_some()
-            || u.default_argument.is_some()
+            || u.resolved().is_some()
+            || u.default_argument().is_some()
             || u.operands.is_some()
         {
             continue;
@@ -1185,11 +1250,11 @@ pub(crate) fn alternates(w: &mut Walk<'_>, written: &mut [crate::units::Written]
     }
     let ast = w.ast;
     for u in written.iter_mut() {
-        if u.cause.is_some()
+        if u.cause().is_some()
             || u.class == GroupClass::Derived
             || u.view.is_some()
-            || u.resolved.is_some()
-            || u.default_argument.is_some()
+            || u.resolved().is_some()
+            || u.default_argument().is_some()
         {
             continue;
         }
@@ -1266,11 +1331,14 @@ pub(crate) fn alternates(w: &mut Walk<'_>, written: &mut [crate::units::Written]
                 u.key
             };
             if (alt_key, hashed.digest) != (u.key, u.digest) {
-                u.alternates.push((alt_key, hashed.digest));
+                u.alternates_mut().push((alt_key, hashed.digest));
             }
         }
-        u.alternates.sort_unstable();
-        u.alternates.dedup();
+        if !u.alternates().is_empty() {
+            let alts = u.alternates_mut();
+            alts.sort_unstable();
+            alts.dedup();
+        }
     }
 }
 
@@ -1291,7 +1359,7 @@ pub(crate) fn openings(
     let mut out = Vec::new();
     for u in written {
         let Some(d) = u.entity else { continue };
-        if u.view.is_some() || u.resolved.is_some() || u.default_argument.is_some() {
+        if u.view.is_some() || u.resolved().is_some() || u.default_argument().is_some() {
             continue;
         }
         let kind = ast.decls.get(d).kind();
@@ -1346,7 +1414,7 @@ pub(crate) fn surplus(w: &mut Walk<'_>, written: &[crate::units::Written]) -> Ve
     let mut counts: BTreeMap<u64, u64> = BTreeMap::new();
     for u in written {
         let Some(d) = u.entity else { continue };
-        if u.view.is_some() || u.resolved.is_some() || u.default_argument.is_some() {
+        if u.view.is_some() || u.resolved().is_some() || u.default_argument().is_some() {
             continue;
         }
         let kind = ast.decls.get(d).kind();
@@ -1376,7 +1444,7 @@ pub(crate) fn surplus(w: &mut Walk<'_>, written: &[crate::units::Written]) -> Ve
         for _ in 0..ROUTE_LIMIT {
             let Some(ns_cur) = cur else { break };
             if let Ok((key, _)) = w.compute_view_key(ns_cur, true)
-                && let (_, Some(rule_idx)) = w.rules.map_traced(key)
+                && let (_, Some(rule_idx)) = w.map_rule_traced(key)
             {
                 let rule_idx = rule_idx as u64;
                 if !matched.contains(&rule_idx) {
@@ -1446,10 +1514,7 @@ pub(crate) fn found_of(w: &Walk<'_>, e: slip_kiln::kiln::ast::ExprId) -> Option<
 }
 
 /// [`found_of`] on an AST (for `spelling.rs`).
-pub(crate) fn found_list(
-    ast: &slip_kiln::kiln::ast::Ast,
-    e: slip_kiln::kiln::ast::ExprId,
-) -> Option<Vec<DeclId>> {
+pub(crate) fn found_list(ast: &Ast, e: slip_kiln::kiln::ast::ExprId) -> Option<Vec<DeclId>> {
     use slip_kiln::kiln::ast::ListId;
     use slip_kiln::kiln::ast::expr::ExprKind;
     let n = ast.exprs.get(e);

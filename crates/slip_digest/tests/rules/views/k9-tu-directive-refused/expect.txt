@@ -1,0 +1,7 @@
+# Kiln WP-3800 (in `fba458ceb..76435783a`, WP-218) fixed K9: address-space
+# types are read like clang's, so `walk::refuse_k9_tu` is gone and this TU
+# digests determinately with the using-directive alternate taken (matching
+# `views/c7-both-directives-to-acme-o1`).
+alternate <using_directive acme> => <using_directive legacy>
+use 1 via 1 direct 0
+surplus 1 1

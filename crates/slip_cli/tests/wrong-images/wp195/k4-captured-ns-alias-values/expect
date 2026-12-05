@@ -1,0 +1,5 @@
+declare ok
+states mismatch
+finding changed acme::g()
+finding removed acme::S
+finding added acme::S

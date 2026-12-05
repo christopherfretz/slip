@@ -74,8 +74,9 @@ fn action(role: Role, kind: Option<KeyKind>) -> Action {
         }
         Role::UsingDecl => Action::UsingDecl,
         // Not served for Function / Variable targets (§9.1 does not allow
-        // types, namespaces, fields, concepts, or operators yet; `Operator`
-        // and `UdSuffix` are also left out at `written::left_out`, WP-163).
+        // types, namespaces, fields, concepts, labels, or operators yet;
+        // `Operator` and `UdSuffix` are also left out at `written::left_out`,
+        // WP-163; `Label` is a local entity from Kiln WP-3688, WP-191).
         Role::Type
         | Role::Nns
         | Role::Base
@@ -85,7 +86,8 @@ fn action(role: Role, kind: Option<KeyKind>) -> Action {
         | Role::Concept
         | Role::Designator
         | Role::Operator
-        | Role::UdSuffix => Action::Refuse,
+        | Role::UdSuffix
+        | Role::Label => Action::Refuse,
     }
 }
 
@@ -241,7 +243,8 @@ mod tests {
                 | Role::Concept
                 | Role::Designator
                 | Role::Operator
-                | Role::UdSuffix => {
+                | Role::UdSuffix
+                | Role::Label => {
                     for k in fn_kinds.into_iter().chain(var_kinds).chain(other_kinds) {
                         assert_eq!(action(role, Some(k)), Action::Refuse, "{role:?} {k:?}");
                     }
@@ -281,6 +284,7 @@ mod tests {
     /// naming `using-decl` (for a subject) or `keep` (for a non-subject),
     /// never silently skipping it.
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one fixture and its two synthesized rows")]
     fn wp149_using_decl_without_follower_row_refuses_unsupported_role() {
         let src = b"\
 namespace a { int f(int x) { return x; } }
@@ -355,6 +359,8 @@ namespace b { using a::f; int u() { return f(1) + c::f(2); } }
                         referent,
                         global: false,
                         via_using: false,
+                        lead: slip_kiln::written::Lead::First,
+                        tilde: None,
                     };
                     claim(
                         &mut ctx,

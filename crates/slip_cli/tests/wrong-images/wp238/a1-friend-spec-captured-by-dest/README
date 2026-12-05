@@ -1,0 +1,4 @@
+Design 232r proof a1 (wrong image): template-id friend kept unqualified when legacy
+relocates to acme, while dependency declares acme::inner::g.
+clang++-19 -std=c++20: pre exits 1; post_keep exits 3 (captured by acme::inner::g).
+slip verify must reject (FD-1 writes found and target by referent).

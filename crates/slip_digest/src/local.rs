@@ -42,10 +42,11 @@ use crate::Cause;
 use crate::keys::{KeyRes, Role, info};
 use crate::stream::{FlagWord, Stream};
 use crate::tables::{capture_default, capture_kind};
-use crate::walk::{TOO_DEEP, Walk};
+use crate::walk::{TOO_DEEP, Walk, WorkStack};
 
-/// A closure whose owner is a namespace, a class or the translation
-/// unit: no stream numbers it (digest-kinds §10.4).
+/// A closure whose owner is a namespace, a class, an enumeration, the
+/// translation unit, or a parameter linked to no function: no stream
+/// numbers it (digest-kinds §10.4).
 pub(crate) const CLOSURE_OWNER: Cause = Cause::Unsupported("local/closure-owner");
 /// A declaration `Ast::closure_owner` answers, or a scope a local entity
 /// is declared in, that §10.4 does not name.
@@ -127,10 +128,10 @@ impl Numbering {
 #[derive(Debug, Default)]
 struct Record {
     owner: Option<DeclId>,
-    types: Vec<DeclId>,
+    types: WorkStack<DeclId>,
     seen: HashSet<DeclId>,
-    params: Vec<DeclId>,
-    others: Vec<DeclId>,
+    params: WorkStack<DeclId>,
+    others: WorkStack<DeclId>,
     objects_seen: HashSet<DeclId>,
 }
 
@@ -139,10 +140,10 @@ struct Record {
 #[derive(Debug, Default)]
 pub(crate) struct LocalState {
     record: Record,
-    numberings: HashMap<DeclId, Numbering>,
+    numberings: crate::walk::FastMap<DeclId, Numbering>,
     /// Owners whose numbering is being computed (an owner whose stream
     /// source needs a key that needs its own numbering).
-    in_progress: HashSet<DeclId>,
+    in_progress: crate::walk::FastSet<DeclId>,
     /// What [`numbering`] answers when it cannot number: cut.
     empty: Numbering,
     /// How many owners were numbered (computed, not read from the memo).
@@ -154,15 +155,15 @@ pub(crate) struct LocalState {
     /// How many type digests are being written ([`LAMBDA_IN_TYPE`]).
     pub in_type: u32,
     /// The template of each template parameter, built on first use.
-    param_templates: Option<HashMap<DeclId, DeclId>>,
+    param_templates: Option<crate::walk::FastMap<DeclId, DeclId>>,
     /// How many keys were computed under [`SELF_KEY`]: a key, type or
     /// value computed while it grows is not memoised for other units.
     pub self_rooted: u64,
     /// The consteval block at each location, built with
     /// `param_templates`: `None` for a location two blocks share.
-    blocks: HashMap<slip_kiln::kiln::source::Loc, Option<DeclId>>,
+    blocks: crate::walk::FastMap<slip_kiln::kiln::source::Loc, Option<DeclId>>,
     /// [`unit_of`], memoised.
-    units: HashMap<DeclId, Option<DeclId>>,
+    units: crate::walk::FastMap<DeclId, Option<DeclId>>,
     /// Tests only: each local type the walk declared in place, with its
     /// owner, in the order written.
     #[cfg(test)]
@@ -180,18 +181,46 @@ pub(crate) struct UnitLocals {
     /// which has no holder: what `own_spelling::templated_at` asks of it.
     pub content: Option<DeclId>,
     /// The local types this stream declared: met again, `n` alone.
-    written: HashSet<DeclId>,
+    written: crate::walk::FastSet<DeclId>,
     /// Per owner, the number the next local type it declares must have.
-    next: HashMap<DeclId, u64>,
+    next: crate::walk::FastMap<DeclId, u64>,
     /// The named local types whose streams are being written in place,
     /// outermost first ([`write_scope_names`]).
-    scopes: Vec<DeclId>,
+    pub(crate) scopes: WorkStack<DeclId>,
     /// How many generic lambdas' closure types are being written in
     /// place ([`lambda_expr`]): their bodies are templated whatever the
     /// holder is (`own_spelling::templated_at`).
     pub generic: u32,
     /// The state above is put aside ([`detached`]).
     pub detached: bool,
+}
+
+impl UnitLocals {
+    /// Resets all fields for reuse in `Walk::unit_pool` (WP-210).
+    /// The destructuring names every field, so one added to the struct
+    /// fails to compile here until its reset is written.
+    pub(crate) fn clear_for_pool(&mut self) {
+        let UnitLocals { holder, content, written, next, scopes, generic, detached } = self;
+        *holder = None;
+        *content = None;
+        if written.capacity() > 64 {
+            *written = crate::walk::FastSet::default();
+        } else {
+            written.clear();
+        }
+        if next.capacity() > 64 {
+            *next = crate::walk::FastMap::default();
+        } else {
+            next.clear();
+        }
+        if scopes.capacity() > 64 {
+            *scopes = WorkStack::empty();
+        } else {
+            scopes.clear();
+        }
+        *generic = 0;
+        *detached = false;
+    }
 }
 
 /// The numbering mode is on: what the mode skips returns at once.
@@ -256,7 +285,7 @@ fn closure_owner(w: &Walk<'_>, r: DeclId, o: DeclId) -> Result<DeclId, Cause> {
     match kind {
         DeclKind::ParmVar => match ast.decls.get(o).ctx() {
             Some(f) if info(ast.decls.get(f).kind()).function => Ok(w.entity(f)),
-            Some(_) | None => Err(BAD_OWNER),
+            Some(_) | None => Err(CLOSURE_OWNER),
         },
         DeclKind::TemplateTypeParm
         | DeclKind::NonTypeTemplateParm
@@ -412,8 +441,8 @@ pub(crate) fn param_templates(w: &mut Walk<'_>) {
         return;
     }
     let ast = w.ast;
-    let mut m = HashMap::new();
-    let mut blocks = HashMap::new();
+    let mut m = crate::walk::FastMap::default();
+    let mut blocks = crate::walk::FastMap::default();
     for d in ast.decls.ids() {
         if crate::units::in_failed_substitution(ast, d) {
             continue;
@@ -471,7 +500,7 @@ pub(crate) fn local_parent(
     e: DeclId,
 ) -> Result<(Parent, Option<Cause>), Option<Cause>> {
     let o = owner_of(w, e).map_err(Some)?;
-    if w.content_in_progress.contains(&o) {
+    if w.content_in_progress.check(o) {
         // Inside the owner's own content digest, which is its key (a
         // consteval block's closure): the owner is `SELF_KEY`, which
         // means the unit being digested; what depends on it is not
@@ -627,9 +656,12 @@ fn compute(w: &mut Walk<'_>, owner: DeclId) -> Numbering {
         }
     }
     let saved = w.take_unit();
-    let (depth, node_depth, in_key, in_type) = (w.depth, w.node_depth, w.in_key, w.local.in_type);
-    let (aborts, bytes) = (w.aborts, w.bytes);
+    let (depth, max_depth, node_depth, in_key, in_type) =
+        (w.depth, w.max_depth, w.node_depth, w.in_key, w.local.in_type);
+    let (aborts, cycle_aborts, node_aborts, bytes) =
+        (w.aborts, w.cycle_aborts, w.node_aborts, w.bytes);
     w.depth = 0;
+    w.max_depth = 0;
     w.node_depth = 0;
     w.in_key = 0;
     w.local.in_type = 0;
@@ -647,19 +679,30 @@ fn compute(w: &mut Walk<'_>, owner: DeclId) -> Numbering {
     let cut = (w.aborts != aborts).then_some(TOO_DEEP);
     w.unit = saved;
     w.depth = depth;
+    w.max_depth = max_depth;
     w.node_depth = node_depth;
     w.in_key = in_key;
     w.local.in_type = in_type;
     // A numbering is a function of its owner: its own aborts do not stop
     // the memo of what asked for it, and it writes no bytes.
     w.aborts = aborts;
+    w.cycle_aborts = cycle_aborts;
+    w.node_aborts = node_aborts;
     w.bytes = bytes;
     let mut n = Numbering { cut, ..Numbering::default() };
     for (i, &t) in record.types.iter().enumerate() {
         n.type_index.insert(t, i as u64);
     }
-    n.types = record.types;
-    for d in inits.into_iter().chain(record.params).chain(record.others) {
+    w.bump_local_steps(
+        record
+            .types
+            .take_visits()
+            .saturating_add(record.params.take_visits())
+            .saturating_add(record.others.take_visits()),
+    );
+    n.types = record.types.into_vec();
+    for d in inits.into_iter().chain(record.params.into_vec()).chain(record.others.into_vec()) {
+        w.bump_local_steps(1);
         if let std::collections::hash_map::Entry::Vacant(v) = n.object_index.entry(d) {
             v.insert(n.objects.len() as u64);
             n.objects.push(d);
@@ -950,8 +993,14 @@ fn record_object(w: &mut Walk<'_>, d: DeclId, param: bool) {
     reason = "the names of digest-kinds: s stream, d declaration, e entity, n number, o owner, t type"
 )]
 fn local_type(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
+    w.bump_local_steps(1);
     let t = w.ast.first(d);
     if numbering_mode(w) {
+        #[cfg(test)]
+        if tests::RESCAN_TYPES.with(std::cell::Cell::get) {
+            std::hint::black_box(w.local.record.types.iter().any(|&x| x == t));
+        }
+        w.bump_local_steps(w.local.record.types.take_visits());
         if !w.local.record.seen.insert(t) {
             return;
         }
@@ -1005,12 +1054,13 @@ fn local_type(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     w.in_constant = in_constant;
     if named {
         w.unit.local.scopes.pop();
+        w.bump_local_steps(w.unit.local.scopes.take_visits());
     }
 }
 
 /// `t` is a local class or enumeration with a name of its own (not a
 /// closure, not unnamed): what a printed name shows of it.
-fn is_named_local(w: &Walk<'_>, t: DeclId) -> bool {
+pub(crate) fn is_named_local(w: &Walk<'_>, t: DeclId) -> bool {
     !is_closure(w, t) && !w.ast.decls.get(t).name().is_empty()
 }
 
@@ -1058,6 +1108,7 @@ pub(crate) fn write_scope_names(w: &mut Walk<'_>, s: &mut Stream) {
     }
     around.reverse();
     let all: Vec<DeclId> = around.into_iter().chain(w.unit.local.scopes.iter().copied()).collect();
+    w.bump_local_steps(w.unit.local.scopes.take_visits());
     s.count(all.len());
     for t in all {
         w.write_name(s, t);
@@ -1438,6 +1489,9 @@ pub(crate) fn lambda_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
         .filter(|l| l.index() as usize <= w.ast.exprs.lambdas.len())
         .and_then(|l| w.ast.exprs.lambdas.get(l).call_op)
         .is_none_or(|op| w.ast.described_template(op).is_some());
+    if generic {
+        w.unit.has_templated_stream = true;
+    }
     w.unit.local.generic += u32::from(generic);
     write_decl(w, s, closure);
     w.unit.local.generic -= u32::from(generic);
@@ -1713,16 +1767,23 @@ mod tests {
                                 return None;
                             }
                             let path = |_| Vec::new();
-                            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                            let input = Input {
+                                ast: p.ast,
+                                sm: p.sm,
+                                subject_path: &path,
+                                inclusions: Some(p.inclusions()),
+                            };
                             let rules = RuleTable::empty();
                             let options = Options {
                                 rules: &rules,
                                 read_only: crate::ReadOnly::NO_FILE,
                                 existing: &[],
                                 existing_local: &[],
+                                existing_openings: &[],
                                 detail: Detail::None,
                                 names: true,
                                 rule_use: false,
+                                reach_net: false,
                                 owned_lists: false,
                             };
                             Some(crate::walk::run_with(&input, &options, |w, u, o| f(w, u, &o)))
@@ -1938,6 +1999,30 @@ mod tests {
         out
     }
 
+    /// WP-210 fix round 2 (SF-D, mutant M8): the one input that fills
+    /// `ColdDeclData.alignment` (`define_aggregate` with `.alignment`) is in
+    /// the digest: alignment 8 and 16 give two translation-unit digests.
+    /// The `differ` fixture `ColdDeclData/alignment` is pending (its
+    /// `meta.h` units are indeterminate), so this test is what pins it.
+    #[test]
+    fn a_member_alignment_is_in_the_digest() {
+        let meta = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/meta.h"),
+        )
+        .expect("tests/support/meta.h");
+        let src = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/differ/ColdDeclData/alignment/t.cpp"),
+        )
+        .expect("the fixture");
+        let tu = |side: &str| {
+            let files = [("main.cpp", src.as_str()), ("side.h", side), ("meta.h", meta.as_str())];
+            run_files(&files, "c++26", |_, _, o| o.digests.tu).expect("the fixture parses")
+        };
+        let (a, b) = (tu(""), tu("#define B 1\n"));
+        assert_ne!(a, b, "alignment 8 and 16 digest alike");
+    }
+
     // digest §4.3 "One order": over every pair-test source, both sides, the
     // local types the walk declares in place, per owner, are its owner's
     // numbering (once per stream that writes the owner's stream), and a
@@ -2045,7 +2130,7 @@ mod tests {
 
     /// Every written unit's key and digest, sorted.
     fn keys_and_digests(written: &[Written]) -> Vec<(Digest, Digest, Option<Cause>)> {
-        let mut v: Vec<_> = written.iter().map(|u| (u.key, u.digest, u.cause)).collect();
+        let mut v: Vec<_> = written.iter().map(|u| (u.key, u.digest, u.cause())).collect();
         v.sort();
         v
     }
@@ -2134,16 +2219,23 @@ mod tests {
                         |p| {
                             assert_eq!(p.errors, 0, "{}", p.diagnostics);
                             let path = |_| Vec::new();
-                            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                            let input = Input {
+                                ast: p.ast,
+                                sm: p.sm,
+                                subject_path: &path,
+                                inclusions: Some(p.inclusions()),
+                            };
                             let rules = RuleTable::empty();
                             let options = Options {
                                 rules: &rules,
                                 read_only: crate::ReadOnly::NO_FILE,
                                 existing: &[],
                                 existing_local: &[],
+                                existing_openings: &[],
                                 detail: Detail::None,
                                 names: false,
                                 rule_use: false,
+                                reach_net: false,
                                 owned_lists: false,
                             };
                             let normal = crate::walk::run_with(&input, &options, |_, u, _| {
@@ -2224,16 +2316,23 @@ mod tests {
                         |p| {
                             assert_eq!(p.errors, 0, "{}", p.diagnostics);
                             let path = |_| Vec::new();
-                            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                            let input = Input {
+                                ast: p.ast,
+                                sm: p.sm,
+                                subject_path: &path,
+                                inclusions: Some(p.inclusions()),
+                            };
                             let rules = RuleTable::empty();
                             let options = Options {
                                 rules: &rules,
                                 read_only: crate::ReadOnly::NO_FILE,
                                 existing: &[],
                                 existing_local: &[],
+                                existing_openings: &[],
                                 detail: Detail::None,
                                 names: false,
                                 rule_use: false,
+                                reach_net: false,
                                 owned_lists: false,
                             };
                             let normal = crate::walk::run_with(&input, &options, |_, u, _| {
@@ -2704,5 +2803,120 @@ mod tests {
         });
         assert!(!has_failed, "number_all must not number failed specialisation");
         assert!(!has_closure_op, "number_all must not number closure call_op of failed signature");
+    }
+
+    // WP-260 (WP-241 re-check b SF; digest-kinds §10.4): a closure owned by a
+    // `ParmVar` linked to no function (a friend specialisation's prototype
+    // parameter, or a parameter of a function-pointer type) has no stream that
+    // numbers it and reports `Unsupported("local/closure-owner")`, not
+    // `Unaccounted("local/owner")`.
+    #[test]
+    fn wp260_parm_var_without_function_owner_is_closure_owner() {
+        let src = "struct X { int a; };\n\
+                   template <class T> void ftn(T) {}\n\
+                   struct FL { friend void ftn<>(int (*)[sizeof([] { return X{}; }())]); };\n\
+                   void (*fp)(int (*)[sizeof([] { return X{}; }())]);\n";
+        let got: Vec<Result<DeclId, Cause>> = run(src, |w, _, _| {
+            let ast = w.ast;
+            let mut out = Vec::new();
+            for i in 1..=ast.exprs.lambdas.len() {
+                let l = ast.exprs.lambdas.get(LambdaId::new(u32::try_from(i).expect("an index")));
+                let owner = ast.closure_owner(ast.first(l.closure));
+                assert!(
+                    owner.is_some_and(|o| ast.decls.get(o).kind() == DeclKind::ParmVar),
+                    "expected ParmVar closure_owner, got {owner:?}"
+                );
+                out.push(super::owner_res(w, l.closure));
+            }
+            out
+        });
+        assert_eq!(got, vec![Err(super::CLOSURE_OWNER), Err(super::CLOSURE_OWNER)]);
+    }
+
+    thread_local! {
+        /// Test-only seam for WP-235 MF-1 (local variant of mutant X2): rescans
+        /// `w.local.record.types.iter()` per local type in `local_type`.
+        pub(super) static RESCAN_TYPES: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+    }
+
+    /// WP-235 MF-1 permanent kill test (local variant of mutant X2): scanning
+    /// `record.types.iter()` per local type in `local::local_type` must be
+    /// metered by `WorkStack` so `local_steps` grows quadratically and fails
+    /// the linear bound.
+    #[test]
+    fn wp235_mf1_local_types_rescan_is_killed_by_counter() {
+        use std::fmt::Write as _;
+
+        let make = |n: usize| {
+            let mut s = String::from("int f() {\n  auto l0 = [] { return 0; };\n");
+            for i in 1..n {
+                let _ = writeln!(s, "  auto l{i} = [&] {{ return l{}() + 1; }};", i - 1);
+            }
+            let _ = write!(s, "  return l{}();\n}}\n", n - 1);
+            s
+        };
+        let measure = |n: usize, rescan: bool| -> crate::DigestWork {
+            struct Reset;
+            impl Drop for Reset {
+                fn drop(&mut self) {
+                    RESCAN_TYPES.with(|c| c.set(false));
+                }
+            }
+            let src = make(n);
+            let files = [("main.cpp", src.as_str())];
+            let snippet = slip_kiln::snippet::Snippet {
+                files: &files,
+                main: "main.cpp",
+                include: &[""],
+                std: "c++20",
+            };
+            slip_kiln::snippet::parse_with_tables(
+                &snippet,
+                &slip_kiln::snippet::Extra::default(),
+                |p| {
+                    assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                    let path = |_| Vec::new();
+                    let input =
+                        Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: None };
+                    let rules = RuleTable::empty();
+                    let opts = Options {
+                        rules: &rules,
+                        read_only: crate::ReadOnly::NO_FILE,
+                        existing: &[],
+                        existing_local: &[],
+                        existing_openings: &[],
+                        detail: Detail::All,
+                        names: true,
+                        rule_use: false,
+                        reach_net: false,
+                        owned_lists: false,
+                    };
+                    RESCAN_TYPES.with(|c| c.set(rescan));
+                    let _guard = Reset;
+                    crate::digest_counted(&input, &opts).1
+                },
+            )
+            .expect("parses")
+        };
+
+        let clean_small = measure(50, false);
+        let clean_large = measure(500, false);
+        assert!(clean_small.local_steps > 0);
+        assert!(
+            clean_large.local_steps <= clean_small.local_steps * 25,
+            "clean local_steps must be linear: {} -> {}",
+            clean_small.local_steps,
+            clean_large.local_steps,
+        );
+
+        let x2_small = measure(50, true);
+        let x2_large = measure(500, true);
+        assert!(
+            x2_large.local_steps > x2_small.local_steps * 25,
+            "X2-local rescan must exceed 25x linear ratio: {} -> {}",
+            x2_small.local_steps,
+            x2_large.local_steps,
+        );
     }
 }

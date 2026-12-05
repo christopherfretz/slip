@@ -20,7 +20,7 @@ fn main() {
         let pin = short_pin(&s).unwrap_or_else(|| {
             panic!(
                 "SLIP_KILN_PIN={s:?} is invalid: must be at least {PIN_LEN} ASCII hex digits \
-                 (e.g. SLIP_KILN_PIN=040bc36bf)"
+                 (e.g. SLIP_KILN_PIN=fba458ceb)"
             )
         });
         println!("cargo:rustc-env=SLIP_KILN_PIN={pin}");
@@ -43,7 +43,7 @@ fn main() {
         panic!(
             "cannot determine the pinned `kiln` submodule commit (no git metadata found under \
              `kiln/`): set SLIP_KILN_PIN to the {PIN_LEN}+ hex commit id of Kiln (e.g. \
-             SLIP_KILN_PIN=040bc36bf)"
+             SLIP_KILN_PIN=fba458ceb)"
         );
     };
     println!("cargo:rustc-env=SLIP_KILN_PIN={pin}");

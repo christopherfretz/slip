@@ -1,4 +1,4 @@
-//! The `relaxed` section of a verify shard (section 42, `spec/model.md` §8;
+//! The `relaxed` section of a verify shard (section 45, `spec/model.md` §8;
 //! `docs/design/notes/m4-trusted-base-gaps.md` §1.1, §1.3; work package WP-187).
 //!
 //! Plain data for accepted relaxed-pair differences and the four tagged
@@ -45,13 +45,46 @@ pub struct SetElem {
     /// Mapped key of the entity when the reference is a unit reference
     /// (checked against `Declared.created` in step 2r, §3.3).
     pub key: Option<Digest>,
-    /// 2: member of a namespace a used rule matches or produces (or nested in one);
-    /// 1: member of a namespace that encloses one (global namespace included);
-    /// 0: unrelated.
+    /// The element's class (`m4-trusted-base-gaps.md` §3.1; WP-189 FR2,
+    /// FR4): [`SCOPED_RULE`], [`SCOPED_EXISTING`], [`SCOPED_STAYER`],
+    /// [`SCOPED_NON_MOVING`], [`SCOPED_ENCLOSING`] or [`SCOPED_UNRELATED`].
     pub scoped: u64,
 }
 
+/// `scoped` 0: unrelated to every used namespace rule. A differing element of
+/// this class never passes.
+pub const SCOPED_UNRELATED: u64 = 0;
+/// `scoped` 1: a member of a namespace that encloses a used rule's namespace
+/// (the global one included). A differing element passes only with `hider`
+/// true in the image that lacks it and `clear` true in the image that has it
+/// (WP-189 FR5, WA-fr5-u), and none of the lacking image's `hider_refs` in
+/// the having image's set (FR6).
+pub const SCOPED_ENCLOSING: u64 = 1;
+/// `scoped` 2: at a site whose context moved, a mover (pre-image: an owned
+/// source-namespace member that moved; post-image: a destination member whose
+/// key is a moved key). The edit made the difference (it moved the mover, or
+/// reordered or added its declaration), so a differing element, lost (WP-189
+/// FR3) or gained (FR4), passes only at a site in the observer's main file.
+pub const SCOPED_RULE: u64 = 2;
+/// `scoped` 3: a member of a used rule's namespace that does not move (a
+/// read-only or pinned source-namespace member; in the pre-image, an existing
+/// destination member). A differing element passes only when the pre-image
+/// has it at a site in the observer's main file (WP-189 FR2 MF1, MF3).
+pub const SCOPED_NON_MOVING: u64 = 3;
+/// `scoped` 4: a mover or destination member at a site whose context did not
+/// move (WP-189 FR2 MF2). A differing element never passes.
+pub const SCOPED_STAYER: u64 = 4;
+/// `scoped` 5: in the post-image, at a site whose context moved, a member of a
+/// destination namespace that is not a mover (an existing destination member:
+/// a dependency's, or one the edit did not move; WP-189 FR4). A gained element
+/// passes (the §8 limit, `pattern_accepted`: a gain the edit did not create).
+pub const SCOPED_EXISTING: u64 = 5;
+
 /// One site of a [`RelaxedUnit`] (`spec/digest.md` §8, `m4-trusted-base-gaps.md` §1.1).
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "four independent per-site flags: keep, hider, clear, main"
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelaxedSite {
     pub kind: SiteKind,
@@ -65,10 +98,52 @@ pub struct RelaxedSite {
     /// Kind 1 (set): whether a used rule's namespace on the lexical chain declares
     /// a hider before the site (§3.1).
     pub hider: bool,
+    /// Kind 1 (set): whether ordinary lookup from the site reaches the global
+    /// namespace with no hider and no using on its lexical chain: no
+    /// using-directive and no using-declaration of the site's name in any
+    /// scope from the site up to (not including) the global namespace, and no
+    /// used rule's namespace on the chain declaring the name, before the site
+    /// (WP-189 FR5, WA-fr5-u). A differing [`SCOPED_ENCLOSING`] element passes
+    /// only when the image that has it is `clear` and the image that lacks it
+    /// has `hider`: the difference is the hider's and nothing else's.
+    pub clear: bool,
+    /// Kind 1 (set): with `hider`, the hider's declarations: the `ref_bytes`
+    /// of every member of the hiding namespace with the site's name (not a
+    /// using-shadow, not only an undeclared friend), ascending (WP-189 FR6,
+    /// re-check e WE1). A differing [`SCOPED_ENCLOSING`] element passes only
+    /// when none of these is in the set of the image that has it: that image
+    /// must not reach the hider by a path the lexical chain does not show (a
+    /// using-directive or using-declaration in the global namespace, say).
+    /// Empty without `hider`; `hider` with none never passes. Like `clear`,
+    /// in memory only: not part of any shard section.
+    pub hider_refs: Vec<Vec<u8>>,
     /// Kind 1 (set): elements ascending by `ref_bytes` (§1.1, §3.1).
     pub elems: Vec<SetElem>,
+    /// Kind 1 (set): `true` when the site is written in the observer's main
+    /// file itself, not in an inclusion (WP-189 FR2 MF3). Every instantiation
+    /// of a template defined there is in this translation unit, so `sel`
+    /// covers them all and a lost `SCOPED_NON_MOVING` element may pass
+    /// (`spec/verify.md` §4 step 2r, §8).
+    pub main: bool,
     /// Kind 2 (string): claim indices of its markers, in order (§1.1, §4.2).
     pub marks: Vec<u64>,
+}
+
+/// One unwitnessed changed set site folded over a verify run
+/// (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §3.3; WP-189).
+///
+/// Residue of category `dependent`, reason `pattern_unwitnessed`: causes a
+/// transform run to conclude `verified_with_residue` (`--allow-residue`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UnwitnessedPattern {
+    /// Mapped `KeyId` of the pattern unit.
+    pub key: Digest,
+    /// File path of the unit's differing group, as in [`Accepted::file`].
+    pub file: Vec<u8>,
+    /// Display name of the unit (clipped to at most 4096 bytes).
+    pub name: String,
+    /// 0-based index of the changed set site in the unit's `sites`.
+    pub index: u64,
 }
 
 /// The relaxed digest record of a determinate unit with at least one site
@@ -98,7 +173,24 @@ pub struct ChangedSite {
     pub index: u64,
     /// Number of selection rows of kind 1 or 2 in the post-image at this site.
     pub rows: u64,
+    /// [`CHANGED_EXPOSED`] and [`CHANGED_MAIN_FILE`]; no other bit
+    /// (`spec/model.md` §8.11; WP-189 FR2).
+    pub flags: u64,
 }
+
+/// `ChangedSite::flags` bit 0: the site can select a user-defined function,
+/// so §8's limit for an instantiation outside the run applies and the key
+/// gets a `pattern_accepted` note (WP-189 FR2 N-d). Every changed set site
+/// has it: the sites that had not (WP-189's `non_overloadable` and
+/// `constraint_spine`) were retired at Kiln pin `fba458ceb`, where Kiln
+/// records no set for them. Readers still honour a record without it.
+pub const CHANGED_EXPOSED: u64 = 1;
+/// `ChangedSite::flags` bit 1: a lost non-moving member of a source namespace
+/// passed only because the site is written in the observer's main file
+/// (WP-189 FR2 MF3; `spec/verify.md` §4 step 2r, §8).
+pub const CHANGED_MAIN_FILE: u64 = 2;
+/// Every bit `ChangedSite::flags` may have.
+pub const CHANGED_FLAGS: u64 = CHANGED_EXPOSED | CHANGED_MAIN_FILE;
 
 /// One pair of units accepted by step 2r (`spec/model.md` §8,
 /// `spec/verify.md` §4 step 2r).

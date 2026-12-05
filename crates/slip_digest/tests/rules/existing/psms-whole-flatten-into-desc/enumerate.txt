@@ -1,0 +1,2 @@
+differs: produced-space-member-stays acme::mid is moved and in acme's produced scope while flattening rule moves legacy::a::b into acme::mid::flat; hand-written existing.txt lists staying acme::mid::x()
+-wide acme::mid::x()

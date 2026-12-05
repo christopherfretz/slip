@@ -1,0 +1,2 @@
+added lib::g(lib::A, int)
+derived-changed h(C)::<operands>

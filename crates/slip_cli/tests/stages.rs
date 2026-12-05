@@ -494,8 +494,15 @@ impl Fx {
             ownership: None,
             token_use: None,
             watched_rows: None,
+            facts: None,
+            consulted: None,
             relaxed: None,
             owned_lists: None,
+            ownership_pending: None,
+            pins: None,
+            cmdline_skipped: None,
+            read_only_cuts: None,
+            made_by: None,
         }
     }
 
@@ -643,6 +650,7 @@ impl Fx {
             residue: vec![],
             exempt: vec![],
             tokens: slip_model::result::Tokens::default(),
+            unwitnessed_patterns: vec![],
         }
     }
 
@@ -1221,6 +1229,7 @@ fn s7_1_apply_not_owned_and_unchanged_entries() {
         path: outside.as_os_str().as_bytes().to_vec(),
         pre: pre_t,
         post: Content { size: 7, content: post },
+        spans: Vec::new(),
     });
     foreign.files.sort_by(|a, b| a.path.cmp(&b.path));
     let id = store.publish_object(Object::Overlay, &foreign.to_bytes()).unwrap();
@@ -1460,7 +1469,12 @@ fn hand(fx: &Fx, set: Digest, entries: &[(Vec<u8>, &[u8], &[u8])]) -> (String, D
         .map(|(p, pre, post)| {
             store.publish_blob(pre).unwrap();
             store.publish_blob(post).unwrap();
-            OverlayFile { path: p.clone(), pre: content(pre), post: content(post) }
+            OverlayFile {
+                path: p.clone(),
+                pre: content(pre),
+                post: content(post),
+                spans: Vec::new(),
+            }
         })
         .collect();
     files.sort_by(|a, b| a.path.cmp(&b.path));

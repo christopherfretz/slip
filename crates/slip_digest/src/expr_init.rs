@@ -807,7 +807,12 @@ mod tests {
             &slip_kiln::snippet::Extra::default(),
             |p| {
                 let path = |_| Vec::new();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let rules = RuleTable::empty();
                 let mut w = Walk::new(&input, &rules);
                 f(&mut w)
@@ -1015,16 +1020,19 @@ mod tests {
             &new(1, plain),
             Some(&new(0, plain)),
         );
-        let deduced = |flags: u32| {
+        // The allocated type is not dependent, so the pattern resolves its allocation
+        // and deallocation functions (Kiln WP-3902, #1073 `0225e8e62`); before it, both
+        // were `ref none`.
+        let deduced = |flags: u32, arr: &str| {
             format!(
-                "flags {flags}; tag 3; type int; opt false; opt true; child InitListExpr; opt false; ref none; ref none"
+                "flags {flags}; tag 3; type int; opt false; opt true; child InitListExpr; opt false; ref operator new{arr}; ref operator delete{arr}"
             )
         };
         check(
             "differ/ExprNode/CXXNewExpr.bits-array-form",
             K::CXXNewExpr,
-            &deduced(2),
-            Some(&deduced(0)),
+            &deduced(2, "[]"),
+            Some(&deduced(0, "")),
         );
         check(
             "differ/ExprNode/CXXNewExpr.bits-pass-align",
@@ -1644,7 +1652,12 @@ mod tests {
                     &slip_kiln::snippet::Extra::default(),
                     |p| {
                         let path = |_| Vec::new();
-                        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                        let input = Input {
+                            ast: p.ast,
+                            sm: p.sm,
+                            subject_path: &path,
+                            inclusions: Some(p.inclusions()),
+                        };
                         let rules = RuleTable::empty();
                         let w = Walk::new(&input, &rules);
                         let mut parents: std::collections::HashMap<

@@ -1,0 +1,7 @@
+# WP-180 fix round 3 (review C t02, SF-C5): an owned #define DEP_LEAN 1
+# before read-only dep.h, whose #ifndef DEP_LEAN group is skipped (the
+# WIN32_LEAN_AND_MEAN / NOMINMAX idiom). Kiln WP-3728 narrowed WP-180:
+# the skipped group holds no inclusion directive, so the interim
+# over-refusal is gone.
+use 1 via 1 direct 0
+made acme::CondY

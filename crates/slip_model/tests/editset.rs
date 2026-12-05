@@ -22,7 +22,7 @@ use slip_model::formats::{JsonFormError, content_id, dump, transform_run_names, 
 use slip_model::hash::{content_digest, tagged_digest};
 use slip_model::json::{self, Value};
 use slip_model::keys::{KeyKind, Name, Parent, Rule};
-use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile};
+use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile, OverlaySpan};
 use slip_model::result::{
     Category, FailedSpelling, Residue, RunVerdict, Spellings, Stale, State, Tally, TransformResult,
     Why,
@@ -154,11 +154,12 @@ fn payload_at(bytes: &[u8], id: u64) -> usize {
 struct Raw {
     e: Encoder,
     marks: Vec<(String, usize)>,
+    version: Option<u32>,
 }
 
 impl Raw {
     fn new() -> Raw {
-        Raw { e: Encoder::new(), marks: Vec::new() }
+        Raw { e: Encoder::new(), marks: Vec::new(), version: None }
     }
 
     fn mark(&mut self, path: String) {
@@ -209,7 +210,7 @@ impl Raw {
     }
 
     fn file(self, kind: [u8; 4]) -> Vec<u8> {
-        let mut w = Writer::new(kind, version_of(kind));
+        let mut w = Writer::new(kind, self.version.unwrap_or_else(|| version_of(kind)));
         w.section(1, self.e.as_bytes());
         w.finish()
     }
@@ -404,6 +405,8 @@ fn raw_set(x: &EditSet) -> Raw {
 fn raw_overlay(x: &Overlay) -> Raw {
     const S: &str = "sections.overlay";
     let mut r = Raw::new();
+    let v2 = x.has_spans();
+    r.version = Some(if v2 { 2 } else { 1 });
     r.e.digest(&x.edits);
     r.mark(format!("{S}.files"));
     r.e.count(x.files.len());
@@ -411,6 +414,13 @@ fn raw_overlay(x: &Overlay) -> Raw {
         r.mark(format!("{S}.files[{i}]"));
         r.e.bytes(&f.path).uv(f.pre.size).digest(&f.pre.content);
         r.e.uv(f.post.size).digest(&f.post.content);
+        if v2 {
+            r.e.count(f.spans.len());
+            for (j, s) in f.spans.iter().enumerate() {
+                r.mark(format!("{S}.files[{i}].spans[{j}]"));
+                r.e.uv(s.pre_lo).uv(s.pre_hi).uv(s.post_lo).uv(s.post_hi);
+            }
+        }
     }
     r.e.count(x.spellings.len());
     for (i, o) in x.spellings.iter().enumerate() {
@@ -825,6 +835,7 @@ fn sample() -> EditSet {
         ],
         unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
+        pins: Vec::new(),
     }
 }
 
@@ -884,16 +895,19 @@ fn overlay() -> Overlay {
                 path: b"/s/a.cc".to_vec(),
                 pre: content(100, 0x51),
                 post: content(98, 0x61),
+                spans: Vec::new(),
             },
             OverlayFile {
                 path: b"/s/a.h".to_vec(),
                 pre: content(60, 0x52),
                 post: content(60, 0x52),
+                spans: Vec::new(),
             },
             OverlayFile {
                 path: b"/s/\xffb.h".to_vec(),
                 pre: content(40, 0x53),
                 post: content(41, 0x63),
+                spans: Vec::new(),
             },
         ],
         spellings: vec![
@@ -1000,6 +1014,7 @@ fn result() -> TransformResult {
         ],
         exempt: vec![d(0x20), d(0x21)],
         tokens: slip_model::result::Tokens::default(),
+        unwitnessed_patterns: Vec::new(),
     }
 }
 
@@ -1118,6 +1133,7 @@ fn small_set() -> EditSet {
         instances: Vec::new(),
         unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
+        pins: Vec::new(),
     }
 }
 
@@ -1158,6 +1174,7 @@ fn small_overlay() -> Overlay {
             path: b"/a".to_vec(),
             pre: content(10, 0x22),
             post: content(10, 0x22),
+            spans: Vec::new(),
         }],
         spellings: vec![Obligation { file: 0, lo: 1, hi: 2, key: d(0x33) }],
     }
@@ -1201,6 +1218,7 @@ fn small_result() -> TransformResult {
         residue: Vec::new(),
         exempt: Vec::new(),
         tokens: slip_model::result::Tokens::default(),
+        unwitnessed_patterns: Vec::new(),
     }
 }
 
@@ -1455,7 +1473,7 @@ fn result_v3() -> TransformResult {
 }
 
 // spec/edits.md §8.5 (WP-111, WP-154): `RSLT` reads versions 2 and 3;
-// version 1 and version 4 are refused, from bytes (`UnsupportedVersion` at
+// version 1 and version 5 are refused, from bytes (`UnsupportedVersion` at
 // the version field) and from JSON (at `version`).
 #[test]
 fn result_version_1_is_refused() {
@@ -1463,7 +1481,7 @@ fn result_version_1_is_refused() {
     assert_eq!(&bytes[12..16], &[2, 0, 0, 0]);
     TransformResult::from_bytes(&bytes).unwrap();
     let payload = &bytes[payload_at(&bytes, 1)..bytes.len() - 33];
-    for v in [1u32, 4] {
+    for v in [1u32, 5] {
         let mut w = Writer::new(*b"RSLT", v);
         w.section(1, payload);
         let old = w.finish();
@@ -1473,12 +1491,62 @@ fn result_version_1_is_refused() {
             "{v}"
         );
     }
-    for v in [1i128, 4] {
+    for v in [1i128, 5] {
         let mut j = small_result().to_json();
         set(&mut j, &["version"], Value::Int(v));
         let e = TransformResult::from_json(&j).unwrap_err();
         assert_eq!(e.path, "version", "{e}");
     }
+}
+
+#[test]
+fn result_v4_unwitnessed_patterns_round_trip_and_invariants() {
+    use slip_model::result::UnwitnessedPattern;
+    let mut x = result_in(State::VerifiedWithResidue);
+    x.residue.clear();
+    x.tally.failed_runs = 0;
+    x.tally.error_reports = 0;
+    x.unwitnessed_patterns = vec![
+        UnwitnessedPattern {
+            key: d(0x10),
+            file: b"/a.h".to_vec(),
+            name: "acme::pat".to_owned(),
+            index: 0,
+        },
+        UnwitnessedPattern {
+            key: d(0x10),
+            file: b"/a.h".to_vec(),
+            name: "acme::pat".to_owned(),
+            index: 2,
+        },
+    ];
+    x.validate().unwrap();
+    let bytes = x.to_bytes();
+    assert_eq!(&bytes[12..16], &4u32.to_le_bytes());
+    assert_eq!(TransformResult::from_bytes(&bytes).unwrap(), x);
+    let text = dump(&bytes).unwrap();
+    let parsed = parse(&text);
+    assert_eq!(TransformResult::from_json(&parsed).unwrap(), x);
+    assert_eq!(undump(&parsed).unwrap(), bytes);
+
+    // Verified with unwitnessed_patterns is refused.
+    let mut bad_state = x.clone();
+    bad_state.state = State::Verified;
+    assert!(bad_state.validate().is_err());
+
+    // Unsorted unwitnessed_patterns is refused.
+    let mut bad_order = x.clone();
+    bad_order.unwitnessed_patterns.swap(0, 1);
+    assert!(bad_order.validate().is_err());
+
+    // v4 with empty unwitnessed_patterns is refused.
+    let mut j_empty = x.to_json();
+    set(&mut j_empty, &["sections", "result", "unwitnessed_patterns"], Value::Array(Vec::new()));
+    let je = TransformResult::from_json(&j_empty).unwrap_err();
+    assert_eq!(
+        (je.path.as_str(), je.message.as_str()),
+        ("sections.result.unwitnessed_patterns", "a version 4 result has no unwitnessed pattern")
+    );
 }
 
 // spec/model.md §5.4: dump, undump and content_id know the four kinds; an
@@ -1567,7 +1635,7 @@ fn unlisted_values() {
     let bytes = raw_file(&x);
     let off = at(&x, "sections.set.refusals[0]");
     assert_eq!(
-        error(EditSet::from_bytes(&patch(&bytes, off, 0x00, 18))),
+        error(EditSet::from_bytes(&patch(&bytes, off, 0x00, 19))),
         (ErrorKind::Malformed, off)
     );
     let x = result();
@@ -2085,8 +2153,14 @@ fn set_edit_fields() {
     let what = broken(|x| x.edits[0].tiers = 0, "sections.set.edits[0].tiers");
     assert_eq!(what, "tiers is 0");
     broken(|x| x.edits[0].tiers = 32, "sections.set.edits[0].tiers");
-    let what = broken(|x| x.edits[0].tiers = tiers::T0 | tiers::T2, "sections.set.edits[0].tiers");
-    assert!(what.contains("not a refuse"), "{what}");
+    // Tier 2 is allowed on an edit (09 §9.2 owned macro-body edit); tier 3 / X are refused.
+    {
+        let mut x = sample();
+        x.edits[0].tiers = tiers::T0 | tiers::T2;
+        x.validate().unwrap();
+    }
+    let what = broken(|x| x.edits[0].tiers = tiers::T0 | tiers::T3, "sections.set.edits[0].tiers");
+    assert!(what.contains("not allowed"), "{what}");
     let what = broken(
         |x| x.edits[0].macro_site = Some(MacroSite { name_start: 0, name: b"M".to_vec() }),
         "sections.set.edits[0].tiers",
@@ -2750,6 +2824,45 @@ fn set_state() {
     x.validate().unwrap();
 }
 
+// Guard G1 (`spec/edits.md` §4.2, §6; WP-174 I0): `header_units` is a
+// refusal of the set, with no subject and the observers G1 named, and a
+// set with one is refused.
+#[test]
+fn set_header_units_refusal() {
+    let g1 = Refusal {
+        observers: 3,
+        first: vec![d(0xa1), d(0xa2)],
+        ..refusal(Cause::HeaderUnits, None, 0, 0)
+    };
+    let x = EditSet { refusals: vec![g1.clone()], ..refused() };
+    x.validate().unwrap();
+    round_trip(&x);
+    assert_eq!(Cause::HeaderUnits.name(), "header_units");
+    assert_eq!(Cause::HeaderUnits as u64, 18);
+    assert!(!Cause::HeaderUnits.is_of_site() && !Cause::HeaderUnits.is_of_subject());
+    let with_subject =
+        EditSet { refusals: vec![Refusal { subject: Some(d(0x10)), ..g1.clone() }], ..refused() };
+    assert_eq!(
+        rejected(&with_subject, "sections.set.refusals[0].subject"),
+        "a header_units refusal has a subject"
+    );
+    let with_file = EditSet {
+        refusals: vec![Refusal { file: Some(0), lo: 1, hi: 2, ..g1.clone() }],
+        ..refused()
+    };
+    assert_eq!(
+        rejected(&with_file, "sections.set.refusals[0].file"),
+        "file is absent for a refusal of a site or present for another cause"
+    );
+    let mut accepted = sample();
+    accepted.refusals.push(g1);
+    accepted.refusals.sort_by(Refusal::cmp_key);
+    assert_eq!(
+        rejected(&accepted, "sections.set.state"),
+        "an edit set with a header_units refusal is not refused"
+    );
+}
+
 /// A change that breaks one rule, and the path of the violation.
 type Break<T> = (fn(&mut T), &'static str);
 
@@ -2904,6 +3017,112 @@ fn overlay_order_of_checks() {
     let mut x = overlay();
     x.files.clear();
     rejected(&x, "sections.overlay.files");
+}
+
+#[test]
+fn overlay_v2_spans_round_trip_and_invariants() {
+    let mut v2 = overlay();
+    v2.files[0].spans = vec![
+        OverlaySpan { pre_lo: 10, pre_hi: 15, post_lo: 10, post_hi: 13 },
+        OverlaySpan { pre_lo: 50, pre_hi: 98, post_lo: 48, post_hi: 98 },
+    ];
+    v2.files[2].spans = vec![OverlaySpan { pre_lo: 0, pre_hi: 0, post_lo: 0, post_hi: 1 }];
+    v2.validate().unwrap();
+    assert!(v2.has_spans());
+
+    // Round-trip binary, JSON, dump/undump; container header carries version 2.
+    let bytes = v2.to_bytes();
+    assert_eq!(u32::from_le_bytes(bytes[12..16].try_into().unwrap()), 2);
+    assert_eq!(Overlay::from_bytes(&bytes).unwrap(), v2);
+    let json_val = v2.to_json();
+    assert_eq!(Overlay::from_json(&json_val).unwrap(), v2);
+    let dumped = dump(&bytes).unwrap();
+    assert_eq!(undump(&json::parse(dumped.as_bytes()).unwrap()).unwrap(), bytes);
+
+    // Version 1 overlay (no spans) stays version 1 in both wire and JSON.
+    let v1 = overlay();
+    assert!(!v1.has_spans());
+    let v1_bytes = v1.to_bytes();
+    assert_eq!(u32::from_le_bytes(v1_bytes[12..16].try_into().unwrap()), 1);
+    assert_eq!(Overlay::from_bytes(&v1_bytes).unwrap(), v1);
+
+    // Version 2 with zero spans is refused (binary + JSON).
+    let mut bad_v2_json = v2.to_json();
+    if let Value::Object(root) = &mut bad_v2_json
+        && let Some((_, Value::Object(secs))) = root.iter_mut().find(|(k, _)| k == "sections")
+        && let Some((_, Value::Object(ov))) = secs.iter_mut().find(|(k, _)| k == "overlay")
+        && let Some((_, Value::Array(files))) = ov.iter_mut().find(|(k, _)| k == "files")
+    {
+        for f in files {
+            if let Value::Object(fields) = f
+                && let Some((_, spans)) = fields.iter_mut().find(|(k, _)| k == "spans")
+            {
+                *spans = Value::Array(Vec::new());
+            }
+        }
+    }
+    let err = Overlay::from_json(&bad_v2_json).unwrap_err();
+    assert_eq!(err.path, "sections.overlay.files");
+    assert_eq!(err.message, "a version 2 container has no span");
+
+    // Version 3 is rejected as unsupported version.
+    let mut bad_v3 = bytes.clone();
+    bad_v3[12..16].copy_from_slice(&3u32.to_le_bytes());
+    let bad_v3 = reseal(bad_v3);
+    assert!(Overlay::from_bytes(&bad_v3).is_err());
+
+    // Span invariants (validate + JSON + binary agree).
+    let broken_v2 = |f: fn(&mut Overlay), path: &str, msg: &str| {
+        let mut x = v2.clone();
+        f(&mut x);
+        let what = rejected(&x, path);
+        assert_eq!(what, msg);
+    };
+    broken_v2(
+        |x| x.files[0].spans[0] = OverlaySpan { pre_lo: 15, pre_hi: 10, post_lo: 10, post_hi: 13 },
+        "sections.overlay.files[0].spans[0]",
+        "a span's pre range is inverted or past pre.size",
+    );
+    broken_v2(
+        |x| x.files[0].spans[0] = OverlaySpan { pre_lo: 10, pre_hi: 101, post_lo: 10, post_hi: 13 },
+        "sections.overlay.files[0].spans[0]",
+        "a span's pre range is inverted or past pre.size",
+    );
+    broken_v2(
+        |x| x.files[0].spans[0] = OverlaySpan { pre_lo: 10, pre_hi: 15, post_lo: 13, post_hi: 10 },
+        "sections.overlay.files[0].spans[0]",
+        "a span's post range is inverted or past post.size",
+    );
+    broken_v2(
+        |x| x.files[0].spans[0] = OverlaySpan { pre_lo: 10, pre_hi: 15, post_lo: 10, post_hi: 99 },
+        "sections.overlay.files[0].spans[0]",
+        "a span's post range is inverted or past post.size",
+    );
+    broken_v2(
+        |x| x.files[0].spans[0] = OverlaySpan { pre_lo: 10, pre_hi: 10, post_lo: 10, post_hi: 10 },
+        "sections.overlay.files[0].spans[0]",
+        "a span is empty in both coordinates",
+    );
+    broken_v2(
+        |x| x.files[0].spans[1] = OverlaySpan { pre_lo: 14, pre_hi: 20, post_lo: 15, post_hi: 20 },
+        "sections.overlay.files[0].spans[1]",
+        "spans are not strictly ascending and disjoint in both coordinates",
+    );
+    broken_v2(
+        |x| x.files[0].spans[1] = OverlaySpan { pre_lo: 15, pre_hi: 20, post_lo: 12, post_hi: 20 },
+        "sections.overlay.files[0].spans[1]",
+        "spans are not strictly ascending and disjoint in both coordinates",
+    );
+    broken_v2(
+        |x| {
+            x.files[0].spans = vec![
+                OverlaySpan { pre_lo: 10, pre_hi: 10, post_lo: 10, post_hi: 12 },
+                OverlaySpan { pre_lo: 10, pre_hi: 10, post_lo: 12, post_hi: 14 },
+            ];
+        },
+        "sections.overlay.files[0].spans[1]",
+        "spans are not strictly ascending and disjoint in both coordinates",
+    );
 }
 
 // spec/edits.md §6: the index of a file by path, and the edits of a file.

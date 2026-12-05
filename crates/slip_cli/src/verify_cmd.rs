@@ -7,7 +7,7 @@
 //! shard is this run's (§7 "This run's shard") and prints what the report
 //! says, nothing more.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -17,8 +17,10 @@ use slip_exec::pool::{self, JobExtra, PoolError};
 use slip_exec::process::ProcSampler;
 use slip_exec::signals;
 use slip_exec::store::{Access, Store};
-use slip_exec::worker::Post;
+use slip_exec::worker::{Post, PostImage};
 use slip_model::declared::Declared;
+use slip_model::formats::content_id;
+use slip_model::owned_lists::ExistingRecord;
 use slip_model::result::RunVerdict;
 use slip_model::{Digest, Observer, Phase, RunRecord, Shard, Status, json};
 use slip_verify::run::{Header, MapShard, Report};
@@ -28,6 +30,26 @@ use crate::commands::{self, Failure, Result};
 use crate::image::Image;
 use crate::ownership_fold::OwnershipFolder;
 use crate::status;
+
+/// Select exact observer IDs for the migration harness, including distinct
+/// configurations of the same source file.
+fn harness_observers(plan: &slip_model::Plan, path: &Path) -> Result<Vec<Observer>> {
+    let text =
+        std::fs::read_to_string(path).map_err(|e| input(format!("{}: {e}", path.display())))?;
+    let mut ids = BTreeSet::new();
+    for line in text.lines() {
+        let id = Digest::from_hex(line)
+            .ok_or_else(|| input("invalid observer id in harness selection"))?;
+        if !ids.insert(id) {
+            return Err(input(format!("duplicate observer {id} in harness selection")));
+        }
+    }
+    let selected: Vec<_> = plan.observers.iter().filter(|o| ids.contains(&o.id)).cloned().collect();
+    if selected.len() != ids.len() {
+        return Err(input("harness selection contains an observer outside the verify plan"));
+    }
+    Ok(selected)
+}
 
 /// `slip verify` (§8.7).
 pub fn main(args: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
@@ -42,8 +64,8 @@ fn input(message: impl std::fmt::Display) -> Failure {
 
 /// Checks that `plan_id` has a map run record in `store` and that its
 /// `tool_kiln` matches this binary's [`slip_kiln::kiln_version`] (naming both
-/// Kiln identities on mismatch).
-fn check_map_run(store: &Store, plan_id: &Digest) -> Result<()> {
+/// Kiln identities on mismatch), returning the map run record's content id.
+fn check_map_run(store: &Store, plan_id: &Digest) -> Result<Digest> {
     let Some(map_bytes) = store
         .latest_run(plan_id, Phase::Map)
         .map_err(|e| commands::store_failure(store.root(), &e))?
@@ -63,9 +85,43 @@ fn check_map_run(store: &Store, plan_id: &Digest) -> Result<()> {
             map_run.run.tool_kiln,
         )));
     }
+    content_id(&map_bytes)
+        .map_err(|e| input(format!("plan {plan_id}'s latest map run record: {e}")))
+}
+
+/// Checks `<store>/existing/<declared id>` (WP-172, `spec/exec.md` §8.7):
+/// if a staleness record exists for this `DECL`, it must decode and name the
+/// plan's latest map run `map_run_id`. A `DECL` with no record runs as it is.
+fn check_existing_staleness(
+    store: &Store,
+    declared_id: &Digest,
+    declared_path: Option<&Path>,
+    map_run_id: &Digest,
+) -> Result<()> {
+    let Some(bytes) =
+        store.read_existing(declared_id).map_err(|e| commands::store_failure(store.root(), &e))?
+    else {
+        return Ok(());
+    };
+    let rec = ExistingRecord::from_bytes(&bytes).map_err(|e| {
+        input(format!(
+            "{}: invalid existing record: {e}",
+            store.existing_path(declared_id).display()
+        ))
+    })?;
+    if rec.map_run != *map_run_id {
+        let shown =
+            declared_path.map_or_else(|| declared_id.to_string(), |p| p.display().to_string());
+        return Err(input(format!(
+            "the existing entries of {shown} were enumerated from map run {}; \
+             the plan's latest map run is {map_run_id}; run slip declare again",
+            rec.map_run
+        )));
+    }
     Ok(())
 }
 
+#[allow(clippy::too_many_lines, reason = "one linear command: plan, run, fold, report")]
 fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> {
     // The store, exclusively, and at once the signal handling (§8.2).
     let store = commands::open_store(&a.run.store, Access::Exclusive)?;
@@ -75,9 +131,13 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
 
     let (declared_id, declared) = publish_declared(&store, a.declared.as_deref())?;
 
-    let image = Image::from_args(&a.image).map_err(input)?;
+    let image = match a.overlay {
+        Some(ov_id) => Image::from_post(&store, &PostImage::Overlay(ov_id)).map_err(input)?,
+        None => Image::from_args(&a.image).map_err(input)?,
+    };
 
-    check_map_run(&store, &plan_id)?;
+    let map_run_id = check_map_run(&store, &plan_id)?;
+    check_existing_staleness(&store, &declared_id, a.declared.as_deref(), &map_run_id)?;
     if store
         .is_transform_round(&plan_id, a.round)
         .map_err(|e| commands::store_failure(store.root(), &e))?
@@ -89,7 +149,10 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         )));
     }
 
-    let selected = commands::select_for_phase(&plan, &a.run, err);
+    let selected = match &a.harness_selection {
+        Some(path) => harness_observers(&plan, path)?,
+        None => commands::select_for_phase(&plan, &a.run, err),
+    };
     let tokens = commands::token_pool(a.run.jobs);
     let options = commands::pool_options(&a.run, tokens.jobs(), err);
     let mut worker = commands::worker_command(&a.run)?;
@@ -135,9 +198,16 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         run: args::os_bytes(summary.run_path.as_os_str()).into_owned(),
     };
     let mut report = Report::new(header, &declared);
+    if let Some((ov_id, ov)) = image.overlay_of() {
+        report.overlay(ov_id, ov);
+    }
     if a.strict_names {
         // `--strict-names` (`spec/verify.md` §7.1): before the first `add`.
         report.strict_names();
+    }
+    if a.strict_strings {
+        // `--strict-strings` (`spec/verify.md` §7.1, WP-188): before the first `add`.
+        report.strict_strings();
     }
     let positions: HashMap<Digest, u64> =
         plan.observers.iter().enumerate().map(|(i, o)| (o.id, i as u64)).collect();
@@ -161,14 +231,39 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
             .map_err(input)?;
         report.directory_at(position, &o.command.directory);
     }
-    ownership_fold
+    let peak = ownership_fold
         .finish(&mut report, a.findings as usize, &|pos| {
             plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())
         })
         .map_err(input)?;
+    if report.has_rules() {
+        report.set_ownership_counters(peak.counters());
+    }
 
     if let Some(path) = &a.report {
-        write_report(path, &report.to_json())?;
+        let mut doc = report.to_json();
+        if a.harness_selection.is_some()
+            && let json::Value::Object(fields) = &mut doc
+        {
+            fields.push((
+                "selected_observers".to_owned(),
+                json::Value::Array(
+                    selected.iter().map(|o| json::Value::Str(o.id.to_string())).collect(),
+                ),
+            ));
+            let accepted = report.accepting_observers();
+            fields.push((
+                "accepting_observers".to_owned(),
+                json::Value::Array(
+                    accepted.iter().map(|id| json::Value::Str(id.to_string())).collect(),
+                ),
+            ));
+            fields.push((
+                "run_wide_failure".to_owned(),
+                json::Value::Bool(report.run_wide_failure()),
+            ));
+        }
+        write_report(path, &doc)?;
     }
 
     print(&report, &summary, &selected, a.report.as_deref(), out, err);
@@ -422,8 +517,15 @@ mod tests {
             ownership: None,
             token_use: None,
             watched_rows: None,
+            facts: None,
+            consulted: None,
             relaxed: None,
             owned_lists: None,
+            ownership_pending: None,
+            pins: None,
+            cmdline_skipped: None,
+            read_only_cuts: None,
+            made_by: None,
         }
         .to_bytes()
     }

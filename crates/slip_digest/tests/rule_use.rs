@@ -51,6 +51,7 @@
 
 mod common;
 
+use std::fmt::Write as _;
 use std::path::Path;
 
 use common::Side;
@@ -70,9 +71,11 @@ fn walk(input: &Input<'_>, rules: &RuleTable, rule_use: bool) -> Output {
             read_only: slip_digest::ReadOnly::NO_FILE,
             existing: &[],
             existing_local: &[],
+            existing_openings: &[],
             detail: Detail::All,
             names: true,
             rule_use,
+            reach_net: false,
             owned_lists: false,
         },
     )
@@ -149,6 +152,8 @@ fn same_but_rule_use(on: &Output, off: &Output) -> Result<(), String> {
     let cleared = Output {
         rule_use: Vec::new(),
         kept: Vec::new(),
+        named: Vec::new(),
+        named_more: [0; 3],
         made: Vec::new(),
         fixed: Vec::new(),
         rebuilt: slip_digest::RebuiltOutput::default(),
@@ -184,12 +189,12 @@ fn case(dir: &Path) -> Result<(), String> {
         std::fs::read_to_string(dir.join("rules.txt")).map_err(|x| format!("rules.txt: {x}"))?;
     let lines = read(&text)?;
     let pre = common::with_side(dir, Side::A, |input| {
-        records(input, &RuleTable::empty(), slip_digest::ReadOnly::EVERY_FILE, &[], &[])
+        records(input, &RuleTable::empty(), slip_digest::ReadOnly::EVERY_FILE, &[], &[], &[])
     })?
     .map_err(|x| format!("records of the pre-image: {x}"))?;
     common::with_side(dir, Side::B, |input| -> Result<(), String> {
         let plain =
-            records(input, &RuleTable::empty(), slip_digest::ReadOnly::EVERY_FILE, &[], &[])?;
+            records(input, &RuleTable::empty(), slip_digest::ReadOnly::EVERY_FILE, &[], &[], &[])?;
         if std::env::var_os("SLIP_DIGEST_DUMP").is_some() {
             for (side, recs) in [("A", &pre), ("B", &plain)] {
                 for r in recs {
@@ -369,4 +374,145 @@ fn wp168_pair_side_propagates_callback_panic() {
     // An unparseable module side is still skipped without error.
     let pending = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/differ/Owner/unit");
     assert_eq!(run_pair_side(&pending, Side::A, |_| Ok(())), Ok(()));
+}
+
+/// What one walk of `src` under `rules` says of rule use and of the lists
+/// of ownership (`owned_lists` on, so `record_parents` is set): the parts
+/// of [`Output`] that do not depend on the order of the declarations.
+fn uses_and_lists(src: &str, rules: &RuleTable) -> String {
+    let src = src.to_owned();
+    let rules = rules.clone();
+    common::on_walk_stack(move || {
+        let files = [("main.cpp", src.as_str())];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
+                let out = slip_digest::digest(
+                    &input,
+                    &Options {
+                        rules: &rules,
+                        read_only: slip_digest::ReadOnly::NO_FILE,
+                        existing: &[],
+                        existing_local: &[],
+                        existing_openings: &[],
+                        detail: Detail::All,
+                        names: true,
+                        rule_use: true,
+                        reach_net: false,
+                        owned_lists: true,
+                    },
+                );
+                let deep = out
+                    .causes
+                    .iter()
+                    .filter(|(_, c)| *c == Cause::Unaccounted("walk/depth"))
+                    .count();
+                assert!(deep > 0, "no stop at the depth limit:\n{src}");
+                let made: Vec<_> =
+                    out.made.iter().map(|m| (m.key, m.rule, m.name.clone())).collect();
+                format!(
+                    "rule_use={:?} kept={:?} made={made:?} fixed={:?} lists={:?}",
+                    out.rule_use, out.kept, out.fixed, out.owned_lists
+                )
+            },
+        )
+        .expect("parses")
+    })
+}
+
+/// WP-208 fix round 2, MF-B: an entity whose key stops at the depth limit
+/// deep in one reference and is formed (with a cause) in shallow ones is
+/// counted, and listed, the same in every order of the references. Before
+/// the fix, a hit on the depth-keyed abort memo skipped the trace a cold
+/// walk gives, and the last trace won: `between` counted `direct: 1`.
+/// The deep reference reads the key inside a type (`W<…>`), a constant (a
+/// class-type template argument) and a content-keyed entity (a closure
+/// type), each a memo whose hit skips the nested keys.
+#[test]
+fn a_deep_stop_counts_the_same_in_every_order() {
+    let rules = RuleTable::new(vec![Rule {
+        kind: KeyKind::Namespace,
+        parent: Parent::Root,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    }])
+    .expect("a valid rule");
+    let mut classes = String::new();
+    for i in 1..=205 {
+        let _ = writeln!(classes, "struct D{i} {{");
+    }
+    classes.push_str(&"};\n".repeat(205));
+    let path: Vec<String> = (1..=205).map(|i| format!("D{i}")).collect();
+    let head = format!(
+        "{classes}using DT = {};\ntemplate <auto F> struct A {{}};\n\
+         template <class T> struct W {{}};\n\
+         namespace acme {{ void g(DT*); void k(); }}\n\
+         namespace legacy {{ void f(DT*); void h(); }}\n\
+         struct S {{ void (*q)(DT*); }};\n",
+        path.join("::")
+    );
+    let wrapped = |inner: &str, m: usize| format!("{}{inner}{}", "W<".repeat(m), ">".repeat(m));
+    let mut problems = Vec::new();
+    for target in ["legacy::f", "acme::g"] {
+        for (how, m, stars) in
+            [("type", 64usize, 1usize), ("type", 64, 2), ("const", 64, 1), ("content", 64, 1)]
+        {
+            let (decls, inner) = match how {
+                "type" => (String::new(), format!("A<&{target}>{}", "*".repeat(stars))),
+                "const" => (format!("constexpr S cs{{&{target}}};\n"), "A<cs>*".to_owned()),
+                _ => (
+                    format!("inline auto lam = [] {{ {target}(nullptr); }};\n"),
+                    "decltype(lam)*".to_owned(),
+                ),
+            };
+            // `acme::k`'s key is clean: its trace and its row in `made`
+            // are the clean computation's (`record_parents`).
+            let deep_ref = format!(
+                "{}* deep_ref;\n{}* deep_k;\n",
+                wrapped(&inner, m),
+                wrapped("A<&acme::k>*", m)
+            );
+            let s1 = format!("A<&{target}>* s1;\nA<&acme::k>* sk;\n");
+            let s2 = format!("A<&{target}>* s2;\n");
+            let orders = [
+                ("control", format!("{head}{decls}{s1}{s2}")),
+                ("between", format!("{head}{decls}{s1}{deep_ref}{s2}")),
+                ("after", format!("{head}{decls}{deep_ref}{s1}{s2}")),
+                ("before", format!("{head}{decls}{s1}{s2}{deep_ref}")),
+            ];
+            let control = uses_and_lists(&orders[0].1, &rules);
+            // `legacy::f` and `legacy::h` are where the rule says the
+            // members were left; `acme::g` and `acme::k` were moved.
+            if !control.contains("via: 1, direct: 2") || !control.contains("\"acme::k()\"") {
+                problems.push(format!("{target} {how} m={m} stars={stars} control: {control}"));
+            }
+            for (name, src) in &orders[1..] {
+                let got = uses_and_lists(src, &rules);
+                // The deep reference adds no use: the entity is the same.
+                if got != control {
+                    problems.push(format!(
+                        "{target} {how} m={m} stars={stars} {name}: {got}\n  control: {control}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

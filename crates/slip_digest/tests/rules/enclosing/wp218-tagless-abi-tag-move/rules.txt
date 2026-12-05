@@ -1,0 +1,5 @@
+# WP-218 re-check e N-2 (Kiln pin 49015a109): moving `S` out of an inline namespace with a
+# tagless `abi_tag` (implicit tag `a`) is the move of `abi-tag-is-a-name` with the implicit tag:
+# clang 19 mangles `g` as `_Z1gB1av` in a.cpp and `_Z1gv` in b.cpp, the tag leaving with `S`,
+# which the rule moves. The case is equal.
+relocate a::S => d :: =

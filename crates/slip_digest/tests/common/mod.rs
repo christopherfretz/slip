@@ -4,8 +4,13 @@
 //!
 //! A directory is `tests/<root>/<short>/<row>/` or `tests/<root>/_/<slug>/`.
 //! It holds `t.cpp` (which begins `#include "side.h"`; the runner supplies
-//! `side.h`, empty for side A and `#define B 1` for side B) or `a.cpp` and
-//! `b.cpp`; any other file is a header both sides see. The main file's
+//! an empty `side.h` and, where a file includes it, defines `B` as `1` on
+//! side B's command line) or
+//! `a.cpp` and `b.cpp` (a `b.cpp` line `#define POST 1` is blanked and
+//! `POST` defined as `1` on its command line instead); any other file is a
+//! header both sides see. The pre/post switch is a command-line definition
+//! (`slip_kiln::snippet::Extra::defines`, made in `<built-in>`) so that no
+//! ownership reads it as owned (WP-180 fix round 3, SF-C4). The main file's
 //! header lines ([`header`]) choose the standard, the driver arguments
 //! and the target it is parsed under (`slip_kiln::snippet::parse_with_tables`:
 //! every side is parsed with Kiln's written-reference table recorded, as
@@ -57,6 +62,8 @@ pub struct UnitInfo {
 #[derive(Debug)]
 pub struct Digested {
     pub output: Output,
+    /// Exact per-subsystem walk work counters (WP-235).
+    pub work: slip_digest::DigestWork,
     /// Every unit by key; a key with several units has all of them.
     pub units: BTreeMap<Digest, Vec<UnitInfo>>,
     pub errors: u32,
@@ -126,6 +133,10 @@ pub struct Header {
     pub errors: bool,
     /// `// args: A B …`, split at spaces; none without one.
     pub args: Vec<String>,
+    /// Command-line definitions the runner adds (`slip_kiln::snippet::
+    /// Extra::defines`): the pre/post switch of [`side_files`], never a
+    /// header line.
+    pub defines: Vec<String>,
     /// `// target: T`; `None` is the snippet front end's default
     /// (`x86_64-unknown-linux-gnu`).
     pub target: Option<String>,
@@ -143,6 +154,7 @@ impl Header {
         let mut line = vec![format!("-std={}", self.std)];
         line.extend(self.target.iter().map(|t| format!("--target={t}")));
         line.extend(self.args.iter().cloned());
+        line.extend(self.defines.iter().map(|d| format!("-D{d}")));
         line.extend(self.modules.iter().map(|(n, f)| format!("-fmodule-file={n}={f}")));
         line.push("-fsyntax-only".to_owned());
         line.join(" ")
@@ -209,6 +221,7 @@ pub fn header(main: &str) -> Result<Header, String> {
         std: "c++20".to_owned(),
         errors: false,
         args: Vec::new(),
+        defines: Vec::new(),
         target: None,
         modules: Vec::new(),
     };
@@ -363,7 +376,7 @@ fn rename_rules(
         return Ok(base);
     }
     let records =
-        slip_digest::records::records(input, &base, slip_digest::ReadOnly::NO_FILE, &[], &[])
+        slip_digest::records::records(input, &base, slip_digest::ReadOnly::NO_FILE, &[], &[], &[])
             .map_err(|e| format!("relocate.txt: the records of side B: {e:?}"))?;
     let mut all = rules.to_vec();
     for (name, from) in renames {
@@ -447,7 +460,13 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
         std: &head.std,
     };
     let args: Vec<&str> = head.args.iter().map(String::as_str).collect();
-    let extra = slip_kiln::snippet::Extra { args: &args, target: head.target.as_deref() };
+    let defines: Vec<&str> = head.defines.iter().map(String::as_str).collect();
+    let extra = slip_kiln::snippet::Extra {
+        args: &args,
+        target: head.target.as_deref(),
+        defines: &defines,
+        undefines: &[],
+    };
     let out = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         // `Parsed` is not `Sync`: the walk's thread gets the AST, the
         // source manager and the paths.
@@ -455,12 +474,12 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
             p.sm.file_ids()
                 .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
                 .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         let output = on_walk_stack(|| {
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: Some(inclusions) };
             let made;
             let rules = match tables {
                 Tables::Given(r) => *r,
@@ -474,18 +493,20 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
                 read_only: slip_digest::ReadOnly::NO_FILE,
                 existing: &[],
                 existing_local: &[],
+                existing_openings: &[],
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
+                reach_net: false,
                 owned_lists: false,
             };
-            Ok::<_, String>(slip_digest::digest(&input, &options))
+            Ok::<_, String>(slip_digest::digest_counted(&input, &options))
         });
         (output, p.errors, p.diagnostics.clone())
     })
     .map_err(|e| format!("side {side:?} (`kiln {}`): {e}", head.line()))?;
     let (output, errors, diagnostics) = out;
-    let output = output?;
+    let (output, work) = output?;
     if errors > 0 && !head.errors {
         return Err(format!(
             "side {side:?} (`kiln {}`) has {errors} error(s):\n{diagnostics}",
@@ -516,7 +537,7 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
             eprintln!("  counter {c:?}");
         }
     }
-    Ok(Digested { output, units, errors, diagnostics })
+    Ok(Digested { output, work, units, errors, diagnostics })
 }
 
 fn check_invariant_counters(side: Side, errors: u32, output: &Output) -> Result<(), String> {
@@ -560,6 +581,27 @@ pub fn with_side<R: Send>(
     side: Side,
     f: impl FnOnce(&Input<'_>) -> R + Send,
 ) -> Result<R, String> {
+    with_side_inner(dir, side, true, f)
+}
+
+/// [`with_side`] with Kiln's written-reference and exact `decl_extents` tables
+/// enabled (`slip_kiln::snippet::parse_with_tables`), for tests such as the
+/// reach audit that require exact declaration extents.
+#[allow(dead_code, reason = "used by tests/reach.rs")]
+pub fn with_side_tables<R: Send>(
+    dir: &Path,
+    side: Side,
+    f: impl FnOnce(&Input<'_>) -> R + Send,
+) -> Result<R, String> {
+    with_side_inner(dir, side, true, f)
+}
+
+fn with_side_inner<R: Send>(
+    dir: &Path,
+    side: Side,
+    tables: bool,
+    f: impl FnOnce(&Input<'_>) -> R + Send,
+) -> Result<R, String> {
     let (list, head) = side_files(&files(dir)?, side)?;
     let refs: Vec<(&str, &str)> = list.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
     let snippet = slip_kiln::snippet::Snippet {
@@ -569,22 +611,33 @@ pub fn with_side<R: Send>(
         std: &head.std,
     };
     let args: Vec<&str> = head.args.iter().map(String::as_str).collect();
-    let extra = slip_kiln::snippet::Extra { args: &args, target: head.target.as_deref() };
-    let out = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+    let defines: Vec<&str> = head.defines.iter().map(String::as_str).collect();
+    let extra = slip_kiln::snippet::Extra {
+        args: &args,
+        target: head.target.as_deref(),
+        defines: &defines,
+        undefines: &[],
+    };
+    let run_cb = |p: &slip_kiln::snippet::Parsed<'_>| {
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()
                 .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
                 .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         let r = on_walk_stack(|| {
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: Some(inclusions) };
             f(&input)
         });
         (r, p.errors, p.diagnostics.clone())
-    })
+    };
+    let out = if tables {
+        slip_kiln::snippet::parse_with_tables(&snippet, &extra, run_cb)
+    } else {
+        slip_kiln::snippet::parse_with(&snippet, &extra, run_cb)
+    }
     .map_err(|e| format!("side {side:?} (`kiln {}`): {e}", head.line()))?;
     let (r, errors, diagnostics) = out;
     if errors > 0 && !head.errors {
@@ -612,7 +665,13 @@ pub fn skip_unparsed<T>(r: Result<T, String>) -> Result<Option<T>, String> {
 /// [`with_side`] made.
 pub fn digested(output: Output) -> Digested {
     let units = index(&output);
-    Digested { output, units, errors: 0, diagnostics: String::new() }
+    Digested {
+        output,
+        work: slip_digest::DigestWork::default(),
+        units,
+        errors: 0,
+        diagnostics: String::new(),
+    }
 }
 
 /// The files of `tests/support/`, by name: files of every snippet whose
@@ -644,13 +703,23 @@ pub fn side_files(
 ) -> Result<(Vec<(String, String)>, Header), String> {
     let mut list: Vec<(String, String)> = Vec::new();
     let main_text;
+    // The pre/post switch (`B` of `side.h`, `POST` of a `b.cpp` line
+    // `#define POST 1`) is a command-line definition, which no ownership
+    // reads as owned (WP-180 fix round 3, SF-C4): a switch defined in the
+    // owned main file would make every read-only group that tests it read
+    // an owned macro (`spec/verify.md` §2.1 rule (2)).
+    let mut switch: Option<&str> = None;
     if let Some(t) = all.get("t.cpp") {
         main_text = t.clone();
-        let side_h = match side {
-            Side::A => "",
-            Side::B => "#define B 1\n",
-        };
-        list.push(("side.h".to_owned(), side_h.to_owned()));
+        list.push(("side.h".to_owned(), String::new()));
+        // Only where some file includes `side.h`, as when it held the
+        // definition: a test that never includes it has no switch.
+        let includes_side = all.iter().any(|(name, text)| {
+            name != "expect.txt" && text.lines().any(|l| l.trim() == "#include \"side.h\"")
+        });
+        if side == Side::B && includes_side {
+            switch = Some("B=1");
+        }
     } else {
         let name = match side {
             Side::A => "a.cpp",
@@ -658,7 +727,16 @@ pub fn side_files(
         };
         main_text = all.get(name).cloned().ok_or_else(|| format!("no t.cpp and no {name}"))?;
     }
-    list.push(("main.cpp".to_owned(), main_text.clone()));
+    let mut parsed_text = main_text.clone();
+    if main_text.lines().any(|l| l.trim_end() == "#define POST 1") {
+        // Blank the line, keeping every later line's number.
+        parsed_text = main_text
+            .split_inclusive('\n')
+            .map(|l| if l.trim_end() == "#define POST 1" { "\n" } else { l })
+            .collect();
+        switch = Some("POST=1");
+    }
+    list.push(("main.cpp".to_owned(), parsed_text));
     for (name, text) in all {
         if !matches!(name.as_str(), "t.cpp" | "a.cpp" | "b.cpp" | "expect.txt" | "relocate.txt") {
             list.push((name.clone(), text.clone()));
@@ -669,7 +747,8 @@ pub fn side_files(
             list.push((name.clone(), text.clone()));
         }
     }
-    let head = header(&main_text).map_err(|e| format!("side {side:?}: {e}"))?;
+    let mut head = header(&main_text).map_err(|e| format!("side {side:?}: {e}"))?;
+    head.defines.extend(switch.map(str::to_owned));
     Ok((list, head))
 }
 
@@ -717,6 +796,12 @@ pub enum Expect {
     Added(String),
     Removed(String),
     Indeterminate(String),
+    /// Side A only is flagged indeterminate (used in `differ` when side A
+    /// triggers a Kiln `spec-row-miss` that side B does not).
+    IndeterminateA(String),
+    /// Side B only is flagged indeterminate (a `differ` test whose side B
+    /// alone deduces through an alias template: design 231r G1).
+    IndeterminateB(String),
     /// The derived units under a key of the name differ in any way,
     /// presence included; under `exact derived` (and in
     /// [`derived_differences`]), both sides have one and they differ.
@@ -738,6 +823,8 @@ impl Expect {
             | Self::Added(n)
             | Self::Removed(n)
             | Self::Indeterminate(n)
+            | Self::IndeterminateA(n)
+            | Self::IndeterminateB(n)
             | Self::DerivedChanged(n)
             | Self::DerivedAdded(n)
             | Self::DerivedRemoved(n)
@@ -752,6 +839,8 @@ impl Expect {
             Self::Added(_) => "added",
             Self::Removed(_) => "removed",
             Self::Indeterminate(_) => "indeterminate",
+            Self::IndeterminateA(_) => "indeterminate-a",
+            Self::IndeterminateB(_) => "indeterminate-b",
             Self::DerivedChanged(_) => "derived-changed",
             Self::DerivedAdded(_) => "derived-added",
             Self::DerivedRemoved(_) => "derived-removed",
@@ -801,6 +890,8 @@ fn read_expect(dir: &Path) -> Result<(BTreeSet<Expect>, bool), String> {
             "added" => Expect::Added(name),
             "removed" => Expect::Removed(name),
             "indeterminate" => Expect::Indeterminate(name),
+            "indeterminate-a" => Expect::IndeterminateA(name),
+            "indeterminate-b" => Expect::IndeterminateB(name),
             "derived-changed" => Expect::DerivedChanged(name),
             "derived-added" => Expect::DerivedAdded(name),
             "derived-removed" => Expect::DerivedRemoved(name),
@@ -851,6 +942,8 @@ pub fn expect_text(text: &str, own: impl Fn(&str) -> bool) -> Result<ExpectText,
             "added" => Expect::Added(name),
             "removed" => Expect::Removed(name),
             "indeterminate" => Expect::Indeterminate(name),
+            "indeterminate-a" => Expect::IndeterminateA(name),
+            "indeterminate-b" => Expect::IndeterminateB(name),
             "derived-changed" => Expect::DerivedChanged(name),
             "derived-added" => Expect::DerivedAdded(name),
             "derived-removed" => Expect::DerivedRemoved(name),
@@ -1183,6 +1276,7 @@ mod header_tests {
             std: std.to_owned(),
             errors,
             args: args.iter().map(|a| (*a).to_owned()).collect(),
+            defines: Vec::new(),
             target: target.map(str::to_owned),
             modules: Vec::new(),
         }
@@ -1325,9 +1419,20 @@ mod header_tests {
             list.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect()
         };
         let t = files(&[("t.cpp", "#include \"side.h\"\n// args: -fno-rtti\nint x;\n")]);
-        for side in [Side::A, Side::B] {
-            assert_eq!(side_files(&t, side).unwrap().1.args, ["-fno-rtti"]);
-        }
+        assert_eq!(side_files(&t, Side::A).unwrap().1.args, ["-fno-rtti"]);
+        // WP-180 fix round 3 (SF-C4): side B's switch is a command-line
+        // definition, and `side.h` is empty on both sides.
+        let (list, b) = side_files(&t, Side::B).unwrap();
+        assert_eq!((b.args, b.defines), (vec!["-fno-rtti".to_owned()], vec!["B=1".to_owned()]));
+        assert!(list.iter().any(|(n, text)| n == "side.h" && text.is_empty()), "{list:?}");
+        let bare = files(&[("t.cpp", "struct B {};\n")]);
+        assert!(side_files(&bare, Side::B).unwrap().1.defines.is_empty());
+        let post = files(&[("a.cpp", "int x;\n"), ("b.cpp", "#define POST 1\nint x;\n")]);
+        let (list, b) = side_files(&post, Side::B).unwrap();
+        assert!(b.args.is_empty());
+        assert_eq!(b.defines, ["POST=1"]);
+        assert!(list.iter().any(|(n, text)| n == "main.cpp" && text == "\nint x;\n"), "{list:?}");
+        assert!(side_files(&post, Side::A).unwrap().1.defines.is_empty());
         let ab = files(&[
             ("a.cpp", "// args: -frounding-math\ndouble x;\n"),
             ("b.cpp", "double x;\n"),

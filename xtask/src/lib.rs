@@ -5,6 +5,8 @@
 //! - [`lint`]: `cargo xtask lint` (§3),
 //! - [`wp`]: `cargo xtask wp [--ready]` (§4),
 //! - [`ci`]: `cargo xtask ci [--quick] [--step <name>]… [--keep-going]` (§2),
+//!   with [`ci_env_exec`], the hidden runner of its entry probe, and
+//!   [`ci_shard`], the slices of `--shard K/N`,
 //! - [`corpus`]: `cargo xtask corpus list|fetch|configure|status|path` (§8)
 //!   and `cargo xtask corpus rename` (§6.5, [`corpus::rename`]),
 //! - [`jobserver`]: `cargo xtask jobserver status|refill` (§5),
@@ -29,6 +31,8 @@
 pub mod api_table;
 pub mod census;
 pub mod ci;
+pub mod ci_env_exec;
+pub mod ci_shard;
 pub mod corpus;
 pub mod demo;
 pub mod fscheck;

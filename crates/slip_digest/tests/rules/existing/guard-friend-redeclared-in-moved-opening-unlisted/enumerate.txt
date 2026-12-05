@@ -1,0 +1,2 @@
+differs: deliberately-wrong guard G3b omits namespace-scope redeclared friend acme::hf(acme::S<int>) from existing.txt on purpose
++wide acme::hf(acme::S<int>)

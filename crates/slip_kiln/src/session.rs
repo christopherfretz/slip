@@ -753,7 +753,7 @@ fn read_files(sm: &SourceManager) -> (Vec<ReadFile>, Option<(Vec<u8>, u32)>) {
     let mut embed = None;
     for id in sm.file_ids() {
         let bytes = match sm.file_origin(id) {
-            FileOrigin::Virtual => continue,
+            FileOrigin::Virtual | FileOrigin::Identified => continue,
             // A transform unit reads no module file or snapshot (the
             // options are refused); listed when read, as for a subject.
             FileOrigin::Disk | FileOrigin::Lazy | FileOrigin::Overlay => {

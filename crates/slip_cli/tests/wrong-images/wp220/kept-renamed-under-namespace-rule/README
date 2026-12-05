@@ -1,0 +1,1 @@
+Re-check b of WP-220 fix round 1, probe q1_e1 (E1): a namespace rule and a rename rule on the kept stayer. The rename rule produces the kept key, so `slip declare` refuses the line (spec/verify.md §2.3; the `Declared` reader refuses it too, §2 row 3a). Before fix round 2 it was rejected as stale; the refusal is earlier and says why.

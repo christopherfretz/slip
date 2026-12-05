@@ -1,0 +1,6 @@
+declare ok
+states mismatch
+finding changed legacy::m2()
+finding changed legacy::s()
+no finding added legacy
+findings 2

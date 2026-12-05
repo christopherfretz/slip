@@ -839,7 +839,7 @@ impl KilnSubject<'_> {
         // member syntax (`s.f(2)`) or with an implicit object (`f(2)` in a
         // member): Kiln's first argument is the object (rule 5: not an
         // argument).
-        if self.explicit_object(e).is_some() && !args.is_empty() {
+        if self.has_explicit_object(e) && !args.is_empty() {
             args.remove(0);
         }
         Shape::Call(Call { expr: e, callee: decl, index, reference, args })
@@ -894,29 +894,29 @@ impl KilnSubject<'_> {
         self.reference_index(x).map(|i| &self.refs[i as usize])
     }
 
-    /// How call `e` passes the object of a function with an explicit
-    /// object parameter, when it does: written before the callee (`s.f(2)`,
-    /// `p->f(2)`: a `CallExpr` whose callee is a name in the role of a
-    /// member name), or implicit (`f(2)` in a member: Kiln's first argument
-    /// is made from the implicit `this`). No other call names such a
-    /// function without its object (`S::f(s, 2)` is ill-formed): the test
-    /// of the first argument is a guard.
-    fn explicit_object(&self, e: ExprId) -> Option<Object> {
+    /// Whether call `e` passes the object of a function with an explicit
+    /// object parameter: written before the callee (`s.f(2)`, `p->f(2)`: a
+    /// `CallExpr` whose callee is a name in the role of a member name), or
+    /// implicit (`f(2)` in a member: Kiln's first argument is made from the
+    /// implicit `this`). No other call names such a function without its
+    /// object (`S::f(s, 2)` is ill-formed): the test of the first argument is
+    /// a guard.
+    fn has_explicit_object(&self, e: ExprId) -> bool {
         let ast = self.ast;
         let exprs = &ast.exprs;
         if exprs.get(e).kind() != ExprKind::CallExpr {
-            return None;
+            return false;
         }
         let c = self.strip_parens(exprs.callee(e));
         if exprs.get(c).kind() != ExprKind::DeclRefExpr {
-            return None;
+            return false;
         }
         if self.written_ref_of(c).is_some_and(|r| r.role == Role::Member) {
-            return Some(Object::Before);
+            return true;
         }
         let xobj = ast.decls.function(exprs.decl(c)).is_some_and(|f| f.spec.has_explicit_object());
         let first = ast.lists.at::<ExprId>(exprs.call_args(e), 0);
-        (xobj && first.is_some_and(|a| self.is_implicit_object(a))).then_some(Object::Implicit)
+        xobj && first.is_some_and(|a| self.is_implicit_object(a))
     }
 
     /// Whether `e` is an object Kiln makes from the implicit `this`: the
@@ -1014,40 +1014,24 @@ impl KilnSubject<'_> {
 
     // ---- extents (§6.6 rules 3 and 4; Kiln WP-2327 `ExprExtents`) ------------
 
-    /// Kiln's exact expression extents for this unit, built once on first use.
-    fn expr_extents(&self) -> &ExprExtents<'_> {
-        self.expr_extents.get_or_init(|| {
-            ExprExtents::new(self.ast, self.sm, self.tokens.interner(), self.tokens.lex_options())
-        })
-    }
-
     /// The first and last token locations of `e` as written, from Kiln's
-    /// `kiln_parse::ExprExtents` (Kiln WP-2327).
-    ///
-    /// One Kiln gap handled here (filed under "For Kiln" in WP-148): for a
-    /// member call to an explicit-object-parameter function (`s.f(2)`),
-    /// `WrittenExtents` takes `CallExpr`'s `first_child` (`f`) rather than
-    /// the object argument (`s`, `call_args[0]`), so `first` is adjusted to
-    /// the object's first token.
+    /// `kiln_parse::ExprExtents` (Kiln WP-2327; explicit-object-parameter
+    /// member calls `s.f(2)` start at `s` since Kiln WP-3691).
     fn expr_tokens(&self, e: ExprId) -> Result<(Loc, Loc), NoExtent> {
         let kind = self.ast.exprs.get(e).kind();
-        let (mut first, last) = self
-            .expr_extents()
-            .written_extent(e)
-            .ok_or(NoExtent::new(kind, "no written extent"))?;
-        if self.explicit_object(e) == Some(Object::Before) {
-            let obj = self
-                .ast
-                .lists
-                .at::<ExprId>(self.ast.exprs.call_args(e), 0)
-                .ok_or(NoExtent::new(kind, "no object"))?;
-            first = self
-                .expr_extents()
-                .written_extent(obj)
-                .ok_or(NoExtent::new(kind, "no written extent"))?
-                .0;
-        }
-        Ok((first, last))
+        let extents = self
+            .expr_extents
+            .get_or_init(|| {
+                std::sync::Mutex::new(ExprExtents::new(
+                    self.ast,
+                    self.sm,
+                    self.tokens.interner(),
+                    self.tokens.lex_options(),
+                ))
+            })
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        extents.written_extent(e).ok_or(NoExtent::new(kind, "no written extent"))
     }
 
     /// The location of the first token of `e`.
@@ -1183,7 +1167,7 @@ impl KilnSubject<'_> {
             return PlaceOf::Unnamed;
         }
         let span: Span = self.sm.expansion_span(at);
-        match ranges::file_range_of_span(self.sm, span)
+        match ranges::file_range_of_span_in(&self.tokens, span)
             .and_then(|r| self.subject_range(r.file, r.lo, r.hi))
         {
             Some(r) => PlaceOf::Nearest(r),
@@ -1217,16 +1201,6 @@ enum Shape {
     NotWritten,
     /// Not of rule 1's shape.
     Other,
-}
-
-/// Where a call passes the object of a function with an explicit object
-/// parameter ([`KilnSubject::explicit_object`]).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Object {
-    /// Written before the callee: `s.f(2)`.
-    Before,
-    /// Implicit: `f(2)` in a member function.
-    Implicit,
 }
 
 impl KilnSubject<'_> {

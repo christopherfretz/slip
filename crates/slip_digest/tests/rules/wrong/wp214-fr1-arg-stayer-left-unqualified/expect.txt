@@ -1,0 +1,2 @@
+# WP-214 fix round 1 (review): f(T()) left unqualified in acme names acme::f: the pattern differs.
+changed legacy::Mine::Mine<T>()

@@ -327,11 +327,14 @@ fn verify(
             }
         }
     }
-    ownership_fold
+    let peak = ownership_fold
         .finish(&mut report, input.findings as usize, &|pos| {
             input.plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())
         })
         .map_err(|e| CommandError::Input(format!("check: {e}")))?;
+    if report.has_rules() {
+        report.set_ownership_counters(peak.counters());
+    }
     record.steps.push(clock.end(run_id(&summary.run_path)));
     let _ = err.write_all(report.error_lines().as_bytes());
     if let Some(path) = input.report {
@@ -355,6 +358,21 @@ fn with_threads<T>(tokens: &Pool, f: impl FnOnce(usize) -> T) -> T {
     value
 }
 
+/// Guard G1 (`spec/edits.md` §4.2; WP-174 I0), at the start of [`check`]:
+/// every path to apply's build passes there (`check`, and `rename` after
+/// `reduce_round`; `apply` writes only an overlay `check` built). A set
+/// reduced from shards is already refused by G1 (`reduce_round`); one given
+/// whole that G1 would refuse is an input error here, before apply builds
+/// anything.
+fn guard_g1(input: &CheckInput<'_>) -> Result<(), CommandError> {
+    match super::guard::refuses_set(input.plan, input.set) {
+        Some(why) => {
+            Err(CommandError::Input(format!("plan {} round {}: {why}", input.plan_id, input.round)))
+        }
+        None => Ok(()),
+    }
+}
+
 /// Steps apply, verify, scan and conclude (§8.1) over an edit set of the
 /// round; publishes the overlay, its blobs, the declared changes when
 /// derived, and the result, and prints from the `overlay` line to the
@@ -369,6 +387,7 @@ pub fn check(
 ) -> Result<Checked, CommandError> {
     let store = input.store;
     let set = input.set;
+    guard_g1(input)?;
     let declared = match (&input.declared, set.state) {
         (_, SetState::Refused) => None,
         (Some(d), _) => Some(d.clone()),
@@ -452,6 +471,7 @@ pub fn check(
         residue: found,
         exempt: declared.as_ref().map(|d| d.1.changed().to_vec()).unwrap_or_default(),
         tokens: slip_model::result::Tokens::default(),
+        unwitnessed_patterns: c.unwitnessed_patterns,
     };
     let result_id = store
         .publish_object(Object::Result, &result.to_bytes())

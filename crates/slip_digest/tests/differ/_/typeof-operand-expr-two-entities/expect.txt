@@ -1,0 +1,4 @@
+# WP-106 fix round 3 (ruling G): the type of `v` is the same, but the
+# operand units (WP-156) name `a` on side A and `b` on side B.
+exact derived
+derived-changed v::<operands>

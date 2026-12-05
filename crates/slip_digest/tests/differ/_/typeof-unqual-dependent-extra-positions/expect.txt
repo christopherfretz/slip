@@ -1,0 +1,26 @@
+changed ArrDep::m
+changed AtDep::m
+changed BaseDep
+changed template <class> ExplDep::ExplDep(type-parameter-0-0)
+changed TtpDep::m
+changed template <class, int> int nttp_def_dep(type-parameter-0-0)
+changed template <class> int cbody_dep(type-parameter-0-0)
+changed template <class> void noexc_dep(type-parameter-0-0)
+added PS<type-parameter-0-0, type-parameter-0-0>
+removed PS<type-parameter-0-0, typeof_unqual(type-parameter-0-0)>
+added template <class, CT<T>> void tc_dep(type-parameter-0-0, type-parameter-0-1)
+removed template <class, CT<U<T>>> void tc_dep(type-parameter-0-0, type-parameter-0-1)
+added template <class, type-parameter-0-0 *> void nttp_ty_dep(type-parameter-0-0)
+removed template <class, typeof_unqual(type-parameter-0-0) *> void nttp_ty_dep(type-parameter-0-0)
+added template <class> decltype((T)t) ccast_dep(type-parameter-0-0)
+removed template <class> decltype((U<T>)t) ccast_dep(type-parameter-0-0)
+added template <class> decltype(T(t)) fcast_dep(type-parameter-0-0)
+removed template <class> decltype(U<T>(t)) fcast_dep(type-parameter-0-0)
+added template <class> typeof (static_cast<T>(t)) typeof_dep(type-parameter-0-0)
+removed template <class> typeof (static_cast<U<T>>(t)) typeof_dep(type-parameter-0-0)
+added template <class> void reqe_dep(type-parameter-0-0, char (*)[1 + requires { requires __is_const(T); }])
+removed template <class> void reqe_dep(type-parameter-0-0, char (*)[1 + requires { requires __is_const(U<T>); }])
+added template <class> void sz_dep(type-parameter-0-0, char (*)[sizeof(Sz<T>)])
+removed template <class> void sz_dep(type-parameter-0-0, char (*)[sizeof(Sz<U<T>>)])
+added template <class> void tr_dep(type-parameter-0-0) requires C<T>
+removed template <class> void tr_dep(type-parameter-0-0) requires C<U<T>>

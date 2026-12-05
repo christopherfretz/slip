@@ -5,7 +5,7 @@
 
 #![allow(dead_code, reason = "each test file uses a part")]
 
-use slip_model::agreement::{Binding, RuleUse, Use};
+use slip_model::agreement::{Binding, How, KeptUse, Named, RuleUse, Use};
 use slip_model::declared::Declared;
 use slip_model::digests::{Digests, SCHEME, tu_digest};
 use slip_model::edits::{
@@ -115,16 +115,19 @@ pub fn overlay() -> Overlay {
                 path: b"/s/a.h".to_vec(),
                 pre: Content { size: 10, content: d(0x51) },
                 post: Content { size: 12, content: d(0x61) },
+                spans: Vec::new(),
             },
             OverlayFile {
                 path: b"/s/b.h".to_vec(),
                 pre: Content { size: 20, content: d(0x52) },
                 post: Content { size: 21, content: d(0x62) },
+                spans: Vec::new(),
             },
             OverlayFile {
                 path: b"/s/c.h".to_vec(),
                 pre: Content { size: 30, content: d(0x53) },
                 post: Content { size: 30, content: d(0x53) },
+                spans: Vec::new(),
             },
         ],
         spellings: vec![
@@ -252,8 +255,15 @@ impl Run {
             ownership: None,
             token_use: None,
             watched_rows: None,
+            facts: None,
+            consulted: None,
             relaxed: None,
             owned_lists: None,
+            ownership_pending: None,
+            pins: None,
+            cmdline_skipped: None,
+            read_only_cuts: None,
+            made_by: None,
         }
     }
 
@@ -281,6 +291,8 @@ impl Run {
                 rules: self.declared.rules().id(),
                 uses: uses.to_vec(),
                 kept: vec![],
+                named: Vec::new(),
+                named_more: [0; 3],
             });
             s.ownership = Some(vec![]);
         }
@@ -288,6 +300,7 @@ impl Run {
             s.spellings = Some(section(o, &inputs, &[], &[]));
         }
         s.inputs = Some(inputs);
+        let s = with_named(&s);
         s.validate().expect("a valid shard");
         s
     }
@@ -346,6 +359,17 @@ impl Run {
 /// A use of rule `rule`.
 pub fn used(rule: u64, via: u64, direct: u64) -> Use {
     Use { rule, via, direct, kept_via: 0 }
+}
+
+/// Kept key `index` seen by one walk: its entities `held`, reached `via` a
+/// rule and `unfit` (§9.2, WP-220 fix round 2).
+pub fn kept_use(index: u64, held: u64, via: u64, unfit: u64) -> KeptUse {
+    KeptUse { index, held, via, unfit }
+}
+
+/// Kept key `index` held by one entity.
+pub fn held(index: u64) -> KeptUse {
+    kept_use(index, 1, 0, 0)
 }
 
 /// A use of namespace rule `rule` with its `kept_via` (§9.2).
@@ -422,6 +446,7 @@ pub fn set(f: SetFacts) -> EditSet {
         instances: Vec::new(),
         unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
+        pins: Vec::new(),
     };
     let refusal = |cause, file, subject| Refusal {
         cause,
@@ -506,6 +531,7 @@ pub fn result_of(
         residue: residue.to_vec(),
         exempt: vec![],
         tokens: slip_model::result::Tokens::default(),
+        unwitnessed_patterns: c.unwitnessed_patterns.clone(),
     }
 }
 
@@ -549,4 +575,59 @@ impl Rng {
     pub fn chance(&mut self, one_in: u64) -> bool {
         self.below(one_in) == 0
     }
+}
+
+/// `s` with a `rule_use.named` row for each `direct`, `kept_via` and
+/// `unfit` its counts have, and no other (WP-220 fix round 2: the
+/// fold checks the rows against the counts, `spec/verify.md` §9.3). Row
+/// `i` of rule (or kept index) `r` is the entity `e<r>_<i>`, keyed
+/// `named_key(how, r, i)`; per how the first 64 rows, then `named_more`.
+#[allow(dead_code, reason = "not every test binary names entities")]
+pub fn with_named(s: &Shard) -> Shard {
+    let mut s = s.clone();
+    let Some(u) = s.rule_use.as_mut() else { return s };
+    u.named.clear();
+    u.named_more = [0; 3];
+    let mut rows = Vec::new();
+    let mut push = |how: How, rule: u64, n: u64| {
+        for i in 0..n.min(1000) {
+            rows.push(Named {
+                how,
+                rule,
+                key: named_key(how, rule, i),
+                keyed: true,
+                name: format!("e{rule}_{i}"),
+            });
+        }
+    };
+    for x in &u.uses {
+        push(How::Direct, x.rule, x.direct);
+        push(How::KeptVia, x.rule, x.kept_via);
+    }
+    for k in &u.kept {
+        push(How::KeptUnfit, k.index, k.unfit);
+    }
+    rows.sort();
+    for how in How::ALL {
+        let of: Vec<Named> = rows.iter().filter(|n| n.how == how).cloned().collect();
+        let total: u64 = match how {
+            How::Direct => u.uses.iter().map(|x| x.direct).sum(),
+            How::KeptVia => u.uses.iter().map(|x| x.kept_via).sum(),
+            How::KeptUnfit => u.kept.iter().map(|k| k.unfit).sum(),
+        };
+        let listed = of.len().min(RuleUse::NAMED_MAX);
+        u.named.extend(of.into_iter().take(listed));
+        u.named_more[how.index()] = total - listed as u64;
+    }
+    s
+}
+
+/// The key [`with_named`] gives row `i` of `rule` and `how`.
+#[allow(dead_code, reason = "not every test binary names entities")]
+pub fn named_key(how: How, rule: u64, i: u64) -> Digest {
+    let mut b = [0u8; 32];
+    b[0] = 0xe0 + how.index() as u8;
+    b[1..9].copy_from_slice(&rule.to_be_bytes());
+    b[9..17].copy_from_slice(&i.to_be_bytes());
+    Digest(b)
 }

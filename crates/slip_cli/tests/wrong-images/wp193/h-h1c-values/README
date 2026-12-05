@@ -1,0 +1,6 @@
+Wrong image from review-193/h HA1 (probe h1c; cxx/h1c-pre, h1c-post)
+variant: every line-start static_assert(C); is constexpr bool zz_check_<n> = C; on both sides
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: compiles.
+slip (WP-220 run): declare dropped nothing; verify `not_verified`, observers ['mismatch']; changed `a::zz_check_0`, added `a::legacy`, derived_changed `a::zz_check_0::<value>`.

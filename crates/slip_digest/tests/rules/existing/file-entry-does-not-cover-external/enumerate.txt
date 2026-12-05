@@ -1,0 +1,3 @@
+differs: file-entry-does-not-cover-external deliberately wrong existing.txt puts program-wide acme::x() in existing_local
++wide acme::x()
+-extra-local acme::x() @ main.cpp

@@ -1,0 +1,3550 @@
+# Namespace migration: raw facts, fact blobs, the fold engine and the basis
+
+> Status: draft. Introduced by work package WP-175 (M4-F2); extended by WP-193 (M4-M1a);
+> survey raw facts, report and `slip migrate survey` added by WP-192 (M4-S0).
+> Design rationale: `docs/design/09-namespace-migration.md` §3.1–§3.5, §4, §5.1–§5.2, §5.5, §8, §9.1–§9.4, §11.1–§11.3 and §14.
+
+This specification defines the on-disk formats, fold semantics, staleness
+detection and consulted-entry invalidation used by multi-round namespace
+migration. It is split into a standalone spec (`spec/migrate.md`) rather than
+a section of `spec/edits.md` because the full format and rule specification
+exceeds 300 lines.
+
+## 1. The migration rule
+
+A migration rule (`MigrateRule`) names a non-empty source namespace path
+`from` and a distinct non-empty destination namespace path `to`:
+
+```
+MigrateRule := from: list<bytes>    non-empty; each component is a plain C++ identifier
+               to:   list<bytes>    non-empty; each component is a plain C++ identifier; to != from
+```
+
+A plain C++ identifier matches `[A-Za-z_][A-Za-z0-9_]*` and is not a C++
+keyword or alternative representation (`spec/edits.md` §3).
+
+In JSON:
+
+```json
+{ "from": ["legacy"], "to": ["acme"] }
+```
+
+## 2. Per-file raw fact blobs (`FactBlob`)
+
+A **raw fact** is a pure function of one translation unit, the migration rule
+and the file ownership classes (`spec/edits.md` §2.1). A raw fact must never
+depend on the stay set, the policy, a basis or any other observer. Filtering a
+fact by "moves" or "stays" in the map phase is a defect.
+
+Per-file raw facts are stored as content-addressed blobs under `<store>/blobs/<digest>`
+(`spec/edits.md` §10.4), where `<digest> = BLAKE3(bytes)` is the content digest
+of the encoded `FactBlob`. A writer must check whether `<digest>` is already in
+the store and must not rewrite an existing blob. A reader must verify
+`BLAKE3(bytes) == id` before decoding.
+
+### 2.1 Binary encoding
+
+```
+FactBlob := format: uv              must be 1 (FACT_BLOB_FORMAT)
+            file:   path            canonical absolute file path (is_file_path)
+            rows:   list<FactRow>   non-empty; strictly ascending by `kind`
+
+FactRow  := kind:    uv             >= 1
+            payload: bytes          canonical encoding of fact kind `kind`
+```
+
+Invariants checked by `FactBlob::from_bytes` and `FactBlob::validate`:
+
+| # | Rule | Error kind |
+|---|---|---|
+| 1 | `format == 1` | `UnsupportedVersion` |
+| 2 | `file` is a canonical file path (`is_file_path`) | `Malformed` |
+| 3 | `rows` is non-empty | `Malformed` |
+| 4 | Every `row.kind >= 1` | `Malformed` |
+| 5 | `rows` are strictly ascending by `kind` | `Malformed` |
+| 6 | For built-in kinds `1..=7`, `16..=28`, `32` and `33`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
+| 7 | For other kinds (`8..=15`, `29..=31` and `>= 34`), `row.payload` is accepted verbatim | — |
+
+Rule 7 guarantees forward extensibility: later packages add new fact kinds in
+the same shard section and the same `FactBlob` format (`format = 1`) with no
+version change to existing blobs.
+
+Kind 32 (WP-193 fix round 2) rides rule 7 by design: a reader older than it
+accepts the row verbatim and ignores it, so it neither fails on a blob that
+carries one nor runs the destination checks (§4.6) that the row feeds. That is
+the format's promise, not an oversight; a run is folded by one build, which
+writes and reads its own rows. (Fix round 3 appended `openings` to the kind-32
+payload; a fix-round-2 reader rejects such a row as `Malformed` under rule 6,
+which fails closed. Kind 32 has not been released, so the format number is not
+bumped.)
+
+### 2.2 Built-in fact kinds (`1..=7`, `32`, `33`)
+
+#### Kind 1 — `ownership` (`FACT_KIND_OWNERSHIP`)
+
+Records entities under `from` observed in `file`, read from `slip_digest`'s
+`Output::made` and `Output::fixed` (`FixedAs::M`) lists
+(`spec/landed/verify/WP-146.md`), together with:
+
+- explicit and partial template specialisations under `from`, classified by
+  `spec/verify.md` §2.1 (`Keys::owned`),
+- written deduction guides under `from`, classified by `Keys::owned` of the
+  template they guide (`09` §4 S1), and
+- internal-linkage / unnamed-namespace units under `from` (which are omitted
+  from `made`/`fixed`), stored separately in `local` under the entity's first
+  declaring file so unrelated translation units defining the same local name
+  stay independent (`local_unit_key(key, file) = H("slip.migrate.local_unit.v1",
+  key ‖ bytes(file))`; `09` §8), and
+- every program-wide unit a friend tie (kind 4, WB4 and WJ3) names that no
+  list above gives (a TU-local one is in
+  `local` by the item above, a pattern's friend included), filed under the
+  file of its declaration, `dependency` iff it is not owned (`Keys::owned`), as for any
+  other entity (WP-175, WP-192 review C2). The case known to arise is a friend
+  first declared in a class template's pattern, a partial specialisation's, or
+  a class nested in one (WJ3, §2.2 kind 3): an entity of its own that the
+  digest lists nowhere, since it is a pattern member. Its link to its class
+  carries it into the stay set by S7 whenever the class stays; without an
+  entry the fold reads it as owned (no observer says it is a dependency), so
+  a hidden friend in a read-only class template (every std-like library has
+  one) failed the WA3 guard below although it is read-only and stays with the
+  rest of its class's text. With the entry it is a dependency, exempt from
+  that guard; an owned one is recorded at its class's spans (kind 3, WB4) and
+  meets it. Its display name is the pattern's (`legacy::get(const
+  legacy::R<type-parameter-0-0> &)`), so a policy naming the function by its
+  base name names it too, and pins its class.
+
+```
+OwnershipFact  := entities: list<OwnershipEntry>   program-wide; strictly ascending by `key`
+                  local:    list<OwnershipEntry>   TU-local declared in this file; strictly ascending by `key`; disjoint from `entities`
+OwnershipEntry := key:            digest           pre-image KeyId under `from`
+                  kind:           KeyKind          spec/digest-kinds.md §3.1
+                  flags:          u8               bit 0 `dependency`: 0 = owned/rebuilt, 1 = dependency (S1);
+                                                   bit 1 `not_unit`: 1 iff the entity is not its own namespace-scope unit;
+                                                   bit 2 `has_unit`: 1 iff `unit` follows (only with bit 1);
+                                                   bit 3 `has_designator`: 1 iff `designator` follows `unit`;
+                                                   bit 4 `no_designator`: 1 iff the extractor determined the entity has no designator;
+                                                   bit 5 `rebuilt_opening`: 1 iff the owned entity lies in a **rebuilt root** (it, or a member whose unit it is), or a declarative written name of the entity is qualified through `--from` with a rebuilt-spelled chain component (WP-254, OWN-G3; designs 254r §1.2 and 254r2 §2; forbidden with bit 0). A rebuilt root is a root `--from` opening whose name token is rebuilt-spelled or which lies in a rebuilt file: its opening class is `RebuiltRoot` (§4.3 S1g, the table there). The bit has three sources, each total over a Kiln table and none consulting another: (1) the units a rebuilt root's members write, by the one derivation of a member's units (`members.rs::member_units`) over the opening; (2) each declaration whose lexical context reaches a rebuilt root; (3) **B-qual**, every row of Kiln's written-ref table, once, classed by an exhaustive match on its role: a declarative row (`Redecl`, `SpecTarget`, `Elaborated`: a declarator-id, a class head, a friend, an explicit specialization's or instantiation's target, at any scope) binds its entity through the components of its qualifier (`Nns` rows) that name namespaces on the `--from` chain, which count only when one of them is the `--from` namespace itself, and through the root `--from` opening that lexically encloses the row; when any of those is rebuilt, the row holds its entity and that entity's unit, the unit of every non-namespace qualifier component under `--from`, and, for a `SpecTarget` row, each specialization of its entity. A row that holds nothing is counted (`m4.own.bqual_unattributed`). A qualifier reached through a namespace alias or a using-directive writes no `--from` component and binds nothing (a reference, WP-249's K2). A token is spelled in a file when Kiln's `spelling_loc` of the token (a file token, a macro-body or macro-argument token) is in it, or, for a token made by `##`, when the `#define` of the pasting macro is spelled in it; a row Kiln marks `REF_INEXACT` or whose range is faulty, and any other origin, is spelled in no listed file. No token's expansion location decides (an opening's file, `W` in §4.3, is the expansion file of its start, P1's reading). A declaration with no binding token under `--from` (a friend in a TU-scope class that is not qualified, so N2 of review 254 b) never sets the bit;
+                                                   bits 3 and 4 are mutually exclusive; bits 6..7 zero (malformed otherwise)
+                  unit:           digest           present iff bit 2: the unit id of the unit whose text writes the entity
+                  designator:     Designator       present iff bit 3 (`slip_model::designator`, below)
+                  name:           str              non-empty qualified display name
+                  namespace_path: list<bytes>      enclosing namespace path (components non-empty, no NUL)
+
+Designator     := scope:    list<ScopeSeg>         enclosing semantic namespaces, outermost first; empty = global
+                  name:     keys::Name             forms `Identifier` (1), `Operator` (2), `LiteralOperator` (6) only
+                  spelling: bytes                  Kiln's `AstNames::write_name` of the simple name (`f`, `operator<<`, `operator""_x`)
+                  how:      u8                     0 = `declared`, 1 = `block_first`, 2 = `friend_first`, 3 = `using_decl`
+ScopeSeg       := flags:    u8                     bit 0 `inline`, bit 1 `unnamed`; bits 2..7 zero
+                  name:     bytes                  empty iff `unnamed`, non-empty without NUL otherwise
+```
+
+At least one of `entities` or `local` must be non-empty.
+
+**Designators (`slip_model::designator`, `slip_digest::Keys::designator`, WP-224 / 224r §1).**
+A current extractor sets exactly one of bit 3 (`has_designator`) or bit 4
+(`no_designator`) on every `OwnershipEntry`. An entry with neither bit set comes
+from an older blob: if the policy contains any non-`@`, non-wildcard `stay` or
+`moves` entry and the fold encounters such an entry, the fold fails closed with
+`FoldError::BlobWithoutDesignators` naming the file (no silent under-binding).
+A blob written before namespace-scope using-declarators were designated (P-a,
+before the ruling on P-b's stop) sets `no_designator` on them: a name target
+under-binds such a using-declaration with no error, and verify still rejects an
+image that moves it, since its binding is the pre-image's `slip units --name`
+(`spec/verify.md` §2.3).
+`Keys::designator` builds `Designator` strictly from Kiln's AST/key/declaration
+records (never by parsing or splitting printed names):
+
+- Namespace-scope functions, variables, classes, enums, aliases, concepts,
+  namespace aliases, and function/class/variable/alias templates (including
+  operator and literal-operator functions/templates): semantic enclosing
+  namespace chain (`scope`), unmapped `plain_name` (`name`) and Kiln's
+  `AstNames::write_name` (`spelling`), `how = declared`.
+- Explicit specialisations, partial specialisations, and written deduction
+  guides: their primary template's `Designator` (so `operator< <X>` has name
+  `operator(<)`, never `operator<<`).
+- Entities first declared at block scope (`Keys::is_local_extern`): innermost
+  enclosing namespace's `scope`, their name/spelling, `how = block_first`.
+- Friends with no namespace-scope declaration (hidden friends, pattern friends):
+  the semantic namespace they belong to, their name/spelling, `how = friend_first`.
+- Using-declarators at namespace scope (each declarator of `using a::f, a::g;`
+  is its own using-declaration in Kiln, and its own unit): the namespace that
+  holds the using-declaration (`scope`), the name it introduces (Kiln's name of
+  the using-declaration, `plain_name`, never its label) and its spelling, `how
+  = using_decl`. Qualified lookup of `scope::name` finds what the
+  using-declaration introduces ([namespace.udecl], [namespace.qual]), so a name
+  target binds it with every other unit of that name (ruling on P-b's stop).
+- Unnamed classes or enums named by a typedef or declarator (`Name::UnnamedBy`):
+  semantic `scope`, the naming identifier, `how = declared`.
+- TU-local entities (`static`, in unnamed namespaces): as their form above, with
+  unnamed namespace segments carrying bit 1 (`unnamed`).
+- Class members (constructors, destructors, conversion functions, member
+  specialisations, anonymous-union members), scoped enumerators, closure types,
+  other unnamed classes/enums (`UnnamedOrdinal`, `Local`), content-keyed units
+  (`static_assert`, using-directives, `using enum`, `asm`), using-declarations
+  at class or block scope, shadows, decompositions, and structured bindings:
+  **no designator** (`no_designator`). An enumerator that a namespace has only
+  through `using enum` is designated by nothing there: `stay ns::Red` fails
+  closed (`PolicyNamesNothing`).
+
+`is_unit` (bit 1 clear) holds iff the entity is its own namespace-scope unit
+(`09` §2): `false` for a class member the digest lists, such as a member
+specialisation (`template <> template <> int S<int>::mt<int>(int)`), a member
+partial specialisation or a member deduction guide, whose unit is its class.
+It is decided by the extractor, which sees the declaration, so the fold's
+mover check (§4.3) needs no rule by kind (WP-175 fix round 7, SF-G2). A blob
+written before the bit reads every entry as a unit (bit 1 clear), the
+conservative reading: such an entry is checked. A member of a namespace-scope
+anonymous union or struct (an `IndirectField`, `static union { int au; };`)
+is no unit: its unit is the outermost anonymous record's, and it is listed
+although Kiln marks it implicit (WP-175 fix round 8, SF-H1). An entity first
+declared at block scope (`extern int x;` or `int h();` in a function body) is
+a member of the innermost enclosing namespace and **is** its own unit, in
+every observer whatever the declaration order (fix round 8, MF-H1; round 7
+made it no unit, which tied it to its function in one translation unit only).
+
+An entry that is no unit of its own carries, when the extractor can key it, the
+unit whose text writes it (`unit`, the fold key `unit_key` gives: raw for a
+program-wide unit, `local_unit_key` for a TU-local one): an anonymous union's
+member, its outermost anonymous record; a member specialisation, its class. The
+fold applies a policy entry naming the entity to that unit, and keeps the entity
+on its unit's side (§4.2, §4.3; WP-175 fix round 9, SF-I2). A blob written
+before the field has no `unit`; a policy naming such an entry still fails
+`unit_unknown`.
+
+#### Kind 2 — `defined` (`FACT_KIND_DEFINED`)
+
+Records functions and variables with external linkage under `from` (excluding
+builtins and template patterns), and explicitly instantiated classes (below),
+declared in owned (non-read-only) files (S2).
+The pattern of a namespace-scope function template or variable template (not a
+member's, not a hidden friend's) is recorded, keyed by its template: a template
+declared only (`template <class T> int tf(T *);`, `template <class T> extern int
+vt;`, defined and explicitly instantiated in a library not rebuilt) is in
+`declared_only` whether or not an observer instantiates it, and one whose
+pattern has a body (or initialiser) is `defined` (WP-175 fix round 9, from
+WP-197; before, only its used instantiations recorded it, so S2 held it in the
+runs that used it only).
+Deleted, defaulted and pure-virtual functions count as defined; `extern template`
+explicit instantiation declarations do not. A function with a body in this
+translation unit that an explicit instantiation declaration governs (Kiln's
+`Ast::governing_explicit_inst_kind`: its own, or its innermost explicitly
+instantiated enclosing class's, honouring `exclude_from_explicit_instantiation`)
+is declared only: this translation unit does not emit it ([temp.explicit]/11;
+WP-217 fix round 2). A function defaulted on its first declaration is not
+user-provided and is emitted with every use, so it counts as defined whatever
+governs it. Where Kiln's record does not answer (a function instantiated from a
+pattern with no template link), the extract refuses (`kiln/explicit-inst`).
+A class's own symbols (its vtable group: vtable, VTT, construction vtables and
+typeinfo) are recorded through the class (WP-217-I, ledger row 43): a class
+template specialisation or a member class of one whose own explicit instantiation
+kind (Kiln's `Ast::spec_info`, `Ast::member_spec_info`, on its first declaration)
+is a definition (`template struct TM<int>;`) has its key in `defined`; one whose
+own kind is a declaration (`extern template struct TM<int>;`) is a
+`DeclaredOnlyMember` of its primary template's unit (or enclosing class's unit)
+with `is_virtual` set, so that unit stays unless some observer records the class
+`defined`. Whether the class is dynamic is not read, so a class with no vtable is
+over-pinned; Kiln's emission query (`vtable_emission`, Kiln WP-3867) replaces the
+predicate. A class under an explicit instantiation declaration that has no key,
+or whose unit has none, fails the extract (`unit_unknown: class_key`); one under a
+definition with no key records nothing (a missing `defined` record can only hold
+more). A function with external linkage
+under `from`, declared in an owned file with `gnu_inline` on any declaration,
+fails the extract (`unit_unknown: kiln/emission: gnu_inline: <name>`): its
+definition is not emitted here. Open (ledger row 43): a pure function counts as
+defined even when its body is in a library the plan does not rebuild (WA-3), and
+an implicit instantiation's definition counts as providing the symbol to every
+observer, though observers are not one link unit (W-5).
+Open (ledger row 44, G-1): no record ties a unit to the symbols whose mangled
+names mention it, so a unit named in the signature of a function or static data
+member defined in no plan translation unit (`int g(legacy::X);` with `g`'s body in
+a library) moves, inside `from` or outside it, and the post-image does not link.
+Class members, implicit/explicit
+instantiations of class, function and variable templates, and declared-only
+hidden friends (`FriendKind::Undeclared` on every redeclaration, with a class
+lexical context; `09` §4 S4) are not units (`09` §4 S2): they are recorded
+separately in `declared_only_members` with their enclosing namespace-scope
+class or primary template unit (explicit and partial specialisations remain
+their own units) and whether they are virtual.
+
+```
+DefinedFact        := defined:               list<digest>              strictly ascending
+                      declared_only:         list<digest>              strictly ascending; disjoint from `defined`
+                      declared_only_members: list<DeclaredOnlyMember>  strictly ascending by `member`; disjoint from `defined` and `declared_only`
+
+DeclaredOnlyMember := member:     digest                               pre-image KeyId of the class member, or of an explicitly instantiated class (`member != unit`)
+                      unit:       digest                               pre-image KeyId of its enclosing namespace-scope class unit
+                      is_virtual: bool                                 1 iff virtual (written or overriding), or a class (its vtable group)
+```
+
+At least one of `defined`, `declared_only` or `declared_only_members` must be non-empty.
+
+#### Kind 3 — `members` (`FACT_KIND_MEMBERS`)
+
+Records every owned `namespace` opening under `from` in `file` (including
+nested unnamed namespaces, with an anonymous path marker). Each `MemberUnit` is
+keyed by its enclosing **namespace-scope unit** (`09` §2) — using raw `KeyId`
+for program-wide units and `local_unit_key(key, declaring_file)` for TU-local
+(internal-linkage / unnamed-namespace) units — not by a nested class member or
+a class-, function-, or variable-template instantiation (so out-of-line member
+definitions and explicit instantiations such as `void Dep::f() {}`,
+`int Dep::x = 0;`, `template void S<long>::m();`, `template int S<long>::sm;`,
+`template struct S<long>::Inner;`, `template int vv<int>;` and
+`extern template void ft<int>(int);` carry their enclosing class or primary
+template's key, while explicit and partial specialisations remain their own
+units). Member-level explicit instantiation rows in `decl_extents` that are not
+direct `ast.decls.members(ns)` entries are attributed by file-range containment
+to their innermost opening (and into member-level `#include` directives when
+included). Units declared through a member-level `#include` (nested openings
+included) are recorded at the `#include` directive's file range; a nested
+opening written wholly by one macro invocation has its units recorded at the
+invocation's file range with a `macro_expansion` barrier.
+
+**Inclusions and views (WP-175 fix round 4).** An opening is read per
+**inclusion** (`entry_bounds`), not per file: a header included twice in
+one translation unit contributes the members of each inclusion. Inclusions
+with the same view `(namespace_path, in_included_root)` merge into one
+`NamespaceOpening` (members and barriers unioned, `has_skipped_group`
+or-ed); each distinct view keeps its own entry, so one `open_offset` may
+appear more than once. Every owned opening whose path is **not** under `from`
+is recorded as a view with `in_included_root == true` and no members or
+barriers, wherever its encloser is written (WP-175 fix round 7, MF-G2): in
+an includer (`namespace other { #include "x.h" }`), in the same file under
+`#ifdef` or `#if` or through a macro (`#ifdef O namespace other { #endif
+namespace legacy {`), or a root `namespace legacy` present in one reading
+only (`#ifdef O namespace legacy { #endif namespace detail {`: the other
+reading's path holds no `legacy` at all). The same text may be under `from`
+in another reading, and an edit made for that reading would break this one;
+the fold sees the readings disagree (§4.4). An opening whose path is empty
+(file scope) is no view. An opening's `in_included_root` is read through the
+linkage specifications and `export` blocks under `from` that enclose it: an
+opening in `v.h` included inside `extern "C++" { … }` in the root is in an
+included root, as it is when `v.h` is included directly in the root (WP-175
+fix round 8, SF-H2). A unit under `from` written in this file
+outside every opening under `from` (a qualified file-scope declaration:
+`template <> struct legacy::P<int> { … };`, an explicit instantiation) is
+listed in `outside`: status `outside_opening` (`09` §5.1 M7). An entity
+tied to a class by a friend-first declaration (`09` §7 U4) is recorded as a
+member at each of its class's spans (and in `outside` with a class there).
+So is an entity under `from` declared by a **block-scope** `extern` variable
+or function declaration (WP-175 fix round 8, MF-H1): such a declaration
+names a member of the innermost enclosing namespace and its declarator
+cannot be qualified, so the entity is recorded at each span of the unit
+whose text writes the declaration (the namespace-scope unit of its function:
+a class for a member function or a local class's, the function template for
+its pattern; for a lambda's body, the unit of the closure's owner, a
+namespace-scope variable it initialises or a function whose default argument
+it is; WP-175 fix round 9, MF-I1: for a closure owned by a template
+parameter, a default template argument of a type, non-type or template template
+parameter, the template it parameterises, walked out through a template
+template parameter's own parameters; for one owned by a function parameter, its
+function; WP-175 re-check l, N-L3: for a closure in a requires-expression
+whose body is at namespace scope, `concept C = requires { [] {...}; };` or a
+template's requires-clause, the walk does not stop at the body, which is no
+declaration and has no key, but takes the outermost closure below it, whose
+owner is the concept or template), and tied to that unit (kind 4). A block-scope
+declaration in a lambda owned by no declaration (a `static_assert`'s) fails the extract closed
+(`unit_unknown: … is declared at block scope in a lambda owned by no
+declaration …`), and so does every case where the target is known and the tie
+cannot be recorded (fix round 9): the unit whose text writes the declaration is
+not under `from`, or either end has no unit key (a requires-clause's closure:
+its template is an `unrecognised` barrier and has none), or the declaration is in
+no file (`unit_unknown: … is declared at block scope, and {cause}, so its tie to
+the unit whose text writes the declaration cannot be recorded …`); none is a
+silent skip.
+
+**Using-declarations and lookup (WP-P1, design 227r).** A namespace-scope using-declaration is tied to nothing by its position. What must stay on its side is decided per use, from the route by which lookup found it: fact kind 7 (`lookup_holds`), below.
+
+**Elaborated-type-specifier first declarations (WP-175 fix round 9, MF-I2).** A
+class first declared by an elaborated-type-specifier inside another declaration
+(`struct C { struct F *p; };`, `int use(struct F *);`, `Box<struct F>`, a base
+specifier, a friend declaration, an alias, a variable's initialiser) is a member
+of the enclosing namespace whose text lies inside that declaration: it is
+recorded at the enclosing unit's spans, never at its own, and tied to that unit
+both ways (kind 4), as a friend-first class is (`09` §7 U4). `typedef struct F
+*FP;`, `typedef struct F F;` and a return type (`struct F *get();`) share their
+declaration's span already and are unchanged. The rule is the same when the
+elaborated-type-specifier is a **redeclaration** (WP-175, WP-192 review C1): a
+class first declared by a friend declaration (`struct A { friend struct MB;
+friend unsigned enc(struct MB a); };`, LLVM's `Alignment.h`) is invisible to
+ordinary lookup, so `struct MB` in `enc`'s parameter redeclares it, lexically in
+the namespace but written by `A`'s text. Such a row is recorded at `A`'s spans and
+tied to `A`, never at its own span. A friend declaration itself is no member of
+the namespace (its lexical context is its class); the name it introduces enters
+the members fact only through its class's spans (`09` §7 U4) and the
+declarations of it written at namespace scope. Every friend-first and
+elaborated tie is expanded to a fixed point (a hidden friend's block-scope
+declaration reaches the class through the friend; fix round 9, SF-I1). The
+extract then checks each opening's member spans: two that overlap without being
+equal fail it closed (`unit_unknown: overlapping_members: in {file} (namespace
+{path}), the member spans … overlap without being equal …`), since no wrap may
+land inside another declaration. Before that check, the units that share one
+macro invocation's text are one text (WP-221): a member span with an end
+written by a macro holds the file range of the outermost invocation holding
+that end (Kiln's expansion span), so the spans of declarations an invocation
+writes overlap (`LLVM_DECLARE_ENUM_AS_BITMASK(E, L);` writes two explicit
+specialisations, the second ending at the `;` after the invocation). Every span
+that holds one invocation's text, linked transitively, is recorded at the union
+of the group's spans, with every unit, barrier and keyless row of the group;
+an overlap no invocation explains still fails closed. **Macro-written
+using-directives, namespace aliases, using-declarations and using-enum
+declarations (WP-228):** an owned macro-written `UsingDirective` or
+`NamespaceAlias` at namespace scope under `from` targets a namespace (handled
+by U1/U3 rather than R2/R7 entity requalification), so whenever its target
+namespace `N` is under `from` — whether written relatively (`inner`) or
+globally (`::from::inner`) — it holds at its span every keyed unit lexically
+declared in `N` (or a nested namespace of `N`, through transparent linkage or
+`export` blocks) before it, plus every namespace alias under `from` in its
+target or qualifier and along each alias's transitive `using_target` chain. A
+macro-written `Using` or `UsingEnum` targets a keyed entity: it ties every
+namespace alias under `from` in its qualifier (and along each alias's transitive
+`using_target` chain), and when unqualified (`using enum E;`) or relatively
+qualified, it holds at its span the namespace-scope units of its targets under
+`from` (and any qualifying type under `from`, or the qualifying namespace's
+prior keyed units when no target lies under it, e.g. re-exporting an external
+name), while a globally qualified `using ::from::…;` or `using enum ::from::…;`
+is left untied to its entity targets because a global entity path resolves
+identically from `from` and `to` and votes unanimously at tier 2 (preserving
+`LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE()`). External targets (`::ext`) and
+non-macro declarations tie nothing; block-scope macro-written aliases and
+directives are out of scope (namespace-scope limit; the non-macro control fails
+the same way). The extract fails closed with `unit_unknown`
+when any target or qualifying namespace `N` under `from` required by a
+macro-written `UsingDirective`, `NamespaceAlias`, or relative `Using` /
+`UsingEnum` has no keyed unit declared before it or holds a prior unkeyed
+indeterminate unit (`unit_key_why == Err(Some(_))`), when Kiln's target,
+qualifier, `RefRole::UsingDirective`, or `RefRole::NamespaceAlias`
+written-reference record for the declaration is missing, or when a directive
+target or alias chain exceeds 256 hops or ends at a non-`Namespace`. Because
+these ties are expanded onto member
+spans after macro-span merging, the dependency counts whether the macro's span
+is shared with another declaration or stands alone. A declaration written
+inside another declaration (a member of a class, a local of a function: its
+Kiln lexical context is that declaration) is never a member of an opening; one
+reached for an opening that does not hold the enclosing declaration fails the
+extract closed (`unit_unknown: member_outside_its_declaration: …`; Kiln request
+KM1, ledger row 46):
+
+```
+MembersFact      := openings: list<NamespaceOpening>   strictly ascending by (open_offset, namespace_path, in_included_root, name)
+                    outside:  list<digest>             strictly ascending; at least one of `openings` and `outside` non-empty
+NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non-empty, no NUL
+                    flags:             u8              bit 0 `is_inline`; bit 1 `owned_macro`; bit 2 `name` present; bit 3 `unnamed` present; bits 4..7 zero (malformed otherwise)
+                    open_offset:       uv              file byte offset of opening start
+                    body_lo:           uv              byte offset immediately after `{`
+                    body_hi:           uv              byte offset of `}`
+                    close_offset:      uv              byte offset immediately after `}`
+                    name:              (uv, uv)        iff flags bit 2: [name_lo, name_hi) of the name token; name_lo <= name_hi
+                    members:           list<MemberUnit>      strictly ascending by (lo, hi, key)
+                    barriers:          list<MemberBarrier>   strictly ascending by (lo, hi, kind)
+                    has_skipped_group: bool            true iff a skipped conditional group lies at member level
+                    in_included_root:  bool            true iff the enclosing root opening under `from` is in an includer file
+                    unkeyed:           list<UnkeyedUnit>     strictly ascending by (lo, hi, name, cause)
+                    unnamed:           list<UnnamedUnit>     iff flags bit 3: non-empty; strictly ascending by (lo, hi, key)
+
+MemberUnit    := lo: uv, hi: uv, key: digest           body_lo <= lo < hi <= body_hi
+UnnamedUnit   := lo: uv, hi: uv, key: digest, flags: u8   body_lo <= lo < hi <= body_hi
+                                                          bit 0 `using_directive`; bit 1 `tu_local`; bits 2..7 zero (malformed otherwise)
+UnkeyedUnit   := lo: uv, hi: uv, name: str, cause: str body_lo <= lo < hi <= body_hi; name non-empty
+MemberBarrier := lo: uv, hi: uv, kind: BarrierKind     body_lo <= lo <= hi <= body_hi
+BarrierKind   := directive = 1 | include = 2 | macro_expansion = 3 | unrecognised = 4 | skipped_group = 5
+               | foreign_opening = 6
+```
+
+Offsets must satisfy `open_offset <= body_lo <= body_hi <= close_offset`.
+
+`owned_macro` (WP-175 fix round 9, N3): some of the opening's tokens (its name,
+its braces) are written by a macro, and every such token is spelled in an owned
+file (an owned `#define BEGIN_NS namespace legacy {`, `09` §9.3 row 1). It is
+and-ed over the inclusions with one view. A blob written before the bit reads
+`false` (byte `0` or `1`, as the boolean `is_inline` was).
+
+`name` (WP-193 package K2): the file byte range of the opening's name token,
+from Kiln's declaration extent (mapped out of a macro expansion to the
+invocation), in the opening's file; absent for an unnamed namespace ("no
+name"). An opening whose name token the writer cannot place in the opening's
+file is not written. Each component of `a::b::c {` is its own opening, with
+its own name and the shared extent. Two inclusions that put the name at
+different places stay two entries; the fold refuses such a block (§4.4, the
+reading guard). A blob written before the field has bit 2 clear.
+
+`unnamed` (WP-232): the keyed units of the opening that are never stayers by
+themselves (`09` M6): a namespace-scope using-directive, `static_assert`,
+file-scope `asm`, consteval block, and the unnamed object of an anonymous union.
+`key` is the unit's `KeyId` (`Keys::content_key_id` for the first four, the
+canonical record's object `Keys::key_id` for the last). `tu_local` is
+`query::is_tu_local` of the unit; its unit id is then `local_unit_key(key,
+file)` with `file` this blob's file (`model.md` §3.1), and the extract fails
+closed (`unit_unknown`) when `unit_id_of` scopes it by another file.
+`using_directive` is Kiln's declaration kind. The units are recorded apart from
+`members`: they change no disposition. One `(lo, hi, key)` carries one `flags`
+(the extract fails closed, `unit_unknown`, when two readings disagree).
+
+A unit **stays** iff its text stays: its root is `AllStayers`, or its span lies
+in a `StayerRun` of a `Mixed` block that is not refused. A staying unit is
+exported: to `StaySetPart.kept` by key, or to `local_kept` by (key, file) when
+`tu_local`.
+
+**Collision (design 232r §5.5).** Two units of one unit id, one staying and
+one moving: the fold fails with `FoldError::ContentKeySplit`, naming the unit id
+and the file and offset of a staying and of a moving copy (the first of each,
+for the smallest colliding id). Verify maps a key to one side, so both cannot be
+declared; and a pin or a kept root reaches other roots through the stay fixed
+point, where it can change a using-directive's side, and no record lists what
+later blocks of its namespace find through it. So the fold settles no
+collision, and no colliding id is exported. The fold reads collisions only in a
+round with no block refusal (`BlockDecision::refusals`; WP-243): a round with a
+block refusal applies nothing, and its sides are provisional (for example, a
+unit in a refused span or a refused block reads as moving, although its
+refusal's pins keep it in place next round; and a pin reaches other blocks
+through the stay fixed point), so the check waits for the first round with no
+block refusal, where a collision still fails the fold. A round with a block
+refusal computes its collisions by the same logic and records them, without an
+error, in `FoldOutput::provisional_collisions` (in id order, each with its
+first staying and first moving copy, as the error names them); `slip migrate
+survey` reports them (§10). A round the map refuses (any refusal the map writes,
+for example `inline_mismatch`, `inline_unknown`, W3 `include_split` for an
+opening with no basis decision, or a tier-1 site reason; the fold, running
+first, does not see them) is still read,
+which fails closed: its collision is an error although the round is never
+applied (review 243 SF-1, a known limit). The full fix is for whoever applies
+an accepted round to raise the error from the fold's collision data, and the
+provisional collisions are a step toward that. Refusing the minimum is design
+work (232r CS-1). `BlockRefusalKind` 6 (`content_key_split` of WP-232's fix rounds 1
+and 2) is reserved: a reader rejects a part that holds it as malformed. No name is matched; a unit with no key stays out. A blob written
+before the field has bit 3 clear.
+
+**Foreign openings (WP-175 fix round 6).** A namespace under `from` whose
+extent or body is not within one inclusion of one file (its two ends,
+mapped out of macro expansions, lie in different inclusions: `open.h` =
+`namespace v2 {` and `close.h` = `}`, or a root written by `begin.h` /
+`end.h`) is a **foreign namespace**. It has no `NamespaceOpening` of its
+own, and:
+
+- its enclosing opening carries a `foreign_opening` barrier at its **home
+  span**, the part of its text in that opening's inclusion (an end reached
+  through an `#include` maps to that directive's range; with no such part,
+  the barrier covers the opening's whole body);
+- every opening inside it carries a `foreign_opening` barrier over its
+  whole body;
+- the units written in it (before any opening inside it) are recorded as
+  members **at the home span**, never at their own spans, so one span
+  holds them all and the fold can pin them together;
+- when it has no enclosing opening of this translation unit (the root
+  written by headers), an **owned** unit written in it fails the extract
+  closed (`unit_unknown: owned unit … is written in a namespace opened by
+  one included file and closed by another`): no opening of any file holds
+  its text, so nothing could move it. A dependency's units there are no
+  error (they stay, S1).
+
+**Foreign declarations of every kind (WP-175 fix round 7, MF-G1).** The
+rule above applies to every declaration written at namespace scope under
+`from` whose text spans inclusions, not to namespaces only: a linkage
+specification or `export` block (`lopen.h` = `extern "C++" {`), a class or
+an explicit or partial specialisation whose body is opened in one file and
+closed in another (`sopen.h` = `template <> struct P<int> {`), or opened in
+the opening's file and closed in a `.inc` it includes. Such a declaration is
+a **foreign row**: its enclosing opening carries a `foreign_opening`
+barrier at its home span, the units written in it are recorded there and
+never at their own spans, and with no enclosing opening the extract fails
+closed (`unit_unknown: owned unit … is written in {a namespace, a linkage
+specification, an export block, a declaration} whose text is not within
+one inclusion of one file …`). The test is uniform: either end of the
+extent or of the body in another inclusion than the other, so a
+declaration whose two ends are reached through the same `#include` is
+foreign too (conservative: its root is kept whole).
+
+**Linkage blocks (WP-175 fix round 7, SF-G1).** A linkage specification
+or `export` block written inside an opening under `from` (`extern "C" {
+… }`, `extern "C++" inline int cf() { … }`, `export { … }`) is one member
+of that opening: every unit in it, the units of namespaces written inside
+it included, is recorded at the block's span (or at the `#include`
+directive's range when the block is in an included file), and a namespace
+written inside it is no opening of its own. One span holding a stayer and
+a mover then refuses `include_split` (§4.4, the one-text guard) and pins
+the block's movers: the block moves or stays whole and no wrap lands
+inside its braces. A block whose span is a macro expansion carries a
+`macro_expansion` barrier; one holding no unit carries an `unrecognised`
+barrier.
+
+**Units with no unit key (WP-175 fix round 10).** A declaration under `from`
+whose namespace-scope unit has no unit key is text the fold cannot track: no
+member row names it, so its block's text carries it wherever the block goes,
+and no requalification can follow it. Two kinds are told apart by the
+digest's answer (`Keys::key_id`):
+
+- **Content-keyed or no unit** (`static_assert`, a using-directive, `asm`, a
+  using-enum, a friend declaration's own row): text with no uses by name. It
+  carries an `unrecognised` barrier (a `macro_expansion` one when a macro
+  writes it) at its span and moves with its block, as before.
+- **Untrackable** (`NoKey::Indeterminate`: a function or class template whose
+  requires-clause holds a lambda gives `unaccounted key/cycle`, a class or
+  variable partial specialisation whose requires-clause holds one
+  `unsupported local/closure-owner`; or a TU-local unit whose declaration is
+  in no file): a unit with uses by name that no key can follow. (N-J1, fix
+  round 11: the last cause is not known to arise, since the declaration's
+  file is that of its expansion location; it is kept and asserted
+  unreachable in debug builds. Of the other `NoKey::Indeterminate` causes,
+  `collision` does not arise under the extract's rule-free keys, which give
+  every entity of a group the same key; `visibility_by_use` is a unit-stream
+  cause, not a key's; `pending` has no production path; `error` needs an
+  invalid declaration, and `undeclared_local` a local type no walk declares,
+  which no probe of fix rounds 10 and 11 reached. Each is handled as the
+  others are.) It carries the same barrier **and** an `UnkeyedUnit` entry at
+  the same span, with its display name and the cause.
+
+Every path that records units does this, at the span it records units at:
+a direct member, a member in a member-level `#include`d file (the
+directive's range), a unit of a nested namespace from an `#include` or one
+macro invocation, a unit of a linkage or `export` block (the block's span,
+beside its keyed units), a unit of a foreign row (its home span), an
+explicit instantiation in a member-level `#include`d file (each directive's
+range). A friend-first entity with no key, declared in a class with one, is
+an `UnkeyedUnit` at each of the class's spans (its text is the class's); a
+keyed friend-first entity of a class with no key is recorded as a member at
+each of the class's spans, so it stays with the pinned class. A unit written
+outside every opening (a qualified explicit instantiation at file scope)
+records nothing for it: its entity's declaration, inside an opening, carries
+the entry and pins that opening's root, so the qualified name stays right.
+The fold's handling is §4.4 (`unkeyed_unit`).
+
+**Ties to a unit with no key (WP-175 fix round 11).** Nothing may spell a
+keyless unit (`09` §6: no spelled piece without a key), so text that would
+need a respelling to follow it is tied to it instead and keeps its name with
+it. A keyed partner is recorded as a member at each span of the keyless unit
+(S6), where the keyless unit's `UnkeyedUnit` entry pins the root, so the
+partner stays; when no opening of the translation unit holds the keyless
+unit (it is written outside every opening, or in a file that is not owned),
+the partner gets an `UnkeyedUnit` entry (the keyless unit's name and cause)
+at each of its own spans instead, which pins its root. A content-keyed
+partner gets an `UnkeyedUnit` entry at its own spans. The partners:
+
+- **WJ1:** the keyed primary of a keyless explicit specialisation, partial
+  specialisation (class or variable) or deduction guide (its declarator
+  names the primary by its old path, in whichever opening it is written).
+- **WJ2:** from Kiln's written-reference rows (entries, per-specialisation
+  rows and definition-time found sets of dependent names): every unit holding
+  a reference to a keyless unit that a namespace found (not a class, function
+  or template scope) and that is unqualified, found by argument-dependent
+  lookup (alone or with ordinary lookup), or qualified with a relative
+  outermost component (unresolved, a namespace strictly inside `from`, or a
+  namespace alias declared under `from`; a leading `::`, a class or the
+  `from` root itself finds the same entity from anywhere). A use whose Kiln row has a lookup-route set (`spec/ast.md` §18.16: an unqualified call, an operator, a literal operator, a token-less selection) is **not** tied here: its hold row (kind 7) names the keyless unit as `found: pinned`, and the fold keeps one bringer or the holder with it. WJ2 ties the holders of the other uses (names that are not functions, relatively qualified names) as before. A closure type, which is no unit, is held by the declaration
+  owning its lambda (`inline auto mk = [] {...};`, `using L =
+  decltype([] {...});`: fix round 12, WK1), through closure owners as for a
+  reference's holder (past a requires-expression's body at namespace scope,
+  as for a block-scope declaration above: re-check l, N-L3); every namespace alias declared under `from` that is a
+  component of a qualified reference's qualifier, outermost to innermost
+  (`L::rf`, `legacy::L::rf`; fix round 12, WK2: the alias moving would leave
+  the tied user's spelling naming nothing. This tie only keeps the alias's
+  unit with its user; the alias's target is decided by reach, below), with,
+  from each such component, every alias under `from` on its alias-of-alias
+  chain (`namespace L2 = L;` and `L2::rf`: `L2` and `L`; WP-192 WA4), and
+  every re-declaration of each of these aliases (`namespace L = in;`
+  written twice, in one file or in two: both; WP-192 fix round 2, WB2). Kiln
+  links no namespace-alias re-declarations (`kiln/spec/ast.md` §4.2), so
+  Slip groups them by declaring scope (through linkage and `export`
+  blocks), name and target, as a valid program requires; at block scope it
+  groups by the enclosing function, which can only add ties (a ledgered
+  workaround, `docs/requests/kiln-workarounds.md`). An alias written only as
+  a using-directive's nominated name is not tied here: the directive is,
+  below. The
+  using-declaration (or
+  using-enum) through which the name was found; the using-directive ordinary
+  lookup took. A reference that no declaration holds
+  (an opening's own text, such as an explicit instantiation of a function) is
+  an `UnkeyedUnit` entry at the innermost member span holding its location.
+- **WJ3:** a friend function or function template first declared in a class
+  template's pattern (or a class nested in one) is its own entity, with a
+  key no namespace-scope declaration shares; every namespace-scope function
+  and function template of its name in its namespace is tied to the class
+  (WB4, both ways; to a keyless class as a partner).
+
+**Aliases and directives that reach a keyless unit (WP-175 re-check l,
+WL1; the review of its follow-ups, WF1; the WP-192 review, WA3 and WA4).**
+A keyless unit has no key, so a list of the keys reached through a namespace
+alias or a using-directive cannot show it, and a rule that counts the keys
+reached would see only the keyed units. So the facts carry flags, set by
+**reach** (not by WK2's tie, which covers only aliases under `from` written
+in a use's qualifier, their alias-of-alias chains and their
+re-declarations; the fields are WP-192's):
+
+- the `aliases` fact (kind 24) **must** carry `reached_unkeyed` per alias:
+  set when any unit reached through the alias has no unit key, a use held
+  by an opening's text or by no unit included. Reach is credited to
+  **every alias on the chain** (WA4): a use through `L2`, where
+  `namespace L2 = L;`, reaches through `L2` and through `L`, and a
+  directive whose nominated name is written through an alias credits its
+  reached units, keyed or not, to that alias's chain. Reach credited to an
+  alias is credited to **every re-declaration** of it (WB2: a use resolves to
+  one declaration, the one Kiln's lookup chose, and Kiln links none to
+  another; grouped as for WK2 above), so `namespace GL = legacy::in;` written twice gives two
+  rows with the same `reached`. This holds for every
+  alias U3 decides, also one outside `from` (`namespace GL = legacy::in;`
+  at file scope);
+- the `directives` fact (kind 21) **must** carry `reached_unkeyed`, set
+  when any unit reached through the directive has no unit key, and
+  `before_unkeyed`, set when a member of the nominated namespace declared
+  before the directive has none (the bounded sample lists keys only).
+
+The fold sets a flag when any observer does, and reads a set flag as
+"reaches a stayer": a keyless unit's root is pinned, and nothing respells a
+keyless name. `09` §7:
+
+- **U3:** an alias with `reached_unkeyed` is decided "both" or "all stay",
+  which gives the stayers' view, and R3 replaces the alias component for
+  the keyed movers reached through it.
+- **U1:** `reached_unkeyed` counts as a reached stayer and `before_unkeyed`
+  as a stayer's view of the nominated namespace declared before the
+  directive; either one rules out retargeting, so the old directive is
+  kept, and paired when some reached unit moves. Neither makes the
+  movers' view declared before the directive.
+
+Decided from the reached keys alone, U3 is wrong in three shapes, each with
+a `_dep` variant where a dependency declares `acme::in::rf` and the post
+image compiles and calls it:
+`namespace L = ::legacy::in;` reaching the keyless `rf` and a moving `P`
+would be retargeted to `::acme::in`, and `L::rf(0)` would name nothing; so
+would a file-scope `namespace GL = legacy::in;` used as `GL::rf(0)` and
+`GL::P{}`; and so would `L` in `namespace L2 = L;` when `L2::rf(0)` is the
+only use of `rf` and `L::P{}` is `L`'s own.
+
+The extract fails closed (`unit_unknown`) when such a tie cannot be
+recorded: a qualifying namespace alias is held by no declaration; a keyed
+partner is written outside every opening (its text stays while its name
+would move); or a content-keyed partner in an owned file, or a reference in
+an opening's own text, is at no member span. The extract fails closed
+(`lookup_unknown`) under the six rules of kind 7's "Extraction" (including
+an ADL bringer such as a closure type that no declaration holds). The N-3
+over-refusal is gone: a use found both through a using-directive and by ADL
+has both routes.
+
+**Completeness (WP-175 fix round 7, SF-G2).** Every declaration under
+`from` written in an owned file is recorded, per translation unit, in one
+of these ways, or the extract fails closed:
+
+1. as a member of an opening, at its own span (a direct member, a member
+   reached through a member-level `#include` or one macro invocation);
+2. as a member at a home span with a barrier (a foreign row, a linkage
+   block, an `#include`, a macro expansion);
+3. in `outside` (status `outside_opening`, `09` §5.1 M7);
+4. not at all, because it is no unit of its own and its unit is recorded
+   by 1–3 (a class member, an anonymous union's member, a local class or
+   variable, a template's pattern, an enumerator, a parameter); an entity
+   declared by a block-scope `extern` or function declaration is its own
+   unit and is recorded by its tie, at its writer's spans (fix round 8);
+5. otherwise the extract fails with `unit_unknown: unit … under --from is
+   declared in owned file … but is recorded as no member of any opening and
+   not as outside one; its text could not be moved or kept`.
+
+The check runs after the members of every opening are collected: every
+declaration row of `decl_extents` under `from` in an owned file that is its
+own namespace-scope unit and has a unit key must have that key among the
+TU's recorded members or `outside`. It catches, for example, an owned header
+included inside a read-only file's `namespace legacy { #include "y.h" }`:
+`y.h`'s units are under `from`, written in an owned file, and inside no
+opening of an owned file. The fold's mover check (§4.3) stays as the second
+line across translation units.
+
+*Version rule (fix round 10).* `NamespaceOpening.unkeyed` is a new field
+inside `FACT_BLOB_FORMAT` 1, after `in_included_root`, and
+`BlockRefusalKind` gains `unkeyed_unit = 3`; the format number is not bumped
+(WP-175 is unreleased, so no blob of format 1 was written by a released
+extractor without the field). A blob written before the field does not
+decode under this reader (the count is missing: truncated, malformed), and a
+reader that predates code 3 rejects a basis part that carries it (`unlisted
+BlockRefusalKind value`), so neither misreads the other.
+
+*Version rule.* `foreign_opening` is a new `BarrierKind` code inside
+`FACT_BLOB_FORMAT` 1. WP-175 is unreleased, so no blob with format 1 was
+written without it and the format number is not bumped. A reader rejects
+an unlisted code (`unlisted BarrierKind value`, malformed), so a reader
+that predates code 6 fails closed on a blob that carries it rather than
+folding the opening as if it had no barrier. Any later code follows the
+same rule until the first release; after it, a new code bumps
+`FACT_BLOB_FORMAT`.
+
+#### Kind 4 — `primaries` (`FACT_KIND_PRIMARIES`)
+
+Records S7 template dependency edges from explicit or partial specialisations,
+explicit instantiations and written deduction guides to their primary template
+(and any intermediate partial specialisation), and (WP-175 fix round 4, `09`
+§7 U4) one edge `dependent = entity, primary = class` for each entity whose
+first declaration is an unqualified friend declaration in a class under
+`from` (written to the file of the friend declaration), and (fix round 8,
+MF-H1) one edge `dependent = entity, primary = writer` for each block-scope
+`extern` variable or function declaration of an entity under `from`, in every
+translation unit that has one, whatever the declaration order (`writer` as in
+kind 3; written to the file of the block declaration). The fold's S7 iff
+gives the pair one disposition across translation units; the tie guard
+(§4.3) checks both ends:
+
+```
+PrimariesFact := links: list<PrimaryLink>   non-empty; strictly ascending by (dependent, primary)
+PrimaryLink   := dependent: digest
+                 primary:   digest          dependent != primary
+```
+
+*Version rule (fix round 8).* The block-scope tie is a new use of the
+existing `PrimaryLink`, and the `is_unit` and anonymous-union changes are in
+what the extractor writes, not in the encoding: no new field or code, and
+`FACT_BLOB_FORMAT` is not bumped (WP-175 is unreleased, so no blob of format
+1 was written by a released extractor without them).
+
+*Version rule (fix round 9).* `OwnershipEntry`'s `has_unit` bit and `unit`
+field (kind 1) and `NamespaceOpening`'s `owned_macro` bit (kind 3) are new in
+`FACT_BLOB_FORMAT` 1, which is not bumped (WP-175 is unreleased). A blob
+written before them reads as it did (no `unit`; `owned_macro` false, the
+refusing reading). A reader that predates them rejects a blob that sets them
+(the bits were reserved zero, malformed), so it fails closed rather than
+misread one. The elaborated and fixed-point ties are new uses of the existing
+`PrimaryLink` and member rows.
+
+#### Kind 5 — `existing` (`FACT_KIND_EXISTING`)
+
+Records **owned** entities already declared under `to` (residents, `09` §2 —
+read-only dependency declarations under `to` are excluded), partitioned by
+`Keys::is_program_wide` (`spec/landed/digest/WP-144.md`, evaluated on the
+entity's representative declaration):
+
+```
+ExistingFact  := program_wide: list<ExistingEntry>   strictly ascending by `key`
+                 local:        list<ExistingEntry>   strictly ascending by `key`; disjoint from `program_wide`
+ExistingEntry := key:  digest
+                 kind: KeyKind
+                 name: str                           non-empty display name
+```
+
+At least one of `program_wide` or `local` must be non-empty.
+
+#### Kind 6 — `used_declared_only` (`FACT_KIND_USED_DECLARED_ONLY`)
+
+Records pre-image keys of declared-only class members used in `file` (explicit
+reference, call, address-of, or implicit call such as copy/move constructor,
+conversion operator, destructor, `new`/`delete`, or static data member use;
+in the main file's blob, also the uses that Kiln records and the scan cannot
+place, below) and whether this file's use record is incomplete (`09` §4 S2):
+
+```
+UsedDeclaredOnlyFact := incomplete: bool          1 iff this file's use record is incomplete (per-observer: counts as using only declared-only members seen by observers that reference this blob)
+                        used:       list<digest>  strictly ascending member keys
+```
+
+At least one of `used` must be non-empty or `incomplete == true`.
+
+The uses are found by a scan of the translation unit's expressions and
+declarations (implicit destructor calls included), because Kiln records
+whether a declaration is odr-used and not where (ledger row 13,
+`docs/requests/KR20-use-site-record.md`). The scan is **cross-checked**
+against Kiln's odr-use bit (`DeclFlags::USED`, on the member's first
+declaration), per translation unit (WP-217; fix round 1):
+
+- **Kiln marks a member used and the scan placed no use** (an implicit use
+  the scan does not emulate, such as the destructor that `new M[2]`
+  odr-uses): the member is recorded as used in the translation unit's
+  **main file**, and counted in the extract's `used_attributed`. The fold
+  reads `used` only as a union over every blob (§4.3, S2), and a raw fact
+  is a function of one translation unit (§2), so the file it is recorded in
+  does not change the stay set. With no main file to record it in, the
+  extract fails closed (`unit_unknown: use_unplaced`), naming the member. A
+  virtual member is exempt (it holds its class anyway), and so is a
+  translation unit whose use record is already incomplete.
+- **The scan found a use and Kiln does not mark it** (an unevaluated
+  operand, a template never instantiated, a dependent name matched by
+  spelling, a constant-expression read of a static data member, an overload
+  not selected): counted in `used_unconfirmed`, not refused. The use is
+  still recorded; it can only keep a class that could have moved.
+
+Both counts are in `ObserverFacts`, for a census.
+
+#### Kind 7 — `lookup_holds` (`FACT_KIND_LOOKUP_HOLDS`, WP-226, F1-ADL §3.2)
+
+Records σ-free lookup-retention constraints for calls that cannot be respelled
+(operators, user-defined literal suffixes, `co_await`, implicit lookups,
+per-specialisation and dependent calls, read-only or macro-body calls, keyless
+or hidden-friend targets, and named ADL-only calls). Each row is a
+**disjunction** over the routes by which lookup found the selected function:
+after the split, at least one route must remain alive under `σ`.
+
+```
+LookupHoldsFact := rows: list<HoldRow>     non-empty; strictly ascending by (routes, holder)
+
+HoldRow         := class:  HoldClass       uv, 1..=6
+                   site:   uv              file byte offset of the token or construct (reports only)
+                   holder: opt<UnitRef>    u8 (0 = absent, 1 = present) + UnitRef iff 1;
+                                           present iff at least one route is `ord_ns` or `ord_udir`
+                   routes: list<HoldRoute> non-empty; strictly ascending by (kind, found)
+
+HoldRoute       := found: UnitRef          unit of the declaration lookup found (shadow if any)
+                   kind:  RouteKind
+
+RouteKind       := adl_ns   = 1, bringers: list<UnitRef>   non-empty; strictly ascending
+                 | ord_ns   = 2
+                 | ord_udir = 3, directive: UnitRef
+
+UnitRef         := keyed    = 1, key: digest               raw KeyId (program-wide) or local_unit_key (TU-local)
+                 | pinned   = 2                            keyless unit under `from` (always stays: σ = S)
+                 | fixed    = 3                            declaration outside `from` (never moves: σ = S)
+
+HoldClass       := h_op     = 1 | h_imp   = 2 | h_dep   = 3
+                 | h_ro     = 4 | h_ent   = 5 | h_named = 6
+```
+
+Total orders used for canonical sorting and validation:
+
+- `UnitRef`: `keyed(k1) < keyed(k2)` by unsigned 32-byte lexicographic digest
+  order, and `keyed(_) < pinned < fixed` (matching wire tags `1 < 2 < 3`).
+- `opt<UnitRef>` (`holder`): absent (`None`, wire byte `0`) `<` present
+  (`Some(u)`, wire byte `1`, ordered by `UnitRef`).
+- `RouteKind`: `adl_ns` (tag `1`) `< ord_ns` (tag `2`) `< ord_udir` (tag `3`).
+  Within `adl_ns`, `bringers` lists compare lexicographically element-by-element
+  under `UnitRef` order (shorter prefix first). Within `ord_udir`, `directive`
+  compares by `UnitRef` order.
+- `HoldRoute`: ordered by `(kind, found)` (so all `adl_ns` routes precede
+  `ord_ns` routes, which precede `ord_udir` routes).
+- `HoldClass`: ordered by wire code `h_op (1) < h_imp (2) < h_dep (3) < h_ro (4)
+  < h_ent (5) < h_named (6)`.
+
+Per-blob deduplication precedence (`LookupHoldsFact::from_rows`): within a
+single blob, rows sharing `(routes, holder)` (after sorting and deduplicating
+each route's `bringers` and each row's `routes`) collapse to one row keeping
+the **least `(class, site)`** — least `HoldClass` wire code first (so mandatory
+hold classes `h_op..=h_ent` take precedence over optional `h_named`), then
+least `site` byte offset. The resulting `rows` list is sorted strictly
+ascending by `(routes, holder)` (comparing `routes` lexicographically under
+`HoldRoute` order, then `holder` under `opt<UnitRef>` order).
+
+Invariants checked by `LookupHoldsFact::from_bytes` and `LookupHoldsFact::validate`:
+
+- `rows` is non-empty and strictly ascending by `(routes, holder)` (enforcing
+  per-blob deduplication by `(routes, holder)`).
+- Every `HoldRow` has a non-empty `routes` list strictly ascending by
+  `(kind, found)` (so `adl_ns` routes precede `ord_ns` and `ord_udir` routes).
+- Every `adl_ns` route has a non-empty, strictly ascending `bringers` list.
+- `holder` is present (`Some`) iff at least one route in `routes` is `ord_ns`
+  or `ord_udir`; an ADL-only row carries `holder = None`.
+- Wire tags outside the listed values (`HoldClass` `1..=6`, `UnitRef` `1..=3`,
+  `RouteKind` `1..=3`, `holder` flag `0..=1`) fail decoding with `Malformed`.
+
+**Extraction (WP-P1, design 227r).** The extract writes kind 7 from Kiln's written-reference tables only: entries, per-specialisation rows (`specs()`), substitution rows and token-less selections, each with its route set (`routes`, `spec_routes`, `subst_routes`, `token_less_routes`; `spec/ast.md` §18.16) and its ADL set's bringers. It performs no lookup and reads no definition-context found set.
+
+- *Rows.* A row whose route set is complete and non-empty gets a hold unless it is a named call in editable text outside a macro body, `how` `Unqualified` or `Both`, every route's `found` a declaration of the entity itself (otherwise failing closed with `lookup_unknown`), and the entity a keyed fold unit under `from` (`09` R2–R6a and R9 decide it). A `c_linkage`-keyed entity under `from` that is not owned has no fold entity (and no requalifier currently rewrites calls to it), so `uref` treats it as `pinned` and the row is classified `h_ent` (fail closed; narrowed back when the requalification engine handles `c_linkage` rows). Classes: `h_op` (role `Operator`, `UdSuffix`), `h_imp` (token-less), `h_ro` (read-only text or a macro body), `h_ent` (a route found a using-shadow, or the entity is keyless, a hidden friend, an unowned `c_linkage` entity, or outside `from`), `h_dep` (a per-specialisation or substitution row found by `Adl` alone), `h_named` (an entry found by `Adl` alone); the first that applies.
+- *Units.* `found` is the unit of the declaration lookup returned (a using-shadow's using-declaration); bringers are `AdlSet::bringers(ns)`; the holder is the entry's (`holders`, `enclosing`), the pattern entry's for a per-specialisation or substitution row, and the token-less row's `holder`. A declaration outside `from` is `fixed`, a keyless unit or an unowned declaration under `from` with no fold entity (a dependency `c_linkage` entity, using-declaration, or namespace alias) is `pinned`, a content-keyed holder `pinned` with an `unkeyed` entry at the site (when the row has an `adl_ns` route its ordinary routes are dropped instead and it has no holder). An explicit namespace-scope using-directive under `from` is content-keyed and recorded `pinned` with an `unkeyed` entry at its span (dropping its ordinary route when an `adl_ns` route is present); an implicit using-directive of an unnamed namespace (`DeclFlags::IMPLICIT`) has no separate declaration and is translated as `ord_ns`.
+- *Routes.* `AdlFriend` and a block-scope `Ordinary` route are always alive. `AdlNamespace { ns }` is `adl_ns(found, bringers)`. `Ordinary { scope, udir }` is `ord_ns(found, holder)` or `ord_udir(found, directive, holder)`; when `found` is `fixed` it is always alive iff `scope` is the translation unit or a namespace whose path is `to` or a proper prefix of it, and with a directive it is then `ord_ns(directive, holder)`. A route whose units are all constant (`fixed`, `pinned`) or all one unit is always alive, as is an `adl_ns` route whose `found` is one of its bringers. A row with an always-alive route is not written.
+- *Fail closed* (`lookup_unknown`): (1) a route set that is not complete; (2) `how` `Adl` or `Both` with no route set; (3) a call (an ADL set is recorded) not found as a member or by a qualified name, with no route set; (4) an `Operator` or `UdSuffix` row selecting a non-member function, not qualified, with no route set; (5) a token-less row needing a holder that Kiln does not give; (6) an associated namespace with no bringer, or a bringer, found declaration or directive that no declaration holds; (7) a non-shadow route `found` that is not a declaration of the row's `entity`.
+- *Boundary.* A template that no observer instantiates (or whose only instantiations select built-ins) has no row; because `slip_digest` digests the pattern's definition-context found set, verify reports `changed` on the template pattern when a declaration in that found set moves away from the staying pattern.
+
+*Version rule (WP-226).* Kind 7 is added under `FACT_BLOB_FORMAT = 1` via
+§2.1 rule 7 with no format version bump.
+
+#### Kind 32 — `destination` (`FACT_KIND_DESTINATION`, WP-193 fix round 2)
+
+From WP-193's block `32..=39`. Records, for the blob's file, every declaration
+this translation unit sees that names `rule.to` or one of its prefixes
+(`09` §4 S5, the destination path; §5.3 `inline_mismatch`, the root form).
+Read-only files are recorded too: a destination a dependency declares is the
+case the checks are for. It also records (fix round 3) what the fold refuses
+at the openings of `rule.from` in the blob's file when it is owned.
+
+```
+DestinationFact    := decls:    list<DestinationDecl>     strictly ascending by (depth, kind, offset, what)
+                      openings: list<DestinationOpening>  strictly ascending by `offset`
+                      (not both empty)
+DestinationDecl    := depth:  uv     1..=to.len(): the prefix rule.to[..depth] the declaration names
+                      kind:   uv     1 = namespace, 2 = inline_namespace, 3 = not_namespace,
+                                     4 = ambiguous (fix round 4)
+                      offset: uv     byte offset of the declaration's name (expansion location) in `file`
+                      what:   str    non-empty, for a person: `namespace`, `class`, `typedef`, ...
+DestinationOpening := offset:       uv  the opening's `open_offset` (the block's, §5)
+                      close:        uv  the opening's `close_offset` (fix round 4), >= offset + 2
+                      forbids_tail: u8  0 or 1
+                      macro_depth:  uv  0 = none, else 1..=to.len()
+                      (forbids_tail == 1 or macro_depth > 0)
+```
+
+- `close` (fix round 4, WD4): the fold keys an opening by it (§4.6), not by
+  `offset`. An opening whose text reads differently in two observers (`INL
+  namespace legacy {` with `INL` defined as `inline` in one) starts at a
+  different `offset` in each (the declaration starts at `inline` in one, at
+  `namespace` in the other), but its close brace is one token of the file that
+  no macro before `namespace` moves: every reading shares it. The bound
+  `close >= offset + 2` (the name and `{` lie between) makes a fix-round-3
+  reader, which reads `close`'s first byte as `forbids_tail`, see a byte `>= 2`
+  and reject the row as malformed rather than misread it: an older reader
+  fails closed.
+- `openings` (fix round 3): an owned opening of `rule.from` at which this
+  translation unit saw `forbids_tail` (a multi-component tail the opening
+  cannot take) or `macro_depth` (a `--to` component that is an object-like
+  macro in effect at the opening). **From WP-193 package K1 the extractor
+  writes no `openings`**: a tail of more than one component is refused at the
+  rule (`to_tail`, §4.6), and a `--to` component that is the name of any
+  macro definition is an `ambiguous` row. The format keeps the list (and the
+  fold its checks) for a reader of older blobs.
+
+From WP-193 package K1 (the design revisit of 2026-11-30, §3) the rows are
+two predicates, each read from Kiln's records; neither runs lookup in an
+imagined program, reads macro state at a location or reads bytes:
+
+- **(a) `namespace` / `inline_namespace` / `not_namespace`: each prefix
+  `rule.to[..depth]` resolves to exactly that namespace or to nothing**, in
+  Kiln's namespace tables, walked from the translation unit one component at
+  a time (`lookup_local` in the parent). When the table holds one namespace
+  declared in the parent itself and nothing else, every declaration of it is a
+  `namespace` row, or `inline_namespace` when the entity is inline (Kiln's
+  entity flag). Any other entry is a `not_namespace` row (the fold refuses the
+  rule, `to_not_namespace`), its `what` naming it: a class, typedef, function,
+  variable, enumerator, namespace alias or using-declaration (`what` from its
+  kind; a hidden friend's is prefixed `friend`), a `second namespace`, or a
+  `namespace reached through an inline namespace`. The walk stops at the first
+  prefix that resolves to nothing or is refused.
+- **(b) `ambiguous`: anything else bearing a component the rename writes.**
+  The components the rename writes are `rule.to[k-1]` for `k` past the parent
+  of `rule.from` (the shared parent prefix is not written). A row is recorded
+  at `depth = k` for every declaration of any kind and in any scope (a class
+  member, a local, a friend, a block-scope name, an enumerator, an anonymous
+  union's member included) named `rule.to[k-1]`, except a declaration of the
+  namespace `rule.to[..k]` itself as (a) resolved it; for every dependent name
+  Kiln's AST records with that name (an unresolved lookup such as `acme(t)`
+  or `acme<int>(t)`, a member of a dependent object, a name in a dependent
+  scope; `what` is `dependent name`); and for every macro definition of that
+  name in the preprocessing record, by membership, with no liveness window
+  (`what` is `macro`, at its `#`). A record that cannot list every definition
+  (a restored or imported record, a record whose scope is not full) gives one
+  row at the start of the main file whose `what` names cause
+  `kiln/macro-state`.
+
+The cost is over-refusal when a written `--to` component's name is used for
+anything else in a translation unit, which for a fresh root name is nothing.
+The fix-round-2-to-6 rows (lookup modelled over string paths: inline and
+unnamed namespaces, using-directives, argument-dependent lookup, block-scope
+declarations, translation-unit order and macros live at an opening) are
+replaced; their tests are kept, re-blessed to these predicates' refusals.
+
+The fold (§4.6) reads every observer's rows; the map reads the folded root
+extension 32 (§5.1).
+
+#### Kind 33 — `reading` (`FACT_KIND_READING`, WP-193 packages K2 and K3)
+
+How one observer reads an owned file, reading by reading. Written for
+**every owned file the observer reads or probes** (enters, imports, embeds,
+or names in a `__has_include` / `__has_embed` query), whether or not it has
+another fact, so a blob may hold this row alone. Its absence is not "did not
+read the file": the fold's completeness check (§4.4) fails `MissingReading`
+instead.
+
+```
+ReadingFact  := version:     u8 0, uv 2          the K2 payload (no version) is rejected
+                paths:       list<list<bytes>>   strictly ascending; OpeningRole.path indexes it
+                probed_only: bool                1 iff instances is empty
+                instances:   list<ReadInstance>  in entry order
+ReadInstance := opaque:    u8                    0 or 1; when 1 the two lists are empty
+                skipped:   list<(lo, hi)>        ascending, disjoint, each lo < hi
+                roles:     list<OpeningRole>     ascending (not strictly)
+OpeningRole  := open:      uv                    the offset blocks are keyed by
+                component: (index, count)        index < count
+                path:      uv                    index into paths
+                name:      opt (lo, hi)          lo <= hi
+                flags:     u8                    bit 0 spelled, bit 1 inline,
+                                                 bit 2 in_included_root, bit 3 under_from
+                complete:  u8                    0, or why the row wrote no block row
+```
+
+- One instance per reading: the main file, and each `Entered`, `Imported` or
+  `Embedded` row of Kiln's preprocessing record that names the file, in entry
+  order.
+- `skipped`: the groups the reading skips, from the end of a not-taken or
+  not-evaluated conditional directive's line to the `#` of the next directive
+  of its conditional, or to the end of the inclusion when unterminated (Kiln's
+  `PpRecord::group`; ledger row 48).
+- `roles` (WP-193 K3, design revisit of 2026-12-01 §3.1): one row per
+  namespace declaration (each component of `namespace a::b {` has its own)
+  whose first token lies in this reading, of any namespace, written by the
+  members writer in the same pass as kind 3, the declarations it declines
+  included. `open` is its `open_offset` (kind 3); `component` its place in a
+  nested-name definition; `path` its absolute path, inline and unnamed
+  namespaces included; `name` the name token's range in this reading
+  (absent: unnamed, or not in this reading); `spelled` the name token is
+  written in the file here (its `Loc` is not a macro location); `inline` the
+  entity's flag; `in_included_root` and `under_from` as in kind 3.
+  `complete` is 0 when the row wrote its block row (or is an outer component
+  of one that did), else the reason: `name_elsewhere = 1`, `brace_elsewhere =
+  2`, `spans_inclusions = 3` (the definition's two ends in different readings:
+  `BEGIN_NS` / `END_NS` headers), `linkage_block = 4`, `whole_macro_nested =
+  5`, `bounds = 6`, `no_path = 7`, `offset_shared = 8` (another declaration at
+  the offset, not a component of it, wrote the block row).
+- `probed_only`: the record names the file in a query row only, and the unit
+  has no unattributed (`Embedded`) row. No reading lexes it. Kiln names the
+  file in a `__has_include` query row and in no `__has_embed` one, so a file
+  only `__has_embed` probes is not `probed_only`: its reading is opaque and
+  its blocks refuse `include_split` (an over-refusal; WP-193 re-check l
+  finding 3, a Kiln request for `Query.file` on `__has_embed`).
+- **Opaque** (fail closed): an `Imported` or `Embedded` reading; any reading
+  of a unit whose record has a gap (`RESTORED`, `IMPORTED`, a truncated or
+  structure-only record) or a skipped group it cannot place; an instance whose
+  skipped groups overlap; an owned input with no row in the record that is
+  not `probed_only`. An `Embedded` row names no file (ledger row 47), so a
+  unit with one gives every owned file it reads one more opaque instance.
+
+Encoding: `u8 0`, `uv 2`, the path table (`count`, each path a `count` of
+`bytes`), `bool probed_only`, `count` instances; per instance `u8 opaque`,
+`count` skipped groups each as `uv (lo - previous hi)`, `uv (hi - lo)`, then
+`count` roles, each `uv (open - previous open)` (the first from 0), `uv
+index`, `uv count`, `uv path`, `u8` name tag (0 none, 1 then `uv lo`, `uv
+(hi - lo)`), `u8 flags`, `u8 complete`. The writer reads no byte of the
+file: everything comes from Kiln's records (`slip_kiln::readings`, the
+declaration extents, `NsCache` paths).
+
+### 2.3 Survey raw fact kinds (`16..=28`, WP-192)
+
+WP-192 reserves fact kinds `16..=31` and defines kinds `16..=28` (leaving
+`29..=31` spare). Every row is a pure raw function of one translation unit, the
+migration rule and the file ownership classes; none is ever filtered by a stay
+set or policy in map. All rows live in per-file `FactBlob`s referenced by shard
+section 40 (`facts`), with the per-TU directive table (kind `22`) stored in the
+TU's canonical main file blob.
+
+#### Kind 16 — `signatures` (`FACT_KIND_SIGNATURES`)
+
+Owned non-member functions (and function templates) under `from` with their
+parameter types' associated classes, enumerations and namespaces (`09` §3.3, §4 S4).
+Emits one row per function template (skipping implicit and explicit
+instantiations; MF1). A dependent parameter type contributes nothing to
+`assoc_entities` or `assoc_namespaces` and does not set `assoc_unknown`;
+`assoc_unknown` is set only by K6 `Unknown` kinds (U1–U7).
+
+```
+SignaturesFact := entries: list<SignatureEntry>  non-empty; strictly ascending by `key`
+SignatureEntry := key:              digest
+                  name:             str          non-empty unqualified name
+                  is_operator:      bool
+                  is_hidden_friend: bool
+                  namespace_path:   list<bytes>  non-empty
+                  assoc_unknown:    bool
+                  assoc_entities:   list<digest>       strictly ascending
+                  assoc_namespaces: list<list<bytes>>  strictly ascending
+```
+
+#### Kind 17 — `adl_uses` (`FACT_KIND_ADL_USES`)
+
+ADL-only calls and non-member operator uses in an owned file with their
+associated sets (`09` §3.3, §4 S4(b), §11.1 operator bridges). For operator uses,
+the associated set is computed from the expression's **operand types** per use
+(`09` §6.2 R6b; WA1), memoised by the operand-type tuple, walking only rows whose
+callee or associated set touches `from`; an operator use whose set is not
+known (the walk's `Unknown`, no Kiln set, or Kiln and the walk disagree) sets
+`assoc_unknown = 1`. The K6 entries (a TU `k6_tu_refused` held, its sites and the
+operators over them) went with WP-218's pin move: Kiln WP-3794 decides a
+guide's `explicit(expr)`.
+
+A use in a template is recorded per specialisation (WB1, WP-192 fix round 2):
+each specialisation's row carries the associated set of that
+specialisation's own expression, found by matching Kiln's
+per-specialisation row and the walked operator expression on the
+specialisation, never on the token alone. The walked set **must** equal
+Kiln's set for the row; when no matched expression's set does, the row is
+`assoc_unknown` (a debug build asserts). So two instantiations whose
+operands differ give two rows, and two with the same set give one. One token
+that is several expressions of one specialisation (a pack expansion) is
+walked once; the rows of its other expressions are `assoc_unknown`. A
+per-specialisation row for which Kiln recorded no set (a named ADL call or
+an operator) is `assoc_unknown`, never a known empty set (N-B2). A
+per-specialisation operator row for which the walk has no expression at all
+is `assoc_unknown` too, and never takes Kiln's set in the walk's place
+(WP-192 re-check c, N-c1). Valid code reaches it: an operator in a `decltype`
+of an alias template's specialisation (libstdc++'s
+`std::__optional_eq_t<T, U>`, `decltype(declval<const T&>() ==
+declval<const U&>())`), whose expression `operator_exprs` does not walk; so a
+debug build does not assert there (it asserts only when matched expressions
+all have Known sets different from Kiln's).
+
+No row is written for `operator new`, `operator new[]`, `operator delete` or
+`operator delete[]`, in any form (placement, sized, aligned, a class's own,
+written as a call or chosen by a new- or delete-expression): their lookup is
+never argument-dependent, only the class's scope and then the global scope
+([expr.new], [expr.delete]), and an allocation or deallocation function can be
+declared nowhere else ([basic.stc.dynamic.allocation],
+[basic.stc.dynamic.deallocation]). The test is Kiln's declaration name of the
+callee (WP-192 re-check c, N-c6).
+
+```
+AdlUsesFact := uses: list<AdlUseEntry>  non-empty; strictly ascending
+AdlUseEntry := callee:           digest
+               callee_name:      str          non-empty display name
+               is_operator:      bool
+               how:              AdlUseHow    adl = 1 | both = 2 | unqualified = 3
+               op_spelling:      str          non-empty iff `is_operator == 1`
+               assoc_unknown:    bool         when 1, `assoc_entities` and `assoc_namespaces` are empty
+               assoc_entities:   list<digest>       strictly ascending
+               assoc_namespaces: list<list<bytes>>  strictly ascending
+```
+
+#### Kind 18 — `names` (`FACT_KIND_NAMES`)
+
+Written first identifiers in an owned file outside any local scope, plus
+declarations and closure edges in `--to` and its inline/using-directive closure
+(`09` §3.3, §6.2 R5, S5). At least one list is non-empty.
+
+```
+NamesFact       := written:       list<WrittenIdent>     strictly ascending by `ident`
+                   dest_decls:    list<DestDecl>         strictly ascending
+                   dest_closures: list<DestClosureEdge>  strictly ascending
+WrittenIdent    := ident: bytes, contexts: list<list<bytes>>  non-empty, strictly ascending
+DestDecl        := ns_path: list<bytes>, ident: bytes, kind: DestDeclKind, is_inline: bool
+DestDeclKind    := namespace = 1 | function(digest) = 2 | greedy_template(digest) = 3 | other = 4
+DestClosureEdge := from_ns: list<bytes>, to_ns: list<bytes>   from_ns != to_ns
+```
+
+`is_inline == 1` is permitted only when `kind == namespace`.
+
+#### Kind 19 — `root_entities` (`FACT_KIND_ROOT_ENTITIES`)
+
+Entities declared under `from` in this file and first identifiers written in a
+context whose chain already holds `to` (`09` §3.3, S5, R11, §11.1). At least
+one list is non-empty. `is_defined` is true for both function definitions and
+variable definitions (non-`extern` or initialised; SF1).
+
+```
+RootEntitiesFact := entities:          list<RootEntityEntry>  strictly ascending by (key, unit, ident)
+                    dest_chain_writes: list<DestChainWrite>   strictly ascending
+RootEntityEntry  := key: digest, unit: digest, kind: KeyKind, ident: bytes,
+                    name: str, namespace_path: list<bytes>,
+                    is_hidden_friend: bool, is_defined: bool
+DestChainWrite   := ident: bytes, is_readonly: bool, is_adl_call: bool
+```
+
+#### Kind 20 — `shadows` (`FACT_KIND_SHADOWS`)
+
+Non-global scopes enclosing an owned file that declare `from[0]` or `to[0]`
+(`09` §3.3, R10 (c5)).
+
+```
+ShadowsFact     := entries: list<ShadowEntry>  non-empty; strictly ascending
+ShadowEntry     := ident: bytes, scope_kind: ShadowScopeKind
+ShadowScopeKind := namespace = 1 | class = 2 | function = 3 | other = 4
+```
+
+#### Kind 21 — `directives` (`FACT_KIND_DIRECTIVES`)
+
+Owned `using namespace` directives nominating a namespace under `from` (`09`
+§3.3, §7 U1). A directive written inside `extern "C"`, `extern "C++"`, or
+`export` belongs to its enclosing namespace or block scope (walking
+transparently through `LinkageSpec` and `Export` declarations; WA2).
+`before_sample` and `before_unkeyed` scan direct members of the nominated
+namespace declared before the directive (excluding nested namespaces,
+conservative under R5; N3). `reached_unkeyed` and `before_unkeyed` are set by
+reach as specified in §2.2 ("Aliases and directives that reach a keyless unit";
+WA3).
+
+```
+DirectivesFact := entries: list<DirectiveEntry>  non-empty; strictly ascending by (file_offset, unit_pos)
+DirectiveEntry := file_offset: uv, unit_pos: uv, scope: DirectiveScope,
+                  nominated: list<bytes>, reached: list<digest>,
+                  reached_unkeyed: bool,
+                  before_sample: list<digest> (<= 8), has_more_before: bool,
+                  before_unkeyed: bool
+DirectiveScope := namespace(list<bytes>) = 1 | block(end_unit_pos: uv >= unit_pos) = 2
+```
+
+`has_more_before == 1` requires `before_sample.len() == 8`.
+
+*Version rule (WP-192 fix round 1).* `reached_unkeyed` and `before_unkeyed`
+are added inside `FACT_BLOB_FORMAT` 1 without bumping the format number
+(WP-192 is unreleased; blobs written without these fields fail closed on decode).
+
+#### Kind 22 — `directive_table` (`FACT_KIND_DIRECTIVE_TABLE`)
+
+One per translation unit (stored in the TU's canonical main file blob,
+referenced by shard section 40), built in **one single pass** over the TU's
+tokens regardless of the number of directives (`m4.s0.directive_table_passes == 1`).
+Omitted when no destination-closure identifier occurs in the translation unit
+(U1 reads "no table" as "no capture"; N2).
+
+```
+DirectiveTableFact  := files:   list<path>                 non-empty; each is_file_path
+                       idents:  list<bytes>                non-empty
+                       entries: list<DirectiveTokenEntry>  non-empty; strictly ascending
+DirectiveTokenEntry := unit_pos: uv, file_idx: uv (< files.len()),
+                       lo: uv, hi: uv (lo < hi),
+                       ident_idx: uv (< idents.len()),
+                       tier: TokenTier, class: DirectiveTokenClass
+TokenTier           := tier0 = 1 | tier1 = 2 | tier2_owned = 3 | tier2_readonly = 4 | tier3_or_x = 5
+DirectiveTokenClass := declaring_name = 1 | member_access = 2 | local_scope = 3
+                     | reference(digest) = 4 | dependent = 5
+```
+
+#### Kind 23 — `macro_names` (`FACT_KIND_MACRO_NAMES`)
+
+Macro definitions whose body names `from` or an entity under `from` (`09` §3.3,
+§11.1 macro audit).
+
+```
+MacroNamesFact    := macros: list<MacroNameEntry>  non-empty; strictly ascending by (def_lo, def_hi, name)
+MacroNameEntry    := name: bytes, def_lo: uv, def_hi: uv (def_lo <= def_hi),
+                     is_readonly: bool, is_crossing: bool,
+                     body_tokens: list<MacroBodyToken>,
+                     expansion_count: uv, expansions: list<MacroExpansionObs>
+MacroBodyToken    := lo: uv, hi: uv (lo < hi), spelling: bytes
+MacroExpansionObs := referents: list<digest>, context_unit: opt<digest>, qualified: bool
+```
+
+#### Kind 24 — `aliases` (`FACT_KIND_ALIASES`)
+
+Owned namespace aliases targeting a namespace under `from` (`09` §3.3, §7 U3).
+Reach is credited transitively to every alias along an alias-of-alias or
+qualified-alias chain, and to any alias through which a `using namespace`
+directive's nominated name is written (WA4). `reached_unkeyed` is set when any
+unit reached through the alias (or its chain) has no unit key (§2.2; WA3).
+Every re-declaration of an alias is credited with the same reach (§2.2; WB2),
+and is its own row. `context` is the namespace path of the scope declaring
+the alias (through linkage and `export` blocks; empty for the global
+namespace), absent (`0`) at block scope. A namespace alias has **no
+linkage** ([basic.link]), so (`context`, `name`) is **not** its identity
+across translation units: two file-scope `namespace GL = legacy::in;` in
+two `.cpp` files are two aliases. U3 **must** join two kind-24 rows only
+when:
+
+- they are re-declarations of one alias that **one observer sees
+  together** (that observer's rows with the same `context`, `name` and
+  `target`, which it credits with the same reach; they may be in different
+  files, a header's and a main file's); or
+- they are **the same declaration** (the same file and `lo`) reported by
+  different observers.
+
+It **must not** join rows by (`context`, `name`) alone (WP-192 re-check c,
+SF-c1: `a.cpp`'s `GL` reaching a moving `P` and `b.cpp`'s `GL` reaching a
+staying `g` would both read "both", and the stayers' view chosen for
+`a.cpp` names nothing once `P` has moved). A block-scope row joins only
+the same declaration seen by other observers. Whatever view U3 chooses for
+a joined alias **must** be declared before the alias in **every observer
+that reports one of its rows**; where it is not, U3 refuses the alias
+rather than choose (`09` §7 U3).
+
+```
+AliasesFact := aliases: list<AliasEntry>  non-empty; strictly ascending by (lo, hi, name)
+AliasEntry  := name: bytes, lo: uv, hi: uv (lo < hi), target: list<bytes>,
+               reached: list<digest>, reached_unkeyed: bool,
+               context: opt<list<bytes>>   each component non-empty
+```
+
+*Version rule (WP-192 fix rounds 1 and 2).* `reached_unkeyed` (round 1) and
+`context` (round 2) are added inside unreleased `FACT_BLOB_FORMAT` 1 without
+bumping the format number; a row written before round 2 fails to decode
+(truncated).
+
+#### Kind 25 — `uncovered` (`FACT_KIND_UNCOVERED`)
+
+Emitted for **every** owned file read by an observer — even with an empty
+`ranges` list (SF3) — so the fold's per-file intersection drops any byte range
+that at least one observer parsed (`09` §3.3, §9.4, §11.1). `unsubstituted_arg`
+records macro arguments dropped at **any nesting depth**, including inside an
+outer macro expansion (e.g. `LLVM_DEBUG(...)` under `NDEBUG`) and inner dropped
+arguments pre-expanded inside a surviving outer argument (WA5). `unexpanded_macro`
+spans the full `#define` directive (`hash..end`) so macro body identifiers are
+collected. A stringised argument (`#X`) whose string survives the expansion
+is not an unsubstituted argument: its spelling becomes a string literal, which
+kind 26 records when it spells `from` (`STR(legacy::dbgs())`; `09` §9.4;
+N-B3). One whose string is itself dropped (`DROP(#X)`) is.
+
+```
+UncoveredFact  := entered_only_via_readonly: bool
+                  ranges: list<UncoveredRange>  strictly ascending by (lo, hi, cause); may be empty
+UncoveredRange := lo: uv, hi: uv (lo < hi), cause: UncoveredCause,
+                  context_unit: opt<digest>, tokens: list<bytes> (strictly ascending)
+UncoveredCause := skipped_group = 1 | unsubstituted_arg = 2 | unexpanded_macro = 3
+```
+
+#### Kind 26 — `strings_rtti` (`FACT_KIND_STRINGS_RTTI`)
+
+Unproved string literals spelling `from`, `typeid(...).name()`,
+`__PRETTY_FUNCTION__`, and dynamic symbol lookups (`dlsym` / `dlvsym` /
+`GetProcAddress` / `SearchForAddressOfSymbol`) in an owned file (`09` §3.3, §11.1).
+
+```
+StringsRttiFact  := entries: list<StringsRttiEntry>  non-empty; strictly ascending by (lo, hi, kind)
+StringsRttiEntry := lo: uv, hi: uv (lo <= hi), line: uv (>= 1), col: uv (>= 1),
+                    kind: StringsRttiKind, text: str (non-empty)
+StringsRttiKind  := string_literal = 1 | typeid_name = 2 | pretty_function = 3 | symbol_lookup = 4
+```
+
+#### Kind 27 — `readonly_refs` (`FACT_KIND_READONLY_REFS`, WP-192 deliverable 2)
+
+Per read-only file, raw references to entity keys under `from` (unfiltered in
+map; filtered to movers only in the fold for report section 1 `closure`).
+
+```
+ReadOnlyRefsFact := refs: list<ReadOnlyRefEntry>  non-empty; strictly ascending by (key, line, col)
+ReadOnlyRefEntry := key: digest, name: str (non-empty), line: uv (>= 1), col: uv (>= 1)
+```
+
+#### Kind 28 — `generated` (`FACT_KIND_GENERATED`)
+
+Per rebuilt (`--rebuilt`) file, raw classification input for report section 6
+(`generated`, `09` §10, §11.1). `referenced_keys` holds the keys under `from`
+referenced from the file, including those a dependent reference resolves to only
+in a specialisation (one key per instantiation's referent: WP-192 fix round 2,
+WB1 class), as kind 27 does for a read-only file.
+
+```
+GeneratedFact := opens_root: bool, included_in_root: bool,
+                 mentions_root_qualifier: bool,
+                 referenced_keys: list<digest> (strictly ascending)
+```
+
+## 3. Shard section 40 (`facts`)
+
+Section id **40** (`facts`) of a `SHRD` container (`spec/model.md` §8) carries
+the observer fact together with the content digests of that observer's per-file
+`FactBlob`s. Section id `35` is WP-150's `ownership`, `36`–`37` are WP-154's
+`token_use` and `watched_rows`, and `38`–`39` remain unassigned.
+
+```
+Facts := rule:        MigrateRule
+         pp_complete: bool          1 iff preprocessing completed cleanly
+         blobs:       list<digest>  strictly ascending FactBlob content digests (may be empty)
+```
+
+Invariants:
+
+| Rule | Offset | JSON path |
+|---|---|---|
+| phase is `map` | first byte of section payload | `sections.facts` |
+| status is `ok` or `diagnosed` | first byte of section payload | `sections.facts` |
+| `rule` satisfies §1 | offending component or `rule` | `sections.facts.rule…` |
+| `blobs` strictly ascending | offending digest | `sections.facts.blobs[i]` |
+
+## 4. The fold engine
+
+The fold (`slip_reduce::fold`) is a pure, deterministic function over the
+round's map shards, the blob store, optional pre-image source files, the
+migration rule, the policy, pins from earlier rounds, and zero or more
+pluggable `FoldRule` implementations.
+
+### 4.1 Streaming and observer-order independence
+
+1. The engine streams shards one by one in plan order, checking each shard's
+   header, phase (`map`), error diagnostics (`Outcome::status` / `errors`),
+   presence of section 40 (`facts`) and rule equality. Any observer with error
+   diagnostics fails the fold (`ObserverErrors`: `observer <file> has errors`,
+   naming each such observer and its first error; `09` §3.1). A missing shard
+   or a shard lacking `facts` is an error (`MissingObserver`); a missing
+   observer is never folded as "saw nothing".
+2. The engine records the observer set `observers` (sorted) and accumulates
+   distinct blob multiplicities in a map keyed by `Digest`. Each `Shard` is
+   dropped immediately after reading its `facts` section, keeping peak memory
+   independent of observer count.
+3. Each distinct `FactBlob` is fetched once in ascending `Digest` order, its
+   content digest is verified (`BLAKE3(bytes) == blob_id`), and its rows are
+   ingested into canonical sorted maps/sets. Because ingestion visits distinct
+   blobs in canonical `Digest` order and merges with commutative, idempotent
+   operations (set union, boolean OR, deterministic lexicographical tie-break),
+   the fold output and basis digest are completely independent of observer order.
+
+### 4.2 Policy resolution
+
+Policy entries (`§7`) are resolved without parsing printed C++ names
+(`224r` §1.3 & §3). A target is trimmed and stripped of any leading `::`
+(`Policy::parse` canonicalises this; `Policy::validate` enforces it). First,
+before resolving any entry:
+
+1. **Old-blob guard.** If any ingested `OwnershipEntry` had neither
+   `has_designator` nor `no_designator` set (`§2.2` kind 1) and the policy
+   contains any non-`@`, non-wildcard `stay` or `moves` entry, the fold fails
+   closed immediately with `FoldError::BlobWithoutDesignators` naming the least
+   offending file.
+
+Then each `stay` and `moves` entry is resolved in policy order (`adl-hook`
+entries are consulted by S4, not resolved to entities):
+
+2. **`@<hex>` (unit-id prefix; `spec/model.md` §3.1).** If the target starts
+   with `@`, the 16 to 64 lower-case hex digits are resolved through
+   `slip_model::unit_ref::resolve` over all observed unit ids (raw `KeyId` for
+   program-wide entities, `local_unit_key(KeyId, file)` for TU-local entities):
+   - One match: binds that entity (mapped through SF-I2 below).
+   - Two or more matches: fails the fold with `FoldError::PolicyAmbiguous`,
+     listing every matching unit with its full 64-digit unit id.
+   - Zero matches: fails the fold with `FoldError::PolicyNamesNothing`. If the
+     digits prefix the raw `KeyId` of any TU-local unit(s), the diagnostic lists
+     their unit ids and declaring files as a hint; `@<raw KeyId>` never binds.
+3. **`<path>::*` (namespace wildcard, `stay` only).** If `is_wildcard_target`
+   holds (trailing `::*` outside `(...)`), matches every observed entity whose
+   `namespace_path` has `<path>` as a prefix. Zero matches fails with
+   `PolicyNamesNothing`.
+4. **Name target (`slip_model::designator::Index`).** `N` is the set of observed
+   entities whose `Designator` has a **rendering** byte-equal to the target. A
+   rendering is `seg::seg::…::spelling`, where an unnamed segment renders as
+   `(anonymous namespace)` and is never elided, and any subset of elidable
+   (`inline && !unnamed`) segments may be omitted (when a designator has more
+   than 6 elidable inline segments, only the full rendering and the fully elided
+   rendering are indexed). No whitespace normalisation is applied.
+   - If `N` is non-empty: let `L` be the interim label set (step 5) for the same
+     target. If `units(L)` contains any unit not in `units(N)` (`L ⊄ N`: a
+     label of one entity reads as the name of another), the fold fails closed
+     with `FoldError::PolicyAmbiguous` listing every unit in `units(N) ∪ units(L)`.
+   - Otherwise, the entry binds **all of `units(N)`** — every overload, every
+     function template of that name, a class and function sharing a name,
+     `block_first` and `friend_first` entities, every explicit/partial
+     specialisation and deduction guide of those templates, and TU-local
+     entities of that name in every file. There is no ambiguity guard on name
+     targets.
+   - Whenever `units(N)` contains two or more distinct units, the fold appends a
+     note to `FoldOutput::notes` listing them with their `unit_ref::short_labels`
+     unit ids (`policy: <directive> <target> binds <n> units: …`).
+5. **Label target (interim, ledger row 73; replaced by Kiln KQ2 / WP-3872).**
+   Consulted for binding only when `N` is empty. `L` is the set of observed
+   entities whose normalised label equals `normalise_signature(<target>)`. An
+   entity's label is computed from its display `name` and structured Kiln
+   `Designator` and per-blob inline-namespace metadata only (never by scanning
+   text for `::`):
+   - If `designator` is present (`qualify_display_with_designator`): when
+     `designator.how == BlockFirst` or every segment in `designator.scope` is an
+     elidable inline namespace (`all_scope_inline()`), every segment of
+     `designator.scope` is prepended to `name`; when `designator.scope` begins
+     with one or more elidable inline segments whose first non-elidable segment
+     is unnamed (`inline namespace legacy { namespace { ... } }`), **only** those
+     leading elidable segments are prepended (so `(anonymous namespace)::...` is
+     never double-prefixed); otherwise `name` is left as is.
+   - If the entity has no designator (`no_designator`), is its own unit
+     (`ever_unit`), and every prefix of its `namespace_path` was observed as an
+     inline namespace in the blob supplying `name` (via `OpeningRole::inline` or
+     `Designator::scope`), `name` is prefixed with `namespace_path`.
+   - The resulting string is normalised with `normalise_signature`.
+   - Entities in `L` are mapped to distinct unit ids via SF-I2 (`units(L)`)
+     before checking multiplicity (so two members of one unit are one unit, not
+     ambiguous).
+   - If `L` contains two or more entities mapping to two or more distinct units,
+     the fold fails closed with `FoldError::PolicyAmbiguous`, naming every
+     matching unit with its full 64-digit unit id in ascending order:
+     ```
+     policy: <directive> <target> is ambiguous: matches <n> units:
+       <name_1> (@<key_1>)
+       <name_2> (@<key_2>)
+     disambiguate with `<directive> @<key>`
+     ```
+   - Otherwise, binds `units(L)`.
+6. **Nothing matched.** If both `N` and `L` are empty, the fold fails with
+   `FoldError::PolicyNamesNothing` (`policy: <directive> <target> names no entity`).
+
+**SF-I2 unit mapping.** A matched entity that no observer saw as its own unit
+(`!ever_unit`) and whose ownership entries record its enclosing unit(s)
+(`!units.is_empty()`, e.g. an anonymous union's member or a member
+specialisation) maps to those enclosing units, and (for non-wildcard entries)
+`FoldOutput::notes` records that the policy applies to the unit.
+
+**Specialisations.** Pinning a template specialisation (by `@<hex>` or label) is
+allowed and stays with reason `S3Policy`; S7 and `check_ties` keep its primary
+template and sibling specialisations on the same side, so pinning a
+specialisation pins its template's family.
+
+**Bindings report.** `FoldOutput::bindings` records, in policy order, one
+`PolicyBinding { entry, form: PolicyTargetForm, units: Vec<Digest> }` for each
+`stay` and `moves` entry (`form` is `Key`, `Wildcard`, `Name`, or `Label`;
+`units` are the distinct bound unit ids in ascending order).
+
+### 4.3 Stay set fixed point (S1, S1g, S2, S3, S6, S7 + pluggable rules)
+
+`FoldOptions::derived: Derived` (`Derived::Unwired | Derived::Wired`, with no
+`Default`: every caller chooses explicitly; WP-254, OWN-G3) controls whether
+derived edits to `--rebuilt` files are wired.
+
+The stay set maps `KeyId -> non-empty sorted set of StayReason`:
+
+1. **S1 (`S1Dependency`)**: every entity with `ever_dependency == true` in any
+   ownership fact stays.
+2. **S1g (`S1gGenerated`, WP-254 OWN-G3, design 254r)**: under
+   `Derived::Unwired`, every owned unit with `rebuilt_opening == true` in any
+   ownership fact (§2.2 bit 5: a binding token of one of its declarations is
+   spelled in a `--rebuilt` file) stays with `StayReason::S1gGenerated` (never
+   overridden by policy `moves`) and is counted in `m4.fold.generated_held`.
+   The decision per declaration is, first match wins: S1 (P1 says dependency)
+   > S1g (some binding token is rebuilt-spelled) > a named refusal (some binding
+   token is not a plain owned file token: `macro_body` on an opening; the
+   declarator's arm is WP-249) > moves. **One opening class** (design 254r2
+   §2.3) decides, for every root `--from` opening, whether Slip may edit it,
+   from two total inputs: `N`, `decide` over the name token of each opening on
+   its `--from` chain (`Rebuilt` when any is rebuilt-spelled, `Editable` when
+   every one is a plain owned file token, `Uneditable` otherwise, `Outside`
+   included), and `W`, the class of the file the opening lies in (the
+   expansion file of its start; `Owned`, `Rebuilt`, `ReadOnly` with unlisted
+   files, or `NoFile`):
+
+   | N \ W | `Owned` | `Rebuilt` | `ReadOnly`, `NoFile` |
+   |---|---|---|---|
+   | `Rebuilt` | RebuiltRoot | RebuiltRoot | RebuiltRoot |
+   | `Editable` | Owned(Editable): planned, renamed or split | RebuiltRoot | Foreign |
+   | `Uneditable` | Owned(Uneditable): the `macro_body` block refusal | RebuiltRoot | Foreign |
+
+   The ownership fact, H-M (§9) and the block planner match on this one class.
+   A RebuiltRoot is never edited: its units have bit 5 (`S1g` here) and H-M
+   runs on it; an opening that lies in a rebuilt file is one whatever names it
+   (`namespace LNAME {` in a rebuilt file, `LNAME` from an owned or read-only
+   macro: `S1g`, not a refusal, since the hold follows from the lists alone and
+   a move would leave the untouched rebuilt declaration undefined). Owned(·)
+   is the owned path. A Foreign opening is not planned and not `S1g`; its
+   units are P1's (an owned fragment included inside a read-only opening fails
+   the extract closed, `unit_unknown`, SF-G2). A macro that spells only the
+   `namespace` keyword (also `inline namespace`, or `namespace` with
+   attributes), whichever file defines it, binds nothing: the binding token is
+   the name. When the name is a plain token of an owned file the opening is
+   Owned(Editable): it is renamed, or split, like any other owned opening, and
+   the keyword's macro is untouched. What a `{` or `}` that comes from a macro
+   means is the block renderer's question when it must split the opening, not
+   an ownership question. The units of a **rebuilt root** are enumerated by the
+   one derivation of a member's units (`members.rs::member_units`), as an owned
+   opening's are, with one named difference: a `using enum`'s own content key and its shadows are written for a
+   rebuilt root (ledger row 73). The kept export decides nothing about a key:
+   every stayer whose text stays and that is not a dependency in every observer
+   is exported to `StaySetPart.kept` / `local_kept`, a rebuilt root's as an owned
+   block's (a non-unit key such as a member specialisation included, which
+   follows its unit by SF-I2's `S7Primary`); what a non-unit key means is
+   `cover()`'s answer and verify's (`verify.md` §9.2), so `slip verify` accepts
+   the unchanged rebuilt file and guard RB stays quiet. A rebuilt fragment
+   included inside an owned `--from` opening is bound by that opening's owned
+   name token: `rebuilt_opening == false`, not held by `S1g`, and it moves with
+   its enclosing owned block (`09` §10 row 1), unless a declaration in it
+   writes its own qualifier through `--from` (`int legacy::S::m() {}`): that
+   rebuilt qualifier binds by B-qual (§2.2 bit 5), so `S` stays `S1g` and the
+   owned block splits around it. Under `Derived::Wired`, `S1g` is not applied.
+3. **S2 (`S2DeclaredOnly`)**:
+   - every namespace-scope entity in `union(declared_only) \ union(defined)`
+     not matched by policy `moves` stays (`moves` overrides S2 only; never S1 or S1g);
+   - for every `DeclaredOnlyMember { member, unit, is_virtual }` whose `member`
+     is not in `union(defined)`, its enclosing namespace-scope class or primary
+     template `unit` stays iff `is_virtual == true`, `member` is in
+     `union(used_declared_only)`, or some observer that saw `member` (in one of
+     that observer's own fact blobs) referenced a `UsedDeclaredOnlyFact` with
+     `incomplete == true` (per-observer incompleteness, never pooled across
+     observers; `09` §4 S2), and neither `member` nor `unit` is matched by
+     policy `moves`. A class member itself is never a unit in the stay set.
+3. **S3 (`S3Policy`)**: every entity matched by policy `stay` (including
+   `stay <namespace>::*`) stays.
+4. **S6 (`S6Pin`)**: every entity in `pins` stays.
+5. **Fixed-point loop**: bounded by `FoldOptions::max_fixed_point_steps`
+   (default `10_000`; exceeding it fails closed with `FixedPointLimit`),
+   repeatedly apply:
+   - **S7 (`S7Primary`)**: via a frontier worklist so each staying node's
+     incident `PrimaryLink`s are traversed at most once, propagate
+     bidirectionally (`09` §4 S7 "iff"): when a primary stays, every dependent
+     stays (`S7Primary`); when a dependent (explicit specialisation, partial
+     specialisation, or deduction guide) stays under S2–S6, its primary stays
+     (`S7Primary`) and all sibling dependents follow. A friend-first entity and
+     its class (`09` §7 U4), and an entity declared at block scope and its
+     writer (§2.2, kind 3; fix round 8), are linked the same way. A key that already stays
+     for any reason gets no `S7Primary` from a neighbour (so a specialisation
+     held by S2 that pulls its primary in is `[S2DeclaredOnly]`).
+   - **S4 (`S4Adl`, WP-226, F1-ADL §3.3)**: implemented as a [`FoldRule`]
+     registered by default in `FoldOptions::new`, reading fact kind 7
+     (`lookup_holds`).
+     - **Pre-fixpoint unit check (WP-226 FR1 F1):** before the fixed-point loop
+       begins, all ingested `(file, HoldRow)` entries are sorted canonically by
+       `(file, site, class, routes, holder)` and every `UnitRef::Keyed(k)` in
+       `holder`, `found`, `ord_udir.directive` and `adl_ns.bringers` (using
+       `local_unit_key` for TU-local units) is verified to name a known fold
+       unit: either recorded in `all_member_units` (and not marked
+       `ever_unit == false` in `ownership`), or an all-observer dependency unit
+       (`ever_dependency && !ever_owned && ever_unit`). Any other key —
+       including an unknown key on an otherwise-live row or an SF-I2 non-unit
+       member (`ever_unit == false`) — fails the fold closed with
+       `FoldError::UnitUnknown` (`unit_unknown`). The fold never maps a
+       non-unit entity to its enclosing unit.
+     - **Liveness:** under the current step's immutable stay-set snapshot `σ`
+       (`Keyed(k)` stays iff `k ∈ stay_set`, otherwise moves; `Pinned` and
+       `Fixed` always stay, `σ = S`), a route is *alive* iff:
+       - `adl_ns(B)`: `σ(found) ∈ σ(B)` (the found declaration stays on the side
+         of at least one bringer — a disjunction, not an iff);
+       - `ord_ns`: `σ(found) = σ(holder)`;
+       - `ord_udir(D)`: `σ(found) = σ(D) = σ(holder)` (sufficient; U1 pairing is
+         not credited).
+     - **Batched per-step repair:** a row with no live route under the step's
+       snapshot `σ` is violated. Each route's smallest repair (deduplicated,
+       sorted list of moving keyed units to add to the stay set) is:
+       - `adl_ns`: if `found` moves and all of `B` stay, `[found]`; if `found`
+         stays and all of `B` move, `[min(B)]` (least key);
+       - `ord_ns`: `[mover]` (the moving end of `{found, holder}`);
+       - `ord_udir(D)`: every mover among `{found, D, holder}` (deduplicated,
+         ascending).
+       For each violated row, choose the repair minimising
+       `(repair.len(), route_kind_rank, repair)` — **fewest units**, then
+       **route order (ADL first: `adl_ns` < `ord_ns` < `ord_udir`)**, then
+       **least key** (lexicographically ascending sorted repair key list).
+       All rows violated in the step are evaluated against the same snapshot `σ`
+       (batched Jacobi step, independent of row order), and the union of chosen
+       units is added with `StayReason::S4Adl` and iterated with S7 to a fixed
+       point. The stay set only grows and adding stays can always repair any
+       validated row, so `S4Adl` terminates with no refusal.
+     - **Canonical witness and fold report:** ingested rows are sorted and
+       deduplicated by `(file, site, class, routes, holder)`. In the first
+       fixed-point step in which `S4Adl` chooses a key `k` (not yet in
+       `stay_set`), its **canonical witness** is the lexicographically least
+       `(file, site, class, routes, holder)` row among the rows violated in that
+       step whose chosen repair contains `k`; once recorded, `k`'s witness is
+       never overwritten. After convergence, `FoldOutput::notes` lists each key
+       in `stay_set` carrying `StayReason::S4Adl`, in ascending `key` order,
+       with its canonical witness: `s4_adl: \`<name>\` (<key>) stays via <class>
+       at <file>@<site>` (or without `<name>` if not in `ownership`).
+   - **Pluggable `FoldRule::step_stay`**: each registered rule inspects the
+     current stay set and returns `(key, reason)` pairs to add.
+   Stop when a full iteration adds no `(key, reason)` pair.
+6. **Tie guard (`friend_first_declaration`, `09` §7 U4; WP-175 fix round 5)**:
+   after the fixed point, every `PrimaryLink` (a friend-first tie, a
+   block-scope tie or an S7 link; the fold does not tell them apart) has both
+   ends staying or both moving; otherwise the fold fails closed with
+   `FoldError::FriendFirstDeclaration` (`fold: friend_first_declaration: tie
+   … (a friend-first or block-scope declaration, or an S7 link) has one end
+   staying and one moving`).
+   S7's iff makes this unreachable; it is the guard for a fold that would not
+   hold it.
+7. **Members follow their units (WP-175 fix round 9, SF-I2)**: an entity no
+   observer saw as its own unit, whose ownership entries name its units (§2.2,
+   kind 1), stays (`S7Primary`) iff its units do, whatever keeps them (S3
+   through a policy naming it or the unit, S6, S7), so its uses keep their
+   spelling with its text; units on both sides fail the fold closed
+   (`FriendFirstDeclaration`, the member as `dependent`). Such an entity needs
+   no `MemberUnit` of its own when all its units have one.
+8. **Lookup-hold guard (`adl_hold`, WP-226, F1-ADL §3.3)**: after the fixed
+   point (and step 7), every ingested `lookup_holds` row (fact kind 7) must
+   have at least one live route under the final stay set; otherwise the fold
+   fails closed with `FoldError::AdlHold` (`fold: adl_hold: lookup hold (<class>)
+   at <file>@<site> has no live route after the stay-set fixed point`),
+   mirroring the tie guard. `AdlHold` fires if a fold runs with a custom rule
+   set omitting `S4Adl`, on a direct `check_holds` call with a degenerate or
+   unrepairable row (empty `routes`, empty `bringers`, or missing `holder` on
+   an ordinary route), or if any post-fixpoint mutation or rule defect leaves a
+   hold row without a live route. When `S4Adl` runs after the pre-fixpoint unit
+   check on valid kind 7 facts, every row is repaired to a live route and SF-I2
+   cannot alter any key named in a hold row.
+
+The `kept` (program-wide) and `local_kept` (TU-local `(raw_key, file)`) lists
+in `StaySetPart` are the stay set minus every entity that is a dependency
+entity in *every* observer that declares it (`ever_dependency && !ever_owned`),
+regardless of any other stay reasons. Every owned stay-set key (i.e. every key
+not excluded as an all-observer dependency) MUST appear as a `MemberUnit` or in
+`outside` (status `outside_opening`) in at least one `MembersFact`; otherwise
+the fold fails closed with
+`FoldError::UnitUnknown` (`unit_unknown`), never silently moving a staying
+entity. A key no ownership entry names is not known to be a dependency, so
+it is checked as owned; the extract gives every key a friend tie names an
+entry (kind 1; a block-scope tie's ends are listed by the digest already), so a read-only one is exempt by its entry, never by a weaker
+guard (WP-192 review C2).
+
+**Contract E1: what `kept` holds** (WP-220 fix round 4, design 220r2 §4).
+`kept` and `local_kept` hold the pre-image key of **every keyed unit whose
+text stays** in a namespace the rule leaves, less the entities that are a
+dependency's in every observer. A unit here is a unit as `slip units` lists
+it. In particular: a using-declaration that stays, and each of its
+using-shadows (the extract writes a `MemberUnit` row for each shadow at the
+using-declaration's span, so the shadow shares its disposition;
+`relocate_render`, `stay_set_holds_a_kept_using_declaration_and_its_shadows`),
+wherever its row is written (directly, `#include`d, in a block collected
+whole, or at a foreign declaration's home span;
+`stay_set_shadow_variants`). Known exceptions remain, open cases where the
+planner and verify disagree: a unit whose text stays is in neither list,
+verify counts it `direct` (stale, `spec/verify.md` §9.2) and the run is
+`not_verified`, so they fail closed (classes P1 of `relocate_render.p1`):
+the unnamed object of a namespace-scope anonymous union that stays
+(`anonymous_union_object`, keyed `legacy::(unnamed)`); a using-directive
+that stays, in a block a keyless unit holds or written by a macro with a
+kept unit (`using_directive_unkept`, keyed `legacy::(unnamed)`); and a
+`using enum` that stays (`using_enum_unkept`): it is content-keyed
+(`legacy::<using_enum …>`, so no `kept` line can name it), and its
+using-shadows are not kept either, since the fold's pin for a shadow,
+`stay legacy::<enumerator>`, binds no entity today (review 220e N1;
+`stay_set_holds_a_kept_using_enum_and_its_shadows`, ignored until the
+binder takes it); and a two-view migration that moves a class template
+carrying an unresolved `FriendFormKind::Specialization` row while a staying
+old-root dependency retains a losing candidate (e.g. a `requires false`
+overload), where `verify` over-refuses because the unresolved row compares
+`found` by referent (`spec/digest.md` §2.4, WP-238 re-check b SF2;
+`wp238_fr1_two_view_dep_loser_tmpl_overrefuse`). A writer of a
+declared file writes one `stayer @<id>` line per unit id of the
+two lists (`spec/model.md` §3.1: a `kept` key as it is, a `local_kept`
+entry's `local_unit_key(key, file)`), verbatim, and decides nothing about a key (`spec/verify.md` §2.3,
+"`stayer`, and what covers a stayer"; `docs/design/09-namespace-migration.md`
+§12.1).
+
+**The mirror (WP-175 fix round 6).** Every owned **moving** key (an entity
+with `ever_owned == true` outside the stay set) MUST likewise appear as a
+`MemberUnit` or in `outside` in at least one `MembersFact`; otherwise the
+fold fails closed with `FoldError::MoverUnknown` (`fold: unit_unknown: owned
+moving unit …`): its uses would be requalified with nothing moving its
+text. Every kind is checked (WP-175 fix round 7, SF-G2): an entity is
+exempt only when no observer's ownership entry has `is_unit` (§2.2, kind
+1), that is a class member whose unit is its class (`template <> template
+<> int S<int>::mt<int>(int)`, a member partial specialisation, a member
+deduction guide) or an anonymous union's member; an entity first declared
+at block scope is its own unit and is checked (fix round 8). This is the
+second line:
+the extract's completeness check (§2.2, kind 3) fails a translation unit
+closed first, for units of every kind.
+
+### 4.4 Block dispositions (M1–M3), refusals and file-byte runs
+
+For each owned namespace opening `(file, open_offset)` merged across all
+observers (union of `members`, union of `barriers`, union of `unkeyed`, and
+the set of distinct `(namespace_path, in_included_root)` views), the stayers
+and movers of nested openings in the same file are counted by offset
+containment (`parent.body_lo <= child.open_offset && child.close_offset <=
+parent.body_hi`). Dispositions come from **parsed members only** (D-skip,
+WP-252, design 195-Ka §2.3, 195r §2.2):
+
+- **M1 (`AllMovers`)**: zero total stayers in this opening and its nested
+  openings (`runs` is empty).
+- **M2 (`AllStayers`)**: at least one total stayer, zero total movers,
+  **skipped group or not**, and not enclosed by a `Mixed` opening (`runs` is
+  empty); and every opening of a root kept whole under "Empty pin sets" below.
+- **M3 (`Mixed`)**: otherwise: the subtree holds a parsed stayer and a parsed
+  mover, or a nested opening holding stayers sits inside a `Mixed` outer
+  opening (so its stayers are wrapped at the innermost level up to the root).
+
+**D-skip.** A skipped group at member level that no reading parsed (an
+`#if 0`, the other alternative of an `#if`/`#else`) decides no disposition:
+it goes where the bytes around it go, and the survey reports it `uncovered`
+(kind 25, §10) with the block. Nothing in an `AllStayers` block changes, so
+no observer of the plan can be broken by keeping the group with it; the
+usual shape is `#if A` / one definition / `#else` / the other definition of
+the same entity, where moving the unread alternative away from a staying one
+is wrong whenever that configuration is built. Until WP-252 an **unread**
+group (WP-193 fix round 4, OPEN-2: no observer parsed it) made the block
+`Mixed` (`09` §5.2's old reason: a mover no observer parsed may hide there),
+so an all-stayer block was renamed whole with its stayers (`ABIBreak.cpp:12`
+of LLVM `lib/Support`, 195r P2-1). The fold no longer reads skipped groups
+for a disposition.
+
+Block and member-level refusals (`BlockRefusal`):
+
+An opening none of whose views has a path under `from` (it is only ever
+included inside another namespace) is not a block of the migration and has no
+`BlockDecision`.
+
+- Mixed member-level `#include` -> `include_split` pinning its movers.
+- One member span (same `lo` and `hi`) holding a direct stayer and a direct
+  mover that no member-level `#include` or macro expansion explains (one text
+  read two ways by two inclusions or two observers, WP-175 fix round 4) ->
+  `include_split` pinning the movers at that span. A linkage block's units
+  share its span (§2.2, kind 3, WP-175 fix round 7), so a stayer in it pins
+  its movers here: the block is kept whole. (`09` §5.3 names this
+  refusal `linkage_block`; it has no `BlockRefusalKind` code of its own.)
+- Mixed member-level macro expansion -> `macro_body` pinning its movers.
+- Owned included file with `in_included_root == true` and `Mixed` disposition
+  -> `include_split` pinning the block's subtree movers across every view.
+  (Until WP-193 K3, also any non-`AllStayers` block whose observers disagree
+  on `(namespace_path, in_included_root)`; that check is now part of the
+  reading guard's role-list equality, on the root.)
+- Macro-written braces (`body_lo == open_offset` or `body_hi == close_offset`)
+  on a `Mixed` block or a root `AllMovers` block -> `macro_body` recorded on
+  the block's **root opening**, pinning the root opening's subtree movers and
+  suppressing partial wraps along the ancestor chain (`09` §5.3). From WP-193
+  K3 (I-b, ledger row 49) this holds when the macro is owned in every reading
+  too: renaming through the macro body (WP-175 fix round 9's body vote) needs
+  every use of the body token, which no record gives yet (cause
+  `kiln/token-uses`, until 193-G2 on Kiln WP-3876).
+- **Nesting split** (one text read two ways through the nesting of openings,
+  WP-175 fix round 5): a nested or inline opening that exists in one reading
+  and not in another (`#ifdef`, `#if`, or a macro written as `namespace v2 {`
+  or as nothing), or under another name. The root opening of a file's
+  openings is flagged when, among the openings of its subtree:
+  - one member span `(lo, hi)` is a direct member of two different openings
+    and a member at that span stays; or
+  - a direct member of opening *i* lies inside the body of another opening *j*
+    (`j.body_lo <= lo && hi <= j.body_hi`, *j* the innermost such opening,
+    found as the last opening starting before `lo` or one of its ancestors),
+    and that member stays or *j*'s subtree holds a stayer.
+
+  The root is also flagged (WP-175 fix round 6) when:
+  - an opening of its subtree carries a `foreign_opening` barrier (MF-F1;
+    from fix round 7 a foreign row of any kind, MF-G1): the fold does not
+    see the foreign declaration's braces, so no wrap can be
+    placed in the subtree. This is unconditional, so deliberately
+    conservative: an all-mover root holding a foreign namespace could move
+    whole, but is kept whole once its movers are pinned;
+  - the readings disagree on the bounds of one opening (the same
+    `open_offset` with different `body_lo`, `body_hi` or `close_offset`: a
+    close brace placed by configuration; SF-F1) and the root's subtree holds
+    a stayer. The opening's bounds are then the union of the readings'
+    (least `body_lo`, greatest `body_hi` and `close_offset`). With no stayer
+    nothing is wrapped and the root moves; this is no longer a bad blob.
+
+  A flagged root refuses `include_split` at `(open_offset, close_offset)`
+  pinning its subtree movers, and no block of its subtree has runs. A span
+  that every reading reads as a mover writes no wrap and does not flag.
+
+  The first check is implied by the second when the openings of the file
+  nest properly (two openings holding one span both enclose the innermost
+  opening holding it, so the second check fires for the one that is not
+  innermost, by its own stayer or by the innermost one's): it is kept as a
+  guard, and its "all readings stay" weakening (re-check f's H2) is an
+  equivalent mutant.
+- **The reading guard** (WP-193 packages K2 and K3; WA-K1, WA-K3). Every
+  reading (§2.2, kind 33) of the file, in every blob, must account for each
+  block whose decision lets the map write inside its extent `[open_offset,
+  close_offset)` (`AllMovers` and `Mixed`; an `AllStayers` block writes
+  nothing here): (S) the extent lies inside one of the reading's skipped
+  groups (a `probed_only` reading lexes nothing), or (A′) the reading's role
+  list at `open_offset` is non-empty, every row is complete, and it equals the
+  list of every other reading that lexes the extent (the same rows: component,
+  absolute path, name range, spelled bit, inline, `in_included_root`,
+  `under_from`). The invariant (design revisit of 2026-12-01 §1, use
+  unanimity): the edit replaces the name token only if every reading that
+  lexes its bytes parses it in the role the edit assumes. A reading that lexes
+  the extent and records no opening there (a class head, a base clause, a
+  stringized macro argument), or another namespace there (`other::legacy`, an
+  enclosing inline namespace, a nested-name definition), or a row that did not
+  write its block row (`complete` non-zero), or a name made by a macro in one
+  reading and spelled in another, makes the block **unaccounted**: it
+  refuses `include_split` on its root opening, pinning the root's subtree
+  movers, and no block of the subtree has runs; with no mover the root is
+  kept whole. The note names the reading and the reason or the first field
+  that differs. An **opaque** reading refuses the same way, with cause
+  `kiln/per-inclusion-reading` in the note. When the lists agree but the row
+  of `--from` is not spelled in the file in any reading (a macro writes the
+  name), the edit would be to a macro body token: `macro_body` on the root
+  with the same pins, cause `kiln/token-uses` (I-b, ledger row 49).
+  Counters: `m4.fold.unaccounted`, `m4.fold.opaque_reading` and
+  `m4.fold.macro_name`. The check is per reading, not per blob: one inclusion
+  recording the opening does not account for another inclusion of the same
+  blob. It never refuses a file merely for being read many times.
+  Over-refusals it accepts: a reading whose opening starts at a macro that
+  expands to nothing there and to `inline` in another reading records it at
+  another offset (Kiln's extent starts at the first token); an opening header
+  skipped where its body is lexed; a nested `AllMovers` block the map writes
+  nothing in.
+- **One writer, two rows** (WP-193 K3). Every opening of a blob's kind 3 row
+  has a complete role row in the same blob's kind 33 row with equal `open`,
+  `name` and path, unless that reading has an opaque instance; otherwise the
+  blob is malformed (`BadBlob`).
+- **Completeness** (WP-193 packages K2 and K3). The plan's ownership
+  (`FoldOptions::ownership`, not optional from K3) gives the owned inputs:
+  every owned input of every shard must have a blob of that observer holding
+  a kind 33 row, and a shard with no inputs fails; any blob recording an
+  opening (kind 3) and no kind 33 row fails. Either fails the fold
+  `MissingReading`.
+- **Unit with no unit key** (WP-175 fix round 10, §2.2 kind 3): an opening
+  whose merged `unkeyed` list is non-empty keeps its name, and so does its
+  root (a wrap reopens the old name only around stayers, and a renamed
+  ancestor renames the block). The root refuses `unkeyed_unit` at
+  `(open_offset, close_offset)` pinning its subtree movers, and no block of
+  its subtree has runs; once they are pinned the root's subtree is
+  `AllStayers` and the unit keeps `legacy::…`. Its uses keep their meaning
+  (WP-175 fix round 11, §2.2 "Ties to a unit with no key"): a qualified use
+  whose qualifier finds the same namespace from anywhere needs no edit, and
+  every unit holding an unqualified, argument-dependent or relatively
+  qualified use is tied to it and stays with it, by tie, never by a
+  respelling. When the root's
+  subtree holds no mover (every unit already stays, or the opening holds the
+  unit alone) no refusal
+  is recorded and the root is kept whole, as under "Empty pin sets". This is
+  per root block, whatever its disposition (`AllMovers` or `Mixed`): the
+  extract does not fail, and the other units of the block follow the
+  pinned-block rules (their uses requalify to `legacy::…`; a tie or policy
+  that cannot then hold fails as it would for any pin). In every fold, for
+  each such root, the output's `notes` hold one line per unit: `block
+  {file}@{open_offset}..{close_offset}: refuse(unkeyed_unit): `{name}` at
+  {lo}..{hi} has no unit key ({cause}); the block keeps its name`, and
+  `unkeyed_blocks` counts the roots (the plan's count; nothing writes it to
+  a shard counter).
+- **Empty pin sets.** A block-level refusal (at the block's `(open_offset,
+  close_offset)`) whose pin set is empty cannot be met by pinning. It is
+  recorded instead at the block's root opening with the root's subtree movers
+  (suppressing runs along the chain); when the root's subtree holds no mover,
+  no refusal is recorded and the root and every opening in its subtree are
+  `AllStayers`, skipped groups or not: nothing in their text changes (WP-175
+  fix round 5; for example a block whose views disagree and that holds no
+  mover, or a flagged root whose movers are pinned). So every refusal pins at
+  least one key.
+- **Rule H-F, `stay_not_honoured`** (WP-252, design 195-Ka §2.2; **RQ-13**:
+  every stayer of a root that is not kept lies in a run, or the root refuses
+  `stay_not_honoured` with its subtree movers). Placement honesty H: every
+  member declaration under a root opening the plan writes lands on the side
+  the stay set gives its unit. The fold decides it, after the dispositions and
+  every other refusal above, and before the runs are recorded. For every root
+  opening `R` that is not `AllStayers` (the plan would rename it), every
+  opening `B` of `R`'s subtree and every direct member `m` of `B` (the members
+  fact merged over every observer and reading) whose unit stays: `m` is
+  **covered** iff `FoldOptions::wraps` is `Wired`, `B` is not refused, and a
+  stayer run of `B` itself holds `m`'s extent (`run.lo <= m.lo && m.hi <=
+  run.hi`). If some such `m` is not covered, `R` refuses `stay_not_honoured`
+  (`BlockRefusalKind` 7) at `(open_offset, close_offset)`, pinning `R`'s
+  subtree movers across every view (read from the members fact, never from
+  one observer's parse), and no block of `R`'s subtree has runs. The pins are
+  never empty (after D-skip a root with a stayer and no mover is
+  `AllStayers`), and staying them makes `R` `AllStayers` next round, so the
+  refusal cures in one round. It is recorded beside any other refusal of `R`
+  (a site refused for two reasons says both). `wraps` has no default: every
+  caller names `Unwired` or `Wired`, and production (`slip migrate`, the
+  survey) passes `Unwired` until the map writes wraps (WP-194, K6a). Under
+  `Unwired` no run is computed and no stayer is covered, so the rule reduces
+  to **every `Mixed` root refuses `stay_not_honoured`**. Under `Wired` it
+  refuses a root with a stayer in a refused member span, in a refused block,
+  or between runs. Counters (`FoldOutput::counters`):
+  `m4.fold.stay_not_honoured` (roots refused by H-F) and
+  `m4.fold.mixed_roots` (root openings whose disposition is `Mixed`; equal
+  under `Unwired`). (195r S2 designed this rule and it was not built; until
+  WP-252 the map renamed every `Mixed` root whole, its stayers with it.)
+
+Pre-image file bytes are read **only** for files containing at least one `Mixed`
+block, and are mandatory for every such file (missing file bytes fail closed
+with `FoldError::FileRead`). Under `Wraps::Wired`, for each `Mixed` opening
+that is not refused, its direct stayers outside refused member spans,
+sorted by `(lo, hi, key)`, are grouped into maximal `StayerRun`s in
+`O((S + M + B) log(M + B))`; under `Unwired` no run is recorded. Two
+consecutive stayers merge into one run iff:
+
+1. No direct mover lies in `[cur_hi, next_lo)`,
+2. No barrier or nested opening span lies in `[cur_hi, next_lo)`, and
+3. The pre-image file slice `bytes[cur_hi..next_lo]` consists solely of ASCII
+   whitespace and C++ comments (`//…` and `/*…*/`).
+
+### 4.5 Pluggable fold rules
+
+Later packages plug new fact kinds and fold rules into the engine via
+`slip_reduce::fold::FoldRule`:
+
+```rust
+pub trait FoldRule {
+    fn name(&self) -> &'static str;
+    fn fact_kinds(&self) -> &[u64];
+    fn reset(&mut self) {}
+    fn ingest(&mut self, file: &[u8], kind: u64, payload: &[u8], multiplicity: u64) -> Result<(), String>;
+    fn step_stay(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<(Digest, StayReason)>, String>;
+    fn report_notes(&mut self, _ctx: &FoldContext<'_>) -> Vec<String> { Vec::new() }
+    fn finish_file(&mut self, file: &[u8], ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> { Ok(Vec::new()) }
+    fn finish_root(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> { Ok(Vec::new()) }
+}
+```
+
+### 4.6 The destination (`to_not_namespace`, root extension 32; WP-193 fix round 2)
+
+Over every observer's kind-32 rows (a row whose `depth` or `macro_depth`
+exceeds `rule.to.len()` fails the fold with `FoldError::BadBlob`):
+
+- **`to_tail` (WP-193 package K1):** before reading any row, a rule whose
+  `--to` writes more than one component past the parent of `--from`
+  (`legacy => acme::v2`; not `a::legacy => a::acme`) fails the fold with
+  `FoldError::ToTail`, an input error:
+
+  ```
+  fold: to_tail: `--to` writes `<tail>` past the parent of `--from`; a tail of more than one component is refused until Kiln records each opening's header (kiln/opening-header)
+  ```
+
+  Whether an opening can take such a tail (`inline namespace a::b` and
+  `namespace [[attr]] a::b` are ill-formed) is a fact of the opening's header,
+  which Kiln does not record (ask K-F); Slip does not read the header's
+  bytes. WC1 and WC3 below are therefore not produced from package K1 (the
+  extractor writes no `openings`, §2.2); they stay for older blobs.
+
+- **S5, the destination path (`09` §4 S5):** if any row is `not_namespace`, the
+  fold fails before resolving the policy with `FoldError::ToNotNamespace`,
+  naming the least such declaration by `(depth, file, offset, what)`:
+
+  ```
+  fold: to_not_namespace: `<prefix>` is a|an <what> at <file>@<offset>, not a namespace: no opening of the destination can be written
+  ```
+
+  It is an input error: no stay set cures it, and nothing is edited.
+- **WC1, a `--to` component that is a macro (fix round 3, `to_is_macro`):** an
+  opening whose block the fold does not keep whole (its disposition is not
+  `all_stayers`) and at which some observer records `macro_depth > 0` fails
+  the fold with `FoldError::ToIsMacro`, naming the least such opening by
+  `(file, offset)` and its least component:
+
+  ```
+  fold: to_is_macro: `<component>` is an object-like macro defined at the opening at <file>@<offset>: the renamed opening would expand it
+  ```
+
+  It is an input error, like `to_not_namespace` and `rename`'s `name_taken`
+  for a macro (`spec/edits.md` §9.5): the renamed opening would open the
+  macro's expansion (`acme_v2`, or nothing). A block every unit of which stays
+  is not rewritten and does not refuse.
+- **WD1, `to_ambiguous` (fix round 4):** when some observer records an
+  `ambiguous` row, every opening of `rule.from` whose disposition is not
+  `all_stayers` gets the block refusal `to_ambiguous` (`BlockRefusalKind` 5,
+  `Reason::ToAmbiguous = 28`) at `(open_offset, close_offset)`, pinning the
+  movers of its subtree across every observer; every block of its root is
+  marked refused. With no mover anywhere the empty-pin rule of §4.4 keeps the
+  root whole. The fold output's `notes` name the least row by `(depth, file,
+  offset, what)`: `to_ambiguous: a new `<prefix>` would be found together
+  with, or hide, `<component>` (<what>) at <file>@<offset>: every opening of
+  `<from>` that would be renamed refuses`. Unlike `to_not_namespace` it is a
+  refusal, not an input error: staying the root's movers cures it (nothing is
+  renamed, so nothing new is declared).
+- **WC3, `nested_opening` (fix round 3):** an opening that some observer
+  records `forbids_tail` at, and whose disposition is not `all_stayers`, gets
+  the block refusal `nested_opening` (`BlockRefusalKind` 4) at
+  `(open_offset, close_offset)` pinning the movers of its subtree across every
+  observer, as `macro_body` does (§4.4); every block of its root is marked
+  refused (no wrap). With no mover anywhere, the empty-pin rule of §4.4 keeps
+  the root whole. Until fix round 3 each observer refused it with its local
+  movers, so an observer with none voted `keep` at a site no `replace` was at,
+  and the other observer's rename went through. From fix round 4 (WD4) the
+  fold keys kind 32's openings by `close` (§2.2), so readings that start at
+  different offsets are one opening: each of their blocks is refused with its
+  movers, and a reading with no mover no longer leaves a `pin none` that a stay
+  would cure.
+- **The empty-pin invariant (fix round 4, WD4):** a `contested` or
+  `nested_opening` refusal rendered `pin none` is allowed only when no stay
+  set cures it. The tests check it over every case of
+  `tests/transform/migrate` and of `relocate_refusals`: each such refusal is
+  listed with the reason no stay cures it, and the run that stays every unit
+  under `rule.from` must still refuse. The listed shapes (fix round 5) are a
+  renaming reading with no unit (OPEN-3) and an unread skipped group beside a
+  keeping reading (SF-E1), both `contested` (§8.3).
+- Otherwise, for each depth some observer declares as a namespace, the fold
+  records whether some observer sees it inline and whether some observer sees it
+  non-inline, as root extension row **32** (`BASIS_EXT_DESTINATION`), written
+  before any pluggable rule's root rows (a rule that also emits kind 32 is a
+  duplicate) and omitted when no observer declares any prefix:
+
+```
+DestinationExtension := prefixes: list<DestinationPrefix>   non-empty; strictly ascending by `depth`
+DestinationPrefix    := depth: uv                            >= 1
+                        flags: u8                            bit 0: some observer sees it inline,
+                                                             bit 1: some observer sees it non-inline;
+                                                             1, 2 or 3 (0 and > 3 are malformed)
+```
+
+The map reads it once per translation unit, at the first root opening that
+needs rename (§9), recording the root-extension lookup in section 41.
+
+## 5. The basis format (`BASI` v1 and parts)
+
+The folded decisions are frozen as a `BASI` container (`BasisRoot`, version 1)
+referencing content-addressed part blobs: one `StaySetPart`, one
+`ResidentsPart`, one `PinsPart`, and one `FileBasisPart` per owned file with a
+non-empty entry.
+
+### 5.1 Root container (`BASI`, version 1)
+
+Container kind `BASI`, version `1`, one required section `1` (`basis`):
+
+```
+BasisRoot        := rule:       MigrateRule
+                    policy:     list<PolicyEntry>         strictly ascending by (kind, target)
+                    observers:  list<digest>              strictly ascending ObserverIds
+                    stay_set:   digest                    content digest of StaySetPart
+                    residents:  digest                    content digest of ResidentsPart
+                    pins:       digest                    content digest of PinsPart
+                    files:      list<BasisFilePartRef>    strictly ascending by `file`
+                    extensions: list<FactRow>             strictly ascending by `kind` (>= 1)
+
+BasisFilePartRef := file: path                           canonical file path (is_file_path)
+                    part: digest                         content digest of FileBasisPart
+```
+
+The basis root identity is the tagged digest (`spec/model.md` §3):
+
+```
+BasisId = H("slip.migrate.basis.v1", encode(rule, policy, observers, stay_set, residents, pins, files, extensions))
+```
+
+### 5.2 `StaySetPart` (blob, format 1)
+
+```
+StaySetPart := format:     uv                  must be 1 (BASIS_PART_FORMAT)
+               entries:    list<StayEntry>     strictly ascending by `key`
+               kept:       list<digest>        strictly ascending; every key present in `entries`
+               local_kept: list<LocalResident> strictly ascending by (key, file); each local_unit_key(key, file) present in `entries`
+
+StayEntry   := key:     digest
+               reasons: list<StayReason> non-empty; strictly ascending
+
+StayReason  := s1_dependency = 1 | s2_declared_only = 2 | s3_policy = 3
+             | s4_adl = 4 | s5_collision = 5 | s6_pin = 6 | s7_primary = 7
+             | s1g_generated = 8
+```
+
+`StaySetPart.kept` (and `local_kept`) is the planner's single-source kept export
+feeding both `stayer` lines and `slip declare`'s cover (`spec/verify.md` §2.3).
+In addition to owned named stayers, WP-232 exports every keyed unnamed unit
+(`NamespaceOpening.unnamed`) whose text stays in place (`AllStayers` root block,
+including nested openings in its subtree, or inside a `StayerRun` of a `Mixed`
+block), recorded in `entries` with `S7Primary` when absent; a `tu_local` unit
+goes to `local_kept` with its file. Keyless units are
+never exported.
+
+### 5.3 `ResidentsPart` (blob, format 1)
+
+```
+ResidentsPart := format:         uv                  must be 1
+                 existing:       list<digest>        strictly ascending
+                 existing_local: list<LocalResident> strictly ascending by (key, file)
+
+LocalResident := key: digest, file: path             is_file_path(file)
+```
+
+### 5.4 `PinsPart` (blob, format 1)
+
+```
+PinsPart := format: uv             must be 1
+            pins:   list<digest>   strictly ascending
+```
+
+### 5.5 `FileBasisPart` (blob, format 1)
+
+Emitted only for files with `!blocks.is_empty() || !extensions.is_empty()`. A
+map job loads `FileBasisPart` lazily only for the files it reads.
+
+```
+FileBasisPart    := format:     uv                   must be 1
+                    file:       path                 is_file_path(file)
+                    blocks:     list<BlockDecision>  strictly ascending by `open_offset`
+                    extensions: list<FactRow>        strictly ascending by `kind` (>= 1)
+
+BlockDecision    := open_offset: uv
+                    body_lo:     uv
+                    body_hi:     uv
+                    close_offset: uv
+                    disposition: BlockDisposition
+                    runs:        list<StayerRun>     empty unless disposition == mixed, wraps are
+                                                     `Wired` and no refusal of the root holds (§4.4)
+                    refusals:    list<BlockRefusal>  strictly ascending by (lo, hi, kind)
+
+BlockDisposition := all_movers = 1 | all_stayers = 2 | mixed = 3
+
+BlockRefusal     := lo: uv, hi: uv, kind: BlockRefusalKind, pins: list<digest>
+                    open_offset <= lo < hi <= close_offset; pins strictly ascending
+BlockRefusalKind := include_split = 1 | macro_body = 2 | unkeyed_unit = 3 | nested_opening = 4
+                  | to_ambiguous = 5 | stay_not_honoured = 7 (WP-252, rule H-F, §4.4)
+                    6 is reserved (content_key_split, WP-232 fix rounds 1-2), never reused
+
+StayerRun        := lo: uv, hi: uv, keys: list<digest>
+                    body_lo <= lo < hi <= body_hi; non-overlapping; keys non-empty, strictly ascending
+```
+
+## 6. Staleness (`basis_stale`) and consulted entries (shard section 41)
+
+### 6.1 `basis_stale`
+
+Before reducing edits of a round planned under `expected: BasisRoot`,
+`slip_reduce::fold::verify_basis` (and `verify_basis_with_prior`) opens each
+shard once, checks that the round's shards and facts reproduce `expected`, and
+yields **no edit set** (`BasisCheckOutcome::Stale`) when any of:
+
+1. **Observer mismatch**: an observer in `expected.observers` is missing or has
+   no shard/facts (`basis_stale: observer <id> in basis is missing from round`),
+   or an observer in the round is not in `expected.observers`
+   (`basis_stale: observer <id> in round is not in basis`).
+2. **Incomplete preprocessing**: any observer has `Facts.pp_complete == false`
+   (`basis_stale: observer <id> did not complete preprocessing`).
+3. **Section 41 (`consulted`) missing or stale**: any observer with
+   `pp_complete == true` lacks section 41 (`ConsultedMissing`, never skipped),
+   or carries a `consulted.basis != expected.root_digest()` that is not a
+   supplied prior basis whose changed entries are disjoint from `consulted.keys`
+   (`ConsultedBasisMismatch`).
+4. **Content difference**: `folded.root_digest != expected.root_digest()`
+   (`basis_stale: <first differing entry>`).
+
+### 6.2 Shard section 41 (`consulted`)
+
+Section id **41** (`consulted`) of a map shard (`spec/model.md` §8) records the
+basis root digest the map job planned under and the sorted list of every entry
+digest it queried — **positive and negative lookups alike**:
+
+```
+Consulted := basis: digest         BasisRoot::root_digest()
+             keys:  list<digest>   strictly ascending consulted entry digests
+```
+
+Invariants: phase is `map`, status is `ok`, `keys` strictly ascending.
+
+Consulted entry digests use seven registered tags (`spec/model.md` §3):
+
+| Query | Digest |
+|---|---|
+| stay set (`key`) | `H("slip.migrate.consult.stay.v1", key)` |
+| program-wide resident (`key`) | `H("slip.migrate.consult.resident.v1", key)` |
+| file-local resident (`key`, `file`) | `H("slip.migrate.consult.resident_local.v1", key ‖ bytes(file))` |
+| pin (`key`) | `H("slip.migrate.consult.pin.v1", key)` |
+| block decision (`file`, `open_offset`) | `H("slip.migrate.consult.block.v1", bytes(file) ‖ uv(open_offset))` |
+| per-file extension (`file`, `kind`) | `H("slip.migrate.consult.file_ext.v1", bytes(file) ‖ uv(kind))` |
+| root-level extension (`kind`) | `H("slip.migrate.consult.root_ext.v1", uv(kind))` |
+
+Given two bases (`old_root`, `new_root`) and each observer's `Consulted`
+section, `slip_reduce::fold::observers_to_remap` computes the exact set of
+changed entry digests (skipping unchanged file parts without loading them) and
+returns every observer whose `basis != old_root.root_digest()` or whose `keys`
+intersect the changed set.
+
+## 7. Policy file text format
+
+A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
+
+- Comments begin with `#` and run to end of line; blank lines are ignored.
+- Each non-blank line has the form `<directive> <target>`, where `<directive>`
+  is one of `stay`, `moves`, `adl-hook` (`09` §3.1, WP-178 ruling 4). Any other
+  directive (including the withdrawn `stay-namespace` and `allow-overload`) is
+  a parse error: `policy: <trimmed-line>: unknown entry`, where `<trimmed-line>`
+  is the trimmed line text with any `#` comment stripped.
+- Leading `::` on name targets is stripped. `stay <namespace>::*` (`09` §3.1) is
+  accepted and canonicalised with plain C++ identifier validation on
+  `<namespace>`. A `*` is a wildcard only as a trailing `::*` outside a
+  function parameter list (`is_wildcard_target`; WP-193 fix round 5, SF-K1):
+  a trailing `::*` on `moves` or `adl-hook`, or after a path that is not
+  plain identifiers, is a parse error; any other `*` is part of the name, so
+  every display Slip renders (`legacy::operator*`, `legacy::operator->*`,
+  `legacy::P<type-parameter-0-0 *>`, `legacy::PM<int legacy::Q::*>`) can be
+  written back as a `stay`.
+- Key targets (`@<hex>`, WP-224 / 224r §2) have the form `@` immediately
+  followed by 16 to 64 lower-case hexadecimal digits (a prefix of a unit id as
+  defined in `spec/model.md` "Unit ids" and printed by `slip units`), are
+  accepted only on `stay` and `moves` (never `adl-hook`), and must not carry a
+  leading `::`. Targets containing `#`, `\r`, `\n`, or NUL, and malformed `@…`
+  targets, are rejected by `Policy::validate` (and therefore by `BasisRoot`
+  binary and JSON decoders).
+- Duplicate `(directive, target)` entries, unknown directives and missing
+  targets are parse errors naming the 1-based line number.
+- Parsed entries are sorted canonically by `(kind, target)`, so policy line
+  order does not affect the basis digest. `Display` on `Policy` renders each
+  entry as `<directive> <target>\n`, which round-trips identically through
+  `Policy::parse`.
+
+## 8. Refusal pin sets (shard section 46 and EDTS section 3)
+
+Every `refuse` claim written by a namespace migration carries a **pin set**:
+the set of unit keys whose staying would cure the refusal, or the empty list
+(`pin none`, `09` §11.3, meaning incurable). From WP-193 fix round 4
+(OPEN-1), so does every `contested` site refusal that reduce records for a
+`replace` or `insert` written by namespace-migration shards (§8.3). Neither shard section 32 (`edits`)
+nor EDTS sections 1–2 change payload; pin sets are carried in companion
+critical sections:
+
+- **Shard section 46** (`pins`, `spec/model.md` §8; moved from 44 after WP-180
+  fix round 4 took 44 for `ownership_pending` and WP-189 fix round 3 took 45
+  for `relaxed`): phase `map`, status `ok`,
+  present only with `edits` (32) when `failure` is absent, required whenever
+  section 41 (`consulted`) is present and `edits` carries any `Refuse` claim,
+  and omitted when empty.
+- **Edit-set section EDTS 3** (`pins`, `spec/edits.md` §6): optional critical
+  section, omitted when empty so edit sets without pin sets keep their exact
+  bytes and content ids.
+
+### 8.1 Binary and JSON encoding
+
+Both sections carry the same canonical payload:
+
+```
+Pins     := list<PinEntry>        non-empty; strictly ascending by `site`
+PinEntry := site:    PinSite
+            pins:    list<KeyId>   strictly ascending (empty = `pin none`, incurable)
+            reasons: list<Reason>  strictly ascending, never `none` or `outcome_only`;
+                                   non-empty, except at a `contested` site (EDTS 3), where empty
+PinSite  := tag = 0, place: Place           range site (edits.claims / set.refusals)
+          | tag = 1, site:  InsertSite      insertion site (insertions.claims / insertions.refusals)
+```
+
+`reasons` (WP-193 fix round 2, N-B2) is every reason a `refuse` claim at the
+site was given, by any claim of the shard (section 46) or of any refusing
+observer (EDTS 3): a site refused for two reasons says both, where the claim's
+own `reason` keeps only the least (`spec/edits.md` §4.3). `Reason` is the enum
+of `spec/edits.md` §4.2, encoded as its `uv` code. A `contested` site's
+refusal is no `refuse` claim and has no reason (its cause, `contested`, is
+the set's, `spec/edits.md` §6), so its entry's `reasons` is empty
+(EDTS 3 only; section 46 holds no contested site). (Sections 46 and EDTS 3 are
+WP-193's and had no reader before this field.) From WP-252 a root opening
+refused by rule H-F (§4.4) writes `stay_not_honoured` (31), and beside the
+fold's other refusal of the same root both reasons are in the entry; the pin
+set is the root's subtree movers either way.
+
+Ordering on `PinSite`: `Range(file, lo, hi)` sorts before `Insert(file, at, side, rank)`;
+within each variant, lexicographically by all fields.
+
+In JSON (`sections.pins`):
+
+```json
+[
+  {
+    "site": { "range": { "file": 0, "lo": 16, "hi": 24 } },
+    "pins": ["<64-hex-key>"],
+    "reasons": ["include_split", "inline_mismatch"]
+  },
+  {
+    "site": { "insert": { "file": 0, "at": 42, "side": "before", "rank": 0 } },
+    "pins": [],
+    "reasons": ["operator_unknown"]
+  }
+]
+```
+
+### 8.2 Reader guards (invariants)
+
+Checked in order:
+
+**Shard section 46 (`pins`)**
+
+| # | Rule | Offset | JSON path |
+|---|---|---|---|
+| 1 | `phase` is `map` | first byte of payload | `sections.pins` |
+| 2 | `status` is `ok` | first byte of payload | `sections.pins` |
+| 3 | `edits` (section 32) is present and `edits.failure` is absent | first byte of payload | `sections.pins` |
+| 4 | `entries` is non-empty | first byte of payload | `sections.pins` |
+| 5 | each `entry.site` is within `edits.files` (`Place`: `lo <= hi <= size`; `InsertSite`: `at <= size`) | `site` tag byte | `sections.pins[i].site` |
+| 6 | `entries` strictly ascending by `site` | entry's first byte | `sections.pins[i]` |
+| 7 | each `entry.pins` strictly ascending | offending digest | `sections.pins[i].pins[j]` |
+| 8 | every key in `entry.pins` is a subject of `edits.subjects` | offending digest | `sections.pins[i].pins[j]` |
+| 8a | each `entry.reasons` is non-empty | entry's first byte | `sections.pins[i]` |
+| 8b | each `entry.reasons` strictly ascending | offending reason | `sections.pins[i].reasons[j]` |
+| 8c | no `entry.reasons` element is `none` or `outcome_only` | offending reason | `sections.pins[i].reasons[j]` |
+| 8d | every `Refuse` claim's `reason` is in its site's `entry.reasons` | entry's first byte | `sections.pins[i]` |
+| 9 | bijection with `edits`: every `entry.site` has a `Refuse` claim in `edits.claims` or `edits.insertions`, and every such `Refuse` claim has a pin entry | `site` tag byte, else payload start | `sections.pins[i].site`, else `sections.pins` |
+| 10 | when section 41 (`consulted`) is present and `edits` (`failure` absent) has any `Refuse` claim in `edits.claims` or `edits.insertions`, section 46 (`pins`) MUST be present | first byte of `edits` payload | `sections.pins` |
+
+**Edit-set section EDTS 3 (`pins`)**
+
+| # | Rule | Offset | JSON path |
+|---|---|---|---|
+| 1 | when section 3 is present, `entries` is non-empty | first byte of payload | `sections.pins` |
+| 2 | each `entry.site` is within `set.files` | `site` tag byte | `sections.pins[i].site` |
+| 3 | `entries` strictly ascending by `site` | entry's first byte | `sections.pins[i]` |
+| 4 | each `entry.pins` strictly ascending | offending digest | `sections.pins[i].pins[j]` |
+| 5 | every key in `entry.pins` is a subject of `set.subjects` | offending digest | `sections.pins[i].pins[j]` |
+| 5a | each `entry.reasons` is strictly ascending and holds no `none` or `outcome_only`; it is empty when the site's refusal in `set.refusals` or `insertions.refusals` has cause `contested`, non-empty otherwise (WP-193 fix round 4) | entry's first byte, else offending reason | `sections.pins[i]`, else `sections.pins[i].reasons[j]` |
+| 6 | every `entry.site` names a site refusal in `set.refusals` (`file` present) or `insertions.refusals` | `site` tag byte | `sections.pins[i].site` |
+
+### 8.3 Join in reduce
+
+When `slip_reduce::reduce` reads map shards carrying section 46 (`pins`), it
+attaches each shard's pin set for a `Refuse` claim to that claim's site key
+(in both range and insertion streams). Joining `Refuse` claims over observers
+combines their pin sets per site as a commutative, associative join:
+
+- An empty pin set (`Some([])`, `pin none`) means **incurable** and **absorbs**
+  in the join: `Some([]) ⊕ Some(x) = Some([])` and `Some(x) ⊕ Some([]) = Some([])`.
+  Block-level and block-name refusals never emit an empty pin set (when an
+  observer sees no local movers at an uneditable block name, or at an opening
+  refused `inline_mismatch`, it writes `keep`, §9); empty
+  pin sets are reserved for genuinely incurable refusals (such as
+  `operator_unknown`, or R5). (`nested_opening` wrote `pin none` until WP-193
+  fix round 2, WB3; from fix round 3 it is the fold's, with the block's movers
+  across every observer, §4.6.)
+- Two non-empty pin sets union: `Some(a) ⊕ Some(b) = Some(a ∪ b)`.
+- The reasons of a site always union, whatever the pin sets (WP-193 fix round
+  2, N-B2): the run report renders one line per reason at the site, each with
+  the site's joined pin set.
+- `Some([])` (`pin none`) remains distinct from `None` (absent pin set, e.g.
+  from a non-migration shard): `Some(x) ⊕ None = Some(x)`, `None ⊕ None = None`.
+  While `09` §11.2's text output renders both absent and empty pin sets as
+  `pin none`, `--format json` and `EDTS` JSON (`sections.pins`) keep the two
+  distinct (an absent pin set omits the entry/section; an empty pin set writes
+  `"pins": []`).
+- A refusal dropped because its subject was unselected is not emitted into
+  EDTS 3. When no surviving refusal carries a pin set, EDTS 3 is omitted.
+- **Contested sites** (WP-193 fix round 4, OPEN-1). A site where a `replace`
+  (or an `insert`) meets a `keep` (or a `forbid`) is refused `contested`
+  (`spec/edits.md` §5). When **every** shard that wrote the rejected claim
+  carries a **pin vocabulary**, section 41 (`consulted`, so a namespace
+  migration's), the refusal's pin set is the claim's joined subjects: the
+  union, over every observer, of the subjects of the replaces that conflict
+  at that site, all of them unit keys a `stay` names (§4.2). Staying them
+  takes the replace away in the next round, and the site is kept. A
+  rejected claim with no subject pins nothing (`pin none`: no `stay` takes
+  it away). That is the limit for **a renaming reading with no unit** (fix
+  round 5, OPEN-3): a block whose renaming reading declares nothing that is a
+  unit (it is empty, or holds only a `static_assert`, a using-directive, a
+  `using enum` or an empty declaration), or (SF-E1) one whose units all stay
+  while a skipped group no reading read keeps it `Mixed` (§4.4), so the
+  rename half is still written, with no subject. In the SF-E1 shape round 1
+  pins the units (`pin legacy::f()`), which is necessary but does not cure:
+  round 2 is `pin none`. Round 1 cannot tell: the block decision does not
+  carry the unread group, and the map's reading alone cannot tell whether
+  another reading read it (when one did, the pin cures). Each fails closed
+  and edits nothing. Without a vocabulary in
+  every such shard (any other transform, or a mix), the site has no pin
+  set and no entry, so such edit sets keep their exact bytes and content
+  ids. The entry's `reasons` is empty (§8.1). The flag is scratch state of
+  the reduce (the run files' `ClaimVal`), never part of a shard or EDTS
+  payload.
+
+## 9. Map-phase block dispositions and renames (M1–M6)
+
+Under a folded `BasisRoot` (`§5`), `slip_refactor::relocate::blocks::plan_blocks`
+(invoked through `plan_unit` and `MigrateClaimBuilder`) visits every owned
+`namespace` opening whose `path_with_anon == rule.from` and consults
+`BasisLookup::block_decision(file, open_offset)` and `BasisLookup::is_stay(key)`
+for every unit in the opening's subtree — recording every positive and negative
+lookup into shard section 41 (`consulted`):
+
+- **Unrecorded / cross-file openings (`09` §5.3)**: an owned opening under
+  `rule.from` with no basis decision (including an opening whose braces span
+  `#include` files) is never skipped silently. If its subtree holds movers, it
+  emits `refuse(include_split)` (`Reason::IncludeSplit = 24`) at the opening's
+  anchor pinning those movers; if no movers remain, it writes `keep` at the
+  name token if editable.
+- **Basis block-level refusals (`decision.refusals`)**: when `needs_rename` is
+  true (`AllMovers` or `Mixed`), every block-level refusal recorded by the fold
+  (`lo == open_offset`) is emitted as `refuse(include_split)`,
+  `refuse(macro_body)`, `refuse(unkeyed_unit)` (`Reason::UnkeyedUnit = 26`)
+  or `refuse(stay_not_honoured)` (`Reason::StayNotHonoured = 31`, rule H-F,
+  §4.4; WP-252: 30 is reserved, so the reason is 31, not the 30 design
+  195-Ka named) at the opening's anchor with its basis pins (every pin registered in
+  `edits.subjects`). If every block-level refusal of the opening has an empty
+  pin set, the basis is broken (§4.4: a refusal pins something) and the map
+  fails (WP-193 fix round 2, SF-B3).
+- **Multi-component `--to` openings (`Reason::NestedOpening = 25`, WB3, WC3)**:
+  from WP-193 package K1 such a rule is refused before any edit (`to_tail`,
+  §4.6) and `nested_opening` is no longer produced; what follows is the rule
+  of fix rounds 2 to 9, kept for older blobs. When the replaced tail has more than one component (`--to acme::v2`),
+  `inline` openings and openings carrying written attributes (`[[...]]`, empty
+  `[[]]`, GNU `__attribute__`; excluding out-of-header `#pragma` attributes)
+  cannot be renamed. Until fix round 4 the text said macro-expanded attributes
+  were seen too; they were only when sema kept the attribute, and one it
+  drops (`[[]]`, an unknown or ignored attribute, or one a macro expands to in
+  one observer only) was missed (WD3). From fix round 4 any macro expansion,
+  `_Pragma`, or any other token between `namespace` (or `inline`) and the
+  opening's `{` that is not a component of its name or `::` forbids the tail,
+  without reading the expansion: conservative. A comment is not a token and
+  does not. Measured on 60 macro-spelled openings of 20 LLVM 19.1.7 and libc++
+  headers (`LLVM_LIBRARY_VISIBILITY`, `_LIBCPP_BEGIN_NAMESPACE_STD`, ...):
+  the fix-round-3 rule refuses 40, this one refuses the same 40, so 0 extra
+  refusals.
+  From fix round 3 the fold refuses them (`nested_opening`, §4.6, from kind
+  32's `openings`) with the block's movers across every observer, and the
+  map writes that refusal by the basis rule above; an opening this observer
+  sees as one that the basis does not refuse `nested_opening` at is a broken
+  basis, and the map fails. Valid multi-component replacements are built as
+  structured pieces (`Piece::Identifier` interleaved with
+  `Piece::Literal("::")`), never string-joined code.
+- **Refusals with the block's movers as the pin set** (WP-193 fix round 2): the
+  refusals of the opening's own header pin the movers of the opening's subtree
+  that this observer sees, as `macro_body` does (staying them leaves the
+  opening with nothing to edit); with no local mover the observer votes `keep`
+  at the opening's name token (tier 0) or its owned macro body token (tier 2)
+  instead, the site another observer's `replace` is at, so reduce contests the
+  two (fix round 3, WC3; until then the keep was at the anchor, where nothing
+  contested it).
+  - **`inline_mismatch` at the root (`Reason::InlineMismatch = 27`, WB1,
+    SF-C1)**: from WP-193 package K1 a comparison of entity flags. The
+    renamed opening writes the one component of `rule.to` past the parent of
+    `rule.from` (a longer tail is refused at the rule, `to_tail`, §4.6). The
+    root is inline iff Kiln's entity flag says so, and the renamed opening
+    declares `rule.to` with that inline-ness. When root extension 32 (§4.6)
+    records some observer seeing `rule.to` itself with the other inline-ness,
+    in either direction and in any file (a read-only dependency included), the
+    opening is refused `inline_mismatch` with its movers as the pins. (The
+    parent prefixes are not written by the opening.)
+  - **`inline_unknown` (`Reason::InlineUnknown = 29`, WP-193 package K1,
+    cause `kiln/written-inline`)**: whether an opening is written `inline` is
+    known only where Kiln's records settle it
+    (`slip_kiln::openings::written_inline`): an opening of a non-inline
+    namespace is written plain (Kiln rejects `inline` on an extension of a
+    non-inline namespace, "non-inline namespace cannot be reopened as
+    inline"), and the first declaration of an inline namespace is written
+    `inline`. An opening of an inline namespace that is not its first
+    declaration may be written either way, and Kiln records no written-inline
+    bit per opening (WP-3850). When any declaration of the root in this
+    translation unit is such an opening (owned, read-only, kept or in a
+    dependency), every renamed opening of the root is refused
+    `inline_unknown` with its movers as the pins. The text of the opening is
+    not read. (Fix rounds 2 to 9 read it, from the opening's first token to
+    its name across macro bodies and inclusions; WA-I1 and WA-J1 showed runs
+    that reader misjoined. The reader is deleted.)
+  Every refusal that applies is written at the anchor (a site refused for two
+  reasons carries both in its pin entry, §8.1).
+  - **`to_ambiguous` (fix round 4, WD1)** is the fold's (§4.6), from kind 32's
+    `ambiguous` rows (§2.2), beside the mirror case of `not_namespace` (a
+    destination reached only through an inline namespace): the map writes it
+    by the basis rule above, as `nested_opening`.
+- **Pins name what `stay` resolves (fix round 4, SF-D1):** every rendered pin
+  parses back as a `stay` entry the policy resolver accepts. The movers the
+  map pins (`collect_block_movers`) are the units the ownership extract
+  records under their `policy_name`: an owned namespace-scope unit that no
+  digest names (a namespace alias, a using-declaration, a C-linkage function)
+  is recorded too, so `stay legacy::L` names the alias `L`. Only owned units
+  are recorded (a read-only one would add an S1 stay). A using-directive, a
+  `static_assert`, an access specifier and an empty declaration are not
+  units, and `using enum` has no unit key: none is ever pinned.
+- **No user CLI caller before WP-194 (N-D2):** `plan_unit` must not get a user
+  CLI caller until WP-194's wraps land. Until WP-252 a `Mixed` block was renamed
+  whole (the rename half of M3), which moved a closure holder WP-175 ties to a
+  stayer (`d6-closure-holder`: the image did not compile). From WP-252 the
+  fold folds with `Wraps::Unwired` and rule H-F (§4.4) refuses every `Mixed`
+  root `stay_not_honoured` with its subtree movers, so the map writes that
+  refusal by the basis rule above and never renames a `Mixed` root.
+  **One harness exception (WP-272):** the hidden subcommand `slip migrate run`
+  is permitted strictly for the migration harness (`cargo xtask corpus migrate`,
+  `spec/harness.md` §6.6). It does not appear in `--help`, never accepts
+  `--write`, and refuses to start unless `SLIP_HARNESS=1` is set in the
+  environment (with an error naming N-D2). Users still have no CLI caller for
+  migration planning until WP-194 / K6b.
+- **Basis refusals this package does not plan (`unplanned_refusal`, SF-B2)**:
+  dropping a refusal would move what it protects (a user's `stay` among them).
+  So the map fails closed, with the error
+  `unplanned_refusal: <path>:<line>:<column>: refuse(<kind>) with <n> pin(s) is a basis refusal WP-193 does not plan (...)`,
+  when (a) a root opening it renames (a `replace` at its name token, tier 0
+  or an owned macro body's tier 2) has a member-level refusal in its decision
+  (`lo != open_offset`: an `#include` at member level that declares a stayer
+  and a mover, `macro_body` of a member); (b) a nested opening inside a root it
+  renames has a member-level refusal in its own decision; or (c) a block whose
+  disposition needs no rename (`AllStayers`) carries a refusal. A refusal at a
+  nested opening's own offset (its views disagree: a header read nested under
+  two paths) is planned instead, at the nested opening's anchor with its basis
+  pins, the claim an observer reading the opening as a root writes too. Inside
+  a root that is refused or kept, nothing moves in the round and nothing is
+  checked. M4-M1b (WP-194) consumes (a) and (b) when it writes wraps. Under
+  `Wraps::Unwired` (WP-252) (a) and (b) are unreachable for a member-level
+  refusal over one stayer of the root: the root is `Mixed`, which rule H-F
+  refuses at the root. They stay reachable for a member-level refusal that
+  disagrees across views (`include_split` of a header whose nested opening one
+  observer reads under the root and another under a different path, so the
+  unit is a stayer in neither of this root's views): that root is `AllMovers`
+  and renamed, and the run fails closed (WP-252 handback, deviation 3;
+  `sf_b2_nested_opening_read_under_two_views_fails_closed`).
+- **M1 (`BlockDisposition::AllMovers`)**: emits `replace` at the root opening's
+  name token (`ext.name`) with structured name pieces and `subjects` equal to
+  the sorted mover keys in the opening's subtree (never naming any stayer).
+  A subject displays by the name a `stay` entry names it by (`policy_name`:
+  the display, qualified by the namespace path recorded in the ownership fact
+  when it carries no `::` before its parameters, as a member of an inline root
+  does), so every rendered pin can be pasted into the policy (WP-193 fix round
+  2, N-B1); the fold resolves policy entries by the same name.
+  Both `namespace legacy {` and nested-form `namespace legacy::a::b {` share
+  `open_offset` on their root component (`kiln/spec/ast.md` §19.4); nested
+  openings inside a renamed block (`path_with_anon != rule.from`) receive no
+  edit.
+- **M2 (`BlockDisposition::AllStayers`)**: emits no replacement, and emits a
+  `keep` vote at the root name token (`09` §3.4).
+- **M3 rename half (`BlockDisposition::Mixed`)**: renames the root opening's
+  name token exactly as M1; stayer wraps are planned separately by M4-M1b
+  (WP-194). Under `Wraps::Unwired` (WP-252) every `Mixed` root carries the
+  fold's `stay_not_honoured` refusal, so it is refused, never renamed.
+- **M5 and M6**: out-of-line declarations at another scope (`void
+  legacy::C::f() {}` at global scope) receive no block wrap or block rename
+  (their qualifier is rewritten by R3 / M4-R1a). Directives, using-declarations,
+  using-directives, namespace aliases, unnamed namespaces, and `extern "C"`
+  linkage specifications inside a renamed opening move with it as bytes.
+- **H-M on rebuilt root openings (WP-254, OWN-G3; design 254r2 §2.3)**:
+  `plan_blocks` matches every root `--from` opening on the one opening class
+  of §4.3 S1g, the same the ownership fact reads, and on nothing else (no
+  file-class test of its own): `Foreign` is not planned, `Owned(·)` is the
+  owned path, and a `RebuiltRoot` (a rebuilt-spelled name token, or an
+  opening that lies in a rebuilt file; never edited, so its side is fixed to
+  `S`) is checked, not planned. One class means an opening cannot be in the
+  plan's rebuilt set and outside the fact's. The units H-M judges are
+  exactly the units the ownership fact records for a rebuilt root: one
+  enumerator (`rebuilt_root_units`, design 254r2 R4; WP-254 T-B2), never a
+  walk of its own. They include every kind that enumerator gives: a member's
+  namespace-scope unit, an anonymous union's object, a content-keyed unit (a
+  using-directive, `static_assert`, `asm`, a `consteval` block, a `using
+  enum`), and a using-declaration's or `using enum`'s using-shadows; plus a
+  friend-first entity tied to a judged unit. If any owned one of them is not in
+  the stay set (`!basis.is_stay`, a TU-local unit by its `local_unit_key`),
+  the map fails closed with `h_violation: broken plan: rebuilt root opening …`
+  so a mover left in an unedited generated opening can never pass. A unit of
+  a rebuilt root that the enumerator cannot key (an indeterminate key, or an
+  anonymous union's object, a content-keyed unit or a using-shadow whose key
+  cannot be formed) is one H-M cannot judge: it is never skipped, and when no
+  opening has a mover the map fails closed with `h_unjudged: broken plan:
+  rebuilt root opening … holds N unit(s) H-M cannot judge: <unit> (<cause>)`.
+  Text that is no unit keyed by name and has no content key is not a unit.
+  Non-owned declarations in a rebuilt file (such as `extern "C"` per
+  `verify.md` §2.1) are excluded, as the fact excludes them (P1).
+- **Refusals of a block name (`09` §9.1–§9.3, §11.2)**:
+  - An owned macro body (`#define NSNAME legacy` in an owned file) votes
+    (`replace` when `AllMovers`/`Mixed`, `keep` when `AllStayers`) at the macro
+    body's `legacy` token with `tiers::T2` (`spec/edits.md` §4.7, `09` §9.3 row 1).
+  - A read-only macro body (`MacroBody`), a macro argument / crossing token
+    (`Crossing`), or any other uneditable name token on a block that needs
+    rename checks the observer's local `mover_keys`: when non-empty, it refuses
+    with `Reason::MacroBody` / `Reason::Crossing` (etc.), anchored at the
+    outermost macro invocation in the expanding file (`09` §11.2), pinning
+    `mover_keys` (strictly excluding stayers); when local `mover_keys` is empty,
+    it writes `keep` instead so no empty-pin block refusal is emitted and
+    multi-round `--pin` converges.
+
+### 9.1 Counters (`m4.m1a.*`)
+
+Map shards emitted by M4-M1a record five deterministic counters (registered
+here per `spec/model.md` §8):
+
+| Counter | Definition |
+|---|---|
+| `m4.m1a.openings` | Owned root namespace openings (`path_with_anon == rule.from`) inspected by `plan_blocks` in this observer |
+| `m4.m1a.renamed` | Tier-0 `replace` claims emitted for root namespace openings |
+| `m4.m1a.kept` | `keep` votes emitted (tier-0 M2 `AllStayers`, empty-mover unrecorded openings, empty-local-mover uneditable block names, and empty-local-mover openings refused `inline_mismatch` here, voted at the name token or owned macro body token) |
+| `m4.m1a.macro_votes` | Tier-2 `replace` or `keep` votes emitted at owned macro-body tokens |
+| `m4.m1a.refused` | `refuse` claims emitted by `plan_blocks` (basis block refusals at root and nested openings, unrecorded `include_split`, `nested_opening`, `inline_mismatch`, and read-only/crossing block-name refusals) |
+
+## 10. `slip migrate survey` and the survey report (M4-S0, WP-192)
+
+### 10.1 Subcommand and flags
+
+```
+slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
+     --owned <path>… [--readonly <path>…] [--rebuilt <path>…]
+     [--unlisted-readonly]
+     --from <namespace> --to <namespace> [--policy <file>]
+     [--store <dir>] [--relative-to <dir>] [--format text|json]
+     [--only <substring>…] [--limit <n>] [-j <n>]
+```
+
+`slip migrate survey` runs **round 0 alone**:
+
+1. Parses `--from` and `--to` (`MigrateRule::parse`, status 2 on invalid names)
+   and, when `--policy` is given, parses the policy file before opening the
+   store or parsing any observer (status 3, `slip: policy: <trimmed-line>: unknown entry`).
+2. Builds or loads the plan and decides whether round 0 can be reused (WP-254
+   fix round 3, design 254r2 §1). **A shard carries its own key**, written by
+   its producer in the same publish: the store address and header (plan,
+   observer, phase, round), section 40 `facts.rule`, `inputs` and `negatives`,
+   and section 65 `made_by` (`model.md` §8.13: the image the worker ran and the
+   `Ownership` blob its job carried). The coordinator's key is `(plan_id, rule,
+   files_id, tool)`, `tool` the content digest of its own running image. **The
+   reuse rule R** (`survey_key::valid`, the only reuse check): a stored shard is
+   valid iff
+   1. it decodes and names this observer, phase `map`, round 0;
+   2. `outcome.status == Ok` and `outcome.errors == 0`;
+   3. `made_by` is present and `made_by.tool == tool`;
+   4. `facts` is present and `facts.rule == rule`;
+   5. `made_by.files == files_id`;
+   6. `digests` is present, and every blob of `facts.blobs` is in the store;
+   7. every `inputs` entry has its recorded size and content on disk, and every
+      `negatives` path is still absent.
+
+   When every selected observer's shard is valid, round 0 is reused and not
+   re-parsed (raw facts never depend on the policy or stay set, so editing
+   `--policy` and re-running reuses them); otherwise every selected observer
+   is mapped (all or nothing), and stderr names the number of stale
+   observers. **The read gate:** the census and the fold open a shard only
+   through `KeyedShards`, which holds one expected content id per selected
+   observer (the one R accepted, or after a map the observer's last shard in
+   this run's record, then checked by conditions 1 and 3 to 5; one whose status
+   is not `ok` carries no `facts` and is checked by condition 1 only, so the
+   census keeps its status) and gives no
+   bytes whose content id differs: a shard this run did not write and R did not
+   accept is never read, whatever an interrupted, failed or partial map left at
+   its address. A mapped shard whose `made_by.tool` differs from the
+   coordinator's fails the run (`workers ran another slip binary`). There is
+   no store-level record, epoch or override: `survey.<plan>.meta` is neither
+   read nor written (a store that has one loses it, by its exact path).
+3. Otherwise runs `Phase::Map` round 0 in parallel workers, extracting raw facts
+   (`1..=6`, `16..=28`, `32` and `33`) in the same closure as the semantic digest walk,
+   publishing content-addressed `FactBlob`s, and writing shard section 40
+   (`facts`) plus two counters:
+   - `m4.s0.fact_bytes`: total encoded payload bytes of fact kinds `16..=28`
+     emitted for the observer,
+   - `m4.s0.directive_table_passes`: number of passes made to build the TU's
+     directive table (always `1`).
+4. Streams round-0 shards to write `<store>/census.json` (`format: "slip.census.v1"`,
+   matching WP-166), folds raw facts with `SurveyCollector` (passing
+   `Derived::Unwired`) into `<store>/basis.0`
+   (failing with status 3 on any unlisted declaring file under `--from` — a
+   file in none of `--owned`, `--readonly`, or `--rebuilt` that declares an
+   entity under `--from`, naming the **spelling file** of a macro-made
+   declaration as well as any unlisted expansion file, unless
+   `--unlisted-readonly` is given [WP-254, OWN-G2 / N3; which file *binds* a
+   declaration to `--from` is the binding rule of §2.2 bit 5 and §4.3 S1g, not
+   this list] — or with
+   `slip: policy: <directive> <target> names no entity`
+   if any policy entry matches nothing), scans owned roots on disk for C/C++
+   files no observer read, and prints the 12-section report to stdout. The fold
+   records `m4.fold.generated_held` (count of `S1g` units) and
+   `m4.fold.unlisted_root_files` (count of unlisted declaring files). A
+   non-clean census (indeterminate keys or unparsed observers) still prints the
+   diagnostic report and exits 0 (N6).
+5. Content-key collisions (§2.2 kind 3, review 243 SF-2). When round 0 has no
+   block refusal, a collision fails the fold, and the survey with it (status 3,
+   `slip: fold: content_key_split: …`). When round 0 has a block refusal (as on
+   any large tree), the fold records the collisions it reads there as
+   provisional (`FoldOutput::provisional_collisions`) and the survey reports
+   them as one line of the report's notes (text `notes:`, JSON `notes`), not as
+   an error, and its exit status is unchanged:
+   `content_key_split provisional: <count> in a refused round (not an error;
+   read again once its refusals' pins are added): unit <id> stays at
+   <file>@<offset> and moves at <file>@<offset>; …`, naming the first 5
+   collisions in id order (files relative to `--relative-to`), then `; and <n>
+   more` when there are more. A provisional collision may vanish once the
+   refusals' pins are added, or remain and fail the first round with no block
+   refusal; design 232r §5.4's CS-1 trigger counts them.
+
+### 10.2 Report sections and JSON format (`slip.survey.v1`)
+
+The report prints 12 sections in fixed order and headings (`09` §11.1):
+
+| # | Heading | JSON key | Status in M4-S0 |
+|---|---|---|---|
+| 1 | `## 1. closure` | `closure` | complete (read-only users of movers + owned files entered only via read-only) |
+| 2 | `## 2. stay set` | `stay_set` | S1, S1g (`s1g_generated`, `s1g_list`), S2, S3, S6, S7 complete; S4 prints `pending M4-R2` (JSON includes `s4_list`), S5 prints `pending WP-196` (JSON includes `s5_list`; SF4) |
+| 3 | `## 3. declared, never defined` | `declared_never_defined` | complete (S2 functions/variables + unimplemented classes) |
+| 4 | `## 4. collisions` | `collisions` | `pending M4-R1b` |
+| 5 | `## 5. macro audit` | `macro_audit` | complete (owned macros with `estimated_vote` status in text and JSON — SF5, crossing macros, read-only macros naming owned entities) |
+| 6 | `## 6. generated` | `generated` | complete (`fragment`, `requalify`, `opens_root` for `--rebuilt` files; `held until derived edits (S1g)` list [JSON top-level `generated_held`]; and unlisted declaring files under `--from` when `--unlisted-readonly` is set [JSON top-level `unlisted_root_files`], WP-254) |
+| 7 | `## 7. uncovered` | `uncovered` | complete (per-file intersection across observers, directory byte/range totals, raw-token affected identifiers, unread owned files on disk) |
+| 8 | `## 8. strings, RTTI, symbols` | `strings_rtti_symbols` | complete (`string_literal`, `typeid_name`, `pretty_function`, `symbol_lookup`) |
+| 9 | `## 9. operator bridges` | `operator_bridges` | complete (owned `--from` enums used with staying dependency operators + suggested `using` bridge; lists both movers [`enum <name>: <ops>`, JSON `held_by_adl: false`] and enums whose **only** fold stay reason is `StayReason::S4Adl` [`enum <name> (held by ADL): <ops>`, JSON `held_by_adl: true`], since a pre-image bridge would let an `S4Adl`-only enum move, while enums with `S4Adl` plus any other stay reason are omitted because a bridge alone would not free them [WP-234 Ruling #3]; an operator use with a staying callee whose associated set is unknown, which may hold a moving enum, is listed once per operator and file as `operator, file: set unknown, check by hand` under `unknown: N uses`, JSON `unknown: [{operator, file}]`, never dropped: WP-192 re-check c, SF-c2) |
+| 10 | `## 10. ADL watch list` | `adl_watch_list` | `pending WP-196` |
+| 11 | `## 11. census` | `census` | complete (WP-166 census summary + `m4.s0.fact_bytes` and `m4.s0.directive_table_passes` totals in text and JSON; SF4) |
+| 12 | `## 12. estimate` | `estimate` | complete (per-directory and total movers, stayers, rough `edits_expected` omitting R4 requalifications — N4, expected refusals) |
+
+`--format json` emits a single deterministic JSON object with `"format": "slip.survey.v1"`,
+`"from"`, `"to"`, `"basis"` (64-hex root digest), `"observers"`, and the 12 section
+keys above. Both text and JSON outputs are byte-for-byte deterministic across `-j 1`
+and `-j N`.
+
+## 11. Requalification (design 195-K)
+
+The requalification engine (`slip_refactor::relocate::requalify`; design
+`docs/design/notes/195k-requalify-propose-then-judge.md`) decides, for every
+written name of a translation unit, whether a migration leaves it as written or
+respells it, and proposes the respelling that a parse of the edited unit then
+judges. Package K1 (WP-248) specifies §11.1–§11.3 and computes them; it writes
+no claim. K2 adds §11.4–§11.5 and §11.8–§11.11, K3 §11.6–§11.7.
+
+Normative rules of this section:
+
+- **RQ-1** π is read from the plan's claims; a unit with σ ≠ π fails the map.
+- **RQ-2** Every row is in exactly one class of 11.3; there is no default.
+- **RQ-3** (replaced by design 253r §2.6) P0 reads placements (π); the declarations on Kiln's recorded route of each walked component (the found declaration, using-shadows, using-directives, namespace aliases); and the written form of a directive's or alias's target. It computes no lookup set, decides for no declaration off the recorded route whether it is visible or hides another, and reads no overload. A reviewer who finds the walk reading a scope's contents, a declaration order or a candidate set reports emulation.
+- **RQ-4** A side is taken from the found declaration, not from its entity.
+- **RQ-14** (amended, 253r) The anchor is the first component that names neither a namespace nor a namespace alias (§11.1). The claim site is still the anchor's whole written name; the outcome is the name's. A row naming a namespace is never asked for a side.
+- **RQ-15** P0 is the table of §11.3 over the walk W of §11.3. A component's placement is read on every component from the leader through the anchor, not at the anchor alone.
+- **RQ-16** (amended, 253r2) A route that is not seen whole is `unseen`, with a cause (§11.3 causes): a record Kiln marks incomplete, ambiguous or fail-closed, two Kiln records that disagree, a missing record, a placement that parts from its view, a target that is not alive as written, an exposed step. `unseen` is never `keep`, never an edit, and is refused by K2.
+- **RQ-17** `reroot` changes only the root's own components. `spell` writes the path of the view holding the *found* declaration. No outcome writes the path of a namespace the name was merely looked up in.
+- **RQ-18** Contests compare the bytes an observer would write (§11.3 contests).
+- **RQ-19** (C1, design 253r2 §2.1) P0 reads a route only from a Kiln record that Kiln's spec says is whole and gives a fail-closed state: a route set, or the first-path record. `using_directive(id)` is the innermost link only: evidence that a directive exists, to refuse and to cross-check the two records, never a path.
+- **RQ-20** (C2) P0 walks the image only through declarations that stand in it byte for byte as written: a using-directive or alias, **wherever its target lies**, is trusted only when its own target name is alive as written (`denotes`, §11.1); a dead target is `unseen` (`alias_dead`), an unseen one `unseen` with its own cause.
+- **RQ-21** (C3) One route is enough for an anchor; a step needs every route when its views can part: reached from `cur = M` and denoting a non-root namespace under the root (an exposed step, §11.1). Without an exhaustive route set there it is `unseen`.
+- **RQ-22** (C4) A directive at `M` that denotes the `S` view moves the scope its nominated names appear in for unqualified lookup ([namespace.udir]/2): such a step is dead for an unqualified component (`Shift`). Qualified lookup is not affected.
+- **RQ-23** (design 253r3 §2) P0's outcome for a written name is a function of the events of its own components' routes and of facts obtained by walking the written names of the see-through declarations on them (a namespace alias, a written using-directive, a using-shadow). No view, liveness or side is concluded from a resolved entity (`resolve_alias`, a target's namespace, `strip_shadow`, `first`, `entity`). The view changes only at the start, at the root's own name, at a found namespace outside the root, and by `denotes`. `rq_inv_rows_reads_no_resolved_target` and `rq_inv_dead_written_name_never_keeps` hold it.
+- **RQ-24** (253r3 §4) A using-shadow on a route is trusted only when its using-declarator's own outcome keeps its entity: `keep`, or `reroot`/`spell` at a claim site (`carried`, §11.1). Otherwise the name is `unseen` (`shadow_dead`).
+- **RQ-25** (253r3 §5) The side of a found declaration is θ (§11.2): its π when it is written in an opening of its own namespace, else the θ of the declaration it redeclares. π of a declaration written outside its namespace is never read as the side lookup finds it on.
+- **RQ-26** (253r3 §6) A step whose alive routes leave different views is `unseen` (`step_disagree`); no proposal is built on it. The combination of a component's routes is the total table of §11.3.
+
+### 11.1 Terms
+
+- **Row.** One entry of Kiln's written-reference table (`WrittenRefs`, Kiln
+  `spec/ast.md` §18): a name as written, with the declaration it denotes
+  (`entity`), what lookup found when that differs (`found`), the declaration
+  that holds it (`enclosing`, Kiln §18.3), the component to its left
+  (`qualifier`), its syntactic role and how lookup found it (`how`). Rows are
+  taken in `WrittenRefId` order. Kiln's token-less selections (§18.15) are not
+  rows; they are counted (`m4.rq.token_less`).
+- **Written name.** One qualifier chain of rows, from its leader to its
+  terminal (the row no other row qualifies), linked by `qualifier` entry
+  links (RQ-14). Its text runs from the start of the terminal's qualifier
+  (`::` when written) to the end of its last token (Kiln `qualified_lo` to
+  `range.hi`); a row's own text is its prefix of the chain. An edit of a row
+  covers its whole written name (R12). A row that two rows qualify (a fork),
+  or a chain that never reaches a leader, fits no class (RQ-2): the work stops
+  with `unclassified row (RQ-2): <why> at <file>+<offset>`, never a default
+  (`rq_name_fork_is_unclassified`).
+- **Component.** A row of a written name's chain. Its **lookup** is
+  unqualified (the leader), global (`::` before the leader), in a namespace
+  (the component before it denotes a namespace, by name or by alias), or in a
+  class or enumeration. The walk W (§11.3) reads the first three.
+- **Anchor** (RQ-14, amended by design 253r §2.1 and 253r2 §2.2). The first
+  component of a written name, from the leader, with a found declaration
+  (below) that is neither a namespace nor a namespace alias; a component that
+  found nothing is an anchor. (A lookup that retains a namespace and an alias
+  of it, Kiln K-g, is one step with two routes, which must agree.) Components before it are **prefix** rows, aliases included; after
+  it **tail** rows. A name with no anchor ends in a namespace or an alias: its
+  terminal's role must be `using-directive` or `ns-alias` (a target the fold
+  decides), else it fits no class (RQ-2).
+- **Step.** A declaration on a component's route that is not its found
+  declaration: a namespace alias (found as a prefix), a using-directive. The
+  implicit directive of an unnamed namespace (Kiln `DeclFlags::IMPLICIT`) is
+  transparent: the unnamed namespace has openings on both sides like any
+  other, and its found member decides. Kiln's first-path record lists it
+  (`udir_path` of `v` in 253r2's `un_pre.cpp` is `[legacy→x, x→(unnamed)]`,
+  the second flagged `IMPLICIT`), and `using_directive(id)` may name it (Kiln
+  K-j, to be documented in Kiln §18.16.4); neither makes it a written
+  directive. Any other step is a declaration with a placement. A
+  using-shadow is a see-through declaration too: it is a found declaration
+  with a placement and a written name of its own, its using-declarator
+  (`carried`, below). A component
+  is a **step component** when its found declarations are namespaces or
+  aliases (it is before the anchor, or a name with no anchor's terminal).
+- **Exposed step** (design 253r2 §2.4). A step component whose found
+  declaration is a non-root namespace under the root, or is a namespace alias
+  (whatever it denotes: no rule reads its resolved target, RQ-23), and whose
+  routes are not an
+  exhaustive set: (a) an unqualified lookup with no route set (cause
+  `step_multi`; Kiln K-g asks for the set), or (b) a `Qualified` set with a
+  written using-directive step on some route (cause `step_paths`; Kiln K-h).
+  Under the relocation such a namespace has two views, and from a moving view
+  two routes to it can come to name different ones (a namespace and its
+  alias, two directive paths, two aliases). From `S` or `Out` they cannot
+  (lemma L1: an alive route from there never reaches `M`), so an exposed step
+  is `unseen` only when the walk reaches it with `cur = M`. A qualified lookup
+  with no written directive step is whole: Kiln's `Qualified` set records one
+  route per retained declaration and does not coalesce a namespace with its
+  alias or two aliases of one namespace (Kiln K-i, confirmed on 253r2's
+  `ag_pre.cpp`; Kiln WP-4163 pins it). The root namespace and a namespace
+  outside the root, found as themselves, have one view and are never exposed.
+- **`denotes(d)`** (design 253r2 §3, 253r3 §3) for every namespace alias and
+  every written using-directive `d`, wherever its target lies: the view the walk of
+  `d`'s own target name `T`, as written, ends in. `T` is the name whose rows `d`
+  holds (`enclosing == d`, Kiln §18.3; role `ns-alias` or `using-directive`).
+
+  ```
+  no rows, a cycle, or T's terminal row found something that is not a namespace or alias   → unseen (alias_dead)
+  w := W(T, S), started at Out if T follows `::`, else at π(d)
+  w is Alive{cur}                                             → cur      (Out, S or M)
+  w is Dead                                                   → unseen (alias_dead)
+  w is Unseen(c)                                              → unseen (c)
+  ```
+
+  An unseen target passes its own cause (coordinator ruling, WP-253 fix
+  round 2: an exposed step in the target walk is `step_multi`, an incomplete
+  route set `route_incomplete`); `alias_dead` is only for a dead target, a
+  cycle or a target with no rows.
+
+  There is no "passes through the root" arm: a target through the root's
+  name gives `S` because the root's name sets `cur := S` and the rest of the
+  walk stays alive. There is no "outside the root" arm either (253r3 §3): a
+  target that reaches a namespace outside the root through a root alias on
+  the other side, through a using-directive in the root on the other side, or
+  through an alias in an inline namespace of the root on the other side is
+  dead as written, and its spelling finds another namespace in the image
+  (`rq_udir_target_outside_root_dead_as_written_not_keep`,
+  `rq_alias_target_outside_root_dead_as_written_not_keep`,
+  `rq_udir_target_outside_root_staying_holder_moving_alias`). A target that
+  names the outside namespace itself, or reaches it through an alias on the
+  walk's own side or outside the root, denotes `Out`. A dead target is `unseen` in every position (an alias of
+  a moving alias, `M2 = legacy::L`; a rooted alias through one,
+  `L2 = ::legacy::L`; a relative target whose hop is on the other side; an
+  alias at `Out` or `S` naming an alias at `M`). `denotes` is always computed
+  with `root_side = S`, also inside `W(name, M)`: the alias's bytes do not
+  change because a name using it is rerooted. Exposure applies inside target
+  walks (`namespace L = a;` in a moving opening was an exposed step from `M`
+  before K-g; with WP-4163 `a` has a route set and is walked). Until WP-245 makes the fold's U1/U3 decisions
+  readable it is *as written* (A-as-written: the fold does not retarget a
+  directive or alias whose target P0 read as alive). Memoised.
+- **`carried(s)`** (design 253r3 §4) for a using-shadow `s` found on a route.
+  `u` is the using-declaration that introduced `s` (Kiln `shadow_using`); `U`
+  the name whose rows `u` holds with terminal role `using-decl`.
+
+  ```
+  no such name, or more than one                          → false
+  o := P0's outcome for U (§11.3; memoised; in progress or no holder → false)
+  o is keep                                               → true
+  o is reroot or spell_<s> V, and U has a claim site      → true
+  otherwise                                               → false
+  ```
+
+  An edit counts because it keeps the declarator's entity and leaves the
+  shadow's place and π as they were; it assumes the edit is written
+  (A-applied: K2 refuses the names through a shadow whose declarator's claim
+  it declines). A `using enum` declaration's shadows have no such name and are
+  not carried. Block-scope and class-scope shadows are class L and are not
+  asked.
+- **Leader.** The first component of a written name: the row reached from a
+  row by following `qualifier` entry links; a `::` link (global) or a
+  decltype/specifier link ends the walk.
+- **Lexical unit, holder.** The declaration that holds a row is its
+  `enclosing`. A declaration's lexical placement is its lexical context chain
+  (Kiln `lexical_ctx`), not its semantic one: an out-of-line member definition
+  is in the opening it is written in, a hidden friend in its carrier class.
+- **Root opening.** A `Namespace` declaration whose path (unnamed components
+  included) is `--from`.
+- **Side.** `M` (under the root, in an opening the plan renames: it moves to
+  `--to`), `S` (under the root otherwise: it stays), `Out` (not under the
+  root). **π** is the side the plan gives a declaration (§11.2); **σ** the side
+  the stay set gives a unit (`StaySetPart`, §5.2).
+- **Found declarations** of a row: the `found` declarations of its lookup
+  routes (Kiln §18.16) when Kiln records them complete; for a dependent row
+  without routes, the `found` members of its definition's found set (§18.12);
+  otherwise the declaration the row records (`found`, else `entity`). A
+  using-shadow counts as itself. Routes Kiln marks incomplete give none.
+- **Namespace view.** The namespace that holds a declaration semantically (its
+  first `Namespace` context), seen from one side: the `M` view of a namespace
+  under the root is spelled under `--to`, the `S` view under `--from`.
+
+### 11.2 The world π and placement honesty H
+
+π is defined for every declaration of the unit:
+
+1. A root opening's side is `M` if the plan holds a `replace` claim at its name
+   token (`plan_blocks`, §9), and it is in no wrap run that a wrap claim is
+   emitted for; otherwise `S`. (No wrap claim is emitted on `main` before
+   WP-194: a mixed block is renamed whole, so all of its members are `M`. A
+   plan that holds an insertion claim fails the census closed until package K6
+   reads wrap runs. So does a plan holding a `replace` that is not at the
+   tier-0 name token of a root opening of the unit: every `replace` must rename
+   a root opening π reads as `M`. A rename in a macro body (tier 2, 193-G2), at
+   a macro argument (tier 1) or at a macro invocation fails closed; on `main`
+   such an opening is refused (`macro_body`, `crossing`, §9) before any is
+   written.)
+2. Any other `Namespace` declaration takes the side of the first root opening
+   on its lexical context chain, and is `Out` if there is none.
+3. Any other declaration takes the side of the first `Namespace` declaration on
+   its lexical context chain, passing through linkage specifications, `export`
+   blocks, classes, functions and enumerations; it is `Out` if the chain reaches
+   the translation unit first (a qualified definition written outside every
+   opening, `int legacy::f() {}` at file scope, is `Out`; as a found
+   declaration its side is θ, below).
+
+π is read from the plan's claims, never from the stay set (RQ-1).
+
+**The found side θ** (RQ-25; design 253r3 §5). π is lexical; lookup finds a
+name in the views of its namespace where the entity is introduced. For a found
+declaration `d` that is not a namespace, an alias or a using-shadow:
+
+```
+in_context(d):  L := the first lexical context of d that is not transparent (Kiln `is_transparent`);
+                L is a namespace opening or the translation unit, and
+                enclosing_namespace(L) == enclosing_namespace(d)
+in_context(d)                      → π(d)
+else p := Ast::prev(d):   some     → θ(p)
+                          none     → π(d)
+more than 1024 links               → none (unseen, placement)
+```
+
+A declaration written in an opening of its own namespace has its π. One
+written elsewhere that redeclares (a qualified definition at file scope or in
+an enclosing opening, a friend that redeclares, a block-scope redeclaration)
+introduces nothing and takes the side of what it redeclares. One written
+elsewhere with no earlier declaration (a friend's or a block's first
+declaration, a tag first named in a class) declares its entity into the
+namespace enclosing its text: π. `need`, the direct spelling's side and the
+contest's found sides read θ; H, `found_refused`, the pins and every holder,
+alias, directive and shadow read π (`rq_found_side_chain_rule`,
+`rq_found_side_definition_at_file_scope`,
+`rq_found_side_friend_redeclaration_other_side`,
+`rq_found_side_block_scope_redeclaration`).
+
+**H (placement honesty)** holds for a unit when, for every root opening in an
+owned file at which the plan holds a `replace` or a `keep`, every member of the
+opening (recursively through nested openings, linkage specifications and
+`export` blocks; the units of §9 M1), whose unit key exists, has σ(unit) =
+π(member). Implicit and invalid members are not checked (Kiln
+`DeclFlags::IMPLICIT`, `INVALID`): a namespace-scope anonymous union's
+variable and `IndirectField`s are written by the union's text and share its
+unit, so they would only repeat its break (`rq_world_h_skips_implicit_members`). σ is read through `BasisLookup::is_stay`, which records the
+consulted entry. A unit with σ ≠ π fails the map as a broken basis (RQ-1),
+with the error `h_violation: broken basis (RQ-1): <unit> (π <side>, σ
+<side>), …`. On `main`, where the fold does not yet refuse a mixed block
+(195r §2) and no wrap is emitted, every stayer of a renamed mixed block breaks
+H: the census counts it (`m4.rq.h_violation`) and the checked entry point
+fails. A root opening the plan refuses (a `refuse` claim at its anchor) holds
+neither claim: π reads it `S` and H is not checked there, so on a round with
+refusals `h_violation` is 0 exactly where the refused opening's units would
+break it. A refused nested opening inside a renamed root changes no π: its
+members keep the root's `M` (WP-253 ruling 3). The census labels such rounds
+(`m4.rq.round.*`) and counts a contest whose found declaration lies under any
+refused opening, root or nested, as `contested_refused` (§11.3, WP-253 item 6).
+
+**Entry points.** `requalify::survey_unit` (the census) runs `plan_blocks` and
+then §11.2–§11.3, and counts H without enforcing it. A basis refusal
+`plan_blocks` does not plan (`unplanned_refusal`, §9 SF-B2; WP-194 consumes them)
+does not fail the census: its block (or nested opening) is left without a claim,
+so π reads it `S` (it is not applied this round), and it is counted
+(`m4.rq.unplanned_waived`). `requalify::census_unit` waives nothing and fails on
+an unplanned refusal as `plan_unit` does, and on a break of H (RQ-1).
+
+### 11.3 Row classes and P0
+
+Every row is in exactly one class, the first of this table it matches (RQ-2).
+The role match is closed: no default arm; a row that fits no class stops the
+work with `unclassified row (RQ-2): role <role> at <file>+<offset>`.
+
+| Class | Matches | Kiln facts read |
+|---|---|---|
+| L local | the row's `found` (else `entity`) is a template parameter, a function parameter or a label, or its semantic context (a structured binding's included: one at namespace scope is a member of the namespace and not local, `rq_row_class_l_transparent_contexts`), past linkage specifications, `export` blocks and unscoped enumerations, is neither a namespace nor the translation unit (a block, class or scoped enumeration scope); a row with no `found` or `entity` of its own (a dependent row) whose found declarations (§11.1, the sources P0 reads) include one that is local by the same test (a dependent `legacy::C::sm(t)` whose definition set is `C::sm(int)`, `C::sm(long)`: lookup stops in the one scope it finds the name in, so the set is that scope's; `rq_row_class_l_dependent_class_member_set`); a row that found nothing and whose role is `member`, `designator` or `label` | `found`/`entity`, else the found declarations; the declaration's kind and context (Kiln `is_transparent`) |
+| X read-only / uneditable | the whole written name has no tier-0 file range in an owned file: either end is a macro location, Kiln marks the range inexact (`REF_INEXACT`), the range is refused, it is a macro argument's, or its file is not owned | file class; the tier of the tokens (R8, R12) |
+| O operators, literal suffixes | role `operator` or `ud-suffix` (token-less selections are class O too, and are not rows) | `RefRole` |
+| A ADL | `how == Adl`; a dependent row whose definition's found set allows ADL; a row with a `SpecRef` whose `how == Adl` | `how`, found set flags, specialisation rows |
+| T declaring tags | role `elaborated` that is not a friend declarator (`struct S;` naming an existing `S`, an opaque enumeration redeclaration). Kiln's `ElaboratedOutcome` (`Found(E)` where every declaration of `E` is a moved elaborated use) is not readable yet: such a row is role `type` and is classed N (WP-248 handback) | `RefRole`, `enclosing` |
+| D declarative | roles `using-directive`, `ns-alias`, `using-decl`, `redecl` (qualified declarator-ids), `base`, `spec-target`; role `elaborated` held by the class granting friendship (Kiln §18.3) or by a friend declaration | `RefRole`, `enclosing` |
+| N named references | roles `expr`, `member`, `type`, `template`, `nns`, `mem-init`, `concept` | `RefRole` |
+
+A `designator` or `label` row that is not class L fits no class.
+
+Each row is classed by the table on its own; a written name then takes one
+class (RQ-14), in this order: L when its anchor is L (nothing of it is
+written); X when a component from the leader through the anchor is X, or the
+terminal's whole written name is not editable (a macro in the middle of a
+qualifier, `legacy::NS::f()` with `#define NS a`, makes the name X:
+`rq_row_class_x_macro_mid_qualifier`); D when the terminal's role is
+declarative (a D role of the table, or a friend declarator), whatever the
+anchor's role (`legacy::C::f` in a qualified declarator-id is D although its
+anchor `C` is a type); else the anchor's class. The anchor row carries the
+name's class and P0; prefix and tail rows keep their own class and propose
+nothing (`prefix`, `tail`). Only an anchor whose name is class D or N has a
+claim site: its own whole written name's tier-0 range. A tail is found in the
+anchor's scope, so its spelling follows the anchor's and it is not asked
+again (design 195-Ka §3.1 does not name this outcome; it is `tail` here).
+
+Class A's third source adds nothing to its second on a parsed unit: Kiln
+§18.12.4 states, for a specialisation's row `r` of an entry with found set `S`,
+"`r.how == Adl` implies `S` has `ADL`" (the whole sentence: "For a row `r` of
+an entry with set `S`, in a specialization without errors: `r.how == Adl`
+implies `S` has `ADL` and `r` is not from `S`"; a unit with errors fails its
+parse, `ObserverErrors`, before any survey); a `SpecRef` is recorded only for
+a `DEPENDENT` entry or a member qualifier's component (§18.9.1), whose lookup
+is not argument-dependent; and every dependent call whose lookup may be
+argument-dependent has a set, flagged `ADL` (§18.12.2: an unqualified
+dependent call, "`ADL`: argument-dependent lookup at each instantiation adds to
+it"; the same with nothing visible, "empty: lookup ran and found nothing" and
+"`ADL`: only argument-dependent lookup can resolve it"; a dependent operator,
+"`ADL`"), so the second source already holds for any entry the third could. It
+is kept as the record Kiln gives and pinned on hand-built rows (`rq_class_a_sources`). Keyed substitution rows (`SubstRef`,
+§18.14) are not a source: they are recorded only under
+`ParseOptions::written_ref_keys` ("opt-in under the table"), which Slip never
+sets, and `slip_kiln` refuses `-fkiln-written-ref-keys` in a compilation
+command.
+
+**P0** (RQ-15; design 253r §2), computed for every written name and counted,
+never written by K1. It is read once per name, at the row that carries the
+name's outcome: its anchor, or the terminal of a name with no anchor.
+
+**The walk** `W(name, root_side) → Alive(used_root) | Dead | Unseen(cause)`,
+with `root_side ∈ {S, M}`, over the components from the leader through the
+anchor (through the terminal for a name with no anchor). State: the view
+`cur ∈ {Out, S, M}` (design 253r2 §2.2).
+
+```
+cur := Out if the leader follows `::`, else π(holder)
+static check: any component with an Unseen event (its cause)               → Unseen
+for each component c, leader through anchor:
+    R := c's routes to read:  a step: every route;
+                              an anchor: the selected routes, or every route when none is selected;
+                                         a using-declarator (role using-decl): every route
+    each route in R is run from the same cur and gives Alive(view), Dead or Unseen(cause):
+        c is exposed and cur == M                                          → Unseen (its cause)
+        for each step:
+            Inline(n), the implicit directive of an unnamed namespace     → nothing
+            Udir(d):  need(π(d))
+                      t := denotes(d)                                      (unseen → Unseen)
+                      if c's lookup is unqualified, π(d) == M and t == S   → Dead   (Shift, RQ-22)
+                      cur := t
+        f := the route's found declaration
+        f is the root namespace:             cur := root_side;  used_root := true
+        f is a namespace outside the root:   cur := Out
+        f is any other namespace:            nothing
+        f is a namespace alias:              need(π(f));  cur := denotes(f)            (unseen → Unseen)
+        f is a using-shadow:                 need(π(f));  not carried(f) → Unseen (shadow_dead)
+        otherwise (c is the anchor):         need(θ(f))                                (no θ → Unseen (placement))
+    the component, by the first rule that matches (RQ-26):
+        some route is Unseen                                   → Unseen (the first such route's cause, in Kiln's route order)
+        c is a step and two alive routes left different views  → Unseen (step_disagree)
+        some route is Dead                                     → Dead
+        c is a step                                            → cur := the alive routes' one view
+need(p):  alive iff p == Out or p == cur;  else Dead
+```
+
+- A namespace is never asked for a side (RQ-14). Its view is `cur`, carried
+  from the root's name, the holder, or an alias's `denotes`.
+- `need` is the only test. It reads π of a declaration on the route. It never
+  asks what else the view holds.
+- **Placement and view agree.** A found declaration whose θ (§11.2) is `Out`
+  while the namespace holding it is under the root, or `S`/`M` while it is
+  not, and an alias, directive or shadow whose π parts from its holding
+  namespace the same way, makes its component `Unseen` (`placement`): π is lexical
+  and the view semantic, and where they part P0 cannot say which view holds
+  it (`rq_placement_view_mismatch_is_unseen`; the parsed case is the
+  enumerators of an enumeration defined at file scope,
+  `rq_placement_enumerator_of_file_scope_enum_is_unseen`).
+- A step's alive routes must leave one view, else the name is `unseen`
+  (`step_disagree`, RQ-26: the direct spelling would repeat the ambiguity
+  when the second declaration is in the same inline namespace set,
+  `rq_step_disagreement_inline_alias_twin_is_unseen`); an anchor's are not compared (its found
+  declaration is one entity wherever it moves, RQ-21). A step reads every
+  route, never only the selected one: for two aliases of one namespace
+  "selected" would hide the second. Rule 1 precedes rule 2: a step with an
+  unseen route is unseen by that route's cause even when its alive routes
+  disagree (`rq_walk_route_agreement_two_aliases`: `Q::L` from a moving `h`
+  stays `step_paths`, its exposed route's cause, not `step_disagree` as design
+  253r3 §9 expected).
+- **A using-declarator reads every route** (coordinator ruling on WP-253 fix
+  round 3, 2026-12-03). It introduces every declaration its lookup found
+  ([namespace.udecl]/1), so all of them are its anchor's found declarations:
+  two sides give `split`, and `carried` (§11.1) is false for its shadows. The
+  test is the row's recorded role; Kiln marks one route selected on such a row
+  today (ledger row 107, Kiln WP-4236), and when it marks every route or none
+  the plain anchor rule covers it
+  (`rq_shadow_split_declarator_overload_bound_by_call_not_keep`,
+  `rq_shadow_split_declarator_sides_swapped`,
+  `rq_shadow_split_declarator_template_set`). A declarator whose found
+  declarations are on one side (`using std::swap;`) is unaffected.
+- W is a pure function of hand-buildable events (`need`, `udir`, `enter`,
+  `root`, `unseen(cause)`, `exposed(cause)`, `shift`), unit-tested without a
+  parse (`rq_walk_keep_reroot_spell`, `rq_walk_need_out_always_alive`,
+  `rq_walk_step_combination_is_total`, `rq_walk_exposed_only_from_m`,
+  `rq_walk_shift_is_dead`, `rq_walk_namespace_outside_root_sets_out`,
+  `rq_denotes_dead_or_unseen_target_is_unseen`).
+- A row with no holder has no start, and when the walk needs it the census
+  fails closed (`requalify: row … has no holder`), never reading a side: Kiln
+  §18.2 gives `enclosing` "`None` only when the table was filled without a
+  TU", so no parsed row reaches that arm (`rq_holder_side_none_fails_closed`
+  pins it on hand-built rows). A leader after `decltype(…)::` starts at the
+  holder (`rq_side_text_leader_rules`).
+
+**Reading a component's routes** (design 253r2 §2.3; on the Kiln pin with
+WP-4004 and WP-4142):
+
+```
+routes_of(c):
+  route_state(c) == Incomplete, or route_flags(c) & ROUTES_AMBIGUOUS       → Unseen(route_incomplete)
+  route_state(c) == Complete:
+      each Route → (found, qual_steps(route), route_selected)              Ordinary and Qualified alike
+      a complete empty set → read as NotInScope, below, over the declarations the row records
+  route_state(c) == NotInScope:
+      c's lookup is in a namespace or global, and c found something        → Unseen(route_missing)   (a Kiln defect)
+      c's leader link is a specifier (decltype, splice) and c is not local → Unseen(specifier)
+      c's lookup is unqualified:                                           the first-path record
+          for each found declaration f (the row's, or each candidate of a dependent row's definition set):
+              status := udir_path_status(c)   (pattern_udir_path_status(c, f) for a candidate)
+              FailClosed                                                   → Unseen(path_fail_closed)
+              Absent:      G1: using_directive(c) names a written directive → Unseen(record_disagree)
+                           route (f, no steps)
+              Complete(p): G2: using_directive(c) names a written directive not in p → Unseen(record_disagree)
+                           route (f, Udir(d) for d in p)
+```
+
+G1 and G2 compare two Kiln records that must agree; a disagreement is
+`unseen` and a Kiln defect to report, never a choice between them
+(`rq_route_record_disagreement_is_unseen`, `rq_route_path_fail_closed_is_unseen`,
+`rq_route_ambiguous_set_is_unseen`, `rq_route_missing_on_qualified_component_is_unseen`).
+A step read from the first-path record, or from a `Qualified` set with a
+written `Udir` step, is exposed when it denotes a non-root namespace under
+the root (§11.1); one read from an `Ordinary` set is not (that set lists every
+distinct route, Kiln §18.16.4 C2).
+
+Which routes are read: an anchor reads the routes Kiln marks
+`route_selected` (the declaration overload resolution or the lookup chose),
+or every route when it selected none (a dependent row, a found set); a step
+reads every route, and its alive routes must leave one view (`rq_route_selected_only`,
+`rq_walk_every_selected_route_is_read`, `rq_walk_step_combination_is_total`). A
+complete set with no route (a lookup no route set describes, such as a class
+member or a built-in winner) is read as `NotInScope` over the declarations
+the row records, so the found set is the same whichever record gave it. Since
+Kiln K-g (WP-4163) an unqualified namespace or alias name has a route set, so
+exposure (a) is left to rows Kiln still gives only a first-path record; a
+qualified step reached through a written directive stays exposed (b)
+(`rq_step_qualified_two_paths_not_reroot`).
+
+**The outcome**, the first row that matches:
+
+| # | Premise | Outcome |
+|---|---|---|
+| 1 | a static `Unseen`; or `W(name, S)` is `Unseen`; or `W(name, S)` is dead, the name passes the root's own name, and `W(name, M)` is `Unseen` | `unseen` (RQ-16), with the cause of the first `Unseen` reached |
+| 2 | the anchor found nothing, or found a namespace among other declarations (a namespace has no side, whatever else is found and in any order: `rq_p0_namespace_has_no_side`) | `none` |
+| 3 | `W(name, S)` is alive | `keep` |
+| 4 | `W(name, M)` is alive and used the root | `reroot`: the root's own components replaced by `--to`; nothing else of the name changes (RQ-17) |
+| 5 | the anchor's found declarations have one side `s` and one view `V` (`V` not under the root when `s` is `Out`) | `spell_<s> V`: the name up to the anchor replaced by the full path of `V` on side `s` |
+| 6 | the found declarations are on two sides | `split` |
+| 7 | else | `view_split` or `none`, by the view rule below |
+
+A name with no anchor reaches rows 1–4 only when its walk has a `need` (an
+alias on the way); otherwise it stays `prefix` and the fold decides it, and
+in row 5 it is `none`. A name that is not rooted (its start is π(holder))
+never reaches row 4: `keep` or the direct spelling. `spell_out` is reachable
+(the direct name of a declaration outside the root). `split`, `view_split`
+and `none` propose nothing; K2 (WP-249) refuses or holds them, and refuses
+`unseen` (`route_unseen`). `unseen` is not replaced by the direct spelling
+even where that spelling would be right: it would write edits that Kiln K-g
+then turns back into `keep`.
+
+A direct spelling is a name nobody wrote: P0 has no lookup record for its
+components. When the image holds a moving alias that denotes `S` beside the
+`M` view of the namespace it is named after, the spelling is ambiguous there;
+a qualified namespace name that finds two namespaces is an error, never
+another binding, so the judge rejects the image
+(`rq_direct_spelling_meets_cross_side_alias_judged`). The fold's alias
+retarget (WP-245) removes it.
+
+**Causes of `unseen`** (design 253r2 §2.6), counted over class D and N names
+as `m4.rq.unseen.<cause>`: `route_incomplete` (a set Kiln marks incomplete or
+ambiguous), `route_missing` (a qualified or global component that found
+something with no route set: a Kiln defect), `path_fail_closed` (Kiln's
+first-path record failed closed), `record_disagree` (guard G1 or G2),
+`specifier` (after `decltype(…)::` or a splice, the anchor not local),
+`placement` (θ or π and the view part), `alias_dead` (a `denotes` target dead as
+written), `shadow_dead` (a using-shadow whose declarator's outcome does not
+keep its entity), `step_multi` (exposure (a)), `step_paths` (exposure (b))
+and `step_disagree` (a step's alive routes leave different views). The census
+stop's 0.5 % bar is read per cause; with K-g on the pin (WP-4163)
+`step_multi` is left to rows with only a first-path record, and a count over
+the bar is a Kiln request, reported, not tuned. Any other cause over
+the bar, or `contested_unseen` not 0 from another cause, stops the unit.
+
+- `view(r)`: the namespace holding a found declaration semantically is Kiln's
+  `Ast::enclosing_namespace` (the innermost enclosing namespace's first
+  declaration, so every opening of one namespace is one view). The view of a
+  row is defined only when one namespace holds every found declaration, and
+  is read after every found declaration's view: Kiln does not specify the
+  order of a found set ("clients treat them as a set", §18.12.3), so no rule
+  may read a "first" one (`rq_spell_view_order_independent`). Over every
+  found declaration's view: `none` when any found declaration is held by no
+  namespace (the global namespace has no view to spell toward), whatever the
+  other views are and whatever their order; else `spell` when one namespace
+  holds them all (`rq_spell_view_namespace_row`), and `view_split` when two
+  differ (a closed set spanning `legacy::a` and `legacy::b`, where a spell
+  toward either would drop the other's candidates;
+  `rq_spell_view_split_across_namespaces`). Kiln's contracts do not make the
+  `none` arm unreachable: π is lexical and the view semantic, so a declaration
+  written inside a root opening but held by the global namespace (a friend
+  redeclaration `friend int ::gf();`) has a side `M` or `S` and no view.
+  Review-248 d found no parsed row that reaches it (each such shape also finds
+  an `Out` declaration and is `split` first); the arm is pinned on hand-built
+  views.
+- Aliases (design 253r §2.4, review-253 F6, 253r2 §3): `namespace NA =
+  legacy::a;` at file scope denotes `S` as written, so `NA::ka()` (a stayer)
+  keeps and `NA::ga()` (a mover) is `spell_m legacy::a`
+  (`rq_alias_split_target_respells_mover`); an alias with a relative target in
+  a moving opening (`namespace L = a;`) has an exposed target step from `M`,
+  so `legacy::L::g()` is `unseen` until Kiln K-g and `reroot` with it
+  (`rq_alias_in_moving_opening_reroots`); an alias whose target walk is dead
+  as written is `unseen` (`alias_dead`) wherever it is used
+  (`rq_alias_of_moving_alias_not_keep`,
+  `rq_rooted_alias_through_moving_alias_not_reroot`); a block-scope alias is a
+  step, and the name is class N at its anchor
+  (`rq_alias_block_scope_tail_mover`); the three positions are pinned by
+  `rq_name_anchor_alias`; an alias or directive whose target reaches a
+  namespace outside the root is read by the same walk, with no arm for the
+  resolved target (253r3 §3).
+- A qualified definition at file scope (`void legacy::C::m() { f(); }`) still
+  starts at `Out` and so over-proposes `spell`; the judge corrects it (fixing
+  the start side belongs with class D declarator names in K2).
+
+P0 keys on the found declaration's placement (RQ-3, RQ-4): an `extern "C"`
+function declared in the old root by a read-only dependency and called
+unqualified from moved code is `Spell(S)` (`195k-cxx/c1_pre`); when lookup finds
+a moving owned declaration of the same C entity, `Keep` (`c1b`); a using-shadow
+in a moving opening found through `legacy::x` is `reroot` although its entity
+is `Out` (`rq_row_found_side_using_shadow`).
+
+Since WP-234 holds the caller of a read-only dependency's declaration in the
+old root, `c1` and `c1b` as written above (no other declaration in `g`'s
+opening) plan `g` as staying: `c1` keeps (found `S`, holder `S`) and `c1b`
+spells toward the `M` view (found `M`, holder `S`), both in a basis the census
+accepts (`rq_row_class_c_linkage_held_caller`). The outcomes above are reached
+only when the opening also holds a mover, so that it is renamed whole and `g`
+breaks H (a broken basis; `rq_row_class_c_linkage_found_decl_side`). Their
+fixtures need that mover to stay reachable after WP-234 until a basis exists in
+which `g` moves and the found declaration stays.
+
+**RQ-14** (design 195-Ka §3.1; closes WP-248 F4). P0 is evaluated once per
+written name, at its anchor (§11.1; amended by 253r: a namespace alias is a
+step, not an anchor). A namespace has openings on both sides
+(any kept opening and any renamed one, read-only or owned), so π of a
+namespace is undefined (195-K §2.2 and §2.5 define π for declarations) and
+no rule reads it: before RQ-14 a row naming a namespace took the side of the
+unit's first opening, an answer that depended on include order (349 of the
+357 contests on LLVM `lib/Support`). The prefix rows propose nothing and
+have no site, so they are never contested; the walk reads them (the root's
+name sets the view, an alias's placement is needed). `m4.rq.names_namespace`
+counts rows whose recorded declaration (`found`, else `entity`) is a
+namespace, aliases excluded (a namespace alias is a `NamespaceAlias`
+declaration). Pinned by `rq_name_anchor_include_order` (0 contests in both
+orders), `rq_row_names_namespace_owned_kept_and_renamed`,
+`rq_row_names_namespace_mixed_and_all_movers` (an opening refused as mixed
+and one of all movers, 0 contests in both orders) and
+`rq_name_anchor_alias`.
+
+**Contests** (WP-253 item 2; RQ-18, design 253r §3) compare a site's
+proposal in an observer-independent text form, the bytes an observer would
+write there: `keep`; `reroot`; `spell_<side> <path>`, where `<path>` is the
+view's namespace path **with inline and unnamed components removed**;
+`split`; `view_split`; `none`; `unseen`. Two observers agree at a site iff
+they would write the same bytes there, never by a `DeclId`
+(`rq_contest_compares_path_and_side`). The elided path is exact, not lossy:
+which inline components appear is decided by what the row wrote, and the
+site's text is the same for every observer; `reroot` has no path for the same
+reason. Two units that find `v1::f` and `v2::f` and both write `acme::f` are
+both right (`rq_contest_inline_namespace_unqualified`,
+`rq_contest_inline_namespace_per_unit`,
+`rq_contest_key_elides_inline_and_unnamed`); a real disagreement still is one
+(`rq_contest_inline_namespace_true_split`: `keep` against `reroot`). A
+contested site is in exactly one kind, the first that matches (design 253r2
+§4):
+
+1. `contested_refused`: some observer's found declaration lies under an
+   opening that observer's plan refuses (a `refuse` claim at the opening's
+   anchor), a root or a nested one: any opening on the lexical chain from the
+   one that holds the declaration up to its root, through linkage
+   specifications, `export` blocks and every other context
+   (`found_refused`, WP-253 ruling 3; `rq_contested_refused_through_linkage_block`).
+   The flag is set when ANY found declaration of the site is so placed
+   (`rq_found_refused_any_of_two`). At a refused root π is `S` and H is not
+   checked (§11.2); at a refused nested opening π is unchanged (its root's).
+   Either way the contest is the refused round's, not a requalification
+   question (`rq_contested_refused_round_redeclaration`: one entity, with a
+   redeclaration in a refused mixed root and one in a root of all movers).
+   In the shapes probed (WP-253 ruling 3 handback), a refused nested opening
+   inside a renamed root makes no contest of its own: a redeclaration in a
+   renamed root is `M` as its own is, and one in a kept root is a stayer,
+   whose declaration in the nested opening is uncovered and refuses the root
+   (rule H-F). The flag is observable on the
+   site (`rq_found_refused_nested_opening`,
+   `rq_refused_nested_stayer_refuses_root`).
+2. `contested_h`: some observer's found declaration breaks H.
+3. `contested_unseen`: some observer's outcome is `unseen` (its route is not
+   seen, so its outcome is no answer to compare).
+4. `contested_side`: one entity (by its key) is found on two sides (θ,
+   §11.2: a header declaration in one observer and a file-scope definition of
+   it in another are one side, `rq_contest_file_scope_definition_is_one_side`), over
+   every observer (the C-linkage shape of 195-K §4.4;
+   `rq_contest_c_linkage_is_contested_side`).
+5. `contested_split`: over every observer, the sides the walks demanded (π
+   of each `need`) are not one side: observers see different overload sets,
+   or reach the name through hops on different sides. For this
+   classification only, `Out` counts as a demanded side, so a contest whose
+   observers need `Out` in one unit and `M` in another is `contested_split`
+   (the old meaning; `rq_contest_out_vs_m_is_split`).
+6. `contested_view`: that union has at most one side. Then (lemma V) two
+   `spell` keys have the same side and differ in the namespace path, and
+   `split` or `keep` against `reroot` cannot occur (each demands two sides);
+   what remains is observers that agree on the side and reach the name by
+   different routes or views (`spell_m legacy::a` against `spell_m legacy::b`:
+   `rq_contest_same_side_different_view_has_a_kind`). It is a true contest,
+   handled downstream as `contested_split` is.
+
+Kinds 5 and 6 are complements and the first match is unique, so on every
+round, refused or not, `contested = contested_refused + contested_h +
+contested_unseen + contested_side + contested_split + contested_view`, an
+identity of the tally (`rq_tally_kinds_are_total`, over every combination of
+marks, demanded sides and one entity on two sides). On a **refusal-free
+round** (`m4.rq.round.refused_tus` = 0 **and** `m4.rq.round.unplanned_waived`
+= 0) with no H break, kinds 1 and 2 are 0, so every contest is `unseen`,
+`side`, `split` or `view`; `contested_side` and `contested_view` are expected
+small on LLVM. A waived unplanned refusal leaves its block unclaimed (π `S`,
+H unchecked) as a refused root is, while `refused_tus` stays 0, so its
+contests can land in `contested_side`
+(`rq_waived_root_contest_not_refusal_free`). A census output names its round:
+`m4.rq.round.refused_tus`, `m4.rq.round.refused_roots`,
+`m4.rq.round.refused_nested` (a refused root is a root opening; a refused
+nested opening is counted apart) and `m4.rq.round.unplanned_waived`.
+
+**Macro-body sites** (195-Ka §4): an anchor row of a class X name whose
+components, from the leader through the anchor, are each written in a
+macro's replacement list (`Sites::name_token`'s `macro_body`), whose bytes
+there are in an owned file and whose P0 is `Spell` or `Reroot`, is a body
+site (a read-only macro is none: `rq_x_body_site_readonly_macro_is_none`), counted
+once over every observer by its bytes (`m4.rq.x.body_sites`). Its pins are
+the units a refusal would hold: the movers among the units of its found
+declarations, and its holder's unit when the name is not rooted by its
+spelling (`m4.rq.x.body_pins`, distinct units; `rq_x_body_site_counters`).
+A macro argument, or a name with a component outside the body, is not one.
+
+RQ-4 holds except for dependent rows: their found declarations come from the
+definition's found set, whose `found` is the entity's first declaration when no
+using-shadow is involved (pending a Kiln request to record the visible
+redeclaration there, as routes do).
+
+**Counters** (`m4.rq.*`, registered here per `spec/model.md` §8; K1 reports them
+from the census entry points, a shard does not carry them yet):
+
+| Counter | Definition |
+|---|---|
+| `m4.rq.rows` | Rows of the unit |
+| `m4.rq.names` | Written names of the unit (qualifier chains, RQ-14): one per terminal row |
+| `m4.rq.rows.<class>` | Rows of class `l`, `x`, `o`, `a`, `t`, `d`, `n` (all seven always present) |
+| `m4.rq.p0.<class>.<outcome>` | Rows of a class by P0 outcome `keep`, `reroot`, `unseen`, `spell_m`, `spell_s`, `spell_out`, `split`, `view_split`, `none`, `prefix` (a component before its name's anchor), `tail` (after it) (present when non-zero) |
+| `m4.rq.view_split` | Rows whose P0 outcome is `ViewSplit` (no one namespace holds their found declarations) |
+| `m4.rq.token_less` | Kiln's token-less selections |
+| `m4.rq.h_violation` | Members breaking H (§11.2) |
+| `m4.rq.sites` | Anchors of class D and N names with a claim site (tier 0, owned; RQ-14) |
+| `m4.rq.names_namespace` | Rows whose recorded declaration (`found`, else `entity`) is a namespace; a namespace alias is not one |
+| `m4.rq.hold_gap_udir` | Unqualified names whose walk `W(name, S)` died at a written directive's `need` or at a `Shift` (253r §4, 253r2 §2.6): the outcome is the direct spelling, not `unseen`, and a hold the fold should have made; expected 0 once WP-245 holds whole paths |
+| `m4.rq.unseen.<cause>` | Class D and N names whose outcome is `unseen`, by cause (`route_incomplete`, `route_missing`, `path_fail_closed`, `record_disagree`, `specifier`, `placement`, `alias_dead`, `shadow_dead`, `step_multi`, `step_paths`, `step_disagree`; all always present) |
+| `m4.rq.round.refused_tus` | 1 when the unit's plan holds a `refuse` claim, else 0; across observers (`ContestTally`), the observers whose plan does |
+| `m4.rq.round.refused_nested` | Nested openings (under `--from`, not roots) at whose anchor the unit's plan refuses; across observers, distinct by (file, offset) |
+| `m4.rq.round.refused_roots` | Root openings at whose anchor the unit's plan refuses; across observers, distinct by (file, offset) |
+| `m4.rq.unplanned_waived` | `survey_unit` only: unplanned basis refusals left unclaimed (§11.2) |
+| `m4.rq.round.unplanned_waived` | Across observers (`ContestTally`): the sum of the observers' `m4.rq.unplanned_waived`; a round with any is not refusal-free (WP-253 F5) |
+| `m4.rq.shared_sites` | Across observers: claim sites two or more observers propose at |
+| `m4.rq.contested` | Across observers: shared sites where their P0 proposals differ |
+| `m4.rq.contested_h` | Across observers: contested sites where some observer's found declaration breaks H (its π is not its unit's σ), and that are not `contested_refused`. It does not establish that the contest comes from the break: an observer that agrees with another may be the one that finds the H-breaking declaration |
+| `m4.rq.contested_refused` | Across observers: contested sites where some observer's found declaration lies under an opening (root or nested) its plan refuses (RQ-14 contests, kind 1) |
+| `m4.rq.contested_unseen` | Across observers: contested sites, neither `contested_refused` nor `contested_h`, where some observer's outcome is `unseen` |
+| `m4.rq.contested_side` | Across observers: contested sites of none of the kinds above where one entity is found on two sides |
+| `m4.rq.contested_split` | Across observers: contested sites of none of the kinds above where the sides the observers' walks demanded (`Out` included) are not one side |
+| `m4.rq.contested_view` | Across observers: contested sites of none of the kinds above (the demanded sides are at most one: same side, different view or route). `contested` is the sum of the six `contested_*` kinds |
+| `m4.rq.x.body_sites` | Across observers: distinct owned macro-body sites whose P0 is `Spell` or `Reroot` (195-Ka §4) |
+| `m4.rq.x.body_pins` | Across observers: distinct units the body sites' refusals would pin |
+
+The `contested*`, `shared_sites` and `x.*` counters are the census tool's
+(`ContestTally`, fed one observer at a time with `add_survey` and independent
+of their order), and so are the across-observer values of the `round`
+counters; every census output carries the `round` counters, zero or not; K1 writes no claim, so `reduce` has nothing of
+them to compare until package K5 designs a wire form (design §2.9).
+
+## Tests
+
+- `crates/slip_model/tests/migrate.rs` — reader guards and round trips for
+  `FactBlob`, built-in fact kinds `1..=7`, `32` and `33`, unknown future fact
+  kinds (`8..=15`, `29..=31`, `>= 34`), shard sections 40 (`facts`) and 41
+  (`consulted`), `BasisRoot` (`BASI`), all four basis parts, `Policy::parse`,
+  `BasisLookup`, and unlisted section ids `35..=39`.
+- `crates/slip_model/tests/migrate_survey.rs` — round trips and per-field reader
+  guards for all 13 WP-192 survey fact kinds (`16..=28`) plus forward
+  extensibility (`8`, `29`).
+- `crates/slip_model/tests/pins.rs` — binary/JSON round trips, byte
+  preservation when absent, and a reader-guard row for every field of shard
+  section 46 (`pins`) and edit-set section EDTS 3 (`pins`), including subject
+  membership and missing-section-46 enforcement when section 41 is present.
+- `crates/slip_reduce/tests/fold.rs` — fold engine unit tests, fixed-point S7
+  chains, `S4Adl` and `adl_hold` post-fixpoint guard tests (`adl_hold_*`),
+  pluggable `FoldRule` extensibility, `basis_stale` checks, consulted-entry
+  negative-lookup remapping, and the 2,400-shard / 3,000-blob cost-guide
+  benchmark plus lazy per-file part loading verification.
+- `crates/slip_reduce/tests/survey.rs` — 12-section report unit tests (text and
+  `slip.survey.v1` JSON), census aggregation (`slip.census.v1`), closure mover
+  filtering, cross-observer S2 exclusion, uncovered intersection, and content
+  digest rejection for WP-192 blobs.
+- `crates/slip_reduce/tests/pins.rs` — multi-observer pin-set join in
+  `reduce`, absorbing `pin none` in both observer orders, absent vs empty
+  distinction, unselected-subject refusal/pin dropping, and EDTS 3 omission.
+- `crates/slip_refactor/tests/relocate_fold.rs` — end-to-end multi-observer C++
+  parsing, raw fact extraction, blob deduplication (`facts-blob-written-once`)
+  and fold tests covering every named test of WP-175.
+- `crates/slip_refactor/tests/relocate_survey.rs` — 13 tests covering raw-fact
+  invariance across all 13 survey fact kinds (`16..=28`) under differing
+  policies/stay sets, `survey_directive_table_one_pass`
+  (`m4.s0.directive_table_passes == 1`), row-level checks for every kind
+  `16..=28` (WA1–WA5, MF1–MF3, SF1–SF3, O1–O6), and variant probes with every
+  C++20 TU checked by `clang++-19 -std=c++20 -fsyntax-only`.
+- `crates/slip_cli/tests/migrate_survey.rs` — end-to-end CLI tests for `basis.0`,
+  `census.json`, shard section 40 and `m4.s0.*` counters, round-0 shard reuse on
+  policy change, `--format json`, and both policy errors (exit status 3).
+- `tests/transform/migrate/survey-*` — 20 non-`xfail` pipeline fixtures covering
+  every report section (`survey-<section>`) and every named case of WP-192.
+- `xtask/tests/corpus_survey.rs` — unit tests for `cargo xtask corpus survey`
+  and the LLVM rung-1 owned set.
+- `crates/slip_refactor/tests/relocate_blocks.rs` — M4-M1a block disposition
+  and rename tests, W1–W4 and SF2 probes plus adversarial variants, owned vs
+  read-only macro body votes/refusals, crossing refusals, two-observer identical
+  claims, consulted negative-lookup remapping, and the in-process migration case
+  driver (`tests/common/migrate_driver.rs`).
+- `crates/slip_refactor/tests/relocate_requalify.rs` — §11: the world
+  (`rq_world_*`: all movers, an unwired mixed run, linkage blocks, nested
+  openings, out-of-line members and hidden friends, H failing the map, an
+  insertion claim, a macro-written opening and a `replace` at any site but a
+  root's tier-0 name token failing the world closed), one `rq_row_class_*` per
+  class of §11.3 (a rebuilt file's rows included) with P0 outcomes (`c1`,
+  `c1b`, a using-shadow), the class order, the walk's lexical start side
+  and its leader rules (`::`, a two-component rule), an `Out` found side,
+  `Split`, the spell's view (`ViewSplit` across namespaces, one namespace over
+  two openings), the X, L and A rules on a macro-spelled qualifier, an
+  unresolved member and a definition set alone, a `keep` beside the root's
+  `replace`, the `c1` shapes without a mover, counters, the shared-header contest tally, contests from
+  a forward declaration breaking H, and `contested_h` as any observer's
+  break. RQ-14 (`rq_name_*`): the anchor (nested namespaces, an alias, a
+  class then a member, none, a split), prefix rows without a site, a
+  declarator name as D, a namespace terminal as D, a template argument as a
+  name of its own, a fork as unclassified, and 0 contests from include order
+  (owned openings included, a mixed opening beside one of all movers);
+  contest kinds (`rq_contest_*`, `rq_contested_refused_round_redeclaration`),
+  body sites (`rq_x_body_site_counters`), a dependent designator, a macro in
+  the middle of a qualifier, and H skipping implicit members (a CTAD, a
+  namespace-scope anonymous union). RQ-15 to RQ-18 (design 253r FR1): the
+  walk on hand-built events (`rq_walk_*`), a qualified or global lookup
+  through a using-directive as `unseen` (both shapes, a prefix component
+  included), an unqualified one on the holder's side walked and on another
+  side a hold gap (`rq_unqualified_udir_*`), a direct find beside a directive
+  (`rq_route_direct_hides_directive_reroot`), aliases as steps (`rq_alias_*`,
+  `rq_name_anchor_alias`), inline namespaces in the contest key and a true
+  split (`rq_contest_inline_namespace_*`), `found_refused` through a linkage
+  block and over any found declaration, a read-only macro body, base and
+  specialisation targets after an earlier anchor, a waived refusal's round,
+  and the bug class's variants (`rq_walk_route_declaration_variants`). The order
+  of `found()`'s sources (complete routes, the definition's set, the row's
+  record; incomplete routes unknown), class A's three sources, the holder rule
+  and the view rule are pinned on hand-built rows in `requalify/rows.rs`, since
+  no parsed row isolates them.
+
+## Open questions
+
+- When WP-150 stage 3's ownership join lands on `main`, `ownership` folding in
+  `slip_reduce::fold` can consume the shared join helper directly without
+  changing `FactBlob` or shard section 40.
+- S5 (destination collision detection) and later extensions will plug into
+  `FoldRule` and add fact kinds `>= 8` in later M4 packages without altering
+  the formats specified here.

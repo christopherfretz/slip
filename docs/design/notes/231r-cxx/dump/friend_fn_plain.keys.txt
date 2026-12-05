@@ -1,0 +1,11 @@
+head.h:2:26-2:30  base  'Base' -> Base@head.h:1:8 in=n::S@head.h:2:22
+2:47-2:50  type  'FH2' -> FH2@2:27 in=(anonymous)@2:50 how=injected
+2:68-2:69  nns  'T' -> T@2:17 in=(anonymous)@2:76
+2:71-2:72  type  'X' -> (dependent) q=2:68 in=(anonymous)@2:76
+2:71-2:72  type  'X' -> n::S::X@head.h:4:10 spec=FH2<n::S>@2:27
+2:52-2:58  template  'void_t' -> void_t@head.h:9:27 in=(anonymous)@2:76
+3:9-3:11  expr  'fg' -> fg@2:44 in=u@3:5 how=adl adl-ns=::,n@head.h:2:11 adl-cls=FH2@2:27,n::S@head.h:2:22,Base@head.h:1:8 adl-bring=::<-FH2@2:27,Base@head.h:1:8;n@head.h:2:11<-n::S@head.h:2:22 routes=adl-friend(FH2@2:27->fg@2:44)
+3:16-3:17  nns  'n' -> n@head.h:2:11 in=u@3:5 routes=ord(::->n@head.h:2:11)
+3:19-3:20  type  'S' -> n::S@head.h:2:22 q=3:16 in=u@3:5 routes=qual(n@head.h:2:11->n::S@head.h:2:22)
+3:12-3:15  template  'FH2' -> FH2@2:27 in=u@3:5
+token-less  2:78  builtin-conversion -> (builtin) in=(anonymous)@2:76 how=builtin

@@ -186,7 +186,8 @@ pub(crate) fn decl_ref(w: &Walk<'_>, s: &mut Stream, e: ExprId, n: &Node, out: &
         let &DeclRefExtra { qualifier: _, template_args, found_decl: _ } = x;
         template_args
     });
-    decl_ref_extra(w, DeclId::try_new(n.a), args, out);
+    let named = DeclId::try_new(n.a);
+    decl_ref_extra(w, named, args, out);
     out.push(Item::Exec(crate::own_spelling::name_parts, e));
     out.push(Item::Exec(local_value, e));
 }
@@ -393,13 +394,13 @@ pub(crate) fn paren(s: &mut Stream, n: &Node, out: &mut Vec<Item>) {
 // ---------------------------------------------------------------------
 // Calls.
 
-/// `CallExpr`: the flag word (`assume-ignored`; `adl` is `out`), `a` the
-/// callee, `b` the arguments.
+/// `CallExpr`: the flag word (`assume-ignored`; `member-syntax` and `adl` are
+/// `out`), `a` the callee, `b` the arguments.
 pub(crate) fn call(w: &Walk<'_>, s: &mut Stream, n: &Node, out: &mut Vec<Item>) {
     check_bits(
         s,
         n,
-        bit(ExprFlags::ADL) | bit(ExprFlags::ASSUME_IGNORED),
+        bit(ExprFlags::MEMBER_SYNTAX) | bit(ExprFlags::ADL) | bit(ExprFlags::ASSUME_IGNORED),
         Cause::Unaccounted("ExprNode/CallExpr.bits"),
     );
     out.push(Item::Flags(FlagWord::new().bit(has(n, ExprFlags::ASSUME_IGNORED))));

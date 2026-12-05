@@ -89,6 +89,8 @@ pub struct Made {
     pub column: u64,
     /// The entity as a person writes it.
     pub name: String,
+    /// The canonical entity declaration in this unit's AST (in-memory only; not on the wire).
+    pub entity: DeclId,
 }
 
 /// Which test put a dependency entity in `Output::fixed`.
@@ -120,6 +122,8 @@ pub struct Fixed {
     /// include chain of `file` when that declaration lies in a file that is
     /// not read-only by its own path (WP-150 stage 2, additive).
     pub through: Vec<u8>,
+    /// The canonical entity declaration in this unit's AST (in-memory only; not on the wire).
+    pub entity: DeclId,
 }
 
 /// The two lists of the walk `w`, its rule use `counting` (taken from it):
@@ -135,7 +139,7 @@ pub(crate) fn lists(w: &mut Walk<'_>, counting: Option<&Counting>) -> (Vec<Made>
     let mut entities: Vec<(DeclId, Digest, KeyKind)> = w
         .keys
         .iter()
-        .filter_map(|(&e, r)| match *r {
+        .filter_map(|(&e, &(r, _))| match r {
             KeyRes::Key { id, kind, .. } => Some((e, id, kind)),
             KeyRes::None(_) => None,
         })
@@ -160,7 +164,16 @@ pub(crate) fn lists(w: &mut Walk<'_>, counting: Option<&Counting>) -> (Vec<Made>
                 let (file, line, column) = place(w, at);
                 let name = name(w, e, kind);
                 let post = post_key(w, e);
-                made.push(Made { key: id, rule: rule as u64, post, file, line, column, name });
+                made.push(Made {
+                    key: id,
+                    rule: rule as u64,
+                    post,
+                    file,
+                    line,
+                    column,
+                    name,
+                    entity: e,
+                });
             }
             continue;
         }
@@ -186,38 +199,26 @@ pub(crate) fn lists(w: &mut Walk<'_>, counting: Option<&Counting>) -> (Vec<Made>
         let (file, line, column) = place(w, at);
         let through = if file.is_empty() { Vec::new() } else { through_file(w, at) };
         let name = name(w, e, kind);
-        if as_t {
+        let mut push_fixed = |as_| {
             fixed.push(Fixed {
                 key: id,
-                as_: FixedAs::T,
+                as_,
                 file: file.clone(),
                 line,
                 column,
                 name: name.clone(),
                 through: through.clone(),
+                entity: e,
             });
+        };
+        if as_t {
+            push_fixed(FixedAs::T);
         }
         if as_m {
-            fixed.push(Fixed {
-                key: id,
-                as_: FixedAs::M,
-                file: file.clone(),
-                line,
-                column,
-                name: name.clone(),
-                through: through.clone(),
-            });
+            push_fixed(FixedAs::M);
         }
         if unkeyable {
-            fixed.push(Fixed {
-                key: id,
-                as_: FixedAs::Unkeyable,
-                file,
-                line,
-                column,
-                name,
-                through,
-            });
+            push_fixed(FixedAs::Unkeyable);
         }
     }
     w.bytes = bytes;
@@ -273,7 +274,7 @@ fn own_key(w: &mut Walk<'_>, e: DeclId) -> Option<Key> {
 fn as_if_owned(w: &mut Walk<'_>, e: DeclId) -> Option<Digest> {
     let rep = w.representative(e);
     let key = apart(w, |w| w.compute_view_key(rep, true).ok().map(|(k, _)| k)).flatten()?;
-    Some(w.rules.map(key).id())
+    Some(w.map_rule(key).id())
 }
 
 /// The id of owned entity `e`'s key were it a dependency's: formed with
@@ -366,8 +367,9 @@ fn place(w: &Walk<'_>, d: Option<DeclId>) -> (Vec<u8>, u64, u64) {
 }
 
 /// When `d`'s reported file is not read-only by its own path and `d` was
-/// entered through a read-only include chain, the subject path of the first
-/// read-only file on that chain; empty otherwise.
+/// entered through a read-only include chain or tainted by a skipped
+/// read-only inclusion (WP-180 S2), the subject path of the first
+/// read-only file that cut the chain; empty otherwise.
 fn through_file(w: &mut Walk<'_>, d: Option<DeclId>) -> Vec<u8> {
     let Some(d) = d else { return Vec::new() };
     let loc = w.ast.decls.get(d).loc();
@@ -393,9 +395,126 @@ fn through_file(w: &mut Walk<'_>, d: Option<DeclId>) -> Vec<u8> {
         at = w.sm.include_loc(at);
         steps += 1;
     }
+    if let Some(cutter) = w.skipped_cutter(file) {
+        return (w.subject_path)(cutter);
+    }
     Vec::new()
 }
 
 fn name(w: &Walk<'_>, e: DeclId, kind: KeyKind) -> String {
     crate::names::entity_name(w.ast, w.representative(e), kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
+
+    use super::{FixedAs, lists};
+    use crate::{Detail, Input, Options, ReadOnly};
+
+    /// WP-146 F1 & WP-150 item 9 (adapted for WP-208 height-checked memos):
+    /// when `post_key` / `as_if_owned` / `chain_produced` cannot form a key
+    /// (here at `DEPTH_LIMIT`), `lists` never silently drops the entry — it
+    /// emits `Made { post: None }` for an owned entity and `FixedAs::Unkeyable`
+    /// for a dependency entity.
+    #[test]
+    fn made_without_post_and_fixed_unkeyable_on_depth_abort() {
+        let files = [("main.cpp", "namespace fresh { struct X {}; }\n")];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let rules = RuleTable::new(vec![Rule {
+            kind: KeyKind::Namespace,
+            parent: Parent::Root,
+            name: Name::Identifier(b"fresh".to_vec()),
+            disc: None,
+            to_parent: Parent::Root,
+            to_name: Name::Identifier(b"old".to_vec()),
+        }])
+        .unwrap();
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
+
+                // Owned: `post_key` refuses at `DEPTH_LIMIT` -> `Made { post: None }`.
+                let opts_owned = Options {
+                    rules: &rules,
+                    read_only: ReadOnly::NO_FILE,
+                    existing: &[],
+                    existing_local: &[],
+                    existing_openings: &[],
+                    detail: Detail::None,
+                    names: false,
+                    rule_use: true,
+                    owned_lists: false,
+                    reach_net: false,
+                };
+                let made = crate::walk::run_with(&input, &opts_owned, |w, _, _| {
+                    // Re-seed `Counting` from a clean walk with `rule_use` on, then
+                    // force `w.depth = DEPTH_LIMIT` before calling `lists`.
+                    let mut w2 = crate::walk::Walk::new(&input, &rules);
+                    w2.read_only = ReadOnly::NO_FILE;
+                    w2.rule_use = Some(crate::rule_use::Counting::new(&[]));
+                    w2.owned_state.record_parents = true;
+                    crate::units::collect(&mut w2);
+                    crate::local::number_all(&mut w2);
+                    w2.ensure_ns_table();
+                    let _ = w.keys.len();
+                    for &(e, _) in &w2.queue.clone() {
+                        let _ = w2.key(e);
+                    }
+                    let counting = w2.rule_use.take();
+                    w2.depth = crate::walk::DEPTH_LIMIT;
+                    w2.max_depth = crate::walk::DEPTH_LIMIT;
+                    let (made, _) = lists(&mut w2, counting.as_ref());
+                    w2.depth = 0;
+                    w2.max_depth = 0;
+                    made
+                });
+                let got_made: Vec<(String, bool)> = made
+                    .iter()
+                    .map(|m| {
+                        (m.name.rsplit("::").next().unwrap_or("").to_owned(), m.post.is_some())
+                    })
+                    .collect();
+                assert_eq!(got_made, [("X".to_owned(), false)], "{made:?}");
+
+                // Dependency: `as_if_owned` / `chain_produced` refuse at `DEPTH_LIMIT`
+                // -> `FixedAs::Unkeyable`.
+                let mut w_dep = crate::walk::Walk::new(&input, &rules);
+                w_dep.read_only = ReadOnly::EVERY_FILE;
+                w_dep.rule_use = Some(crate::rule_use::Counting::new(&[]));
+                w_dep.owned_state.record_parents = true;
+                crate::units::collect(&mut w_dep);
+                crate::local::number_all(&mut w_dep);
+                w_dep.ensure_ns_table();
+                for &(e, _) in &w_dep.queue.clone() {
+                    let _ = w_dep.key(e);
+                }
+                let counting = w_dep.rule_use.take();
+                w_dep.depth = crate::walk::DEPTH_LIMIT;
+                w_dep.max_depth = crate::walk::DEPTH_LIMIT;
+                let (_, fixed) = lists(&mut w_dep, counting.as_ref());
+                w_dep.depth = 0;
+                w_dep.max_depth = 0;
+                let got_fixed: Vec<(String, FixedAs)> = fixed
+                    .iter()
+                    .map(|f| (f.name.rsplit("::").next().unwrap_or("").to_owned(), f.as_))
+                    .collect();
+                assert_eq!(got_fixed, [("X".to_owned(), FixedAs::Unkeyable)], "{fixed:?}");
+            },
+        )
+        .expect("snippet parses");
+    }
 }

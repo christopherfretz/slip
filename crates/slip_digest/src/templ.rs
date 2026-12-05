@@ -115,7 +115,7 @@ pub(crate) fn made_by_instantiation(w: &Walk<'_>, x: DeclId) -> bool {
 /// bring in its `TemplateParmInfo`) and nothing else, so that a key does
 /// not change when a default argument is added.
 pub(crate) fn template_head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId) {
-    head(w, s, l, Head::Key);
+    head(w, s, l, Head::Key, false);
 }
 
 /// `record TemplateParamList` (§9.2) as a unit writes it: the parameters
@@ -123,7 +123,7 @@ pub(crate) fn template_head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamLi
 /// of `TemplateTables` keyed by the parameter: its default argument
 /// (`decl_maps`).
 pub(crate) fn template_head_unit(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId) {
-    head(w, s, l, Head::Unit(&[]));
+    head(w, s, l, Head::Unit(&[]), false);
 }
 
 /// How a head is written.
@@ -139,15 +139,42 @@ enum Head<'h> {
     Unit(&'h [TemplateParamListId]),
 }
 
-fn head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId, how: Head<'_>) {
+/// Writes a template parameter depth: raw `depth` normally, or relative to
+/// [`Walk::head_depth_base`] while writing a friend class template's head in
+/// key form (`own_spelling::write_friend_heads_key`, WP-126 FR2).
+///
+/// Under `Some(base)`, depths `>= base` (the head's own parameters and nested
+/// TTP heads) are written as `(true, depth - base)` and enclosing outer
+/// parameters (`< base`) are written as `(false, depth)`, keeping outer
+/// parameters distinct from the head's own parameters.
+pub(crate) fn write_head_depth(w: &Walk<'_>, s: &mut Stream, depth: u32) {
+    match w.head_depth_base {
+        None => {
+            s.uv(u64::from(depth));
+        }
+        Some(base) => {
+            if let Some(rel) = depth.checked_sub(base) {
+                s.bool(true).uv(u64::from(rel));
+            } else {
+                s.bool(false).uv(u64::from(depth));
+            }
+        }
+    }
+}
+
+fn head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId, how: Head<'_>, is_lambda: bool) {
     if !w.enter() {
         s.uv(0).indeterminate(TOO_DEEP);
         return;
     }
+    let forced_key = matches!(how, Head::Key);
+    if forced_key {
+        w.head_key_mode += 1;
+    }
     let ast = w.ast;
     let list = ast.templates.param_list(l);
     let (depth, params, requires) = (list.depth, list.params, list.requires);
-    s.uv(u64::from(depth));
+    write_head_depth(w, s, u32::from(depth));
     let params: Vec<DeclId> = ast.lists.iter::<DeclId>(params).collect();
     s.count(params.len());
     // The other declarations' parameters, each list read once (linear).
@@ -169,6 +196,9 @@ fn head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId, how: Head<'_>)
     }
     s.opt(requires.is_some());
     if let Some(r) = requires {
+        if is_lambda {
+            w.unit.s6_lambda_requires += 1;
+        }
         match how {
             // A key's head holds the requires-clause's canonical operand,
             // as a trailing one's (§3.3, §4.4): two spellings of one
@@ -176,6 +206,12 @@ fn head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId, how: Head<'_>)
             Head::Key => crate::expr_dep::profile_expr(w, s, r),
             Head::Unit(_) => crate::expr::requires_clause(w, s, r),
         }
+        if is_lambda {
+            w.unit.s6_lambda_requires -= 1;
+        }
+    }
+    if forced_key {
+        w.head_key_mode -= 1;
     }
     w.leave();
 }
@@ -184,7 +220,7 @@ fn head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId, how: Head<'_>)
 /// itself if it has a default (its own or inherited) or if no other
 /// declaration's parameter at `i` has one of its own; else the first such
 /// parameter, in the order of `others`.
-fn default_giver(w: &Walk<'_>, p: DeclId, i: usize, others: &[Vec<DeclId>]) -> DeclId {
+pub(crate) fn default_giver(w: &Walk<'_>, p: DeclId, i: usize, others: &[Vec<DeclId>]) -> DeclId {
     if default_of(w, p).is_some() {
         return p;
     }
@@ -198,7 +234,7 @@ fn default_giver(w: &Walk<'_>, p: DeclId, i: usize, others: &[Vec<DeclId>]) -> D
 
 /// The default template argument of parameter `p`: its own, or the one
 /// `inherited_defaults` names (§9.5).
-fn default_of(w: &Walk<'_>, p: DeclId) -> Option<TemplateArg> {
+pub(crate) fn default_of(w: &Walk<'_>, p: DeclId) -> Option<TemplateArg> {
     let templates = &w.ast.templates;
     templates.defaults.get(p).copied().or_else(|| {
         templates.inherited_defaults.get(p).and_then(|&o| templates.defaults.get(o).copied())
@@ -223,11 +259,12 @@ pub(crate) fn template_parm_info(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         s.uv(0).indeterminate(Cause::Unaccounted("TemplateParmInfo/missing"));
         return;
     };
-    s.uv(u64::from(depth)).uv(u64::from(index)).flags(FlagWord::new().bit(pack));
+    write_head_depth(w, s, u32::from(depth));
+    s.uv(u64::from(index)).flags(FlagWord::new().bit(pack));
     crate::expr::child_opt(w, s, constraint);
     s.opt(params.is_some());
     if let Some(l) = params {
-        if w.in_key > 0 {
+        if w.in_key > 0 || w.head_key_mode > 0 {
             template_head(w, s, l);
         } else {
             template_head_unit(w, s, l);
@@ -256,7 +293,8 @@ pub(crate) fn template_info(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         .filter(|&t| t != d)
         .filter_map(|t| ast.template_info(t).map(|x| x.params))
         .collect();
-    head(w, s, params, Head::Unit(&others));
+    let is_lambda = pattern.is_some_and(|p| ast.call_op_lambda(p).is_some());
+    head(w, s, params, Head::Unit(&others), is_lambda);
     s.opt(pattern.is_some());
     if let Some(p) = pattern {
         // Its defining declaration (a variable's, `units::defining_decl`).
@@ -469,6 +507,28 @@ fn is_pattern_local(w: &Walk<'_>, p: DeclId) -> bool {
 /// map has no entry: they close every expression's stream (§2.1 step 3).
 #[allow(dead_code, reason = "called by the expression area (expr.rs)")]
 pub(crate) fn expr_maps(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
+    let tables = &w.ast.templates;
+    if (w.expr_flags_of(e) & crate::walk::EXPR_TEMPL) == 0
+        && (tables.oper_lookups.is_empty() || tables.oper_lookups.of(e).is_none())
+    {
+        // Debug builds: the slow path writes the same (WP-210 fix round
+        // 2, SF-D; `expr::check_fast_rows` checks the walk's own fast
+        // path).
+        #[cfg(debug_assertions)]
+        {
+            let (mut quick, mut slow) = (Stream::scratch(), Stream::scratch());
+            quick.raw(&[0u8; 8]);
+            expr_map_rows(w, &mut slow, e);
+            crate::walk::same_as_slow("templ::expr_maps", &quick, &slow);
+        }
+        s.raw(&[0u8; 8]);
+        return;
+    }
+    expr_map_rows(w, s, e);
+}
+
+/// [`expr_maps`]' rows, each read from its map: the slow path.
+pub(crate) fn expr_map_rows(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     let ast = w.ast;
     let tables = &ast.templates;
     // expr_targs: enum ArgView*?
@@ -498,9 +558,17 @@ pub(crate) fn expr_maps(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     s.opt(decls.is_some());
     if let Some(decls) = decls {
         let start = s.as_bytes().len();
-        w.write_refs_sorted(s, &decls);
+        let encoded = w.write_refs_sorted_encoded(s, &decls);
         let end = s.as_bytes().len();
-        w.relax_set_candidate(s, crate::relax::CandidateKind::OperLookup, e, start, end);
+        w.relax_set_candidate(
+            s,
+            crate::relax::CandidateKind::OperLookup,
+            e,
+            &decls,
+            start,
+            end,
+            &encoded,
+        );
     }
     // size_of_pack_origin: ref.
     match tables.size_of_pack_origin.get(e).copied() {
@@ -577,6 +645,36 @@ pub(crate) fn param_object(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
 pub(crate) fn decl_maps(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let ast = w.ast;
     let templates = &ast.templates;
+    if ((w.decl_flags_of(d) | w.decl_flags_of(ast.first(d))) & crate::walk::DECL_TEMPL_MAPS) == 0 {
+        // Debug builds: the slow path writes the same (WP-210 fix round
+        // 2, SF-D), so a map missing from the presence lists
+        // (`walk::build_decl_presence`) fails every fixture that has a
+        // row of it.
+        #[cfg(debug_assertions)]
+        {
+            let (mut quick, mut slow) = (Stream::scratch(), Stream::scratch());
+            quick.raw(&[0u8; 4]);
+            decl_map_rows(w, &mut slow, d);
+            crate::walk::same_as_slow("templ::decl_maps", &quick, &slow);
+        }
+        // defaults=None, trailing_requires=None, ttp_owner=None, member_like_friend=None
+        s.raw(&[0u8; 4]);
+    } else {
+        decl_map_rows(w, s, d);
+    }
+    // instantiated_from: ref (a pattern); absent when an instantiation
+    // set it on a written declaration (WP-032 rule 1).
+    let from = templates
+        .instantiated_from_map(d)
+        .filter(|&p| !crate::units::instantiated_friend_link(w, d, p));
+    write_pattern_ref_opt(w, s, from);
+}
+
+/// [`decl_maps`]' rows before `instantiated_from`, each read from its
+/// map: the slow path.
+fn decl_map_rows(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
+    let ast = w.ast;
+    let templates = &ast.templates;
     // defaults: enum ArgView?
     let default = default_of(w, d);
     s.opt(default.is_some());
@@ -620,7 +718,14 @@ pub(crate) fn decl_maps(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let requires = templates.trailing_requires.get(d).copied();
     s.opt(requires.is_some());
     if let Some(r) = requires {
+        let is_lambda = ast.call_op_lambda(d).is_some();
+        if is_lambda {
+            w.unit.s6_lambda_requires += 1;
+        }
         crate::expr::requires_clause(w, s, r);
+        if is_lambda {
+            w.unit.s6_lambda_requires -= 1;
+        }
     }
     // ttp_owner: ref (a pattern: its template's `Ref`).
     let owner = templates.ttp_owner.get(d).copied();
@@ -633,12 +738,72 @@ pub(crate) fn decl_maps(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         .or_else(|| templates.member_like_friend.get(ast.first(d)))
         .copied();
     w.write_ref_opt(s, friend_of);
-    // instantiated_from: ref (a pattern); absent when an instantiation
-    // set it on a written declaration (WP-032 rule 1).
+}
+
+/// Tree-digest counterpart of [`decl_maps`]: writes the same template maps,
+/// reading any default template argument from `default_src` (which may come
+/// from a later redeclaration via [`default_giver`]) and returning
+/// `trailing_requires` so the caller can attach it as a child AST node rather
+/// than flattening it into the declaration's shallow stream.
+pub(crate) fn decl_maps_for_tree(
+    w: &mut Walk<'_>,
+    s: &mut Stream,
+    d: DeclId,
+    default_src: DeclId,
+) -> Option<ExprId> {
+    let ast = w.ast;
+    let templates = &ast.templates;
+    let default = default_of(w, default_src);
+    s.opt(default.is_some());
+    if let Some(a) = default {
+        match (a.view(), ast.types.canonical_arg(a).view()) {
+            (ArgView::Expr { expr, profile: _ }, _) => {
+                s.tag(arg_view::EXPR);
+                crate::expr::child(w, s, expr);
+            }
+            (_, ArgView::Expr { expr, profile: _ }) => {
+                s.tag(arg_view::PROFILE);
+                crate::expr_dep::profile_expr(w, s, expr);
+            }
+            (
+                _,
+                v @ (ArgView::Null
+                | ArgView::Type(_)
+                | ArgView::Value { .. }
+                | ArgView::Template(_)
+                | ArgView::TemplateExpansion { .. }
+                | ArgView::Profile(_)
+                | ArgView::Pack(_)),
+            ) => {
+                // As in `decl_maps`: the canonical form's bytes; the
+                // left-out facts of the default as written.
+                let unit = w.unit_level();
+                let left_out = w.left_out;
+                w.spelling_off += 1;
+                w.write_arg(s, v);
+                w.spelling_off -= 1;
+                if unit {
+                    let marked = w.left_out != left_out;
+                    crate::own_spelling::left_out_of_arg(w, s, a, marked);
+                }
+            }
+        }
+    }
+    let requires = templates.trailing_requires.get(d).copied();
+    s.opt(requires.is_some());
+    let owner = templates.ttp_owner.get(d).copied();
+    write_pattern_ref_opt(w, s, owner);
+    let friend_of = templates
+        .member_like_friend
+        .get(d)
+        .or_else(|| templates.member_like_friend.get(ast.first(d)))
+        .copied();
+    w.write_ref_opt(s, friend_of);
     let from = templates
         .instantiated_from_map(d)
         .filter(|&p| !crate::units::instantiated_friend_link(w, d, p));
     write_pattern_ref_opt(w, s, from);
+    requires
 }
 
 #[cfg(test)]
@@ -668,7 +833,12 @@ mod tests {
             |p| {
                 assert_eq!(p.errors, 0, "{}", p.diagnostics);
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let mut w = Walk::new(&input, &rules);
                 let objects: Vec<DeclId> = p
                     .ast

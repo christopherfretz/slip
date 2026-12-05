@@ -1,5 +1,6 @@
-# WP-156 fix round 3 (L4).
+# WP-156 fix round 3 (L4). Since Kiln WP-4018 (#1079) the friend owns the
+# declarator's prototype `ParmVar`, so the entry is the friend's unit's (WP-241).
 exact derived
 removed n::X
 removed n::X::a
-derived-changed n::FN::<operands>
+derived-changed n::FN::<friend n::ftn<int (*)[4]>(int (*)[4])>::<operands>

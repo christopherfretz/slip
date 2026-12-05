@@ -74,14 +74,14 @@
 //! | `local::stream_source(w, e)` | nothing: the declaration whose stream the unit of `e` writes, which the numbering walks |
 //! | `local::lambda_expr(w, s, e)` | `LambdaExpr.a` (§7): the closure's `decl`, rule 6's causes inside a key or a type |
 //! | `decl_func::{function_data, var_data, param_data, let_data}(w, s, d)` | one `record T` of §5.4 each; a function's and a variable's language linkage (§5.6 `ScopeData`) |
-//! | `demand::effective_kind(w, e)` | nothing: the one specialisation kind the digest reads for an entity (§11.10), from its own `SpecInfo`, an explicitly specialised member's own kind, or the greater of a member's own kind and its class's |
+//! | `demand::effective_kind(w, e)` | nothing: the one specialisation kind the digest reads for an entity (§11.10): whether it has one from Kiln's `SpecInfo`/`MemberSpecInfo` records, which instantiation kind from Kiln's `Ast::governing_explicit_inst_kind` |
 //! | `demand::definition_class(w, e)` | nothing: whether the entity is of the §11.9 definition class, whose definition is the resolved unit `definition` |
 //! | `demand::pattern_holds_placeholder(w, e)` | nothing: whether the declared type of the pattern an instantiation comes from holds a placeholder (§11.9: the type is then `definition`'s) |
 //! | `demand::write_resolved(w, e, owner, p, disc, body)` | a resolved unit of `owner` (§11.1): its key, class, file and cause; `body` writes its stream |
 //! | `decl_func::{function_definition, var_definition}(w, s, e, def)`, `decl_class::{record_definition, enum_definition}(w, s, def)`, `templ::spec_definition(w, s, e)` | the rows of the resolved unit `definition` (§11.9) |
 //! | `decl_func::var_type(w, d, e)` | nothing: the type a variable's unit holds, an array of unknown bound completed by another declaration |
 //! | `units::defining_decl(w, e)` | nothing: the defining declaration of a variable ([basic.def]) or Kiln's `definition` of another entity |
-//! | `Walk::linkage_spec(d, all)` (`keys.rs`) | nothing: the innermost `LinkageSpec` around `d` and its language (`None` for an unknown byte), through namespaces only unless `all` |
+//! | `Walk::linkage_spec(d)` (`keys.rs`) | nothing: the innermost `LinkageSpec` around `d` and its language (`None` for an unknown byte), through every enclosing scope; `Walk::in_c_linkage(e)` asks Kiln's `Ast::language_linkage` |
 //! | `decl_class::{typedef_data, enum_data, enumerator_data, record_data, field_data}(w, s, d)` | one `record T` of §5.5 each |
 //! | `decl_class::ctor_init(w, s, i)` | `record CtorInit` (§5.5), for `ColdDeclData` `ctor_inits` |
 //! | `decl_scope::{friend_target, namespace_data, static_assert_data, file_scope_asm, cold}(w, s, d)` | one `record T` of §5.6 each, and the rows of `ColdDeclData` (§5.7), each map read from the declaration Kiln keys it by |
@@ -111,8 +111,11 @@
 //! Every recursive step (a type, a key, an `Nns`, a template name, an
 //! argument list, a template head, a declaration stream) enters one level
 //! of `walk::DEPTH_LIMIT` (200); past it the stream is indeterminate with
-//! `Unaccounted("walk/depth")`. The memo of type digests and keys makes
-//! the depth reached that of one new nesting, not of the whole AST.
+//! `Unaccounted("walk/depth")`. Each memoised entry (keys, views, probes,
+//! types, content digests, constants) records its intrinsic nesting height
+//! and is hit only when `depth + height <= DEPTH_LIMIT` (WP-208), so the
+//! stack stays bounded by `DEPTH_LIMIT` while the `walk/depth` outcome
+//! never depends on walk order or memo warmth.
 //!
 //! Statements and expressions nest far deeper than 200 (LLVM has call and
 //! operator chains thousands of levels deep), so they have their own
@@ -223,9 +226,11 @@ mod expr_init;
 mod expr_misc;
 mod expr_profile;
 mod fp;
+mod gpat;
 mod groups;
 mod keys;
 mod local;
+mod macro_walk;
 pub mod map;
 mod names;
 mod ns_refs;
@@ -236,34 +241,43 @@ mod own_lists;
 mod own_spelling;
 mod owned;
 mod owned_lists;
+mod pure;
 pub mod query;
+pub mod reach;
 pub mod records;
 mod refs;
 pub mod relax;
+pub mod relax_str;
 mod rule_use;
 pub mod spelling;
 mod stmt;
 mod stream;
 mod templ;
 pub mod trace;
+pub mod tree;
 mod types;
 mod units;
 mod value;
 mod walk;
+#[cfg(test)]
+mod wp208_tests;
 
 #[cfg(test)]
 mod tests;
 
+pub use gpat::RelaxScope;
+pub use kiln::ast::DeclId;
 pub use names::display_name;
 pub use ns_refs::{NamespaceOpening, NamespacePart};
 pub use own_lists::{Fixed, FixedAs, Made};
 pub use owned::{Class, ReadOnly, ReadOnlyFiles};
 pub use relax::{
     Candidate, CandidateKind, MarkedPart, Relax, RelaxMissing, RelaxTables, RelaxedSite,
-    RelaxedUnit, SetElem, SetSiteData, SiteDecision, SiteKind, SitePredicate, StringSiteData,
-    encode_marked_content, encode_sel,
+    RelaxedUnit, SetElem, SetElemMeta, SetSiteData, SiteDecision, SiteKind, SitePredicate,
+    StringSiteData, encode_marked_content, encode_sel,
 };
-pub use rule_use::{Declares, RebuiltOutput};
+pub use relax_str::{MarkableEdit, RelaxSide, markable_edits_from_overlay};
+pub use rule_use::{CutDetail, Declares, RebuiltOutput};
 pub use walk::STACK_SIZE;
 
 /// A finished translation unit (`spec/digest.md` §1 rule 4).
@@ -273,6 +287,12 @@ pub struct Input<'a> {
     /// The subject path of a buffer (digest §11): the caller knows the
     /// roots. Empty for a buffer that is no file.
     pub subject_path: &'a dyn Fn(kiln::source::FileId) -> Vec<u8>,
+    /// The translation unit's inclusion directives (`spec/verify.md` §2.1,
+    /// WP-180), read under a non-empty rule table (or ownership query) to
+    /// account for guard-skipped inclusions. `None` when not recorded (empty
+    /// rule table walks do not read it; a walk under rules with per-file
+    /// ownership fails closed if absent).
+    pub inclusions: Option<&'a slip_kiln::inclusions::Inclusions>,
 }
 
 impl std::fmt::Debug for Input<'_> {
@@ -294,6 +314,10 @@ pub enum Detail<'a> {
 
 /// How to walk.
 #[derive(Clone, Copy, Debug)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent switches (names, rule use, the reach net, owned lists), set one at a time"
+)]
 pub struct Options<'a> {
     pub rules: &'a slip_model::keys::RuleTable,
     /// Which files of the image are read-only (`spec/verify.md` §2.1):
@@ -313,11 +337,29 @@ pub struct Options<'a> {
     /// it lies in (`spec/verify.md` §2.1, WP-144). Strictly ascending by
     /// `(key, file)`. Not read when `rules` is empty.
     pub existing_local: &'a [slip_model::declared::ExistingLocal],
+    /// Pre-existing owned namespace openings (`spec/verify.md` §2.1, WP-223),
+    /// each `(ns_key, file)` enumerated from map shards. Presence-only: sets
+    /// `stays`/`holds[0]` for the namespace when an owned opening lies in
+    /// `file`, never sets `listed` and never makes any entity existing.
+    /// Strictly ascending by `(key, file)`. Not read when `rules` is empty.
+    pub existing_openings: &'a [slip_model::declared::ExistingOpening],
     pub detail: Detail<'a>,
     /// Fill `Output::names`.
     pub names: bool,
     /// Fill `Output::rule_use` (`spec/verify.md` §9.1, §9.5).
     pub rule_use: bool,
+    /// Enable the reach net (`reach.rs`, WP-122): record every expression node
+    /// the walk writes or reads, and make any templated unit whose extent holds
+    /// an unreached audited node in no accounted class indeterminate with
+    /// `Cause::Unaccounted("spelling/unreached")`. Off by default.
+    ///
+    /// Requires the parse's `decl_extents` and written-reference tables
+    /// (Kiln's `decl_extents` and `written_refs`, both turned on by
+    /// `slip_kiln`'s `ParseOptions::written`): without `decl_extents` no node
+    /// can be placed in a unit, and every unit is refused with
+    /// `Cause::Unaccounted("reach/no-extents")` (`reach::REACH_NO_EXTENTS`,
+    /// WP-122 FR3 SF4).
+    pub reach_net: bool,
     /// Fill `Output::owned_lists` and `Output::owned_unkeyed`
     /// (`spec/model.md` §8.10, WP-172): run only when `rules` is empty and
     /// `read_only` is the run's files; inert (`false` reads nothing and
@@ -342,9 +384,18 @@ pub struct Output {
     /// table that is not empty (`rule_use.rs`).
     pub rule_use: Vec<slip_model::agreement::Use>,
     /// The keys of `Declared.kept` given to [`digest_kept`] that some
-    /// entity of the walk has, as indices into that list, ascending
+    /// entity of the walk has, one `KeptUse` each, ascending by index:
+    /// its entities that stayed (`held`), that a rule reached (`via`) and
+    /// that are of a kind a `kept` line cannot name (`unfit`)
     /// (`spec/verify.md` §9.2); empty when `rule_use` is.
-    pub kept: Vec<u64>,
+    pub kept: Vec<slip_model::agreement::KeptUse>,
+    /// The entities the `direct`, `kept_via` and `unfit` counts of
+    /// `rule_use` and `kept` stand for (`spec/verify.md` §9.1, WP-220 fix
+    /// round 2): per how, the first `RuleUse::NAMED_MAX` by `(how, rule,
+    /// key, name)`; empty when `rule_use` is.
+    pub named: Vec<slip_model::agreement::Named>,
+    /// Per how (`How::index`), how many more than `named` lists.
+    pub named_more: [u64; 3],
     /// The names digests (`spec/digest.md` §9 "The names digest", WP-112):
     /// one per key whose units hold a name-derived string written
     /// symbolically, sorted by key; empty when the translation unit holds
@@ -382,6 +433,12 @@ pub struct Output {
     /// section 34); empty when `rule_use` is not asked for or the table is
     /// empty.
     pub existing_use: slip_model::ExistingUse,
+    /// When `<order>` is indeterminate with
+    /// `ownership/skipped-group-in-tainted-file` (WP-180 fix round 1, W1) or
+    /// `ownership/skipped-group-reads-owned-macro` (WP-180 fix round 2,
+    /// WA1–WA3), the `(subject_path, line, column)` of the skipped group's
+    /// opener; `None` otherwise.
+    pub skipped_group_opener: Option<(Vec<u8>, u64, u64)>,
     /// Relaxed digest records of determinate units with at least one site
     /// in the groups this walk gives detail for (`spec/digest.md` §8;
     /// work package WP-187), sorted by `(class, key, digest)`. Empty when
@@ -391,6 +448,11 @@ pub struct Output {
     /// (`spec/digest.md` §8; work package WP-187), sorted and deduplicated.
     /// Empty when `Relax` is not given or all recording inputs are present.
     pub relax_missing: Vec<RelaxMissing>,
+    /// Used-namespace-rule scope computed by a post-image `Relax::production`
+    /// walk to pass into the step-4 pre-image walk via [`Relax::for_pre`]
+    /// (`spec/digest.md` §8.1; work package WP-189). `None` unless `Relax`
+    /// ran in post-image production mode with `options.rule_use`.
+    pub relax_scope: Option<RelaxScope>,
     /// Per-file owned lists under the empty rule table (`spec/model.md` §8.12,
     /// WP-172), sorted by `file`; empty when `Options::owned_lists` is false
     /// or `rules` is not empty.
@@ -399,6 +461,83 @@ pub struct Output {
     /// formed during `Options::owned_lists` collection (`map.owned.unkeyed`);
     /// 0 when `Options::owned_lists` is false or `rules` is not empty.
     pub owned_unkeyed: u64,
+    /// Fail-closed causes recorded while forming `owned_lists` (post-`Output`
+    /// ownership/inclusion taints, aborts, or unkeyed candidates; sorted and
+    /// deduplicated). Non-empty (or `owned_unkeyed > 0`) means this observer's
+    /// owned lists are incomplete and must not be trusted by enumeration.
+    /// Empty when `Options::owned_lists` is false or `rules` is not empty.
+    pub owned_causes: Vec<Cause>,
+    /// The skipped-group causes of `<order>` the walk dropped because no
+    /// rule matched a key of the translation unit (`spec/verify.md` §2.1
+    /// rule (2), "The deferral and the run"; `spec/digest.md` §3.4; WP-180
+    /// fix round 4, MF-D1), with their opener: never in the digests, so
+    /// they stay the empty table's, and read by the run (`slip verify`'s
+    /// report and every consumer of it), which is not verified while any
+    /// observer carries one. `None` under the empty table, when no such
+    /// cause was found, and when the causes were applied to `<order>`.
+    pub ownership_pending: Option<OwnershipPending>,
+    /// Read-only skipped conditional groups whose condition (or an earlier
+    /// branch) read a command-line `-D` definition or `-U` undefine, and
+    /// which were not already refused by rule (2) (`spec/verify.md` §2.1
+    /// limit (iii); WP-180 limit (iii) option (c)). Strictly ascending by
+    /// `(file, line, column)`. Outside the digests (empty under the empty
+    /// table); recorded as counter `verify.ownership.cmdline_skipped_groups`
+    /// and per-site notes without refusing the run.
+    pub cmdline_skipped_groups: Vec<CmdlineSkippedGroup>,
+    /// Read-only skipped conditional groups that hold a skipped inclusion
+    /// directive and whose only configuration input is a compiler
+    /// predefine (no command-line `-D` or `-U`, direct or derived), not
+    /// refused by rule (2) (`spec/verify.md` §2.1 limit (iii); WP-216 round
+    /// 4, operator option B, ledger row 86). Counted, not refused: a lower
+    /// bound of that shape's effect until Kiln WP-3865 says which file a
+    /// skipped `#include` would find. 0 under the empty table; recorded as
+    /// counter `verify.ownership.predefine_skipped_includes`.
+    pub predefine_skipped_includes: u64,
+    /// Guard and once skips (`SkippedGuard`, `SkippedOnce`) of read-only
+    /// files whose Kiln `Inclusion::provenance` has `CMDLINE` (a `-D`, `-U`
+    /// or forced include decided the skip), other than the row rule (2)
+    /// refused with (`spec/verify.md` §2.1 limit (iii); WP-247 fix round
+    /// 1). Counted, not refused: another build's flags may enter the file.
+    /// 0 under the empty table; recorded as counter
+    /// `verify.ownership.cmdline_once_guard_skips`.
+    pub cmdline_once_guard_skips: u64,
+}
+
+/// One read-only skipped conditional group hidden by a command-line `-D` or
+/// `-U` ([`Output::cmdline_skipped_groups`], `spec/verify.md` §2.1 limit (iii)).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CmdlineSkippedGroup {
+    /// Subject path of the skipped directive's opener (empty if unknown).
+    pub file: Vec<u8>,
+    /// 1-based line of the opener; 0 iff `column` is 0.
+    pub line: u64,
+    /// 1-based column of the opener; 0 iff `line` is 0.
+    pub column: u64,
+    /// Number of occurrences at this site in this translation unit (>= 1).
+    pub count: u64,
+    /// Distinct command-line macro names read, strictly ascending.
+    pub macros: Vec<String>,
+}
+
+/// The skipped-group finding a walk dropped under the deferral of
+/// `spec/digest.md` §3.4 ([`Output::ownership_pending`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnershipPending {
+    /// The dropped causes, in the order the walk found them, without
+    /// duplicates: `ownership/skipped-group-in-tainted-file`,
+    /// `ownership/skipped-group-reads-owned-macro`, `kiln/skipped-include-rows` (WP-216).
+    pub causes: Vec<Cause>,
+    /// The `(subject_path, line, column)` of the first skipped group's
+    /// opener; `None` when the record gave it no line.
+    pub opener: Option<(Vec<u8>, u64, u64)>,
+}
+
+impl Output {
+    /// Whether `owned_lists` collection failed closed (any unkeyed owned
+    /// candidate/opening or any ownership/inclusion/abort cause).
+    pub fn owned_lists_incomplete(&self) -> bool {
+        self.owned_unkeyed > 0 || !self.owned_causes.is_empty()
+    }
 }
 
 /// The names digest of one key (`Output::name_strings`), with what a note
@@ -519,11 +658,25 @@ pub fn digest(input: &Input<'_>, options: &Options<'_>) -> Output {
     walk::run(input, options)
 }
 
+/// [`digest`] together with exact per-subsystem walk work counters
+/// (test and diagnostic use only, WP-235).
+#[doc(hidden)]
+pub use walk::DigestWork;
+
+/// [`digest`] together with its exact [`DigestWork`] counters
+/// (test and diagnostic use only, WP-235).
+#[doc(hidden)]
+pub fn digest_counted(input: &Input<'_>, options: &Options<'_>) -> (Output, DigestWork) {
+    walk::run_kept(input, options, &[], |w, _, o| (o, w.digest_work.snapshot()))
+}
+
 /// [`digest`], counting rule use (when `options.rule_use`) with
 /// `Declared.kept`: `kept` ascending, as `Declared::kept` gives it
 /// (`spec/verify.md` §9.2, §9.5). An entity whose key is in `kept` counts
-/// in a namespace rule's `kept_via`, not its `direct`; `Output::kept` says
-/// which of the keys some entity has. With `kept` empty, [`digest`].
+/// in `kept_via` of the rules that reached it, not in a namespace rule's
+/// `direct`; `Output::kept` says, per key some entity has, how many
+/// stayed, were reached by a rule, or are of an unfit kind. With `kept`
+/// empty, [`digest`].
 pub fn digest_kept(input: &Input<'_>, options: &Options<'_>, kept: &[Digest]) -> Output {
     walk::run_kept(input, options, kept, |_, _, o| o)
 }

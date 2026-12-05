@@ -14,7 +14,7 @@
 
 use slip_exec::admission;
 use slip_exec::jobserver::{self, Pool, Token};
-use slip_exec::process::{Child, Io, Limits};
+use slip_exec::process::{Child, Io, Killed, Limits, ProcSampler, Sample, Sampler};
 use slip_exec::signals;
 use slip_model::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -27,6 +27,29 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
+
+/// Builds a [`Command`] with a cleared environment populated solely with `env`
+/// (`spec/harness.md` §2, Design 246r §2.1).
+///
+/// Every process started by `ci` and `test_runner` goes through this single
+/// constructor so no ambient environment variable can ever leak to a child.
+///
+/// Note on [`slip_exec::process::Child::spawn`]: `Child::spawn` clones the
+/// [`Command`] via [`Command::get_envs`], and Rust's stdlib does not expose
+/// whether `Command::env_clear` was called (in fact `env_clear` discards
+/// `env_remove` tombstones from `get_envs`). Because `xtask` is
+/// `#![forbid(unsafe_code)]`, this process's environment is immutable, so
+/// issuing `cmd.env_remove(k)` for every key in `std::env::vars_os()` before
+/// applying `env` clears the child environment identically for both direct
+/// [`Command`] spawns and [`slip_exec::process::Child::spawn`].
+pub fn command_with_env(program: impl AsRef<OsStr>, env: &[(OsString, OsString)]) -> Command {
+    let mut cmd = Command::new(program);
+    for (k, _) in std::env::vars_os() {
+        cmd.env_remove(k);
+    }
+    cmd.envs(env.iter().map(|(k, v)| (k.as_os_str(), v.as_os_str())));
+    cmd
+}
 
 /// Name of the per-binary duration cache written under the Cargo target
 /// directory. Never affects a step's verdict.
@@ -46,8 +69,78 @@ pub const DEFAULT_HEARTBEAT: Duration = Duration::from_mins(1);
 /// Unique per-run counter for scratch output directories.
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// Active run scratch directories removed by the signal cleanup callback.
-static SCRATCH_DIRS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// Synchronises scratch directory creation, per-job capture file creation, and
+/// signal-handler removal so a worker thread can never create `job-N.{stdout,stderr}`
+/// (or a new `xtask-ci-out-*` directory) concurrently with `remove_dir_all` on
+/// `SIGINT`/`SIGTERM`/`SIGHUP`/`SIGQUIT` (WP-229).
+struct ScratchState {
+    closed: bool,
+    dirs: Vec<PathBuf>,
+}
+
+struct ScratchRegistry {
+    state: Mutex<ScratchState>,
+}
+
+impl ScratchRegistry {
+    const fn new() -> Self {
+        Self { state: Mutex::new(ScratchState { closed: false, dirs: Vec::new() }) }
+    }
+
+    fn create_dir(&self, dir: PathBuf) -> std::io::Result<PathBuf> {
+        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if st.closed || signals::interrupted().is_some() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "runner interrupted before scratch creation",
+            ));
+        }
+        std::fs::create_dir_all(&dir)?;
+        st.dirs.push(dir.clone());
+        Ok(dir)
+    }
+
+    fn create_capture_files(
+        &self,
+        out_path: &Path,
+        err_path: &Path,
+    ) -> std::io::Result<(File, File)> {
+        let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if st.closed || signals::interrupted().is_some() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "runner interrupted before capture creation",
+            ));
+        }
+        let out_file = File::create(out_path)?;
+        let err_file = match File::create(err_path) {
+            Ok(f) => f,
+            Err(err) => {
+                let _ = std::fs::remove_file(out_path);
+                return Err(err);
+            }
+        };
+        Ok((out_file, err_file))
+    }
+
+    fn remove_dir(&self, dir: &Path) {
+        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.dirs.retain(|d| d != dir);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn cleanup_all(&self) {
+        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.closed = true;
+        let dirs = std::mem::take(&mut st.dirs);
+        for dir in dirs {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+/// Active run scratch directories coordinated with the signal cleanup callback.
+static SCRATCH_REGISTRY: ScratchRegistry = ScratchRegistry::new();
 
 /// Uniquely identifies a Cargo test target for `cargo metadata` cross-checking.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -87,12 +180,22 @@ impl TestArtifact {
 pub struct ParsedBuild {
     pub tests: Vec<TestArtifact>,
     /// `(package_id, bin_name) -> executable`, used to populate
-    /// `CARGO_BIN_EXE_<bin_name>` for integration tests in that package.
+    /// `CARGO_BIN_EXE_<bin_name>` for integration tests in that package. A
+    /// second artifact for one key is an error of [`parse_cargo_messages`].
     pub bin_exes: BTreeMap<(String, String), PathBuf>,
-    /// `package_id -> out_dir` from `build-script-executed` messages.
-    pub out_dirs: BTreeMap<String, PathBuf>,
-    /// `package_id -> [(key, value)]` from `build-script-executed` `env` entries.
-    pub build_env: BTreeMap<String, Vec<(String, String)>>,
+    /// `package_id -> runs` from `build-script-executed` messages, every
+    /// run in message order. Cargo runs one package's build script more
+    /// than once (for host and target, or with other features) and its
+    /// messages do not say which run a test belongs to, so [`build_specs`]
+    /// refuses a tested package with more than one distinct run.
+    pub build_runs: BTreeMap<String, Vec<BuildScriptRun>>,
+}
+
+/// One `build-script-executed` message: its `out_dir` and its `env` entries.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BuildScriptRun {
+    pub out_dir: Option<PathBuf>,
+    pub env: Vec<(String, String)>,
 }
 
 /// Target metadata extracted from `cargo metadata --no-deps --format-version 1`.
@@ -162,7 +265,11 @@ pub struct BinarySpec {
     pub args: Vec<OsString>,
     pub cwd: Option<PathBuf>,
     pub env: Vec<(OsString, OsString)>,
-    pub env_remove: Vec<OsString>,
+    /// For a part of a split binary (spec/harness.md §2.1): the number of
+    /// `--exact` names it was given. Its libtest summary must count exactly
+    /// that many tests (passed + failed + ignored + measured), or it fails
+    /// ([`FailureReason::TestCount`]).
+    pub expected_tests: Option<usize>,
 }
 
 /// Why a test binary failed.
@@ -177,6 +284,18 @@ pub enum FailureReason {
         signal: i32,
     },
     Spawn(String),
+    /// The gate's resident-memory cap killed it (spec/harness.md §2.1): the
+    /// binary and its descendants held `rss_kb` KiB, over `cap_kb`.
+    RssCap {
+        rss_kb: u64,
+        cap_kb: u64,
+    },
+    /// A split part's libtest summary did not count the tests it was given
+    /// (`ran` is `None` when it printed no summary).
+    TestCount {
+        expected: usize,
+        ran: Option<usize>,
+    },
     Unknown,
 }
 
@@ -193,9 +312,31 @@ impl fmt::Display for FailureReason {
                 None => write!(f, "killed by signal {signal} (runner exit {code})"),
             },
             FailureReason::Spawn(err) => write!(f, "failed to run: {err}"),
+            FailureReason::TestCount { expected, ran: Some(ran) } => {
+                write!(f, "ran {ran} test(s), but was given {expected} name(s) (--exact)")
+            }
+            FailureReason::TestCount { expected, ran: None } => {
+                write!(f, "printed no test summary, but was given {expected} name(s) (--exact)")
+            }
+            FailureReason::RssCap { rss_kb, cap_kb } => write!(
+                f,
+                "killed: it and its children held {rss_kb} KiB resident, over \
+                 SLIP_TEST_RSS_CAP_KB={cap_kb}"
+            ),
             FailureReason::Unknown => write!(f, "failed with unknown status"),
         }
     }
+}
+
+/// One skip line emitted by a test binary and captured by the runner (WP-240).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkipEvent {
+    /// Short name of the test binary that emitted the skip.
+    pub binary: String,
+    /// Trimmed skip line as printed by the test.
+    pub line: String,
+    /// Extracted skip reason used for `skips:` aggregation and `--require-no-skips`.
+    pub reason: String,
 }
 
 /// Outcome of running a single [`BinarySpec`].
@@ -217,6 +358,7 @@ pub struct RunSummary {
     pub longest: Option<(String, Duration)>,
     pub results: Vec<BinaryResult>,
     pub failures: Vec<(String, String, FailureReason)>,
+    pub skips: Vec<SkipEvent>,
 }
 
 /// Resolved concurrency limits for a test step.
@@ -237,11 +379,31 @@ pub struct RunOptions<'a> {
     pub runner: Option<&'a [OsString]>,
     pub scratch_base: Option<&'a Path>,
     pub heartbeat: Duration,
+    /// When `true`, strips verbose passing-test `--show-output` blocks while
+    /// surfacing and recording every skip line (WP-240).
+    pub filter_show_output: bool,
+    /// Base allow-listed environment passed to every child binary after
+    /// `env_clear()` (WP-246 FR2 / Design 246r §2.1). Per-binary [`BinarySpec::env`]
+    /// entries are layered on top.
+    pub base_env: &'a [(OsString, OsString)],
+    /// The per-binary resident-memory cap in KiB (`SLIP_TEST_RSS_CAP_KB`;
+    /// `None` or 0: none). A binary whose resident memory, summed with its
+    /// descendants', passes it is killed and fails ([`FailureReason::RssCap`]);
+    /// `xtask`'s own binaries are exempt (spec/harness.md §2.1).
+    pub rss_cap_kb: Option<u64>,
 }
 
 impl<'a> RunOptions<'a> {
     pub fn new(max_parallel: usize, runner: Option<&'a [OsString]>) -> Self {
-        Self { max_parallel, runner, scratch_base: None, heartbeat: DEFAULT_HEARTBEAT }
+        Self {
+            max_parallel,
+            runner,
+            scratch_base: None,
+            heartbeat: DEFAULT_HEARTBEAT,
+            filter_show_output: false,
+            base_env: &[],
+            rss_cap_kb: None,
+        }
     }
 }
 
@@ -302,9 +464,14 @@ fn parse_build_script_message(
             "cargo JSON stream line {lineno}: build-script-executed missing `package_id`"
         ));
     };
-    if let Some(out_dir) = value.get("out_dir").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-        parsed.out_dirs.insert(pkg_id.to_owned(), PathBuf::from(out_dir));
-    }
+    let mut run = BuildScriptRun {
+        out_dir: value
+            .get("out_dir")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from),
+        env: Vec::new(),
+    };
     if let Some(env_val) = value.get("env") {
         let Some(entries) = env_val.as_array() else {
             return Err(format!(
@@ -330,11 +497,36 @@ fn parse_build_script_message(
             };
             pairs.push((k.to_owned(), v.to_owned()));
         }
-        if !pairs.is_empty() {
-            parsed.build_env.entry(pkg_id.to_owned()).or_default().extend(pairs);
+        run.env = pairs;
+    }
+    parsed.build_runs.entry(pkg_id.to_owned()).or_default().push(run);
+    Ok(())
+}
+
+/// The one build-script run of `package_id` its tests see, if it has one
+/// (`spec/harness.md` §2 residue (7)): runs that are equal count once; two
+/// distinct runs are an error, whatever their order in cargo's messages.
+pub fn tested_build_run<'a>(
+    parsed: &'a ParsedBuild,
+    package_id: &str,
+) -> Result<Option<&'a BuildScriptRun>, String> {
+    let Some(runs) = parsed.build_runs.get(package_id) else {
+        return Ok(None);
+    };
+    let mut distinct: Vec<&BuildScriptRun> = Vec::new();
+    for run in runs {
+        if !distinct.contains(&run) {
+            distinct.push(run);
         }
     }
-    Ok(())
+    match distinct.as_slice() {
+        [] => Ok(None),
+        [one] => Ok(Some(one)),
+        many => Err(format!(
+            "package `{package_id}` ran its build script {} times; cargo's messages do not say which run its tests belong to",
+            many.len()
+        )),
+    }
 }
 
 fn parse_compiler_artifact_message(
@@ -412,7 +604,17 @@ fn parse_compiler_artifact_message(
     } else if let Some(exe) = exe
         && target_kind.iter().any(|k| k == "bin")
     {
-        parsed.bin_exes.insert((package_id.to_owned(), target_name.to_owned()), PathBuf::from(exe));
+        // A second `bin` artifact of one package and name (cargo's shape for
+        // a build for two targets) is refused, not collapsed onto the last:
+        // which executable is meant is not the parser's to pick
+        // (`spec/landed/harness/WP-256.md`, "The build of `slip`" item 3).
+        let key = (package_id.to_owned(), target_name.to_owned());
+        if parsed.bin_exes.contains_key(&key) {
+            return Err(format!(
+                "cargo JSON stream line {lineno}: a second `bin` artifact `{target_name}` of package `{package_id}`"
+            ));
+        }
+        parsed.bin_exes.insert(key, PathBuf::from(exe));
     }
     Ok(())
 }
@@ -826,15 +1028,21 @@ pub fn verify_results_match_expected(
 /// `OUT_DIR`, build-script `cargo:rustc-env` entries, and `CARGO_BIN_EXE_*`
 /// (on integration tests only). Does not set compile-time-only variables
 /// (`CARGO_CRATE_NAME`, `CARGO_TARGET_TMPDIR`).
+///
+/// A package with a test binary whose build script ran more than once
+/// ([`tested_build_run`]) is an error: the first such package in
+/// `package_id` order, whatever the order of cargo's messages.
 pub fn build_specs(
     parsed: &ParsedBuild,
     meta: &WorkspaceMeta,
     cargo: &OsStr,
     root: &Path,
-    env_remove: &[&str],
-) -> Vec<BinarySpec> {
-    let remove: Vec<OsString> = env_remove.iter().map(OsString::from).collect();
-    parsed
+) -> Result<Vec<BinarySpec>, String> {
+    let tested: BTreeSet<&str> = parsed.tests.iter().map(|art| art.package_id.as_str()).collect();
+    for package_id in tested {
+        tested_build_run(parsed, package_id)?;
+    }
+    Ok(parsed
         .tests
         .iter()
         .map(|art| {
@@ -895,11 +1103,12 @@ pub fn build_specs(
                 env.push(("CARGO_PKG_NAME".into(), pkg_name.into()));
             }
 
-            if let Some(out_dir) = parsed.out_dirs.get(&art.package_id) {
-                env.push(("OUT_DIR".into(), out_dir.as_os_str().to_os_string()));
-            }
-            if let Some(build_vars) = parsed.build_env.get(&art.package_id) {
-                for (k, v) in build_vars {
+            // Checked above: at most one distinct run.
+            if let Ok(Some(run)) = tested_build_run(parsed, &art.package_id) {
+                if let Some(out_dir) = &run.out_dir {
+                    env.push(("OUT_DIR".into(), out_dir.as_os_str().to_os_string()));
+                }
+                for (k, v) in &run.env {
                     env.push((OsString::from(k), OsString::from(v)));
                 }
             }
@@ -925,10 +1134,10 @@ pub fn build_specs(
                 args: Vec::new(),
                 cwd: manifest_dir,
                 env,
-                env_remove: remove.clone(),
+                expected_tests: None,
             }
         })
-        .collect()
+        .collect())
 }
 
 /// Splits a semver string (`major.minor.patch[-pre][+build]`) into Cargo's
@@ -1098,14 +1307,37 @@ pub fn parse_runner(value: &str) -> Option<Vec<OsString>> {
 /// `host:` line), consulting only `env` (never leaking ambient `PATH` or
 /// `RUSTC` when `env` provides explicit values).
 pub fn target_triple(env: &dyn Fn(&str) -> Option<OsString>) -> Option<String> {
+    let mut pairs = Vec::new();
+    for key in [
+        "CARGO_BUILD_TARGET",
+        "RUSTC",
+        "PATH",
+        "HOME",
+        "CARGO_HOME",
+        "RUSTUP_HOME",
+        "RUSTUP_TOOLCHAIN",
+    ] {
+        if let Some(v) = env(key) {
+            pairs.push((OsString::from(key), v));
+        }
+    }
+    target_triple_with_env(&pairs)
+}
+
+/// Resolves the target triple using `env_vars` directly, running `rustc -vV`
+/// through [`command_with_env`] (cleared environment).
+pub fn target_triple_with_env(env_vars: &[(OsString, OsString)]) -> Option<String> {
+    let lookup = |name: &str| -> Option<OsString> {
+        env_vars.iter().rev().find(|(k, _)| k == OsStr::new(name)).map(|(_, v)| v.clone())
+    };
     if let Some(target) =
-        env("CARGO_BUILD_TARGET").and_then(|v| v.into_string().ok()).filter(|s| !s.is_empty())
+        lookup("CARGO_BUILD_TARGET").and_then(|v| v.into_string().ok()).filter(|s| !s.is_empty())
     {
         return Some(target);
     }
     let rustc_raw =
-        env("RUSTC").filter(|v| !v.is_empty()).unwrap_or_else(|| OsString::from("rustc"));
-    let path_env = env("PATH");
+        lookup("RUSTC").filter(|v| !v.is_empty()).unwrap_or_else(|| OsString::from("rustc"));
+    let path_env = lookup("PATH");
     let rustc_prog = if Path::new(&rustc_raw).components().count() == 1 {
         let paths = path_env.as_deref()?;
         std::env::split_paths(paths)
@@ -1115,11 +1347,8 @@ pub fn target_triple(env: &dyn Fn(&str) -> Option<OsString>) -> Option<String> {
     } else {
         rustc_raw
     };
-    let mut cmd = Command::new(rustc_prog);
-    cmd.arg("-vV");
-    if let Some(path) = path_env {
-        cmd.env("PATH", path);
-    }
+    let mut cmd = command_with_env(rustc_prog, env_vars);
+    cmd.arg("-vV").stdin(Stdio::null());
     let out = cmd.output().ok()?;
     if !out.status.success() {
         return None;
@@ -1159,7 +1388,7 @@ pub fn resolve_runner(
         .collect();
     let config_files = find_cargo_configs(root, cargo_home);
 
-    let Some(triple) = target_triple(&lookup) else {
+    let Some(triple) = target_triple_with_env(env_vars) else {
         if !runner_env_keys.is_empty() {
             return Err(format!(
                 "runner env var(s) {} set, but could not determine target triple via `rustc -vV`",
@@ -1632,7 +1861,7 @@ fn resolve_executable(program: &OsStr, root: &Path, path_env: Option<&OsStr>) ->
         .map(PathBuf::into_os_string)
 }
 
-fn is_executable_file(path: &Path) -> bool {
+pub(crate) fn is_executable_file(path: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
     };
@@ -1721,13 +1950,7 @@ pub fn order_longest_first(binaries: &mut [BinarySpec], times: &BTreeMap<String,
 /// with the signal.
 pub fn install_signal_handlers() {
     let _ = signals::install(Box::new(|| {
-        let dirs: Vec<PathBuf> = {
-            let mut guard = SCRATCH_DIRS.lock().unwrap_or_else(PoisonError::into_inner);
-            std::mem::take(&mut *guard)
-        };
-        for dir in dirs {
-            let _ = std::fs::remove_dir_all(dir);
-        }
+        SCRATCH_REGISTRY.cleanup_all();
     }));
 }
 
@@ -1755,7 +1978,7 @@ fn pid_is_alive(pid: u32) -> bool {
     }
     #[cfg(unix)]
     {
-        match Command::new("kill")
+        match command_with_env("kill", &[])
             .args(["-0", &pid.to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -1812,23 +2035,27 @@ struct ScratchDirGuard {
 }
 
 impl ScratchDirGuard {
-    fn create(base: Option<&Path>) -> std::io::Result<Self> {
+    fn create(base: Option<&Path>, base_env: &[(OsString, OsString)]) -> std::io::Result<Self> {
+        let lookup = |name: &str| {
+            base_env
+                .iter()
+                .rev()
+                .find(|(k, _)| k == OsStr::new(name))
+                .map(|(_, v)| v)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        };
         let root = base
             .map(Path::to_path_buf)
-            .or_else(|| {
-                std::env::var_os("SLIP_TEST_ROOT").filter(|v| !v.is_empty()).map(PathBuf::from)
-            })
-            .or_else(|| {
-                std::env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty()).map(PathBuf::from)
-            })
+            .or_else(|| lookup("SLIP_TEST_ROOT"))
+            .or_else(|| lookup("CARGO_TARGET_DIR"))
             .unwrap_or_else(|| {
                 std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")).join("target")
             });
         let _ = sweep_stale_scratch_dirs(&root);
         let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = root.join(format!("xtask-ci-out-{}-{seq}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
-        SCRATCH_DIRS.lock().unwrap_or_else(PoisonError::into_inner).push(dir.clone());
+        let dir = SCRATCH_REGISTRY.create_dir(dir)?;
         Ok(Self { dir })
     }
 
@@ -1839,8 +2066,7 @@ impl ScratchDirGuard {
 
 impl Drop for ScratchDirGuard {
     fn drop(&mut self) {
-        SCRATCH_DIRS.lock().unwrap_or_else(PoisonError::into_inner).retain(|d| d != &self.dir);
-        let _ = std::fs::remove_dir_all(&self.dir);
+        SCRATCH_REGISTRY.remove_dir(&self.dir);
     }
 }
 
@@ -1944,10 +2170,11 @@ pub fn run_binaries_with_options(
                 String::new(),
                 FailureReason::Spawn("no test binaries to run".to_owned()),
             )],
+            skips: Vec::new(),
         };
     }
 
-    let scratch = match ScratchDirGuard::create(opts.scratch_base) {
+    let scratch = match ScratchDirGuard::create(opts.scratch_base, opts.base_env) {
         Ok(g) => g,
         Err(e) => {
             let msg = format!("cannot create scratch directory for test output: {e}");
@@ -1963,13 +2190,24 @@ pub fn run_binaries_with_options(
                     String::new(),
                     FailureReason::Spawn(msg),
                 )],
+                skips: Vec::new(),
             };
         }
     };
 
     let mut results: Vec<BinaryResult> = Vec::with_capacity(total);
     let mut failures: Vec<(String, String, FailureReason)> = Vec::new();
-    run_scheduler_loop(binaries, pool, opts, scratch.path(), &mut results, &mut failures, out);
+    let mut skips: Vec<SkipEvent> = Vec::new();
+    run_scheduler_loop(
+        binaries,
+        pool,
+        opts,
+        scratch.path(),
+        &mut results,
+        &mut failures,
+        &mut skips,
+        out,
+    );
     drop(scratch);
 
     if signals::interrupted().is_some() {
@@ -1989,9 +2227,17 @@ pub fn run_binaries_with_options(
         .max_by(|a, b| a.duration.cmp(&b.duration).then_with(|| b.name.cmp(&a.name)))
         .map(|r| (r.name.clone(), r.duration));
 
-    RunSummary { ok: failures.is_empty(), binaries_run: results.len(), longest, results, failures }
+    RunSummary {
+        ok: failures.is_empty(),
+        binaries_run: results.len(),
+        longest,
+        results,
+        failures,
+        skips,
+    }
 }
 
+#[allow(clippy::too_many_arguments, reason = "scheduler state slices passed from run_binaries")]
 fn run_scheduler_loop(
     binaries: Vec<BinarySpec>,
     pool: &Pool,
@@ -1999,6 +2245,7 @@ fn run_scheduler_loop(
     scratch_path: &Path,
     results: &mut Vec<BinaryResult>,
     failures: &mut Vec<(String, String, FailureReason)>,
+    skips: &mut Vec<SkipEvent>,
     out: &mut dyn Write,
 ) {
     let total = binaries.len();
@@ -2053,46 +2300,31 @@ fn run_scheduler_loop(
                         let started = Instant::now();
                         active.insert(job_id, (spec.name.clone(), started));
                         let tx_done = tx.clone();
-                        let runner_owned: Option<Vec<OsString>> =
-                            opts.runner.map(<[OsString]>::to_vec);
-                        let scratch_dir = scratch_path.to_path_buf();
+                        let runner = opts.runner;
+                        let base_env = opts.base_env;
+                        let cap = opts.rss_cap_kb;
                         scope.spawn(move || {
-                            let guard = WorkerGuard {
+                            run_worker(
                                 job_id,
-                                token: Some(tok),
-                                tx: tx_done,
-                                fallback: Some((
-                                    spec.name.clone(),
-                                    spec.timing_key.clone(),
-                                    spec.display_path.clone(),
-                                    spec.target_key.clone(),
-                                    started,
-                                )),
-                            };
-                            let (stdout, stderr, failure) =
-                                execute_one(&spec, runner_owned.as_deref(), &scratch_dir, job_id);
-                            let result = BinaryResult {
-                                name: spec.name,
-                                timing_key: spec.timing_key,
-                                display_path: spec.display_path,
-                                target_key: spec.target_key,
-                                duration: started.elapsed(),
-                                failure,
-                            };
-                            guard.finish(result, stdout, stderr);
+                                tok,
+                                spec,
+                                started,
+                                tx_done,
+                                (runner, base_env, cap),
+                                scratch_path,
+                            );
                         });
                     }
                     Event::Done(done) => {
                         active.remove(&done.job_id);
-                        write_buffered_output(out, &done.result, &done.stdout, &done.stderr);
-                        if let Some(reason) = &done.result.failure {
-                            failures.push((
-                                done.result.name.clone(),
-                                done.result.display_path.clone(),
-                                reason.clone(),
-                            ));
-                        }
-                        results.push(done.result);
+                        record_completed(
+                            *done,
+                            opts.filter_show_output,
+                            results,
+                            failures,
+                            skips,
+                            out,
+                        );
                     }
                 }
             }
@@ -2104,6 +2336,70 @@ fn run_scheduler_loop(
         }
         drop(token_req);
     });
+}
+
+/// What every test binary runs with: the runner prefix, the base environment
+/// and the resident-memory cap in KiB (`SLIP_TEST_RSS_CAP_KB`; `None` or `0`
+/// for none).
+type WorkerContext<'a> = (Option<&'a [OsString]>, &'a [(OsString, OsString)], Option<u64>);
+
+#[allow(clippy::too_many_arguments, reason = "worker thread payload from run_scheduler_loop")]
+fn run_worker(
+    job_id: usize,
+    tok: Token,
+    spec: BinarySpec,
+    started: Instant,
+    tx_done: mpsc::Sender<Event>,
+    (runner, base_env, rss_cap_kb): WorkerContext<'_>,
+    scratch_path: &Path,
+) {
+    let guard = WorkerGuard {
+        job_id,
+        token: Some(tok),
+        tx: tx_done,
+        fallback: Some((
+            spec.name.clone(),
+            spec.timing_key.clone(),
+            spec.display_path.clone(),
+            spec.target_key.clone(),
+            started,
+        )),
+    };
+    let (stdout, stderr, failure) =
+        execute_one(&spec, (runner, base_env, rss_cap_kb), scratch_path, job_id);
+    let result = BinaryResult {
+        name: spec.name,
+        timing_key: spec.timing_key,
+        display_path: spec.display_path,
+        target_key: spec.target_key,
+        duration: started.elapsed(),
+        failure,
+    };
+    guard.finish(result, stdout, stderr);
+}
+
+fn record_completed(
+    done: Completed,
+    filter_show_output: bool,
+    results: &mut Vec<BinaryResult>,
+    failures: &mut Vec<(String, String, FailureReason)>,
+    skips: &mut Vec<SkipEvent>,
+    out: &mut dyn Write,
+) {
+    let passed = done.result.failure.is_none();
+    let (stdout, stderr, bin_skips, surfaced_skips) = extract_and_filter_output(
+        &done.result.name,
+        &done.stdout,
+        &done.stderr,
+        passed,
+        filter_show_output,
+    );
+    write_buffered_output(out, &done.result, &stdout, &stderr, &surfaced_skips);
+    skips.extend(bin_skips);
+    if let Some(reason) = &done.result.failure {
+        failures.push((done.result.name.clone(), done.result.display_path.clone(), reason.clone()));
+    }
+    results.push(done.result);
 }
 
 fn write_heartbeat(
@@ -2132,30 +2428,19 @@ fn write_heartbeat(
 
 fn execute_one(
     spec: &BinarySpec,
-    runner: Option<&[OsString]>,
+    (runner, base_env, rss_cap_kb): WorkerContext<'_>,
     scratch_dir: &Path,
     job_id: usize,
 ) -> (Vec<u8>, Vec<u8>, Option<FailureReason>) {
     let out_path = scratch_dir.join(format!("job-{job_id}.stdout"));
     let err_path = scratch_dir.join(format!("job-{job_id}.stderr"));
-    let out_file = match File::create(&out_path) {
-        Ok(f) => f,
+    let (out_file, err_file) = match SCRATCH_REGISTRY.create_capture_files(&out_path, &err_path) {
+        Ok(files) => files,
         Err(err) => {
             return (
                 Vec::new(),
                 Vec::new(),
-                Some(FailureReason::Spawn(format!("create stdout capture: {err}"))),
-            );
-        }
-    };
-    let err_file = match File::create(&err_path) {
-        Ok(f) => f,
-        Err(err) => {
-            let _ = std::fs::remove_file(&out_path);
-            return (
-                Vec::new(),
-                Vec::new(),
-                Some(FailureReason::Spawn(format!("create stderr capture: {err}"))),
+                Some(FailureReason::Spawn(format!("create output capture: {err}"))),
             );
         }
     };
@@ -2163,18 +2448,15 @@ fn execute_one(
     let has_runner = runner.is_some_and(|r| !r.is_empty());
     let mut cmd = match runner {
         Some([program, args @ ..]) => {
-            let mut c = Command::new(program);
+            let mut c = command_with_env(program, base_env);
             c.args(args).arg(&spec.executable);
             c
         }
-        _ => Command::new(&spec.executable),
+        _ => command_with_env(&spec.executable, base_env),
     };
     cmd.args(&spec.args);
     if let Some(cwd) = &spec.cwd {
         cmd.current_dir(cwd);
-    }
-    for var in &spec.env_remove {
-        cmd.env_remove(var);
     }
     for (k, v) in &spec.env {
         cmd.env(k, v);
@@ -2182,7 +2464,9 @@ fn execute_one(
 
     let io =
         Io { stdin: Stdio::null(), stdout: Stdio::from(out_file), stderr: Stdio::from(err_file) };
-    let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
+    let cap_kb = rss_cap_kb.filter(|&c| c > 0 && !rss_cap_exempt(&spec.executable));
+    let limits = Limits { rss_cap: cap_kb.map(|c| c.saturating_mul(1024)), ..Limits::default() };
+    let mut child = match Child::spawn(&cmd, io, &limits) {
         Ok(c) => c,
         Err(err) => {
             let _ = std::fs::remove_file(&out_path);
@@ -2191,19 +2475,141 @@ fn execute_one(
         }
     };
 
-    let status = child.wait();
+    let (status, over) = match cap_kb {
+        None => (child.wait(), None),
+        Some(cap_kb) => match child.wait_supervised(
+            &TreeSampler { cap: cap_kb.saturating_mul(1024), env: base_env },
+            RSS_SAMPLE_INTERVAL,
+        ) {
+            Ok(exit) if exit.killed == Some(Killed::Memory) => (
+                Ok(exit.status),
+                Some(FailureReason::RssCap { rss_kb: exit.peak.rss / 1024, cap_kb }),
+            ),
+            Ok(exit) => (Ok(exit.status), None),
+            Err(err) => (Err(err), None),
+        },
+    };
     let stdout = std::fs::read(&out_path).unwrap_or_default();
     let stderr = std::fs::read(&err_path).unwrap_or_default();
     let _ = std::fs::remove_file(&out_path);
     let _ = std::fs::remove_file(&err_path);
 
     match status {
+        Ok(_) if over.is_some() => (stdout, stderr, over),
         Ok(status) => {
-            let failure =
-                if status.success() { None } else { Some(status_failure(status, has_runner)) };
+            let failure = if !status.success() {
+                Some(status_failure(status, has_runner))
+            } else if let Some(expected) = spec.expected_tests
+                && let ran = libtest_counted(&stdout)
+                && ran != Some(expected)
+            {
+                Some(FailureReason::TestCount { expected, ran })
+            } else {
+                None
+            };
             (stdout, stderr, failure)
         }
         Err(err) => (stdout, stderr, Some(FailureReason::Spawn(format!("wait failed: {err}")))),
+    }
+}
+
+/// The tests libtest's `test result:` lines in `stdout` count (passed +
+/// failed + ignored + measured, summed over the lines); `None` without one.
+pub fn libtest_counted(stdout: &[u8]) -> Option<usize> {
+    let text = String::from_utf8_lossy(stdout);
+    let mut total = None;
+    for line in text.lines() {
+        let Some(rest) = line.trim().strip_prefix("test result: ") else { continue };
+        let mut n = 0;
+        for part in rest.split(';') {
+            let mut words = part.split_whitespace().rev();
+            let (Some(what), Some(count)) = (words.next(), words.next()) else { continue };
+            if matches!(what, "passed" | "failed" | "ignored" | "measured")
+                && let Ok(c) = count.parse::<usize>()
+            {
+                n += c;
+            }
+        }
+        total = Some(total.unwrap_or(0) + n);
+    }
+    total
+}
+
+/// How often the gate samples a capped binary's resident memory: twice a
+/// second, as `capped-run.sh` did.
+const RSS_SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
+
+/// `xtask`'s own binaries (`xtask`, `xtask-<hash>`) are exempt from the
+/// resident-memory cap: the build driver, not a test, which starts `slip`,
+/// whose workers carry the product's own limits.
+fn rss_cap_exempt(executable: &Path) -> bool {
+    executable
+        .file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|n| n == "xtask" || n.starts_with("xtask-"))
+}
+
+/// A process's resident memory summed with all its descendants' (through
+/// `/proc/<pid>/task/<tid>/children`), so a test binary cannot pass the cap
+/// by doing its work in a child. 0 where `/proc` cannot be read (preflight
+/// fails then, `ci::rss_cap_preflight`).
+///
+/// When the sum is over `cap` (bytes), it sends `SIGKILL` to every process
+/// of the tree it just read before returning the sample, as
+/// `scripts/capped-run.sh` does: the supervisor's own kill that follows
+/// reaches only the binary's process group, and a descendant in a group or
+/// session of its own (`setsid`, `setpgid`; `slip`'s workers) would keep
+/// its memory (WP-275 re-check SF-3). The pids are fresh: the binary is not
+/// reaped yet, and a descendant that left it is killed moments after it was
+/// read. A grandchild re-parented away from the tree (a double fork) is
+/// neither counted nor killed; closing that needs a cgroup per binary
+/// (`spec/harness.md` §2.1, residue).
+struct TreeSampler<'a> {
+    cap: u64,
+    /// The gate environment, for the `kill` it starts.
+    env: &'a [(OsString, OsString)],
+}
+
+impl Sampler for TreeSampler<'_> {
+    fn sample(&self, pid: u32) -> Sample {
+        let mut total = Sample::default();
+        let mut seen = BTreeSet::new();
+        let mut todo = vec![pid];
+        while let Some(p) = todo.pop() {
+            if !seen.insert(p) {
+                continue;
+            }
+            let one = ProcSampler.sample(p);
+            total.rss = total.rss.saturating_add(one.rss);
+            total.hwm = total.hwm.saturating_add(one.hwm);
+            let Ok(tasks) = std::fs::read_dir(format!("/proc/{p}/task")) else { continue };
+            for task in tasks.flatten() {
+                if let Ok(kids) = std::fs::read_to_string(task.path().join("children")) {
+                    todo.extend(kids.split_whitespace().filter_map(|k| k.parse::<u32>().ok()));
+                }
+            }
+        }
+        if total.rss > self.cap {
+            kill_all(&seen, self.env);
+        }
+        total
+    }
+}
+
+/// `SIGKILL` to each of `pids`, through the `kill` executable (as
+/// `slip_exec`'s group kill), else the shell's builtin.
+fn kill_all(pids: &BTreeSet<u32>, env: &[(OsString, OsString)]) {
+    if pids.is_empty() {
+        return;
+    }
+    let list: Vec<String> = pids.iter().map(u32::to_string).collect();
+    let quiet = |c: &mut Command| {
+        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status()
+    };
+    if quiet(command_with_env("kill", env).arg("-KILL").args(&list)).is_err() {
+        let _ = quiet(
+            command_with_env("sh", env).arg("-c").arg(format!("kill -KILL {}", list.join(" "))),
+        );
     }
 }
 
@@ -2227,7 +2633,244 @@ fn status_failure(status: std::process::ExitStatus, has_runner: bool) -> Failure
     FailureReason::Unknown
 }
 
-fn write_buffered_output(out: &mut dyn Write, result: &BinaryResult, stdout: &[u8], stderr: &[u8]) {
+/// Extracts the canonical skip reason from a single line of test output, or
+/// `None` if the line is not a test skip line (WP-240).
+///
+/// Recognises:
+/// - `skipped: <reason>`
+/// - `<prefix>: skipped: <reason>`
+/// - `<prefix>: verify skipped: <reason>`
+/// - `skipped <n>: <reason>`
+/// - `SKIP: <reason>` / `SKIPPED: <reason>`
+/// - `SKIP <test>: <reason>` / `SKIPPED <test>: <reason>` (with parenthesised
+///   cause prefixes such as `SKIP item 7 unit (clang's dump over the limit): <unit>`
+///   aggregated by cause rather than by unit name)
+/// - `pitfalls: … SKIP(T2) <n>` when `<n> > 0`
+/// - glued libtest lines `test <name> ... <skip line>`
+///
+/// Strips per-run absolute temp paths from volume/directory skip reasons so
+/// `skips:` groups cleanly across binaries and temp roots, and ignores libtest
+/// framing lines (`running ...`, `test ... ... ok/FAILED/ignored`,
+/// `test result: ...`, `---- ... ----`, `successes:`, `failures:`).
+pub fn parse_skip_reason(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix("test ")
+        && let Some((_, tail)) = rest.split_once(" ... ")
+    {
+        if matches!(tail, "ok" | "FAILED" | "ignored") {
+            return None;
+        }
+        return parse_skip_reason(tail);
+    }
+    if is_libtest_result_line(trimmed)
+        || (trimmed.starts_with("---- ") && trimmed.ends_with(" ----"))
+        || trimmed == "successes:"
+        || trimmed == "failures:"
+        || trimmed == "running 1 test"
+        || (trimmed.starts_with("running ") && trimmed.ends_with(" tests"))
+    {
+        return None;
+    }
+
+    if trimmed.starts_with("pitfalls:")
+        && let Some((_, after)) = trimmed.split_once("SKIP(T2) ")
+        && let Some(count_str) = after.split_whitespace().next()
+        && let Ok(count) = count_str.parse::<usize>()
+        && count > 0
+    {
+        return Some(format!("pitfalls tier T2 skipped ({count} trees)"));
+    }
+
+    if let Some(rest) = trimmed
+        .strip_prefix("skipped: ")
+        .or_else(|| trimmed.strip_prefix("SKIP: "))
+        .or_else(|| trimmed.strip_prefix("SKIPPED: "))
+    {
+        let r = rest.trim();
+        return (!r.is_empty()).then(|| normalize_skip_reason(r));
+    }
+
+    if let Some((prefix, rest)) = trimmed.split_once(": skipped: ")
+        && !prefix.is_empty()
+    {
+        let r = rest.trim();
+        return (!r.is_empty()).then(|| normalize_skip_reason(r));
+    }
+
+    if let Some((prefix, rest)) = trimmed.split_once(": verify skipped: ")
+        && !prefix.is_empty()
+    {
+        let r = rest.trim();
+        return (!r.is_empty()).then(|| normalize_skip_reason(r));
+    }
+
+    if let Some(rest) = trimmed.strip_prefix("skipped ")
+        && let Some((count, reason)) = rest.split_once(": ")
+        && !count.is_empty()
+        && count.bytes().all(|b| b.is_ascii_digit())
+    {
+        let r = reason.trim();
+        return (!r.is_empty()).then(|| normalize_skip_reason(r));
+    }
+
+    if let Some(rest) = trimmed.strip_prefix("SKIP ").or_else(|| trimmed.strip_prefix("SKIPPED ")) {
+        let r = match rest.split_once(": ") {
+            Some((head, reason)) => {
+                let head = head.trim();
+                // e.g. `SKIP item 7 unit (clang's dump over the limit): <unit>`:
+                // aggregate by the parenthesised cause, not by the individual unit name.
+                if head.contains('(') && head.ends_with(')') { head } else { reason.trim() }
+            }
+            None => rest.trim(),
+        };
+        return (!r.is_empty()).then(|| normalize_skip_reason(r));
+    }
+
+    None
+}
+
+/// Normalises volatile absolute temp-directory paths inside host-property skip
+/// reasons so repeated skips across tests/binaries aggregate under one key.
+fn normalize_skip_reason(reason: &str) -> String {
+    if let Some(prefix) = reason.strip_suffix(" does not fold case")
+        && prefix.starts_with('/')
+    {
+        return "<dir> does not fold case".to_owned();
+    }
+    if let Some(path) = reason.strip_prefix("cannot make a directory in ")
+        && path.starts_with('/')
+        && path != "/dev/shm"
+        && path != "/tmp"
+    {
+        return "cannot make a directory in <dir>".to_owned();
+    }
+    if let Some((prefix, _)) = reason.split_once(" is on a case-sensitive volume")
+        && prefix.starts_with('/')
+    {
+        return "<dir> is on a case-sensitive volume".to_owned();
+    }
+    if let Some((prefix, _)) = reason.split_once(" is on a volume where ")
+        && prefix.starts_with('/')
+    {
+        return "<dir> is on a volume that does not fold case".to_owned();
+    }
+    if reason.starts_with("no volume that folds here (the folding root ")
+        && reason.ends_with(" and the source tree are case-sensitive)")
+    {
+        return "no volume that folds here (folding root and source tree are case-sensitive)"
+            .to_owned();
+    }
+    reason.to_owned()
+}
+
+fn is_libtest_result_line(trimmed: &str) -> bool {
+    trimmed.starts_with("test result: ")
+        && trimmed.contains(" passed; ")
+        && trimmed.contains(" failed; ")
+}
+
+/// Scans a test binary's captured `stdout` and `stderr` for skip lines, and
+/// when `passed && filter_show_output` strips libtest's verbose `successes:`
+/// `--show-output` blocks while surfacing any skip lines found inside them so
+/// they always reach the CI log.
+pub fn extract_and_filter_output(
+    binary: &str,
+    stdout: &[u8],
+    stderr: &[u8],
+    passed: bool,
+    filter_show_output: bool,
+) -> (Vec<u8>, Vec<u8>, Vec<SkipEvent>, Vec<String>) {
+    let mut skips = Vec::new();
+    let mut surfaced = Vec::new();
+    let filter = passed && filter_show_output;
+
+    let stdout_text = String::from_utf8_lossy(stdout);
+    let mut filtered_stdout = String::with_capacity(if filter { stdout.len() } else { 0 });
+    let mut in_successes = false;
+    let mut in_test_output = false;
+
+    for raw_line in stdout_text.split_inclusive('\n') {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+        if in_successes {
+            if is_libtest_result_line(line.trim()) {
+                in_successes = false;
+                in_test_output = false;
+                if filter {
+                    if !filtered_stdout.is_empty() && !filtered_stdout.ends_with("\n\n") {
+                        if !filtered_stdout.ends_with('\n') {
+                            filtered_stdout.push('\n');
+                        }
+                        filtered_stdout.push('\n');
+                    }
+                    filtered_stdout.push_str(raw_line);
+                }
+                continue;
+            }
+            if line == "successes:" {
+                in_test_output = false;
+                continue;
+            }
+            if line.starts_with("---- ") && line.ends_with(" stdout ----") {
+                in_test_output = true;
+                continue;
+            }
+            if in_test_output && let Some(reason) = parse_skip_reason(line) {
+                let trimmed = line.trim().to_owned();
+                skips.push(SkipEvent { binary: binary.to_owned(), line: trimmed.clone(), reason });
+                if filter {
+                    surfaced.push(trimmed);
+                }
+            }
+            continue;
+        }
+
+        if line == "successes:" {
+            in_successes = true;
+            in_test_output = false;
+            continue;
+        }
+
+        if let Some(reason) = parse_skip_reason(line) {
+            skips.push(SkipEvent {
+                binary: binary.to_owned(),
+                line: line.trim().to_owned(),
+                reason,
+            });
+        }
+        if filter {
+            filtered_stdout.push_str(raw_line);
+        }
+    }
+
+    let stderr_text = String::from_utf8_lossy(stderr);
+    for raw_line in stderr_text.split_inclusive('\n') {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+        if let Some(reason) = parse_skip_reason(line) {
+            skips.push(SkipEvent {
+                binary: binary.to_owned(),
+                line: line.trim().to_owned(),
+                reason,
+            });
+        }
+    }
+
+    if filter {
+        (filtered_stdout.into_bytes(), stderr.to_vec(), skips, surfaced)
+    } else {
+        (stdout.to_vec(), stderr.to_vec(), skips, Vec::new())
+    }
+}
+
+fn write_buffered_output(
+    out: &mut dyn Write,
+    result: &BinaryResult,
+    stdout: &[u8],
+    stderr: &[u8],
+    surfaced_skips: &[String],
+) {
     let _ = writeln!(out, "Running {}", result.display_path);
     if !stdout.is_empty() {
         let _ = out.write_all(stdout);
@@ -2240,6 +2883,9 @@ fn write_buffered_output(out: &mut dyn Write, result: &BinaryResult, stdout: &[u
         if !stderr.ends_with(b"\n") {
             let _ = writeln!(out);
         }
+    }
+    for skip_line in surfaced_skips {
+        let _ = writeln!(out, "  {skip_line}");
     }
     if let Some(reason) = &result.failure {
         let _ = writeln!(out, "error: test `{}` {}", result.name, reason);
@@ -2267,5 +2913,119 @@ pub fn signal_name(sig: i32) -> Option<&'static str> {
         25 => Some("SIGXFSZ"),
         31 => Some("SIGSYS"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod scratch_cleanup_tests {
+    use super::*;
+    use std::sync::Barrier;
+
+    fn test_base(tag: &str) -> PathBuf {
+        let root = std::env::var_os("SLIP_TEST_ROOT")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty()).map(PathBuf::from)
+            })
+            .unwrap_or_else(|| PathBuf::from("target"));
+        let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = root.join(format!("xtask-scratch-reg-{}-{tag}-{seq}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn scratch_registry_blocks_capture_creation_after_cleanup() {
+        let base = test_base("after-cleanup-capture");
+        let reg = ScratchRegistry::new();
+        let scratch = reg.create_dir(base.join("xtask-ci-out-1-0")).unwrap();
+        reg.cleanup_all();
+        assert!(!scratch.exists(), "cleanup_all must remove scratch dir");
+        let err = reg
+            .create_capture_files(&scratch.join("job-0.stdout"), &scratch.join("job-0.stderr"))
+            .expect_err("capture creation after cleanup must fail with Interrupted");
+        assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+        assert!(std::fs::read_dir(&base).unwrap().next().is_none(), "base dir must stay empty");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn scratch_registry_blocks_dir_creation_after_cleanup() {
+        let base = test_base("after-cleanup-dir");
+        let reg = ScratchRegistry::new();
+        reg.cleanup_all();
+        let err = reg
+            .create_dir(base.join("xtask-ci-out-1-1"))
+            .expect_err("dir creation after cleanup must fail with Interrupted");
+        assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+        assert!(std::fs::read_dir(&base).unwrap().next().is_none(), "base dir must stay empty");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn scratch_registry_concurrent_capture_vs_cleanup_leaves_empty_dir() {
+        let base = test_base("concurrent-race");
+        for iter in 0..50usize {
+            let reg = ScratchRegistry::new();
+            let scratch = reg.create_dir(base.join(format!("xtask-ci-out-1-{iter}"))).unwrap();
+            let workers = 8usize;
+            let barrier = Barrier::new(workers + 1);
+            std::thread::scope(|s| {
+                for w in 0..workers {
+                    let reg = &reg;
+                    let scratch = &scratch;
+                    let barrier = &barrier;
+                    s.spawn(move || {
+                        barrier.wait();
+                        for j in 0..8usize {
+                            let id = w * 8 + j;
+                            let _ = reg.create_capture_files(
+                                &scratch.join(format!("job-{id}.stdout")),
+                                &scratch.join(format!("job-{id}.stderr")),
+                            );
+                        }
+                    });
+                }
+                barrier.wait();
+                reg.cleanup_all();
+            });
+            let leftovers: Vec<_> = std::fs::read_dir(&base).unwrap().flatten().collect();
+            assert!(
+                leftovers.is_empty(),
+                "iter {iter}: scratch leftovers survived cleanup_all: {leftovers:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn scratch_registry_concurrent_dir_creation_vs_cleanup_leaves_empty_dir() {
+        let base = test_base("concurrent-mkdir-race");
+        for iter in 0..50usize {
+            let reg = ScratchRegistry::new();
+            let workers = 8usize;
+            let barrier = Barrier::new(workers + 1);
+            std::thread::scope(|s| {
+                for w in 0..workers {
+                    let reg = &reg;
+                    let base = &base;
+                    let barrier = &barrier;
+                    s.spawn(move || {
+                        barrier.wait();
+                        let _ = reg.create_dir(base.join(format!("xtask-ci-out-{iter}-{w}")));
+                    });
+                }
+                barrier.wait();
+                reg.cleanup_all();
+            });
+            let leftovers: Vec<_> = std::fs::read_dir(&base).unwrap().flatten().collect();
+            assert!(
+                leftovers.is_empty(),
+                "iter {iter}: scratch dir survived concurrent create_dir vs cleanup_all: {leftovers:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

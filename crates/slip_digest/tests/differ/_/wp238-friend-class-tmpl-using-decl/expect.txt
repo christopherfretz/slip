@@ -1,0 +1,7 @@
+changed N::C
+added N::<shadow N::sub2::X>
+added N::<using sub2::X>
+added N::C::<friend N::sub2::X>
+removed N::<shadow N::sub1::X>
+removed N::<using sub1::X>
+removed N::C::<friend N::sub1::X>

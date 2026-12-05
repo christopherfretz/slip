@@ -21,7 +21,6 @@
 
 mod common;
 
-use std::fmt::Write as _;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as OsCommand, ExitStatus, Stdio};
@@ -238,13 +237,13 @@ fn records_of(source: &str, rules: &RuleTable) -> Vec<slip_digest::records::Reco
         include: &[""],
         std: "c++20",
     };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     let (r, errors) = slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()
                 .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
                 .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         let r = std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .stack_size(slip_digest::STACK_SIZE)
@@ -253,11 +252,13 @@ fn records_of(source: &str, rules: &RuleTable) -> Vec<slip_digest::records::Reco
                         ast,
                         sm,
                         subject_path: &|file| paths.get(file.index()).cloned().unwrap_or_default(),
+                        inclusions: Some(inclusions),
                     };
                     slip_digest::records::records(
                         &input,
                         rules,
                         slip_digest::ReadOnly::NO_FILE,
+                        &[],
                         &[],
                         &[],
                     )
@@ -429,7 +430,8 @@ fn f1_rename_as_you_move_beside_dependency_verified() {
     let map = MapShard::Read { status: Status::Ok, id: Digest([0x11; 32]) };
     folder.add_observer(&mut report, 0, &s0.observer, b"/s/u0.cpp", Some(&s0), Some(map)).unwrap();
     folder.add_observer(&mut report, 1, &s1.observer, b"/s/u1.cpp", Some(&s1), Some(map)).unwrap();
-    folder.finish(&mut report, 64, &|p| format!("/s/u{p}.cpp").into_bytes()).unwrap();
+    let peak = folder.finish(&mut report, 64, &|p| format!("/s/u{p}.cpp").into_bytes()).unwrap();
+    report.set_ownership_counters(peak.counters());
     assert_eq!(
         report.verdict(),
         RunVerdict::Verified,
@@ -676,79 +678,142 @@ fn item9_class_member_post_both_orders() {
 // 4. Item 9: unkeyable `made` (`post: None`) and unkeyable `fixed`
 //    (`FixedAs::Unkeyable`) forbid `Verified`.
 
-fn deep_nested_source(root_ns: &str, depth: usize, leaf: &str) -> String {
-    let mut s = format!("namespace {root_ns} {{\n");
-    for i in 0..depth {
-        let _ = write!(s, "namespace n{i} {{ ");
-    }
-    s.push_str(leaf);
-    for _ in 0..depth {
-        s.push_str(" }");
-    }
-    s.push_str("\n}\n");
-    s
-}
-
 fn state_count(report: &Report, want: State) -> u64 {
     let idx = State::ALL.iter().position(|&s| s == want).expect("state in ALL");
     report.states()[idx]
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests both unkeyable made and unkeyable fixed end-to-end"
+)]
 fn item9_unkeyable_made_and_fixed_forbid_verified() {
-    // At nesting depth 205 (> DEPTH_MAX = 200), the normal walk keys each
-    // namespace outer-to-inner via its memo, while `compute_view_key` (for
-    // `made.post` and `fixed`'s as-if-owned key) recurses past DEPTH_MAX and
-    // returns `None` (`crates/slip_digest/tests/own_lists/deep-no-post`).
-    let pre_deep = deep_nested_source("old", 205, "struct X {};");
-    let post_deep = deep_nested_source("fresh", 205, "struct X {};");
-    let decl_base = Declared::new(vec![old_to_fresh()], vec![], vec![], vec![]).unwrap();
+    // Part A (owned `u1.cpp`): a shard carrying `MadeEntry { post: None }`
+    // forbids `Verified` in the ownership folder and reports it in text/JSON.
+    // Part B (read-only `dep/d.h`): a shard carrying `FixedAs::Unkeyable`
+    // forbids `Verified` in the ownership folder and reports it in text/JSON.
+    // (Under WP-208's height-checked memos, 205-deep owned and read-only
+    // fixtures both fail closed at digest time with `walk/depth` rather than
+    // forming a memo-warmed key; `own_lists::lists`'s defensive
+    // `Made { post: None }` and `FixedAs::Unkeyable` emission at `DEPTH_LIMIT`
+    // is pinned directly by
+    // `slip_digest::own_lists::tests::made_without_post_and_fixed_unkeyable_on_depth_abort`.)
+    {
+        let tree_m = Tree::new("unkeyable-made", &[], &[]);
+        let decl_m = Declared::new(vec![old_to_fresh()], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(tree_m.files(RO)));
+        let decl_m_id = content_id(&decl_m.to_bytes()).unwrap();
+        let rules_m_id = decl_m.rules_id();
+        let made_list = OwnershipList {
+            file: b"/s/u1.cpp".to_vec(),
+            through: Vec::new(),
+            made: vec![MadeEntry {
+                key: Digest([0x44; 32]),
+                rule: 0,
+                post: None,
+                line: 1,
+                column: 1,
+            }],
+            fixed: Vec::new(),
+        };
+        let blob_m_id = tree_m.store.publish_blob(&made_list.to_bytes()).unwrap();
+        let obs_m_id = Digest([0x21; 32]);
+        let shard_m = synthetic_ok_shard(obs_m_id, decl_m_id, rules_m_id, vec![blob_m_id]);
+        let map_m = MapShard::Read { status: Status::Ok, id: Digest([0x11; 32]) };
+        let header_m = Header {
+            plan: Digest([6; 32]),
+            round: 1,
+            declared: decl_m_id,
+            rules: rules_m_id,
+            image: vec![(bytes(&tree_m.subject), bytes(&tree_m.post))],
+            limit: 16,
+            locate: 16,
+            plan_observers: 1,
+            run: b"runs/0001.run".to_vec(),
+        };
+        let mut r_m = Report::new(header_m, &decl_m);
+        let mut folder_m = OwnershipFolder::with_parts(&tree_m.store, 64);
+        folder_m
+            .add_observer(&mut r_m, 0, &obs_m_id, b"/s/u1.cpp", Some(&shard_m), Some(map_m))
+            .expect("add_observer");
+        let _ = folder_m.finish(&mut r_m, 16, &|_| b"/s/u1.cpp".to_vec()).expect("finish");
+        assert_eq!(r_m.verdict(), RunVerdict::NotVerified, "\n{}", r_m.to_text());
+        let own_m = r_m.ownership().unwrap();
+        assert!(own_m.total_unkeyable >= 1);
+        assert!(own_m.unkeyable.iter().any(|u| u.kind == UnkeyableKind::Made));
+        assert!(r_m.to_text().contains("ownership unkeyable made"), "\n{}", r_m.to_text());
+        let j_m = r_m.to_json();
+        assert!(
+            j_m.get("ownership")
+                .and_then(|o| o.get("unkeyable"))
+                .and_then(|u| u.get("total"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                >= 1
+        );
+    }
 
-    // Part A: unkeyable `made` (`post: None`) in owned `u1.cpp`.
-    let tree_m = Tree::new("unkeyable-made", &[("u1.cpp", &pre_deep)], &[("u1.cpp", &post_deep)]);
-    let params_m = tree_m.params(decl_base.clone().with_files(Some(tree_m.files(RO))));
-    let o_m = tree_m.observer_of("u1.cpp", &[]);
-    tree_m.map(&o_m);
-    let s_m = tree_m.verify_with(&o_m, &params_m);
+    // Part B: unkeyable `fixed` (`FixedAs::Unkeyable`) forbids `Verified` in
+    // the ownership folder and appears in text/JSON reports. (Under WP-208's
+    // height-checked memos, the 205-deep read-only fixture fails closed at
+    // digest time with `walk/depth` rather than forming a memo-warmed key; the
+    // `own_lists::lists` `FixedAs::Unkeyable` emission itself is pinned by
+    // `slip_digest::own_lists::tests::made_without_post_and_fixed_unkeyable_on_depth_abort`.)
+    let tree_f = Tree::new("unkeyable-fixed", &[], &[]);
+    let decl_f = Declared::new(vec![old_to_fresh()], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(tree_f.files(RO)));
+    let decl_f_id = content_id(&decl_f.to_bytes()).unwrap();
+    let rules_f_id = decl_f.rules_id();
+    let fixed_list = OwnershipList {
+        file: b"/s/dep/d.h".to_vec(),
+        through: Vec::new(),
+        made: Vec::new(),
+        fixed: vec![FixedEntry {
+            key: Digest([0x55; 32]),
+            as_: FixedAs::Unkeyable,
+            line: 1,
+            column: 1,
+            name: "fresh::X".to_owned(),
+        }],
+    };
+    let blob_id = tree_f.store.publish_blob(&fixed_list.to_bytes()).unwrap();
+    let obs_id = Digest([0x22; 32]);
+    let shard_f = synthetic_ok_shard(obs_id, decl_f_id, rules_f_id, vec![blob_id]);
+    let map_f = MapShard::Read { status: Status::Ok, id: Digest([0x11; 32]) };
+    let header_f = Header {
+        plan: Digest([7; 32]),
+        round: 1,
+        declared: decl_f_id,
+        rules: rules_f_id,
+        image: vec![(bytes(&tree_f.subject), bytes(&tree_f.post))],
+        limit: 16,
+        locate: 16,
+        plan_observers: 1,
+        run: b"runs/0001.run".to_vec(),
+    };
+    let mut r_f = Report::new(header_f, &decl_f);
+    let mut folder_f = OwnershipFolder::with_parts(&tree_f.store, 64);
+    folder_f
+        .add_observer(&mut r_f, 0, &obs_id, b"/s/u0.cpp", Some(&shard_f), Some(map_f))
+        .expect("add_observer");
+    let _ = folder_f.finish(&mut r_f, 16, &|_| b"/s/u0.cpp".to_vec()).expect("finish");
+    assert_eq!(r_f.verdict(), RunVerdict::NotVerified, "\n{}", r_f.to_text());
+    let own_f = r_f.ownership().unwrap();
+    assert!(own_f.total_unkeyable >= 1);
+    assert!(own_f.unkeyable.iter().any(|u| u.kind == UnkeyableKind::Fixed));
+    assert!(r_f.to_text().contains("ownership unkeyable fixed"), "\n{}", r_f.to_text());
+    let j_f = r_f.to_json();
     assert!(
-        counter_value(&s_m, "verify.ownership.unkeyable").unwrap_or(0) >= 1,
-        "expected verify.ownership.unkeyable >= 1, got {:?}",
-        s_m.counters
-    );
-    let (r_m, _) = tree_m.fold_report(&params_m, &[(o_m, s_m)], &[0], 64);
-    assert_eq!(r_m.verdict(), RunVerdict::NotVerified, "\n{}", r_m.to_text());
-    let own_m = r_m.ownership().unwrap();
-    assert!(own_m.total_unkeyable >= 1);
-    assert!(own_m.unkeyable.iter().any(|u| u.kind == UnkeyableKind::Made));
-    assert!(r_m.to_text().contains("ownership unkeyable made"), "\n{}", r_m.to_text());
-    let j_m = r_m.to_json();
-    assert!(
-        j_m.get("ownership")
+        j_f.get("ownership")
             .and_then(|o| o.get("unkeyable"))
             .and_then(|u| u.get("total"))
             .and_then(Value::as_u64)
             .unwrap_or(0)
             >= 1
     );
-
-    // Part B: unkeyable `fixed` (`FixedAs::Unkeyable`) in read-only `dep/d.h`.
-    let u0_deep = "#include \"dep/d.h\"\nint r = 1;\n";
-    let tree_f = Tree::new("unkeyable-fixed", &[("dep/d.h", &post_deep), ("u0.cpp", u0_deep)], &[]);
-    let params_f = tree_f.params(decl_base.with_files(Some(tree_f.files(RO))));
-    let o_f = tree_f.observer_of("u0.cpp", &[]);
-    tree_f.map(&o_f);
-    let s_f = tree_f.verify_with(&o_f, &params_f);
-    assert!(
-        counter_value(&s_f, "verify.ownership.unkeyable").unwrap_or(0) >= 1,
-        "expected verify.ownership.unkeyable >= 1 for fixed, got {:?}",
-        s_f.counters
-    );
-    let (r_f, _) = tree_f.fold_report(&params_f, &[(o_f, s_f)], &[0], 64);
-    assert_eq!(r_f.verdict(), RunVerdict::NotVerified, "\n{}", r_f.to_text());
-    let own_f = r_f.ownership().unwrap();
-    assert!(own_f.total_unkeyable >= 1);
-    assert!(own_f.unkeyable.iter().any(|u| u.kind == UnkeyableKind::Fixed));
-    assert!(r_f.to_text().contains("ownership unkeyable fixed"), "\n{}", r_f.to_text());
 }
 
 // ---------------------------------------------------------------------------
@@ -826,7 +891,13 @@ fn synthetic_shard_with(
         }),
         binding: Some(Binding { overlay: None, declared, pre: 0 }),
         names: Some(Names { units: Vec::new(), notes: Vec::new() }),
-        rule_use: Some(RuleUse { rules, uses: Vec::new(), kept: Vec::new() }),
+        rule_use: Some(RuleUse {
+            rules,
+            uses: Vec::new(),
+            kept: Vec::new(),
+            named: Vec::new(),
+            named_more: [0; 3],
+        }),
         spellings: None,
         edits: None,
         rebuilt_use: None,
@@ -834,8 +905,15 @@ fn synthetic_shard_with(
         ownership: Some(ownership),
         token_use: None,
         watched_rows: None,
+        facts: None,
+        consulted: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
+        pins: None,
+        cmdline_skipped: None,
+        read_only_cuts: None,
+        made_by: None,
     };
     if status == Status::Ok {
         shard.validate().expect("synthetic ok shard must be valid");
@@ -944,7 +1022,9 @@ fn fail_closed_bad_blobs() {
         let mut f = OwnershipFolder::new(&tree.store);
         let s = synthetic_ok_shard(Digest([9; 32]), decl_id, rules_id, vec![bad_id]);
         f.add_observer(&mut r, 0, &s.observer, b"/s/u0.cpp", Some(&s), Some(map)).unwrap();
-        f.finish(&mut r, 64, &|_| b"/s/u0.cpp".to_vec()).unwrap();
+        let peak = f.finish(&mut r, 64, &|_| b"/s/u0.cpp".to_vec()).unwrap();
+        assert_eq!(peak.bad_lists, 1, "{label}");
+        assert!(peak.meta_bytes > 0, "{label}: bad blob tracked in meta_bytes");
         assert_eq!(r.verdict(), RunVerdict::Incomplete, "{label}");
         assert_eq!(state_count(&r, State::Failed), 1, "{label}: {}", r.to_text());
         assert_eq!(r.ownership().unwrap().folded_observers, 0, "{label}");
@@ -1014,7 +1094,7 @@ fn non_ok_and_foreign_shards_not_folded_and_unverifiable_checked_not_folded() {
         let s1 = synthetic_ok_shard(Digest([2; 32]), decl_id, rules_id, vec![id_made]);
         f.add_observer(&mut r, 0, &s0.observer, b"/s/u0.cpp", Some(&s0), Some(map)).unwrap();
         f.add_observer(&mut r, 1, &s1.observer, b"/s/u1.cpp", Some(&s1), Some(map)).unwrap();
-        f.finish(&mut r, 64, &|p| format!("/s/u{p}.cpp").into_bytes()).unwrap();
+        let _peak = f.finish(&mut r, 64, &|p| format!("/s/u{p}.cpp").into_bytes()).unwrap();
         assert_eq!(r.ownership().unwrap().folded_observers, 1);
         assert_eq!(r.ownership().unwrap().total_conflicts, 0, "non-ok shard must not be folded");
     }
@@ -1034,7 +1114,7 @@ fn non_ok_and_foreign_shards_not_folded_and_unverifiable_checked_not_folded() {
         let s1 = synthetic_ok_shard(Digest([2; 32]), decl_id, rules_id, vec![id_made]);
         f.add_observer(&mut r, 0, &Digest([1; 32]), b"/s/u0.cpp", Some(&s0), Some(map)).unwrap();
         f.add_observer(&mut r, 1, &s1.observer, b"/s/u1.cpp", Some(&s1), Some(map)).unwrap();
-        f.finish(&mut r, 64, &|p| format!("/s/u{p}.cpp").into_bytes()).unwrap();
+        let _peak = f.finish(&mut r, 64, &|p| format!("/s/u{p}.cpp").into_bytes()).unwrap();
         assert_eq!(state_count(&r, State::Failed), 1, "{mode}");
         assert_eq!(r.ownership().unwrap().folded_observers, 1, "{mode}");
         assert_eq!(r.ownership().unwrap().total_conflicts, 0, "foreign shard ({mode}) not folded");
@@ -1056,7 +1136,7 @@ fn non_ok_and_foreign_shards_not_folded_and_unverifiable_checked_not_folded() {
         let s1 = synthetic_ok_shard(Digest([2; 32]), decl_id, rules_id, vec![id_made]);
         f.add_observer(&mut r, 0, &s0.observer, b"/s/u0.cpp", Some(&s0), Some(map)).unwrap();
         f.add_observer(&mut r, 1, &s1.observer, b"/s/u1.cpp", Some(&s1), Some(map)).unwrap();
-        f.finish(&mut r, 64, &|p| format!("/s/u{p}.cpp").into_bytes()).unwrap();
+        let _peak = f.finish(&mut r, 64, &|p| format!("/s/u{p}.cpp").into_bytes()).unwrap();
         assert_eq!(state_count(&r, State::Unverifiable), 1);
         assert_eq!(r.ownership().unwrap().folded_observers, 1);
         assert_eq!(r.ownership().unwrap().total_conflicts, 0);
@@ -1073,7 +1153,7 @@ fn non_ok_and_foreign_shards_not_folded_and_unverifiable_checked_not_folded() {
             vec![Digest([0xDD; 32])],
         );
         f.add_observer(&mut r, 0, &s0.observer, b"/s/u0.cpp", Some(&s0), Some(map)).unwrap();
-        f.finish(&mut r, 64, &|_| b"/s/u0.cpp".to_vec()).unwrap();
+        let _peak = f.finish(&mut r, 64, &|_| b"/s/u0.cpp".to_vec()).unwrap();
         assert_eq!(state_count(&r, State::Failed), 1, "unverifiable with missing blob fails");
     }
 }
@@ -1191,23 +1271,26 @@ fn bounded_memory_spillover_and_cleanup() {
             f.add_observer(&mut r, pos as u64, &s.observer, main, Some(s), Some(map)).unwrap();
         }
         let peak = f.finish(&mut r, 1000, &|p| shards[p as usize].0.clone()).unwrap();
+        r.set_ownership_counters(peak.counters());
         (r, peak)
     };
 
     let (r4, peak4) = run_with(4, false);
-    let (r4_rev, _) = run_with(4, true);
+    let (r4_rev, peak4_rev) = run_with(4, true);
     let (r1, peak1) = run_with(1, false);
-    assert_eq!(r4.to_json(), r1.to_json(), "4-part spillover matches 1-part");
-    assert_eq!(r4.to_json(), r4_rev.to_json(), "4-part matches reversed arrival");
+    assert_eq!(r4.ownership(), r1.ownership(), "4-part spillover matches 1-part");
+    assert_eq!(r4.to_json(), r4_rev.to_json(), "4-part matches reversed arrival (incl. counters)");
+    assert_eq!(peak4, peak4_rev, "Peak byte counters are deterministic across arrival orders");
     assert_eq!(r4.ownership().unwrap().total_conflicts, 20 * 3 + 20, "60 splits + 20 merges");
     assert_eq!(peak4.distinct_lists, 40);
     assert!(peak4.open_files <= 4 && peak4.open_files >= 1, "{peak4:?}");
     assert_eq!(peak4.parts_used, 4, "{peak4:?}");
+    assert!(peak4.meta_bytes > 0 && peak4.part_bytes > 0 && peak4.spill_bytes > 0, "{peak4:?}");
     assert!(
-        peak4.part_entries < peak1.part_entries,
-        "4-part peak ({}) < 1-part peak ({})",
-        peak4.part_entries,
-        peak1.part_entries
+        peak4.part_bytes < peak1.part_bytes,
+        "4-part peak bytes ({}) < 1-part peak bytes ({})",
+        peak4.part_bytes,
+        peak1.part_bytes
     );
 
     // Temp directories under `<store>/tmp/` must be cleaned up.
@@ -1383,6 +1466,35 @@ fn cli_verify_only_selection_and_apply_write_refusal() {
         own_all.get("conflicts").and_then(|c| c.get("total")).and_then(Value::as_u64),
         Some(1)
     );
+    let counters_all = own_all.get("counters").expect("ownership.counters in verify report JSON");
+    for name in [
+        "verify.ownership.peak.bad_lists",
+        "verify.ownership.peak.distinct_lists",
+        "verify.ownership.peak.meta_bytes",
+        "verify.ownership.peak.open_files",
+        "verify.ownership.peak.part_bytes",
+        "verify.ownership.peak.parts_used",
+        "verify.ownership.peak.spill_bytes",
+    ] {
+        assert!(
+            counters_all.get(name).and_then(Value::as_u64).is_some(),
+            "missing counter {name}: {counters_all:?}"
+        );
+    }
+    assert!(
+        counters_all.get("verify.ownership.peak.meta_bytes").and_then(Value::as_u64).unwrap() > 0
+    );
+    assert!(
+        counters_all.get("verify.ownership.peak.part_bytes").and_then(Value::as_u64).unwrap() > 0
+    );
+    assert!(
+        counters_all.get("verify.ownership.peak.spill_bytes").and_then(Value::as_u64).unwrap() > 0
+    );
+    assert_eq!(
+        counters_all.get("verify.ownership.peak.parts_used").and_then(Value::as_u64),
+        Some(1),
+        "small run sizes dynamically to 1 part, not 64"
+    );
 
     // Selection `--only`: folding over only u0.cpp reports 1 observer and 0 conflicts -> exit 0.
     let u0_path = tree.subject.join("u0.cpp");
@@ -1461,10 +1573,33 @@ fn cli_verify_only_selection_and_apply_write_refusal() {
             "function",
             "--to",
             "g",
+            "--report",
+            "rename-report.json",
             "--write",
         ],
     );
     assert_eq!(out.code(), Some(1), "rename --write must refuse on ownership conflict:\n{out:#?}");
+    let rep_ren =
+        json::parse(&std::fs::read(rtree.base.join("rename-report.json")).unwrap()).unwrap();
+    let ren_counters = rep_ren
+        .get("ownership")
+        .and_then(|o| o.get("counters"))
+        .expect("ownership.counters in check/rename report JSON");
+    assert!(
+        ren_counters.get("verify.ownership.peak.meta_bytes").and_then(Value::as_u64).unwrap_or(0)
+            > 0,
+        "{ren_counters:?}"
+    );
+    assert!(
+        ren_counters.get("verify.ownership.peak.part_bytes").and_then(Value::as_u64).unwrap_or(0)
+            > 0,
+        "{ren_counters:?}"
+    );
+    assert!(
+        ren_counters.get("verify.ownership.peak.spill_bytes").and_then(Value::as_u64).unwrap_or(0)
+            > 0,
+        "{ren_counters:?}"
+    );
     assert!(
         out.stdout.contains("ownership: conflicts 1, unkeyable 0"),
         "expected ownership summary line:\n{out:#?}"
@@ -1528,4 +1663,504 @@ fn item9_anonymous_namespace_alias_not_program_wide() {
     let (report, _) = tree.fold_report(&params, &[(o0, s0), (o1, s1)], &[0, 1], 64);
     assert_eq!(report.verdict(), RunVerdict::Verified, "\n{}", report.to_text());
     assert_eq!(report.ownership().unwrap().total_conflicts, 0);
+}
+
+// ---------------------------------------------------------------------------
+// 10. WP-150 Stage 3 follow-up: limit/total across multiple parts (kills R9 & R10).
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "tests multi-part global totals, truncation, and order")]
+fn limit_and_totals_across_multiple_parts() {
+    let tree = Tree::new("limit-multipart", &[], &[]);
+    let decl = Declared::new(vec![old_to_fresh()], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(tree.files(&[])));
+    let decl_id = content_id(&decl.to_bytes()).unwrap();
+    let rules_id = decl.rules_id();
+    let map = MapShard::Read { status: Status::Ok, id: Digest([0x11; 32]) };
+
+    // Populate all 4 top-2-bit partitions (0x00.., 0x40.., 0x80.., 0xC0..),
+    // each with 3 conflicts (2 splits + 1 merge) AND 3 unkeyable entries
+    // (2 unkeyable made + 1 unkeyable fixed) = 12 conflicts, 12 unkeyable total.
+    let mut made = Vec::new();
+    let mut fixed = Vec::new();
+    for part in 0u8..4 {
+        let lead = part << 6;
+        for j in 0u8..2 {
+            let mut k = [0u8; 32];
+            k[0] = lead;
+            k[1] = 0x10 + j;
+            let mut p = [0u8; 32];
+            p[0] = lead;
+            p[1] = 0x90 + j;
+            made.push(MadeEntry {
+                key: Digest(k),
+                post: Some(Digest(p)),
+                rule: 0,
+                line: u64::from(part) * 10 + u64::from(j) + 1,
+                column: 1,
+            });
+            fixed.push(FixedEntry {
+                key: Digest(k),
+                as_: FixedAs::T,
+                line: u64::from(part) * 10 + u64::from(j) + 1,
+                column: 1,
+                name: format!("old::split_{part}_{j}"),
+            });
+        }
+        // 1 merge in this partition (post lands in `lead`, key in same bucket).
+        let mut mk = [0u8; 32];
+        mk[0] = lead;
+        mk[1] = 0x20;
+        let mut mp = [0u8; 32];
+        mp[0] = lead;
+        mp[1] = 0x30;
+        made.push(MadeEntry {
+            key: Digest(mk),
+            post: Some(Digest(mp)),
+            rule: 0,
+            line: u64::from(part) * 10 + 5,
+            column: 1,
+        });
+        fixed.push(FixedEntry {
+            key: Digest(mp),
+            as_: FixedAs::M,
+            line: u64::from(part) * 10 + 5,
+            column: 1,
+            name: format!("fresh::merge_{part}"),
+        });
+        // 2 unkeyable made + 1 unkeyable fixed in this partition.
+        for j in 0u8..2 {
+            let mut uk = [0u8; 32];
+            uk[0] = lead;
+            uk[1] = 0x40 + j;
+            made.push(MadeEntry {
+                key: Digest(uk),
+                post: None,
+                rule: 0,
+                line: u64::from(part) * 10 + 7 + u64::from(j),
+                column: 1,
+            });
+        }
+        let mut ufk = [0u8; 32];
+        ufk[0] = lead;
+        ufk[1] = 0x50;
+        fixed.push(FixedEntry {
+            key: Digest(ufk),
+            as_: FixedAs::Unkeyable,
+            line: u64::from(part) * 10 + 9,
+            column: 1,
+            name: format!("fresh::unkeyable_{part}"),
+        });
+    }
+    made.sort_by_key(|m| (m.key, m.post));
+    fixed.sort_by_key(|f| (f.key, f.as_));
+
+    let id_made = tree
+        .store
+        .publish_blob(
+            &OwnershipList {
+                file: b"/s/own.cpp".to_vec(),
+                through: Vec::new(),
+                made,
+                fixed: Vec::new(),
+            }
+            .to_bytes(),
+        )
+        .unwrap();
+    let id_fixed = tree
+        .store
+        .publish_blob(
+            &OwnershipList {
+                file: b"/s/dep.h".to_vec(),
+                through: Vec::new(),
+                made: Vec::new(),
+                fixed,
+            }
+            .to_bytes(),
+        )
+        .unwrap();
+
+    let s0 = synthetic_ok_shard(Digest([1; 32]), decl_id, rules_id, vec![id_fixed]);
+    let s1 = synthetic_ok_shard(Digest([2; 32]), decl_id, rules_id, vec![id_made]);
+    let shards = [(b"/s/u0.cpp".to_vec(), s0), (b"/s/u1.cpp".to_vec(), s1)];
+
+    let run = |folder: OwnershipFolder<'_>, limit: usize, reverse: bool| -> (Report, Peak) {
+        let header = Header {
+            plan: Digest([9; 32]),
+            round: 1,
+            declared: decl_id,
+            rules: rules_id,
+            image: Vec::new(),
+            limit: limit as u64,
+            locate: 16,
+            plan_observers: 2,
+            run: b"runs/0001.run".to_vec(),
+        };
+        let mut r = Report::new(header, &decl);
+        let mut f = folder;
+        let order: &[usize] = if reverse { &[1, 0] } else { &[0, 1] };
+        for &pos in order {
+            let (main, s) = &shards[pos];
+            f.add_observer(&mut r, pos as u64, &s.observer, main, Some(s), Some(map)).unwrap();
+        }
+        let peak = f.finish(&mut r, limit, &|p| shards[p as usize].0.clone()).unwrap();
+        r.set_ownership_counters(peak.counters());
+        (r, peak)
+    };
+
+    // Ground truth with limit = 100 across 1 part.
+    let (r_full, _) = run(OwnershipFolder::with_parts(&tree.store, 1), 100, false);
+    let own_full = r_full.ownership().unwrap();
+    assert_eq!(own_full.total_conflicts, 12);
+    assert_eq!(own_full.conflicts.len(), 12);
+    assert_eq!(own_full.total_unkeyable, 12);
+    assert_eq!(own_full.unkeyable.len(), 12);
+
+    // Multi-part (4 parts) with limit = 5 (spans part 0 [3 items] + first 2 of part 1;
+    // drops 3rd of part 1 and all of parts 2 & 3).
+    let (r4, peak4) = run(OwnershipFolder::with_parts(&tree.store, 4), 5, false);
+    let (r4_rev, _) = run(OwnershipFolder::with_parts(&tree.store, 4), 5, true);
+    let (r1, _) = run(OwnershipFolder::with_parts(&tree.store, 1), 5, false);
+    let (r_adapt, peak_adapt) =
+        run(OwnershipFolder::with_target_part_bytes(&tree.store, 512), 5, false);
+
+    assert_eq!(peak4.parts_used, 4);
+    assert!(peak_adapt.parts_used >= 2, "adaptive sizing must split: {peak_adapt:?}");
+
+    for (label, rep) in [("4-part", &r4), ("4-part-rev", &r4_rev), ("adaptive", &r_adapt)] {
+        let own = rep.ownership().unwrap();
+        assert_eq!(own.total_conflicts, 12, "{label}: exact global total_conflicts (kills R9)");
+        assert_eq!(own.conflicts.len(), 5, "{label}: global limit=5 conflicts (kills R10)");
+        assert_eq!(
+            own.conflicts,
+            own_full.conflicts[..5],
+            "{label}: exact global-sorted prefix of conflicts (kills R10)"
+        );
+        assert_eq!(own.total_unkeyable, 12, "{label}: exact global total_unkeyable (kills R9)");
+        assert_eq!(own.unkeyable.len(), 5, "{label}: global limit=5 unkeyable (kills R10)");
+        assert_eq!(
+            own.unkeyable,
+            own_full.unkeyable[..5],
+            "{label}: exact global-sorted prefix of unkeyable (kills R10)"
+        );
+        assert_eq!(own, r1.ownership().unwrap(), "{label} matches 1-part");
+    }
+    assert_eq!(r4.to_json(), r4_rev.to_json());
+
+    // Limit = 0 across 4 parts: exact totals preserved, listed empty, verdict still NotVerified.
+    let (r_zero, _) = run(OwnershipFolder::with_parts(&tree.store, 4), 0, false);
+    assert_eq!(r_zero.verdict(), RunVerdict::NotVerified);
+    let own_zero = r_zero.ownership().unwrap();
+    assert_eq!(own_zero.total_conflicts, 12);
+    assert!(own_zero.conflicts.is_empty());
+    assert_eq!(own_zero.total_unkeyable, 12);
+    assert!(own_zero.unkeyable.is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// 11. WP-150 Stage 3 follow-up: unkeyable `made` (`post: None`) meeting a
+//     `fixed T` entry on the same key must report BOTH the Split conflict AND
+//     the unkeyable made entry (kills mutant R15).
+
+#[test]
+fn unkeyable_made_meets_fixed_t_reports_both() {
+    let tree = Tree::new("r15-unkeyable-made-t", &[], &[]);
+    let decl = Declared::new(vec![old_to_fresh()], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(tree.files(&[])));
+    let decl_id = content_id(&decl.to_bytes()).unwrap();
+    let rules_id = decl.rules_id();
+    let map = MapShard::Read { status: Status::Ok, id: Digest([0x11; 32]) };
+
+    let shared_key = Digest([0x84; 32]);
+    let id_made = tree
+        .store
+        .publish_blob(
+            &OwnershipList {
+                file: b"/s/deep_own.cpp".to_vec(),
+                through: Vec::new(),
+                made: vec![MadeEntry { key: shared_key, post: None, rule: 0, line: 14, column: 7 }],
+                fixed: Vec::new(),
+            }
+            .to_bytes(),
+        )
+        .unwrap();
+    let id_fixed = tree
+        .store
+        .publish_blob(
+            &OwnershipList {
+                file: b"/s/dep/deep_dep.h".to_vec(),
+                through: Vec::new(),
+                made: Vec::new(),
+                fixed: vec![FixedEntry {
+                    key: shared_key,
+                    as_: FixedAs::T,
+                    line: 9,
+                    column: 3,
+                    name: "old::deep::X".to_owned(),
+                }],
+            }
+            .to_bytes(),
+        )
+        .unwrap();
+
+    let s0 = synthetic_ok_shard(Digest([1; 32]), decl_id, rules_id, vec![id_fixed]);
+    let s1 = synthetic_ok_shard(Digest([2; 32]), decl_id, rules_id, vec![id_made]);
+    let shards = [(b"/s/u0.cpp".to_vec(), s0), (b"/s/u1.cpp".to_vec(), s1)];
+
+    for (label, parts) in [("adaptive", None), ("4-part", Some(4))] {
+        for order in [&[0usize, 1][..], &[1, 0][..]] {
+            let header = Header {
+                plan: Digest([9; 32]),
+                round: 1,
+                declared: decl_id,
+                rules: rules_id,
+                image: Vec::new(),
+                limit: 64,
+                locate: 16,
+                plan_observers: 2,
+                run: b"runs/0001.run".to_vec(),
+            };
+            let mut r = Report::new(header, &decl);
+            let mut f = match parts {
+                Some(p) => OwnershipFolder::with_parts(&tree.store, p),
+                None => OwnershipFolder::new(&tree.store),
+            };
+            for &pos in order {
+                let (main, s) = &shards[pos];
+                f.add_observer(&mut r, pos as u64, &s.observer, main, Some(s), Some(map)).unwrap();
+            }
+            let peak = f.finish(&mut r, 64, &|p| shards[p as usize].0.clone()).unwrap();
+            r.set_ownership_counters(peak.counters());
+
+            assert_eq!(r.verdict(), RunVerdict::NotVerified, "{label} {order:?}");
+            let own = r.ownership().expect("ownership section");
+            assert_eq!(
+                own.total_conflicts, 1,
+                "{label} {order:?}: unkeyable made must still join fixed T (kills R15)"
+            );
+            assert_eq!(own.conflicts[0].kind, ConflictKind::Split);
+            assert_eq!(own.conflicts[0].key, shared_key);
+            assert_eq!(own.conflicts[0].name, "old::deep::X");
+            assert_eq!(own.conflicts[0].made_file, b"/s/deep_own.cpp");
+            assert_eq!(own.conflicts[0].fixed_file, b"/s/dep/deep_dep.h");
+
+            assert_eq!(
+                own.total_unkeyable, 1,
+                "{label} {order:?}: unkeyable made must also be reported as unkeyable"
+            );
+            assert_eq!(own.unkeyable[0].kind, UnkeyableKind::Made);
+            assert_eq!(own.unkeyable[0].key, shared_key);
+            assert_eq!(own.unkeyable[0].name, "");
+            assert_eq!(own.unkeyable[0].file, b"/s/deep_own.cpp");
+            assert_eq!(own.unkeyable[0].rule, Some(0));
+
+            let txt = r.to_text();
+            assert!(txt.contains("ownership split 8484848484848484 old::deep::X"), "{txt}");
+            assert!(
+                txt.contains(
+                    "ownership unkeyable made 8484848484848484 /s/deep_own.cpp:14:7 rule 0"
+                ),
+                "{txt}"
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 12. WP-150 Stage 3 follow-up: adaptive part count sizing from bytes written
+//     (small run uses 1 part; oversized run splits dynamically and bounds
+//     per-part memory; pathological all-identical-key input terminates cleanly).
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "tests small, oversized, and all-same-key adaptive sizing"
+)]
+fn adaptive_part_sizing_from_bytes_written() {
+    let tree = Tree::new("adaptive-parts", &[], &[]);
+    let decl = Declared::new(vec![old_to_fresh()], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(tree.files(&[])));
+    let decl_id = content_id(&decl.to_bytes()).unwrap();
+    let rules_id = decl.rules_id();
+    let map = MapShard::Read { status: Status::Ok, id: Digest([0x11; 32]) };
+
+    // Build 32 keys distributed across the digest space with both T and M matches.
+    let mut made = Vec::new();
+    let mut fixed = Vec::new();
+    for i in 0u8..32 {
+        let mut k = [0u8; 32];
+        k[0] = i.wrapping_mul(8);
+        k[1] = i;
+        let mut p = [0u8; 32];
+        p[0] = i.wrapping_mul(8).wrapping_add(3);
+        p[1] = i;
+        made.push(MadeEntry {
+            key: Digest(k),
+            post: Some(Digest(p)),
+            rule: 0,
+            line: u64::from(i) + 1,
+            column: 1,
+        });
+        fixed.push(FixedEntry {
+            key: Digest(k),
+            as_: FixedAs::T,
+            line: u64::from(i) + 1,
+            column: 1,
+            name: format!("old::entity_{i:02}_with_a_moderately_long_name"),
+        });
+    }
+    made.sort_by_key(|m| (m.key, m.post));
+    fixed.sort_by_key(|f| (f.key, f.as_));
+
+    let id_made = tree
+        .store
+        .publish_blob(
+            &OwnershipList {
+                file: b"/s/own_long_path_for_sizing.cpp".to_vec(),
+                through: Vec::new(),
+                made,
+                fixed: Vec::new(),
+            }
+            .to_bytes(),
+        )
+        .unwrap();
+    let id_fixed = tree
+        .store
+        .publish_blob(
+            &OwnershipList {
+                file: b"/s/dep/dep_long_path_for_sizing.h".to_vec(),
+                through: Vec::new(),
+                made: Vec::new(),
+                fixed,
+            }
+            .to_bytes(),
+        )
+        .unwrap();
+    let s0 = synthetic_ok_shard(Digest([1; 32]), decl_id, rules_id, vec![id_fixed]);
+    let s1 = synthetic_ok_shard(Digest([2; 32]), decl_id, rules_id, vec![id_made]);
+    let shards = [(b"/s/u0.cpp".to_vec(), s0), (b"/s/u1.cpp".to_vec(), s1)];
+
+    let run = |mut f: OwnershipFolder<'_>, reverse: bool| -> (Report, Peak) {
+        let header = Header {
+            plan: Digest([9; 32]),
+            round: 1,
+            declared: decl_id,
+            rules: rules_id,
+            image: Vec::new(),
+            limit: 64,
+            locate: 16,
+            plan_observers: 2,
+            run: b"runs/0001.run".to_vec(),
+        };
+        let mut r = Report::new(header, &decl);
+        let order: &[usize] = if reverse { &[1, 0] } else { &[0, 1] };
+        for &pos in order {
+            let (main, s) = &shards[pos];
+            f.add_observer(&mut r, pos as u64, &s.observer, main, Some(s), Some(map)).unwrap();
+        }
+        let peak = f.finish(&mut r, 64, &|p| shards[p as usize].0.clone()).unwrap();
+        r.set_ownership_counters(peak.counters());
+        (r, peak)
+    };
+
+    // 1. Default `OwnershipFolder::new` (4 MiB target): small run stays at 1 part (not 64!).
+    let (r_def, peak_def) = run(OwnershipFolder::new(&tree.store), false);
+    assert_eq!(peak_def.parts_used, 1, "small input uses 1 part: {peak_def:?}");
+    assert_eq!(peak_def.open_files, 1, "small input opens 1 file: {peak_def:?}");
+    assert_eq!(r_def.ownership().unwrap().total_conflicts, 32);
+
+    // 2. Small target_part_bytes (1024 B): dynamically splits based on bytes written,
+    //    reducing peak per-part memory while producing identical conflicts & deterministic Peak!
+    let (r_split, peak_split) =
+        run(OwnershipFolder::with_target_part_bytes(&tree.store, 1024), false);
+    let (r_split_rev, peak_split_rev) =
+        run(OwnershipFolder::with_target_part_bytes(&tree.store, 1024), true);
+    assert_eq!(r_split.ownership(), r_def.ownership());
+    assert_eq!(r_split.to_json(), r_split_rev.to_json());
+    assert_eq!(peak_split, peak_split_rev);
+    assert!(peak_split.parts_used >= 4, "expected dynamic split >= 4 parts: {peak_split:?}");
+    assert!(
+        peak_split.part_bytes < peak_def.part_bytes,
+        "split part_bytes ({}) must be < single-part ({})",
+        peak_split.part_bytes,
+        peak_def.part_bytes
+    );
+
+    // 3. Pathological all-identical-key input exceeding target_part_bytes terminates
+    //    cleanly without infinite splitting!
+    let same_k = Digest([0x77; 32]);
+    let mut same_shards = Vec::new();
+    for i in 0u8..12 {
+        let id = tree
+            .store
+            .publish_blob(
+                &OwnershipList {
+                    file: format!("/s/same_key_file_{i:02}_padding_to_exceed_target.h")
+                        .into_bytes(),
+                    through: Vec::new(),
+                    made: Vec::new(),
+                    fixed: vec![FixedEntry {
+                        key: same_k,
+                        as_: FixedAs::T,
+                        line: u64::from(i) + 1,
+                        column: 1,
+                        name: format!("old::same_key_entity_with_long_display_name_{i:02}"),
+                    }],
+                }
+                .to_bytes(),
+            )
+            .unwrap();
+        same_shards.push((
+            format!("/s/same_{i}.cpp").into_bytes(),
+            synthetic_ok_shard(Digest([0x50 + i; 32]), decl_id, rules_id, vec![id]),
+        ));
+    }
+    let id_same_made = tree
+        .store
+        .publish_blob(
+            &OwnershipList {
+                file: b"/s/same_made.cpp".to_vec(),
+                through: Vec::new(),
+                made: vec![MadeEntry {
+                    key: same_k,
+                    post: Some(same_k),
+                    rule: 0,
+                    line: 1,
+                    column: 1,
+                }],
+                fixed: Vec::new(),
+            }
+            .to_bytes(),
+        )
+        .unwrap();
+    same_shards.push((
+        b"/s/same_m.cpp".to_vec(),
+        synthetic_ok_shard(Digest([0x60; 32]), decl_id, rules_id, vec![id_same_made]),
+    ));
+
+    let header = Header {
+        plan: Digest([9; 32]),
+        round: 1,
+        declared: decl_id,
+        rules: rules_id,
+        image: Vec::new(),
+        limit: 64,
+        locate: 16,
+        plan_observers: same_shards.len() as u64,
+        run: b"runs/0001.run".to_vec(),
+    };
+    let mut r_same = Report::new(header, &decl);
+    let mut f_same = OwnershipFolder::with_target_part_bytes(&tree.store, 128);
+    for (pos, (main, s)) in same_shards.iter().enumerate() {
+        f_same
+            .add_observer(&mut r_same, pos as u64, &s.observer, main, Some(s), Some(map))
+            .unwrap();
+    }
+    let peak_same = f_same.finish(&mut r_same, 64, &|p| same_shards[p as usize].0.clone()).unwrap();
+    assert_eq!(peak_same.parts_used, 1, "all-same-key part short-circuits without splitting");
+    assert_eq!(r_same.ownership().unwrap().total_conflicts, 1);
+    assert_eq!(r_same.ownership().unwrap().conflicts[0].fixed_observers, 12);
 }

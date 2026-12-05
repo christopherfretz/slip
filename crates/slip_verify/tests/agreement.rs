@@ -17,10 +17,10 @@
 mod common;
 
 use common::{
-    DECLARED, OVERLAY, ROUND, Run, d, file, golden, key, overlay, post_input, rule, section, used,
-    used_kept,
+    DECLARED, OVERLAY, ROUND, Run, d, file, golden, held, kept_use, key, overlay, post_input, rule,
+    section, used, used_kept,
 };
-use slip_model::agreement::Binding;
+use slip_model::agreement::{Binding, How, Named, RuleUse};
 use slip_model::json;
 use slip_model::keys::KeyKind;
 use slip_model::overlay::{Content, Obligation, OverlayFile};
@@ -28,6 +28,7 @@ use slip_model::verdict::VerdictKind;
 use slip_model::{FileRef, Overlay, Status};
 use slip_verify::guards::{OverlayGuard, overlay_inputs};
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use slip_verify::run::{Report, RunVerdict, Stale, State, combine};
 
@@ -49,7 +50,7 @@ fn stale(rule: u64, obs: u8, direct: u64) -> Stale {
 fn add(r: &mut Report, s: &slip_model::Shard) {
     let obs = s.observer;
     let main = format!("/m/{:02x}.cc", obs.0[0]);
-    r.add(&obs, main.as_bytes(), Some(s), common::MAP_OK);
+    r.add(&obs, main.as_bytes(), Some(&common::with_named(s)), common::MAP_OK);
 }
 
 // ---------------------------------------------------------------------------
@@ -115,7 +116,7 @@ fn s9_2_namespace_rule_stale_by_either_count() {
                 let line = format!("stale rule 0 direct {direct} kept_via {kept_via} /m/a1.cc\n");
                 assert!(text.contains(&line), "{text}");
                 let json = json::write_compact(&r.to_json()).unwrap();
-                let member = format!(r#""direct":{direct},"kept_via":{kept_via}}}"#);
+                let member = format!(r#""direct":{direct},"kept_via":{kept_via},"entities":["#);
                 assert!(json.contains(&member), "{json}");
             }
         }
@@ -226,15 +227,23 @@ fn s9_2_attack_list_two_observers() {
             right: true,
         },
     ];
-    let mut run = Run::new(vec![rule(KeyKind::Namespace, "legacy", "acme")], None);
-    run.declared = run.declared.clone().with_kept(vec![key(5)]).unwrap();
-    let v = run.verdict(VerdictKind::Verified);
+    let plain = Run::new(vec![rule(KeyKind::Namespace, "legacy", "acme")], None);
+    let mut with_kept = Run::new(vec![rule(KeyKind::Namespace, "legacy", "acme")], None);
+    with_kept.declared = with_kept.declared.clone().with_kept(vec![key(5)]).unwrap();
     let mut rights = 0;
     for c in &cases {
+        // The key is declared kept where some observer has it (WP-220 fix
+        // round 2: a kept key no observer holds is itself a rejection).
+        let seen = !c.a0.1.is_empty() || !c.a1.1.is_empty();
+        let run = if seen { &with_kept } else { &plain };
+        let v = run.verdict(VerdictKind::Verified);
         let mut r = run.report();
         for (obs, (u, kept)) in [(0xa0, &c.a0), (0xa1, &c.a1)] {
             let mut s = run.ok(obs, v.clone(), &[], u.as_slice());
-            s.rule_use.as_mut().unwrap().kept = kept.to_vec();
+            // The kept entity of an observer that moved it is `via`.
+            let moved = u.is_some_and(|u| u.kept_via > 0);
+            s.rule_use.as_mut().unwrap().kept =
+                kept.iter().map(|&i| if moved { kept_use(i, 0, 1, 0) } else { held(i) }).collect();
             add(&mut r, &s);
         }
         let want: Vec<Stale> = c
@@ -248,8 +257,7 @@ fn s9_2_attack_list_two_observers() {
         // The rule is used in every case: some observer has a count.
         assert!(r.unused().is_empty(), "{}", c.name);
         // `kept` key 0 is seen exactly where some shard names it.
-        let seen = !c.a0.1.is_empty() || !c.a1.1.is_empty();
-        assert_eq!(r.unseen_kept().is_empty(), seen, "{}", c.name);
+        assert!(r.unseen_kept().is_empty(), "{}", c.name);
         rights += usize::from(c.right);
     }
     assert_eq!(rights, cases.len() - 1, "one case is wrong, and it is WP-116's");
@@ -311,7 +319,7 @@ fn s9_3_unverifiable_rule_use_is_checked_not_folded() {
     let mut u = run.unverifiable(0xa0, "post-image: changed during the job");
     let ru = u.rule_use.as_mut().unwrap();
     ru.uses = vec![used(0, 0, 2), used(1, 1, 0)];
-    ru.kept = vec![0];
+    ru.kept = vec![held(0)];
     add(&mut r, &u);
     assert_eq!(count(&r, State::Unverifiable), 1);
     assert!(r.stale().is_empty());
@@ -327,13 +335,17 @@ fn s9_3_unverifiable_rule_use_is_checked_not_folded() {
     assert!(
         t.contains(
             "agreement rules 2 stale 0 unused 1\nunused rule 1\n\
+             kept 1050000000000000 held 0 via 0 unfit 0\n\
              agreement read 1 of 2 observers: rule use of 1 unverifiable not read\n"
         ),
         "{t}"
     );
     assert!(!t.contains("stale rule"), "{t}");
     let json = json::write_compact(&r.to_json()).unwrap();
-    assert!(json.contains(r#""agreement":{"rules":2,"stale":[],"unused":[1]}"#), "{json}");
+    assert!(
+        json.contains(r#""agreement":{"rules":2,"stale":[],"unused":[1],"kept":[{"key":"1050"#),
+        "{json}"
+    );
     // No unverifiable observer: no sentence.
     let mut r = run.report();
     add(&mut r, &run.ok(0xa1, run.verdict(VerdictKind::Verified), &[], &[used(0, 1, 0)]));
@@ -357,7 +369,7 @@ fn s9_3_unverifiable_rule_use_still_checked() {
     s.rule_use.as_mut().unwrap().uses = vec![used(2, 1, 0)];
     wrong.push(("a rule past the table", s));
     let mut s = good.clone();
-    s.rule_use.as_mut().unwrap().kept = vec![0];
+    s.rule_use.as_mut().unwrap().kept = vec![held(0)];
     wrong.push(("a kept index past Declared.kept", s));
     let mut s = good.clone();
     s.rule_use = None;
@@ -547,20 +559,28 @@ fn s9_3_combine_exhaustive() {
         for s in counts {
             for o in counts {
                 for own in counts {
-                    // The table of §9.3 / §9.6 written out, not derived from combine.
-                    let expect = match (v, s, o, own) {
-                        (RunVerdict::NotVerified, _, _, _) => RunVerdict::NotVerified,
-                        (_, 1.., _, _) | (_, _, 1.., _) | (_, _, _, 1..) => RunVerdict::NotVerified,
-                        (RunVerdict::Verified, 0, 0, 0) => RunVerdict::Verified,
-                        (RunVerdict::Incomplete, 0, 0, 0) => RunVerdict::Incomplete,
-                    };
-                    assert_eq!(combine(v, s, o, own), expect, "{v:?} {s} {o} {own}");
-                    rows += 1;
+                    for pend in counts {
+                        // The table of §9.3 / §9.6 written out, not derived
+                        // from combine; `pend`: observers with section 44
+                        // (WP-180 fix round 4).
+                        let expect = match (v, s, o, own, pend) {
+                            (RunVerdict::NotVerified, _, _, _, _) => RunVerdict::NotVerified,
+                            (_, 1.., _, _, _)
+                            | (_, _, 1.., _, _)
+                            | (_, _, _, 1.., _)
+                            | (_, _, _, _, 1..) => RunVerdict::NotVerified,
+                            (RunVerdict::Verified, 0, 0, 0, 0) => RunVerdict::Verified,
+                            (RunVerdict::Incomplete, 0, 0, 0, 0) => RunVerdict::Incomplete,
+                        };
+                        let got = combine(v, s, o, own, pend);
+                        assert_eq!(got, expect, "{v:?} {s} {o} {own} {pend}");
+                        rows += 1;
+                    }
                 }
             }
         }
     }
-    assert_eq!(rows, 192);
+    assert_eq!(rows, 768);
 }
 
 // §9.3, §9.5: `Report::verdict` is `combine` of the states' verdict: a
@@ -596,7 +616,7 @@ fn m2_report() -> Report {
     // stale in a1 (`via` only); kept key 0 seen by a0, key 1 by none.
     let mut s = run.ok(0xa0, v.clone(), &[0], &sorted(vec![used(f, 1, 2), used_kept(n, 0, 0, 1)]));
     s.spellings = Some(section(&o, s.inputs.as_ref().unwrap(), &[0], &[(1, 0x77)]));
-    s.rule_use.as_mut().unwrap().kept = vec![0];
+    s.rule_use.as_mut().unwrap().kept = vec![kept_use(0, 0, 1, 0)];
     add(&mut r, &s);
     let mut s = run.ok(0xa1, v.clone(), &[0], &sorted(vec![used(f, 0, 1), used(n, 2, 0)]));
     s.spellings = Some(section(&o, s.inputs.as_ref().unwrap(), &[], &[(1, 0x78)]));
@@ -879,6 +899,7 @@ fn lists(cases: &[(&[u8], Case)]) -> (Vec<FileRef>, Vec<FileRef>, Overlay) {
                 path: p.to_vec(),
                 pre: Content { size: 9, content: d(0x9) },
                 post: Content { size: x.0, content: d(x.1) },
+                spans: Vec::new(),
             });
         }
     }
@@ -967,6 +988,7 @@ fn s5_3_guards_duplicate_entries() {
             path: p.to_vec(),
             pre: Content { size: 1, content: d(0xa) },
             post: Content { size: 1, content: d(0xa) },
+            spans: Vec::new(),
         }],
         ..o
     };
@@ -1056,10 +1078,12 @@ fn s9_4_m1_run_report_unchanged() {
 fn s9_3_rule_use_without_rules_even_empty() {
     let run = Run::new(vec![], None);
     let mut s = run.verified(0xa0);
-    s.rule_use = Some(slip_model::agreement::RuleUse {
+    s.rule_use = Some(RuleUse {
         rules: run.declared.rules().id(),
         uses: vec![],
         kept: vec![],
+        named: Vec::new(),
+        named_more: [0; 3],
     });
     s.validate().unwrap();
     assert_eq!(state_of(&run, &s), State::Failed);
@@ -1122,8 +1146,13 @@ fn s9_3_refused_shard_says_why() {
     cases.push((&rules, s, "the shard has no rule_use"));
     let none = Run::new(vec![], None);
     let mut s = verified(&none);
-    s.rule_use =
-        Some(slip_model::agreement::RuleUse { rules: d(0x33), uses: vec![], kept: vec![] });
+    s.rule_use = Some(RuleUse {
+        rules: d(0x33),
+        uses: vec![],
+        kept: vec![],
+        named: Vec::new(),
+        named_more: [0; 3],
+    });
     cases.push((&none, s, "the shard has a rule_use and the run has no rule"));
     let mut s = verified(&rules);
     s.rule_use.as_mut().unwrap().rules = d(0x33);
@@ -1136,7 +1165,7 @@ fn s9_3_refused_shard_says_why() {
     let mut kept_two = two_rules();
     kept_two.declared = kept_two.declared.clone().with_kept(vec![key(5), key(6)]).unwrap();
     let mut s = verified(&kept_two);
-    s.rule_use.as_mut().unwrap().kept = vec![1, 2];
+    s.rule_use.as_mut().unwrap().kept = vec![held(1), held(2)];
     cases.push((&kept_two, s, "the shard's rule_use names kept key 2; the run has 2"));
     let mut s = verified(&with_overlay);
     s.spellings = None;
@@ -1153,7 +1182,7 @@ fn s9_3_refused_shard_says_why() {
         assert_eq!(line, format!("slip: failed: /m/a0.cc: {want}\n"));
     }
     let mut s = verified(&kept_two);
-    s.rule_use.as_mut().unwrap().kept = vec![1];
+    s.rule_use.as_mut().unwrap().kept = vec![held(1)];
     let mut r = kept_two.report();
     add(&mut r, &s);
     assert_eq!(count(&r, State::Failed), 0);
@@ -1218,8 +1247,15 @@ fn map_shard(obs: u8, read: &[&str]) -> slip_model::Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        facts: None,
+        consulted: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
+        pins: None,
+        cmdline_skipped: None,
+        read_only_cuts: None,
+        made_by: None,
     }
 }
 
@@ -1449,4 +1485,219 @@ fn wp150_stage2_section_35_agreement() {
             r.error_lines()
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// §9.2 "Every kept key is proved" (WP-220 fix round 2, re-check b V1): a
+// `kept` key some folded observer saw as `unfit` makes the run not
+// verified; with every observer of the plan selected and folded, so does
+// one no folded observer held. Under `--only` an unheld key is listed and
+// changes no verdict. A key `via` a rule is the observer's `kept_via`
+// (stale, as before).
+
+/// A run of one namespace rule and one kept key, of `plan` observers.
+fn kept_run(plan: u64) -> Run {
+    let mut run = Run::new(vec![rule(KeyKind::Namespace, "legacy", "acme")], None);
+    run.declared = run.declared.clone().with_kept(vec![key(0x50)]).unwrap();
+    run.plan_observers = plan;
+    run
+}
+
+/// The report of `kept_run(plan)` with one verified observer per entry of
+/// `kept`, each giving that observer's kept uses.
+fn kept_report(plan: u64, kept: &[Vec<slip_model::agreement::KeptUse>]) -> Report {
+    let run = kept_run(plan);
+    let mut r = run.report();
+    for (i, k) in kept.iter().enumerate() {
+        let mut s =
+            run.ok(0xa0 + i as u8, run.verdict(VerdictKind::Verified), &[], &[used(0, 1, 0)]);
+        s.rule_use.as_mut().unwrap().kept.clone_from(k);
+        add(&mut r, &s);
+    }
+    r
+}
+
+#[test]
+fn wp220_s9_2_every_kept_key_is_proved() {
+    let short = |r: &Report| r.to_text();
+    // Held by one of two observers, both selected: verified, no line.
+    let r = kept_report(2, &[vec![held(0)], vec![]]);
+    assert_eq!(r.verdict(), RunVerdict::Verified, "{}", short(&r));
+    assert_eq!(r.kept(), [(key(0x50), 1, 0, 0)]);
+    assert!(!r.to_text().contains("\nkept "), "{}", r.to_text());
+    // Held by none, every observer selected: not verified, listed.
+    let r = kept_report(2, &[vec![], vec![]]);
+    assert_eq!(r.verdict(), RunVerdict::NotVerified, "{}", short(&r));
+    assert_eq!(r.kept(), [(key(0x50), 0, 0, 0)]);
+    assert_eq!(r.unseen_kept(), [key(0x50)]);
+    assert!(
+        r.to_text().contains("\nkept 1050000000000000 held 0 via 0 unfit 0"),
+        "{}",
+        r.to_text()
+    );
+    // Under `--only` (2 of a plan of 10): listed, the verdict unchanged.
+    let r = kept_report(10, &[vec![], vec![]]);
+    assert_eq!(r.verdict(), RunVerdict::Verified, "{}", short(&r));
+    assert!(
+        r.to_text().contains("\nkept 1050000000000000 held 0 via 0 unfit 0"),
+        "{}",
+        r.to_text()
+    );
+    // Unfit in one observer, held in the other: not verified, even under
+    // `--only`.
+    for plan in [2, 10] {
+        let r = kept_report(plan, &[vec![kept_use(0, 0, 0, 1)], vec![held(0)]]);
+        assert_eq!(r.verdict(), RunVerdict::NotVerified, "{plan}: {}", short(&r));
+        assert_eq!(r.kept(), [(key(0x50), 1, 0, 1)]);
+        assert!(
+            r.to_text().contains("\nkept 1050000000000000 held 1 via 0 unfit 1"),
+            "{}",
+            r.to_text()
+        );
+    }
+    // `via` alone, every observer selected: not held, not verified (the
+    // observer's `kept_via` makes it stale too).
+    let run = kept_run(1);
+    let mut r = run.report();
+    let mut s = run.ok(0xa0, run.verdict(VerdictKind::Verified), &[], &[used_kept(0, 1, 0, 1)]);
+    s.rule_use.as_mut().unwrap().kept = vec![kept_use(0, 0, 1, 0)];
+    add(&mut r, &s);
+    assert_eq!(r.verdict(), RunVerdict::NotVerified);
+    assert_eq!(r.kept(), [(key(0x50), 0, 1, 0)]);
+    let json = json::write_compact(&r.to_json()).unwrap();
+    assert!(
+        json.contains(r#""kept":[{"key":"1050000000000000000000000000000000000000000000000000000000000000","name":null,"held":0,"via":1,"unfit":0}]"#),
+        "{json}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// §9.3 and §9.4 (WP-220 fix round 2): the entities a count stands for
+
+/// `add` without regenerating `rule_use.named` (`common::with_named`).
+fn add_raw(r: &mut Report, s: &slip_model::Shard) {
+    let obs = s.observer;
+    let main = format!("/m/{:02x}.cc", obs.0[0]);
+    r.add(&obs, main.as_bytes(), Some(s), common::MAP_OK);
+}
+
+/// A change made to an agreeing `rule_use`.
+type Mutation = fn(&mut RuleUse);
+
+/// One `Named` row.
+fn row(how: How, rule: u64, i: u64, keyed: bool, name: &str) -> Named {
+    Named { how, rule, key: common::named_key(how, rule, i), keyed, name: name.to_owned() }
+}
+
+// §9.3: `rule_use.named` must agree with the counts. Per how, the rows and
+// `named_more` add up to the counts; per rule (or kept index) no more rows
+// than its count. A shard whose rows disagree is not this run's: its
+// observer is `failed`, and its stale count is not read. Each mutation
+// alone of an agreeing shard.
+#[test]
+fn s9_3_named_must_agree_with_the_counts() {
+    let mut run = two_rules();
+    run.declared = run.declared.clone().with_kept(vec![key(0x50)]).unwrap();
+    let v = run.verdict(VerdictKind::Verified);
+    let base = common::with_named(&run.ok(0xa0, v, &[], &[used_kept(0, 0, 2, 1), used(1, 1, 0)]));
+    {
+        let ru = base.rule_use.as_ref().unwrap();
+        assert_eq!(ru.named.len(), 3, "{ru:?}");
+    }
+    let mut ok = base.clone();
+    ok.rule_use.as_mut().unwrap().kept = vec![kept_use(0, 0, 0, 1)];
+    let ok = common::with_named(&ok);
+    let mut r = run.report();
+    add_raw(&mut r, &ok);
+    assert_eq!(count(&r, State::Verified), 1, "{}", r.to_text());
+    let cases: [(&str, Mutation); 7] = [
+        ("a direct row dropped, named_more 0", |u| {
+            let i = u.named.iter().position(|n| n.how == How::Direct).unwrap();
+            u.named.remove(i);
+        }),
+        ("a kept_via row dropped, named_more 0", |u| {
+            let i = u.named.iter().position(|n| n.how == How::KeptVia).unwrap();
+            u.named.remove(i);
+        }),
+        ("a kept_unfit row dropped, named_more 0", |u| {
+            let i = u.named.iter().position(|n| n.how == How::KeptUnfit).unwrap();
+            u.named.remove(i);
+        }),
+        ("named_more says one more direct", |u| u.named_more[How::Direct.index()] = 1),
+        ("a direct row of rule 0 moved to rule 1 (totals agree)", |u| {
+            let i = u.named.iter().position(|n| n.how == How::Direct).unwrap();
+            u.named[i].rule = 1;
+            u.named.sort();
+        }),
+        ("a kept_unfit row of a kept index past the counts (totals agree)", |u| {
+            let i = u.named.iter().position(|n| n.how == How::KeptUnfit).unwrap();
+            u.named[i].rule = 7;
+            u.named.sort();
+        }),
+        ("a direct row counted as kept_via (one of each count off)", |u| {
+            let i = u.named.iter().position(|n| n.how == How::Direct).unwrap();
+            u.named[i].how = How::KeptVia;
+            u.named.sort();
+        }),
+    ];
+    for (what, mutate) in cases {
+        let mut s = ok.clone();
+        mutate(s.rule_use.as_mut().unwrap());
+        let mut r = run.report();
+        add_raw(&mut r, &s);
+        assert_eq!(count(&r, State::Failed), 1, "{what}: {}", r.to_text());
+        assert!(r.stale().is_empty(), "{what}");
+        assert_ne!(r.verdict(), RunVerdict::Verified, "{what}");
+    }
+}
+
+// §9.4: under each `stale` line, the entities its counts stand for: `left`
+// (`direct`) with its key, or `-` for a key with a cause, and `moved`
+// (`kept_via`), at most 16 of each, then `left: N more`; the rows the shard
+// did not list (`named_more`, only beside 64 rows of one how), as `not
+// listed: N`. The JSON lists every row and `entities_more`. A kept key that
+// an entity has through a rule is named on its `kept` line.
+#[test]
+fn s9_4_stale_lines_name_their_entities() {
+    let mut run = two_rules();
+    let moved = common::named_key(How::KeptVia, 0, 0);
+    run.declared = run.declared.clone().with_kept(vec![moved]).unwrap();
+    let v = run.verdict(VerdictKind::Verified);
+    let mut s = run.ok(0xa0, v, &[], &[used_kept(0, 0, 66, 1)]);
+    let ru = s.rule_use.as_mut().unwrap();
+    ru.kept = vec![kept_use(0, 0, 1, 0)];
+    let mut named: Vec<Named> =
+        (0..64).map(|i| row(How::Direct, 0, i, i != 3, &format!("legacy::f{i:02}()"))).collect();
+    named.push(row(How::KeptVia, 0, 0, true, "acme::s()"));
+    named.sort();
+    ru.named = named;
+    ru.named_more = [2, 0, 0];
+    let mut r = run.report();
+    add_raw(&mut r, &s);
+    let t = r.to_text();
+    assert_eq!(r.stale(), [Stale { rule: 0, observer: d(0xa0), direct: 66, kept_via: 1 }], "{t}");
+    let k = |how: How, i: u64| {
+        let mut hex = common::named_key(how, 0, i).to_string();
+        hex.truncate(16);
+        hex
+    };
+    // The rows are in `Named` order (how, rule, key), which `named_key`
+    // makes the order of `i`.
+    let mut want = String::from("stale rule 0 direct 66 kept_via 1 /m/a0.cc\n");
+    for i in 0..16 {
+        let key = if i == 3 { "-".to_owned() } else { k(How::Direct, i) };
+        let _ = writeln!(want, "  left {key} legacy::f{i:02}()");
+    }
+    want.push_str("  left: 48 more\n");
+    let _ = writeln!(want, "  moved {} acme::s()", k(How::KeptVia, 0));
+    want.push_str("  not listed: 2 (see the report)\n");
+    assert!(t.contains(&want), "want:\n{want}\ngot:\n{t}");
+    let kept = format!("kept {} held 0 via 1 unfit 0 acme::s()\n", k(How::KeptVia, 0));
+    assert!(t.contains(&kept), "{t}");
+    let json = json::write_compact(&r.to_json()).unwrap();
+    assert!(json.contains(r#""entities_more":2"#), "{json}");
+    assert_eq!(json.matches(r#""how":"direct""#).count(), 64, "{json}");
+    assert!(json.contains(r#""keyed":false,"name":"legacy::f03()""#), "{json}");
+    assert!(json.contains(r#""name":"acme::s()"}],"entities_more""#), "{json}");
+    assert!(json.contains(r#""name":"acme::s()","held":0,"via":1,"unfit":0"#), "{json}");
 }

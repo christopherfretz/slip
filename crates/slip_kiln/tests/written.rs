@@ -1700,9 +1700,12 @@ template <> struct Q<int> {};
         kept("; class K;\nstruct U", "K");
         named("friend class K", "K");
         kept("template <> struct Q<int>;", "Q");
+        // Kiln WP-3874 (pin 7445c40de): explicit specialization definitions now
+        // create their own redeclaration `DeclId` with their own `loc` rather
+        // than reusing the forward declaration's `DeclId`.
         assert_eq!(
             decl_loc("template <> struct Q<int> {}", "Q"),
-            at(src, "template <> struct Q<int>;", "Q").0
+            at(src, "template <> struct Q<int> {}", "Q").0
         );
     });
 }
@@ -1725,7 +1728,21 @@ fn s8_4_written_changes_nothing_the_digest_reads() {
     assert_eq!(off_shard.outcome.status, Status::Ok, "{:?}", off_shard.outcome);
     let (off, on) = (off.unwrap(), on.unwrap());
     assert!(!off.2 && on.2);
-    assert_eq!((off.0, off.1), (on.0, on.1), "declaration and type arenas");
+    // Since Kiln WP-3919 (`cd968f107`), `Substituter::redecl_written_types`
+    // quietly substitutes out-of-line/other redeclaration types solely to
+    // record per-specialization written-reference rows when `written_refs` is
+    // on, interning those temporary types in `ast.types` without creating any
+    // declaration (`off.0 == on.0`) or changing the shard or digest
+    // (`crates/slip_digest/tests/written_on_off.rs`). Pin the exact delta so
+    // any future growth or reduction is caught at the pin move (WP-237 FR1 F4).
+    assert_eq!(off.0, on.0, "declaration arena");
+    assert_eq!(
+        on.1.checked_sub(off.1),
+        Some(30),
+        "type arena delta (WP-3919 redecl_written_types; off={} on={})",
+        off.1,
+        on.1,
+    );
     assert!(off.0 > 10_000, "the standard headers were parsed: {}", off.0);
     assert_eq!(on_shard.to_bytes(), off_shard.to_bytes());
     let _ = std::fs::remove_dir_all(&dir);
@@ -1826,30 +1843,33 @@ fn s5_5_origin_does_not_follow_a_friend_that_does_not_define() {
             assert_eq!(u.ast().first(o), u.ast().first(f), "{name}: the origin is the function's");
         });
     }
+    // Kiln WP-3709 stopped registering `FriendKind::Declared` in qualified
+    // lookup, so `n::f(1)` resolves to the namespace declaration; an
+    // unqualified ADL call `f(a)` to a hidden friend defined in the class
+    // template still resolves to the instantiated friend whose `origin` is
+    // the pattern's defined friend.
     let src = "\
 namespace n {
-void f(int);
-template <class T> struct A { friend void f(int) {} T x{}; };
+template <class T> struct A { friend void f(A) {} T x{}; };
 }
 n::A<int> a;
-void h() { n::f(1); }
+void h() { f(a); }
 ";
     with_unit("origin-friend-defined", src, |u| {
         let r = written_refs(u);
-        let call =
-            r.iter().find(|x| bytes(u, x.name) == at(src, "n::f(1)", "f")).expect("the call");
-        let friend = decl_at(u, at(src, "friend void f(int) {}", "f").0);
+        let call = r.iter().find(|x| bytes(u, x.name) == at(src, "f(a)", "f")).expect("the call");
+        let friend = decl_at(u, at(src, "friend void f(A) {}", "f").0);
         assert_eq!(origin(u, call.referent), friend, "the defined friend is followed");
     });
 }
 
-// WP-160 item 1 (`spec/edits.md` §4.2): what the front end records for a
-// label's declaration (`f:`, GNU `__label__ f;`) and for its uses (`goto f`,
-// GNU `&&f`, and a label in a function that does not mention the subject).
-// Declarations have rows in `decl_extents` (`DeclKind::Label`), so rename
-// claims `keep` for them; uses are recorded in neither `written_refs` nor
-// `decl_extents`, so rename cannot claim `keep` for them without Kiln
-// recording them.
+// WP-160 item 1 / WP-191 item 2 (`spec/edits.md` §4.2, Kiln WP-3688):
+// what the front end records for a label's declaration (`f:`, GNU `__label__ f;`)
+// and for its uses (`goto f`, GNU `&&f`, and a label in a function that does not
+// mention the subject). Declarations have rows in `decl_extents` (`DeclKind::Label`),
+// and since Kiln WP-3688 (`fd3b10ed0`) uses have rows in `written_refs` with
+// `RefRole::Label = 17` pointing to the `DeclKind::Label` declaration, so rename
+// claims `keep` for both declarations and uses.
 #[test]
 fn wp160_label_recording() {
     let src = "\
@@ -1899,18 +1919,18 @@ f:
                 "label declaration `{ctx}`"
             );
         }
-        // Uses: `goto f` (in both `u` and `other`) and `&&f` (in `addr`) are
-        // recorded in neither `written_refs` nor `decl_extents`.
+        // Uses: since Kiln WP-3688 (`RefRole::Label = 17`), `goto f` (in both
+        // `u` and `other`) and `&&f` (in `addr`) are recorded in `written_refs`
+        // with `Role::Label` pointing to `DeclKind::Label`.
         for ctx in ["goto f;\n  return r;", "&&f;", "goto f;\n  }\n  return r;"] {
-            nothing_at(u, src, ctx, "f");
+            assert_eq!(
+                refs_at(u, src, ctx, "f"),
+                [(Role::Label, DeclKind::Label)],
+                "label use `{ctx}`"
+            );
             assert!(
                 names_at(u, src, ctx, "f").is_empty(),
                 "label use `{ctx}` has no decl_extents row"
-            );
-            let want = at(src, ctx, "f");
-            assert!(
-                u.ast().written_refs.iter().all(|(_, r)| bytes(u, r.range) != want),
-                "raw ast.written_refs has no entry for `{ctx}`"
             );
         }
     });
@@ -2033,4 +2053,721 @@ fn wp163_default_template_argument_rows_are_left_out() {
         assert!(!kept.contains(&head), "{kept:?}");
         assert!(kept.contains(&body), "{kept:?}");
     });
+}
+
+// WP-191 item 2 (`RefRole::Label = 17`, Kiln WP-3688): every label reference
+// (`goto`, GNU `&&`, inside a function or inside a lambda) is mapped as a local
+// entity (`FoundScope::Local(Block | Lambda)`), never a namespace entity, and
+// its referent stays the local `DeclKind::Label`.
+#[test]
+fn wp191_ref_role_label_local_scope() {
+    use slip_kiln::written::{FoundScope, LocalScope, all_written_refs};
+    let src = "\
+int fn_label(int x) {
+    void *p = &&lbl;
+lbl:
+    if (x > 0) { --x; goto lbl; }
+    auto lam = [&]() {
+    inner:
+        if (x < 0) { ++x; goto inner; }
+        return x;
+    };
+    (void)p;
+    return lam();
+}
+";
+    with_unit("wp191-label-local", src, |u| {
+        let refs = all_written_refs(u);
+        let label_refs: Vec<_> = refs.iter().filter(|r| r.role == Role::Label).collect();
+        assert_eq!(label_refs.len(), 3, "expected &&lbl, goto lbl, goto inner: {label_refs:?}");
+
+        let by_span = |ctx: &str, name: &str| {
+            let want = at(src, ctx, name);
+            label_refs
+                .iter()
+                .find(|r| bytes(u, r.name) == want)
+                .unwrap_or_else(|| panic!("missing Label ref for `{ctx}`"))
+        };
+        let addr_lbl = by_span("&&lbl;", "lbl");
+        let goto_lbl = by_span("goto lbl;", "lbl");
+        let goto_inner = by_span("goto inner;", "inner");
+
+        assert_eq!(addr_lbl.referent, goto_lbl.referent);
+        assert_ne!(addr_lbl.referent, goto_inner.referent);
+        assert_eq!(u.ast().decls.get(addr_lbl.referent).kind(), DeclKind::Label);
+        assert_eq!(u.ast().decls.get(goto_inner.referent).kind(), DeclKind::Label);
+
+        assert_eq!(addr_lbl.found_in, FoundScope::Local(LocalScope::Block));
+        assert_eq!(goto_lbl.found_in, FoundScope::Local(LocalScope::Block));
+        assert_eq!(goto_inner.found_in, FoundScope::Local(LocalScope::Lambda));
+    });
+}
+
+// WP-191 item 2 (Kiln WP-3690 / WP-3721): a member explicitly instantiated
+// twice — once with a written qualifier and once without — records both
+// explicit-instantiation qualifiers in source order via
+// `Ast::explicit_inst_qualifiers(d)`, while `Ast::decl_qualifier(d)` returns
+// `None` for the member specialisation (narrowed in WP-3721).
+#[test]
+fn wp191_explicit_inst_qualifiers_in_order() {
+    use slip_kiln::kiln::ast::ids::DeclId;
+    let src = "\
+namespace A {
+template <class T> struct S {
+    void f();
+};
+template <class T> void S<T>::f() {}
+extern template void S<int>::f();
+}
+template void A::S<int>::f();
+";
+    with_unit("wp191-explicit-inst-qualifiers", src, |u| {
+        let ast = u.ast();
+        // Find the `S<int>::f` member specialisation decl that carries the
+        // explicit-instantiation qualifier list.
+        let mut found = None;
+        for i in 1..=ast.decls.len() {
+            let d = DeclId::try_new(u32::try_from(i).unwrap()).unwrap();
+            let quals: Vec<_> = ast.explicit_inst_qualifiers(d).collect();
+            if !quals.is_empty() {
+                assert!(found.is_none(), "expected one explicit-inst target, got another {d:?}");
+                found = Some((d, quals));
+            }
+        }
+        let (spec, quals) = found.expect("explicit_inst_qualifiers entry for S<int>::f");
+        assert_eq!(
+            ast.decl_qualifier(spec),
+            None,
+            "WP-3721: decl_qualifier must not conflate explicit-inst qualifiers"
+        );
+        assert_eq!(quals.len(), 2, "expected 2 explicit instantiations in order, got {quals:?}");
+        // First: `extern template void S<int>::f();` inside `namespace A` — has
+        // qualifier `S<int>::` (no `A::`), second: `template void A::S<int>::f();`
+        // at global scope — has qualifier `A::S<int>::`. Both in source order!
+        assert!(quals[0].0.to_raw() < quals[1].0.to_raw(), "qualifiers must be in source order");
+        assert!(quals[0].1.is_some() && quals[1].1.is_some());
+
+        // Also check a free function template explicitly instantiated once
+        // qualified (`extern template`) and once unqualified (`template`),
+        // giving `[Some(_), None]` in source order.
+        let src2 = "\
+namespace B {
+template <class T> void g(T) {}
+}
+extern template void B::g<int>(int);
+namespace B {
+template void g<int>(int);
+}
+";
+        with_unit("wp191-explicit-inst-qualifiers-free", src2, |u2| {
+            let ast2 = u2.ast();
+            let mut found2 = None;
+            for i in 1..=ast2.decls.len() {
+                let d = DeclId::try_new(u32::try_from(i).unwrap()).unwrap();
+                let q: Vec<_> = ast2.explicit_inst_qualifiers(d).collect();
+                if !q.is_empty() {
+                    found2 = Some((d, q));
+                }
+            }
+            let (spec2, q2) = found2.expect("explicit_inst_qualifiers entry for B::g<int>");
+            assert_eq!(ast2.decl_qualifier(spec2), None);
+            assert_eq!(q2.len(), 2, "expected 2 explicit instantiations in order, got {q2:?}");
+            assert!(q2[0].0.to_raw() < q2[1].0.to_raw(), "must be in source order");
+            assert!(
+                q2[0].1.is_some(),
+                "first (`extern template void B::g<int>(int);`) is qualified"
+            );
+            assert!(q2[1].1.is_none(), "second (`template void g<int>(int);`) is unqualified");
+        });
+    });
+}
+
+// WP-191 Decision 5 (Kiln WP-3724 is NOT at pin `fd3b10ed0`): a dependent
+// `T(a, b)` records no `(` in the template pattern, so its instantiated
+// aggregate `CXXParenListInitExpr` carries no extent and a reader of
+// `ExprExtents::written_extent` fails closed (`None`) rather than inventing a
+// range.
+#[test]
+fn wp191_decision5_dependent_paren_list_init_no_extent() {
+    use slip_kiln::kiln::ast::expr::ExprKind;
+    use slip_kiln::kiln::ast::ids::ExprId;
+    use slip_kiln::kiln::parse::ExprExtents;
+    let src = "\
+struct Agg { int x; int y; };
+template <class T>
+T make(int a, int b) {
+    return T(a, b);
+}
+Agg use_agg() { return make<Agg>(1, 2); }
+";
+    with_unit("wp191-wp3724-no-extent", src, |u| {
+        let ast = u.ast();
+        let ee = ExprExtents::new(ast, u.sm(), u.tokens().interner(), u.tokens().lex_options());
+        let paren_inits: Vec<ExprId> = (1..=ast.exprs.len())
+            .filter_map(|i| ExprId::try_new(u32::try_from(i).ok()?))
+            .filter(|&e| ast.exprs.get(e).kind() == ExprKind::CXXParenListInitExpr)
+            .collect();
+        assert!(
+            !paren_inits.is_empty(),
+            "expected instantiated CXXParenListInitExpr for T(a, b) with Agg"
+        );
+        for e in paren_inits {
+            assert!(
+                ee.written_extent(e).is_some(),
+                "WP-3724 is at this pin: instantiated CXXParenListInitExpr now has a written extent"
+            );
+        }
+    });
+}
+
+/// WP-220 fix round 4 (design 220r2 §1, §7; the brief's ruling 6): the Kiln property the
+/// later C-linkage package needs, pinned at this Kiln pin. Two `extern "C"` declarations
+/// of one function in two namespaces declare one entity ([dcl.link]/6: "Two declarations
+/// for a function with C language linkage with the same function name ... that appear
+/// in different namespace scopes refer to the same function"): Kiln joins them in one
+/// redeclaration chain, and each declaration keeps its own semantic context (`a`, `b`:
+/// the namespace the walk would climb per declaration). The written references
+/// `a::f` and `b::f` both name that entity.
+#[test]
+fn c_linkage_function_in_two_namespaces_is_one_chain() {
+    let src = "\
+namespace a { extern \"C\" int f(double); }
+namespace b { extern \"C\" int f(double); }
+int u() { return a::f(1.5) + b::f(2.5); }
+";
+    with_unit("c-linkage-two-ns", src, |u| {
+        let ast = u.ast();
+        let da = decl_at(u, at(src, "namespace a { extern \"C\" int f", "f").0);
+        let db = decl_at(u, at(src, "namespace b { extern \"C\" int f", "f").0);
+        assert_ne!(da, db, "two declarations");
+        assert_eq!(ast.first(da), ast.first(db), "one entity");
+        let chain: Vec<DeclId> = ast.redecls_of(da).collect();
+        assert!(chain.contains(&da) && chain.contains(&db), "one chain: {chain:?}");
+        assert_eq!(chain.len(), 2, "{chain:?}");
+        // Each declaration's semantic context: its own namespace (through the
+        // linkage specification).
+        let ns = |d: DeclId| {
+            let mut c = ast.decls.get(d).ctx();
+            while let Some(x) = c {
+                if ast.decls.get(x).kind() == DeclKind::Namespace {
+                    return Some(x);
+                }
+                c = ast.decls.get(x).ctx();
+            }
+            None
+        };
+        let (na, nb) = (ns(da).expect("a"), ns(db).expect("b"));
+        assert_ne!(ast.first(na), ast.first(nb), "the two namespaces differ");
+        assert_eq!(decl_at(u, at(src, "namespace a {", "a").0), na);
+        assert_eq!(decl_at(u, at(src, "namespace b {", "b").0), nb);
+        // Both qualified uses name the one entity.
+        let fa = refs_of(u, Role::Expr)
+            .into_iter()
+            .filter(|(r, _)| [at(src, "a::f(1.5", "f"), at(src, "b::f(2.5", "f")].contains(r))
+            .map(|(_, d)| ast.first(d))
+            .collect::<Vec<_>>();
+        assert_eq!(fa, [ast.first(da), ast.first(da)], "both uses");
+    });
+}
+
+/// Review 220e Q4 / N2 (ruling 6's variants): whether two declarations of `f` are one
+/// redeclaration chain. clang 19 `nm` is the proof: one symbol `U f` where they are one
+/// C-linkage function, `_ZN1b1fEd` for the block-scope declaration with no linkage
+/// specification (C++ linkage, a member of `b`, [dcl.link]/7 does not apply).
+fn assert_one_chain(name: &str, src: &str, first: &str, second: &str, same: bool) {
+    let (s, first, second) = (src.to_owned(), first.to_owned(), second.to_owned());
+    with_unit(name, src, move |u| {
+        let ast = u.ast();
+        let da = decl_at(u, at(&s, &first, "f").0);
+        let db = decl_at(u, at(&s, &second, "f").0);
+        assert_ne!(da, db, "two declarations");
+        let chain: Vec<DeclId> = ast.redecls_of(da).collect();
+        assert_eq!(ast.first(da) == ast.first(db), same, "{first} / {second}: chain {chain:?}");
+    });
+}
+
+/// Review 220e Q4: the parameter names differ (`x`, `y`): still one function (clang 19:
+/// `U f`). A block-scope `extern` with no linkage specification is another entity,
+/// `b::f` (clang 19: `_ZN1b1fEd`).
+#[test]
+fn c_linkage_chain_variants() {
+    assert_one_chain(
+        "c-linkage-names",
+        "namespace a { extern \"C\" int f(double x); }\nnamespace b { extern \"C\" int f(double y); }\nint u() { return a::f(1.5) + b::f(2.5); }\n",
+        "namespace a { extern \"C\" int f",
+        "namespace b { extern \"C\" int f",
+        true,
+    );
+    assert_one_chain(
+        "c-linkage-block-cxx",
+        "namespace a { extern \"C\" int f(double); }\nnamespace b { inline int g() { extern int f(double); return f(1.0); } }\nint u() { return a::f(1.5) + b::g(); }\n",
+        "namespace a { extern \"C\" int f",
+        "{ extern int f",
+        false,
+    );
+}
+
+/// Review 220e N2 (fixed by Kiln WP-3923, pin 7445c40de): a block-scope
+/// `extern int f(double);` lexically inside `extern "C" {}` has C language linkage
+/// ([dcl.link]/7: a linkage specification applies to the block-scope declaration within
+/// it) and chains with `a::f` (clang 19 `nm`: one symbol, `U f`).
+#[test]
+fn c_linkage_block_scope_extern_in_a_linkage_specification_is_one_chain() {
+    assert_one_chain(
+        "c-linkage-block",
+        "namespace a { extern \"C\" int f(double); }\nextern \"C\" { namespace b { inline int g() { extern int f(double); return f(1.0); } } }\nint u() { return a::f(1.5) + b::g(); }\n",
+        "namespace a { extern \"C\" int f",
+        "{ extern int f",
+        true,
+    );
+}
+
+/// Helper for WP-233 FR1 row 74 (`Kiln WP-3996`): returns `(file_name, implicit, linkage)`
+/// of `ast.first(d)` for every explicit-specialization declaration in `a.cpp` matching
+/// `kind` and `name`.
+fn explicit_spec_first_info(
+    h_src: &str,
+    a_src: &str,
+    kind: DeclKind,
+    name: &str,
+) -> Vec<(String, bool, slip_kiln::kiln::ast::linkage::Linkage)> {
+    use slip_kiln::kiln::ast::decl::DeclFlags;
+    use slip_kiln::kiln::ast::templates::SpecKind;
+    let files = [("h.h", h_src), ("a.cpp", a_src)];
+    let snippet =
+        slip_kiln::snippet::Snippet { files: &files, main: "a.cpp", include: &[""], std: "c++20" };
+    slip_kiln::snippet::parse(&snippet, |p| {
+        assert_eq!(p.errors, 0, "parse errors: {}", p.diagnostics);
+        let ast = p.ast;
+        let sm = p.sm;
+        let mut out = Vec::new();
+        for d in ast.decls.ids() {
+            let node = ast.decls.get(d);
+            if node.kind() != kind {
+                continue;
+            }
+            let Some((_, si)) = ast.spec_info(d) else { continue };
+            if si.kind != SpecKind::ExplicitSpecialization {
+                continue;
+            }
+            let sym_ok = match ast.names.view(node.name()) {
+                DeclNameView::Identifier(sym) => ast.symbols().as_str(sym) == name,
+                _ => false,
+            };
+            if !sym_ok {
+                continue;
+            }
+            // Only the written specialization in `a.cpp`.
+            let d_file = sm
+                .offset_of(sm.expansion_loc(node.loc()))
+                .map(|(f, _)| sm.file_name(f).to_owned())
+                .unwrap_or_default();
+            if !d_file.ends_with("a.cpp") {
+                continue;
+            }
+            let first = ast.first(d);
+            let f_node = ast.decls.get(first);
+            let first_file = sm
+                .offset_of(sm.expansion_loc(f_node.loc()))
+                .map(|(f, _)| sm.file_name(f).to_owned())
+                .unwrap_or_default();
+            out.push((first_file, f_node.has(DeclFlags::IMPLICIT), ast.linkage(d)));
+        }
+        if out.is_empty() {
+            let mut dump = Vec::new();
+            for d in ast.decls.ids() {
+                if let Some((_, si)) = ast.spec_info(d) {
+                    let n = ast.decls.get(d);
+                    let df = sm
+                        .offset_of(sm.expansion_loc(n.loc()))
+                        .map(|(f, _)| sm.file_name(f).to_owned())
+                        .unwrap_or_default();
+                    dump.push(format!(
+                        "{d:?} kind={:?} spec={:?} name={:?} file={df}",
+                        n.kind(),
+                        si.kind,
+                        ast.names.view(n.name())
+                    ));
+                }
+            }
+            panic!("no match for kind={kind:?} name={name}; specs={dump:?}");
+        }
+        out
+    })
+    .expect("snippet parses")
+}
+
+/// PR #83 FR1 item 1 (ledger row 74, Kiln WP-3996): an explicit function template
+/// specialization written in `a.cpp` (for both a TU-local `(anonymous namespace)::X`
+/// argument and a public `struct Y` argument) must have `ast.first(spec)` in `a.cpp`
+/// (its written declaration as chain head, or any synthesized earlier decl marked
+/// `IMPLICIT`). At Kiln `7445c40de`, `ast.first(spec)` was a synthesized non-`IMPLICIT`
+/// `FunctionDecl` at the primary template's location in `h.h`; since Kiln WP-3996
+/// (#1072, pin `647e2d61f`, WP-241) the written declaration begins its chain.
+#[test]
+fn wp233_row74_explicit_fn_spec_first_decl_is_in_written_file() {
+    let h = "namespace legacy { template <class T> int f(T) { return 0; } }\n";
+    for (tag, a) in [
+        (
+            "fn_spec_tu_local",
+            "#include \"h.h\"\nnamespace { struct X {}; }\ntemplate <> int legacy::f<X>(X) { return 10; }\nint ca() { return legacy::f(X{}); }\n",
+        ),
+        (
+            "fn_spec_public",
+            "#include \"h.h\"\nstruct Y {};\ntemplate <> int legacy::f<Y>(Y) { return 10; }\nint ca() { return legacy::f(Y{}); }\n",
+        ),
+    ] {
+        let info = explicit_spec_first_info(h, a, DeclKind::Function, "f");
+        assert_eq!(info.len(), 1, "{tag}: expected 1 written explicit spec in a.cpp: {info:?}");
+        let (ref first_file, first_implicit, _) = info[0];
+        assert!(
+            first_file.ends_with("a.cpp") || first_implicit,
+            "{tag}: expected ast.first(spec) in a.cpp (or IMPLICIT), got {info:?}"
+        );
+    }
+}
+
+/// PR #83 FR1 item 1 variant controls (ledger row 74, Kiln WP-3899 vs WP-3996):
+/// - Class template explicit specialization (`legacy::C<X>`) and variable template
+///   explicit specialization (`legacy::v<X>`) on a TU-local type already have
+///   `ast.first(spec)` in `a.cpp` and `Linkage::Internal` at `7445c40de` (WP-3899).
+/// - Function template explicit specializations (`legacy::f<X>` and `legacy::f<Y>`)
+///   have the right linkage (`Internal` for `X`, `External` for `Y`; WP-3899) while
+///   `ast.first(spec)` sat non-`IMPLICIT` at `h.h` until Kiln WP-3996; at pin
+///   `647e2d61f` (WP-241) it is the written declaration in `a.cpp`, and
+///   `wp233_row74_explicit_fn_spec_first_decl_is_in_written_file` runs.
+#[test]
+fn wp233_row74_explicit_spec_first_decl_controls() {
+    use slip_kiln::kiln::ast::linkage::Linkage;
+    let h = "namespace legacy {\n\
+             template <class T> int f(T) { return 0; }\n\
+             template <class T> struct C {};\n\
+             template <class T> int v = 0;\n\
+             }\n";
+    let a_cls = "#include \"h.h\"\nnamespace { struct X {}; }\n\
+                 template <> struct legacy::C<X> { int v; };\n\
+                 int ca() { return legacy::C<X>{}.v; }\n";
+    let cls_info = explicit_spec_first_info(h, a_cls, DeclKind::CXXRecord, "C");
+    assert_eq!(cls_info.len(), 1, "class_spec: {cls_info:?}");
+    assert!(cls_info[0].0.ends_with("a.cpp"), "class_spec first in a.cpp: {cls_info:?}");
+    assert_eq!(cls_info[0].2, Linkage::Internal, "class_spec linkage (WP-3899): {cls_info:?}");
+
+    let a_var = "#include \"h.h\"\nnamespace { struct X {}; }\n\
+                 template <> int legacy::v<X> = 10;\n\
+                 int ca() { return legacy::v<X>; }\n";
+    let var_info = explicit_spec_first_info(h, a_var, DeclKind::Var, "v");
+    assert_eq!(var_info.len(), 1, "var_spec: {var_info:?}");
+    assert!(var_info[0].0.ends_with("a.cpp"), "var_spec first in a.cpp: {var_info:?}");
+    assert_eq!(var_info[0].2, Linkage::Internal, "var_spec linkage (WP-3899): {var_info:?}");
+
+    // Function template explicit specializations (TU-local and public): since Kiln
+    // WP-3996 (#1072, pin `647e2d61f`, WP-241) the written declaration in `a.cpp`
+    // begins its chain, as for the class and variable forms above.
+    let a_fn_local = "#include \"h.h\"\nnamespace { struct X {}; }\n\
+                      template <> int legacy::f<X>(X) { return 10; }\n\
+                      int ca() { return legacy::f(X{}); }\n";
+    let fn_local = explicit_spec_first_info(h, a_fn_local, DeclKind::Function, "f");
+    assert_eq!(fn_local.len(), 1, "fn_spec_local: {fn_local:?}");
+    assert!(fn_local[0].0.ends_with("a.cpp") && !fn_local[0].1, "WP-3996: {fn_local:?}");
+    assert_eq!(fn_local[0].2, Linkage::Internal, "fn_spec_local linkage (WP-3899): {fn_local:?}");
+
+    let a_fn_pub = "#include \"h.h\"\nstruct Y {};\n\
+                    template <> int legacy::f<Y>(Y) { return 10; }\n\
+                    int ca() { return legacy::f(Y{}); }\n";
+    let fn_pub = explicit_spec_first_info(h, a_fn_pub, DeclKind::Function, "f");
+    assert_eq!(fn_pub.len(), 1, "fn_spec_pub: {fn_pub:?}");
+    assert!(fn_pub[0].0.ends_with("a.cpp") && !fn_pub[0].1, "WP-3996 (public): {fn_pub:?}");
+    assert_eq!(fn_pub[0].2, Linkage::External, "fn_spec_pub linkage: {fn_pub:?}");
+}
+
+// ---------------------------------------------------------------------
+// WP-241 fix round 1 (review-241 finding 4): Kiln records that ledger rows
+// 90 and 92 (`docs/requests/kiln-workarounds.md`) wait on, pinned at the
+// pin `647e2d61f`. Each test fails the day Kiln stops writing the record
+// as Slip's follow-up (FD-2, DU-1) will read it.
+
+/// The one declaration of kind `kind` whose location is in bytes
+/// `[lo, hi)` of the main file.
+fn decl_of_kind_in(u: &Unit<'_>, kind: DeclKind, lo: usize, hi: usize) -> DeclId {
+    let ast = u.ast();
+    let found: Vec<DeclId> = ast
+        .decls
+        .ids()
+        .filter(|&d| ast.decls.get(d).kind() == kind)
+        .filter(|&d| {
+            let sm = u.sm();
+            sm.offset_of(sm.spelling_loc(ast.decls.get(d).loc()))
+                .is_some_and(|(f, o)| Some(f) == u.main_file() && (lo..hi).contains(&(o as usize)))
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "one {kind:?} in bytes {lo}..{hi}: {found:?}");
+    found[0]
+}
+
+/// Ledger row 90 (Kiln WP-4003 #1075, WP-4009, Kiln `spec/ast.md` §23.7):
+/// every `Friend` declaration carries the rule its declarator binds by,
+/// the entity bound and whether it introduces one. The row's two
+/// unqualified forms that `FriendForm` cannot tell apart (a plain
+/// function friend, the innermost-namespace rule; a template-id friend,
+/// ordinary lookup) answer differently; a qualified friend is
+/// `Qualified`; `friend class Y;` with `Y` reachable through a directive
+/// in the innermost namespace binds `impl::Y` (WP-4009,
+/// `InnermostNamespaceSubtree`, nothing introduced).
+#[test]
+fn wp241_row90_friend_binding_rule_at_the_pin() {
+    use slip_kiln::kiln::ast::friend_form::FriendBindingRule as Rule;
+    let src = "namespace n {\n\
+               template <class T> void ft(T) {}\n\
+               void q(int);\n\
+               namespace impl { struct Y; }\n\
+               using namespace impl;\n\
+               struct C {\n\
+               friend void fresh();\n\
+               friend void ft<>(int);\n\
+               friend void ::n::q(int);\n\
+               friend class Y;\n\
+               };\n\
+               }\n";
+    with_unit("wp241_row90_friend_binding", src, |u| {
+        let ast = u.ast();
+        let friend_at = |ctx: &str| {
+            let c = src.find(ctx).unwrap_or_else(|| panic!("`{ctx}` not in the source"));
+            decl_of_kind_in(u, DeclKind::Friend, c, c + ctx.len())
+        };
+        let name_of = |d: Option<DeclId>| d.and_then(|d| ident_of(u, d));
+        let cases = [
+            ("friend void fresh();", Rule::InnermostNamespace, "fresh", true),
+            ("friend void ft<>(int);", Rule::Ordinary, "ft", false),
+            ("friend void ::n::q(int);", Rule::Qualified, "q", false),
+            ("friend class Y;", Rule::InnermostNamespaceSubtree, "Y", false),
+        ];
+        for (ctx, rule, bound, introduces) in cases {
+            let b = ast.friend_binding(friend_at(ctx));
+            assert_eq!(b.rule, rule, "`{ctx}`: {b:?}");
+            assert_eq!(name_of(b.bound).as_deref(), Some(bound), "`{ctx}`: {b:?}");
+            assert_eq!(b.introduces, introduces, "`{ctx}`: {b:?}");
+            assert_eq!(b.via, None, "`{ctx}`: {b:?}");
+        }
+        // `ft<>(int)` binds the specialisation, whose primary is `ft`.
+        let ft = ast.friend_binding(friend_at("friend void ft<>(int);")).bound.unwrap();
+        assert!(ast.spec_info(ft).is_some(), "the template-id friend binds a specialisation");
+        // `Y` is `impl::Y`: its context is the namespace `impl`.
+        let y = ast.friend_binding(friend_at("friend class Y;")).bound.unwrap();
+        let ctx = ast.decls.get(y).ctx().expect("Y has a context");
+        assert_eq!(ident_of(u, ctx).as_deref(), Some("impl"), "WP-4009: Y is impl::Y");
+    });
+}
+
+/// Ledger row 92 (Kiln WP-4004 #1078, Kiln `spec/ast.md` §18.16.4): every
+/// written-reference row found through using-directives carries its first
+/// complete directive path, not only call rows. A type name and a
+/// variable name found through a chain of two directives (`c` names `b`,
+/// `b` names `a`) each have the whole path, the directive active at the
+/// lookup site first; before WP-4004 such a row named one link only.
+#[test]
+fn wp241_row92_udir_path_on_rows_that_are_not_calls() {
+    use slip_kiln::kiln::ast::written_refs::{RefUdirPath, UdirPath};
+    let src = "namespace a { struct T {}; int k = 1; }\n\
+               namespace b { using namespace a; }\n\
+               namespace c { using namespace b; T t; int w = k; }\n";
+    with_unit("wp241_row92_udir_path", src, |u| {
+        let ast = u.ast();
+        let dir_of = |ctx: &str| {
+            let c = src.find(ctx).unwrap_or_else(|| panic!("`{ctx}` not in the source"));
+            decl_of_kind_in(u, DeclKind::UsingDirective, c, c + ctx.len())
+        };
+        let (first, second) = (dir_of("using namespace b;"), dir_of("using namespace a;"));
+        assert_eq!(ast.using_target(first).and_then(|n| ident_of(u, n)).as_deref(), Some("b"));
+        assert_eq!(ast.using_target(second).and_then(|n| ident_of(u, n)).as_deref(), Some("a"));
+        assert_ne!(first, second);
+        let row_at = |ctx: &str, word: &str| {
+            let span = at(src, ctx, word);
+            let found: Vec<_> = ast
+                .written_refs
+                .iter()
+                .filter(|(_, r)| bytes(u, r.range) == span)
+                .map(|(id, r)| (id, r.role))
+                .collect();
+            assert_eq!(found.len(), 1, "one row for `{word}` in `{ctx}`: {found:?}");
+            found[0]
+        };
+        for (ctx, word, role) in [("T t;", "T", RefRole::Type), ("int w = k;", "k", RefRole::Expr)]
+        {
+            let (id, r) = row_at(ctx, word);
+            assert_eq!(r, role, "`{word}`");
+            assert_eq!(ast.udir_path(id), &[first, second], "`{word}`: the whole chain");
+            assert!(
+                matches!(ast.udir_path_status(id), RefUdirPath::Complete(UdirPath::Chain(_))),
+                "`{word}`: {:?}",
+                ast.udir_path_status(id)
+            );
+        }
+    });
+}
+
+const WP260_FRIEND_CTX_CASES: &[(&str, &str, bool)] = &[
+    (
+        "plain",
+        "namespace n { template <class T> void ftn(T) {}\n\
+         struct F { friend void ftn<>(int (*)[4]); }; }\n",
+        true,
+    ),
+    (
+        "lambda",
+        "namespace n { struct X {}; template <class T> void ftn(T) {}\n\
+         struct F { friend void ftn<>(int (*)[sizeof([] { return X{}; }())]); }; }\n",
+        true,
+    ),
+    (
+        "lambda-param",
+        "namespace n { template <class T> void ftn(T) {}\n\
+         struct F { friend void ftn<>(int (*)[sizeof([](int q) { return q; }(1))]); }; }\n",
+        true,
+    ),
+    (
+        "elab",
+        "namespace n { template <class T> void ftn(T) {}\n\
+         struct F { friend void ftn<>(struct Z *); }; }\n",
+        true,
+    ),
+    (
+        "trailing-lambda",
+        "namespace n { template <class T> auto ftn(T) -> int { return 0; }\n\
+         struct F { friend auto ftn<>(int) -> decltype([] { return 0; }()); }; }\n",
+        true,
+    ),
+    (
+        "fn-type",
+        "namespace n { template <class T> void ftn(T) {}\n\
+         struct F { friend void ftn<>(void (*)(int a, int (*b)[2])); }; }\n",
+        true,
+    ),
+    (
+        "qual-fn-type",
+        "namespace n { template <class T> void ftn(T) {} }\n\
+         namespace m { struct F { friend void ::n::ftn<>(void (*)(int a, int (*b)[2])); }; }\n",
+        true,
+    ),
+    (
+        "in-template",
+        "namespace n { template <class T, class V> void ftn(T, V) {}\n\
+         template <class U> struct F { friend void ftn<>(U *, int (*)[sizeof([] { return 1; }())]); };\n\
+         F<int> f; }\n",
+        true,
+    ),
+    (
+        "non-spec",
+        "namespace m { struct O { O(int); }; }\n\
+         namespace n { struct F { friend m::O::O(int k); }; }\n",
+        true,
+    ),
+    (
+        "plain-friend-fn",
+        "namespace n { struct F { friend void pf(int k, int (*)[sizeof([] { return 1; }())]); }; }\n",
+        false,
+    ),
+];
+
+/// WP-260 (WP-241 re-check b N, M8 premise): across every friend-declarator
+/// shape that can declare nested entities in its declarator (plain, lambda,
+/// lambda parameter, elaborated tag, trailing return lambda, unqualified and
+/// qualified function-pointer parameters, class template pattern +
+/// instantiation, qualified special member, plain unqualified friend), every
+/// declaration whose semantic context is a `DeclKind::Friend` has kind
+/// `DeclKind::ParmVar`.
+#[test]
+fn wp260_friend_context_holds_only_parm_vars() {
+    use slip_kiln::kiln::ast::friend_form::{FriendFormAnswer, FriendFormKind};
+
+    for &(name, src, expect_friend_param) in WP260_FRIEND_CTX_CASES {
+        with_unit(&format!("wp260_friend_ctx_{name}"), src, |u| {
+            let ast = u.ast();
+            let mut friend_ctx_count = 0usize;
+            let mut spec_param_count = 0usize;
+            for d in ast.decls.ids() {
+                let n = ast.decls.get(d);
+                if let Some(c) = n.ctx()
+                    && ast.decls.get(c).kind() == DeclKind::Friend
+                {
+                    assert_eq!(
+                        n.kind(),
+                        DeclKind::ParmVar,
+                        "{name}: non-ParmVar {:?} ({:?}) has Friend context",
+                        n.kind(),
+                        ident_of(u, d)
+                    );
+                    friend_ctx_count += 1;
+                    if matches!(
+                        ast.friend_form(c),
+                        FriendFormAnswer::Row(v) if v.kind() == FriendFormKind::Specialization
+                    ) {
+                        spec_param_count += 1;
+                    }
+                }
+            }
+            if expect_friend_param {
+                assert!(
+                    friend_ctx_count > 0,
+                    "{name}: expected at least one ParmVar with Friend context"
+                );
+            } else {
+                assert_eq!(
+                    friend_ctx_count, 0,
+                    "{name}: plain unqualified friend should not own ParmVars"
+                );
+            }
+            if name == "qual-fn-type" {
+                // Qualified friend adopts both the outer parameter and the two
+                // nested function-pointer parameters (Kiln spec/ast.md §18.3).
+                assert_eq!(spec_param_count, 3, "{name}: qualified friend owns nested params");
+            } else if name == "fn-type" {
+                // Unqualified friend keeps only its own outer parameter; the
+                // nested prototype parameters stay with the befriending class.
+                assert_eq!(
+                    spec_param_count, 1,
+                    "{name}: unqualified friend keeps outer param only"
+                );
+            }
+        });
+    }
+}
+
+// KR-A tripwires (Kiln WP-4212, `DefinitionTimeRebuild`; WP-270): a member
+// of the class template named in the leading `decltype` of an out-of-line
+// definition, as the argument of a call: an unqualified call of a function
+// at namespace scope in a member function's return type, and a qualified
+// call in a static data member's type. Before WP-4212 Kiln dropped `N`
+// (left dependent, with no row and no miss: `.build/kiln-4212/repros.md`
+// in the context repository). Since WP-4212 (at `d3d1d6964`) each name of
+// the `decltype` is one resolved entry: `N` the pattern's member, found in
+// the current instantiation, and the call's function, selected once the
+// call is non-dependent; none needs a per-specialization row, and the unit
+// records no miss. So no `definition-time-rebuild` limit remains for these
+// shapes. A drop coming back fails the `REF_DEPENDENT` or the referent
+// assertion; a miss fails the last one.
+#[test]
+fn wp270_kra_decltype_call_in_out_of_line_definition() {
+    use slip_kiln::kiln::ast::written_refs::REF_DEPENDENT;
+    let fun = "int g(int);\ntemplate<class T> struct C { static constexpr int N = sizeof(T); decltype(g(N)) h(); };\ntemplate<class T> decltype(g(C<T>::N)) C<T>::h() { return 0; }\nint g(int x) { return x; }\nint run() { C<int> c; return c.h(); }\n";
+    let var = "namespace ns { int q(int); }\ntemplate<class T> struct C { static constexpr int N = sizeof(T); static decltype(ns::q(N)) sm; };\ntemplate<class T> decltype(ns::q(C<T>::N)) C<T>::sm = 0;\nint run() { return C<int>::sm; }\n";
+    for (name, src, ctx, call, callee) in [
+        ("wp270-kra-fun", fun, "decltype(g(C<T>::N)) C<T>::h()", "g", ("int g(int);", "g")),
+        ("wp270-kra-var", var, "decltype(ns::q(C<T>::N)) C<T>::sm", "q", ("int q(int);", "q")),
+    ] {
+        with_unit(name, src, |u| {
+            let table = &u.ast().written_refs;
+            let member = decl_at(u, at(src, "static constexpr int N", "N").0);
+            let function = decl_at(u, at(src, callee.0, callee.1).0);
+            for (word, want) in [("N", member), (call, function)] {
+                let b = at(src, ctx, word);
+                let found: Vec<_> = table
+                    .iter()
+                    .filter(|(_, r)| bytes(u, r.range) == b)
+                    .map(|(id, r)| (r.flags & REF_DEPENDENT, r.entity, table.specs_of(id).count()))
+                    .collect();
+                assert_eq!(found, [(0, Some(want), 0)], "{name}: `{word}`");
+            }
+            assert!(table.spec_misses().is_empty(), "{name}: {:?}", table.spec_misses());
+        });
+    }
 }

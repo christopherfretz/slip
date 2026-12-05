@@ -1,0 +1,16 @@
+# WP-218 fix round 1 (review SF-1, ledger row 80); live in WP-233 after
+# Kiln WP-3912 (pin 7445c40de) deduces static member variable template CTAD.
+# WP-218: was indeterminate (every unit refused for Kiln K6 or K-e1,
+# `walk::refuse_k6_tu`); Kiln WP-3794 fixed both. See `t.cpp`.
+changed use
+added nu
+added nu::X
+removed old::X
+derived-changed <order>::<operands>
+derived-added H<nu::X>
+derived-added Un<nu::X>
+derived-added W<nu::X>
+derived-removed H<W<old::X>>
+derived-removed Un<W<old::X>>
+derived-removed Un<old::X>
+derived-removed W<old::X>

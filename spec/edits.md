@@ -83,18 +83,43 @@ about.
 - A **read-only** file is not edited, and its entities keep their
   names: a binary the run cannot see may hold them.
 - A **rebuilt** file is *not edited by Slip, and compiled from source
-  in every binary that holds its names*: a file the build writes (a
-  precompiled-header file, a unity-build main file, a generator's
-  output). Slip writes nothing there; the build writes it again. For
-  every writer it is read-only: `is_owned` is false, apply refuses it
-  (`not_owned`), the native rename's claim in it is a refusal with
-  the reason `rebuilt` (§4.2), and a script's `replace` there throws
-  `not_editable`. For the rules it counts as an owned file, with one
-  exception (`verify.md` §2.1). It is the user's statement about a
-  path, as the other two lists are: **nothing is detected and nothing
-  is rebuilt by default**, the compilation database's directories
-  included (they may hold fetched or installed dependencies). A run
-  that relied on an entry says so (`verify.md` §9.4).
+  in every binary that holds its names*: a file the build writes from an
+  owned input (a precompiled-header file, a unity-build main file, a
+  `configure_file` / TableGen / generator output). Slip writes nothing
+  there; the build writes it again. For every writer it is read-only:
+  `is_owned` is false, apply refuses it (`not_owned`), the native
+  rename's claim in it is a refusal with the reason `rebuilt` (§4.2),
+  and a script's `replace` there throws `not_editable`. For the rules it
+  counts as an owned file, with one exception (`verify.md` §2.1). A
+  **rebuilt root** is a root `--from` opening whose name token is spelled
+  in a rebuilt file (a file token there, a token of a macro body defined
+  there, or a token pasted by a macro defined there), wherever the opening
+  is expanded, or which lies in a rebuilt file, whatever names it (WP-254
+  FR3, design 254r2 §2.3: one opening class, `migrate.md` §4.3 S1g); its
+  units stay until derived edits exist. So does an entity a declaration
+  names through a rebuilt-spelled `--from` qualifier (`friend int
+  legacy::f(int);`, `template int legacy::kf<int>(int);` in a rebuilt
+  file; `migrate.md` §2.2 bit 5, B-qual). An opening whose name token is an
+  owned file token and that lies in an owned file is no rebuilt root, even
+  around a rebuilt fragment or with its `namespace` keyword from a rebuilt
+  macro (WP-254 FR2, design 254r §1.2). It is
+  the user's statement about a path, as the other two lists are:
+  **nothing is detected and nothing is rebuilt by default**, the
+  compilation database's directories included (they may hold fetched or
+  installed dependencies). Because the longest matching entry wins
+  across all three lists, `--rebuilt <build>` together with
+  `--readonly <build>/_deps` is the normal form for a build tree that
+  holds both generated owned headers and fetched third-party
+  dependencies (WP-254, OWN-G1). A run that relied on an entry says so
+  (`verify.md` §9.4).
+- **Unlisted declaring files in `slip migrate` (WP-254, OWN-G2):** while
+  a file no entry covers defaults to read-only, `slip migrate` refuses a
+  run with an input error naming every file in none of `--owned`,
+  `--readonly`, or `--rebuilt` that declares an entity under `--from`,
+  so the S1 stay set is an explicit statement of the user rather than an
+  accident of an omitted build directory (`migrate.md` §10). Passing
+  `--unlisted-readonly` restores the read-only default and lists such
+  files in the survey report.
 
 `owned` must not be empty. Entries are made real paths when the
 request is built (§10.1); an entry that does not exist is an `Input`
@@ -516,6 +541,10 @@ Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4
         | file_recoded = 6 | not_plain = 7 | mixed_set = 8 | mixed_instances = 9
         | directive = 10 | instantiated = 11 | rebuilt = 13 | captured_at_instance = 14
         | unsupported_role = 15 | outcome_only = 16
+        | include_split = 24 | nested_opening = 25 | unkeyed_unit = 26
+        | inline_mismatch = 27 | to_ambiguous = 28 | inline_unknown = 29
+        | stay_not_honoured = 31
+          30 is reserved (content_key_split, WP-232 fix rounds 1-2), never reused
 
 MacroSite := name_start: uv          offset, in the claim's file, of the name token of the outermost
                                       macro invocation the bytes are an argument of or were produced by
@@ -545,8 +574,40 @@ whose pre-image rows all bind a subject, at least one of which has no
 witness in a matched unit, so the rename leaves it `unresolved` rather
 than editing it. Unlike every other non-`none` reason, `outcome_only` is
 allowed only on a claim of stance `unresolved` and is refused on
-`refuse` (and in `EditSet` refusals). Both were added without a change
-of shard format version, as `instantiated`, `rebuilt` and
+`refuse` (and in `EditSet` refusals). `include_split` = 24 (WP-193): a
+namespace block or included header split across `#include` boundaries or
+read under disagreeing views (`09-namespace-migration.md` §5.3).
+`nested_opening` = 25 (WP-193): a multi-component `--to` tail cannot be
+written onto an `inline` or attributed namespace opening (`inline
+namespace a::b` and `namespace [[attr]] a::b` are ill-formed in C++).
+`unkeyed_unit` = 26 (WP-193 / WP-175 FR10): a namespace opening holds a
+unit under `from` with no unit key (`09-namespace-migration.md` §5.3).
+`inline_mismatch` = 27 (WP-193 fix round 2): the root opening being renamed
+and a declaration of the destination namespace that some observer sees
+disagree on `inline` (§5.3 of `09`, the root form); from WP-193 fix round 3
+also an opening written without `inline` of an inline root, and from fix
+round 4 an opening written `inline` of a root that has a declaration not
+written `inline` (`migrate.md` §9). `to_ambiguous` = 28 (WP-193 fix round 4):
+renaming the opening declares a prefix of the destination in a scope where
+its name would also be found as another declaration, or would hide one
+(`migrate.md` §4.6); from WP-193 package K1 also any declaration, dependent
+name or macro definition bearing a component the rename writes.
+`inline_unknown` = 29 (WP-193 package K1): an opening of an inline namespace
+being renamed that is not its first declaration; no Kiln record tells whether
+it is written `inline` (cause `kiln/written-inline`, until Kiln WP-3850), so it
+refuses (`migrate.md` §9). 30 (`content_key_split`) is retired and
+reserved: WP-232's fix rounds 1 and 2 refused a content-key collision with it;
+design 232r §5.5 makes every such collision a fold error
+(`FoldError::ContentKeySplit`, `migrate.md` §2.2), so it is no longer emitted,
+and the number is not reused. A reader rejects reason 30 as a bad reason (the shard is
+malformed), as it does any unlisted reason. `stay_not_honoured` = 31 (WP-252):
+a root opening the plan would rename holds a stayer that no stayer run covers,
+so renaming it would move what must stay (rule H-F, `migrate.md` §4.4); the
+fold refuses the root with its subtree movers as the pins. (Design 195-Ka
+named 30, which is reserved.) From package K1 `inline_mismatch` compares entity
+flags only, and `nested_opening` is no longer produced (a `--to` tail of more
+than one component is refused at the rule, `to_tail`). All were added without
+a change of shard format version, as `instantiated`, `rebuilt` and
 `captured_at_instance` were.
 
 **Pieces** are those of `api.md` §7.1, and mean what it says:
@@ -585,8 +646,9 @@ in that key are one claim (§4.3). A `replace` claim is an **edit**, and
 its identity is `(file path, lo, hi, pieces)`, with the file of a copy
 piece taken as its path: this is the edit of `api.md` §7.6.
 
-- A `replace` claim has `lo < hi`, tiers 0 and 1 only, and is in an
-  owned file. Its `pieces` may be empty.
+- A `replace` claim has `lo < hi`, tiers 0, 1 and 2 only (tier 2 for
+  owned macro-body votes per `09-namespace-migration.md` §9.2–§9.3), and
+  is in an owned file. Its `pieces` may be empty.
 - **Insertion claims** (WP-174; `docs/design/09-namespace-migration.md`
   §5.4) insert text at a file byte offset (`lo = hi = at`) without
   replacing bytes, at tier 0 in an owned file. They are carried in
@@ -625,14 +687,204 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   shards is `(file path, at, side, rank, token, pieces)` under its own
   domain tag (`slip.reduce.insert.v1`), leaving `replace` edit identities
   unchanged. Map-side rule (checked by `slip_apply` / `slip check` where
-  source bytes are read): no preprocessing directive may lie between `at`
-  and the bound token, nor strictly contain `at`. Pure `replace` groups
+  source bytes are read): the **gap** between `at` and the bound token
+  (`[at, token.lo)` for `before`, `[token.hi, at)` for `after`) is white
+  space only: spaces, tabs, form feeds, vertical tabs, line endings, line
+  splices, whole comments and the other white space clang skips between
+  tokens: a NUL, a BOM at the start of the file, and Unicode white space
+  (clang 19's set: U+0085, U+00A0, U+1680, U+180E, U+2000 to U+200A,
+  U+2028, U+2029, U+202F, U+205F and U+3000), in UTF-8 or as a universal
+  character name (`\u00A0`, `\U000000A0`, `\u{A0}`, `\N{NO-BREAK
+  SPACE}`). A `#` behind such white space at a line start begins a
+  directive; Unicode white space ends an identifier and a pp-number; and
+  an offset before the end of a BOM at the file's start is inside a
+  token (text there would move the BOM off the start, where clang
+  rejects it) (fix round 10). `at` never lies between the `\r` and the
+  `\n` of a `\r\n` line ending, in code or in a directive: text
+  written there splits the line ending in two (fix round 12, SF-l1).
+  No token or literal lies in it; neither
+  end of it, and neither end of the bound token, lies inside a comment,
+  a literal or a token; and no preprocessing directive lies in it or
+  strictly contains `at`, other than, for an `after` insertion, the bound
+  token's own directive when `at` lies after that directive's end and,
+  under every reading of the directive (with and without header names,
+  raw strings and digit separators, below), only white space, comments
+  and splices
+  follow the bound token in it (`// c` in `#include <a.h> // c`; fix
+  round 11). Tokens are read as the lexer reads them:
+  punctuators maximally (`<<=`, `->*`, `...`, `%:%:`, with `<::` read
+  as `<` then `::` unless `:` or `>` follows), identifiers with their
+  universal character names, a string or character literal with its
+  encoding prefix (`L`, `u`, `U`, `u8`, and the raw prefixes) and its
+  ud-suffix (`"ab"_s`), a pp-number through universal character names,
+  all through line splices and under both trigraph readings, both
+  raw-string readings and both digit-separator readings. Apply does not
+  know the dialect a file is compiled in. Raw strings are read in
+  gnu99 and later GNU C and in C++11 and later, and not in ISO C or
+  C++03: there `R"(` is the identifier `R` and an ordinary string, and
+  a `"` inside the raw string's body ends it. Digit separators are read
+  in C++14 and later and in C23, and not in C++11 or C before C23:
+  there `1'0 '` is the pp-number `1` and the character literal `'0 '`.
+  Each pair is a reading of its own, as trigraphs are, and a failure
+  under any combination of readings refuses the set, in code and in
+  directives alike (fix round 12, WA-l2 and WA-l3). Line
+  splices are read as clang reads them: `\` or
+  `??/`, then `[ \t\f\v]*`, then `\n`, `\r\n`, `\n\r` or a lone `\r`.
+  Kiln and GCC end a splice at the `\n` of `\n\r` and read the `\r` as a
+  line ending of its own; that narrow reading is checked too, and a
+  failure under either reading refuses the set. That holds for the rule
+  on directives too: a directive either reading finds in the gap, or
+  around `at`, refuses the set. Clang can see a directive the narrow
+  reading does not (`*\`, `\n\r`, `/` closes a comment for clang only),
+  and the narrow reading, Kiln's, one clang does not (after a `\r` that
+  ends a splice's line) (fix round 9 of `spec/landed/edits/WP-174.md`).
+  Clang's reading also takes NULs in the splice white space of a block
+  comment's closer (`*\`, NUL, `\n`, `/` closes it, as clang's
+  `isEndOfBlockCommentWithEscapedNewLine` reads it); Kiln's does not, so
+  a file holding a NUL is read under both readings too (fix round 10).
+  The narrow reading is Kiln's, not GCC's in every case: GCC also
+  splices `\`, NUL, newline (`#define X 1 \`, a NUL, then `+ 2` on the
+  next line is `1 + 2` to g++), which neither reading does. That needs
+  a NUL in a source file and is out of scope (fix round 11, SF-k3).
+  C89 and C90 are out of scope too: there `//` does not begin a comment
+  (`a //* c */ b` is `a / b`), and apply always reads it as one (fix
+  round 12, SF-l2).
+  A raw string's delimiter is at most 16 characters of `!` to `~` other
+  than `(`, `)` and `\`, as clang reads it; with no `(` after it, clang
+  reads one token from the delimiter to the next `"` (or the file's
+  end), and so does apply. A word that is an encoding or raw prefix
+  right before a quote, after a literal, begins a new literal, not a
+  ud-suffix (`"a"R"(b)"` is two literals) (fix round 11).
+  One cut inside a punctuator is allowed here: right
+  after one of its leading `>`s, where Kiln splits a `>>`, `>=` or `>>=`
+  that closes a template argument list into two tokens (apply does not
+  parse, so it takes such a cut for that split). A run of insertions
+  written there is refused by the post-image's check while the
+  post-image still holds that punctuator (§7.1, *Context*). A
+  directive is a logical line whose first token is `#`, `%:` or `??=`
+  (trigraphs on), or an `import`, `export import`, `module` or
+  `export module` line ([cpp.pre]). Clang 19 with C++20 modules also
+  reads a header name after an `import` that is not at a line start
+  (after `;` or `}` on the line, with the `<` on a later line, or from
+  a macro): its import sequence (`Preprocessor.cpp`,
+  `LexAfterModuleImport`). Apply does not; **guard G1** stands in for
+  it until apply stops lexing
+  (`docs/design/10-insertion-lexical-obligations.md` §3; WP-174 I0).
+  An edit set with at least one `insert` edit is refused, with
+  `header_units` (§6), before apply builds anything, when any observer
+  of the plan, selected or not, has a command-line argument that can
+  make a header unit or a module map known to clang: an argument that
+  starts with `-fmodule` (`-fmodules`, `-fmodules-ts`, `-fmodule-file`,
+  `-fmodule-map-file`, `-fmodule-header`, `-fmodule-name`, and
+  `-fmodules-cache-path` too), `-fimplicit-module`,
+  `-fprebuilt-module`, `-fprebuilt-implicit-modules`,
+  `-fbuiltin-module-map` or `-fcxx-modules`; or is `-Xclang` (or
+  `-Xclang=…`), `-cc1` or `-include-pch`; or is an unexpanded `@file` (anywhere, `argv[0]`
+  included); or starts with `--config` (`--config`, `--config=`,
+  `--config-user-dir=`, `--config-system-dir=`: a file of arguments,
+  or a directory clang reads one from); or `-x` (joined or separate, or its
+  alias `--language`) with a language that starts with `c++-module` or
+  `c++-header-unit`, or `c++-user-header` or `c++-system-header`; or
+  `/headerUnit…` or `/translateInclude…` (any case, with `/` or `-`);
+  any of these as a piece of `-Wp,` or after clang-cl's `/clang:`; or
+  whose main file (its real path,
+  or an input as spelled: an argument after `argv[0]` not starting
+  with `-`) ends in `.cppm`, `.ccm`, `.cxxm`, `.c++m` or `.ixx` (any
+  case). Why it is sound: after such an `import`, clang compiles the
+  translation unit only if a module is known for the header (else
+  "file not found", `err_header_import_not_header_unit`, or a
+  `header_name` the parser rejects outside an import declaration), and
+  of the ways a module becomes known to clang 19, those arguments are
+  the only ones a plan records in full. Three ways are not covered, and
+  each is safe today for a reason outside G1:
+  - an implicit PCH: the first `-include <h>` (or `--include`) with
+    `<h>.pch`, or a `<h>.gch` holding a PCH, next to `<h>`, which clang
+    loads as `-include-pch`. The `-include` is in the plan, the file
+    next to it is not. Kiln's driver makes the same probe and rejects
+    the observer (`drv_front_end_unsupported`), so it is unparsed and
+    the run `incomplete` unless `--allow-unparsed`;
+  - default configuration files (`clang++.cfg`, `<triple>-clang++.cfg`,
+    … in the compiler's directory or the configuration directories
+    clang was built with);
+  - the environment: `CCC_OVERRIDE_OPTIONS` edits the command line;
+    `CL` and `_CL_` do so for clang-cl only, which never reaches G1
+    (`unsupported_compiler`).
+
+  No plan records the last two, and Kiln reads neither: it parses the
+  observer without the module, and a translation unit whose `import`
+  needs a module does not compile without one, so Kiln reports errors
+  (a `diagnosed` shard) and the observer is unparsed, as for the PCH.
+  This holds for a selected observer; one that is not selected is never
+  parsed, and the run is `partial`, acted on only with `--allow-partial`
+  (§8.5). With `--allow-unparsed` (or `--allow-partial`, for an observer
+  that is not selected), none of the three is guarded. `reduce` refuses the
+  set (`slip_reduce::reduce_guarded`); `check` refuses a set given whole
+  that G1 would refuse, as an input error (§10.2). G1 leaves with
+  apply's lexing, not before. A directive ends before its line's line
+  ending, `\n`, `\r\n` or a lone `\r` (fix round 13: a lone `\r` ends a
+  line for clang and Kiln), and that end is found with the readers used
+  for the rest of the file: a line ending inside a comment, a literal
+  (raw strings with every prefix, under the reading that has them) or a
+  token does not end it. A directive is read in its reading's dialect
+  throughout, as the code around it is. Within one reading, clang may
+  still read a directive more than one way, by context apply does not
+  know, and the ways may end it apart. Apply follows each way as a
+  reading of the rest of the file of its own: it reads the file as a set
+  of states, a state being a position at which it reads code and whether
+  a line starts there. A directive forks the state, one per end of its
+  ways, and states alike are one, so they rejoin (in real code at the
+  next line ending outside a comment or literal). An offset is taken
+  only where every state reads it as code, at the same boundary and
+  outside every directive any of them reads: a failure under any state
+  refuses the set. One end for all is not conservative, the latest
+  either: clang reads the bytes between its own end and a later one as
+  code, where a comment or literal it opens can run past the later end
+  (fix round 13, WA-m1, which round 12's latest end missed). The ways
+  are:
+  - a `<` with a later `>` on its logical line is a header name to that
+    `>` or a punctuator. A header name (`<a'b.h>` is one token) is read
+    by clang after `#include`, `#include_next`, `#import`, `#embed`,
+    `#__include_macros`, `import` and `export import`, after
+    `__has_include`, `__has_include_next` and `__has_embed` or their `(`
+    in `#if` and `#elif`, after `#pragma GCC dependency`, and as either
+    argument of `#pragma include_alias` (fix round 11). Those names can
+    come from a macro (`#define HI __has_include` and `#if
+    HI(<a'b.h>)`, or `#include E <a'b.h>` with an `E` that expands to
+    nothing), and apply does not expand macros, so it reads every such
+    `<` both ways (fix round 12, WA-l1), except in a `#define`, whose
+    body clang lexes as tokens, never with a header name (fix round 13);
+  - the rest of an `#error`, `#warning` or `#pragma mark` line, after
+    its name (and `mark`), is read by clang raw to its line ending in a
+    group it takes (no comments and no literals: `#warning it's` is one
+    line, and `#warning w /* x` opens no comment), and as tokens in a
+    skipped group. Apply reads it both ways (fix round 13, WA-m2).
+
+  More than 16 states at once is not code apply is made for: every
+  offset from the earliest of them to the latest, once they are 16 or
+  fewer again, is refused, and past 64 the rest of the file is refused
+  and apply reads no further (fix round 13). A `<=>` with a `=` right
+  after it is read as one token with that `=` too: before C++20 it is
+  `<=` and `>=`, so no offset between the `<=>` and the `=` is taken
+  (fix round 13, Q4). An `after` insertion bound to a
+An `after` insertion bound to a
+  directive's last token (the closing `>` of an `#include <…>` wrapped
+  as a unit, `docs/design/09-namespace-migration.md` §5.3) cannot have
+  `at` at that line's end: the run would be written inside the
+  directive, and apply refuses it (§7.1, *Context*). Producers bind such
+  an insertion at the next line's start, `at` just after the line
+  ending, with the line ending and any white space and comments after
+  the token (`#include <a.h> // c`) in its gap. Pure `replace` groups
   stay in `edits.groups`; groups containing at least one insertion are in
   `insertions.groups`.
-- `keep` and `unresolved` claims have tiers 0 and 1 only, and their range
-  is a token's file range (§2.3).
+- `keep` claims have tiers 0, 1 and 2 only (tier 2 for owned macro-body
+  votes per `09` §9.2–§9.3); `unresolved` claims have tiers 0 and 1 only;
+  their range is a token's file range (§2.3).
 - A `refuse` claim's range is where a person must look: for `macro_body`
-  the token's bytes in the macro definition; for `not_owned`,
+  the token's bytes in the macro definition (but a block refusal of
+  `migrate`, which the fold records on the block's root opening, is at the
+  opening's first token, or at the outermost invocation when a macro writes
+  that token: `namespace NSNAME {` with `#define NSNAME legacy` refuses at
+  `namespace`; `spec/migrate.md` §4.4, `09` §11.2); for `not_owned`,
   `rebuilt` and `not_plain` the range Kiln gave for the name (§2.2), in whatever file
   it is; for every other reason the name token of the outermost
   invocation, or `[0, 0)` of the main file if there is none. It is also
@@ -804,7 +1056,7 @@ the job.
 | `pieces` empty unless `replace`; no empty literal or spelled text; an identifier piece's `text` one plain identifier; a dependent piece's `text` and `was` plain identifiers with `text != was`; no two literals adjacent; a copy's place is within its file and not empty | that piece's first byte, or the `pieces` field | `sections.edits.claims[i].pieces[j]` |
 | `reason` is `none` for `replace` and `keep`; `none` or `outcome_only` for `unresolved`; not `none` and not `outcome_only` for `refuse` | the `reason` field | `sections.edits.claims[i].reason` |
 | `subjects` and `notes` strictly ascending | the field | `sections.edits.claims[i].subjects`, `sections.edits.claims[i].notes` |
-| `tiers` not 0, bits above 4 are 0, bits 2 to 4 only for `refuse`; `macro` absent if `tiers` is 1 | the `tiers` field | `sections.edits.claims[i].tiers` |
+| `tiers` not 0, bits above 4 are 0, bit 2 (tier 2) only for `replace`, `keep` or `refuse` (`09` §9.2–§9.3 owned macro-body votes), bits 3 and 4 only for `refuse`; `macro` absent if `tiers` is 1 | the `tiers` field | `sections.edits.claims[i].tiers` |
 | `votes` at least 1 | the `votes` field | `sections.edits.claims[i].votes` |
 | `claims` strictly ascending in the sort key | that claim's first byte | `sections.edits.claims[i]` |
 | a group has two or more members, strictly ascending, each the index of a `replace` claim; no index in two groups; `groups` strictly ascending | that group's first byte | `sections.edits.groups[i]` |
@@ -1207,9 +1459,12 @@ the store by `slip_cli` and over a vector by tests.
 ## 6. The edit set
 
 Kind `EDTS`, version 3 or 4, deterministic. One required section `set`
-(id 1), and one optional critical section `insertions` (id 2, WP-174;
+(id 1), and two optional critical sections: `insertions` (id 2, WP-174;
 omitted when empty so edit sets without insertions keep their exact
-bytes and content ids). The **edit set id** is the container's content id.
+bytes and content ids) and `pins` (id 3, WP-193, `migrate.md` §8: the pin
+sets of the site refusals of a namespace migration's `refuse` claims and,
+from WP-193 fix round 4, of its `contested` sites; omitted when empty so
+edit sets without pin sets keep their exact bytes and content ids). The **edit set id** is the container's content id.
 
 ```
 EditSet := scheme:     uv                    1
@@ -1291,12 +1546,17 @@ Cause := no_observer = 0 | no_subject = 1 | subject_read_only = 2 | subject_unsu
        | subject_unreachable = 4 | name_taken = 5 | mixed_follower = 6 | mixed_set = 7
        | site_refused = 8 | contested = 9 | divergent = 10 | overlap = 11 | file_differs = 12
        | cyclic = 13 | buried = 14 | rule_conflict = 15 | no_edit = 16 | with_group = 17
+       | header_units = 18
 ```
 
 The causes **of a site** are `mixed_set`, `site_refused`, `contested`,
 `divergent`, `overlap`, `file_differs`, `cyclic`, `buried` and
 `with_group` (§5.2, §5.4, §5.5). The others are of the set: the refusals of a subject (§5.2),
-`no_observer` (§5.1), `rule_conflict` (§6.2) and `no_edit` (§5.5).
+`no_observer` (§5.1), `rule_conflict` (§6.2), `no_edit` (§5.5) and
+`header_units` (§4.2, guard G1: the set would be accepted with an
+`insert` edit, and an observer of the plan could know a header unit;
+no `subject`; `observers` and `first` count those observers, in plan
+order, selected or not; a set with one is refused).
 `no_edit` stands only in a set with no edit and beside no refusal that
 needs a `replace` claim (`contested`, `divergent`, `overlap`,
 `file_differs`, `cyclic`, `buried`, `with_group`): it says no observer
@@ -1365,12 +1625,13 @@ row's rules and messages).
 | `first` has at most 8 entries and at most `observers`; `notes` at most 8 | the field | its path |
 | `changed`, `kept`, `unresolved`, `refusals`, `reports`, `failures` strictly ascending in their keys | that record | its path |
 | a refusal's `reason` is not `none` and not `outcome_only` iff its cause is `site_refused` | the field | `sections.set.refusals[i].reason` |
-| a refusal's fields against its cause (§6): `file` present iff of a site; `subject` present for a refusal of a subject but `no_subject`, absent for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`; `display` absent when `subject` is absent, and equal to that subject's `display` in `subjects` when both are present; `macro` absent unless of a site; `other` only for `contested`, `overlap`, `buried`, `with_group`; `observers` 0 for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`; `no_edit` only with no edit and beside no refusal that needs a `replace` claim | the field, or the refusal for `no_edit` | `sections.set.refusals[i].file`, `….subject`, `….display`, `….macro`, `….other`, `….observers`, `sections.set.refusals[i]` |
+| a refusal's fields against its cause (§6): `file` present iff of a site; `subject` present for a refusal of a subject but `no_subject`, absent for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`, `header_units`; `display` absent when `subject` is absent, and equal to that subject's `display` in `subjects` when both are present; `macro` absent unless of a site; `other` only for `contested`, `overlap`, `buried`, `with_group`; `observers` 0 for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`; `no_edit` only with no edit and beside no refusal that needs a `replace` claim | the field, or the refusal for `no_edit` | `sections.set.refusals[i].file`, `….subject`, `….display`, `….macro`, `….other`, `….observers`, `sections.set.refusals[i]` |
 | the counter rules of `model.md` §8.1: the name form, strictly ascending by name | that counter's name, that counter | `sections.set.counters[i].name`, `sections.set.counters[i]` |
-| `state` is `refused` if there is a refusal of a subject, `no_observer`, `rule_conflict`, or no edit; a refused set has a refusal | the `state` field | `sections.set.state` |
+| `state` is `refused` if there is a refusal of a subject, `no_observer`, `rule_conflict`, `header_units`, or no edit; a refused set has a refusal | the `state` field | `sections.set.state` |
 | `instances` strictly ascending by `instance`; each place the range of an edit or of a refusal of a site; an instance's `subjects` strictly ascending; `first` as above | that record, its `subjects`, its `first` | `sections.set.instances[i]`, `….instance.subjects`, `….first` |
 | `unresolved_reasons` (version 4): non-empty in version 4 (absent in version 3); strictly ascending by `(place, reason, text)`; each `place` in `unresolved`; `reason` is `outcome_only`; `first` as above | the list, that record, its `reason`, its `first` | `sections.set.unresolved_reasons`, `…[i]`, `…[i].reason`, `…[i].first` |
 | `insertions` (section 2, WP-174): non-empty when present (omitted only when all five lists are empty); `edits` and `groups` empty when `state = refused`; `edits` strictly ascending by `(file, at, side, rank)`, valid `at`, `token`, non-empty valid `pieces`, tier 0 only (no macro), non-empty strictly ascending `subjects`, `notes`, `observers >= 1`, `votes >= observers`, `first`; `groups` valid mixed/insertion groups disjoint from `set.groups`; `kept` and `unresolved` strictly ascending valid `InsertSite`s; `refusals` strictly ascending by `(cause, file, at, side, rank, subject)` with site causes, valid `reason` (not `none` and not `outcome_only` iff `site_refused`), `display`, `other`/`other_insert` (mutually exclusive) and `first`. Files named by section 2 satisfy row 12; copies in `insertions.edits` participate in row 7; an accepted set needs at least one `set.edits` or `insertions.edits` entry and a refused set needs at least one `set.refusals` or `insertions.refusals` entry | that record or field | `sections.insertions.*` |
+| `pins` (section 3, WP-193, `migrate.md` §8.2): non-empty when present (omitted when empty); each `site` within `set.files`; entries strictly ascending by `site`; each entry's `pins` strictly ascending and every pin key present in `set.subjects`; each entry's `reasons` strictly ascending, never `none` or `outcome_only`, empty exactly when the site's refusal has cause `contested` (WP-193 fix round 4: a `contested` site of a namespace migration pins the rejected claim's subjects); every `site` names a site refusal in `set.refusals` (`file` present) or `insertions.refusals` | that record or field | `sections.pins`, `sections.pins[i]`, `….site`, `….pins[j]` |
 
 Not checked by the format: the order of `unparsed` and of a `first`
 list (plan order, which needs the plan), the values of `observers` and
@@ -1422,7 +1683,13 @@ refused one has none.
   `dependent_landings`) and `slip_reduce::declared` fail closed
   (`LayoutError::DependentWithInsertions`) whenever an edit set has both
   any insertion and any `dependent` piece (whether in a replace edit or
-  inside an insertion).
+  inside an insertion). The calculations that give post-image offsets
+  of spelled text from the edit set alone (`slip_model::landings::landings`,
+  `Layout::landings` and `Layout::for_each_spelled`) refuse any edit set
+  with an insertion, dependent pieces or not: `LayoutError::Invalid`, or
+  `LayoutError::DependentWithInsertions` when the set also has a
+  `dependent` piece. With insertions, only apply's composition knows
+  where text lands (§7.1).
 
 That `Declared` is derived by untrusted code is the design: a rule that is
 wrong or missing cannot make two different programs compare equal
@@ -1499,21 +1766,168 @@ exchanged; and an edit inside another edit's range is not applied at its
 own place: it appears wherever a copy carries it.
 
 **Insertions** (WP-174). Before composing a file with insertions, apply
-checks that no preprocessing directive lies between any insertion's offset
-and its bound token (nor strictly contains the offset), refusing the set
-as `Invalid` if one does. An insertion travels with every copy whose range
+checks §4.2's map-side rule for every insertion (its gap, and no
+directive in it or around its offset) and the clamp rule below, refusing
+the set as `Invalid` if one fails. The check lexes the file: comments
+(their openers and closers read through splices), string, character and
+raw string literals (with their encoding or raw prefixes and their
+ud-suffixes, so `L"x"` and `"ab"_s` are one literal each; fix round 10),
+pp-numbers (with digit separators and universal character names) and
+other tokens, with §4.2's white space between them (a NUL, a BOM at the
+file's start, Unicode white space). It reads a line splice as `\` or `??/`,
+then `[ \t\f\v]*`, then `\r\n`, `\n` or a lone `\r`, and a lone `\r` as
+a line ending (the narrow reading), and, when the file holds a `\n\r`,
+also with `\n\r` as the splice's line ending, as clang reads it (the
+wide reading; §4.2); when the file holds a NUL, the wide reading also
+takes NULs in the white space of a block comment closer's splices. Apply does not know whether trigraphs are on, so it
+lexes the file under each splice reading twice, once reading `??/` and
+`??=` as trigraphs and once not. When the file holds an `R` before a
+`"` (through splices), it also lexes it with raw strings off, and when
+it holds a `'` after an identifier character, `.`, `+`, `-`, `}` or a
+line ending, with digit separators off (§4.2; fix round 12). A failure
+under any reading refuses the set, §4.2's rule on directives included,
+and so does an offset between a `\r` and its `\n`. A directive's end
+is the latest over every reading, with every `<` that has a later `>`
+on its line read both as a header name and as a punctuator (§4.2; fix
+rounds 11 and 12). An insertion travels with every copy whose range
 contains its bound token (unless a replace edit properly inside that copy
 strictly contains its offset, or a replace edit properly inside that copy
 covers the bound token and has a copy of its own within its range that
 contains the whole bound token); if a root replace edit covers its bound
 token and a copy carries the insertion, it is emitted only in the copy
-and does not remain at the old offset. At one offset, insertions are
-written in `(side, rank)` order — `after` before `before`, ascending
-`rank` — each on a line of its own with the leading `[ \t]*` indentation
-and line ending of the line of its bound token (breaking the line after
-code or a preceding backslash-newline line splice, and moving leading
-`[ \t]*` indentation after the insertion identically on root and copy
-paths). Every `spelled` piece (or keyed `identifier` piece) inside an
+and does not remain at the old offset.
+
+*Order.* At one offset, insertions are written in `(side, rank)` order:
+`after` before `before`, then ascending `rank`. A copy writes the
+insertions it carries in the same `(at, side, rank)` order as the root.
+An insertion whose offset lies outside the copied range is written at
+the nearer end of the range (it is **clamped**), and only when the bytes
+between its offset and that end are spaces and tabs, none in a comment
+or literal. Otherwise (a token, a comment or part of one, part of a
+literal, a line ending or a splice lies there) the set is refused as
+`Invalid`: the copy would write the run where the root does not, across
+a line or into a comment or literal. Runs that meet, with only spaces
+and tabs and no spelled text between them, are one run, whatever wrote
+them: the file's own text, one copy, two adjacent copies, a copy and
+the text around it, at any depth. The spaces and tabs between the runs
+move after it. Its insertions keep the order they were written in,
+except within one **source gap**: insertions of one file whose offsets
+have only spaces and tabs between them in that file (the root writes
+them as one run). Each stretch of insertions of one source gap is
+written in the claims' `(at, side, rank)` order, since copies can split
+a gap and the root writes all of it in that order. Insertions of
+different gaps (insertions of two files are always of different gaps)
+meet only because the copies' layout puts them side by side, as in an
+exchange `[copy(b), copy(a)]` or a duplicate `[copy(a), copy(a)]`; each
+copy writes its own as the root of the rearranged file would, so they
+keep the copies' order. One insertion reached twice (a duplicate)
+keeps both places.
+
+*Context.* A run of insertions is written as code, on lines of its own.
+Apply lexes the post-image (and each insertion's own text, when a copy
+in it carries insertions) without its runs, under both trigraph
+readings and both splice readings (§4.2: the wide one only matters where
+the text holds a `\n\r` or a NUL), and refuses the set as `Invalid` when, under
+any reading, a run would land:
+
+- inside a preprocessing directive after its first byte, its
+  continuation lines included;
+- strictly inside a comment, a literal (raw string literals and
+  prefixed literals included, each with its prefix and its ud-suffix)
+  or a token. There is no exception for
+  Kiln's `>` splits. A run right after one of the leading `>`s of a
+  `>>`, `>=` or `>>=` of the post-image is refused with its own cause,
+  whatever the source says there and wherever its bytes came from,
+  even when the bound token ends or starts at the split (§4.2 allows
+  that cut in the source). Kiln splits such a punctuator only when its
+  `>` closes a template argument list. Whether it does is decided by a
+  parse of the post-image, which apply does not make, and any change in
+  the set can alter it: an edit on the same line, a declaration edited
+  on another line or in another file (a variable template made a
+  variable), or insertions alone (a wrap that shadows the template's
+  name). Then the `<` before the split is a less-than, and an operand
+  inserted at the split makes an image that compiles with another
+  meaning: `c<n>>1` with `0` inserted reads `c < n > 0 > 1`, where the
+  edits alone read `c < n >> 1`. No rule over a window of tokens can
+  see such a change (fix round 8 of `spec/landed/edits/WP-174.md`, which
+  drops the exemption that rounds 5 to 7 made). A run that touches the
+  punctuator's edge without being inside it (before the `>>` or after
+  it) is not refused by this rule, nor is a run at a source split that
+  the edits undo, so that the post-image has no such punctuator there
+  (the second `>` rewritten ` >`). No insertion of the namespace
+  migration is bound at a `>` split
+  (`docs/design/09-namespace-migration.md` §5.1, M3 and M4, and §5.4:
+  its insertions are the wrap halves around runs of namespace members,
+  bound at members' first and last tokens, braces and directive ends);
+- at the end of a comment, a literal or a directive that holds the
+  bound token of one of its `after` insertions (a `//` comment, an
+  unterminated literal, a directive at its line's end; a block comment
+  or a literal before its closer), or where that token is cannot be
+  told. The token would be commented out, quoted or in the directive,
+  and the insertion's text would not be.
+
+An `after` insertion whose bound token is before such an element, with
+the element in its gap (`int a; // c` and the insertion after the
+comment, bound to `;`), and a `before` insertion are not refused for an
+element that ends where the run lands. The bound token's place is
+known when it is in the file's own text where the run is written;
+copies and other edits between them are measured by what they write.
+
+*Lines.* Each insertion is written as three parts: the leading `[ \t]*`
+of its bound token's line (lines end at `\n`), its text, and that line's
+line ending (`\r\n` when the line ends in one, else `\n`). Apply decides
+the line structure around each run of insertions once, over the
+file's whole post-image, after every copy is expanded. So a run is
+written the same way whether the file's own text reaches it or a copy
+does, at any depth and cut anywhere. For each run, in order:
+
+- The `[ \t]*` that ends the post-image line before the run moves after
+  the run, unless spelled text lies in it. This happens after code too.
+  If code is left on that line, the first insertion's line ending is
+  written before the run.
+- A line splice is open when the bytes written so far, after at most one
+  line ending (`\n`, `\r`, `\r\n` or `\n\r`), end in `\` or `??/`
+  followed by `[ \t\f\v]*`. Clang and Kiln read the spaced form as a
+  splice, and `??/` counts whether or not trigraphs are on. A splice
+  can be open before the run, or after an insertion's line ending,
+  including one the insertion's own text opens. Then the line ending is
+  written again, at most twice, so the next insertion, or the text after
+  the run, starts a logical line of its own.
+- The last insertion's line ending is left out in one case. The run
+  follows code on its line, the next post-image byte after `[ \t]*` is
+  a line ending (or the end of an insertion that contains the run), and
+  no splice is open. In every other case it is written, so the text after the run
+  starts a line of its own. This includes the text after a lone
+  insertion, or after a run's last insertion, whose text ends in a
+  splice: an extra line ending closes the splice, and the set is not
+  refused.
+- When that line ending is written after a run that followed code, the
+  text after the run starts a line it did not start before. If that
+  text, under either trigraph reading, begins a directive (`#`, `%:` or
+  `??=`, as in `IGN(a # b)`, or an `import`, `export import`, `module`
+  or `export module` line), the set is refused as `Invalid`: the text
+  would become a directive. (An insertion's own text is its claim's,
+  and may begin one.)
+
+The root path and every copy path write byte-identical post-images
+around every insertion; no shape is an exception. A copy of exactly
+the bytes it replaces (an identity copy, at any depth, cut anywhere)
+writes the same bytes as the root, or the set is refused at the root
+too, or the copy's range or offset clamps an insertion across more than
+spaces and tabs (the clamp rule above). A run inside a `>>`, `>=` or
+`>>=` is refused at the root and through every copy alike (the context
+rule above). A copy that rearranges
+the file writes what the root writes on the file rearranged, up to
+indentation and line endings: each carried insertion moved with its
+bound token, clamped to the copy's edges, in the order above. The
+tokens are the same; the white space may not be, because a carried
+insertion keeps the indentation and line ending of its bound token's
+line in the source (*Lines* above), where the rearranged root would
+take those of the line the token is on after the rearrangement. A shape where a copy could not write those bytes is
+refused (the clamp rule and the context rule above). Apart from the
+directive and context rules above, no shape is refused for its line
+structure.
+Every `spelled` piece (or keyed `identifier` piece) inside an
 insertion produces an `Obligation` in `Overlay.spellings` at its exact
 post-image byte range, identical to one in a replacement (`verify.md` §10).
 
@@ -1549,19 +1963,41 @@ Overlay := edits:     digest                  the edit set id
            files:     list<OverlayFile>       sorted by path, no two equal; not empty
            spellings: list<Obligation>        verify.md §10.1; sorted by (file, lo, hi, key), no two equal
 
-OverlayFile := path: path                     real path: canonical, not `/` (§2.1)
-               pre:  Content
-               post: Content
+OverlayFile := path:  path                    real path: canonical, not `/` (§2.1)
+               pre:   Content
+               post:  Content
+               spans: list<Span>              version 2 only (WP-188): strictly ascending and disjoint in both coordinates
+
+Span := pre_lo: uv, pre_hi: uv, post_lo: uv, post_hi: uv   pre_lo <= pre_hi <= pre.size, post_lo <= post_hi <= post.size, not empty in both
 
 Content := size: uv, content: digest
 ```
 
-Kind `OVLY`, version 1, deterministic, one required section `overlay`
-(id 1). The **overlay id** is the container's content id. Invariants,
-checked in this order, each over its whole list: `files` not empty;
-every `path` canonical (`transform::is_canonical`); `files` strictly
-ascending by path; `spellings` strictly ascending; each `file` an index
-of `files`; `lo < hi <= post.size`.
+Kind `OVLY`, version 1 or 2, deterministic, one required section `overlay`
+(id 1). The **overlay id** is the container's content id. A writer writes
+version 2 iff at least one file carries a `Span` (as `slip_apply` does for
+every applied edit, one span per landed top-level edit — the edit's own
+pre/post byte ranges, never a minimised diff; a multi-piece edit therefore
+produces one span covering all its pieces and is never markable by G-str;
+WP-188; with insertions, each batch of insertions at one offset is one span
+too, its `pre` empty or the `[ \t]*` its run moves after it, and edits and
+batches whose runs meet, or that the moved white space reaches, are one span;
+WP-174), and version 1 otherwise (preserving version 1 bytes and content ids). Invariants, checked in this order, each over
+its whole list: `files` not empty; every `path` canonical
+(`transform::is_canonical`); `files` strictly ascending by path; a version 1
+container has no span and a version 2 container has at least one span; every
+span's `pre_lo <= pre_hi <= pre.size`, `post_lo <= post_hi <= post.size`, not
+empty in both coordinates (`pre_lo < pre_hi || post_lo < post_hi`), and spans
+of each file strictly ascending and disjoint in both coordinates; `spellings`
+strictly ascending; each `file` an index of `files`; `lo < hi <= post.size`.
+
+**Span guard (trusted base, WP-188).** `slip_model`'s reader checks structural
+span invariants only; the verify job checks the spans against the pre and post
+bytes for every loaded file of a version 2 overlay (`verify.md` §5.3): outside
+the spans `pre` and `post` must be byte-for-byte equal gap by gap and end with
+equal remaining tails, else `unverifiable` with reason
+`overlay: spans do not match the contents`. A version 1 overlay and the tree
+form carry no span, and G-str fails closed (does nothing).
 
 An overlay replaces the content of existing files. It creates and removes
 none (later versions). A file whose edits leave its bytes as they were is
@@ -2048,17 +2484,22 @@ rule 6), which the edit set sums (§6.3).
 
 ### 8.5 The result
 
-Kind `RSLT`, version 2 or 3, deterministic. One required section `result`
+Kind `RSLT`, version 2, 3, or 4, deterministic. One required section `result`
 (id 1). The **result id** is the content id. Version 2 (WP-111) added
 `kept_via` to a stale pair and dropped `unchecked`; version 1 is refused,
 `UnsupportedVersion` at offset 12 (JSON: `version`), as a version newer
 than the reader's is: no reader of version 1 is kept before a release.
 Version 3 (WP-154) adds `Residue.reasons` and `tokens: Tokens`; a writer
 writes version 3 iff `tokens` is not empty or some `residue` entry has
-`reasons != 0`, else version 2, so every result without dependent tokens
-or residue reasons keeps its version-2 bytes and content id. A reader
-reads version 2 as `tokens` empty and `reasons` 0, and refuses a
-version-3 container that has neither.
+`reasons != 0` (and `unwitnessed_patterns` is empty), else version 2, so
+every result without dependent tokens, residue reasons, or unwitnessed
+patterns keeps its version-2 bytes and content id. Version 4 (WP-189) adds
+`unwitnessed_patterns: list<UnwitnessedPattern>` (residue `pattern_unwitnessed`,
+`verify.md` §9.3); a writer writes version 4 iff `unwitnessed_patterns` is
+not empty (so v2/v3 results remain byte-identical when empty). A reader
+reads versions 2 and 3 as `unwitnessed_patterns` empty, refuses a version-3
+container with neither `tokens` nor `reasons`, and refuses a version-4
+container with empty `unwitnessed_patterns` or `state == verified`.
 
 ```
 Result := scheme:    uv               1
@@ -2080,6 +2521,9 @@ Result := scheme:    uv               1
           residue:   list<Residue>
           exempt:    list<KeyId>      Declared.changed, repeated here for the report
           tokens:    Tokens           version 3 (WP-154): folded dependent-token records
+          unwitnessed_patterns: list<UnwitnessedPattern>  version 4 (WP-189): unwitnessed G-pat sites (verify.md §9.3)
+
+UnwitnessedPattern := key: KeyId, file: bytes, name: str, index: uv   strictly ascending by (key, index, file, name); name <= 4096 bytes
 
 Tally := selected: uv, unparsed: uv, failed_runs: uv, error_reports: uv,
          verified: uv, unchanged: uv, mismatch: uv, not_parsed: uv, unverifiable: uv,
@@ -2965,7 +3409,11 @@ The whole run of a script as one command is M3's
   derived again. It is `rename` from the apply step on, and it is how a
   test gives the trusted base an edit set that is wrong on purpose
   (`harness.md` §6.4). The edit set's `plan`, `round` and `transform` must
-  be those of the round's map shards. `--report <file>` writes the verify
+  be those of the round's map shards. An accepted set with an `insert`
+  edit, of a plan with an observer guard G1 names (§4.2), is an input
+  error before apply builds anything, naming the first
+  such observer, its main file and the argument or file G1 matched
+  (WP-174 I0; `reduce` refuses such a set itself). `--report <file>` writes the verify
   phase's report (`verify.md` §7.1, §9.4, §10.5); `--findings` and
   `--locate` are `verify`'s (`exec.md` §8.7).
 - `apply --result` performs §7.2 or §7.3 for a published result.
@@ -3061,6 +3509,8 @@ declared <id>: rules <n>, exempt <n>
 overlay <id>: files <n>, spellings <n>
 verify: verified <n>, unchanged <n>, mismatch <n>, not_parsed <n>, unverifiable <n>, never_parsed <n>, failed <n>
 agreement: stale <n>, unused rules <n>
+ownership: conflicts <n>, unkeyable <n> (folded <n> observer(s))   omitted when both are 0 (WP-150)
+ownership pending: <n> observer(s)        omitted when 0 (WP-180 re-check e, N-E2)
                                           then the `rebuilt`, `unused rebuilt`, `rebuilt file` and `hint:` lines of verify.md §9.4
 spellings: passed <n>, failed <n>
 residue: dependent <n>, not_compiled <n>, not_planned <n>; mentions <n>
@@ -3079,6 +3529,12 @@ refusal <cause>: <display of the subject> (<n> observer(s), first <main file>)
 report <severity>: [<path>:<line>:<column>: ]<message> (<n> observer(s), first <main file>)
 failed run <kind>: <message> (<n> observer(s), first <main file>)
 finding <kind> <name>: <n> observer(s), first <main file>[: <path>:<line>:<column>]
+ownership pending <causes> at <path>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    the lines of verify.md §9.4 (section 44, WP-180 fix round 4), after the ownership lines of verify.md §9.6; each makes the result not verified
+note: verify.ownership.predefine_skipped_includes <groups> (predefine skipped read-only group holding an inclusion; another standard, compiler, target or flag set may enter it, and a -D may have decided it through a skipped definition (L1); not refused, a lower bound until Kiln WP-3865, limit (iii))    verify.md §9.4, WP-216 round 4, ledger row 86; omitted when 0
+note: verify.ownership.cmdline_once_guard_skips <skips> (guard or once skip of a read-only file decided by a command-line macro or forced include; another build's flags may enter the file; not refused, limit (iii))    verify.md §9.4, WP-247 fix round 1; omitted when 0
+note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; indeterminate where it holds an inclusion, limit (iii))    section 47, WP-180 limit (iii) option (c); each such group that holds a skipped inclusion is also a `kiln/skipped-include-rows` cause (WP-216); omitted when 0
+note: cmdline skipped by macro[ (top 20 of <n>)]: <name>=<groups>, …    top 20 root macros by groups descending, macro name ascending on ties (N-g1); `(top 20 of <n>)` shown only when more than 20 distinct root macros occur
+note: cmdline skipped group at <path>:<line>:<column> (<macros, ", ">) in <n> observer(s) (first <main file>)    at most 100, then `note: cmdline skipped group: <n> more (see the report)` (the JSON report holds every site; SF-F2)
 stale <display>: still declared under its old name in <main file>
 spelling <why>: <path>:<line>:<column>: meant <key, first 16 digits>[, found <name>] (<n> observer(s))
 exempt <key, first 16 digits> <reason>: <path>:<line>:<column>[ (not in force)]
@@ -3146,6 +3602,54 @@ not the result's verdict: status 1 never means that something was
 written, and a result written under the options that permit it exits 0
 (its state is the `state` line). `map`'s status is `parse`'s (`exec.md` §8.5), with a failed
 run counted like a shard that is not `ok`; `reduce` runs after either.
+
+**Standard error on write/patch refusal** (`N-E2`, `N-F4`, `N-F5`, `N-g3`).
+When `rename` or `apply` refuses `--write` or `--patch` because the result's
+state does not permit it with the options given, it prints to standard
+error:
+
+```
+slip: result <result id>: its state `<State>` (<causes, ", ">) does not permit `<--write|--patch>` with the options given; nothing was written
+```
+
+or, when `<causes>` is empty, without the parenthesised list:
+
+```
+slip: result <result id>: its state `<State>` does not permit `<--write|--patch>` with the options given; nothing was written
+```
+
+where `<causes>` lists every concrete count or reason that blocked the
+action:
+
+- for `not_verified`: any non-zero among `mismatch <n>`, `not_parsed <n>`,
+  `stale <n>`, `spellings failed <n>`, and `tokens failed <n>`, plus:
+  - in `rename` (which has the verify run's in-memory `Report`), any
+    non-zero among `ownership conflicts <n>`, `ownership unkeyable <n>`,
+    and `ownership pending <n>`;
+  - in `apply` (which has no in-memory `Report`), `ownership pending <n>`
+    when non-zero — counted by reading section 44 only from the **latest
+    verify run of the round** (`store.latest_run_of_round`) among its
+    accepted `ok` verify shards matching the result's
+    `(declared, overlay, round)` binding — and otherwise `ownership check`
+    when no other cause applied (`apply` does not print
+    `ownership conflicts <n>` or `ownership unkeyable <n>`);
+- for `incomplete`: any non-zero among `unverifiable <n>`,
+  `never_parsed <n>`, `failed <n>`, `unparsed <n>` (unless
+  `--allow-unparsed`), `failed_runs <n>`, or `verify incomplete` when the
+  verify phase did not finish;
+- for `verified_with_residue`: `residue <n>` (non-mention entries, unless
+  `--allow-residue`), `partial selection` (unless `--allow-partial`), and
+  `error_reports <n>` (unless `--allow-errors`);
+- for `verified`: `partial selection` (unless `--allow-partial`) and
+  `error_reports <n>` (unless `--allow-errors`);
+- for `refused`: `edit set refused`.
+
+When the state permits the action but the tree or patch write itself is
+refused (§7.2, §7.3), standard error carries:
+
+```
+slip: refused <name>: <detail>; nothing was written
+```
 
 ### 10.6 The transform run record
 

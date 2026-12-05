@@ -1,0 +1,3 @@
+differs: hand-lists-non-candidate hand-written existing.txt lists instantiated hidden friends directly (non-candidates under WP-172 S1; covered via template acme::S)
+-extra-key acme::hf(acme::S<int>)
+-extra-key acme::operator==(acme::S<int>, acme::S<int>)

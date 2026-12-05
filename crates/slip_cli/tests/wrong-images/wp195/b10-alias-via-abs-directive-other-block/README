@@ -1,0 +1,5 @@
+Wrong image from review-195/b probe b10-alias-via-abs-directive-other-block (review-195c/crates/slip_refactor/tests/zz_review195c.rs); policy: 'stay legacy::det::sub2::y\nstay legacy::f()'; clang post: a.cpp: a.cpp:5:15: error: static assertion failed due to requirement 'legacy::f() == 6'
+
+clang++-19 -std=c++20 -I. -Idep on the pre-image: compiles.
+On the post-image: rejects it: a.cpp: a.cpp:5:15: error: static assertion failed due to requirement 'legacy::f() == 6'.
+slip (WP-220 run): declare dropped ['kept legacy::det::sub2::y', 'kept legacy::f()']; verify `not_verified`, observers ['not_parsed'].

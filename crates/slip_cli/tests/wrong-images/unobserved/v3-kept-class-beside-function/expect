@@ -1,0 +1,5 @@
+declare ok
+states verified
+stale moved acme::T
+stale left legacy::T(int)
+kept via

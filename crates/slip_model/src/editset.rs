@@ -11,6 +11,7 @@ use crate::edits::{
     Failure, GroupMember, Instance, KeyId, MacroSite, Piece, Place, Reason, Report, Side, Subject,
     TokenRange,
 };
+pub use crate::edits::{PinEntry, PinSite};
 use crate::hash::{BASIS_TAG, tagged_digest};
 use crate::keys::Rule;
 use crate::wire::Encoder;
@@ -142,11 +143,17 @@ pub enum Cause {
     /// site of the member whose rejection took the group down, absent when
     /// a refusal of a subject did.
     WithGroup = 17,
+    /// Guard G1 (§4.2, design 10 §3, WP-174 I0): the set would have an
+    /// insertion edit and an observer of the plan, selected or not, has a
+    /// command-line argument or a main file by which clang may know a
+    /// header unit. Of the set; no subject; `observers` and `first` count
+    /// those observers.
+    HeaderUnits = 18,
 }
 
 impl Cause {
     /// Every value, in code order.
-    pub const ALL: [Cause; 18] = [
+    pub const ALL: [Cause; 19] = [
         Cause::NoObserver,
         Cause::NoSubject,
         Cause::SubjectReadOnly,
@@ -165,6 +172,7 @@ impl Cause {
         Cause::RuleConflict,
         Cause::NoEdit,
         Cause::WithGroup,
+        Cause::HeaderUnits,
     ];
 
     /// A refusal of a site (§5.2, §5.4, §5.5): `mixed_set`, `site_refused`,
@@ -413,9 +421,25 @@ pub struct EditSet {
     /// Insertion edits, mixed/insertion groups, and insertion site outcomes
     /// (section 2 of `EDTS`, omitted when empty; WP-174).
     pub insertions: SetInsertions,
+    /// Pin sets of the edit set's site refusals, sorted strictly ascending by
+    /// `site` (section 3 of `EDTS`, omitted when empty; WP-193).
+    pub pins: Vec<PinEntry>,
 }
 
 impl EditSet {
+    /// Returns the pin set for refused site `site`, if recorded in section 3 (`pins`).
+    /// `Some(&[])` means `pin none` (`09` §11.3).
+    pub fn pins_of(&self, site: PinSite) -> Option<&[KeyId]> {
+        self.pins.binary_search_by_key(&site, |e| e.site).ok().map(|i| self.pins[i].pins.as_slice())
+    }
+    /// Every reason the refusal at `site` was given (`spec/migrate.md` §8;
+    /// WP-193 FR2), if the site has a pin entry.
+    pub fn pin_reasons_of(&self, site: PinSite) -> Option<&[Reason]> {
+        self.pins
+            .binary_search_by_key(&site, |e| e.site)
+            .ok()
+            .map(|i| self.pins[i].reasons.as_slice())
+    }
     /// The index in `files` of the file at `real_path` (a binary search:
     /// `files` is sorted by path).
     pub fn file_index(&self, real_path: &[u8]) -> Option<u64> {

@@ -1,0 +1,3 @@
+changed template <class> Task<type-parameter-0-0> lib::f(type-parameter-0-0)
+added lib::operator co_await(o::M &&)
+added lib::operator co_await(o::X)

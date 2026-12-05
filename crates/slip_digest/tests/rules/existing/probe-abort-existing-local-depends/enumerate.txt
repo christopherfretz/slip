@@ -1,0 +1,3 @@
+differs: dummy-entry hand-written existing.txt lists dummy non-target other::s() @ main.cpp only to enable existing probes
+-extra-local other::s() @ main.cpp
+-local other::s()

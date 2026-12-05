@@ -1,0 +1,5 @@
+changed S
+added S::<friend template <class> void N::A::f(type-parameter-1-0) requires C2<U>>
+added S::friend template <class> void N::A::f(type-parameter-1-0) requires C2<U>
+removed S::<friend template <class> void N::A::f(type-parameter-1-0) requires C1<U>>
+removed S::friend template <class> void N::A::f(type-parameter-1-0) requires C1<U>

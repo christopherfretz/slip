@@ -2,6 +2,7 @@
 //! (`edits`, `binding`, `rule_use`, `spellings`; work package WP-060) and
 //! `negatives` (work package WP-117) and `found` (work package WP-135).
 
+use crate::edits::{InsertStance, Stance};
 use crate::json::Value;
 use crate::verdict::VerdictKind;
 use crate::wire::Encoder;
@@ -13,8 +14,9 @@ use super::common::{
     read_list, read_record, read_str, read_uv,
 };
 use super::{
-    At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, digests, edits, existing_use,
-    found, insertions, names, negatives, open, owned_lists, ownership, read_container, rebuilt_use,
+    At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, cmdline_skipped, consulted,
+    digests, edits, existing_use, facts, found, insertions, made_by, names, negatives, open,
+    owned_lists, ownership, ownership_pending, pins, read_container, read_only_cuts, rebuilt_use,
     relaxed, render_container, seal, spellings, token_use, verdict, watched,
 };
 
@@ -38,8 +40,15 @@ const OWNERSHIP: u64 = ownership::ID;
 const TOKEN_USE: u64 = token_use::ID;
 const WATCHED_ROWS: u64 = watched::ID;
 const INSERTIONS: u64 = insertions::ID;
+const FACTS: u64 = facts::ID;
+const CONSULTED: u64 = consulted::ID;
 const RELAXED: u64 = relaxed::ID;
 const OWNED_LISTS: u64 = owned_lists::ID;
+const OWNERSHIP_PENDING: u64 = ownership_pending::ID;
+const PINS: u64 = pins::SHARD_ID;
+const CMDLINE_SKIPPED: u64 = cmdline_skipped::ID;
+const READ_ONLY_CUTS: u64 = read_only_cuts::ID;
+const MADE_BY: u64 = made_by::ID;
 
 use super::MESSAGE_MAX;
 
@@ -69,8 +78,18 @@ enum Loc {
     TokenUse(token_use::Loc),
     WatchedRows(watched::Loc),
     Insertions(insertions::Loc),
+    Facts(facts::Loc),
+    Consulted(consulted::Loc),
     Relaxed(relaxed::Loc),
     OwnedLists(owned_lists::Loc),
+    OwnershipPending(ownership_pending::Loc),
+    Pins(pins::Loc),
+    /// A migration shard (`consulted` present) with a `refuse` claim in `edits`
+    /// and no `pins` section: at the `edits` payload.
+    NoPins,
+    CmdlineSkipped(cmdline_skipped::Loc),
+    ReadOnlyCuts(read_only_cuts::Loc),
+    MadeBy(made_by::Loc),
 }
 
 impl Loc {
@@ -96,8 +115,16 @@ impl Loc {
             Loc::TokenUse(l) => l.path(),
             Loc::WatchedRows(l) => l.path(),
             Loc::Insertions(l) => l.path(),
+            Loc::Facts(l) => l.path(),
+            Loc::Consulted(l) => l.path(),
             Loc::Relaxed(l) => l.path(),
             Loc::OwnedLists(l) => l.path(),
+            Loc::OwnershipPending(l) => l.path(),
+            Loc::Pins(l) => l.path(),
+            Loc::NoPins => "sections.pins".to_owned(),
+            Loc::CmdlineSkipped(l) => l.path(),
+            Loc::ReadOnlyCuts(l) => l.path(),
+            Loc::MadeBy(l) => l.path(),
         }
     }
 }
@@ -245,7 +272,18 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Insertions(l), what));
     }
-    // `relaxed`, id 42 (WP-187).
+    // WP-175: sections 40 (`facts`) and 41 (`consulted`).
+    if let Some(f) = &s.facts
+        && let Some((l, what)) = facts::violation(f, phase, status)
+    {
+        return Some((Loc::Facts(l), what));
+    }
+    if let Some(c) = &s.consulted
+        && let Some((l, what)) = consulted::violation(c, phase, status)
+    {
+        return Some((Loc::Consulted(l), what));
+    }
+    // `relaxed`, id 45 (WP-187; 42 retired by WP-189 FR2).
     if let Some(r) = &s.relaxed {
         let cx =
             relaxed::Context { phase, status, verdict_kind: s.verdict.as_ref().map(|v| v.kind) };
@@ -253,11 +291,54 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
             return Some((Loc::Relaxed(l), what));
         }
     }
-    // `owned_lists`, id 43 (WP-172): last.
+    // `owned_lists`, id 43 (WP-172).
     if let Some(o) = &s.owned_lists
         && let Some((l, what)) = owned_lists::violation(o, phase, status)
     {
         return Some((Loc::OwnedLists(l), what));
+    }
+    // `ownership_pending`, id 44 (WP-180 fix round 4).
+    if let Some(p) = &s.ownership_pending
+        && let Some((l, what)) = ownership_pending::violation(p, phase, status)
+    {
+        return Some((Loc::OwnershipPending(l), what));
+    }
+    // `pins`, id 46 (WP-193).
+    match &s.pins {
+        Some(p) => {
+            if let Some((l, what)) = pins::shard_violation(p, phase, status, s.edits.as_ref()) {
+                return Some((Loc::Pins(l), what));
+            }
+        }
+        None => {
+            if s.consulted.is_some()
+                && let Some(e) = &s.edits
+                && e.failure.is_none()
+                && (e.claims.iter().any(|c| c.stance == Stance::Refuse)
+                    || e.insertions.iter().any(|c| c.stance == InsertStance::Refuse))
+            {
+                return Some((
+                    Loc::NoPins,
+                    "a migration shard with a refuse claim has no pins section",
+                ));
+            }
+        }
+    }
+    // `cmdline_skipped`, id 47 (WP-180 limit (iii)).
+    if let Some(c) = &s.cmdline_skipped
+        && let Some((l, what)) = cmdline_skipped::violation(c, phase, status)
+    {
+        return Some((Loc::CmdlineSkipped(l), what));
+    }
+    // `read_only_cuts`, id 64 (ignorable): last.
+    if let Some(c) = &s.read_only_cuts
+        && let Some((l, what)) = read_only_cuts::violation(c, phase, status)
+    {
+        return Some((Loc::ReadOnlyCuts(l), what));
+    }
+    // `made_by`, id 65 (ignorable; design 254r2 §1.2): last.
+    if let Some((l, what)) = made_by::violation(s) {
+        return Some((Loc::MadeBy(l), what));
     }
     None
 }
@@ -316,7 +397,6 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (SPELLINGS, section(s.spellings.as_ref(), spellings::encode)),
         (NAMES, section(s.names.as_ref(), names::encode)),
         (NEGATIVES, section(s.negatives.as_ref(), |e, x| negatives::encode(e, x))),
-        (RULE_USE, section(s.rule_use.as_ref(), agreement::encode_rule_use)),
         (FOUND, section(s.found.as_ref(), found::encode)),
         (EDITS, section(s.edits.as_ref(), edits::encode)),
         (REBUILT_USE, section(s.rebuilt_use.as_ref(), rebuilt_use::encode)),
@@ -325,8 +405,22 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (TOKEN_USE, section(s.token_use.as_ref(), token_use::encode)),
         (WATCHED_ROWS, section(s.watched_rows.as_ref(), watched::encode)),
         (INSERTIONS, section(s.edits.as_ref().filter(|e| e.has_insertions()), insertions::encode)),
-        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
+        (FACTS, section(s.facts.as_ref(), facts::encode)),
+        (CONSULTED, section(s.consulted.as_ref(), consulted::encode)),
         (OWNED_LISTS, section(s.owned_lists.as_ref(), owned_lists::encode)),
+        (OWNERSHIP_PENDING, section(s.ownership_pending.as_ref(), ownership_pending::encode)),
+        // `relaxed` is id 45 since WP-189 FR2 (42 retired), after `ownership_pending`.
+        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
+        (PINS, section(s.pins.as_ref(), |e, x| pins::encode(e, x))),
+        (
+            CMDLINE_SKIPPED,
+            section(s.cmdline_skipped.as_ref(), |e, x| cmdline_skipped::encode(e, x)),
+        ),
+        // `rule_use` is id 48 since WP-220 fix round 2 (29 retired), after
+        // `cmdline_skipped`.
+        (RULE_USE, section(s.rule_use.as_ref(), agreement::encode_rule_use)),
+        (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), read_only_cuts::encode)),
+        (MADE_BY, section(s.made_by.as_ref(), made_by::encode)),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -364,7 +458,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             SPELLINGS,
             NAMES,
             NEGATIVES,
-            RULE_USE,
             FOUND,
             EDITS,
             REBUILT_USE,
@@ -373,8 +466,16 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             TOKEN_USE,
             WATCHED_ROWS,
             INSERTIONS,
-            RELAXED,
+            FACTS,
+            CONSULTED,
             OWNED_LISTS,
+            OWNERSHIP_PENDING,
+            RELAXED,
+            PINS,
+            CMDLINE_SKIPPED,
+            RULE_USE,
+            READ_ONLY_CUTS,
+            MADE_BY,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -393,7 +494,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         spellings,
         names,
         negatives,
-        rule_use,
         found,
         edits,
         rebuilt_use,
@@ -402,8 +502,16 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         token_use,
         watched_rows,
         insertions_sec,
-        relaxed,
+        facts,
+        consulted,
         owned_lists,
+        ownership_pending,
+        relaxed,
+        pins_sec,
+        cmdline_skipped,
+        rule_use,
+        read_only_cuts,
+        made_by,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -578,6 +686,22 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (facts, facts_at) = match facts {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = facts::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
+    let (consulted, consulted_at) = match consulted {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = consulted::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
     let (relaxed, relaxed_at) = match relaxed {
         None => (None, None),
         Some(mut d) => {
@@ -590,6 +714,46 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         None => (None, None),
         Some(mut d) => {
             let (v, at) = owned_lists::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
+    let (ownership_pending, ownership_pending_at) = match ownership_pending {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = ownership_pending::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
+    let (pins, pins_at) = match pins_sec {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = pins::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
+    let (cmdline_skipped, cmdline_skipped_at) = match cmdline_skipped {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = cmdline_skipped::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
+    let (read_only_cuts, read_only_cuts_at) = match read_only_cuts {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = read_only_cuts::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
+    let (made_by, made_by_at) = match made_by {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = made_by::decode(&mut d)?;
             d.finish()?;
             (Some(v), Some(at))
         }
@@ -617,8 +781,15 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         ownership,
         token_use,
         watched_rows,
+        facts,
+        consulted,
         relaxed,
         owned_lists,
+        ownership_pending,
+        pins,
+        cmdline_skipped,
+        read_only_cuts,
+        made_by,
     };
     if let Some((l, what)) = violation(&shard) {
         let at = match l {
@@ -687,6 +858,13 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("an insertions violation without insertions"),
                 |o| o.of(l),
             ),
+            Loc::Facts(l) => facts_at
+                .as_ref()
+                .map_or_else(|| unreachable!("a facts violation without facts"), |o| o.of(l)),
+            Loc::Consulted(l) => consulted_at.as_ref().map_or_else(
+                || unreachable!("a consulted violation without consulted"),
+                |o| o.of(l),
+            ),
             Loc::Relaxed(l) => relaxed_at
                 .as_ref()
                 .map_or_else(|| unreachable!("a relaxed violation without relaxed"), |o| o.of(l)),
@@ -694,6 +872,28 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("an owned_lists violation without owned_lists"),
                 |o| o.of(l),
             ),
+            Loc::OwnershipPending(l) => ownership_pending_at.as_ref().map_or_else(
+                || unreachable!("an ownership_pending violation without ownership_pending"),
+                |o| o.of(l),
+            ),
+            Loc::Pins(l) => pins_at
+                .as_ref()
+                .map_or_else(|| unreachable!("a pins violation without pins"), |o| o.of(l)),
+            Loc::NoPins => edits_at.as_ref().map_or_else(
+                || unreachable!("no pins section without edits"),
+                |o| o.of(edits::Loc::Section),
+            ),
+            Loc::CmdlineSkipped(l) => cmdline_skipped_at.as_ref().map_or_else(
+                || unreachable!("a cmdline_skipped violation without cmdline_skipped"),
+                |o| o.of(l),
+            ),
+            Loc::ReadOnlyCuts(l) => read_only_cuts_at.as_ref().map_or_else(
+                || unreachable!("a read_only_cuts violation without read_only_cuts"),
+                |o| o.of(l),
+            ),
+            Loc::MadeBy(l) => made_by_at
+                .as_ref()
+                .map_or_else(|| unreachable!("a made_by violation without made_by"), |o| o.of(l)),
         };
         return Err(malformed(at, what));
     }
@@ -703,7 +903,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 22] = [
+const SECTION_NAMES: [SectionName; 29] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -715,7 +915,6 @@ const SECTION_NAMES: [SectionName; 22] = [
     SectionName { id: SPELLINGS, name: "spellings", required: false },
     SectionName { id: NAMES, name: "names", required: false },
     SectionName { id: NEGATIVES, name: "negatives", required: false },
-    SectionName { id: RULE_USE, name: "rule_use", required: false },
     SectionName { id: FOUND, name: "found", required: false },
     SectionName { id: EDITS, name: "edits", required: false },
     SectionName { id: REBUILT_USE, name: "rebuilt_use", required: false },
@@ -724,10 +923,22 @@ const SECTION_NAMES: [SectionName; 22] = [
     SectionName { id: TOKEN_USE, name: "token_use", required: false },
     SectionName { id: WATCHED_ROWS, name: "watched_rows", required: false },
     SectionName { id: INSERTIONS, name: "insertions", required: false },
-    SectionName { id: RELAXED, name: "relaxed", required: false },
+    SectionName { id: FACTS, name: "facts", required: false },
+    SectionName { id: CONSULTED, name: "consulted", required: false },
     SectionName { id: OWNED_LISTS, name: "owned_lists", required: false },
+    SectionName { id: OWNERSHIP_PENDING, name: "ownership_pending", required: false },
+    SectionName { id: RELAXED, name: "relaxed", required: false },
+    SectionName { id: PINS, name: "pins", required: false },
+    SectionName { id: CMDLINE_SKIPPED, name: "cmdline_skipped", required: false },
+    SectionName { id: RULE_USE, name: "rule_use", required: false },
+    SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
+    SectionName { id: MADE_BY, name: "made_by", required: false },
 ];
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one entry per section; `pins` (46) beside `read_only_cuts` (64) since the main merge"
+)]
 pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     let mut sections = vec![
         (
@@ -778,9 +989,6 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.negatives {
         sections.push(("negatives", negatives::render(x)));
     }
-    if let Some(r) = &s.rule_use {
-        sections.push(("rule_use", agreement::render_rule_use(r)));
-    }
     if let Some(x) = &s.found {
         sections.push(("found", found::render(x)));
     }
@@ -807,13 +1015,37 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     {
         sections.push(("insertions", insertions::render(x)));
     }
-    if let Some(x) = &s.relaxed {
-        sections.push(("relaxed", relaxed::render(x)));
+    if let Some(x) = &s.facts {
+        sections.push(("facts", facts::render(x)));
+    }
+    if let Some(x) = &s.consulted {
+        sections.push(("consulted", consulted::render(x)));
     }
     if let Some(x) = &s.owned_lists {
         sections.push(("owned_lists", owned_lists::render(x)));
     }
-    render_container(Shard::KIND, Shard::VERSION, sections, extras)
+    if let Some(x) = &s.ownership_pending {
+        sections.push(("ownership_pending", ownership_pending::render(x)));
+    }
+    if let Some(x) = &s.relaxed {
+        sections.push(("relaxed", relaxed::render(x)));
+    }
+    if let Some(x) = &s.pins {
+        sections.push(("pins", pins::render(x)));
+    }
+    if let Some(x) = &s.cmdline_skipped {
+        sections.push(("cmdline_skipped", cmdline_skipped::render(x)));
+    }
+    if let Some(r) = &s.rule_use {
+        sections.push(("rule_use", agreement::render_rule_use(r)));
+    }
+    if let Some(x) = &s.read_only_cuts {
+        sections.push(("read_only_cuts", read_only_cuts::render(x)));
+    }
+    if let Some(x) = &s.made_by {
+        sections.push(("made_by", made_by::render(x)));
+    }
+    render_container(Shard::KIND, Shard::VERSION, &SECTION_NAMES, sections, extras)
 }
 
 /// The shard and the unknown ignorable sections of a JSON rendering.
@@ -835,7 +1067,6 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         spellings,
         names,
         negatives,
-        rule_use,
         found,
         edits,
         rebuilt_use,
@@ -844,8 +1075,16 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         token_use,
         watched_rows,
         insertions_sec,
-        relaxed,
+        facts,
+        consulted,
         owned_lists,
+        ownership_pending,
+        relaxed,
+        pins_sec,
+        cmdline_skipped,
+        rule_use,
+        read_only_cuts,
+        made_by,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -916,9 +1155,23 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         token_use.map(|v| token_use::read(v, &sections.key("token_use"))).transpose()?;
     let watched_rows =
         watched_rows.map(|v| watched::read(v, &sections.key("watched_rows"))).transpose()?;
+    let facts = facts.map(|v| facts::read(v, &sections.key("facts"))).transpose()?;
+    let consulted =
+        consulted.map(|v| consulted::read(v, &sections.key("consulted"))).transpose()?;
     let relaxed = relaxed.map(|v| relaxed::read(v, &sections.key("relaxed"))).transpose()?;
     let owned_lists =
         owned_lists.map(|v| owned_lists::read(v, &sections.key("owned_lists"))).transpose()?;
+    let ownership_pending = ownership_pending
+        .map(|v| ownership_pending::read(v, &sections.key("ownership_pending")))
+        .transpose()?;
+    let pins = pins_sec.map(|v| pins::read(v, &sections.key("pins"))).transpose()?;
+    let cmdline_skipped = cmdline_skipped
+        .map(|v| cmdline_skipped::read(v, &sections.key("cmdline_skipped")))
+        .transpose()?;
+    let read_only_cuts = read_only_cuts
+        .map(|v| read_only_cuts::read(v, &sections.key("read_only_cuts")))
+        .transpose()?;
+    let made_by = made_by.map(|v| made_by::read(v, &sections.key("made_by"))).transpose()?;
 
     let shard = Shard {
         observer,
@@ -942,8 +1195,15 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         ownership,
         token_use,
         watched_rows,
+        facts,
+        consulted,
         relaxed,
         owned_lists,
+        ownership_pending,
+        pins,
+        cmdline_skipped,
+        read_only_cuts,
+        made_by,
     };
     if let Some((l, what)) = violation(&shard) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });

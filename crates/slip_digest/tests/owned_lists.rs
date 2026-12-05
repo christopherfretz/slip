@@ -139,6 +139,7 @@ fn format_lists(lists: &[OwnedList], unkeyed: u64) -> String {
     if lines.is_empty() { String::new() } else { format!("{}\n", lines.join("\n")) }
 }
 
+#[allow(clippy::too_many_lines, reason = "runs and compares plain and owned-lists walks")]
 fn run_case(dir: &Path) -> Result<(), String> {
     let mut files = Vec::new();
     collect_files(dir, dir, &mut files);
@@ -150,7 +151,7 @@ fn run_case(dir: &Path) -> Result<(), String> {
         include: &[""],
         std: "c++20",
     };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     let (out_with, out_without, out_every) =
         slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
             assert_eq!(p.errors, 0, "{}: parse errors:\n{}", dir.display(), p.diagnostics);
@@ -161,12 +162,12 @@ fn run_case(dir: &Path) -> Result<(), String> {
                     p.path(f).map(|s: &str| format!("{ROOT}/{s}").into_bytes()).unwrap_or_default()
                 })
                 .collect();
-            let (ast, sm) = (p.ast, p.sm);
+            let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
             common::on_walk_stack(|| {
                 let path = |f: slip_kiln::kiln::source::FileId| {
                     paths.get(f.index()).cloned().unwrap_or_default()
                 };
-                let input = Input { ast, sm, subject_path: &path };
+                let input = Input { ast, sm, subject_path: &path, inclusions: Some(inclusions) };
                 let ro_files = ReadOnlyFiles::new(Some(&ownership), sm, &path);
                 let rules = RuleTable::empty();
                 let with = slip_digest::digest(
@@ -176,9 +177,11 @@ fn run_case(dir: &Path) -> Result<(), String> {
                         read_only: ReadOnly::files(&ro_files),
                         existing: &[],
                         existing_local: &[],
+                        existing_openings: &[],
                         detail: Detail::All,
                         names: true,
                         rule_use: false,
+                        reach_net: false,
                         owned_lists: true,
                     },
                 );
@@ -189,9 +192,11 @@ fn run_case(dir: &Path) -> Result<(), String> {
                         read_only: ReadOnly::files(&ro_files),
                         existing: &[],
                         existing_local: &[],
+                        existing_openings: &[],
                         detail: Detail::All,
                         names: true,
                         rule_use: false,
+                        reach_net: false,
                         owned_lists: false,
                     },
                 );
@@ -202,9 +207,11 @@ fn run_case(dir: &Path) -> Result<(), String> {
                         read_only: ReadOnly::EVERY_FILE,
                         existing: &[],
                         existing_local: &[],
+                        existing_openings: &[],
                         detail: Detail::All,
                         names: true,
                         rule_use: false,
+                        reach_net: false,
                         owned_lists: false,
                     },
                 );
@@ -217,9 +224,22 @@ fn run_case(dir: &Path) -> Result<(), String> {
     if out_without != out_every {
         return Err(format!("{}: P1 violated (ReadOnly::files != EVERY_FILE)", dir.display()));
     }
-    let stripped = Output { owned_lists: Vec::new(), owned_unkeyed: 0, ..out_with.clone() };
+    let stripped = Output {
+        owned_lists: Vec::new(),
+        owned_unkeyed: 0,
+        owned_causes: Vec::new(),
+        ..out_with.clone()
+    };
     if stripped != out_without {
         return Err(format!("{}: inertness violated (owned_lists changed Output)", dir.display()));
+    }
+    if out_with.owned_lists_incomplete() {
+        return Err(format!(
+            "{}: owned_lists unexpectedly incomplete: unkeyed={}, causes={:?}",
+            dir.display(),
+            out_with.owned_unkeyed,
+            out_with.owned_causes
+        ));
     }
 
     check_roundtrip(dir, &out_with.owned_lists)?;
@@ -291,10 +311,22 @@ const P3_UNLISTED: &[(&str, &str)] = &[
     ),
 ];
 
+/// Entries of `tests/rules/existing/` whose `existing.txt` deliberately writes
+/// the wrong form (wide vs local, or wrong file), so Probe P3 verifies their
+/// exact opposite placement instead of silently accepting a fallback
+/// (WP-172 Stage 2 follow-ups round 3 bug-class audit).
+const P3_WRONG_FORM_LOCAL_FOR_WIDE: &[(&str, &str)] =
+    &[("rules/existing/file-entry-does-not-cover-external", "acme::x() @ main.cpp")];
+const P3_WRONG_FORM_WRONG_FILE: &[(&str, &str)] =
+    &[("rules/existing/local-entry-wrong-file", "acme::helper() @ wrong.cpp")];
+const P3_WRONG_FORM_KEY_FOR_LOCAL: &[(&str, &str)] =
+    &[("rules/existing/key-entry-does-not-cover-local", "acme::x()")];
+
 /// WP-172 Probe P3: in `tests/rules/existing/`, for every fixture whose
 /// `existing.txt` names pre-image entities, the key the pre-image walk
 /// memoised (and placed into its owned lists / digests) equals the key
-/// `existing.txt` resolves to.
+/// `existing.txt` resolves to, in the exact expected list class (`space`,
+/// `wide`, or `(local, file)`).
 #[allow(clippy::too_many_lines, reason = "Probe P3 sweeps every existing fixture end-to-end")]
 #[test]
 fn probe_p3_existing_fixtures_pre_image_keys_match() {
@@ -306,6 +338,10 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
     let mut checked_fixtures = 0usize;
     let mut checked_entries = 0usize;
     let mut failures = Vec::new();
+    let mut seen_unlisted = BTreeSet::new();
+    let mut seen_wrong_local_for_wide = BTreeSet::new();
+    let mut seen_wrong_file = BTreeSet::new();
+    let mut seen_wrong_key_for_local = BTreeSet::new();
 
     for dir in &dirs {
         let existing_path = dir.join("existing.txt");
@@ -313,13 +349,18 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
             continue;
         };
         let rel = common::rel(dir);
-        let pre_lines: Vec<String> = text
-            .lines()
-            .map(|l| l.split('#').next().unwrap_or("").trim())
-            .filter(|l| !l.is_empty() && !l.starts_with("post "))
-            .filter(|l| !P3_UNLISTED.contains(&(rel.as_str(), *l)))
-            .map(str::to_owned)
-            .collect();
+        let mut pre_lines = Vec::new();
+        for raw in text.lines() {
+            let line = raw.split('#').next().unwrap_or("").trim();
+            if line.is_empty() || line.starts_with("post ") {
+                continue;
+            }
+            if P3_UNLISTED.contains(&(rel.as_str(), line)) {
+                seen_unlisted.insert((rel.clone(), line.to_owned()));
+                continue;
+            }
+            pre_lines.push(line.to_owned());
+        }
         if pre_lines.is_empty() {
             continue;
         }
@@ -328,7 +369,7 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
         let res = common::with_side(dir, Side::A, |input| -> Result<usize, String> {
             let empty = RuleTable::empty();
             let pre_recs =
-                slip_digest::records::records(input, &empty, ReadOnly::EVERY_FILE, &[], &[])?;
+                slip_digest::records::records(input, &empty, ReadOnly::EVERY_FILE, &[], &[], &[])?;
             // Walk the pre-image under empty rules with `owned_lists: true`
             // and `ReadOnly::NO_FILE` (every file owned) so every entity in a
             // namespace whose key was memoised in `Walk::keys` lands in
@@ -340,9 +381,11 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
                     read_only: ReadOnly::NO_FILE,
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: Detail::All,
                     names: false,
                     rule_use: false,
+                    reach_net: false,
                     owned_lists: true,
                 },
             );
@@ -386,21 +429,27 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
                     if !unit_keys.contains(&key) {
                         return Err(format!("local `{line}`: key {key} not in pre-image digests"));
                     }
-                    // If the listed file is one of the pre-image's own files,
-                    // the owned list for that file must hold `(key, file)`.
-                    let has_file = out.owned_lists.iter().any(|l| l.file == file_bytes);
-                    if has_file && !local_pairs.contains(&(key, file_bytes.clone())) {
-                        // A fixture may intentionally test a wrong file or
-                        // non-local entity; verify at least `key` is in `wide`
-                        // or `local` or `space` of some pre-image list.
-                        let anywhere = space_keys.contains(&key)
-                            || wide_keys.contains(&key)
-                            || local_pairs.iter().any(|(k, _)| *k == key);
-                        if !anywhere {
+                    if P3_WRONG_FORM_LOCAL_FOR_WIDE.contains(&(rel.as_str(), line.as_str())) {
+                        seen_wrong_local_for_wide.insert((rel.clone(), line.clone()));
+                        if !wide_keys.contains(&key) || local_pairs.iter().any(|(k, _)| *k == key) {
                             return Err(format!(
-                                "local `{line}`: key {key} not in any pre-image owned list"
+                                "local-for-wide `{line}`: expected key {key} in wide_keys only"
                             ));
                         }
+                    } else if P3_WRONG_FORM_WRONG_FILE.contains(&(rel.as_str(), line.as_str())) {
+                        seen_wrong_file.insert((rel.clone(), line.clone()));
+                        if local_pairs.contains(&(key, file_bytes))
+                            || !local_pairs.iter().any(|(k, _)| *k == key)
+                        {
+                            return Err(format!(
+                                "wrong-file `{line}`: expected key {key} in local_pairs for another file"
+                            ));
+                        }
+                    } else if !local_pairs.contains(&(key, file_bytes)) {
+                        return Err(format!(
+                            "local `{line}`: (key {key}, file `{}`) missing from pre-image owned_lists `local`",
+                            file.trim()
+                        ));
                     }
                     count += 1;
                 } else {
@@ -408,14 +457,22 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
                     if !unit_keys.contains(&key) {
                         return Err(format!("`{line}`: key {key} not in pre-image digests"));
                     }
-                    let found = if kind == slip_model::keys::KeyKind::Namespace {
-                        space_keys.contains(&key)
-                    } else {
-                        wide_keys.contains(&key) || local_pairs.iter().any(|(k, _)| *k == key)
-                    };
-                    if !found {
+                    if kind == slip_model::keys::KeyKind::Namespace {
+                        if !space_keys.contains(&key) {
+                            return Err(format!(
+                                "`{line}` (Namespace): key {key} missing from pre-image owned_lists `spaces`"
+                            ));
+                        }
+                    } else if P3_WRONG_FORM_KEY_FOR_LOCAL.contains(&(rel.as_str(), line.as_str())) {
+                        seen_wrong_key_for_local.insert((rel.clone(), line.clone()));
+                        if wide_keys.contains(&key) || !local_pairs.iter().any(|(k, _)| *k == key) {
+                            return Err(format!(
+                                "key-for-local `{line}`: expected key {key} in local_pairs only"
+                            ));
+                        }
+                    } else if !wide_keys.contains(&key) {
                         return Err(format!(
-                            "`{line}` ({kind:?}): key {key} was in digests but not in pre-image owned_lists"
+                            "`{line}` ({kind:?}): key {key} missing from pre-image owned_lists `wide`"
                         ));
                     }
                     count += 1;
@@ -428,6 +485,28 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
             Ok(Ok(n)) => checked_entries += n,
             Ok(Err(e)) => failures.push(format!("{}: {e}", common::rel(dir))),
             Err(e) => failures.push(format!("{}: parse: {e}", common::rel(dir))),
+        }
+    }
+
+    // No exemption table entry may go stale.
+    for &(rel, entry) in P3_UNLISTED {
+        if !seen_unlisted.contains(&(rel.to_owned(), entry.to_owned())) {
+            failures.push(format!("stale P3_UNLISTED entry: ({rel}, {entry})"));
+        }
+    }
+    for &(rel, entry) in P3_WRONG_FORM_LOCAL_FOR_WIDE {
+        if !seen_wrong_local_for_wide.contains(&(rel.to_owned(), entry.to_owned())) {
+            failures.push(format!("stale P3_WRONG_FORM_LOCAL_FOR_WIDE entry: ({rel}, {entry})"));
+        }
+    }
+    for &(rel, entry) in P3_WRONG_FORM_WRONG_FILE {
+        if !seen_wrong_file.contains(&(rel.to_owned(), entry.to_owned())) {
+            failures.push(format!("stale P3_WRONG_FORM_WRONG_FILE entry: ({rel}, {entry})"));
+        }
+    }
+    for &(rel, entry) in P3_WRONG_FORM_KEY_FOR_LOCAL {
+        if !seen_wrong_key_for_local.contains(&(rel.to_owned(), entry.to_owned())) {
+            failures.push(format!("stale P3_WRONG_FORM_KEY_FOR_LOCAL entry: ({rel}, {entry})"));
         }
     }
 
@@ -459,7 +538,7 @@ fn wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covere
         include: &[""],
         std: "c++20",
     };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
         assert_eq!(p.errors, 0, "parse errors:\n{}", p.diagnostics);
         let paths: Vec<Vec<u8>> =
@@ -468,12 +547,12 @@ fn wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covere
                     p.path(f).map(|s: &str| format!("{ROOT}/{s}").into_bytes()).unwrap_or_default()
                 })
                 .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         common::on_walk_stack(|| {
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: Some(inclusions) };
             let run =
                 |rules: &RuleTable, existing: &[Digest], rule_use: bool, owned_lists: bool| {
                     slip_digest::digest(
@@ -483,9 +562,11 @@ fn wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covere
                             read_only: ReadOnly::NO_FILE,
                             existing,
                             existing_local: &[],
+                            existing_openings: &[],
                             detail: Detail::All,
                             names: true,
                             rule_use,
+                            reach_net: false,
                             owned_lists,
                         },
                     )
@@ -643,12 +724,12 @@ fn wp172_instantiated_hidden_friend_variants() {
                     p.path(f).map(|s: &str| format!("{ROOT}/{s}").into_bytes()).unwrap_or_default()
                 })
                 .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         common::on_walk_stack(|| {
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: Some(inclusions) };
             let out = slip_digest::digest(
                 &input,
                 &Options {
@@ -656,9 +737,11 @@ fn wp172_instantiated_hidden_friend_variants() {
                     read_only: ReadOnly::NO_FILE,
                     existing: &[],
                     existing_local: &[],
+                    existing_openings: &[],
                     detail: Detail::All,
                     names: true,
                     rule_use: false,
+                    reach_net: false,
                     owned_lists: true,
                 },
             );

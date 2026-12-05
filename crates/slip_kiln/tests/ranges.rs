@@ -25,7 +25,9 @@ use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::ids::ExprId;
 use slip_kiln::kiln::lex::Token;
 use slip_kiln::kiln::source::{ExpansionKind, FileId, Loc, SourceManager, Span};
-use slip_kiln::ranges::{FileRange, Tier, file_range, file_range_of_span, unit_order};
+use slip_kiln::ranges::{
+    FileRange, Tier, file_range, file_range_of_span, file_range_of_span_in, unit_order,
+};
 use slip_kiln::snippet::{self, Extra, Parsed, Snippet};
 
 // ---------------------------------------------------------------------
@@ -76,7 +78,7 @@ impl Source {
         let snippet =
             Snippet { files: &files, main: &self.main, include: &include, std: &self.std };
         let args: Vec<&str> = self.args.iter().map(String::as_str).collect();
-        let extra = Extra { args: &args, target: self.target.as_deref() };
+        let extra = Extra { args: &args, target: self.target.as_deref(), ..Default::default() };
         f(&snippet, &extra)
     }
 
@@ -181,7 +183,7 @@ impl Seen<'_, '_> {
             self.toks[j].span.hi
         };
         let span = Span::new(first, hi);
-        let s = file_range_of_span(self.sm(), span);
+        let s = file_range_of_span_in(&self.p.unit().tokens(), span);
         assert_eq!(r, s, "test 6: token_end against the token's own end, tokens {i}..={j}");
         r
     }
@@ -667,6 +669,29 @@ fn s5_4_test3_none_a_range_holding_a_directive() {
         let t = u.nth("R\"(\n#x)\"", 0);
         assert_eq!(u.edit(t, t), None, "interim: a raw string line beginning with #");
     });
+}
+
+/// WP-216 (audit row 14): a range holding a conditional directive line
+/// that Kiln recorded is refused, also where the interim `#` scan does not
+/// see the line: a `??=if` trigraph directive (with `-trigraphs`), whose
+/// first byte is `?`. The range without a record
+/// ([`file_range_of_span`]) shows the scan alone misses it; with the
+/// unit's tokens (the record) it is refused.
+#[test]
+fn wp216_a_recorded_conditional_line_the_scan_does_not_see() {
+    let mut src = Source::new("int v = (1 +\n??=if 0\n 5 +\n??=endif\n 2);\n", &[]);
+    src.args = vec!["-trigraphs".to_owned()];
+    with_unit(&src, |u| {
+        assert_eq!(u.pp_errors, 0);
+        let (i, j) = (u.nth("(", 0), u.nth(")", 0));
+        let span = Span::new(u.toks[i].span.lo, u.toks[j].span.hi);
+        assert!(file_range_of_span(u.sm(), span).is_some(), "the `#` scan does not see `??=if`");
+        assert_eq!(u.edit(i, j), None, "the call holds the skipped `5 +`");
+        assert_eq!(u.edit_of(("1", 0), ("2", 0)), None, "across `??=if` and `??=endif`");
+        assert_eq!(u.edit_of(("2", 0), ("2", 0)), some("2", T0), "after `??=endif`");
+        assert_eq!(u.edit_of(("1", 0), ("+", 0)), some("1 +", T0), "before `??=if`");
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
 }
 
 /// What a consumer gets for an implicit node (review F5): its begin and
@@ -1521,7 +1546,7 @@ fn property_of(
                 continue;
             };
             let a = file_range(u.p.unit(), s.lo, last);
-            let b = file_range_of_span(sm, s);
+            let b = file_range_of_span_in(&u.p.unit().tokens(), s);
             if a != b {
                 t.failures.push(format!("{label}: test 6: {a:?} != {b:?} for {s:?}"));
             }

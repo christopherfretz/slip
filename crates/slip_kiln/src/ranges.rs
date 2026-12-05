@@ -11,9 +11,11 @@
 //! Kiln's lexer plus `Ast::split_greaters` ([`Unit::is_token_start`]).
 //! This module has no rule of its own for a range of file characters or
 //! for what a token is; it only refuses ranges Kiln gives: empty or
-//! reversed ones, ones in a `<scratch space>` buffer, and the one interim
-//! refusal until Kiln records directive lines
-//! (`spec/landed/api/WP-084.md` "Until Kiln answers").
+//! reversed ones, ones in a `<scratch space>` buffer, ones that hold or
+//! are in a conditional directive line Kiln recorded ([`CondLines`],
+//! `PpRecord::conds`, WP-216), and the one interim refusal until Kiln
+//! records every directive line (`spec/landed/api/WP-084.md` "Until Kiln
+//! answers"; Kiln request KL1, ledger row 17).
 //!
 //! What is Slip's:
 //!
@@ -30,8 +32,72 @@
 
 use std::cmp::Ordering;
 
+use std::collections::HashMap;
+
+use crate::kiln::pp::PpRecord;
 use crate::kiln::source::{FileId, FileOrigin, Loc, SourceManager, Span};
 use crate::{Tokens, Unit};
+
+/// The lines of the conditional directives Kiln recorded for a unit
+/// (`PpRecord::conds`), by file: for each, `Conditional::directive()`
+/// (from its `#` to the end of its logical line, past splices and a block
+/// comment that continues) as offsets in Kiln's text of the file, sorted
+/// and merged. A file included more than once gives the union of the
+/// lines of its inclusions (a line that is a directive in one inclusion
+/// is in a group no token of another inclusion is in, or is a directive
+/// there too).
+///
+/// It is Kiln's answer to "is this byte on a conditional directive line"
+/// (`#if`, `??=ifdef`, `%:else`, a directive after a splice: each as
+/// Kiln's preprocessor saw it), which the interim scan
+/// ([`NoRange::Directive`]) can only approximate. Every skipped group is
+/// bounded by two such lines, so a range of tokens of one inclusion that
+/// holds bytes of a skipped group of that inclusion holds one of them.
+/// Kept in [`crate::inclusions::Inclusions`], so only for a unit whose
+/// preprocessing record was kept ([`Tokens::cond_lines`]). Work package
+/// WP-216.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CondLines(HashMap<FileId, Vec<(u32, u32)>>);
+
+impl CondLines {
+    /// The conditional directive lines of `record`, whose locations are
+    /// `sm`'s.
+    pub fn of_record(record: &PpRecord, sm: &SourceManager) -> CondLines {
+        let mut by_file: HashMap<FileId, Vec<(u32, u32)>> = HashMap::new();
+        for c in record.conds() {
+            let d = c.directive();
+            let (Some((file, lo)), Some((end_file, hi))) = (sm.offset_of(d.lo), sm.offset_of(d.hi))
+            else {
+                continue;
+            };
+            if file == end_file && lo <= hi {
+                by_file.entry(file).or_default().push((lo, hi));
+            }
+        }
+        for lines in by_file.values_mut() {
+            lines.sort_unstable();
+            let mut merged: Vec<(u32, u32)> = Vec::with_capacity(lines.len());
+            for &(lo, hi) in lines.iter() {
+                match merged.last_mut() {
+                    Some(last) if lo <= last.1 => last.1 = last.1.max(hi),
+                    _ => merged.push((lo, hi)),
+                }
+            }
+            *lines = merged;
+        }
+        CondLines(by_file)
+    }
+
+    /// Whether the bytes `lo..hi` of `file` hold a byte of a recorded
+    /// conditional directive line (its `#` to its newline, the newline
+    /// included).
+    pub fn touches(&self, file: FileId, lo: u32, hi: u32) -> bool {
+        let Some(lines) = self.0.get(&file) else { return false };
+        // The first line that ends at or after `lo`.
+        let k = lines.partition_point(|&(_, end)| end < lo);
+        lines.get(k).is_some_and(|&(start, _)| start < hi)
+    }
+}
 
 /// The tier of a file range (`spec/api.md` §5.4).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -75,8 +141,30 @@ pub struct FileRange {
 /// It does not look at the buffer's origin, its load report or its
 /// bytes: `not_a_file`, `file_recoded` and `not_plain` are the callers'
 /// (`spec/edits.md` §2.3).
+///
+/// It has no preprocessing record: a conditional directive line the
+/// interim scan does not see (`??=if`) is not refused. A reader that holds
+/// the unit's [`Tokens`] calls [`file_range_of_span_in`].
 pub fn file_range_of_span(sm: &SourceManager, span: Span) -> Option<FileRange> {
     file_range_or_why(sm, span).ok()
+}
+
+/// [`file_range_of_span`], also refusing a range that holds or is in a
+/// conditional directive line Kiln recorded ([`Tokens::cond_lines`],
+/// [`CondLines`]; WP-216). The same answer when the unit kept no record.
+pub fn file_range_of_span_in(tokens: &Tokens<'_>, span: Span) -> Option<FileRange> {
+    file_range_or_why_in(tokens, span).ok()
+}
+
+/// [`file_range_or_why`], also refusing with [`NoRange::Directive`] a range
+/// that holds or is in a conditional directive line Kiln recorded
+/// ([`file_range_of_span_in`]).
+///
+/// # Errors
+///
+/// [`NoRange`]: the first of its cases that holds, in its order.
+pub fn file_range_or_why_in(tokens: &Tokens<'_>, span: Span) -> Result<FileRange, NoRange> {
+    range_or_why(tokens.sm(), tokens.cond_lines(), span)
 }
 
 /// Why [`file_range_of_span`] gives no range (`spec/edits.md` §2.3: its
@@ -94,9 +182,12 @@ pub enum NoRange {
     Reversed,
     /// Kiln's range is in a `<scratch space>` buffer (`#embed`'s tokens).
     Scratch,
-    /// INTERIM: the range holds or is in a directive line (decision 10 of
-    /// `spec/landed/api/WP-084.md`; a line of a raw string or a comment
-    /// that begins with `#` counts too, until Kiln records directives).
+    /// The range holds or is in a directive line: a conditional directive
+    /// line Kiln recorded ([`CondLines`], when the unit kept its record;
+    /// WP-216), or (INTERIM, decision 10 of `spec/landed/api/WP-084.md`)
+    /// a line whose first byte after blanks, splices and comments is `#`
+    /// or `%:` (a line of a raw string or a comment counts too, until Kiln
+    /// records every directive line: request KL1).
     Directive,
     /// The span is not one token: its range is not the range of the one
     /// token at its first location ([`token_range_or_why`]; added by the
@@ -110,6 +201,16 @@ pub enum NoRange {
 ///
 /// [`NoRange`]: the first of its cases that holds, in its order.
 pub fn file_range_or_why(sm: &SourceManager, span: Span) -> Result<FileRange, NoRange> {
+    range_or_why(sm, None, span)
+}
+
+/// [`file_range_or_why`] with the unit's recorded conditional lines, when
+/// it has them.
+fn range_or_why(
+    sm: &SourceManager,
+    conds: Option<&CondLines>,
+    span: Span,
+) -> Result<FileRange, NoRange> {
     if span.lo == span.hi {
         return Err(NoRange::Empty);
     }
@@ -124,9 +225,16 @@ pub fn file_range_or_why(sm: &SourceManager, span: Span) -> Result<FileRange, No
     if sm.is_written_in_scratch_space(sm.loc(file, lo)) {
         return Err(NoRange::Scratch);
     }
-    // INTERIM (until Kiln records directive lines and skipped groups,
-    // `spec/landed/api/WP-084.md` "Until Kiln answers"): a range that holds
-    // a directive or part of a skipped group is no range.
+    // A range that holds or is in a conditional directive line Kiln
+    // recorded, so also one that holds part of a skipped group of its
+    // inclusion (WP-216).
+    if conds.is_some_and(|c| c.touches(file, lo, hi)) {
+        return Err(NoRange::Directive);
+    }
+    // INTERIM (until Kiln records every directive line, request KL1,
+    // ledger row 17; `spec/landed/api/WP-084.md` "Until Kiln answers"): a
+    // range that holds a directive line is no range. It stays for the
+    // directives other than conditionals, and for a unit without a record.
     if touches_directive(sm.text(file).as_bytes(), lo as usize, hi as usize) {
         return Err(NoRange::Directive);
     }
@@ -155,7 +263,7 @@ pub fn file_range_or_why(sm: &SourceManager, span: Span) -> Result<FileRange, No
 ///
 /// [`NoRange`]: [`file_range_or_why`]'s, or [`NoRange::NotOneToken`].
 pub fn token_range_or_why(unit: &Unit<'_>, span: Span) -> Result<FileRange, NoRange> {
-    let whole = file_range_or_why(unit.sm(), span)?;
+    let whole = file_range_or_why_in(&unit.tokens(), span)?;
     if file_range(unit, span.lo, span.lo) == Some(whole) {
         Ok(whole)
     } else {
@@ -194,7 +302,7 @@ pub fn spelled_range(sm: &SourceManager, span: Span) -> Option<(FileId, u32, u32
 /// at its suffix; a split `>` and its remainder token are token starts).
 /// The span ends at Kiln's split-aware end of the last token
 /// ([`Unit::token_end`], using `Ast::split_greaters`, Kiln WP-2542);
-/// `None` when that has none, else [`file_range_of_span`].
+/// `None` when that has none, else [`file_range_of_span_in`].
 pub fn file_range(unit: &Unit<'_>, first: Loc, last: Loc) -> Option<FileRange> {
     file_range_of_tokens(&unit.tokens(), first, last)
 }
@@ -206,7 +314,7 @@ pub fn file_range_of_tokens(tokens: &Tokens<'_>, first: Loc, last: Loc) -> Optio
         return None;
     }
     let end = tokens.token_end(last)?;
-    file_range_of_span(tokens.sm(), Span::new(first, end))
+    file_range_of_span_in(tokens, Span::new(first, end))
 }
 
 /// INTERIM: whether the bytes `lo..hi` of `text` hold a directive line or

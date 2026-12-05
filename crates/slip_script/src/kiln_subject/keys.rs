@@ -53,7 +53,7 @@ use std::sync::{MutexGuard, PoisonError};
 
 use slip_digest::query::{Keys, NoKey};
 use slip_kiln::kiln::ast::DeclId;
-use slip_kiln::kiln::ast::decl::{DeclKind, VarStorage};
+use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::source::{FileId, Loc};
 use slip_model::Digest;
 use slip_model::keys::Rule;
@@ -270,7 +270,12 @@ impl KilnSubject<'_> {
     /// The key server's loop (module documentation).
     fn serve(&self, asked: &Receiver<Ask>, answer: &Sender<Answer>) {
         let path = |f: FileId| self.path(f).map(<[u8]>::to_vec).unwrap_or_default();
-        let input = slip_digest::Input { ast: self.ast, sm: self.sm, subject_path: &path };
+        let input = slip_digest::Input {
+            ast: self.ast,
+            sm: self.sm,
+            subject_path: &path,
+            inclusions: None,
+        };
         let mut keys: Option<Keys<'_>> = None;
         while let Ok(q) = asked.recv() {
             let k = keys.get_or_insert_with(|| Keys::new(&input));
@@ -532,27 +537,21 @@ impl KilnSubject<'_> {
     }
 
     /// The local `extern` declaration that is `d` or holds it, below
-    /// function `f`: Kiln's mark, or a function, or a variable declared
-    /// `extern`, whose context is a function (the digest's
-    /// `Walk::is_local_extern`, read the same way): it declares an entity
+    /// function `f`: a block-scope function or `extern` variable
+    /// declaration (Kiln's `Ast::is_block_scope_extern`, as the digest's
+    /// `Walk::is_local_extern` asks it; WP-219 T9): it declares an entity
     /// of the namespace.
     fn local_extern_owner(&self, d: DeclId, f: DeclId) -> Option<DeclId> {
-        let decls = &self.ast.decls;
+        let ast = self.ast;
         let mut x = d;
         for _ in 0..CTX_LIMIT {
             if x == f {
                 return None;
             }
-            let n = decls.get(x);
-            let candidate = n.kind() == DeclKind::Function
-                || (n.kind() == DeclKind::Var
-                    && decls.var(x).is_some_and(|v| v.spec.storage() == VarStorage::Extern));
-            if n.misc().local_extern()
-                || (candidate && n.ctx().is_some_and(|c| decls.function(c).is_some()))
-            {
+            if ast.is_block_scope_extern(x) {
                 return Some(x);
             }
-            x = decls.lexical_ctx(x)?;
+            x = ast.decls.lexical_ctx(x)?;
         }
         None
     }

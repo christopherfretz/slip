@@ -352,7 +352,12 @@ fn case() -> Case {
         edits: Digest([7; 32]),
         files: sorted
             .iter()
-            .map(|(p, a, b, _)| OverlayFile { path: p.to_vec(), pre: content(a), post: content(b) })
+            .map(|(p, a, b, _)| OverlayFile {
+                path: p.to_vec(),
+                pre: content(a),
+                post: content(b),
+                spans: Vec::new(),
+            })
             .collect(),
         spellings: vec![],
     };
@@ -1780,7 +1785,12 @@ mod disk {
             std::fs::write(&at, a).unwrap();
             std::fs::set_permissions(&at, std::fs::Permissions::from_mode(mode)).unwrap();
             Store(r.join("store")).put(b).unwrap();
-            files.push(OverlayFile { path: bytes(&at), pre: content(a), post: content(b) });
+            files.push(OverlayFile {
+                path: bytes(&at),
+                pre: content(a),
+                post: content(b),
+                spans: Vec::new(),
+            });
         }
         files.sort_by(|x, y| x.path.cmp(&y.path));
         let o = Overlay { edits: Digest([1; 32]), files, spellings: vec![] };
@@ -2212,7 +2222,12 @@ impl Tree for Folding {
 fn one_file(path: &str, pre: &[u8], post: &[u8]) -> (Overlay, Digest) {
     let o = Overlay {
         edits: Digest([1; 32]),
-        files: vec![OverlayFile { path: path.as_bytes().to_vec(), pre: c(pre), post: c(post) }],
+        files: vec![OverlayFile {
+            path: path.as_bytes().to_vec(),
+            pre: c(pre),
+            post: c(post),
+            spans: Vec::new(),
+        }],
         spellings: vec![],
     };
     let id = formats::content_id(&o.to_bytes()).unwrap();
@@ -2321,7 +2336,12 @@ fn s2_1_disk_another_case() {
     let other = disk::bytes(&r.join("tree/Vendor/x.h"));
     let mut o = Overlay {
         edits: Digest([1; 32]),
-        files: vec![OverlayFile { path: other.clone(), pre: c(b"int v;\n"), post: c(b"int w;\n") }],
+        files: vec![OverlayFile {
+            path: other.clone(),
+            pre: c(b"int v;\n"),
+            post: c(b"int w;\n"),
+            spans: Vec::new(),
+        }],
         spellings: vec![],
     };
     o.files.sort_by(|a, b| a.path.cmp(&b.path));

@@ -1,0 +1,6 @@
+# WP-172 F2 (review-probes/wp172c zz_c_q1l2_block_extern_only): block-scope extern in an existing template stops at function context and fails closed (kills R1 and R4).
+# Kiln WP-3717 suppresses ADL on block-scope externs so acme::S::f()::<operands> no longer drifts.
+use 1 via 1 direct 0
+exact derived
+changed acme::S::f()
+derived-changed acme::S<int>::f()::<definition>
