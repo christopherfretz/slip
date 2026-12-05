@@ -1,0 +1,131 @@
+//! Fable 194r probes (not for landing): what Kiln's `NamespaceDef` and
+//! `placement_admissible` answer on the shapes of reviews a to f.
+#![allow(clippy::all, clippy::pedantic, missing_docs)]
+
+use slip_kiln::ParseOptions;
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
+use slip_kiln::kiln::ast::types::TypeNames;
+use slip_kiln::tree::Tree;
+use slip_model::Phase;
+
+fn root() -> std::path::PathBuf {
+    std::env::var_os("SLIP_TEST_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")))
+}
+
+fn heads(tag: &str, files: &[(&str, &[u8])], main: &str, defs: &[&str]) -> String {
+    let tree = Tree::new(&root(), tag, files).unwrap();
+    let obs = tree.observer(main, "c++20", defs);
+    let mut opts = ParseOptions::default();
+    opts.pp_record = true;
+    opts.written = true;
+    let (shard, r) = slip_kiln::parse_observer_with(&obs, Phase::Map, 0, opts, |u| {
+        let ast = u.ast();
+        let sm = u.sm();
+        let mut out = String::new();
+        for def in ast.namespace_defs() {
+            let n = ast.decls.get(def.decl);
+            if n.has(DeclFlags::IMPLICIT) {
+                continue;
+            }
+            let mut name = String::new();
+            ast.write_decl_name(def.decl, false, &mut name);
+            let ent_inline = ast.decls.namespace(def.decl).is_some_and(|d| d.is_inline());
+            out.push_str(&format!(
+                "  {name}: inline_kw={} entity_inline={ent_inline} attrs={} not_spelled={} kw_macro={} lb_macro={} rb_macro={:?} comp={}/{} parent={:?}\n",
+                def.inline_kw.is_some(),
+                def.has_attrs,
+                def.not_spelled,
+                def.namespace_kw.is_macro(),
+                def.lbrace.is_macro(),
+                def.rbrace.map(|r| r.is_macro()),
+                def.component_index,
+                def.component_count,
+                ast.decls.get(def.parent).kind(),
+            ));
+        }
+        // Placement at each namespace-scope member's lo and hi, main file and headers.
+        for d in ast.decls.ids() {
+            let n = ast.decls.get(d);
+            if n.has(DeclFlags::IMPLICIT) || n.kind() == DeclKind::Namespace {
+                continue;
+            }
+            let Some(parent) = ast.decls.lexical_ctx(d) else { continue };
+            if ast.decls.get(parent).kind() != DeclKind::Namespace {
+                continue;
+            }
+            let Some(ext) = ast.decl_extents.get(d) else { continue };
+            let (Some((f1, lo)), Some((f2, hi))) =
+                (sm.offset_of(ext.full.lo), sm.offset_of(ext.full.hi))
+            else {
+                out.push_str("  member with macro extent\n");
+                continue;
+            };
+            let mut name = String::new();
+            ast.write_decl_name(d, false, &mut name);
+            let show = |r: Result<slip_kiln::openings::Placement, slip_kiln::openings::PlacementReason>| match r {
+                Ok(p) => {
+                    let mut o = String::new();
+                    ast.write_decl_name(p.opening, false, &mut o);
+                    let nm = |x: Option<slip_kiln::kiln::ast::ids::DeclId>| {
+                        x.map(|x| {
+                            let mut s = String::new();
+                            ast.write_decl_name(x, false, &mut s);
+                            s
+                        })
+                    };
+                    format!("Ok(open={o} prev={:?} next={:?})", nm(p.prev), nm(p.next))
+                }
+                Err(e) => format!("Err({e:?})"),
+            };
+            out.push_str(&format!(
+                "  member {name} [{lo},{hi}) samefile={} lo:{} hi:{}\n",
+                f1 == f2,
+                show(u.placement_admissible(f1, lo)),
+                show(u.placement_admissible(f2, hi)),
+            ));
+        }
+        out
+    })
+    .unwrap();
+    format!("errors={} \n{}", shard.outcome.errors, r.unwrap_or_default())
+}
+
+#[test]
+fn zz_heads() {
+    let cases: &[(&str, &[(&str, &[u8])], &[&str])] = &[
+        ("inline-ext", &[("a.cpp", b"inline namespace v { int a; }\nnamespace v { int b; }\ninline namespace v { int c; }\n")], &[]),
+        ("f1-define-fi", &[("a.cpp", b"namespace legacy { inline namespace v1 { int s; } }\nnamespace legacy {\n#define FI inline\nnamespace v1 { int m; } }\n")], &[]),
+        ("f7-inl-macro", &[("a.cpp", b"#define INL inline\nnamespace legacy::INL v1 { int s; }\nINL namespace w { int t; }\n")], &[]),
+        ("ha1-empty-inline", &[("a.cpp", b"namespace legacy { inline namespace v1 { int s; } }\n#define inline\nnamespace legacy::inline v1 { int m; }\n")], &[]),
+        ("d15-dropped-attr", &[("a.cpp", b"namespace [[gnu::frob(X)]] legacy { int m;\n#define X )\nint s; }\n")], &[]),
+        ("q4d-vis-macro", &[("a.cpp", b"#define VIS __attribute__((visibility(\"hidden\")))\nnamespace VIS legacy { int m; int s; }\n")], &[]),
+        ("gnu-attr", &[("a.cpp", b"namespace __attribute__((visibility(\"hidden\"))) legacy { int m; int s; }\nnamespace [[deprecated]] dd { int q; }\n")], &[]),
+        ("comment", &[("a.cpp", b"namespace legacy /* c */ { int m; }\nnamespace\nlegacy2\n// x\n{ int s; }\n")], &[]),
+        ("digraph", &[("a.cpp", b"namespace legacy <% int m; int s; %>\n")], &[]),
+        ("macro-open", &[("a.cpp", b"#define BEGIN namespace legacy {\n#define END }\nBEGIN int m; END\nnamespace legacy2 { int q; END\n")], &[]),
+        ("pragma-in-head", &[("a.cpp", b"#define PUSHX _Pragma(\"push_macro(\\\"X\\\")\")\nnamespace legacy PUSHX { int m; }\nnamespace l2 _Pragma(\"once\") { int k; }\n")], &[]),
+        ("name-macro", &[("a.cpp", b"#define NM v1\n#define EMPTY\nnamespace legacy::NM { int m; }\nnamespace EMPTY l3 { int z; }\n")], &[]),
+        ("directive-in-head", &[("a.cpp", b"namespace legacy\n#pragma push_macro(\"X\")\n{ int m; }\n")], &[]),
+        ("nested", &[("a.cpp", b"namespace a::b::c { int m; }\nnamespace { int anon; }\nextern \"C++\" { namespace lk { int q; } }\n")], &[]),
+        ("splice-ucn", &[("a.cpp", b"namespace leg\\\nacy { int m; }\nnamespace l\\u00e9 { int q; }\n")], &[]),
+    ];
+    for (tag, files, defs) in cases {
+        println!("== {tag}\n{}", heads(&format!("f194r-{tag}"), files, "a.cpp", defs));
+    }
+}
+
+#[test]
+fn zz_placement() {
+    let h: &[u8] = b"#ifndef H\n#define H\nnamespace legacy {\nint m1();\n// doc for s\nint s();   // trailing\nint m2(); int s3(); int m4();\n#define MID 1\nint s5();\n#ifdef A\nint s6();\n#endif\nnamespace a {\nint s2();\nint m3();\n}\ntemplate <class T> struct P {};\ntemplate <> struct P<int> {};\n/* block */ int s7(); /* after */\n}\n#endif\n";
+    let cases: &[(&str, &[(&str, &[u8])], &[&str])] = &[
+        ("pl-basic", &[("h.h", h), ("a.cpp", b"#include \"h.h\"\n")], &[]),
+        ("pl-twice-unguarded", &[("u.h", b"namespace legacy {\nint m1();\nint s();\n}\n"), ("a.cpp", b"#include \"u.h\"\n#define legacy other\n#include \"u.h\"\n")], &[]),
+        ("pl-linkage", &[("a.cpp", b"extern \"C++\" {\nnamespace legacy {\nint m1();\nint s();\n}\n}\nnamespace legacy { extern \"C\" { int c1(); int c2(); } }\n")], &[]),
+        ("pl-macro-member", &[("a.cpp", b"#define DECL(n) int n();\n#define TWO int t1(); int t2();\nnamespace legacy {\nint m1();\nDECL(s)\nTWO\nint m2();\n}\n")], &[]),
+    ];
+    for (tag, files, defs) in cases {
+        println!("== {tag}\n{}", heads(&format!("f194r-{tag}"), files, "a.cpp", defs));
+    }
+}
