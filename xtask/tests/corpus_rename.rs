@@ -856,7 +856,7 @@ impl World {
 
     fn run_build_cli(
         &self,
-        vars: std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString>,
+        vars: std::collections::BTreeMap<OsString, OsString>,
     ) -> std::process::Output {
         std::process::Command::new(env!("CARGO_BIN_EXE_xtask"))
             .args([
@@ -2714,7 +2714,7 @@ fn wp278_fu2_corpus_judge_is_d1_shaped_and_verified() {
                 "spawn {idx} must clear env leaving ONLY TMPDIR, got: {seen:?}"
             );
             let tmpdir = seen
-                .get(std::ffi::OsStr::new("TMPDIR"))
+                .get(OsStr::new("TMPDIR"))
                 .expect("TMPDIR must be present")
                 .to_string_lossy();
             let probe = idx < 4;

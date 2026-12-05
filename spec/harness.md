@@ -152,7 +152,9 @@ nothing runs.
   Every `PATH` entry must be an absolute path (any relative or empty
   `PATH` entry fails closed so Kiln's toolchain selection cannot depend
   on working directory), and `clang++-19`, `clang-19`, `patch`, `df`,
-  `git`, `python3`, `cmake`, and `make` must be on `PATH`. Kiln's own
+  `git`, `python3`, `cmake`, and `make` must be on `PATH`. The manifest
+  lint requires Python 3.11 or later with its standard-library `tomllib`.
+  Kiln's own
   host toolchain is queried by building `slip` with
   `cargo build -p slip_cli --message-format=json-render-diagnostics` and
   spawning the reported `slip` executable directly (no `cargo run`, no
@@ -286,8 +288,8 @@ target directory through `build.target-dir`, `CARGO_BUILD_TARGET_DIR`
 or `CARGO_TARGET_DIR`. The `host:` line’s `rustc=` field names `$RUSTC`
 or the `rustc` on `PATH`. The line omits Cargo flags, wrappers, profiles
 and patches. **Compiler selection limit.** The hosted jobs pin the
-toolchain and wrapper inputs in their environment. The local gate permits
-Cargo's compiler selection and `RUSTC_WRAPPER`, which can be sccache.
+toolchain in their environment. The local gate permits Cargo's compiler
+selection. Gate entry refuses nonempty caller compiler wrappers.
 Each test step names its runner in its header. (3) An `[env]`
 entry named like a variable cargo or rustup sets itself is not seen by
 the entry check, and neither is a plain (not forced) `[env]` entry
@@ -375,10 +377,10 @@ preflight, the following remain outside what the gate checks:
 - **L9, the test crates' processes.** What the compiler checks is that a
   test crate starts a process only through `tests/common/` and starts the
   oracle only in the constructor's shape (§3.2). It does not see what a
-  process does once started: a test that passes a compiler's name inside a
-  shell command (`proc::tool("sh")` with `-c`), or starts a copy of a
-  compiler under another name, runs it unidentified and in the test's
-  environment. No lint looks for these by name. `Subject`s
+  process does once started. A shell command string (`proc::tool("sh")`
+  with `-c`), a launcher such as `env`, `xargs`, `nice` or `timeout`, or a
+  compiler copy under another name can start an unidentified compiler in
+  the test's environment. `Subject`s
   (`crates/slip_script/tests/header.rs`'s `g++` and other clangs) are not
   identified. `InstalledDir:` is checked for the four probe commands, not
   for each test's own flags (L4), and a test's own `-B`, `--ld-path` or
@@ -623,6 +625,15 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   rustflags and rustdocflags and `[target.'cfg(..)']` rustflags from
   Cargo configuration files. Caller flags, including linker flags,
   remain subject to the existing preflight checks.
+  Gate entry also checks caller Rust flag variables, including encoded
+  and target-specific forms, before Cargo starts. It refuses `allow`,
+  `warn` and `force-warn` levels for the protected lint names (§3.2),
+  and caps of `allow` or `warn`. Joined and split option arguments use
+  their Cargo argument boundaries. Entry and `--list-binaries` also
+  refuse nonempty `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER` and their
+  `CARGO_BUILD_` equivalents. Empty wrapper values preserve Cargo's
+  opt-out. Wrapper settings from Cargo configuration are outside this
+  environment check.
 - On `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT`, all live child process groups
   are killed and reaped, all held jobserver tokens are returned, and active
   scratch directories and the session directory are removed; stale
@@ -910,7 +921,7 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
 | `metered` | The metered views behind the digest and inclusion cost guards cannot be bypassed: `crates/slip_digest/src/units.rs` (`mod chain_list`), `crates/slip_digest/src/walk.rs` (`mod metered`) and `crates/slip_kiln/src/inclusions.rs` (`mod metered`) keep their module, read none of its guarded fields outside it, implement no borrowing trait for a metered list and define no `as_slice` (WP-235). |
 | `retired-causes` | No digest cause deleted from the code (the table `RETIRED` of `xtask/src/lint/retired_causes.rs`) is named in a listed file under `spec/`, `docs/` or `crates/*/src/`, except the dated records `spec/landed/`, `docs/wp/` and `docs/design/notes/` (WP-231). |
-| `oracle-spawn` | The rule "no test crate constructs a process outside `tests/common/`" (clippy's `disallowed_methods` on `std::process::Command::new`, root `clippy.toml`) cannot be switched off: no attribute under `crates/*/tests/` allows or expects `disallowed_methods`, `clippy::all`, `clippy::style` or `warnings`; the only clippy configuration files are `clippy.toml` (with the entry) and `xtask/clippy.toml`; no script lies in a test tree; `user_config_premise` is used by its one test (§3.2; WP-283, Design 283r). |
+| `oracle-spawn` | Protects Clippy's process rule against test attributes, Cargo manifest lint levels and extra Clippy configuration. It also checks test-tree scripts and the sole use of `user_config_premise` (§3.2, WP-283, Design 283r). |
 | `spawn-census` | Every file under `xtask/src/`, `crates/*/src/` and `tests/common/` that constructs a `Command` is listed in `xtask/spawn-census.txt` with its count and kind, and the counts are the files' (§3.2). |
 | `test-scratch` | Rust test code uses per-invocation scratch. A shared root source or process ID requires an applicable reason in a standalone line comment on the preceding line (§3.2). |
 
@@ -1073,19 +1084,28 @@ in both places.
   does not pass. `xtask/` has its own `clippy.toml` without the entry (the
   harness and its tests start stand-ins and the tools under test). A product
   crate that starts processes allows the lint at its crate root with a
-  reason; that does not reach its `tests/`. The lint holds what keeps the
-  rule on:
+  reason, scoped to that crate's product code. The threat model covers
+  honest code that bypasses the oracle rule by accident. The lint checks
+  the following paths and settings.
 
-  1. under `crates/*/tests/`, no attribute holds `allow` or `expect`
-     together with `disallowed_methods`, `clippy :: all`, `clippy :: style`
-     or `warnings`;
-  2. `clippy.toml` at the root holds the entry for
-     `std::process::Command::new`; `xtask/clippy.toml` exists; no other
-     `clippy.toml` or `.clippy.toml` is tracked;
-  3. under `crates/*/tests/` and `tests/common/`, no file has the extension
-     `sh`, `bash`, `zsh` or `pl` or begins with `#!`, but the generators the
-     lint lists by path (`crates/slip_digest/tests/gen/*.py`);
-  4. `user_config_premise` is named only in `config_dirs_refused` of
+  1. Under `crates/*/tests/`, `tests/common/` and modules those files
+     include with `#[path]`, `allow` and `expect` attributes cannot name
+     a lint starting `disallowed_method` or name `clippy::all`,
+     `clippy::style`, `warnings` or `renamed_and_removed_lints`. The shared
+     constructors `tests/common/oracle.rs` and `tests/common/proc.rs` may
+     allow the Clippy process rule.
+  2. Cargo manifests inherit the workspace lints and cannot lower
+     `disallowed_methods`, `style` or `all` below `warn` in the workspace
+     or a crate's Clippy settings. `python3 -I -S` with `tomllib` reads the
+     manifest tables in one invocation.
+  3. `clippy.toml` at the root holds the entry for
+     `std::process::Command::new`. The only other tracked Clippy
+     configuration is `xtask/clippy.toml`.
+  4. Under `crates/*/tests/` and `tests/common/`, extensions `sh`, `bash`,
+     `zsh` and `pl` and script shebangs are refused. The lint lists the
+     permitted generated-fixture tools by path
+     (`crates/slip_digest/tests/gen/*.py`).
+  5. `user_config_premise` is named only in `config_dirs_refused` of
      `crates/slip_cli/tests/g1.rs`.
 
   Messages: `<path>:<line>: oracle-spawn: a test crate may not switch off
