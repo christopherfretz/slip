@@ -1,6 +1,6 @@
 //! Unique review c inputs. Source locators refer to Git object `69a766848`.
 
-use super::{Variant, f, f_if, pin};
+use super::{Variant, f, f_if, pin, pin_with_bound};
 
 // crates/slip_refactor/tests/zz_review194c.rs:319
 #[test]
@@ -280,7 +280,7 @@ fn wp194_c_d5b_header_macro_differs_by_view_unchanged() {
 // crates/slip_refactor/tests/zz_review194c.rs:564
 #[test]
 fn wp194_c_f2_units_order_openings_differently() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-c",
             name: "f2-units-order-openings-differently",
@@ -312,13 +312,14 @@ fn wp194_c_f2_units_order_openings_differently() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\n",
     );
 }
 
 // crates/slip_refactor/tests/zz_review194c.rs:585
 #[test]
 fn wp194_c_f3_first_inline_opening_in_one_view() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-c",
             name: "f3-first-inline-opening-in-one-view",
@@ -345,13 +346,14 @@ fn wp194_c_f3_first_inline_opening_in_one_view() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\n",
     );
 }
 
 // crates/slip_refactor/tests/zz_review194c.rs:604
 #[test]
 fn wp194_c_f3b_inline_header_included_under_condition() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-c",
             name: "f3b-inline-header-included-under-condition",
@@ -378,6 +380,7 @@ fn wp194_c_f3b_inline_header_included_under_condition() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\n",
     );
 }
 
@@ -514,7 +517,7 @@ fn wp194_c_k5b_conditional_split_one_observer_hidden_no_mover() {
 // crates/slip_refactor/tests/zz_review194c.rs:762
 #[test]
 fn wp194_c_dbg_f1b_r1() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-c",
             name: "dbg-f1b-r1",
@@ -536,13 +539,14 @@ fn wp194_c_dbg_f1b_r1() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\nstay legacy::v1::m\n",
     );
 }
 
 // crates/slip_refactor/tests/zz_review194c.rs:770
 #[test]
 fn wp194_c_dbg_f1b2_r1() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-c",
             name: "dbg-f1b2-r1",
@@ -564,5 +568,6 @@ fn wp194_c_dbg_f1b2_r1() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\nstay legacy::v1::m\n",
     );
 }

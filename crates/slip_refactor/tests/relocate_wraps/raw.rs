@@ -8,6 +8,8 @@ use crate::wraps_driver::{Variant, f, f_if, observe, observe_with, rule};
 mod raw_a;
 #[path = "raw_b.rs"]
 mod raw_b;
+#[path = "raw_binding.rs"]
+mod raw_binding;
 #[path = "raw_c.rs"]
 mod raw_c;
 #[path = "raw_d.rs"]
@@ -20,12 +22,27 @@ mod raw_policy;
 type RuleNames = (&'static str, &'static str);
 
 fn pin(variant: &Variant<'_>, names: Option<RuleNames>) {
-    let observed = if let Some((from, to)) = names {
+    assert_pin(variant, &observe_variant(variant, names));
+}
+
+fn observe_variant(variant: &Variant<'_>, names: Option<RuleNames>) -> String {
+    if let Some((from, to)) = names {
         observe_with(variant, &MigrateRule::parse(from, to).unwrap(), None)
     } else {
         observe(variant)
-    };
-    assert_pin(variant, &observed);
+    }
+}
+
+fn pin_with_bound(variant: &Variant<'_>, names: Option<RuleNames>, policy: &str) {
+    pin(variant, names);
+    let name = format!("{}-bound", variant.name);
+    let bound = Variant { name: &name, policy, ..*variant };
+    let observed = observe_variant(&bound, names);
+    assert!(
+        matches!(observed.split('\t').nth(2), Some("rename-owner" | "refuse-cure")),
+        "{name}: the spelling twin must reach planning, got {observed}"
+    );
+    assert_pin(&bound, &observed);
 }
 
 fn pin_with_check(variant: &Variant<'_>, extra: &str) {

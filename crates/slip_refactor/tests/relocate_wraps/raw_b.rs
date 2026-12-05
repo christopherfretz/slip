@@ -1,6 +1,6 @@
 //! Unique review b inputs. Source locators refer to Git object `4aaaf074e`.
 
-use super::{Variant, f, pin};
+use super::{Variant, f, pin, pin_with_bound};
 
 // crates/slip_refactor/tests/zz_review194b.rs:241
 #[test]
@@ -299,7 +299,7 @@ fn wp194_b_q2k_sep_file_nested_form() {
 // crates/slip_refactor/tests/zz_review194b.rs:507
 #[test]
 fn wp194_b_q2l_sep_inline_file_nested_form() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-b",
             name: "q2l-sep-inline-file-nested-form",
@@ -317,13 +317,14 @@ fn wp194_b_q2l_sep_inline_file_nested_form() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\n",
     );
 }
 
 // crates/slip_refactor/tests/zz_review194b.rs:523
 #[test]
 fn wp194_b_q2m_ro_inline_in_nested_form() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-b",
             name: "q2m-ro-inline-in-nested-form",
@@ -342,6 +343,7 @@ fn wp194_b_q2m_ro_inline_in_nested_form() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\n",
     );
 }
 
@@ -396,7 +398,7 @@ fn wp194_b_q2o_root_nested_form_stayer_last() {
 // crates/slip_refactor/tests/zz_review194b.rs:572
 #[test]
 fn wp194_b_q2p_owned_begin_sep_ro_inline() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-b",
             name: "q2p-owned-begin-sep-ro-inline",
@@ -415,6 +417,7 @@ fn wp194_b_q2p_owned_begin_sep_ro_inline() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\n",
     );
 }
 

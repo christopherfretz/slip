@@ -1,6 +1,6 @@
 //! Unique review a inputs. Source locators refer to Git object `84ac5333e`.
 
-use super::{Variant, pin};
+use super::{Variant, pin, pin_with_bound};
 
 // crates/slip_refactor/tests/zz_review194.rs:166
 #[test]
@@ -29,7 +29,7 @@ fn wp194_a_p01_runs_comments() {
 // crates/slip_refactor/tests/zz_review194.rs:176
 #[test]
 fn wp194_a_p02_nested_inline() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-a",
             name: "p02-nested-inline",
@@ -47,6 +47,7 @@ fn wp194_a_p02_nested_inline() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::a::v1::s\n",
     );
 }
 

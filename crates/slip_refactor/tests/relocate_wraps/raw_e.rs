@@ -1,11 +1,11 @@
 //! Unique review e inputs. Source locators refer to Git object `484806d6d`.
 
-use super::{Variant, f, f_if, pin, pin_with_check};
+use super::{Variant, f, f_if, pin, pin_with_bound, pin_with_check};
 
 // crates/slip_refactor/tests/zz_review194e.rs:299
 #[test]
 fn wp194_e_e1_four_observers() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-e",
             name: "e1-four-observers",
@@ -53,13 +53,14 @@ fn wp194_e_e1_four_observers() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\n",
     );
 }
 
 // crates/slip_refactor/tests/zz_review194e.rs:309
 #[test]
 fn wp194_e_e2_root_moves_in_one_allstayers_in_other() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-e",
             name: "e2-root-moves-in-one-allstayers-in-other",
@@ -99,6 +100,7 @@ fn wp194_e_e2_root_moves_in_one_allstayers_in_other() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\nstay legacy::v1::s2\n",
     );
 }
 
@@ -139,7 +141,7 @@ fn wp194_e_e3_readonly_first_inline() {
 // crates/slip_refactor/tests/zz_review194e.rs:329
 #[test]
 fn wp194_e_e4a_culprit_in_file_included_in_root() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-e",
             name: "e4a-culprit-in-file-included-in-root",
@@ -176,13 +178,14 @@ fn wp194_e_e4a_culprit_in_file_included_in_root() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\n",
     );
 }
 
 // crates/slip_refactor/tests/zz_review194e.rs:339
 #[test]
 fn wp194_e_e4b_culprit_opening_from_macro_in_other_file() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-e",
             name: "e4b-culprit-opening-from-macro-in-other-file",
@@ -222,6 +225,7 @@ fn wp194_e_e4b_culprit_opening_from_macro_in_other_file() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\n",
     );
 }
 
@@ -277,7 +281,7 @@ fn wp194_e_w2b_attr_in_one_view_pinned() {
 // crates/slip_refactor/tests/zz_review194e.rs:413
 #[test]
 fn wp194_e_e6x_only_x_pinned() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-e",
             name: "e6x-only-x-pinned",
@@ -317,13 +321,14 @@ fn wp194_e_e6x_only_x_pinned() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\nstay legacy::x()\n",
     );
 }
 
 // crates/slip_refactor/tests/zz_review194e.rs:422
 #[test]
 fn wp194_e_e6m_only_m_pinned() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-e",
             name: "e6m-only-m-pinned",
@@ -363,13 +368,14 @@ fn wp194_e_e6m_only_m_pinned() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\nstay legacy::v1::m\n",
     );
 }
 
 // crates/slip_refactor/tests/zz_review194e.rs:432
 #[test]
 fn wp194_e_e8_two_roots_one_anchor() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-e",
             name: "e8-two-roots-one-anchor",
@@ -396,13 +402,14 @@ fn wp194_e_e8_two_roots_one_anchor() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\n",
     );
 }
 
 // crates/slip_refactor/tests/zz_review194e.rs:452
 #[test]
 fn wp194_e_dbg_e6_m_pinned_both() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-e",
             name: "dbg-e6-m-pinned-both",
@@ -433,13 +440,14 @@ fn wp194_e_dbg_e6_m_pinned_both() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\nstay legacy::v1::m\n",
     );
 }
 
 // crates/slip_refactor/tests/zz_review194e.rs:453
 #[test]
 fn wp194_e_dbg_e6_m_pinned_a() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-e",
             name: "dbg-e6-m-pinned-a",
@@ -470,50 +478,56 @@ fn wp194_e_dbg_e6_m_pinned_a() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\nstay legacy::v1::m\n",
     );
 }
 
 // crates/slip_refactor/tests/zz_review194e.rs:454
 #[test]
 fn wp194_e_dbg_e6_m_pinned_b() {
-    pin(
-        &Variant {
-            class: "raw-e",
-            name: "dbg-e6-m-pinned-b",
-            policy: "stay legacy::v1::s()\nstay legacy::v1::m()\n",
-            files: &[
-                (
-                    "a.h",
-                    "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int s() { return 1; }\n} }\n",
-                ),
-                (
-                    "c.h",
-                    "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int m3() { return 3; }\n} }\n",
-                ),
-                (
-                    "dep/d.h",
-                    "#pragma once\nnamespace acme { inline namespace v1 { inline int d() { return 4; } } }\n",
-                ),
-                (
-                    "b.h",
-                    "#pragma once\nnamespace legacy {\ninline int x() { return 7; }\nnamespace v1 {\n#ifdef A\ninline int m() { return 2; }\n#endif\n}\n}\n",
-                ),
-                ("a.cpp", "#include \"a.h\"\n#include \"c.h\"\n#include \"b.h\"\n#include <d.h>\n"),
-                ("b.cpp", "#include \"a.h\"\n#include \"b.h\"\n#include <d.h>\n#include \"c.h\"\n"),
-            ],
-            views: Some(&[("b.cpp", &[])]),
-            include: &[],
-            checks: &[],
-            pre_ill_formed: false,
-        },
-        None,
-    );
+    let variant = Variant {
+        class: "raw-e",
+        name: "dbg-e6-m-pinned-b",
+        policy: "stay legacy::v1::s()\nstay legacy::v1::m()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int s() { return 1; }\n} }\n",
+            ),
+            (
+                "c.h",
+                "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int m3() { return 3; }\n} }\n",
+            ),
+            (
+                "dep/d.h",
+                "#pragma once\nnamespace acme { inline namespace v1 { inline int d() { return 4; } } }\n",
+            ),
+            (
+                "b.h",
+                "#pragma once\nnamespace legacy {\ninline int x() { return 7; }\nnamespace v1 {\n#ifdef A\ninline int m() { return 2; }\n#endif\n}\n}\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n#include \"c.h\"\n#include \"b.h\"\n#include <d.h>\n"),
+            ("b.cpp", "#include \"a.h\"\n#include \"b.h\"\n#include <d.h>\n#include \"c.h\"\n"),
+        ],
+        views: Some(&[("b.cpp", &[])]),
+        include: &[],
+        checks: &[],
+        pre_ill_formed: false,
+    };
+    pin(&variant, None);
+    // Observer B does not declare m. The s-only witness is dbg-e6-nothing-b-bound.
+    let absent = Variant {
+        name: "dbg-e6-m-pinned-b-absent-m",
+        policy: "stay legacy::v1::s\nstay legacy::v1::m\n",
+        ..variant
+    };
+    pin(&absent, None);
 }
 
 // crates/slip_refactor/tests/zz_review194e.rs:455
 #[test]
 fn wp194_e_dbg_e6_nothing_b() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-e",
             name: "dbg-e6-nothing-b",
@@ -544,13 +558,14 @@ fn wp194_e_dbg_e6_nothing_b() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\n",
     );
 }
 
 // crates/slip_refactor/tests/zz_review194e.rs:463
 #[test]
 fn wp194_e_e10_mover_in_file_included_in_culprit() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-e",
             name: "e10-mover-in-file-included-in-culprit",
@@ -590,13 +605,14 @@ fn wp194_e_e10_mover_in_file_included_in_culprit() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\n",
     );
 }
 
 // crates/slip_refactor/tests/zz_review194e.rs:474
 #[test]
 fn wp194_e_e11_nested_form_culprit() {
-    pin(
+    pin_with_bound(
         &Variant {
             class: "raw-e",
             name: "e11-nested-form-culprit",
@@ -635,5 +651,6 @@ fn wp194_e_e11_nested_form_culprit() {
             pre_ill_formed: false,
         },
         None,
+        "stay legacy::v1::s\n",
     );
 }
