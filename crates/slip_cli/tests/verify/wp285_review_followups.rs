@@ -363,25 +363,21 @@ fn run_diagnosed(owner: &str) {
 }
 
 #[test]
-#[ignore = "Kiln WP-4468"]
 fn wp293_wp4468_out_of_line_template_availability() {
     run_diagnosed("WP-4468");
 }
 
 #[test]
-#[ignore = "Kiln WP-4486"]
 fn wp293_wp4486_alias_template_availability() {
     run_diagnosed("WP-4486");
 }
 
 #[test]
-#[ignore = "Kiln WP-4306; h35 also needs the WP-4487 diagnostic text"]
 fn wp293_wp4306_additional_availability_subjects() {
     run_diagnosed("WP-4306");
 }
 
 #[test]
-#[ignore = "Kiln WP-4308"]
 fn wp293_wp4308_out_of_line_error_and_warning() {
     run_diagnosed("WP-4308");
 }
