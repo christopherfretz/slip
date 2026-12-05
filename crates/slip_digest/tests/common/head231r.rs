@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use slip_digest::{Cause, Detail, Input, Options, Output, ReadOnly, digest};
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::names::DeclNameView;
+use slip_kiln::kiln::ast::written_refs::SubstKind;
 use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use slip_model::Digest;
 use slip_model::digests::Group;
@@ -102,15 +103,36 @@ fn facts(ast: &Ast) -> Facts {
 /// Parses `case`'s image (`b`: with `-DB`) and digests it under `rules`;
 /// panics on a parse error.
 pub fn digest_side(case: &Case<'_>, b: bool, rules: &RuleTable) -> (Output, Facts) {
+    let mut out = None;
+    read_side(case, b, rules, &mut |input, opts, ast| {
+        out = Some((digest(input, opts), facts(ast)));
+    });
+    out.expect("digest produced")
+}
+
+/// Read the committed kinds, row counts and account for one fixture image.
+pub fn keyed_accounts(case: &Case<'_>, b: bool) -> Vec<(SubstKind, usize, Option<u16>)> {
+    let mut keys = Vec::new();
+    read_side(case, b, &RuleTable::empty(), &mut |_, _, ast| {
+        let refs = &ast.written_refs;
+        keys.extend(
+            refs.subst_keys().map(|(id, k)| (k.kind, refs.subst_rows(id).len(), k.unaccounted())),
+        );
+    });
+    keys
+}
+
+fn read_side(
+    case: &Case<'_>,
+    b: bool,
+    rules: &RuleTable,
+    f: &mut dyn FnMut(&Input<'_>, &Options<'_>, &Ast),
+) {
     let main = format!("#include \"head.h\"\n{}", case.body);
     let mut files: Vec<(&str, &str)> = vec![("head.h", HEAD), ("main.cpp", &main)];
     files.extend_from_slice(case.files);
     let defines: &[&str] = if b { &["B"] } else { &[] };
-    let mut out = None;
-    run(&files, case.std, defines, case.read_only, rules, &mut |input, opts, ast| {
-        out = Some((digest(input, opts), facts(ast)));
-    });
-    out.expect("digest produced")
+    run(&files, case.std, defines, case.read_only, rules, f);
 }
 
 /// Parses `files` (main file `main.cpp`) and calls `f` with the digest's

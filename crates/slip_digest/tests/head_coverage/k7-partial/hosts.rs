@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{FORMS, Form, M, Nttp, Outcome, V, Wrap, nttp};
+use super::{FORMS, Form, K, M, Nttp, Outcome, V, Wrap, nttp};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
@@ -241,33 +241,33 @@ fn member_source(
     }
 }
 
-// Measured on Kiln 07530ba1e. Plain then FnPtr, both in FORMS order.
+// Measured on Kiln 444a6c6db. Plain then FnPtr, both in FORMS order.
 type HostRow = (&'static str, [Outcome; 15], [Outcome; 15]);
 
 const EXPECTED: &[HostRow] = &[
     (
         "ExplicitSpecClassOut",
-        [V, V, V, V, V, M, V, V, V, V, V, V, M, V, V],
+        [V, V, V, V, V, K, V, V, V, V, V, V, K, V, V],
         [V, V, V, V, V, V, V, V, V, V, V, V, V, V, V],
     ),
     (
         "ExplicitSpecHost",
-        [V, V, V, V, V, M, V, V, V, V, V, V, M, V, V],
+        [V, V, V, V, V, K, V, V, V, V, V, V, K, V, V],
         [V, V, V, V, V, V, V, V, V, V, V, V, V, V, V],
     ),
     (
         "ExplicitSpecVar",
-        [V, V, V, V, V, M, V, V, V, V, V, V, M, V, V],
+        [V, V, V, V, V, K, V, V, V, V, V, V, K, V, V],
         [V, V, V, V, V, V, V, V, V, V, V, V, V, V, V],
     ),
     (
         "ExplicitSpecVarOut",
-        [V, V, V, V, V, M, V, V, V, V, V, V, M, V, V],
+        [V, V, V, V, V, K, V, V, V, V, V, V, K, V, V],
         [V, V, V, V, V, V, V, V, V, V, V, V, V, V, V],
     ),
     (
         "LocalUse",
-        [V, V, V, V, V, M, V, V, V, V, V, V, M, V, V],
+        [V, V, V, V, V, K, V, V, V, V, V, V, K, V, V],
         [V, V, V, V, V, V, V, V, V, V, V, V, V, V, V],
     ),
     (
@@ -297,22 +297,22 @@ const EXPECTED: &[HostRow] = &[
     ),
     (
         "NtInNt",
-        [V, V, V, V, V, M, V, V, V, V, V, V, M, V, V],
+        [V, V, V, V, V, K, V, V, V, V, V, V, K, V, V],
         [V, V, V, V, V, V, V, V, V, V, V, V, V, V, V],
     ),
     (
         "NtInNtClassOut",
-        [V, V, V, V, V, M, V, V, V, V, V, V, M, V, V],
+        [V, V, V, V, V, K, V, V, V, V, V, V, K, V, V],
         [V, V, V, V, V, V, V, V, V, V, V, V, V, V, V],
     ),
     (
         "NtInNtVar",
-        [V, V, V, V, V, M, V, V, V, V, V, V, M, V, V],
+        [V, V, V, V, V, K, V, V, V, V, V, V, K, V, V],
         [V, V, V, V, V, V, V, V, V, V, V, V, V, V, V],
     ),
     (
         "NtInNtVarOut",
-        [V, V, V, V, V, M, V, V, V, V, V, V, M, V, V],
+        [V, V, V, V, V, K, V, V, V, V, V, V, K, V, V],
         [V, V, V, V, V, V, V, V, V, V, V, V, V, V, V],
     ),
     (
@@ -337,12 +337,12 @@ const EXPECTED: &[HostRow] = &[
     ),
     (
         "NtOutClass",
-        [V, V, V, V, V, M, V, V, V, V, V, V, M, V, V],
+        [V, V, V, V, V, K, V, V, V, V, V, V, K, V, V],
         [V, V, V, V, V, V, V, V, V, V, V, V, V, V, V],
     ),
     (
         "NtOutVar",
-        [V, V, V, V, V, M, V, V, V, V, V, V, M, V, V],
+        [V, V, V, V, V, K, V, V, V, V, V, V, K, V, V],
         [V, V, V, V, V, V, V, V, V, V, V, V, V, V, V],
     ),
     (

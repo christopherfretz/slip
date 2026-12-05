@@ -175,10 +175,8 @@ fn rows_still_dependent() {
 fn n8_alias_underlying() {
     let source = include_str!("../../../../docs/design/notes/267r-cxx/n8_alias_underlying.cpp");
     let (pre, table) = digest_cpp(source, &RuleTable::empty(), &[]);
-    assert_eq!(table.keyed_rows, 0);
-    assert_eq!(table.unaccounted, [Some(1)]);
     assert_eq!(counter(&pre, "digest.substitution.rows.expanded"), 0);
-    let (post, _) = proof_image(source, "B", &proof_rename_rule());
+    let (post, post_table) = proof_image(source, "B", &proof_rename_rule());
     let wrong = compare(&pre, &post);
     assert_eq!(wrong.kind, VerdictKind::Mismatch, "{wrong:?}");
     assert!(
@@ -188,6 +186,28 @@ fn n8_alias_underlying() {
                 && name.ends_with("::<operands>")
         }),
         "{wrong:?}"
+    );
+    // WP-4432 links A1: the PartialMatch has no local row and a zero
+    // account. The unread Alias still makes the binding-preserving control
+    // indeterminate while Form A declines the delegation.
+    let (control, control_table) = proof_image(source, "n=m", &relocate_rule());
+    for (out, table) in [(&pre, table), (&post, post_table), (&control, control_table)] {
+        assert_eq!(table.partial_keys, 1);
+        assert_eq!(table.other_keys, 1);
+        assert_eq!(table.keyed_rows, 0);
+        assert_eq!(table.unaccounted, [Some(0)]);
+        assert_eq!(counter(out, "digest.substitution.unread.alias"), 1);
+        assert!(causes(out).contains(&(
+            "<substitution kind alias>".to_owned(),
+            Cause::Unaccounted("substitution/kind"),
+        )));
+    }
+    let good = compare(&pre, &control);
+    assert_eq!(good.kind, VerdictKind::Mismatch, "{good:?}");
+    assert_eq!(
+        good.findings,
+        [(FindingKind::DerivedIndeterminate, "<substitution kind alias>".to_owned())],
+        "{good:?}"
     );
 }
 

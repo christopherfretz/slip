@@ -4549,13 +4549,21 @@ fn wp268_not_parsed(out: &Out, report: &Value, diagnostic: &str) -> Result<(), S
     ))
 }
 
+// WP-4306 and WP-4308 now preserve these attributes in Kiln. Until Slip
+// classifies the new AttrKind, each observer fails closed for that unit.
+fn wp291_unaccounted_attr(out: &Out, report: &Value, unit: &str) {
+    assert_verdict(out, report, "not_verified");
+    assert_eq!(states(report), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
+    assert_eq!(groups(report), [("indeterminate".to_owned(), unit.to_owned())], "{out:?}");
+    assert!(out.stdout.lines().any(|line| line.ends_with(" unaccounted AttrNode/kind")), "{out:?}");
+}
+
 /// WP-268 FR1 WA-1 (`review-probes/268` `a01`): on `--target=aarch64-linux-android30` (a
 /// target Kiln accepts), `availability(android, unavailable)` reordered onto the latest
 /// opening before the use causes `clang++-19` to reject `post` (`error: 'acme' is unavailable:
 /// not available on Android`), while Kiln drops `availability(...)` silently (KR22) and Slip
 /// returns `verified` today. Must NOT verify once KR22 lands.
 #[test]
-#[ignore = "KR22: Kiln WP-4306"]
 fn wp268_fr1_a01_android_availability_unavailable_reordered() {
     let pre = "namespace legacy __attribute__((availability(android, unavailable))) \
                { int a() { return 1; } }\n\
@@ -4579,7 +4587,6 @@ fn wp268_fr1_a01_android_availability_unavailable_reordered() {
 /// obsoleted=29)` reordered onto the latest opening under `--target=aarch64-linux-android30`.
 /// `clang++-19` rejects `post` (`obsoleted in Android 29`); Slip returns `verified` until KR22.
 #[test]
-#[ignore = "KR22: Kiln WP-4306"]
 fn wp268_fr1_a02_android_availability_obsoleted_reordered() {
     let pre = "namespace legacy __attribute__((availability(android, introduced=21, \
                obsoleted=29))) { int a() { return 1; } }\n\
@@ -4604,7 +4611,6 @@ fn wp268_fr1_a02_android_availability_obsoleted_reordered() {
 /// -Werror=deprecated-declarations`. `clang++-19` rejects `post`; Slip returns `verified`
 /// until KR22.
 #[test]
-#[ignore = "KR22: Kiln WP-4306"]
 fn wp268_fr1_a03_android_availability_deprecated_werror_reordered() {
     let pre = "namespace legacy __attribute__((availability(android, introduced=21, \
                deprecated=24))) { int a() { return 1; } }\n\
@@ -4633,7 +4639,6 @@ fn wp268_fr1_a03_android_availability_deprecated_werror_reordered() {
 /// a single namespace opening under `--target=aarch64-linux-android30`. `clang++-19` rejects
 /// `post`; Slip returns `verified` until KR22.
 #[test]
-#[ignore = "KR22: Kiln WP-4305"]
 fn wp268_fr1_a05_android_availability_unavailable_added() {
     let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
     let post = "namespace acme __attribute__((availability(android, unavailable))) \
@@ -4651,8 +4656,8 @@ fn wp268_fr1_a05_android_availability_unavailable_added() {
 /// WP-268 FR1 WA-1 control (`review-probes/268` `a04`): `availability(android, introduced=21,
 /// deprecated=24)` dropped under `--target=aarch64-linux-android30` without `-Werror`.
 /// Diagnostics only in `clang++-19` (1 warning in `pre`, 0 in `post`; both compile with
-/// identical symbols). This control verifies at the current pin and is expected to flip
-/// when Kiln WP-4306 reaches Slip.
+/// identical symbols). Kiln WP-4306 records AVAILABILITY. The digest fails
+/// closed until that kind is classified.
 #[test]
 fn wp268_fr1_a04_android_availability_deprecated_dropped_control() {
     let pre = "namespace legacy { int a() { return 1; } }\n\
@@ -4669,8 +4674,7 @@ fn wp268_fr1_a04_android_availability_deprecated_dropped_control() {
         "relocate legacy => :: acme",
         None,
     );
-    assert_verdict(&out, &report, "verified");
-    assert!(groups(&report).is_empty(), "{out:?}");
+    wp291_unaccounted_attr(&out, &report, "legacy");
 }
 
 /// WP-268 FR1 N-2 (`review-probes/268` `n01`): `[[deprecated("m")]]` moved from a member
@@ -4811,7 +4815,6 @@ fn wp268_fr1_n02_deprecated_message_changed_conservative_changed() {
 /// rejects `post` (exit 1); Kiln drops `[[clang::availability(...)]]` under `attr_triage.rs:142`
 /// (`G | CL`), so Slip returns `verified` until KR22.
 #[test]
-#[ignore = "KR22: Kiln WP-4306"]
 fn wp268_fr1_sw04_android_cxx11_clang_availability_unavailable() {
     let pre = "namespace [[clang::availability(android, unavailable)]] legacy \
                { int a() { return 1; } }\n\
@@ -4836,7 +4839,6 @@ fn wp268_fr1_sw04_android_cxx11_clang_availability_unavailable() {
 /// applies to functions`, exit 1); Kiln triages `error` as Class C (`attr_triage.rs:183`) and
 /// drops it without subject checking, so Slip returns `verified` today.
 #[test]
-#[ignore = "KR23: Kiln WP-4308"]
 fn wp268_fr1_kr23_error_attr_on_namespace() {
     let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
     let post = "namespace acme __attribute__((error(\"boom\"))) { int a() { return 1; } }\n\
@@ -4850,7 +4852,6 @@ fn wp268_fr1_kr23_error_attr_on_namespace() {
 /// only applies to functions`, exit 1); Kiln triages `warning` as Class C (`attr_triage.rs:332`)
 /// and drops it silently, so Slip returns `verified` today.
 #[test]
-#[ignore = "KR23: Kiln WP-4308"]
 fn wp268_fr1_kr23_warning_attr_on_namespace() {
     let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
     let post = "namespace acme __attribute__((warning(\"warn\"))) { int a() { return 1; } }\n\
@@ -4864,7 +4865,6 @@ fn wp268_fr1_kr23_warning_attr_on_namespace() {
 /// attribute only applies to variables`, exit 1); Kiln triages `objc_ownership` as Class C
 /// (`attr_triage.rs:251`) and drops it silently, so Slip returns `verified` today.
 #[test]
-#[ignore = "Kiln WP-4307 (KR23)"]
 fn wp268_fr1_kr23_objc_ownership_on_namespace() {
     let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
     let post = "namespace acme __attribute__((objc_ownership(strong))) \
@@ -4879,7 +4879,6 @@ fn wp268_fr1_kr23_objc_ownership_on_namespace() {
 /// 'type_tag_for_datatype' attribute only applies to variables`, exit 1); Kiln triages it as
 /// Class C (`attr_triage.rs:325`) and drops it silently, so Slip returns `verified` today.
 #[test]
-#[ignore = "Kiln WP-4307 (KR23)"]
 fn wp268_fr1_kr23_type_tag_for_datatype_on_namespace() {
     let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
     let post = "namespace acme __attribute__((type_tag_for_datatype(mpi, int))) \
@@ -4894,7 +4893,6 @@ fn wp268_fr1_kr23_type_tag_for_datatype_on_namespace() {
 /// 'opencl_unroll_hint' attribute cannot be applied to a declaration`, exit 1); Kiln triages it
 /// as Class C (`attr_triage.rs:261`) and drops it silently, so Slip returns `verified` today.
 #[test]
-#[ignore = "Kiln WP-4307 (KR23)"]
 fn wp268_fr1_kr23_opencl_unroll_hint_on_namespace() {
     let pre = "namespace legacy { int a() { return 1; } }\nint u() { return legacy::a(); }\n";
     let post = "namespace acme __attribute__((opencl_unroll_hint(2))) \
@@ -4939,7 +4937,6 @@ fn wp268_android(name: &str, pre: &str, post: &str) -> (Out, Value) {
 }
 
 #[test]
-#[ignore = "Kiln WP-4306"]
 fn wp268_fr2_m01_android_unavailable_function() {
     let post = "namespace acme { int a() __attribute__((availability(android, unavailable))); \
                 int a() { return 1; } }\nint u() { return acme::a(); }\n";
@@ -4948,7 +4945,6 @@ fn wp268_fr2_m01_android_unavailable_function() {
 }
 
 #[test]
-#[ignore = "Kiln WP-4306"]
 fn wp268_fr2_m02_android_strict_future_function() {
     let post = "namespace acme { int a() __attribute__((availability(android, strict, introduced=31))); \
                 int a() { return 1; } }\nint u() { return acme::a(); }\n";
@@ -4960,16 +4956,14 @@ fn wp268_fr2_m02_android_strict_future_function() {
 // WP-4306 adds the availability kind. At that pin this control fails closed
 // until Slip classifies the kind. Clang accepts both images.
 #[test]
-fn wp268_fr2_m03_android_nonstrict_future_function_verifies() {
+fn wp268_fr2_m03_android_nonstrict_future_is_unaccounted() {
     let post = "namespace acme { int a() __attribute__((availability(android, introduced=31))); \
                 int a() { return 1; } }\nint u() { return acme::a(); }\n";
     let (out, report) = wp268_android("wp268-fr2-m03", WP268_AVAILABILITY_PRE, post);
-    assert_verdict(&out, &report, "verified");
-    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
+    wp291_unaccounted_attr(&out, &report, "legacy::a()");
 }
 
 #[test]
-#[ignore = "Kiln WP-4306"]
 fn wp268_fr2_m04_android_obsoleted_function_with_replacement() {
     let post = "namespace acme { int a() __attribute__((availability(android, introduced=21, \
                 obsoleted=29, replacement=\"b\"))); int a() { return 1; } }\n\
@@ -4988,7 +4982,6 @@ fn wp268_fr2_m05_unavailable_function_fails_closed() {
 }
 
 #[test]
-#[ignore = "Kiln WP-4305"]
 fn wp268_fr2_m06_android_strict_future_namespace() {
     let post = "namespace acme __attribute__((availability(android, strict, introduced=31))) \
                 { int a() { return 1; } }\nint u() { return acme::a(); }\n";
@@ -4998,7 +4991,6 @@ fn wp268_fr2_m06_android_strict_future_namespace() {
 }
 
 #[test]
-#[ignore = "Kiln WP-4305"]
 fn wp268_fr2_m08_android_namespace_availability_via_pragma() {
     let post = "#pragma clang attribute push(__attribute__((availability(android, unavailable))), apply_to = namespace)\n\
                 namespace acme { int a() { return 1; } }\n\
@@ -5015,12 +5007,10 @@ fn wp268_fr2_m24_android_ignores_ios_availability() {
     let post = "namespace acme { int a() __attribute__((availability(ios, unavailable))); \
                 int a() { return 1; } }\nint u() { return acme::a(); }\n";
     let (out, report) = wp268_android("wp268-fr2-m24", WP268_AVAILABILITY_PRE, post);
-    assert_verdict(&out, &report, "verified");
-    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
+    wp291_unaccounted_attr(&out, &report, "legacy::a()");
 }
 
 #[test]
-#[ignore = "Kiln WP-4306"]
 fn wp268_fr2_m25_android_unavailable_class() {
     let pre = "namespace legacy { struct S { int x; }; }\n\
                int u() { legacy::S s{1}; return s.x; }\n";
@@ -5031,7 +5021,6 @@ fn wp268_fr2_m25_android_unavailable_class() {
 }
 
 #[test]
-#[ignore = "Kiln WP-4308 (KR23)"]
 fn wp268_fr2_m26_gnu_error_on_namespace() {
     let post = "namespace [[gnu::error(\"boom\")]] acme { int a() { return 1; } }\n\
                 int u() { return acme::a(); }\n";
@@ -5042,21 +5031,23 @@ fn wp268_fr2_m26_gnu_error_on_namespace() {
 // WP-4308 exposes ERROR on both images, leading to not_verified until
 // Slip classifies the kind. Clang accepts both uncalled declarations.
 #[test]
-fn wp268_fr2_kr23_uncalled_error_function_verifies() {
+fn wp268_fr2_kr23_uncalled_error_function_is_unaccounted() {
     let pre = "namespace legacy { __attribute__((error(\"boom\"))) int a(); }\n\
                int u() { return 1; }\n";
     let post = "namespace acme { __attribute__((error(\"boom\"))) int a(); }\n\
                 int u() { return 1; }\n";
-    wp261_verifies("wp268-fr2-kr23-uncalled-fn", pre, post, None);
+    let (out, report) = wp261_one("wp268-fr2-kr23-uncalled-fn", pre, post, None);
+    wp291_unaccounted_attr(&out, &report, "legacy::a()");
 }
 
 // The C++11 GNU spelling of the control above (review 268r3 `c06`). It also
 // flips to not_verified at the pin move until Slip classifies ERROR.
 #[test]
-fn wp268_fr4_c06_uncalled_cxx11_gnu_error_function_verifies() {
+fn wp268_fr4_c06_uncalled_cxx11_gnu_error_function_is_unaccounted() {
     let pre = "namespace legacy { [[gnu::error(\"boom\")]] int a(); }\nint u() { return 1; }\n";
     let post = "namespace acme { [[gnu::error(\"boom\")]] int a(); }\nint u() { return 1; }\n";
-    wp261_verifies("wp268-fr4-c06-uncalled-cxx11-fn", pre, post, None);
+    let (out, report) = wp261_one("wp268-fr4-c06-uncalled-cxx11-fn", pre, post, None);
+    wp291_unaccounted_attr(&out, &report, "legacy::a()");
 }
 
 // Each row runs its own parse, declare and verify so one diagnostic cannot
@@ -5213,7 +5204,6 @@ const WP4307_NAMESPACE_SUBJECTS: &[(&str, &str, &str)] = &wp268_namespace_subjec
 ];
 
 #[test]
-#[ignore = "Kiln WP-4307"]
 fn wp268_fr3_wp4307_attribute_subject_matrix() {
     let on_function = (
         "vecreturn on a function",

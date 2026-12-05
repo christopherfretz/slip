@@ -1238,6 +1238,33 @@ mod tests {
         assert!(e.starts_with("cannot read "), "{e}");
     }
 
+    // WP-291, Kiln WP-4401/WP-4402: the generated PCH carries the
+    // aligned-type snapshot ABI. Slip still rejects a PCH observer.
+    #[test]
+    fn wp291_pch_snapshot_header() {
+        let base = test_dir("pch-251");
+        let input = base.join("p.hpp");
+        let output = base.join("p.pch");
+        std::fs::write(&input, "struct P { int member; };\n").unwrap();
+        crate::tree::run_kiln(&[
+            "-std=c++20",
+            "-fkiln-reproducible-time",
+            "-x",
+            "c++-header",
+            input.to_str().unwrap(),
+            "-o",
+            output.to_str().unwrap(),
+        ])
+        .expect("write PCH");
+        let bytes = std::fs::read(output).unwrap();
+        let marker = b"KILNSNAP";
+        let offset =
+            bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
+        let header = &bytes[offset + marker.len()..];
+        assert_eq!(&header[..4], &251u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x378b_ec76_1223_b551u64.to_le_bytes());
+    }
+
     // spec/model.md §8.4 (WP-173 item 4): a module declaration image at the
     // previous pin's format version is refused, and the current format imports.
     #[test]
@@ -1280,7 +1307,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &135u32.to_le_bytes(), "expected current image format 135");
+        assert_eq!(&img.bytes[..4], &138u32.to_le_bytes(), "expected current image format 138");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1289,13 +1316,13 @@ mod tests {
             super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
         };
 
-        // Kiln WP-4215 (134) and WP-4245 (135) advance the image format.
+        // Kiln WP-4401/WP-4402 advance the image format to 138.
         let good = parse_with_pcm(&pcm);
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // The previous Slip pin (`d3d1d6964`) used format 133.
-        img.bytes[..4].copy_from_slice(&133u32.to_le_bytes());
+        // The previous Slip pin (`07530ba1e`) used format 135.
+        img.bytes[..4].copy_from_slice(&135u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);

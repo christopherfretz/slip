@@ -1,7 +1,8 @@
 //! Post-image attribute diagnostics and weak-import changes from the WP-268 review.
 
 use super::{
-    Out, WP268_AVAILABILITY_PRE, assert_verdict, groups, states, wp261_run, wp268_not_parsed,
+    Out, WP268_AVAILABILITY_PRE, assert_verdict, groups, wp261_run, wp268_not_parsed,
+    wp291_unaccounted_attr,
 };
 use slip_model::json::Value;
 
@@ -232,7 +233,6 @@ int u() { return acme::a(); }
 ];
 
 #[test]
-#[ignore = "Kiln WP-4306"]
 fn android_availability_subjects() {
     assert_diagnosed(ANDROID_AVAILABILITY_SUBJECTS);
 }
@@ -451,7 +451,6 @@ int u() { acme::S s{1}; return s.x; }
 ];
 
 #[test]
-#[ignore = "Kiln WP-4307"]
 fn attribute_subjects_by_position_and_spelling() {
     assert_diagnosed(WP4307_SUBJECTS_BY_POSITION);
 }
@@ -744,7 +743,6 @@ int u() { return acme::a(); }
 // Clang rejects the attribute on a redeclaration after the call. Kiln main
 // `889e6a2a0` gives exactly this diagnostic.
 #[test]
-#[ignore = "Kiln WP-4308"]
 fn error_on_a_redeclaration_after_the_call() {
     assert_diagnosed(&[(
         Image {
@@ -762,9 +760,9 @@ namespace acme { __attribute__((error("boom"))) int a(); }
     )]);
 }
 
-// Clang emits the same GLOBAL symbol for both images. This verifies at the
-// current pin and should verify again once Slip classifies the new availability
-// kind. WP-4306 alone reports the namespace as indeterminate.
+// Clang emits the same GLOBAL symbol for both images. The binding-preserving
+// control is indeterminate until Slip classifies the new availability kind
+// from Kiln WP-4306.
 #[test]
 fn android_future_namespace_preserves_the_symbol() {
     let image = Image {
@@ -778,7 +776,5 @@ int u() { return acme::a(); }
 ",
     };
     let (out, report) = image.verify();
-    assert_verdict(&out, &report, "verified");
-    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
-    assert!(groups(&report).is_empty(), "{out:?}");
+    wp291_unaccounted_attr(&out, &report, "legacy");
 }

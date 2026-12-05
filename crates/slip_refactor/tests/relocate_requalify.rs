@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use slip_digest::query::Keys;
 use slip_kiln::ParseOptions;
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::written_refs::{REF_DEPENDENT, WrittenRefId};
+use slip_kiln::kiln::ast::written_refs::{QualStep, REF_DEPENDENT, WrittenRefId};
 use slip_kiln::kiln::source::{FileId, Loc};
 use slip_kiln::ranges;
 use slip_kiln::sites::{Located, Sites};
@@ -483,7 +483,22 @@ fn facts(unit: &Unit<'_>, id: WrittenRefId) -> String {
     let routes: Vec<String> = wr
         .routes(id)
         .iter()
-        .map(|rt| format!("{}{}", name(Some(rt.found)), at(rt.found)))
+        .map(|rt| {
+            let mut target = format!("{}{}", name(Some(rt.found)), at(rt.found));
+            let steps = ast.qual_steps(rt);
+            if steps.iter().any(|step| matches!(step, QualStep::AnonRecord(_))) {
+                let kinds = steps
+                    .iter()
+                    .map(|step| match step {
+                        QualStep::Udir(_) => "udir",
+                        QualStep::Inline(_) => "inline",
+                        QualStep::AnonRecord(_) => "anon",
+                    })
+                    .collect::<Vec<_>>();
+                write!(target, " steps={}", kinds.join(">")).unwrap();
+            }
+            target
+        })
         .collect();
     let def: Vec<String> = wr
         .found_at_definition(id)
@@ -5238,4 +5253,42 @@ fn rq_contest_file_scope_definition_is_one_side() {
     }
     let t = tally(&seen);
     assert_eq!(t.contested(), 0, "{t:?}\n{d}");
+}
+
+/// WP-4290 records the anonymous union and nested struct on the route.
+#[test]
+fn wp291_namespace_anonymous_record_routes() {
+    let cpp = "namespace legacy { static union { struct { int au; }; float bu; }; int read() { return au; } }
+namespace client { using namespace legacy; }
+namespace outer { namespace { union { int v; float w; }; } }
+int a() { return legacy::au; }
+int b() { return client::au; }
+int c() { return outer::v; }
+int d() { union { int local; float x; }; return local; }
+";
+    let seen = one("wp291-namespace-rows", &[("a.cpp", cpp)], None, "");
+    let direct = seen.row(4, "legacy::au");
+    assert_eq!(direct.proposal, Proposal::Reroot);
+    assert!(direct.facts.contains(" steps=anon>anon\""), "{direct:?}");
+    let via = seen.row(5, "client::au");
+    assert_eq!(via.proposal_text, "spell_m");
+    assert_eq!(via.view, "legacy");
+    assert!(via.facts.contains(" steps=udir>anon>anon\""), "{via:?}");
+    assert_eq!(seen.row(1, "au").proposal, Proposal::Keep);
+    let outside = seen.row(6, "outer::v");
+    assert_eq!(outside.proposal, Proposal::Keep);
+    assert!(outside.facts.contains(" steps=udir>anon\""), "{outside:?}");
+    let local = seen.row(7, "local");
+    assert_eq!(local.proposal, Proposal::Keep);
+    assert!(local.facts.contains("routes=NotInScope[]"), "{local:?}");
+}
+
+#[test]
+fn wp291_anonymous_record_route_stays_in_read_only_namespace() {
+    let header = "namespace legacy { static union { int au; float bu; }; }";
+    let cpp = "#include \"h.h\"\nint use() { return legacy::au; }";
+    let seen = one("wp291-read-only-route", &[("h.h", header), ("a.cpp", cpp)], Some("h.h"), "");
+    let row = seen.row(2, "legacy::au");
+    assert_eq!(row.proposal, Proposal::Keep);
+    assert!(row.facts.contains(" steps=anon\""), "{row:?}");
 }

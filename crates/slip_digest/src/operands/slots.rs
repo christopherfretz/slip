@@ -293,7 +293,8 @@ pub(crate) fn slots(types: &TypeContext, q: QualType, f: &mut impl FnMut(Slot)) 
 }
 
 /// The slots of a type attribute's kind: an attribute that takes an
-/// argument Kiln folds would be [`Slot::Folded`]; none does at the pin.
+/// argument Kiln folds is [`Slot::Folded`]. Kiln stores a synthesized
+/// alignment as a value on the attributed type.
 fn attr_kind_slots(kind: TypeAttrKind, f: &mut impl FnMut(Slot)) {
     match kind {
         TypeAttrKind::Nonnull
@@ -305,6 +306,7 @@ fn attr_kind_slots(kind: TypeAttrKind, f: &mut impl FnMut(Slot)) {
         | TypeAttrKind::NoReturn
         | TypeAttrKind::LifetimeBound
         | TypeAttrKind::Other => f(Slot::Plain("Attributed.kind")),
+        TypeAttrKind::Aligned => f(Slot::Folded("Attributed.alignment")),
     }
 }
 

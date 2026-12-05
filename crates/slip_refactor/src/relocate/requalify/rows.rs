@@ -820,13 +820,13 @@ impl<'u, 'c> Classifier<'u, 'c> {
         Ok(Read { routes, exposure: exposure(true, false) })
     }
 
-    /// A step's directive when it is a written using-directive (not an
-    /// `Inline` step, nor the implicit directive of an unnamed namespace: both
-    /// are transparent, 253r2 §2.2).
+    /// The directive of a written using-directive step. Inline and unnamed
+    /// namespace steps are transparent. An anonymous record has a placement
+    /// but contributes no using-directive.
     fn written_udir(&self, step: QualStep) -> Option<DeclId> {
         match step {
             QualStep::Udir(d) if !is_unnamed_namespace_directive(self.ast, d) => Some(d),
-            QualStep::Udir(_) | QualStep::Inline(_) => None,
+            QualStep::Udir(_) | QualStep::Inline(_) | QualStep::AnonRecord(_) => None,
         }
     }
 
@@ -835,7 +835,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// namespace under the root or any namespace alias (§2.4, 253r3 §2.2 row 2);
     /// then each written directive step `Udir(d)`: `need(π(d))`, `Shift` when the
     /// lookup is `unqualified`, π(`d`) is `M` and `d` denotes `S` (C4), and the
-    /// view `denotes(d)` (wherever its target lies); then the found declaration:
+    /// view `denotes(d)` (wherever its target lies). An anonymous record step
+    /// requires the record's placement and preserves the namespace view. Then
+    /// the found declaration:
     /// the root (`Root`), a namespace outside it (`Enter(Out)`), another
     /// namespace (nothing), an alias (`need(π)`, then `denotes`), a using-shadow
     /// (`need(π)`, then `carried`, else `shadow_dead`), anything else
@@ -856,6 +858,14 @@ impl<'u, 'c> Classifier<'u, 'c> {
             route.push(Event::Exposed(cause));
         }
         for &s in steps {
+            if let QualStep::AnonRecord(d) = s {
+                let placement = self.need_found(d, cx);
+                route.push(placement);
+                if matches!(placement, Event::Unseen(_)) {
+                    return route;
+                }
+                continue;
+            }
             let Some(d) = self.written_udir(s) else { continue };
             let side = match self.need_placed(d, cx) {
                 Event::Need(side) => side,

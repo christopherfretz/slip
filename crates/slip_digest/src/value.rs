@@ -259,10 +259,9 @@ fn write_scalar(w: &mut Walk<'_>, s: &mut Stream, x: Scalar<'_>, cx: &mut Ctx) {
             s.bool(derived);
             w.write_refs(s, path);
         }
-        Scalar::Reflection { ty: _, id: _ } => {
-            // `ValueKind/Reflection`, `Scalar/Reflection.ty` and `.id`
-            // are `unsupported` (§12): the tag alone keeps the stream
-            // well formed.
+        Scalar::Reflection { ty: _, id: _, alignment: _ } => {
+            // Reflection and its fields are unsupported (§12). The
+            // tag keeps the stream well formed.
             variant(s, value_kind::REFLECTION, "ValueKind/Reflection");
         }
     }
@@ -1328,7 +1327,7 @@ fn scalar_child(x: &Scalar<'_>, out: &mut Vec<ConstValueId>) {
         | Scalar::Float { ty: _, kind: _, bits: _ }
         | Scalar::Null { ty: _, kind: _ }
         | Scalar::MemberPtr { ty: _, member: _, kind: _, derived: _, path: _ }
-        | Scalar::Reflection { ty: _, id: _ } => {}
+        | Scalar::Reflection { ty: _, id: _, alignment: _ } => {}
     }
 }
 

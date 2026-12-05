@@ -13,9 +13,9 @@
 
 #![allow(dead_code, clippy::too_many_lines, clippy::trivially_copy_pass_by_ref)]
 
-use slip_kiln::kiln;
 #[cfg(not(feature = "unpinned"))]
 use kiln::snap::Snap;
+use slip_kiln::kiln;
 
 /// The Decision column (`spec/digest-kinds.md` §1.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,21 +116,16 @@ pub(crate) mod walk_row {
 pub(crate) mod quals {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("0-const", Decision::In),
-        ("0-volatile", Decision::In),
-        ("0-restrict", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("0-const", Decision::In), ("0-volatile", Decision::In), ("0-restrict", Decision::In)];
 }
 
 /// `kiln_ast::types::kinds::TypeFlags`.
 pub(crate) mod type_flags {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("0-contains-error", Decision::Unsupported),
-        ("0-rest", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("0-contains-error", Decision::Unsupported), ("0-rest", Decision::Out)];
 }
 
 /// `kiln_ast::types::node::TypeNode`.
@@ -181,7 +176,8 @@ pub(crate) mod type_kind {
     pub(crate) const TEMPLATE_SPECIALIZATION: Row = Row { tag: 29, decision: Decision::Out };
     pub(crate) const INJECTED_CLASS_NAME: Row = Row { tag: 30, decision: Decision::Out };
     pub(crate) const DEPENDENT_NAME: Row = Row { tag: 31, decision: Decision::Out };
-    pub(crate) const DEPENDENT_TEMPLATE_SPECIALIZATION: Row = Row { tag: 32, decision: Decision::Out };
+    pub(crate) const DEPENDENT_TEMPLATE_SPECIALIZATION: Row =
+        Row { tag: 32, decision: Decision::Out };
     pub(crate) const PACK_EXPANSION: Row = Row { tag: 33, decision: Decision::Out };
     pub(crate) const PACK_INDEXING: Row = Row { tag: 34, decision: Decision::Out };
     pub(crate) const DECLTYPE: Row = Row { tag: 35, decision: Decision::Out };
@@ -189,7 +185,8 @@ pub(crate) mod type_kind {
     pub(crate) const TYPE_OF: Row = Row { tag: 37, decision: Decision::Out };
     pub(crate) const UNARY_TRANSFORM: Row = Row { tag: 38, decision: Decision::Out };
     pub(crate) const AUTO: Row = Row { tag: 39, decision: Decision::Out };
-    pub(crate) const DEDUCED_TEMPLATE_SPECIALIZATION: Row = Row { tag: 40, decision: Decision::Out };
+    pub(crate) const DEDUCED_TEMPLATE_SPECIALIZATION: Row =
+        Row { tag: 40, decision: Decision::Out };
     pub(crate) const ATTRIBUTED: Row = Row { tag: 41, decision: Decision::Out };
     pub(crate) const SPLICE: Row = Row { tag: 42, decision: Decision::Out };
     pub(crate) const UNRESOLVED_USING: Row = Row { tag: 43, decision: Decision::Out };
@@ -230,7 +227,9 @@ pub(crate) mod type_kind {
             kiln::ast::types::TypeKind::TemplateSpecialization => TEMPLATE_SPECIALIZATION,
             kiln::ast::types::TypeKind::InjectedClassName => INJECTED_CLASS_NAME,
             kiln::ast::types::TypeKind::DependentName => DEPENDENT_NAME,
-            kiln::ast::types::TypeKind::DependentTemplateSpecialization => DEPENDENT_TEMPLATE_SPECIALIZATION,
+            kiln::ast::types::TypeKind::DependentTemplateSpecialization => {
+                DEPENDENT_TEMPLATE_SPECIALIZATION
+            }
             kiln::ast::types::TypeKind::PackExpansion => PACK_EXPANSION,
             kiln::ast::types::TypeKind::PackIndexing => PACK_INDEXING,
             kiln::ast::types::TypeKind::Decltype => DECLTYPE,
@@ -238,7 +237,9 @@ pub(crate) mod type_kind {
             kiln::ast::types::TypeKind::TypeOf => TYPE_OF,
             kiln::ast::types::TypeKind::UnaryTransform => UNARY_TRANSFORM,
             kiln::ast::types::TypeKind::Auto => AUTO,
-            kiln::ast::types::TypeKind::DeducedTemplateSpecialization => DEDUCED_TEMPLATE_SPECIALIZATION,
+            kiln::ast::types::TypeKind::DeducedTemplateSpecialization => {
+                DEDUCED_TEMPLATE_SPECIALIZATION
+            }
             kiln::ast::types::TypeKind::Attributed => ATTRIBUTED,
             kiln::ast::types::TypeKind::Splice => SPLICE,
             kiln::ast::types::TypeKind::UnresolvedUsing => UNRESOLVED_USING,
@@ -287,7 +288,8 @@ pub(crate) mod type_view {
     pub(crate) const TEMPLATE_SPECIALIZATION: Row = Row { tag: 1056, decision: Decision::In };
     pub(crate) const INJECTED_CLASS_NAME: Row = Row { tag: 1057, decision: Decision::Out };
     pub(crate) const DEPENDENT_NAME: Row = Row { tag: 1058, decision: Decision::In };
-    pub(crate) const DEPENDENT_TEMPLATE_SPECIALIZATION: Row = Row { tag: 1059, decision: Decision::In };
+    pub(crate) const DEPENDENT_TEMPLATE_SPECIALIZATION: Row =
+        Row { tag: 1059, decision: Decision::In };
     pub(crate) const PACK_EXPANSION: Row = Row { tag: 1060, decision: Decision::In };
     pub(crate) const PACK_INDEXING: Row = Row { tag: 1061, decision: Decision::In };
     pub(crate) const DECLTYPE: Row = Row { tag: 1062, decision: Decision::Out };
@@ -295,7 +297,8 @@ pub(crate) mod type_view {
     pub(crate) const TYPE_OF: Row = Row { tag: 1064, decision: Decision::In };
     pub(crate) const UNARY_TRANSFORM: Row = Row { tag: 1065, decision: Decision::In };
     pub(crate) const AUTO: Row = Row { tag: 1066, decision: Decision::In };
-    pub(crate) const DEDUCED_TEMPLATE_SPECIALIZATION: Row = Row { tag: 1067, decision: Decision::In };
+    pub(crate) const DEDUCED_TEMPLATE_SPECIALIZATION: Row =
+        Row { tag: 1067, decision: Decision::In };
     pub(crate) const ATTRIBUTED: Row = Row { tag: 1068, decision: Decision::Out };
     pub(crate) const SPLICE: Row = Row { tag: 1069, decision: Decision::Unsupported };
     pub(crate) const DECAYED: Row = Row { tag: 1070, decision: Decision::Out };
@@ -506,20 +509,15 @@ pub(crate) mod builtin_type {
 pub(crate) mod const_array {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("elem", Decision::In),
-        ("size", Decision::In),
-        ("size_expr", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("elem", Decision::In), ("size", Decision::In), ("size_expr", Decision::Out)];
 }
 
 /// `kiln_ast::types::kinds::AddrSpace`.
 pub(crate) mod addr_space {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("0", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("0", Decision::In)];
 }
 
 /// `kiln_ast::types::kinds::TagKeyword`.
@@ -643,6 +641,7 @@ pub(crate) mod type_attr_kind {
     pub(crate) const NO_RETURN: Row = Row { tag: 7, decision: Decision::Out };
     pub(crate) const LIFETIME_BOUND: Row = Row { tag: 8, decision: Decision::Out };
     pub(crate) const OTHER: Row = Row { tag: 9, decision: Decision::Out };
+    pub(crate) const ALIGNED: Row = Row { tag: 10, decision: Decision::Out };
 
     pub(crate) fn row(v: &kiln::ast::types::TypeAttrKind) -> Row {
         match v {
@@ -655,6 +654,7 @@ pub(crate) mod type_attr_kind {
             kiln::ast::types::TypeAttrKind::NoReturn => NO_RETURN,
             kiln::ast::types::TypeAttrKind::LifetimeBound => LIFETIME_BOUND,
             kiln::ast::types::TypeAttrKind::Other => OTHER,
+            kiln::ast::types::TypeAttrKind::Aligned => ALIGNED,
         }
     }
 }
@@ -871,10 +871,8 @@ pub(crate) mod noexcept_value {
 pub(crate) mod type_list {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("start", Decision::Out),
-        ("len", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("start", Decision::Out), ("len", Decision::Out)];
 }
 
 /// `kiln_ast::types::nns::Nns`.
@@ -934,7 +932,8 @@ pub(crate) mod template_name {
     pub(crate) const TEMPLATE_TEMPLATE_PARM: Row = Row { tag: 5, decision: Decision::Out };
     pub(crate) const CANON_TEMPLATE_TEMPLATE_PARM: Row = Row { tag: 6, decision: Decision::In };
     pub(crate) const SUBST_TEMPLATE_TEMPLATE_PARM: Row = Row { tag: 7, decision: Decision::Out };
-    pub(crate) const SUBST_TEMPLATE_TEMPLATE_PARM_PACK: Row = Row { tag: 8, decision: Decision::In };
+    pub(crate) const SUBST_TEMPLATE_TEMPLATE_PARM_PACK: Row =
+        Row { tag: 8, decision: Decision::In };
     pub(crate) const USING: Row = Row { tag: 9, decision: Decision::Out };
     pub(crate) const OVERLOADED: Row = Row { tag: 10, decision: Decision::In };
     pub(crate) const SPLICE: Row = Row { tag: 11, decision: Decision::Unsupported };
@@ -947,9 +946,15 @@ pub(crate) mod template_name {
             kiln::ast::types::TemplateName::DependentIdentifier { .. } => DEPENDENT_IDENTIFIER,
             kiln::ast::types::TemplateName::DependentOperator { .. } => DEPENDENT_OPERATOR,
             kiln::ast::types::TemplateName::TemplateTemplateParm { .. } => TEMPLATE_TEMPLATE_PARM,
-            kiln::ast::types::TemplateName::CanonTemplateTemplateParm { .. } => CANON_TEMPLATE_TEMPLATE_PARM,
-            kiln::ast::types::TemplateName::SubstTemplateTemplateParm { .. } => SUBST_TEMPLATE_TEMPLATE_PARM,
-            kiln::ast::types::TemplateName::SubstTemplateTemplateParmPack { .. } => SUBST_TEMPLATE_TEMPLATE_PARM_PACK,
+            kiln::ast::types::TemplateName::CanonTemplateTemplateParm { .. } => {
+                CANON_TEMPLATE_TEMPLATE_PARM
+            }
+            kiln::ast::types::TemplateName::SubstTemplateTemplateParm { .. } => {
+                SUBST_TEMPLATE_TEMPLATE_PARM
+            }
+            kiln::ast::types::TemplateName::SubstTemplateTemplateParmPack { .. } => {
+                SUBST_TEMPLATE_TEMPLATE_PARM_PACK
+            }
             kiln::ast::types::TemplateName::Using { .. } => USING,
             kiln::ast::types::TemplateName::Overloaded(..) => OVERLOADED,
             kiln::ast::types::TemplateName::Splice { .. } => SPLICE,
@@ -962,10 +967,8 @@ pub(crate) mod template_name {
 pub(crate) mod decl_set {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("start", Decision::Out),
-        ("len", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("start", Decision::Out), ("len", Decision::Out)];
 }
 
 /// `kiln_ast::types::args::ArgView`.
@@ -1013,11 +1016,8 @@ pub(crate) mod arg_kind {
 pub(crate) mod template_arg {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("kind", Decision::Out),
-        ("a", Decision::Out),
-        ("b", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("kind", Decision::Out), ("a", Decision::Out), ("b", Decision::Out)];
 }
 
 /// `kiln_ast::types::args::ListEntry`.
@@ -1048,22 +1048,16 @@ pub(crate) mod arg_table {
 pub(crate) mod keyed_entry {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("key", Decision::Out),
-        ("canon", Decision::Out),
-        ("flags", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("key", Decision::Out), ("canon", Decision::Out), ("flags", Decision::Out)];
 }
 
 /// `kiln_ast::types::intern::KeyedTable`.
 pub(crate) mod keyed_table {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("entries", Decision::Out),
-        ("intern.absent", Decision::Out),
-        ("intern", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("entries", Decision::Out), ("intern.absent", Decision::Out), ("intern", Decision::Out)];
 }
 
 /// `kiln_ast::types::node::Store`.
@@ -1096,6 +1090,7 @@ pub(crate) mod type_context {
         ("dtst_first_spelling", Decision::Out),
         ("exc_protos", Decision::Out),
         ("arg_origins", Decision::Out),
+        ("reflection_arg_keys", Decision::Out),
         ("expr_origins", Decision::Out),
         ("alias_converted", Decision::Out),
         ("nns", Decision::Out),
@@ -1116,9 +1111,7 @@ pub(crate) mod type_context {
 pub(crate) mod type_options {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("noexcept_in_type", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("noexcept_in_type", Decision::Out)];
 }
 
 /// `kiln_ast::types::layout::TargetTypes`.
@@ -1189,9 +1182,7 @@ pub(crate) mod record_layout {
 pub(crate) mod layout_cache {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("map", Decision::Demand),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("map", Decision::Demand)];
 }
 
 /// `kiln_ast::decl::DeclKind`.
@@ -1220,7 +1211,8 @@ pub(crate) mod decl_kind {
     pub(crate) const ENUM_CONSTANT: Row = Row { tag: 276, decision: Decision::In };
     pub(crate) const CXX_RECORD: Row = Row { tag: 277, decision: Decision::In };
     pub(crate) const CLASS_TEMPLATE_SPECIALIZATION: Row = Row { tag: 278, decision: Decision::In };
-    pub(crate) const CLASS_TEMPLATE_PARTIAL_SPECIALIZATION: Row = Row { tag: 279, decision: Decision::In };
+    pub(crate) const CLASS_TEMPLATE_PARTIAL_SPECIALIZATION: Row =
+        Row { tag: 279, decision: Decision::In };
     pub(crate) const FIELD: Row = Row { tag: 280, decision: Decision::In };
     pub(crate) const INDIRECT_FIELD: Row = Row { tag: 281, decision: Decision::In };
     pub(crate) const ACCESS_SPEC: Row = Row { tag: 282, decision: Decision::Out };
@@ -1237,7 +1229,8 @@ pub(crate) mod decl_kind {
     pub(crate) const IMPLICIT_PARAM: Row = Row { tag: 293, decision: Decision::Unsupported };
     pub(crate) const BINDING: Row = Row { tag: 294, decision: Decision::In };
     pub(crate) const VAR_TEMPLATE_SPECIALIZATION: Row = Row { tag: 295, decision: Decision::In };
-    pub(crate) const VAR_TEMPLATE_PARTIAL_SPECIALIZATION: Row = Row { tag: 296, decision: Decision::In };
+    pub(crate) const VAR_TEMPLATE_PARTIAL_SPECIALIZATION: Row =
+        Row { tag: 296, decision: Decision::In };
     pub(crate) const CLASS_TEMPLATE: Row = Row { tag: 297, decision: Decision::In };
     pub(crate) const FUNCTION_TEMPLATE: Row = Row { tag: 298, decision: Decision::In };
     pub(crate) const VAR_TEMPLATE: Row = Row { tag: 299, decision: Decision::In };
@@ -1247,7 +1240,8 @@ pub(crate) mod decl_kind {
     pub(crate) const TEMPLATE_TYPE_PARM: Row = Row { tag: 303, decision: Decision::In };
     pub(crate) const NON_TYPE_TEMPLATE_PARM: Row = Row { tag: 304, decision: Decision::In };
     pub(crate) const TEMPLATE_TEMPLATE_PARM: Row = Row { tag: 305, decision: Decision::In };
-    pub(crate) const IMPLICIT_CONCEPT_SPECIALIZATION: Row = Row { tag: 306, decision: Decision::Unsupported };
+    pub(crate) const IMPLICIT_CONCEPT_SPECIALIZATION: Row =
+        Row { tag: 306, decision: Decision::Unsupported };
     pub(crate) const REQUIRES_EXPR_BODY: Row = Row { tag: 307, decision: Decision::Out };
     pub(crate) const LIFETIME_EXTENDED_TEMPORARY: Row = Row { tag: 308, decision: Decision::In };
     pub(crate) const TEMPLATE_PARAM_OBJECT: Row = Row { tag: 309, decision: Decision::In };
@@ -1280,7 +1274,9 @@ pub(crate) mod decl_kind {
             kiln::ast::decl::DeclKind::EnumConstant => ENUM_CONSTANT,
             kiln::ast::decl::DeclKind::CXXRecord => CXX_RECORD,
             kiln::ast::decl::DeclKind::ClassTemplateSpecialization => CLASS_TEMPLATE_SPECIALIZATION,
-            kiln::ast::decl::DeclKind::ClassTemplatePartialSpecialization => CLASS_TEMPLATE_PARTIAL_SPECIALIZATION,
+            kiln::ast::decl::DeclKind::ClassTemplatePartialSpecialization => {
+                CLASS_TEMPLATE_PARTIAL_SPECIALIZATION
+            }
             kiln::ast::decl::DeclKind::Field => FIELD,
             kiln::ast::decl::DeclKind::IndirectField => INDIRECT_FIELD,
             kiln::ast::decl::DeclKind::AccessSpec => ACCESS_SPEC,
@@ -1297,7 +1293,9 @@ pub(crate) mod decl_kind {
             kiln::ast::decl::DeclKind::ImplicitParam => IMPLICIT_PARAM,
             kiln::ast::decl::DeclKind::Binding => BINDING,
             kiln::ast::decl::DeclKind::VarTemplateSpecialization => VAR_TEMPLATE_SPECIALIZATION,
-            kiln::ast::decl::DeclKind::VarTemplatePartialSpecialization => VAR_TEMPLATE_PARTIAL_SPECIALIZATION,
+            kiln::ast::decl::DeclKind::VarTemplatePartialSpecialization => {
+                VAR_TEMPLATE_PARTIAL_SPECIALIZATION
+            }
             kiln::ast::decl::DeclKind::ClassTemplate => CLASS_TEMPLATE,
             kiln::ast::decl::DeclKind::FunctionTemplate => FUNCTION_TEMPLATE,
             kiln::ast::decl::DeclKind::VarTemplate => VAR_TEMPLATE,
@@ -1307,7 +1305,9 @@ pub(crate) mod decl_kind {
             kiln::ast::decl::DeclKind::TemplateTypeParm => TEMPLATE_TYPE_PARM,
             kiln::ast::decl::DeclKind::NonTypeTemplateParm => NON_TYPE_TEMPLATE_PARM,
             kiln::ast::decl::DeclKind::TemplateTemplateParm => TEMPLATE_TEMPLATE_PARM,
-            kiln::ast::decl::DeclKind::ImplicitConceptSpecialization => IMPLICIT_CONCEPT_SPECIALIZATION,
+            kiln::ast::decl::DeclKind::ImplicitConceptSpecialization => {
+                IMPLICIT_CONCEPT_SPECIALIZATION
+            }
             kiln::ast::decl::DeclKind::RequiresExprBody => REQUIRES_EXPR_BODY,
             kiln::ast::decl::DeclKind::LifetimeExtendedTemporary => LIFETIME_EXTENDED_TEMPORARY,
             kiln::ast::decl::DeclKind::TemplateParamObject => TEMPLATE_PARAM_OBJECT,
@@ -1529,20 +1529,16 @@ pub(crate) mod payload {
 pub(crate) mod redecl {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("prev", Decision::Out),
-        ("group", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("prev", Decision::Out), ("group", Decision::Out)];
 }
 
 /// `kiln_ast::decl::Members`.
 pub(crate) mod members {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("first", Decision::Out),
-        ("last", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("first", Decision::Out), ("last", Decision::Out)];
 }
 
 /// `kiln_ast::decl::FunctionData`.
@@ -1748,9 +1744,7 @@ pub(crate) mod init_style {
 pub(crate) mod var_eval {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("0", Decision::Demand),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("0", Decision::Demand)];
 }
 
 /// `kiln_ast::decl::VarEvalState`.
@@ -1938,21 +1932,15 @@ pub(crate) mod enum_data {
 pub(crate) mod enumerator_data {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("value", Decision::In),
-        ("init", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("value", Decision::In), ("init", Decision::In)];
 }
 
 /// `kiln_ast::decl::TypedefData`.
 pub(crate) mod typedef_data {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("redecl", Decision::Out),
-        ("underlying", Decision::In),
-        ("templ", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("redecl", Decision::Out), ("underlying", Decision::In), ("templ", Decision::In)];
 }
 
 /// `kiln_ast::decl::CtorInitKind`.
@@ -2008,11 +1996,8 @@ pub(crate) mod namespace_data {
 pub(crate) mod scope_data {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("members", Decision::Out),
-        ("aux-lang", Decision::In),
-        ("aux-braceless", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("members", Decision::Out), ("aux-lang", Decision::In), ("aux-braceless", Decision::Out)];
 }
 
 /// `kiln_ast::decl::LinkageLang`.
@@ -2044,10 +2029,8 @@ pub(crate) mod linkage {
 pub(crate) mod static_assert_data {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("cond", Decision::In),
-        ("message", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("cond", Decision::In), ("message", Decision::In)];
 }
 
 /// `kiln_ast::decl::FriendTarget`.
@@ -2089,18 +2072,14 @@ pub(crate) mod friend_form {
 pub(crate) mod friend_form_flags {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("0", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("0", Decision::Out)];
 }
 
 /// `kiln_ast::friend_form::FriendDeclSpecBits`.
 pub(crate) mod friend_decl_spec_bits {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("0", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("0", Decision::Out)];
 }
 
 /// `kiln_ast::friend_form::FriendDeclSpecLocs`.
@@ -2167,7 +2146,9 @@ pub(crate) mod friend_binding_rule {
             kiln::ast::friend_form::FriendBindingRule::Qualified => QUALIFIED,
             kiln::ast::friend_form::FriendBindingRule::EnclosingClass => ENCLOSING_CLASS,
             kiln::ast::friend_form::FriendBindingRule::Implicit => IMPLICIT,
-            kiln::ast::friend_form::FriendBindingRule::InnermostNamespaceSubtree => INNERMOST_NAMESPACE_SUBTREE,
+            kiln::ast::friend_form::FriendBindingRule::InnermostNamespaceSubtree => {
+                INNERMOST_NAMESPACE_SUBTREE
+            }
         }
     }
 }
@@ -2176,10 +2157,7 @@ pub(crate) mod friend_binding_rule {
 pub(crate) mod cold_map {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("name", Decision::Out),
-        ("map", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("name", Decision::Out), ("map", Decision::Out)];
 }
 
 /// `kiln_ast::decl::ColdDeclData`.
@@ -2249,7 +2227,9 @@ pub(crate) mod subst_failed_kind {
         match v {
             kiln::ast::decl::SubstFailedKind::FunctionSignature => FUNCTION_SIGNATURE,
             kiln::ast::decl::SubstFailedKind::ExplicitSpecifier => EXPLICIT_SPECIFIER,
-            kiln::ast::decl::SubstFailedKind::VariablePartialAmbiguity => VARIABLE_PARTIAL_AMBIGUITY,
+            kiln::ast::decl::SubstFailedKind::VariablePartialAmbiguity => {
+                VARIABLE_PARTIAL_AMBIGUITY
+            }
             kiln::ast::decl::SubstFailedKind::ClassPartialAmbiguity => CLASS_PARTIAL_AMBIGUITY,
             kiln::ast::decl::SubstFailedKind::LocalOfFailedSignature => LOCAL_OF_FAILED_SIGNATURE,
             kiln::ast::decl::SubstFailedKind::OtherTrapped => OTHER_TRAPPED,
@@ -2293,50 +2273,38 @@ pub(crate) mod decl_arena {
 pub(crate) mod journal {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("on", Decision::Out),
-        ("overflowed", Decision::Out),
-        ("items", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("on", Decision::Out), ("overflowed", Decision::Out), ("items", Decision::Out)];
 }
 
 /// `kiln_ast::redecl::RedeclGroup`.
 pub(crate) mod redecl_group {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("first", Decision::Out),
-        ("latest", Decision::Out),
-        ("definition", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("first", Decision::Out), ("latest", Decision::Out), ("definition", Decision::Out)];
 }
 
 /// `kiln_ast::redecl::RedeclTable`.
 pub(crate) mod redecl_table {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("groups", Decision::Out),
-        ("journal", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("groups", Decision::Out), ("journal", Decision::Out)];
 }
 
 /// `kiln_ast::lookup::LookupEntry`.
 pub(crate) mod lookup_entry {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("0", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("0", Decision::Out)];
 }
 
 /// `kiln_ast::lookup::LookupFlags`.
 pub(crate) mod lookup_flags {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("0", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("0", Decision::Out)];
 }
 
 /// `kiln_ast::lookup::LookupTables`.
@@ -2522,11 +2490,8 @@ pub(crate) mod switch_data {
 pub(crate) mod case_data {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("lhs", Decision::In),
-        ("rhs", Decision::In),
-        ("sub", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("lhs", Decision::In), ("rhs", Decision::In), ("sub", Decision::In)];
 }
 
 /// `kiln_ast::stmt::LoopData`.
@@ -2841,11 +2806,15 @@ pub(crate) mod expr_kind {
     pub(crate) const PREDEFINED_EXPR: Row = Row { tag: 782, decision: Decision::In };
     pub(crate) const SOURCE_LOC_EXPR: Row = Row { tag: 783, decision: Decision::In };
     pub(crate) const UNRESOLVED_LOOKUP_EXPR: Row = Row { tag: 784, decision: Decision::In };
-    pub(crate) const UNRESOLVED_MEMBER_EXPR: Row = Row { tag: 785, decision: Decision::Unsupported };
+    pub(crate) const UNRESOLVED_MEMBER_EXPR: Row =
+        Row { tag: 785, decision: Decision::Unsupported };
     pub(crate) const DEPENDENT_SCOPE_DECL_REF_EXPR: Row = Row { tag: 786, decision: Decision::In };
-    pub(crate) const CXX_DEPENDENT_SCOPE_MEMBER_EXPR: Row = Row { tag: 787, decision: Decision::In };
-    pub(crate) const SUBST_NON_TYPE_TEMPLATE_PARM_EXPR: Row = Row { tag: 788, decision: Decision::In };
-    pub(crate) const SUBST_NON_TYPE_TEMPLATE_PARM_PACK_EXPR: Row = Row { tag: 789, decision: Decision::In };
+    pub(crate) const CXX_DEPENDENT_SCOPE_MEMBER_EXPR: Row =
+        Row { tag: 787, decision: Decision::In };
+    pub(crate) const SUBST_NON_TYPE_TEMPLATE_PARM_EXPR: Row =
+        Row { tag: 788, decision: Decision::In };
+    pub(crate) const SUBST_NON_TYPE_TEMPLATE_PARM_PACK_EXPR: Row =
+        Row { tag: 789, decision: Decision::In };
     pub(crate) const FUNCTION_PARM_PACK_EXPR: Row = Row { tag: 790, decision: Decision::In };
     pub(crate) const UNARY_OPERATOR: Row = Row { tag: 791, decision: Decision::In };
     pub(crate) const BINARY_OPERATOR: Row = Row { tag: 792, decision: Decision::In };
@@ -2946,9 +2915,15 @@ pub(crate) mod expr_kind {
             kiln::ast::expr::ExprKind::UnresolvedLookupExpr => UNRESOLVED_LOOKUP_EXPR,
             kiln::ast::expr::ExprKind::UnresolvedMemberExpr => UNRESOLVED_MEMBER_EXPR,
             kiln::ast::expr::ExprKind::DependentScopeDeclRefExpr => DEPENDENT_SCOPE_DECL_REF_EXPR,
-            kiln::ast::expr::ExprKind::CXXDependentScopeMemberExpr => CXX_DEPENDENT_SCOPE_MEMBER_EXPR,
-            kiln::ast::expr::ExprKind::SubstNonTypeTemplateParmExpr => SUBST_NON_TYPE_TEMPLATE_PARM_EXPR,
-            kiln::ast::expr::ExprKind::SubstNonTypeTemplateParmPackExpr => SUBST_NON_TYPE_TEMPLATE_PARM_PACK_EXPR,
+            kiln::ast::expr::ExprKind::CXXDependentScopeMemberExpr => {
+                CXX_DEPENDENT_SCOPE_MEMBER_EXPR
+            }
+            kiln::ast::expr::ExprKind::SubstNonTypeTemplateParmExpr => {
+                SUBST_NON_TYPE_TEMPLATE_PARM_EXPR
+            }
+            kiln::ast::expr::ExprKind::SubstNonTypeTemplateParmPackExpr => {
+                SUBST_NON_TYPE_TEMPLATE_PARM_PACK_EXPR
+            }
             kiln::ast::expr::ExprKind::FunctionParmPackExpr => FUNCTION_PARM_PACK_EXPR,
             kiln::ast::expr::ExprKind::UnaryOperator => UNARY_OPERATOR,
             kiln::ast::expr::ExprKind::BinaryOperator => BINARY_OPERATOR,
@@ -3323,9 +3298,7 @@ pub(crate) mod object_kind {
 pub(crate) mod expr_flags {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("0", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("0", Decision::Out)];
 }
 
 /// `kiln_ast::expr::ExprDeps`.
@@ -3505,8 +3478,10 @@ pub(crate) mod cast_kind {
     pub(crate) const FLOATING_COMPLEX_TO_REAL: Row = Row { tag: 42, decision: Decision::In };
     pub(crate) const INTEGRAL_COMPLEX_TO_BOOLEAN: Row = Row { tag: 43, decision: Decision::In };
     pub(crate) const FLOATING_COMPLEX_TO_BOOLEAN: Row = Row { tag: 44, decision: Decision::In };
-    pub(crate) const INTEGRAL_COMPLEX_TO_FLOATING_COMPLEX: Row = Row { tag: 45, decision: Decision::In };
-    pub(crate) const FLOATING_COMPLEX_TO_INTEGRAL_COMPLEX: Row = Row { tag: 46, decision: Decision::In };
+    pub(crate) const INTEGRAL_COMPLEX_TO_FLOATING_COMPLEX: Row =
+        Row { tag: 45, decision: Decision::In };
+    pub(crate) const FLOATING_COMPLEX_TO_INTEGRAL_COMPLEX: Row =
+        Row { tag: 46, decision: Decision::In };
     pub(crate) const ADDRESS_SPACE_CONVERSION: Row = Row { tag: 47, decision: Decision::In };
 
     pub(crate) fn row(v: &kiln::ast::expr::CastKind) -> Row {
@@ -3555,8 +3530,12 @@ pub(crate) mod cast_kind {
             kiln::ast::expr::CastKind::FloatingComplexToReal => FLOATING_COMPLEX_TO_REAL,
             kiln::ast::expr::CastKind::IntegralComplexToBoolean => INTEGRAL_COMPLEX_TO_BOOLEAN,
             kiln::ast::expr::CastKind::FloatingComplexToBoolean => FLOATING_COMPLEX_TO_BOOLEAN,
-            kiln::ast::expr::CastKind::IntegralComplexToFloatingComplex => INTEGRAL_COMPLEX_TO_FLOATING_COMPLEX,
-            kiln::ast::expr::CastKind::FloatingComplexToIntegralComplex => FLOATING_COMPLEX_TO_INTEGRAL_COMPLEX,
+            kiln::ast::expr::CastKind::IntegralComplexToFloatingComplex => {
+                INTEGRAL_COMPLEX_TO_FLOATING_COMPLEX
+            }
+            kiln::ast::expr::CastKind::FloatingComplexToIntegralComplex => {
+                FLOATING_COMPLEX_TO_INTEGRAL_COMPLEX
+            }
             kiln::ast::expr::CastKind::AddressSpaceConversion => ADDRESS_SPACE_CONVERSION,
         }
     }
@@ -3717,7 +3696,8 @@ pub(crate) mod type_trait {
     pub(crate) const HAS_TRIVIAL_DESTRUCTOR: Row = Row { tag: 8, decision: Decision::In };
     pub(crate) const HAS_TRIVIAL_MOVE_ASSIGN: Row = Row { tag: 9, decision: Decision::In };
     pub(crate) const HAS_TRIVIAL_MOVE_CONSTRUCTOR: Row = Row { tag: 10, decision: Decision::In };
-    pub(crate) const HAS_UNIQUE_OBJECT_REPRESENTATIONS: Row = Row { tag: 11, decision: Decision::In };
+    pub(crate) const HAS_UNIQUE_OBJECT_REPRESENTATIONS: Row =
+        Row { tag: 11, decision: Decision::In };
     pub(crate) const HAS_VIRTUAL_DESTRUCTOR: Row = Row { tag: 12, decision: Decision::In };
     pub(crate) const IS_ABSTRACT: Row = Row { tag: 13, decision: Decision::In };
     pub(crate) const IS_AGGREGATE: Row = Row { tag: 14, decision: Decision::In };
@@ -3758,7 +3738,8 @@ pub(crate) mod type_trait {
     pub(crate) const IS_TRIVIAL: Row = Row { tag: 49, decision: Decision::In };
     pub(crate) const IS_TRIVIALLY_COPYABLE: Row = Row { tag: 50, decision: Decision::In };
     pub(crate) const IS_TRIVIALLY_DESTRUCTIBLE: Row = Row { tag: 51, decision: Decision::In };
-    pub(crate) const IS_TRIVIALLY_EQUALITY_COMPARABLE: Row = Row { tag: 52, decision: Decision::In };
+    pub(crate) const IS_TRIVIALLY_EQUALITY_COMPARABLE: Row =
+        Row { tag: 52, decision: Decision::In };
     pub(crate) const IS_TRIVIALLY_RELOCATABLE: Row = Row { tag: 53, decision: Decision::In };
     pub(crate) const IS_UNBOUNDED_ARRAY: Row = Row { tag: 54, decision: Decision::In };
     pub(crate) const IS_UNION: Row = Row { tag: 55, decision: Decision::In };
@@ -3779,11 +3760,14 @@ pub(crate) mod type_trait {
     pub(crate) const IS_LAYOUT_COMPATIBLE: Row = Row { tag: 70, decision: Decision::In };
     pub(crate) const IS_NOTHROW_ASSIGNABLE: Row = Row { tag: 71, decision: Decision::In };
     pub(crate) const IS_NOTHROW_CONVERTIBLE: Row = Row { tag: 72, decision: Decision::In };
-    pub(crate) const IS_POINTER_INTERCONVERTIBLE_BASE_OF: Row = Row { tag: 73, decision: Decision::In };
+    pub(crate) const IS_POINTER_INTERCONVERTIBLE_BASE_OF: Row =
+        Row { tag: 73, decision: Decision::In };
     pub(crate) const IS_TRIVIALLY_ASSIGNABLE: Row = Row { tag: 74, decision: Decision::In };
     pub(crate) const REFERENCE_BINDS_TO_TEMPORARY: Row = Row { tag: 75, decision: Decision::In };
-    pub(crate) const REFERENCE_CONSTRUCTS_FROM_TEMPORARY: Row = Row { tag: 76, decision: Decision::In };
-    pub(crate) const REFERENCE_CONVERTS_FROM_TEMPORARY: Row = Row { tag: 77, decision: Decision::In };
+    pub(crate) const REFERENCE_CONSTRUCTS_FROM_TEMPORARY: Row =
+        Row { tag: 76, decision: Decision::In };
+    pub(crate) const REFERENCE_CONVERTS_FROM_TEMPORARY: Row =
+        Row { tag: 77, decision: Decision::In };
     pub(crate) const IS_CONSTRUCTIBLE: Row = Row { tag: 78, decision: Decision::In };
     pub(crate) const IS_NOTHROW_CONSTRUCTIBLE: Row = Row { tag: 79, decision: Decision::In };
     pub(crate) const IS_TRIVIALLY_CONSTRUCTIBLE: Row = Row { tag: 80, decision: Decision::In };
@@ -3808,12 +3792,16 @@ pub(crate) mod type_trait {
             kiln::ast::expr::TypeTrait::HasNothrowCopy => HAS_NOTHROW_COPY,
             kiln::ast::expr::TypeTrait::HasNothrowMoveAssign => HAS_NOTHROW_MOVE_ASSIGN,
             kiln::ast::expr::TypeTrait::HasTrivialAssign => HAS_TRIVIAL_ASSIGN,
-            kiln::ast::expr::TypeTrait::HasTrivialDefaultConstructor => HAS_TRIVIAL_DEFAULT_CONSTRUCTOR,
+            kiln::ast::expr::TypeTrait::HasTrivialDefaultConstructor => {
+                HAS_TRIVIAL_DEFAULT_CONSTRUCTOR
+            }
             kiln::ast::expr::TypeTrait::HasTrivialCopy => HAS_TRIVIAL_COPY,
             kiln::ast::expr::TypeTrait::HasTrivialDestructor => HAS_TRIVIAL_DESTRUCTOR,
             kiln::ast::expr::TypeTrait::HasTrivialMoveAssign => HAS_TRIVIAL_MOVE_ASSIGN,
             kiln::ast::expr::TypeTrait::HasTrivialMoveConstructor => HAS_TRIVIAL_MOVE_CONSTRUCTOR,
-            kiln::ast::expr::TypeTrait::HasUniqueObjectRepresentations => HAS_UNIQUE_OBJECT_REPRESENTATIONS,
+            kiln::ast::expr::TypeTrait::HasUniqueObjectRepresentations => {
+                HAS_UNIQUE_OBJECT_REPRESENTATIONS
+            }
             kiln::ast::expr::TypeTrait::HasVirtualDestructor => HAS_VIRTUAL_DESTRUCTOR,
             kiln::ast::expr::TypeTrait::IsAbstract => IS_ABSTRACT,
             kiln::ast::expr::TypeTrait::IsAggregate => IS_AGGREGATE,
@@ -3854,7 +3842,9 @@ pub(crate) mod type_trait {
             kiln::ast::expr::TypeTrait::IsTrivial => IS_TRIVIAL,
             kiln::ast::expr::TypeTrait::IsTriviallyCopyable => IS_TRIVIALLY_COPYABLE,
             kiln::ast::expr::TypeTrait::IsTriviallyDestructible => IS_TRIVIALLY_DESTRUCTIBLE,
-            kiln::ast::expr::TypeTrait::IsTriviallyEqualityComparable => IS_TRIVIALLY_EQUALITY_COMPARABLE,
+            kiln::ast::expr::TypeTrait::IsTriviallyEqualityComparable => {
+                IS_TRIVIALLY_EQUALITY_COMPARABLE
+            }
             kiln::ast::expr::TypeTrait::IsTriviallyRelocatable => IS_TRIVIALLY_RELOCATABLE,
             kiln::ast::expr::TypeTrait::IsUnboundedArray => IS_UNBOUNDED_ARRAY,
             kiln::ast::expr::TypeTrait::IsUnion => IS_UNION,
@@ -3875,11 +3865,17 @@ pub(crate) mod type_trait {
             kiln::ast::expr::TypeTrait::IsLayoutCompatible => IS_LAYOUT_COMPATIBLE,
             kiln::ast::expr::TypeTrait::IsNothrowAssignable => IS_NOTHROW_ASSIGNABLE,
             kiln::ast::expr::TypeTrait::IsNothrowConvertible => IS_NOTHROW_CONVERTIBLE,
-            kiln::ast::expr::TypeTrait::IsPointerInterconvertibleBaseOf => IS_POINTER_INTERCONVERTIBLE_BASE_OF,
+            kiln::ast::expr::TypeTrait::IsPointerInterconvertibleBaseOf => {
+                IS_POINTER_INTERCONVERTIBLE_BASE_OF
+            }
             kiln::ast::expr::TypeTrait::IsTriviallyAssignable => IS_TRIVIALLY_ASSIGNABLE,
             kiln::ast::expr::TypeTrait::ReferenceBindsToTemporary => REFERENCE_BINDS_TO_TEMPORARY,
-            kiln::ast::expr::TypeTrait::ReferenceConstructsFromTemporary => REFERENCE_CONSTRUCTS_FROM_TEMPORARY,
-            kiln::ast::expr::TypeTrait::ReferenceConvertsFromTemporary => REFERENCE_CONVERTS_FROM_TEMPORARY,
+            kiln::ast::expr::TypeTrait::ReferenceConstructsFromTemporary => {
+                REFERENCE_CONSTRUCTS_FROM_TEMPORARY
+            }
+            kiln::ast::expr::TypeTrait::ReferenceConvertsFromTemporary => {
+                REFERENCE_CONVERTS_FROM_TEMPORARY
+            }
             kiln::ast::expr::TypeTrait::IsConstructible => IS_CONSTRUCTIBLE,
             kiln::ast::expr::TypeTrait::IsNothrowConstructible => IS_NOTHROW_CONSTRUCTIBLE,
             kiln::ast::expr::TypeTrait::IsTriviallyConstructible => IS_TRIVIALLY_CONSTRUCTIBLE,
@@ -4021,11 +4017,8 @@ pub(crate) mod generic_control {
 pub(crate) mod generic_assoc {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("ty", Decision::In),
-        ("ty_loc", Decision::Out),
-        ("expr", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("ty", Decision::In), ("ty_loc", Decision::Out), ("expr", Decision::In)];
 }
 
 /// `kiln_ast::expr::CoawaitParts`.
@@ -4074,11 +4067,8 @@ pub(crate) mod decl_ref_extra {
 pub(crate) mod compound_assign_extra {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("rhs", Decision::In),
-        ("lhs_ty", Decision::In),
-        ("result_ty", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("rhs", Decision::In), ("lhs_ty", Decision::In), ("result_ty", Decision::In)];
 }
 
 /// `kiln_ast::expr::Designator`.
@@ -4149,11 +4139,8 @@ pub(crate) mod offsetof_node {
 pub(crate) mod init_list_extra {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("array_filler", Decision::In),
-        ("union_field", Decision::In),
-        ("rbrace", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("array_filler", Decision::In), ("union_field", Decision::In), ("rbrace", Decision::Out)];
 }
 
 /// `kiln_ast::expr::NewExtra`.
@@ -4191,10 +4178,7 @@ pub(crate) mod source_loc_values {
 pub(crate) mod array_trait_extra {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("dim", Decision::In),
-        ("value", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("dim", Decision::In), ("value", Decision::In)];
 }
 
 /// `kiln_ast::expr::SrcLocRole`.
@@ -4237,10 +4221,8 @@ pub(crate) mod string_maker {
 pub(crate) mod use_immediate {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("invocation", Decision::Out),
-        ("value", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("invocation", Decision::Out), ("value", Decision::Out)];
 }
 
 /// `kiln_ast::expr::ColdExprData`.
@@ -4456,30 +4438,21 @@ pub(crate) mod byte_image {
 pub(crate) mod byte_range {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("start", Decision::In),
-        ("len", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("start", Decision::In), ("len", Decision::In)];
 }
 
 /// `kiln_ast::consts::value::Reloc`.
 pub(crate) mod reloc {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("at", Decision::In),
-        ("value", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("at", Decision::In), ("value", Decision::In)];
 }
 
 /// `kiln_ast::consts::value::UnionMember`.
 pub(crate) mod union_member {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("at", Decision::In),
-        ("field", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("at", Decision::In), ("field", Decision::In)];
 }
 
 /// `kiln_ast::consts::value::ShadowKind`.
@@ -4503,10 +4476,8 @@ pub(crate) mod shadow_kind {
 pub(crate) mod shadow_run {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("range", Decision::Out),
-        ("kind", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("range", Decision::Out), ("kind", Decision::Out)];
 }
 
 /// `kiln_ast::consts::Node`.
@@ -4556,21 +4527,16 @@ pub(crate) mod pools {
 pub(crate) mod upath_rec {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("start", Decision::Out),
-        ("len", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("start", Decision::Out), ("len", Decision::Out)];
 }
 
 /// `kiln_ast::consts::ConstStore`.
 pub(crate) mod const_store {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("pools", Decision::Out),
-        ("table", Decision::Out),
-        ("upath_ix", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("pools", Decision::Out), ("table", Decision::Out), ("upath_ix", Decision::Out)];
 }
 
 /// `kiln_ast::decl::TemplLinkKind`.
@@ -4702,16 +4668,22 @@ pub(crate) mod spec_kind {
     pub(crate) const UNDECLARED: Row = Row { tag: 1, decision: Decision::Out };
     pub(crate) const IMPLICIT_INSTANTIATION: Row = Row { tag: 2, decision: Decision::In };
     pub(crate) const EXPLICIT_SPECIALIZATION: Row = Row { tag: 3, decision: Decision::In };
-    pub(crate) const EXPLICIT_INSTANTIATION_DECLARATION: Row = Row { tag: 4, decision: Decision::In };
-    pub(crate) const EXPLICIT_INSTANTIATION_DEFINITION: Row = Row { tag: 5, decision: Decision::In };
+    pub(crate) const EXPLICIT_INSTANTIATION_DECLARATION: Row =
+        Row { tag: 4, decision: Decision::In };
+    pub(crate) const EXPLICIT_INSTANTIATION_DEFINITION: Row =
+        Row { tag: 5, decision: Decision::In };
 
     pub(crate) fn row(v: &kiln::ast::templates::SpecKind) -> Row {
         match v {
             kiln::ast::templates::SpecKind::Undeclared => UNDECLARED,
             kiln::ast::templates::SpecKind::ImplicitInstantiation => IMPLICIT_INSTANTIATION,
             kiln::ast::templates::SpecKind::ExplicitSpecialization => EXPLICIT_SPECIALIZATION,
-            kiln::ast::templates::SpecKind::ExplicitInstantiationDeclaration => EXPLICIT_INSTANTIATION_DECLARATION,
-            kiln::ast::templates::SpecKind::ExplicitInstantiationDefinition => EXPLICIT_INSTANTIATION_DEFINITION,
+            kiln::ast::templates::SpecKind::ExplicitInstantiationDeclaration => {
+                EXPLICIT_INSTANTIATION_DECLARATION
+            }
+            kiln::ast::templates::SpecKind::ExplicitInstantiationDefinition => {
+                EXPLICIT_INSTANTIATION_DEFINITION
+            }
         }
     }
 }
@@ -4780,11 +4752,8 @@ pub(crate) mod arg_shape {
 pub(crate) mod pattern_mem_inits {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("colon", Decision::Out),
-        ("failed", Decision::Unsupported),
-        ("inits", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("colon", Decision::Out), ("failed", Decision::Unsupported), ("inits", Decision::In)];
 }
 
 /// `kiln_ast::templates::PatternMemInit`.
@@ -4910,29 +4879,23 @@ pub(crate) mod oper_lookups {
 pub(crate) mod oper_candidate {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("decl", Decision::In),
-        ("found", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("decl", Decision::In), ("found", Decision::Out)];
 }
 
 /// `kiln_ast::oper_lookup::OperSetId`.
 pub(crate) mod oper_set_id {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("0", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("0", Decision::Out)];
 }
 
 /// `kiln_ast::oper_lookup::SetSpan`.
 pub(crate) mod set_span {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("start", Decision::Out),
-        ("len", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("start", Decision::Out), ("len", Decision::Out)];
 }
 
 /// `kiln_ast::attr::AttrKind`.
@@ -4969,7 +4932,8 @@ pub(crate) mod attr_kind {
     pub(crate) const DIAGNOSE_IF: Row = Row { tag: 28, decision: Decision::In };
     pub(crate) const TRIVIAL_ABI: Row = Row { tag: 29, decision: Decision::In };
     pub(crate) const PREFERRED_NAME: Row = Row { tag: 30, decision: Decision::In };
-    pub(crate) const EXCLUDE_FROM_EXPLICIT_INSTANTIATION: Row = Row { tag: 31, decision: Decision::In };
+    pub(crate) const EXCLUDE_FROM_EXPLICIT_INSTANTIATION: Row =
+        Row { tag: 31, decision: Decision::In };
     pub(crate) const ABI_TAG: Row = Row { tag: 32, decision: Decision::In };
     pub(crate) const INTERNAL_LINKAGE: Row = Row { tag: 33, decision: Decision::In };
     pub(crate) const LIFETIMEBOUND: Row = Row { tag: 34, decision: Decision::In };
@@ -5046,7 +5010,8 @@ pub(crate) mod attr_kind {
     pub(crate) const NO_PROFILE_INSTRUMENT_FUNCTION: Row = Row { tag: 105, decision: Decision::In };
     pub(crate) const XRAY_INSTRUMENT: Row = Row { tag: 106, decision: Decision::In };
     pub(crate) const XRAY_LOG_ARGS: Row = Row { tag: 107, decision: Decision::In };
-    pub(crate) const DISABLE_SANITIZER_INSTRUMENTATION: Row = Row { tag: 108, decision: Decision::In };
+    pub(crate) const DISABLE_SANITIZER_INSTRUMENTATION: Row =
+        Row { tag: 108, decision: Decision::In };
     pub(crate) const NOCF_CHECK: Row = Row { tag: 109, decision: Decision::In };
     pub(crate) const FUNCTION_RETURN: Row = Row { tag: 110, decision: Decision::In };
     pub(crate) const CFI_CANONICAL_JUMP_TABLE: Row = Row { tag: 111, decision: Decision::In };
@@ -5228,11 +5193,8 @@ pub(crate) mod attr_syntax {
 pub(crate) mod loop_hint {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("option", Decision::In),
-        ("state", Decision::In),
-        ("spelling", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("option", Decision::In), ("state", Decision::In), ("spelling", Decision::In)];
 }
 
 /// `kiln_ast::attr::LoopHintOption`.
@@ -5263,7 +5225,9 @@ pub(crate) mod loop_hint_option {
             kiln::ast::attr::LoopHintOption::UnrollAndJam => UNROLL_AND_JAM,
             kiln::ast::attr::LoopHintOption::UnrollAndJamCount => UNROLL_AND_JAM_COUNT,
             kiln::ast::attr::LoopHintOption::PipelineDisabled => PIPELINE_DISABLED,
-            kiln::ast::attr::LoopHintOption::PipelineInitiationInterval => PIPELINE_INITIATION_INTERVAL,
+            kiln::ast::attr::LoopHintOption::PipelineInitiationInterval => {
+                PIPELINE_INITIATION_INTERVAL
+            }
             kiln::ast::attr::LoopHintOption::Distribute => DISTRIBUTE,
             kiln::ast::attr::LoopHintOption::VectorizePredicate => VECTORIZE_PREDICATE,
         }
@@ -5320,20 +5284,15 @@ pub(crate) mod loop_hint_spelling {
 pub(crate) mod sanitizer_set {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("0", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("0", Decision::In)];
 }
 
 /// `kiln_ast::attr::AttrArena`.
 pub(crate) mod attr_arena {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("nodes", Decision::Out),
-        ("kinds", Decision::Out),
-        ("decl_attrs", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("nodes", Decision::Out), ("kinds", Decision::Out), ("decl_attrs", Decision::In)];
 }
 
 /// `kiln_ast::names::DeclNameKind`.
@@ -5480,21 +5439,16 @@ pub(crate) mod overloaded_operator {
 pub(crate) mod name_table {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("special", Decision::Out),
-        ("index", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("special", Decision::Out), ("index", Decision::Out)];
 }
 
 /// `kiln_ast::strings::Entry`.
 pub(crate) mod entry {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("start", Decision::In),
-        ("len", Decision::Out),
-        ("enc", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("start", Decision::In), ("len", Decision::Out), ("enc", Decision::In)];
 }
 
 /// `kiln_ast::strings::StringEncoding`.
@@ -5524,11 +5478,8 @@ pub(crate) mod string_encoding {
 pub(crate) mod string_pool {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("bytes", Decision::Out),
-        ("entries", Decision::Out),
-        ("table", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("bytes", Decision::Out), ("entries", Decision::Out), ("table", Decision::Out)];
 }
 
 /// `kiln_ast::lambda::LambdaData`.
@@ -5610,19 +5561,15 @@ pub(crate) mod capture_kind {
 pub(crate) mod lambda_mangling {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("number", Decision::In),
-        ("context", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("number", Decision::In), ("context", Decision::In)];
 }
 
 /// `kiln_ast::lambda::LambdaArena`.
 pub(crate) mod lambda_arena {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("records", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("records", Decision::Out)];
 }
 
 /// `kiln_ast::annot::Annotation`.
@@ -5642,29 +5589,22 @@ pub(crate) mod annotation {
 pub(crate) mod annot_arena {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("nodes", Decision::Out),
-        ("of_decl", Decision::In),
-        ("of_base", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("nodes", Decision::Out), ("of_decl", Decision::In), ("of_base", Decision::In)];
 }
 
 /// `kiln_ast::class::ClassCache`.
 pub(crate) mod class_cache {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("map", Decision::Demand),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("map", Decision::Demand)];
 }
 
 /// `kiln_ast::class::SubobjectId`.
 pub(crate) mod subobject_id {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("0", Decision::Demand),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("0", Decision::Demand)];
 }
 
 /// `kiln_ast::class::Subobject`.
@@ -5683,10 +5623,8 @@ pub(crate) mod subobject {
 pub(crate) mod class_virtuals {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("subobjects", Decision::Demand),
-        ("overriders", Decision::Demand),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("subobjects", Decision::Demand), ("overriders", Decision::Demand)];
 }
 
 /// `kiln_ast::class::VTableComponent`.
@@ -5747,19 +5685,15 @@ pub(crate) mod v_table_layout {
 pub(crate) mod vtt_component {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("vtable_index", Decision::Demand),
-        ("base", Decision::Demand),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("vtable_index", Decision::Demand), ("base", Decision::Demand)];
 }
 
 /// `kiln_ast::class::CmpCategories`.
 pub(crate) mod cmp_categories {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("infos", Decision::Demand),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("infos", Decision::Demand)];
 }
 
 /// `kiln_ast::class::CmpCategoryInfo`.
@@ -5830,11 +5764,8 @@ pub(crate) mod module_table {
 pub(crate) mod owner {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("unit", Decision::In),
-        ("purview", Decision::In),
-        ("exported", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("unit", Decision::In), ("purview", Decision::In), ("exported", Decision::In)];
 }
 
 /// `kiln_ast::modules::UnitInfo`.
@@ -6032,53 +5963,40 @@ pub(crate) mod clause_extents {
 pub(crate) mod mem_init_item_extent {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("first", Decision::Out),
-        ("last", Decision::Out),
-        ("comma", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("first", Decision::Out), ("last", Decision::Out), ("comma", Decision::Out)];
 }
 
 /// `kiln_ast::clause_extents::MemInitListExtent`.
 pub(crate) mod mem_init_list_extent {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("colon", Decision::Out),
-        ("items", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("colon", Decision::Out), ("items", Decision::Out)];
 }
 
 /// `kiln_ast::clause_extents::BaseItemExtent`.
 pub(crate) mod base_item_extent {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("first", Decision::Out),
-        ("last", Decision::Out),
-        ("comma", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("first", Decision::Out), ("last", Decision::Out), ("comma", Decision::Out)];
 }
 
 /// `kiln_ast::clause_extents::BaseClauseExtent`.
 pub(crate) mod base_clause_extent {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("colon", Decision::Out),
-        ("items", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("colon", Decision::Out), ("items", Decision::Out)];
 }
 
 /// `kiln_ast::clause_extents::TemplateArgItemExtent`.
 pub(crate) mod template_arg_item_extent {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("first", Decision::Out),
-        ("last", Decision::Out),
-        ("comma", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("first", Decision::Out), ("last", Decision::Out), ("comma", Decision::Out)];
 }
 
 /// `kiln_ast::clause_extents::TemplateArgListExtent`.
@@ -6097,11 +6015,8 @@ pub(crate) mod template_arg_list_extent {
 pub(crate) mod lambda_capture_item_extent {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("first", Decision::Out),
-        ("last", Decision::Out),
-        ("comma", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("first", Decision::Out), ("last", Decision::Out), ("comma", Decision::Out)];
 }
 
 /// `kiln_ast::clause_extents::LambdaCaptureListExtent`.
@@ -6222,11 +6137,8 @@ pub(crate) mod module_decl_kind {
 pub(crate) mod written_attr {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("kind", Decision::Out),
-        ("syntax", Decision::Out),
-        ("span", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("kind", Decision::Out), ("syntax", Decision::Out), ("span", Decision::Out)];
 }
 
 /// `kiln_ast::decl_extents::DeclEnd`.
@@ -6262,11 +6174,8 @@ pub(crate) mod namespace_head {
 pub(crate) mod file_range {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("file", Decision::Out),
-        ("start", Decision::Out),
-        ("end", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("file", Decision::Out), ("start", Decision::Out), ("end", Decision::Out)];
 }
 
 /// `kiln_ast::decl_extents::FileRangeError`.
@@ -6296,20 +6205,15 @@ pub(crate) mod file_range_error {
 pub(crate) mod span {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("lo", Decision::Out),
-        ("hi", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("lo", Decision::Out), ("hi", Decision::Out)];
 }
 
 /// `kiln_ast::ast::EvalRejected`.
 pub(crate) mod eval_rejected {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("decls", Decision::Out),
-        ("exprs", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("decls", Decision::Out), ("exprs", Decision::Out)];
 }
 
 /// `kiln_ast::ast::InstantiationMeter`.
@@ -6328,46 +6232,36 @@ pub(crate) mod instantiation_meter {
 pub(crate) mod id_lists {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("spans", Decision::Out),
-        ("data", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] =
+        &[("spans", Decision::Out), ("data", Decision::Out)];
 }
 
 /// `kiln_source::symbol::Interner`.
 pub(crate) mod interner {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("strings", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("strings", Decision::Out)];
 }
 
 /// `kiln_source::symbol::Symbol`.
 pub(crate) mod symbol {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("0", Decision::In),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("0", Decision::In)];
 }
 
 /// `kiln_source::loc::Loc`.
 pub(crate) mod loc {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("0", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("0", Decision::Out)];
 }
 
 /// `kiln_source::loc::FileId`.
 pub(crate) mod file_id {
     use super::Decision;
 
-    pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("0", Decision::Out),
-    ];
+    pub(crate) const ROWS: &[(&str, Decision)] = &[("0", Decision::Out)];
 }
 
 // Obligation 3: the schema hash of every pinned type, per instantiation.
@@ -6387,7 +6281,7 @@ pin!(kiln::ast::types::TagKeyword, 0x1d9c_7a79_8aad_0c7a);
 pin!(kiln::ast::types::VectorKind, 0xaa79_dbec_97f5_9b29);
 pin!(kiln::ast::types::AutoKeyword, 0x0d10_3a2d_66d1_0c29);
 pin!(kiln::ast::types::UnaryTransformKind, 0xe373_1c90_f6ac_66c2);
-pin!(kiln::ast::types::TypeAttrKind, 0xfeeb_fe1b_e3d0_6a03);
+pin!(kiln::ast::types::TypeAttrKind, 0x18d0_5b18_3d4e_f8d6);
 pin!(kiln::ast::types::ExprOperand, 0xa06e_c347_8feb_2171);
 pin!(kiln::ast::types::TypeOfOperand, 0xb4f9_9191_6717_1610);
 pin!(kiln::ast::types::profile::ProfileEntry, 0x56b8_069e_0a35_d0b2);
@@ -6410,7 +6304,7 @@ pin!(kiln::ast::types::args::ArgTable, 0xe695_d10a_1286_38b1);
 pin!(kiln::ast::types::intern::KeyedEntry, 0xe7a7_0180_3200_e996);
 pin!(kiln::ast::types::intern::KeyedTable, 0x70e0_3ff8_4d49_2d1f);
 pin!(kiln::ast::types::node::Store, 0x7874_c602_b3f4_2d77);
-pin!(kiln::ast::types::TypeContext, 0xac82_42db_5c07_12ff);
+pin!(kiln::ast::types::TypeContext, 0x6026_1ded_0ce0_fbf7);
 pin!(kiln::ast::types::TypeOptions, 0x91ff_436b_572e_5e16);
 pin!(kiln::ast::types::TargetTypes, 0xcb6a_cbd0_6784_f36d);
 pin!(kiln::ast::types::FloatFormat, 0x44df_00aa_c1a6_bad9);
@@ -6660,7 +6554,7 @@ pin!(kiln::ast::modules::UnitKind, 0x543e_2228_e73a_14b9);
 pin!(kiln::ast::reflect::Reflectee, 0xa074_c3ec_bac7_39a6);
 pin!(kiln::ast::reflect::DmsDesc, 0x85e8_b3e6_0c93_3925);
 pin!(kiln::ast::reflect::ReflectionTable, 0x7320_84d8_1d3e_3d36);
-pin!(kiln::ast::ast::Ast, 0xc337_7c8f_f933_4f02);
+pin!(kiln::ast::ast::Ast, 0x4532_ebc3_e279_ab7f);
 pin!(kiln::ast::decl_extents::DeclExtents, 0x87ee_ca39_3a9c_50e6);
 pin!(kiln::ast::decl_extents::DeclExtent, 0xcb1f_faf8_1d30_8082);
 pin!(kiln::ast::clause_extents::ClauseExtents, 0x18d9_450b_3d42_c89b);

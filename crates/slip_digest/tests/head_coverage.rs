@@ -56,12 +56,12 @@ fn not_verified(p: &Pair, what: &str) {
 }
 
 /// Rows and misses here are the unkeyed evidence inventoried at the pin.
-/// The previously verifying cells must now have a substitution finding.
-fn partial_pair(p: &Pair, old: (VerdictKind, usize, usize), name: &str) {
-    let (old_verdict, rows, misses) = old;
+/// With no keys-off evidence, the substitution finding must reject the image.
+fn partial_pair(p: &Pair, keys_off: (VerdictKind, usize, usize), name: &str) {
+    let (_, rows, misses) = keys_off;
     assert_eq!(p.verdict, VerdictKind::Mismatch, "{name}: {p:#?}");
     assert_eq!((p.facts.x_rows, p.facts.misses), (rows, misses), "{name}: {p:#?}");
-    if old_verdict == VerdictKind::Verified {
+    if rows == 0 && misses == 0 {
         assert!(p.substitution_finding, "{name}: no substitution finding: {p:#?}");
     }
 }
@@ -137,23 +137,10 @@ fn miss_keyed_elsewhere_is_paid() {
     }
 }
 
-/// Ledger row 108 (Kiln WP-4313), an expected-wrong pin: a C++26
-/// expansion statement in a function that is not a template. Kiln
-/// `d3d1d6964` notes one `SpecMiss` per expansion keyed to the
-/// translation unit and records no row, so `<order>` pays it and the
-/// translation unit is indeterminate (it fails closed; Kiln `89a60edbe`
-/// noted none). The same body in a function template gets a row and no
-/// miss. Kiln WP-4313 keys the rows to each expansion of the `template
-/// for` body: when it is on the pin this fails, and the five fixtures of
-/// row 108 go back to `differ/` and `rules/inert/` (the row's removal).
-///
-/// It is also, until WP-4313, the one test that drives `build` through
-/// its `None` arm (a miss no unit holds: the TU-keyed miss maps to no
-/// unit), so it kills mutant NU2 (`build` drops no-unit misses; re-check
-/// e, N1). When WP-4313 lands that residual (`sf1-build-call-site`)
-/// reopens.
+/// WP-4313 keys references in a C++26 expansion statement to each
+/// expansion of the body, in templated and non-template functions alike.
 #[test]
-fn expansion_stmt_tu_miss_until_kiln_wp4313() {
+fn expansion_stmt_rows_are_keyed_since_kiln_wp4313() {
     let facts = |src: &str| {
         let files = [("main.cpp", src)];
         let mut out = None;
@@ -171,13 +158,7 @@ fn expansion_stmt_tu_miss_until_kiln_wp4313() {
         out.expect("digested")
     };
     let plain = "int ex(int t) { int n = 0; template for (auto x : {1, 2}) { n += x; } return n; }\nint i = ex(0);\n";
-    assert_eq!(
-        facts(plain),
-        (1, 1, 0, true),
-        "(misses, keyed to the TU, rows, <order> pays): either Kiln WP-4313 landed (restore ledger \
-         row 108's fixtures; residual sf1-build-call-site reopens), or `build` no longer owes a miss \
-         no unit holds to <order> (its `None` arm changed: a wrong answer)"
-    );
+    assert_eq!(facts(plain), (0, 0, 1, false), "a row for the non-template expansion");
     let templ = "template <class T> int ex(T t) { int n = 0; template for (auto x : {1, 2}) { n += x; } return n; }\nint i = ex(0);\n";
     assert_eq!(facts(templ), (0, 0, 1, false), "the control: a row, no miss");
 }
@@ -339,26 +320,27 @@ fn k7_partial_macro_form_head_context_matrix() {
 
     const V: (VerdictKind, usize, usize) = (Verified, 0, 0);
     const MISS: (VerdictKind, usize, usize) = (Mismatch, 0, 1);
+    const KEYED: (VerdictKind, usize, usize) = (Mismatch, 0, 0);
     const ROW: (VerdictKind, usize, usize) = (Mismatch, 1, 0);
 
     // Object-like, function-like, nested, partial qualifier, whole type.
     let matrix = [
-        (Class, [V, V, V, V, MISS]),
-        (Variable, [V, V, V, V, MISS]),
+        (Class, [V, V, V, V, KEYED]),
+        (Variable, [V, V, V, V, KEYED]),
         (MemberClass, [MISS, MISS, MISS, V, MISS]),
         (MemberVariable, [MISS, MISS, MISS, V, MISS]),
-        (NestedNamespace, [V, V, V, V, MISS]),
-        (InFunction, [V, V, V, V, MISS]),
-        (IncludedHeader, [V, V, V, V, MISS]),
-        (Requires, [V, V, V, V, MISS]),
-        (DefaultArgs, [V, V, V, V, MISS]),
-        (TemplateTemplateParameter, [V, V, V, V, MISS]),
+        (NestedNamespace, [V, V, V, V, KEYED]),
+        (InFunction, [V, V, V, V, KEYED]),
+        (IncludedHeader, [V, V, V, V, KEYED]),
+        (Requires, [V, V, V, V, KEYED]),
+        (DefaultArgs, [V, V, V, V, KEYED]),
+        (TemplateTemplateParameter, [V, V, V, V, KEYED]),
         (FunctionPointer, [V, V, V, V, V]),
-        (ConstPointer, [V, V, V, V, MISS]),
+        (ConstPointer, [V, V, V, V, KEYED]),
         (Decltype, [MISS, MISS, MISS, V, V]),
         (Alias, [ROW, ROW, ROW, ROW, ROW]),
         (EnableIf, [V, V, V, V, V]),
-        (TwoNttps, [V, V, V, V, MISS]),
+        (TwoNttps, [V, V, V, V, KEYED]),
     ];
     assert_eq!(matrix.map(|(head, _)| head).as_slice(), k7_partial_matrix::HEADS);
     for (head, row) in matrix {
@@ -370,6 +352,38 @@ fn k7_partial_macro_form_head_context_matrix() {
             let c = Case { files, ..Case::new(&name, "", cases::Nope::Accepts, &generated.main) };
             let p = pair(&c);
             partial_pair(&p, expected, &name);
+        }
+    }
+}
+
+#[test]
+fn wp291_k7_accounted_rows() {
+    use k7_partial_matrix::{Head, source};
+    use slip_kiln::kiln::ast::written_refs::SubstKind::{Alias, PartialMatch};
+
+    let alias = [(Alias, 1, Some(0)), (PartialMatch, 1, Some(0))];
+    let twice = [(PartialMatch, 2, Some(0))];
+    let shapes = [
+        (Head::EnableIf, &k7_partial_matrix::MACRO_FORMS[..], &alias[..]),
+        (Head::TwoNttps, &k7_partial_matrix::MACRO_FORMS[..3], &twice[..]),
+    ];
+    for (head, forms, accounts) in shapes {
+        for &form in forms {
+            let generated = source(head, form);
+            assert!(generated.header.is_none());
+            let name = format!("{head:?}-{form:?}");
+            let c = Case::new(&name, "", cases::Nope::Accepts, &generated.main);
+            for b in [false, true] {
+                assert_eq!(head231r::keyed_accounts(&c, b), accounts, "{name} B={b}");
+            }
+        }
+    }
+    for (name, accounts) in [("r1_enable_if_mx", &alias[..]), ("r1_two_nttps_mx", &twice[..])] {
+        let (_, body, _) =
+            k7_partial_fixtures::FIXTURES.iter().find(|(n, _, _)| *n == name).unwrap();
+        let c = Case::new(name, "", cases::Nope::Accepts, body);
+        for b in [false, true] {
+            assert_eq!(head231r::keyed_accounts(&c, b), accounts, "{name} B={b}");
         }
     }
 }

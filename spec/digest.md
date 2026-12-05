@@ -857,6 +857,15 @@ cases not covered are named limits:
   instead of a keyed row. Its substitution unit refuses through
   `substitution/row-miss`, including a binding-preserving relocation.
   The tests named `verifies_once_kiln_wp4456_lands` pin that refusal.
+- `partial-match-delegations-unread` (267r delegation addendum): a
+  partial can delegate a binding to a nontrivial alias template. Since
+  Kiln WP-4432, the linked Alias key owns the bindings in the
+  alias template's written coordinates. The parent account can be zero
+  even when the parent's rows omit those bindings. Form A refuses the
+  unread key through `substitution/kind`, including a binding-preserving
+  relocation. `subst_partial_match::review_cases::n8_alias_underlying`
+  pins that refusal. The addendum will define how the unit follows the
+  delegation and compares the delegated bindings.
 
 **Trust boundary.** These records prove that every substitution Kiln
 performed is compared. They do not prove that Kiln performed every

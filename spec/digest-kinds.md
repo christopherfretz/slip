@@ -1146,6 +1146,7 @@ written like any other builtin.
 | `NoReturn` | written | out | - | only in `TypeView::Attributed`, which is sugar |
 | `LifetimeBound` | written | out | - | only in `TypeView::Attributed`, which is sugar |
 | `Other` | written | out | - | only in `TypeView::Attributed`, which is sugar |
+| `Aligned` | written | out | - | alignment sugar on reflected types (Kiln WP-4401/WP-4402); the operand walk refuses an alignment it cannot compare |
 
 ### `kiln_ast::types::context::ExprOperand`
 
@@ -2142,6 +2143,7 @@ properties of the command line, and a digest is relative to its command
 | `dtst_first_spelling` | written | out | - | printing option |
 | `exc_protos` | bookkeeping | out | - | storage behind `Ast::exception_spec_of` (§4.2 rule 3) |
 | `arg_origins` | written | out | - | first spelling (§4.2 rule 1) |
+| `reflection_arg_keys` | bookkeeping | out | - | canonical reflected argument keys without typedef alignment (Kiln WP-4401/WP-4402) |
 | `expr_origins` | written | out | - | first spelling (§4.2 rule 1) |
 | `alias_converted` | written | out | - | converted arguments of alias specialisations, which are sugar (§4.2 rule 2) |
 | `nns` | bookkeeping | out | - | arena of nested-name-specifiers |
@@ -5008,6 +5010,7 @@ and a value can only name values interned before it, so this ends.
 | `Reflection` | bookkeeping | out | - | not a tag: the `ValueKind` of the same name gives the tag |
 | `Reflection.ty` | type | unsupported | - | reflection (§12) |
 | `Reflection.id` | value | unsupported | - | reflection (§12) |
+| `Reflection.alignment` | value | unsupported | - | alignment from a reflected typedef; reflection (§12) |
 
 ### `kiln_ast::consts::value::FloatKind`
 
@@ -5600,7 +5603,7 @@ WP-3200, `kiln_ast/src/templates.rs:293`), read with `TemplateTables`
 | `unresolved_found` | entity | out | - | per element of an `UnresolvedLookupExpr`'s declarations, the using-shadow it was found through (Kiln WP-3400, `templates.rs:449`): the element's target is written (`UnresolvedLookupExpr.b`, a shadow written as its target); the shadow is how the name was reached (digest §1 rule 2), as `oper_lookups`' `found` |
 | `ttp_owner` | entity | in | ref | by parameter: the template whose head declares a concept template parameter, its mangling parent |
 | `member_like_friend` | entity | in | ref | by friend function template: the class specialisation that is its mangling scope |
-| `anon_window_tags` | bookkeeping | out | - | local anonymous tag suppression lists for mangling (Kiln WP-4263 stage 1). Only Kiln's mangler tests populate this field at this pin. Reclassify when the front end supplies the lists. |
+| `anon_window_tags` | bookkeeping | out | - | local anonymous tag suppression lists for mangling (Kiln WP-4263). Stage 2 supplies them in the front end. The digest observes mangled names through Kiln's ABI query. |
 | `pattern_next` | bookkeeping | out | - | state of the builder |
 | `dependent_depth` | bookkeeping | out | - | state of the builder |
 | `specs` | bookkeeping | out | - | arena: reached through `TemplLink` |

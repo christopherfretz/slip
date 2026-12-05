@@ -15,8 +15,6 @@ use std::{
     process::{Command, Output},
 };
 
-use slip_model::verdict::VerdictKind;
-
 const PROOF_BOX: &str = include_str!("head_coverage/k7-partial/proof-box.h");
 const PROOF: &str = include_str!("head_coverage/k7-partial/proof.h");
 
@@ -54,23 +52,23 @@ fn run_clang_proofs(root: &Path, names: &[String]) -> Output {
 fn k7_partial_wrong_images_rebind_in_clang19() {
     let root = proof_root("binding");
     let mut names = Vec::new();
-    for (name, body, (verdict, _, _)) in cross::cells() {
-        if verdict == VerdictKind::Verified {
+    for (name, body, (_, rows, misses)) in cross::cells() {
+        if rows == 0 && misses == 0 {
             write_case(&root, &name, &body, PROOF_BOX, &[]);
             names.push(name);
         }
     }
-    assert_eq!(names.len(), 1_115, "crossed wrong images proved");
+    assert_eq!(names.len(), 1_217, "crossed wrong images proved");
     let crossed = names.len();
     let miss_controls =
         ["s_outer_param_operand", "s_host_member_alias_tmpl", "s_macro_whole_head_member_nt"];
-    for &(name, body, (verdict, _, _)) in fixtures::FIXTURES {
-        if verdict == VerdictKind::Verified || miss_controls.contains(&name) {
+    for &(name, body, (_, rows, misses)) in fixtures::FIXTURES {
+        if (rows == 0 && misses == 0) || miss_controls.contains(&name) {
             write_case(&root, name, body, PROOF, fixtures::headers(name));
             names.push(name.to_owned());
         }
     }
-    assert_eq!(names.len() - crossed, 58, "handwritten binding proofs");
+    assert_eq!(names.len() - crossed, 60, "handwritten binding proofs");
     let output = run_clang_proofs(&root, &names);
     assert!(
         output.status.success(),
