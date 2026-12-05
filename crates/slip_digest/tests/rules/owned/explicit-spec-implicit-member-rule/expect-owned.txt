@@ -1,10 +1,13 @@
 # Every file owned: the constructor is owned and rule 4 renames it: the
 # derived constructor of box<Mine> is another one, and use() calls it.
+# Kiln WP-4516 materializes the odr-used default constructor definition.
 exact derived
 changed use()
 derived-added legacy::box<acme::Mine>::box()
+derived-added legacy::box<acme::Mine>::box()::<definition>
 derived-added legacy::box<acme::Mine>::box()::<exception_spec>
 derived-removed legacy::box<legacy::Mine>::box()
+derived-removed legacy::box<legacy::Mine>::box()::<definition>
 derived-removed legacy::box<legacy::Mine>::box()::<exception_spec>
 use 2 via 1 direct 1
 use 4 via 1 direct 0
