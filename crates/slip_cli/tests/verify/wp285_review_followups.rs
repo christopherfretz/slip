@@ -352,9 +352,13 @@ fn wp293_wp4308_out_of_line_error_and_warning() {
 #[test]
 #[ignore = "Kiln WP-4308, requires Slip classification of ERROR"]
 fn wp293_wp4308_called_errors_name_the_exact_groups() {
+    run_called_pins(None);
+}
+
+fn run_called_pins(attribute: Option<&str>) {
     let mut failures = Vec::new();
     for pin in CALLED {
-        let (out, report) = run(pin.name, XL, pin.source, pin.attribute);
+        let (out, report) = run(pin.name, XL, pin.source, attribute.unwrap_or(pin.attribute));
         if let Err(err) = expect_changed_groups(&out, &report, pin.findings) {
             failures.push(format!("{}: {err}", pin.name));
         }
@@ -369,11 +373,26 @@ fn wp293_wp4308_called_errors_name_the_exact_groups() {
 }
 
 #[test]
+fn wp293_called_group_surrogates() {
+    run_called_pins(Some("__attribute__((deprecated))"));
+}
+
+#[test]
 fn wp293_control_images_verify() {
+    let mut failures = Vec::new();
     for &(name, target, source, attribute) in CONTROLS {
         let (out, report) = run(name, target, source, attribute);
-        expect_verified(&out, &report).unwrap_or_else(|err| panic!("{name}: {err}"));
+        if let Err(err) = expect_verified(&out, &report) {
+            failures.push(format!("{name}: {err}"));
+        }
     }
+    assert!(
+        failures.is_empty(),
+        "{} of {}:\n{}",
+        failures.len(),
+        CONTROLS.len(),
+        failures.join("\n")
+    );
 }
 
 #[test]
