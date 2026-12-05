@@ -6,6 +6,10 @@
 //! with fake work.
 
 #![forbid(unsafe_code)]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "the execution library launches and supervises worker processes"
+)]
 
 pub mod admission;
 pub mod jobserver;

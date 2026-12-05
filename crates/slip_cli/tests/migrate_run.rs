@@ -16,11 +16,15 @@
 //!   `verified`, `unchanged`, `refused`, `clang_rejected`, and `verify_rejected`.
 //! - `--max-rounds 1` stops after round 1 with `stop_reason == "max_rounds"`.
 
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
+
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use slip_exec::store::{Access, Object, Store};
 use slip_model::hash::content_digest;
@@ -39,20 +43,6 @@ fn slip_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_slip"))
 }
 
-fn find_clangxx() -> PathBuf {
-    for candidate in ["clang++-19", "clang++"] {
-        if let Some(paths) = std::env::var_os("PATH") {
-            for dir in std::env::split_paths(&paths) {
-                let p = dir.join(candidate);
-                if p.is_file() {
-                    return p;
-                }
-            }
-        }
-    }
-    panic!("clang++-19 or clang++ not found on PATH");
-}
-
 fn write_cdb(dir: &Path, compiler: &Path, files: &[&str]) -> PathBuf {
     let dir_s = dir.to_string_lossy();
     let cc = compiler.to_string_lossy();
@@ -69,7 +59,7 @@ fn write_cdb(dir: &Path, compiler: &Path, files: &[&str]) -> PathBuf {
 }
 
 fn run_slip_env(args: &[OsString], harness: Option<&str>) -> (i32, String, String) {
-    let mut cmd = Command::new(slip_bin());
+    let mut cmd = proc::program(slip_bin());
     cmd.args(args);
     cmd.env_remove("SLIP_HARNESS");
     if let Some(v) = harness {
@@ -267,10 +257,10 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     let pre_hashes: Vec<Digest> =
         tracked_files.iter().map(|p| content_digest(&fs::read(p).unwrap())).collect();
 
-    let clangxx = find_clangxx();
+    let clangxx = oracle::oracle();
     let cdb = write_cdb(
         &src,
-        &clangxx,
+        clangxx.as_command_word(),
         &[
             "ok_tu.cpp",
             "unchanged_tu.cpp",
@@ -407,8 +397,9 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
 
     // Judge edited units with real `clang++ -fsyntax-only -ivfsoverlay`.
     let clang_exit = |tu: &Path| -> i32 {
-        Command::new(&clangxx)
-            .args(["-std=c++20", "-fsyntax-only", "-fno-crash-diagnostics"])
+        clangxx
+            .compile()
+            .args(["-std=c++20", "-fsyntax-only"])
             .arg(format!("-I{}", src.display()))
             .arg("-ivfsoverlay")
             .arg(&vfs_path)
@@ -552,8 +543,8 @@ fn migrate_run_respects_max_rounds_cap() {
         "#include \"dep/keep.h\"\nnamespace legacy {\nint dep_anchor();\nint local_mover() { return 1; }\n}\n",
     )
     .unwrap();
-    let clangxx = find_clangxx();
-    let cdb = write_cdb(&src, &clangxx, &["mixed.cpp"]);
+    let clangxx = oracle::oracle();
+    let cdb = write_cdb(&src, clangxx.as_command_word(), &["mixed.cpp"]);
 
     let (code, stdout, stderr) = run_slip_env(
         &[
@@ -607,7 +598,7 @@ fn run_migrate(
     policy: Option<&str>,
     max_rounds: Option<u64>,
 ) -> Value {
-    let cdb = write_cdb(src, &find_clangxx(), files);
+    let cdb = write_cdb(src, oracle::oracle().as_command_word(), files);
     let summary = root.join("summary.json");
     let mut args: Vec<OsString> = ["migrate", "run", "--db"].iter().map(OsString::from).collect();
     args.push(cdb.into());
@@ -635,7 +626,7 @@ fn run_migrate(
         args.push("--max-rounds".into());
         args.push(max_rounds.to_string().into());
     }
-    let out = Command::new(env!("CARGO_BIN_EXE_slip"))
+    let out = proc::program(env!("CARGO_BIN_EXE_slip"))
         .args(&args)
         .env("SLIP_HARNESS", "1")
         .output()
@@ -816,7 +807,7 @@ fn migration_run_distinguishes_unlisted_declarations_from_other_fold_errors() {
         fs::write(root.join("outside.h"), "namespace legacy { inline int f() { return 1; } }\n")
             .unwrap();
         fs::write(src.join("a.cpp"), source).unwrap();
-        let cdb = write_cdb(&src, &find_clangxx(), &["a.cpp"]);
+        let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
         let summary = root.join("summary.json");
         let (status, stdout, stderr) = run_slip_env(
             &[
@@ -872,7 +863,7 @@ fn r_loop_case(root: &Path, extra: &str) -> (Value, Vec<(PathBuf, Vec<u8>)>, Pat
              inline int u() { return m() + s(); }\n";
     fs::write(src.join("h.h"), h).unwrap();
     fs::write(src.join("a.cpp"), a).unwrap();
-    let cdb = write_cdb(&src, &find_clangxx(), &["a.cpp"]);
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
     let tree: Vec<(PathBuf, Vec<u8>)> = ["h.h", "a.cpp", "compile_commands.json"]
         .iter()
         .map(|f| (src.join(f), fs::read(src.join(f)).unwrap()))
@@ -1118,7 +1109,7 @@ fn migrate_run_writes_stay_explanation() {
              int u() { legacy::C c; return c.f() + legacy::only() + legacy::m() + legacy::s(); }\n";
     fs::write(src.join("h.h"), h).unwrap();
     fs::write(src.join("a.cpp"), a).unwrap();
-    let cdb = write_cdb(&src, &find_clangxx(), &["a.cpp"]);
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
     let policy = root.join("policy.txt");
     fs::write(&policy, "stay legacy::s()\n").unwrap();
     let mut args: Vec<OsString> = os(&["migrate", "run", "--db"]);
@@ -1226,8 +1217,8 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
     let u = src.join("u.cpp");
     fs::write(&u, "#include \"h.h\"\nint f() { legacy::V<int> v; return v.get() + v.k(); }\n")
         .unwrap();
-    let clangxx = find_clangxx();
-    let cdb = write_cdb(&src, &clangxx, &["u.cpp"]);
+    let clangxx = oracle::oracle();
+    let cdb = write_cdb(&src, clangxx.as_command_word(), &["u.cpp"]);
     let migrate_store = root.join("migrate-store");
     let verify_store = root.join("verify-store");
     let summary_path = root.join("summary.json");
@@ -1257,8 +1248,9 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
     let ov_id = Digest::from_hex(ov_hex).unwrap();
     assert_eq!(get_field(unit(&summary, "/u.cpp"), "edited"), Some(&Value::Bool(true)));
 
-    let clang = Command::new(&clangxx)
-        .args(["-std=c++20", "-fsyntax-only", "-fno-crash-diagnostics"])
+    let clang = clangxx
+        .compile()
+        .args(["-std=c++20", "-fsyntax-only"])
         .arg(format!("-I{}", src.display()))
         .arg("-ivfsoverlay")
         .arg(&vfs_path)

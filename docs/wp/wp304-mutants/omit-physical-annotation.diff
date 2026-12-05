@@ -1,0 +1,12 @@
+diff --git a/crates/slip_refactor/src/relocate/mod.rs b/crates/slip_refactor/src/relocate/mod.rs
+index 8c92e6e9e..c102d1870 100644
+--- a/crates/slip_refactor/src/relocate/mod.rs
++++ b/crates/slip_refactor/src/relocate/mod.rs
+@@ -1189,7 +1189,6 @@ fn record_friend_unit(
+     }
+     let link = (fk, ck, file);
+     if matches!(placement, FriendPlacement::Written(_)) {
+-        out.physical_links.insert(link.clone());
+     }
+     out.links.insert(link);
+     out.endpoints.entry(fk).or_insert(friend_ent);

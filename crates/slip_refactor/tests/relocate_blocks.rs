@@ -5,6 +5,8 @@
 
 mod common;
 
+use common::oracle;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use common::migrate_driver::{
@@ -1022,7 +1024,8 @@ fn assert_post_compiles_cxx20(tag: &str, post_files: &BTreeMap<String, Vec<u8>>)
         {
             continue;
         }
-        let out = std::process::Command::new("clang++-19")
+        let out = oracle::oracle()
+            .compile()
             .args(["-std=c++20", "-fsyntax-only", &inc])
             .arg(root.join(rel))
             .output()

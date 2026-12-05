@@ -9,13 +9,15 @@
 
 mod common;
 
+use common::proc;
+
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{Read as _, Write as _};
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -431,7 +433,7 @@ fn check_run(s: &Summary, store: &Store, obs: &[Observer], jobs: usize) {
 /// open.
 fn fifo(dir: &Path, tokens: usize) -> (PathBuf, fs::File) {
     let path = dir.join("fifo");
-    assert!(Command::new("mkfifo").arg(&path).status().unwrap().success(), "mkfifo");
+    assert!(proc::tool("mkfifo").arg(&path).status().unwrap().success(), "mkfifo");
     let mut holder = fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
     holder.write_all(&vec![b'+'; tokens]).unwrap();
     (path, holder)
@@ -1126,7 +1128,7 @@ fn s6_address_space_cap_and_env_remove() {
 fn s6_sampler_reads_follow_the_exec() {
     let dir = scratch("exec-race");
     let hold = dir.join("hold.fifo");
-    assert!(Command::new("mkfifo").arg(&hold).status().unwrap().success(), "mkfifo");
+    assert!(proc::tool("mkfifo").arg(&hold).status().unwrap().success(), "mkfifo");
     // Held open both ways by the test, so neither the wrapper's open nor the
     // test's write ever blocks: the wrapper waits in `read` alone.
     let mut holder = fs::OpenOptions::new().read(true).write(true).open(&hold).unwrap();
@@ -1143,7 +1145,7 @@ fn s6_sampler_reads_follow_the_exec() {
         cap / 1024
     );
     let outer = r#"sleep 0.5; exec sh -c "$SLIP_TEST_WRAPPER" slip-mem-limit "$SLIP_TEST_HOLD" "$SLIP_TEST_WORKER" "$@""#;
-    let mut child = Command::new("sh")
+    let mut child = proc::tool("sh")
         .arg("-c")
         .arg(outer)
         .arg("slip-test-outer")
@@ -1471,7 +1473,7 @@ fn wait_for(what: &str, probe: &mut Probe, mut ready: impl FnMut() -> bool) {
 fn interrupted_run(signal: i32) {
     let dir = scratch(&format!("signal-{signal}"));
     let (fifo_path, holder) = fifo(&dir, POOL_TOKENS);
-    let mut cmd = Command::new(std::env::current_exe().unwrap());
+    let mut cmd = proc::program(std::env::current_exe().unwrap());
     cmd.args(["--exact", "probe", "--nocapture", "--test-threads=1", "-q"])
         .env(PROBE, &*dir)
         .env_remove("MAKEFLAGS")
@@ -1512,7 +1514,7 @@ fn interrupted_run(signal: i32) {
     assert!(store_dir.join("lock").exists());
 
     assert!(
-        Command::new("kill")
+        proc::tool("kill")
             .args([format!("-{signal}"), pid.to_string()])
             .status()
             .unwrap()

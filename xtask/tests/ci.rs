@@ -463,9 +463,12 @@ fn s2_binary_runs_cargo_steps() {
         ]
     );
     assert!(out.contains("test: running 1 binary (N="), "{out}");
+    // The `test` step identifies its clang oracle (WP-283): `slip toolchain
+    // --json` is queried before any step, its build reading the metadata.
     assert_eq!(
         normalise_cargo_log(&log),
-        "fmt --all --check\n\
+        "metadata --no-deps --format-version 1\n\
+         fmt --all --check\n\
          clippy --all-targets --message-format=json-render-diagnostics -- -D warnings\n\
          metadata --no-deps --format-version 1\n\
          test --no-run --message-format=json-render-diagnostics\n\
@@ -483,7 +486,8 @@ fn wp206_doc_tests_are_run_and_failure_fails_step() {
     assert_eq!(code, Some(1), "{out}");
     assert_eq!(
         normalise_cargo_log(&log),
-        "test --no-run --message-format=json-render-diagnostics\n\
+        "metadata --no-deps --format-version 1\n\
+         test --no-run --message-format=json-render-diagnostics\n\
          metadata --no-deps --format-version 1\n\
          test --no-fail-fast --config <SENTINEL> -- --show-output\n\
          test --no-fail-fast -- --show-output\n"
@@ -510,7 +514,7 @@ fn s2_failure_stops_the_gate() {
     );
     assert_eq!(
         log,
-        "fmt --all --check\nclippy --all-targets --message-format=json-render-diagnostics -- -D warnings\n"
+        "metadata --no-deps --format-version 1\nfmt --all --check\nclippy --all-targets --message-format=json-render-diagnostics -- -D warnings\n"
     );
 }
 
@@ -1806,6 +1810,7 @@ fn wp240_transform_and_clang_lint_skips_feed_summary_and_require_no_skips() {
         keep_going: false,
         require_no_skips: Vec::new(),
         shard: None,
+        quick: false,
         accounting: None,
     };
     let mut out = Vec::new();
@@ -1825,6 +1830,7 @@ fn wp240_transform_and_clang_lint_skips_feed_summary_and_require_no_skips() {
         keep_going: false,
         require_no_skips: vec!["case-insensitive".to_owned()],
         shard: None,
+        quick: false,
         accounting: None,
     };
     let mut out2 = Vec::new();
@@ -1974,6 +1980,7 @@ fn wp240_show_output_and_transform_env_contract() {
             keep_going: false,
             require_no_skips: Vec::new(),
             shard: None,
+            quick: false,
             accounting: None,
         };
         let mut out_xf = Vec::new();
@@ -2076,6 +2083,7 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
         keep_going: false,
         require_no_skips: Vec::new(),
         shard: None,
+        quick: false,
         accounting: None,
     };
     let mut out_strip = Vec::new();
@@ -2173,13 +2181,7 @@ fn wp246_slip_clang_never_reaches_transform_and_clang_lint() {
             common::set_fixture_env(&mut vars, k, v);
         }
         let step_env = ci::StepEnv::from_vars(vars, None, 4);
-        let opts = Options {
-            steps: vec!["transform", "clang-lint"],
-            keep_going: false,
-            require_no_skips: Vec::new(),
-            shard: None,
-            accounting: None,
-        };
+        let opts = Options { steps: vec!["transform", "clang-lint"], ..Options::default() };
         let mut out = Vec::new();
         let ok =
             ci::run(&opts, env.f.root(), fake_cargo.as_os_str(), &fake_xtask, &step_env, &mut out);
@@ -2356,6 +2358,7 @@ fn wp246_tool_overrides_never_reach_any_cargo_command_or_test_binary() {
             keep_going: false,
             require_no_skips: Vec::new(),
             shard: None,
+            quick: false,
             accounting: None,
         };
         let mut xout = Vec::new();
@@ -2488,6 +2491,7 @@ fn wp246_only_the_gate_environment_reaches_children() {
              if [ \"$is_v\" = 1 ]; then\n\
                printf 'Debian clang version 19.1.7 (fake-pp)\\n' >&2\n\
                printf 'Selected GCC installation: %s\\n' '{gcc}' >&2\n\
+               printf 'InstalledDir: %s\\n' '{inst}' >&2\n\
                printf '#include \"...\" search starts here:\\n' >&2\n\
                printf '#include <...> search starts here:\\n' >&2\n\
                if [ \"$is_libcxx\" = 1 ]; then\n\
@@ -2508,6 +2512,14 @@ fn wp246_only_the_gate_environment_reaches_children() {
              [ -n \"$mf\" ] && printf 'dep: %s\\n' \"$f\" > \"$mf\"\n\
              exit 0\n",
             gcc = fake_gcc.display(),
+            // `fake_bin/clang++-19` is the compiled `fake-cargo`, whose real
+            // directory a clang there would report (WP-283).
+            inst = Path::new(env!("CARGO_BIN_EXE_fake-cargo"))
+                .canonicalize()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .display(),
             lc = fake_libcxx.display(),
             lstd = fake_libstdcxx.display(),
             ob = fake_oracle_builtin.display(),
@@ -2571,9 +2583,19 @@ fn wp246_only_the_gate_environment_reaches_children() {
         "fake_bin/git",
         &format!("dump_env={}/probe-git.env\nexec={}\n", dumps.display(), git_sh.display()),
     );
-    for tool in ["patch", "df", "python3", "cmake", "make"] {
+    for tool in ["patch", "df", "cmake", "make"] {
         let _ = write_script(&env.f, &format!("fake_bin/{tool}"), "exit 0\n");
     }
+    let python = xtask::corpus::find_tool("python3", std::env::var_os("PATH").as_deref()).unwrap();
+    let _ = write_fake_cargo(
+        &env.f,
+        "fake_bin/python3",
+        &format!(
+            "dump_env={}/probe-python-manifests.env\nexec={}\n",
+            dumps.display(),
+            python.display()
+        ),
+    );
 
     // Overwrite `alpha` and `kiln_check` binaries to dump their exact pre-shell env.
     let alpha_sh = write_script(
@@ -2749,6 +2771,9 @@ fn wp246_only_the_gate_environment_reaches_children() {
         "expected courtesy note line:\n{stdout}"
     );
 
+    let python_env = std::fs::read(dumps.join("probe-python-manifests.env")).unwrap();
+    assert!(ci::parse_nul_env(&python_env).unwrap().is_empty(), "{python_env:?}");
+
     // Every expected child process dumped its environment.
     let expected_dumps = [
         "probe-rustc-ver.env",
@@ -2882,6 +2907,7 @@ fn wp246_transform_steps_do_not_run_through_cargo() {
         keep_going: false,
         require_no_skips: Vec::new(),
         shard: None,
+        quick: false,
         accounting: None,
     };
     let mut out = Vec::new();
@@ -4875,11 +4901,10 @@ fn assert_shard_cargo_invocations(log: &Path, step: &str, shard: usize) {
     let expected: &[&str] = match (step, shard) {
         // B runs whole in every slice (note 258r2 §6), so the doc tests do.
         (_, 0) => panic!("slices count from 1"),
-        ("test", _) => &["run --quiet", "test --no-run", "test --no-fail-fast"],
         ("kiln", 1) => {
             &["build -p slip_cli", "run --quiet", "test --no-run", "test --no-fail-fast", "clippy"]
         }
-        ("kiln", _) => {
+        ("test" | "kiln", _) => {
             &["build -p slip_cli", "run --quiet", "test --no-run", "test --no-fail-fast"]
         }
         _ => panic!("unexpected shard step {step}"),
@@ -5309,6 +5334,185 @@ fn wp275_preflight_refuses_verdict_changing_rustflags() {
     }
 }
 
+#[test]
+fn wp283_preflight_refuses_switching_the_process_rule_off() {
+    let host = ci::HostInfo::default();
+    for (name, separator) in [
+        ("RUSTFLAGS", " "),
+        ("CARGO_BUILD_RUSTFLAGS", " "),
+        ("CARGO_ENCODED_RUSTFLAGS", "\x1f"),
+        ("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS", " "),
+    ] {
+        let check = |args: &[&str]| {
+            let env = ci::StepEnv::from_vars([(name.into(), args.join(separator).into())], None, 4);
+            ci::check_preflight(&host, &env)
+                .into_iter()
+                .filter(|message| message.starts_with(&format!("preflight: {name} ")))
+                .collect::<Vec<_>>()
+        };
+        for (args, lint) in [
+            (&["-A", "clippy::disallowed_methods"][..], "--allow clippy::disallowed_methods"),
+            (&["-Aclippy::disallowed_methods"][..], "--allow clippy::disallowed_methods"),
+            (&["--allow", "clippy::style"][..], "--allow clippy::style"),
+            (&["--allow=clippy::style"][..], "--allow clippy::style"),
+            (&["--cap-lints=warn"][..], "--cap-lints warn"),
+            (&["--cap-lints", "allow"][..], "--cap-lints allow"),
+            (
+                &["--force-warn", "clippy::disallowed_methods"][..],
+                "--force-warn clippy::disallowed_methods",
+            ),
+            (&["--force-warn=clippy::all"][..], "--force-warn clippy::all"),
+            (&["-W", "clippy::style"][..], "--warn clippy::style"),
+            (&["-Wclippy::all"][..], "--warn clippy::all"),
+            (&["--warn", "clippy::all"][..], "--warn clippy::all"),
+            (&["--warn=warnings"][..], "--warn warnings"),
+            (&["-gAclippy::disallowed-methods"][..], "--allow clippy::disallowed-methods"),
+            (&["-Arenamed-and-removed-lints"][..], "--allow renamed-and-removed-lints"),
+        ] {
+            assert_eq!(
+                check(args),
+                [format!(
+                    "preflight: {name} sets lint levels that can weaken the gate's process rule: {lint}; unset them"
+                )],
+                "{name} {args:?}"
+            );
+        }
+        for args in [
+            &["-C", "link-arg=-Aclippy::style"][..],
+            &["--codegen=link-arg=--cap-lints=allow"][..],
+            &["--warn=clippy::needless_return"][..],
+            &["--force-warn", "dead_code"][..],
+            &["--cap-lints", "deny"][..],
+            &["--cap-lints=forbid"][..],
+            &["-Dclippy::disallowed_methods"][..],
+            &["--forbid", "clippy::all"][..],
+            &["--", "-Awarnings"][..],
+        ] {
+            assert!(check(args).is_empty(), "{name} {args:?}");
+        }
+        if separator == "\x1f" {
+            let linker = ["--codegen", "link-arg=literal --force-warn clippy::style -Awarnings"];
+            assert!(check(&linker).is_empty(), "{name} {linker:?}");
+        }
+    }
+    let rustdoc = ci::StepEnv::from_vars([("RUSTDOCFLAGS".into(), "-Awarnings".into())], None, 4);
+    assert!(
+        ci::check_preflight(&host, &rustdoc)
+            .iter()
+            .all(|line| !line.starts_with("preflight: RUSTDOCFLAGS "))
+    );
+}
+
+const WP283_WRAPPER_VARS: &[&str] = &[
+    "RUSTC_WRAPPER",
+    "RUSTC_WORKSPACE_WRAPPER",
+    "CARGO_BUILD_RUSTC_WRAPPER",
+    "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+];
+
+#[test]
+fn wp283_gate_env_shadows_config_file_wrappers() {
+    let f = wp281_profile_fixture("wp283-config-wrapper");
+    f.write("Cargo.toml", WP281_MANIFEST);
+    let marker = f.path("wrapper-ran");
+    let wrapper =
+        write_script(&f, "bin/rustc-wrapper", ": > \"${0%/*}/../wrapper-ran\"\nexec \"$@\"\n");
+    f.write(
+        "cargo-home/config.toml",
+        &format!("[build]\nrustc-wrapper = \"{}\"\n", json_escape(&wrapper.to_string_lossy())),
+    );
+
+    let env = ci::StepEnv::from_vars(wp281_fixture_vars(&f), None, 4);
+    assert_eq!(
+        env.gate_env.iter().find(|(k, _)| k == "RUSTC_WRAPPER").map(|(_, v)| v.clone()),
+        Some(OsString::new()),
+    );
+    let (ok, out) = wp281_run_gate(&f, "clippy", Path::new(env!("CARGO_BIN_EXE_xtask")));
+    assert!(ok && out.contains("clippy: ok ("), "{out}");
+    assert!(!marker.exists(), "the gate ran the configured wrapper: {out}");
+
+    let plain = Command::new(ci::cargo())
+        .args(["clippy", "--all-targets", "--target-dir"])
+        .arg(f.path("plain-target"))
+        .env_clear()
+        .envs(wp281_fixture_vars(&f))
+        .current_dir(f.root())
+        .output()
+        .unwrap();
+    assert!(plain.status.success(), "{plain:?}");
+    assert!(marker.exists(), "plain Cargo did not run the configured wrapper: {plain:?}");
+}
+
+#[test]
+fn wp283_preflight_refuses_caller_rustc_wrappers() {
+    let host = ci::HostInfo::default();
+    for &name in WP283_WRAPPER_VARS {
+        for (value, refused) in [("sccache", true), ("/bin/path with spaces", true), ("", false)] {
+            let env = ci::StepEnv::from_vars([(name.into(), value.into())], None, 4);
+            let seen: Vec<_> = ci::check_preflight(&host, &env)
+                .into_iter()
+                .filter(|message| message.starts_with(&format!("preflight: {name} ")))
+                .collect();
+            if refused {
+                assert_eq!(
+                    seen,
+                    [format!(
+                        "preflight: {name} is set: a rustc wrapper can change the gate's compiler invocation; unset it"
+                    )],
+                    "{name}={value:?}"
+                );
+            } else {
+                assert!(seen.is_empty(), "{name}={value:?}: {seen:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn wp283_gate_steps_refuse_compiler_overrides_before_cargo() {
+    let fixture = Fixture::new("wp283-compiler-overrides");
+    let fake_cargo = write_script(&fixture, "bin/cargo", ": > cargo-ran\nexit 1\n");
+    for args in [
+        &["--step", "preflight"][..],
+        &["--step", "clippy"][..],
+        &["--quick", "--step", "clippy"][..],
+        &["--step", "kiln"][..],
+        &["--step", "kiln", "--shard", "2/2"][..],
+        &["--list-binaries", "kiln"][..],
+    ] {
+        for (name, value, message) in [
+            ("RUSTFLAGS", "-Aclippy::disallowed_methods", "sets lint levels"),
+            ("CARGO_BUILD_RUSTFLAGS", "--cap-lints=warn", "sets lint levels"),
+            ("CARGO_ENCODED_RUSTFLAGS", "--force-warn\x1fclippy::style", "sets lint levels"),
+        ]
+        .into_iter()
+        .chain(WP283_WRAPPER_VARS.iter().map(|&name| (name, "sccache", "is set")))
+        {
+            let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+                .env_clear()
+                .envs(common::gate_fixture_env())
+                .env("CARGO", &fake_cargo)
+                .env("CARGO_MANIFEST_DIR", fixture.path("xtask"))
+                .env("SLIP_TEST_ROOT", fixture.root())
+                .env(name, value)
+                .current_dir(fixture.root())
+                .arg("ci")
+                .args(args)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{args:?} {name}: {stdout}{stderr}");
+            let diagnostic = format!("preflight: {name} {message}");
+            assert!(
+                stdout.contains(&diagnostic) || stderr.contains(&diagnostic),
+                "{args:?} {name}: {stdout}{stderr}"
+            );
+            assert!(!fixture.path("cargo-ran").exists(), "{args:?} {name}: Cargo ran");
+        }
+    }
+}
+
 /// §2.1. Preflight refuses rustc’s short forms of `-C opt-level`.
 #[test]
 fn wp275_preflight_refuses_the_short_optimisation_flag() {
@@ -5492,8 +5696,11 @@ fn test_profile_is_pinned() { assert_profile(); }
 #[test]
 fn wp275_gate_pins_the_profile_against_cargo_overrides() {
     let f = Fixture::empty("wp275-profile-precedence");
-    let manifest = "[workspace]\nmembers = [\"xtask\", \"profile_fixture\"]\ndefault-members = [\"profile_fixture\"]\nresolver = \"3\"\n";
+    // `slip_cli` is the proxy whose `slip toolchain --json` the `test` step
+    // queries to identify its clang oracle (WP-283).
+    let manifest = "[workspace]\nmembers = [\"xtask\", \"profile_fixture\", \"slip_cli\"]\ndefault-members = [\"profile_fixture\"]\nresolver = \"3\"\n";
     write_profile_precedence_fixture(&f, true);
+    write_proxy_slip_cli(f.root());
     let profiles = ["dev", "test"]
         .map(|profile| {
             format!(
@@ -5673,13 +5880,14 @@ fn wp258_wrapper_exits_zero_only_on_p() {
     }
 }
 
-const WP281_MANIFEST: &str = "[workspace]\nmembers = [\"xtask\", \"profile_fixture\"]\ndefault-members = [\"profile_fixture\"]\nresolver = \"3\"\n";
+const WP281_MANIFEST: &str = "[workspace]\nmembers = [\"xtask\", \"profile_fixture\", \"slip_cli\"]\ndefault-members = [\"profile_fixture\"]\nresolver = \"3\"\n";
 
 fn wp281_profile_fixture(name: &str) -> Fixture {
     let fixture = Fixture::empty(name);
     // The ci-env probe is independent of the tested crate. The configured
     // override must reach the build-report check, even for the dev profile.
     write_profile_precedence_fixture(&fixture, false);
+    write_proxy_slip_cli(fixture.root());
     std::fs::create_dir_all(fixture.path("scratch")).unwrap();
     fixture
 }
@@ -6082,24 +6290,30 @@ fn uses_the_test_profile() {
                  [profile.test.package.slip_cli]\noverflow-checks = true\ndebug-assertions = true\n";
     fixture.write("Cargo.toml", &format!("{workspace}\n{split}"));
     let real_xtask = Path::new(env!("CARGO_BIN_EXE_xtask"));
+    // The `test` step runs that dev `slip` too (`slip toolchain --json`, to
+    // identify its clang oracle; WP-283), so it refuses the split as well,
+    // before any test binary runs.
+    for (step, xtask) in [("test", real_xtask), ("transform", transform.as_path())] {
+        let (ok, out) = wp281_run_gate(&fixture, step, xtask);
+        assert!(
+            !ok && out.contains("workspace crate `slip_cli` artifact `slip`")
+                && out.contains("overflow_checks=true")
+                && out.contains("debug_assertions=true")
+                && out.contains(&format!("{step}: FAILED")),
+            "{step}: {out}"
+        );
+        assert!(!out.contains("uses_the_test_profile"), "{step}: {out}");
+        assert!(!fixture.path("slip-started").exists(), "{step}: {out}");
+        assert!(!fixture.path("transform-started").exists(), "{step}: {out}");
+    }
+
+    fixture.write("Cargo.toml", workspace);
     let (ok, out) = wp281_run_gate(&fixture, "test", real_xtask);
     assert!(
         ok && out.contains("test uses_the_test_profile ... ok") && out.contains("test: ok"),
         "{out}"
     );
-
-    let (ok, out) = wp281_run_gate(&fixture, "transform", &transform);
-    assert!(
-        !ok && out.contains("workspace crate `slip_cli` artifact `slip`")
-            && out.contains("overflow_checks=true")
-            && out.contains("debug_assertions=true")
-            && out.contains("transform: FAILED"),
-        "{out}"
-    );
-    assert!(!fixture.path("slip-started").exists(), "{out}");
-    assert!(!fixture.path("transform-started").exists(), "{out}");
-
-    fixture.write("Cargo.toml", workspace);
+    std::fs::remove_file(fixture.path("slip-started")).unwrap();
     let (ok, out) = wp281_run_gate(&fixture, "transform", &transform);
     assert!(ok && out.contains("transform: ok") && out.contains("ci: ok"), "{out}");
     assert!(fixture.path("slip-started").is_file(), "{out}");
@@ -6304,7 +6518,7 @@ fn wp290_reentry_scratch_uses_cargo_metadata_target_directory() {
 #[test]
 fn wp281_gate_checks_real_nonworkspace_dependency_profiles() {
     let fixture = wp281_profile_fixture("wp281-dependency-profile");
-    let manifest = "[workspace]\nmembers = [\"xtask\", \"profile_fixture\"]\nexclude = [\"dep\"]\n\
+    let manifest = "[workspace]\nmembers = [\"xtask\", \"profile_fixture\", \"slip_cli\"]\nexclude = [\"dep\"]\n\
                     default-members = [\"profile_fixture\"]\nresolver = \"3\"\n";
     fixture.write(
         "dep/Cargo.toml",

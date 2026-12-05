@@ -29,10 +29,11 @@
 //! write the pre and post trees, then call [`assert_verifies`] with the
 //! rule's `relocate` line and a `kept` line per stayer.
 
+use super::proc;
 use std::fmt::Write as _;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use slip_model::Digest;
@@ -113,7 +114,7 @@ fn wait_bounded(child: &mut Child) -> Result<ExitStatus, String> {
 }
 
 fn run(bin: &Path, dir: &Path, args: &[&str]) -> Result<Out, String> {
-    let mut cmd = Command::new(bin);
+    let mut cmd = proc::program(bin);
     cmd.args(args).current_dir(dir);
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("cannot start {cmd:?}: {e}"))?;

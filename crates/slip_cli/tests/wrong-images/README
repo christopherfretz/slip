@@ -49,3 +49,14 @@ rule without `created acme` rejected the right image too, with the same finding)
   moved to an inline namespace's first opening changes mangling). w01, w02, w08 to w11
   assert that the members' rows reject, not the namespace's unit (`no finding`,
   `findings <n>`). `-right` controls: w03 (tags in place), w04 (design t04), w05 (t05).
+- wp245: DU-1 (design 232r §3.4, `docs/wp/WP-245.md`): a name found through a
+  using-directive path kept as written while a link of the path moved. `b5-…` (a
+  call, the silent 1->2) and `chain-inner-link-only-tied` (a 2-link path where only the
+  innermost link stays with the user) are `changed legacy::s()`; `n3-type-kept` (a
+  type) does not parse. The `-right` controls are DU-1's R4 images and are accepted.
+- wp305: U1 (`docs/wp/WP-305.md`): the image of a `using namespace legacy;` that reaches
+  a stayer (`h`) and a mover (`g`), each with a global overload a wrong image silently
+  picks. `retarget-with-stayer` (h(1) finds `::h(long)`), `pair-missing-image-directive`
+  (g(1) finds `::g(long)`) and `keep-all-moved` (the directive kept over an emptied
+  opening) are `changed use()`; `pair-right` and `keep-all-moved-right` are the
+  decisions' images and are accepted.

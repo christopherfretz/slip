@@ -2772,5 +2772,102 @@ fn wp270_kra_decltype_call_in_out_of_line_definition() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// WP-245 (DU-1): every row kind carries Kiln's full using-directive path
+// (Kiln `spec/ast.md` §18.16.4, WP-4004), entry directive first.
+
+/// Each directive of `path` as `<nominated namespace>@<byte offset of the directive>`.
+fn udir_labels(u: &Unit<'_>, path: &[DeclId]) -> Vec<String> {
+    let ast = u.ast();
+    path.iter()
+        .map(|&d| {
+            let ns = ast.using_target(d).map_or_else(String::new, |t| {
+                let mut s = String::new();
+                slip_kiln::kiln::ast::types::TypeNames::write_decl_name(ast, t, false, &mut s);
+                s
+            });
+            format!("{ns}@{}", off(u, ast.decls.get(d).loc()))
+        })
+        .collect()
+}
+
+/// `(role, name text, path labels, fail closed)` of every main-table row with a path.
+fn rows_with_paths(u: &Unit<'_>, src: &str) -> Vec<(Role, String, Vec<String>, bool)> {
+    slip_kiln::written::all_written_refs(u)
+        .iter()
+        .filter(|r| r.udir_path != slip_kiln::written::DirectivePath::Absent)
+        .map(|r| {
+            let (lo, hi) = bytes(u, r.name);
+            (
+                r.role,
+                src[lo..hi].to_owned(),
+                udir_labels(u, r.udir_path.directives(u.ast())),
+                r.udir_path.is_fail_closed(),
+            )
+        })
+        .collect()
+}
+
+/// WP-245 Scope 1: the path on a type, a call, a variable, a namespace name (a
+/// qualifier component), a qualified [namespace.qual]/2 lookup, a block-scope
+/// directive, a friend bound through a directive (`InnermostNamespaceSubtree`, the
+/// "possible gap" of the package: not a gap, the friend's row carries it), a chain of
+/// two to a friend, a per-specialisation row, and an inline namespace with no
+/// directive (`Absent`). Entry directive first, each directive labelled by the
+/// namespace it nominates and its byte offset.
+#[test]
+fn wp245_directive_paths_on_every_row_kind() {
+    let src = "namespace a { struct X {}; int v; int f(int) { return 1; } namespace in { struct D {}; } }\n\
+               namespace b { using namespace a; }\n\
+               namespace c { using namespace b; }\n\
+               namespace d { using namespace c; X x; int g() { return f(v); } in::D dd; }\n\
+               namespace e { namespace ea { struct X {}; } using namespace ea; struct C { friend class X; }; }\n\
+               int q = c::v;\n\
+               namespace h { inline namespace i { int w; } int k = w; }\n\
+               namespace t { using namespace a; template <class T> int tf(T t) { return f(t); } int z = tf(1); }\n\
+               void blk() { using namespace c; X y; (void)y; }\n\
+               namespace m { namespace ma { namespace mb { struct Y {}; } using namespace mb; } \
+               using namespace ma; struct C { friend class Y; }; }\n";
+    with_unit("wp245_directive_paths", src, |u| {
+        let at = |needle: &str| src.find(needle).unwrap_or_else(|| panic!("{needle}"));
+        let (ca, cb, cc) =
+            (at("using namespace a; }"), at("using namespace b;"), at("using namespace c; X x"));
+        let lab = |ns: &str, o: usize| format!("{ns}@{o}");
+        let chain3 = |entry: usize| vec![lab("c", entry), lab("b", cb), lab("a", ca)];
+        let got = rows_with_paths(u, src);
+        let want: Vec<(Role, String, Vec<String>, bool)> = vec![
+            (Role::Type, "X".into(), chain3(cc), false),
+            (Role::Expr, "f".into(), chain3(cc), false),
+            (Role::Expr, "v".into(), chain3(cc), false),
+            (Role::Nns, "in".into(), chain3(cc), false),
+            (Role::Elaborated, "X".into(), vec![lab("ea", at("using namespace ea;"))], false),
+            (Role::Expr, "v".into(), vec![lab("b", cb), lab("a", ca)], false),
+            (Role::Type, "X".into(), chain3(at("using namespace c; X y")), false),
+            (
+                Role::Elaborated,
+                "Y".into(),
+                vec![lab("ma", at("using namespace ma;")), lab("mb", at("using namespace mb;"))],
+                false,
+            ),
+        ];
+        assert_eq!(got, want);
+        // The dependent `f(t)` has no main-table path; its specialisation's row has
+        // the definition-time path of the candidate it selected.
+        let ast = u.ast();
+        let specs: Vec<_> = ast
+            .written_refs
+            .specs()
+            .map(|(_, row)| {
+                (
+                    udir_labels(u, ast.spec_udir_path(row)),
+                    slip_kiln::written::DirectivePath::from_kiln(ast.spec_udir_path_status(row))
+                        .is_fail_closed(),
+                )
+            })
+            .collect();
+        assert_eq!(specs, vec![(vec![lab("a", at("using namespace a; template"))], false)]);
+    });
+}
+
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;

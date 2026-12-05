@@ -1159,6 +1159,171 @@ impl DirectivesFact {
 }
 
 // ---------------------------------------------------------------------------
+// Per-file basis extension 21: the fold's decision for each owned directive (U1)
+
+/// Per-file basis extension row kind 21 ([`DirectiveDecisions`]): the fold's U1
+/// decision for each owned `using namespace` directive of the file that nominates a
+/// namespace under `--from` (WP-305, design `conv-plan-2.md` §3 step 1).
+pub const BASIS_EXT_DIRECTIVES: u64 = 21;
+
+/// What the image does with one owned using-directive (WP-305, design 09 §7 U1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DirectiveAfter {
+    /// Written as it is: every entity reached through it stays (or it is not
+    /// decided: a macro body, a target not spelled through the root's own name).
+    Keep,
+    /// The root components of its nominee are rewritten to `--to`: every entity the
+    /// build reaches through it moves.
+    Retarget,
+    /// Kept, and the image directive (the nominee under `--to`) is written after it:
+    /// it reaches entities on both sides.
+    Pair,
+}
+
+impl DirectiveAfter {
+    /// Wire code.
+    pub const fn code(self) -> u64 {
+        match self {
+            DirectiveAfter::Keep => 0,
+            DirectiveAfter::Retarget => 1,
+            DirectiveAfter::Pair => 2,
+        }
+    }
+
+    /// From a wire code.
+    pub const fn from_code(code: u64) -> Option<DirectiveAfter> {
+        match code {
+            0 => Some(DirectiveAfter::Keep),
+            1 => Some(DirectiveAfter::Retarget),
+            2 => Some(DirectiveAfter::Pair),
+            _ => None,
+        }
+    }
+
+    /// The lower-case name used in counters and reports.
+    pub const fn name(self) -> &'static str {
+        match self {
+            DirectiveAfter::Keep => "keep",
+            DirectiveAfter::Retarget => "retarget",
+            DirectiveAfter::Pair => "pair",
+        }
+    }
+}
+
+/// One directive's decision: its byte offset in the owned file (the
+/// [`DirectiveEntry::file_offset`] every observer reports), what the image does,
+/// and, for `Pair`, the subjects its image directive serves: the moving units
+/// reached through it (non-empty, strictly ascending by key; empty otherwise), so
+/// every observer writes the same insertion claim.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DirectiveDecision {
+    pub file_offset: u64,
+    pub after: DirectiveAfter,
+    pub subjects: Vec<(Digest, String)>,
+}
+
+/// Per-file basis extension 21 ([`BASIS_EXT_DIRECTIVES`]): only the directives that
+/// are not `Keep` (absence is `Keep`), strictly ascending by `file_offset`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct DirectiveDecisions {
+    pub entries: Vec<DirectiveDecision>,
+}
+
+impl DirectiveDecisions {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.entries.is_empty() {
+            return Err("DirectiveDecisions has no entries");
+        }
+        for (i, e) in self.entries.iter().enumerate() {
+            if e.after == DirectiveAfter::Keep {
+                return Err("DirectiveDecisions lists a Keep entry");
+            }
+            if i > 0 && self.entries[i - 1].file_offset >= e.file_offset {
+                return Err("DirectiveDecisions entries are not strictly ascending by file_offset");
+            }
+            if (e.after == DirectiveAfter::Pair) == e.subjects.is_empty() {
+                return Err("DirectiveDecisions: a Pair entry has no subjects or another has some");
+            }
+            if e.subjects.windows(2).any(|w| w[0].0 >= w[1].0) {
+                return Err("DirectiveDecisions subjects are not strictly ascending by key");
+            }
+        }
+        Ok(())
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        debug_assert!(self.validate().is_ok());
+        let mut enc = Encoder::new();
+        enc.count(self.entries.len());
+        for e in &self.entries {
+            enc.uv(e.file_offset).uv(e.after.code());
+            enc.count(e.subjects.len());
+            for (key, name) in &e.subjects {
+                enc.digest(key).str(name);
+            }
+        }
+        enc.into_bytes()
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<DirectiveDecisions, Error> {
+        let mut d = Decoder::new(bytes);
+        let start = d.offset();
+        let n = d.count()?;
+        if n == 0 {
+            return Err(malformed(start, "DirectiveDecisions has no entries"));
+        }
+        let mut entries: Vec<DirectiveDecision> = Vec::with_capacity(n.min(64));
+        for i in 0..n {
+            let at = d.offset();
+            let file_offset = d.uv()?;
+            let after_at = d.offset();
+            let after = DirectiveAfter::from_code(d.uv()?)
+                .ok_or_else(|| malformed(after_at, "unlisted DirectiveAfter value"))?;
+            if after == DirectiveAfter::Keep {
+                return Err(malformed(after_at, "DirectiveDecisions lists a Keep entry"));
+            }
+            if i > 0 && entries[i - 1].file_offset >= file_offset {
+                return Err(malformed(
+                    at,
+                    "DirectiveDecisions entries are not strictly ascending by file_offset",
+                ));
+            }
+            let subjects_at = d.offset();
+            let m = d.count()?;
+            let mut subjects: Vec<(Digest, String)> = Vec::with_capacity(m.min(64));
+            for _ in 0..m {
+                let key = d.digest()?;
+                let name = d.str()?.to_owned();
+                if subjects.last().is_some_and(|(k, _)| *k >= key) {
+                    return Err(malformed(
+                        subjects_at,
+                        "DirectiveDecisions subjects are not strictly ascending by key",
+                    ));
+                }
+                subjects.push((key, name));
+            }
+            if (after == DirectiveAfter::Pair) == subjects.is_empty() {
+                return Err(malformed(
+                    subjects_at,
+                    "DirectiveDecisions: a Pair entry has no subjects or another has some",
+                ));
+            }
+            entries.push(DirectiveDecision { file_offset, after, subjects });
+        }
+        d.finish()?;
+        Ok(DirectiveDecisions { entries })
+    }
+
+    /// The decision at `file_offset` (`None` is `Keep`).
+    pub fn at(&self, file_offset: u64) -> Option<&DirectiveDecision> {
+        self.entries
+            .binary_search_by_key(&file_offset, |e| e.file_offset)
+            .ok()
+            .map(|i| &self.entries[i])
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Kind 22: DirectiveTableFact (one per translation unit, built in one pass)
 
 /// Macro-origin tier of a token in [`DirectiveTableFact`] (`09` §9.1).

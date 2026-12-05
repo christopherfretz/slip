@@ -1,0 +1,6 @@
+WP-245 (bug class "a decision read from the innermost directive"): `h(1)` in `s()` is found
+through the path `legacy`'s `using namespace ::hub;` then `hub`'s `using namespace ::ext;`.
+A planner reading only the innermost link (`hub`'s, outside the root, which stays) keeps `h`
+while the entry link moves to `acme` with `M`. Post-image `h(1)` finds `::h(long)`: `s()`
+returns 2, not 1. clang++-19 -std=c++20: pre and post both compile (a silent change).
+slip verify (WP-245): `not_verified`, observer `mismatch`, `changed legacy::s()`.

@@ -13,9 +13,9 @@ use slip_kiln::kiln::ast::{DeclId, QualType};
 use slip_kiln::kiln::source::{Loc, Span};
 use slip_kiln::written::{
     AssocSet, AssocSetResult, AssocUnknown, CAUSE_NO_KILN_ROW, CAUSE_UNWALKED_SPEC_ROW,
-    DetailedRef, FoundScope, LocalScope, Lookup, OperatorCallee, OperatorExpr, OperatorKind, Role,
-    all_dependent_names, all_instances, all_written_refs, associated_set, associated_set_of_types,
-    operator_exprs, written_refs,
+    DetailedRef, DirectivePath, FoundScope, LocalScope, Lookup, OperatorCallee, OperatorExpr,
+    OperatorKind, Role, all_dependent_names, all_instances, all_written_refs, associated_set,
+    associated_set_of_types, operator_exprs, written_refs,
 };
 use slip_kiln::{ParseOptions, Unit, parse_observer_with};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
@@ -173,7 +173,7 @@ fn check_main_walk_agrees(unit: &Unit<'_>, walked: &[OperatorExpr], mismatches: 
             OperatorCallee::Function {
                 decl,
                 how,
-                using_directive,
+                udir_path,
                 found_in,
                 using_shadow,
                 rewritten,
@@ -185,7 +185,7 @@ fn check_main_walk_agrees(unit: &Unit<'_>, walked: &[OperatorExpr], mismatches: 
                         r.name == op.op_range
                             && r.referent == decl
                             && r.how == how
-                            && r.using_directive == using_directive
+                            && r.udir_path == udir_path
                             && r.found_in == found_in
                             && r.using_shadow == using_shadow
                             && r.rewritten == rewritten
@@ -274,15 +274,13 @@ fn check_spec_walk_agrees(unit: &Unit<'_>, walked: &[OperatorExpr], mismatches: 
         let Some(spec) = op.spec else { continue };
         walked_spec_by_key.entry((spec, op.op_range.lo)).or_default().push(op);
         match op.callee {
-            OperatorCallee::Function {
-                decl, how, using_directive, rewritten, reversed, ..
-            } => {
+            OperatorCallee::Function { decl, how, udir_path, rewritten, reversed, .. } => {
                 let hit = spec_ops_by_key.get(&(spec, op.op_range.lo)).is_some_and(|rows| {
                     rows.iter().any(|(range, r)| {
                         *range == op.op_range
                             && r.entity == Some(decl)
                             && r.how == how
-                            && r.udir == using_directive
+                            && DirectivePath::from_kiln(ast.spec_udir_path_status(r)) == udir_path
                             && (r.flags & REF_REWRITTEN != 0) == rewritten
                             && (r.flags & REF_REVERSED != 0) == reversed
                     })
@@ -441,7 +439,7 @@ int f(n::S a, n::S b) {
         let r = &rows[0];
         assert_eq!(r.how, Lookup::Member);
         assert_eq!(r.found_in, FoundScope::Local(LocalScope::ClassOrBase));
-        assert!(r.using_directive.is_none());
+        assert_eq!(r.udir_path, DirectivePath::Absent);
         assert!(r.using_shadow.is_none());
         assert!(!r.rewritten);
         assert!(!r.reversed);
@@ -457,7 +455,7 @@ int f(n::S a, n::S b) {
             OperatorCallee::Function {
                 decl: r.referent,
                 how: Lookup::Member,
-                using_directive: None,
+                udir_path: DirectivePath::Absent,
                 found_in: FoundScope::Local(LocalScope::ClassOrBase),
                 using_shadow: None,
                 rewritten: false,
@@ -506,7 +504,7 @@ int f(n::S a, n::S b) {
             OperatorCallee::Function {
                 decl: r.referent,
                 how: Lookup::Adl,
-                using_directive: None,
+                udir_path: DirectivePath::Absent,
                 found_in: FoundScope::Namespace(ns_n),
                 using_shadow: None,
                 rewritten: false,
@@ -788,7 +786,7 @@ unsigned long long f() {
         assert_eq!(span_text(u, src, r.name), "_km");
         assert_eq!(r.how, Lookup::Unqualified);
         assert_eq!(r.found_in, FoundScope::Namespace(ns_lit));
-        assert!(r.using_directive.is_some(), "found through `using namespace lit`");
+        assert_eq!(r.udir_path.directives(u.ast()).len(), 1, "found through `using namespace lit`");
         assert_eq!(u.ast().decls.get(r.referent).kind(), DeclKind::Function);
         assert!(check_walk_agrees_with_kiln(u).is_empty());
     });
@@ -1464,7 +1462,11 @@ int y = b::x;
         assert_eq!(rx.how, Lookup::Qualified);
         assert_eq!(rx.found_in, FoundScope::Namespace(ns_a));
         assert!(rx.using_shadow.is_none());
-        let udir = rx.using_directive.expect("`b::x` was found through `using namespace a`");
+        let udir = *rx
+            .udir_path
+            .directives(ast)
+            .last()
+            .expect("`b::x` was found through `using namespace a`");
         assert_eq!(ast.decls.get(udir).kind(), DeclKind::UsingDirective);
         assert_eq!(ast.using_target(udir), Some(ns_a));
     });
@@ -1770,7 +1772,7 @@ fn assert_all_roles_values(u: &Unit<'_>, src: &str, refs: &[DetailedRef]) {
             assert_eq!(r.referent, d, "role {:?} ({:?}) referent", c.role, c.text);
         }
     }
-    assert!(find_role(Role::UdSuffix, "_u").using_directive.is_some());
+    assert!(!find_role(Role::UdSuffix, "_u").udir_path.directives(u.ast()).is_empty());
 }
 
 // ===========================================================================
@@ -1974,16 +1976,17 @@ struct Y {
         let ns_d = find_ns(u, "D");
         let rows = op_refs_with_text(u, src, "+");
         assert_eq!(rows.len(), 1);
-        let udir = rows[0]
-            .using_directive
-            .expect("Kiln WP-3722: `X::e1 + X::e1` inside `Y::f` must record `using namespace D`");
+        let udir =
+            *rows[0].udir_path.directives(u.ast()).last().expect(
+                "Kiln WP-3722: `X::e1 + X::e1` inside `Y::f` must record `using namespace D`",
+            );
         assert_eq!(u.ast().using_target(udir), Some(ns_d));
 
         let walked = walked_with_text(u, src, "+");
         assert_eq!(walked.len(), 1);
         assert!(matches!(
             walked[0].callee,
-            OperatorCallee::Function { using_directive: Some(d), .. } if d == udir
+            OperatorCallee::Function { udir_path, .. } if udir_path.directives(u.ast()).last() == Some(&udir)
         ));
     });
 }
@@ -2456,7 +2459,7 @@ struct Y {
         let ns_d = find_ns(u, "D");
         let rows = op_refs_with_text(u, src, "+");
         assert_eq!(rows.len(), 1);
-        let udir = rows[0].using_directive.expect(
+        let udir = *rows[0].udir_path.directives(u.ast()).last().expect(
             "Kiln WP-3722: `X::e1 + X::e1` inside `U::Y::f` must record namespace-scope `using namespace D`",
         );
         assert_eq!(u.ast().using_target(udir), Some(ns_d));
@@ -2465,7 +2468,7 @@ struct Y {
         assert_eq!(walked.len(), 1);
         assert!(matches!(
             walked[0].callee,
-            OperatorCallee::Function { using_directive: Some(d), .. } if d == udir
+            OperatorCallee::Function { udir_path, .. } if udir_path.directives(u.ast()).last() == Some(&udir)
         ));
     });
 }
@@ -3406,7 +3409,7 @@ struct Box {
         // Find the `a == b` operator row (not `x == o.x` which is built-in int==int).
         let rows = op_refs_with_text(u, src, "==");
         assert_eq!(rows.len(), 1, "expected 1 overloaded `==` row (`a == b`), got {rows:#?}");
-        let udir = rows[0].using_directive.expect(
+        let udir = *rows[0].udir_path.directives(u.ast()).last().expect(
             "Kiln WP-3722: `a == b` inside `legacy::Box` must record `using namespace ops;`",
         );
         assert_eq!(u.ast().using_target(udir), Some(ns_ops));
@@ -3416,9 +3419,9 @@ struct Box {
         assert!(matches!(
             walked[0].callee,
             OperatorCallee::Function {
-                using_directive: Some(d),
+                udir_path,
                 ..
-            } if d == udir
+            } if udir_path.directives(u.ast()).last() == Some(&udir)
         ));
         let assoc = walked[0].assoc.as_known().expect("known assoc for `a == b`");
         assert!(assoc.namespaces.contains(&ns_other));
@@ -3588,11 +3591,13 @@ bool use_free = free_tm(other::P{}, other::P{});
         );
         for op in &phase2_eqs {
             match op.callee {
-                OperatorCallee::Function { how, using_directive, found_in, .. } => {
+                OperatorCallee::Function { how, udir_path, found_in, .. } => {
                     assert_eq!(how, Lookup::Unqualified);
                     assert_eq!(found_in, FoundScope::Namespace(ns_ops));
-                    let udir = using_directive
-                        .expect("Phase 2 `SpecRef` must preserve using_directive (kills M8)");
+                    let udir = *udir_path
+                        .directives(u.ast())
+                        .last()
+                        .expect("Phase 2 `SpecRef` must preserve the directive path (kills M8)");
                     assert_eq!(
                         u.ast().using_target(udir).map(|t| u.ast().primary_context(t)),
                         Some(ns_ops),
@@ -3617,10 +3622,10 @@ bool use_free = free_tm(other::P{}, other::P{});
             .collect();
         assert_eq!(phase1_eqs.len(), 4);
         for op in phase1_eqs {
-            let OperatorCallee::Function { using_directive, .. } = op.callee else {
+            let OperatorCallee::Function { udir_path, .. } = op.callee else {
                 unreachable!();
             };
-            let udir = using_directive.expect("Phase 1 `==` must carry udir");
+            let udir = *udir_path.directives(u.ast()).last().expect("Phase 1 `==` must carry udir");
             assert_eq!(
                 u.ast().using_target(udir).map(|t| u.ast().primary_context(t)),
                 Some(ns_ops)

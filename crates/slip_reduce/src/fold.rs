@@ -19,21 +19,22 @@ use slip_model::migrate::{
     BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DefinedFact,
     DestinationExtension, DestinationFact, DestinationKind, DestinationPrefix, ExistingEntry,
     ExistingFact, FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING,
-    FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES,
-    FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass,
-    HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact,
-    MigrateRule, NamespaceOpening, OpeningRole, OwnershipFact, PinsPart, Policy, PolicyEntry,
-    PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RouteKind, StayEntry,
-    StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact,
-    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
-    consult_resident_local_key, consult_root_ext_key, consult_stay_key, is_wildcard_target,
-    local_unit_key, normalise_signature, parse_namespace_path,
+    FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS,
+    FACT_KIND_PRIMARIES, FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow,
+    FileBasisPart, HoldClass, HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier,
+    MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OpeningRole, OwnershipFact, PinsPart,
+    Policy, PolicyEntry, PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RouteKind,
+    StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit,
+    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
+    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
+    is_wildcard_target, local_unit_key, normalise_signature, parse_namespace_path,
 };
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::unit_ref::{self, Resolution};
 use slip_model::{Counter, Phase, Shard, Status};
 
 use crate::Shards;
+use crate::directives::U1Directives;
 
 /// Default maximum number of iterations permitted for the stay-set fixed-point
 /// loop before failing closed with [`FoldError::FixedPointLimit`].
@@ -262,13 +263,13 @@ impl fmt::Debug for FoldOptions {
 impl FoldOptions {
     /// Creates options for the run's `rule`, `ownership`, `wraps` mode and `derived` mode,
     /// with no policy, no pins, strict unlisted-file checking (`unlisted_readonly: false`)
-    /// and the default built-in rules ([`S4Adl`]).
+    /// and the default built-in rules ([`S4Adl`], [`U1Directives`]).
     pub fn new(rule: MigrateRule, ownership: Ownership, wraps: Wraps, derived: Derived) -> Self {
         FoldOptions {
             rule,
             policy: Policy::empty(),
             pins: Vec::new(),
-            rules: vec![Box::new(S4Adl::new())],
+            rules: vec![Box::new(S4Adl::new()), Box::new(U1Directives::new())],
             max_fixed_point_steps: DEFAULT_MAX_FIXED_POINT_STEPS,
             ownership,
             wraps,
@@ -591,7 +592,8 @@ pub struct StayWhy {
     /// held by its declared-only members, counted by the first arm that holds each:
     /// virtual, used by some observer, or counted as used by an observer whose use
     /// record is incomplete); `policy` (S3); `pin` (S6); `primary_to_dependent`,
-    /// `dependent_to_primary`, `unit_text` or `unnamed_positional` (S7); a rule's own
+    /// `dependent_to_primary`, `unit_text` or `unnamed_positional` (S7),
+    /// `physical_friend` (shared friend text); a rule's own
     /// (S4: `adl:<hold class>`).
     pub arm: String,
     /// The keys it came through, with their names: the holding members (S2, at most
@@ -614,7 +616,7 @@ pub struct StayLink {
     pub at: Option<(Vec<u8>, u64)>,
 }
 
-/// Where a fixed-point addition came from (WP-295): a neighbour over an S7 edge, or the
+/// Where a fixed-point addition came from (WP-295): a neighbour over an edge, or the
 /// index of the rule that added it.
 #[derive(Clone, Copy, Debug)]
 enum Came {
@@ -680,6 +682,8 @@ pub struct FoldOutput {
     pub total_blob_refs: u64,
     /// Number of fixed-point iterations executed.
     pub fixed_point_steps: u64,
+    /// Distinct pairs constrained by a friend declaration's physical text (WP-304).
+    pub physical_friend_links: u64,
     /// Exact work counters recorded during `fold` (WP-235).
     #[doc(hidden)]
     pub work: FoldWork,
@@ -1144,6 +1148,7 @@ fn fold_from_summary(
     let mut primary_to_dependents: BTreeMap<Digest, BTreeSet<Digest>> = BTreeMap::new();
     // WA4: reverse map for S7 "iff" propagation (dependent -> primary).
     let mut dependent_to_primaries: BTreeMap<Digest, BTreeSet<Digest>> = BTreeMap::new();
+    let mut physical_friends: HashSet<(Digest, Digest)> = HashSet::new();
     let mut residents: BTreeMap<Digest, ExistingEntry> = BTreeMap::new();
     let mut local_residents: BTreeMap<(Digest, Vec<u8>), ExistingEntry> = BTreeMap::new();
     let mut all_lookup_holds: Vec<(Vec<u8>, HoldRow)> = Vec::new();
@@ -1234,6 +1239,7 @@ fn fold_from_summary(
             }
         }
 
+        let mut blob_primaries = Vec::new();
         for row in &blob.rows {
             row_visits += 1;
             match row.kind {
@@ -1499,7 +1505,7 @@ fn fold_from_summary(
                     let fact = PrimariesFact::from_bytes(&row.payload).map_err(|e| {
                         FoldError::BadBlob { blob: blob_id, detail: format!("primaries row: {e}") }
                     })?;
-                    for link in fact.links {
+                    for link in &fact.links {
                         primary_to_dependents
                             .entry(link.primary)
                             .or_default()
@@ -1508,6 +1514,27 @@ fn fold_from_summary(
                             .entry(link.dependent)
                             .or_default()
                             .insert(link.primary);
+                    }
+                    blob_primaries = fact.links;
+                }
+                FACT_KIND_PHYSICAL_FRIENDS => {
+                    let fact = PrimariesFact::from_bytes(&row.payload).map_err(|e| {
+                        FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: format!("physical friends row: {e}"),
+                        }
+                    })?;
+                    for link in fact.links {
+                        if blob_primaries.binary_search(&link).is_err() {
+                            return Err(FoldError::BadBlob {
+                                blob: blob_id,
+                                detail: format!(
+                                    "physical friends row: link {} -> {} is missing from this blob's primaries row",
+                                    link.dependent, link.primary
+                                ),
+                            });
+                        }
+                        physical_friends.insert(unordered_link(link.dependent, link.primary));
                     }
                 }
                 FACT_KIND_EXISTING => {
@@ -1866,8 +1893,16 @@ fn fold_from_summary(
         prov.entry((*key, StayReason::S6Pin)).or_insert_with(|| Prov::arm("pin"));
     }
 
-    // Fixed-point loop: bidirectional S7 (worklist, O(V + E) total, WA4) + pluggable rules,
-    // with an explicit iteration cap that fails closed.
+    // A pair annotated in any observer is physical in both directions.
+    let edge_reason = |from, to, s7_arm| {
+        if !physical_friends.is_empty() && physical_friends.contains(&unordered_link(from, to)) {
+            (StayReason::PhysicalFriend, "physical_friend")
+        } else {
+            (StayReason::S7Primary, s7_arm)
+        }
+    };
+    // Fixed-point loop: bidirectional links (worklist, O(V + E) total, WA4)
+    // and pluggable rules, with an explicit iteration cap that fails closed.
     let mut s7_frontier: Vec<Digest> = stay_set.keys().copied().collect();
     let mut s7_propagated: BTreeSet<Digest> = s7_frontier.iter().copied().collect();
     let mut fixed_point_steps: u64 = 0;
@@ -1876,34 +1911,28 @@ fn fold_from_summary(
         if fixed_point_steps > options.max_fixed_point_steps {
             return Err(FoldError::FixedPointLimit { limit: options.max_fixed_point_steps });
         }
-        // WP-295: each addition with where it came from (a neighbour over an S7 edge, or
+        // WP-295: each addition with where it came from (a neighbour over an edge, or
         // the index of the rule that added it).
         let mut additions: Vec<(Digest, StayReason, Came)> = Vec::new();
 
-        // S7 (`09` §4 S7): bidirectional "iff" propagation between a primary template and its
-        // specialisations, partial specialisations, deduction guides and explicit instantiations.
+        // Propagate same-side constraints in both directions, including S7
+        // template links and friend declarations written by a class's text.
         for node in std::mem::take(&mut s7_frontier) {
             // A key that already stays (for any reason) gets no S7 reason from its
             // neighbour: so a dependent pinned by S2 is `[S2]`, not `[S2, S7]` (FR4 note).
             if let Some(dependents) = primary_to_dependents.get(&node) {
                 for &dep in dependents {
                     if !stay_set.contains_key(&dep) {
-                        additions.push((
-                            dep,
-                            StayReason::S7Primary,
-                            Came::Edge(node, "primary_to_dependent"),
-                        ));
+                        let (reason, arm) = edge_reason(node, dep, "primary_to_dependent");
+                        additions.push((dep, reason, Came::Edge(node, arm)));
                     }
                 }
             }
             if let Some(primaries) = dependent_to_primaries.get(&node) {
                 for &prim in primaries {
                     if !stay_set.contains_key(&prim) {
-                        additions.push((
-                            prim,
-                            StayReason::S7Primary,
-                            Came::Edge(node, "dependent_to_primary"),
-                        ));
+                        let (reason, arm) = edge_reason(node, prim, "dependent_to_primary");
+                        additions.push((prim, reason, Came::Edge(node, arm)));
                     }
                 }
             }
@@ -2983,6 +3012,7 @@ fn fold_from_summary(
         })
         .collect();
     drop(prov);
+    let physical_friend_links = physical_friends.len() as u64;
     Ok(FoldOutput {
         basis,
         root_digest,
@@ -2995,6 +3025,7 @@ fn fold_from_summary(
         distinct_blobs: blob_counts.len() as u64,
         total_blob_refs,
         fixed_point_steps,
+        physical_friend_links,
         work: FoldWork { shard_opens, blob_decodes, row_visits },
         bindings,
         notes,
@@ -3003,7 +3034,7 @@ fn fold_from_summary(
         unlisted_root_files,
         stay_why,
         incomplete_use_files: incomplete_use_files.into_iter().collect(),
-        counters: vec![
+        counters: [
             Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },
             Counter { name: "m4.fold.opaque_reading".to_owned(), value: opaque_blocks },
             Counter { name: "m4.fold.macro_name".to_owned(), value: macro_name_blocks },
@@ -3019,7 +3050,13 @@ fn fold_from_summary(
             Counter { name: "m4.fold.mixed_roots".to_owned(), value: mixed_roots },
             Counter { name: "m4.fold.movers".to_owned(), value: movers },
             Counter { name: "m4.fold.stayers".to_owned(), value: stayers },
-        ],
+        ]
+        .into_iter()
+        .chain((physical_friend_links > 0).then(|| Counter {
+            name: "m4.fold.physical_friend_links".to_owned(),
+            value: physical_friend_links,
+        }))
+        .collect(),
     })
 }
 
@@ -3467,6 +3504,10 @@ fn resolve_policy(
     Ok((stay, moves, bindings, notes))
 }
 
+fn unordered_link(a: Digest, b: Digest) -> (Digest, Digest) {
+    (a.min(b), a.max(b))
+}
+
 /// SF-E3: the `friend_first_declaration` guard (`09` §7 U4). Every primaries link (a
 /// friend-first tie or an S7 link) must have both ends on one side once the stay set is at
 /// its fixed point. `O(E log V)`.
@@ -3525,10 +3566,9 @@ fn route_is_alive(
             bringers.iter().any(|&b| unit_side(b, stays) == found_side)
         }
         RouteKind::OrdNs => holder.is_some_and(|h| unit_side(h, stays) == found_side),
-        RouteKind::OrdUdir { directive } => holder.is_some_and(|h| {
-            let d_side = unit_side(*directive, stays);
+        RouteKind::OrdUdir { directives } => holder.is_some_and(|h| {
             let h_side = unit_side(h, stays);
-            found_side == d_side && d_side == h_side
+            found_side == h_side && directives.iter().all(|&d| unit_side(d, stays) == h_side)
         }),
     }
 }
@@ -3576,10 +3616,10 @@ fn route_repair(
             }
             if movers.is_empty() { None } else { Some(movers.into_iter().collect()) }
         }
-        RouteKind::OrdUdir { directive } => {
+        RouteKind::OrdUdir { directives } => {
             let h = holder?;
             let mut movers = BTreeSet::new();
-            for u in [route.found, *directive, h] {
+            for &u in [route.found, h].iter().chain(directives) {
                 if let UnitRef::Keyed(k) = u
                     && !stays(&k)
                 {
@@ -3660,7 +3700,7 @@ fn row_staying_units(row: &HoldRow, stays: &dyn Fn(&Digest) -> bool) -> Vec<Dige
         match &r.kind {
             RouteKind::AdlNs { bringers } => bringers.iter().for_each(|&b| note(b)),
             RouteKind::OrdNs => {}
-            RouteKind::OrdUdir { directive } => note(*directive),
+            RouteKind::OrdUdir { directives } => directives.iter().for_each(|&d| note(d)),
         }
     }
     out.into_iter().collect()
@@ -3835,8 +3875,10 @@ fn check_hold_units(
                     }
                 }
                 RouteKind::OrdNs => {}
-                RouteKind::OrdUdir { directive } => {
-                    check_ref(*directive)?;
+                RouteKind::OrdUdir { directives } => {
+                    for &d in directives {
+                        check_ref(d)?;
+                    }
                 }
             }
         }

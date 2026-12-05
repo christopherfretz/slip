@@ -76,8 +76,8 @@ use crate::kiln::source::fx::FxHashMap;
 use crate::kiln::source::{Loc, Span};
 use crate::ranges::unit_order;
 use crate::written::{
-    AssocSet, AssocSetResult, AssocUnknown, FoundScope, Lookup, UsingShadow, found_scope_of,
-    is_builtin_operator_entry, scope_of_decl, using_shadow_of,
+    AssocSet, AssocSetResult, AssocUnknown, DirectivePath, FoundScope, Lookup, UsingShadow,
+    found_scope_of, is_builtin_operator_entry, scope_of_decl, using_shadow_of,
 };
 #[cfg(test)]
 use crate::written::{DetailedRef, all_written_refs};
@@ -188,8 +188,9 @@ pub enum OperatorCallee {
         decl: DeclId,
         /// How lookup found it (`Member`, `Adl`, `Unqualified`, …).
         how: Lookup,
-        /// The using-directive it was found through, if any.
-        using_directive: Option<DeclId>,
+        /// The using-directives it was found through: Kiln's first verified path
+        /// and its status (Kiln `spec/ast.md` §18.16.4; WP-245, DU-1).
+        udir_path: DirectivePath,
         /// The scope it was found in.
         found_in: FoundScope,
         /// If found through a using-declaration, the shadow and underlying
@@ -300,7 +301,7 @@ struct KilnOpRow {
     range: Span,
     entity: DeclId,
     how: Lookup,
-    using_directive: Option<DeclId>,
+    udir_path: DirectivePath,
     found_in: FoundScope,
     using_shadow: Option<UsingShadow>,
     adl: Option<AssocSet>,
@@ -313,7 +314,7 @@ impl KilnOpRow {
         OperatorCallee::Function {
             decl: self.entity,
             how: self.how,
-            using_directive: self.using_directive,
+            udir_path: self.udir_path,
             found_in: self.found_in,
             using_shadow: self.using_shadow,
             rewritten: self.rewritten,
@@ -602,7 +603,7 @@ fn index_main_op_entry(
         range: e.range,
         entity,
         how: e.how,
-        using_directive: table.using_directive(id),
+        udir_path: DirectivePath::from_kiln(ast.udir_path_status(id)),
         found_in: found_scope_of(ast, table, id, e, entity),
         using_shadow: using_shadow_of(ast, e.found),
         adl: table.adl_set(id).map(AssocSet::from_kiln),
@@ -676,7 +677,7 @@ fn index_spec_op_entry(
         range: entry.range,
         entity,
         how: r.how,
-        using_directive: r.udir,
+        udir_path: DirectivePath::from_kiln(ast.spec_udir_path_status(r)),
         found_in: scope_of_decl(ast, target, r.how, entry.enclosing, None),
         using_shadow: using_shadow_of(ast, r.found),
         adl,
@@ -3457,7 +3458,7 @@ fn check_main_walk_agrees(unit: &Unit<'_>, walked: &[OperatorExpr], mismatches: 
             OperatorCallee::Function {
                 decl,
                 how,
-                using_directive,
+                udir_path,
                 found_in,
                 using_shadow,
                 rewritten,
@@ -3469,7 +3470,7 @@ fn check_main_walk_agrees(unit: &Unit<'_>, walked: &[OperatorExpr], mismatches: 
                         r.name == op.op_range
                             && r.referent == decl
                             && r.how == how
-                            && r.using_directive == using_directive
+                            && r.udir_path == udir_path
                             && r.found_in == found_in
                             && r.using_shadow == using_shadow
                             && r.rewritten == rewritten
@@ -3541,7 +3542,7 @@ fn check_spec_walk_agrees(unit: &Unit<'_>, walked: &[OperatorExpr], mismatches: 
             OperatorCallee::Function {
                 decl,
                 how,
-                using_directive,
+                udir_path,
                 found_in,
                 using_shadow,
                 rewritten,
@@ -3552,7 +3553,7 @@ fn check_spec_walk_agrees(unit: &Unit<'_>, walked: &[OperatorExpr], mismatches: 
                         r.range == op.op_range
                             && r.entity == decl
                             && r.how == how
-                            && r.using_directive == using_directive
+                            && r.udir_path == udir_path
                             && r.found_in == found_in
                             && r.using_shadow == using_shadow
                             && r.rewritten == rewritten

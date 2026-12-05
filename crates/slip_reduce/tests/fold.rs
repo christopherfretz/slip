@@ -391,6 +391,93 @@ fn fold_fixed_point_three_steps() {
     assert!(out.fixed_point_steps >= 4, "expected >= 4 steps, got {}", out.fixed_point_steps);
 }
 
+#[test]
+fn wp304_physical_friend_links_share_closure_with_ordinary_links() {
+    let (class, friend, target) = (d(1), d(2), d(3));
+    let mut store = BTreeMap::new();
+    let physical = PrimariesFact { links: vec![PrimaryLink { dependent: friend, primary: class }] };
+    let class_blob = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/class.h".to_vec(),
+            vec![
+                members_row(&[class, friend]),
+                physical.into_row(),
+                physical.into_physical_friends_row(),
+            ],
+        ),
+    );
+    let reverse = PrimariesFact { links: vec![PrimaryLink { dependent: class, primary: friend }] };
+    let other_view = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/other.cpp".to_vec(),
+            vec![
+                members_row(&[target]),
+                PrimariesFact {
+                    links: vec![
+                        reverse.links[0],
+                        PrimaryLink { dependent: target, primary: friend },
+                    ],
+                }
+                .into_row(),
+                reverse.into_physical_friends_row(),
+            ],
+        ),
+    );
+    let shards = VecShards {
+        items: vec![
+            (d(0x10), Some(make_shard(d(0x10), true, vec![class_blob]))),
+            (d(0x11), Some(make_shard(d(0x11), true, vec![other_view]))),
+        ],
+    };
+
+    for (seed, physical_stayer, semantic_stayer, neighbour) in
+        [(class, friend, target, class), (target, class, friend, friend)]
+    {
+        let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+        opts.pins = vec![seed];
+        let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
+        assert_eq!(out.stay_set.get(&seed), Some(&[StayReason::S6Pin][..]));
+        assert_eq!(out.stay_set.get(&physical_stayer), Some(&[StayReason::PhysicalFriend][..]));
+        assert_eq!(out.stay_set.get(&semantic_stayer), Some(&[StayReason::S7Primary][..]));
+        let why = out.stay_why.iter().find(|why| why.key == physical_stayer).unwrap();
+        assert_eq!(why.rule, Some(StayReason::PhysicalFriend));
+        assert_eq!(why.arm, "physical_friend");
+        assert_eq!(why.via, [(neighbour, String::new())]);
+        assert_eq!(out.physical_friend_links, 1);
+        assert_eq!(
+            out.counters
+                .iter()
+                .find(|c| c.name == "m4.fold.physical_friend_links")
+                .map(|c| c.value),
+            Some(1)
+        );
+    }
+}
+
+#[test]
+fn wp304_physical_friend_annotation_requires_the_link_in_the_same_blob() {
+    let mut store = BTreeMap::new();
+    let physical = PrimariesFact { links: vec![PrimaryLink { dependent: d(2), primary: d(1) }] };
+    let annotation = put_blob(
+        &mut store,
+        &FactBlob::new(b"/src/friend.h".to_vec(), vec![physical.into_physical_friends_row()]),
+    );
+    let primary =
+        put_blob(&mut store, &FactBlob::new(b"/src/class.h".to_vec(), vec![physical.into_row()]));
+    let shards = VecShards {
+        items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![annotation, primary])))],
+    };
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    let err = fold(&shards, &store, &NoFiles, &mut opts).unwrap_err();
+    assert!(matches!(
+        err,
+        FoldError::BadBlob { blob, detail }
+        if blob == annotation && detail.contains("is missing from this blob's primaries row")
+    ));
+}
+
 // ---------------------------------------------------------------------------
 // WP-175 named test: `basis-digest-stable-under-observer-order`
 
@@ -5813,7 +5900,7 @@ fn ord_ns_route(found: UnitRef) -> HoldRoute {
 }
 
 fn ord_udir_route(found: UnitRef, directive: UnitRef) -> HoldRoute {
-    HoldRoute { found, kind: RouteKind::OrdUdir { directive } }
+    HoldRoute { found, kind: RouteKind::OrdUdir { directives: vec![directive] } }
 }
 
 /// WP-226 / F1-ADL §7 `split_bringers`: disjunction, NOT iff.
@@ -6052,6 +6139,73 @@ fn adl_hold_ord_udir_all_movers_stay() {
         "stay legacy::user\nstay legacy::udir\nstay legacy::op\n",
     );
     assert!(out_s.notes.is_empty());
+}
+
+/// Two-link `ord_udir` fixture (review 245 MF-1): holder `user`, directives `udir1` then
+/// `udir2` (one path of two links), found `op`.
+fn ord_udir_two_link_row() -> ([(Digest, &'static str); 4], HoldRow) {
+    let (k_h, k_d1, k_d2, k_f) = (d(1), d(2), d(3), d(4));
+    let ents = [
+        (k_h, "legacy::user"),
+        (k_d1, "legacy::udir1"),
+        (k_d2, "legacy::udir2"),
+        (k_f, "legacy::op"),
+    ];
+    let row = HoldRow {
+        class: HoldClass::HOp,
+        site: 88,
+        holder: Some(UnitRef::Keyed(k_h)),
+        routes: vec![HoldRoute {
+            found: UnitRef::Keyed(k_f),
+            kind: RouteKind::OrdUdir {
+                directives: vec![UnitRef::Keyed(k_d1), UnitRef::Keyed(k_d2)],
+            },
+        }],
+    };
+    (ents, row)
+}
+
+/// WP-245 review MF-1: the `ord_udir` liveness check holds EVERY link of a multi-directive
+/// path (`all`, not `any`). `found`, the holder and D1 stay by policy; D2 moves, so the
+/// route is dead and the repair keeps D2 as `S4Adl`. Kills mutant R2 (`all` -> `any`).
+#[test]
+fn ord_udir_two_directives_every_link_held() {
+    let (ents, row) = ord_udir_two_link_row();
+    let (k_d1, k_d2) = (d(2), d(3));
+    let out = fold_holds(
+        b"/src/ud2.h",
+        &ents,
+        vec![],
+        vec![row],
+        "stay legacy::user\nstay legacy::op\nstay legacy::udir1\n",
+    );
+    assert_eq!(out.stay_set.get(&k_d1), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(
+        out.stay_set.get(&k_d2),
+        Some(&[StayReason::S4Adl][..]),
+        "{:?} {:?}",
+        out.notes,
+        out.stay_set
+    );
+    assert_eq!(out.notes.len(), 1, "{:?}", out.notes);
+}
+
+/// Mirror of `ord_udir_two_directives_every_link_held`: D2 stays by policy, D1 (the first
+/// link) moves and is kept as `S4Adl`.
+#[test]
+fn ord_udir_two_directives_every_link_held_mirror() {
+    let (ents, row) = ord_udir_two_link_row();
+    let (k_d1, k_d2) = (d(2), d(3));
+    let out = fold_holds(
+        b"/src/ud2.h",
+        &ents,
+        vec![],
+        vec![row],
+        "stay legacy::user\nstay legacy::op\nstay legacy::udir2\n",
+    );
+    assert_eq!(out.stay_set.get(&k_d2), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out.stay_set.get(&k_d1), Some(&[StayReason::S4Adl][..]), "{:?}", out.notes);
+    assert_eq!(out.notes.len(), 1, "{:?}", out.notes);
 }
 
 /// WP-226 / F1-ADL §7 `fold_guard`: a violated `lookup_holds` row after the stay-set fixed

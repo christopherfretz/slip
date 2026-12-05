@@ -15,15 +15,15 @@ use slip_model::migrate::{
     DefinedFact, DestinationDecl, DestinationExtension, DestinationFact, DestinationKind,
     DestinationOpening, DestinationPrefix, ExistingEntry, ExistingFact, FACT_BLOB_FORMAT,
     FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_LOOKUP_HOLDS,
-    FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_READING,
-    FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, Facts, FileBasisPart, HoldClass, HoldRoute,
-    HoldRow, LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
-    NamespaceOpening, OpeningRole, OwnershipEntry, OwnershipFact, PinsPart, Policy, PolicyEntry,
-    PolicyKind, PrimariesFact, PrimaryLink, ReadInstance, ReadingFact, ResidentsPart, RoleGap,
-    RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit,
-    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
-    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
-    local_unit_key, normalise_signature, policy_name,
+    FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES,
+    FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, Facts, FileBasisPart,
+    HoldClass, HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit,
+    MembersFact, MigrateRule, NamespaceOpening, OpeningRole, OwnershipEntry, OwnershipFact,
+    PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink, ReadInstance,
+    ReadingFact, ResidentsPart, RoleGap, RouteKind, StayEntry, StayReason, StaySetPart, StayerRun,
+    UnitRef, UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact, consult_block_key,
+    consult_file_ext_key, consult_pin_key, consult_resident_key, consult_resident_local_key,
+    consult_root_ext_key, consult_stay_key, local_unit_key, normalise_signature, policy_name,
 };
 use slip_model::unit_ref::{self, Resolution};
 use slip_model::wire::{Encoder, ErrorKind};
@@ -327,7 +327,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
                 HoldRoute { found: UnitRef::Keyed(d(2)), kind: RouteKind::OrdNs },
                 HoldRoute {
                     found: UnitRef::Keyed(d(2)),
-                    kind: RouteKind::OrdUdir { directive: UnitRef::Fixed },
+                    kind: RouteKind::OrdUdir { directives: vec![UnitRef::Fixed] },
                 },
             ],
         },
@@ -348,6 +348,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             used.into_row(),
             holds.into_row(),
             future.clone(),
+            pri.into_physical_friends_row(),
         ],
     );
     assert_eq!(blob.format, FACT_BLOB_FORMAT);
@@ -359,6 +360,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
     assert_eq!(DefinedFact::from_bytes(back.row(FACT_KIND_DEFINED).unwrap()).unwrap(), def);
     assert_eq!(MembersFact::from_bytes(back.row(FACT_KIND_MEMBERS).unwrap()).unwrap(), mem);
     assert_eq!(PrimariesFact::from_bytes(back.row(FACT_KIND_PRIMARIES).unwrap()).unwrap(), pri);
+    assert_eq!(back.row(FACT_KIND_PHYSICAL_FRIENDS), back.row(FACT_KIND_PRIMARIES));
     assert_eq!(ExistingFact::from_bytes(back.row(FACT_KIND_EXISTING).unwrap()).unwrap(), ex);
     assert_eq!(
         UsedDeclaredOnlyFact::from_bytes(back.row(FACT_KIND_USED_DECLARED_ONLY).unwrap()).unwrap(),
@@ -397,6 +399,11 @@ fn fact_blob_and_payload_reader_guards() {
     // Non-ascending rows rejected.
     let mut e = Encoder::new();
     e.uv(1).bytes(b"/src/a.h").count(2).uv(9).bytes(b"a").uv(8).bytes(b"b");
+    assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+
+    // The physical-friend annotation uses the same validated wire payload as primaries.
+    let mut e = Encoder::new();
+    e.uv(1).bytes(b"/src/a.h").count(1).uv(FACT_KIND_PHYSICAL_FRIENDS).bytes(&[0]);
     assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
 
     // OwnershipFact: empty, unsorted, invalid bool, empty name, overlapping entities & local.
@@ -1141,7 +1148,7 @@ fn lookup_holds_round_trip_and_reader_guards() {
             holder: Some(UnitRef::Keyed(d(7))),
             routes: vec![HoldRoute {
                 found: UnitRef::Pinned,
-                kind: RouteKind::OrdUdir { directive: UnitRef::Keyed(d(8)) },
+                kind: RouteKind::OrdUdir { directives: vec![UnitRef::Keyed(d(8))] },
             }],
         },
         HoldRow {
@@ -1170,7 +1177,7 @@ fn lookup_holds_round_trip_and_reader_guards() {
     let r_ord = HoldRoute { found: UnitRef::Keyed(d(1)), kind: RouteKind::OrdNs };
     let r_udir = HoldRoute {
         found: UnitRef::Keyed(d(1)),
-        kind: RouteKind::OrdUdir { directive: UnitRef::Keyed(d(1)) },
+        kind: RouteKind::OrdUdir { directives: vec![UnitRef::Keyed(d(1))] },
     };
     assert!(r_adl < r_ord && r_ord < r_udir);
 
@@ -1222,8 +1229,8 @@ fn lookup_holds_round_trip_and_reader_guards() {
         );
     }
 
-    // Reader guard 6: unlisted RouteKind tag (0, 4) rejected.
-    for bad_kind in [0u64, 4] {
+    // Reader guard 6: unlisted RouteKind tag (0, 5) and the retired tag 3 (WP-245) rejected.
+    for bad_kind in [0u64, 3, 5] {
         let mut e = Encoder::new();
         e.count(1).uv(1).uv(10).u8(0).count(1).uv(2).uv(bad_kind);
         assert_eq!(
@@ -1283,8 +1290,69 @@ fn lookup_holds_round_trip_and_reader_guards() {
     assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
     // OrdUdir with holder = None rejected too.
     let mut e = Encoder::new();
-    e.count(1).uv(1).uv(10).u8(0).count(1).uv(2).uv(3).uv(3);
+    e.count(1).uv(1).uv(10).u8(0).count(1).uv(2).uv(4).count(1).uv(3);
     assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+
+    // WP-245: `ord_udir` (tag 4) holds every directive of the path as a non-empty,
+    // strictly ascending list; the single-directive tag 3 is retired, so a blob written
+    // before WP-245 fails to decode instead of being read as a list.
+    let holder_fixed = |e: &mut Encoder| {
+        e.count(1).uv(1).uv(10).u8(1).uv(3).count(1).uv(2);
+    };
+    let mut e = Encoder::new();
+    holder_fixed(&mut e);
+    e.uv(3).uv(2);
+    let err = LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Malformed, "retired tag 3: {err:?}");
+    let mut e = Encoder::new();
+    holder_fixed(&mut e);
+    e.uv(4).count(0);
+    assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    let mut e = Encoder::new();
+    holder_fixed(&mut e);
+    e.uv(4).count(2).uv(3).uv(2); // fixed, pinned: not ascending
+    assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    let mut e = Encoder::new();
+    holder_fixed(&mut e);
+    e.uv(4).count(2).uv(2).uv(2); // pinned twice: not strictly ascending
+    assert_eq!(LookupHoldsFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    let mut e = Encoder::new();
+    holder_fixed(&mut e);
+    e.uv(4).count(2).uv(2).uv(3);
+    let two = LookupHoldsFact::from_bytes(e.as_bytes()).unwrap();
+    assert_eq!(
+        two.rows[0].routes[0].kind,
+        RouteKind::OrdUdir { directives: vec![UnitRef::Pinned, UnitRef::Fixed] }
+    );
+    assert_eq!(two.to_bytes(), e.as_bytes());
+    let empty = HoldRow {
+        class: HoldClass::HOp,
+        site: 0,
+        holder: Some(UnitRef::Fixed),
+        routes: vec![HoldRoute {
+            found: UnitRef::Pinned,
+            kind: RouteKind::OrdUdir { directives: Vec::new() },
+        }],
+    };
+    assert!(empty.validate().is_err());
+    assert!(LookupHoldsFact::from_rows(vec![empty]).is_err());
+    // `from_rows` canonicalises a path's units to a set (sorted, deduplicated).
+    let chain = LookupHoldsFact::from_rows(vec![HoldRow {
+        class: HoldClass::HOp,
+        site: 0,
+        holder: Some(UnitRef::Keyed(d(5))),
+        routes: vec![HoldRoute {
+            found: UnitRef::Keyed(d(4)),
+            kind: RouteKind::OrdUdir {
+                directives: vec![UnitRef::Pinned, UnitRef::Keyed(d(9)), UnitRef::Pinned],
+            },
+        }],
+    }])
+    .unwrap();
+    assert_eq!(
+        chain.rows[0].routes[0].kind,
+        RouteKind::OrdUdir { directives: vec![UnitRef::Keyed(d(9)), UnitRef::Pinned] }
+    );
 
     // Reader guard 11: ADL-only row with holder = Some(...) rejected.
     let mut e = Encoder::new();
@@ -1352,9 +1420,9 @@ fn lookup_holds_from_rows_dedup_precedence() {
     let a12 = RouteKind::AdlNs { bringers: vec![UnitRef::Keyed(d(1)), UnitRef::Keyed(d(2))] };
     let a2 = RouteKind::AdlNs { bringers: vec![UnitRef::Keyed(d(2))] };
     let ord = RouteKind::OrdNs;
-    let u1 = RouteKind::OrdUdir { directive: UnitRef::Keyed(d(1)) };
-    let up = RouteKind::OrdUdir { directive: UnitRef::Pinned };
-    let uf = RouteKind::OrdUdir { directive: UnitRef::Fixed };
+    let u1 = RouteKind::OrdUdir { directives: vec![UnitRef::Keyed(d(1))] };
+    let up = RouteKind::OrdUdir { directives: vec![UnitRef::Pinned] };
+    let uf = RouteKind::OrdUdir { directives: vec![UnitRef::Fixed] };
     assert!(a1 < a12 && a12 < a2 && a2 < ord && ord < u1 && u1 < up && up < uf);
 
     // Per-blob dedup precedence: same (routes, holder) keeps least HoldClass code first
@@ -2548,12 +2616,17 @@ fn own_g_ownership_rebuilt_opening_wire_and_s1g_reason() {
     let decoded = OwnershipFact::from_bytes(old.as_bytes()).unwrap();
     assert!(!decoded.entities[0].rebuilt_opening);
 
-    // StayReason::S1gGenerated = 8 round-trips in StaySetPart; 9 is rejected.
+    // The generated-root and physical-friend reasons round-trip; code 10 is unlisted.
     assert_eq!(StayReason::S1gGenerated.code(), 8);
     assert_eq!(StayReason::from_code(8), Some(StayReason::S1gGenerated));
-    assert_eq!(StayReason::from_code(9), None);
+    assert_eq!(StayReason::PhysicalFriend.code(), 9);
+    assert_eq!(StayReason::from_code(9), Some(StayReason::PhysicalFriend));
+    assert_eq!(StayReason::from_code(10), None);
     let stay = StaySetPart {
-        entries: vec![StayEntry { key: d(1), reasons: vec![StayReason::S1gGenerated] }],
+        entries: vec![StayEntry {
+            key: d(1),
+            reasons: vec![StayReason::S1gGenerated, StayReason::PhysicalFriend],
+        }],
         kept: vec![d(1)],
         local_kept: Vec::new(),
     };

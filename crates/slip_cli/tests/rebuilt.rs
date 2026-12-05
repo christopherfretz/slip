@@ -16,10 +16,14 @@
 #![cfg(target_os = "linux")]
 
 mod common;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command as Process, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -1041,7 +1045,7 @@ impl Cli {
     }
 
     fn slip(&self, args: &[&str]) -> Out {
-        let mut cmd = Process::new(SLIP);
+        let mut cmd = proc::program(SLIP);
         cmd.args(args).current_dir(&self.root);
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn().expect("start slip");

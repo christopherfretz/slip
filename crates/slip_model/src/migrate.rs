@@ -70,13 +70,17 @@ pub const FACT_KIND_DESTINATION: u64 = 32;
 /// the role each reading gives each namespace opening (`spec/migrate.md` §2.2,
 /// [`ReadingFact`]; the reading guard of WA-K1, role rows from WA-K3).
 pub const FACT_KIND_READING: u64 = 33;
+/// Fact kind 34 (WP-304): the subset of the same blob's primary links
+/// whose units share the text of a friend declaration.
+pub const FACT_KIND_PHYSICAL_FRIENDS: u64 = 34;
 /// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
 /// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
 pub const BASIS_EXT_DESTINATION: u64 = 32;
 
 pub use crate::migrate_survey::{
-    AdlUseEntry, AdlUseHow, AdlUsesFact, AliasEntry, AliasesFact, DIRECTIVE_BEFORE_SAMPLE_MAX,
-    DestChainWrite, DestClosureEdge, DestDecl, DestDeclKind, DirectiveEntry, DirectiveScope,
+    AdlUseEntry, AdlUseHow, AdlUsesFact, AliasEntry, AliasesFact, BASIS_EXT_DIRECTIVES,
+    DIRECTIVE_BEFORE_SAMPLE_MAX, DestChainWrite, DestClosureEdge, DestDecl, DestDeclKind,
+    DirectiveAfter, DirectiveDecision, DirectiveDecisions, DirectiveEntry, DirectiveScope,
     DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectivesFact,
     FACT_KIND_ADL_USES, FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES,
     FACT_KIND_GENERATED, FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_READONLY_REFS,
@@ -823,7 +827,7 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_MEMBERS => {
             MembersFact::from_bytes(payload)?;
         }
-        FACT_KIND_PRIMARIES => {
+        FACT_KIND_PRIMARIES | FACT_KIND_PHYSICAL_FRIENDS => {
             PrimariesFact::from_bytes(payload)?;
         }
         FACT_KIND_EXISTING => {
@@ -844,7 +848,7 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_READING => {
             ReadingFact::from_bytes(payload)?;
         }
-        // Unknown future fact kinds (`8..=15`, `29..=31`, `34..`) are admitted without error
+        // Unknown future fact kinds (`8..=15`, `29..=31`, `35..`) are admitted without error
         // so later packages never require a FactBlob version change.
         _ => {}
     }
@@ -1900,6 +1904,11 @@ impl PrimariesFact {
     pub fn into_row(&self) -> FactRow {
         FactRow { kind: FACT_KIND_PRIMARIES, payload: self.to_bytes() }
     }
+
+    /// Annotates links also present in this blob's ordinary primaries row.
+    pub fn into_physical_friends_row(&self) -> FactRow {
+        FactRow { kind: FACT_KIND_PHYSICAL_FRIENDS, payload: self.to_bytes() }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2200,8 +2209,11 @@ pub enum RouteKind {
     AdlNs { bringers: Vec<UnitRef> },
     /// Ordinary namespace-scope lookup (`σ(found) = σ(holder)`).
     OrdNs,
-    /// Ordinary lookup through a using-directive (`σ(found) = σ(directive) = σ(holder)`).
-    OrdUdir { directive: UnitRef },
+    /// Ordinary lookup through using-directives: the units of every directive of the
+    /// route's path (Kiln `route_udirs`, entry first), as a set
+    /// (`σ(found) = σ(d) = σ(holder)` for every `d`; WP-245). Non-empty and strictly
+    /// ascending. Wire tag 4 (tag 3, the single-directive form, is retired).
+    OrdUdir { directives: Vec<UnitRef> },
 }
 
 impl RouteKind {
@@ -2211,13 +2223,24 @@ impl RouteKind {
     }
 
     fn validate(&self) -> Result<(), &'static str> {
-        if let RouteKind::AdlNs { bringers } = self {
-            if bringers.is_empty() {
-                return Err("AdlNs route has no bringers");
+        match self {
+            RouteKind::AdlNs { bringers } => {
+                if bringers.is_empty() {
+                    return Err("AdlNs route has no bringers");
+                }
+                if bringers.windows(2).any(|w| w[0] >= w[1]) {
+                    return Err("AdlNs bringers are not strictly ascending");
+                }
             }
-            if bringers.windows(2).any(|w| w[0] >= w[1]) {
-                return Err("AdlNs bringers are not strictly ascending");
+            RouteKind::OrdUdir { directives } => {
+                if directives.is_empty() {
+                    return Err("OrdUdir route has no directives");
+                }
+                if directives.windows(2).any(|w| w[0] >= w[1]) {
+                    return Err("OrdUdir directives are not strictly ascending");
+                }
             }
+            RouteKind::OrdNs => {}
         }
         Ok(())
     }
@@ -2233,9 +2256,11 @@ impl RouteKind {
             RouteKind::OrdNs => {
                 e.uv(2);
             }
-            RouteKind::OrdUdir { directive } => {
-                e.uv(3);
-                directive.encode(e);
+            RouteKind::OrdUdir { directives } => {
+                e.uv(4).count(directives.len());
+                for &d in directives {
+                    d.encode(e);
+                }
             }
         }
     }
@@ -2264,9 +2289,26 @@ impl RouteKind {
                 Ok(RouteKind::AdlNs { bringers })
             }
             2 => Ok(RouteKind::OrdNs),
-            3 => {
-                let directive = UnitRef::decode(d)?;
-                Ok(RouteKind::OrdUdir { directive })
+            3 => Err(malformed(at, "retired RouteKind tag 3 (single-directive ord_udir, WP-245)")),
+            4 => {
+                let count_at = d.offset();
+                let n = d.count()?;
+                if n == 0 {
+                    return Err(malformed(count_at, "OrdUdir route has no directives"));
+                }
+                let mut directives = Vec::with_capacity(n.min(64));
+                for i in 0..n {
+                    let item_at = d.offset();
+                    let u = UnitRef::decode(d)?;
+                    if i > 0 && directives[i - 1] >= u {
+                        return Err(malformed(
+                            item_at,
+                            "OrdUdir directives are not strictly ascending",
+                        ));
+                    }
+                    directives.push(u);
+                }
+                Ok(RouteKind::OrdUdir { directives })
             }
             _ => Err(malformed(at, "unlisted RouteKind tag")),
         }
@@ -2416,7 +2458,7 @@ impl LookupHoldsFact {
     /// Canonicalises and deduplicates `rows` into a valid `LookupHoldsFact`
     /// (`spec/migrate.md` §2.2 kind 7).
     ///
-    /// Within each row, `bringers` and `routes` are sorted and deduplicated. Rows sharing
+    /// Within each row, `bringers`, `directives` and `routes` are sorted and deduplicated. Rows sharing
     /// `(routes, holder)` are deduplicated by keeping the row with the **least `(class, site)`**
     /// (least [`HoldClass`] wire code first, so mandatory hold classes `h_op..=h_ent` take
     /// precedence over `h_named`, then least `site` offset). The resulting rows are strictly
@@ -2433,12 +2475,22 @@ impl LookupHoldsFact {
             }
             let mut has_ord = false;
             for route in &mut row.routes {
-                if let RouteKind::AdlNs { bringers } = &mut route.kind {
-                    if bringers.is_empty() {
-                        return Err("AdlNs route has no bringers");
+                match &mut route.kind {
+                    RouteKind::AdlNs { bringers } => {
+                        if bringers.is_empty() {
+                            return Err("AdlNs route has no bringers");
+                        }
+                        bringers.sort();
+                        bringers.dedup();
                     }
-                    bringers.sort();
-                    bringers.dedup();
+                    RouteKind::OrdUdir { directives } => {
+                        if directives.is_empty() {
+                            return Err("OrdUdir route has no directives");
+                        }
+                        directives.sort();
+                        directives.dedup();
+                    }
+                    RouteKind::OrdNs => {}
                 }
                 has_ord |= route.needs_holder();
             }
@@ -3310,6 +3362,8 @@ pub enum StayReason {
     /// OWN-G3: unit with a declaration in a root opening written in a `--rebuilt`
     /// file, held until derived edits (M4-G1) are wired.
     S1gGenerated = 8,
+    /// The entity and the class that physically writes its friend declaration stay together.
+    PhysicalFriend = 9,
 }
 
 impl StayReason {
@@ -3327,6 +3381,7 @@ impl StayReason {
             6 => Some(StayReason::S6Pin),
             7 => Some(StayReason::S7Primary),
             8 => Some(StayReason::S1gGenerated),
+            9 => Some(StayReason::PhysicalFriend),
             _ => None,
         }
     }

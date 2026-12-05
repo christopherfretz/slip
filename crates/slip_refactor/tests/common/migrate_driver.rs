@@ -223,12 +223,19 @@ struct CaseEvidence {
 #[derive(Debug)]
 pub struct CaseError {
     message: String,
-    _evidence: Option<Box<CaseEvidence>>,
+    evidence: Option<Box<CaseEvidence>>,
+}
+
+impl CaseError {
+    /// The input tree retained by a failed pipeline run.
+    pub fn input_root(&self) -> Option<&Path> {
+        self.evidence.as_ref().map(|evidence| evidence.tree.root())
+    }
 }
 
 impl From<String> for CaseError {
     fn from(message: String) -> Self {
-        Self { message, _evidence: None }
+        Self { message, evidence: None }
     }
 }
 
@@ -247,6 +254,10 @@ pub struct CaseResult {
     pub edit_set: Option<EditSet>,
     pub fold_error: Option<String>,
     pub fold_notes: Vec<String>,
+    /// A named input refusal at the fold, with the case root rendered relative.
+    pub input_refusal: Option<String>,
+    /// The final basis stay set and the source root used for its TU-local keys.
+    pub stay_set: Option<(slip_model::migrate::StaySetPart, String)>,
     pub actual_post: BTreeMap<String, Vec<u8>>,
     pub expected_post: BTreeMap<String, Vec<u8>>,
     pub file_diffs: Vec<FileDiff>,
@@ -358,6 +369,8 @@ fn run_case_with(
                 edit_set: None,
                 fold_error: Some(e.to_string()),
                 fold_notes: Vec::new(),
+                input_refusal: None,
+                stay_set: None,
                 actual_post: BTreeMap::new(),
                 expected_post: BTreeMap::new(),
                 file_diffs: Vec::new(),
@@ -430,12 +443,14 @@ pub fn run_inline_case(
         expected_refusals,
         observers,
         Wraps::Unwired,
+        &[],
     )
 }
 
 /// [`run_inline_case`] folding (and verifying the basis) under `wraps`. Under
 /// [`Wraps::Wired`] the map still writes no wrap (WP-194, K6a): what such a run
 /// shows is the fold's answer and the map's refusal paths, never a right image.
+/// Rebuilt paths come from the fixture's stated ownership.
 #[allow(clippy::too_many_arguments)]
 pub fn run_inline_case_wraps(
     name: &str,
@@ -447,6 +462,7 @@ pub fn run_inline_case_wraps(
     expected_refusals: &[&str],
     observers: Option<&[(&str, &[&str])]>,
     wraps: Wraps,
+    rebuilt: &[&str],
 ) -> Result<CaseResult, CaseError> {
     let t0 = Instant::now();
     let policy = Policy::parse(policy_text).map_err(|e| e.to_string())?;
@@ -474,7 +490,7 @@ pub fn run_inline_case_wraps(
         } else {
             Vec::new()
         },
-        rebuilt: Vec::new(),
+        rebuilt: rebuilt.iter().map(|path| (*path).to_owned()).collect(),
         policy: None,
         post_none: expected_post_overrides.is_empty() && expected_state != "refused",
         xfail: None,
@@ -626,7 +642,7 @@ fn run_pipeline(
         &mut evidence,
     ) {
         Ok(result) => Ok(CaseResult { _evidence: Some(std::sync::Arc::new(evidence)), ..result }),
-        Err(message) => Err(CaseError { message, _evidence: Some(Box::new(evidence)) }),
+        Err(message) => Err(CaseError { message, evidence: Some(Box::new(evidence)) }),
     }
 }
 
@@ -763,6 +779,8 @@ fn run_pipeline_in(
                     edit_set: None,
                     fold_error: Some(e),
                     fold_notes: Vec::new(),
+                    input_refusal: None,
+                    stay_set: None,
                     actual_post: pre_files.clone(),
                     expected_post: expected_post.clone(),
                     file_diffs: Vec::new(),
@@ -852,6 +870,8 @@ fn run_pipeline_in(
                 edit_set: None,
                 fold_error: Some(e.to_string()),
                 fold_notes: Vec::new(),
+                input_refusal: is_input.then(|| e.to_string().replace(&format!("{root_str}/"), "")),
+                stay_set: None,
                 actual_post: pre_files.clone(),
                 expected_post: expected_post.clone(),
                 file_diffs: Vec::new(),
@@ -1096,6 +1116,8 @@ fn run_pipeline_in(
         edit_set: Some(edit_set),
         fold_error: None,
         fold_notes: fold_out.notes,
+        input_refusal: None,
+        stay_set: Some((fold_out.stay_set, root_str)),
         actual_post,
         expected_post: expected_post.clone(),
         file_diffs,

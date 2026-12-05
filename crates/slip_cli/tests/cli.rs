@@ -8,6 +8,11 @@
 #[path = "../../../tests/common/executable.rs"]
 mod executable;
 
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
+
 use std::ffi::OsStr;
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
@@ -90,7 +95,7 @@ impl Fixture {
     }
 
     fn slip(&self, args: &[&str]) -> Out {
-        let mut cmd = Command::new(SLIP);
+        let mut cmd = proc::program(SLIP);
         cmd.args(args).current_dir(&self.root);
         run_bounded(cmd)
     }
@@ -684,12 +689,12 @@ fn s8_10_resource_write_error() {
 #[test]
 fn s8_4_worker_ready_then_exit() {
     let f = Fixture::new("worker");
-    let mut cmd = Command::new(SLIP);
+    let mut cmd = proc::program(SLIP);
     cmd.arg("__worker").current_dir(&f.root);
     let out = run_bounded(cmd);
     assert_eq!(out.code(), Some(0), "{out:?}");
     // Read the raw bytes again: `Out` decodes lossily.
-    let mut cmd = Command::new(SLIP);
+    let mut cmd = proc::program(SLIP);
     cmd.arg("__worker").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = cmd.spawn().unwrap();
     let mut stdout = child.stdout.take().unwrap();
@@ -763,11 +768,11 @@ fn s7_interrupted_parse() {
 
     let f = Fixture::new("sigint");
     f.write("src/a.cpp", "#include \"pipe.h\"\nint a() { return 0; }\n");
-    let made = Command::new("mkfifo").arg(f.path("src/pipe.h")).status().expect("mkfifo");
+    let made = proc::tool("mkfifo").arg(f.path("src/pipe.h")).status().expect("mkfifo");
     assert!(made.success());
     f.db("cdb.json", &[("src/a.cpp", "clang++ -std=c++17 -c src/a.cpp")]);
 
-    let mut cmd = Command::new(SLIP);
+    let mut cmd = proc::program(SLIP);
     cmd.args(["parse", "--db", "cdb.json", "--store", "store", "-j1"])
         .env("KILN_SLIP_CLI_TEST", "1")
         .current_dir(&f.root)
@@ -797,7 +802,7 @@ fn s7_interrupted_parse() {
     assert!(environ.split(|&b| b == 0).any(|v| v.starts_with(b"PATH=")), "environ is readable");
     assert!(!environ.split(|&b| b == 0).any(|v| v.starts_with(b"KILN_")), "no KILN_ variable");
 
-    let sent = Command::new("kill").args(["-INT", &pid.to_string()]).status().unwrap();
+    let sent = proc::tool("kill").args(["-INT", &pid.to_string()]).status().unwrap();
     assert!(sent.success());
     let status = wait_bounded(&mut slip, Duration::from_mins(1));
     let (stdout, stderr) = (stdout.join().unwrap(), stderr.join().unwrap());
@@ -908,7 +913,7 @@ fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
         .unwrap();
 
     // 1. Default invocation: `--json` and text agree on every field.
-    let mut cmd_json = Command::new(SLIP);
+    let mut cmd_json = proc::program(SLIP);
     cmd_json.args(["toolchain", "--json"]).current_dir(&root);
     let out_json = run_bounded(cmd_json);
     assert_eq!(out_json.code(), Some(0), "{out_json:?}");
@@ -930,7 +935,7 @@ fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
     assert!(angled_len(0) > angled_len(1), "default builtin run must be non-empty");
     assert!(angled_len(2) > angled_len(3), "libc++ builtin run must be non-empty");
 
-    let mut cmd_text = Command::new(SLIP);
+    let mut cmd_text = proc::program(SLIP);
     cmd_text.args(["toolchain"]).current_dir(&root);
     let out_text = run_bounded(cmd_text);
     assert_eq!(out_text.code(), Some(0), "{out_text:?}");
@@ -979,7 +984,7 @@ fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
     }
     let path_val = std::env::join_paths(path_entries).unwrap();
 
-    let mut cmd_fake = Command::new(SLIP);
+    let mut cmd_fake = proc::program(SLIP);
     cmd_fake
         .args(["toolchain", "--json"])
         .current_dir(&root)
