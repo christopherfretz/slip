@@ -2583,9 +2583,15 @@ fn wp246_only_the_gate_environment_reaches_children() {
         "fake_bin/git",
         &format!("dump_env={}/probe-git.env\nexec={}\n", dumps.display(), git_sh.display()),
     );
-    for tool in ["patch", "df", "python3", "cmake", "make"] {
+    for tool in ["patch", "df", "cmake", "make"] {
         let _ = write_script(&env.f, &format!("fake_bin/{tool}"), "exit 0\n");
     }
+    let python = xtask::corpus::find_tool("python3", std::env::var_os("PATH").as_deref()).unwrap();
+    let _ = write_fake_cargo(
+        &env.f,
+        "fake_bin/python3",
+        &format!("dump_env={}/probe-python-manifests.env\nexec={}\n", dumps.display(), python.display()),
+    );
 
     // Overwrite `alpha` and `kiln_check` binaries to dump their exact pre-shell env.
     let alpha_sh = write_script(
@@ -2760,6 +2766,9 @@ fn wp246_only_the_gate_environment_reaches_children() {
         stdout.contains("ci: note: not in the gate environment: "),
         "expected courtesy note line:\n{stdout}"
     );
+
+    let python_env = std::fs::read(dumps.join("probe-python-manifests.env")).unwrap();
+    assert!(ci::parse_nul_env(&python_env).unwrap().is_empty(), "{python_env:?}");
 
     // Every expected child process dumped its environment.
     let expected_dumps = [

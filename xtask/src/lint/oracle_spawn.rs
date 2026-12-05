@@ -118,7 +118,9 @@ print(json.dumps(records))
 
 fn manifest_lints(repo: &Repo) -> Result<Vec<Value>, String> {
     let files = repo.files().filter(|path| *path == "Cargo.toml" || path.ends_with("/Cargo.toml"));
-    let output = Command::new("python3")
+    let python = crate::corpus::find_tool("python3", std::env::var_os("PATH").as_deref())?;
+    let output = Command::new(python)
+        .env_clear()
         .args(["-I", "-S", "-c", MANIFEST_LINTS])
         .args(files)
         .current_dir(repo.root())

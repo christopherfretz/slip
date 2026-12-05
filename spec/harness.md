@@ -1097,7 +1097,7 @@ in both places.
   2. Cargo manifests inherit the workspace lints and cannot lower
      `disallowed_methods`, `style` or `all` below `warn` in the workspace
      or a crate's Clippy settings. `python3 -I -S` with `tomllib` reads the
-     manifest tables in one invocation.
+     manifest tables in one invocation with an empty environment.
   3. `clippy.toml` at the root holds the entry for
      `std::process::Command::new`. The only other tracked Clippy
      configuration is `xtask/clippy.toml`.
