@@ -1576,9 +1576,19 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     the matching report selection and count, a positive state, and no
     applicable per-observer or run-wide failure. `--verify-timeout <seconds>`
     sets the deadline for each of `slip parse` and `slip verify`, with a
-    default of 900 seconds (15 minutes). For `slip verify`, exit outside 0, 1
-    or 4, signal, timeout, or failure to read the report fails the run. A readable report
-    whose contents fail to establish a consistent verdict gives
+    default of 900 seconds (15 minutes). Parse finishes at status 0 or 1
+    (`spec/exec.md` §8.5). Status 1 completes the parse with an exclusion
+    or a shard failure. These remain part of the plan and map evidence.
+    Verify finishes at status 0, 1 or 4. Other statuses, signals,
+    timeouts and failure to read the verify report fail the run.
+    Each judged child must print exactly one `run <path>` line identifying
+    a readable, valid worker run record. The path uses the line escaping
+    rule of `spec/verify.md` §7.1. The map record must name the plan from
+    parse's single `plan <id>` line and round 0. The verify record must
+    name the plan and round passed to verify (round 1). A missing or
+    repeated line, an unreadable or invalid record, or a mismatch in
+    plan, round or phase fails the run before counting the record's RSS.
+    A readable report that does not establish a consistent verdict gives
     `indeterminate:verify_report`.
 - **Mutually exclusive outcomes.** Every selected TU receives **exactly one**
   of seven outcomes (their sum equals the selected TU count):
@@ -1601,8 +1611,11 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `verify_report` when the report cannot establish a verdict for the unit.
     Digest `unaccounted` and `unsupported` stay as diagnostic counts.
 - **Failed planning.** A missing or failed round map records a refusal and
-  prevents a `refusal_free` stop. `map_incomplete` identifies a round with
-  one or more unparsed map shards. `basis_verified` records whether that
+  prevents a `refusal_free` stop. A round with unparsed maps stops with
+  `stop_reason: "map_incomplete"` when no blocking refusal calls for a pin.
+  The per-unit `map_incomplete` cause identifies an observer whose map
+  failed or was missing in its last planning round. This
+  applies to unedited units as well. `basis_verified` records whether that
   round's complete map passed basis verification. `rq_unemitted` identifies
   a requalification proposal with no claim writer output. `final_map_failed`
   and `final_refusal_reasons` describe the last planning round for an
@@ -1621,12 +1634,17 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     per-outcome totals, per-cause counts, wall time and peak RSS per phase, and
     per-TU outcomes and per-round refusal reasons, emitted and dropped
     requalification proposals, digest indeterminate counts, map errors, and
-    `h_violation`; corpus paths are relative). Each phase records
+    `h_violation`; corpus paths are relative). `excluded_entries` counts
+    database exclusions by cause from the verify-basis parse plan, or from
+    the migration plan when there is no judge parse. These counts stay outside
+    the selected observer denominator and the history line. Each phase records
     `peak_rss_max`, the largest measured resident size of an individual
     process, and `peak_rss_sum`, the largest sampled sum of concurrent
     worker resident sizes. Both are bytes. The sum is at least the largest
     single observation, including when a worker reports a high-water mark
-    between samples. Survey and plan use their worker run records. Clang
+    between samples. The migration summary must report a sum at least as
+    large as its maximum in every phase. Survey and plan use their worker
+    run records. Clang
     samples its running judges together. Verify uses the worker run records
     and direct subprocess peaks from parse and verify. Their phases run
     sequentially, so their peaks combine by maximum. Overlay application
