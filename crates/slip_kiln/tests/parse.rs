@@ -22,21 +22,19 @@ use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Sh
 struct Fixture {
     root: PathBuf,
     oracle: PathBuf,
+    _scratch: case_scratch::Scratch,
 }
 
 impl Fixture {
     fn new(name: &str) -> Fixture {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let base =
-            common::work_root().join(format!("slip-kiln-parse-{}-{n}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+            case_scratch::Scratch::from_root(common::work_root, &format!("slip-kiln-parse-{name}"))
+                .unwrap()
+                .canonicalized()
+                .unwrap();
         std::fs::create_dir_all(base.join("work")).unwrap();
         std::fs::create_dir_all(base.join("oracle")).unwrap();
-        // The fixture's own real path: the system temp dir may be a link.
-        let base = std::fs::canonicalize(&base).unwrap();
-        Fixture { root: base.join("work"), oracle: base.join("oracle") }
+        Fixture { root: base.join("work"), oracle: base.join("oracle"), _scratch: base }
     }
 
     fn write(&self, rel: &str, text: &str) -> PathBuf {
@@ -66,9 +64,11 @@ impl Fixture {
     }
 
     /// What the parse task of WP-010 gave the same observer.
-    fn old(&self, dir: &str, argv: &[&str]) -> Shard {
+    fn old(&self, dir: &str, argv: &[&str]) -> (case_scratch::Scratch, Shard) {
         let o = self.observer(dir, argv);
-        support::oracle::old_shard(&o, Phase::Map, 3, &self.oracle).expect("the oracle")
+        let scratch = case_scratch::Scratch::new(&self.oracle, "oracle").unwrap();
+        let shard = support::oracle::old_shard(&o, Phase::Map, 3, &scratch).expect("the oracle");
+        (scratch, shard)
     }
 
     /// The root's entries, recursively, sorted.
@@ -86,12 +86,6 @@ impl Fixture {
         walk(&self.root, &mut out);
         out.sort();
         out
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(self.root.parent().unwrap());
     }
 }
 
@@ -360,7 +354,8 @@ fn s8_4_inputs_standard_library_headers() {
         assert_eq!(std::fs::canonicalize(p).unwrap(), PathBuf::from(p), "real path");
     }
     // And the list is the one `-MD` gave (the parity of §8.4 "Inputs").
-    assert_eq!(without_tokens(&s), f.old(".", &argv));
+    let (_oracle_scratch, old) = f.old(".", &argv);
+    assert_eq!(without_tokens(&s), old);
 }
 
 // §8.4 the run: Kiln's stack guard is installed on the front end's
@@ -421,7 +416,7 @@ enum Documented {
 /// for field, except `pp.tokens` and the documented difference `expect`.
 fn assert_parity(f: &Fixture, dir: &str, argv: &[&str], expect: Documented) -> Shard {
     let new = f.parse(dir, argv);
-    let old = f.old(dir, argv);
+    let (_oracle_scratch, old) = f.old(dir, argv);
     let mut got = without_tokens(&new);
     match expect {
         Documented::None => {}
@@ -634,8 +629,8 @@ fn s1_unit_order_forced_include_comes_before_the_main_file() {
     use slip_kiln::kiln::source::Loc;
     use slip_kiln::ranges::unit_order;
     use std::cmp::Ordering;
-    let dir =
-        common::work_root().join(format!("slip-kiln-wp084-forced-include-{}", std::process::id()));
+    let dir = case_scratch::Scratch::from_root(common::work_root, "slip-kiln-wp084-forced-include")
+        .unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let dir = std::fs::canonicalize(&dir).unwrap();
@@ -1222,7 +1217,7 @@ fn s8_4_two_directories_concurrently() {
     use std::sync::{Arc, Barrier};
 
     let before_cwd = std::env::current_dir().unwrap();
-    let base = common::work_root().join(format!("slip-kiln-two-dirs-{}", std::process::id()));
+    let base = case_scratch::Scratch::from_root(common::work_root, "slip-kiln-two-dirs").unwrap();
     let _ = std::fs::remove_dir_all(&base);
     let dir_a = base.join("dir_a");
     let dir_b = base.join("dir_b");
@@ -1286,7 +1281,7 @@ fn s8_4_two_directories_concurrently() {
 fn s6_2_working_directory_flag_is_refused() {
     use slip_cdb::check::Rejection;
 
-    let base = common::work_root().join(format!("slip-kiln-wd-flag-{}", std::process::id()));
+    let base = case_scratch::Scratch::from_root(common::work_root, "slip-kiln-wd-flag").unwrap();
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(base.join("sub/generated")).unwrap();
     let base = std::fs::canonicalize(&base).unwrap();
@@ -1451,6 +1446,9 @@ fn known_limit_wp216_r3_an_imported_image_carries_no_conditional() {
     assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
     assert_eq!(seen, Some((0, 0, false)), "the image's skipped group is not in the record");
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;
 
 /// WP-267 review N-4: substitution keys on the module path. An importer
 /// parsed with the written table (so with keys, `parse.rs`) that builds

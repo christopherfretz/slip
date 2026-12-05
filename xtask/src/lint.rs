@@ -17,6 +17,7 @@ mod retired_causes;
 mod rust_tokens;
 mod specs;
 mod swallowed_result;
+mod test_scratch;
 mod wp_files;
 
 pub use crates::KILN_LINKING;
@@ -43,6 +44,7 @@ pub const LINTS: &[&str] = &[
     "swallowed-result",
     "metered",
     "retired-causes",
+    "test-scratch",
 ];
 
 /// One violation of one lint.
@@ -100,6 +102,7 @@ pub fn check(repo: &Repo) -> Vec<Violation> {
         swallowed_result::check(repo),
         metered::check(repo),
         retired_causes::check(repo),
+        test_scratch::check(repo),
     ];
     let mut all = Vec::new();
     for mut group in groups {

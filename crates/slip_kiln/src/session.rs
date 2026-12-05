@@ -1256,6 +1256,9 @@ impl Out for KilnOut<'_, '_> {
 }
 
 #[cfg(test)]
+use crate::case_scratch;
+
+#[cfg(test)]
 mod tests {
     use std::path::Path;
 
@@ -1386,9 +1389,8 @@ mod tests {
             }
         }
 
-        let root = std::env::var_os("SLIP_TEST_ROOT")
-            .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
-        let dir = root.join(format!("slip-kiln-session-wp173-{}", std::process::id()));
+        let dir =
+            super::case_scratch::Scratch::in_test_root_or_temp("slip-kiln-session-wp173").unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let guard = Guard(std::fs::canonicalize(&dir).unwrap());

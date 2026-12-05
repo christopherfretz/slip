@@ -50,6 +50,7 @@ impl Scratch {
     fn new(base: &Path, name: &str) -> Option<Scratch> {
         static N: AtomicU32 = AtomicU32::new(0);
         let n = N.fetch_add(1, Ordering::Relaxed);
+        // test-scratch: atomic sequence: the mount-local fixture name includes the invocation counter.
         let made = Scratch(base.join(format!("slip-spelling-{name}-{}-{n}", std::process::id())));
         std::fs::create_dir(&made.0).ok()?;
         let real = std::fs::canonicalize(&made.0).ok()?;
@@ -149,6 +150,7 @@ fn listed_volume_that_does_not_fold() {
 /// gives the listed spelling.
 #[test]
 fn folding_volume_gives_the_listed_spelling() {
+    // test-scratch: one case owner: this test reports the target volume even if allocation fails.
     let base = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let Some(t) = Scratch::new(base, "fold") else {
         eprintln!("skipped: cannot make a directory in {}", base.display());
@@ -176,6 +178,7 @@ fn folding_volume_gives_the_listed_spelling() {
 /// another case and all, as the records that keep a path as given want.
 #[test]
 fn respelled_only_a_path_that_is_its_own_real_path() {
+    // test-scratch: one case owner: this test reports the target volume even if allocation fails.
     let base = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let Some(t) = Scratch::new(base, "respell") else {
         eprintln!("skipped: cannot make a directory in {}", base.display());
@@ -214,6 +217,7 @@ fn what_disk_says_of_each_volume() {
             })
             .next_back()
     };
+    // test-scratch: never written: these paths are inspected through mountinfo.
     for p in ["/", "/tmp", "/dev/shm", env!("CARGO_TARGET_TMPDIR")] {
         let path = Path::new(p);
         if !path.exists() {
@@ -234,6 +238,7 @@ fn what_disk_says_of_each_volume() {
     }
     // The workspace: trusted only if the mount that holds it (the
     // longest mount point above it) is of a trusted type.
+    // test-scratch: never written: this checks the type of the matching mount.
     let ws = env!("CARGO_TARGET_TMPDIR");
     let holder = text
         .lines()

@@ -143,7 +143,6 @@ pub(crate) fn claim(ctx: &mut Ctx<'_, '_, '_>, hits: &[WrittenRef]) {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
-    use std::path::PathBuf;
 
     use slip_digest::query::Keys;
     use slip_kiln::ParseOptions;
@@ -291,10 +290,10 @@ namespace a { int f(int x) { return x; } }
 namespace c { int f(int x) { return x; } }
 namespace b { using a::f; int u() { return f(1) + c::f(2); } }
 ";
-        let work_dir = std::env::var_os("SLIP_TEST_ROOT").map_or_else(
-            || std::env::current_exe().unwrap().parent().unwrap().to_path_buf(),
-            PathBuf::from,
-        );
+        let work_dir = super::case_scratch::Scratch::in_test_root_or("refs-using-decl", || {
+            std::env::current_exe().unwrap().parent().unwrap().to_path_buf()
+        })
+        .unwrap();
         let tree = Tree::new(&work_dir, "refs-using-decl-fallback", &[("main.cpp", &src[..])])
             .expect("tree");
         let root = tree.root().to_str().unwrap().to_owned();
@@ -397,3 +396,7 @@ namespace b { using a::f; int u() { return f(1) + c::f(2); } }
         r.expect("parsed");
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/common/scratch.rs"]
+mod case_scratch;

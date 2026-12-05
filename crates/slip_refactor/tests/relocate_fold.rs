@@ -81,6 +81,7 @@ struct Fixture {
     files_map: BTreeMap<Vec<u8>, Vec<u8>>,
     extracted: Vec<ObserverFacts>,
     ownership: Ownership,
+    _tree_parent: case_scratch::Scratch,
 }
 
 /// Parses observer `obs` on a thread with the digest's stack and extracts its
@@ -134,8 +135,10 @@ fn extract_observer_as(
     (shard, facts.expect("unit produced"))
 }
 
+type Extracted = (case_scratch::Scratch, Tree, Result<ObserverFacts, String>);
+
 /// The tree of `files` with every file owned, and the extract of its observer `main`.
-fn try_extract(name: &str, files: &[(&str, &str)], main: &str) -> Result<ObserverFacts, String> {
+fn try_extract(name: &str, files: &[(&str, &str)], main: &str) -> Extracted {
     try_extract_as(name, files, main, false)
 }
 
@@ -145,21 +148,25 @@ fn try_extract_as(
     files: &[(&str, &str)],
     main: &str,
     main_as_stdin: bool,
-) -> Result<ObserverFacts, String> {
+) -> Extracted {
     let bytes: Vec<(&str, &[u8])> = files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
-    let tree = Tree::new(&common::work_root(), name, &bytes).expect("create tree");
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, name, &bytes).expect("create tree");
     let root = tree.root().to_string_lossy().into_owned();
     let ownership =
         Ownership { owned: vec![root.into_bytes()], readonly: Vec::new(), rebuilt: Vec::new() };
     let obs = tree.observer(main, "c++20", &[]);
-    extract_observer_as(&obs, &rule(), &ownership, main_as_stdin).1
+    let facts = extract_observer_as(&obs, &rule(), &ownership, main_as_stdin).1;
+    (tree_parent, tree, facts)
 }
 
 impl Fixture {
     fn build(name: &str, files: &[(&str, &str)], observers: &[(&str, &[&str])]) -> Fixture {
         let owned_files: Vec<(&str, &[u8])> =
             files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
-        let tree = Tree::new(&common::work_root(), name, &owned_files).expect("create tree");
+        let tree_parent =
+            case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+        let tree = Tree::new(&tree_parent, name, &owned_files).expect("create tree");
         let root_str = tree.root().to_string_lossy().into_owned();
         let ownership = Ownership {
             owned: vec![root_str.as_bytes().to_vec()],
@@ -195,6 +202,7 @@ impl Fixture {
             files_map,
             extracted,
             ownership,
+            _tree_parent: tree_parent,
         }
     }
 
@@ -457,7 +465,11 @@ fn fold_members_all_stayers_with_skipped_group_is_kept() {
 // `AllStayers` (the `Mixed` rows of WP-193 FR4 flipped).
 
 /// The disposition of `h.h`'s one root block, every unit staying.
-fn all_stay_disposition(name: &str, h: &str, observers: &[(&str, &[&str])]) -> BlockDisposition {
+fn all_stay_disposition(
+    name: &str,
+    h: &str,
+    observers: &[(&str, &[&str])],
+) -> (Fixture, BlockDisposition) {
     let mains: Vec<(String, String)> =
         observers.iter().map(|(m, _)| ((*m).to_owned(), "#include \"h.h\"\n".to_owned())).collect();
     let mut files: Vec<(&str, &str)> = vec![("h.h", h)];
@@ -472,7 +484,7 @@ fn all_stay_disposition(name: &str, h: &str, observers: &[(&str, &[&str])]) -> B
     let out = fx.fold_with(&mut opts).unwrap();
     let part = out.file_parts.get(&fx.path("h.h")).expect("file basis part for h.h");
     assert_eq!(part.blocks.len(), 1, "{name}");
-    part.blocks[0].disposition
+    (fx, part.blocks[0].disposition)
 }
 
 #[test]
@@ -530,7 +542,8 @@ fn fold_members_a_skipped_group_another_reading_read_is_not_unread() {
             BlockDisposition::AllStayers,
         ),
     ] {
-        assert_eq!(all_stay_disposition(name, h, &obs), want, "{name}");
+        let (_fixture, disposition) = all_stay_disposition(name, h, &obs);
+        assert_eq!(disposition, want, "{name}");
     }
 }
 
@@ -1121,8 +1134,9 @@ const M_DTOR_DECLARED: &str = "namespace legacy { struct M { M() {} ~M(); }; }\n
 #[test]
 fn fold_wp217_used_unplaced_attributed() {
     let u = "#include \"h.h\"\nvoid f() { legacy::M *p = new legacy::M[2]; (void)p; }\n";
-    let f = try_extract("wp217_unplaced", &[("h.h", M_DTOR_DECLARED), ("u.cpp", u)], "u.cpp")
-        .expect("the extract does not refuse");
+    let (_f_scratch, _f_tree, f) =
+        try_extract("wp217_unplaced", &[("h.h", M_DTOR_DECLARED), ("u.cpp", u)], "u.cpp");
+    let f = f.expect("the extract does not refuse");
     assert_eq!(f.used_attributed, 1);
     assert_eq!(f.used_unconfirmed, 0);
     assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 1, false)], "recorded in the main file");
@@ -1138,8 +1152,9 @@ fn fold_wp217_used_unplaced_attributed() {
         &[("u.cpp", &[]), ("m.cpp", &[])]
     ));
     let placed = "#include \"h.h\"\nvoid f() { legacy::M *p = new legacy::M[2]; delete[] p; }\n";
-    let f = try_extract("wp217_placed", &[("h.h", M_DTOR_DECLARED), ("u.cpp", placed)], "u.cpp")
-        .expect("extract");
+    let (_f_scratch, _f_tree, f) =
+        try_extract("wp217_placed", &[("h.h", M_DTOR_DECLARED), ("u.cpp", placed)], "u.cpp");
+    let f = f.expect("extract");
     assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0));
     assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 1, false)]);
 }
@@ -1178,7 +1193,8 @@ fn fold_wp217_mf1_out_of_line_holder_dtor_shapes() {
         let h = format!("{M_DTOR_DECLARED}{holder}");
         let u = format!("#include \"h.h\"\n{def}");
         let files = [("h.h", h.as_str()), ("u.cpp", u.as_str())];
-        let f = try_extract(&format!("wp217_mf1_{tag}"), &files, "u.cpp").expect(tag);
+        let (_f_scratch, _f_tree, f) = try_extract(&format!("wp217_mf1_{tag}"), &files, "u.cpp");
+        let f = f.expect(tag);
         assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0), "{tag}");
         assert_eq!(used_rows(&f), [("h.h".to_owned(), 1, false)], "{tag}");
         assert!(m_stays(&format!("wp217_mf1_{tag}_fold"), &files, &[("u.cpp", &[])]), "{tag}");
@@ -1197,17 +1213,19 @@ fn fold_wp217_incomplete_record_not_attributed() {
         ("missing_include", "#include \"missing.h\"\n"),
     ] {
         let u = format!("{use_}{tail}");
-        let f = try_extract(
+        let (_f_scratch, _f_tree, f) = try_extract(
             &format!("wp217_x6_{tag}"),
             &[("h.h", M_DTOR_DECLARED), ("u.cpp", &u)],
             "u.cpp",
-        )
-        .unwrap_or_else(|e| panic!("{tag}: an incomplete use record does not refuse: {e}"));
+        );
+        let f =
+            f.unwrap_or_else(|e| panic!("{tag}: an incomplete use record does not refuse: {e}"));
         assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0), "{tag}");
         assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 0, true)], "{tag}");
     }
-    let f = try_extract("wp217_x6_control", &[("h.h", M_DTOR_DECLARED), ("u.cpp", use_)], "u.cpp")
-        .expect("extract");
+    let (_f_scratch, _f_tree, f) =
+        try_extract("wp217_x6_control", &[("h.h", M_DTOR_DECLARED), ("u.cpp", use_)], "u.cpp");
+    let f = f.expect("extract");
     assert_eq!(f.used_attributed, 1);
 }
 
@@ -1395,8 +1413,9 @@ fn fold_wp217_fr1_implicit_use_variants() {
     ];
     for (tag, h, body, want, attributed) in cases {
         let u = format!("#include \"h.h\"\n{body}");
-        let f = try_extract(&format!("wp217v_{tag}"), &[("h.h", &h), ("u.cpp", &u)], "u.cpp")
-            .unwrap_or_else(|e| panic!("{tag}: {e}"));
+        let (_f_scratch, _f_tree, f) =
+            try_extract(&format!("wp217v_{tag}"), &[("h.h", &h), ("u.cpp", &u)], "u.cpp");
+        let f = f.unwrap_or_else(|e| panic!("{tag}: {e}"));
         let want: Vec<(String, usize, bool)> =
             want.iter().map(|&(n, k)| (n.to_owned(), k, false)).collect();
         assert_eq!(used_rows(&f), want, "{tag}");
@@ -1420,12 +1439,12 @@ fn fold_wp217_fr1_holder_dtor_in_another_header() {
         ),
         ("unused", "#include \"h.h\"\ninline H::~H() {}\n", "#include \"d.h\"\n"),
     ] {
-        let f = try_extract(
+        let (_f_scratch, _f_tree, f) = try_extract(
             &format!("wp217_dh_{tag}"),
             &[("h.h", &h), ("d.h", d), ("u.cpp", u)],
             "u.cpp",
-        )
-        .unwrap_or_else(|e| panic!("{tag}: {e}"));
+        );
+        let f = f.unwrap_or_else(|e| panic!("{tag}: {e}"));
         assert_eq!(used_rows(&f), [("h.h".to_owned(), 1, false)], "{tag}");
         assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0), "{tag}");
     }
@@ -1439,7 +1458,8 @@ fn fold_wp217_fr1_holder_dtor_in_another_header() {
 fn fold_wp217_n1_followup_constant_static_read() {
     let h = "namespace legacy { struct M { static const int K = 3; }; }\n";
     let u = "#include \"h.h\"\nint f() { return legacy::M::K; }\n";
-    let f = try_extract("wp217_n1_k", &[("h.h", h), ("u.cpp", u)], "u.cpp").expect("extract");
+    let (_f_scratch, _f_tree, f) = try_extract("wp217_n1_k", &[("h.h", h), ("u.cpp", u)], "u.cpp");
+    let f = f.expect("extract");
     assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 1));
     assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 1, false)]);
     assert!(m_stays("wp217_n1_k_fold", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])]));
@@ -1494,7 +1514,8 @@ fn fold_wp217_n1_followup_unselected_overload() {
     let h = "namespace legacy { struct A { A(const unsigned char *); };\nstruct S { S(const char *); };\n\
              struct M { M() {} void update(A); void update(S) {} }; }\n";
     let u = "#include \"h.h\"\nvoid k(legacy::S s) { legacy::M h; h.update(s); }\n";
-    let f = try_extract("wp217_n1_ov", &[("h.h", h), ("u.cpp", u)], "u.cpp").expect("extract");
+    let (_f_scratch, _f_tree, f) = try_extract("wp217_n1_ov", &[("h.h", h), ("u.cpp", u)], "u.cpp");
+    let f = f.expect("extract");
     assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 1));
     assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 1, false)]);
     assert!(m_stays("wp217_n1_ov_fold", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])]));
@@ -1507,10 +1528,14 @@ fn fold_wp217_used_unconfirmed_counted() {
     let h = "namespace legacy { struct M { static int s; }; }\n";
     let count = |tag: &str, body: &str| {
         let u = format!("#include \"h.h\"\nint f() {{ return {body}; }}\n");
-        try_extract(tag, &[("h.h", h), ("u.cpp", &u)], "u.cpp").map(|f| f.used_unconfirmed)
+        let (scratch, tree, facts) = try_extract(tag, &[("h.h", h), ("u.cpp", &u)], "u.cpp");
+        (scratch, tree, facts.map(|f| f.used_unconfirmed))
     };
-    assert_eq!(count("wp217_unevaluated", "sizeof(legacy::M::s)"), Ok(1));
-    assert_eq!(count("wp217_evaluated", "legacy::M::s"), Ok(0));
+    let (_uneval_scratch, _uneval_tree, uneval) =
+        count("wp217_unevaluated", "sizeof(legacy::M::s)");
+    assert_eq!(uneval, Ok(1));
+    let (_eval_scratch, _eval_tree, eval) = count("wp217_evaluated", "legacy::M::s");
+    assert_eq!(eval, Ok(0));
 }
 
 // ---------------------------------------------------------------------------
@@ -1523,10 +1548,11 @@ fn stay_of(
     files: &[(&str, &str)],
     obs: &[(&str, &[&str])],
     key: &str,
-) -> Option<Vec<StayReason>> {
+) -> (Fixture, Option<Vec<StayReason>>) {
     let fx = Fixture::build(tag, files, obs);
     let out = fx.fold_default();
-    out.stay_set.get(&fx.key_named(key)).map(<[StayReason]>::to_vec)
+    let reasons = out.stay_set.get(&fx.key_named(key)).map(<[StayReason]>::to_vec);
+    (fx, reasons)
 }
 
 /// Re-check b's WA-1 (`zz217b_extern_tmpl_variants` v3 and v4,
@@ -1560,14 +1586,13 @@ fn fold_wp217_fr2_extern_template_in_class_member_stays() {
         let files = [("h.h", h), ("u.cpp", u)];
         // `extern_tmpl_inline_member`: the use is recorded where it is written, and
         // nothing is attributed (the scan places it).
-        let f = try_extract(&format!("wp217_fr2_{tag}"), &files, "u.cpp").expect(tag);
+        let (_f_scratch, _f_tree, f) = try_extract(&format!("wp217_fr2_{tag}"), &files, "u.cpp");
+        let f = f.expect(tag);
         assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 1, false)], "{tag}");
         assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0), "{tag}");
-        assert_eq!(
-            stay_of(&format!("wp217_fr2_{tag}_fold"), &files, &[("u.cpp", &[])], "legacy::TM"),
-            Some(vec![StayReason::S2DeclaredOnly]),
-            "{tag}"
-        );
+        let (_fixture, stays) =
+            stay_of(&format!("wp217_fr2_{tag}_fold"), &files, &[("u.cpp", &[])], "legacy::TM");
+        assert_eq!(stays, Some(vec![StayReason::S2DeclaredOnly]), "{tag}");
     }
 }
 
@@ -1652,16 +1677,13 @@ fn fold_wp217_fr2_extern_template_variants_stay() {
     ] {
         let h = format!("struct Z {{ Z(); ~Z(); }};\nnamespace legacy {{\n{body}\n}}\n");
         let u = format!("#include \"h.h\"\nZ::Z() {{}}\nZ::~Z() {{}}\n{use_}\n");
-        assert_eq!(
-            stay_of(
-                &format!("wp217_fr2_v_{tag}"),
-                &[("h.h", &h), ("u.cpp", &u)],
-                &[("u.cpp", &[])],
-                key
-            ),
-            Some(vec![StayReason::S2DeclaredOnly]),
-            "{tag}"
+        let (_fixture, stays) = stay_of(
+            &format!("wp217_fr2_v_{tag}"),
+            &[("h.h", &h), ("u.cpp", &u)],
+            &[("u.cpp", &[])],
+            key,
         );
+        assert_eq!(stays, Some(vec![StayReason::S2DeclaredOnly]), "{tag}");
     }
 }
 
@@ -1746,13 +1768,12 @@ fn fold_wp217_fr2_extern_template_emitted_here_moves() {
         // `vtable_emission` answers `NoSymbol(NotDynamic)`: no record. The function
         // arm's answer, which this test is about, is read from the extract: no member
         // is declared only, and `TM` moves.
-        let f = try_extract(&format!("wp217_fr2_mx_{tag}"), &files, "u.cpp").expect(tag);
+        let (_f_scratch, _f_tree, f) = try_extract(&format!("wp217_fr2_mx_{tag}"), &files, "u.cpp");
+        let f = f.expect(tag);
         assert_eq!(declared_only_members(&f), 0, "{tag}");
-        assert_eq!(
-            stay_of(&format!("wp217_fr2_m_{tag}"), &files, &[("u.cpp", &[])], "legacy::TM"),
-            None,
-            "{tag}"
-        );
+        let (_fixture, stays) =
+            stay_of(&format!("wp217_fr2_m_{tag}"), &files, &[("u.cpp", &[])], "legacy::TM");
+        assert_eq!(stays, None, "{tag}");
     }
 }
 
@@ -1775,14 +1796,15 @@ fn declared_only_members(f: &ObserverFacts) -> usize {
 fn fold_wp217_fr2_no_main_file_refuses() {
     let u = "#include \"h.h\"\nvoid f() { auto *p = new legacy::M[2]; (void)p; }\n";
     let files = [("h.h", M_DTOR_DECLARED), ("u.cpp", u)];
-    let r = try_extract_as("wp217_fr2_nomain", &files, "u.cpp", true);
+    let (_r_scratch, _r_tree, r) = try_extract_as("wp217_fr2_nomain", &files, "u.cpp", true);
     assert!(
         matches!(&r, Err(e) if e.starts_with("unit_unknown: use_unplaced: legacy::M::~M()")),
         "{:?}",
         r.as_ref().map(|f| (used_rows(f), f.used_attributed))
     );
     // The same translation unit with its main file named attributes the use.
-    let f = try_extract_as("wp217_fr2_nomain_named", &files, "u.cpp", false).expect("extract");
+    let (_f_scratch, _f_tree, f) = try_extract_as("wp217_fr2_nomain_named", &files, "u.cpp", false);
+    let f = f.expect("extract");
     assert_eq!(f.used_attributed, 1);
 }
 
@@ -1807,7 +1829,8 @@ fn fold_wp217_fr2_deleting_dtor_shapes() {
         ),
     ] {
         let files = [("h.h", h), ("u.cpp", u)];
-        let f = try_extract(&format!("wp217_fr2_dd_{tag}"), &files, "u.cpp").expect(tag);
+        let (_f_scratch, _f_tree, f) = try_extract(&format!("wp217_fr2_dd_{tag}"), &files, "u.cpp");
+        let f = f.expect(tag);
         assert_eq!(f.used_attributed, 1, "{tag}");
         assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 1, false)], "{tag}");
         assert!(m_stays(&format!("wp217_fr2_dd_{tag}_fold"), &files, &[("u.cpp", &[])]), "{tag}");
@@ -1829,7 +1852,9 @@ fn fold_wp217_fr2_throw_use_in_header_blob() {
     ] {
         let u = "#include \"t.h\"\n";
         let files = [("h.h", M_DTOR_DECLARED), ("t.h", t), ("u.cpp", u)];
-        let f = try_extract(&format!("wp217_fr2_throw_{tag}"), &files, "u.cpp").expect(tag);
+        let (_f_scratch, _f_tree, f) =
+            try_extract(&format!("wp217_fr2_throw_{tag}"), &files, "u.cpp");
+        let f = f.expect(tag);
         assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0), "{tag}");
         assert_eq!(used_rows(&f), [("t.h".to_owned(), 1, false)], "{tag}");
         assert!(
@@ -1910,11 +1935,9 @@ fn fr3_vtable_shapes() -> [(&'static str, String, String); 3] {
 fn fold_wp217_fr3_extern_template_vtable_stays() {
     for (tag, h, u) in fr3_vtable_shapes() {
         let files = [("h.h", h.as_str()), ("u.cpp", u.as_str())];
-        assert_eq!(
-            stay_of(&format!("wp217_fr3_vt_{tag}"), &files, &[("u.cpp", &[])], "legacy::TM"),
-            Some(vec![StayReason::S2DeclaredOnly]),
-            "{tag}"
-        );
+        let (_fixture, stays) =
+            stay_of(&format!("wp217_fr3_vt_{tag}"), &files, &[("u.cpp", &[])], "legacy::TM");
+        assert_eq!(stays, Some(vec![StayReason::S2DeclaredOnly]), "{tag}");
     }
 }
 
@@ -1928,16 +1951,13 @@ fn fold_wp217_fr3_extern_template_vtable_defined_in_plan_moves() {
     let l = "#include \"h.h\"\ntemplate struct legacy::TM<int>;\n";
     for (tag, h, u) in fr3_vtable_shapes() {
         let files = [("h.h", h.as_str()), ("u.cpp", u.as_str()), ("lib.cpp", l)];
-        assert_eq!(
-            stay_of(
-                &format!("wp217_fr3_vtp_{tag}"),
-                &files,
-                &[("u.cpp", &[]), ("lib.cpp", &[])],
-                "legacy::TM"
-            ),
-            None,
-            "{tag}"
+        let (_fixture, stays) = stay_of(
+            &format!("wp217_fr3_vtp_{tag}"),
+            &files,
+            &[("u.cpp", &[]), ("lib.cpp", &[])],
+            "legacy::TM",
         );
+        assert_eq!(stays, None, "{tag}");
     }
 }
 
@@ -2038,21 +2058,20 @@ fn fold_wp217_fr3_extern_template_vtable_variants() {
         let u = format!("#include \"h.h\"\n{u}\n");
         let l = format!("#include \"h.h\"\n{l}\n");
         let files = [("h.h", h.as_str()), ("u.cpp", u.as_str()), ("lib.cpp", l.as_str())];
+        let (_fixture, stays) =
+            stay_of(&format!("wp217_fr3_vv_{tag}"), &files, &[("u.cpp", &[])], "legacy::TM");
         assert_eq!(
-            stay_of(&format!("wp217_fr3_vv_{tag}"), &files, &[("u.cpp", &[])], "legacy::TM"),
+            stays,
             stays_alone.then(|| vec![StayReason::S2DeclaredOnly]),
             "{tag}: u.cpp alone"
         );
-        assert_eq!(
-            stay_of(
-                &format!("wp217_fr3_vvl_{tag}"),
-                &files,
-                &[("u.cpp", &[]), ("lib.cpp", &[])],
-                "legacy::TM"
-            ),
-            None,
-            "{tag}: with lib.cpp"
+        let (_fixture, stays) = stay_of(
+            &format!("wp217_fr3_vvl_{tag}"),
+            &files,
+            &[("u.cpp", &[]), ("lib.cpp", &[])],
+            "legacy::TM",
         );
+        assert_eq!(stays, None, "{tag}: with lib.cpp");
     }
 }
 
@@ -2067,10 +2086,9 @@ fn fold_wp217_fr3_extern_template_nondynamic_overpin() {
     let h = "namespace legacy { template <class T> struct P { int i; };\n\
              extern template struct P<int>; }\n";
     let u = "#include \"h.h\"\nint f() { return 0; }\n";
-    assert_eq!(
-        stay_of("wp217_fr3_overpin", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])], "legacy::P"),
-        None
-    );
+    let (_fixture, stays) =
+        stay_of("wp217_fr3_overpin", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])], "legacy::P");
+    assert_eq!(stays, None);
 }
 
 /// Re-check c's WA-3 (open): a pure virtual destructor always needs a definition, and a
@@ -2096,16 +2114,13 @@ fn fold_wp217_fr3_pure_body_elsewhere_stays() {
              int g() { D d; return d.f(); }\n",
         ),
     ] {
-        assert_eq!(
-            stay_of(
-                &format!("wp217_fr3_pure_{tag}"),
-                &[("h.h", h), ("u.cpp", u)],
-                &[("u.cpp", &[])],
-                "legacy::B"
-            ),
-            Some(vec![StayReason::S2DeclaredOnly]),
-            "{tag}"
+        let (_fixture, stays) = stay_of(
+            &format!("wp217_fr3_pure_{tag}"),
+            &[("h.h", h), ("u.cpp", u)],
+            &[("u.cpp", &[])],
+            "legacy::B",
         );
+        assert_eq!(stays, Some(vec![StayReason::S2DeclaredOnly]), "{tag}");
     }
 }
 
@@ -2118,27 +2133,23 @@ fn fold_wp217_fr3_unused_pure_interface_moves() {
     let fh = "namespace legacy { struct B { virtual int f() = 0; }; }\n";
     let fu = "#include \"h.h\"\nstruct D : legacy::B { int f() override { return 1; } };\n\
               int g() { D d; legacy::B *b = &d; return b->f(); }\n";
-    assert_eq!(
-        stay_of(
-            "wp217_fr3_pure_unused",
-            &[("h.h", fh), ("u.cpp", fu)],
-            &[("u.cpp", &[])],
-            "legacy::B"
-        ),
-        None
+    let (_fixture, stays) = stay_of(
+        "wp217_fr3_pure_unused",
+        &[("h.h", fh), ("u.cpp", fu)],
+        &[("u.cpp", &[])],
+        "legacy::B",
     );
+    assert_eq!(stays, None);
     let dh = "namespace legacy { struct B { virtual ~B() = 0; }; }\n";
     let du = "#include \"h.h\"\nstruct D : legacy::B {};\nint f() { D d; (void)d; return 0; }\n";
     let dl = "#include \"h.h\"\nlegacy::B::~B() {}\n";
-    assert_eq!(
-        stay_of(
-            "wp217_fr3_pure_dtor_in_plan",
-            &[("h.h", dh), ("u.cpp", du), ("lib.cpp", dl)],
-            &[("u.cpp", &[]), ("lib.cpp", &[])],
-            "legacy::B"
-        ),
-        None
+    let (_fixture, stays) = stay_of(
+        "wp217_fr3_pure_dtor_in_plan",
+        &[("h.h", dh), ("u.cpp", du), ("lib.cpp", dl)],
+        &[("u.cpp", &[]), ("lib.cpp", &[])],
+        "legacy::B",
     );
+    assert_eq!(stays, None);
 }
 
 /// Re-check c's WA-4: a GNU inline function's definition is not externally visible in
@@ -2209,13 +2220,14 @@ fn fold_wp217_fr3_gnu_inline_refuses() {
             "legacy::S::f",
         ),
     ] {
-        let r = try_extract(&format!("wp217_fr3_gnu_{tag}"), &[("h.h", h), ("u.cpp", u)], "u.cpp");
+        let (_r_scratch, _r_tree, r) =
+            try_extract(&format!("wp217_fr3_gnu_{tag}"), &[("h.h", h), ("u.cpp", u)], "u.cpp");
         let e = r.err().unwrap_or_else(|| panic!("{tag}: the extract must refuse"));
         assert!(e.starts_with("unit_unknown: kiln/emission: gnu_inline: "), "{tag}: {e}");
         assert!(e.contains(name), "{tag}: {e}");
     }
     // The definition in another header than the first declaration.
-    let r = try_extract(
+    let (_r_scratch, _r_tree, r) = try_extract(
         "wp217_fr3_gnu_otherhdr",
         &[
             ("h.h", "#pragma once\nnamespace legacy { int gi(); }\n"),
@@ -2244,12 +2256,14 @@ fn fold_wp217_fr3_keyless_class_declaration_refuses() {
               virtual ~C() = default; };\n";
     let u = "#include \"h.h\"\nint f() { legacy::C<int> x; (void)x; return 0; }\n";
     let h = format!("namespace legacy {{\n{kc}extern template struct C<int>;\n}}\n");
-    let r = try_extract("wp217_fr3_keyless_eid", &[("h.h", &h), ("u.cpp", u)], "u.cpp");
+    let (_r_scratch, _r_tree, r) =
+        try_extract("wp217_fr3_keyless_eid", &[("h.h", &h), ("u.cpp", u)], "u.cpp");
     let e = r.expect_err("the extract must refuse");
     assert!(e.starts_with("unit_unknown: class_key: legacy::C<int>"), "{e}");
     let h = format!("namespace legacy {{\n{kc}template struct C<int>;\n}}\n");
-    try_extract("wp217_fr3_keyless_eidef", &[("h.h", &h), ("u.cpp", u)], "u.cpp")
-        .expect("a definition records nothing and does not refuse");
+    let (_def_scratch, _def_tree, facts) =
+        try_extract("wp217_fr3_keyless_eidef", &[("h.h", &h), ("u.cpp", u)], "u.cpp");
+    facts.expect("a definition records nothing and does not refuse");
 }
 
 /// W-5 (design revisit 217r §1.4), with the explicit instantiation declaration of the
@@ -2276,19 +2290,16 @@ fn fold_wp217_fr3_implicit_instantiation_does_not_provide() {
              int fb() { legacy::TM<int> x; return x.h(); }\n";
     let l = "#include \"h.h\"\ntemplate int legacy::TM<int>::h();\n";
     let files = [("h.h", h), ("a.cpp", a), ("b.cpp", b), ("lib.cpp", l)];
-    assert_eq!(
-        stay_of("wp217_fr3_w5", &files, &[("a.cpp", &[]), ("b.cpp", &[])], "legacy::TM"),
-        Some(vec![StayReason::S2DeclaredOnly])
+    let (_fixture, stays) =
+        stay_of("wp217_fr3_w5", &files, &[("a.cpp", &[]), ("b.cpp", &[])], "legacy::TM");
+    assert_eq!(stays, Some(vec![StayReason::S2DeclaredOnly]));
+    let (_fixture, stays) = stay_of(
+        "wp217_fr3_w5_in_plan",
+        &files,
+        &[("a.cpp", &[]), ("b.cpp", &[]), ("lib.cpp", &[])],
+        "legacy::TM",
     );
-    assert_eq!(
-        stay_of(
-            "wp217_fr3_w5_in_plan",
-            &files,
-            &[("a.cpp", &[]), ("b.cpp", &[]), ("lib.cpp", &[])],
-            "legacy::TM"
-        ),
-        None
-    );
+    assert_eq!(stays, None);
 }
 
 /// W-5 with the class-level `extern template struct TM<int>;` in `b.cpp` (the shape of
@@ -2306,19 +2317,16 @@ fn fold_wp217_fr3_implicit_instantiation_class_level_overpinned() {
              int fb() { legacy::TM<int> x; return x.h(); }\n";
     let l = "#include \"h.h\"\ntemplate struct legacy::TM<int>;\n";
     let files = [("h.h", h), ("a.cpp", a), ("b.cpp", b), ("lib.cpp", l)];
-    assert_eq!(
-        stay_of("wp217_fr3_w5c", &files, &[("a.cpp", &[]), ("b.cpp", &[])], "legacy::TM"),
-        Some(vec![StayReason::S2DeclaredOnly])
+    let (_fixture, stays) =
+        stay_of("wp217_fr3_w5c", &files, &[("a.cpp", &[]), ("b.cpp", &[])], "legacy::TM");
+    assert_eq!(stays, Some(vec![StayReason::S2DeclaredOnly]));
+    let (_fixture, stays) = stay_of(
+        "wp217_fr3_w5c_in_plan",
+        &files,
+        &[("a.cpp", &[]), ("b.cpp", &[]), ("lib.cpp", &[])],
+        "legacy::TM",
     );
-    assert_eq!(
-        stay_of(
-            "wp217_fr3_w5c_in_plan",
-            &files,
-            &[("a.cpp", &[]), ("b.cpp", &[]), ("lib.cpp", &[])],
-            "legacy::TM"
-        ),
-        None
-    );
+    assert_eq!(stays, None);
 }
 
 /// G-1 (re-check d of WP-217-I; pre-existing on `main`; class: a moving unit named in
@@ -2377,14 +2385,16 @@ fn fold_g1_signature_mentions_stay() {
         ),
     ];
     let mut moved = Vec::new();
+    let mut failed_fixtures = Vec::new();
     for (tag, h, u) in shapes {
-        let s = stay_of(
+        let (fixture, s) = stay_of(
             &format!("g1_mentions_{tag}"),
             &[("h.h", h), ("u.cpp", u)],
             &[("u.cpp", &[])],
             "legacy::X",
         );
         if s.is_none() {
+            failed_fixtures.push(fixture);
             moved.push(tag);
         }
     }
@@ -2412,7 +2422,7 @@ fn fold_g1_unmangled_mentions_move() {
             "#include \"h.h\"\nint f() { cg(nullptr); return 0; }\n",
         ),
     ] {
-        let s = stay_of(
+        let (_fixture, s) = stay_of(
             &format!("g1_unmangled_{tag}"),
             &[("h.h", h), ("u.cpp", u)],
             &[("u.cpp", &[])],
@@ -2513,7 +2523,9 @@ fn mf2_perf_benchmark_std_headers_and_openings() {
                 "namespace legacy {{\nstruct S_{i} {{ int v = {i}; }};\nvoid fn_{i}(const S_{i} &) {{}}\n}}"
             );
         }
-        let tree = Tree::new(&common::work_root(), label, &[("unit.cpp", src.as_bytes())]).unwrap();
+        let tree_parent =
+            case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+        let tree = Tree::new(&tree_parent, label, &[("unit.cpp", src.as_bytes())]).unwrap();
         let root_str = tree.root().to_string_lossy().into_owned();
         let ownership = Ownership {
             owned: vec![root_str.as_bytes().to_vec()],
@@ -3482,7 +3494,9 @@ impl GrowthWorker {
     fn spawn(tag: &str, src: &str) -> Self {
         use slip_refactor::relocate::ExtractWork;
 
-        let tree = Tree::new(&common::work_root(), tag, &[("a.cpp", src.as_bytes())]).unwrap();
+        let tree_parent =
+            case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+        let tree = Tree::new(&tree_parent, tag, &[("a.cpp", src.as_bytes())]).unwrap();
         let root_str = tree.root().to_string_lossy().into_owned();
         let ownership = Ownership {
             owned: vec![root_str.as_bytes().to_vec()],
@@ -3500,6 +3514,7 @@ impl GrowthWorker {
         let handle = std::thread::Builder::new()
             .stack_size(slip_digest::STACK_SIZE)
             .spawn(move || {
+                let _keep_parent = tree_parent;
                 let _keep_tree = tree;
                 let mut opts = ParseOptions::default();
                 opts.pp_record = true;
@@ -6886,7 +6901,9 @@ impl Fixture {
     ) -> Fixture {
         let owned_files: Vec<(&str, &[u8])> =
             files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
-        let tree = Tree::new(&common::work_root(), name, &owned_files).expect("create tree");
+        let tree_parent =
+            case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+        let tree = Tree::new(&tree_parent, name, &owned_files).expect("create tree");
         let root_str = tree.root().to_string_lossy().into_owned();
         let resolve = |dirs: &[&str]| -> Vec<Vec<u8>> {
             let mut v: Vec<Vec<u8>> = dirs
@@ -6936,6 +6953,7 @@ impl Fixture {
             files_map,
             extracted,
             ownership,
+            _tree_parent: tree_parent,
         }
     }
 
@@ -7401,7 +7419,8 @@ fn own_g_probe_sites_classifies_rebuilt_reference_file() {
         ("gen/req.inc", b"inline int call_target() { return legacy::target(); }\n"),
         ("src/a.cpp", b"#include \"src/api.h\"\n#include \"gen/req.inc\"\n"),
     ];
-    let tree = Tree::new(&common::work_root(), "own_g_probe_rebuilt_site", &files).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, "own_g_probe_rebuilt_site", &files).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
     let own = Ownership {
         owned: vec![format!("{root_str}/src").into_bytes()],
@@ -7751,7 +7770,9 @@ fn fold_wp295_db_repro_moves() {
             .filter(|e| e.reasons.contains(&StayReason::S2DeclaredOnly))
             .collect();
         assert!(s2.is_empty(), "{tag}: {s2:?}");
-        let facts = try_extract(&format!("wp295_db_{tag}_a"), &files, "a.cpp").unwrap();
+        let (_x_scratch, _x_tree, facts) =
+            try_extract(&format!("wp295_db_{tag}_a"), &files, "a.cpp");
+        let facts = facts.unwrap();
         assert!(
             used_rows(&facts).iter().all(|(_, _, incomplete)| !incomplete),
             "{tag}: a dependent access in a pattern makes no use record incomplete: {:?}",
@@ -7818,10 +7839,11 @@ fn fold_wp295_silent_subst_failure_leaves_record_complete() {
     for (tag, h, body) in &variants {
         let u = format!("#include \"h.h\"\n{body}");
         let files = [("h.h", h.as_str()), ("u.cpp", u.as_str())];
-        let f = try_extract(&format!("wp295_b2_{tag}"), &files, "u.cpp")
-            .unwrap_or_else(|e| panic!("{tag}: {e}"));
+        let (_x_scratch, _x_tree, f) = try_extract(&format!("wp295_b2_{tag}"), &files, "u.cpp");
+        let f = f.unwrap_or_else(|e| panic!("{tag}: {e}"));
         let rows = used_rows(&f);
-        let stay = stay_of(&format!("wp295_b2_{tag}_fold"), &files, &[("u.cpp", &[])], "legacy::W");
+        let (_fixture, stay) =
+            stay_of(&format!("wp295_b2_{tag}_fold"), &files, &[("u.cpp", &[])], "legacy::W");
         if rows.iter().any(|(_, _, incomplete)| *incomplete) || stay.is_some() {
             failed.push(format!("{tag}: rows {rows:?}, W {stay:?}"));
         }
@@ -7846,9 +7868,9 @@ fn fold_wp295_real_invalid_decl_still_incomplete() {
             "namespace legacy {{\nstruct W {{ void unused(); int n() const {{ return 0; }} }};\n{bad}}}\n"
         );
         let u = "#include \"h.h\"\nint f() { legacy::W w; return w.n(); }\n";
-        let f =
-            try_extract(&format!("wp295_b2_control_{tag}"), &[("h.h", &h), ("u.cpp", u)], "u.cpp")
-                .unwrap_or_else(|e| panic!("{tag}: {e}"));
+        let (_x_scratch, _x_tree, f) =
+            try_extract(&format!("wp295_b2_control_{tag}"), &[("h.h", &h), ("u.cpp", u)], "u.cpp");
+        let f = f.unwrap_or_else(|e| panic!("{tag}: {e}"));
         assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 0, true)], "{tag}");
     }
 }
@@ -7862,19 +7884,17 @@ fn fold_wp295_dependent_operator_access_is_no_use() {
     let h = "namespace legacy {\nstruct W { void unused(); int n() const { return 0; } };\n\
              template <class Ptr> auto to_address(const Ptr &P) { return P.operator->(); }\n}\n";
     let u = "#include \"h.h\"\nint f() { legacy::W w; return w.n(); }\n";
-    assert_eq!(
-        stay_of("wp295_dep_op", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])], "legacy::W"),
-        None
-    );
+    let (_fixture, stays) =
+        stay_of("wp295_dep_op", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])], "legacy::W");
+    assert_eq!(stays, None);
     // Variant: the access is in a member function template of a class template.
     let h = "namespace legacy {\nstruct W { void unused(); int n() const { return 0; } };\n\
              template <class T> struct Q { template <class U> auto get(U &u) \
              { return u.operator[](0) + u.template operator()<T>(); } };\n}\n";
     let u = "#include \"h.h\"\nint f() { legacy::W w; legacy::Q<int> q; (void)q; return w.n(); }\n";
-    assert_eq!(
-        stay_of("wp295_dep_op_member", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])], "legacy::W"),
-        None
-    );
+    let (_fixture, stays) =
+        stay_of("wp295_dep_op_member", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])], "legacy::W");
+    assert_eq!(stays, None);
 }
 
 /// D-B (a) alone (kills the mutant "`OnUse(ImplicitInstantiation)` declared-only"): an
@@ -7887,25 +7907,24 @@ fn fold_wp295_uninstantiated_member_is_not_declared_only() {
     let h = "namespace legacy {\ntemplate <class T> struct V { int get() { return 1; } void never() {} };\n\
              template <class T> void call(T &t) { t.never(); }\n}\n";
     let u = "#include \"h.h\"\nint f() { legacy::V<int> v; return v.get(); }\n";
-    assert_eq!(
-        stay_of("wp295_uninst", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])], "legacy::V"),
-        None
-    );
-    let facts = try_extract("wp295_uninst_x", &[("h.h", h), ("u.cpp", u)], "u.cpp").unwrap();
+    let (_fixture, stays) =
+        stay_of("wp295_uninst", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])], "legacy::V");
+    assert_eq!(stays, None);
+    let (_x_scratch, _x_tree, facts) =
+        try_extract("wp295_uninst_x", &[("h.h", h), ("u.cpp", u)], "u.cpp");
+    let facts = facts.unwrap();
     assert_eq!(declared_only_members(&facts), 0);
     // A virtual member that `u.cpp` does not instantiate (`V<int>`'s vtable is
     // emitted, with `f`, by every unit that uses it) holds nothing either.
     let h = "namespace legacy {\ntemplate <class T> struct V { virtual int f() { return 1; } int get() { return 2; } };\n}\n";
     let u = "#include \"h.h\"\nint g(legacy::V<int> *v) { return v->get(); }\n";
-    assert_eq!(
-        stay_of(
-            "wp295_uninst_virtual",
-            &[("h.h", h), ("u.cpp", u)],
-            &[("u.cpp", &[])],
-            "legacy::V"
-        ),
-        None
+    let (_fixture, stays) = stay_of(
+        "wp295_uninst_virtual",
+        &[("h.h", h), ("u.cpp", u)],
+        &[("u.cpp", &[])],
+        "legacy::V",
     );
+    assert_eq!(stays, None);
 }
 
 /// The unsound direction, `extern template` (WP-295 D-B; kills the mutant "the
@@ -7920,23 +7939,19 @@ fn fold_wp295_extern_template_variant_stays() {
     let u = "#include \"h.h\"\nint f() { legacy::V<int> v; v.push(1); return v.get(); }\n";
     let l = "#include \"h.h\"\ntemplate struct legacy::V<int>;\n";
     let files = [("h.h", h), ("u.cpp", u), ("lib.cpp", l)];
-    assert_eq!(
-        stay_of("wp295_eit", &files, &[("u.cpp", &[])], "legacy::V"),
-        Some(vec![StayReason::S2DeclaredOnly])
-    );
-    assert_eq!(
-        stay_of("wp295_eit_in_plan", &files, &[("u.cpp", &[]), ("lib.cpp", &[])], "legacy::V"),
-        None
-    );
+    let (_fixture, stays) = stay_of("wp295_eit", &files, &[("u.cpp", &[])], "legacy::V");
+    assert_eq!(stays, Some(vec![StayReason::S2DeclaredOnly]));
+    let (_fixture, stays) =
+        stay_of("wp295_eit_in_plan", &files, &[("u.cpp", &[]), ("lib.cpp", &[])], "legacy::V");
+    assert_eq!(stays, None);
     // The member-level declaration alone, the member not instantiated in `u.cpp`.
     let h =
         "namespace legacy {\ntemplate <class T> struct V { T get() const { return T(); } };\n}\n";
     let u = "#include \"h.h\"\nnamespace legacy { extern template int V<int>::get() const; }\n\
              int f() { legacy::V<int> v; return v.get(); }\n";
-    assert_eq!(
-        stay_of("wp295_eit_member", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])], "legacy::V"),
-        Some(vec![StayReason::S2DeclaredOnly])
-    );
+    let (_fixture, stays) =
+        stay_of("wp295_eit_member", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])], "legacy::V");
+    assert_eq!(stays, Some(vec![StayReason::S2DeclaredOnly]));
 }
 
 /// The unsound direction, members with no definition the plan moves (WP-295 D-B): a
@@ -7965,11 +7980,9 @@ fn fold_wp295_declared_never_defined_member_stays() {
         ),
     ] {
         let files = [("h.h", h), ("u.cpp", u)];
-        assert_eq!(
-            stay_of(&format!("wp295_never_{tag}"), &files, &[("u.cpp", &[])], "legacy::V"),
-            Some(vec![StayReason::S2DeclaredOnly]),
-            "{tag}"
-        );
+        let (_fixture, stays) =
+            stay_of(&format!("wp295_never_{tag}"), &files, &[("u.cpp", &[])], "legacy::V");
+        assert_eq!(stays, Some(vec![StayReason::S2DeclaredOnly]), "{tag}");
     }
 }
 
@@ -7999,11 +8012,9 @@ fn fold_wp295_virtual_member_defined_unowned_stays() {
             "#include \"h.h\"\nint f() { legacy::B<int> b; return b.g(); }\n"
         };
         let files = [("h.h", h), ("u.cpp", u), ("dep/b.cpp", dep)];
-        assert_eq!(
-            stay_of(&format!("wp295_virtual_{tag}"), &files, &[("u.cpp", &[])], "legacy::B"),
-            Some(vec![StayReason::S2DeclaredOnly]),
-            "{tag}"
-        );
+        let (_fixture, stays) =
+            stay_of(&format!("wp295_virtual_{tag}"), &files, &[("u.cpp", &[])], "legacy::B");
+        assert_eq!(stays, Some(vec![StayReason::S2DeclaredOnly]), "{tag}");
     }
 }
 
@@ -8018,8 +8029,9 @@ fn fold_wp295_unused_implicit_member_does_not_provide() {
     let b = "#include \"h.h\"\nnamespace legacy { extern template int TM<int>::h(); }\n\
              int fb() { legacy::TM<int> x; return x.h(); }\n";
     let files = [("h.h", h), ("a.cpp", a), ("b.cpp", b)];
-    assert_eq!(
-        stay_of("wp295_w5_unused", &files, &[("a.cpp", &[]), ("b.cpp", &[])], "legacy::TM"),
-        Some(vec![StayReason::S2DeclaredOnly])
-    );
+    let (_fixture, stays) =
+        stay_of("wp295_w5_unused", &files, &[("a.cpp", &[]), ("b.cpp", &[])], "legacy::TM");
+    assert_eq!(stays, Some(vec![StayReason::S2DeclaredOnly]));
 }
+
+use common::case_scratch;

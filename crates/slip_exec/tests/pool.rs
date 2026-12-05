@@ -16,7 +16,6 @@ use std::io::{Read as _, Write as _};
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -44,28 +43,10 @@ const STACK: u64 = 16 * MIB;
 // ---------------------------------------------------------------------------
 // Helpers
 
-struct Scratch(PathBuf);
-
-impl std::ops::Deref for Scratch {
-    type Target = Path;
-    fn deref(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use case_scratch::Scratch;
 
 fn scratch(tag: &str) -> Scratch {
-    static N: AtomicUsize = AtomicUsize::new(0);
-    let n = N.fetch_add(1, Ordering::SeqCst);
-    let d = common::work_root().join(format!("slip-exec-pool-{}-{tag}-{n}", std::process::id()));
-    let _ = fs::remove_dir_all(&d);
-    fs::create_dir_all(&d).unwrap();
-    Scratch(d)
+    Scratch::from_root(common::work_root, &format!("slip-exec-pool-{tag}")).unwrap()
 }
 
 const PLAN: Digest = Digest([0x55; 32]);
@@ -1791,3 +1772,6 @@ fn s6_late_exec_variant_probes() {
     check_run(&s, &r.store, &obs, 1);
     assert_eq!(records_of(&s.run, &obs[0])[0].end, End::KilledMemory);
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

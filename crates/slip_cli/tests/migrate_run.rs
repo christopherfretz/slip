@@ -28,12 +28,11 @@ use slip_model::json::{self, Value};
 use slip_model::overlay::Overlay;
 use slip_model::{Digest, Phase, RunRecord};
 
-fn test_root(name: &str) -> PathBuf {
-    let base = std::env::var_os("SLIP_TEST_ROOT").map_or_else(std::env::temp_dir, PathBuf::from);
-    let dir = base.join(format!("slip-cli-wp272-{}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    slip_spelling::real_path(&dir).unwrap()
+fn test_root(name: &str) -> case_scratch::Scratch {
+    case_scratch::Scratch::in_test_root_or_temp(&format!("slip-cli-wp272-{name}"))
+        .unwrap()
+        .canonicalized()
+        .unwrap()
 }
 
 fn slip_bin() -> PathBuf {
@@ -907,15 +906,23 @@ fn r_loop_case(root: &Path, extra: &str) -> (Value, Vec<(PathBuf, Vec<u8>)>, Pat
 /// tree, summary and patch are the same for each reader): the policy without
 /// `stay legacy::m()` (`stop` false, the loop continues) or with it (`stop` true).
 /// Running each case once keeps the binary's CPU within budget.
+/// The run's scratch is held beside it for the life of the binary.
 type RLoop = (Value, Vec<(PathBuf, Vec<u8>)>, PathBuf);
 fn r_loop_shared(stop: bool) -> &'static RLoop {
-    static CONTINUE: std::sync::OnceLock<RLoop> = std::sync::OnceLock::new();
-    static STOP: std::sync::OnceLock<RLoop> = std::sync::OnceLock::new();
-    if stop {
-        STOP.get_or_init(|| r_loop_case(&test_root("rloop-stop"), "stay legacy::m()\n"))
+    type Held = (RLoop, case_scratch::Scratch);
+    static CONTINUE: std::sync::OnceLock<Held> = std::sync::OnceLock::new();
+    static STOP: std::sync::OnceLock<Held> = std::sync::OnceLock::new();
+    let (lock, name, extra) = if stop {
+        (&STOP, "rloop-stop", "stay legacy::m()\n")
     } else {
-        CONTINUE.get_or_init(|| r_loop_case(&test_root("rloop-continue"), ""))
-    }
+        (&CONTINUE, "rloop-continue", "")
+    };
+    &lock
+        .get_or_init(|| {
+            let root = test_root(name);
+            (r_loop_case(&root, extra), root)
+        })
+        .0
 }
 
 /// A round's site and pin-split fields (WP-295, conv-plan-2 §2), each `None` when
@@ -1186,3 +1193,6 @@ fn migrate_run_writes_stay_explanation() {
     assert!(lines.windows(2).all(|w| w[0].0 <= w[1].0), "{pins}");
     assert!(lines.windows(2).all(|w| w[0].0 != w[1].0 || w[0].0 == 1 || w[0].1 < w[1].1), "{pins}");
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

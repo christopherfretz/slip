@@ -10,8 +10,6 @@
 //! saying so, on one that does not. The subject paths are the real paths
 //! (the image of the tree itself, `Image::identity`).
 
-use std::path::Path;
-
 use slip_digest::ReadOnlyFiles;
 use slip_kiln::ParseOptions;
 use slip_kiln::tree::Tree;
@@ -21,15 +19,15 @@ use slip_model::transform::Ownership;
 /// `include` from `src/main.cpp`, for read-only, under a request owning
 /// `src/` with `src/vendor` read-only: `None` when the volume does not
 /// find the spelling.
-fn header_read_only(include: &str) -> Option<Vec<(String, bool)>> {
+fn header_read_only(include: &str) -> (case_scratch::Scratch, Tree, Option<Vec<(String, bool)>>) {
     let main = format!("#include \"{include}\"\nint m = vendor_v;\n");
     let files: [(&str, &[u8]); 2] =
         [("src/vendor/x.h", b"int vendor_v;\n"), ("src/main.cpp", main.as_bytes())];
-    let t = Tree::new(Path::new(env!("CARGO_TARGET_TMPDIR")), "one-spelling-digest", &files)
-        .expect("the tree");
+    let scratch = case_scratch::Scratch::in_target("folding-case").unwrap();
+    let t = Tree::new(&scratch, "one-spelling-digest", &files).expect("the tree");
     if std::fs::symlink_metadata(t.root().join("src").join(include)).is_err() {
         eprintln!("skipped: {} is on a volume where `{include}` names no file", t.root().display());
-        return None;
+        return (scratch, t, None);
     }
     let root = t.root().to_str().unwrap();
     let own = Ownership {
@@ -52,14 +50,15 @@ fn header_read_only(include: &str) -> Option<Vec<(String, bool)>> {
             .expect("with_input")
         })
         .expect("the parse");
-    Some(got.expect("a parse happened"))
+    (scratch, t, Some(got.expect("a parse happened")))
 }
 
 /// `spec/verify.md` §2.1 (the control): included by its own spelling, the
 /// header is read-only, and no rule matches its entities.
 #[test]
 fn s2_1_readonly_header_by_its_spelling_is_read_only() {
-    let Some(got) = header_read_only("vendor/x.h") else { return };
+    let (_scratch, _tree, got) = header_read_only("vendor/x.h");
+    let Some(got) = got else { return };
     assert_eq!(got.len(), 1, "{got:?}");
     assert!(got[0].1, "{got:?}");
 }
@@ -70,7 +69,11 @@ fn s2_1_readonly_header_by_its_spelling_is_read_only() {
 /// of the run matches a dependency's entity.
 #[test]
 fn s2_1_readonly_header_through_another_case_is_read_only() {
-    let Some(got) = header_read_only("Vendor/x.h") else { return };
+    let (_scratch, _tree, got) = header_read_only("Vendor/x.h");
+    let Some(got) = got else { return };
     assert_eq!(got.len(), 1, "{got:?}");
     assert!(got[0].1, "read-only under any spelling: {got:?}");
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

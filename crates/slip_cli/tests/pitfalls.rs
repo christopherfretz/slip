@@ -33,7 +33,7 @@ use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use slip_model::json::{self, Value};
@@ -1496,13 +1496,11 @@ fn manifest() -> PathBuf {
 }
 
 /// A directory of its own under the work root (`common::work_root()`).
-fn work_dir(name: &str) -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let root = common::work_root().join(format!("pitfalls-{name}-{}-{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).expect("make the work directory");
-    std::fs::canonicalize(&root).expect("the work directory's real path")
+fn work_dir(name: &str) -> case_scratch::Scratch {
+    case_scratch::Scratch::from_root(common::work_root, &format!("pitfalls-{name}"))
+        .expect("make the work directory")
+        .canonicalized()
+        .expect("the work directory's real path")
 }
 
 /// Every row of the catalogue (`spec/pitfalls.md` §1, "Tests").
@@ -2345,3 +2343,6 @@ fn multi_observer_and_ownership_lines() {
     f.ownership.push(OwnershipFound { kind: "merge".to_owned(), name: "fresh::g(int)".to_owned() });
     assert_eq!(meets(bad_line, &f, Places::Mandatory, &mut never), Some(0));
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;
