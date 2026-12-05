@@ -315,6 +315,13 @@ fn causes(o: &Output) -> Vec<(String, Cause)> {
     o.causes.iter().map(|(k, c)| ((*names.get(k).unwrap_or(&"?")).to_owned(), *c)).collect()
 }
 
+fn substitution_causes(o: &Output) -> Vec<(String, Cause)> {
+    causes(o)
+        .into_iter()
+        .filter(|(n, _)| n.starts_with(UNIT_NAME) || n.starts_with("<substitution"))
+        .collect()
+}
+
 #[derive(Debug)]
 struct Pair {
     kind: VerdictKind,
@@ -1130,27 +1137,23 @@ fn wa1_requalified_qualifier_is_the_same_match() {
 // The V3 case's written-reference table is changed through Kiln's public
 // hooks before the digest (the reviewer's `zz_q2_sentinels_fire`).
 
+const V3_FAIL_CLOSED_BODY: &str = "template <class T, class = void> struct PS { static constexpr int v = 0; };\n\
+    template <class T> struct PS<T, void_t<typename T::X>> { static constexpr int v = 0; };\n\
+    int u = PS<NS::S>::v;\n";
+
 /// Digests the V3 case after `edit` changes its table: the causes of the
 /// substitution units and sentinels.
 fn fail_closed(
     edit: &dyn Fn(&mut Ast, &[slip_kiln::kiln::source::FileId]),
 ) -> Vec<(String, Cause)> {
-    fail_closed_case(
-        "template <class T, class = void> struct PS { static constexpr int v = 0; };\n\
-        template <class T> struct PS<T, void_t<typename T::X>> { static constexpr int v = 0; };\n\
-        int u = PS<NS::S>::v;\n",
-        edit,
-    )
+    fail_closed_case(V3_FAIL_CLOSED_BODY, edit)
 }
 
 fn fail_closed_case(
     body: &str,
     edit: &dyn Fn(&mut Ast, &[slip_kiln::kiln::source::FileId]),
 ) -> Vec<(String, Cause)> {
-    causes(&digest_after_edit(body, edit))
-        .into_iter()
-        .filter(|(n, _)| n.starts_with(UNIT_NAME) || n.starts_with("<substitution"))
-        .collect()
+    substitution_causes(&digest_after_edit(body, edit))
 }
 
 fn digest_after_edit(
@@ -1309,14 +1312,21 @@ fn commit_primary_with_account(
 #[test]
 fn fail_closed_unaccounted() {
     for (account, refuses) in [(0, false), (1, true), (SUBST_NO_ACCOUNT, true)] {
-        let causes = fail_closed(&|a, _| {
+        let out = digest_after_edit(V3_FAIL_CLOSED_BODY, &|a, _| {
             let (id, _) = a.written_refs.subst_keys().next().expect("a key");
             let rows = a.written_refs.subst_rows(id).to_vec();
             let root = a.written_refs.subst_root(id).to_vec();
             commit_primary_with_account(a, &root, &rows, true, account);
         });
+        let causes = substitution_causes(&out);
         assert_eq!(causes.len(), usize::from(refuses), "{account}: {causes:?}");
         assert_eq!(has(&causes, "substitution/unaccounted"), refuses, "{account}: {causes:?}");
+        assert_eq!(counter(&out, "digest.substitution.unaccounted"), u64::from(refuses));
+        assert_eq!(
+            counter(&out, "digest.substitution.unaccounted.none"),
+            u64::from(account == SUBST_NO_ACCOUNT),
+            "account {account}"
+        );
     }
 }
 

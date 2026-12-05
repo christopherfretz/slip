@@ -30,13 +30,6 @@ fn images(source: &str, wrong_rules: &RuleTable) -> [(Output, Table); 3] {
     ]
 }
 
-fn substitution_causes(o: &Output) -> Vec<(String, Cause)> {
-    causes(o)
-        .into_iter()
-        .filter(|(n, _)| n.starts_with(UNIT_NAME) || n.starts_with("<substitution"))
-        .collect()
-}
-
 /// The wrong image is rejected by the match's own unit (`derived_changed`),
 /// no substitution unit fails closed, and the control verifies.
 fn rejected(name: &str, source: &str, rules: &RuleTable, carried: &[Section]) -> Pair {
@@ -469,7 +462,7 @@ fn vector_size_in_root() {
 
 /// A lambda's `noexcept` operand in the match's argument: the closure has
 /// no owner Slip can name, so every image's unit is unsupported
-/// (`local/closure-owner`) and the wrong image is not Verified.
+/// (`local/closure-owner`), including the binding-preserving relocation.
 #[test]
 fn lambda_noexcept_in_root() {
     let [pre, wrong, control] = images(r1!("lambda_noexcept_in_root"), &proof_rename_rule());
@@ -484,4 +477,12 @@ fn lambda_noexcept_in_root() {
     }
     let verdict = compare(&pre.0, &wrong.0);
     assert_ne!(verdict.kind, VerdictKind::Verified, "{verdict:?}");
+    let verdict = compare(&pre.0, &control.0);
+    assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
+    assert!(
+        verdict.findings.iter().any(|(kind, unit)| {
+            *kind == FindingKind::DerivedIndeterminate && unit.starts_with(UNIT_NAME)
+        }),
+        "{verdict:?}"
+    );
 }
