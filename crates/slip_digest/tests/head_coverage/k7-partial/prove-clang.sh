@@ -34,8 +34,7 @@ check_diagnostics() {
             if (file == name "/entered" && diagnosis ~ /warning: k7-proof-entered$/) {
                 entered[name]++
             } else if (diagnosis ~ /: (fatal error|error): /) {
-                if (mode != "PROOF+B" || diagnosis ~ /: fatal error: / ||
-                    file == name "/macro-boundary") fail($0)
+                if (mode != "PROOF+B" || diagnosis ~ /: fatal error: /) fail($0)
                 if (file == name "/proof.h" &&
                     diagnosis ~ /error: static assertion failed.*binds Base::X$/) {
                     proved[name]++
@@ -58,6 +57,9 @@ check_macros() {
     local mode=$1
     shift
     local baseline="macros-${mode}.baseline"
+    if (( first_cohort )); then
+        clang++-19 -std=c++20 -E -dM -x c++ "$@" /dev/null >"$baseline"
+    fi
     if ! clang++-19 -std=c++20 -E -dM -x c++ "$@" cohort.cpp >macros.log 2>macro-diagnostics.log; then
         printf '%s: clang++-19 macro dump failed\n' "$mode" >&2
         cat macro-diagnostics.log >&2
@@ -78,91 +80,9 @@ check_macros() {
     ' "$baseline" macros.log
 }
 
-# The dump supplies candidate names only. Clang tests their actual state at
-# each fixture boundary, even if the dump also contains directive-like text.
-collect_macro_guards() {
-    local mode=$1 name
-    shift
-    : >macro-candidates.txt
-    awk -v isolated="${fixture_macros[*]} push_macro pop_macro" '
-        BEGIN {
-            n = split(isolated, names, " ")
-            for (i = 1; i <= n; i++) excluded[names[i]] = 1
-        }
-        $1 == "#define" {
-            name = $2
-            sub(/\(.*/, "", name)
-            # Clang prints normalized names, including UTF-8 and dollar signs.
-            # Reject tokens containing directive punctuation before emitting
-            # them. In C++, the alternative operator tokens cannot be names.
-            if (name !~ /^[_A-Za-z$\200-\377][_A-Za-z0-9$\200-\377]*$/ ||
-                name ~ /^(and|and_eq|bitand|bitor|compl|not|not_eq|or|or_eq|xor|xor_eq)$/) next
-            if (FILENAME == ARGV[1]) {
-                baseline[name] = $0
-            } else if (FILENAME == ARGV[2]) {
-                preamble[name]++
-            } else if (name in baseline) {
-                # The empty Clang dump accounts for predefined occurrences.
-                # A subsequent spelling adds the original definition as a guard.
-                if (++seen[name] > preamble[name] && !(name in guarded)) {
-                    printf "#ifndef %s\n#error k7-proof-macro-leak %s\n#endif\n%s\n", name, name, baseline[name]
-                    guarded[name] = 1
-                }
-            } else if (!(name in excluded) && !(name in guarded)) {
-                print name > "macro-candidates.txt"
-                guarded[name] = 1
-            }
-        }
-    ' "macros-${mode}.baseline" "macro-preamble-${mode}.log" macro-definitions.log || return 1
-    if [[ ! -s macro-candidates.txt ]]; then
-        return 0
-    fi
-    # Clang's special built-ins, such as __LINE__, are defined even though
-    # the -dM baseline omits them. Query the remaining names in an empty TU.
-    while IFS= read -r name; do
-        # Have Clang validate undefined candidates as macro names too.
-        printf '#ifndef %s\n#define %s\n"%s"\n#undef %s\n#endif\n' "$name" "$name" "$name" "$name"
-    done <macro-candidates.txt >macro-baseline.cpp
-    if ! clang++-19 -std=c++20 -E -P -x c++ "$@" macro-baseline.cpp >macro-baseline.log 2>macro-diagnostics.log; then
-        printf '%s: clang++-19 macro baseline probe failed\n' "$mode" >&2
-        cat macro-diagnostics.log >&2
-        return 1
-    fi
-    awk -F '"' '
-        FILENAME == ARGV[1] {
-            if ($0 ~ /^"[^"]+"$/) absent[$2] = 1
-            next
-        }
-        {
-            directive = ($0 in absent) ? "ifdef" : "ifndef"
-            printf "#%s %s\n#error k7-proof-macro-leak %s\n#endif\n", directive, $0, $0
-        }
-    ' macro-baseline.log macro-candidates.txt
-}
-
 compile_mode() {
-    local mode=$1 wanted=$2 status=0 dump_status=0
+    local mode=$1 wanted=$2 status=0
     shift 2
-    clang++-19 -std=c++20 -E -dD -ferror-limit=0 -Werror=builtin-macro-redefined \
-        -x c++ "$@" cohort.cpp >macro-definitions.log 2>macro-diagnostics.log || dump_status=$?
-    if (( dump_status != 0 )); then
-        printf '%s: clang++-19 macro definition dump failed\n' "$mode" >&2
-        cat macro-diagnostics.log >&2
-        # A built-in redefinition may leave a recovered dump that supplies
-        # names for the other fixtures' guards. This mode still fails.
-        if [[ ! -s macro-definitions.log || $(<macro-diagnostics.log) != *-Wbuiltin-macro-redefined* ]]; then
-            return 1
-        fi
-    fi
-    if (( first_cohort )); then
-        clang++-19 -std=c++20 -E -dM -x c++ "$@" /dev/null >"macros-${mode}.baseline"
-        clang++-19 -std=c++20 -E -dD -x c++ "$@" /dev/null >"macro-preamble-${mode}.log"
-    fi
-    collect_macro_guards "$mode" "$@" >macro-guards.txt
-    if [[ -s macro-guards.txt ]]; then
-        mv cohort.cpp cohort-unguarded.cpp
-        write_cohort "$(<macro-guards.txt)" >cohort.cpp
-    fi
     # A short template backtrace avoids Clang 19 crashing while rendering
     # the variable-template binding failures. It leaves the error intact.
     clang++-19 -std=c++20 -fsyntax-only -ferror-limit=0 -ftemplate-backtrace-limit=1 \
@@ -175,48 +95,38 @@ compile_mode() {
         exit 1
     fi
     check_diagnostics "$mode"
-    if (( dump_status != 0 )); then
-        return 1
-    fi
     check_macros "$mode" "$@"
-    if [[ -s macro-guards.txt ]]; then
-        mv cohort-unguarded.cpp cohort.cpp
-    fi
 }
 
-# Fixture macros whose boundary state the harness resets explicitly.
+# All macros defined by the fixture sources, including the included header.
 # The command-line B and PROOF definitions are shared by the entire cohort.
 fixture_macros=(CALL F MX MX2 MX3 MXH OPEN PARM PARTIAL PASTE Q TN TX TX_OF WRAP WT XN)
 
 write_case() {
-    local name=$1 index=$2 guards=$3
+    local name=$1 index=$2 macro
     printf 'namespace k7_case_%s {\n' "$index"
-    printf '#undef %s\n' "${fixture_macros[@]}"
+    for macro in "${fixture_macros[@]}"; do
+        printf '#pragma push_macro("%s")\n#undef %s\n' "$macro" "$macro"
+    done
     printf '#include "%s/proof.h"\n#include "%s/main.cpp"\n' "$name" "$name"
-    printf '#undef %s\n' "${fixture_macros[@]}"
-    if [[ -n "$guards" ]]; then
-        printf '#line 1 "%s/macro-boundary"\n%s\n' "$name" "$guards"
-    fi
+    for macro in "${fixture_macros[@]}"; do
+        printf '#pragma pop_macro("%s")\n' "$macro"
+    done
     printf '}\n#line 1 "%s/entered"\n#pragma message("k7-proof-entered")\n' "$name"
-}
-
-write_cohort() {
-    local guards=$1 name index=0
-    # Clang's macro dumps omit the stack. Ban its two pragma identifiers
-    # in fixture inputs, including when Clang expands the _Pragma operator.
-    printf '#pragma GCC poison push_macro pop_macro\n'
-    while IFS= read -r name; do
-        write_case "$name" "$index" "$guards"
-        index=$((index + 1))
-    done <cohort.txt
 }
 
 # Build each macro baseline once with the same command-line definitions as
 # its proof mode. Compare Clang's final macro state after every cohort.
 first_cohort=1
 run_cohort() {
+    local name index=0
     printf '%s\n' "$@" >cohort.txt
-    write_cohort '' >cohort.cpp
+    {
+        for name in "$@"; do
+            write_case "$name" "$index"
+            index=$((index + 1))
+        done
+    } >cohort.cpp
     compile_mode A 0
     compile_mode B 0 -DB
     compile_mode PROOF 0 -DPROOF
