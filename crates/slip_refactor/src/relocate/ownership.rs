@@ -850,16 +850,10 @@ pub(super) fn collect(
     })
 }
 
-/// WP-192 review C2: every unit key a friend tie names (`FriendTies::endpoints`) gets an
-/// ownership entry when no list of the digest gave it one, so the fold knows its side.
-/// The one known case: a friend first declared in a class template's pattern (or in a
-/// class nested in one) is an entity of its own (WJ3), a pattern member the digest lists
-/// nowhere; its link to its class carries it into the stay set (S7) whenever the class
-/// stays. Without an entry the fold cannot tell a read-only one (a hidden friend in a
-/// dependency's class template, which stays with its class like the rest of its text)
-/// from an owned one, and its WA3 guard fails the plan closed. The entry is a
-/// dependency iff the entity is not owned (`Keys::owned`), as for any other entity, and
-/// is filed under the file of its declaration.
+/// Give friend link ends and written members an ownership entry when the digest
+/// does not list them. This includes a hidden friend in a class template's pattern
+/// (WP-192 C2). The entry is a dependency iff the entity is not owned (`Keys::owned`)
+/// and is filed under the dependency or owned file where it is declared.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_link_endpoints(
     unit: &Unit<'_>,

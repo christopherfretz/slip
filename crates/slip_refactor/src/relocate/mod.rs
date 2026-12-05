@@ -862,9 +862,9 @@ pub(super) struct FriendTies {
     pub unkeyed_at: Vec<keyless::TextUse>,
     /// FR11: each keyless unit's `(name, cause)`.
     pub keyless_label: HashMap<DeclId, (String, String)>,
-    /// WP-192 review C2: each unit key a friend tie's link names -> its unit entity, so
-    /// every such key has an ownership entry (`ownership::add_link_endpoints`). A
-    /// block-scope tie's ends are entities the digest lists already.
+    /// Unit entities on friend links or written at a class's member span. Even when
+    /// the digest does not list one (such as a hidden friend in a class template's
+    /// pattern), the fold needs its ownership entry.
     pub endpoints: BTreeMap<Digest, DeclId>,
 }
 
@@ -1026,6 +1026,7 @@ fn record_friend_unit(
         out.endpoints.entry(ck).or_insert(class_ent);
     } else {
         out.by_class.entry(ck).or_default().insert(fk);
+        out.endpoints.entry(fk).or_insert(friend_ent);
     }
 }
 
