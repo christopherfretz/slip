@@ -15,16 +15,21 @@
 //!
 //! Repeated plain arguments get separate keyed rows. Macro-written
 //! arguments covered by Kiln WP-4456 retain explicit misses.
+//!
+//! Every case declares which sections of the unit's stream carry the
+//! wrong image's difference (`carried`, design 267r2 §3 step 6): the
+//! harness traces each substitution unit on both sides and asserts that
+//! exactly those sections differ, and that none differs on the control.
 
 #![allow(clippy::too_many_lines, reason = "integration test suite with C++ fixtures")]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use slip_digest::{Cause, Detail, Input, Options, Output, ReadOnly, digest};
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::written_refs::{
-    RootSlot, SPEC_BUILTIN, SUBST_EXPANDED, SpecMiss, SubstAccountCommit, SubstKind, SubstOutcome,
-    SubstRef, Unrecorded,
+    RootSlot, SPEC_BUILTIN, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SpecMiss, SubstAccountCommit,
+    SubstKind, SubstOutcome, SubstRef, Unrecorded,
 };
 use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use slip_model::Digest;
@@ -33,8 +38,12 @@ use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::verdict::{FindingKind, VerdictKind};
 use slip_verify::compare::{Exemptions, compare_groups, verdict};
 
+#[path = "subst_partial_match/recheck_cases.rs"]
+mod recheck_cases;
 #[path = "subst_partial_match/review_cases.rs"]
 mod review_cases;
+#[path = "subst_partial_match/subst_keyed.rs"]
+mod subst_keyed;
 
 /// `Base::X` exists; `NS::S` declares `MEMBER` (`X` in the pre, `h` in
 /// the wrong image's post).
@@ -95,12 +104,58 @@ struct Table {
     partial_keys: usize,
     keyed_rows: usize,
     unaccounted: Vec<Option<u16>>,
-    /// Committed keys of any other kind: 0 at the pin. A Kiln pin that
-    /// commits `Alias` or `DefaultArg` keys fails every translation unit
-    /// closed (`substitution/kind`, `spec/digest.md` §2.5; WP-267 review
-    /// N-1), and its pin move sees it here first.
-    other_keys: usize,
+    /// Committed keys by Kiln's kind (index: `PartialMatch` 1,
+    /// `Satisfaction` 2, `DefaultArg` 3, `Alias` 4), compared with the
+    /// digest's `digest.substitution.keys.<kind>` ([`assert_keys`]).
+    keys: [usize; 5],
+    /// Each substitution unit's traced stream, by section.
+    streams: Streams,
 }
+
+/// A section of a substitution unit's stream (`spec/digest.md` §2.5,
+/// design 267r2 §3 step 6): `head` is `k`, `form`, `outcome` and
+/// `deduced`; `slots` the root; `rows` the keyed rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Section {
+    Head,
+    Slots,
+    Rows,
+}
+
+use Section::{Head, Rows, Slots};
+
+impl Section {
+    fn of(label: &str) -> Self {
+        match label {
+            "head" => Head,
+            "slots" => Slots,
+            "rows" => Rows,
+            other => panic!("unknown section {other}"),
+        }
+    }
+}
+
+/// Each substitution unit's stream (by its key), cut at its sections.
+#[derive(Default)]
+struct Streams(BTreeMap<Digest, Vec<(Section, Vec<u8>)>>);
+
+impl std::fmt::Debug for Streams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} traced units", self.0.len())
+    }
+}
+
+/// The index of `kind` in [`Table::keys`].
+fn kind_index(kind: SubstKind) -> usize {
+    match kind {
+        SubstKind::PartialMatch => 1,
+        SubstKind::Satisfaction => 2,
+        SubstKind::DefaultArg => 3,
+        SubstKind::Alias => 4,
+    }
+}
+
+const KIND_WORDS: [&str; 5] = ["unknown", "partial_match", "satisfaction", "default_arg", "alias"];
 
 fn digest_cpp(src: &str, rules: &RuleTable, args: &[&str]) -> (Output, Table) {
     inspect_cpp(src, rules, args, |_| ())
@@ -121,8 +176,18 @@ fn inspect_cpp_with(
     extra: &Extra<'_>,
     inspect: impl FnOnce(&Ast),
 ) -> (Output, Table) {
+    inspect_std(src, "c++20", rules, extra, inspect)
+}
+
+fn inspect_std(
+    src: &str,
+    std: &str,
+    rules: &RuleTable,
+    extra: &Extra<'_>,
+    inspect: impl FnOnce(&Ast),
+) -> (Output, Table) {
     let files = [("main.cpp", src)];
-    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std };
     let mut out = None;
     parse_with_tables(&snippet, extra, |p| {
         assert_eq!(p.errors, 0, "parse errors: {}\n{src}", p.diagnostics);
@@ -130,12 +195,11 @@ fn inspect_cpp_with(
         let refs = &p.ast.written_refs;
         let mut t = Table::default();
         for (id, k) in refs.subst_keys() {
+            t.keys[kind_index(k.kind)] += 1;
             if k.kind == SubstKind::PartialMatch {
                 t.partial_keys += 1;
                 t.keyed_rows += refs.subst_rows(id).len();
                 t.unaccounted.push(k.unaccounted());
-            } else {
-                t.other_keys += 1;
             }
         }
         let ro_fn = |_f: slip_kiln::kiln::source::FileId| false;
@@ -154,10 +218,79 @@ fn inspect_cpp_with(
             reach_net: false,
             owned_lists: false,
         };
-        out = Some((digest(&input, &opts), t));
+        let o = digest(&input, &opts);
+        t.streams = traced_units(&input, &opts, &o);
+        out = Some((o, t));
     })
     .expect("snippet parses");
     out.expect("digest produced")
+}
+
+/// The substitution units of `o`, written again into traced streams and
+/// cut at their sections.
+fn traced_units(input: &Input<'_>, opts: &Options<'_>, o: &Output) -> Streams {
+    let keys: BTreeSet<Digest> =
+        o.names.iter().filter(|(_, n)| n.starts_with(UNIT_NAME)).map(|(k, _)| *k).collect();
+    let keys: Vec<Digest> = keys.into_iter().collect();
+    let traced = slip_digest::trace::trace(input, opts, &keys);
+    assert!(!traced.panicked, "the second writing panicked");
+    let mut streams = Streams::default();
+    for t in traced.traces {
+        let mut cut = Vec::new();
+        for (i, &(label, at)) in t.sections.iter().enumerate() {
+            let end = t.sections.get(i + 1).map_or(t.stream.len() as u64, |next| next.1);
+            let bytes =
+                t.stream[usize::try_from(at).unwrap()..usize::try_from(end).unwrap()].to_vec();
+            cut.push((Section::of(label), bytes));
+        }
+        assert_eq!(
+            cut.iter().map(|(s, _)| *s).collect::<Vec<_>>(),
+            [Head, Slots, Rows],
+            "a substitution unit's sections"
+        );
+        streams.0.insert(t.key, cut);
+    }
+    streams
+}
+
+/// The sections that differ between the units both images have.
+fn differing(pre: &Table, post: &Table) -> BTreeSet<Section> {
+    let mut out = BTreeSet::new();
+    for (key, a) in &pre.streams.0 {
+        if let Some(b) = post.streams.0.get(key) {
+            for ((section, x), (_, y)) in a.iter().zip(b) {
+                if x != y {
+                    out.insert(*section);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The sections that carry the wrong image's difference are exactly
+/// `carried`, and none differs on the control (design 267r2 §3 step 6).
+fn assert_sections(name: &str, pre: &Table, wrong: &Table, control: &Table, carried: &[Section]) {
+    assert!(!pre.streams.0.is_empty(), "{name}: no traced substitution unit");
+    let carried: BTreeSet<Section> = carried.iter().copied().collect();
+    assert_eq!(differing(pre, wrong), carried, "{name}: sections carrying the wrong image");
+    assert_eq!(
+        differing(pre, control),
+        BTreeSet::new(),
+        "{name}: sections differing on the control"
+    );
+}
+
+/// The digest's key counters agree with the front end's own count, kind
+/// by kind (design 267r2 §7.2).
+fn assert_keys(out: &Output, table: &Table) {
+    for (i, word) in KIND_WORDS.iter().enumerate() {
+        assert_eq!(
+            counter(out, &format!("digest.substitution.keys.{word}")),
+            table.keys[i] as u64,
+            "keys of kind {word}: {table:?}"
+        );
+    }
 }
 
 fn source(body: &str, ns: &str, member: &str) -> String {
@@ -169,11 +302,8 @@ fn counter(o: &Output, name: &str) -> u64 {
 }
 
 fn assert_row_count(out: &Output, table: &Table) {
-    assert_eq!(
-        counter(out, "digest.substitution.rows")
-            + counter(out, "digest.substitution.rows.namespace"),
-        table.keyed_rows as u64,
-    );
+    assert_eq!(counter(out, "digest.substitution.rows"), table.keyed_rows as u64);
+    assert_keys(out, table);
 }
 
 fn unit_names(o: &Output) -> Vec<&str> {
@@ -210,8 +340,9 @@ fn compare(pre: &Output, post: &Output) -> Pair {
 /// Runs the wrong image and the control of one case and checks both.
 /// `units` is how many substitution units the pre has; `rows`, how many
 /// keyed rows Kiln records for its matches (0: only the root sees the
-/// binding, design 231r KR-B).
-fn case(name: &str, body: &str, units: usize, rows: usize) {
+/// binding, design 231r KR-B); `carried`, the sections of the unit that
+/// differ on the wrong image.
+fn case(name: &str, body: &str, units: usize, rows: usize, carried: &[Section]) {
     let empty = RuleTable::empty();
 
     // The pre: a unit per committed `PartialMatch` key, no fail-closed cause.
@@ -224,17 +355,16 @@ fn case(name: &str, body: &str, units: usize, rows: usize) {
         "{name}"
     );
     assert_eq!(table.keyed_rows, rows, "{name}: {table:?}");
-    assert_row_count(&pre, &table);
-    assert_eq!(counter(&pre, "digest.substitution.names_unexplained"), 0, "{name}");
-    assert_eq!(table.other_keys, 0, "{name}: keys of another kind (§2.5, pin moves): {table:?}");
     let bad: Vec<_> = causes(&pre)
         .into_iter()
         .filter(|(n, _)| n.starts_with(UNIT_NAME) || n.starts_with("<substitution"))
         .collect();
     assert!(bad.is_empty(), "{name}: fail-closed substitution causes {bad:?}");
+    let (post, post_table) = digest_cpp(&source(body, "n", "h"), &rename_rule(), &[]);
+    let (relocated, relocated_table) = digest_cpp(&source(body, "m", "X"), &relocate_rule(), &[]);
+    assert_sections(name, &table, &post_table, &relocated_table, carried);
 
     // The wrong image: rejected by a substitution unit.
-    let (post, _) = digest_cpp(&source(body, "n", "h"), &rename_rule(), &[]);
     let wrong = compare(&pre, &post);
     assert_ne!(wrong.kind, VerdictKind::Verified, "{name}: wrong image verified");
     assert!(
@@ -247,23 +377,24 @@ fn case(name: &str, body: &str, units: usize, rows: usize) {
     );
 
     // The control: the relocation verifies.
-    let (post, _) = digest_cpp(&source(body, "m", "X"), &relocate_rule(), &[]);
-    let control = compare(&pre, &post);
+    let control = compare(&pre, &relocated);
     assert_eq!(control.kind, VerdictKind::Verified, "{name}: control {:?}", control.findings);
+    assert_row_count(&pre, &table);
 }
 
 /// These macro-written argument spellings retain an explicit miss on this
 /// pin. A later Kiln pin with keyed rows must flip the relocation verdict.
-fn macro_written_argument_miss(body: &str, unaccounted: u16, unexplained: u64) {
+fn macro_written_argument_miss(body: &str, unaccounted: u16, carried: &[Section]) {
     let (pre, pre_table) = digest_cpp(&source(body, "n", "X"), &RuleTable::empty(), &[]);
     let (wrong, wrong_table) = digest_cpp(&source(body, "n", "h"), &rename_rule(), &[]);
     let (control, control_table) = digest_cpp(&source(body, "m", "X"), &relocate_rule(), &[]);
+    assert_sections("macro", &pre_table, &wrong_table, &control_table, carried);
     for (out, table) in [(&pre, pre_table), (&wrong, wrong_table), (&control, control_table)] {
         assert_eq!(table.partial_keys, 1, "{table:?}");
         assert_eq!(table.keyed_rows, 0, "{table:?}");
         assert_eq!(table.unaccounted, [Some(unaccounted)], "{table:?}");
         assert_row_count(out, &table);
-        assert_eq!(counter(out, "digest.substitution.names_unexplained"), unexplained);
+        assert_eq!(counter(out, "digest.substitution.unaccounted"), 1);
         let causes = causes(out);
         assert!(
             causes.iter().any(|(name, cause)| {
@@ -288,6 +419,41 @@ fn macro_written_argument_miss(body: &str, unaccounted: u16, unexplained: u64) {
     }
 }
 
+/// A case whose substitution units refuse on every image for `cause`
+/// (`spec/digest.md` §2.5): the wrong image is not verified, the control
+/// is indeterminate on a substitution unit, and the wrong image's
+/// difference is in `carried` (design 267r2 §3 steps 2, 5, 7, 8).
+fn refused_images(
+    name: &str,
+    [pre, wrong, control]: [&(Output, Table); 3],
+    cause: &'static str,
+    carried: &[Section],
+) {
+    for (tag, (out, _)) in [("pre", pre), ("wrong", wrong), ("control", control)] {
+        assert!(
+            causes(out).iter().any(|(unit, c)| {
+                unit.starts_with(UNIT_NAME) && *c == Cause::Unaccounted(cause)
+            }),
+            "{name} {tag}: no {cause} on a substitution unit: {:?}",
+            causes(out)
+        );
+    }
+    assert_sections(name, &pre.1, &wrong.1, &control.1, carried);
+    let verdict = compare(&pre.0, &wrong.0);
+    assert_ne!(verdict.kind, VerdictKind::Verified, "{name}: wrong image verified");
+    let verdict = compare(&pre.0, &control.0);
+    assert_eq!(verdict.kind, VerdictKind::Mismatch, "{name}: control {verdict:?}");
+    assert!(
+        verdict.findings.iter().any(|(kind, unit)| {
+            *kind == FindingKind::DerivedIndeterminate && unit.starts_with(UNIT_NAME)
+        }),
+        "{name}: control {verdict:?}"
+    );
+    for (out, table) in [pre, wrong, control] {
+        assert_row_count(out, table);
+    }
+}
+
 // ---- The four V3 repros of WP-231 review b ----
 
 #[test]
@@ -299,6 +465,7 @@ fn v3_p_partial_spec_args() {
          int u = PS<NS::S>::v;\n",
         1,
         1,
+        &[Slots, Rows],
     );
 }
 
@@ -311,6 +478,7 @@ fn v3_p_var_partial_spec_args() {
          int u = pv<NS::S>;\n",
         1,
         1,
+        &[Slots, Rows],
     );
 }
 
@@ -323,6 +491,7 @@ fn v3_c2_partial_spec_args_member_of_class_tmpl() {
          int u = O<int>::PS<NS::S>::v;\n",
         1,
         1,
+        &[Slots, Rows],
     );
 }
 
@@ -336,6 +505,7 @@ fn v3_c3_partial_spec_args_used_in_fn_tmpl() {
          int u = g<NS::S>();\n",
         1,
         1,
+        &[Slots, Rows],
     );
 }
 
@@ -350,6 +520,7 @@ fn ps_class() {
          int u = PS<NS::S>::v;\n",
         1,
         1,
+        &[Slots, Rows],
     );
 }
 
@@ -362,6 +533,7 @@ fn ps_var() {
          int u = pv<NS::S>;\n",
         1,
         1,
+        &[Slots, Rows],
     );
 }
 
@@ -376,6 +548,7 @@ fn ps_member() {
          int u = Host<int>::PS<NS::S>::v;\n",
         1,
         1,
+        &[Slots, Rows],
     );
 }
 
@@ -389,6 +562,7 @@ fn ps_in_fn() {
          int u = f<NS::S>();\n",
         1,
         1,
+        &[Slots, Rows],
     );
 }
 
@@ -399,7 +573,7 @@ fn ps_macro_verifies_once_kiln_wp4456_lands() {
          template <class T> struct PS<T, void_t<MX(typename T::X)>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
         2,
-        1,
+        &[Slots],
     );
 }
 
@@ -410,7 +584,7 @@ fn ps_macro_twice_verifies_once_kiln_wp4456_lands() {
          template <class T> struct PS3<T, void_t<MX(typename T::X)>, void_t<MX(typename T::X)>> { static constexpr int v = 0; };\n\
          int u = PS3<NS::S>::v;\n",
         4,
-        2,
+        &[Slots],
     );
 }
 
@@ -426,6 +600,7 @@ fn probe_tw1() {
          int u = PS<NS::S>::v;\n",
         1,
         2,
+        &[Slots, Rows],
     );
 }
 
@@ -438,6 +613,7 @@ fn probe_tw2() {
          int u = PS<NS::S>::v;\n",
         1,
         3,
+        &[Slots, Rows],
     );
 }
 
@@ -450,6 +626,7 @@ fn probe_tw3() {
          int u = PS<NS::S>::v;\n",
         1,
         1,
+        &[Slots, Rows],
     );
 }
 
@@ -460,7 +637,7 @@ fn probe_pm1_verifies_once_kiln_wp4456_lands() {
          template <class T> struct PS<T, void_t<MX(typename T::X)>, void_t<MX(typename T::X)>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
         4,
-        2,
+        &[Slots],
     );
 }
 
@@ -471,7 +648,7 @@ fn probe_pm2_verifies_once_kiln_wp4456_lands() {
          template <class T> struct PS<T, void_t<TX(T)>, void_t<TX(T) *>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
         4,
-        2,
+        &[Slots],
     );
 }
 
@@ -487,6 +664,7 @@ fn variant_namespace_scope() {
          int u = lib::PS<NS::S>::v;\n",
         1,
         1,
+        &[Slots, Rows],
     );
 }
 
@@ -500,6 +678,7 @@ fn variant_class_scope() {
          int u = Host::PS<NS::S>::v;\n",
         1,
         1,
+        &[Slots, Rows],
     );
 }
 
@@ -513,6 +692,7 @@ fn variant_var_pointer() {
          int u = pv<NS::S>;\n",
         1,
         1,
+        &[Slots, Rows],
     );
 }
 
@@ -528,6 +708,7 @@ fn variant_nested() {
          int u = Out<NS::S>::v;\n",
         2,
         2,
+        &[Slots, Rows],
     );
 }
 
@@ -543,6 +724,7 @@ fn variant_from_deduced_fn_template() {
          int u = f(NS::S{});\n",
         1,
         1,
+        &[Slots, Rows],
     );
 }
 
@@ -554,7 +736,7 @@ fn variant_macro_whole_name_verifies_once_kiln_wp4456_lands() {
          template <class T> struct PS<T, void_t<TX(T)>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
         2,
-        1,
+        &[Slots],
     );
 }
 
@@ -568,6 +750,7 @@ fn variant_written_three_times() {
          int u = PS<NS::S>::v;\n",
         1,
         3,
+        &[Slots, Rows],
     );
 }
 
@@ -581,6 +764,7 @@ fn variant_written_twice_one_argument() {
          int u = PS<NS::S>::v;\n",
         1,
         2,
+        &[Slots, Rows],
     );
 }
 
@@ -595,6 +779,7 @@ fn variant_two_uses_one_key() {
          int w = PS<NS::S>::v + 1;\n",
         1,
         1,
+        &[Slots, Rows],
     );
 }
 
@@ -609,6 +794,7 @@ fn variant_pack() {
          int u = PS<L<NS::S, NS::S>>::v;\n",
         1,
         1,
+        &[Slots, Rows],
     );
 }
 
@@ -623,6 +809,7 @@ fn variant_nttp_value() {
          int u = PS<NS::S>::v;\n",
         1,
         1,
+        &[Slots, Rows],
     );
 }
 
@@ -715,6 +902,7 @@ fn wa1_member_typedef() {
          int u = PP<NS::S>::v;\n",
         1,
         2,
+        &[Rows],
     );
 }
 
@@ -730,6 +918,7 @@ fn wa1_alias_argument() {
          int u = PP<NS::S>::v;\n",
         1,
         2,
+        &[Rows],
     );
 }
 
@@ -744,6 +933,7 @@ fn wa1_expression_root() {
          int u = PP<NS::S>::v;\n",
         1,
         2,
+        &[Rows],
     );
 }
 
@@ -758,6 +948,7 @@ fn wa1_variadic_primary() {
          int u = PP<NS::S, void>::v;\n",
         1,
         2,
+        &[Rows],
     );
 }
 
@@ -775,6 +966,7 @@ fn wa1_variant_typedef_chain() {
          int u = PP<NS::S>::v;\n",
         1,
         3,
+        &[Rows],
     );
 }
 
@@ -791,6 +983,7 @@ fn wa1_variant_typedef_of_base() {
          int u = PP<NS::S>::v;\n",
         1,
         2,
+        &[Rows],
     );
 }
 
@@ -807,6 +1000,7 @@ fn wa1_variant_using_declaration() {
          int u = PP<NS::S>::v;\n",
         1,
         2,
+        &[Rows],
     );
 }
 
@@ -821,6 +1015,7 @@ fn wa1_variant_decltype_member() {
          int u = PP<NS::S>::v;\n",
         1,
         2,
+        &[Slots, Rows],
     );
 }
 
@@ -835,6 +1030,7 @@ fn wa1_variant_enumerator() {
          int u = PP<NS::S>::v;\n",
         1,
         3,
+        &[Slots, Rows],
     );
 }
 
@@ -851,6 +1047,7 @@ fn wa1_variant_typedef_to_builtin_through_alias_template() {
          int u = PP<NS::S>::v;\n",
         1,
         2,
+        &[Rows],
     );
 }
 
@@ -866,6 +1063,7 @@ fn wa1_variant_inside_compound_types() {
          int u = PP<NS::S, void (*)(int *)>::v;\n",
         1,
         2,
+        &[Rows],
     );
 }
 
@@ -880,6 +1078,7 @@ fn wa1_variant_second_slot() {
          int u = PP<NS::S, int>::v;\n",
         1,
         2,
+        &[Rows],
     );
 }
 
@@ -905,15 +1104,17 @@ fn wa1_requalified_qualifier_is_the_same_match() {
         )
     };
     let empty = RuleTable::empty();
-    let (pre, _) = digest_cpp(&image("n", "", "X"), &empty, &[]);
+    let (pre, pre_table) = digest_cpp(&image("n", "", "X"), &empty, &[]);
     assert_eq!(unit_names(&pre).len(), 1, "{:?}", unit_names(&pre));
-    let (post, _) = digest_cpp(&image("m", "::m::", "X"), &relocate_rule(), &[]);
+    let (post, post_table) = digest_cpp(&image("m", "::m::", "X"), &relocate_rule(), &[]);
     let control = compare(&pre, &post);
     assert_eq!(control.kind, VerdictKind::Verified, "requalified: {:?}", control.findings);
-    let (post, _) = digest_cpp(&image("n", "::n::", "X"), &empty, &[]);
+    let (post, same_table) = digest_cpp(&image("n", "::n::", "X"), &empty, &[]);
     let same = compare(&pre, &post);
     assert_eq!(same.kind, VerdictKind::Verified, "qualified in place: {:?}", same.findings);
-    let (post, _) = digest_cpp(&image("n", "::n::", "h"), &rename_rule(), &[]);
+    assert_eq!(differing(&pre_table, &same_table), BTreeSet::new(), "qualified in place");
+    let (post, wrong_table) = digest_cpp(&image("n", "::n::", "h"), &rename_rule(), &[]);
+    assert_sections("wa1_requalified", &pre_table, &wrong_table, &post_table, &[Slots, Rows]);
     let wrong = compare(&pre, &post);
     assert!(
         wrong
@@ -1072,6 +1273,16 @@ fn commit_under_primary(a: &mut Ast, root: &[RootSlot], deduced: bool) {
 }
 
 fn commit_rows_under_primary(a: &mut Ast, root: &[RootSlot], rows: &[SubstRef], deduced: bool) {
+    commit_primary_with_account(a, root, rows, deduced, 0);
+}
+
+fn commit_primary_with_account(
+    a: &mut Ast,
+    root: &[RootSlot],
+    rows: &[SubstRef],
+    deduced: bool,
+    unaccounted: u16,
+) {
     let k = first_key(a);
     let other = a
         .decls
@@ -1090,9 +1301,23 @@ fn commit_rows_under_primary(a: &mut Ast, root: &[RootSlot], rows: &[SubstRef], 
             if deduced { k.extra } else { 0 },
             rows,
             root,
-            SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+            SubstAccountCommit { unaccounted, ..SubstAccountCommit::default() },
         )
         .expect("committed");
+}
+
+#[test]
+fn fail_closed_unaccounted() {
+    for (account, refuses) in [(0, false), (1, true), (SUBST_NO_ACCOUNT, true)] {
+        let causes = fail_closed(&|a, _| {
+            let (id, _) = a.written_refs.subst_keys().next().expect("a key");
+            let rows = a.written_refs.subst_rows(id).to_vec();
+            let root = a.written_refs.subst_root(id).to_vec();
+            commit_primary_with_account(a, &root, &rows, true, account);
+        });
+        assert_eq!(causes.len(), usize::from(refuses), "{account}: {causes:?}");
+        assert_eq!(has(&causes, "substitution/unaccounted"), refuses, "{account}: {causes:?}");
+    }
 }
 
 #[test]
@@ -1122,6 +1347,30 @@ fn fail_closed_row_unresolved() {
     });
     assert_eq!(causes.len(), 1, "{causes:?}");
     assert!(has(&causes, "substitution/row-unresolved"), "{causes:?}");
+}
+
+/// A committed row whose entity is a namespace (design 267r2 step 10): no
+/// dependent lookup names one, so the row is not skipped but refused
+/// (`what` 5, `substitution/row-namespace`). The neighbour, the same row
+/// with its own entity committed the same way, passes.
+#[test]
+fn fail_closed_row_namespace() {
+    for namespace in [true, false] {
+        let causes = fail_closed(&|a, _| {
+            let (id, _) = a.written_refs.subst_keys().next().expect("a key");
+            let mut row = a.written_refs.subst_rows(id)[0];
+            let root = a.written_refs.subst_root(id).to_vec();
+            if namespace {
+                row.entity = a.decls.ids().find(|&d| {
+                    a.decls.get(d).kind() == slip_kiln::kiln::ast::decl::DeclKind::Namespace
+                });
+                assert!(row.entity.is_some(), "a namespace");
+            }
+            commit_rows_under_primary(a, &root, &[row], true);
+        });
+        assert_eq!(causes.len(), usize::from(namespace), "{namespace}: {causes:?}");
+        assert_eq!(has(&causes, "substitution/row-namespace"), namespace, "{causes:?}");
+    }
 }
 
 #[test]

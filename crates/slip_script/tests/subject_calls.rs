@@ -1300,7 +1300,7 @@ int y = TWICE(g(1));
 /// tree on disk.
 #[test]
 fn wp084_point6_a_recoded_file_gives_no_extent() {
-    let dir = common::work_root().join("wp086-recoded");
+    let dir = case_scratch::Scratch::from_root(common::work_root, "wp086-recoded").unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("main.cpp"), b"int f(int);\n// \xff\nint y = f(1);\n").unwrap();
     std::fs::write(dir.join("ok.cpp"), b"int f(int);\n// ok\nint y = f(1);\n").unwrap();
@@ -2709,7 +2709,7 @@ using AT = A<k(9)>;
         args: Vec::new(),
         target: None,
     };
-    let dir = common::work_root().join("wp086-review");
+    let dir = case_scratch::Scratch::from_root(common::work_root, "wp086-review").unwrap();
     let d = differential(&side, &dir, "review");
     assert!(d.not_parsed.is_empty(), "{:?}", d.not_parsed);
     assert_eq!((d.kiln_errors, d.clang_errors), (0, 0));
@@ -2764,7 +2764,7 @@ fn review086_differential_refuses_an_oversized_dump() {
         args: Vec::new(),
         target: None,
     };
-    let dir = common::work_root().join("wp086-oversized");
+    let dir = case_scratch::Scratch::from_root(common::work_root, "wp086-oversized").unwrap();
     let d = differential(&side, &dir, "chain");
     assert!(d.not_parsed.is_empty(), "{:?}", d.not_parsed);
     assert_eq!((d.dump_skipped, d.clang_errors, d.kiln_errors), (1, 0, 0));
@@ -2820,7 +2820,8 @@ fn item7_differential_against_clang() {
             jobs.extend(kiln_sides(&d, "c++26"));
         }
     }
-    let scratch = common::work_root().join("wp086-differential");
+    let scratch =
+        case_scratch::Scratch::from_root(common::work_root, "wp086-differential").unwrap();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let diffs: Vec<Diff> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..test_threads())
@@ -2961,7 +2962,7 @@ fn wp167_clang_dump_crash_child() {
         digest.join("differ/_/name-value-source-location-key-moved"),
         digest.join("differ/_/spelling-prefix-pack-indexing"),
     ];
-    let scratch = common::work_root().join(format!("wp167-child-{}", std::process::id()));
+    let scratch = case_scratch::Scratch::from_root(common::work_root, "wp167-child").unwrap();
     for (idx, dir) in cases.iter().enumerate() {
         let sides = pair_sides(dir, &[]);
         assert!(!sides.is_empty(), "{}: no sides", dir.display());
@@ -3105,7 +3106,7 @@ fn wp171_differential_records_clang_crash_separately_from_errors() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = root.join("../slip_digest/tests/differ/_/spelling-prefix-pack-indexing");
     let sides = pair_sides(&dir, &[]);
-    let scratch = common::work_root().join(format!("wp171-diff-crash-{}", std::process::id()));
+    let scratch = case_scratch::Scratch::from_root(common::work_root, "wp171-diff-crash").unwrap();
     let d = differential(&sides[0], &scratch, "spelling-prefix-pack-indexing side 0");
     assert_eq!(d.clang_errors, 0, "crash must not be filed under clang_errors");
     assert_eq!(d.crashed.len(), 1, "expected 1 crash, got {:?}", d.crashed);
@@ -3213,3 +3214,6 @@ fn measure_llvm_null_extents() {
         }
     }
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

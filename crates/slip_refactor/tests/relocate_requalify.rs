@@ -15,7 +15,7 @@ use slip_kiln::kiln::source::{FileId, Loc};
 use slip_kiln::ranges;
 use slip_kiln::sites::{Located, Sites};
 use slip_kiln::tree::Tree;
-use slip_model::edits::{Stance, tiers};
+use slip_model::edits::{Piece, PinSite, Reason, Stance, tiers};
 use slip_model::hash::content_digest;
 use slip_model::migrate::{
     BasisLookup, BlockRefusal, BlockRefusalKind, FileBasisPart, MigrateRule, Policy,
@@ -26,8 +26,8 @@ use slip_reduce::Shards;
 use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
 use slip_refactor::relocate::blocks::{MigrateClaimBuilder, plan_blocks};
 use slip_refactor::relocate::requalify::{
-    BodySite, Cause, ContestTally, Proposal, RefusedRoot, RowClass, Side, World, census_unit,
-    survey_unit,
+    BodySite, Cause, ContestTally, Judge, Proposal, RefusedRoot, RowClass, Side, World,
+    census_unit, survey_unit, write_claims_declining,
 };
 use slip_refactor::relocate::{BlobSink, extract_facts, publish_facts};
 
@@ -113,6 +113,7 @@ struct DeclView {
 /// What one observer's round-1 pass returns.
 #[derive(Debug)]
 struct Seen {
+    _fixture: Option<std::sync::Arc<(Tree, case_scratch::Scratch)>>,
     rows: Vec<RowView>,
     decls: Vec<DeclView>,
     h_violations: Vec<String>,
@@ -134,6 +135,42 @@ struct Seen {
     macro_roots: Vec<MacroRoot>,
     /// `World::build` on the plan plus each of the case's planted `replace`s.
     planted: Vec<Result<(), String>>,
+    /// The requalifier's claims on the unwaived plan (WP-249), or its error.
+    claims: Result<Vec<ClaimView>, String>,
+}
+
+/// One claim of the requalifier (WP-249), as a test reads it.
+#[derive(Debug, Clone)]
+struct ClaimView {
+    /// The file's base name and the claimed text.
+    file: String,
+    text: String,
+    stance: Stance,
+    reason: Reason,
+    /// The pieces' text, for a replace.
+    image: String,
+    /// The refusal's pins, by display name (empty: `pin none`).
+    pins: Vec<String>,
+}
+
+impl Seen {
+    /// The requalifier's claims (panics on its error).
+    fn claims(&self) -> &[ClaimView] {
+        self.claims.as_ref().unwrap_or_else(|e| panic!("write_claims: {e}"))
+    }
+
+    /// The one claim over `text` in `file`.
+    fn claim(&self, file: &str, text: &str) -> &ClaimView {
+        let found: Vec<&ClaimView> =
+            self.claims().iter().filter(|c| c.file == file && c.text == text).collect();
+        assert!(
+            found.len() == 1,
+            "expected one claim over `{text}` in {file}, got {}: {:#?}",
+            found.len(),
+            self.claims()
+        );
+        found[0]
+    }
 }
 
 /// A root opening whose name is not a tier-0 file token, as the plan and the world
@@ -143,7 +180,7 @@ struct MacroRoot {
     /// How Kiln's sites locate its name token.
     located: Located,
     /// Every claim of the unit's plan (unwaived): stance and reason.
-    claims: Vec<(Stance, slip_model::edits::Reason)>,
+    claims: Vec<(Stance, Reason)>,
     /// `World::build` once a `replace` is planted where a rename of it would be
     /// written: the token's file range (tier 1), or the token as spelled in the
     /// macro body (tier 2, 193-G2).
@@ -201,6 +238,9 @@ struct Case<'a> {
     /// 195-Ka §11 names `rq_world_mixed_run_unwired_is_m` and `rq_world_h_violation_fails_map`).
     /// Production folds `Unwired` until K6a, where a mixed root refuses `stay_not_honoured`.
     wraps: Wraps,
+    /// Written names (`<line>:<text>`, as [`RowView`] shows them) whose claim the
+    /// requalifier declines by hand (WP-249 FU-1: `write_claims_declining`).
+    decline: &'a [&'a str],
 }
 
 fn line_of(unit: &Unit<'_>, loc: Loc) -> (String, u32) {
@@ -238,6 +278,7 @@ type Basis = (slip_model::migrate::BasisRoot, BTreeMap<Digest, Vec<u8>>);
 /// What a test sees of a unit whose survey fails (`Seen::survey_error`).
 fn failed_survey(e: String) -> Seen {
     Seen {
+        _fixture: None,
         rows: Vec::new(),
         decls: Vec::new(),
         h_violations: Vec::new(),
@@ -252,6 +293,7 @@ fn failed_survey(e: String) -> Seen {
         insertion_build: Ok(()),
         macro_roots: Vec::new(),
         planted: Vec::new(),
+        claims: Err("no survey".to_owned()),
     }
 }
 
@@ -261,6 +303,7 @@ fn observe(
     basis: &Basis,
     r: &MigrateRule,
     plants: &[(String, String)],
+    decline: &[String],
 ) -> Seen {
     let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
     let sites = Sites::new(unit, own);
@@ -270,6 +313,7 @@ fn observe(
         Err(e) => return failed_survey(e),
     };
     let census = census_unit(unit, r, own, &basis.0, &basis.1, &fref, &sp).map(|_| ());
+    let claims = claims_of(unit, own, basis, r, &fref, &sp, decline);
 
     // π of every declaration with an extent, through the public world.
     let builder = plan(unit, own, basis, r, &fref, &sp, true);
@@ -347,6 +391,7 @@ fn observe(
         })
         .collect();
     Seen {
+        _fixture: None,
         rows,
         decls,
         h_violations: survey.h_violations.iter().map(|v| v.unit.clone()).collect(),
@@ -361,7 +406,90 @@ fn observe(
         insertion_build,
         macro_roots,
         planted,
+        claims,
     }
+}
+
+/// The requalifier's claims over the unwaived block plan (WP-249), with the anchors
+/// written `<line>:<text>` in `decline` declined.
+fn claims_of(
+    unit: &Unit<'_>,
+    own: &Ownership,
+    basis: &Basis,
+    r: &MigrateRule,
+    fref: &FileRefs<'_>,
+    sp: &dyn Fn(FileId) -> Vec<u8>,
+    decline: &[String],
+) -> Result<Vec<ClaimView>, String> {
+    let mut b = try_plan(unit, own, basis, r, fref, sp, false)?;
+    let input = slip_digest::Input {
+        ast: unit.ast(),
+        sm: unit.sm(),
+        subject_path: sp,
+        inclusions: unit.inclusions(),
+    };
+    let mut keys = Keys::new(&input);
+    let mut lookup = BasisLookup::new(&basis.0, &basis.1);
+    let declined = |id: WrittenRefId| {
+        let (_, line) = line_of(unit, unit.ast().written_refs.get(id).range.lo);
+        let me = format!("{line}:{}", written_text(unit, id));
+        decline.contains(&me)
+    };
+    write_claims_declining(
+        unit,
+        r,
+        own,
+        &mut keys,
+        &mut lookup,
+        fref,
+        sp,
+        &mut b,
+        Judge::Deferred,
+        &declined,
+    )?;
+    let (edits, pins, _) = b.finish(content_digest(b"rq"));
+    let pins = pins.unwrap_or_default();
+    Ok(edits
+        .claims
+        .iter()
+        .map(|c| {
+            let path = &edits.files[c.file as usize].path;
+            let file = String::from_utf8_lossy(path).rsplit('/').next().unwrap_or("").to_owned();
+            let bytes = std::fs::read(String::from_utf8_lossy(path).as_ref()).unwrap_or_default();
+            let text =
+                String::from_utf8_lossy(bytes.get(c.lo as usize..c.hi as usize).unwrap_or(b""))
+                    .into_owned();
+            let image = c
+                .pieces
+                .iter()
+                .map(|p| match p {
+                    Piece::Literal(t)
+                    | Piece::Spelled { text: t, .. }
+                    | Piece::Identifier { text: t, .. }
+                    | Piece::Dependent { text: t, .. } => String::from_utf8_lossy(t).into_owned(),
+                    Piece::Copy(_) => "<copy>".to_owned(),
+                })
+                .collect();
+            let mut pinned: Vec<String> = pins
+                .iter()
+                .filter(|e| {
+                    matches!(&e.site, PinSite::Range(pl)
+                        if pl.file == c.file && pl.lo == c.lo && pl.hi == c.hi)
+                })
+                .flat_map(|e| e.pins.iter())
+                .map(|k| {
+                    edits
+                        .subjects
+                        .iter()
+                        .find(|sub| sub.id == *k)
+                        .map_or_else(|| format!("{k}"), |sub| sub.display.clone())
+                })
+                .collect();
+            pinned.sort();
+            pinned.dedup();
+            ClaimView { file, text, stance: c.stance, reason: c.reason, image, pins: pinned }
+        })
+        .collect())
 }
 
 type FileRefs<'a> = dyn Fn(FileId) -> Option<slip_model::FileRef> + 'a;
@@ -376,6 +504,19 @@ fn plan(
     sp: &dyn Fn(FileId) -> Vec<u8>,
     waive: bool,
 ) -> MigrateClaimBuilder {
+    try_plan(unit, own, basis, r, fref, sp, waive).unwrap()
+}
+
+/// [`plan`], with `plan_blocks`' error returned.
+fn try_plan(
+    unit: &Unit<'_>,
+    own: &Ownership,
+    basis: &Basis,
+    r: &MigrateRule,
+    fref: &FileRefs<'_>,
+    sp: &dyn Fn(FileId) -> Vec<u8>,
+    waive: bool,
+) -> Result<MigrateClaimBuilder, String> {
     let input = slip_digest::Input {
         ast: unit.ast(),
         sm: unit.sm(),
@@ -388,8 +529,8 @@ fn plan(
     if waive {
         builder.waive_unplanned();
     }
-    plan_blocks(unit, r, own, &mut keys, &mut lookup, fref, sp, &mut builder).unwrap();
-    builder
+    plan_blocks(unit, r, own, &mut keys, &mut lookup, fref, sp, &mut builder)?;
+    Ok(builder)
 }
 
 /// `World::build` on a builder holding one insertion claim (F2).
@@ -409,7 +550,7 @@ fn insertion_build(
         token: None,
         pieces: Vec::new(),
         subjects: Vec::new(),
-        reason: slip_model::edits::Reason::None,
+        reason: Reason::None,
         tiers: tiers::T0,
         macro_site: None,
         votes: 1,
@@ -519,7 +660,8 @@ fn facts(unit: &Unit<'_>, id: WrittenRefId) -> String {
 /// Folds the case (round 0) and runs K1 on every main file (round 1).
 fn run(c: &Case<'_>) -> Vec<Seen> {
     let file_pairs: Vec<(&str, &[u8])> = c.files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
-    let tree = Tree::new(&common::work_root(), c.name, &file_pairs).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, c.name, &file_pairs).unwrap();
     let root = tree.root().to_string_lossy().into_owned();
     let ownership = Ownership {
         owned: vec![root.as_bytes().to_vec()],
@@ -529,6 +671,7 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
     let from = c.from.to_owned();
     let plants: Vec<(String, String)> =
         c.plants.iter().map(|&(n, s)| (n.to_owned(), s.to_owned())).collect();
+    let decline: Vec<String> = c.decline.iter().map(|&d| d.to_owned()).collect();
     let inc = format!("-I{root}");
     let observers: Vec<_> = c.mains.iter().map(|m| tree.observer(m, "c++20", &[&inc])).collect();
     let policy = Policy::parse(c.policy).unwrap();
@@ -578,6 +721,7 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
         parts.insert(slot.part, bytes);
     }
     let basis = std::sync::Arc::new((root_part, parts));
+    let fixture = std::sync::Arc::new((tree, tree_parent));
 
     let mut out = Vec::new();
     for obs in &observers {
@@ -586,6 +730,7 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
         let basis_c = basis.clone();
         let from_c = from.clone();
         let plants_c = plants.clone();
+        let decline_c = decline.clone();
         let (_, seen) = std::thread::Builder::new()
             .stack_size(slip_digest::STACK_SIZE)
             .spawn(move || {
@@ -593,14 +738,14 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
                 opts.pp_record = true;
                 opts.written = true;
                 slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
-                    observe(unit, &own_c, &basis_c, &rule_from(&from_c), &plants_c)
+                    observe(unit, &own_c, &basis_c, &rule_from(&from_c), &plants_c, &decline_c)
                 })
             })
             .unwrap()
             .join()
             .unwrap()
             .unwrap();
-        out.push(seen.expect("the unit parsed"));
+        out.push(Seen { _fixture: Some(fixture.clone()), ..seen.expect("the unit parsed") });
     }
     out
 }
@@ -618,6 +763,7 @@ fn one(name: &str, files: &[(&str, &str)], readonly: Option<&str>, policy: &str)
         rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
+        decline: &[],
     })
     .pop()
     .unwrap()
@@ -625,9 +771,14 @@ fn one(name: &str, files: &[(&str, &str)], readonly: Option<&str>, policy: &str)
 
 /// The extraction refusal of a one-observer case (its last file the main), or
 /// `None` when the facts extract.
-fn extract_error(name: &str, files: &[(&str, &str)], readonly: Option<&str>) -> Option<String> {
+fn extract_error(
+    name: &str,
+    files: &[(&str, &str)],
+    readonly: Option<&str>,
+) -> (case_scratch::Scratch, Tree, Option<String>) {
     let file_pairs: Vec<(&str, &[u8])> = files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
-    let tree = Tree::new(&common::work_root(), name, &file_pairs).unwrap();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, name, &file_pairs).unwrap();
     let root = tree.root().to_string_lossy().into_owned();
     let own = Ownership {
         owned: vec![root.as_bytes().to_vec()],
@@ -636,7 +787,7 @@ fn extract_error(name: &str, files: &[(&str, &str)], readonly: Option<&str>) -> 
     };
     let inc = format!("-I{root}");
     let obs = tree.observer(files[files.len() - 1].0, "c++20", &[&inc]);
-    std::thread::Builder::new()
+    let result = std::thread::Builder::new()
         .stack_size(slip_digest::STACK_SIZE)
         .spawn(move || {
             let mut opts = ParseOptions::default();
@@ -652,7 +803,8 @@ fn extract_error(name: &str, files: &[(&str, &str)], readonly: Option<&str>) -> 
         .unwrap()
         .unwrap()
         .1
-        .flatten()
+        .flatten();
+    (tree_parent, tree, result)
 }
 
 /// Runs the case on several observers with the default rule.
@@ -674,6 +826,7 @@ fn many(
         rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
+        decline: &[],
     })
 }
 
@@ -1155,6 +1308,7 @@ fn rq_survey_waives_unplanned_refusal_census_does_not() {
         rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
+        decline: &[],
     })
     .pop()
     .unwrap();
@@ -1198,6 +1352,7 @@ fn rq_counters_and_shared_header_tally() {
         rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
+        decline: &[],
     });
     let mut tally = ContestTally::default();
     for s in &seen {
@@ -1338,6 +1493,7 @@ fn rq_name_anchor_include_order() {
             rebuilt: None,
             plants: &[],
             wraps: Wraps::Wired,
+            decline: &[],
         })
     };
     for (name, readonly, d_wants) in
@@ -1405,6 +1561,7 @@ fn rq_contest_from_h_violating_forward_decl() {
             rebuilt: None,
             plants: &[],
             wraps: Wraps::Wired,
+            decline: &[],
         });
         let mut tally = ContestTally::default();
         for s in &seen {
@@ -1454,7 +1611,7 @@ fn rq_world_macro_opening_fails_closed() {
         // Kiln's sites: a macro argument is a tier-1 file token, a macro body refused.
         assert_eq!(matches!(m.located, Located::At { .. }), tier1, "{name}: {m:?}");
         assert!(
-            m.claims.contains(&(Stance::Refuse, slip_model::edits::Reason::MacroBody)),
+            m.claims.contains(&(Stance::Refuse, Reason::MacroBody)),
             "{name}: the refusal fires first: {m:?}"
         );
         assert!(m.claims.iter().all(|&(st, _)| st != Stance::Replace), "{name}: {m:?}");
@@ -1489,6 +1646,7 @@ fn rq_world_unplaced_replace_fails_closed() {
         rebuilt: None,
         plants: &[("namespace NSNAME {", "NSNAME")],
         wraps: Wraps::Wired,
+        decline: &[],
     })
     .pop()
     .unwrap();
@@ -1516,6 +1674,7 @@ fn rq_world_unplaced_replace_fails_closed() {
             ("namespace legacy {", "legacy"),
         ],
         wraps: Wraps::Wired,
+        decline: &[],
     })
     .pop()
     .unwrap();
@@ -1784,6 +1943,7 @@ fn rq_side_text_two_component_rule() {
         rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
+        decline: &[],
     })
     .pop()
     .unwrap();
@@ -1815,6 +1975,7 @@ fn rq_row_class_rebuilt_file() {
         rebuilt: Some("gen"),
         plants: &[],
         wraps: Wraps::Wired,
+        decline: &[],
     })
     .pop()
     .unwrap();
@@ -1839,6 +2000,7 @@ fn case(name: &str, files: &[(&str, &str)], from: &str, plants: &[(&str, &str)])
         rebuilt: None,
         plants,
         wraps: Wraps::Wired,
+        decline: &[],
     })
     .pop()
     .unwrap()
@@ -3039,6 +3201,7 @@ fn unwired(name: &str, files: &[(&str, &str)], mains: &[&str]) -> Vec<Seen> {
         rebuilt: None,
         plants: &[],
         wraps: Wraps::Unwired,
+        decline: &[],
     })
 }
 
@@ -3682,6 +3845,7 @@ fn rq_waived_root_contest_not_refusal_free() {
         rebuilt: None,
         plants: &[],
         wraps: Wraps::Wired,
+        decline: &[],
     });
     let d = dumps(&seen);
     assert!(seen.iter().all(|s| !s.refused), "{d}");
@@ -4129,7 +4293,8 @@ fn rq_unqualified_udir_outer_link_calls_not_keep() {
     let g1 = [("dep/d.h", dep), ("a.cpp", a)];
     let g2 = [("a.cpp", a2)];
     for (name, files, readonly) in [("rq-g1", &g1[..], Some("dep")), ("rq-g2", &g2[..], None)] {
-        let e = extract_error(name, files, readonly).unwrap_or_default();
+        let (_e_scratch, _e_tree, e) = extract_error(name, files, readonly);
+        let e = e.unwrap_or_default();
         assert!(
             e.starts_with(
                 "lookup_unknown: x::f(int) is reached through a 2-hop using-directive chain"
@@ -5253,6 +5418,556 @@ fn rq_contest_file_scope_definition_is_one_side() {
     }
     let t = tally(&seen);
     assert_eq!(t.contested(), 0, "{t:?}\n{d}");
+}
+
+use common::case_scratch;
+
+// ---------------------------------------------------------------------------
+// WP-249 (195-K K2): the requalifier's claims.
+
+/// [`one`] with the claims of the anchors `decline` names (`<line>:<text>`) declined
+/// by hand (`write_claims_declining`, FU-1).
+fn one_declining(
+    name: &str,
+    files: &[(&str, &str)],
+    readonly: Option<&str>,
+    policy: &str,
+    decline: &[&str],
+) -> Seen {
+    let main = files[files.len() - 1].0;
+    run(&Case {
+        name,
+        files,
+        readonly,
+        policy,
+        mains: &[main],
+        patch_a: None,
+        from: "legacy",
+        rebuilt: None,
+        plants: &[],
+        wraps: Wraps::Wired,
+        decline,
+    })
+    .pop()
+    .unwrap()
+}
+
+/// A refusal claim with `reason` and at least one pin.
+fn assert_refused(s: &Seen, file: &str, text: &str, reason: Reason) {
+    let c = s.claim(file, text);
+    assert_eq!((c.stance, c.reason), (Stance::Refuse, reason), "{c:?}\n{}", dump(s));
+    assert!(!c.pins.is_empty(), "a refusal with `pin none`: {c:?}");
+}
+
+/// A refusal claim with `reason` and exactly `pins` (by display name, sorted;
+/// empty: `pin none`).
+fn assert_refused_pins(s: &Seen, file: &str, text: &str, reason: Reason, pins: &[&str]) {
+    let c = s.claim(file, text);
+    assert_eq!((c.stance, c.reason), (Stance::Refuse, reason), "{c:?}\n{}", dump(s));
+    assert_eq!(c.pins, pins, "{text}: {c:?}\n{}", dump(s));
+}
+
+/// The FU-1 `c1` source: a global `a::f` returns 2, the moving `legacy::a::f` 1; a
+/// staying `g` holds `using a::f;` and calls `f(1)` (clang 19: before 1; declarator
+/// spelled 1; declarator not edited 2, silently).
+const FU1_C1: &str = "namespace a { inline int f(int) { return 2; } }\nnamespace legacy { namespace a { inline int f(int) { return 1; } } }\nnamespace legacy { using a::f; inline int g() { return f(1); } }\nint main() { return legacy::g(); }\n";
+
+/// FU-1 `c1` (coordinator's ruling 4, 253r3 §4, item 9): the declarator's claim is
+/// written (`a::f` respelled toward `acme::a`) and `f` through its shadow keeps;
+/// with the declarator's claim declined, `f` refuses `shadow_declined` in the same
+/// round, with pins.
+#[test]
+fn rq_a_applied_declined_declarator_refuses_silent_shape() {
+    let s = one("rq-fu1-c1", &[("a.cpp", FU1_C1)], None, "stay legacy::g\n");
+    let d = dump(&s);
+    assert_eq!(got(&s, 3, "a::f"), "spell_m legacy::a", "{d}");
+    let decl = s.claim("a.cpp", "a::f");
+    assert_eq!(decl.stance, Stance::Replace, "{decl:?}");
+    assert_eq!(decl.image, "::acme::a::f", "{decl:?}");
+    assert_eq!(s.claim("a.cpp", "f").stance, Stance::Keep);
+
+    let s =
+        one_declining("rq-fu1-c1d", &[("a.cpp", FU1_C1)], None, "stay legacy::g\n", &["3:a::f"]);
+    assert_refused_pins(&s, "a.cpp", "a::f", Reason::SpellRejected, &["legacy::a::f(int)"]);
+    assert_refused_pins(&s, "a.cpp", "f", Reason::ShadowDeclined, &["legacy::a::f(int)"]);
+}
+
+/// The FU-1 `c1` shape declined by a record, not by hand: `legacy::a` sits in an
+/// inline namespace `v1` in the moving code, so the declarator's spelling would
+/// have to write past an inline component the name did not write (R4:
+/// `inline_view`, always a refusal, WP-249 FR1). The declarator refuses, pinning
+/// the declarations on its route (the moving `legacy::v1::a::f`; the holder
+/// `using a::f` and `g` stay), and `f` refuses `shadow_declined` with the
+/// declarator's pins and its own.
+#[test]
+fn rq_a_applied_inline_view_declarator_refuses() {
+    let src = "namespace a { inline int f(int) { return 2; } }\nnamespace legacy { inline namespace v1 { namespace a { inline int f(int) { return 1; } } } }\nnamespace legacy { using a::f; inline int g() { return f(1); } }\nint main() { return legacy::g(); }\n";
+    let s = one("rq-fu1-c1i", &[("a.cpp", src)], None, "stay legacy::g\n");
+    let d = dump(&s);
+    let decl = s.claim("a.cpp", "a::f");
+    assert_eq!((decl.stance, decl.reason), (Stance::Refuse, Reason::InlineView), "{decl:?}\n{d}");
+    assert_eq!(decl.pins, ["legacy::a", "legacy::a::f(int)"], "{decl:?}\n{d}");
+    let f = s.claim("a.cpp", "f");
+    assert_eq!((f.stance, f.reason), (Stance::Refuse, Reason::ShadowDeclined), "{f:?}\n{d}");
+    assert_eq!(f.pins, ["legacy::a", "legacy::a::f(int)"], "{f:?}\n{d}");
+}
+
+/// The FU-1 `w5` source: a moving `using AL::f;` through the staying root alias
+/// `legacy::AL = ::x` (a global `AL` names `::y`). clang 19: spelled 1, unedited 2.
+const FU1_W5_DEP: &str = "#pragma once\nnamespace x { inline int v = 1; inline int f(int) { return 1; } struct T { int k = 1; }; }\nnamespace y { inline int v = 2; inline int f(int) { return 2; } struct T { int k = 2; }; }\nnamespace AL = ::y;\nnamespace legacy { namespace AL = ::x; }\n";
+const FU1_W5: &str = "#include \"dep/d.h\"\nnamespace legacy { using AL::f; inline int g() { return f(1); } }\nint main() { return legacy::g(); }\n";
+/// `w5b`: the same through a staying opening (`g` stays).
+const FU1_W5B: &str = "namespace x { inline int f(int) { return 1; } }\nnamespace y { inline int f(int) { return 2; } }\nnamespace AM = ::y;\nnamespace legacy { namespace AM = ::x; }\nnamespace legacy { using AM::f; inline int g() { return f(1); } }\nint main() { return legacy::g(); }\n";
+
+/// FU-1 `w5` / `w5b` (ruling 4): the alias declarator is spelled `spell_out x`, `f`
+/// keeps; declined, `f` refuses `shadow_declined`.
+#[test]
+fn rq_a_applied_declined_alias_declarator_refuses() {
+    let files = [("dep/d.h", FU1_W5_DEP), ("a.cpp", FU1_W5)];
+    let s = one("rq-fu1-w5", &files, Some("dep"), "");
+    assert_eq!(got(&s, 2, "AL::f"), "spell_out x", "{}", dump(&s));
+    assert_eq!(s.claim("a.cpp", "AL::f").stance, Stance::Replace);
+    assert_eq!(s.claim("a.cpp", "f").stance, Stance::Keep);
+    let s = one_declining("rq-fu1-w5d", &files, Some("dep"), "", &["2:AL::f"]);
+    assert_refused_pins(&s, "a.cpp", "AL::f", Reason::SpellRejected, &["legacy::f"]);
+    assert_refused_pins(&s, "a.cpp", "f", Reason::ShadowDeclined, &["legacy::f", "legacy::g()"]);
+
+    let files = [("a.cpp", FU1_W5B)];
+    let s = one("rq-fu1-w5b", &files, None, "stay legacy::g\n");
+    assert_eq!(got(&s, 5, "AM::f"), "spell_out x", "{}", dump(&s));
+    assert_eq!(s.claim("a.cpp", "AM::f").stance, Stance::Replace);
+    assert_eq!(s.claim("a.cpp", "f").stance, Stance::Keep);
+    let s = one_declining("rq-fu1-w5bd", &files, None, "stay legacy::g\n", &["5:AM::f"]);
+    assert_refused_pins(&s, "a.cpp", "AM::f", Reason::SpellRejected, &["legacy::AM"]);
+    assert_refused_pins(&s, "a.cpp", "f", Reason::ShadowDeclined, &["legacy::AM"]);
+}
+
+/// `s3` beside FU-1 (ruling 4): the rerooted declarators are replaced, `T` and `f`
+/// keep; declined, `T` refuses (its image would be ill-formed, not silent).
+#[test]
+fn rq_a_applied_s3_declarators() {
+    let s = one("rq-fu1-s3", &[("a.cpp", S3)], None, "");
+    assert_eq!(s.claim("a.cpp", "legacy::a::T").stance, Stance::Replace);
+    assert_eq!(s.claim("a.cpp", "legacy::a::T").image, "acme::a::T");
+    assert_eq!(s.claim("a.cpp", "T").stance, Stance::Keep);
+    assert_eq!(s.claim("a.cpp", "f").stance, Stance::Keep);
+    let s = one_declining("rq-fu1-s3d", &[("a.cpp", S3)], None, "", &["2:legacy::a::T"]);
+    assert_refused(&s, "a.cpp", "legacy::a::T", Reason::SpellRejected);
+    assert_refused(&s, "a.cpp", "T", Reason::ShadowDeclined);
+    assert_eq!(s.claim("a.cpp", "f").stance, Stance::Keep);
+}
+
+/// Whether `s` has a refusal claim over `text` in `file`.
+fn refuses_at(s: &Seen, file: &str, text: &str) -> bool {
+    s.claims().iter().any(|c| c.file == file && c.text == text && c.stance == Stance::Refuse)
+}
+
+/// 195-Ka §4 X arm, rooted (`mb1`): `::legacy::target` written by a macro body in a
+/// moving opening, `target` moving: P0 reroots; the body token is one text for every
+/// expansion, so the name is refused `macro_body` at the invocation, pinning only the
+/// found declaration's unit (never the holder, `use`).
+#[test]
+fn rq_x_macro_body_rooted_refuses_pins_found_only() {
+    let a = "#define CALL_T() ::legacy::target()\nnamespace legacy { inline int target() { return 1; } }\nnamespace legacy { inline int use() { return CALL_T(); } }\nint main() { return legacy::use() - 1; }\n";
+    let s = one("rq-x-rooted", &[("a.cpp", a)], None, "");
+    let d = dump(&s);
+    let c = s.claim("a.cpp", "CALL_T");
+    assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::MacroBody), "{c:?}\n{d}");
+    assert!(c.pins.iter().any(|p| p.contains("target")), "{c:?}");
+    assert!(!c.pins.iter().any(|p| p.contains("use")), "the holder is pinned: {c:?}");
+}
+
+/// 195-Ka §4 X arm, relative: `target()` written by a macro body in a moving `use`,
+/// the found `target` a read-only dependency's (staying): P0 spells, refused
+/// `macro_body` at the invocation, pinning the holder `use` (the found unit is no
+/// mover). The rooted mutant (`rooted` read as true) pins nothing here.
+#[test]
+fn rq_x_macro_body_relative_pins_holder_and_found() {
+    let dep = "#pragma once\nnamespace legacy { inline int target() { return 1; } }\n";
+    let a = "#include \"dep/d.h\"\n#define CALL_T() target()\nnamespace legacy { inline int use() { return CALL_T(); } }\nint main() { return legacy::use() - 1; }\n";
+    let s = one("rq-x-rel", &[("dep/d.h", dep), ("a.cpp", a)], Some("dep"), "");
+    let d = dump(&s);
+    if !refuses_at(&s, "a.cpp", "CALL_T") {
+        // The fold holds `use` (it names a read-only declaration of the old root):
+        // P0 keeps, and the body stays right.
+        assert!(
+            s.claims().iter().all(|c| c.stance != Stance::Replace || c.text != "legacy"),
+            "{d}"
+        );
+        return;
+    }
+    let c = s.claim("a.cpp", "CALL_T");
+    assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::MacroBody), "{c:?}\n{d}");
+    assert!(c.pins.iter().any(|p| p.contains("use")), "{c:?}");
+}
+
+/// 195-Ka §4: a rooted macro-body name whose found declaration stays keeps its
+/// binding unedited (P0 `keep`): no refusal at the invocation.
+#[test]
+fn rq_x_macro_body_keeps_when_found_stays() {
+    let a = "#define CALL_T() ::legacy::target()\nnamespace legacy { inline int target() { return 1; } }\nnamespace legacy { inline int use() { return CALL_T(); } }\nint main() { return legacy::use() - 1; }\n";
+    let s = one("rq-x-keep", &[("a.cpp", a)], None, "stay legacy::target\n");
+    assert!(!refuses_at(&s, "a.cpp", "CALL_T"), "{:#?}\n{}", s.claims(), dump(&s));
+}
+
+/// 195-Ka §4: a macro invoked outside the root whose body names a mover
+/// (`legacy::target()` from `main`): refused `macro_body` at the invocation.
+#[test]
+fn rq_x_macro_invoked_outside_root() {
+    let a = "#define CALL_T() legacy::target()\nnamespace legacy { inline int target() { return 1; } }\nint main() { return CALL_T() - 1; }\n";
+    let s = one("rq-x-out", &[("a.cpp", a)], None, "");
+    let c = s.claim("a.cpp", "CALL_T");
+    assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::MacroBody), "{c:?}\n{}", dump(&s));
+    assert!(c.pins.iter().any(|p| p.contains("target")), "{c:?}");
+}
+
+/// 195-Ka `mb2`: one body token, two expansions wanting two spellings (`MK(S)` with
+/// `S` staying keeps; `MK(M)` with `M` moving would need `acme`): only `MK(M)` is
+/// refused, never an edit of the body.
+#[test]
+fn rq_x_two_expansions_disagree() {
+    let a = "#define MK(T) legacy::T\nnamespace legacy { struct S {}; }\nnamespace legacy { struct M {}; }\nMK(S) s; MK(M) m;\nint main() {}\n";
+    let s = one("rq-x-mb2", &[("a.cpp", a)], None, "stay legacy::S\n");
+    let d = dump(&s);
+    let c = s.claim("a.cpp", "MK");
+    assert_eq!(c.stance, Stance::Refuse, "{c:?}\n{d}");
+    assert!(matches!(c.reason, Reason::MacroBody | Reason::Crossing), "{c:?}");
+    assert_eq!(s.claims().iter().filter(|c| c.text == "MK").count(), 1, "{:#?}", s.claims());
+    assert!(
+        s.claims().iter().all(|c| c.text == "legacy" || c.stance != Stance::Replace),
+        "{:#?}",
+        s.claims()
+    );
+}
+
+/// WP-254 review SF2: `gen/req.inc` (rebuilt) names the owned mover `target`
+/// (`legacy::target()`) at TU scope. The row is class X and refused `rebuilt`, with
+/// pins (clang 19 rejects the unrefused post image: `use of undeclared identifier
+/// 'legacy'`).
+#[test]
+fn rq_x_rebuilt_reference_refuses_rebuilt() {
+    let files = [
+        ("api.h", "#pragma once\nnamespace legacy { inline int target() { return 1; } }\n"),
+        ("gen/req.inc", "inline int call_target() { return legacy::target(); }\n"),
+        (
+            "a.cpp",
+            "#include \"api.h\"\n#include \"gen/req.inc\"\nint main() { return call_target() - 1; }\n",
+        ),
+    ];
+    let s = run(&Case {
+        name: "rq-x-rebuilt",
+        files: &files,
+        readonly: None,
+        policy: "",
+        mains: &["a.cpp"],
+        patch_a: None,
+        from: "legacy",
+        rebuilt: Some("gen"),
+        plants: &[],
+        wraps: Wraps::Wired,
+        decline: &[],
+    })
+    .pop()
+    .unwrap();
+    let d = dump(&s);
+    let rows: Vec<&RowView> = s.rows.iter().filter(|r| r.file == "req.inc").collect();
+    assert!(rows.iter().any(|r| r.class == RowClass::X), "{d}");
+    let c: Vec<&ClaimView> = s.claims().iter().filter(|c| c.stance == Stance::Refuse).collect();
+    assert!(
+        c.iter()
+            .any(|c| c.reason == Reason::Rebuilt && c.pins.iter().any(|p| p.contains("target"))),
+        "{c:#?}\n{d}"
+    );
+}
+
+/// WP-248 re-check c: Kiln records no row at a root opening's own name token
+/// (`namespace legacy::inner {`, and `namespace outer::legacy {` with rule
+/// `outer::legacy`), so no K2 claim can meet the plan's rename.
+#[test]
+fn rq_no_row_at_root_token() {
+    let s = case(
+        "rq-roottok",
+        &[(
+            "a.cpp",
+            "namespace legacy::inner {\ninline int f() { return 1; }\n}\nnamespace legacy { inline int g() { return inner::f(); } }\nint u() { return legacy::inner::f() + legacy::g(); }\n",
+        )],
+        "legacy",
+        &[],
+    );
+    assert!(s.rows.iter().all(|r| r.line != 1), "{}", dump(&s));
+    assert!(s.claims().iter().all(|c| !c.text.contains("inner {")), "{:#?}", s.claims());
+    let s = case(
+        "rq-roottok2",
+        &[(
+            "a.cpp",
+            "namespace outer::legacy {\ninline int f() { return 1; }\n}\nint u() { return outer::legacy::f(); }\n",
+        )],
+        "outer::legacy",
+        &[],
+    );
+    assert_eq!(s.side("outer::legacy::f()", 2), Side::M, "{}", dump(&s));
+    assert!(s.rows.iter().all(|r| r.line != 1), "{}", dump(&s));
+    let c = s.claim("a.cpp", "outer::legacy::f");
+    assert_eq!(c.stance, Stance::Replace, "{c:?}");
+}
+
+/// WP-248 re-check e N4: in a template, `using legacy::swap; swap(a, b);` is L (the
+/// found set holds a block-scope using-shadow), not A: K2 writes nothing there.
+#[test]
+fn rq_row_class_l_block_using_dependent() {
+    let a = "namespace legacy { template <class T> void swap(T &, T &) {} }\ntemplate <class T> void sw(T &a, T &b) { using legacy::swap; swap(a, b); }\nint main() { int x = 1, y = 2; sw(x, y); return 0; }\n";
+    let s = one("rq-n4", &[("a.cpp", a)], None, "");
+    let d = dump(&s);
+    let rows: Vec<&RowView> = s.rows.iter().filter(|r| r.line == 2 && r.text == "swap").collect();
+    assert!(!rows.is_empty(), "{d}");
+    for r in rows {
+        assert_eq!(r.class, RowClass::L, "{r:?}\n{d}");
+    }
+    assert!(s.claims().iter().all(|c| c.text != "swap"), "{:#?}", s.claims());
+}
+
+/// R4 through an inline root (WP-249, `sf-d2`): the root `outer::legacy` is
+/// inline through a read-only dependency (`namespace outer::inline legacy {}`)
+/// and `u` names `outer::f` past it. P0 proposes `spell_s` toward
+/// `outer::legacy`, and the spelling would write past the inline root the name
+/// did not write: `refuse(inline_view)`, always (WP-249 FR1, MF-1: the keep that
+/// read the sides is gone; whether `outer::f` still names the same set is lookup,
+/// Kiln KR-5). Pins: the route's declarations and the holder (`u` is outside the
+/// root): the moving `f`, and `pin none` once `f` stays (no convergence until
+/// KR-5; the unqualified shapes are `relocate_refusals`' `sf_c1`, `ha1`,
+/// `wa_i1`). The control: an inline component the name wrote is spelled.
+#[test]
+fn rq_r4_inline_root_the_name_passes_refuses() {
+    let dep = "#pragma once\nnamespace outer::inline legacy {}\n";
+    let a = "#include \"dep/legacy.h\"\nnamespace outer::legacy {\ninline int f() { return 1; }\n}\ninline int u() { return outer::f(); }\n";
+    let probe = |name: &str, policy: &str| {
+        run(&Case {
+            name,
+            files: &[("dep/legacy.h", dep), ("a.cpp", a)],
+            readonly: Some("dep"),
+            policy,
+            mains: &["a.cpp"],
+            patch_a: None,
+            from: "outer::legacy",
+            rebuilt: None,
+            plants: &[],
+            wraps: Wraps::Wired,
+            decline: &[],
+        })
+        .pop()
+        .unwrap()
+    };
+    for (name, policy, pins) in [
+        ("rq-r4-inline-root", "", &["outer::f()"][..]),
+        ("rq-r4-inline-root-stay", "stay outer::f()\n", &[][..]),
+    ] {
+        let s = probe(name, policy);
+        assert_refused_pins(&s, "a.cpp", "outer::f", Reason::InlineView, pins);
+    }
+    // The name writes the inline component: nothing passes it. Its leader `v1` is
+    // below the root, so rung 1 writes the absolute form.
+    let a2 = "namespace legacy { inline namespace v1 { inline int f() { return 1; } } }\nnamespace legacy { inline int g() { return v1::f(); } }\nint main() { return legacy::g() - 1; }\n";
+    let s = one("rq-r4-inline-written", &[("a.cpp", a2)], None, "stay legacy::g\n");
+    let c = s.claim("a.cpp", "v1::f");
+    assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, "::acme::v1::f"), "{:#?}", s.claims);
+}
+
+/// WP-249 FR1, MF-1 repro A (review `zz249_r4_alias_moves`): `g` stays and writes
+/// `AL::f()` through the alias `legacy::AL = ::other`, which moves with the root;
+/// the found `other::v1::f` is in an inline namespace the name did not write. The
+/// keep this used to give bound `::third::f` once `legacy::AL` moved (clang 19: exit
+/// 0 → 1). Now `refuse(inline_view)`, pinning the route's declarations and the
+/// holder: the moving alias alone. Control (no `inline`): spelled `::other::f`.
+const R4_ALIAS: &str = "namespace other { inline namespace v1 { inline int f() { return 1; } } }\nnamespace third { inline int f() { return 2; } }\nnamespace AL = ::third;\nnamespace legacy { namespace AL = ::other; }\nnamespace legacy { inline int g() { return AL::f(); } }\nint main() { return legacy::g() - 1; }\n";
+
+/// MF-1 repro B (review `zz249_r4_directive_abs_moves`): `g` stays and finds
+/// `legacy::p::v1::f` (staying, inline `v1`) through `using namespace ::legacy::p;`
+/// in an opening that moves. The keep bound the global `f` (exit 0 → 1). Now
+/// `refuse(inline_view)` pinning the directive's unit. Control: `::legacy::p::f`.
+const R4_DIRECTIVE: &str = "namespace legacy { namespace p { inline namespace v1 { inline int f() { return 1; } } } }\ninline int f() { return 2; }\nnamespace legacy { using namespace ::legacy::p; }\nnamespace legacy { inline int g() { return f(); } }\nint main() { return legacy::g() - 1; }\n";
+
+#[test]
+fn rq_r4_route_moves_refuses_inline_view() {
+    let s = one("rq-r4-alias", &[("a.cpp", R4_ALIAS)], None, "stay legacy::g\n");
+    assert_refused_pins(&s, "a.cpp", "AL::f", Reason::InlineView, &["legacy::AL"]);
+    let control = R4_ALIAS.replace(
+        "inline namespace v1 { inline int f() { return 1; } }",
+        "inline int f() { return 1; }",
+    );
+    let s = one("rq-r4-alias-c", &[("a.cpp", &control)], None, "stay legacy::g\n");
+    let c = s.claim("a.cpp", "AL::f");
+    assert_eq!(
+        (c.stance, c.image.as_str()),
+        (Stance::Replace, "::other::f"),
+        "{c:?}\n{}",
+        dump(&s)
+    );
+
+    let policy = "stay legacy::g\nstay legacy::p::v1::f\n";
+    let s = one("rq-r4-dir", &[("a.cpp", R4_DIRECTIVE)], None, policy);
+    assert_refused_pins(&s, "a.cpp", "f", Reason::InlineView, &["legacy", "legacy::p"]);
+    let control = R4_DIRECTIVE.replace(
+        "inline namespace v1 { inline int f() { return 1; } }",
+        "inline int f() { return 1; }",
+    );
+    let s = one("rq-r4-dir-c", &[("a.cpp", &control)], None, "stay legacy::g\nstay legacy::p::f\n");
+    let c = s.claim("a.cpp", "f");
+    assert_eq!(
+        (c.stance, c.image.as_str()),
+        (Stance::Replace, "::legacy::p::f"),
+        "{c:?}\n{}",
+        dump(&s)
+    );
+}
+
+/// WP-249 FR1, SF-1 (review `zz_review_249_fixed_point_two_steps`): A-applied's
+/// fixed point past its first step. The declarator `a::f` (line 3) is declined; the
+/// declarator `legacy::f` (line 4, in `z`) found `f` through its shadow and refuses
+/// `shadow_declined` (step 1); `z::f` (line 5), found through the second
+/// declarator's shadow, refuses in turn (step 2). Mutant `fp1` (no step 2) fails.
+const FP_CHAIN: &str = "namespace a { inline int f(int) { return 2; } }\nnamespace legacy { namespace a { inline int f(int) { return 1; } } }\nnamespace legacy { using a::f; inline int g() { return f(1); } }\nnamespace z { using legacy::f; }\nint main() { return z::f(1); }\n";
+
+/// The chain declared in the reverse row order: a use through the second
+/// declarator (`z::f` in `u`, line 5) and an unqualified one in `z` (line 6).
+const FP_CHAIN_REV: &str = "namespace a { inline int f(int) { return 2; } }\nnamespace legacy { namespace a { inline int f(int) { return 1; } } }\nnamespace legacy { using a::f; inline int g() { return f(1); } }\nnamespace z { using legacy::f; }\ninline int u() { return z::f(1); }\nnamespace z { inline int w() { return f(1); } }\nint main() { return u() + z::w(); }\n";
+
+#[test]
+fn rq_a_applied_fixed_point_two_steps() {
+    let s =
+        one_declining("rq-fp-chain", &[("a.cpp", FP_CHAIN)], None, "stay legacy::g\n", &["3:a::f"]);
+    assert_refused(&s, "a.cpp", "a::f", Reason::SpellRejected);
+    assert_refused(&s, "a.cpp", "legacy::f", Reason::ShadowDeclined);
+    assert_refused(&s, "a.cpp", "z::f", Reason::ShadowDeclined);
+    let s = one_declining(
+        "rq-fp-chain-rev",
+        &[("a.cpp", FP_CHAIN_REV)],
+        None,
+        "stay legacy::g\n",
+        &["3:a::f"],
+    );
+    assert_refused(&s, "a.cpp", "legacy::f", Reason::ShadowDeclined);
+    assert_refused(&s, "a.cpp", "z::f", Reason::ShadowDeclined);
+    let in_w: Vec<&ClaimView> =
+        s.claims().iter().filter(|c| c.text == "f" && c.stance == Stance::Refuse).collect();
+    assert!(
+        in_w.iter().any(|c| c.reason == Reason::ShadowDeclined && !c.pins.is_empty()),
+        "{:#?}\n{}",
+        s.claims(),
+        dump(&s)
+    );
+}
+
+/// SF-1 (review `zz_review_249_fixed_point_cycle`): a cycle of using-declarations
+/// in staying code (`using a::f;` in `b`, `using b::f;` in `a`), the declarator of
+/// `legacy::p::f` declined: the fixed point terminates, and every claim over
+/// `a::f` and `b::f` refuses `shadow_declined` with pins.
+const FP_CYCLE: &str = "namespace legacy { namespace p { inline int f(int) { return 1; } } }\nnamespace a { inline int f(long) { return 3; } }\nnamespace b { inline int f(char) { return 4; } }\nnamespace a { using legacy::p::f; }\nnamespace b { using a::f; }\nnamespace a { using b::f; }\nint main() { return a::f(1) + b::f(1) - 2; }\n";
+
+#[test]
+fn rq_a_applied_fixed_point_cycle_terminates() {
+    let s = one_declining("rq-fp-cycle", &[("a.cpp", FP_CYCLE)], None, "", &["4:legacy::p::f"]);
+    assert_refused(&s, "a.cpp", "legacy::p::f", Reason::SpellRejected);
+    for text in ["a::f", "b::f"] {
+        let got: Vec<&ClaimView> = s.claims().iter().filter(|c| c.text == text).collect();
+        assert_eq!(got.len(), 2, "{text}: {got:#?}\n{}", dump(&s));
+        assert!(
+            got.iter().all(|c| c.stance == Stance::Refuse
+                && c.reason == Reason::ShadowDeclined
+                && !c.pins.is_empty()),
+            "{text}: {got:#?}"
+        );
+    }
+}
+
+/// WP-249 FR1, SF-2 (review `zz_review_249_view_split_claim`): `ViewSplit` fires
+/// for a dependent set (Kiln's found set of `(f)(x)` in a template holds
+/// `legacy::a::f` and `legacy::b::f`, no one namespace holds both): the claim is
+/// `refuse(view_split)` with pins. A non-dependent call has Kiln's selected
+/// overload instead and is spelled (`relocate_render`'s
+/// `rq_v_two_directive_views_call_selects_one*`). Mutant `vskeep` (`ViewSplit` →
+/// keep) fails here.
+#[test]
+fn rq_view_split_claim_refuses_dependent_set() {
+    let text = "namespace legacy::a { inline int f(int) { return 1; } }\nnamespace legacy::b { inline int f(long) { return 2; } }\nusing namespace legacy::a;\nusing namespace legacy::b;\ntemplate <class T> int w(T x) { return (f)(x); }\nint u() { return w(1); }\n";
+    let s = one("rq-view-split-claim", &[("a.cpp", text)], None, "");
+    assert_refused_pins(
+        &s,
+        "a.cpp",
+        "f",
+        Reason::ViewSplit,
+        &["legacy::a::f(int)", "legacy::b::f(long)"],
+    );
+}
+
+/// WP-249 FR1 (review N): a comment inside a respelled qualified name. Kiln records
+/// each component's token, not the `::` between them nor the comment (ledger row
+/// 110): a name whose text between its tokens is more than `::` and whitespace is
+/// `refuse(comment_in_name)`, never respelled without the comment. Pins: the found
+/// `f` (it moves; the holder `main` is outside the root). Whitespace and a line
+/// break alone are respelled.
+#[test]
+fn rq_comment_in_name_refuses() {
+    let src = |name: &str| {
+        format!(
+            "namespace legacy {{ namespace a {{ inline int f() {{ return 1; }} }} }}\nint main() {{ return {name}() - 1; }}\n"
+        )
+    };
+    for (tag, name) in [
+        ("rq-cin-after", "legacy::/*c*/a::f"),
+        ("rq-cin-before", "legacy /*c*/ :: a::f"),
+        ("rq-cin-line", "legacy:: // c\n a::f"),
+        ("rq-cin-global", "::/*c*/legacy::a::f"),
+    ] {
+        let s = one(tag, &[("a.cpp", &src(name))], None, "");
+        assert_refused_pins(&s, "a.cpp", name, Reason::CommentInName, &["legacy::a::f()"]);
+    }
+    // FR2 (re-check 1, FU-1): the gaps are judged by length alone, never by
+    // their bytes, so a blank, a line break, a vertical tab or a form feed
+    // inside the name refuses too: Slip does not decide what is whitespace.
+    for (tag, name) in [
+        ("rq-cin-blank", "legacy :: a::f"),
+        ("rq-cin-break", "legacy::\n  a::f"),
+        ("rq-cin-vtab", "legacy\x0b::a::f"),
+        ("rq-cin-ff", "legacy\x0c::a::f"),
+    ] {
+        let s = one(tag, &[("a.cpp", &src(name))], None, "");
+        assert_refused_pins(&s, "a.cpp", name, Reason::CommentInName, &["legacy::a::f()"]);
+    }
+    // N1, a known over-refusal: the `template` keyword sits in the gap before
+    // the last component, so the length rule refuses a name a respelling
+    // would keep (`acme::a::template f<int>`). Kiln WP-4309 settles it.
+    let tsrc = "namespace legacy { namespace a { template <class T = int> inline int f() { return 1; } } }\nint main() { return legacy::a::template f<int>() - 1; }\n";
+    let s = one("rq-cin-template", &[("a.cpp", tsrc)], None, "");
+    assert_refused_pins(
+        &s,
+        "a.cpp",
+        "legacy::a::template f",
+        Reason::CommentInName,
+        &["legacy::a::f"],
+    );
+}
+
+/// K3 case and Kiln repro (WP-249 oracle, `render_sfh1_*`): a member of a
+/// namespace-scope anonymous union, `legacy::au`, has no route in Kiln's records
+/// (`Incomplete` qualified, `NotInScope` unqualified), so its rows are class L and
+/// the writer leaves them; once `au` moves, clang 19 rejects the image (`use of
+/// undeclared identifier 'legacy'`), never silently. Kiln should record the route
+/// through the anonymous union (its members are found in the namespace). Pinned
+/// so the flip is seen when Kiln records it.
+#[test]
+fn rq_k3_anonymous_union_member_has_no_route() {
+    let a = "namespace legacy {\nstatic union { int au; };\ninline int ua() { return au; }\n}\nint f() { return legacy::au + legacy::ua(); }\n";
+    let s = one("rq-k3-anon-union", &[("a.cpp", a)], None, "");
+    let rows = dump(&s);
+    let qualified = s.row(5, "legacy::au");
+    assert_eq!(
+        (qualified.class, qualified.proposal_text.as_str()),
+        (RowClass::L, "unseen"),
+        "{rows}"
+    );
+    let plain = s.row(3, "au");
+    assert_eq!((plain.class, plain.proposal_text.as_str()), (RowClass::L, "keep"), "{rows}");
+    assert!(s.claims().iter().all(|c| c.text != "legacy::au" && c.text != "au"), "{rows}");
 }
 
 /// WP-4290 records the anonymous union and nested struct on the route.

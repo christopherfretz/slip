@@ -13,7 +13,6 @@ use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use slip_exec::worker::{FRAME_MAX, PROTOCOL, ToCoordinator, read_frame};
@@ -30,19 +29,15 @@ const BOUND: Duration = Duration::from_mins(2);
 
 /// A fixture project, removed on drop.
 struct Fixture {
-    root: PathBuf,
+    root: case_scratch::Scratch,
 }
 
 impl Fixture {
     fn new(name: &str) -> Fixture {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("slip-cli-{}-{n}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        // Real path: the system temp directory may be a link, and the plan
-        // records real paths.
-        let root = std::fs::canonicalize(&root).unwrap();
+        let root = case_scratch::Scratch::in_temp(&format!("slip-cli-{name}"))
+            .unwrap()
+            .canonicalized()
+            .unwrap();
         Fixture { root }
     }
 
@@ -102,12 +97,6 @@ impl Fixture {
 
     fn store(&self) -> PathBuf {
         self.path("store")
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 
@@ -594,16 +583,19 @@ fn s8_5_input_errors() {
     // A store whose lock names a live process: this test's own.
     let planned = f.slip(&["plan", "--db", "cdb.json", "--store", "store"]);
     assert_eq!(planned.code(), Some(0), "{planned:?}");
+    // test-scratch: not a path: the PID is lock-owner data in this case.
     std::fs::write(f.store().join("lock"), format!("{}\n", std::process::id())).unwrap();
     let out = f.slip(&["parse", "--db", "cdb.json", "--store", "store"]);
     assert_input(&out, "slip: ");
     assert!(
+        // test-scratch: not a path: the PID is lock-owner data in this case.
         out.stderr.contains("busy") && out.stderr.contains(&std::process::id().to_string()),
         "{}",
         out.stderr
     );
     assert_eq!(
         std::fs::read_to_string(f.store().join("lock")).unwrap(),
+        // test-scratch: not a path: the PID is lock-owner data in this case.
         format!("{}\n", std::process::id()),
         "a busy store's lock is left alone"
     );
@@ -910,23 +902,10 @@ fn model_s8_5_parse_diagnosed_shard_has_no_digests() {
     reason = "tests both host JSON/text output and fake LLVM 22 override"
 )]
 fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
-    struct Cleanup(PathBuf);
-    impl Drop for Cleanup {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    let base = std::env::var_os("SLIP_TEST_ROOT")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(std::env::temp_dir);
-    let root = base.join(format!("slip-cli-wp257-tc-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let root = std::fs::canonicalize(&root).unwrap();
-    let _guard = Cleanup(root.clone());
+    let root = case_scratch::Scratch::in_absolute_test_root_or_temp("slip-cli-wp257-tc", "")
+        .unwrap()
+        .canonicalized()
+        .unwrap();
 
     // 1. Default invocation: `--json` and text agree on every field.
     let mut cmd_json = Command::new(SLIP);
@@ -1028,3 +1007,6 @@ fn wp257_toolchain_cli_json_and_text_reflect_kiln_selection() {
         Some(custom_res.to_str().unwrap())
     );
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

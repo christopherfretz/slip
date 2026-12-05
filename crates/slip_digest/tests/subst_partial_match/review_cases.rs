@@ -3,7 +3,7 @@
 use super::*;
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::names::DeclNameView;
-use slip_kiln::kiln::ast::written_refs::RefRole;
+pub(super) use slip_kiln::kiln::ast::written_refs::RefRole;
 
 fn names_match(ast: &Ast, mut actual: Option<DeclId>, path: &[&str]) -> bool {
     path.iter().rev().all(|name| {
@@ -13,7 +13,7 @@ fn names_match(ast: &Ast, mut actual: Option<DeclId>, path: &[&str]) -> bool {
     })
 }
 
-fn assert_bound_row(ast: &Ast, kind: RefRole, path: &[&str]) {
+pub(super) fn assert_bound_row(ast: &Ast, kind: RefRole, path: &[&str]) {
     let refs = &ast.written_refs;
     assert!(
         refs.subst_keys().any(|(id, key)| {
@@ -26,7 +26,7 @@ fn assert_bound_row(ast: &Ast, kind: RefRole, path: &[&str]) {
     );
 }
 
-fn proof_rename_rule() -> RuleTable {
+pub(super) fn proof_rename_rule() -> RuleTable {
     let cls = Key {
         kind: KeyKind::Class,
         parent: Parent::Unit(ns_key("n")),
@@ -35,30 +35,33 @@ fn proof_rename_rule() -> RuleTable {
     }
     .id();
     RuleTable::new(
-        [(KeyKind::Class, "h", "X"), (KeyKind::Variable, "h7", "k")]
-            .into_iter()
-            .map(|(kind, after, before)| Rule {
-                parent: Parent::Unit(cls),
-                kind,
-                name: ident(after),
-                disc: None,
-                to_parent: Parent::Unit(cls),
-                to_name: ident(before),
-            })
-            .collect(),
+        [
+            (KeyKind::Class, "h", "X"),
+            (KeyKind::Variable, "h7", "k"),
+            (KeyKind::Enumeration, "h6", "K"),
+        ]
+        .into_iter()
+        .map(|(kind, after, before)| Rule {
+            parent: Parent::Unit(cls),
+            kind,
+            name: ident(after),
+            disc: None,
+            to_parent: Parent::Unit(cls),
+            to_name: ident(before),
+        })
+        .collect(),
     )
     .expect("valid proof rename table")
 }
 
-fn proof_case(source: &str, kind: RefRole, path: &[&str]) {
+pub(super) fn proof_case(source: &str, kind: RefRole, path: &[&str], carried: &[Section]) {
     let (pre, table) = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
         assert_bound_row(ast, kind, path);
     });
-    assert_row_count(&pre, &table);
-    assert_eq!(counter(&pre, "digest.substitution.names_unexplained"), 0);
     assert!(!causes(&pre).iter().any(|(name, _)| name.starts_with(UNIT_NAME)));
     let (post, post_table) = proof_image(source, "B", &proof_rename_rule());
-    assert_row_count(&post, &post_table);
+    let (control, control_table) = proof_image(source, "n=m", &relocate_rule());
+    assert_sections(&format!("{path:?}"), &table, &post_table, &control_table, carried);
     let wrong = compare(&pre, &post);
     assert_eq!(wrong.kind, VerdictKind::Mismatch, "{wrong:?}");
     assert!(
@@ -67,45 +70,113 @@ fn proof_case(source: &str, kind: RefRole, path: &[&str]) {
         }),
         "{wrong:?}"
     );
-    let (control, control_table) = proof_image(source, "n=m", &relocate_rule());
-    assert_row_count(&control, &control_table);
     let verdict = compare(&pre, &control);
     assert_eq!(verdict.kind, VerdictKind::Verified, "{verdict:?}");
+    assert_row_count(&pre, &table);
+    assert_row_count(&post, &post_table);
+    assert_row_count(&control, &control_table);
 }
 
-fn proof_image(source: &str, define: &str, rules: &RuleTable) -> (Output, Table) {
+pub(super) fn proof_image(source: &str, define: &str, rules: &RuleTable) -> (Output, Table) {
     inspect_cpp_with(source, rules, &Extra { defines: &[define], ..Extra::default() }, |_| ())
 }
 
 macro_rules! binding_proof {
-    ($test:ident, $fixture:literal, $role:ident, $($member:literal),+) => {
+    ($test:ident, $fixture:literal, [$($carried:ident),+], $role:ident, $($member:literal),+) => {
         #[test]
         fn $test() {
             proof_case(
                 include_str!(concat!("../../../../docs/design/notes/267r-cxx/", $fixture, ".cpp")),
                 RefRole::$role,
                 &["n", "S", $($member),+],
+                &[$($carried),+],
             );
         }
     };
 }
 
-binding_proof!(wa2a_ttp_in_typedef_qualifier, "wa2a_ttp_in_typedef_qualifier", Template, "X", "Z");
-binding_proof!(wa2a_ttp_in_alias_argument, "wa2a_ttp_in_alias_argument", Template, "X", "Z");
-binding_proof!(wa2a_ttp_in_expression_root, "wa2a_ttp_in_expression_root", Template, "X", "Z");
-binding_proof!(wa2a_ttp_in_bound, "wa2a_ttp_in_bound", Template, "X", "Z");
-binding_proof!(wa2b_bound_sizeof_type, "wa2b_bound_sizeof_type", Type, "X");
-binding_proof!(wa2b_bound_in_type_root, "wa2b_bound_in_type_root", Type, "X");
-binding_proof!(wa2b_bound_qualifier_argument, "wa2b_bound_qualifier_argument", Type, "X");
-binding_proof!(wa2b_bound_variable_template, "wa2b_bound_variable_template", Type, "X");
-binding_proof!(wa2b_bound_value_binding, "wa2b_bound_value_binding", Expr, "k");
-binding_proof!(mf2_second_name_differs, "mf2_second_name_differs", Type, "X");
-binding_proof!(head_nttp_type, "r_head_nttp_type", Type, "X");
-binding_proof!(r_ttp_default_in_qualifier, "r_ttp_default_in_qualifier", Template, "X", "Z");
-binding_proof!(r_bound_in_function_type, "r_bound_in_function_type", Expr, "k");
-binding_proof!(r_noexcept_operand, "r_noexcept_operand", Type, "X");
-binding_proof!(r_designator, "r_designator", Expr, "k");
-binding_proof!(r_alignof_in_bound, "r_alignof_in_bound", Type, "X");
+binding_proof!(
+    wa2a_ttp_in_typedef_qualifier,
+    "wa2a_ttp_in_typedef_qualifier",
+    [Rows],
+    Template,
+    "X",
+    "Z"
+);
+binding_proof!(
+    wa2a_ttp_in_alias_argument,
+    "wa2a_ttp_in_alias_argument",
+    [Rows],
+    Template,
+    "X",
+    "Z"
+);
+binding_proof!(
+    wa2a_ttp_in_expression_root,
+    "wa2a_ttp_in_expression_root",
+    [Rows],
+    Template,
+    "X",
+    "Z"
+);
+binding_proof!(wa2a_ttp_in_bound, "wa2a_ttp_in_bound", [Rows], Template, "X", "Z");
+binding_proof!(wa2b_bound_sizeof_type, "wa2b_bound_sizeof_type", [Slots, Rows], Type, "X");
+binding_proof!(wa2b_bound_in_type_root, "wa2b_bound_in_type_root", [Slots, Rows], Type, "X");
+binding_proof!(wa2b_bound_qualifier_argument, "wa2b_bound_qualifier_argument", [Rows], Type, "X");
+binding_proof!(
+    wa2b_bound_variable_template,
+    "wa2b_bound_variable_template",
+    [Slots, Rows],
+    Type,
+    "X"
+);
+binding_proof!(wa2b_bound_value_binding, "wa2b_bound_value_binding", [Slots, Rows], Expr, "k");
+binding_proof!(mf2_second_name_differs, "mf2_second_name_differs", [Rows], Type, "X");
+binding_proof!(head_nttp_type, "r_head_nttp_type", [Rows], Type, "X");
+binding_proof!(r_bound_in_function_type, "r_bound_in_function_type", [Slots, Rows], Expr, "k");
+binding_proof!(r_noexcept_operand, "r_noexcept_operand", [Slots, Rows], Type, "X");
+binding_proof!(r_alignof_in_bound, "r_alignof_in_bound", [Slots, Rows], Type, "X");
+
+/// A case Kiln's account refuses on every image (form B, design 267r2
+/// §3.2: `r_designator`, `r_ttp_default_in_qualifier` and
+/// `n8_alias_underlying` are the three controls form A verified; fix
+/// round 3's stop ruling adds `recheck_cases::nested_alias_underlying`).
+pub(super) fn account_refused(fixture: &str, carried: &[Section]) {
+    let pre = proof_image(fixture, "PRE_IMAGE", &RuleTable::empty());
+    let wrong = proof_image(fixture, "B", &proof_rename_rule());
+    let control = proof_image(fixture, "n=m", &relocate_rule());
+    refused_images(
+        "account_refused",
+        [&pre, &wrong, &control],
+        "substitution/unaccounted",
+        carried,
+    );
+}
+
+/// Kiln's census: `silent=designator:1` (the designator's member lookup
+/// is not accounted). Flips to `binding_proof!` when Kiln accounts for it.
+#[test]
+fn r_designator_refused_until_kiln_wp4465() {
+    let source = include_str!("../../../../docs/design/notes/267r-cxx/r_designator.cpp");
+    let (_, table) = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
+        assert_bound_row(ast, RefRole::Expr, &["n", "S", "k"]);
+    });
+    assert_eq!(table.unaccounted, [Some(1)]);
+    account_refused(source, &[Slots, Rows]);
+}
+
+/// Kiln's census: `unlinked_default=1` (the template template parameter's
+/// default is delegated with no key). Flips at the WP-4465 pin.
+#[test]
+fn r_ttp_default_in_qualifier_refused_until_kiln_wp4465() {
+    let source =
+        include_str!("../../../../docs/design/notes/267r-cxx/r_ttp_default_in_qualifier.cpp");
+    let (_, table) = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
+        assert_bound_row(ast, RefRole::Template, &["n", "S", "X", "Z"]);
+    });
+    assert_eq!(table.unaccounted, [Some(1)]);
+    account_refused(source, &[Rows]);
+}
 
 #[test]
 fn head_nttp_type_value() {
@@ -113,16 +184,18 @@ fn head_nttp_type_value() {
     let (pre, table) = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
         assert_bound_row(ast, RefRole::Expr, &["n", "S", "k"]);
     });
-    let (post, post_table) = proof_image(source, "B", &proof_rename_rule());
-    for (out, table) in [(&pre, table), (&post, post_table)] {
-        assert_row_count(out, &table);
+    let post = proof_image(source, "B", &proof_rename_rule());
+    let control = proof_image(source, "n=m", &relocate_rule());
+    let pre = (pre, table);
+    for (out, _) in [&pre, &post] {
         assert_eq!(counter(out, "digest.substitution.head_operand"), 1);
-        assert!(causes(out).iter().any(|(name, cause)| {
-            name.starts_with(UNIT_NAME) && *cause == Cause::Unaccounted("substitution/head-operand")
-        }));
     }
-    let wrong = compare(&pre, &post);
-    assert_eq!(wrong.kind, VerdictKind::Mismatch, "{wrong:?}");
+    refused_images(
+        "head_nttp_type_value",
+        [&pre, &post, &control],
+        "substitution/head-operand",
+        &[Rows],
+    );
 }
 
 #[test]
@@ -171,12 +244,17 @@ fn rows_still_dependent() {
     assert_eq!(binding_causes[0].1, Cause::Unsupported("local/closure-owner"));
 }
 
+/// WP-4432 links `A1`'s type-id to an Alias key. Form A refuses the
+/// unread key on every image, including the relocation, and `A1`'s
+/// operand unit also rejects the wrong image.
 #[test]
 fn n8_alias_underlying() {
     let source = include_str!("../../../../docs/design/notes/267r-cxx/n8_alias_underlying.cpp");
     let (pre, table) = digest_cpp(source, &RuleTable::empty(), &[]);
     assert_eq!(counter(&pre, "digest.substitution.rows.expanded"), 0);
     let (post, post_table) = proof_image(source, "B", &proof_rename_rule());
+    let (control, control_table) = proof_image(source, "n=m", &relocate_rule());
+    assert_sections("n8_alias_underlying", &table, &post_table, &control_table, &[]);
     let wrong = compare(&pre, &post);
     assert_eq!(wrong.kind, VerdictKind::Mismatch, "{wrong:?}");
     assert!(
@@ -190,12 +268,13 @@ fn n8_alias_underlying() {
     // WP-4432 links A1: the PartialMatch has no local row and a zero
     // account. The unread Alias still makes the binding-preserving control
     // indeterminate while Form A declines the delegation.
-    let (control, control_table) = proof_image(source, "n=m", &relocate_rule());
     for (out, table) in [(&pre, table), (&post, post_table), (&control, control_table)] {
         assert_eq!(table.partial_keys, 1);
-        assert_eq!(table.other_keys, 1);
+        assert_eq!(table.keys[kind_index(SubstKind::Alias)], 1);
+        assert_eq!(table.keys.iter().sum::<usize>(), 2);
         assert_eq!(table.keyed_rows, 0);
         assert_eq!(table.unaccounted, [Some(0)]);
+        assert_row_count(out, &table);
         assert_eq!(counter(out, "digest.substitution.unread.alias"), 1);
         assert!(causes(out).contains(&(
             "<substitution kind alias>".to_owned(),
@@ -216,12 +295,15 @@ fn n8_member_typedef_underlying() {
     let source =
         include_str!("../../../../docs/design/notes/267r-cxx/n8_member_typedef_underlying.cpp");
     let (pre, table) = digest_cpp(source, &RuleTable::empty(), &[]);
-    assert_row_count(&pre, &table);
-    let (post, _) = proof_image(source, "B", &proof_rename_rule());
+    let (post, post_table) = proof_image(source, "B", &proof_rename_rule());
+    let (control, control_table) = proof_image(source, "n=m", &relocate_rule());
+    assert_sections("n8_member_typedef_underlying", &table, &post_table, &control_table, &[]);
     let wrong = compare(&pre, &post);
     assert_eq!(wrong.kind, VerdictKind::Mismatch, "{wrong:?}");
     assert!(wrong.findings.iter().any(|(_, name)| name.contains("E3<n::S>")), "{wrong:?}");
     assert!(!wrong.findings.iter().any(|(_, name)| name.starts_with(UNIT_NAME)), "{wrong:?}");
+    assert_eq!(compare(&pre, &control).kind, VerdictKind::Verified);
+    assert_row_count(&pre, &table);
 }
 
 #[test]
@@ -258,7 +340,7 @@ const ROLE_HEAD: &str = "template<class...> using void_t = void;
 #endif
     }; }";
 
-fn role_case(expr: &str, role: RefRole, name: Option<&str>) {
+fn role_case(expr: &str, role: RefRole, name: Option<&str>, carried: &[Section]) {
     let source = format!(
         "{ROLE_HEAD}\n
         template<class T, class = void> struct PP {{ static constexpr int v = 0; }};
@@ -283,9 +365,10 @@ fn role_case(expr: &str, role: RefRole, name: Option<&str>) {
             }));
         }
     });
-    assert_row_count(&pre, &table);
     assert_eq!(counter(&pre, &format!("digest.substitution.rows.role.{}", role.spelling())), 1);
-    let (post, _) = proof_image(&source, "B", &RuleTable::empty());
+    let (post, post_table) = proof_image(&source, "B", &RuleTable::empty());
+    let (relocated, relocated_table) = proof_image(&source, "n=m", &relocate_rule());
+    assert_sections(expr, &table, &post_table, &relocated_table, carried);
     let wrong = compare(&pre, &post);
     assert_eq!(wrong.kind, VerdictKind::Mismatch, "{wrong:?}");
     assert!(
@@ -294,34 +377,34 @@ fn role_case(expr: &str, role: RefRole, name: Option<&str>) {
         }),
         "{wrong:?}"
     );
-    let (relocated, _) = proof_image(&source, "n=m", &relocate_rule());
     let control = compare(&pre, &relocated);
     assert_eq!(control.kind, VerdictKind::Verified, "{control:?}");
+    assert_row_count(&pre, &table);
 }
 
 #[test]
 fn rows_role_type() {
-    role_case("typename T::X", RefRole::Type, Some("X"));
+    role_case("typename T::X", RefRole::Type, Some("X"), &[Slots, Rows]);
 }
 #[test]
 fn rows_role_nns() {
-    role_case("typename T::X::Y", RefRole::Nns, Some("X"));
+    role_case("typename T::X::Y", RefRole::Nns, Some("X"), &[Rows]);
 }
 #[test]
 fn rows_role_template() {
-    role_case("typename T::template Z<int>", RefRole::Template, Some("Z"));
+    role_case("typename T::template Z<int>", RefRole::Template, Some("Z"), &[Rows]);
 }
 #[test]
 fn rows_role_expr() {
-    role_case("decltype(T::k)", RefRole::Expr, Some("k"));
+    role_case("decltype(T::k)", RefRole::Expr, Some("k"), &[Slots, Rows]);
 }
 #[test]
 fn rows_role_member() {
-    role_case("decltype(T().m)", RefRole::Member, Some("m"));
+    role_case("decltype(T().m)", RefRole::Member, Some("m"), &[Slots, Rows]);
 }
 #[test]
 fn rows_role_operator() {
-    role_case("decltype(T() + T())", RefRole::Operator, None);
+    role_case("decltype(T() + T())", RefRole::Operator, None, &[Slots, Rows]);
 }
 
 #[test]
@@ -330,7 +413,9 @@ fn bound_selection_in_root() {
         include_str!("../../../../docs/design/notes/267r-cxx/r_bound_selection_in_root.cpp");
     let (pre, table) = digest_cpp(source, &RuleTable::empty(), &[]);
     assert_eq!(table.keyed_rows, 0);
-    let (post, _) = proof_image(source, "B", &RuleTable::empty());
+    let (post, post_table) = proof_image(source, "B", &RuleTable::empty());
+    let (control, control_table) = proof_image(source, "n=m", &relocate_rule());
+    assert_sections("bound_selection_in_root", &table, &post_table, &control_table, &[Slots]);
     let wrong = compare(&pre, &post);
     assert_eq!(wrong.kind, VerdictKind::Mismatch, "{wrong:?}");
     assert!(
@@ -340,7 +425,6 @@ fn bound_selection_in_root() {
         "{wrong:?}"
     );
     assert!(counter(&pre, "digest.operands.site.3") > 0);
-    let (control, _) = proof_image(source, "n=m", &relocate_rule());
     let good = compare(&pre, &control);
     assert_eq!(good.kind, VerdictKind::Verified, "{good:?}");
 }
@@ -399,24 +483,22 @@ fn rows_keep_their_order() {
         rows.uv(entry as u64).uv(RefRole::Type as u64).uv(0).uv(1).uv(1).digest(&key).uv(0);
     }
     assert!(trace.stream.ends_with(rows.as_bytes()), "encoded rows differ: {trace:?}");
-    let names_before_rows: Vec<_> = trace.refs[..trace.refs.len() - 2]
-        .iter()
-        .map(|r| names.iter().find(|(key, _)| *key == r.key).unwrap().1.as_str())
-        .collect();
-    assert_eq!(names_before_rows, ["S::Z", "S::A"], "frozen root names");
 }
 
+/// The typedef qualifier's argument is bound in the match: a row of the
+/// rows section (the frozen walk that also read it from the root is gone
+/// with form B, design 267r2 §3 step 1).
 #[test]
-fn frozen_root_names_read_the_typedef_qualifier() {
+fn typedef_qualifier_binding_is_a_row() {
     let source = "template<class> struct E { using type = void; };
         struct S { struct X {}; };
         template<class T, class = void> struct P;
         template<class T> struct P<T, typename E<typename T::X>::type> {};
         P<S> selected;";
     let (trace, names) = substitution_trace(source);
-    let before_rows = &trace.refs[..trace.refs.len() - 2];
+    let rows = trace.sections.iter().find(|(label, _)| *label == "rows").expect("rows").1;
     let key = names.iter().find(|(_, name)| name == "S::X").unwrap().0;
-    assert!(before_rows.iter().any(|r| r.key == key), "frozen qualifier name missing");
+    assert!(trace.refs.iter().any(|r| r.key == key && r.offset >= rows), "{trace:?}");
 }
 
 #[test]
@@ -442,22 +524,39 @@ fn rows_found_shadow() {
 
 #[test]
 fn every_position_binds() {
+    // Whether the root carries the binding too (`[slots, rows]`) or only
+    // the rows do (`[rows]`), per construction (`positions.tsv`) and
+    // wrapper (`positions-wrappers.txt`): an alias argument and a
+    // `decltype` operand are read from the root; a member typedef's
+    // qualifier argument is not (design 267r2 §3 step 6).
+    const IN_SLOTS: [[bool; 4]; 9] = [
+        [true, false, true, false],
+        [true, true, true, true],
+        [true, false, true, false],
+        [true, true, true, true],
+        [false, false, false, false],
+        [true, false, true, false],
+        [true, true, true, true],
+        [true, true, true, true],
+        [true, true, true, true],
+    ];
     let head = include_str!("../../../../docs/design/notes/267r-cxx/positions-head.h");
     let constructions = include_str!("../../../../docs/design/notes/267r-cxx/positions.tsv");
     let wrappers = include_str!("../../../../docs/design/notes/267r-cxx/positions-wrappers.txt");
     let mut cases = 0;
-    for row in constructions.lines() {
+    for (i, row) in constructions.lines().enumerate() {
         let [role, member, ty] = row.split('\t').collect::<Vec<_>>().try_into().unwrap();
         let role = RefRole::ALL.into_iter().find(|r| r.spelling() == role).unwrap();
         let path = ["n", "S"].into_iter().chain(member.split("::")).collect::<Vec<_>>();
-        for wrapper in wrappers.lines() {
+        for (j, wrapper) in wrappers.lines().enumerate() {
             let slot = wrapper.replace("{type}", ty);
             let source = format!(
                 "{head}\n
                 template<class T> struct P<T, {slot}> {{ static constexpr int v = 1; }};
                 static_assert(P<n::S>::v == 1);"
             );
-            proof_case(&source, role, &path);
+            let carried: &[Section] = if IN_SLOTS[i][j] { &[Slots, Rows] } else { &[Rows] };
+            proof_case(&source, role, &path, carried);
             cases += 1;
         }
     }
@@ -473,15 +572,16 @@ fn reference_collapse_keeps_the_caller_out_of_the_rows() {
         template<class T> struct R<T, V<T&&>> {};
         namespace n { struct S {}; }";
     for helper in ["L", "R"] {
-        for (ty, unexplained) in [("n::S", 0), ("n::S&", 1), ("n::S&&", 1)] {
+        for ty in ["n::S", "n::S&", "n::S&&"] {
             let source = format!("{head}\n{helper}<{ty}> use;");
             let (pre, table) = digest_cpp(&source, &RuleTable::empty(), &[]);
-            assert_eq!(table.unaccounted, [Some(0)]);
-            assert_eq!(table.keyed_rows, 0);
             // Reference collapsing strips Kiln's replacement marker
             // from the result. The class is a caller argument, with
-            // no dependent name in the pattern to account for.
-            assert_eq!(counter(&pre, "digest.substitution.names_unexplained"), unexplained);
+            // no dependent name in the pattern to account for, and
+            // Kiln's account says so (re-check 2's ruling).
+            assert_eq!(table.unaccounted, [Some(0)]);
+            assert_eq!(table.keyed_rows, 0);
+            assert!(!causes(&pre).iter().any(|(name, _)| name.starts_with(UNIT_NAME)));
             let (post, _) = proof_image(&source, "n=m", &relocate_rule());
             assert_eq!(compare(&pre, &post).kind, VerdictKind::Verified);
         }

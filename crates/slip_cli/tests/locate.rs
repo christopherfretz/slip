@@ -9,7 +9,6 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use slip_cli::image::{Image, RootMap};
 use slip_cli::verify_job::{Params, verify};
@@ -24,16 +23,10 @@ use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Sh
 /// A subject tree `s/` and a post tree `post-tree/` holding `a.cpp`, and
 /// a store, in a directory of their own removed on drop.
 struct Tree {
-    base: PathBuf,
+    _scratch: case_scratch::Scratch,
     subject: PathBuf,
     post: PathBuf,
     store: Store,
-}
-
-impl Drop for Tree {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.base);
-    }
 }
 
 fn bytes(p: &Path) -> Vec<u8> {
@@ -42,12 +35,10 @@ fn bytes(p: &Path) -> Vec<u8> {
 
 impl Tree {
     fn new(name: &str, pre: &str, post: &str) -> Tree {
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let n = N.fetch_add(1, Ordering::SeqCst);
-        let base = common::work_root().join(format!("wp054-{name}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        let base = std::fs::canonicalize(&base).unwrap();
+        let base = case_scratch::Scratch::from_root(common::work_root, &format!("wp054-{name}"))
+            .unwrap()
+            .canonicalized()
+            .unwrap();
         let subject = base.join("s");
         let post_tree = base.join("post-tree");
         std::fs::create_dir_all(&subject).unwrap();
@@ -55,7 +46,7 @@ impl Tree {
         std::fs::write(subject.join("a.cpp"), pre).unwrap();
         std::fs::write(post_tree.join("a.cpp"), post).unwrap();
         let store = Store::open(&base.join("store"), Access::Shared).unwrap();
-        Tree { base, subject, post: post_tree, store }
+        Tree { _scratch: base, subject, post: post_tree, store }
     }
 
     fn observer(&self) -> Observer {
@@ -251,3 +242,6 @@ fn s6_1_explicit_specialisation_removed() {
     at(&w.post, &tree.file(), 1, "specialisation");
     assert_eq!((w.pre.what.as_str(), w.post.what.as_str()), ("", ""));
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

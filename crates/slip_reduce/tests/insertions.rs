@@ -25,8 +25,6 @@
 #[path = "../../slip_kiln/tests/common/work_root.rs"]
 mod work_root;
 
-use std::path::PathBuf;
-
 use slip_model::edits::{
     Claim, Edits, GroupMember, InsertClaim, InsertStance, Piece, Place, Reason, Role,
     SCHEME as EDITS_SCHEME, Side, Stance, Subject, TokenRange, tiers,
@@ -43,11 +41,9 @@ fn d(b: u8) -> Digest {
 
 /// A scratch directory under `$SLIP_TEST_ROOT` when set, else
 /// `CARGO_TARGET_TMPDIR` (`spec/harness.md` §11.5), never the system's.
-fn scratch(name: &str) -> PathBuf {
-    let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("wp174-reduce-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn scratch(name: &str) -> case_scratch::Scratch {
+    case_scratch::Scratch::from_cargo_root(work_root::work_root_or, &format!("wp174-reduce-{name}"))
+        .unwrap()
 }
 
 fn request(indivisible: bool, owned: &[&[u8]], readonly: &[&[u8]]) -> (Transform, Digest) {
@@ -212,7 +208,9 @@ fn insert_unanimous() {
         make_shard(d(1), req_id, f.clone(), vec![], vec![c.clone()], vec![]),
         make_shard(d(2), req_id, f, vec![], vec![c], vec![]),
     ]);
-    let res = reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch("unanimous"))).unwrap();
+    let scratch_case = scratch("unanimous");
+    let res =
+        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(res.edits.state, SetState::Accepted);
     assert_eq!(res.edits.insertions.edits.len(), 1);
     let e = &res.edits.insertions.edits[0];
@@ -234,7 +232,9 @@ fn insert_divergent() {
         make_shard(d(1), req_id, f.clone(), vec![], vec![c1], vec![]),
         make_shard(d(2), req_id, f, vec![], vec![c2], vec![]),
     ]);
-    let res = reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch("divergent"))).unwrap();
+    let scratch_case = scratch("divergent");
+    let res =
+        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(res.edits.state, SetState::Refused);
     assert!(res.edits.insertions.edits.is_empty());
     assert_eq!(res.edits.insertions.refusals.len(), 1);
@@ -269,8 +269,9 @@ fn insert_refuse_wins_site() {
         make_shard(d(1), req_id, f.clone(), vec![], vec![c1], vec![]),
         make_shard(d(2), req_id, f, vec![], vec![c2], vec![]),
     ]);
+    let scratch_case = scratch("refuse_wins");
     let res =
-        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch("refuse_wins"))).unwrap();
+        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(res.edits.state, SetState::Refused);
     assert!(res.edits.insertions.edits.is_empty());
     assert_eq!(res.edits.insertions.refusals.len(), 1);
@@ -290,9 +291,9 @@ fn insert_inside_replaced_contested() {
     let rep = replace_claim(10, 40, vec![Piece::Literal(b"replacement".to_vec())]);
     let ins = insert_claim(20, Side::Before, 0, (20, 25), b"// inside");
     let shards = VecShards(vec![make_shard(d(1), req_id, f.clone(), vec![rep], vec![ins], vec![])]);
+    let scratch_case = scratch("inside_replaced_contested");
     let res =
-        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch("inside_replaced_contested")))
-            .unwrap();
+        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(res.edits.state, SetState::Refused);
     assert!(res.edits.edits.is_empty(), "containing replace must also be rejected");
     assert!(res.edits.insertions.edits.is_empty(), "insertion inside replace must not survive");
@@ -314,8 +315,9 @@ fn insert_inside_replaced_contested() {
         vec![ins_boundary],
         vec![],
     )]);
+    let scratch_case = scratch("boundary_ok");
     let res2 =
-        reduce(&req, req_id, d(9), 1, &shards2, &Options::new(scratch("boundary_ok"))).unwrap();
+        reduce(&req, req_id, d(9), 1, &shards2, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(res2.edits.state, SetState::Accepted);
     assert_eq!(res2.edits.edits.len(), 1);
     assert_eq!(res2.edits.insertions.edits.len(), 1);
@@ -331,8 +333,9 @@ fn insert_in_readonly_file_refused() {
     let bad_ins = insert_claim(10, Side::Before, 0, (10, 14), b"// nope");
     let shards =
         VecShards(vec![make_shard(d(1), req_id, f.clone(), vec![], vec![bad_ins], vec![])]);
-    let err =
-        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch("ro_input"))).unwrap_err();
+    let scratch_case = scratch("ro_input");
+    let err = reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch_case.to_path_buf()))
+        .unwrap_err();
     match err {
         ReduceError::Input { observer, message } => {
             assert_eq!(observer, d(1));
@@ -359,7 +362,9 @@ fn insert_in_readonly_file_refused() {
         notes: vec![],
     };
     let shards2 = VecShards(vec![make_shard(d(1), req_id, f, vec![], vec![ref_ins], vec![])]);
-    let res = reduce(&req, req_id, d(9), 1, &shards2, &Options::new(scratch("ro_refuse"))).unwrap();
+    let scratch_case = scratch("ro_refuse");
+    let res =
+        reduce(&req, req_id, d(9), 1, &shards2, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(res.edits.state, SetState::Refused);
     assert_eq!(res.edits.insertions.refusals.len(), 1);
     assert_eq!(res.edits.insertions.refusals[0].cause, Cause::SiteRefused);
@@ -375,8 +380,9 @@ fn insert_different_sides_at_one_offset_are_distinct_sites() {
     let after = insert_claim(20, Side::After, 0, (15, 20), b"// after prev");
     let before = insert_claim(20, Side::Before, 0, (20, 25), b"// before next");
     let shards = VecShards(vec![make_shard(d(1), req_id, f, vec![], vec![after, before], vec![])]);
+    let scratch_case = scratch("distinct_sides");
     let res =
-        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch("distinct_sides"))).unwrap();
+        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(res.edits.state, SetState::Accepted);
     assert_eq!(res.edits.insertions.edits.len(), 2);
     assert_eq!(res.edits.insertions.edits[0].side, Side::After);
@@ -394,8 +400,9 @@ fn insert_inside_replaced_but_carried_by_copy_is_accepted() {
     let paste = replace_claim(60, 65, vec![Piece::Copy(Place { file: 0, lo: 10, hi: 40 })]);
     let ins = insert_claim(20, Side::Before, 0, (20, 25), b"// carried");
     let shards = VecShards(vec![make_shard(d(1), req_id, f, vec![del, paste], vec![ins], vec![])]);
+    let scratch_case = scratch("carried_copy");
     let res =
-        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch("carried_copy"))).unwrap();
+        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(res.edits.state, SetState::Accepted);
     assert_eq!(res.edits.edits.len(), 2);
     assert_eq!(res.edits.insertions.edits.len(), 1);
@@ -468,8 +475,9 @@ fn insert_keep_and_unresolved_at_site() {
         make_shard(d(1), req_id, f.clone(), vec![], vec![c_ins.clone()], vec![]),
         make_shard(d(2), req_id, f.clone(), vec![], vec![c_keep.clone()], vec![]),
     ]);
+    let scratch_case = scratch("x1_contested");
     let res =
-        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch("x1_contested"))).unwrap();
+        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(res.edits.state, SetState::Refused);
     assert!(res.edits.insertions.edits.is_empty());
     assert_eq!(res.edits.insertions.refusals.len(), 1);
@@ -489,8 +497,9 @@ fn insert_keep_and_unresolved_at_site() {
         make_shard(d(1), req_id, f.clone(), vec![], vec![live_ins, only_keep, only_unres], vec![]),
         make_shard(d(2), req_id, f, vec![], vec![live_unres], vec![]),
     ]);
+    let scratch_case = scratch("x1_kept_unres");
     let res2 =
-        reduce(&req, req_id, d(9), 1, &shards2, &Options::new(scratch("x1_kept_unres"))).unwrap();
+        reduce(&req, req_id, d(9), 1, &shards2, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(res2.edits.state, SetState::Accepted);
     assert_eq!(res2.edits.insertions.edits.len(), 1);
     assert_eq!(res2.edits.insertions.edits[0].at, 30);
@@ -513,8 +522,9 @@ fn insert_after_at_replace_hi_accepted() {
     let rep = replace_claim(10, 20, vec![Piece::Literal(b"acme::Mine".to_vec())]);
     let ins_after = insert_claim(20, Side::After, 0, (15, 20), b"} namespace acme {");
     let shards = VecShards(vec![make_shard(d(1), req_id, f, vec![rep], vec![ins_after], vec![])]);
+    let scratch_case = scratch("x5_after_hi");
     let res =
-        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch("x5_after_hi"))).unwrap();
+        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(res.edits.state, SetState::Accepted);
     assert_eq!(res.edits.edits.len(), 1);
     assert_eq!(res.edits.insertions.edits.len(), 1);
@@ -543,7 +553,9 @@ fn insert_inside_keep_or_unresolved_contested() {
         vec![ins_mid.clone()],
         vec![],
     )]);
-    let res = reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch("x2_keep"))).unwrap();
+    let scratch_case = scratch("x2_keep");
+    let res =
+        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(res.edits.state, SetState::Refused);
     assert!(res.edits.insertions.edits.is_empty());
     assert_eq!(res.edits.insertions.refusals.len(), 1);
@@ -554,7 +566,9 @@ fn insert_inside_keep_or_unresolved_contested() {
     let unres = stance_claim(10, 30, Stance::Unresolved);
     let shards2 =
         VecShards(vec![make_shard(d(1), req_id, f.clone(), vec![unres], vec![ins_mid], vec![])]);
-    let res2 = reduce(&req, req_id, d(9), 1, &shards2, &Options::new(scratch("x2_unres"))).unwrap();
+    let scratch_case = scratch("x2_unres");
+    let res2 =
+        reduce(&req, req_id, d(9), 1, &shards2, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(res2.edits.state, SetState::Refused);
     assert!(res2.edits.insertions.edits.is_empty());
     assert_eq!(res2.edits.insertions.refusals.len(), 1);
@@ -566,8 +580,9 @@ fn insert_inside_keep_or_unresolved_contested() {
     let ins_hi = insert_claim(30, Side::After, 0, (26, 30), b"// at_hi");
     let shards3 =
         VecShards(vec![make_shard(d(1), req_id, f, vec![keep], vec![ins_lo, ins_hi], vec![])]);
+    let scratch_case = scratch("x2_boundary");
     let res3 =
-        reduce(&req, req_id, d(9), 1, &shards3, &Options::new(scratch("x2_boundary"))).unwrap();
+        reduce(&req, req_id, d(9), 1, &shards3, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(res3.edits.state, SetState::Accepted);
     assert_eq!(res3.edits.insertions.edits.len(), 2);
     assert!(res3.edits.insertions.refusals.is_empty());
@@ -603,12 +618,14 @@ fn insert_order_independence() {
         VecShards(s)
     };
 
-    let mut opt1 = Options::new(scratch("ord_1"));
+    let scratch_case = scratch("ord_1");
+    let mut opt1 = Options::new(scratch_case.to_path_buf());
     opt1.fan_in = 2;
     opt1.threads = 1;
     let res1 = reduce(&req, req_id, d(9), 1, &make_all(false), &opt1).unwrap();
 
-    let mut opt2 = Options::new(scratch("ord_2"));
+    let scratch_case = scratch("ord_2");
+    let mut opt2 = Options::new(scratch_case.to_path_buf());
     opt2.fan_in = 3;
     opt2.threads = 2;
     let res2 = reduce(&req, req_id, d(9), 1, &make_all(true), &opt2).unwrap();
@@ -637,8 +654,10 @@ fn insert_mixed_groups() {
         vec![ins_ok.clone()],
         vec![vec![GroupMember::Replace(0), GroupMember::Insert(0)]],
     )]);
+    let scratch_case = scratch("mg_ok");
     let out_ok =
-        reduce(&req, req_id, d(9), 1, &shards_ok, &Options::new(scratch("mg_ok"))).unwrap();
+        reduce(&req, req_id, d(9), 1, &shards_ok, &Options::new(scratch_case.to_path_buf()))
+            .unwrap();
     assert_eq!(out_ok.edits.state, SetState::Accepted);
     assert!(out_ok.edits.groups.is_empty());
     assert_eq!(
@@ -659,8 +678,9 @@ fn insert_mixed_groups() {
         ),
         make_shard(d(2), req_id, f.clone(), vec![rep_div], vec![ins_ok.clone()], vec![]),
     ]);
+    let scratch_case = scratch("mg_rep_fail");
     let out_rep_fail =
-        reduce(&req, req_id, d(9), 1, &shards_rep_fail, &Options::new(scratch("mg_rep_fail")))
+        reduce(&req, req_id, d(9), 1, &shards_rep_fail, &Options::new(scratch_case.to_path_buf()))
             .unwrap();
     assert_eq!(out_rep_fail.edits.state, SetState::Refused);
     assert!(out_rep_fail.edits.edits.is_empty());
@@ -684,8 +704,9 @@ fn insert_mixed_groups() {
         ),
         make_shard(d(2), req_id, f, vec![rep_ok], vec![ins_div, ins_sib], vec![]),
     ]);
+    let scratch_case = scratch("mg_ins_fail");
     let out_ins_fail =
-        reduce(&req, req_id, d(9), 1, &shards_ins_fail, &Options::new(scratch("mg_ins_fail")))
+        reduce(&req, req_id, d(9), 1, &shards_ins_fail, &Options::new(scratch_case.to_path_buf()))
             .unwrap();
     assert_eq!(out_ins_fail.edits.state, SetState::Refused);
     assert!(out_ins_fail.edits.edits.is_empty());
@@ -718,7 +739,9 @@ fn insert_cyclic_sets() {
     };
     let shards1 =
         VecShards(vec![make_shard(d(1), req_id, f.clone(), vec![], vec![self_ins], vec![])]);
-    let res1 = reduce(&req, req_id, d(9), 1, &shards1, &Options::new(scratch("cyc_self"))).unwrap();
+    let scratch_case = scratch("cyc_self");
+    let res1 =
+        reduce(&req, req_id, d(9), 1, &shards1, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(res1.edits.state, SetState::Refused);
     assert_eq!(res1.edits.insertions.refusals.len(), 1);
     assert_eq!(res1.edits.insertions.refusals[0].cause, Cause::Cyclic);
@@ -731,8 +754,9 @@ fn insert_cyclic_sets() {
     };
     let shards2 =
         VecShards(vec![make_shard(d(1), req_id, f.clone(), vec![rep], vec![ins_mut], vec![])]);
+    let scratch_case = scratch("cyc_rep_ins");
     let res2 =
-        reduce(&req, req_id, d(9), 1, &shards2, &Options::new(scratch("cyc_rep_ins"))).unwrap();
+        reduce(&req, req_id, d(9), 1, &shards2, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(res2.edits.state, SetState::Refused);
     assert_eq!(res2.edits.refusals.len(), 1);
     assert_eq!(res2.edits.refusals[0].cause, Cause::Cyclic);
@@ -749,8 +773,9 @@ fn insert_cyclic_sets() {
         ..insert_claim(30, Side::Before, 0, (30, 34), b"y")
     };
     let shards3 = VecShards(vec![make_shard(d(1), req_id, f, vec![], vec![ins_a, ins_b], vec![])]);
+    let scratch_case = scratch("cyc_ins_ins");
     let res3 =
-        reduce(&req, req_id, d(9), 1, &shards3, &Options::new(scratch("cyc_ins_ins"))).unwrap();
+        reduce(&req, req_id, d(9), 1, &shards3, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(res3.edits.state, SetState::Refused);
     assert_eq!(res3.edits.insertions.refusals.len(), 2);
     assert!(res3.edits.insertions.refusals.iter().all(|r| r.cause == Cause::Cyclic));
@@ -787,7 +812,9 @@ fn insert_sites_counted_in_reduce_counters() {
         vec![live_ins, kept_ins, unres_ins, ref_ins],
         vec![],
     )]);
-    let res = reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch("sites_cnt"))).unwrap();
+    let scratch_case = scratch("sites_cnt");
+    let res =
+        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(res.edits.state, SetState::Accepted);
     let cnt = |name: &str| res.edits.counters.iter().find(|c| c.name == name).map(|c| c.value);
     assert_eq!(cnt("reduce.sites"), Some(4));
@@ -910,8 +937,10 @@ fn declared_refuses_dependent_piece_with_insertions() {
         vec![ins_lit.clone()],
         vec![],
     )]);
-    let red_err = reduce(&req, req_id, d(9), 1, &shards1, &Options::new(scratch("mf1_dep_edit")))
-        .unwrap_err();
+    let scratch_case = scratch("mf1_dep_edit");
+    let red_err =
+        reduce(&req, req_id, d(9), 1, &shards1, &Options::new(scratch_case.to_path_buf()))
+            .unwrap_err();
     assert!(
         matches!(red_err, ReduceError::DependentWithInsertions),
         "expected reduce to fail closed by name (N-4), got: {red_err:?}"
@@ -956,8 +985,9 @@ fn declared_refuses_dependent_piece_with_insertions() {
 
     // 4. Control: insertions with NO dependent piece still succeed with empty tokens.
     let shards4 = VecShards(vec![make_shard(d(1), req_id, f, vec![], vec![ins_lit], vec![])]);
+    let scratch_case = scratch("mf1_no_dep");
     let res4 =
-        reduce(&req, req_id, d(9), 1, &shards4, &Options::new(scratch("mf1_no_dep"))).unwrap();
+        reduce(&req, req_id, d(9), 1, &shards4, &Options::new(scratch_case.to_path_buf())).unwrap();
     let decl4 = slip_reduce::declared(&res4.edits, &req.ownership).unwrap().unwrap();
     assert!(decl4.tokens().is_empty());
 }
@@ -997,23 +1027,25 @@ fn adv_declared_dependent_with_insertions_cross_file_and_both_orders() {
         make_shard(d(1), req_id, vec![fa.clone()], vec![dep_claim(0, 10, 13)], vec![], vec![]);
     let shard_b =
         make_shard(d(2), req_id, vec![fb.clone()], vec![], vec![ins_in(0, 20, (20, 23))], vec![]);
+    let scratch_case = scratch("adv_xf_ab");
     let err_ab = reduce(
         &req,
         req_id,
         d(9),
         1,
         &VecShards(vec![shard_a.clone(), shard_b.clone()]),
-        &Options::new(scratch("adv_xf_ab")),
+        &Options::new(scratch_case.to_path_buf()),
     )
     .unwrap_err()
     .to_string();
+    let scratch_case = scratch("adv_xf_ba");
     let err_ba = reduce(
         &req,
         req_id,
         d(9),
         1,
         &VecShards(vec![shard_b, shard_a]),
-        &Options::new(scratch("adv_xf_ba")),
+        &Options::new(scratch_case.to_path_buf()),
     )
     .unwrap_err()
     .to_string();
@@ -1026,23 +1058,25 @@ fn adv_declared_dependent_with_insertions_cross_file_and_both_orders() {
         make_shard(d(3), req_id, vec![fa.clone()], vec![], vec![ins_in(0, 5, (5, 8))], vec![]);
     let shard_dep_b =
         make_shard(d(4), req_id, vec![fb.clone()], vec![dep_claim(0, 30, 33)], vec![], vec![]);
+    let scratch_case = scratch("adv_xf_rev_ab");
     let err_rev_ab = reduce(
         &req,
         req_id,
         d(9),
         1,
         &VecShards(vec![shard_ins_a.clone(), shard_dep_b.clone()]),
-        &Options::new(scratch("adv_xf_rev_ab")),
+        &Options::new(scratch_case.to_path_buf()),
     )
     .unwrap_err()
     .to_string();
+    let scratch_case = scratch("adv_xf_rev_ba");
     let err_rev_ba = reduce(
         &req,
         req_id,
         d(9),
         1,
         &VecShards(vec![shard_dep_b, shard_ins_a]),
-        &Options::new(scratch("adv_xf_rev_ba")),
+        &Options::new(scratch_case.to_path_buf()),
     )
     .unwrap_err()
     .to_string();
@@ -1055,23 +1089,25 @@ fn adv_declared_dependent_with_insertions_cross_file_and_both_orders() {
         make_shard(d(5), req_id, vec![fa.clone()], vec![dep_claim(0, 10, 13)], vec![], vec![]);
     let s_ins_after =
         make_shard(d(6), req_id, vec![fa.clone()], vec![], vec![ins_in(0, 50, (50, 53))], vec![]);
+    let scratch_case = scratch("adv_sf_after_ab");
     let err_after_ab = reduce(
         &req,
         req_id,
         d(9),
         1,
         &VecShards(vec![s_dep.clone(), s_ins_after.clone()]),
-        &Options::new(scratch("adv_sf_after_ab")),
+        &Options::new(scratch_case.to_path_buf()),
     )
     .unwrap_err()
     .to_string();
+    let scratch_case = scratch("adv_sf_after_ba");
     let err_after_ba = reduce(
         &req,
         req_id,
         d(9),
         1,
         &VecShards(vec![s_ins_after, s_dep]),
-        &Options::new(scratch("adv_sf_after_ba")),
+        &Options::new(scratch_case.to_path_buf()),
     )
     .unwrap_err()
     .to_string();
@@ -1092,13 +1128,14 @@ fn adv_declared_dependent_with_insertions_cross_file_and_both_orders() {
         vec![keep_insert_claim(40, Side::Before, 0), unresolved_insert_claim(60, Side::After, 0)],
         vec![],
     );
+    let scratch_case = scratch("adv_dep_keep_only");
     let res_keep = reduce(
         &req,
         req_id,
         d(9),
         1,
         &VecShards(vec![s_keep_only]),
-        &Options::new(scratch("adv_dep_keep_only")),
+        &Options::new(scratch_case.to_path_buf()),
     )
     .unwrap();
     assert_eq!(res_keep.edits.state, SetState::Accepted);
@@ -1125,13 +1162,14 @@ fn adv_declared_dependent_with_insertions_cross_file_and_both_orders() {
         vec![insert_claim(50, Side::Before, 0, (50, 53), b"// two")],
         vec![],
     );
+    let scratch_case = scratch("adv_dep_refused");
     let res_div = reduce(
         &indiv_req,
         indiv_id,
         d(9),
         1,
         &VecShards(vec![s_div1, s_div2]),
-        &Options::new(scratch("adv_dep_refused")),
+        &Options::new(scratch_case.to_path_buf()),
     )
     .unwrap();
     assert_eq!(res_div.edits.state, SetState::Refused);
@@ -1150,7 +1188,8 @@ fn g1_refuses_a_set_with_an_insertion_edit() {
     let f = vec![file_ref(b"/src/a.h", 100)];
     let g1 = HeaderUnits { observers: 9, first: (1..=9).map(d).collect() };
     let run = |name: &str, shards: &VecShards, g: Option<&HeaderUnits>| {
-        let o = Options::new(scratch(name));
+        let scratch_case = scratch(name);
+        let o = Options::new(scratch_case.to_path_buf());
         reduce_guarded(&req, req_id, d(9), 1, shards, &o, g).unwrap()
     };
     // An insertion and a replacement: refused, both edits gone.
@@ -1164,7 +1203,9 @@ fn g1_refuses_a_set_with_an_insertion_edit() {
         vec![ins.clone()],
         vec![],
     )]);
-    let plain = reduce(&req, req_id, d(9), 1, &both, &Options::new(scratch("g1-plain"))).unwrap();
+    let scratch_case = scratch("g1-plain");
+    let plain =
+        reduce(&req, req_id, d(9), 1, &both, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(plain.edits.state, SetState::Accepted);
     assert_eq!(run("g1-none", &both, None).edits, plain.edits);
     let g = run("g1-both", &both, Some(&g1));
@@ -1181,7 +1222,9 @@ fn g1_refuses_a_set_with_an_insertion_edit() {
     assert_eq!(cnt("reduce.edits"), Some(0));
     // Replacements only: G1 does not apply.
     let reps = VecShards(vec![make_shard(d(1), req_id, f.clone(), vec![rep], vec![], vec![])]);
-    let plain = reduce(&req, req_id, d(9), 1, &reps, &Options::new(scratch("g1-rp"))).unwrap();
+    let scratch_case = scratch("g1-rp");
+    let plain =
+        reduce(&req, req_id, d(9), 1, &reps, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(plain.edits.state, SetState::Accepted);
     assert_eq!(run("g1-reps", &reps, Some(&g1)).edits, plain.edits);
     // A set refused already (divergent insertion): no `header_units` beside it.
@@ -1190,7 +1233,12 @@ fn g1_refuses_a_set_with_an_insertion_edit() {
         make_shard(d(1), req_id, f.clone(), vec![], vec![ins], vec![]),
         make_shard(d(2), req_id, f, vec![], vec![c2], vec![]),
     ]);
-    let plain = reduce(&req, req_id, d(9), 1, &div, &Options::new(scratch("g1-dp"))).unwrap();
+    let scratch_case = scratch("g1-dp");
+    let plain =
+        reduce(&req, req_id, d(9), 1, &div, &Options::new(scratch_case.to_path_buf())).unwrap();
     assert_eq!(plain.edits.state, SetState::Refused);
     assert_eq!(run("g1-div", &div, Some(&g1)).edits, plain.edits);
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

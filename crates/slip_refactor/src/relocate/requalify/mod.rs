@@ -6,7 +6,10 @@
 //! counters `m4.rq.*` ([`survey`]). [`ContestTally`] counts, across observers, the
 //! sites in shared headers where observers' P0 proposals differ.
 
+pub mod claims;
+pub mod propose;
 pub mod rows;
+mod spell;
 pub mod world;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -25,6 +28,8 @@ use slip_model::migrate::{BasisLookup, BasisPartLoader, BasisRoot, MigrateRule};
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Counter, Digest, FileRef};
 
+pub use claims::{write_claims, write_claims_declining};
+pub use propose::Judge;
 pub use rows::{Cause, Proposal, Row, RowClass, Site, Unclassified};
 use rows::{Classifier, RowsError, RowsOut};
 pub use world::{HViolation, RefusedRoot, Side, World};
@@ -134,21 +139,7 @@ pub fn survey<L: BasisPartLoader>(
     let mut ns_cache = NsCache::new(rule);
     let classifier = Classifier::new(unit, rule);
     let RowsOut { rows, names, hold_gap_udir } =
-        classifier.rows(&mut world, &mut file_cache, &mut ns_cache).map_err(|e| match e {
-            RowsError::Unclassified(u) => format!(
-                "unclassified row (RQ-2): role `{}` at {} (row {:?})",
-                u.role.spelling(),
-                u.at,
-                u.id
-            ),
-            RowsError::NoHolder { id, at } => format!(
-                "requalify: row {id:?} at {at} has no holder (Kiln spec/ast.md §18.2); its \
-             side_text is undefined (§11.3)"
-            ),
-            RowsError::Chain { id, at, why } => {
-                format!("unclassified row (RQ-2): {why} at {at} (row {id:?}; RQ-14)")
-            }
-        })?;
+        classifier.rows(&mut world, &mut file_cache, &mut ns_cache).map_err(rows_error)?;
     let token_less = unit.ast().written_refs.token_less_selections().count() as u64;
 
     let ast = unit.ast();
@@ -217,6 +208,25 @@ pub fn survey<L: BasisPartLoader>(
         unplanned_waived: 0,
         counters,
     })
+}
+
+/// The error of a unit whose rows cannot be classified (RQ-2) or proposed.
+fn rows_error(e: RowsError) -> String {
+    match e {
+        RowsError::Unclassified(u) => format!(
+            "unclassified row (RQ-2): role `{}` at {} (row {:?})",
+            u.role.spelling(),
+            u.at,
+            u.id
+        ),
+        RowsError::NoHolder { id, at } => format!(
+            "requalify: row {id:?} at {at} has no holder (Kiln spec/ast.md §18.2); its \
+             side_text is undefined (§11.3)"
+        ),
+        RowsError::Chain { id, at, why } => {
+            format!("unclassified row (RQ-2): {why} at {at} (row {id:?}; RQ-14)")
+        }
+    }
 }
 
 /// Rows whose recorded declaration (`found`, else `entity`) is a namespace

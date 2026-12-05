@@ -40,7 +40,10 @@ fn resource_include() -> PathBuf {
 fn scratch(name: &str) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let dir = common::work_root().join(format!("session-{}-{n}-{name}", std::process::id()));
+    // test-scratch: atomic sequence: the path owner uses this PID and the invocation counter.
+    let pid = std::process::id();
+    // test-scratch: atomic sequence: the path returned by value includes the invocation counter.
+    let dir = common::work_root().join(format!("session-{pid}-{n}-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::canonicalize(&dir).unwrap()

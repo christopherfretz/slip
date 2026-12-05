@@ -112,8 +112,13 @@ impl ScratchRegistry {
                 "runner interrupted before capture creation",
             ));
         }
-        let out_file = File::create(out_path)?;
-        let err_file = match File::create(err_path) {
+        // Read and write: the gate reads the output back through these
+        // handles (`execute_one`), not by name.
+        let create = |p: &Path| {
+            std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(p)
+        };
+        let out_file = create(out_path)?;
+        let err_file = match create(err_path) {
             Ok(f) => f,
             Err(err) => {
                 let _ = std::fs::remove_file(out_path);
@@ -121,6 +126,27 @@ impl ScratchRegistry {
             }
         };
         Ok((out_file, err_file))
+    }
+
+    /// Creates `dir` (not its parents) with mode 0700 on Unix, registered
+    /// like a scratch directory. An existing `dir` is an error.
+    fn create_private_dir(&self, dir: PathBuf) -> std::io::Result<PathBuf> {
+        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if st.closed || signals::interrupted().is_some() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "runner interrupted before scratch creation",
+            ));
+        }
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt as _;
+            builder.mode(0o700);
+        }
+        builder.create(&dir)?;
+        st.dirs.push(dir.clone());
+        Ok(dir)
     }
 
     fn remove_dir(&self, dir: &Path) {
@@ -141,6 +167,33 @@ impl ScratchRegistry {
 
 /// Active run scratch directories coordinated with the signal cleanup callback.
 static SCRATCH_REGISTRY: ScratchRegistry = ScratchRegistry::new();
+
+/// A private directory (mode 0700 on Unix) registered with the signal
+/// cleanup as the scratch directories are (`SIGINT`/`SIGTERM`/`SIGHUP`/
+/// `SIGQUIT` remove it); removed when dropped. The test step's session
+/// directory (`ci_session`).
+#[derive(Debug)]
+pub struct RegisteredDir {
+    dir: PathBuf,
+}
+
+impl RegisteredDir {
+    /// Creates `dir`; its parent must exist and `dir` must not.
+    pub fn create_private(dir: PathBuf) -> std::io::Result<Self> {
+        install_signal_handlers();
+        Ok(Self { dir: SCRATCH_REGISTRY.create_private_dir(dir)? })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.dir
+    }
+}
+
+impl Drop for RegisteredDir {
+    fn drop(&mut self) {
+        SCRATCH_REGISTRY.remove_dir(&self.dir);
+    }
+}
 
 /// Uniquely identifies a Cargo test target for `cargo metadata` cross-checking.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -174,8 +227,7 @@ impl TestArtifact {
     }
 }
 
-/// All relevant artifacts extracted from one `cargo test --no-run` JSON
-/// message stream.
+/// All relevant artifacts extracted from one Cargo JSON message stream.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedBuild {
     pub tests: Vec<TestArtifact>,
@@ -183,16 +235,10 @@ pub struct ParsedBuild {
     /// required settings. Workspace metadata determines whether to require
     /// an unoptimized artifact in addition to the two compiler checks.
     profile_violations: Vec<ArtifactProfileViolation>,
-    /// `(package_id, bin_name) -> executable`, used to populate
-    /// `CARGO_BIN_EXE_<bin_name>` for integration tests in that package. A
+    /// `(package_id, bin_name) -> executable`, used by `transform` and
+    /// `slip_run::find_slip` to take Cargo's reported `slip` executable. A
     /// second artifact for one key is an error of [`parse_cargo_messages`].
     pub bin_exes: BTreeMap<(String, String), PathBuf>,
-    /// `package_id -> runs` from `build-script-executed` messages, every
-    /// run in message order. Cargo runs one package's build script more
-    /// than once (for host and target, or with other features) and its
-    /// messages do not say which run a test belongs to, so [`build_specs`]
-    /// refuses a tested package with more than one distinct run.
-    pub build_runs: BTreeMap<String, Vec<BuildScriptRun>>,
 }
 
 /// A target's nonconforming or missing profile settings in Cargo's report.
@@ -226,7 +272,7 @@ impl ParsedBuild {
                 required.push("opt_level=0");
             }
             return Err(format!(
-                "{package} artifact `{}` has an unpinned build profile. Required: {}",
+                "{package} artifact `{}` has an unpinned build profile. Required: {}. Remove the Cargo profile override or unset the profile environment variable",
                 violation.target_name,
                 required.join(", "),
             ));
@@ -235,62 +281,30 @@ impl ParsedBuild {
     }
 }
 
-/// One `build-script-executed` message: its `out_dir` and its `env` entries.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct BuildScriptRun {
-    pub out_dir: Option<PathBuf>,
-    pub env: Vec<(String, String)>,
-}
-
-/// Target metadata extracted from `cargo metadata --no-deps --format-version 1`.
+/// One test binary invocation captured directly from Cargo via
+/// `xtask ci-run-test` (`docs/design/notes/258r-test-step-from-cargo.md` §4).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TargetMeta {
-    pub name: String,
-    pub kind: Vec<String>,
-    pub src_path: PathBuf,
-    pub test: bool,
-    pub required_features: Vec<String>,
+pub struct CapturedInvocation {
+    pub executable: PathBuf,
+    pub args: Vec<OsString>,
+    pub cwd: PathBuf,
+    pub env: Vec<(OsString, OsString)>,
 }
 
-/// Package metadata extracted from `cargo metadata --no-deps --format-version 1`.
+/// Package metadata extracted from `cargo metadata --no-deps --format-version 1`
+/// for timing keys, `NOT_IN_GATE` package-id-to-name lookup and, in
+/// [`ParsedBuild::verify_gate_profiles`], which packages are the workspace's.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PackageMeta {
     pub id: String,
     pub name: String,
-    pub version: String,
     pub manifest_path: PathBuf,
-    pub authors: Vec<String>,
-    pub description: Option<String>,
-    pub homepage: Option<String>,
-    pub repository: Option<String>,
-    pub license: Option<String>,
-    pub features: BTreeMap<String, Vec<String>>,
-    pub targets: Vec<TargetMeta>,
 }
 
-/// A `test: true` target skipped because one or more of its `required-features`
-/// are not enabled for the step's feature set.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SkippedTarget {
-    pub package: String,
-    pub target: String,
-    pub missing_features: Vec<String>,
-}
-
-/// Expected runnable test targets and any targets skipped due to disabled
-/// `required-features`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ExpectedTargets {
-    pub expected: BTreeSet<TargetKey>,
-    pub skipped_by_features: Vec<SkippedTarget>,
-}
-
-/// Workspace metadata used to populate `CARGO_PKG_*`, locate `<target>`, and
-/// cross-check discovered test targets.
+/// Workspace metadata used to locate `<target>` and join package IDs to names.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkspaceMeta {
     pub target_directory: Option<PathBuf>,
-    pub workspace_default_members: Vec<String>,
     pub packages: BTreeMap<String, PackageMeta>,
 }
 
@@ -303,17 +317,38 @@ pub struct BinarySpec {
     pub timing_key: String,
     /// Header label printed in `Running <display_path>`.
     pub display_path: String,
-    /// Identity for `cargo metadata` cross-check (`Some` for Cargo-built specs).
+    /// Target identity from Cargo's JSON artifact (`Some` for Cargo-built specs).
     pub target_key: Option<TargetKey>,
     pub executable: PathBuf,
     pub args: Vec<OsString>,
     pub cwd: Option<PathBuf>,
     pub env: Vec<(OsString, OsString)>,
+    /// When `true` (every spec captured from Cargo), `env` is the complete
+    /// environment for the child process (`RunOptions::base_env` is ignored).
+    /// When `false`, `env` is layered on top of `RunOptions::base_env`.
+    pub replace_env: bool,
+    /// Whether `executable` is a runner wrapping the test binary (so exit codes
+    /// `> 128` are decoded as [`FailureReason::RunnerSignal`]).
+    pub has_runner: bool,
     /// For a part of a split binary (spec/harness.md §2.1): the number of
     /// `--exact` names it was given. Its libtest summary must count exactly
     /// that many tests (passed + failed + ignored + measured), or it fails
     /// ([`FailureReason::TestCount`]).
     pub expected_tests: Option<usize>,
+    /// The member of `E` (its index in A0's test executables) the spec
+    /// was built from; its [`BinaryResult`] carries it, and the step's
+    /// ledger matches results by it (`ci::ledger`). 0 for a spec not built
+    /// by the test step.
+    pub member: usize,
+}
+
+/// The specs built from the session's records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeferredBatch {
+    pub specs: Vec<BinarySpec>,
+    /// Runner description for [`format_step_header`]: `"none"`, the common
+    /// words preceding the executable across all records, or `"mixed"`.
+    pub runner_desc: String,
 }
 
 /// Why a test binary failed.
@@ -328,6 +363,9 @@ pub enum FailureReason {
         signal: i32,
     },
     Spawn(String),
+    /// Its output could not be read back from the capture file the gate
+    /// kept open.
+    Capture(String),
     /// The gate's resident-memory cap killed it (spec/harness.md §2.1): the
     /// binary and its descendants held `rss_kb` KiB, over `cap_kb`.
     RssCap {
@@ -356,6 +394,7 @@ impl fmt::Display for FailureReason {
                 None => write!(f, "killed by signal {signal} (runner exit {code})"),
             },
             FailureReason::Spawn(err) => write!(f, "failed to run: {err}"),
+            FailureReason::Capture(err) => write!(f, "its output could not be read: {err}"),
             FailureReason::TestCount { expected, ran: Some(ran) } => {
                 write!(f, "ran {ran} test(s), but was given {expected} name(s) (--exact)")
             }
@@ -391,11 +430,42 @@ pub struct BinaryResult {
     pub display_path: String,
     pub target_key: Option<TargetKey>,
     pub duration: Duration,
-    pub failure: Option<FailureReason>,
+    /// [`BinarySpec::member`].
+    pub member: usize,
+    /// The exit status the gate observed, or why there is none (it could
+    /// not be started, waited for, or given its capture files).
+    pub status: Result<std::process::ExitStatus, String>,
+    /// The gate's own refusal, whatever the status: the memory cap, a
+    /// split part's test count, an output that could not be read back.
+    pub refused: Option<FailureReason>,
+    /// [`BinarySpec::has_runner`], for [`BinaryResult::failure`]'s display.
+    pub has_runner: bool,
+}
+
+impl BinaryResult {
+    /// Whether it passed: it exited with status 0
+    /// ([`std::process::ExitStatus::success`]) and the gate refused nothing
+    /// (`docs/design/notes/258r2-test-step-accounting.md` §7). The only
+    /// reader a verdict has.
+    pub fn passed(&self) -> bool {
+        self.refused.is_none() && self.status.as_ref().is_ok_and(std::process::ExitStatus::success)
+    }
+
+    /// Why it failed, for display; `None` when it [passed](Self::passed).
+    pub fn failure(&self) -> Option<FailureReason> {
+        if self.passed() {
+            return None;
+        }
+        Some(match (&self.refused, &self.status) {
+            (Some(reason), _) => reason.clone(),
+            (None, Ok(status)) => status_failure(*status, self.has_runner),
+            (None, Err(e)) => FailureReason::Spawn(e.clone()),
+        })
+    }
 }
 
 /// Aggregate outcome of running a batch of test binaries.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct RunSummary {
     pub ok: bool,
     pub binaries_run: usize,
@@ -420,7 +490,6 @@ pub struct ConcurrencyLimit {
 #[derive(Debug, Clone)]
 pub struct RunOptions<'a> {
     pub max_parallel: usize,
-    pub runner: Option<&'a [OsString]>,
     pub scratch_base: Option<&'a Path>,
     pub heartbeat: Duration,
     /// When `true`, strips verbose passing-test `--show-output` blocks while
@@ -428,7 +497,7 @@ pub struct RunOptions<'a> {
     pub filter_show_output: bool,
     /// Base allow-listed environment passed to every child binary after
     /// `env_clear()` (WP-246 FR2 / Design 246r §2.1). Per-binary [`BinarySpec::env`]
-    /// entries are layered on top.
+    /// entries are layered on top unless [`BinarySpec::replace_env`] is `true`.
     pub base_env: &'a [(OsString, OsString)],
     /// The per-binary resident-memory cap in KiB (`SLIP_TEST_RSS_CAP_KB`;
     /// `None` or 0: none). A binary whose resident memory, summed with its
@@ -437,11 +506,10 @@ pub struct RunOptions<'a> {
     pub rss_cap_kb: Option<u64>,
 }
 
-impl<'a> RunOptions<'a> {
-    pub fn new(max_parallel: usize, runner: Option<&'a [OsString]>) -> Self {
+impl RunOptions<'_> {
+    pub fn new(max_parallel: usize) -> Self {
         Self {
             max_parallel,
-            runner,
             scratch_base: None,
             heartbeat: DEFAULT_HEARTBEAT,
             filter_show_output: false,
@@ -452,7 +520,8 @@ impl<'a> RunOptions<'a> {
 }
 
 /// Parses Cargo's newline-delimited JSON output from
-/// `cargo test --no-run --message-format=json-render-diagnostics`.
+/// `cargo test --no-run --message-format=json-render-diagnostics`
+/// (or `cargo build --message-format=json-render-diagnostics`).
 ///
 /// Fails closed on:
 /// - any non-empty line that is not a valid JSON object with a string `reason`;
@@ -460,8 +529,6 @@ impl<'a> RunOptions<'a> {
 ///   `manifest_path`, `target.name`, or `target.kind`;
 /// - any `profile.test == true` artifact missing a non-empty `executable` or
 ///   `target.src_path`;
-/// - any `build-script-executed` missing `package_id` or containing a
-///   malformed `env` entry;
 /// - any `build-finished` with `success == false`.
 pub fn parse_cargo_messages(stream: &str) -> Result<ParsedBuild, String> {
     parse_cargo_output(stream, false)
@@ -493,7 +560,6 @@ fn parse_cargo_output(stream: &str, check_only: bool) -> Result<ParsedBuild, Str
             return Err(format!("cargo JSON stream line {lineno}: missing string `reason`"));
         };
         match reason {
-            "build-script-executed" => parse_build_script_message(&value, lineno, &mut parsed)?,
             "compiler-artifact" => {
                 parse_compiler_artifact_message(&value, lineno, &mut parsed, check_only)?;
                 has_artifacts = true;
@@ -520,82 +586,6 @@ fn parse_cargo_output(stream: &str, check_only: bool) -> Result<ParsedBuild, Str
         return Err("cargo check-mode JSON must report compiler-artifact and build-finished".into());
     }
     Ok(parsed)
-}
-
-fn parse_build_script_message(
-    value: &Value,
-    lineno: usize,
-    parsed: &mut ParsedBuild,
-) -> Result<(), String> {
-    let Some(pkg_id) = value.get("package_id").and_then(Value::as_str).filter(|s| !s.is_empty())
-    else {
-        return Err(format!(
-            "cargo JSON stream line {lineno}: build-script-executed missing `package_id`"
-        ));
-    };
-    let mut run = BuildScriptRun {
-        out_dir: value
-            .get("out_dir")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from),
-        env: Vec::new(),
-    };
-    if let Some(env_val) = value.get("env") {
-        let Some(entries) = env_val.as_array() else {
-            return Err(format!(
-                "cargo JSON stream line {lineno}: build-script-executed `env` is not an array"
-            ));
-        };
-        let mut pairs = Vec::with_capacity(entries.len());
-        for entry in entries {
-            let Some(pair) = entry.as_array() else {
-                return Err(format!(
-                    "cargo JSON stream line {lineno}: build-script-executed `env` entry is not a pair"
-                ));
-            };
-            if pair.len() != 2 {
-                return Err(format!(
-                    "cargo JSON stream line {lineno}: build-script-executed `env` entry must have 2 elements"
-                ));
-            }
-            let (Some(k), Some(v)) = (pair[0].as_str(), pair[1].as_str()) else {
-                return Err(format!(
-                    "cargo JSON stream line {lineno}: build-script-executed `env` pair must be strings"
-                ));
-            };
-            pairs.push((k.to_owned(), v.to_owned()));
-        }
-        run.env = pairs;
-    }
-    parsed.build_runs.entry(pkg_id.to_owned()).or_default().push(run);
-    Ok(())
-}
-
-/// The one build-script run of `package_id` its tests see, if it has one
-/// (`spec/harness.md` §2 residue (7)): runs that are equal count once; two
-/// distinct runs are an error, whatever their order in cargo's messages.
-pub fn tested_build_run<'a>(
-    parsed: &'a ParsedBuild,
-    package_id: &str,
-) -> Result<Option<&'a BuildScriptRun>, String> {
-    let Some(runs) = parsed.build_runs.get(package_id) else {
-        return Ok(None);
-    };
-    let mut distinct: Vec<&BuildScriptRun> = Vec::new();
-    for run in runs {
-        if !distinct.contains(&run) {
-            distinct.push(run);
-        }
-    }
-    match distinct.as_slice() {
-        [] => Ok(None),
-        [one] => Ok(Some(one)),
-        many => Err(format!(
-            "package `{package_id}` ran its build script {} times; cargo's messages do not say which run its tests belong to",
-            many.len()
-        )),
-    }
 }
 
 fn unpinned_profile_checks(profile: &Value) -> Vec<&'static str> {
@@ -721,7 +711,9 @@ fn parse_compiler_artifact_message(
 
 /// Parses the JSON output of `cargo metadata --no-deps --format-version 1`.
 ///
-/// Fails closed on malformed JSON or missing required package/target fields.
+/// Extracts `target_directory` and the package-id-to-name map used for timing
+/// keys and `NOT_IN_GATE`. Fails closed on malformed JSON or missing required
+/// package fields.
 pub fn parse_metadata(text: &str) -> Result<WorkspaceMeta, String> {
     let value =
         json::parse(text.as_bytes()).map_err(|e| format!("malformed cargo metadata JSON: {e}"))?;
@@ -730,25 +722,6 @@ pub fn parse_metadata(text: &str) -> Result<WorkspaceMeta, String> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
-    let workspace_default_members = match value.get("workspace_default_members") {
-        Some(v) => {
-            let Some(arr) = v.as_array() else {
-                return Err("cargo metadata: `workspace_default_members` is not an array".into());
-            };
-            let mut members = Vec::with_capacity(arr.len());
-            for item in arr {
-                let Some(id) = item.as_str() else {
-                    return Err(
-                        "cargo metadata: non-string entry in `workspace_default_members`".into()
-                    );
-                };
-                members.push(id.to_owned());
-            }
-            members
-        }
-        None => Vec::new(),
-    };
-
     let Some(arr) = value.get("packages").and_then(Value::as_array) else {
         return Err("cargo metadata: missing `packages` array".into());
     };
@@ -757,11 +730,11 @@ pub fn parse_metadata(text: &str) -> Result<WorkspaceMeta, String> {
         let meta = parse_package_meta(pkg)?;
         packages.insert(meta.id.clone(), meta);
     }
-    Ok(WorkspaceMeta { target_directory, workspace_default_members, packages })
+    Ok(WorkspaceMeta { target_directory, packages })
 }
 
 fn parse_package_meta(pkg: &Value) -> Result<PackageMeta, String> {
-    let (Some(id), Some(name), Some(version), Some(manifest_path)) = (
+    let (Some(id), Some(name), Some(_version), Some(manifest_path)) = (
         pkg.get("id").and_then(Value::as_str),
         pkg.get("name").and_then(Value::as_str),
         pkg.get("version").and_then(Value::as_str),
@@ -771,485 +744,232 @@ fn parse_package_meta(pkg: &Value) -> Result<PackageMeta, String> {
             "cargo metadata: package missing `id`, `name`, `version`, or `manifest_path`".into()
         );
     };
-    let authors = pkg
-        .get("authors")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-        .unwrap_or_default();
-    let features = parse_package_features(pkg, name)?;
-    let Some(targets_arr) = pkg.get("targets").and_then(Value::as_array) else {
+    if pkg.get("targets").and_then(Value::as_array).is_none() {
         return Err(format!("cargo metadata: package `{name}` missing `targets` array"));
-    };
-    let mut targets = Vec::with_capacity(targets_arr.len());
-    for t in targets_arr {
-        targets.push(parse_target_meta(t, name)?);
     }
     Ok(PackageMeta {
         id: id.to_owned(),
         name: name.to_owned(),
-        version: version.to_owned(),
         manifest_path: PathBuf::from(manifest_path),
-        authors,
-        description: pkg.get("description").and_then(Value::as_str).map(str::to_owned),
-        homepage: pkg.get("homepage").and_then(Value::as_str).map(str::to_owned),
-        repository: pkg.get("repository").and_then(Value::as_str).map(str::to_owned),
-        license: pkg.get("license").and_then(Value::as_str).map(str::to_owned),
-        features,
-        targets,
     })
 }
 
-fn parse_package_features(
-    pkg: &Value,
-    name: &str,
-) -> Result<BTreeMap<String, Vec<String>>, String> {
-    let Some(v) = pkg.get("features") else {
-        return Ok(BTreeMap::new());
+const CAPTURE_MAGIC: &[u8] = b"SLIPCAP1\0";
+
+/// Raw platform bytes of an [`OsStr`] (verbatim on Unix).
+pub fn os_to_bytes(s: &OsStr) -> Vec<u8> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        s.as_bytes().to_vec()
+    }
+    #[cfg(not(unix))]
+    {
+        s.to_string_lossy().as_bytes().to_vec()
+    }
+}
+
+/// An [`OsString`] of raw platform bytes (verbatim on Unix).
+pub fn bytes_to_os(bytes: Vec<u8>) -> OsString {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt as _;
+        OsString::from_vec(bytes)
+    }
+    #[cfg(not(unix))]
+    {
+        OsString::from(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
+/// Whether `path` is safe to embed in Cargo's runner variable prefix and
+/// `--config` literal string (`docs/design/notes/258r-test-step-from-cargo.md`
+/// §4): non-empty UTF-8 whose every byte is ASCII alphanumeric or one of
+/// `/ . _ - +`.
+pub fn is_safe_runner_path(path: &Path) -> bool {
+    let Some(s) = path.to_str() else {
+        return false;
     };
-    let Some(obj) = v.as_object() else {
-        return Err(format!("cargo metadata: package `{name}` `features` is not an object"));
-    };
-    let mut map = BTreeMap::new();
-    for (fname, fdeps) in obj {
-        let Some(dep_arr) = fdeps.as_array() else {
-            return Err(format!(
-                "cargo metadata: package `{name}` feature `{fname}` is not an array"
-            ));
-        };
-        let mut deps = Vec::with_capacity(dep_arr.len());
-        for item in dep_arr {
-            let Some(d) = item.as_str() else {
-                return Err(format!(
-                    "cargo metadata: package `{name}` feature `{fname}` has non-string entry"
-                ));
-            };
-            deps.push(d.to_owned());
-        }
-        map.insert(fname.clone(), deps);
-    }
-    Ok(map)
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'_' | b'-' | b'+'))
 }
 
-fn parse_target_meta(t: &Value, pkg_name: &str) -> Result<TargetMeta, String> {
-    let (Some(tname), Some(src_path), Some(test_flag)) = (
-        t.get("name").and_then(Value::as_str),
-        t.get("src_path").and_then(Value::as_str),
-        t.get("test").and_then(Value::as_bool),
-    ) else {
-        return Err(format!(
-            "cargo metadata: package `{pkg_name}` target missing `name`, `src_path`, or `test`"
-        ));
-    };
-    let Some(kind_arr) = t.get("kind").and_then(Value::as_array) else {
-        return Err(format!(
-            "cargo metadata: package `{pkg_name}` target `{tname}` missing `kind`"
-        ));
-    };
-    let mut kind = Vec::with_capacity(kind_arr.len());
-    for item in kind_arr {
-        let Some(k) = item.as_str() else {
-            return Err(format!(
-                "cargo metadata: package `{pkg_name}` target `{tname}` non-string `kind`"
-            ));
-        };
-        kind.push(k.to_owned());
-    }
-    let required_features = match t.get("required-features") {
-        Some(v) => {
-            let Some(rf_arr) = v.as_array() else {
-                return Err(format!(
-                    "cargo metadata: package `{pkg_name}` target `{tname}` `required-features` is not an array"
-                ));
-            };
-            let mut rfs = Vec::with_capacity(rf_arr.len());
-            for item in rf_arr {
-                let Some(rf) = item.as_str() else {
-                    return Err(format!(
-                        "cargo metadata: package `{pkg_name}` target `{tname}` non-string `required-features`"
-                    ));
-                };
-                rfs.push(rf.to_owned());
-            }
-            rfs
-        }
-        None => Vec::new(),
-    };
-    Ok(TargetMeta {
-        name: tname.to_owned(),
-        kind,
-        src_path: PathBuf::from(src_path),
-        test: test_flag,
-        required_features,
-    })
-}
-
-/// Computes the set of features enabled for `pkg` under default features plus
-/// any `extra_features` (or without `default` when `no_default_features`).
-fn enabled_features(
-    pkg: &PackageMeta,
-    extra_features: &[&str],
-    no_default_features: bool,
-) -> BTreeSet<String> {
-    let mut enabled = BTreeSet::new();
-    let mut queue = VecDeque::new();
-    if !no_default_features && pkg.features.contains_key("default") {
-        queue.push_back("default".to_owned());
-    }
-    for &f in extra_features {
-        if !f.is_empty() {
-            queue.push_back(f.to_owned());
-        }
-    }
-    while let Some(feat) = queue.pop_front() {
-        if !enabled.insert(feat.clone()) {
-            continue;
-        }
-        if let Some(deps) = pkg.features.get(&feat) {
-            for dep in deps {
-                if dep.starts_with("dep:") {
-                    continue;
-                }
-                if let Some((dep_name, _)) = dep.split_once('/') {
-                    let is_weak = dep_name.ends_with('?');
-                    let clean = dep_name.trim_end_matches('?');
-                    if !is_weak && pkg.features.contains_key(clean) {
-                        queue.push_back(clean.to_owned());
-                    }
-                } else {
-                    queue.push_back(dep.clone());
-                }
-            }
-        }
-    }
-    enabled
-}
-
-/// Computes the exact set of runnable targets with `test == true` expected from
-/// `cargo metadata` for the selected packages (`selected_packages` empty means
-/// `workspace_default_members`, matching `cargo test` with no `-p`), using each
-/// package's default features. Targets whose `required-features` are not
-/// enabled are skipped and recorded in [`ExpectedTargets::skipped_by_features`].
-pub fn expected_test_targets(
-    meta: &WorkspaceMeta,
-    selected_packages: &[&str],
-) -> Result<ExpectedTargets, String> {
-    expected_test_targets_with_features(meta, selected_packages, &[], false)
-}
-
-/// [`expected_test_targets`] with explicit feature selection.
-pub fn expected_test_targets_with_features(
-    meta: &WorkspaceMeta,
-    selected_packages: &[&str],
-    extra_features: &[&str],
-    no_default_features: bool,
-) -> Result<ExpectedTargets, String> {
-    let mut selected: Vec<&PackageMeta> = Vec::new();
-    if selected_packages.is_empty() {
-        if meta.workspace_default_members.is_empty() {
-            selected.extend(meta.packages.values());
-        } else {
-            for id in &meta.workspace_default_members {
-                let Some(pkg) = meta.packages.get(id) else {
-                    return Err(format!(
-                        "cargo metadata: workspace default member `{id}` missing from `packages`"
-                    ));
-                };
-                selected.push(pkg);
-            }
-        }
-    } else {
-        for &pkg_name in selected_packages {
-            let matching: Vec<&PackageMeta> =
-                meta.packages.values().filter(|p| p.name == pkg_name).collect();
-            if matching.is_empty() {
-                return Err(format!(
-                    "cargo metadata: selected package `{pkg_name}` not found in workspace"
-                ));
-            }
-            selected.extend(matching);
-        }
-    }
-
-    let mut expected = BTreeSet::new();
-    let mut skipped_by_features = Vec::new();
-    for pkg in selected {
-        let enabled = enabled_features(pkg, extra_features, no_default_features);
-        for target in &pkg.targets {
-            if !target.test {
-                continue;
-            }
-            let missing_features: Vec<String> = target
-                .required_features
-                .iter()
-                .filter(|rf| !enabled.contains(*rf))
-                .cloned()
-                .collect();
-            if !missing_features.is_empty() {
-                skipped_by_features.push(SkippedTarget {
-                    package: pkg.name.clone(),
-                    target: target.name.clone(),
-                    missing_features,
-                });
-                continue;
-            }
-            expected.insert(TargetKey {
-                package_id: pkg.id.clone(),
-                name: target.name.clone(),
-                kind: target.kind.clone(),
-                src_path: target.src_path.clone(),
-            });
-        }
-    }
-    if expected.is_empty() {
-        return Err("cargo metadata reported 0 targets with `test: true` for this step".into());
-    }
-    Ok(ExpectedTargets { expected, skipped_by_features })
-}
-
-/// Formats a clear note naming targets skipped due to disabled
-/// `required-features`, or `None` when none were skipped.
-pub fn format_skipped_features_note(step_name: &str, skipped: &[SkippedTarget]) -> Option<String> {
-    if skipped.is_empty() {
-        return None;
-    }
-    let word = if skipped.len() == 1 { "target" } else { "targets" };
-    let items: Vec<String> = skipped
-        .iter()
-        .map(|s| {
-            format!("{}::{} (requires {})", s.package, s.target, s.missing_features.join(", "))
-        })
-        .collect();
-    Some(format!(
-        "{step_name}: note: skipped {} test {word} with disabled required-features: {}",
-        skipped.len(),
-        items.join("; ")
-    ))
-}
-
-/// Cross-checks that `specs` contains every runnable `test: true` target from
-/// `meta` (within `selected_packages`, skipping targets whose
-/// `required-features` are not enabled) **exactly once**, with no missing,
-/// duplicate, or unexpected targets, and at least 1 binary.
-pub fn verify_specs_match_metadata(
-    specs: &[BinarySpec],
-    meta: &WorkspaceMeta,
-    selected_packages: &[&str],
-) -> Result<ExpectedTargets, String> {
-    let expected_targets = expected_test_targets(meta, selected_packages)?;
-    let expected = &expected_targets.expected;
-    if specs.is_empty() {
-        return Err(format!(
-            "discovered 0 test binaries, expected {} from cargo metadata",
-            expected.len()
-        ));
-    }
-
-    let mut seen = BTreeSet::new();
-    for spec in specs {
-        let Some(key) = &spec.target_key else {
-            return Err(format!(
-                "test binary `{}` is missing target metadata for cross-check",
-                spec.name
-            ));
-        };
-        if !seen.insert(key.clone()) {
-            return Err(format!(
-                "duplicate test target `{}` ({}) in build output",
-                key.name,
-                key.src_path.display()
-            ));
-        }
-        if !expected.contains(key) {
-            return Err(format!(
-                "unexpected test target `{}` ({}) not in selected cargo metadata targets",
-                key.name,
-                key.src_path.display()
-            ));
-        }
-    }
-
-    let missing: Vec<String> = expected
-        .difference(&seen)
-        .map(|k| format!("{} ({})", k.name, k.src_path.display()))
-        .collect();
-    if !missing.is_empty() {
-        return Err(format!(
-            "missing {} test target(s) declared in cargo metadata: {}",
-            missing.len(),
-            missing.join(", ")
-        ));
-    }
-    Ok(expected_targets)
-}
-
-/// Verifies after execution that every expected test target ran exactly once.
-pub fn verify_results_match_expected(
-    summary: &RunSummary,
-    expected: &BTreeSet<TargetKey>,
-) -> Result<(), String> {
-    if summary.binaries_run == 0 || summary.results.is_empty() {
-        return Err(format!("ran 0 test binaries, expected {}", expected.len()));
-    }
-    if summary.binaries_run != expected.len() || summary.results.len() != expected.len() {
-        return Err(format!(
-            "ran {} test binaries ({} results), expected {}",
-            summary.binaries_run,
-            summary.results.len(),
-            expected.len()
-        ));
-    }
-    let mut ran = BTreeSet::new();
-    for res in &summary.results {
-        let Some(key) = &res.target_key else {
-            return Err(format!("result `{}` missing target metadata", res.name));
-        };
-        if !ran.insert(key.clone()) {
-            return Err(format!("test target `{}` ran more than once", key.name));
-        }
-    }
-    if ran != *expected {
-        let missing: Vec<String> = expected
-            .difference(&ran)
-            .map(|k| format!("{} ({})", k.name, k.src_path.display()))
-            .collect();
-        return Err(format!(
-            "executed test targets did not match expected set (missing: {})",
-            missing.join(", ")
-        ));
-    }
+fn push_len_bytes(buf: &mut Vec<u8>, bytes: &[u8]) -> Result<(), String> {
+    let len =
+        u32::try_from(bytes.len()).map_err(|_| "capture field exceeds u32::MAX".to_owned())?;
+    buf.extend_from_slice(&len.to_le_bytes());
+    buf.extend_from_slice(bytes);
     Ok(())
 }
 
-/// Builds runnable [`BinarySpec`] entries from parsed Cargo artifacts and
-/// workspace metadata.
-///
-/// Sets the exact runtime environment Cargo passes to test binaries:
-/// `CARGO`, `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH`, `CARGO_PKG_*`,
-/// `OUT_DIR`, build-script `cargo:rustc-env` entries, and `CARGO_BIN_EXE_*`
-/// (on integration tests only). Does not set compile-time-only variables
-/// (`CARGO_CRATE_NAME`, `CARGO_TARGET_TMPDIR`).
-///
-/// A package with a test binary whose build script ran more than once
-/// ([`tested_build_run`]) is an error: the first such package in
-/// `package_id` order, whatever the order of cargo's messages.
-pub fn build_specs(
-    parsed: &ParsedBuild,
-    meta: &WorkspaceMeta,
-    cargo: &OsStr,
-    root: &Path,
-) -> Result<Vec<BinarySpec>, String> {
-    let tested: BTreeSet<&str> = parsed.tests.iter().map(|art| art.package_id.as_str()).collect();
-    for package_id in tested {
-        tested_build_run(parsed, package_id)?;
+/// Encodes one [`CapturedInvocation`] into the `SLIPCAP1` binary wire format
+/// written by `xtask ci-run-test`.
+pub fn encode_capture_record(inv: &CapturedInvocation) -> Result<Vec<u8>, String> {
+    let mut buf = Vec::new();
+    buf.extend_from_slice(CAPTURE_MAGIC);
+    push_len_bytes(&mut buf, &os_to_bytes(inv.cwd.as_os_str()))?;
+    let argv_len = u32::try_from(inv.args.len() + 1)
+        .map_err(|_| "capture argv exceeds u32::MAX".to_owned())?;
+    buf.extend_from_slice(&argv_len.to_le_bytes());
+    push_len_bytes(&mut buf, &os_to_bytes(inv.executable.as_os_str()))?;
+    for arg in &inv.args {
+        push_len_bytes(&mut buf, &os_to_bytes(arg))?;
     }
-    Ok(parsed
-        .tests
-        .iter()
-        .map(|art| {
-            let pkg = meta
-                .packages
-                .get(&art.package_id)
-                .or_else(|| meta.packages.values().find(|p| p.manifest_path == art.manifest_path));
-            let manifest_dir = art.manifest_path.parent().map(Path::to_path_buf);
-            let pkg_name = pkg.map_or_else(
-                || {
-                    manifest_dir
-                        .as_deref()
-                        .and_then(Path::file_name)
-                        .and_then(OsStr::to_str)
-                        .unwrap_or(&art.target_name)
-                        .to_owned()
-                },
-                |p| p.name.clone(),
-            );
-            let kind_tag = art.target_kind.first().map_or("test", String::as_str);
-            let timing_key = format!("{pkg_name}::{kind_tag}::{}", art.target_name);
-            let rel = art.src_path.strip_prefix(root).unwrap_or(&art.src_path);
-            let display_path = format!("{} ({})", rel.display(), art.executable.display());
-
-            let mut env: Vec<(OsString, OsString)> = Vec::new();
-            env.push(("CARGO".into(), cargo.to_os_string()));
-            if let Some(dir) = &manifest_dir {
-                env.push(("CARGO_MANIFEST_DIR".into(), dir.as_os_str().to_os_string()));
-            }
-            env.push(("CARGO_MANIFEST_PATH".into(), art.manifest_path.as_os_str().to_os_string()));
-
-            if let Some(p) = pkg {
-                env.push(("CARGO_PKG_NAME".into(), p.name.clone().into()));
-                env.push(("CARGO_PKG_VERSION".into(), p.version.clone().into()));
-                let (major, minor, patch, pre) = split_semver(&p.version);
-                env.push(("CARGO_PKG_VERSION_MAJOR".into(), major.into()));
-                env.push(("CARGO_PKG_VERSION_MINOR".into(), minor.into()));
-                env.push(("CARGO_PKG_VERSION_PATCH".into(), patch.into()));
-                env.push(("CARGO_PKG_VERSION_PRE".into(), pre.into()));
-                env.push(("CARGO_PKG_AUTHORS".into(), p.authors.join(":").into()));
-                env.push((
-                    "CARGO_PKG_DESCRIPTION".into(),
-                    p.description.clone().unwrap_or_default().into(),
-                ));
-                env.push((
-                    "CARGO_PKG_HOMEPAGE".into(),
-                    p.homepage.clone().unwrap_or_default().into(),
-                ));
-                env.push((
-                    "CARGO_PKG_REPOSITORY".into(),
-                    p.repository.clone().unwrap_or_default().into(),
-                ));
-                env.push((
-                    "CARGO_PKG_LICENSE".into(),
-                    p.license.clone().unwrap_or_default().into(),
-                ));
-            } else {
-                env.push(("CARGO_PKG_NAME".into(), pkg_name.into()));
-            }
-
-            // Checked above: at most one distinct run.
-            if let Ok(Some(run)) = tested_build_run(parsed, &art.package_id) {
-                if let Some(out_dir) = &run.out_dir {
-                    env.push(("OUT_DIR".into(), out_dir.as_os_str().to_os_string()));
-                }
-                for (k, v) in &run.env {
-                    env.push((OsString::from(k), OsString::from(v)));
-                }
-            }
-            // Cargo exposes `CARGO_BIN_EXE_<name>` only to integration tests
-            // (`target.kind` contains `"test"`), not unit-test binaries.
-            if art.target_kind.iter().any(|k| k == "test") {
-                for ((bin_pkg, bin_name), exe) in &parsed.bin_exes {
-                    if bin_pkg == &art.package_id {
-                        env.push((
-                            format!("CARGO_BIN_EXE_{bin_name}").into(),
-                            exe.as_os_str().to_os_string(),
-                        ));
-                    }
-                }
-            }
-
-            BinarySpec {
-                name: art.target_name.clone(),
-                timing_key,
-                display_path,
-                target_key: Some(art.target_key()),
-                executable: art.executable.clone(),
-                args: Vec::new(),
-                cwd: manifest_dir,
-                env,
-                expected_tests: None,
-            }
-        })
-        .collect())
+    let env_len =
+        u32::try_from(inv.env.len()).map_err(|_| "capture env exceeds u32::MAX".to_owned())?;
+    buf.extend_from_slice(&env_len.to_le_bytes());
+    for (k, v) in &inv.env {
+        push_len_bytes(&mut buf, &os_to_bytes(k))?;
+        push_len_bytes(&mut buf, &os_to_bytes(v))?;
+    }
+    Ok(buf)
 }
 
-/// Splits a semver string (`major.minor.patch[-pre][+build]`) into Cargo's
-/// four `CARGO_PKG_VERSION_*` fields.
-fn split_semver(version: &str) -> (&str, &str, &str, &str) {
-    let without_build = version.split_once('+').map_or(version, |(v, _)| v);
-    let (core, pre) = without_build.split_once('-').map_or((without_build, ""), |(c, p)| (c, p));
-    let mut parts = core.split('.');
-    let major = parts.next().unwrap_or("");
-    let minor = parts.next().unwrap_or("");
-    let patch = parts.next().unwrap_or("");
-    (major, minor, patch, pre)
+fn take_u32(slice: &mut &[u8], what: &str) -> Result<usize, String> {
+    if slice.len() < 4 {
+        return Err(format!("truncated capture record while reading {what}"));
+    }
+    let (head, tail) = slice.split_at(4);
+    *slice = tail;
+    let n = u32::from_le_bytes([head[0], head[1], head[2], head[3]]);
+    usize::try_from(n).map_err(|_| format!("capture record {what} overflows usize"))
+}
+
+fn take_bytes(slice: &mut &[u8], what: &str) -> Result<Vec<u8>, String> {
+    let len = take_u32(slice, what)?;
+    if slice.len() < len {
+        return Err(format!("truncated capture record while reading {what} bytes"));
+    }
+    let (head, tail) = slice.split_at(len);
+    *slice = tail;
+    Ok(head.to_vec())
+}
+
+/// Parses one binary capture record written by `xtask ci-run-test`,
+/// failing closed on wrong magic, truncation, empty argv, or trailing bytes.
+pub fn parse_capture_record(bytes: &[u8]) -> Result<CapturedInvocation, String> {
+    let Some(mut rest) = bytes.strip_prefix(CAPTURE_MAGIC) else {
+        return Err("malformed capture record: missing magic header".into());
+    };
+    let cwd_bytes = take_bytes(&mut rest, "cwd")?;
+    if cwd_bytes.is_empty() {
+        return Err("malformed capture record: empty cwd".into());
+    }
+    let cwd = PathBuf::from(bytes_to_os(cwd_bytes));
+    let argv_len = take_u32(&mut rest, "argv length")?;
+    if argv_len == 0 {
+        return Err("malformed capture record: empty argv".into());
+    }
+    let exe_bytes = take_bytes(&mut rest, "executable")?;
+    if exe_bytes.is_empty() {
+        return Err("malformed capture record: empty executable".into());
+    }
+    let executable = PathBuf::from(bytes_to_os(exe_bytes));
+    let mut args = Vec::with_capacity(argv_len - 1);
+    for _ in 1..argv_len {
+        args.push(bytes_to_os(take_bytes(&mut rest, "arg")?));
+    }
+    let env_len = take_u32(&mut rest, "env length")?;
+    let mut env = Vec::with_capacity(env_len);
+    for _ in 0..env_len {
+        let k = take_bytes(&mut rest, "env key")?;
+        if k.is_empty() {
+            return Err("malformed capture record: empty env key".into());
+        }
+        let v = take_bytes(&mut rest, "env value")?;
+        env.push((bytes_to_os(k), bytes_to_os(v)));
+    }
+    if !rest.is_empty() {
+        return Err(format!("malformed capture record: {} trailing byte(s)", rest.len()));
+    }
+    Ok(CapturedInvocation { executable, args, cwd, env })
+}
+
+/// The key of a test binary across builds and slices:
+/// `<package>::<kind>::<target>` ([`TIMES_FILE`], `bench/ci-shards.toml`).
+pub fn timing_key(art: &TestArtifact, meta: &WorkspaceMeta) -> String {
+    let pkg = meta
+        .packages
+        .get(&art.package_id)
+        .or_else(|| meta.packages.values().find(|p| p.manifest_path == art.manifest_path));
+    let pkg_name = pkg.map_or_else(
+        || {
+            art.manifest_path
+                .parent()
+                .and_then(Path::file_name)
+                .and_then(OsStr::to_str)
+                .unwrap_or(&art.target_name)
+                .to_owned()
+        },
+        |p| p.name.clone(),
+    );
+    let kind_tag = art.target_kind.first().map_or("test", String::as_str);
+    format!("{pkg_name}::{kind_tag}::{}", art.target_name)
+}
+
+/// The specs of the session's records
+/// (`docs/design/notes/258r2-test-step-accounting.md` §4.1): one per
+/// record, keyed by its member of `E` (the index in `parsed.tests`), in
+/// `E`'s order, each the record's argv, cwd and environment and nothing
+/// else. The record's argv holds the member's path exactly once (the gate
+/// stored it only then); the words in front of it are the runner.
+pub fn build_deferred_specs(
+    parsed: &ParsedBuild,
+    records: &BTreeMap<usize, CapturedInvocation>,
+    meta: &WorkspaceMeta,
+    root: &Path,
+) -> Result<DeferredBatch, String> {
+    let mut specs = Vec::with_capacity(records.len());
+    let mut common_runner: Option<String> = None;
+    for (&member, inv) in records {
+        let art = parsed.tests.get(member).ok_or_else(|| {
+            format!("a record for test binary {member}, which cargo did not name")
+        })?;
+        let path = os_to_bytes(art.executable.as_os_str());
+        let argv: Vec<&OsStr> = std::iter::once(inv.executable.as_os_str())
+            .chain(inv.args.iter().map(OsString::as_os_str))
+            .collect();
+        let at: Vec<usize> = argv
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| os_to_bytes(a) == path)
+            .map(|(i, _)| i)
+            .collect();
+        let [at] = at[..] else {
+            return Err(format!(
+                "the record of `{}` names it {} times",
+                art.executable.display(),
+                at.len()
+            ));
+        };
+        let this_runner = if at == 0 {
+            "none".to_owned()
+        } else {
+            argv[..at].iter().map(|w| w.to_string_lossy()).collect::<Vec<_>>().join(" ")
+        };
+        match &mut common_runner {
+            None => common_runner = Some(this_runner),
+            Some(prev) if *prev != this_runner => "mixed".clone_into(prev),
+            Some(_) => {}
+        }
+        let rel = art.src_path.strip_prefix(root).unwrap_or(&art.src_path);
+        specs.push(BinarySpec {
+            name: art.target_name.clone(),
+            timing_key: timing_key(art, meta),
+            display_path: format!("{} ({})", rel.display(), art.executable.display()),
+            target_key: Some(art.target_key()),
+            executable: inv.executable.clone(),
+            args: inv.args.clone(),
+            cwd: Some(inv.cwd.clone()),
+            env: inv.env.clone(),
+            replace_env: true,
+            has_runner: at > 0,
+            expected_tests: None,
+            member,
+        });
+    }
+    Ok(DeferredBatch { specs, runner_desc: common_runner.unwrap_or_else(|| "none".to_owned()) })
 }
 
 /// Reads the effective cgroup memory limit in bytes: cgroup v2 `memory.max`
@@ -1359,32 +1079,28 @@ pub fn format_step_header(
     binary_count: usize,
     limit: ConcurrencyLimit,
     pool: &Pool,
-    runner: Option<&[OsString]>,
+    runner_desc: &str,
 ) -> String {
     let word = if binary_count == 1 { "binary" } else { "binaries" };
     let js = pool.describe().unwrap_or_else(|| "none".to_owned());
-    let runner_desc = match runner {
-        Some(parts) if !parts.is_empty() => {
-            parts.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join(" ")
-        }
-        _ => "none".to_owned(),
-    };
+    let runner_label = if runner_desc.is_empty() { "none" } else { runner_desc };
     match limit.memory_cap {
         Some(mc) => format!(
             "{step_name}: running {binary_count} {word} \
-             (N={}, ci_jobs={}, mem_cap={mc}, jobserver={js}, runner={runner_desc})",
+             (N={}, ci_jobs={}, mem_cap={mc}, jobserver={js}, runner={runner_label})",
             limit.max_parallel, limit.ci_jobs
         ),
         None => format!(
             "{step_name}: running {binary_count} {word} \
-             (N={}, ci_jobs={}, mem_cap=unbounded, jobserver={js}, runner={runner_desc})",
+             (N={}, ci_jobs={}, mem_cap=unbounded, jobserver={js}, runner={runner_label})",
             limit.max_parallel, limit.ci_jobs
         ),
     }
 }
 
 /// The Cargo environment variable name for a target triple's runner:
-/// `CARGO_TARGET_<TRIPLE_UPPER_UNDERSCORE>_RUNNER`.
+/// `CARGO_TARGET_<TRIPLE_UPPER_UNDERSCORE>_RUNNER` (used by `ci-env` entry
+/// probe).
 pub fn runner_env_var(target_triple: &str) -> String {
     let upper: String = target_triple
         .chars()
@@ -1396,36 +1112,9 @@ pub fn runner_env_var(target_triple: &str) -> String {
     format!("CARGO_TARGET_{upper}_RUNNER")
 }
 
-/// Splits a `CARGO_TARGET_<TRIPLE>_RUNNER` value on ASCII whitespace, matching
-/// Cargo's runner argument splitting.
-pub fn parse_runner(value: &str) -> Option<Vec<OsString>> {
-    let parts: Vec<OsString> = value.split_ascii_whitespace().map(OsString::from).collect();
-    if parts.is_empty() { None } else { Some(parts) }
-}
-
-/// Resolves the target triple (`CARGO_BUILD_TARGET` if set, else `rustc -vV`'s
-/// `host:` line), consulting only `env` (never leaking ambient `PATH` or
-/// `RUSTC` when `env` provides explicit values).
-pub fn target_triple(env: &dyn Fn(&str) -> Option<OsString>) -> Option<String> {
-    let mut pairs = Vec::new();
-    for key in [
-        "CARGO_BUILD_TARGET",
-        "RUSTC",
-        "PATH",
-        "HOME",
-        "CARGO_HOME",
-        "RUSTUP_HOME",
-        "RUSTUP_TOOLCHAIN",
-    ] {
-        if let Some(v) = env(key) {
-            pairs.push((OsString::from(key), v));
-        }
-    }
-    target_triple_with_env(&pairs)
-}
-
 /// Resolves the target triple using `env_vars` directly, running `rustc -vV`
-/// through [`command_with_env`] (cleared environment).
+/// through [`command_with_env`] (cleared environment). Used only by `ci`'s
+/// `ci-env` entry probe (`docs/design/notes/258r-test-step-from-cargo.md` §10).
 pub fn target_triple_with_env(env_vars: &[(OsString, OsString)]) -> Option<String> {
     let lookup = |name: &str| -> Option<OsString> {
         env_vars.iter().rev().find(|(k, _)| k == OsStr::new(name)).map(|(_, v)| v.clone())
@@ -1455,510 +1144,6 @@ pub fn target_triple_with_env(env_vars: &[(OsString, OsString)]) -> Option<Strin
     }
     let stdout = String::from_utf8(out.stdout).ok()?;
     stdout.lines().find_map(|line| line.strip_prefix("host: ").map(|h| h.trim().to_owned()))
-}
-
-/// Resolves the configured runner command (`[program, args...]`) from the
-/// environment (`CARGO_TARGET_<TRIPLE>_RUNNER`) and `.cargo/config.toml` /
-/// `.cargo/config` (walking upward from `root`, plus `cargo_home` if given).
-///
-/// Fails closed if:
-/// - a runner variable or matching config entry is set but empty/malformed;
-/// - `rustc -vV` cannot determine the target triple while a runner is configured;
-/// - some `CARGO_TARGET_*_RUNNER` env var is set but none matches the active
-///   target triple;
-/// - the resolved runner executable does not exist or is not executable.
-pub fn resolve_runner(
-    root: &Path,
-    cargo_home: Option<&Path>,
-    env_vars: &[(OsString, OsString)],
-) -> Result<Option<Vec<OsString>>, String> {
-    let lookup = |name: &str| -> Option<OsString> {
-        env_vars.iter().rev().find(|(k, _)| k == OsStr::new(name)).map(|(_, v)| v.clone())
-    };
-    let runner_env_keys: Vec<String> = env_vars
-        .iter()
-        .filter_map(|(k, _)| {
-            let ks = k.to_str()?;
-            if ks.starts_with("CARGO_TARGET_") && ks.ends_with("_RUNNER") {
-                Some(ks.to_owned())
-            } else {
-                None
-            }
-        })
-        .collect();
-    let config_files = find_cargo_configs(root, cargo_home);
-
-    let Some(triple) = target_triple_with_env(env_vars) else {
-        if !runner_env_keys.is_empty() {
-            return Err(format!(
-                "runner env var(s) {} set, but could not determine target triple via `rustc -vV`",
-                runner_env_keys.join(", ")
-            ));
-        }
-        for path in &config_files {
-            if let Ok(text) = std::fs::read_to_string(path)
-                && config_mentions_any_runner(&text)
-            {
-                return Err(format!(
-                    "{} configures a target runner, but could not determine target triple via `rustc -vV`",
-                    path.display()
-                ));
-            }
-        }
-        return Ok(None);
-    };
-
-    let expected_var = runner_env_var(&triple);
-    let candidate = if let Some(raw_val) = lookup(&expected_var) {
-        let s = raw_val.into_string().map_err(|_| format!("{expected_var} is not valid UTF-8"))?;
-        let parts = parse_runner(&s).ok_or_else(|| format!("{expected_var} is set but empty"))?;
-        Some((expected_var, parts))
-    } else if let Some((source, parts)) = resolve_runner_from_configs(&config_files, &triple)? {
-        Some((source, parts))
-    } else if !runner_env_keys.is_empty() {
-        return Err(format!(
-            "runner env var(s) {} set, but none matches target triple `{triple}` (expected `{expected_var}`)",
-            runner_env_keys.join(", ")
-        ));
-    } else {
-        None
-    };
-
-    if let Some((source, mut parts)) = candidate {
-        let path_env = lookup("PATH");
-        match resolve_executable(&parts[0], root, path_env.as_deref()) {
-            Some(resolved) => {
-                parts[0] = resolved;
-                return Ok(Some(parts));
-            }
-            None => {
-                return Err(format!(
-                    "runner `{}` (from {source}) not found or not executable",
-                    parts[0].to_string_lossy()
-                ));
-            }
-        }
-    }
-    Ok(None)
-}
-
-fn find_cargo_configs(root: &Path, cargo_home: Option<&Path>) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    let mut dir = Some(root);
-    while let Some(d) = dir {
-        let dot_cargo = d.join(".cargo");
-        let toml = dot_cargo.join("config.toml");
-        let legacy = dot_cargo.join("config");
-        if toml.is_file() {
-            files.push(toml);
-        } else if legacy.is_file() {
-            files.push(legacy);
-        }
-        dir = d.parent();
-    }
-    if let Some(home) = cargo_home {
-        let toml = home.join("config.toml");
-        let legacy = home.join("config");
-        if toml.is_file() && !files.contains(&toml) {
-            files.push(toml);
-        } else if legacy.is_file() && !files.contains(&legacy) {
-            files.push(legacy);
-        }
-    }
-    files
-}
-
-fn config_mentions_any_runner(text: &str) -> bool {
-    text.lines().any(|line| {
-        let trimmed = strip_toml_comment(line).trim();
-        trimmed.starts_with("runner") && trimmed.contains('=')
-            || trimmed.starts_with("target.")
-                && trimmed.contains(".runner")
-                && trimmed.contains('=')
-    })
-}
-
-fn resolve_runner_from_configs(
-    configs: &[PathBuf],
-    triple: &str,
-) -> Result<Option<(String, Vec<OsString>)>, String> {
-    for path in configs {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        if let Some(parts) = parse_config_runner(&text, triple, path)? {
-            return Ok(Some((path.display().to_string(), parts)));
-        }
-    }
-    Ok(None)
-}
-
-/// Parses `[target.<triple>]` / `[target.'cfg(...)']` `runner = ...` entries
-/// from a `.cargo/config.toml` file. Exact triple matches take precedence over
-/// `cfg(...)` matches within the same file.
-pub fn parse_config_runner(
-    text: &str,
-    triple: &str,
-    source: &Path,
-) -> Result<Option<Vec<OsString>>, String> {
-    let mut exact_match: Option<Vec<OsString>> = None;
-    let mut cfg_match: Option<Vec<OsString>> = None;
-    let mut current_target: Option<String> = None;
-    let mut in_target_root = false;
-
-    let lines: Vec<&str> = text.lines().collect();
-    let mut i = 0;
-    while i < lines.len() {
-        let stripped = strip_toml_comment(lines[i]).trim();
-        i += 1;
-        if stripped.is_empty() {
-            continue;
-        }
-        if stripped.starts_with('[') && !stripped.starts_with("[[") {
-            let Some(inner) = stripped.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
-                continue;
-            };
-            let header = inner.trim();
-            if header == "target" {
-                in_target_root = true;
-                current_target = None;
-            } else if let Some(rest) = header.strip_prefix("target.") {
-                in_target_root = false;
-                current_target = Some(unquote_toml_key(rest.trim())?);
-            } else {
-                in_target_root = false;
-                current_target = None;
-            }
-            continue;
-        }
-
-        let Some((lhs_raw, rhs_first)) = stripped.split_once('=') else {
-            continue;
-        };
-        let lhs = lhs_raw.trim();
-
-        // Determine if this key defines a target runner and for which target spec.
-        let target_spec = if lhs == "runner" {
-            current_target.clone()
-        } else if in_target_root && let Some(spec) = lhs.strip_suffix(".runner") {
-            Some(unquote_toml_key(spec.trim())?)
-        } else if let Some(rest) = lhs.strip_prefix("target.")
-            && let Some(spec) = rest.strip_suffix(".runner")
-        {
-            Some(unquote_toml_key(spec.trim())?)
-        } else {
-            None
-        };
-
-        let Some(spec) = target_spec else {
-            continue;
-        };
-
-        // Accumulate multiline array value if needed.
-        let mut rhs = rhs_first.trim().to_owned();
-        if rhs.starts_with('[') && !bracket_balanced(&rhs) {
-            while i < lines.len() {
-                let next_part = strip_toml_comment(lines[i]).trim();
-                i += 1;
-                if !next_part.is_empty() {
-                    rhs.push(' ');
-                    rhs.push_str(next_part);
-                }
-                if bracket_balanced(&rhs) {
-                    break;
-                }
-            }
-        }
-
-        let is_exact = spec == triple;
-        let is_cfg = !is_exact && spec.starts_with("cfg(") && eval_target_cfg(&spec, triple);
-        if !is_exact && !is_cfg {
-            continue;
-        }
-
-        let parts = parse_toml_runner_value(&rhs)
-            .map_err(|e| format!("{} ([target.{spec}].runner): {e}", source.display()))?;
-        if is_exact {
-            exact_match = Some(parts);
-        } else if cfg_match.is_none() {
-            cfg_match = Some(parts);
-        }
-    }
-
-    Ok(exact_match.or(cfg_match))
-}
-
-fn strip_toml_comment(line: &str) -> &str {
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    for (idx, ch) in line.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if in_double && ch == '\\' {
-            escaped = true;
-            continue;
-        }
-        if ch == '"' && !in_single {
-            in_double = !in_double;
-        } else if ch == '\'' && !in_double {
-            in_single = !in_single;
-        } else if ch == '#' && !in_single && !in_double {
-            return &line[..idx];
-        }
-    }
-    line
-}
-
-fn bracket_balanced(s: &str) -> bool {
-    let mut depth: i32 = 0;
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    for ch in s.chars() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if in_double && ch == '\\' {
-            escaped = true;
-            continue;
-        }
-        if ch == '"' && !in_single {
-            in_double = !in_double;
-        } else if ch == '\'' && !in_double {
-            in_single = !in_single;
-        } else if !in_single && !in_double {
-            if ch == '[' {
-                depth += 1;
-            } else if ch == ']' {
-                depth -= 1;
-            }
-        }
-    }
-    depth <= 0
-}
-
-fn unquote_toml_key(raw: &str) -> Result<String, String> {
-    if raw.starts_with('"') || raw.starts_with('\'') {
-        parse_toml_string(raw)
-    } else {
-        Ok(raw.to_owned())
-    }
-}
-
-fn parse_toml_string(raw: &str) -> Result<String, String> {
-    if let Some(inner) = raw.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
-        return Ok(inner.to_owned());
-    }
-    if let Some(inner) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-        let mut out = String::with_capacity(inner.len());
-        let mut chars = inner.chars();
-        while let Some(c) = chars.next() {
-            if c == '\\' {
-                match chars.next() {
-                    Some('"') => out.push('"'),
-                    Some('\\') => out.push('\\'),
-                    Some('n') => out.push('\n'),
-                    Some('t') => out.push('\t'),
-                    Some('r') => out.push('\r'),
-                    Some(other) => return Err(format!("unsupported escape `\\{other}`")),
-                    None => return Err("unterminated escape sequence".into()),
-                }
-            } else {
-                out.push(c);
-            }
-        }
-        return Ok(out);
-    }
-    Err(format!("expected quoted string, got `{raw}`"))
-}
-
-fn parse_toml_runner_value(rhs: &str) -> Result<Vec<OsString>, String> {
-    let trimmed = rhs.trim();
-    if trimmed.starts_with('[') {
-        let Some(inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
-            return Err("unterminated runner array".into());
-        };
-        let mut parts = Vec::new();
-        let mut cur = String::new();
-        let mut in_single = false;
-        let mut in_double = false;
-        let mut escaped = false;
-        for ch in inner.chars() {
-            if escaped {
-                cur.push(ch);
-                escaped = false;
-                continue;
-            }
-            if in_double && ch == '\\' {
-                cur.push(ch);
-                escaped = true;
-                continue;
-            }
-            if ch == '"' && !in_single {
-                in_double = !in_double;
-                cur.push(ch);
-            } else if ch == '\'' && !in_double {
-                in_single = !in_single;
-                cur.push(ch);
-            } else if ch == ',' && !in_single && !in_double {
-                let item = cur.trim();
-                if !item.is_empty() {
-                    let s = parse_toml_string(item)?;
-                    if s.is_empty() && parts.is_empty() {
-                        return Err("runner program must not be empty".into());
-                    }
-                    parts.push(OsString::from(s));
-                }
-                cur.clear();
-            } else {
-                cur.push(ch);
-            }
-        }
-        let tail = cur.trim();
-        if !tail.is_empty() {
-            let s = parse_toml_string(tail)?;
-            if s.is_empty() && parts.is_empty() {
-                return Err("runner program must not be empty".into());
-            }
-            parts.push(OsString::from(s));
-        }
-        if parts.is_empty() {
-            return Err("runner array is empty".into());
-        }
-        Ok(parts)
-    } else {
-        let s = parse_toml_string(trimmed)?;
-        parse_runner(&s).ok_or_else(|| "runner string is empty".into())
-    }
-}
-
-/// Evaluates common `cfg(...)` target predicates from `.cargo/config.toml`
-/// against `triple`.
-fn eval_target_cfg(spec: &str, triple: &str) -> bool {
-    let Some(inner) = spec.strip_prefix("cfg(").and_then(|s| s.strip_suffix(')')) else {
-        return false;
-    };
-    let parts: Vec<&str> = triple.split('-').collect();
-    let arch = parts.first().copied().unwrap_or("");
-    let os = if parts.contains(&"linux") {
-        "linux"
-    } else if parts.contains(&"darwin") {
-        "macos"
-    } else if parts.contains(&"windows") {
-        "windows"
-    } else if parts.contains(&"freebsd") {
-        "freebsd"
-    } else if parts.contains(&"netbsd") {
-        "netbsd"
-    } else if parts.contains(&"openbsd") {
-        "openbsd"
-    } else if parts.contains(&"android") {
-        "android"
-    } else if parts.contains(&"ios") {
-        "ios"
-    } else {
-        ""
-    };
-    let env = if parts.iter().any(|&p| p.starts_with("gnu")) {
-        "gnu"
-    } else if parts.iter().any(|&p| p.starts_with("musl")) {
-        "musl"
-    } else if parts.contains(&"msvc") {
-        "msvc"
-    } else {
-        ""
-    };
-    let is_unix =
-        matches!(os, "linux" | "macos" | "freebsd" | "netbsd" | "openbsd" | "android" | "ios");
-    eval_cfg_expr(inner.trim(), arch, os, env, is_unix)
-}
-
-fn eval_cfg_expr(expr: &str, arch: &str, os: &str, env: &str, is_unix: bool) -> bool {
-    let expr = expr.trim();
-    if let Some(rest) = expr.strip_prefix("all(").and_then(|s| s.strip_suffix(')')) {
-        return split_cfg_args(rest)
-            .into_iter()
-            .all(|sub| eval_cfg_expr(sub, arch, os, env, is_unix));
-    }
-    if let Some(rest) = expr.strip_prefix("any(").and_then(|s| s.strip_suffix(')')) {
-        return split_cfg_args(rest)
-            .into_iter()
-            .any(|sub| eval_cfg_expr(sub, arch, os, env, is_unix));
-    }
-    if let Some(rest) = expr.strip_prefix("not(").and_then(|s| s.strip_suffix(')')) {
-        return !eval_cfg_expr(rest, arch, os, env, is_unix);
-    }
-    if let Some((k, v)) = expr.split_once('=') {
-        let key = k.trim();
-        let val = v.trim().trim_matches('"');
-        return match key {
-            "target_arch" => arch == val,
-            "target_os" => os == val,
-            "target_env" => env == val,
-            "target_family" => (val == "unix" && is_unix) || (val == "windows" && os == "windows"),
-            _ => false,
-        };
-    }
-    match expr {
-        "unix" => is_unix,
-        "windows" => os == "windows",
-        "true" => true,
-        _ => false,
-    }
-}
-
-fn split_cfg_args(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut depth = 0usize;
-    let mut start = 0usize;
-    for (idx, ch) in s.char_indices() {
-        match ch {
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                let part = s[start..idx].trim();
-                if !part.is_empty() {
-                    out.push(part);
-                }
-                start = idx + 1;
-            }
-            _ => {}
-        }
-    }
-    let tail = s[start..].trim();
-    if !tail.is_empty() {
-        out.push(tail);
-    }
-    out
-}
-
-fn resolve_executable(program: &OsStr, root: &Path, path_env: Option<&OsStr>) -> Option<OsString> {
-    let p = Path::new(program);
-    if p.is_absolute() {
-        return is_executable_file(p).then(|| program.to_os_string());
-    }
-    if p.components().count() > 1 {
-        let joined = root.join(p);
-        if is_executable_file(&joined) {
-            return Some(joined.into_os_string());
-        }
-        if is_executable_file(p) {
-            return Some(
-                std::env::current_dir()
-                    .map_or_else(|_| p.to_path_buf(), |cwd| cwd.join(p))
-                    .into_os_string(),
-            );
-        }
-        return None;
-    }
-    let paths = path_env?;
-    std::env::split_paths(paths)
-        .map(|dir| dir.join(p))
-        .find(|cand| is_executable_file(cand))
-        .map(PathBuf::into_os_string)
 }
 
 pub(crate) fn is_executable_file(path: &Path) -> bool {
@@ -2130,12 +1315,16 @@ pub fn sweep_stale_scratch_dirs(base: &Path) -> usize {
     removed
 }
 
-struct ScratchDirGuard {
+#[derive(Debug)]
+pub(crate) struct ScratchDirGuard {
     dir: PathBuf,
 }
 
 impl ScratchDirGuard {
-    fn create(base: Option<&Path>, base_env: &[(OsString, OsString)]) -> std::io::Result<Self> {
+    pub(crate) fn create(
+        base: Option<&Path>,
+        base_env: &[(OsString, OsString)],
+    ) -> std::io::Result<Self> {
         let lookup = |name: &str| {
             base_env
                 .iter()
@@ -2159,7 +1348,7 @@ impl ScratchDirGuard {
         Ok(Self { dir })
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.dir
     }
 }
@@ -2189,7 +1378,8 @@ struct WorkerGuard {
     job_id: usize,
     token: Option<Token>,
     tx: mpsc::Sender<Event>,
-    fallback: Option<(String, String, String, Option<TargetKey>, Instant)>,
+    /// The result sent if the worker panics, and when it started.
+    fallback: Option<(BinaryResult, Instant)>,
 }
 
 impl WorkerGuard {
@@ -2210,15 +1400,8 @@ impl WorkerGuard {
 impl Drop for WorkerGuard {
     fn drop(&mut self) {
         drop(self.token.take());
-        if let Some((name, timing_key, display_path, target_key, started)) = self.fallback.take() {
-            let result = BinaryResult {
-                name,
-                timing_key,
-                display_path,
-                target_key,
-                duration: started.elapsed(),
-                failure: Some(FailureReason::Spawn("worker thread panicked".to_owned())),
-            };
+        if let Some((mut result, started)) = self.fallback.take() {
+            result.duration = started.elapsed();
             let _ = self.tx.send(Event::Done(Box::new(Completed {
                 job_id: self.job_id,
                 result,
@@ -2235,10 +1418,9 @@ pub fn run_binaries(
     binaries: Vec<BinarySpec>,
     pool: &Pool,
     max_parallel: usize,
-    runner: Option<&[OsString]>,
     out: &mut dyn Write,
 ) -> RunSummary {
-    run_binaries_with_options(binaries, pool, &RunOptions::new(max_parallel, runner), out)
+    run_binaries_with_options(binaries, pool, &RunOptions::new(max_parallel), out)
 }
 
 /// Runs `binaries` concurrently with explicit [`RunOptions`].
@@ -2328,7 +1510,7 @@ pub fn run_binaries_with_options(
         .map(|r| (r.name.clone(), r.duration));
 
     RunSummary {
-        ok: failures.is_empty(),
+        ok: results.iter().all(BinaryResult::passed),
         binaries_run: results.len(),
         longest,
         results,
@@ -2400,7 +1582,6 @@ fn run_scheduler_loop(
                         let started = Instant::now();
                         active.insert(job_id, (spec.name.clone(), started));
                         let tx_done = tx.clone();
-                        let runner = opts.runner;
                         let base_env = opts.base_env;
                         let cap = opts.rss_cap_kb;
                         scope.spawn(move || {
@@ -2410,7 +1591,7 @@ fn run_scheduler_loop(
                                 spec,
                                 started,
                                 tx_done,
-                                (runner, base_env, cap),
+                                (base_env, cap),
                                 scratch_path,
                             );
                         });
@@ -2438,19 +1619,18 @@ fn run_scheduler_loop(
     });
 }
 
-/// What every test binary runs with: the runner prefix, the base environment
-/// and the resident-memory cap in KiB (`SLIP_TEST_RSS_CAP_KB`; `None` or `0`
-/// for none).
-type WorkerContext<'a> = (Option<&'a [OsString]>, &'a [(OsString, OsString)], Option<u64>);
+/// What every test binary runs with: the base environment and the
+/// resident-memory cap in KiB (`SLIP_TEST_RSS_CAP_KB`; `None` or `0` for
+/// none).
+type WorkerContext<'a> = (&'a [(OsString, OsString)], Option<u64>);
 
-#[allow(clippy::too_many_arguments, reason = "worker thread payload from run_scheduler_loop")]
 fn run_worker(
     job_id: usize,
     tok: Token,
     spec: BinarySpec,
     started: Instant,
     tx_done: mpsc::Sender<Event>,
-    (runner, base_env, rss_cap_kb): WorkerContext<'_>,
+    (base_env, rss_cap_kb): WorkerContext<'_>,
     scratch_path: &Path,
 ) {
     let guard = WorkerGuard {
@@ -2458,23 +1638,33 @@ fn run_worker(
         token: Some(tok),
         tx: tx_done,
         fallback: Some((
-            spec.name.clone(),
-            spec.timing_key.clone(),
-            spec.display_path.clone(),
-            spec.target_key.clone(),
+            BinaryResult {
+                name: spec.name.clone(),
+                timing_key: spec.timing_key.clone(),
+                display_path: spec.display_path.clone(),
+                target_key: spec.target_key.clone(),
+                duration: Duration::ZERO,
+                member: spec.member,
+                status: Err("worker thread panicked".to_owned()),
+                refused: None,
+                has_runner: spec.has_runner,
+            },
             started,
         )),
     };
-    let (stdout, stderr, failure) =
-        execute_one(&spec, (runner, base_env, rss_cap_kb), scratch_path, job_id);
+    let ran = execute_one(&spec, (base_env, rss_cap_kb), scratch_path, job_id);
     let result = BinaryResult {
         name: spec.name,
         timing_key: spec.timing_key,
         display_path: spec.display_path,
         target_key: spec.target_key,
         duration: started.elapsed(),
-        failure,
+        member: spec.member,
+        status: ran.status,
+        refused: ran.refused,
+        has_runner: spec.has_runner,
     };
+    let (stdout, stderr) = (ran.stdout, ran.stderr);
     guard.finish(result, stdout, stderr);
 }
 
@@ -2486,7 +1676,7 @@ fn record_completed(
     skips: &mut Vec<SkipEvent>,
     out: &mut dyn Write,
 ) {
-    let passed = done.result.failure.is_none();
+    let passed = done.result.passed();
     let (stdout, stderr, bin_skips, surfaced_skips) = extract_and_filter_output(
         &done.result.name,
         &done.stdout,
@@ -2496,8 +1686,8 @@ fn record_completed(
     );
     write_buffered_output(out, &done.result, &stdout, &stderr, &surfaced_skips);
     skips.extend(bin_skips);
-    if let Some(reason) = &done.result.failure {
-        failures.push((done.result.name.clone(), done.result.display_path.clone(), reason.clone()));
+    if let Some(reason) = done.result.failure() {
+        failures.push((done.result.name.clone(), done.result.display_path.clone(), reason));
     }
     results.push(done.result);
 }
@@ -2526,44 +1716,68 @@ fn write_heartbeat(
     let _ = out.flush();
 }
 
+/// What one run of a binary left: its output, its status (or why there
+/// is none) and the gate's own refusal.
+struct Ran {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    status: Result<std::process::ExitStatus, String>,
+    refused: Option<FailureReason>,
+}
+
+impl Ran {
+    fn not_run(why: String) -> Self {
+        Self { stdout: Vec::new(), stderr: Vec::new(), status: Err(why), refused: None }
+    }
+}
+
+/// Reads a capture file back from the start through the handle the gate
+/// kept: a capture file removed meanwhile is still read.
+fn read_back(file: &mut File) -> std::io::Result<Vec<u8>> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    file.seek(SeekFrom::Start(0))?;
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
 fn execute_one(
     spec: &BinarySpec,
-    (runner, base_env, rss_cap_kb): WorkerContext<'_>,
+    (base_env, rss_cap_kb): WorkerContext<'_>,
     scratch_dir: &Path,
     job_id: usize,
-) -> (Vec<u8>, Vec<u8>, Option<FailureReason>) {
+) -> Ran {
     let out_path = scratch_dir.join(format!("job-{job_id}.stdout"));
     let err_path = scratch_dir.join(format!("job-{job_id}.stderr"));
-    let (out_file, err_file) = match SCRATCH_REGISTRY.create_capture_files(&out_path, &err_path) {
-        Ok(files) => files,
+    let (mut out_file, mut err_file) =
+        match SCRATCH_REGISTRY.create_capture_files(&out_path, &err_path) {
+            Ok(files) => files,
+            Err(err) => return Ran::not_run(format!("create output capture: {err}")),
+        };
+    let child_io = out_file.try_clone().and_then(|o| Ok((o, err_file.try_clone()?)));
+    let (child_out, child_err) = match child_io {
+        Ok(handles) => handles,
         Err(err) => {
-            return (
-                Vec::new(),
-                Vec::new(),
-                Some(FailureReason::Spawn(format!("create output capture: {err}"))),
-            );
+            let _ = std::fs::remove_file(&out_path);
+            let _ = std::fs::remove_file(&err_path);
+            return Ran::not_run(format!("create output capture: {err}"));
         }
     };
 
-    let has_runner = runner.is_some_and(|r| !r.is_empty());
-    let mut cmd = match runner {
-        Some([program, args @ ..]) => {
-            let mut c = command_with_env(program, base_env);
-            c.args(args).arg(&spec.executable);
-            c
-        }
-        _ => command_with_env(&spec.executable, base_env),
-    };
+    let initial_env: &[(OsString, OsString)] = if spec.replace_env { &spec.env } else { base_env };
+    let mut cmd = command_with_env(&spec.executable, initial_env);
     cmd.args(&spec.args);
     if let Some(cwd) = &spec.cwd {
         cmd.current_dir(cwd);
     }
-    for (k, v) in &spec.env {
-        cmd.env(k, v);
+    if !spec.replace_env {
+        for (k, v) in &spec.env {
+            cmd.env(k, v);
+        }
     }
 
     let io =
-        Io { stdin: Stdio::null(), stdout: Stdio::from(out_file), stderr: Stdio::from(err_file) };
+        Io { stdin: Stdio::null(), stdout: Stdio::from(child_out), stderr: Stdio::from(child_err) };
     let cap_kb = rss_cap_kb.filter(|&c| c > 0 && !rss_cap_exempt(&spec.executable));
     let limits = Limits { rss_cap: cap_kb.map(|c| c.saturating_mul(1024)), ..Limits::default() };
     let mut child = match Child::spawn(&cmd, io, &limits) {
@@ -2571,7 +1785,7 @@ fn execute_one(
         Err(err) => {
             let _ = std::fs::remove_file(&out_path);
             let _ = std::fs::remove_file(&err_path);
-            return (Vec::new(), Vec::new(), Some(FailureReason::Spawn(err.to_string())));
+            return Ran::not_run(err.to_string());
         }
     };
 
@@ -2589,28 +1803,30 @@ fn execute_one(
             Err(err) => (Err(err), None),
         },
     };
-    let stdout = std::fs::read(&out_path).unwrap_or_default();
-    let stderr = std::fs::read(&err_path).unwrap_or_default();
+    let read = read_back(&mut out_file).and_then(|o| Ok((o, read_back(&mut err_file)?)));
     let _ = std::fs::remove_file(&out_path);
     let _ = std::fs::remove_file(&err_path);
-
-    match status {
-        Ok(_) if over.is_some() => (stdout, stderr, over),
-        Ok(status) => {
-            let failure = if !status.success() {
-                Some(status_failure(status, has_runner))
-            } else if let Some(expected) = spec.expected_tests
-                && let ran = libtest_counted(&stdout)
-                && ran != Some(expected)
-            {
-                Some(FailureReason::TestCount { expected, ran })
-            } else {
-                None
+    let (stdout, stderr) = match read {
+        Ok(both) => both,
+        Err(err) => {
+            return Ran {
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+                status: status.map_err(|e| format!("wait failed: {e}")),
+                refused: Some(FailureReason::Capture(err.to_string())),
             };
-            (stdout, stderr, failure)
         }
-        Err(err) => (stdout, stderr, Some(FailureReason::Spawn(format!("wait failed: {err}")))),
-    }
+    };
+    let status = status.map_err(|e| format!("wait failed: {e}"));
+    let refused = over.or_else(|| {
+        let expected = spec.expected_tests?;
+        if !status.as_ref().is_ok_and(std::process::ExitStatus::success) {
+            return None;
+        }
+        let ran = libtest_counted(&stdout);
+        (ran != Some(expected)).then_some(FailureReason::TestCount { expected, ran })
+    });
+    Ran { stdout, stderr, status, refused }
 }
 
 /// The tests libtest's `test result:` lines in `stdout` count (passed +
@@ -2777,7 +1993,7 @@ pub fn parse_skip_reason(line: &str) -> Option<String> {
 
     if trimmed.starts_with("pitfalls:")
         && let Some((_, after)) = trimmed.split_once("SKIP(T2) ")
-        && let Some(count_str) = after.split_whitespace().next()
+        && let Some(count_str) = after.trim_start().split([' ', '\t']).next()
         && let Ok(count) = count_str.parse::<usize>()
         && count > 0
     {
@@ -2987,7 +2203,7 @@ fn write_buffered_output(
     for skip_line in surfaced_skips {
         let _ = writeln!(out, "  {skip_line}");
     }
-    if let Some(reason) = &result.failure {
+    if let Some(reason) = result.failure() {
         let _ = writeln!(out, "error: test `{}` {}", result.name, reason);
     }
     let _ = out.flush();
@@ -3021,19 +2237,13 @@ mod scratch_cleanup_tests {
     use super::*;
     use std::sync::Barrier;
 
-    fn test_base(tag: &str) -> PathBuf {
-        let root = std::env::var_os("SLIP_TEST_ROOT")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty()).map(PathBuf::from)
-            })
-            .unwrap_or_else(|| PathBuf::from("target"));
-        let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = root.join(format!("xtask-scratch-reg-{}-{tag}-{seq}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn test_base(tag: &str) -> case_scratch::Scratch {
+        case_scratch::Scratch::in_test_root_or(&format!("xtask-scratch-reg-{tag}"), || {
+            std::env::var_os("CARGO_TARGET_DIR")
+                .filter(|v| !v.is_empty())
+                .map_or_else(|| PathBuf::from("target"), PathBuf::from)
+        })
+        .unwrap()
     }
 
     #[test]
@@ -3129,3 +2339,7 @@ mod scratch_cleanup_tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/common/scratch.rs"]
+mod case_scratch;

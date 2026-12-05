@@ -696,7 +696,7 @@ struct Differential {
 /// `using_enum_unkept` (ledger row 73) and `c_linkage_stayer`, and by the TU-local
 /// using-shadow exported to `kept` by its scoped key, a pre-existing owned-path defect
 /// reported with fix round 2.)
-fn differential(tag: &str, k_text: &str, a: &dyn Fn(&str) -> String) -> Differential {
+fn differential(tag: &str, k_text: &str, a: &dyn Fn(&str) -> String) -> (Done, Done, Differential) {
     differential_with(tag, k_text, &[], a)
 }
 
@@ -709,7 +709,7 @@ fn differential_with(
     k_text: &str,
     extra: &[(&str, &str)],
     a: &dyn Fn(&str) -> String,
-) -> Differential {
+) -> (Done, Done, Differential) {
     let side = |dir: &str| -> Vec<(String, String)> {
         let mut v = vec![(format!("{dir}k.h"), k_text.replace("{D}", dir))];
         v.extend(extra.iter().map(|(n, t)| (format!("{dir}{n}"), t.replace("{D}", dir))));
@@ -780,7 +780,7 @@ fn differential_with(
     let mut local_only_rebuilt: Vec<String> =
         local_only.iter().map(|k| name(&names_rb, k)).collect();
     local_only_rebuilt.sort();
-    Differential { only_rebuilt, only_owned, local_only_rebuilt }
+    (rb, ow, Differential { only_rebuilt, only_owned, local_only_rebuilt })
 }
 
 fn names(v: &[&str]) -> BTreeSet<String> {
@@ -810,7 +810,7 @@ fn own_g_rebuilt_root_kept_equals_owned_all_stayers_kept() {
              int main() {{ return $(legacy::mv|legacy::mv)(); }}\n"
         )
     };
-    let d = differential("own_g_c12", &c12_text("namespace legacy {", "}"), &a);
+    let (_rebuilt, _owned, d) = differential("own_g_c12", &c12_text("namespace legacy {", "}"), &a);
     assert_eq!(
         d,
         Differential {
@@ -850,7 +850,7 @@ fn own_g_rebuilt_root_kept_equals_owned_all_stayers_kept() {
             },
         }
     };
-    for (placement, d) in kept_matrix_more_placements() {
+    for (placement, (_rebuilt, _owned, d)) in kept_matrix_more_placements() {
         assert_eq!(d, want(placement), "{placement}");
     }
 }
@@ -867,7 +867,7 @@ fn own_g_rebuilt_root_kept_differential_variants() {
              int main() {{ return $(legacy::inner::mv|legacy::inner::mv)(); }}\n"
         )
     };
-    let d = differential(
+    let (_rebuilt, _owned, d) = differential(
         "own_g_c12_nested",
         &c12_text("namespace legacy { namespace inner {", "} }"),
         &nested,
@@ -895,7 +895,7 @@ fn own_g_rebuilt_root_kept_differential_variants() {
              int main() {{ return $(legacy::mv|legacy::mv)(); }}\n"
         )
     };
-    let d = differential(
+    let (_rebuilt, _owned, d) = differential(
         "own_g_c12_linkage",
         &c12_text("namespace legacy { extern \"C++\" {", "} }"),
         &flat,
@@ -921,7 +921,7 @@ fn own_g_rebuilt_root_kept_differential_variants() {
     // (pre-existing, owned path; reported with fix round 2).
     let text = c12_text("namespace legacy { namespace {", "} }")
         .replace("extern \"C\" { int kc(); }\n", "");
-    let d = differential("own_g_c12_unnamed", &text, &unnamed);
+    let (_rebuilt, _owned, d) = differential("own_g_c12_unnamed", &text, &unnamed);
     assert_eq!(
         d,
         Differential {
@@ -949,6 +949,8 @@ fn own_g_rebuilt_root_kept_differential_variants() {
 /// What the real pipeline (`migrate_driver::run_case`: fold, plan with H-M, reduce,
 /// apply) did with a case, and clang's verdict on its applied post image.
 struct Pipeline {
+    _run: common::migrate_driver::CaseResult,
+    _scratch: case_scratch::Scratch,
     post: BTreeMap<String, Vec<u8>>,
     fold_error: Option<String>,
     accepted: Option<bool>,
@@ -996,8 +998,9 @@ fn pipeline_with(
     args: &[&str],
     policy: Option<&str>,
 ) -> Pipeline {
-    let case = common::work_root().join(format!("own-g-pipeline-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&case);
+    let case =
+        case_scratch::Scratch::from_root(common::work_root, &format!("own-g-pipeline-{tag}"))
+            .unwrap();
     for (rel, text) in files {
         let p = case.join("pre").join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -1034,16 +1037,16 @@ fn pipeline_with(
         post_ok &= ok;
         report.push_str(&d);
     }
-    let p = Pipeline {
+    Pipeline {
+        _scratch: case,
         post: r.actual_post.clone(),
         fold_error: r.fold_error.clone(),
         accepted: r.edit_set.as_ref().map(|e| e.state == slip_model::editset::SetState::Accepted),
         refusals: r.rendered_refusals.iter().cloned().collect(),
         post_ok,
         report,
-    };
-    let _ = std::fs::remove_dir_all(&case);
-    p
+        _run: r,
+    }
 }
 
 /// `files` with every `$(spelled|name)` mark replaced by its spelling, for
@@ -1458,11 +1461,12 @@ fn own_g_anon_union_object_unit_at_include_and_foreign_sites() {
         files.push(("m.cpp", m.to_owned()));
         let refs: Vec<(&str, &str)> =
             files.iter().map(|(rel, text)| (*rel, text.as_str())).collect();
-        let err = Fixture::try_build(&format!("own_g_fr3_au_{tag}"), &refs, &one("m.cpp"))
-            .err()
-            .unwrap_or_else(|| {
-                panic!("{tag}: a TU-local unnamed unit of another file fails closed")
-            });
+        let (_tree, _scratch, err) =
+            Fixture::try_build(&format!("own_g_fr3_au_{tag}"), &refs, &one("m.cpp"))
+                .err()
+                .unwrap_or_else(|| {
+                    panic!("{tag}: a TU-local unnamed unit of another file fails closed")
+                });
         assert!(err.contains("unnamed_scope"), "{tag}: {err}");
     }
 
@@ -1525,8 +1529,11 @@ fn plan(fx: &Fixture, main: &str, args: &[&str], out: &FoldOutput) -> Result<(),
 
 /// MF-2 (review 254c): an opening written in a rebuilt FILE whose name comes from an
 /// owned or a read-only macro (`cxx/d04`). Class `W == Rebuilt` (design 254r2 §2.3):
-/// `RebuiltRoot`, so `h2` is `S1g` alone, the plan's H-M agrees with the fact (no
-/// `h_violation`), the real pipeline runs, and the rendered post verifies.
+/// `RebuiltRoot`, so `h2` is `S1g` alone and `plan_blocks`' H-M agrees with the fact.
+/// But `a.cpp`'s opening holds `h2`'s definition beside the mover `mv` and is renamed:
+/// the definition moves to `acme` away from `legacy::h2`'s declaration (a link error
+/// the compile-only check missed). From WP-249 `plan_unit` runs the requalifier, whose
+/// world fails that plan closed as a broken basis (RQ-1), and the pipeline with it.
 fn rebuilt_file_opening_named_by(tag: &str, mac_file: &str, lists: &str) {
     let macro_text = "#pragma once\n#define LNAME legacy\n";
     let g = format!("#pragma once\n#include \"{mac_file}\"\nnamespace LNAME {{ int h2(); }}\n");
@@ -1546,11 +1553,11 @@ fn rebuilt_file_opening_named_by(tag: &str, mac_file: &str, lists: &str) {
     assert!(!r.stays("legacy::mv()"), "{}", r.summary());
     assert_eq!(post(&r, "gen/x.h"), g);
     assert_eq!(post(&r, mac_file), macro_text);
-    plan(&r.fx, "a.cpp", &[], &r.out).unwrap_or_else(|e| panic!("{tag}: plan: {e}"));
+    let err = plan(&r.fx, "a.cpp", &[], &r.out).unwrap_err();
+    assert_eq!(err, "h_violation: broken basis (RQ-1): legacy::h2() (π m, σ s)", "{tag}");
     let p = plain(&files);
     let d = pipeline(tag, &as_refs(&p), lists, &["a.cpp"]);
-    assert!(d.fold_error.is_none(), "{tag}: {}", d.why());
-    assert_eq!(d.post("gen/x.h"), g, "{tag}");
+    assert!(d.closed(), "{tag}: {}", d.why());
 }
 
 #[test]
@@ -1735,7 +1742,8 @@ fn own_g_readonly_file_opening_owned_fragment_fails_closed() {
     ] {
         let files =
             [("frag.inc", "inline int u() { return 1; }\n"), ("dep/h.h", dep), ("a.cpp", a)];
-        let e = fold_error(&format!("own_g_fr3_foreign_{shape}"), &files, &one("a.cpp"), "");
+        let (_tree, _scratch, e) =
+            fold_error(&format!("own_g_fr3_foreign_{shape}"), &files, &one("a.cpp"), "");
         assert!(e.contains("unit_unknown: unit legacy::u()"), "{shape}: {e}");
         assert!(e.contains("recorded as no member of any opening"), "{shape}: {e}");
     }
@@ -1823,7 +1831,7 @@ fn own_g_keyword_only_opening_variants_are_owned_binding() {
 /// constructs in a file included inside the opening, in a nested opening written by one
 /// macro call, and explicit instantiations (in the root) of templates declared in
 /// another opening; each as a rebuilt root and as an owned all-stayers opening.
-fn kept_matrix_more_placements() -> Vec<(&'static str, Differential)> {
+fn kept_matrix_more_placements() -> Vec<(&'static str, (Done, Done, Differential))> {
     let flat = |hdr: &str| {
         format!(
             "#include \"{hdr}\"\nnamespace legacy {{ int mv() {{ return $(kau|legacy::kau) + (int)$(KE|legacy::KE)::ka; }} }}\n\
@@ -2082,3 +2090,5 @@ fn own_g_h_unjudged_keyless_unit_in_rebuilt_root() {
         }
     }
 }
+
+use common::case_scratch;

@@ -1,0 +1,167 @@
+   Compiling slip_kiln v0.0.0 (<checkout>/crates/slip_kiln)
+    Finished `test` profile [unoptimized] target(s) in 3.02s
+     Running tests/zz_fable194r.rs (/build/slip-helper/target-fable-194r/debug/deps/zz_fable194r-eb31e66b9f19edf0)
+
+running 2 tests
+test zz_heads ... == inline-ext
+errors=0 
+  v: inline_kw=true entity_inline=true attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  v: inline_kw=false entity_inline=true attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  v: inline_kw=true entity_inline=true attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  member a [21,27) samefile=true lo:Ok(open=v prev=None next=Some("a")) hi:Ok(open=v prev=Some("a") next=None)
+  member b [44,50) samefile=true lo:Ok(open=v prev=None next=Some("b")) hi:Ok(open=v prev=Some("b") next=None)
+  member c [74,80) samefile=true lo:Ok(open=v prev=None next=Some("c")) hi:Ok(open=v prev=Some("c") next=None)
+
+== f1-define-fi
+errors=0 
+  legacy: inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  v1: inline_kw=true entity_inline=true attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=Namespace
+  legacy: inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  v1: inline_kw=false entity_inline=true attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=Namespace
+  member s [41,47) samefile=true lo:Ok(open=v1 prev=None next=Some("s")) hi:Ok(open=v1 prev=Some("s") next=None)
+  member m [104,110) samefile=true lo:Ok(open=v1 prev=None next=Some("m")) hi:Ok(open=v1 prev=Some("m") next=None)
+
+== f7-inl-macro
+errors=0 
+  legacy: inline_kw=false entity_inline=false attrs=false not_spelled=true kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/2 parent=TranslationUnit
+  v1: inline_kw=true entity_inline=true attrs=false not_spelled=true kw_macro=false lb_macro=false rb_macro=Some(false) comp=1/2 parent=Namespace
+  w: inline_kw=true entity_inline=true attrs=false not_spelled=true kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  member s [46,52) samefile=true lo:Ok(open=v1 prev=None next=Some("s")) hi:Ok(open=v1 prev=Some("s") next=None)
+  member t [73,79) samefile=true lo:Ok(open=w prev=None next=Some("t")) hi:Ok(open=w prev=Some("t") next=None)
+
+== ha1-empty-inline
+errors=0 
+  legacy: inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  v1: inline_kw=true entity_inline=true attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=Namespace
+  legacy: inline_kw=false entity_inline=false attrs=false not_spelled=true kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/2 parent=TranslationUnit
+  v1: inline_kw=false entity_inline=true attrs=false not_spelled=true kw_macro=false lb_macro=false rb_macro=Some(false) comp=1/2 parent=Namespace
+  member s [41,47) samefile=true lo:Ok(open=v1 prev=None next=Some("s")) hi:Ok(open=v1 prev=Some("s") next=None)
+  member m [97,103) samefile=true lo:Ok(open=v1 prev=None next=Some("m")) hi:Ok(open=v1 prev=Some("m") next=None)
+
+== d15-dropped-attr
+errors=0 
+  legacy: inline_kw=false entity_inline=false attrs=true not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  member m [36,42) samefile=true lo:Ok(open=legacy prev=None next=Some("m")) hi:Ok(open=legacy prev=Some("m") next=Some("s"))
+  member s [55,61) samefile=true lo:Ok(open=legacy prev=Some("m") next=Some("s")) hi:Ok(open=legacy prev=Some("s") next=None)
+
+== q4d-vis-macro
+errors=0 
+  legacy: inline_kw=false entity_inline=false attrs=true not_spelled=true kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  member m [73,79) samefile=true lo:Ok(open=legacy prev=None next=Some("m")) hi:Ok(open=legacy prev=Some("m") next=Some("s"))
+  member s [80,86) samefile=true lo:Ok(open=legacy prev=Some("m") next=Some("s")) hi:Ok(open=legacy prev=Some("s") next=None)
+
+== gnu-attr
+errors=0 
+  legacy: inline_kw=false entity_inline=false attrs=true not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  dd: inline_kw=false entity_inline=false attrs=true not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  member m [57,63) samefile=true lo:Ok(open=legacy prev=None next=Some("m")) hi:Ok(open=legacy prev=Some("m") next=Some("s"))
+  member s [64,70) samefile=true lo:Ok(open=legacy prev=Some("m") next=Some("s")) hi:Ok(open=legacy prev=Some("s") next=None)
+  member q [103,109) samefile=true lo:Ok(open=dd prev=None next=Some("q")) hi:Ok(open=dd prev=Some("q") next=None)
+
+== comment
+errors=0 
+  legacy: inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  legacy2: inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  member m [27,33) samefile=true lo:Ok(open=legacy prev=None next=Some("m")) hi:Ok(open=legacy prev=Some("m") next=None)
+  member s [61,67) samefile=true lo:Ok(open=legacy2 prev=None next=Some("s")) hi:Ok(open=legacy2 prev=Some("s") next=None)
+
+== digraph
+errors=0 
+  legacy: inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  member m [20,26) samefile=true lo:Ok(open=legacy prev=None next=Some("m")) hi:Ok(open=legacy prev=Some("m") next=Some("s"))
+  member s [27,33) samefile=true lo:Ok(open=legacy prev=Some("m") next=Some("s")) hi:Ok(open=legacy prev=Some("s") next=None)
+
+== macro-open
+errors=0 
+  legacy: inline_kw=false entity_inline=false attrs=false not_spelled=true kw_macro=true lb_macro=true rb_macro=Some(true) comp=0/1 parent=TranslationUnit
+  legacy2: inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(true) comp=0/1 parent=TranslationUnit
+  member m [53,59) samefile=true lo:Ok(open=legacy prev=None next=Some("m")) hi:Ok(open=legacy prev=Some("m") next=None)
+  member q [84,90) samefile=true lo:Ok(open=legacy2 prev=None next=Some("q")) hi:Ok(open=legacy2 prev=Some("q") next=None)
+
+== pragma-in-head
+errors=0 
+  legacy: inline_kw=false entity_inline=false attrs=false not_spelled=true kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  l2: inline_kw=false entity_inline=false attrs=false not_spelled=true kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  member m [68,74) samefile=true lo:Ok(open=legacy prev=None next=Some("m")) hi:Ok(open=legacy prev=Some("m") next=None)
+  member k [108,114) samefile=true lo:Ok(open=l2 prev=None next=Some("k")) hi:Ok(open=l2 prev=Some("k") next=None)
+
+== name-macro
+errors=0 
+  legacy: inline_kw=false entity_inline=false attrs=false not_spelled=true kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/2 parent=TranslationUnit
+  v1: inline_kw=false entity_inline=false attrs=false not_spelled=true kw_macro=false lb_macro=false rb_macro=Some(false) comp=1/2 parent=Namespace
+  l3: inline_kw=false entity_inline=false attrs=false not_spelled=true kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  member m [51,57) samefile=true lo:Ok(open=v1 prev=None next=Some("m")) hi:Ok(open=v1 prev=Some("m") next=None)
+  member z [81,87) samefile=true lo:Ok(open=l3 prev=None next=Some("z")) hi:Ok(open=l3 prev=Some("z") next=None)
+
+== directive-in-head
+errors=0 
+  legacy: inline_kw=false entity_inline=false attrs=false not_spelled=true kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  member m [43,49) samefile=true lo:Ok(open=legacy prev=None next=Some("m")) hi:Ok(open=legacy prev=Some("m") next=None)
+
+== nested
+errors=0 
+  a: inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/3 parent=TranslationUnit
+  b: inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=1/3 parent=Namespace
+  c: inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=2/3 parent=Namespace
+  : inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  lk: inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=LinkageSpec
+  member m [20,26) samefile=true lo:Ok(open=c prev=None next=Some("m")) hi:Ok(open=c prev=Some("m") next=None)
+  member anon [41,50) samefile=true lo:Ok(open= prev=None next=Some("anon")) hi:Ok(open= prev=Some("anon") next=None)
+  member q [83,89) samefile=true lo:Err(InsideLinkageOrExport) hi:Err(InsideLinkageOrExport)
+
+== splice-ucn
+errors=0 
+  legacy: inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  lé: inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  member m [21,27) samefile=true lo:Ok(open=legacy prev=None next=Some("m")) hi:Ok(open=legacy prev=Some("m") next=None)
+  member q [50,56) samefile=true lo:Ok(open=lé prev=None next=Some("q")) hi:Ok(open=lé prev=Some("q") next=None)
+
+ok
+test zz_placement ... == pl-basic
+errors=0 
+  legacy: inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  a: inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=Namespace
+  member m1 [39,48) samefile=true lo:Ok(open=legacy prev=None next=Some("m1")) hi:Ok(open=legacy prev=Some("m1") next=Some("s"))
+  member s [62,70) samefile=true lo:Ok(open=legacy prev=Some("m1") next=Some("s")) hi:Ok(open=legacy prev=Some("s") next=Some("m2"))
+  member m2 [85,94) samefile=true lo:Ok(open=legacy prev=Some("s") next=Some("m2")) hi:Ok(open=legacy prev=Some("m2") next=Some("s3"))
+  member s3 [95,104) samefile=true lo:Ok(open=legacy prev=Some("m2") next=Some("s3")) hi:Ok(open=legacy prev=Some("s3") next=Some("m4"))
+  member m4 [105,114) samefile=true lo:Ok(open=legacy prev=Some("s3") next=Some("m4")) hi:Ok(open=legacy prev=Some("m4") next=Some("s5"))
+  member s5 [129,138) samefile=true lo:Ok(open=legacy prev=Some("m4") next=Some("s5")) hi:Ok(open=legacy prev=Some("s5") next=Some("a"))
+  member s2 [179,188) samefile=true lo:Ok(open=a prev=None next=Some("s2")) hi:Ok(open=a prev=Some("s2") next=Some("m3"))
+  member m3 [189,198) samefile=true lo:Ok(open=a prev=Some("s2") next=Some("m3")) hi:Ok(open=a prev=Some("m3") next=None)
+  member T [211,218) samefile=true lo:Err(NotMemberBoundary) hi:Err(NotMemberBoundary)
+  member P [201,232) samefile=true lo:Ok(open=legacy prev=Some("a") next=Some("P")) hi:Ok(open=legacy prev=Some("P") next=Some("P"))
+  member P [201,232) samefile=true lo:Ok(open=legacy prev=Some("a") next=Some("P")) hi:Ok(open=legacy prev=Some("P") next=Some("P"))
+  member P [233,262) samefile=true lo:Ok(open=legacy prev=Some("P") next=Some("P")) hi:Ok(open=legacy prev=Some("P") next=Some("s7"))
+  member s7 [275,284) samefile=true lo:Ok(open=legacy prev=Some("P") next=Some("s7")) hi:Ok(open=legacy prev=Some("s7") next=None)
+
+== pl-twice-unguarded
+errors=0 
+  legacy: inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  other: inline_kw=false entity_inline=false attrs=false not_spelled=true kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  member m1 [19,28) samefile=true lo:Err(MultipleInstances) hi:Err(MultipleInstances)
+  member s [29,37) samefile=true lo:Err(MultipleInstances) hi:Err(MultipleInstances)
+  member m1 [19,28) samefile=true lo:Err(MultipleInstances) hi:Err(MultipleInstances)
+  member s [29,37) samefile=true lo:Err(MultipleInstances) hi:Err(MultipleInstances)
+
+== pl-linkage
+errors=0 
+  legacy: inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=LinkageSpec
+  legacy: inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  member m1 [34,43) samefile=true lo:Err(InsideLinkageOrExport) hi:Err(InsideLinkageOrExport)
+  member s [44,52) samefile=true lo:Err(InsideLinkageOrExport) hi:Err(InsideLinkageOrExport)
+  member  [76,110) samefile=true lo:Ok(open=legacy prev=None next=Some("")) hi:Ok(open=legacy prev=Some("") next=None)
+
+== pl-macro-member
+errors=0 
+  legacy: inline_kw=false entity_inline=false attrs=false not_spelled=false kw_macro=false lb_macro=false rb_macro=Some(false) comp=0/1 parent=TranslationUnit
+  member m1 [76,85) samefile=true lo:Ok(open=legacy prev=None next=Some("m1")) hi:Ok(open=legacy prev=Some("m1") next=Some("s"))
+  member with macro extent
+  member with macro extent
+  member with macro extent
+  member m2 [98,107) samefile=true lo:Ok(open=legacy prev=Some("t2") next=Some("m2")) hi:Ok(open=legacy prev=Some("m2") next=None)
+
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+

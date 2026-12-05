@@ -24,7 +24,6 @@ use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use slip_cli::image::Image;
@@ -45,13 +44,7 @@ const BOUND: Duration = Duration::from_mins(3);
 /// A subject tree `s/`, a post tree `post/`, a compilation database over
 /// `s/` and a store, in a directory of their own.
 struct Fixture {
-    root: PathBuf,
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
+    root: case_scratch::Scratch,
 }
 
 /// What a finished `slip` did.
@@ -83,19 +76,25 @@ impl Out {
 
 impl Fixture {
     fn new(name: &str) -> Fixture {
-        Fixture::new_in(&common::work_root(), name)
+        Self::new_in(Self::scratch(name))
     }
 
-    /// A fixture under `base`: the work root, or the folding root for a
-    /// test about spelling on a volume that folds (`common::folding_root`).
-    fn new_in(base: &Path, name: &str) -> Fixture {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = base.join(format!("wp053-{name}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+    fn scratch(name: &str) -> case_scratch::Scratch {
+        case_scratch::Scratch::from_root(common::work_root, &format!("wp053-{name}")).unwrap()
+    }
+
+    fn folding_scratch(name: &str) -> case_scratch::Scratch {
+        case_scratch::Scratch::from_root(common::folding_root, &format!("wp053-{name}")).unwrap()
+    }
+
+    fn new_folding(name: &str) -> Self {
+        Self::new_in(Self::folding_scratch(name))
+    }
+
+    fn new_in(scratch: case_scratch::Scratch) -> Fixture {
+        let root = scratch.canonicalized().unwrap();
         std::fs::create_dir_all(root.join("s")).unwrap();
         std::fs::create_dir_all(root.join("post")).unwrap();
-        let root = std::fs::canonicalize(&root).unwrap();
         Fixture { root }
     }
 
@@ -326,12 +325,12 @@ const U1: &str = "#include \"a.h\"\nint f1() { return h(2) + old::e2; }\n";
 
 /// Two observers over a shared header, the same in both trees.
 fn two_units(name: &str) -> Fixture {
-    two_units_in(&common::work_root(), name)
+    two_units_in(Fixture::scratch(name))
 }
 
-/// [`two_units`] under `base`.
-fn two_units_in(base: &Path, name: &str) -> Fixture {
-    let f = Fixture::new_in(base, name);
+/// [`two_units`] using the supplied scratch.
+fn two_units_in(scratch: case_scratch::Scratch) -> Fixture {
+    let f = Fixture::new_in(scratch);
     f.both("a.h", HEADER);
     f.both("u0.cpp", U0);
     f.both("u1.cpp", U1);
@@ -2445,10 +2444,11 @@ fn golden(name: &str, actual: &str) {
 /// (status 0): a read-only file's entity mapped by rule.
 #[test]
 fn s2_1_readonly_in_another_case_is_read_only() {
-    let f = Fixture::new_in(&common::folding_root(), "declare-readonly-case");
+    let f = Fixture::new_folding("declare-readonly-case");
     f.both("a.h", "#pragma once\nstruct S { int v; };\n");
     f.both("u0.cpp", "#include \"a.h\"\nint f0() { return S{1}.v; }\n");
     f.db(&["u0.cpp"]);
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     if common::folding_volume("s2_1_readonly_in_another_case_is_read_only").is_none() {
         return;
     }
@@ -2469,7 +2469,8 @@ fn s2_1_readonly_in_another_case_is_read_only() {
 /// found no defect here; item 2's normalisation must keep it passing.
 #[test]
 fn s5_1_roots_in_another_case() {
-    let f = two_units_in(&common::folding_root(), "roots-case");
+    let f = two_units_in(Fixture::folding_scratch("roots-case"));
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     if common::folding_volume("s5_1_roots_in_another_case").is_none() {
         return;
     }
@@ -2483,7 +2484,7 @@ fn s5_1_roots_in_another_case() {
 // spec/harness.md §11.5: this crate's work directories follow the rule.
 #[test]
 fn s11_5_work_root() {
-    common::work_root::self_test(env!("CARGO_TARGET_TMPDIR"));
+    common::work_root::assert_work_root();
 }
 
 // ----- WP-151: the image's roots (L3) and the declared files (T1) ------------------
@@ -2494,7 +2495,8 @@ fn s11_5_work_root() {
 /// `real_dir` through `slip_spelling::real_path`). On the folding root.
 #[test]
 fn s5_1_report_names_the_roots_as_on_disk() {
-    let f = two_units_in(&common::folding_root(), "roots-case-report");
+    let f = two_units_in(Fixture::folding_scratch("roots-case-report"));
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     if common::folding_volume("s5_1_report_names_the_roots_as_on_disk").is_none() {
         return;
     }
@@ -2516,7 +2518,8 @@ fn s5_1_report_names_the_roots_as_on_disk() {
 /// folding root.
 #[test]
 fn s5_1_a_job_whose_roots_are_in_another_case_is_refused() {
-    let f = two_units_in(&common::folding_root(), "job-roots-case");
+    let f = two_units_in(Fixture::folding_scratch("job-roots-case"));
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     if common::folding_volume("s5_1_a_job_whose_roots_are_in_another_case_is_refused").is_none() {
         return;
     }
@@ -2544,7 +2547,7 @@ fn s5_1_a_job_whose_roots_are_in_another_case_is_refused() {
 #[test]
 fn s2_1_declared_files_spelled_on_disk() {
     use slip_model::keys::{KeyKind, Name, Parent, Rule};
-    let f = two_units_in(&common::folding_root(), "declared-files-spelling");
+    let f = two_units_in(Fixture::folding_scratch("declared-files-spelling"));
     f.both("dep/x.h", "int x;\n");
     f.both("caf\u{e9}/y.h", "int y;\n");
     let plan = f.parse();
@@ -2592,6 +2595,7 @@ fn s2_1_declared_files_spelled_on_disk() {
         assert_eq!(published(), before, "nothing published");
     }
 
+    // test-scratch: never written: this use reads the volume capability and discards the root.
     if common::folding_volume("s2_1_declared_files_spelled_on_disk").is_none() {
         return;
     }
@@ -3002,7 +3006,7 @@ fn v_probe(
     pre: &[(&str, &str)],
     post: &[(&str, &str)],
     text: &str,
-) -> Result<(Out, Value), String> {
+) -> (Fixture, Result<(Out, Value), String>) {
     let f = Fixture::new(name);
     for (rel, t) in pre {
         f.both(rel, t);
@@ -3019,14 +3023,12 @@ fn v_probe(
     extra.extend(["--owned", "s"]);
     let out = declare(&f, &plan, "t.txt", &extra);
     if out.code() != Some(0) {
-        return Err(out
-            .stderr
-            .lines()
-            .find(|l| l.starts_with("slip: t.txt:"))
-            .unwrap_or("")
-            .to_owned());
+        let error =
+            out.stderr.lines().find(|l| l.starts_with("slip: t.txt:")).unwrap_or("").to_owned();
+        return (f, Err(error));
     }
-    Ok(verify_declared(&f, &plan))
+    let answer = verify_declared(&f, &plan);
+    (f, Ok(answer))
 }
 
 /// `(name, held, via, unfit)` of each `agreement.kept` entry; the name is
@@ -3079,7 +3081,8 @@ fn wp220_v_declared_lines_are_observed() {
                       int ub() { return legacy::s() + acme::m(); }\n";
     let pre = [("a.cpp", PRE)];
     let refused = |name: &str, text: &str, line: u32, kind: &str| {
-        let e = v_probe(name, &pre, &[("a.cpp", RIGHT)], text).map(|(o, _)| o).unwrap_err();
+        let (_fixture, result) = v_probe(name, &pre, &[("a.cpp", RIGHT)], text);
+        let e = result.map(|(o, _)| o).unwrap_err();
         assert!(e.starts_with(&format!("slip: t.txt:{line}: {kind}: ")), "{name}: {e}");
     };
     // A key no unit has, in every list: `no unit` in the images the list
@@ -3103,13 +3106,13 @@ fn wp220_v_declared_lines_are_observed() {
     for (list, name) in
         [("created", "acme::C::f()"), ("removed", "legacy::C::f()"), ("changed", "legacy::C::f()")]
     {
-        let (out, report) = v_probe(
+        let (_fixture, result) = v_probe(
             &format!("v-unfit-{list}"),
             &pre,
             &[("a.cpp", RIGHT)],
             &format!("{R}kept legacy::s()\n{list} {name}\n"),
-        )
-        .unwrap();
+        );
+        let (out, report) = result.unwrap();
         assert_verdict(&out, &report, "verified");
         assert_eq!(v_kept(&report), [("-".to_owned(), 1, 0, 0)], "{list}: {out:?}");
     }
@@ -3135,13 +3138,13 @@ fn wp220_v_declared_lines_are_observed() {
     for list in ["kept", "removed", "changed", "existing"] {
         refused(&format!("v-produced-{list}"), &format!("{R}{list} acme\n"), 2, "no unit");
     }
-    let (out, report) = v_probe(
+    let (_fixture, result) = v_probe(
         "v-produced-created",
         &pre,
         &[("a.cpp", RIGHT)],
         &format!("{R}created acme\nkept legacy::s()\n"),
-    )
-    .unwrap();
+    );
+    let (out, report) = result.unwrap();
     assert_verdict(&out, &report, "verified");
     assert!(
         out.stdout
@@ -3171,13 +3174,13 @@ fn wp220_v_declared_lines_are_observed() {
         "duplicate",
     );
     for list in ["changed", "created"] {
-        let (out, report) = v_probe(
+        let (_fixture, result) = v_probe(
             &format!("v-two-kept-{list}"),
             &pre,
             &[("a.cpp", RIGHT)],
             &format!("{R}kept legacy::s()\n{list} legacy::s()\n"),
-        )
-        .unwrap();
+        );
+        let (out, report) = result.unwrap();
         assert_verdict(&out, &report, "verified");
         assert_eq!(v_kept(&report), [("-".to_owned(), 1, 0, 0)], "{list}: {out:?}");
     }
@@ -3187,16 +3190,16 @@ fn wp220_v_declared_lines_are_observed() {
     // `placed` of a unit the pre-image has: it is a kept key, proved held
     // when it stays; when it moved, `placed` by its new name is `via` and
     // the run is not verified, and by its old name binds nothing.
-    let (out, report) =
-        v_probe("v-placed-stayer", &pre, &[("a.cpp", RIGHT)], &format!("{R}placed legacy::s()\n"))
-            .unwrap();
+    let (_fixture, result) =
+        v_probe("v-placed-stayer", &pre, &[("a.cpp", RIGHT)], &format!("{R}placed legacy::s()\n"));
+    let (out, report) = result.unwrap();
     assert_verdict(&out, &report, "verified");
     assert_eq!(v_kept(&report), [("-".to_owned(), 1, 0, 0)], "{out:?}");
     for (name, text) in
         [("v-moved-kept", "kept legacy::s()"), ("v-moved-placed", "placed acme::s()")]
     {
-        let (out, report) =
-            v_probe(name, &pre, &[("a.cpp", MOVED)], &format!("{R}{text}\n")).unwrap();
+        let (_fixture, result) = v_probe(name, &pre, &[("a.cpp", MOVED)], &format!("{R}{text}\n"));
+        let (out, report) = result.unwrap();
         assert_verdict(&out, &report, "not_verified");
         assert_eq!(v_kept(&report), [("acme::s()".to_owned(), 0, 1, 0)], "{name}: {out:?}");
         assert!(
@@ -3204,24 +3207,25 @@ fn wp220_v_declared_lines_are_observed() {
             "{out:?}"
         );
     }
-    let e = v_probe(
+    let (_fixture, result) = v_probe(
         "v-moved-placed-old",
         &pre,
         &[("a.cpp", MOVED)],
         &format!("{R}placed legacy::s()\n"),
-    )
-    .map(|(o, _)| o)
-    .unwrap_err();
+    );
+    let e = result.map(|(o, _)| o).unwrap_err();
     assert!(e.starts_with("slip: t.txt:2: no unit: "), "{e}");
     // `kept` of a TU-local unit two observers see (one key, two entities):
     // held by both when both stay; with no line, stale in both.
     let local = [("a.cpp", LA), ("b.cpp", LB)];
     let post = [("a.cpp", PA), ("b.cpp", PB)];
-    let (out, report) =
-        v_probe("v-local-kept", &local, &post, &format!("{R}kept legacy::s()\n")).unwrap();
+    let (_fixture, result) =
+        v_probe("v-local-kept", &local, &post, &format!("{R}kept legacy::s()\n"));
+    let (out, report) = result.unwrap();
     assert_verdict(&out, &report, "verified");
     assert_eq!(v_kept(&report), [("-".to_owned(), 2, 0, 0)], "{out:?}");
-    let (out, report) = v_probe("v-local-none", &local, &post, R).unwrap();
+    let (_fixture, result) = v_probe("v-local-none", &local, &post, R);
+    let (out, report) = result.unwrap();
     assert_verdict(&out, &report, "not_verified");
     assert_eq!(get(&report, "agreement.stale").as_array().unwrap().len(), 2, "{out:?}");
 }
@@ -5323,3 +5327,6 @@ fn wp279_dependent_libraries_pragma_renamed_by_macro_not_verified() {
     let (out, report) = wp261_one("wp279-mac", &pre, &post, Some(WP279_DEP));
     wp279_indeterminate_order(&out, &report);
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

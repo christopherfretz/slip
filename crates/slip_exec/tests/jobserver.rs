@@ -21,24 +21,13 @@ use std::time::{Duration, Instant};
 /// (like `scripts/jobserver.sh`); the directory is removed on drop.
 struct TestFifo {
     path: PathBuf,
-    dir: PathBuf,
+    dir: case_scratch::Scratch,
     _holder: File,
 }
 
-impl Drop for TestFifo {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-fn scratch(tag: &str) -> PathBuf {
-    static N: AtomicUsize = AtomicUsize::new(0);
-    let n = N.fetch_add(1, Ordering::SeqCst);
-    let dir =
-        common::work_root().join(format!("slip-exec-jobserver-{}-{tag}-{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn scratch(tag: &str) -> case_scratch::Scratch {
+    case_scratch::Scratch::from_root(common::work_root, &format!("slip-exec-jobserver-{tag}"))
+        .unwrap()
 }
 
 fn fifo(tag: &str, tokens: usize) -> TestFifo {
@@ -401,3 +390,6 @@ fn s3_status_and_refill() {
     assert!(jobserver::status(&p).is_err());
     assert!(jobserver::status(Path::new("/nonexistent/slip-fifo")).is_err());
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

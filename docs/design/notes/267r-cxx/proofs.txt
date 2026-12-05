@@ -36,7 +36,31 @@ r_designator                         pre=True post=True proof_pre=True proof_pos
     r_designator.cpp:20:16: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
 r_alignof_in_bound                   pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
     r_alignof_in_bound.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+wa2_control_no_bound_type            pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    wa2_control_no_bound_type.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+wa2_control_no_bound_value           pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    wa2_control_no_bound_value.cpp:19:16: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
+template_name_in_qualifier           pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    template_name_in_qualifier.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X::Z<int>, Base::X::Z<int>)': binds Base::X::Z
+decltype_in_alias_arg                pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    decltype_in_alias_arg.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+using_decl_dependent_base            pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    using_decl_dependent_base.cpp:20:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+nested_alias_underlying              pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    nested_alias_underlying.cpp:21:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+qtn_qualifier_argument               pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    qtn_qualifier_argument.cpp:20:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+noexcept_in_root                     pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    noexcept_in_root.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+vector_size_in_root                  pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    vector_size_in_root.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+lambda_noexcept_in_root              pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    lambda_noexcept_in_root.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
 r_empty_expansion_not_reached        pre=True post=True -> COMPILES
+enum_in_qualifier_arg                pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    enum_in_qualifier_arg.cpp:21:16: error: static assertion failed due to requirement '!__is_same(Base::K, Base::K)': binds Base::K
+rows_keep_their_order_image          pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    rows_keep_their_order_image.cpp:14:16: error: static assertion failed due to requirement 'sizeof(n::S::X) == 1': binds the other member
 r_bound_selection_in_root            pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
     r_bound_selection_in_root.cpp:12:19: error: static assertion failed due to requirement '!__is_same(int (Base::*)() const, int (Base::*)() const)': binds Base::operator int
 position-1-wrapper-1                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
@@ -111,4 +135,4 @@ position-9-wrapper-3                 pre=True post=True proof_pre=True proof_pos
     position-9-wrapper-3.cpp:21:17: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
 position-9-wrapper-4                 pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
     position-9-wrapper-4.cpp:21:17: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
-57 cases, 0 not proved
+69 cases, 0 not proved

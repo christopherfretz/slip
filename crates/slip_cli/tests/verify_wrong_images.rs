@@ -434,8 +434,11 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
 
 /// The test of the fixture `rel`.
 fn check(rel: &str) {
-    let work = common::work_root().join("verify-wrong-images").join(rel.replace('/', "__"));
-    let _ = std::fs::remove_dir_all(&work);
+    let work = case_scratch::Scratch::from_root(
+        common::work_root,
+        &format!("verify-wrong-images-{}", rel.replace('/', "__")),
+    )
+    .unwrap();
     let r = run(rel, &work);
     let expect = std::fs::read_to_string(fixtures().join(rel).join("expect")).expect("expect");
     let lines: Vec<&str> = expect.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
@@ -540,7 +543,9 @@ fn copy_tree(from: &Path, to: &Path) {
 #[test]
 fn wp194_q3a_identity_image_takes_every_kept_line() {
     let rel = "wp194/q3a-keep-whole-in-one-view-rename-in-other";
-    let work = common::work_root().join("verify-wrong-images").join("q3a-identity");
+    let work =
+        case_scratch::Scratch::from_root(common::work_root, "verify-wrong-images-q3a-identity")
+            .unwrap();
     let _ = std::fs::remove_dir_all(&work);
     let identity = work.join("identity-post");
     copy_tree(&fixtures().join(rel).join("pre"), &identity);
@@ -555,7 +560,9 @@ fn wp194_q3a_identity_image_takes_every_kept_line() {
 #[test]
 fn owner_stays_right_keeps_the_owner_once() {
     let rel = "unobserved/owner-stays-right";
-    let work = common::work_root().join("verify-wrong-images").join("owner-once");
+    let work =
+        case_scratch::Scratch::from_root(common::work_root, "verify-wrong-images-owner-once")
+            .unwrap();
     let _ = std::fs::remove_dir_all(&work);
     let r = run(rel, &work);
     assert!(r.accepted(), "{r:?}");
@@ -902,10 +909,17 @@ wrong_images! {
 #[test]
 fn wp241_requalified_dependent_friend_right_accepted_since_kiln_wp4018() {
     let rel = "wp232/requalified-dependent-friend-right";
-    let work = common::work_root().join("verify-wrong-images").join("wp238-wp4018-exact");
+    let work = case_scratch::Scratch::from_root(
+        common::work_root,
+        "verify-wrong-images-wp238-wp4018-exact",
+    )
+    .unwrap();
     let _ = std::fs::remove_dir_all(&work);
     let r = run(rel, &work);
     assert!(r.accepted(), "the right image is accepted since Kiln WP-4018: {r:?}");
     assert!(r.findings.is_empty(), "no finding since Kiln WP-4018 and FD-1: {r:?}");
     let _ = std::fs::remove_dir_all(&work);
 }
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;

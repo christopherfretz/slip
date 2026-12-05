@@ -2097,6 +2097,9 @@ fn still_there_with(
 }
 
 #[cfg(test)]
+use crate::case_scratch;
+
+#[cfg(test)]
 mod tests {
     use slip_model::digests::{GroupClass, SCHEME, tu_digest};
     use slip_model::{Command, Language, Origin};
@@ -2173,16 +2176,7 @@ mod tests {
     // `as_recorded` returns `false` on any `real_path` error.
     #[test]
     fn s2_1_real_path_error_paths() {
-        let base = std::env::var_os("SLIP_TEST_ROOT").filter(|v| !v.is_empty()).map_or_else(
-            || {
-                let exe = std::env::current_exe().unwrap();
-                exe.parent().and_then(Path::parent).and_then(Path::parent).unwrap().join("tmp")
-            },
-            PathBuf::from,
-        );
-        let dir = base.join(format!("wp164-err-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = case_scratch::Scratch::in_test_root_or("wp164-err", test_target_tmp).unwrap();
         let file = dir.join("x.h");
         std::fs::write(&file, b"int x;\n").unwrap();
         let f = FileRef {
@@ -2216,17 +2210,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn test_store(label: &str) -> (PathBuf, Store) {
-        let base = std::env::var_os("SLIP_TEST_ROOT").filter(|v| !v.is_empty()).map_or_else(
-            || {
-                let exe = std::env::current_exe().unwrap();
-                exe.parent().and_then(Path::parent).and_then(Path::parent).unwrap().join("tmp")
-            },
-            PathBuf::from,
-        );
-        let dir = base.join(format!("wp150-{label}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn test_target_tmp() -> PathBuf {
+        let exe = std::env::current_exe().unwrap();
+        exe.parent().and_then(Path::parent).and_then(Path::parent).unwrap().join("tmp")
+    }
+
+    fn test_store(label: &str) -> (case_scratch::Scratch, Store) {
+        let dir =
+            case_scratch::Scratch::in_test_root_or(&format!("wp150-{label}"), test_target_tmp)
+                .unwrap();
         let store = Store::open(&dir.join("store"), slip_exec::store::Access::Shared).unwrap();
         (dir, store)
     }

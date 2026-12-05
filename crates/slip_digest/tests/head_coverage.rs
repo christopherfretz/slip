@@ -401,6 +401,24 @@ fn k7_partial_host_wrapper_form_matrix() {
 /// Keep the on-disk fixture corpus and its exact verdict inventory in step.
 #[test]
 fn k7_partial_fixed_fixture_inventory() {
+    let fixtures = k7_partial_fixtures::FIXTURES;
+    assert_eq!(fixtures.len(), 70, "K7 fixed fixture count");
+    let mut kinds = [0; 3];
+    for &(name, _, expected) in fixtures {
+        let kind = match expected {
+            (VerdictKind::Verified, 0, 0) => 0,
+            (VerdictKind::Mismatch, 0, 1) => 1,
+            (VerdictKind::Mismatch, 1, 0) => 2,
+            _ => panic!("K7 fixed fixture {name} has an unlisted kind: {expected:?}"),
+        };
+        kinds[kind] += 1;
+    }
+    assert_eq!(
+        kinds,
+        [55, 11, 4],
+        "K7 fixed fixtures: verified, mismatch by miss, mismatch by row"
+    );
+
     let dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/head_coverage/k7-partial");
     let cpp = std::ffi::OsStr::new("cpp");
@@ -411,7 +429,7 @@ fn k7_partial_fixed_fixture_inventory() {
         .map(|file| file.file_stem().unwrap().to_str().unwrap().to_owned())
         .collect::<Vec<_>>();
     on_disk.sort_unstable();
-    let mut listed = k7_partial_fixtures::FIXTURES.iter().map(|entry| entry.0).collect::<Vec<_>>();
+    let mut listed = fixtures.iter().map(|entry| entry.0).collect::<Vec<_>>();
     listed.sort_unstable();
     assert_eq!(on_disk, listed, "K7 fixture inventory (.cpp files vs. literal expectations)");
 }
