@@ -34,6 +34,7 @@ pub mod result;
 mod run;
 mod shard;
 pub mod spellings;
+pub mod text_escape;
 pub mod token_use;
 pub mod transform;
 pub mod transform_run;
