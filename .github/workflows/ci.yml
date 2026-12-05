@@ -3,8 +3,8 @@ on:
   push: { branches: [main] }
   pull_request:
   workflow_dispatch:
-# A read-only token (spec/harness.md §2.1 "CI"): no job writes to the
-# repository or calls the API; artifacts use the runner's own token.
+# A read-only token (spec/harness.md §2.1 "CI"). Only the check job
+# reads Actions timing through the API. Artifacts use the runner's own token.
 permissions:
   contents: read
 # A pull request's runs share one group, so a newer push cancels its older
@@ -152,7 +152,11 @@ jobs:
     needs: [lint, test, kiln, transform, release]
     if: always()
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 5
+    # Keep the existing verdict budget and allow both bounded advisory steps.
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
     # Its own shell: a workflow-level `defaults` cannot make the verdict's
     # steps no-ops.
     defaults:
@@ -182,3 +186,20 @@ jobs:
         with: { pattern: gate-*, path: .build/records }
       - name: every slice of the gate ran and passed
         run: python3 -I .github/scripts/check-records.py .build/records
+      - name: record runner timing
+        id: runner_timing
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/runner-timing.py .build/check-out/runner-timing.json
+      - name: upload runner timing
+        if: ${{ steps.runner_timing.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: runner-timing
+          path: .build/check-out/runner-timing.json
+          retention-days: 30
+          if-no-files-found: error
