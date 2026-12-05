@@ -372,6 +372,7 @@ fn kl(name: &str, g_moves: bool) -> (case_scratch::Scratch, Rejection) {
 
 /// The class I pin of the right image of [`kl`] (as `fr10_kl_alone`'s).
 const KL_PIN: &str = "verdict not_verified | observers mismatch=1 indeterminate_only=1 | \
+                      finding derived_indeterminate 1 <substitution kind satisfaction> | \
                       finding derived_indeterminate 1 legacy::rf<int>(int) | \
                       finding derived_indeterminate 1 legacy::rf<int>(int)::<definition> | \
                       finding indeterminate 1 main() | \
