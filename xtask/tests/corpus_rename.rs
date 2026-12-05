@@ -22,6 +22,8 @@
     reason = "a test sets up a store and reads a transcript of lines built as text"
 )]
 
+#[path = "common/build_env.rs"]
+mod build_fixture;
 mod common;
 
 use common::Fixture;
@@ -231,12 +233,13 @@ const CMAKE: &str = r#"#!/bin/sh
 [ "$1" = --probe ] && exit 0
 D=@DIR@
 echo "cmake $*" >> "$D/log"
-env > "$D/cmake.env"
+cat /proc/$$/environ > "$D/cmake.env"
 while [ $# -gt 0 ]; do case "$1" in -B) shift; B="$1";; esac; shift; done
 [ -e "$D/cmake.fail" ] && { echo "CMake Error: failing"; exit 1; }
 mkdir -p "$B/CMakeFiles/gen.dir"
 printf 'gen: CMakeFiles/gen.dir/rule\n' > "$B/CMakeFiles/Makefile2"
 printf 'gen: CMakeFiles/gen\n' > "$B/CMakeFiles/gen.dir/build.make"
+printf 'extra.h: gen\n' >> "$B/CMakeFiles/gen.dir/build.make"
 if [ -e "$D/back.bad_db" ]; then cp "$D/back.bad_db" "$B/compile_commands.json"; else echo "[]" > "$B/compile_commands.json"; fi
 "#;
 
@@ -244,7 +247,9 @@ const MAKE: &str = r#"#!/bin/sh
 [ "$1" = --probe ] && exit 0
 D=@DIR@
 echo "make $*" >> "$D/log"
-env > "$D/make.env"
+case "$1" in -f) step=file;; *) step=$1;; esac
+cat /proc/$$/environ > "$D/make-$step.env"
+if [ "$step" = file ]; then touch "$3"; fi
 [ -e "$D/make.fail" ] && { echo "a.cpp:2:5: error: failing"; exit 2; }
 exit 0
 "#;
@@ -839,6 +844,24 @@ impl World {
         let mut out = Vec::new();
         let r = rename::run(&self.f.path("repo"), &a, env, &mut out);
         (r, String::from_utf8(out).unwrap())
+    }
+
+    fn run_build_cli(
+        &self,
+        vars: std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString>,
+    ) -> std::process::Output {
+        std::process::Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args([
+                "corpus", "rename", "tiny", "--from", "lib::f", "--to", "h", "--build", "--slip",
+            ])
+            .arg(self.f.path("bin/slip"))
+            .env_clear()
+            .envs(vars)
+            .env("CARGO_MANIFEST_DIR", self.f.path("repo/xtask"))
+            .env("SLIP_CORPUS_DIR", self.f.path("corpora"))
+            .env("PATH", self.env().path.unwrap())
+            .output()
+            .unwrap()
     }
 
     fn log(&self) -> String {
@@ -2951,48 +2974,93 @@ fn wp283_build_without_accept_identifies_both_drivers() {
     }
 }
 
-/// Fix round 1, WA-2: `cmake` and `make` run with a cleared environment
-/// holding only `PATH` (where the tools were found), `TMPDIR` (the build's
-/// scratch), `PYTHONDONTWRITEBYTECODE` and, when the caller has one,
-/// `MAKEFLAGS` (the jobserver): nothing else of the caller's (`CC`, `CPATH`,
-/// `CCC_*`, ...) reaches the identified drivers through the build.
+/// Re-check 1 WA-1: only the FIFO survives the caller's make option language.
 #[test]
-fn wp283_build_runs_cmake_and_make_in_an_allowlisted_environment() {
-    if !tools_present() {
-        return;
-    }
-    for makeflags in [None, Some("-j2 --jobserver-auth=fifo:/nonexistent")] {
-        let w = World::new("wp283-build-env");
+fn wp283_build_makeflags_is_the_fifo_word_only() {
+    let cases = [
+        Some("n"),
+        Some("i"),
+        Some("t"),
+        Some("k"),
+        Some("--ignore-errors"),
+        Some("-- X=1"),
+        Some("-B"),
+        Some("-o a.cpp"),
+        Some("-W a.cpp"),
+        Some("--eval=all: ; true"),
+        Some("-f /absent.mk"),
+        Some("-C /absent"),
+        Some("-e -- CXX=wrong"),
+        None,
+    ];
+    for case in cases {
+        let w = World::new("wp283-build-makeflags");
         w.records(&Run1::of(State::Verified));
-        let mut env = w.env();
-        env.makeflags = makeflags.map(Into::into);
-        let (r, out) = w.run_env(&["--build"], &env);
-        assert!(matches!(r, Ok(true)), "{r:?}\n{out}");
-        for tool in ["cmake", "make"] {
-            let text = std::fs::read_to_string(w.f.path(&format!("fake/{tool}.env"))).unwrap();
-            let mut keys: Vec<&str> = text
-                .lines()
-                .filter_map(|l| l.split_once('=').map(|(k, _)| k))
-                // What `sh` itself sets.
-                .filter(|k| !matches!(*k, "PWD" | "OLDPWD" | "SHLVL" | "_"))
-                .collect();
-            keys.sort_unstable();
-            let mut want = vec!["PATH", "PYTHONDONTWRITEBYTECODE", "TMPDIR"];
-            if makeflags.is_some() {
-                want.insert(0, "MAKEFLAGS");
-            }
-            assert_eq!(keys, want, "{tool}:\n{text}");
-            let path = env.path.as_deref().unwrap().to_string_lossy().into_owned();
-            assert!(text.lines().any(|l| l == format!("PATH={path}")), "{tool}:\n{text}");
-            if let Some(m) = makeflags {
-                assert!(text.lines().any(|l| l == format!("MAKEFLAGS={m}")), "{tool}:\n{text}");
-            }
-            assert!(
-                text.lines().any(|l| l.starts_with("TMPDIR=") && l.ends_with("/rename/build-tmp")),
-                "{tool}:\n{text}"
+        let (makeflags, want) = if let Some(flags) = case {
+            (flags.to_owned(), None)
+        } else {
+            let fifo = w.f.path("jobs");
+            assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+            let auth = format!("--jobserver-auth=fifo:{}", fifo.display());
+            (format!("ni -j2 {auth} -- CXX_FLAGS=-no-canonical-prefixes"), Some(auth.into()))
+        };
+        let result = w.run_build_cli(std::collections::BTreeMap::from([(
+            "MAKEFLAGS".into(),
+            makeflags.into(),
+        )]));
+        assert!(result.status.success(), "{case:?}: {result:?}");
+        let out = String::from_utf8(result.stdout).unwrap();
+        for tool in ["make-gen", "make-all"] {
+            let vars = build_fixture::recorded(&w.f.path(&format!("fake/{tool}.env")));
+            assert_eq!(
+                vars.get(std::ffi::OsStr::new("MAKEFLAGS")),
+                want.as_ref(),
+                "{case:?} {tool}"
             );
         }
+        let progress = if want.is_some() {
+            "jobs from the MAKEFLAGS jobserver fifo"
+        } else {
+            "no jobserver fifo: make runs one job"
+        };
+        assert!(out.contains(&format!("step generate: started ({progress};")), "{out}");
+        assert!(out.contains(&format!("step build: started (make all; {progress};")), "{out}");
     }
+}
+
+/// The tool wrappers record the environment of the shell at exec, before
+/// shell variables are added. The inverse patch is a separate slip subject.
+#[test]
+fn wp283_build_env_equals_its_list_under_a_hostile_caller() {
+    let corpora = CORPORA.replace("[\"gen\"]", "[\"gen\", \"gen:extra.h\"]");
+    let w = World::with_corpora("wp283-build-env", &corpora);
+    w.records(&Run1::of(State::Verified));
+    w.f.write("extra.mk", "all:\n\t@true\n");
+    let path = w.env().path.unwrap();
+    for (tool, record) in [("patch", "[ \"$1\" != -R ]"), ("df", "true")] {
+        let real = corpus::find_tool(tool, std::env::var_os("PATH").as_deref()).unwrap();
+        let env = w.f.path(&format!("fake/{tool}.env"));
+        let script = format!(
+            "#!/bin/sh\nif {record}; then cat /proc/$$/environ > '{}'; fi\nexec '{}' \"$@\"\n",
+            env.display(),
+            real.display()
+        );
+        common::write_executable(&w.f.path(&format!("bin/{tool}")), script).unwrap();
+    }
+    let fifo = w.f.path("jobs");
+    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let flags = format!("--jobserver-auth=fifo:{}", fifo.display());
+    let mut caller = build_fixture::hostile(w.f.root());
+    caller.insert("MAKEFLAGS".into(), format!("ni -j2 {flags} -- CXX_FLAGS=-DINJECTED").into());
+    let result = w.run_build_cli(caller);
+    assert!(result.status.success(), "{result:?}");
+    let tmp = w.dir().join("rename/build-tmp");
+    let want = build_fixture::expected(&path, &tmp, Some(flags.as_ref()));
+    for tool in ["df", "patch", "cmake", "make-gen", "make-file", "make-all"] {
+        let actual = build_fixture::recorded(&w.f.path(&format!("fake/{tool}.env")));
+        assert_eq!(actual, want, "{tool}");
+    }
+    assert!(!tmp.exists(), "rename removes its build scratch");
 }
 
 /// WP-283 T5: a build's own probe must report its installation with no config,
@@ -3002,13 +3070,18 @@ fn wp283_build_probe_refuses_a_configuration_file() {
     if !tools_present() {
         return;
     }
-    for (tag, config) in [("cxx-config", "build-probe.cpp\n"), ("control", "")] {
+    let both = "build-probe.c\nbuild-probe.cpp\n";
+    for (tag, config, expected_probes) in [
+        ("c-config", "build-probe.c\n", "build-probe.c\n"),
+        ("cxx-config", "build-probe.cpp\n", both),
+        ("control", "", both),
+    ] {
         let w = World::new(&format!("wp283-build-probe-{tag}"));
         w.records(&Run1::of(State::Verified));
         std::fs::write(w.f.path("fake/build.config"), config).unwrap();
         let (result, out) = w.run(&["--build"]);
         let probes = std::fs::read_to_string(w.f.path("fake/build-probe.log")).unwrap();
-        assert_eq!(probes, "build-probe.c\nbuild-probe.cpp\n", "{tag}: {out}");
+        assert_eq!(probes, expected_probes, "{tag}: {out}");
         if config.is_empty() {
             assert!(matches!(result, Ok(true)), "{tag}: {result:?}\n{out}");
             assert!(w.log().contains("cmake "), "{tag}: {out}");

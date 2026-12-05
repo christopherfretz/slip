@@ -26,6 +26,7 @@
 //! ([`result_json`]); `<target>` is `--from` with `::` written `.`
 //! ([`target_name`]).
 
+use super::build_env::{BuildEnv, Jobserver};
 use crate::census;
 use crate::corpus::rows::{ExpectedExcluded, ExpectedUnparsed};
 use crate::corpus::{self, Corpus, Ctx, Layout, build_tree, judge, rows};
@@ -1363,8 +1364,7 @@ pub struct Env {
     /// `$PATH`, where the tools are looked up (the corpus's compilers,
     /// `cmake`, `make`, `patch`, `df`).
     pub path: Option<OsString>,
-    /// `$MAKEFLAGS`, the jobserver `--build`'s `make` takes its jobs from
-    /// (the one variable of the caller's that reaches the build but `PATH`).
+    /// `$MAKEFLAGS`, read only for the jobserver FIFO of `--build`.
     pub makeflags: Option<OsString>,
 }
 
@@ -1530,25 +1530,6 @@ impl Rename<'_> {
             .collect()
     }
 
-    /// `cmake` or `make` for `--build`, in the shape of the oracle
-    /// constructor (`spec/harness.md` §6.5 check 5; fix round 1, WA-2): an
-    /// empty environment but `PATH` (where the tools were found), `TMPDIR`
-    /// (`tmp`, created), `MAKEFLAGS` (the jobserver) and
-    /// `PYTHONDONTWRITEBYTECODE=1`, so no `CCC_*`, `CPATH`, `CC` or other
-    /// variable of the caller's changes what the identified drivers compile.
-    fn build_command(&self, program: &Path, tmp: &Path) -> Command {
-        let _ = std::fs::create_dir_all(tmp);
-        let mut cmd = Command::new(program);
-        cmd.env_clear().env("TMPDIR", tmp).env("PYTHONDONTWRITEBYTECODE", "1");
-        if let Some(path) = &self.env.path {
-            cmd.env("PATH", path);
-        }
-        if let Some(flags) = &self.env.makeflags {
-            cmd.env("MAKEFLAGS", flags);
-        }
-        cmd
-    }
-
     fn jobs_args(&self) -> Vec<OsString> {
         self.opts.jobs.map_or_else(Vec::new, |j| vec!["-j".into(), j.to_string().into()])
     }
@@ -1560,14 +1541,15 @@ impl Rename<'_> {
     /// Before anything runs, for `--build`: the tools are there, the free
     /// space is at least twice what is copied, and the copy and build tree
     /// of an earlier run are removed.
-    fn prepare_build(&self, out: &mut dyn Write) -> Result<(), String> {
+    fn prepare_build(&self, build_env: &BuildEnv, out: &mut dyn Write) -> Result<(), String> {
         for t in ["cmake", "make", "patch", "df"] {
             self.tool(t)?;
         }
         self.tool(&self.c.c_compiler)?;
         self.tool(&self.c.cxx_compiler)?;
         let size = tree_size(&self.layout.src, Some(NOT_COPIED))?;
-        let df = Command::new(self.tool("df")?)
+        let df = build_env
+            .command(&self.tool("df")?)
             .arg("-Pk")
             .arg(&self.layout.dir)
             .stdin(Stdio::null())
@@ -1620,6 +1602,25 @@ impl Rename<'_> {
     }
 
     fn execute(&self, out: &mut dyn Write) -> Result<bool, String> {
+        if !self.opts.build {
+            return self.execute_checks(None, out);
+        }
+        let build_tmp = self.paths.files.join("build-tmp");
+        let jobs = Jobserver::of_caller(self.env.makeflags.as_deref())?;
+        let build_env =
+            BuildEnv::new(self.env.path.as_deref().unwrap_or_default(), &build_tmp, &jobs)?;
+        std::fs::create_dir_all(&build_tmp)
+            .map_err(|e| format!("cannot create {}: {e}", build_tmp.display()))?;
+        let outcome = self.execute_checks(Some((&build_env, &build_tmp, &jobs)), out);
+        let _ = std::fs::remove_dir_all(&build_tmp);
+        outcome
+    }
+
+    fn execute_checks(
+        &self,
+        build: Option<(&BuildEnv, &Path, &Jobserver)>,
+        out: &mut dyn Write,
+    ) -> Result<bool, String> {
         say(out, &format!("corpus rename {}: {} to {}", self.c.name, self.opts.from, self.opts.to));
         let owned = self.owned()?;
         check_database(&self.layout.database())?;
@@ -1627,8 +1628,8 @@ impl Rename<'_> {
         if check_census && !self.check_census(out)? {
             return Ok(false);
         }
-        if self.opts.build {
-            self.prepare_build(out)?;
+        if let Some((build_env, _, _)) = build {
+            self.prepare_build(build_env, out)?;
         }
         let ran = self.rename(&owned, out).map_err(|e| format!("rename: {e}"))?;
         let records = self.records(&ran).map_err(|e| format!("rename: {e}"))?;
@@ -1682,9 +1683,9 @@ impl Rename<'_> {
         gate(&mut checks, out, "build", &mut |out| {
             if let Some(why) = &no_image {
                 Outcome::Skipped(why.clone())
-            } else if self.opts.build {
+            } else if let Some((build_env, build_tmp, jobs)) = build {
                 made = true;
-                self.build(out).unwrap_or_else(Outcome::Fail)
+                self.build_in(build_tmp, build_env, jobs, out).unwrap_or_else(Outcome::Fail)
             } else {
                 Outcome::Skipped("not asked: --build".to_owned())
             }
@@ -1942,23 +1943,16 @@ impl Rename<'_> {
         Ok(judge_accept(&units, &results, out))
     }
 
-    /// Check 5 (`build`): the patch applied to a copy of the source directory,
-    /// which is configured and generated as the corpus is and built (`all`).
-    fn build(&self, out: &mut dyn Write) -> Result<Outcome, String> {
-        let build_tmp = self.paths.files.join("build-tmp");
-        let outcome = self.build_in(&build_tmp, out);
-        let _ = std::fs::remove_dir_all(&build_tmp);
-        outcome
-    }
-
-    /// [`Self::build`] with `build_tmp` as the scratch of the identity
-    /// probes and the build's `TMPDIR`.
     /// Resolves both `CMake` drivers and identifies them (scratch under
     /// `build_tmp`), returning `(cc, cxx)`: both compile the build (a C file
     /// is compiled with the C driver whatever the plan judged), so both are
     /// identified, in every mode, before anything is configured (fix round 1,
     /// WA-2).
-    fn build_drivers(&self, build_tmp: &Path) -> Result<(PathBuf, PathBuf), String> {
+    fn build_drivers(
+        &self,
+        build_tmp: &Path,
+        _build_env: &BuildEnv,
+    ) -> Result<(PathBuf, PathBuf), String> {
         let drivers = judge::resolve_drivers(
             [self.c.c_compiler.as_str(), self.c.cxx_compiler.as_str()],
             self.repo,
@@ -1972,9 +1966,17 @@ impl Rename<'_> {
         ))
     }
 
-    fn build_in(&self, build_tmp: &Path, out: &mut dyn Write) -> Result<Outcome, String> {
+    /// Check 5: patch a copy of the source directory, then configure, generate
+    /// and build it. `build_tmp` is the scratch for both identification and build.
+    fn build_in(
+        &self,
+        build_tmp: &Path,
+        build_env: &BuildEnv,
+        jobs: &Jobserver,
+        out: &mut dyn Write,
+    ) -> Result<Outcome, String> {
         let p = &self.paths;
-        let (cc, cxx) = self.build_drivers(build_tmp)?;
+        let (cc, cxx) = self.build_drivers(build_tmp, build_env)?;
         let t = Instant::now();
         say(
             out,
@@ -2002,7 +2004,8 @@ impl Rename<'_> {
         if size > 0 {
             let patch = self.tool("patch")?;
             if let Err(e) = corpus::run_logged(
-                Command::new(&patch)
+                build_env
+                    .command(&patch)
                     .args(["-p0", "--batch", "--forward", "--no-backup-if-mismatch", "-i"])
                     .arg(&p.patch)
                     .current_dir(&p.copy),
@@ -2019,7 +2022,7 @@ impl Rename<'_> {
         let log = p.build.join("configure.log");
         let t = Instant::now();
         ctx.say(&format!("step configure: started (cmake; log {})", log.display()));
-        let mut cmake = self.build_command(&self.tool("cmake")?, build_tmp);
+        let mut cmake = build_env.command(&self.tool("cmake")?);
         cmake.args(&args).current_dir(&p.build);
         if let Err(e) = corpus::run_logged(&mut cmake, "cmake", &log, &mut ctx) {
             return Ok(Outcome::Fail(format!("configure: {e}")));
@@ -2031,7 +2034,8 @@ impl Rename<'_> {
         };
         let log = p.build.join("generate.log");
         let t = Instant::now();
-        ctx.say(&format!("step generate: started (jobs from MAKEFLAGS; log {})", log.display()));
+        let jobs = jobs.progress();
+        ctx.say(&format!("step generate: started ({jobs}; log {})", log.display()));
         let mut makes: Vec<Vec<String>> = Vec::new();
         if !plan.targets.is_empty() {
             makes.push(plan.targets.clone());
@@ -2040,7 +2044,7 @@ impl Rename<'_> {
             makes.push(vec!["-f".to_owned(), makefile.clone(), file.clone()]);
         }
         for m in makes {
-            let mut cmd = self.build_command(&make, build_tmp);
+            let mut cmd = build_env.command(&make);
             cmd.args(&m).current_dir(&p.build);
             if let Err(e) = corpus::run_logged(&mut cmd, "make", &log, &mut ctx) {
                 return Ok(Outcome::Fail(format!("generate: {e}")));
@@ -2049,11 +2053,8 @@ impl Rename<'_> {
         ctx.say(&format!("step generate: done in {}", secs(t)));
         let log = p.build.join("build.log");
         let t = Instant::now();
-        ctx.say(&format!(
-            "step build: started (make all; jobs from MAKEFLAGS; log {})",
-            log.display()
-        ));
-        let mut cmd = self.build_command(&make, build_tmp);
+        ctx.say(&format!("step build: started (make all; {jobs}; log {})", log.display()));
+        let mut cmd = build_env.command(&make);
         cmd.arg("all").current_dir(&p.build);
         if let Err(e) = corpus::run_logged(&mut cmd, "make all", &log, &mut ctx) {
             return Ok(Outcome::Fail(format!("build: {e}")));
