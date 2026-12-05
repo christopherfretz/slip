@@ -65,12 +65,14 @@ pub fn clang_check(
     flags: &[&str],
     check: &str,
 ) -> String {
-    let mut pairs: Vec<(String, Vec<u8>)> =
-        files.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    pairs.push(("wrap_check.cpp".to_owned(), check.as_bytes().to_vec()));
-    let refs: Vec<(&str, &[u8])> = pairs.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
+    let mut refs: Vec<_> = files.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
+    refs.push(("wrap_check.cpp", check.as_bytes()));
+    clang_tu(tag, &refs, flags, "wrap_check.cpp")
+}
+
+fn clang_tu(tag: &str, files: &[(&str, &[u8])], flags: &[&str], main: &str) -> String {
     let scratch = case_scratch(tag);
-    let tree = Tree::new(scratch.path(), "clang", &refs).unwrap();
+    let tree = Tree::new(scratch.path(), "clang", files).unwrap();
     let root = tree.root();
     let out = std::process::Command::new("clang++-19")
         .current_dir(root)
@@ -78,7 +80,7 @@ pub fn clang_check(
         .arg(format!("-I{}", root.display()))
         .arg(format!("-I{}/dep", root.display()))
         .args(flags.iter().map(|flag| flag.replace("@ROOT@", &root.to_string_lossy())))
-        .arg(root.join("wrap_check.cpp"))
+        .arg(root.join(main))
         .output()
         .expect("clang++-19 must be installed");
     if out.status.success() {
@@ -416,10 +418,6 @@ pub fn observe_with_declare_failure(v: &Variant<'_>, rule: &MigrateRule, error: 
     observe_case(v, rule, None, Observation::DeclareFailure(error), &[])
 }
 
-fn pre_image(files: Files<'_>) -> BTreeMap<String, Vec<u8>> {
-    files.iter().map(|&(name, body)| (name.to_owned(), body.as_bytes().to_vec())).collect()
-}
-
 fn default_views(files: Files<'_>) -> Vec<(&str, &[&str])> {
     files
         .iter()
@@ -435,19 +433,14 @@ fn default_views(files: Files<'_>) -> Vec<(&str, &[&str])> {
 
 /// Check the input on paths that return before the image comparison.
 pub(super) fn assert_pre_clang(v: &Variant<'_>) {
-    let pre = pre_image(v.files);
+    let pre: Vec<_> = v.files.iter().map(|&(name, body)| (name, body.as_bytes())).collect();
     let defaults = default_views(v.files);
     let views = v.views.unwrap_or(&defaults);
     let failures: Vec<_> = views
         .iter()
         .enumerate()
         .filter_map(|(index, &(name, flags))| {
-            let result = clang_check(
-                &format!("{}-{index}-pre", v.name),
-                &pre,
-                flags,
-                &format!("#include \"{name}\"\n"),
-            );
+            let result = clang_tu(&format!("{}-{index}-pre", v.name), &pre, flags, name);
             (result != "ok").then_some((name, flags, result))
         })
         .collect();
@@ -467,7 +460,8 @@ fn observe_case(
     expected: Observation<'_>,
     rebuilt: &[&str],
 ) -> String {
-    let pre = pre_image(v.files);
+    let pre: BTreeMap<String, Vec<u8>> =
+        v.files.iter().map(|&(name, body)| (name.to_owned(), body.as_bytes().to_vec())).collect();
     if v.pre_ill_formed {
         assert_pre_clang(v);
         let run = run_once_with_rebuilt(rule, v.name, v.policy, v.files, v.views, rebuilt);
