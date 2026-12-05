@@ -1492,6 +1492,24 @@ fn fold_wp304_unrelated_overload_does_not_keep_a_hidden_friend_class() {
     }
 }
 
+/// A friend defined in the class contributes a member span, but has
+/// no separate namespace redeclaration to tie to the class.
+#[test]
+fn fold_wp304_hidden_friend_without_redeclaration_has_no_s7_link() {
+    let source = "namespace legacy { struct C { friend int f(C) { return 3; } }; }
+                  int g() { return f(legacy::C{}); }
+";
+    let (_scratch, _tree, result) =
+        try_extract("wp304_hidden_friend_without_redecl", &[("a.cpp", source)], "a.cpp");
+    let facts = result.expect("the hidden friend is recorded at its class's span");
+    assert!(
+        facts.blobs.values().all(|(blob, _)| {
+            blob.rows.iter().all(|row| row.kind != slip_model::migrate::FACT_KIND_PRIMARIES)
+        }),
+        "the hidden friend has no external declaration requiring an S7 link"
+    );
+}
+
 /// Review N-1, follow-up "unselected overloads": `h.update(s)` selects `update(S)`
 /// (defined), and the scan also records the declared-only `update(A)`, which is not
 /// selected and which clang++-19 does not need (LLVM: `MD5::update`). Kiln does not

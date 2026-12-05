@@ -3174,10 +3174,7 @@ fn wp304_non_dependent_friend_with_no_entity_refuses() {
     let cc = compiler();
     let (ok, diag) = clang(&cc, tree.root(), "a.cpp", &[]);
     assert!(ok, "{diag}");
-    assert_eq!(
-        error,
-        "extract: unit_unknown: friend of legacy::C under --from has no recorded binding"
-    );
+    assert_eq!(error, "unit_unknown: friend of legacy::C under --from has no recorded binding");
 }
 
 /// C2: a hidden friend of a read-only class template (the review's reduction). The
