@@ -34,7 +34,8 @@ check_diagnostics() {
             if (file == name "/entered" && diagnosis ~ /warning: k7-proof-entered$/) {
                 entered[name]++
             } else if (diagnosis ~ /: (fatal error|error): /) {
-                if (mode != "PROOF+B" || diagnosis ~ /: fatal error: /) fail($0)
+                if (mode != "PROOF+B" || diagnosis ~ /: fatal error: / ||
+                    file == name "/macro-boundary") fail($0)
                 if (file == name "/proof.h" &&
                     diagnosis ~ /error: static assertion failed.*binds Base::X$/) {
                     proved[name]++
@@ -57,9 +58,6 @@ check_macros() {
     local mode=$1
     shift
     local baseline="macros-${mode}.baseline"
-    if (( first_cohort )); then
-        clang++-19 -std=c++20 -E -dM -x c++ "$@" /dev/null >"$baseline"
-    fi
     if ! clang++-19 -std=c++20 -E -dM -x c++ "$@" cohort.cpp >macros.log 2>macro-diagnostics.log; then
         printf '%s: clang++-19 macro dump failed\n' "$mode" >&2
         cat macro-diagnostics.log >&2
@@ -80,61 +78,65 @@ check_macros() {
     ' "$baseline" macros.log
 }
 
-check_fixture_macros() {
-    local mode=$1
+# The dump supplies candidate names only. Clang tests their actual state at
+# each fixture boundary, even if the dump also contains directive-like text.
+collect_macro_guards() {
+    local mode=$1 candidates name
     shift
-    if ! clang++-19 -std=c++20 -E -dD -x c++ "$@" cohort.cpp >macro-regions.log 2>macro-diagnostics.log; then
-        printf '%s: clang++-19 macro region dump failed\n' "$mode" >&2
+    candidates=$(awk -v isolated="${fixture_macros[*]} push_macro pop_macro" '
+        BEGIN {
+            n = split(isolated, names, " ")
+            for (i = 1; i <= n; i++) excluded[names[i]] = 1
+        }
+        $1 == "#define" {
+            name = $2
+            sub(/\(.*/, "", name)
+            # Clang prints normalized names, including UTF-8 and dollar signs.
+            # Reject tokens containing directive punctuation before emitting
+            # them. In C++, the alternative operator tokens cannot be names.
+            if (name !~ /^[_A-Za-z$\200-\377][_A-Za-z0-9$\200-\377]*$/ ||
+                name ~ /^(and|and_eq|bitand|bitor|compl|not|not_eq|or|or_eq|xor|xor_eq)$/) next
+            if (FILENAME == ARGV[1]) excluded[name] = 1
+            else if (!(name in excluded)) {
+                print name
+                excluded[name] = 1
+            }
+        }
+    ' "macros-${mode}.baseline" macro-definitions.log) || return 1
+    if [[ -z "$candidates" ]]; then
+        return 0
+    fi
+    # Clang's special built-ins, such as __LINE__, are defined even though
+    # the -dM baseline omits them. Query the remaining names in an empty TU.
+    while IFS= read -r name; do
+        printf '#ifndef %s\n"%s"\n#endif\n' "$name" "$name"
+    done <<<"$candidates" >macro-baseline.cpp
+    if ! clang++-19 -std=c++20 -E -P -x c++ "$@" macro-baseline.cpp >macro-baseline.log 2>macro-diagnostics.log; then
+        printf '%s: clang++-19 macro baseline probe failed\n' "$mode" >&2
         cat macro-diagnostics.log >&2
         return 1
     fi
-    awk -v mode="$mode" -v isolated="${fixture_macros[*]}" '
-        function fail(message) {
-            print mode ": " message > "/dev/stderr"
-            failed = 1
-        }
-        BEGIN {
-            n = split(isolated, names, " ")
-            for (i = 1; i <= n; i++) protected[names[i]] = 1
-        }
-        FILENAME == ARGV[1] { expected[$0] = 1; next }
-        /^# 1 "[A-Za-z0-9_-]+\/macro-region"$/ {
-            split($3, path, "/")
-            name = substr(path[1], 2)
-            if (active != "" || !(name in expected) || ++entered[name] != 1)
-                fail("unexpected macro region for " name)
-            active = name
-        }
-        /^# 1 "[A-Za-z0-9_-]+\/entered"$/ {
-            split($3, path, "/")
-            name = substr(path[1], 2)
-            if (active != name || ++left[name] != 1)
-                fail("unexpected end of macro region for " name)
-            for (macro in defined) {
-                fail(name ": unexpected macro: " defined[macro])
-                delete defined[macro]
-            }
-            active = ""
-        }
-        active != "" && $1 == "#define" {
-            macro = $2
-            sub(/\(.*/, "", macro)
-            if (!(macro in protected)) defined[macro] = $0
-        }
-        active != "" && $1 == "#undef" { delete defined[$2] }
-        END {
-            for (name in expected)
-                if (entered[name] != 1 || left[name] != 1)
-                    fail("expected one complete macro region for " name)
-            exit failed
-        }
-    ' cohort.txt macro-regions.log
+    awk -F '"' '/^"[^"]+"$/ {
+        printf "#ifdef %s\n#error k7-proof-macro-leak %s\n#endif\n", $2, $2
+    }' macro-baseline.log
 }
 
 compile_mode() {
-    local mode=$1 wanted=$2 status=0
+    local mode=$1 wanted=$2 status=0 guards
     shift 2
-    check_fixture_macros "$mode" "$@"
+    if ! clang++-19 -std=c++20 -E -dD -ferror-limit=0 -x c++ "$@" cohort.cpp >macro-definitions.log 2>macro-diagnostics.log; then
+        printf '%s: clang++-19 macro definition dump failed\n' "$mode" >&2
+        cat macro-diagnostics.log >&2
+        return 1
+    fi
+    if (( first_cohort )); then
+        clang++-19 -std=c++20 -E -dM -x c++ "$@" /dev/null >"macros-${mode}.baseline"
+    fi
+    guards=$(collect_macro_guards "$mode" "$@")
+    if [[ -n "$guards" ]]; then
+        mv cohort.cpp cohort-unguarded.cpp
+        write_cohort "$guards" >cohort.cpp
+    fi
     # A short template backtrace avoids Clang 19 crashing while rendering
     # the variable-template binding failures. It leaves the error intact.
     clang++-19 -std=c++20 -fsyntax-only -ferror-limit=0 -ftemplate-backtrace-limit=1 \
@@ -148,42 +150,48 @@ compile_mode() {
     fi
     check_diagnostics "$mode"
     check_macros "$mode" "$@"
+    if [[ -n "$guards" ]]; then
+        mv cohort-unguarded.cpp cohort.cpp
+    fi
 }
 
-# All macros defined by the fixture sources, including the included header.
+# Fixture macros whose boundary state the harness resets explicitly.
 # The command-line B and PROOF definitions are shared by the entire cohort.
 fixture_macros=(CALL F MX MX2 MX3 MXH OPEN PARM PARTIAL PASTE Q TN TX TX_OF WRAP WT XN)
 
 write_case() {
-    local name=$1 index=$2 macro
+    local name=$1 index=$2 guards=$3 macro
     printf 'namespace k7_case_%s {\n' "$index"
     for macro in "${fixture_macros[@]}"; do
         printf '#undef %s\n' "$macro"
     done
-    # Clang's entry and exit markers bracket the includes and their nested
-    # headers, so a later fixture cannot discharge this region's defines.
-    printf '#line 1 "%s/macro-region"\n#include "%s/proof.h"\n#include "%s/main.cpp"\n' "$name" "$name" "$name"
+    printf '#include "%s/proof.h"\n#include "%s/main.cpp"\n' "$name" "$name"
     for macro in "${fixture_macros[@]}"; do
         printf '#undef %s\n' "$macro"
     done
+    if [[ -n "$guards" ]]; then
+        printf '#line 1 "%s/macro-boundary"\n%s\n' "$name" "$guards"
+    fi
     printf '}\n#line 1 "%s/entered"\n#pragma message("k7-proof-entered")\n' "$name"
+}
+
+write_cohort() {
+    local guards=$1 name index=0
+    # Clang's macro dumps omit the stack. Ban its two pragma identifiers
+    # in fixture inputs, including when Clang expands the _Pragma operator.
+    printf '#pragma GCC poison push_macro pop_macro\n'
+    while IFS= read -r name; do
+        write_case "$name" "$index" "$guards"
+        index=$((index + 1))
+    done <cohort.txt
 }
 
 # Build each macro baseline once with the same command-line definitions as
 # its proof mode. Compare Clang's final macro state after every cohort.
 first_cohort=1
 run_cohort() {
-    local name index=0
     printf '%s\n' "$@" >cohort.txt
-    {
-        # Clang's macro dumps omit the stack. Ban its two pragma identifiers
-        # in fixture inputs, including when Clang expands the _Pragma operator.
-        printf '#pragma GCC poison push_macro pop_macro\n'
-        for name in "$@"; do
-            write_case "$name" "$index"
-            index=$((index + 1))
-        done
-    } >cohort.cpp
+    write_cohort '' >cohort.cpp
     compile_mode A 0
     compile_mode B 0 -DB
     compile_mode PROOF 0 -DPROOF
