@@ -975,19 +975,25 @@ fn wp289_test_scratch_follows_test_configurations_and_out_of_line_modules() {
         &format!("{dir}scopes/tests.rs"),
         include_str!("fixtures/test-scratch/review-external-mod.txt"),
     );
+    f.write(
+        &format!("{dir}scopes/path_attr.rs"),
+        "#[cfg(test)]\n#[path = \"../relative.rs\"]\nmod relative;\n",
+    );
+    f.write(&format!("{dir}relative.rs"), "fn shared() { work_root(); }\n");
     assert_eq!(
         lint(&f),
         [
-            ("any.rs", 3, SCRATCH_TEMP),
-            ("any.rs", 3, SCRATCH_PID),
-            ("inner.rs", 5, SCRATCH_TEMP),
-            ("inner.rs", 5, SCRATCH_PID),
-            ("tests.rs", 5, SCRATCH_TEMP),
-            ("tests.rs", 5, SCRATCH_PID),
-            ("tests.rs", 8, SCRATCH_CARGO),
+            ("relative.rs", 1, SCRATCH_ROOT),
+            ("scopes/any.rs", 3, SCRATCH_TEMP),
+            ("scopes/any.rs", 3, SCRATCH_PID),
+            ("scopes/inner.rs", 5, SCRATCH_TEMP),
+            ("scopes/inner.rs", 5, SCRATCH_PID),
+            ("scopes/tests.rs", 5, SCRATCH_TEMP),
+            ("scopes/tests.rs", 5, SCRATCH_PID),
+            ("scopes/tests.rs", 8, SCRATCH_CARGO),
         ]
         .map(|(name, line, message)| scratch_diagnostic(
-            &format!("{dir}scopes/{name}"),
+            &format!("{dir}{name}"),
             line,
             message
         ))

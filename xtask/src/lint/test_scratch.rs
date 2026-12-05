@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use super::Violation;
 use super::real_path::{skip_annotated_item, skip_balanced};
@@ -266,9 +266,7 @@ impl Scopes<'_> {
 }
 
 fn test_file(path: &str) -> Option<bool> {
-    if !path.ends_with(".rs")
-        || matches!(path, "tests/common/scratch.rs" | "crates/slip_kiln/tests/common/work_root.rs")
-    {
+    if !scans_rust(path) {
         return None;
     }
     let inside = match path.strip_prefix("crates/") {
@@ -280,6 +278,27 @@ fn test_file(path: &str) -> Option<bool> {
         "src" => Some(false),
         _ => None,
     }
+}
+
+fn scans_rust(path: &str) -> bool {
+    path.ends_with(".rs")
+        && !matches!(path, "tests/common/scratch.rs" | "crates/slip_kiln/tests/common/work_root.rs")
+}
+
+/// Resolve a module path to the relative, slash-separated key used by Repo.
+fn module_key(path: &Path) -> Option<String> {
+    let mut parts = Vec::new();
+    for part in path.components() {
+        match part {
+            Component::Normal(name) => parts.push(name.to_str()?),
+            Component::ParentDir => {
+                parts.pop()?;
+            }
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    Some(parts.join("/"))
 }
 
 fn module_dir(path: &Path) -> PathBuf {
@@ -300,7 +319,7 @@ pub fn check(repo: &Repo) -> Vec<Violation> {
     let mut scanned = BTreeSet::new();
     let mut out = std::collections::BTreeMap::new();
     while let Some((path, whole)) = pending.pop_front() {
-        if !scanned.insert((path.clone(), whole)) || (whole && test_file(&path).is_none()) {
+        if !scans_rust(&path) || !scanned.insert((path.clone(), whole)) {
             continue;
         }
         let Some(text) = repo.read(&path) else { continue };
@@ -322,9 +341,9 @@ pub fn check(repo: &Repo) -> Vec<Violation> {
             file.parent().expect("Rust source parent"),
             whole,
         );
-        for child in scopes.external.iter().filter_map(|p| p.to_str()) {
-            if repo.is_file(child) {
-                pending.push_back((child.to_owned(), true));
+        for child in scopes.external.iter().filter_map(|p| module_key(p)) {
+            if repo.is_file(&child) {
+                pending.push_back((child, true));
             }
         }
         if !scopes.ranges.is_empty() {
