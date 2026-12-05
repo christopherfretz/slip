@@ -95,6 +95,7 @@ struct SurveyFixture {
     /// The ownership the map ran under, which the fold checks readings against
     /// (`FoldOptions::ownership`, WP-193 K2).
     ownership: Ownership,
+    _tree_parent: case_scratch::Scratch,
 }
 
 impl SurveyFixture {
@@ -213,6 +214,7 @@ impl SurveyFixture {
             files_map,
             extracted,
             ownership,
+            _tree_parent: tree_parent,
         }
     }
 

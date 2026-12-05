@@ -136,6 +136,7 @@ struct Fixture {
     ownership: Ownership,
     /// The migration rule used for extract, fold, render, and verify.
     rule: MigrateRule,
+    _tree_parent: case_scratch::Scratch,
 }
 
 impl Fixture {
@@ -262,6 +263,7 @@ impl Fixture {
             sources,
             ownership,
             rule: r_rule.clone(),
+            _tree_parent: tree_parent,
         })
     }
 

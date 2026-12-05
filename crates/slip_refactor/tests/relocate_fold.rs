@@ -81,6 +81,7 @@ struct Fixture {
     files_map: BTreeMap<Vec<u8>, Vec<u8>>,
     extracted: Vec<ObserverFacts>,
     ownership: Ownership,
+    _tree_parent: case_scratch::Scratch,
 }
 
 /// Parses observer `obs` on a thread with the digest's stack and extracts its
@@ -198,6 +199,7 @@ impl Fixture {
             files_map,
             extracted,
             ownership,
+            _tree_parent: tree_parent,
         }
     }
 
@@ -3469,6 +3471,7 @@ impl GrowthWorker {
         let handle = std::thread::Builder::new()
             .stack_size(slip_digest::STACK_SIZE)
             .spawn(move || {
+                let _keep_parent = tree_parent;
                 let _keep_tree = tree;
                 let mut opts = ParseOptions::default();
                 opts.pp_record = true;
@@ -6904,6 +6907,7 @@ impl Fixture {
             files_map,
             extracted,
             ownership,
+            _tree_parent: tree_parent,
         }
     }
 
