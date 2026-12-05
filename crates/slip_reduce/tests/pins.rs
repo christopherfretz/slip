@@ -691,3 +691,165 @@ fn reduce_a_contested_claim_pins_its_subjects_only_under_a_pin_vocabulary() {
         }]
     );
 }
+
+/// WP-297 design stop 5. Both observers vote at the same root name, and
+/// the certifying observer also votes for both halves of its wrap.
+#[test]
+fn refuse_beats_replace_same_root() {
+    let (req, req_id) = request();
+    let file = file(b"/src/a.h", 100, 0x11);
+    let subject = d(0x10);
+    let root = Place { file: 0, lo: 10, hi: 16 };
+    let pin = PinEntry {
+        site: PinSite::Range(root),
+        pins: vec![subject],
+        reasons: vec![Reason::StayNotHonoured],
+    };
+    let lead = insertion(InsertStance::Insert, vec![subject]);
+    let trail = InsertClaim {
+        at: 60,
+        side: Side::After,
+        token: Some(TokenRange { lo: 59, hi: 60 }),
+        pieces: vec![Piece::Literal(b"} namespace acme {".to_vec())],
+        ..lead.clone()
+    };
+    let certified = with_consulted(make_shard(
+        d(1),
+        req_id,
+        vec![file.clone()],
+        vec![seed(subject, "legacy::move_me()")],
+        vec![stance(root.lo, root.hi, Stance::Replace, vec![subject])],
+        vec![lead, trail],
+        None,
+    ));
+    let refused = with_consulted(make_shard(
+        d(2),
+        req_id,
+        vec![file],
+        vec![seed(subject, "legacy::move_me()")],
+        vec![refuse(0, root.lo, root.hi, Reason::StayNotHonoured, vec![subject])],
+        Vec::new(),
+        Some(vec![pin.clone()]),
+    ));
+    let reduce_case = |tag, shards| {
+        reduce(&req, req_id, d(0x99), 1, &VecShards(shards), &Options::new(common::scratch(tag)))
+            .unwrap()
+            .edits
+    };
+    let allowed = reduce_case("wp297-wrap-certified", vec![certified.clone()]);
+    assert_eq!(allowed.state, SetState::Accepted, "{allowed:?}");
+    assert_eq!(allowed.edits.len(), 1);
+    assert_eq!(allowed.insertions.edits.len(), 2);
+
+    for (tag, shards) in [
+        ("wp297-wrap-refused", vec![certified.clone(), refused.clone()]),
+        ("wp297-wrap-refused-reversed", vec![refused, certified]),
+    ] {
+        let set = reduce_case(tag, shards);
+        assert_eq!(set.state, SetState::Refused, "{set:?}");
+        assert!(set.edits.is_empty() && set.insertions.edits.is_empty(), "{set:?}");
+        let refusal = set
+            .refusals
+            .iter()
+            .find(|r| r.file == Some(root.file) && r.lo == root.lo && r.hi == root.hi)
+            .unwrap_or_else(|| panic!("missing root refusal: {set:?}"));
+        assert_eq!(refusal.cause, Cause::SiteRefused);
+        assert_eq!(refusal.reason, Reason::StayNotHonoured);
+        assert_eq!(refusal.first, [d(2)]);
+        assert_eq!(set.pins, std::slice::from_ref(&pin));
+    }
+}
+
+/// A divisible request must drop the entire group tied to a refused root.
+/// The two insertions name a different entity from the refused replacement.
+#[test]
+fn refused_root_drops_group_with_disjoint_subjects() {
+    use slip_model::edits::GroupMember;
+
+    let (mut req, _) = request();
+    req.indivisible = false;
+    let req_id = slip_model::hash::content_digest(&req.to_bytes());
+    let input = file(b"/src/a.h", 100, 0x11);
+    let (mover, other, stayer) = (d(0x10), d(0x20), d(0x30));
+    let lead = insertion(InsertStance::Insert, vec![stayer]);
+    let trail = InsertClaim {
+        at: 60,
+        side: Side::After,
+        token: Some(TokenRange { lo: 59, hi: 60 }),
+        pieces: vec![Piece::Literal(b"} namespace acme {".to_vec())],
+        ..lead.clone()
+    };
+    let (observer, bytes) = with_consulted(make_shard(
+        d(1),
+        req_id,
+        vec![input.clone()],
+        vec![seed(mover, "legacy::m()"), seed(other, "legacy::o()"), seed(stayer, "legacy::s()")],
+        vec![
+            stance(10, 16, Stance::Replace, vec![mover]),
+            stance(70, 76, Stance::Replace, vec![other]),
+        ],
+        vec![lead, trail],
+        None,
+    ));
+    let mut grouped = Shard::from_bytes(&bytes).unwrap();
+    grouped.edits.as_mut().unwrap().insert_groups =
+        vec![vec![GroupMember::Replace(0), GroupMember::Insert(0), GroupMember::Insert(1)]];
+    let certified = (observer, grouped.to_bytes());
+    // A second replacement in the same group uses the stayer too. The direct
+    // refusal already removes the root replacement, so this second member
+    // exercises propagation to an otherwise live replacement.
+    let edits = grouped.edits.as_mut().unwrap();
+    edits.claims.insert(1, stance(20, 26, Stance::Replace, vec![stayer]));
+    edits.insert_groups[0].insert(1, GroupMember::Replace(1));
+    let certified_with_replace = (observer, grouped.to_bytes());
+    let root = Place { file: 0, lo: 10, hi: 16 };
+    let pin = PinEntry {
+        site: PinSite::Range(root),
+        pins: vec![mover],
+        reasons: vec![Reason::StayNotHonoured],
+    };
+    let refused = with_consulted(make_shard(
+        d(2),
+        req_id,
+        vec![input],
+        vec![seed(mover, "legacy::m()")],
+        vec![refuse(0, 10, 16, Reason::StayNotHonoured, vec![mover])],
+        Vec::new(),
+        Some(vec![pin.clone()]),
+    ));
+
+    let reduce_case = |tag: &str, shards| {
+        reduce(&req, req_id, d(0x99), 1, &VecShards(shards), &Options::new(common::scratch(tag)))
+            .unwrap()
+            .edits
+    };
+    let ranges = |set: &EditSet| set.edits.iter().map(|e| (e.file, e.lo, e.hi)).collect::<Vec<_>>();
+    let shapes = [
+        ("insertions", certified, vec![(0, 10, 16), (0, 70, 76)]),
+        ("extra-replace", certified_with_replace, vec![(0, 10, 16), (0, 20, 26), (0, 70, 76)]),
+    ];
+    for (shape, certified, accepted_ranges) in shapes {
+        let allowed =
+            reduce_case(&format!("wp297-group-{shape}-certified"), vec![certified.clone()]);
+        assert_eq!(allowed.state, SetState::Accepted, "{allowed:?}");
+        assert_eq!(ranges(&allowed), accepted_ranges);
+        assert_eq!(allowed.insertions.edits.len(), 2);
+
+        for (order, shards) in [
+            ("forward", vec![certified.clone(), refused.clone()]),
+            ("reverse", vec![refused.clone(), certified]),
+        ] {
+            let set = reduce_case(&format!("wp297-group-{shape}-{order}"), shards);
+            assert_eq!(ranges(&set), [(0, 70, 76)], "{shape}: {set:?}");
+            assert!(set.insertions.edits.is_empty(), "{shape}: {set:?}");
+            let refusal = set
+                .refusals
+                .iter()
+                .find(|r| r.file == Some(0) && r.lo == 10 && r.hi == 16)
+                .unwrap_or_else(|| panic!("missing root refusal: {set:?}"));
+            assert_eq!(refusal.cause, Cause::SiteRefused);
+            assert_eq!(refusal.reason, Reason::StayNotHonoured);
+            assert_eq!(refusal.first, [d(2)]);
+        }
+    }
+}
