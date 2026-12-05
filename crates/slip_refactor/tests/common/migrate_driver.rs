@@ -432,6 +432,7 @@ pub fn run_inline_case_wraps(
         expected_post.insert(k.to_owned(), v.as_bytes().to_vec());
     }
     let has_dep = pre_map.keys().any(|k| k.starts_with("dep/"));
+    let has_gen = pre_map.keys().any(|k| k.starts_with("gen/"));
     let cfg = TestConfig {
         rule,
         state: expected_state.to_owned(),
@@ -440,7 +441,7 @@ pub fn run_inline_case_wraps(
         tus: Vec::new(),
         owned: vec![".".to_owned()],
         readonly: if has_dep { vec!["dep".to_owned()] } else { Vec::new() },
-        rebuilt: Vec::new(),
+        rebuilt: if has_gen { vec!["gen".to_owned()] } else { Vec::new() },
         policy: None,
         post_none: expected_post_overrides.is_empty() && expected_state != "refused",
         xfail: None,
