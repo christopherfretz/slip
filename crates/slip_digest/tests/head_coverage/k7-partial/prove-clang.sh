@@ -53,6 +53,33 @@ check_diagnostics() {
     ' cohort.txt diagnostics.log
 }
 
+check_macros() {
+    local mode=$1
+    shift
+    local baseline="macros-${mode}.baseline"
+    if (( first_cohort )); then
+        clang++-19 -std=c++20 -E -dM -x c++ "$@" /dev/null >"$baseline"
+    fi
+    if ! clang++-19 -std=c++20 -E -dM -x c++ "$@" cohort.cpp >macros.log 2>macro-diagnostics.log; then
+        printf '%s: clang++-19 macro dump failed\n' "$mode" >&2
+        cat macro-diagnostics.log >&2
+        return 1
+    fi
+    awk -v mode="$mode" '
+        function fail(kind, definition) {
+            print mode ": " kind " macro: " definition > "/dev/stderr"
+            failed = 1
+        }
+        FILENAME == ARGV[1] { expected[$0] = 1; next }
+        $0 in expected { delete expected[$0]; next }
+        { fail("unexpected", $0) }
+        END {
+            for (definition in expected) fail("missing", definition)
+            exit failed
+        }
+    ' "$baseline" macros.log
+}
+
 compile_mode() {
     local mode=$1 wanted=$2 status=0
     shift 2
@@ -68,6 +95,7 @@ compile_mode() {
         exit 1
     fi
     check_diagnostics "$mode"
+    check_macros "$mode" "$@"
 }
 
 # All macros defined by the fixture sources, including the included header.
@@ -87,6 +115,9 @@ write_case() {
     printf '}\n#line 1 "%s/entered"\n#pragma message("k7-proof-entered")\n' "$name"
 }
 
+# Build each macro baseline once with the same command-line definitions as
+# its proof mode. Compare Clang's final macro state after every cohort.
+first_cohort=1
 run_cohort() {
     local name index=0
     printf '%s\n' "$@" >cohort.txt
@@ -100,6 +131,7 @@ run_cohort() {
     compile_mode B 0 -DB
     compile_mode PROOF 0 -DPROOF
     compile_mode PROOF+B 1 -DPROOF -DB
+    first_cohort=0
 }
 
 fixture_names=()

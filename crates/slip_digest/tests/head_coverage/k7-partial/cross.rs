@@ -4,6 +4,9 @@ use std::{collections::BTreeSet, fmt::Write as _};
 
 use slip_model::verdict::VerdictKind;
 
+#[path = "hosts.rs"]
+mod hosts;
+
 type Outcome = (VerdictKind, usize, usize);
 
 const V: Outcome = (VerdictKind::Verified, 0, 0);
@@ -120,7 +123,14 @@ fn macro_source(form: Form) -> (&'static str, &'static str) {
     }
 }
 
-fn source(host: HostContext, wrap: Wrap, form: Form) -> String {
+struct Nttp {
+    primary: String,
+    partial: String,
+    argument: &'static str,
+    initializer: &'static str,
+}
+
+fn nttp(wrap: Wrap, form: Form) -> (String, Nttp) {
     let (preamble, d) = macro_source(form);
     let mut pre = preamble.to_owned();
     let (alias, arguments) = match wrap {
@@ -157,7 +167,6 @@ fn source(host: HostContext, wrap: Wrap, form: Form) -> String {
         }
         _ => {}
     }
-    // primary NTTP, partial NTTP, partial arg, use arg
     let (pp, sp, a, u) = match wrap {
         Wrap::FnPtr => ("auto P".to_string(), format!("auto (*P)({ty} *)"), "P", "&use_pointer"),
         Wrap::Pack => ("void *... P".to_string(), format!("{ty} *... P"), "P...", "nullptr"),
@@ -169,6 +178,11 @@ fn source(host: HostContext, wrap: Wrap, form: Form) -> String {
         ),
         _ => ("void *P".to_string(), format!("{ty} *P"), "P", "nullptr"),
     };
+    (pre, Nttp { primary: pp, partial: sp, argument: a, initializer: u })
+}
+
+fn source(host: HostContext, wrap: Wrap, form: Form) -> String {
+    let (pre, Nttp { primary: pp, partial: sp, argument: a, initializer: u }) = nttp(wrap, form);
     let prim = format!("template <class T, class Q, {pp}> struct W {{}};\n");
     let part = format!(
         "template <class T, {sp}> struct W<T, int, {a}> {{ static constexpr int v = 1; }};\n"
@@ -325,9 +339,10 @@ pub fn cells() -> impl Iterator<Item = (String, String, Outcome)> {
     assert_eq!(EXPECTED.len(), 88, "one literal row per K7 host × wrapper");
     assert_eq!(expected_rows, all_rows, "complete K7 host × wrapper inventory");
 
-    EXPECTED.iter().flat_map(|&(host, wrap, row)| {
+    let original = EXPECTED.iter().flat_map(|&(host, wrap, row)| {
         FORMS.iter().zip(row).map(move |(&form, expected)| {
             (format!("{host:?}-{wrap:?}-{form:?}"), source(host, wrap, form), expected)
         })
-    })
+    });
+    original.chain(hosts::cells())
 }

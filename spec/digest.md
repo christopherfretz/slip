@@ -851,24 +851,27 @@ cases not covered are named limits:
   `head_coverage::k7_partial_macro_variants_verify_until_partial_match_units`
   pins each with two and three macro-written occurrences, and
   `head_coverage::c4_written_several_times` also pins the plain repeats.
-  The result depends on the declaration's host, the NTTP type wrapper,
-  and the macro form. Since Kiln WP-4224, the forward written scope clears
-  the keys-off miss for the operand-writing forms (including
-  `QualifierArgument`, which passes `T` into a macro that writes
-  `typename T::X`) in the `Plain`,
-  `EnableIf`, `BoxArg`, `TwoOps`, and `Pack` wrappers on eight hosts,
-  including member class and variable templates of non-template classes.
-  The same intersections keep the miss in members of class templates
-  (`MemberClass`, `OutOfClass`, and `NestedPartial`). Plain operands,
+  Since Kiln WP-4224, an operand-writing macro in the `Plain`,
+  `EnableIf`, `BoxArg`, `TwoOps` and `Pack` wrappers keeps the
+  keys-off miss exactly when the partial's enclosing scope is
+  templated. For a member template this is its semantic class
+  scope, including an enclosing template around a non-template
+  nested class. An out-of-class definition retains that scope. An
+  explicit specialization declares a concrete class scope.
+  Default arguments, aliasing an instantiation and explicit
+  instantiation preserve the template scope of its pattern.
+  The whole-type forms `WholeType` and `WholeTypeObj` keep the
+  miss in those five wrappers in every tested host. Plain operands,
   partial-qualifier expansions, typename-only macros and opening-only
-  macros already verified in those five wrappers at the previous pin.
-  The `Decltype`, `FnPtr` and `Concept` wrappers have their own exact
-  cell sets. `head_coverage::k7_partial_host_wrapper_form_matrix`
-  pins all 1,320 host × wrapper × form combinations. The earlier head-context matrix covers distinct
-  NTTP slots, default arguments, template-template parameters, and
-  the included-header case. Fixed review cases and controls are in
+  macros already verified in those wrappers at the previous pin.
+  `Decltype`, `FnPtr` and `Concept` have separate cell outcomes.
+  `head_coverage::k7_partial_host_wrapper_form_matrix` pins the
+  full cross and the derived class, placement and member-kind
+  combinations. The earlier head-context matrix covers distinct
+  NTTP slots, default arguments, template-template parameters and
+  the included-header case. The fixed cases and controls are in
   `k7_partial_neighbours_verify_until_partial_match_units`.
-  WP-267's acceptance enumerates the cells and fixed review cases.
+  WP-267 requires correct comparison across the class.
   The other CWG 1558 positions (a non-type parameter's type, a
   `noexcept` operand, a constructor template's `explicit`) are rowed
   since Kiln WP-4191 (`head_coverage::k7_rejected_by_rows_since_kiln_wp4191`).

@@ -57,8 +57,41 @@ pub const FIXTURES: &[Fixture] = &[
     fixture!("pointer-nttp-with-requires-clause", Verified, 0, 0),
     fixture!("reference-nttp", Verified, 0, 0),
     fixture!("structural-dependent-nttp", Verified, 0, 0),
+    fixture!("s_friend_primary", Verified, 0, 0),
+    fixture!("s_explicit_inst_before", Verified, 0, 0),
+    fixture!("s_nttp_not_last", Verified, 0, 0),
+    fixture!("s_operand_second_param", Verified, 0, 0),
+    fixture!("s_operand_through_member", Verified, 0, 0),
+    fixture!("s_outer_param_operand", Mismatch, 0, 1),
+    fixture!("s_ptr_to_member_nttp", Verified, 0, 0),
+    fixture!("s_fn_ref_nttp", Verified, 0, 0),
+    fixture!("s_header_partial_macro_main", Verified, 0, 0),
+    fixture!("s_header_macro_partial_main", Verified, 0, 0),
+    fixture!("s_host_member_alias_nt", Verified, 0, 0),
+    fixture!("s_host_member_alias_tmpl", Mismatch, 0, 1),
+    fixture!("s_user_alias", Verified, 0, 0),
+    fixture!("s_redecl_decl_mx_def_plain", Verified, 0, 0),
+    fixture!("s_redecl_decl_plain_def_mx", Verified, 0, 0),
+    fixture!("s_operand_pack", Verified, 0, 0),
+    fixture!("s_var_redecl_mx", Verified, 0, 0),
+    fixture!("s_partial_in_ns_reopened", Verified, 0, 0),
+    fixture!("s_using_ns_primary", Verified, 0, 0),
+    fixture!("s_macro_whole_head_member_nt", Mismatch, 0, 1),
+    fixture!("alias-of-explicitly-specialized-enclosing-scope-class", Verified, 0, 0),
+    fixture!("alias-of-explicitly-specialized-enclosing-scope-variable", Verified, 0, 0),
+    fixture!("nested-concrete-in-specialized-enclosing-scope-class", Verified, 0, 0),
+    fixture!("nested-concrete-in-specialized-enclosing-scope-variable", Verified, 0, 0),
 ];
 
 pub fn headers(name: &str) -> &'static [(&'static str, &'static str)] {
-    if name == "r1_xfile" { &[("r1_xfile_w.h", include_str!("r1_xfile_w.h"))] } else { &[] }
+    match name {
+        "r1_xfile" => &[("r1_xfile_w.h", include_str!("r1_xfile_w.h"))],
+        "s_header_partial_macro_main" => {
+            &[("w.h", include_str!("s_header_partial_macro_main_w.h"))]
+        }
+        "s_header_macro_partial_main" => {
+            &[("w.h", include_str!("s_header_macro_partial_main_w.h"))]
+        }
+        _ => &[],
+    }
 }
