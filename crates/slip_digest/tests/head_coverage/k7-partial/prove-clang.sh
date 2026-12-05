@@ -134,6 +134,7 @@ check_fixture_macros() {
 compile_mode() {
     local mode=$1 wanted=$2 status=0
     shift 2
+    check_fixture_macros "$mode" "$@"
     # A short template backtrace avoids Clang 19 crashing while rendering
     # the variable-template binding failures. It leaves the error intact.
     clang++-19 -std=c++20 -fsyntax-only -ferror-limit=0 -ftemplate-backtrace-limit=1 \
@@ -146,7 +147,6 @@ compile_mode() {
         exit 1
     fi
     check_diagnostics "$mode"
-    check_fixture_macros "$mode" "$@"
     check_macros "$mode" "$@"
 }
 
@@ -158,13 +158,13 @@ write_case() {
     local name=$1 index=$2 macro
     printf 'namespace k7_case_%s {\n' "$index"
     for macro in "${fixture_macros[@]}"; do
-        printf '#pragma push_macro("%s")\n#undef %s\n' "$macro" "$macro"
+        printf '#undef %s\n' "$macro"
     done
     # Clang's entry and exit markers bracket the includes and their nested
     # headers, so a later fixture cannot discharge this region's defines.
     printf '#line 1 "%s/macro-region"\n#include "%s/proof.h"\n#include "%s/main.cpp"\n' "$name" "$name" "$name"
     for macro in "${fixture_macros[@]}"; do
-        printf '#pragma pop_macro("%s")\n' "$macro"
+        printf '#undef %s\n' "$macro"
     done
     printf '}\n#line 1 "%s/entered"\n#pragma message("k7-proof-entered")\n' "$name"
 }
@@ -176,6 +176,9 @@ run_cohort() {
     local name index=0
     printf '%s\n' "$@" >cohort.txt
     {
+        # Clang's macro dumps omit the stack. Ban its two pragma identifiers
+        # in fixture inputs, including when Clang expands the _Pragma operator.
+        printf '#pragma GCC poison push_macro pop_macro\n'
         for name in "$@"; do
             write_case "$name" "$index"
             index=$((index + 1))

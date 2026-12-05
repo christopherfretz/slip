@@ -20,7 +20,7 @@ enum Placement {
 enum Scope {
     Ordinary,
     Template,
-    PartialSpecialization,
+    OrdinaryInTemplate,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -30,16 +30,14 @@ enum Host {
 }
 
 // The original cross already has the ordinary class and variable hosts
-// defined inside, and both template-class placements. The remaining cells
-// include the exceptional FnPtr and WholeTypeObj rows and the local use.
+// defined inside, and both placements of class templates in a template host.
+// Keep an ordinary immediate class in a template as a distinct enclosure.
 const DERIVED_HOSTS: &[(&str, Host)] = &[
     ("LocalUse", Host::LocalUse),
     ("MemberVar", Host::Member(Scope::Template, Placement::Inside, Kind::Variable)),
     ("MemberVarOut", Host::Member(Scope::Template, Placement::Outside, Kind::Variable)),
-    (
-        "NestedPartialVarOut",
-        Host::Member(Scope::PartialSpecialization, Placement::Outside, Kind::Variable),
-    ),
+    ("NtInTmpl", Host::Member(Scope::OrdinaryInTemplate, Placement::Inside, Kind::Class)),
+    ("NtInTmplVar", Host::Member(Scope::OrdinaryInTemplate, Placement::Inside, Kind::Variable)),
     ("NtOutClass", Host::Member(Scope::Ordinary, Placement::Outside, Kind::Class)),
     ("NtOutVar", Host::Member(Scope::Ordinary, Placement::Outside, Kind::Variable)),
 ];
@@ -61,12 +59,12 @@ impl Scope {
                 declaration_prefix: "Host<O>::",
                 use_prefix: "Host<int>::",
             },
-            Self::PartialSpecialization => Enclosure {
-                open: "template <class O> struct Host {};\ntemplate <class O> struct Host<O *> {\n",
-                close: "};\n",
+            Self::OrdinaryInTemplate => Enclosure {
+                open: "template <class O> struct Outer { struct Host {\n",
+                close: "}; };\n",
                 outer_template: "template <class O> ",
-                declaration_prefix: "Host<O *>::",
-                use_prefix: "Host<int *>::",
+                declaration_prefix: "Outer<O>::Host::",
+                use_prefix: "Outer<int>::Host::",
             },
         }
     }
@@ -158,7 +156,12 @@ const EXPECTED: &[HostRow] = &[
         [M, M, M, M, M, M, M, M, M, M, M, M, M, M, M],
     ),
     (
-        "NestedPartialVarOut",
+        "NtInTmpl",
+        [V, M, M, M, V, M, M, M, V, M, M, M, M, V, M],
+        [M, M, M, M, M, M, M, M, M, M, M, M, M, M, M],
+    ),
+    (
+        "NtInTmplVar",
         [V, M, M, M, V, M, M, M, V, M, M, M, M, V, M],
         [M, M, M, M, M, M, M, M, M, M, M, M, M, M, M],
     ),
@@ -175,7 +178,7 @@ const EXPECTED: &[HostRow] = &[
 ];
 
 pub(super) fn cells() -> impl Iterator<Item = (String, String, Outcome)> {
-    assert_eq!(DERIVED_HOSTS.len(), 6, "K7 derived host representatives");
+    assert_eq!(DERIVED_HOSTS.len(), 7, "K7 derived host representatives");
     let derived: BTreeMap<_, _> = DERIVED_HOSTS.iter().copied().collect();
     assert_eq!(derived.len(), DERIVED_HOSTS.len(), "unique K7 derived host representatives");
     assert_eq!(EXPECTED.len(), derived.len(), "one literal row per K7 derived host");
@@ -195,4 +198,55 @@ pub(super) fn cells() -> impl Iterator<Item = (String, String, Outcome)> {
             },
         )
     })
+}
+
+#[test]
+fn k7_derived_host_sources_match_their_names() {
+    let expected = [
+        (
+            "LocalUse",
+            "template <class T, class Q, void *P> struct W {};",
+            "template <class U> int f() { return W<U, int, nullptr>::v; }\nint used = f<n::S>();",
+        ),
+        (
+            "MemberVar",
+            "template <class O> struct Host {",
+            "static constexpr int V<T, int, P> = 1;\n};\nstatic_assert(Host<int>::V<",
+        ),
+        (
+            "MemberVarOut",
+            "template <class O> struct Host {",
+            "template <class O> template <class T, void_t<typename T::X> *P> const int Host<O>::V<",
+        ),
+        (
+            "NtInTmpl",
+            "template <class O> struct Outer { struct Host {",
+            "struct W<T, int, P> { static constexpr int v = 1; };\n}; };\nstatic_assert(Outer<int>::Host::W<",
+        ),
+        (
+            "NtInTmplVar",
+            "template <class O> struct Outer { struct Host {",
+            "static constexpr int V<T, int, P> = 1;\n}; };\nstatic_assert(Outer<int>::Host::V<",
+        ),
+        (
+            "NtOutClass",
+            "struct Host {\n",
+            "template <class T, void_t<typename T::X> *P> struct Host::W<T, int, P>",
+        ),
+        (
+            "NtOutVar",
+            "struct Host {\n",
+            "template <class T, void_t<typename T::X> *P> const int Host::V<T, int, P>",
+        ),
+    ];
+    let plain: BTreeMap<_, _> = cells()
+        .filter(|(name, _, _)| name.ends_with("-Plain-Plain"))
+        .map(|(n, s, _)| (n, s))
+        .collect();
+    assert_eq!(plain.len(), expected.len());
+    for (name, enclosure, partial) in expected {
+        let key = format!("{name}-Plain-Plain");
+        let body = &plain[&key];
+        assert!(body.starts_with(enclosure) && body.contains(partial), "{key}: {body}");
+    }
 }

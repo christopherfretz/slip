@@ -60,7 +60,7 @@ fn k7_partial_wrong_images_rebind_in_clang19() {
             names.push(name);
         }
     }
-    assert_eq!(names.len(), 851, "crossed wrong images proved");
+    assert_eq!(names.len(), 855, "crossed wrong images proved");
     let crossed = names.len();
     let miss_controls =
         ["s_outer_param_operand", "s_host_member_alias_tmpl", "s_macro_whole_head_member_nt"];
@@ -136,5 +136,152 @@ fn clang_proof_fixture_can_undefine_its_own_macro() {
     write_case(&root, name, &source, PROOF_BOX, &[]);
     let output = run_clang_proofs(&root, &[name.to_owned()]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    fs::remove_dir_all(root).expect("remove completed proof directory");
+}
+
+const STACK_DEF: &str = "#define MX(x) x
+#define MX2(x) MX(x)
+template <class T, class Q, void *P> struct W {};
+template <class T, void_t<MX2(typename T::X)> *P> struct W<T, int, P> { static constexpr int v = 1; };
+static_assert(W<n::S, int, nullptr>::v == 1);
+";
+
+const USE_MX: &str = "template <class T, class Q, void *P> struct W {};
+template <class T, void_t<MX(typename T::X)> *P> struct W<T, int, P> { static constexpr int v = 1; };
+static_assert(W<n::S, int, nullptr>::v == 1);
+";
+
+fn assert_stack_directive_refused(output: &Output, mode: &str, path: &str) {
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{diagnostics}");
+    assert!(
+        diagnostics.contains(&format!("{mode}: clang++-19 macro region dump failed")),
+        "{diagnostics}"
+    );
+    assert!(
+        diagnostics.lines().any(|line| {
+            let line = line.strip_prefix("./").unwrap_or(line);
+            line.starts_with(path) && line.contains("error: attempt to use a poisoned identifier")
+        }),
+        "{diagnostics}"
+    );
+}
+
+fn assert_cross_fixture_stack_leak(label: &str, first: &str, second: &str) {
+    let root = proof_root(label);
+    write_case(&root, "Leak-A1", first, PROOF_BOX, &[]);
+    write_case(&root, "Leak-A2", second, PROOF_BOX, &[]);
+    let output = run_clang_proofs(&root, &["Leak-A1".to_owned(), "Leak-A2".to_owned()]);
+    assert_stack_directive_refused(&output, "A", "Leak-A2/main.cpp:");
+    fs::remove_dir_all(root).expect("remove completed proof directory");
+}
+
+#[test]
+fn clang_proof_rejects_cross_fixture_push_pop() {
+    assert_cross_fixture_stack_leak(
+        "pushpop",
+        &format!("#define LEAKMX(x) x\n#pragma push_macro(\"LEAKMX\")\n#undef LEAKMX\n{STACK_DEF}"),
+        &format!("#pragma pop_macro(\"LEAKMX\")\n{LEAK_USE}#undef LEAKMX\n"),
+    );
+}
+
+#[test]
+fn clang_proof_rejects_cross_fixture_pragma_operator() {
+    assert_cross_fixture_stack_leak(
+        "pragma-op",
+        &format!(
+            "#define LEAKMX(x) x\n_Pragma(\"push_macro(\\\"LEAKMX\\\")\")\n#undef LEAKMX\n{STACK_DEF}"
+        ),
+        &format!("_Pragma(\"pop_macro(\\\"LEAKMX\\\")\")\n{LEAK_USE}#undef LEAKMX\n"),
+    );
+}
+
+#[test]
+fn clang_proof_rejects_cross_fixture_push_pop_of_protected_macro() {
+    assert_cross_fixture_stack_leak(
+        "pushpop-protected",
+        &format!("{STACK_DEF}#pragma push_macro(\"MX\")\n"),
+        &format!("#pragma pop_macro(\"MX\")\n{USE_MX}"),
+    );
+}
+
+/// The macro-region-raw-string-directives limit applies to the textual -dD
+/// output: a raw-string line can look like a preprocessing directive.
+#[test]
+fn clang_proof_macro_region_raw_string_directives_limit() {
+    let root = proof_root("raw-string");
+    let first =
+        format!("#define LEAKMX(x) x\nconst char *hide = R\"(\n#undef LEAKMX\n)\";\n{STACK_DEF}");
+    let second = format!("{LEAK_USE}#undef LEAKMX\n");
+    write_case(&root, "Leak-A1", &first, PROOF_BOX, &[]);
+    write_case(&root, "Leak-A2", &second, PROOF_BOX, &[]);
+    let cohort = run_clang_proofs(&root, &["Leak-A1".to_owned(), "Leak-A2".to_owned()]);
+    let alone_root = proof_root("raw-string-alone");
+    write_case(&alone_root, "Leak-A2", &second, PROOF_BOX, &[]);
+    let alone = run_clang_proofs(&alone_root, &["Leak-A2".to_owned()]);
+    assert_eq!(alone.status.code(), Some(1), "{alone:?}");
+    assert!(String::from_utf8_lossy(&alone.stderr).contains("Leak-A2/main.cpp:"), "{alone:?}");
+    assert!(cohort.status.success(), "{cohort:?}");
+    fs::remove_dir_all(root).expect("remove completed cohort directory");
+    fs::remove_dir_all(alone_root).expect("remove completed isolated proof directory");
+}
+
+#[test]
+fn clang_proof_rejects_a_stack_directive_formed_by_macro_expansion() {
+    let macros = r#"
+#define K7_JOIN(a,b) a##b
+#define K7_TEXT(x) #x
+#define K7_PRAGMA(x) _Pragma(K7_TEXT(x))
+K7_PRAGMA(K7_JOIN(pop_,macro)("LEAKMX"))
+#undef K7_PRAGMA
+#undef K7_TEXT
+#undef K7_JOIN
+"#;
+    assert_cross_fixture_stack_leak(
+        "paste-pragma",
+        &format!("#define LEAKMX(x) x\n#pragma push_macro(\"LEAKMX\")\n#undef LEAKMX\n{STACK_DEF}"),
+        &format!("{macros}{LEAK_USE}#undef LEAKMX\n"),
+    );
+}
+
+#[test]
+fn clang_proof_rejects_a_stack_directive_in_a_conditional_include() {
+    let root = proof_root("header-pragma");
+    let first = format!(
+        "#if defined(PROOF) && defined(B)\n#define LEAKMX(x) x\n#pragma push_macro(\"LEAKMX\")\n\
+         #undef LEAKMX\n#endif\n{STACK_DEF}"
+    );
+    let second = format!(
+        "#if defined(PROOF) && defined(B)\n#include \"effects.h\"\n#else\n#define LEAKMX(x) x\n\
+         #endif\n{LEAK_USE}#undef LEAKMX\n"
+    );
+    write_case(&root, "Leak-A1", &first, PROOF_BOX, &[]);
+    write_case(
+        &root,
+        "Leak-A2",
+        &second,
+        PROOF_BOX,
+        &[("effects.h", "#pragma pop_macro(\"LEAKMX\")\n")],
+    );
+    let output = run_clang_proofs(&root, &["Leak-A1".to_owned(), "Leak-A2".to_owned()]);
+    assert_stack_directive_refused(&output, "PROOF+B", "Leak-A2/effects.h:");
+    fs::remove_dir_all(root).expect("remove completed proof directory");
+}
+
+#[test]
+fn clang_proof_allows_stack_pragma_names_in_strings() {
+    let root = proof_root("pragma-literal");
+    let literal = r#"
+const char *plain = "push_macro pop_macro";
+const char *raw = R"macro(
+#pragma push_macro("MX")
+_Pragma("pop_macro(\"MX\")")
+)macro";
+"#;
+    let source = format!("{literal}{STACK_DEF}");
+    let name = "Stack-Pragma-Strings";
+    write_case(&root, name, &source, PROOF_BOX, &[]);
+    let output = run_clang_proofs(&root, &[name.to_owned()]);
+    assert!(output.status.success(), "{output:?}");
     fs::remove_dir_all(root).expect("remove completed proof directory");
 }
