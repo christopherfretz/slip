@@ -2947,4 +2947,86 @@ mod tests {
             x2_large.local_steps,
         );
     }
+
+    /// The counters of one counted digest of `src` (a `main.cpp` of its own).
+    fn counted_work(src: &str) -> crate::DigestWork {
+        let files = [("main.cpp", src)];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let path = |_| Vec::new();
+                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: None };
+                let rules = RuleTable::empty();
+                let opts = Options {
+                    rules: &rules,
+                    read_only: crate::ReadOnly::NO_FILE,
+                    existing: &[],
+                    existing_local: &[],
+                    existing_openings: &[],
+                    detail: Detail::All,
+                    names: true,
+                    rule_use: false,
+                    reach_net: false,
+                    owned_lists: false,
+                };
+                crate::digest_counted(&input, &opts).1
+            },
+        )
+        .expect("parses")
+    }
+
+    /// WP-265 FR3 (mutant NO-bind-scopes-both, a meter that can be
+    /// bypassed): the `scopes` list of the named local types written in
+    /// place counts into `local_steps`. Its reads are one `pop` per named
+    /// local type (`local_type`) and one per scope a name a program reads
+    /// prints (`write_scope_names`); a closure is not a named scope. With
+    /// the list's two `bind`s deleted, each count below drops by its
+    /// "scopes" share and nothing else fails. Exact counts: a change here
+    /// is a change of what the walk reads.
+    #[test]
+    fn wp265_scope_list_reads_are_counted() {
+        let cases: [(&str, &str, u64, u64); 5] = [
+            // (name, source, local_steps, of which the scopes list's)
+            (
+                "one named type",
+                "int f() { struct A { int g() { return 1; } }; return A().g(); }\n",
+                4,
+                1,
+            ),
+            (
+                "four named types",
+                "int f() { struct A { int g() { return 1; } }; struct B {}; struct C {}; \
+                 struct D {}; return A().g(); }\n",
+                16,
+                4,
+            ),
+            (
+                "__func__ in one",
+                "const char* f() { struct A { const char* g() { return __func__; } }; \
+                 return A().g(); }\n",
+                5,
+                2,
+            ),
+            (
+                "__PRETTY_FUNCTION__ in two",
+                "const char* f() { struct A { const char* g() { struct B { const char* h() { \
+                 return __PRETTY_FUNCTION__; } }; return B().h(); } }; return A().g(); }\n",
+                10,
+                4,
+            ),
+            ("a closure", "int f() { auto l = [] { return 1; }; return l(); }\n", 4, 0),
+        ];
+        let got: Vec<(&str, u64)> =
+            cases.iter().map(|&(name, src, _, _)| (name, counted_work(src).local_steps)).collect();
+        let want: Vec<(&str, u64)> = cases.iter().map(|&(name, _, n, _)| (name, n)).collect();
+        assert_eq!(got, want, "scopes' share: {:?}", cases.map(|c| (c.0, c.3)));
+    }
 }
