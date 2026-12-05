@@ -37,4 +37,6 @@ r_designator                         pre=True post=True proof_pre=True proof_pos
 r_alignof_in_bound                   pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
     r_alignof_in_bound.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
 r_empty_expansion_not_reached        pre=True post=True -> COMPILES
-20 cases, 0 not proved
+r_bound_selection_in_root            pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    r_bound_selection_in_root.cpp:12:19: error: static assertion failed due to requirement '!__is_same(int (Base::*)() const, int (Base::*)() const)': binds Base::operator int
+21 cases, 0 not proved

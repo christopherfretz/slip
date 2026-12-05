@@ -98,6 +98,18 @@ for name, body in N.items():
     bad += not (pre and post)
     lines.append(f"{name:36} pre={pre} post={post} -> {'COMPILES' if pre and post else 'FAILS'}")
     lines += [f"    {w}" for w in e1 + e2]
-lines.append(f"{len(C) + len(N)} cases, {bad} not proved")
+fixed = "r_bound_selection_in_root"
+path = os.path.join(OUT, fixed + ".cpp")
+pre, _ = run(path)
+post, _ = run(path, "-DB")
+proof_pre, _ = run(path, "-DPROOF")
+proof_post, diagnostics = run(path, "-DPROOF", "-DB")
+ok = pre and post and proof_pre and not proof_post and any(
+    "binds Base::operator int" in line for line in diagnostics
+)
+bad += not ok
+lines.append(f"{fixed:36} pre={pre} post={post} proof_pre={proof_pre} proof_post_fires={not proof_post} -> {'MEANING CHANGED' if ok else 'NOT PROVED'}")
+lines.extend(f"    {line}" for line in diagnostics)
+lines.append(f"{len(C) + len(N) + 1} cases, {bad} not proved")
 open(os.path.join(OUT, "proofs.txt"), "w").write("\n".join(lines) + "\n")
 print("\n".join(lines))

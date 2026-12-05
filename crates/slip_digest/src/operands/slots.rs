@@ -204,6 +204,8 @@ pub(crate) fn slots(types: &TypeContext, q: QualType, f: &mut impl FnMut(Slot)) 
             plain(f, "QualifiedArray.quals", quals);
             inner(f, QualType::unqual(base));
         }
+        // A root from concrete arguments holds no unsubstituted parameter.
+        // Omitting this name is an equivalent mutant (WP-267 re-check 1 N-7).
         TypeView::TemplateTypeParm(d) => f(Slot::Names("TemplateTypeParm", d)),
         TypeView::CanonTemplateTypeParm { depth, index, pack } => {
             plain(f, "CanonTemplateTypeParm", (depth, index, pack));

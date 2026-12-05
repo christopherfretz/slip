@@ -86,10 +86,11 @@ mod slots;
 
 pub(crate) use slots::{Part, Slot, arg_slots, nns_slots, slots};
 
-/// The sites (digest-kinds §11.11). 3 (array bound), 5 (pack index) and 7
-/// (`explicit(e)`) are reserved.
+/// The sites (digest-kinds §11.11). Site 3 is used only by substitution
+/// roots. Sites 5 and 7 are reserved.
 pub(crate) const DECLTYPE: u8 = 1;
 pub(crate) const TYPEOF: u8 = 2;
+pub(crate) const BOUND: u8 = 3;
 pub(crate) const EXPR_ARG: u8 = 4;
 pub(crate) const NOEXCEPT: u8 = 6;
 pub(crate) const ALIAS_ARGS: u8 = 8;
@@ -1216,12 +1217,12 @@ fn function_type(w: &mut Walk<'_>, d: DeclId, q: QualType, out: &mut Vec<Op>, de
         return true;
     }
     let (idx, cached) = cached_bits(w, q);
-    if (cached & FN_CLEAN) != 0 {
+    if (cached & FN_CLEAN) != 0 && !w.in_root {
         #[cfg(debug_assertions)]
         check_clean_hit(w, "function_type", |w, fresh| function_slots(w, d, q, fresh, depth));
         return false;
     }
-    if (cached & FN_DIRTY) == 0 && depth == 0 && counting(w) {
+    if (cached & FN_DIRTY) == 0 && depth == 0 && counting(w) && !w.in_root {
         if w.op_clean_types.is_empty() {
             #[cfg(debug_assertions)]
             assert!(
@@ -1337,7 +1338,7 @@ fn is_dependent(w: &Walk<'_>, op: Op) -> bool {
 /// ([`dependent`]).
 fn push(w: &mut Walk<'_>, op: Op, out: &mut Vec<Op>, depth: u32) {
     match op {
-        Op::Expr(_, e) if is_dependent(w, op) => dependent(w, e, out, depth + 1),
+        Op::Expr(_, e) if !w.in_root && is_dependent(w, op) => dependent(w, e, out, depth + 1),
         _ => out.push(op),
     }
 }
@@ -1429,7 +1430,7 @@ pub(crate) fn scan(w: &mut Walk<'_>, q: QualType, out: &mut Vec<Op>, depth: u32)
     let (idx, cached) = cached_bits(w, q);
     // A type clean of operands still has names: a substitution unit's
     // root walk collecting them (`Walk::subst_names`) reads every node.
-    if (cached & SCAN_CLEAN) != 0 && w.subst_names.is_none() {
+    if (cached & SCAN_CLEAN) != 0 && !w.in_root {
         #[cfg(debug_assertions)]
         check_clean_hit(w, "scan", |w, fresh| {
             let types = &w.ast.types;
@@ -1439,7 +1440,7 @@ pub(crate) fn scan(w: &mut Walk<'_>, q: QualType, out: &mut Vec<Op>, depth: u32)
         return;
     }
     let ast = w.ast;
-    if (cached & SCAN_DIRTY) == 0 && depth <= 64 && counting(w) {
+    if (cached & SCAN_DIRTY) == 0 && depth <= 64 && counting(w) && !w.in_root {
         if w.op_clean_types.is_empty() {
             #[cfg(debug_assertions)]
             assert!(
@@ -1480,9 +1481,10 @@ fn consume(w: &mut Walk<'_>, q: Option<QualType>, s: Slot, out: &mut Vec<Op>, d:
     match s {
         Slot::Type(x, _) => scan(w, x, out, d),
         Slot::Operand(site, e) => push(w, Op::Expr(site, e), out, d),
-        // A bound that is instantiation-dependent: its holders are read,
-        // as for any dependent operand. Otherwise the names in it are the
-        // ledger's (L3); sites 3 and 5 stay reserved.
+        // A substitution root holds the built expression and its
+        // selections. Ordinary bounds keep their previous walk.
+        Slot::Bound(ExprOperand::Expr(e)) if w.in_root => push(w, Op::Expr(BOUND, e), out, d),
+        Slot::Bound(ExprOperand::Profile(_)) if w.in_root => w.unit.operands.folded = true,
         Slot::Bound(ExprOperand::Expr(e)) => {
             if w.ast.exprs.get(e).deps().contains(ExprDeps::INSTANTIATION) {
                 dependent(w, e, out, d);
@@ -2940,6 +2942,17 @@ pub(crate) fn of_type(w: &mut Walk<'_>, q: QualType) -> Vec<Op> {
     out
 }
 
+/// Does a partial's dependent non-type parameter type hold an operand
+/// whose substituted expression has no slot in the key's root?
+pub(crate) fn head_operand_unkept(w: &mut Walk<'_>, q: QualType) -> bool {
+    let was_root = std::mem::replace(&mut w.in_root, true);
+    let was_folded = std::mem::take(&mut w.unit.operands.folded);
+    let ops = of_type(w, q);
+    let folded = std::mem::replace(&mut w.unit.operands.folded, was_folded);
+    w.in_root = was_root;
+    folded || ops.into_iter().any(|op| !matches!(op, Op::Alias(_)))
+}
+
 /// Writes `ops` into `s` inline (the root walk of a substitution unit):
 /// the number of entries written, then each entry ([`entry`]) with the
 /// operands it holds right after it (S7). An entry whose walk wrote no
@@ -3158,7 +3171,7 @@ pub(crate) fn counters(w: &Walk<'_>, out: &mut Vec<slip_model::Counter>) {
         }
     };
     push("units", c.units);
-    for site in [DECLTYPE, TYPEOF, EXPR_ARG, NOEXCEPT, ALIAS_ARGS, NAME] {
+    for site in [DECLTYPE, TYPEOF, BOUND, EXPR_ARG, NOEXCEPT, ALIAS_ARGS, NAME] {
         push(&format!("site.{site}"), c.sites[usize::from(site)]);
     }
     push("unreferenced", c.unreferenced);

@@ -575,7 +575,7 @@ gives every stored written type of Kiln's role tables a row. Inside a written ty
 |---|---|
 | 1 | `decltype(e)` |
 | 2 | `typeof(e)` (`__typeof__`) |
-| 3 | reserved: an array bound (a value only at the pin; the limit of §2.3) |
+| 3 | an array bound, a vector size, an address space or a pack index in a substitution unit's root (§2.5): the expression as built. Elsewhere reserved (a value only at the pin; the limit of §2.3) |
 | 4 | an expression template argument |
 | 5 | reserved: a pack index (absent after substitution at the pin; its names are site-9 entries, §2.4) |
 | 6 | `noexcept(e)` of a function type |
@@ -837,59 +837,26 @@ written-reference records, frame by frame:
    overload, partial specialisation or specialisation).
 4. *A redeclared head* contributes the rows of its first declaration;
    redeclarations are bound to it by the redeclaration operand.
+5. *A partial-specialisation match* contributes a substitution unit
+   (§2.5). Its keyed rows include bindings in the substituted non-type
+   parameter types since Kiln WP-4210.
 
 Zero rows for an entry therefore means "no instantiation frame
 substituted it", not "nothing substituted it" (an unused alias template
 such as libstdc++'s `std::aligned_storage_t` contributes nothing). The
 cases not covered are named limits:
 
-- `partial-match-outcome-only`: the binding of a partial
-  specialisation's arguments during matching is read only as its
-  outcome (which partial was chosen). An image that changes an entity
-  named in a matched partial's argument list while the same partial
-  still matches verifies. Closed by the `substitution` unit (§2.3,
-  WP-153 stage a). Pinned by `head_coverage::v3_partial_match_pins`.
 - `spec-rows-set-semantics`: rows keyed by a template are compared as a
   set over its specialisations. An image that permutes which
   specialisation resolves to which entity, leaving the set equal,
   verifies. Closed by per-specialisation alias keys (Kiln KR-F,
   WP-3550). Pinned by
   `head_coverage::lset_swap_pin_verifies_until_alias_keys`.
-- An instantiation-dependent construct that is not dependent (CWG 1558:
-  `void_t<typename T::X>` as a non-type parameter's type) in a partial
-  specialisation's head: since Kiln WP-4210 Kiln substitutes it during
-  the match, but what the match binds is read only as the match's
-  outcome (`partial-match-outcome-only` above), so an image that changes
-  what it names while the same partial matches verifies (ledger row
-  100). `head_coverage::k7_partial_pins_verify_until_partial_match_units`
-  pins `k7_partial_class` and `k7_partial_var`.
-  `head_coverage::k7_partial_macro_variants_verify_until_partial_match_units`
-  pins each with two and three macro-written occurrences, and
-  `head_coverage::c4_written_several_times` also pins the plain repeats.
-  Since Kiln WP-4224, an operand-writing macro in the `Plain`,
-  `EnableIf`, `BoxArg`, `TwoOps` and `Pack` wrappers keeps the
-  keys-off miss exactly when the partial's enclosing scope is
-  templated. For a member template this is its semantic class
-  scope, including an enclosing template around a non-template
-  nested class. An out-of-class definition retains that scope. An
-  explicit specialization declares a concrete class scope.
-  Default arguments, aliasing an instantiation and explicit
-  instantiation preserve the template scope of its pattern.
-  The whole-type forms `WholeType` and `WholeTypeObj` keep the
-  miss in those five wrappers in every tested host. Plain operands,
-  partial-qualifier expansions, typename-only macros and opening-only
-  macros already verified in those wrappers at the previous pin.
-  `Decltype`, `FnPtr` and `Concept` have separate cell outcomes.
-  `head_coverage::k7_partial_host_wrapper_form_matrix` pins the
-  full cross and the derived class, placement and member-kind
-  combinations. The earlier head-context matrix covers distinct
-  NTTP slots, default arguments, template-template parameters and
-  the included-header case. The fixed cases and controls are in
-  `k7_partial_neighbours_verify_until_partial_match_units`.
-  WP-267 requires correct comparison across the class.
-  The other CWG 1558 positions (a non-type parameter's type, a
-  `noexcept` operand, a constructor template's `explicit`) are rowed
-  since Kiln WP-4191 (`head_coverage::k7_rejected_by_rows_since_kiln_wp4191`).
+- `partial-match-macro-args-unrowed` (Kiln WP-4456): a macro-written
+  dependent name in a partial's written argument list can get a miss
+  instead of a keyed row. Its substitution unit refuses through
+  `substitution/row-miss`, including a binding-preserving relocation.
+  The tests named `verifies_once_kiln_wp4456_lands` pin that refusal.
 
 **Trust boundary.** These records prove that every substitution Kiln
 performed is compared. They do not prove that Kiln performed every
@@ -1002,7 +969,7 @@ the sites as a class in `digest-kinds.md` §11.11.
 ### 2.5 Substitution units
 
 The first table stage of `spec/landed/digest/WP-153.md` (§10 stage a,
-Form R of §2 and §3; WP-267). Slip parses with Kiln's substitution keys
+as revised by design 267r; WP-267). Slip parses with Kiln's substitution keys
 on (`-fkiln-written-ref-keys`, Kiln `spec/ast.md` §18.14) whenever it
 asks for the written-reference table; a key adds no `specs()` row
 (Kiln §18.14.8), so nothing else the digest reads changes.
@@ -1017,24 +984,74 @@ inherits `D`'s key cause and the discriminator's cause, and goes with
 its owner when keys collide (`units::mark_part_collisions`). Its name in
 a report is `bindings in the match of D for <args>`.
 
-**The stream is the walk of the key's root, never of its rows.** The
-rows of a key say nothing about their own completeness (design 231r
-§3.2: a type written twice commits the key with no row and no miss);
-the root is what the substitution built.
+**The stream is the walk of the key's root and then the key's rows.** Kiln
+keeps two records of a completed match (Kiln `spec/ast.md` §18.14.2,
+§18.14.10). The rows say what each dependent name written in what the match
+substitutes bound to: one row per lookup, made where the substituter
+resolves the name. The root is what the substitution built, where a reader
+sees the selections no written name has a row for: a constructor, a
+conversion, an implicit step. The unit reads each for what it holds (design
+267r). Neither replaces the other.
 
 ```text
-stream := k: uv 1, form: uv 1 (the root), outcome: uv, deduced: list<ArgView>,
-          slots: list<Slot>
+stream := k: uv 1, form: uv 3, outcome: uv, deduced: list<ArgView>,
+          slots: list<Slot>, rows: list<Row>
 Slot   := 0 not reached | 1 failed | 2 list<Root>
 Root   := 1 expression: the expression as a child (§6), operands, names
         | 2 type: the type's digest, operands, names
         | 3 template: ArgView
         | 4 value: ArgView
         | 5 pack: indeterminate (substitution/pack-root)
-operands := count, then each entry as an operand unit writes it (§2.4)
+operands := count, then each entry as an operand unit writes it (§2.4);
+            a bound in a root is an entry of site 3
 names  := list<ref>: the declarations the names written in the root's
-          types bind, in walk order
+          types bind, in walk order (a workaround, below)
+Row    := entry: uv, role: uv, flags: uv, what
+what   := 1, ref (the entity), then 0 or 1 and a ref (what lookup found,
+             when it is not the entity: a using-shadow, a template)
+        | 2   a built-in operator
+        | 3   still dependent after the substitution
+        | 4   indeterminate (substitution/row-unresolved)
 ```
+
+**Rows.** The rows of `subst_rows(key)`, in Kiln's order, which is the order
+the substitution reached the names and depends on the pattern and the
+arguments only (Kiln §18.14.4). `entry` numbers the row's pattern entry
+within the unit, from 0, in the order of each entry's first row; no source
+position is written. `role` is the entry's role. `flags`: bit 0 the row was
+reached through an alias template the pattern keeps as its expansion
+(`SUBST_EXPANDED`), bit 1 rewritten, bit 2 reversed (an operator's). The
+entity and what lookup found are each a `ref` (§4), so a rule maps them as
+it maps any reference. A row whose entity is a namespace or a namespace
+alias is not written (L1 of §2.4): a dependent lookup names no namespace, so
+it is the pattern's own spelling, which the partial specialisation's unit
+holds. How lookup found the entity (`how`, `udir`, `adl`, the routes, the
+naming class) is not written, as for a specialisation's own row (§2.4).
+
+A real instantiation the match triggers is not the match's: its names are
+rows of its own specialisation and are read by that specialisation's units.
+In `typename E3<T>::type`, what `E3`'s member typedef binds is in the units
+of `E3<n::S>` (`n8_member_typedef_underlying`). What an alias template's
+type-id binds is in the alias template's units, and in this unit too when
+Kiln gives the row (`n8_alias_underlying`).
+
+**When the rows are not whole.** A `SpecMiss` whose `spec` is `D` (Kiln
+§18.9.1: a name a match of `D` resolved has no row) makes every substitution
+unit of `D` indeterminate (`substitution/row-miss`), in addition to §2.3's
+handling of the miss. A row with no entity that is neither built-in nor
+still dependent is `substitution/row-unresolved`: a committed `PartialMatch`
+key has none (Kiln §18.14.2).
+
+**What a root is read for.** Its result, slot by slot (canonical types and
+values), and its expressions: every `decltype` and `typeof` operand,
+expression argument, `noexcept` operand and, in a root, every bound is an
+operand entry, read by the ordinary expression walk. A value Kiln computed
+from an expression it does not keep (`Slot::Folded`) makes the unit
+indeterminate (`substitution/folded`). The match also substitutes the
+partial specialisation's own non-type parameter types (Kiln WP-4210), for
+which a root has no slot: their names are rows; when such a type holds an
+expression operand the unit is indeterminate (`substitution/head-operand`,
+until Kiln gives the slot, KR-267r-2).
 
 A slot is one written argument of the partial specialisation; Kiln's
 `Args` slot holds a list (a pack expansion's elements, possibly none),
@@ -1046,33 +1063,24 @@ specialisation in a slot (`void_t<typename T::X>`) are read: the
 binding of `T::X` is in the unit even though the slot's canonical type
 is `void`.
 
-**The names a root's sugar binds (WP-267 fix round 1).** A root has no
-ledger rows, so §2.4's rule that the names in a type are the ledger's
-leaves them unread there. A canonical type can stay the same while a
-name in its sugar binds another declaration: in
-`typename E<typename T::X>::type`, the slot's canonical type is `void`
-on both sides, and `T::X` is only in the qualifier `E<…>::`, as the
-argument of a class template specialisation (not an alias's, which
-§2.4's site 8 reads). So each expression or type root ends with
-`names`. They are what Layer S gives as `Slot::Names` (a typedef-name's
-typedef, a using-declaration's shadow, a class or enumeration, a
-template parameter) for every written type the root's walk reads. That walk covers the root's
-type and the types its expressions hold, and through them every
-qualifier and every argument list written in that sugar. It stops where
-§2.4's walk stops: at a substituted parameter's replacement (the
-deduced arguments are written), at a typedef's or alias's underlying
-type (its own declaration's), and at a deduced type. Each name is
-written as a `ref` (§4), so a rule maps it as it maps any reference. A
-walk cut by the operand walk's depth bound is indeterminate
-(`substitution/sugar-depth`). The canonical type stays the type's
-digest; the names add what it does not say. A qualifier's namespace or
-namespace alias is not a name here: it binds nothing the type keeps,
-only scopes the lookup of the next component, whose binding is written.
-So `void_t<…>` and `::acme::void_t<…>` give the same names, as relocate
-needs when it requalifies a partial's arguments
-(`relocate_render.rs` `render_wp221_libcxx_class_traits_has_xxx`). An
-alias template's own name is not one either: its arguments are §2.4
-site 8's, and what it denotes is the canonical type.
+**The names a root's sugar binds (a workaround,
+`docs/requests/kiln-workarounds.md`).** Until Kiln accounts, per key, for
+every dependent name the match substitutes (KR-267r-1), a lookup that Kiln
+gives neither a row nor a miss would be silent. So each expression or type
+root still ends with `names`: what Layer S gives as `Slot::Names` (a
+typedef-name's typedef, a using-declaration's shadow, a class or
+enumeration, a template parameter) for every written type the root's walk
+reads, stopping where §2.4's walk stops. The list is frozen: no position is
+added to it, and a binding it does not read is closed by a row or reported
+to Kiln. A qualifier's namespace or namespace alias is not a name (so
+`void_t<…>` and `::acme::void_t<…>` give the same names), nor is an alias
+template's own name. The branch `substitution/sugar-depth` is defensive: the
+walk's own depth bound (`walk/depth`) fires first
+(`sugar_depth_is_walk_depth`). The counter
+`digest.substitution.names_unexplained` counts a name in this list that is
+neither the entity or found declaration of a row of the key nor of a
+non-dependent entry `D` holds; it is expected to be 0, and a non-zero count
+is a row Kiln did not record.
 
 **What a slot holds (Kiln's limit).** An `Args` slot holds each
 argument as the substitution built it, before its conversion to the
@@ -1126,6 +1134,12 @@ Inside a unit, these make the unit indeterminate:
 - a root element that is a pack (`substitution/pack-root`). Kiln writes
   a pack expansion's elements flat in the slot's list, so none occurs at
   the pin.
+- a miss Kiln notes for `D` (`substitution/row-miss`);
+- a row with no entity, built-in mark or dependent mark
+  (`substitution/row-unresolved`);
+- a value in a root whose expression Kiln did not keep (`substitution/folded`);
+- an expression operand in a non-type parameter type of `D` that the match
+  substitutes (`substitution/head-operand`).
 
 A key whose `D` is local (WP-153 §6.4) has no parent key. It is counted
 (`digest.substitution.local`) and fails the translation unit closed with
@@ -1150,6 +1164,11 @@ probe completes both. WP-136's pairs
 verify: their only difference is one-sided substitution units.
 
 **Limits.**
+- `substitution-names-by-kiln-rows`: what a name in a matched partial's
+  arguments bound is as complete as Kiln's keyed rows. A covered site gives
+  a row or a miss (Kiln §18.9.1); a lookup at no recording site gives
+  neither until KR-267r-1. The frozen `names` walk and the
+  `names_unexplained` census stand in for it meanwhile.
 - `substitution-rows-not-read-by-relocate`: relocate's class-A test
   (`requalify/rows.rs` `is_adl`) reads `specs()` rows and not a key's
   rows (`SubstRef`). A name found by argument-dependent lookup only in a
@@ -3573,8 +3592,12 @@ comparison of unit sets (`verify.md`).
 | `digest.substitution.empty` | substitution units whose root bound nothing |
 | `digest.substitution.local` | keys of a local template, not written (WP-153 §6.4) |
 | `digest.substitution.sentinels` | sentinel units (§2.5 "What fails closed") |
+| `digest.substitution.rows` and `.rows.role.<role>` | keyed rows written, and the same rows by Kiln role |
+| `digest.substitution.rows.expanded`, `.rows.dependent`, `.rows.builtin`, `.rows.namespace` | alias-expansion, dependent, built-in and skipped namespace rows |
+| `digest.substitution.row_miss`, `.head_operand`, `.folded` | units with each refusal in §2.5 |
+| `digest.substitution.names_unexplained` | root names with neither keyed nor main-table evidence under the frozen names walk |
 | `digest.operands.units` | operand units (§2.4, WP-156). Present only when not 0, as each `digest.operands` counter |
-| `digest.operands.site.<n>` | written operands of site `n` (1, 2, 4, 6, 8; §2.4), nested ones included; site 9, the written names no stream walked (§2.4 site 9) |
+| `digest.operands.site.<n>` | written operands of site `n` (1, 2, 3, 4, 6, 8; §2.4), nested ones included; site 9, the written names no stream walked (§2.4 site 9) |
 | `digest.operands.unreferenced` | operands of sites 1, 2, 4 and 6 not written because their walk wrote no reference (§2.4 "What is written") |
 | `digest.operands.dependent` | instantiation-dependent operands, not written |
 | `digest.operands.deduced` | variables declared with a placeholder, whose type is not read (§2.4) |

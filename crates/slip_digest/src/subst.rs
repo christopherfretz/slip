@@ -6,16 +6,16 @@
 //! `spec/ast.md` §18.14) and a **root**: a handle on what the
 //! substitution built (§18.14.10). A partial specialisation's argument
 //! list is substituted when it is matched; what the names in it bound
-//! then is held by nothing else the digest reads (its outcome, which
-//! partial matched, is in the specialisation's unit). This module writes
-//! one derived unit per committed `PartialMatch` key, its stream the walk
-//! of the key's root (Form R, WP-153 §3.4): never the keyed rows, which
-//! say nothing about their own completeness (design 231r §3.2).
+//! then is distinct from the selected partial, which the specialisation's
+//! unit records. This module writes one derived unit per committed
+//! `PartialMatch` key. The root supplies selections and the keyed rows
+//! supply name lookups (design 267r §2). Form A also retains the earlier
+//! names walk temporarily to audit row coverage.
 //!
 //! ```text
 //! key    := kind 34 substitution, parent Unit(key of D), name 16 substitution(k), disc
 //! stream := k: uv, form: uv (1 root), outcome: uv, deduced: list<ArgView>,
-//!           slots: list<Slot>
+//!           slots: list<Slot>, rows: list<Row>
 //! Slot   := 0 not reached | 1 failed | 2 list<Root>
 //! Root   := 1 expression: child, operands, names
 //!         | 2 type: the type's digest, operands, names
@@ -25,12 +25,13 @@
 //! operands := count, then each entry as an operand unit writes it (§3.7)
 //! names  := list<ref>: the declarations the names written in the root's
 //!           types bind (Layer S `Slot::Names`), in walk order
+//! Row    := entry ordinal, role, flags, entity and found or a tagged cause
 //! ```
 //!
-//! A root has no ledger rows, so the names in its sugar are written here:
-//! a canonical type can stay the same while a name in its sugar binds
-//! another declaration (`typename E<typename T::X>::type`, whose
-//! qualifier's argument is that name; WP-267 review WA-1).
+//! In Form A, a root's sugar also supplies its existing names, including
+//! those written in the qualifier of `typename E<typename T::X>::type`
+//! (WP-267 review WA-1). Form B replaces that frozen walk with Kiln's
+//! per-key completeness account.
 //!
 //! `D` is the partial specialisation (its first declaration, Kiln's
 //! `SubstKey::template`); `disc` is the digest of the key's canonical
@@ -45,9 +46,13 @@
 //! stages b to e are refusals, not silence). A key of a local `D` (§6.4;
 //! none is expected) is counted and fails closed (`substitution/local`).
 
+use std::collections::HashSet;
+
+use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::types::{ArgView, TemplateArg};
 use slip_kiln::kiln::ast::written_refs::{
-    RootTag, SubstKeyId, SubstKind, SubstOutcome, Unrecorded,
+    REF_DEPENDENT, REF_REVERSED, REF_REWRITTEN, RefRole, RootTag, SPEC_BUILTIN, SUBST_DEPENDENT,
+    SUBST_EXPANDED, SubstKeyId, SubstKind, SubstOutcome, Unrecorded,
 };
 use slip_kiln::kiln::ast::{ArgListId, DeclId};
 use slip_model::Digest;
@@ -58,14 +63,14 @@ use crate::Cause;
 use crate::keys::KeyRes;
 use crate::stream::{Hashed, Stream, UNIT_TAG};
 use crate::units::{Written, WrittenPart, empty_file, merge};
-use crate::walk::Walk;
+use crate::walk::{FastMap, Walk};
 
 /// `k` of a partial specialisation's match (WP-153 §3.3).
 pub(crate) const PARTIAL_MATCH: u64 = 1;
 /// `k` of a sentinel (WP-153 §3.3, §6).
 pub(crate) const SENTINEL: u64 = 7;
-/// `form` 1: the walk of the root (WP-153 §3.4).
-const FORM_ROOT: u64 = 1;
+/// `form` 3: roots, frozen names, and keyed rows (design 267r §3).
+const FORM_A: u64 = 3;
 
 /// An image without the table or its keys (WP-153 §6.2).
 pub(crate) const OFF: Cause = Cause::Unaccounted("substitution/off");
@@ -99,6 +104,10 @@ pub(crate) const LOCAL: Cause = Cause::Unaccounted("substitution/local");
 /// The sugar of a root's type nests deeper than the operand walk reads
 /// (`operands::MAX_DEPTH`): the names it binds are not all collected.
 pub(crate) const SUGAR_DEPTH: Cause = Cause::Unaccounted("substitution/sugar-depth");
+const ROW_MISS: Cause = Cause::Unaccounted("substitution/row-miss");
+const ROW_UNRESOLVED: Cause = Cause::Unaccounted("substitution/row-unresolved");
+const FOLDED: Cause = Cause::Unaccounted("substitution/folded");
+const HEAD_OPERAND: Cause = Cause::Unaccounted("substitution/head-operand");
 
 /// What a substitution unit is (`WrittenPart::substitution`), so that its
 /// key can be formed again (`demand::part_key`), its stream written again
@@ -138,6 +147,41 @@ pub(crate) struct Counts {
     local: u64,
     /// Units of §6.1 to §6.3.
     sentinels: u64,
+    rows: Rows,
+    row_miss: u64,
+    head_operand: u64,
+    folded: u64,
+    names_unexplained: u64,
+}
+
+#[derive(Debug, Default)]
+struct Rows {
+    roles: [u64; RefRole::ALL.len()],
+    expanded: u64,
+    dependent: u64,
+    builtin: u64,
+    namespace: u64,
+}
+
+impl Rows {
+    fn add(&mut self, other: &Self) {
+        for (total, count) in self.roles.iter_mut().zip(other.roles) {
+            *total += count;
+        }
+        self.expanded += other.expanded;
+        self.dependent += other.dependent;
+        self.builtin += other.builtin;
+        self.namespace += other.namespace;
+    }
+}
+
+#[derive(Default)]
+struct Evidence {
+    names: Vec<DeclId>,
+    rows: Rows,
+    bound: bool,
+    folded: bool,
+    head_operand: bool,
 }
 
 /// The index of `kind` in [`Counts`]' arrays.
@@ -213,6 +257,26 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
     }
     let keys: Vec<(SubstKeyId, SubstKind, DeclId)> =
         w.ast.written_refs.subst_keys().map(|(id, k)| (id, k.kind, k.template)).collect();
+    let partials: HashSet<_> = keys
+        .iter()
+        .filter(|(_, kind, _)| *kind == SubstKind::PartialMatch)
+        .map(|&(_, _, template)| template)
+        .collect();
+    let misses: HashSet<_> = refs.spec_misses().iter().map(|miss| miss.spec).collect();
+    let mut pattern_names = FastMap::<DeclId, HashSet<DeclId>>::default();
+    if !partials.is_empty() {
+        for (_, entry) in refs.iter() {
+            if let Some(owner) = entry.enclosing
+                && partials.contains(&owner)
+                && entry.flags & REF_DEPENDENT == 0
+            {
+                pattern_names
+                    .entry(owner)
+                    .or_default()
+                    .extend([entry.entity, entry.found].into_iter().flatten());
+            }
+        }
+    }
     let mut unread = [false; 5];
     let mut local = false;
     for (id, kind, template) in keys {
@@ -232,7 +296,7 @@ pub(crate) fn write_all(w: &mut Walk<'_>, written: &mut Vec<Written>) {
             local = true;
             continue;
         }
-        let u = partial_match(w, id);
+        let u = partial_match(w, id, misses.contains(&template), pattern_names.get(&template));
         written.push(u);
     }
     if local {
@@ -337,7 +401,12 @@ fn disc(w: &mut Walk<'_>, args: ArgListId) -> Hashed {
 }
 
 /// The unit of `PartialMatch` key `id` (WP-153 §3.3, §3.4).
-fn partial_match(w: &mut Walk<'_>, id: SubstKeyId) -> Written {
+fn partial_match(
+    w: &mut Walk<'_>,
+    id: SubstKeyId,
+    row_miss: bool,
+    pattern_names: Option<&HashSet<DeclId>>,
+) -> Written {
     let key = *w.ast.written_refs.subst_key(id);
     let d = w.entity(key.template);
     let disc = disc(w, key.args);
@@ -347,7 +416,7 @@ fn partial_match(w: &mut Walk<'_>, id: SubstKeyId) -> Written {
     };
     let saved = w.take_unit();
     let mut s = Stream::new();
-    let bound = stream(w, &mut s, id);
+    let evidence = stream(w, &mut s, id, row_miss);
     crate::own_spelling::write_unit_list(w, &mut s);
     let templated = w.unit.has_templated_stream;
     let finished = s.finish(UNIT_TAG);
@@ -368,7 +437,19 @@ fn partial_match(w: &mut Walk<'_>, id: SubstKeyId) -> Written {
         cause = Some(merge(cause, more));
     }
     w.subst_counts.units[slot_of(key.kind)] += 1;
-    if !bound {
+    w.subst_counts.rows.add(&evidence.rows);
+    w.subst_counts.row_miss += u64::from(row_miss);
+    w.subst_counts.head_operand += u64::from(evidence.head_operand);
+    w.subst_counts.folded += u64::from(evidence.folded);
+    let rows = w.ast.written_refs.subst_rows(id);
+    for name in evidence.names {
+        if !pattern_names.is_some_and(|names| names.contains(&name))
+            && !rows.iter().any(|row| row.entity == Some(name) || row.found == Some(name))
+        {
+            w.subst_counts.names_unexplained += 1;
+        }
+    }
+    if !evidence.bound {
         w.subst_counts.empty += 1;
     }
     let owner = match parent {
@@ -406,13 +487,20 @@ fn partial_match(w: &mut Walk<'_>, id: SubstKeyId) -> Written {
     }
 }
 
-/// Writes the stream of key `id`'s unit into `s` (WP-153 §3.4), in the
-/// unit state the caller made fresh; whether any root wrote a reference.
-pub(crate) fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId) -> bool {
+/// Writes the stream in the fresh unit state prepared by the caller.
+fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> Evidence {
     let key = *w.ast.written_refs.subst_key(id);
+    let mut evidence = Evidence::default();
+    if row_miss {
+        s.indeterminate(ROW_MISS);
+    }
+    evidence.head_operand = head_has_operand(w, key.template);
+    if evidence.head_operand {
+        s.indeterminate(HEAD_OPERAND);
+    }
     crate::operands::begin_inline(w);
     let refs = w.op_refs;
-    s.uv(PARTIAL_MATCH).uv(FORM_ROOT);
+    s.uv(PARTIAL_MATCH).uv(FORM_A);
     s.uv(match key.outcome {
         SubstOutcome::Substituted => 1,
         SubstOutcome::Unsatisfied => 2,
@@ -425,6 +513,7 @@ pub(crate) fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId) -> bool {
     }
     let slots = w.ast.written_refs.subst_root(id).to_vec();
     s.count(slots.len());
+    let was_root = std::mem::replace(&mut w.in_root, true);
     for slot in slots {
         match slot.tag {
             RootTag::NotReached => {
@@ -437,7 +526,7 @@ pub(crate) fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId) -> bool {
             RootTag::Args => {
                 s.uv(2);
                 match slot.as_args() {
-                    Some(l) => roots(w, s, l),
+                    Some(l) => roots(w, s, l, &mut evidence.names),
                     None => {
                         s.count(0).indeterminate(ROOT_ARG);
                     }
@@ -448,20 +537,87 @@ pub(crate) fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId) -> bool {
             }
         }
     }
-    w.op_refs != refs
+    w.in_root = was_root;
+    evidence.folded = w.unit.operands.folded;
+    if evidence.folded {
+        s.indeterminate(FOLDED);
+    }
+    evidence.bound = w.op_refs != refs;
+    write_rows(w, s, id, &mut evidence.rows);
+    evidence
+}
+
+/// The match substitutes these types without returning their expression
+/// roots (Kiln WP-4210, design 267r §2). Their rows still cover names.
+fn head_has_operand(w: &mut Walk<'_>, template: DeclId) -> bool {
+    let ast = w.ast;
+    let Some((_, info)) = ast.partial_spec_info(template) else {
+        return false;
+    };
+    let list = ast.templates.param_list(info.params);
+    ast.lists.iter::<DeclId>(list.params).any(|p| {
+        let decl = ast.decls.get(p);
+        decl.kind() == DeclKind::NonTypeTemplateParm
+            && decl.ty().is_some_and(|ty| {
+                ast.types.flags(ty.ty()).is_instantiation_dependent()
+                    && crate::operands::head_operand_unkept(w, ty)
+            })
+    })
+}
+
+/// The keyed names in Kiln's reach order, with ordinals local to this
+/// stream. A namespace is only a qualifier (digest §2.4 L1).
+fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Rows) {
+    let ast = w.ast;
+    let rows = ast.written_refs.subst_rows(id);
+    let namespace = |d: DeclId| {
+        matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
+    };
+    let kept: Vec<_> = rows.iter().filter(|row| !row.entity.is_some_and(namespace)).collect();
+    counts.namespace = (rows.len() - kept.len()) as u64;
+    s.count(kept.len());
+    let mut ordinals = FastMap::default();
+    for row in kept {
+        let next = ordinals.len() as u64;
+        let ordinal = *ordinals.entry(row.entry).or_insert(next);
+        let role = ast.written_refs.get(row.entry).role;
+        counts.roles[role as usize] += 1;
+        let expanded = row.flags & SUBST_EXPANDED != 0;
+        let flags = u64::from(expanded)
+            | (u64::from(row.flags & REF_REWRITTEN != 0) << 1)
+            | (u64::from(row.flags & REF_REVERSED != 0) << 2);
+        counts.expanded += u64::from(expanded);
+        s.uv(ordinal).uv(role as u64).uv(flags);
+        if let Some(entity) = row.entity {
+            s.uv(1);
+            w.write_ref(s, w.entity(entity));
+            s.opt(row.found.is_some());
+            if let Some(found) = row.found {
+                w.write_found_ref(s, w.entity(found));
+            }
+        } else if row.flags & SPEC_BUILTIN != 0 {
+            s.uv(2);
+            counts.builtin += 1;
+        } else if row.flags & SUBST_DEPENDENT != 0 {
+            s.uv(3);
+            counts.dependent += 1;
+        } else {
+            s.uv(4).indeterminate(ROW_UNRESOLVED);
+        }
+    }
 }
 
 /// `list<Root>` of the elements of argument list `l` as built.
-fn roots(w: &mut Walk<'_>, s: &mut Stream, l: ArgListId) {
+fn roots(w: &mut Walk<'_>, s: &mut Stream, l: ArgListId, names: &mut Vec<DeclId>) {
     let views: Vec<ArgView> = w.ast.types.args(l).iter().map(TemplateArg::view).collect();
     s.count(views.len());
     for v in views {
-        root(w, s, v);
+        root(w, s, v, names);
     }
 }
 
 /// One root: an element of a slot's list.
-fn root(w: &mut Walk<'_>, s: &mut Stream, v: ArgView) {
+fn root(w: &mut Walk<'_>, s: &mut Stream, v: ArgView, names: &mut Vec<DeclId>) {
     match v {
         ArgView::Expr { expr, profile: None } => {
             s.uv(1);
@@ -469,16 +625,16 @@ fn root(w: &mut Walk<'_>, s: &mut Stream, v: ArgView) {
             crate::expr::child(w, s, expr);
             let met = crate::operands::take_met(w);
             crate::operands::write_inline(w, met, s);
-            write_names(w, s, limited);
+            write_names(w, s, limited, names);
         }
         ArgView::Type(q) => {
             s.uv(2);
-            w.write_type(s, q);
             let limited = begin_names(w);
+            w.write_type(s, q);
             let mut ops = crate::operands::take_met(w);
             ops.extend(crate::operands::of_type(w, q));
             crate::operands::write_inline(w, ops, s);
-            write_names(w, s, limited);
+            write_names(w, s, limited, names);
         }
         ArgView::Template(_) | ArgView::TemplateExpansion { .. } => {
             s.uv(3);
@@ -520,11 +676,12 @@ fn begin_names(w: &mut Walk<'_>) -> bool {
 /// that stays the same while a name in its sugar binds another
 /// declaration, WP-267 review WA-1). A walk cut by the scan depth is
 /// indeterminate ([`SUGAR_DEPTH`]).
-fn write_names(w: &mut Walk<'_>, s: &mut Stream, limited: bool) {
+fn write_names(w: &mut Walk<'_>, s: &mut Stream, limited: bool, collected: &mut Vec<DeclId>) {
     let names = w.subst_names.take().unwrap_or_default();
     let cut = std::mem::replace(&mut w.op_scan_limited, limited);
     w.op_scan_limited |= cut;
     s.count(names.len());
+    collected.extend_from_slice(&names);
     for d in names {
         w.write_ref(s, d);
     }
@@ -540,7 +697,10 @@ pub(crate) fn again(w: &mut Walk<'_>, u: &Written) -> Option<crate::stream::Reco
     let id = u.substitution()?.key?;
     let saved = w.take_unit();
     let mut s = Stream::traced();
-    stream(w, &mut s, id);
+    let refs = &w.ast.written_refs;
+    let template = refs.subst_key(id).template;
+    let row_miss = refs.spec_misses().iter().any(|miss| miss.spec == template);
+    stream(w, &mut s, id, row_miss);
     crate::own_spelling::write_unit_list(w, &mut s);
     w.restore_unit(saved);
     Some(s.into_recording())
@@ -580,4 +740,16 @@ pub(crate) fn counters(w: &Walk<'_>, out: &mut Vec<slip_model::Counter>) {
     push("empty".to_owned(), c.empty);
     push("local".to_owned(), c.local);
     push("sentinels".to_owned(), c.sentinels);
+    push("rows".to_owned(), c.rows.roles.iter().sum());
+    push("rows.expanded".to_owned(), c.rows.expanded);
+    push("rows.builtin".to_owned(), c.rows.builtin);
+    push("rows.dependent".to_owned(), c.rows.dependent);
+    push("rows.namespace".to_owned(), c.rows.namespace);
+    for role in RefRole::ALL {
+        push(format!("rows.role.{}", role.spelling()), c.rows.roles[role as usize]);
+    }
+    push("row_miss".to_owned(), c.row_miss);
+    push("head_operand".to_owned(), c.head_operand);
+    push("folded".to_owned(), c.folded);
+    push("names_unexplained".to_owned(), c.names_unexplained);
 }

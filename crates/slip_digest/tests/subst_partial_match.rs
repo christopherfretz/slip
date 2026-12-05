@@ -1,6 +1,6 @@
 //! Permanent tests for WP-267 (WP-153 stage a, `spec/digest.md` §2.5):
 //! one substitution unit per committed `PartialMatch` key, its stream the
-//! walk of the key's root (Form R).
+//! key's rows and the selections recorded in its root.
 //!
 //! Every case is a partial specialisation whose argument list names
 //! `typename T::X`, matched with `T = NS::S`. `NS::S` derives from `Base`,
@@ -9,12 +9,12 @@
 //! - **Wrong image**: the post renames `NS::S::X` to `h` (rule `h -> X`)
 //!   and leaves the pattern alone, so the post's `T::X` binds `Base::X`.
 //!   The specialisation matches on both sides with the same arguments;
-//!   only the root of the match differs. The substitution unit must
-//!   reject it (V3 of WP-231 review b; design 231r §3.2).
+//!   the substitution unit must reject the changed binding (design 267r).
 //! - **Control**: the post relocates `NS` from `n` to `m` (rule `m -> n`),
 //!   a refactor that keeps every binding. It must verify.
 //!
-//! `tw1` is the case with no keyed row at all: only the root can see it.
+//! Repeated plain arguments get separate keyed rows. Macro-written
+//! arguments covered by Kiln WP-4456 retain explicit misses.
 
 #![allow(clippy::too_many_lines, reason = "integration test suite with C++ fixtures")]
 
@@ -22,13 +22,19 @@ use std::collections::BTreeMap;
 
 use slip_digest::{Cause, Detail, Input, Options, Output, ReadOnly, digest};
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::written_refs::{RootSlot, SubstKind, SubstOutcome, Unrecorded};
+use slip_kiln::kiln::ast::written_refs::{
+    RootSlot, SPEC_BUILTIN, SUBST_EXPANDED, SpecMiss, SubstAccountCommit, SubstKind, SubstOutcome,
+    SubstRef, Unrecorded,
+};
 use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 use slip_model::Digest;
 use slip_model::digests::Group;
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::verdict::{FindingKind, VerdictKind};
 use slip_verify::compare::{Exemptions, compare_groups, verdict};
+
+#[path = "subst_partial_match/review_cases.rs"]
+mod review_cases;
 
 /// `Base::X` exists; `NS::S` declares `MEMBER` (`X` in the pre, `h` in
 /// the wrong image's post).
@@ -84,10 +90,11 @@ fn relocate_rule() -> RuleTable {
 
 /// The front end's own count of what the case is about: committed
 /// `PartialMatch` keys and their keyed rows.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default)]
 struct Table {
     partial_keys: usize,
     keyed_rows: usize,
+    unaccounted: Vec<Option<u16>>,
     /// Committed keys of any other kind: 0 at the pin. A Kiln pin that
     /// commits `Alias` or `DefaultArg` keys fails every translation unit
     /// closed (`substitution/kind`, `spec/digest.md` §2.5; WP-267 review
@@ -96,18 +103,37 @@ struct Table {
 }
 
 fn digest_cpp(src: &str, rules: &RuleTable, args: &[&str]) -> (Output, Table) {
+    inspect_cpp(src, rules, args, |_| ())
+}
+
+fn inspect_cpp(
+    src: &str,
+    rules: &RuleTable,
+    args: &[&str],
+    inspect: impl FnOnce(&Ast),
+) -> (Output, Table) {
+    inspect_cpp_with(src, rules, &Extra { args, ..Extra::default() }, inspect)
+}
+
+fn inspect_cpp_with(
+    src: &str,
+    rules: &RuleTable,
+    extra: &Extra<'_>,
+    inspect: impl FnOnce(&Ast),
+) -> (Output, Table) {
     let files = [("main.cpp", src)];
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
-    let extra = Extra { args, ..Extra::default() };
     let mut out = None;
-    parse_with_tables(&snippet, &extra, |p| {
+    parse_with_tables(&snippet, extra, |p| {
         assert_eq!(p.errors, 0, "parse errors: {}\n{src}", p.diagnostics);
+        inspect(p.ast);
         let refs = &p.ast.written_refs;
         let mut t = Table::default();
         for (id, k) in refs.subst_keys() {
             if k.kind == SubstKind::PartialMatch {
                 t.partial_keys += 1;
                 t.keyed_rows += refs.subst_rows(id).len();
+                t.unaccounted.push(k.unaccounted());
             } else {
                 t.other_keys += 1;
             }
@@ -140,6 +166,14 @@ fn source(body: &str, ns: &str, member: &str) -> String {
 
 fn counter(o: &Output, name: &str) -> u64 {
     o.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
+}
+
+fn assert_row_count(out: &Output, table: &Table) {
+    assert_eq!(
+        counter(out, "digest.substitution.rows")
+            + counter(out, "digest.substitution.rows.namespace"),
+        table.keyed_rows as u64,
+    );
 }
 
 fn unit_names(o: &Output) -> Vec<&str> {
@@ -190,6 +224,8 @@ fn case(name: &str, body: &str, units: usize, rows: usize) {
         "{name}"
     );
     assert_eq!(table.keyed_rows, rows, "{name}: {table:?}");
+    assert_row_count(&pre, &table);
+    assert_eq!(counter(&pre, "digest.substitution.names_unexplained"), 0, "{name}");
     assert_eq!(table.other_keys, 0, "{name}: keys of another kind (§2.5, pin moves): {table:?}");
     let bad: Vec<_> = causes(&pre)
         .into_iter()
@@ -214,6 +250,42 @@ fn case(name: &str, body: &str, units: usize, rows: usize) {
     let (post, _) = digest_cpp(&source(body, "m", "X"), &relocate_rule(), &[]);
     let control = compare(&pre, &post);
     assert_eq!(control.kind, VerdictKind::Verified, "{name}: control {:?}", control.findings);
+}
+
+/// These macro-written argument spellings retain an explicit miss on this
+/// pin. A later Kiln pin with keyed rows must flip the relocation verdict.
+fn macro_written_argument_miss(body: &str, unaccounted: u16, unexplained: u64) {
+    let (pre, pre_table) = digest_cpp(&source(body, "n", "X"), &RuleTable::empty(), &[]);
+    let (wrong, wrong_table) = digest_cpp(&source(body, "n", "h"), &rename_rule(), &[]);
+    let (control, control_table) = digest_cpp(&source(body, "m", "X"), &relocate_rule(), &[]);
+    for (out, table) in [(&pre, pre_table), (&wrong, wrong_table), (&control, control_table)] {
+        assert_eq!(table.partial_keys, 1, "{table:?}");
+        assert_eq!(table.keyed_rows, 0, "{table:?}");
+        assert_eq!(table.unaccounted, [Some(unaccounted)], "{table:?}");
+        assert_row_count(out, &table);
+        assert_eq!(counter(out, "digest.substitution.names_unexplained"), unexplained);
+        let causes = causes(out);
+        assert!(
+            causes.iter().any(|(name, cause)| {
+                name.starts_with(UNIT_NAME) && *cause == Cause::Unaccounted("substitution/row-miss")
+            }),
+            "{causes:?}"
+        );
+        assert!(
+            causes.iter().any(|(_, cause)| *cause == Cause::Unsupported("kiln/spec-row-miss")),
+            "{causes:?}"
+        );
+    }
+    for post in [&wrong, &control] {
+        let verdict = compare(&pre, post);
+        assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
+        assert!(
+            verdict.findings.iter().any(|(kind, name)| {
+                *kind == FindingKind::DerivedIndeterminate && name.starts_with(UNIT_NAME)
+            }),
+            "{verdict:?}"
+        );
+    }
 }
 
 // ---- The four V3 repros of WP-231 review b ----
@@ -321,43 +393,39 @@ fn ps_in_fn() {
 }
 
 #[test]
-fn ps_macro() {
-    case(
-        "ps_macro",
+fn ps_macro_verifies_once_kiln_wp4456_lands() {
+    macro_written_argument_miss(
         "template <class T, class = void> struct PS { static constexpr int v = 0; };\n\
          template <class T> struct PS<T, void_t<MX(typename T::X)>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
-        1,
+        2,
         1,
     );
 }
 
 #[test]
-fn ps_macro_twice() {
-    case(
-        "ps_macro_twice",
+fn ps_macro_twice_verifies_once_kiln_wp4456_lands() {
+    macro_written_argument_miss(
         "template <class T, class = void, class = void> struct PS3 { static constexpr int v = 0; };\n\
          template <class T> struct PS3<T, void_t<MX(typename T::X)>, void_t<MX(typename T::X)>> { static constexpr int v = 0; };\n\
          int u = PS3<NS::S>::v;\n",
-        1,
-        0,
+        4,
+        2,
     );
 }
 
 // ---- Design 231r's probes ----
 
-/// A type written twice: Kiln records no keyed row and no miss (231r
-/// KR-B), so only the root sees the binding. A unit made from rows would
-/// verify the wrong image.
+/// Both occurrences have their own row since Kiln WP-4193.
 #[test]
-fn probe_tw1_roots_not_rows() {
+fn probe_tw1() {
     case(
         "tw1",
         "template <class T, class = void, class = void> struct PS { static constexpr int v = 0; };\n\
          template <class T> struct PS<T, void_t<typename T::X>, void_t<typename T::X>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
         1,
-        0,
+        2,
     );
 }
 
@@ -369,7 +437,7 @@ fn probe_tw2() {
          template <class T> struct PS<T, void_t<typename T::X, typename T::X *, decltype(sizeof(typename T::X))>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
         1,
-        1,
+        3,
     );
 }
 
@@ -381,31 +449,29 @@ fn probe_tw3() {
          template <class T> struct PS<T, void_t<typename T::X>> { typename T::X m; static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
         1,
-        0,
+        1,
     );
 }
 
 #[test]
-fn probe_pm1() {
-    case(
-        "pm1",
+fn probe_pm1_verifies_once_kiln_wp4456_lands() {
+    macro_written_argument_miss(
         "template <class T, class = void, class = void> struct PS { static constexpr int v = 0; };\n\
          template <class T> struct PS<T, void_t<MX(typename T::X)>, void_t<MX(typename T::X)>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
-        1,
-        0,
+        4,
+        2,
     );
 }
 
 #[test]
-fn probe_pm2() {
-    case(
-        "pm2",
+fn probe_pm2_verifies_once_kiln_wp4456_lands() {
+    macro_written_argument_miss(
         "template <class T, class = void, class = void> struct PS { static constexpr int v = 0; };\n\
          template <class T> struct PS<T, void_t<TX(T)>, void_t<TX(T) *>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
-        1,
-        0,
+        4,
+        2,
     );
 }
 
@@ -482,13 +548,12 @@ fn variant_from_deduced_fn_template() {
 
 /// The bound type written by a macro that spells the whole name.
 #[test]
-fn variant_macro_whole_name() {
-    case(
-        "macro_whole_name",
+fn variant_macro_whole_name_verifies_once_kiln_wp4456_lands() {
+    macro_written_argument_miss(
         "template <class T, class = void> struct PS { static constexpr int v = 0; };\n\
          template <class T> struct PS<T, void_t<TX(T)>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
-        1,
+        2,
         1,
     );
 }
@@ -502,7 +567,7 @@ fn variant_written_three_times() {
          template <class T> struct PS<T, void_t<typename T::X>, void_t<typename T::X>, void_t<typename T::X>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
         1,
-        0,
+        3,
     );
 }
 
@@ -515,7 +580,7 @@ fn variant_written_twice_one_argument() {
          template <class T> struct PS<T, void_t<typename T::X, typename T::X>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
         1,
-        0,
+        2,
     );
 }
 
@@ -869,9 +934,28 @@ fn wa1_requalified_qualifier_is_the_same_match() {
 fn fail_closed(
     edit: &dyn Fn(&mut Ast, &[slip_kiln::kiln::source::FileId]),
 ) -> Vec<(String, Cause)> {
-    let body = "template <class T, class = void> struct PS { static constexpr int v = 0; };\n\
+    fail_closed_case(
+        "template <class T, class = void> struct PS { static constexpr int v = 0; };\n\
         template <class T> struct PS<T, void_t<typename T::X>> { static constexpr int v = 0; };\n\
-        int u = PS<NS::S>::v;\n";
+        int u = PS<NS::S>::v;\n",
+        edit,
+    )
+}
+
+fn fail_closed_case(
+    body: &str,
+    edit: &dyn Fn(&mut Ast, &[slip_kiln::kiln::source::FileId]),
+) -> Vec<(String, Cause)> {
+    causes(&digest_after_edit(body, edit))
+        .into_iter()
+        .filter(|(n, _)| n.starts_with(UNIT_NAME) || n.starts_with("<substitution"))
+        .collect()
+}
+
+fn digest_after_edit(
+    body: &str,
+    edit: &dyn Fn(&mut Ast, &[slip_kiln::kiln::source::FileId]),
+) -> Output {
     let text = source(body, "n", "X");
     let files = [("main.cpp", text.as_str())];
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
@@ -902,11 +986,7 @@ fn fail_closed(
         out = Some(digest(&input, &opts));
     })
     .expect("snippet parses");
-    let o = out.expect("digested");
-    causes(&o)
-        .into_iter()
-        .filter(|(n, _)| n.starts_with(UNIT_NAME) || n.starts_with("<substitution"))
-        .collect()
+    out.expect("digested")
 }
 
 /// Whether `c` holds cause `word`.
@@ -988,6 +1068,10 @@ fn fail_closed_kind() {
 /// another identity than the case's own key) without its deduced list,
 /// with slots `root`; with the case's deduced list when `deduced`.
 fn commit_under_primary(a: &mut Ast, root: &[RootSlot], deduced: bool) {
+    commit_rows_under_primary(a, root, &[], deduced);
+}
+
+fn commit_rows_under_primary(a: &mut Ast, root: &[RootSlot], rows: &[SubstRef], deduced: bool) {
     let k = first_key(a);
     let other = a
         .decls
@@ -998,16 +1082,64 @@ fn commit_under_primary(a: &mut Ast, root: &[RootSlot], deduced: bool) {
         })
         .expect("the primary");
     a.written_refs
-        .commit_subst(
+        .commit_subst_with_account(
             SubstKind::PartialMatch,
             SubstOutcome::Substituted,
             other,
             k.args,
             if deduced { k.extra } else { 0 },
-            &[],
+            rows,
             root,
+            SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
         )
         .expect("committed");
+}
+
+#[test]
+fn fail_closed_row_miss() {
+    let causes = fail_closed(&|a, _| {
+        let (id, key) = a.written_refs.subst_keys().next().expect("a key");
+        let row = a.written_refs.subst_rows(id)[0];
+        let miss = SpecMiss { spec: key.template, at: a.written_refs.get(row.entry).range.lo };
+        let root = a.written_refs.subst_root(id).to_vec();
+        commit_under_primary(a, &root, true);
+        a.written_refs.note_spec_miss(miss);
+    });
+    assert_eq!(causes.len(), 1, "{causes:?}");
+    assert!(has(&causes, "substitution/row-miss"), "{causes:?}");
+}
+
+#[test]
+fn fail_closed_row_unresolved() {
+    let causes = fail_closed(&|a, _| {
+        let (id, _) = a.written_refs.subst_keys().next().expect("a key");
+        let mut row = a.written_refs.subst_rows(id)[0];
+        let root = a.written_refs.subst_root(id).to_vec();
+        row.entity = None;
+        row.found = None;
+        row.flags = 0;
+        commit_rows_under_primary(a, &root, &[row], true);
+    });
+    assert_eq!(causes.len(), 1, "{causes:?}");
+    assert!(has(&causes, "substitution/row-unresolved"), "{causes:?}");
+}
+
+#[test]
+fn rows_expanded() {
+    let body = "template<class T, class = void> struct PS { static constexpr int v = 0; };
+        template<class T> struct PS<T, void_t<typename T::X>> { static constexpr int v = 1; };
+        int u = PS<NS::S>::v;";
+    let output = digest_after_edit(body, &|a, _| {
+        let (id, _) = a.written_refs.subst_keys().next().expect("a key");
+        let mut row = a.written_refs.subst_rows(id)[0];
+        let root = a.written_refs.subst_root(id).to_vec();
+        assert_ne!(row.flags & SUBST_EXPANDED, SUBST_EXPANDED);
+        assert_eq!(row.flags & SPEC_BUILTIN, 0);
+        row.flags |= SUBST_EXPANDED;
+        commit_rows_under_primary(a, &root, &[row], true);
+    });
+    assert_eq!(counter(&output, "digest.substitution.rows"), 2);
+    assert_eq!(counter(&output, "digest.substitution.rows.expanded"), 1);
 }
 
 #[test]
@@ -1034,6 +1166,60 @@ fn fail_closed_root_tag() {
         commit_under_primary(a, &[RootSlot::expr(e)], true);
     });
     assert!(has(&c, "substitution/root-tag"), "{c:?}");
+}
+
+#[test]
+fn fail_closed_pack_root() {
+    let body = "template<class... T> struct PV { static constexpr int v = 0; };
+        template<class T> struct PV<T, void_t<typename T::X>> { static constexpr int v = 1; };
+        int u = PV<NS::S, void>::v;";
+    let causes = fail_closed_case(body, &|ast, _| {
+        let key = first_key(ast);
+        commit_under_primary(ast, &[RootSlot::args(key.args)], true);
+    });
+    assert!(has(&causes, "substitution/pack-root"), "{causes:?}");
+}
+
+#[test]
+fn fail_closed_local() {
+    let body = "template<class T, class = void> struct PS { static constexpr int v = 0; };
+        template<class T> struct PS<T, void_t<typename T::X>> { static constexpr int v = 1; };
+        int u = PS<NS::S>::v;
+        int f() { auto l = [] { return 1; }; return l(); }";
+    let causes = fail_closed_case(body, &|ast, _| {
+        let key = first_key(ast);
+        let local = ast
+            .decls
+            .ids()
+            .find(|&d| ast.decls.record(d).is_some_and(|r| r.lambda.is_some()))
+            .expect("a closure type");
+        ast.written_refs
+            .commit_subst(
+                SubstKind::PartialMatch,
+                SubstOutcome::Substituted,
+                local,
+                key.args,
+                key.extra,
+                &[],
+                &[],
+            )
+            .expect("a key for the local control");
+    });
+    assert!(has(&causes, "substitution/local"), "{causes:?}");
+}
+
+#[test]
+fn sugar_depth_is_walk_depth() {
+    let ty =
+        (0..200).fold("typename T::X".to_owned(), |inner, _| format!("typename E<{inner}>::type"));
+    let body = format!(
+        "template<class> struct E {{ using type = void; }};
+        template<class T, class = void> struct PS {{ static constexpr int v = 0; }};
+        template<class T> struct PS<T, {ty}> {{ static constexpr int v = 1; }};
+        int u = PS<NS::S>::v;"
+    );
+    let causes = fail_closed_case(&body, &|_, _| {});
+    assert!(has(&causes, "walk/depth"), "{causes:?}");
 }
 
 /// A partial whose own key is out of reach (more than the walk's depth
