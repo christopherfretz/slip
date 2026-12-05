@@ -1253,19 +1253,35 @@ struct Unit {
     command: slip_model::Command,
 }
 
+/// Queries `slip toolchain --json` and verifies that every corpus judge
+/// compiler resolves to the exact same real file as Kiln's selected `clang++`
+/// (`realpath(judge) == realpath(kiln.clangxx)`), refusing wrappers, copies,
+/// and other drivers (WP-278 FU-2).
+pub fn verify_judge_identity(
+    slip: &Path,
+    judges: &[&Path],
+    path_env: Option<&OsStr>,
+) -> Result<(), String> {
+    let tc = crate::ci::query_kiln_toolchain(slip, path_env).map_err(|e| format!("accept: {e}"))?;
+    let kiln_clangxx = tc.clangxx.as_deref().ok_or_else(|| {
+        "accept: Kiln selected no LLVM installation (no clang++ driver)".to_owned()
+    })?;
+    for &judge in judges {
+        let desc = judge.display().to_string();
+        crate::ci::verify_clang_identity(judge, kiln_clangxx, &desc, "accept")?;
+    }
+    Ok(())
+}
+
 fn clang_run(u: &Unit, vfs: Option<&Path>, tmp: &Path) -> Result<(Exit, String), String> {
-    let mut cmd = Command::new(&u.clang);
-    cmd.args(u.command.argv.iter().skip(1).map(|a| OsStr::from_bytes(a)))
-        .arg("-fsyntax-only")
-        .arg("-fno-crash-diagnostics")
-        .current_dir(OsStr::from_bytes(&u.command.directory));
+    let mut args: Vec<&OsStr> =
+        u.command.argv.iter().skip(1).map(|a| OsStr::from_bytes(a)).collect();
     if let Some(v) = vfs {
-        cmd.arg("-ivfsoverlay").arg(v);
+        args.push(OsStr::new("-ivfsoverlay"));
+        args.push(v.as_os_str());
     }
-    for e in &u.command.env {
-        cmd.env(OsStr::from_bytes(&e.name), OsStr::from_bytes(&e.value));
-    }
-    cmd.env("TMPDIR", tmp);
+    let dir = Path::new(OsStr::from_bytes(&u.command.directory));
+    let cmd = crate::transform::oracles::clang_command(&u.clang, &args, dir, tmp, None);
     match run_bounded(cmd, CLANG_TIMEOUT) {
         Ok(f) => {
             let err = String::from_utf8_lossy(&f.stderr);
@@ -1850,21 +1866,34 @@ impl Rename<'_> {
         let text = vfs_overlay(&mapped)?;
         std::fs::write(&self.paths.vfs, text)
             .map_err(|e| format!("cannot write {}: {e}", self.paths.vfs.display()))?;
-        let cc = self.tool(&self.c.c_compiler)?;
-        let cxx = self.tool(&self.c.cxx_compiler)?;
-        let units: Vec<Unit> = plan
-            .observers
-            .iter()
-            .map(|o| Unit {
+        let mut compilers = BTreeMap::new();
+        let mut units = Vec::with_capacity(plan.observers.len());
+        for o in &plan.observers {
+            let name = if matches!(o.language, Language::C | Language::ObjC) {
+                &self.c.c_compiler
+            } else {
+                &self.c.cxx_compiler
+            };
+            let clang = match compilers.entry(name) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(crate::transform::resolve_clang_path(
+                        &self.tool(name)?,
+                        self.repo,
+                        self.env.path.as_deref(),
+                    ))
+                }
+            };
+            units.push(Unit {
                 main: String::from_utf8_lossy(&o.main.path).into_owned(),
-                clang: if matches!(o.language, Language::C | Language::ObjC) {
-                    cc.clone()
-                } else {
-                    cxx.clone()
-                },
+                clang: clang.clone(),
                 command: o.command.clone(),
-            })
-            .collect();
+            });
+        }
+        let judges: Vec<_> = compilers.values().map(PathBuf::as_path).collect();
+        if !judges.is_empty() {
+            verify_judge_identity(&self.slip, &judges, self.env.path.as_deref())?;
+        }
         let pool = Pool::from_env();
         let jobs = self.opts.jobs.unwrap_or_else(|| pool.jobs()).max(1);
         let pool = pool.with_jobs(jobs);

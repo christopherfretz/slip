@@ -1932,12 +1932,29 @@ impl InProcess {
         only: &[Vec<u8>],
         limit: Option<u64>,
     ) -> commands::Result<InProcess> {
+        Self::open_with_overlay(command, plan, image, None, store, only, limit)
+    }
+
+    pub(crate) fn open_with_overlay(
+        command: &str,
+        plan: &OsString,
+        image: &ImageArgs,
+        overlay: Option<Digest>,
+        store: &Path,
+        only: &[Vec<u8>],
+        limit: Option<u64>,
+    ) -> commands::Result<InProcess> {
         let store = commands::open_store(&absolute(store)?, Access::Shared)?;
         // A plan given as a file is read here, before any parse changes the
         // current directory.
         let (plan, plan_id) = commands::load_plan_for_kiln(&store, plan)?;
-        let image =
-            Image::from_args(image).map_err(|e| Failure::Input(format!("{command}: {e}")))?;
+        let image = match overlay {
+            Some(ov_id) => Image::from_post(&store, &slip_exec::worker::PostImage::Overlay(ov_id))
+                .map_err(|e| Failure::Input(format!("{command}: {e}")))?,
+            None => {
+                Image::from_args(image).map_err(|e| Failure::Input(format!("{command}: {e}")))?
+            }
+        };
         let observers = commands::select(&plan.observers, only, limit);
         if observers.is_empty() || observers.len() > MAX_SELECTED {
             return Err(Failure::Input(format!(
@@ -2145,7 +2162,9 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
         return Err(Failure::Usage("a relocate line needs the run's files: --owned".to_owned()));
     }
     let files = commands::ownership(&a.owned, &a.readonly, &a.rebuilt)?;
-    let run = InProcess::open("declare", &a.plan, &a.image, &a.store, &a.only, a.limit)?;
+    let run = InProcess::open_with_overlay(
+        "declare", &a.plan, &a.image, a.overlay, &a.store, &a.only, a.limit,
+    )?;
     let need = needs(&lines);
 
     // The images with no rules: every pre-image; the post-images when a
