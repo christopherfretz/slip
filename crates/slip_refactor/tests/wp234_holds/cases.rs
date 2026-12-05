@@ -1057,18 +1057,39 @@ fn adl_hold_v4_defaulted_cmp_ordinary() {
     );
 }
 
-/// `v5` (UDIR 2-hop chain; kills mutant 9): two-hop explicit using-directive chain fails
-/// closed with `lookup_unknown:` (Design 227r §7 item 4b).
+/// `v5` (UDIR 2-hop chain), WP-245: was `adl_hold_v5_udir_chain_fails_closed` (Design 227r
+/// §7 item 4b: `lookup_unknown`, a route of more than one directive). Kiln's full path
+/// (WP-4004) lets kind 7 hold the whole route. In `b`, `operator|` is found through
+/// `using namespace c;` then `c`'s `using namespace a;` (both content-keyed: `pinned`). In
+/// `H::v`, through the block-scope `using namespace c;` (held by `H`) then `c`'s directive
+/// (`pinned`): the route lists both units (kills WP-245 mutant M7, holding only the first).
 #[test]
-fn adl_hold_v5_udir_chain_fails_closed() {
+fn holds_two_directive_route() {
     let x = "namespace ext { enum E : unsigned { ex = 1, ey = 2 }; namespace ops { constexpr E operator|(E, E) { return E(0); } } }\n\
              namespace legacy { namespace a { using ::ext::ops::operator|; } namespace c { using namespace a; }\n\
-             namespace b { using namespace c; struct H { int v = int(unsigned(ext::ex | ext::ey)); }; } struct K { int v; }; }\n";
-    let m = "#include \"x.h\"\nint main() { return legacy::b::H{}.v + legacy::K{}.v; }\n";
-    let err = Fixture::try_build("adl_hold_v5", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"))
-        .err()
-        .expect("2-hop using-directive chain must fail closed");
-    assert!(err.starts_with("lookup_unknown:"), "expected lookup_unknown, got: {err}");
+             namespace b { using namespace c; struct G { int v = int(unsigned(ext::ex | ext::ey)); }; }\n\
+             struct H { int v() { using namespace c; return int(unsigned(ext::ex | ext::ey)); } }; struct K { int v; }; }\n";
+    let m = "#include \"x.h\"\nint main() { return $(legacy::b::G){}.v + $(legacy::H){}.v() + $(legacy::K){}.v; }\n";
+    let r = run_full(
+        "adl_hold_v5",
+        &[("x.h", x), ("m.cpp", m)],
+        &one("m.cpp"),
+        &["m.cpp"],
+        "stay legacy::K\n",
+    );
+    assert_hold_golden(
+        "adl_hold_v5",
+        &r,
+        &[
+            "x.h h_op holder=legacy::H routes=[ord_udir(legacy::a::operator|, [legacy::H, pinned])]",
+            "x.h h_op holder=legacy::b::G routes=[ord_udir(legacy::a::operator|, pinned)]",
+        ],
+    );
+    assert!(
+        stays_either(&r, "legacy::a::operator|") && stays_either(&r, "legacy::b::G"),
+        "{}",
+        r.summary()
+    );
 }
 
 /// `v6`, `v6m`, `v6n` (Design 227r §2.4 bold test, all three ways; kills mutants 6 & 7):

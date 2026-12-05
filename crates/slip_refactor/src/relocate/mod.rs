@@ -8,6 +8,7 @@
 pub mod blocks;
 mod defined;
 mod destination;
+pub mod directives;
 mod existing;
 #[doc(hidden)]
 pub mod harness;
@@ -174,7 +175,9 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
 /// marks a declared-only member under `--from` odr-used, the S2 use scan found no use of
 /// it, and the unit has no main file to record the use in (WP-217, `defined.rs`), and
 /// `ownership_unkeyed` when a `made` or `fixed` (`FixedAs::M`) entity carried by
-/// `digest_out` has no pre-image key (WP-222 FR1, `ownership.rs`).
+/// `digest_out` has no pre-image key (WP-222 FR1, `ownership.rs`). Also
+/// `lookup_unknown` when a reference found through a using-directive path has a path
+/// Kiln could not verify (`FailClosed`, WP-245, `survey_directives.rs`).
 #[allow(
     clippy::too_many_lines,
     reason = "runs all extract passes over one unit and assembles per-file FactBlobs"

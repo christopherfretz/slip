@@ -141,6 +141,9 @@ struct Fixture {
     /// parses them again (WP-249 item 6).
     observers: Vec<(String, Vec<String>)>,
     std: String,
+    /// WP-245 (DU-1): every owned-file reference found through a using-directive path,
+    /// from Kiln's written references (`du1`).
+    du: du1::Collected,
 }
 
 impl Fixture {
@@ -221,6 +224,7 @@ impl Fixture {
         let mut store = Store::default();
         let mut items = Vec::new();
         let mut extracted = Vec::new();
+        let mut du = du1::Collected::default();
         for &(main, extra_args) in observers {
             let obs = tree.observer(main, std, extra_args);
             let mut opts = ParseOptions::default();
@@ -241,7 +245,10 @@ impl Fixture {
                             let subject_path = |f: FileId| -> Vec<u8> {
                                 unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
                             };
-                            extract_facts(unit, &r, &own, &subject_path)
+                            (
+                                extract_facts(unit, &r, &own, &subject_path),
+                                du1::collect(unit, &r, &own),
+                            )
                         },
                     )
                 })
@@ -249,7 +256,9 @@ impl Fixture {
                 .join()
                 .expect("join thread")
                 .expect("parse observer");
-            let facts = obs_res.expect("unit produced")?;
+            let (facts, du_obs) = obs_res.expect("unit produced");
+            let facts = facts?;
+            du.merge(du_obs);
             shard.facts = Some(publish_facts(&facts, &mut store).expect("publish_facts"));
             let bytes = shard.to_bytes();
             assert!(Shard::from_bytes(&bytes).unwrap().facts.is_some());
@@ -270,6 +279,7 @@ impl Fixture {
                 .map(|&(m, a)| (m.to_owned(), a.iter().map(|&w| w.to_owned()).collect()))
                 .collect(),
             std: std.to_owned(),
+            du,
         })
     }
 
@@ -1071,6 +1081,87 @@ fn find_word(hay: &[u8], w: &[u8]) -> Option<usize> {
     })
 }
 
+/// The name `full` respelled from the rule's `from` to its `to`.
+fn respell_name(fx: &Fixture, full: &str) -> String {
+    let from_full = ns_str(&fx.rule.from);
+    let to_full = ns_str(&fx.rule.to);
+    let same_parent = fx.rule.from.len() == fx.rule.to.len()
+        && fx.rule.from[..fx.rule.from.len() - 1] == fx.rule.to[..fx.rule.to.len() - 1];
+    if let Some(rest) = full.strip_prefix(&from_full)
+        && (rest.is_empty() || rest.starts_with("::"))
+    {
+        return format!("{to_full}{rest}");
+    }
+    // Inline root omitted from display name (e.g. `outer::F` when `outer::legacy` is inline).
+    if same_parent && fx.rule.from.len() > 1 {
+        let parent = ns_str(&fx.rule.from[..fx.rule.from.len() - 1]);
+        if let Some(rest) = full.strip_prefix(&parent)
+            && rest.starts_with("::")
+        {
+            return format!("{to_full}{rest}");
+        }
+    }
+    full.replacen(&from_full, &to_full, 1)
+}
+
+/// The text the post image writes over a mark (R7: requalified by its referent's side).
+fn mark_text(done: &Done, m: &Mark) -> String {
+    let fx = &done.fx;
+    let from_full = ns_str(&fx.rule.from);
+    let from_leaf = String::from_utf8_lossy(fx.rule.from.last().unwrap()).into_owned();
+    // `$(spelling|=text)`: the post image writes `text` whatever the plan (a
+    // spelling a rule would write, checked to compile or not).
+    if let Some(lit) = m.name.strip_prefix('=') {
+        return lit.to_owned();
+    }
+    // `$(spelling|~file:needle:name)`: a name that is no unit's (an enumerator):
+    // moved iff no member recorded at the first offset of `needle` in `file` stays.
+    if let Some(spec) = m.name.strip_prefix('~') {
+        let mut it = spec.splitn(3, ':');
+        let (f, needle, full) = (it.next().unwrap(), it.next().unwrap(), it.next().unwrap());
+        let src = &fx.sources.iter().find(|(r, _, _)| r == f).expect("~ file").1;
+        let o = src.find(needle).expect("~ needle") as u64;
+        let fp = fx.path(f);
+        let mut keys = Vec::new();
+        for obs in &fx.extracted {
+            for (blob, _) in obs.blobs.values() {
+                if blob.file != fp {
+                    continue;
+                }
+                if let Some(pl) = blob.row(FACT_KIND_MEMBERS) {
+                    for op in MembersFact::from_bytes(pl).unwrap().openings {
+                        keys.extend(
+                            op.members.iter().filter(|u| u.lo <= o && o < u.hi).map(|u| u.key),
+                        );
+                    }
+                }
+            }
+        }
+        assert!(!keys.is_empty(), "~ mark {spec}: no member at {o}");
+        let stays = keys.iter().any(|k| done.out.stay_set.contains(k));
+        let name = if stays { full.to_owned() } else { respell_name(fx, full) };
+        let qualified = m.spelling.starts_with(&from_full)
+            || m.spelling.starts_with(&from_leaf)
+            || m.spelling.starts_with("::");
+        return if qualified { name } else { format!("::{name}") };
+    }
+    let target_key = fx.key(&m.name);
+    let moved = !done.out.stay_set.contains(&target_key);
+    // Design 232r §2.2: every mark is requalified from the root by its referent, a
+    // friend declarator too. Nothing is kept: which rule a friend binds by and what it
+    // binds on the post-image are Kiln's records (`friend_binding`, the friend row on
+    // P'), which do not exist yet; the rule engine keeps a friend from them (FD-2).
+    let full = m.name.split('(').next().unwrap_or(&m.name);
+    // The declarator / use spelling: the name without any template arguments the
+    // spelling leaves out.
+    let base = if m.spelling.contains('<') { full } else { full.split('<').next().unwrap_or(full) };
+    let name = if moved { respell_name(fx, base) } else { base.to_owned() };
+    let qualified = m.spelling.starts_with(&from_full)
+        || m.spelling.starts_with(&from_leaf)
+        || m.spelling.starts_with("::");
+    if qualified { name } else { format!("::{name}") }
+}
+
 /// The reference rewriter: M1 renames a moving root opening, M3 wraps each stayer run of a
 /// `Mixed` block by closing and reopening its chain of openings, and the marks are
 /// requalified (R7; every mark, a friend declarator too: design 232r §2.2), editing owned
@@ -1090,23 +1181,6 @@ fn render(done: &Done, rel: &str, pre: &str, marks: &[Mark]) -> String {
         && fx.rule.from[..fx.rule.from.len() - 1] == fx.rule.to[..fx.rule.to.len() - 1];
     let (hdr_from, hdr_to): (&str, &str) =
         if same_parent { (&from_leaf, &to_leaf) } else { (&from_full, &to_full) };
-    let respell_name = |full: &str| -> String {
-        if let Some(rest) = full.strip_prefix(&from_full)
-            && (rest.is_empty() || rest.starts_with("::"))
-        {
-            return format!("{to_full}{rest}");
-        }
-        // Inline root omitted from display name (e.g. `outer::F` when `outer::legacy` is inline).
-        if same_parent && fx.rule.from.len() > 1 {
-            let parent = ns_str(&fx.rule.from[..fx.rule.from.len() - 1]);
-            if let Some(rest) = full.strip_prefix(&parent)
-                && rest.starts_with("::")
-            {
-                return format!("{to_full}{rest}");
-            }
-        }
-        full.replacen(&from_full, &to_full, 1)
-    };
     let views = fx.views();
     let bytes = pre.as_bytes();
     let blocks = done.blocks(rel);
@@ -1170,62 +1244,12 @@ fn render(done: &Done, rel: &str, pre: &str, marks: &[Mark]) -> String {
         }
     }
     for m in marks {
-        // `$(spelling|=text)`: the post image writes `text` whatever the plan (a
-        // spelling a rule would write, checked to compile or not).
-        if let Some(lit) = m.name.strip_prefix('=') {
-            edits.push((m.lo, m.hi - m.lo, lit.as_bytes().to_vec(), 3));
-            continue;
-        }
-        // `$(spelling|~file:needle:name)`: a name that is no unit's (an enumerator):
-        // moved iff no member recorded at the first offset of `needle` in `file` stays.
-        if let Some(spec) = m.name.strip_prefix('~') {
-            let mut it = spec.splitn(3, ':');
-            let (f, needle, full) = (it.next().unwrap(), it.next().unwrap(), it.next().unwrap());
-            let src = &fx.sources.iter().find(|(r, _, _)| r == f).expect("~ file").1;
-            let o = src.find(needle).expect("~ needle") as u64;
-            let fp = fx.path(f);
-            let mut keys = Vec::new();
-            for obs in &fx.extracted {
-                for (blob, _) in obs.blobs.values() {
-                    if blob.file != fp {
-                        continue;
-                    }
-                    if let Some(pl) = blob.row(FACT_KIND_MEMBERS) {
-                        for op in MembersFact::from_bytes(pl).unwrap().openings {
-                            keys.extend(
-                                op.members.iter().filter(|u| u.lo <= o && o < u.hi).map(|u| u.key),
-                            );
-                        }
-                    }
-                }
-            }
-            assert!(!keys.is_empty(), "~ mark {spec}: no member at {o}");
-            let stays = keys.iter().any(|k| done.out.stay_set.contains(k));
-            let name = if stays { full.to_owned() } else { respell_name(full) };
-            let qualified = m.spelling.starts_with(&from_full)
-                || m.spelling.starts_with(&from_leaf)
-                || m.spelling.starts_with("::");
-            let text = if qualified { name } else { format!("::{name}") };
-            edits.push((m.lo, m.hi - m.lo, text.into_bytes(), 3));
-            continue;
-        }
-        let target_key = fx.key(&m.name);
-        let moved = !done.out.stay_set.contains(&target_key);
-        // Design 232r §2.2: every mark is requalified from the root by its referent, a
-        // friend declarator too. Nothing is kept: which rule a friend binds by and what it
-        // binds on the post-image are Kiln's records (`friend_binding`, the friend row on
-        // P'), which do not exist yet; the rule engine keeps a friend from them (FD-2).
-        let full = m.name.split('(').next().unwrap_or(&m.name);
-        // The declarator / use spelling: the name without any template arguments the
-        // spelling leaves out.
-        let base =
-            if m.spelling.contains('<') { full } else { full.split('<').next().unwrap_or(full) };
-        let name = if moved { respell_name(base) } else { base.to_owned() };
-        let qualified = m.spelling.starts_with(&from_full)
-            || m.spelling.starts_with(&from_leaf)
-            || m.spelling.starts_with("::");
-        let text = if qualified { name } else { format!("::{name}") };
-        edits.push((m.lo, m.hi - m.lo, text.into_bytes(), 3));
+        edits.push((m.lo, m.hi - m.lo, mark_text(done, m).into_bytes(), 3));
+    }
+    // WP-245 (DU-1, design 232r §3.4): an unmarked name found through a using-directive
+    // path that splits from its use is requalified (R4/R3) by `directive_keep`.
+    for (off, del, ins) in du1::edits(done, &p, marks) {
+        edits.push((off, del, ins, 3));
     }
     edits.sort_by(|a, b| b.0.cmp(&a.0).then(b.3.cmp(&a.3)));
     let mut out = bytes.to_vec();
@@ -1980,87 +2004,6 @@ fn run_c26_verify(
     done
 }
 
-/// The positional N-3 shapes (design 232r class DU, "a collision path changes a
-/// using-directive's side", positional: the plan did nothing unusual): a name found
-/// through a using-directive that ends on the other side of the split. With U1
-/// heuristic pairing deleted (WP-232 FR1), `clang++-19` compiles pre cleanly and rejects
-/// post with `expected_post_err` (`use of undeclared identifier`, `unknown type name`),
-/// and `slip verify` rejects with `observers not_parsed=1 | verdict not_verified`
-/// (reinstating U1 pairing makes post compile and kills this pin). Pinned rejected until
-/// Kiln records a full directive path on every row (Kiln WP-3961(b) gives it on call
-/// rows only; design 232r request 3), then DU-1 requalifies the name. A call whose
-/// post-image compiles is `directive_user_split` in `relocate_render.p1` instead.
-fn run_n3_rejected(
-    tag: &str,
-    files: &[(&str, &str)],
-    obs: &[(&str, &[&str])],
-    policy: &str,
-    expected_post_err: &str,
-) -> Done {
-    let done = converge(tag, files, obs, policy);
-    let root = done.fx.tree.root();
-    let (pre_dir, post_dir) = (root.join("zz_pre"), root.join("zz_post"));
-    let mut posts = Vec::new();
-    for (rel, pre, marks) in &done.fx.sources {
-        let post = render(&done, rel, pre, marks);
-        for (d, text) in [(&pre_dir, pre.as_str()), (&post_dir, post.as_str())] {
-            std::fs::create_dir_all(d.join(rel).parent().unwrap()).unwrap();
-            std::fs::write(d.join(rel), text).unwrap();
-        }
-        posts.push(format!("--- {rel}\n{post}"));
-    }
-    let cc = compiler();
-    for &(main, args) in obs {
-        let (ok, diag) = clang(&cc, &pre_dir, main, args);
-        assert!(ok, "{tag}: pre image of {main} failed to compile:\n{diag}");
-        let (ok, diag) = clang(&cc, &post_dir, main, args);
-        assert!(
-            !ok && diag.contains(expected_post_err),
-            "{tag}: expected post compile failure containing `{expected_post_err}` \
-             (design 232r request 3, DU-1; U1 pairing must stay deleted), got ok={ok}:\n\
-             {diag}\n{}",
-            posts.join("\n")
-        );
-    }
-    if verify_target() {
-        let st = &done.out.stay_set;
-        let kept: Vec<Digest> =
-            st.kept.iter().copied().chain(st.local_kept.iter().map(|l| l.key)).collect();
-        let stays = policy_stays(policy);
-        let img = verify_cli::Image {
-            pre: &pre_dir,
-            post: &post_dir,
-            observers: obs,
-            declared: "relocate legacy => :: acme\n",
-            kept_keys: &kept,
-            stays: &stays,
-            std: "c++20",
-        };
-        let work = root.join("zz_verify");
-        let outcome = verify_cli::try_verify(&verify_cli::slip_bin(), &work, &img)
-            .unwrap_or_else(|e| panic!("{tag}: try_verify failed: {e}"));
-        match outcome {
-            verify_cli::Outcome::Rejected(r) => {
-                assert!(
-                    r.lines.iter().any(|l| l == "observers not_parsed=1")
-                        && r.lines.iter().any(|l| l == "verdict not_verified")
-                        && r.lines.iter().all(|l| {
-                            l == "observers not_parsed=1"
-                                || l == "verdict not_verified"
-                                || l.starts_with("kept unheld ")
-                        }),
-                    "{tag}: unexpected verify rejection signature (Kiln WP-3961(b)): {:?}",
-                    r.lines
-                );
-            }
-            other => panic!(
-                "{tag}: expected Rejected(not_parsed) (blocked on Kiln WP-3961(b)), got {other:?}"
-            ),
-        }
-    }
-    done
-}
-
 /// The targets of the `stay` lines of `policy` (`spec/migrate.md` §7), as written.
 fn policy_stays(policy: &str) -> Vec<&str> {
     policy
@@ -2243,16 +2186,9 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         "kiln_friend_elaborated_scope" => {
             (K, "K: Kiln WP-3868: a friend's elaborated type declared in the wrong scope")
         }
-        // Design 232r (class DU, "a collision path changes a using-directive's side"):
-        // the WP-228 N-3 shapes, where a call found through a using-directive that the
-        // plan leaves behind (or takes along) names another overload after the move. The
-        // fold fails on every collision now (design 232r §5.5), and the remaining
-        // positional cases need Kiln's per-reference directive chains (request 3, then
-        // DU-1): verify reports `changed` (a silent call change) or the post-image does
-        // not parse. Fails closed, a wrong image rejected.
-        "directive_user_split" => {
-            (P1, "P1: a directive's user changes referent across the split (DU-1, request 3)")
-        }
+        // (`directive_user_split`, the DU class of design 232r, was retired by WP-245:
+        // Kiln WP-4004 records every row's directive path, and the reference render
+        // requalifies a name whose path splits from its use (DU-1, `directive_keep`).)
         // Design 232r §3.1 (TU-local identity): two copies of one TU-local unit, one per
         // file (the same directive in the unnamed namespaces of two files of one TU), are
         // two units to the fold, so one stays and one moves. Verify counts the moved copy
@@ -10234,6 +10170,9 @@ fn render_wp228_n3_directive_found_via_using_directive() {
         assert_eq!(r.stays("legacy::hub::inner::deep::D"), d_stays, "{tag}: {}", r.summary());
         assert_eq!(r.stays("legacy::K"), k_stays, "{tag}: {}", r.summary());
         assert_eq!(r.stays("legacy::hub::H"), h_stays, "{tag}: {}", r.summary());
+        // WP-245 (DU-1): `inner` in `M`'s body is found through `using namespace hub;`
+        // (a one-link path), and every link ends on its side: kept.
+        wp245_du1::assert_du(&r, "x.h", &[("<macro legacy::hub::inner>", "Keep")]);
     }
 }
 
@@ -10791,6 +10730,9 @@ fn render_wp232_u1_enclosing_block() {
     assert!(hf_kept_whole(&r, "x.h"), "{}", r.summary());
     assert!(r.stays("legacy::sub::A") && r.stays("legacy::hub::inner::D"), "{}", r.summary());
     assert!(r.stays("legacy::sub::K"), "{}", r.summary());
+    // WP-245 (DU-1): `inner` is found through the enclosing `using namespace hub;`; the
+    // root kept whole, the link is on its side: kept.
+    wp245_du1::assert_du(&r, "x.h", &[("<macro legacy::hub::inner>", "Keep")]);
 }
 
 /// WP-232 FR1 (R2 — Bug class 1; blocked on **Kiln WP-3961(b)** — directive chains per
@@ -10816,6 +10758,9 @@ fn render_wp232_u1_transitive() {
     assert!(hf_kept_whole(&r, "x.h"), "{}", r.summary());
     assert!(r.stays("legacy::A") && r.stays("legacy::hub::inner::D"), "{}", r.summary());
     assert!(r.stays("legacy::K"), "{}", r.summary());
+    // WP-245 (DU-1): `inner`'s path is `hub2`'s then `hub`'s directive (U1 reach credits
+    // both); both on its side: kept.
+    wp245_du1::assert_du(&r, "x.h", &[("<macro legacy::hub::inner>", "Keep")]);
 }
 
 /// WP-232 FR1 (R2 — Bug class 1; blocked on **Kiln WP-3961(b)** — directive chains per
@@ -10846,6 +10791,8 @@ fn render_wp232_u1_two_directives() {
     assert!(hf_kept_whole(&r, "x.h"), "{}", r.summary());
     assert!(r.stays("legacy::A") && r.stays("legacy::hub2::inner2::D2"), "{}", r.summary());
     assert!(r.stays("legacy::K"), "{}", r.summary());
+    // WP-245 (DU-1): `inner2` is found through `using namespace hub2;` alone: kept.
+    wp245_du1::assert_du(&r, "x.h", &[("<macro legacy::hub2::inner2>", "Keep")]);
 }
 
 /// Helper: collect every `unnamed` key recorded in `MembersFact` across all extracted blobs.
@@ -11730,9 +11677,11 @@ fn empty_root_kept() {
 
 /// Review 232b Q2/Q3 (design 232r `b4`, class DU positional, plain N-3): a nested
 /// opening whose members all stay, inside a `Mixed` root. The directive goes with the
-/// moving part (`unnamed_stays` reads the root), the staying `S` loses it: the post-image
-/// is ill-formed (`unknown type name 'E'`). Pinned rejected (`directive_user_split`)
-/// until Kiln records the directive path of every row (design 232r request 3, then DU-1).
+/// moving part (`unnamed_stays` reads the root), the staying `S` loses it. Was pinned
+/// rejected (`unknown type name 'E'`) until Kiln recorded the directive path of every row
+/// (WP-4004); now DU-1 (WP-245, design 232r §3.4) requalifies the unmarked `E` in `S`
+/// (R4, `::ext::E`: its directive moved, its use stays), and the image compiles with clang
+/// 19 and verifies.
 #[test]
 fn nested_allstayers_in_mixed() {
     let x = "#pragma once\n\
@@ -11744,18 +11693,15 @@ fn nested_allstayers_in_mixed() {
              }\n";
     let m = "#include \"x.h\"\n\
              int use() { return $(legacy::M){1}.m + $(legacy::in::S){{2}}.x.e + $(legacy::N){3}.n; }\n";
-    let r = run_n3_rejected(
-        "wp232b_nested_as",
-        &[("x.h", x), ("m.cpp", m)],
-        &one("m.cpp"),
-        "stay legacy::in::S\n",
-        "unknown type name",
-    );
+    let r =
+        run("wp232b_nested_as", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), "stay legacy::in::S\n");
     assert!(r.stays("legacy::in::S") && !r.stays("legacy::M"), "{}", r.summary());
+    wp245_du1::assert_du(&r, "x.h", &[("E", "R4 ::ext::E")]);
 }
 
 /// Review 232b Q2/Q3 with a second copy of the nested directive in a moving block: both
-/// copies read as moving (no collision), so it is the plain N-3 shape again.
+/// copies read as moving (no collision), so it is the plain N-3 shape again: DU-1
+/// requalifies `S`'s `E` (its directive moved) and keeps `T`'s (both move).
 #[test]
 fn nested_allstayers_in_mixed_copy() {
     let x = "#pragma once\n\
@@ -11769,13 +11715,13 @@ fn nested_allstayers_in_mixed_copy() {
     let m = "#include \"x.h\"\n\
              int use() { return $(legacy::M){1}.m + $(legacy::in::S){{2}}.x.e + $(legacy::N){3}.n \
              + $(legacy::in::T){{4}}.y.e; }\n";
-    let r = run_n3_rejected(
+    let r = run(
         "wp232b_nested_as_copy",
         &[("x.h", x), ("m.cpp", m)],
         &one("m.cpp"),
         "stay legacy::in::S\n",
-        "unknown type name",
     );
+    wp245_du1::assert_du(&r, "x.h", &[("E", "R4 ::ext::E"), ("E", "Keep")]);
     assert!(r.stays("legacy::in::S") && !r.stays("legacy::M"), "{}", r.summary());
 }
 
@@ -11938,6 +11884,8 @@ fn render_wp232r_b5_directive_user_split_call() {
     let r = run("wp232r_b5", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), "stay legacy::s()\n");
     assert!(r.stays("legacy::s()") && r.stays("legacy::M"), "{}", r.summary());
     assert!(r.reasons("legacy::M").contains(&StayReason::S6Pin), "{}", r.summary());
+    // WP-245 (DU-1): `h`'s path is the one directive, on the side of `s`: kept.
+    wp245_du1::assert_du(&r, "x.h", &[("h", "Keep")]);
 }
 
 // --- Fix round 2's own variants (design 232r §4's Variants column and more)
@@ -13017,6 +12965,14 @@ mod pb224_review_cases;
 /// WP-234 (Design 227r P1): lookup holds extracted from Kiln's lookup-route records.
 #[path = "wp234_holds/cases.rs"]
 mod wp234_holds;
+
+/// WP-245 (DU-1): the reference render's use of `directive_keep`.
+#[path = "wp245_du1/du1.rs"]
+mod du1;
+
+/// WP-245 (DU-1): the variant probes, landed as permanent tests.
+#[path = "wp245_du1/cases.rs"]
+mod wp245_du1;
 
 /// WP-254 fix round 2 (design 254r): the binding rule and the one derivation of `kept`.
 #[path = "wp254_own_g/cases.rs"]

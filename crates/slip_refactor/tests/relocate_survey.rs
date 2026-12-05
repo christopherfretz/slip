@@ -1535,6 +1535,51 @@ template<class T> int dep_use(T t) { return t.z() + a(t); }
     assert!(table.entries.iter().any(|e| e.tier == TokenTier::Tier0));
 }
 
+/// WP-245 (M6 killer): kind 21 credits EVERY directive on Kiln's using-directive path
+/// (`udir_path`, entry first), not only the innermost link. `f()` in `u()` is found through
+/// `using namespace legacy::c;` -> `c`'s `using namespace b;` -> `b`'s `using namespace a;`,
+/// so all three directives reach `f`. A second fixture uses only a namespace name (`deep::g`)
+/// found through the same chain: a namespace referent with a path is credited as unkeyed
+/// reach on every link (it was skipped before WP-245).
+#[test]
+fn survey_directives_reach_chain_of_three() {
+    let chain = r"namespace legacy {
+  namespace a { int f(); namespace deep { int g(); } }
+  namespace b { using namespace a; }
+  namespace c { using namespace b; }
+}
+";
+    let files_f = format!("{chain}using namespace legacy::c;\nint u() {{ return f(); }}\n");
+    let fx = SurveyFixture::build(
+        "wp245-chain3",
+        &[("a.cpp", files_f.as_str())],
+        &[("a.cpp", &[])],
+        false,
+    );
+    let dirs = fx.directives(0, "a.cpp");
+    assert_eq!(dirs.entries.len(), 3, "three directives: {dirs:#?}");
+    let key_f = key_of_entity(&fx, 0, "a.cpp", "legacy::a::f()");
+    for (i, d) in dirs.entries.iter().enumerate() {
+        assert!(d.reached.contains(&key_f), "directive {i} of the chain must reach f: {d:?}");
+    }
+
+    let files_ns = format!("{chain}using namespace legacy::c;\nint w() {{ return deep::g(); }}\n");
+    let fx = SurveyFixture::build(
+        "wp245-chain3-ns",
+        &[("a.cpp", files_ns.as_str())],
+        &[("a.cpp", &[])],
+        false,
+    );
+    let dirs = fx.directives(0, "a.cpp");
+    assert_eq!(dirs.entries.len(), 3, "three directives: {dirs:#?}");
+    for (i, d) in dirs.entries.iter().enumerate() {
+        assert!(
+            d.reached_unkeyed,
+            "directive {i} reaches the namespace name `deep` through the path: {d:?}"
+        );
+    }
+}
+
 /// Kind 23 (`macro_names`) row-level tests and variant probes (SF2):
 /// - Owned macro naming `legacy::x` with expansion observations and closure-owner context;
 /// - Crossing macro (`legacy::fn()`);
