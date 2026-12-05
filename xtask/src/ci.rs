@@ -2142,6 +2142,12 @@ pub fn run(
     env: &StepEnv,
     out: &mut dyn Write,
 ) -> bool {
+    if let Some(message) = crate::ci_profile::refusal() {
+        let _ = writeln!(out, "error: {message}");
+        let _ = writeln!(out, "ci: FAILED (xtask-profile)");
+        let _ = out.flush();
+        return false;
+    }
     if let Some(msg) = bless_refusal(env.bless.as_deref()) {
         let _ = writeln!(out, "{msg}");
         let _ = writeln!(out, "ci: FAILED ({BLESS} is set)");
@@ -2315,7 +2321,8 @@ fn run_step(
     host_line: &str,
     out: &mut dyn Write,
 ) -> StepOutcome {
-    let clippy_tail = ["--all-targets", "--", "-D", "warnings"];
+    let clippy_tail =
+        ["--all-targets", "--message-format=json-render-diagnostics", "--", "-D", "warnings"];
     let kiln_packages: Vec<&str> = KILN_CRATES.iter().flat_map(|c| ["-p", c]).collect();
     match name {
         "preflight" => {
@@ -2341,18 +2348,15 @@ fn run_step(
         // Without `-p`, cargo uses the workspace's default members: the
         // crates that do not link Kiln. The `kiln` step runs the same clippy
         // over `KILN_CRATES` (including `slip_cli`).
-        "clippy" => StepOutcome::plain(cargo_ok(
-            cargo,
-            root,
-            &[&["clippy"][..], &clippy_tail].concat(),
-            env,
-            out,
-        )),
+        "clippy" => {
+            run_clippy_step(cargo, root, &[&["clippy"][..], &clippy_tail].concat(), env, out)
+        }
         "test" => run_test_step("test", shard, root, cargo, &[], env, out),
         // Sliced, the clippy runs in slice 1 only (spec/harness.md §2.1).
         "kiln" => {
             let clippy = [&["clippy"][..], &kiln_packages, &clippy_tail].concat();
-            if shard.is_none_or(|s| s.k == 1) && !cargo_ok(cargo, root, &clippy, env, out) {
+            if shard.is_none_or(|s| s.k == 1) && !run_clippy_step(cargo, root, &clippy, env, out).ok
+            {
                 return StepOutcome::failed();
             }
             run_test_step("kiln", shard, root, cargo, KILN_CRATES, env, out)
@@ -2414,6 +2418,24 @@ fn run_step(
 }
 
 /// Prints `error: <e>` and fails the step.
+fn run_clippy_step(
+    cargo: &OsStr,
+    root: &Path,
+    args: &[&str],
+    env: &StepEnv,
+    out: &mut dyn Write,
+) -> StepOutcome {
+    let Some(stream) = cargo_stdout(cargo, root, args, env, out) else {
+        return StepOutcome::failed();
+    };
+    let checked = test_runner::parse_cargo_check_messages(&stream)
+        .and_then(|build| build.verify_gate_profiles(&query_metadata(cargo, root, env)?));
+    match checked {
+        Ok(()) => StepOutcome::plain(true),
+        Err(error) => step_error(out, &error),
+    }
+}
+
 fn step_error(out: &mut dyn Write, e: &str) -> StepOutcome {
     let _ = writeln!(out, "error: {e}");
     let _ = out.flush();

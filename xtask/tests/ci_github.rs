@@ -1003,6 +1003,7 @@ check = {
     'steps': [{'number': 1, 'started_at': '2026-12-04T20:19:58Z'}],
 }
 other_jobs = [{**test, 'id': i, 'name': f'test-{i}'} for i in range(100, 200)]
+other_jobs[-1]['steps'] = [{'number': 1, 'started_at': '2026-12-04T20:19:35Z'}]
 responses = {
     run: {'created_at': '2026-12-04T20:19:29Z', 'run_started_at': '2026-12-04T20:19:35Z'},
     page + '1': {'total_count': 102, 'jobs': [test, *other_jobs[:-1]]},
@@ -1014,6 +1015,37 @@ elif mode == 'changing-total':
     responses[page + '2'] = {'total_count': 101, 'jobs': [check]}
 elif mode == 'overlapping-pages':
     responses[page + '2']['jobs'][0] = other_jobs[-2]
+elif mode == 'only-check-rerun':
+    responses[run] = {
+        'created_at': '2026-12-05T01:53:21Z', 'run_started_at': '2026-12-05T02:14:29Z',
+    }
+    # Reused transform and fresh check rows from hosted run 47464183042,
+    # attempt 2. Keep a reused control with its original creation time too.
+    reused = {
+        'id': 145503912091, 'name': 'transform', 'run_attempt': 2,
+        'created_at': '2026-12-05T02:14:31Z', 'started_at': '2026-12-05T01:53:41Z',
+        'completed_at': '2026-12-05T01:58:27Z',
+        'steps': [{'number': 1, 'started_at': '2026-12-05T01:53:42Z'}],
+    }
+    original_creation = {
+        **reused, 'id': 145503943928, 'name': 'test',
+        'created_at': '2026-12-05T01:53:37Z',
+        'completed_at': '2026-12-05T01:59:01Z',
+        'steps': [{'number': 1, 'started_at': '2026-12-05T01:53:41Z'}],
+    }
+    fresh_check = {
+        'id': 145508832706, 'name': 'check', 'run_attempt': 2,
+        'created_at': '2026-12-05T02:29:09Z', 'started_at': '2026-12-05T02:29:14Z',
+        'completed_at': '2026-12-05T02:29:21Z',
+        'steps': [{'number': 1, 'started_at': '2026-12-05T02:29:15Z'}],
+    }
+    responses[page + '1'] = {'total_count': 3, 'jobs': [reused, original_creation, fresh_check]}
+    del responses[page + '2']
+elif mode == 'unstarted':
+    test['steps'] = [test['steps'][0], {'number': 1, 'started_at': None}]
+    test['completed_at'] = None
+    other_jobs[0]['steps'] = []
+    other_jobs[0]['completed_at'] = None
 
 
 def urlopen(request, *, timeout):
@@ -1031,6 +1063,8 @@ def urlopen(request, *, timeout):
 class FixedClock(datetime.datetime):
     @classmethod
     def now(cls, tz):
+        if mode == 'only-check-rerun':
+            return cls(2026, 12, 5, 2, 29, 19, tzinfo=tz)
         return cls(2026, 12, 4, 20, 20, 10, 250000, tzinfo=tz)
 
 
@@ -1082,16 +1116,70 @@ fn runner_timing_uses_the_first_step_and_observes_check_before_completion() {
     let ids: BTreeSet<_> =
         jobs.iter().map(|job| job.get("id").unwrap().as_u64().unwrap()).collect();
     assert_eq!(ids, (100..200).chain([50, 52]).collect());
+    assert!(jobs.iter().all(|job| job.get("reused") == Some(&Value::Bool(false))));
+    assert!(jobs.iter().all(|job| matches!(job.get("queue_wait_seconds"), Some(Value::Float(_)))));
     let test = &jobs[0];
+    let boundary = &jobs[jobs.len() - 2];
     let check = jobs.last().unwrap();
     let stamp = |job: &Value, field| job.get(field).and_then(Value::as_str).map(str::to_owned);
     assert_eq!(stamp(test, "name").as_deref(), Some("test"));
     assert_eq!(stamp(test, "created_at").as_deref(), Some("2026-12-04T20:19:35Z"));
     assert_eq!(stamp(test, "runner_started_at").as_deref(), Some("2026-12-04T20:19:42Z"));
     assert_eq!(stamp(test, "completed_at").as_deref(), Some("2026-12-04T20:19:54Z"));
+    assert_eq!(test.get("queue_wait_seconds"), Some(&Value::Float(7.0)));
+    assert_eq!(stamp(boundary, "runner_started_at").as_deref(), Some("2026-12-04T20:19:35Z"));
+    assert_eq!(boundary.get("queue_wait_seconds"), Some(&Value::Float(0.0)));
     assert_eq!(stamp(check, "name").as_deref(), Some("check"));
     assert_eq!(stamp(check, "runner_started_at").as_deref(), Some("2026-12-04T20:19:58Z"));
+    assert_eq!(check.get("queue_wait_seconds"), Some(&Value::Float(3.0)));
     assert_eq!(check.get("completed_at"), Some(&Value::Null));
+}
+
+#[test]
+fn runner_timing_leaves_reused_jobs_without_queue_waits_on_a_check_only_rerun() {
+    use slip_model::json::{Value, parse};
+
+    let fixture = Fixture::empty("runner-timing-reused");
+    let path = fixture.path("runner-timing.json");
+    let out = runner_timing(&fixture, "only-check-rerun", &path);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let timing = parse(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(timing.get("run_started_at").and_then(Value::as_str), Some("2026-12-05T02:14:29Z"));
+    let jobs = timing.get("jobs").and_then(Value::as_array).unwrap();
+    let [transform, test, check] = jobs else { panic!("expected one fresh job: {jobs:?}") };
+    assert_eq!(transform.get("created_at").and_then(Value::as_str), Some("2026-12-05T02:14:31Z"));
+    assert_eq!(test.get("created_at").and_then(Value::as_str), Some("2026-12-05T01:53:37Z"));
+    for (job, start, completion) in [
+        (transform, "2026-12-05T01:53:42Z", "2026-12-05T01:58:27Z"),
+        (test, "2026-12-05T01:53:41Z", "2026-12-05T01:59:01Z"),
+    ] {
+        assert_eq!(job.get("runner_started_at").and_then(Value::as_str), Some(start));
+        assert_eq!(job.get("completed_at").and_then(Value::as_str), Some(completion));
+        assert_eq!(job.get("reused"), Some(&Value::Bool(true)));
+        assert_eq!(job.get("queue_wait_seconds"), Some(&Value::Null));
+    }
+    assert_eq!(check.get("reused"), Some(&Value::Bool(false)));
+    assert_eq!(check.get("queue_wait_seconds"), Some(&Value::Float(6.0)));
+    assert_eq!(check.get("completed_at"), Some(&Value::Null));
+}
+
+#[test]
+fn runner_timing_leaves_unstarted_jobs_without_queue_waits() {
+    use slip_model::json::{Value, parse};
+
+    let fixture = Fixture::empty("runner-timing-unstarted");
+    let path = fixture.path("runner-timing.json");
+    let out = runner_timing(&fixture, "unstarted", &path);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let timing = parse(&std::fs::read(path).unwrap()).unwrap();
+    let jobs = timing.get("jobs").and_then(Value::as_array).unwrap();
+    // The first job has a null first step, while the second has no steps.
+    for job in &jobs[..2] {
+        assert_eq!(job.get("runner_started_at"), Some(&Value::Null));
+        assert_eq!(job.get("completed_at"), Some(&Value::Null));
+        assert_eq!(job.get("reused"), Some(&Value::Bool(false)));
+        assert_eq!(job.get("queue_wait_seconds"), Some(&Value::Null));
+    }
 }
 
 #[test]

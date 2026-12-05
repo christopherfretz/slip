@@ -464,7 +464,19 @@ impl<'a> RunOptions<'a> {
 ///   malformed `env` entry;
 /// - any `build-finished` with `success == false`.
 pub fn parse_cargo_messages(stream: &str) -> Result<ParsedBuild, String> {
+    parse_cargo_output(stream, false)
+}
+
+/// Reads compiler profiles from a Cargo check-mode stream. Check-mode
+/// test artifacts have profiles but no runnable test or binary paths.
+pub(crate) fn parse_cargo_check_messages(stream: &str) -> Result<ParsedBuild, String> {
+    parse_cargo_output(stream, true)
+}
+
+fn parse_cargo_output(stream: &str, check_only: bool) -> Result<ParsedBuild, String> {
     let mut parsed = ParsedBuild::default();
+    let mut has_artifacts = false;
+    let mut finished = false;
 
     for (idx, line) in stream.lines().enumerate() {
         let lineno = idx + 1;
@@ -482,18 +494,31 @@ pub fn parse_cargo_messages(stream: &str) -> Result<ParsedBuild, String> {
         };
         match reason {
             "build-script-executed" => parse_build_script_message(&value, lineno, &mut parsed)?,
-            "compiler-artifact" => parse_compiler_artifact_message(&value, lineno, &mut parsed)?,
+            "compiler-artifact" => {
+                parse_compiler_artifact_message(&value, lineno, &mut parsed, check_only)?;
+                has_artifacts = true;
+            }
             "build-finished" => {
-                if value.get("success").and_then(Value::as_bool) == Some(false) {
+                let success = value.get("success").and_then(Value::as_bool);
+                if success == Some(false) {
                     return Err(format!(
                         "cargo JSON stream line {lineno}: build-finished reported success=false"
                     ));
                 }
+                if check_only && (finished || success != Some(true)) {
+                    return Err(format!(
+                        "cargo JSON stream line {lineno}: invalid or repeated build-finished record"
+                    ));
+                }
+                finished = true;
             }
             _ => {}
         }
     }
 
+    if check_only && !(has_artifacts && finished) {
+        return Err("cargo check-mode JSON must report compiler-artifact and build-finished".into());
+    }
     Ok(parsed)
 }
 
@@ -593,6 +618,7 @@ fn parse_compiler_artifact_message(
     value: &Value,
     lineno: usize,
     parsed: &mut ParsedBuild,
+    check_only: bool,
 ) -> Result<(), String> {
     let Some(package_id) =
         value.get("package_id").and_then(Value::as_str).filter(|s| !s.is_empty())
@@ -649,6 +675,9 @@ fn parse_compiler_artifact_message(
         });
     }
 
+    if check_only {
+        return Ok(());
+    }
     let exe = value.get("executable").and_then(Value::as_str).filter(|s| !s.is_empty());
 
     if is_test {

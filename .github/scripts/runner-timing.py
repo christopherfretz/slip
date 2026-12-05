@@ -45,15 +45,32 @@ def list_jobs(url, token):
         page += 1
 
 
-def job_timing(job, current_job):
+def job_timing(job, current_job, attempt_start):
     steps = job["steps"]
     first_step = min(steps, key=lambda step: step["number"], default={})
+    created_at = job["created_at"]
+    runner_started_at = first_step.get("started_at")
+    runner_start = (
+        datetime.datetime.fromisoformat(runner_started_at)
+        if runner_started_at is not None
+        else None
+    )
+    # On a partial rerun, Actions can give a reused job a new creation
+    # timestamp while retaining its original step timestamps.
+    reused = runner_start is not None and runner_start < attempt_start
+    queue_wait = None
+    if runner_start is not None and not reused:
+        created = datetime.datetime.fromisoformat(created_at)
+        if runner_start >= created:
+            queue_wait = (runner_start - created).total_seconds()
     return {
         "id": job["id"],
         "name": job["name"],
-        "created_at": job["created_at"],
-        "runner_started_at": first_step.get("started_at"),
+        "created_at": created_at,
+        "runner_started_at": runner_started_at,
         "completed_at": None if job["name"] == current_job else job["completed_at"],
+        "reused": reused,
+        "queue_wait_seconds": queue_wait,
     }
 
 
@@ -68,8 +85,10 @@ def collect():
     url = f"{api}/repos/{repo}/actions/runs/{run_id}"
     # The run endpoint has the original creation time, even on a replay.
     run = read_json(url, token)
+    run_started_at = run["run_started_at"]
+    attempt_start = datetime.datetime.fromisoformat(run_started_at)
     rows = list_jobs(f"{url}/attempts/{attempt}", token)
-    jobs = [job_timing(job, current_job) for job in rows]
+    jobs = [job_timing(job, current_job, attempt_start) for job in rows]
     if not any(job["name"] == current_job for job in jobs):
         raise ValueError(f"current job {current_job!r} is missing from the Actions response")
 
@@ -82,7 +101,7 @@ def collect():
         "run_id": run_id,
         "run_attempt": attempt,
         "created_at": created_at,
-        "run_started_at": run["run_started_at"],
+        "run_started_at": run_started_at,
         "observed_at": observed.isoformat().replace("+00:00", "Z"),
         "elapsed_seconds": elapsed,
         "jobs": jobs,

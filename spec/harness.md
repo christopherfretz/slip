@@ -69,7 +69,7 @@ Steps, in order. A failing step stops the gate unless `--keep-going`.
 | `preflight` | host toolchain & tool prerequisite checks (WP-240) | no |
 | `lint` | §3 | yes |
 | `fmt` | `cargo fmt --all --check` | yes |
-| `clippy` | `cargo clippy --all-targets -- -D warnings` over the selected crates | yes |
+| `clippy` | `cargo clippy --all-targets --message-format=json-render-diagnostics -- -D warnings` over the selected crates | yes |
 | `test` | `cargo test` over the selected crates | yes |
 | `kiln` | the same clippy and test over the crates that link Kiln | no |
 | `transform` | transform tests (§6) | no |
@@ -386,7 +386,10 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   `capped-run.sh`: a grandchild whose parent exited (a double fork) leaves
   the tree, so neither its memory nor the kill reaches it; only a cgroup
   per binary would.
-- **Build settings.** The gate sets `CARGO_PROFILE_DEV_DEBUG=0` and
+- **Build settings.** Before starting any step, the gate checks the initiating
+  `xtask` executable's debug assertions and uses a runtime overflow witness
+  under panic unwinding. Missing checks fail with `ci: FAILED (xtask-profile)`.
+  The gate sets `CARGO_PROFILE_DEV_DEBUG=0` and
   `CARGO_INCREMENTAL=0` in its environment unless the caller sets them (a
   caller's value passes through): no debug info, which made tests that
   start `slip` many times up to ten times slower on a hosted runner
@@ -402,17 +405,24 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   `cargo --config`. These profile settings take precedence over the same
   keys in the manifest, Cargo configuration files and environment.
   Per-package profile tables can still change individual targets.
-  The `test` and `kiln` test builds and the `cargo build -p slip_cli`
-  dev build used for the Kiln toolchain probe and `transform --slip`
-  require `profile.debug_assertions=true` and `profile.overflow_checks=true`
-  on every compiler artifact, including dependencies, build scripts
-  and procedural macros. They also require `profile.opt_level="0"`
-  on workspace artifacts other than build scripts and procedural macros.
-  Cargo metadata identifies workspace crates. An absent or different required
-  value names the crate and fails the check before the executable runs.
-  Clippy, doc tests and the Cargo environment probe use the profile pins
-  without inspecting compiler artifact profiles. The release check
-  exercises the release profile.
+  The default and Kiln Clippy and test builds and the
+  `cargo build -p slip_cli` dev build used for the Kiln toolchain probe and
+  `transform --slip` require `profile.debug_assertions=true` and
+  `profile.overflow_checks=true` on every compiler artifact, including
+  dependencies, build scripts and procedural macros. They also require
+  `profile.opt_level="0"` on workspace artifacts other than build scripts
+  and procedural macros. Cargo metadata identifies workspace crates. An
+  absent or different required value names the crate and fails the check.
+  Clippy's stream must contain compiler artifacts and a successful
+  completion record. Its test-mode artifacts can have null executable
+  paths. Doc tests and the Cargo environment probe use the profile pins
+  without inspecting their artifacts. The release check exercises the
+  release profile.
+  **Workspace build-dependency limit.** The gate requires opt-level zero
+  for a workspace library used solely as a build dependency, even when
+  Cargo's build override optimizes it. The artifact identifies it as a
+  library and carries no host marker. No Slip workspace crate uses that
+  shape today.
   Cargo always uses unwinding for the test harness. `preflight` refuses these
   codegen options (including `-O` for `opt-level`) in `RUSTFLAGS`,
   `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS` and
@@ -572,8 +582,14 @@ when `check` collected the timing. `elapsed_seconds` runs from original
 workflow-run creation to that observation. Each entry in
 `jobs` has `id`, `name`, `created_at`, `runner_started_at` (the first
 step's start time), and `completed_at`. The running `check` job's
-`completed_at` is null at observation time. A timing API or upload
-failure is logged and leaves the check verdict unchanged.
+`completed_at` is null at observation time. A first step starting
+before the current attempt's `run_started_at` marks its row as
+`reused: true`. The row retains its raw API timestamps and has a
+null `queue_wait_seconds`. Fresh started jobs report the nonnegative
+difference between pickup and creation in seconds. Unstarted jobs
+and fresh jobs with inconsistent timestamps carry a null wait.
+A timing API or upload failure is logged and leaves the check verdict
+unchanged.
 
 The jobs run in Debian 13
 (`buildpack-deps:trixie-scm`, pinned by digest) on `ubuntu-24.04-arm`, the

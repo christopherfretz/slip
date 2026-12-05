@@ -1,8 +1,8 @@
 //! `cargo xtask ci` (spec/harness.md §2), with a fake `cargo`: a shell
 //! script that logs its arguments, fails when they contain the word in
-//! `FAKE_CARGO_FAIL`, and serves fixture `metadata` and `test --no-run` JSON
-//! streams pointing at real stub test executables. Neither the real `kiln`
-//! step nor the full gate runs here.
+//! `FAKE_CARGO_FAIL`, and serves fixture JSON streams for `metadata`,
+//! `clippy`, and `test --no-run`. The test build stream points at stub
+//! executables. Dedicated fixtures exercise real Cargo builds.
 
 #![cfg(unix)]
 
@@ -35,6 +35,13 @@ const FAKE: &str = "#!/bin/sh\n\
       fi\n\
       exit 1\n\
     fi\n\
+    if [ \"$1\" = clippy ]; then\n\
+      case \" $* \" in\n\
+        *\" -p slip_kiln \"*) dump_file \"$FAKE_CARGO_KILN_CLIPPY_JSON\" ;;\n\
+        *) dump_file \"$FAKE_CARGO_CLIPPY_JSON\" ;;\n\
+      esac\n\
+      exit 0\n\
+    fi\n\
     if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then\n\
       case \" $* \" in\n\
         *\" -p slip_kiln \"*)\n\
@@ -47,6 +54,15 @@ const FAKE: &str = "#!/bin/sh\n\
       exit 0\n\
     fi\n\
     exit 0\n";
+
+// Clippy checks test targets but does not link their executables.
+fn clippy_stream(package: &str, debug_assertions: bool) -> String {
+    format!(
+        r#"{{"reason":"compiler-artifact","package_id":"path+file:///fake/crates/{package}#0.0.0","manifest_path":"/fake/crates/{package}/Cargo.toml","target":{{"kind":["lib"],"name":"{package}","src_path":"/fake/crates/{package}/src/lib.rs"}},"profile":{{"test":true,"debug_assertions":{debug_assertions},"overflow_checks":true,"opt_level":"0"}},"executable":null}}
+{{"reason":"build-finished","success":true}}
+"#
+    )
+}
 
 struct FakeEnv {
     f: Fixture,
@@ -159,6 +175,8 @@ impl FakeEnv {
         f.write("meta.json", &meta_text);
         f.write("test.jsonl", &(test_lines.join("\n") + "\n"));
         f.write("kiln.jsonl", &(kiln_lines.join("\n") + "\n"));
+        f.write("clippy.jsonl", &clippy_stream("fake_default", true));
+        f.write("kiln-clippy.jsonl", &clippy_stream("slip_kiln", true));
         let toolchain_json = target_dir.join("toolchain.json");
         // Replace the repo's local resource_dir path with a portable path so
         // `FakeEnv` tests running `lint` (`local-paths`) on a non-git dir pass.
@@ -248,7 +266,9 @@ impl FakeEnv {
                  env.FAKE_CARGO_FAIL={fail}\n\
                  env.FAKE_CARGO_META={}\n\
                  env.FAKE_CARGO_TEST_JSON={}\n\
-                 env.FAKE_CARGO_KILN_JSON={}\n{config}",
+                 env.FAKE_CARGO_KILN_JSON={}\n\
+                 env.FAKE_CARGO_CLIPPY_JSON={}\n\
+                 env.FAKE_CARGO_KILN_CLIPPY_JSON={}\n{config}",
                 env!("CARGO_BIN_EXE_xtask"),
                 self.toolchain_json.display(),
                 self.cargo.display(),
@@ -256,7 +276,20 @@ impl FakeEnv {
                 self.meta.display(),
                 self.test_json.display(),
                 self.kiln_json.display(),
+                self.f.path("clippy.jsonl").display(),
+                self.f.path("kiln-clippy.jsonl").display(),
             ),
+        )
+    }
+
+    fn clippy_dispatch(&self) -> String {
+        format!(
+            "if [ \"$1\" = clippy ]; then\n\
+               case \" $* \" in *\" -p slip_kiln \"*) cat '{kiln}' ;; *) cat '{default}' ;; esac\n\
+               exit 0\n\
+             fi",
+            kiln = self.f.path("kiln-clippy.jsonl").display(),
+            default = self.f.path("clippy.jsonl").display(),
         )
     }
 
@@ -411,7 +444,8 @@ fn s2_binary_runs_cargo_steps() {
     assert_eq!(
         log,
         "fmt --all --check\n\
-         clippy --all-targets -- -D warnings\n\
+         clippy --all-targets --message-format=json-render-diagnostics -- -D warnings\n\
+         metadata --no-deps --format-version 1\n\
          test --no-run --message-format=json-render-diagnostics\n\
          metadata --no-deps --format-version 1\n\
          test --doc\n"
@@ -445,7 +479,10 @@ fn s2_failure_stops_the_gate() {
         normalise_gate_lines(&out),
         ["==> fmt", "fmt: ok (Ts)", "==> clippy", "clippy: FAILED", "ci: FAILED (clippy)"]
     );
-    assert_eq!(log, "fmt --all --check\nclippy --all-targets -- -D warnings\n");
+    assert_eq!(
+        log,
+        "fmt --all --check\nclippy --all-targets --message-format=json-render-diagnostics -- -D warnings\n"
+    );
 }
 
 // §2: `--keep-going` runs every step and names every failure.
@@ -573,11 +610,13 @@ fn s2_full_gate_order() {
         format!(
             "metadata --no-deps --format-version 1\n\
              fmt --all --check\n\
-             clippy --all-targets -- -D warnings\n\
+             clippy --all-targets --message-format=json-render-diagnostics -- -D warnings\n\
+             metadata --no-deps --format-version 1\n\
              test --no-run --message-format=json-render-diagnostics\n\
              metadata --no-deps --format-version 1\n\
              test --doc\n\
-             clippy {k} --all-targets -- -D warnings\n\
+             clippy {k} --all-targets --message-format=json-render-diagnostics -- -D warnings\n\
+             metadata --no-deps --format-version 1\n\
              test --no-run --message-format=json-render-diagnostics {k}\n\
              metadata --no-deps --format-version 1\n\
              test --doc {k}\n\
@@ -1833,7 +1872,8 @@ fn doc_tests_get_slip_require_all(caller: Option<&str>) {
         &env.f,
         "bin/cargo-doc-env",
         &format!(
-            "if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
+            "{clippy}\n\
+             if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
              if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then\n\
                case \" $* \" in\n\
                  *\" -p slip_kiln \"*) cat '{kiln}' ;;\n\
@@ -1845,6 +1885,7 @@ fn doc_tests_get_slip_require_all(caller: Option<&str>) {
                echo \"$* REQUIRE_ALL=${{SLIP_REQUIRE_ALL-unset}}\" >> '{log}'\n\
              fi\n\
              exit 0\n",
+            clippy = env.clippy_dispatch(),
             meta = env.meta.display(),
             kiln = env.kiln_json.display(),
             test = env.test_json.display(),
@@ -1994,6 +2035,7 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
                if [ -n \"$val\" ]; then echo \"CARGO_LEAKED $v=$val on $*\" >&2; exit 44; fi\n\
              done\n\
              echo \"$*\" >> '{seen}'\n\
+             {clippy}\n\
              if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
              if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then\n\
                case \" $* \" in\n\
@@ -2004,6 +2046,7 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
              fi\n\
              exit 0\n",
             seen = cargo_seen.display(),
+            clippy = env_strip.clippy_dispatch(),
             meta = env_strip.meta.display(),
             kiln = env_strip.kiln_json.display(),
             test = env_strip.test_json.display(),
@@ -2055,7 +2098,7 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
     let seen = std::fs::read_to_string(&cargo_seen).unwrap_or_default();
     for expected_sub in [
         "fmt --all --check",
-        "clippy --all-targets -- -D warnings",
+        "clippy --all-targets --message-format=json-render-diagnostics -- -D warnings",
         "test --doc",
         "check --workspace --release --all-targets",
     ] {
@@ -2239,6 +2282,7 @@ fn wp246_tool_overrides_never_reach_any_cargo_command_or_test_binary() {
             "bin/cargo-tools",
             &format!(
                 "echo \"$1 $2 {WP246_SEEN}\" >> '{seen}'\n\
+                 {clippy}\n\
                  if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
                  if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then\n\
                    case \" $* \" in\n\
@@ -2248,6 +2292,7 @@ fn wp246_tool_overrides_never_reach_any_cargo_command_or_test_binary() {
                  fi\n\
                  exit 0\n",
                 seen = seen.display(),
+                clippy = env.clippy_dispatch(),
                 meta = env.meta.display(),
                 kiln = env.kiln_json.display(),
                 test = env.test_json.display(),
@@ -2565,6 +2610,7 @@ fn wp246_only_the_gate_environment_reaches_children() {
         "bin/cargo-dump-all.sh",
         &format!(
             "echo \"$*\" >> '{seq}'\n\
+             {clippy}\n\
              if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
              if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then\n\
                case \" $* \" in\n\
@@ -2574,6 +2620,7 @@ fn wp246_only_the_gate_environment_reaches_children() {
              fi\n\
              exit 0\n",
             seq = cargo_seq.display(),
+            clippy = env.clippy_dispatch(),
             meta = env.meta.display(),
             kiln = env.kiln_json.display(),
             test = env.test_json.display(),
@@ -3410,6 +3457,7 @@ fn wp246_g4_kiln_default_gcc_never_reaches_the_build() {
                    if [ -n \"$set\" ]; then echo \"LEAKED $v on $*\" >&2; exit 47; fi\n\
                  done\n\
                  echo \"$1 $2\" >> '{log}'\n\
+                 {clippy}\n\
                  if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
                  if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then\n\
                    case \" $* \" in\n\
@@ -3419,6 +3467,7 @@ fn wp246_g4_kiln_default_gcc_never_reaches_the_build() {
                  fi\n\
                  exit 0\n",
                 log = build_log.display(),
+                clippy = env.clippy_dispatch(),
                 meta = env.meta.display(),
                 kiln = env.kiln_json.display(),
                 test = env.test_json.display(),
@@ -3747,10 +3796,12 @@ fn wp246_residue_cargo_configuration_passes_through() {
         "bin/cargo-r2",
         &format!(
             "echo \"$1 RUSTFLAGS=${{RUSTFLAGS-unset}} DEV_DEBUG=${{CARGO_PROFILE_DEV_DEBUG-unset}}\" >> '{seen}'\n\
+             {clippy}\n\
              if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
              if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then cat '{test}'; exit 0; fi\n\
              exit 0\n",
             seen = seen.display(),
+            clippy = env.clippy_dispatch(),
             meta = env.meta.display(),
             test = env.test_json.display(),
         ),
@@ -5228,10 +5279,12 @@ fn wp275_the_gate_owns_its_build_settings_and_applies_the_cap() {
         "bin/cargo-defaults",
         &format!(
             "echo \"$1 DEV_DEBUG=${{CARGO_PROFILE_DEV_DEBUG-unset}} INCREMENTAL=${{CARGO_INCREMENTAL-unset}}\" >> '{seen}'\n\
+             {clippy}\n\
              if [ \"$1\" = metadata ]; then cat '{meta}'; exit 0; fi\n\
              if [ \"$1\" = test ] && [ \"$2\" = --no-run ]; then cat '{test}'; exit 0; fi\n\
              exit 0\n",
             seen = seen.display(),
+            clippy = env.clippy_dispatch(),
             meta = env.meta.display(),
             test = env.test_json.display(),
         ),
@@ -5627,12 +5680,15 @@ fn wp281_run_fixture(fixture: &Fixture, source: &str, text: &str) -> (bool, Stri
     wp281_run_gate(fixture, "test", Path::new(env!("CARGO_BIN_EXE_xtask")))
 }
 
-fn wp281_run_gate(fixture: &Fixture, step: &'static str, xtask: &Path) -> (bool, String) {
-    let vars = ["PATH", "HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "RUSTC"]
+fn wp281_fixture_vars(fixture: &Fixture) -> impl Iterator<Item = (OsString, OsString)> {
+    ["PATH", "HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "RUSTC"]
         .into_iter()
         .filter_map(|name| std::env::var_os(name).map(|value| (name.into(), value)))
-        .chain([("CARGO_HOME".into(), fixture.path("cargo-home").into_os_string())]);
-    let mut env = ci::StepEnv::from_vars(vars, None, 4);
+        .chain([("CARGO_HOME".into(), fixture.path("cargo-home").into_os_string())])
+}
+
+fn wp281_run_gate(fixture: &Fixture, step: &'static str, xtask: &Path) -> (bool, String) {
+    let mut env = ci::StepEnv::from_vars(wp281_fixture_vars(fixture), None, 4);
     env.test_root = Some(fixture.path("scratch"));
     env.probe_runner = Some(PathBuf::from(env!("CARGO_BIN_EXE_xtask")));
     let opts = Options { steps: vec![step], ..Options::default() };
@@ -5647,6 +5703,95 @@ fn wp281_control_fixture_passes_the_gate() {
     let fixture = wp281_profile_fixture("wp281-profile-control");
     let (ok, out) = wp281_run_fixture(&fixture, "", "");
     assert!(ok && out.contains("test: ok") && out.contains("ci: ok"), "{out}");
+}
+
+#[test]
+fn wp281_initial_gate_witness_checks_its_compiled_profile() {
+    let fixture = Fixture::empty("wp281-witness");
+    fixture.write("ci_profile.rs", include_str!("../src/ci_profile.rs"));
+    fixture.write(
+        "witness.rs",
+        "mod ci_profile;\nfn main() { println!(\"{}\", ci_profile::refusal().unwrap_or(\"pinned\")); }\n",
+    );
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    for (name, debug, overflow, panic, required) in [
+        ("pinned", "yes", "yes", "unwind", "pinned"),
+        ("debug-off", "no", "yes", "unwind", "debug assertions"),
+        ("overflow-off", "yes", "no", "unwind", "overflow checks"),
+        ("panic-abort", "yes", "yes", "abort", "needs unwinding"),
+    ] {
+        let exe = fixture.path(name);
+        let compile = Command::new(&rustc)
+            .current_dir(fixture.root())
+            .arg("witness.rs")
+            .arg("--edition=2024")
+            .args(["-C", &format!("panic={panic}"), "-C", "opt-level=0"])
+            .args(["-C", &format!("debug-assertions={debug}")])
+            .args(["-C", &format!("overflow-checks={overflow}")])
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(compile.status.success(), "{name}: {}", String::from_utf8_lossy(&compile.stderr));
+        let output = Command::new(exe).output().unwrap();
+        let out = String::from_utf8_lossy(&output.stdout);
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success() && out.contains(required), "{name}: {out}\n{err}");
+        assert!(err.is_empty(), "{name}: {err}");
+    }
+}
+
+#[test]
+fn wp281_clippy_refuses_a_dev_override_that_hides_a_lint() {
+    let fixture = wp281_profile_fixture("wp281-clippy-profile");
+    fixture.write("Cargo.toml", WP281_MANIFEST);
+    let clippy = || {
+        Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["ci", "--step", "clippy"])
+            .env_clear()
+            .envs(wp281_fixture_vars(&fixture))
+            .env("CARGO", ci::cargo())
+            .env("CARGO_MANIFEST_DIR", fixture.path("xtask"))
+            .env("SLIP_TEST_ROOT", fixture.path("scratch"))
+            .current_dir(fixture.root())
+            .output()
+            .unwrap()
+    };
+    let clean = clippy();
+    let out = String::from_utf8_lossy(&clean.stdout);
+    let err = String::from_utf8_lossy(&clean.stderr);
+    assert!(clean.status.success() && out.contains("clippy: ok"), "{out}\n{err}");
+
+    let lib = std::fs::read_to_string(fixture.path("profile_fixture/src/lib.rs")).unwrap();
+    fixture.write("profile_fixture/src/lib.rs", &format!("pub mod extra;\n{lib}"));
+    fixture.write(
+        "profile_fixture/src/extra.rs",
+        "#[cfg(debug_assertions)]\npub fn hidden() -> u32 { let x: u32 = 1; x.clone() }\n",
+    );
+    let visible = clippy();
+    let out = String::from_utf8_lossy(&visible.stdout);
+    let err = String::from_utf8_lossy(&visible.stderr);
+    assert_eq!(visible.status.code(), Some(1), "{out}\n{err}");
+    assert!(
+        out.contains("clippy: FAILED") && err.contains("clippy::clone_on_copy"),
+        "{out}\n{err}"
+    );
+
+    fixture.write(
+        "Cargo.toml",
+        &format!(
+            "{WP281_MANIFEST}\n[profile.dev.package.profile_fixture]\ndebug-assertions = false\n\
+             [profile.test.package.profile_fixture]\ndebug-assertions = true\n"
+        ),
+    );
+    let hidden = clippy();
+    let out = String::from_utf8_lossy(&hidden.stdout);
+    let err = String::from_utf8_lossy(&hidden.stderr);
+    assert_eq!(hidden.status.code(), Some(1), "{out}\n{err}");
+    assert!(out.contains("clippy: FAILED"), "{out}\n{err}");
+    assert!(out.contains("workspace crate `profile_fixture`"), "{out}\n{err}");
+    assert!(out.contains("debug_assertions=true"), "{out}\n{err}");
+    assert!(!err.contains("clippy::clone_on_copy"), "{out}\n{err}");
 }
 
 #[test]
@@ -5985,6 +6130,50 @@ fn wp281_kiln_step_checks_workspace_profiles() {
                 "{out}"
             );
             assert!(!mark.exists(), "{out}");
+        }
+    }
+}
+
+#[test]
+fn wp281_clippy_checks_test_targets_without_executables() {
+    let fixture = FakeEnv::new("wp281-clippy-artifacts", &[("alpha", "")]);
+    fixture.f.write("bench/ci-shards.toml", "default = 1\n");
+    for (step, args, path, package) in [
+        ("clippy", &["--step", "clippy"][..], "clippy.jsonl", "fake_default"),
+        ("kiln", &["--step", "kiln", "--shard", "1/2"][..], "kiln-clippy.jsonl", "slip_kiln"),
+    ] {
+        let unpinned = clippy_stream(package, false);
+        let pinned = clippy_stream(package, true);
+        let (artifact, finished) = pinned.split_once('\n').unwrap();
+        for (case, stream, diagnostic) in [
+            ("unpinned", unpinned.as_str(), Some("debug_assertions=true")),
+            ("empty", "", Some("must report compiler-artifact and build-finished")),
+            ("no artifacts", finished, Some("must report compiler-artifact and build-finished")),
+            ("no completion", artifact, Some("must report compiler-artifact and build-finished")),
+            ("well formed", pinned.as_str(), None),
+        ] {
+            fixture.f.write(path, stream);
+            let out = fixture
+                .xtask_cmd(args, "")
+                .env("CARGO_MANIFEST_DIR", fixture.f.path("xtask"))
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            let err = String::from_utf8_lossy(&out.stderr);
+            if let Some(diagnostic) = diagnostic {
+                assert_eq!(out.status.code(), Some(1), "{step} {case}: {text}\n{err}");
+                assert!(
+                    text.contains(&format!("{step}: FAILED")) && text.contains(diagnostic),
+                    "{step} {case}: {text}\n{err}"
+                );
+                assert!(!fixture.markers.join("kiln_check").exists(), "{step} {case}: {text}");
+            } else {
+                assert!(
+                    out.status.success() && text.contains(&format!("{step}: ok")),
+                    "{step} {case}: {text}\n{err}"
+                );
+                assert_eq!(fixture.markers.join("kiln_check").exists(), step == "kiln", "{text}");
+            }
         }
     }
 }
