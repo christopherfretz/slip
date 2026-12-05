@@ -141,7 +141,7 @@ collect_macro_guards() {
 }
 
 compile_mode() {
-    local mode=$1 wanted=$2 status=0 dump_status=0 guards
+    local mode=$1 wanted=$2 status=0 dump_status=0
     shift 2
     clang++-19 -std=c++20 -E -dD -ferror-limit=0 -Werror=builtin-macro-redefined \
         -x c++ "$@" cohort.cpp >macro-definitions.log 2>macro-diagnostics.log || dump_status=$?
@@ -158,10 +158,10 @@ compile_mode() {
         clang++-19 -std=c++20 -E -dM -x c++ "$@" /dev/null >"macros-${mode}.baseline"
         clang++-19 -std=c++20 -E -dD -x c++ "$@" /dev/null >"macro-preamble-${mode}.log"
     fi
-    guards=$(collect_macro_guards "$mode" "$@")
-    if [[ -n "$guards" ]]; then
+    collect_macro_guards "$mode" "$@" >macro-guards.txt
+    if [[ -s macro-guards.txt ]]; then
         mv cohort.cpp cohort-unguarded.cpp
-        write_cohort "$guards" >cohort.cpp
+        write_cohort "$(<macro-guards.txt)" >cohort.cpp
     fi
     # A short template backtrace avoids Clang 19 crashing while rendering
     # the variable-template binding failures. It leaves the error intact.
@@ -179,7 +179,7 @@ compile_mode() {
         return 1
     fi
     check_macros "$mode" "$@"
-    if [[ -n "$guards" ]]; then
+    if [[ -s macro-guards.txt ]]; then
         mv cohort-unguarded.cpp cohort.cpp
     fi
 }

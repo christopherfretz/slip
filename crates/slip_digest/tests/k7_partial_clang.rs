@@ -152,32 +152,6 @@ fn assert_stack_directive_refused(output: &Output, mode: &str, path: &str) {
     );
 }
 
-fn assert_forged_undef_cannot_hide_leak(label: &str, first: &str, second: &str) {
-    let root = proof_root(label);
-    write_case(&root, "Leak-A1", first, PROOF_BOX, &[]);
-    write_case(&root, "Leak-A2", second, PROOF_BOX, &[]);
-    let cohort = run_clang_proofs(&root, &["Leak-A1".to_owned(), "Leak-A2".to_owned()]);
-    fs::remove_dir_all(root).expect("remove completed cohort directory");
-    assert_macro_boundary_refused(&cohort, "A", "Leak-A1", "LEAKMX");
-}
-
-#[test]
-fn clang_proof_raw_string_cannot_hide_a_macro_leak() {
-    let first =
-        format!("#define LEAKMX(x) x\nconst char *hide = R\"(\n#undef LEAKMX\n)\";\n{STACK_DEF}");
-    let second = format!("{LEAK_USE}#undef LEAKMX\n");
-    assert_forged_undef_cannot_hide_leak("raw-string", &first, &second);
-}
-
-#[test]
-fn clang_proof_expanded_directive_text_cannot_hide_a_macro_leak() {
-    let first = format!(
-        "#define LEAKMX(x) x\n#define K7H #undef LEAKMX\n[[k7::note(\nK7H\n)]] int k7_hide;\n\
-         #undef K7H\n{STACK_DEF}"
-    );
-    assert_forged_undef_cannot_hide_leak("expanded-undef", &first, REVIEW_LEAK_USE);
-}
-
 #[test]
 fn clang_proof_boundary_guards_are_checked_when_binding_errors_are_expected() {
     let root = proof_root("conditional-leak");
@@ -201,11 +175,10 @@ fn clang_proof_boundary_guards_are_checked_when_binding_errors_are_expected() {
     );
 }
 
-/// Check every fixture boundary in one B-mode cohort. The A-mode control
-/// paths keep that run valid before the proof reaches B and its diagnostics.
-#[test]
-fn clang_proof_checks_each_macro_boundary_in_cohorts() {
-    let cases = [
+type MacroBoundaryCase = (&'static str, String, String, &'static str, &'static str);
+
+fn macro_boundary_cases() -> [MacroBoundaryCase; 10] {
+    [
         (
             "leak",
             LEAK_DEFINITION.to_owned(),
@@ -233,6 +206,25 @@ fn clang_proof_checks_each_macro_boundary_in_cohorts() {
             format!("{}#undef LEAK$MX\n", LEAK_USE.replace("LEAKMX", "LEAK$MX")),
             "first",
             "error: k7-proof-macro-leak LEAK$MX",
+        ),
+        (
+            "raw-string",
+            format!(
+                "#define LEAK_RAW(x) x\nconst char *hide = R\"(\n#undef LEAK_RAW\n)\";\n{STACK_DEF}"
+            ),
+            format!("{}#undef LEAK_RAW\n", LEAK_USE.replace("LEAKMX", "LEAK_RAW")),
+            "first",
+            "error: k7-proof-macro-leak LEAK_RAW",
+        ),
+        (
+            "expanded-undef",
+            format!(
+                "#define LEAK_EXPANDED(x) x\n#define K7H #undef LEAK_EXPANDED\n\
+                 [[k7::note(\nK7H\n)]] int k7_hide;\n#undef K7H\n{STACK_DEF}"
+            ),
+            REVIEW_LEAK_USE.replace("LEAKMX", "LEAK_EXPANDED"),
+            "first",
+            "error: k7-proof-macro-leak LEAK_EXPANDED",
         ),
         (
             "baseline-function",
@@ -269,7 +261,14 @@ fn clang_proof_checks_each_macro_boundary_in_cohorts() {
             "first",
             "error: 'B' macro redefined",
         ),
-    ];
+    ]
+}
+
+/// Check every fixture boundary in one B-mode cohort. The A-mode control
+/// paths keep that run valid before the proof reaches B and its diagnostics.
+#[test]
+fn clang_proof_checks_each_macro_boundary_in_cohorts() {
+    let cases = macro_boundary_cases();
     let in_b = |body: &str| format!("#ifdef B\n{body}\n#else\n{STACK_DEF}\n#endif\n");
     let cohort = proof_root("macro-boundaries");
     let alone = proof_root("macro-boundaries-alone");
@@ -284,13 +283,6 @@ fn clang_proof_checks_each_macro_boundary_in_cohorts() {
         write_case(&alone, &consumer, &second, PROOF_BOX, &[]);
         cohort_names.extend([definer, consumer.clone()]);
         alone_names.push(consumer);
-    }
-    for (name, source) in [
-        ("raw-string-second", format!("{LEAK_USE}#undef LEAKMX\n")),
-        ("expanded-undef-second", REVIEW_LEAK_USE.to_owned()),
-    ] {
-        write_case(&alone, name, &in_b(&source), PROOF_BOX, &[]);
-        alone_names.push(name.to_owned());
     }
     let output = run_clang_proofs(&cohort, &cohort_names);
     let diagnostics = String::from_utf8_lossy(&output.stderr);
@@ -422,23 +414,20 @@ fn write_stack_variant(
     }
 }
 
-#[test]
-fn clang_proof_rejects_stack_directive_variants() {
-    let root = proof_root("stack-directive-variants");
-    let mut names = Vec::new();
+fn write_direct_stack_variants(root: &Path, names: &mut Vec<String>) {
     let pushed =
         format!("#define LEAKMX(x) x\n#pragma push_macro(\"LEAKMX\")\n#undef LEAKMX\n{STACK_DEF}");
     write_stack_variant(
-        &root,
-        &mut names,
+        root,
+        names,
         "direct-",
         &pushed,
         &format!("#pragma pop_macro(\"LEAKMX\")\n{LEAK_USE}#undef LEAKMX\n"),
         &[],
     );
     write_stack_variant(
-        &root,
-        &mut names,
+        root,
+        names,
         "operator-",
         &format!(
             "#define LEAKMX(x) x\n_Pragma(\"push_macro(\\\"LEAKMX\\\")\")\n#undef LEAKMX\n{STACK_DEF}"
@@ -447,8 +436,8 @@ fn clang_proof_rejects_stack_directive_variants() {
         &[],
     );
     write_stack_variant(
-        &root,
-        &mut names,
+        root,
+        names,
         "protected-",
         &format!("{STACK_DEF}#pragma push_macro(\"MX\")\n"),
         &format!("#pragma pop_macro(\"MX\")\n{USE_MX}"),
@@ -464,13 +453,20 @@ K7_PRAGMA(K7_JOIN(pop_,macro)("LEAKMX"))
 #undef K7_JOIN
 "#;
     write_stack_variant(
-        &root,
-        &mut names,
+        root,
+        names,
         "pasted-",
         &pushed,
         &format!("{pasted}{LEAK_USE}#undef LEAKMX\n"),
         &[],
     );
+}
+
+#[test]
+fn clang_proof_rejects_stack_directive_variants() {
+    let root = proof_root("stack-directive-variants");
+    let mut names = Vec::new();
+    write_direct_stack_variants(&root, &mut names);
     for ns in ["clang ", "GCC ", "STDC "] {
         write_stack_variant(
             &root,
