@@ -1953,7 +1953,11 @@ fn final_refusals_with_a_known_first_reason_still_require_the_rest() {
 
 #[test]
 fn judged_children_must_report_their_run_records() {
-    for (phase, status) in [("parse", "0"), ("parse", "1"), ("verify", "0")] {
+    // WP-282 re-check 1 SF-1 (kills MR1-f): verify's other finishing codes,
+    // 1 (not verified) and 4 (incomplete), without a record are run errors too.
+    for (phase, status) in
+        [("parse", "0"), ("parse", "1"), ("verify", "0"), ("verify", "1"), ("verify", "4")]
+    {
         let fx = MigrateFixture::one_edit();
         fs::write(fx.stage.join(format!("{phase}-exit")), status).unwrap();
         fs::remove_file(fx.stage.join(format!("{phase}-run-record"))).unwrap();
