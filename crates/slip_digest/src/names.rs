@@ -77,6 +77,11 @@ pub(crate) fn names(w: &Walk<'_>, written: &[Written]) -> Vec<(Digest, String)> 
     let mut out: Vec<(Digest, String)> = written
         .iter()
         .map(|u| {
+            // A substitution unit (`subst.rs`, WP-153 §3.3): `bindings in
+            // the match of D for <args>`; a sentinel by its cause.
+            if let Some(part) = u.substitution() {
+                return (u.key, n.substitution(u, part));
+            }
             let name = match u.entity {
                 Some(e) => {
                     // An operand unit is named as its parent, by the
@@ -486,6 +491,25 @@ impl<'n, 'w> Names<'n, 'w> {
                 write_template_arg(&ast.types, &self.printer(), *a, out);
             }
             out.push('>');
+        }
+    }
+
+    /// The name of substitution unit `u` (WP-153 §3.3): `bindings in the
+    /// match of D for <args>`, `D` named as its own unit is and the key's
+    /// canonical arguments scoped; a sentinel is `<substitution S>`, `S`
+    /// its cause's word and subject.
+    pub(crate) fn substitution(&self, u: &Written, part: &crate::subst::SubstPart) -> String {
+        let ast = self.ast;
+        match (u.entity, part.key) {
+            (Some(e), Some(id)) => {
+                let kind = part.parent_kind.unwrap_or(KeyKind::PartialSpecialisation);
+                let d = self.unit(u.read.unwrap_or(e), e, kind);
+                let key = ast.written_refs.subst_key(id);
+                let mut args = String::new();
+                write_arg_list_scoped(&ast.types, &self.printer(), key.args, &mut args);
+                format!("bindings in the match of {d} for {args}")
+            }
+            _ => format!("<substitution {}>", part.what.as_deref().unwrap_or("")),
         }
     }
 

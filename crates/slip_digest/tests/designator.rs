@@ -25,7 +25,7 @@ fn snippet<R: Send>(source: &str, f: impl FnOnce(&Input<'_>) -> R + Send) -> R {
         include: &[""],
         std: "c++20",
     };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None, defines: &[], undefines: &[] };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     let (r, errors) = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()
@@ -901,7 +901,7 @@ fn snippet_named<R: Send>(main: &str, source: &str, f: impl FnOnce(&Input<'_>) -
         include: &[""],
         std: "c++20",
     };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None, defines: &[], undefines: &[] };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     let (r, errors) = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()

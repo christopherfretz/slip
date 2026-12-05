@@ -1,0 +1,9 @@
+type	X	typename T::X
+type	X	char[sizeof(typename T::X)]
+type	X	void (*)(typename T::X)
+type	X	void (*)() noexcept(noexcept(typename T::X()))
+template	X::Z	typename FT<T::X::template Z>::type
+template	X::Z	FT<T::X::template Z>
+expr	k	Value<T::k>
+expr	k	char[1 + T::k]
+expr	k	decltype(T::k)

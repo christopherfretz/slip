@@ -102,9 +102,17 @@ fn move_block_renamed() {
     let res = run_case(&dir).unwrap();
     let set = res.edit_set.as_ref().unwrap();
     assert_eq!(set.state, SetState::Accepted);
-    // Exactly ONE edit: the root opening `legacy` -> `acme`; nested `namespace sub` untouched!
-    assert_eq!(set.edits.len(), 1, "expected 1 edit, got {:?}", set.edits);
-    assert_eq!(set.edits[0].pieces, vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]);
+    // The root opening `legacy` -> `acme`, nested `namespace sub` untouched; since
+    // WP-249 the requalifier writes the R3 qualifiers too, so the image is the
+    // expected post image exactly.
+    assert!(res.passed, "{:?}", res.file_diffs);
+    assert!(
+        set.edits
+            .iter()
+            .any(|e| e.pieces == vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]),
+        "{:?}",
+        set.edits
+    );
     let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
     assert!(actual_a.starts_with("namespace acme {\nnamespace sub {\n"));
     assert_matches_except_r3_qualifiers(&res);
@@ -116,8 +124,14 @@ fn move_nested_form() {
     let res = run_case(&dir).unwrap();
     let set = res.edit_set.as_ref().unwrap();
     assert_eq!(set.state, SetState::Accepted);
-    assert_eq!(set.edits.len(), 1, "expected 1 edit on root token of nested form");
-    assert_eq!(set.edits[0].pieces, vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]);
+    assert!(res.passed, "{:?}", res.file_diffs);
+    assert!(
+        set.edits
+            .iter()
+            .any(|e| e.pieces == vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]),
+        "{:?}",
+        set.edits
+    );
     let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
     assert!(actual_a.starts_with("namespace acme::a::b {\n"));
     assert_matches_except_r3_qualifiers(&res);
@@ -129,11 +143,19 @@ fn move_all_stayers_untouched() {
     let res = run_case(&dir).unwrap();
     let set = res.edit_set.as_ref().unwrap();
     assert_eq!(set.state, SetState::Accepted);
-    // Exactly 1 edit (in a.cpp) and 1 keep vote (in stay.h)!
-    assert_eq!(set.edits.len(), 1, "only a.cpp's mover block should be edited");
-    assert_eq!(set.kept.len(), 1, "stay.h's all-stayer block must cast a keep vote (09 §3.4)");
-    let kept_file = std::str::from_utf8(&set.files[set.kept[0].file as usize].path).unwrap();
-    assert!(kept_file.ends_with("/stay.h"), "keep vote must be in stay.h, got {kept_file}");
+    // Edits in a.cpp only (the rename and, since WP-249, its R3 qualifiers) and a
+    // keep vote in stay.h (09 §3.4).
+    assert!(res.passed, "{:?}", res.file_diffs);
+    for e in &set.edits {
+        let f = std::str::from_utf8(&set.files[e.file as usize].path).unwrap();
+        assert!(f.ends_with("/a.cpp"), "only a.cpp is edited, not {f}");
+    }
+    assert!(
+        set.kept.iter().any(|k| std::str::from_utf8(&set.files[k.file as usize].path)
+            .unwrap()
+            .ends_with("/stay.h")),
+        "stay.h's all-stayer block must cast a keep vote (09 §3.4)"
+    );
     // stay.h is byte-for-byte untouched (not in file_diffs)!
     assert_eq!(res.actual_post["stay.h"], res.expected_post["stay.h"]);
     assert!(!res.file_diffs.iter().any(|d| d.rel_path == "stay.h"), "stay.h must not be modified");
@@ -146,9 +168,10 @@ fn move_out_of_line_qualifier() {
     let res = run_case(&dir).unwrap();
     let set = res.edit_set.as_ref().unwrap();
     assert_eq!(set.state, SetState::Accepted);
-    // M5: only `namespace legacy {` is renamed; out-of-line `legacy::C::f` / `legacy::C::Inner`
-    // receive no block wrap and no block rename (their qualifier is R3 / WP-195's).
-    assert_eq!(set.edits.len(), 1, "only the namespace opening is edited by M4-M1a");
+    // M5: `namespace legacy {` is renamed; out-of-line `legacy::C::f` / `legacy::C::Inner`
+    // receive no block wrap and no block rename: their qualifiers are the
+    // requalifier's (R3, WP-249), and the image is the expected post exactly.
+    assert!(res.passed, "{:?}", res.file_diffs);
     let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
     assert!(actual_a.starts_with("namespace acme {\nstruct C {\n"));
     assert_matches_except_r3_qualifiers(&res);
@@ -160,7 +183,7 @@ fn move_unnamed_inside() {
     let res = run_case(&dir).unwrap();
     let set = res.edit_set.as_ref().unwrap();
     assert_eq!(set.state, SetState::Accepted);
-    assert_eq!(set.edits.len(), 1);
+    assert!(res.passed, "{:?}", res.file_diffs);
     let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
     assert!(actual_a.starts_with("namespace acme {\nnamespace {\n"));
     assert_matches_except_r3_qualifiers(&res);
@@ -172,7 +195,7 @@ fn move_extern_c_inside() {
     let res = run_case(&dir).unwrap();
     let set = res.edit_set.as_ref().unwrap();
     assert_eq!(set.state, SetState::Accepted);
-    assert_eq!(set.edits.len(), 1);
+    assert!(res.passed, "{:?}", res.file_diffs);
     let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
     assert!(actual_a.starts_with("namespace acme {\nextern \"C\" int c_entry()"));
     assert_matches_except_r3_qualifiers(&res);
@@ -923,25 +946,10 @@ fn driver_runs_assigned_cases() {
         reduce_bytes: total_reduce_bytes,
         applied_files: total_applied_files,
     });
-    assert_eq!(
-        passed_cases,
-        vec![
-            "move-braces-from-macro-refused",
-            "move-inline-mismatch-root-forward-refused",
-            "move-inline-mismatch-root-reverse-refused",
-        ]
-    );
-    assert_eq!(
-        waiting_r3,
-        vec![
-            "move-block-renamed",
-            "move-nested-form",
-            "move-all-stayers-untouched",
-            "move-out-of-line-qualifier",
-            "move-unnamed-inside",
-            "move-extern-c-inside",
-        ]
-    );
+    // Since WP-249 the requalifier writes the R3 qualifiers: every M4-M1a case
+    // passes.
+    assert_eq!(passed_cases, assigned);
+    assert!(waiting_r3.is_empty(), "{waiting_r3:?}");
 
     // Check whether any case NOT assigned to a merged package passes unexpectedly
     // (WP-193.md: "a case that passes and is not assigned to a merged package is

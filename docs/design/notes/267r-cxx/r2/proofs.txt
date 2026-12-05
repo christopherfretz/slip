@@ -1,0 +1,56 @@
+alias_default                      pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    alias_default.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+alias_default_in_void_t            pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    alias_default_in_void_t.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+alias_default_nested               pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    alias_default_nested.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+member_alias_of_class_template     pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    member_alias_of_class_template.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+member_alias_dependent_outer       pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    member_alias_dependent_outer.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+dependent_base                     pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    dependent_base.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+dependent_base_template_member     pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    dependent_base_template_member.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+pack_second                        pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    pack_second.cpp:19:17: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X) || !__is_same(Base::X, Base::X)': binds Base::X
+pack_in_alias_expansion            pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    pack_in_alias_expansion.cpp:20:17: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X) || !__is_same(Base::X, Base::X)': binds Base::X
+member_partial                     pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    member_partial.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+member_partial_outer_binding       pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    member_partial_outer_binding.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+head_alias_value                   pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    head_alias_value.cpp:19:16: error: static assertion failed due to requirement '&S::k != &Base::k': binds Base::k
+head_alias_type                    pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    head_alias_type.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+head_bound_operand                 pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    head_bound_operand.cpp:18:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+macro_qualifier_fn                 pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    macro_qualifier_fn.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+macro_object_like                  pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    macro_object_like.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+macro_nested_template_id           pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    macro_nested_template_id.cpp:18:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+macro_whole_partial                pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    macro_whole_partial.cpp:22:1: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+macro_head_nttp                    pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    macro_head_nttp.cpp:18:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+macro_member_partial               pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    macro_member_partial.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+bound_deduced_array                pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    bound_deduced_array.cpp:18:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+bound_constant_in_args             pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    bound_constant_in_args.cpp:18:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+bound_array_of_member              pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    bound_array_of_member.cpp:18:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+head_literal_operand               pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    head_literal_operand.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+head_no_literal                    pre=True post=True control=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    head_no_literal.cpp:19:16: error: static assertion failed due to requirement '!__is_same(Base::X, Base::X)': binds Base::X
+folded_control_plain               pre=True control=True -> COMPILES
+folded_deduced_bitint              pre=True control=True -> COMPILES
+folded_deduced_vector              pre=True control=True -> COMPILES
+swap_direct                        pre=True post=True proof_pre=True proof_post_fires=True -> MEANING CHANGED
+    swap_direct_post.cpp:17:17: error: static assertion failed due to requirement 'sizeof(long) == (__is_same(n2::A, n2::A) ? sizeof(char) : sizeof(long))': A's f is n1::f, B's is n2::f
+29 cases, 0 not proved

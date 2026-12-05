@@ -253,6 +253,7 @@ mod rule_use;
 pub mod spelling;
 mod stmt;
 mod stream;
+mod subst;
 mod templ;
 pub mod trace;
 pub mod tree;
