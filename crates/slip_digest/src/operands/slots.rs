@@ -557,6 +557,7 @@ template <class T> void h(T a[sizeof(T)]);
     /// Reviewed against the design's table of Layer S (WP-156 fix round 3).
     /// A written `_BitInt` width and vector size are bounds since Kiln
     /// WP-3784 keeps them, beside the folded value (WP-218).
+    /// Kiln WP-4238 retains the grouping around `v10`'s function type.
     const EXPECTED: &str = r#"
 Atomic: type
 Attributed: denotes:Attributed.equivalent plain:Attributed.kind type
@@ -582,6 +583,7 @@ InjectedClassName: denotes:InjectedClassName.injected names:InjectedClassName.pa
 LValueRef: type
 MemberPointer: type
 PackExpansion: plain:PackExpansion.num_expansions type
+Paren: type
 Pointer: type
 RValueRef: type
 Record: names:Record

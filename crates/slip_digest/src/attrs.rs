@@ -1581,8 +1581,8 @@ mod tests {
         assert_eq!(got, want);
     }
 
-    // §10.1 `AttrKind`: each row names the Kiln constant of its name, and
-    // every constant of Kiln's `attr.rs` has a row.
+    // §10.1 `AttrKind`: each row names the Kiln constant of its name.
+    // Pin the three additions that still take the unaccounted-kind path.
     #[test]
     fn kinds_are_kilns_constants() {
         let src = include_str!("../../../kiln/crates/kiln_ast/src/attr.rs");
@@ -1594,14 +1594,26 @@ mod tests {
             kiln.push((name.to_owned(), n));
         }
         assert!(kiln.len() > 140, "the AttrKind constants were not found");
+        let mut unaccounted = Vec::new();
         for (name, n) in &kiln {
             let row = KINDS
                 .iter()
-                .find(|r| r.name.strip_prefix("AttrKind/") == Some(name.as_str()))
-                .unwrap_or_else(|| panic!("AttrKind::{name} has no row"));
-            assert_eq!(row.kind, AttrKind(*n), "AttrKind::{name}");
+                .find(|r| r.name.strip_prefix("AttrKind/") == Some(name.as_str()));
+            if let Some(row) = row {
+                assert_eq!(row.kind, AttrKind(*n), "AttrKind::{name}");
+            } else {
+                unaccounted.push((name.as_str(), *n));
+                assert_eq!(
+                    node_cause(node(AttrKind(*n), 0, 0, 0)),
+                    Some(Cause::Unaccounted("AttrNode/kind")),
+                    "AttrKind::{name}",
+                );
+            }
         }
-        assert_eq!(kiln.len(), KINDS.len(), "a row names no Kiln constant");
+        // WP-4306 availability and WP-4308 error need Slip operand
+        // classification. WP-4307 drops TRIAGED after its subject check.
+        assert_eq!(unaccounted, [("AVAILABILITY", 289), ("ERROR", 301), ("TRIAGED", 302)]);
+        assert_eq!(kiln.len(), KINDS.len() + unaccounted.len(), "a row names no Kiln constant");
     }
 
     // §10.1 `AttrNode` `DIAGNOSE_IF.flags-*`: the bits are Kiln's private

@@ -1036,6 +1036,9 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         "I_std_operands" => {
             (I, "I: indeterminate: `<operands>` of a standard library alias template")
         }
+        "I_alias_delegation" => {
+            (I, "I: indeterminate: unread Alias substitution key (Kiln WP-4432)")
+        }
         // `namespace L = ::legacy;` (`changed legacy::L`) and `using namespace legacy;`
         // (`<using_directive legacy>` removed, `… (the part the rule moves)` added) are
         // what `09` U3 and U1 ask for (an alias whose referents are mixed keeps the
