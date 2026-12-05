@@ -159,7 +159,7 @@ states:
   summary.
 
 **The production compiler** (tier T2). Every subject and every tree is
-also compiled with `clang++-19`, else `clang++`, found on `PATH`:
+also compiled with the identified `clang++-19` found on `PATH`:
 `<compiler> -std=<std> -fsyntax-only -I. -Idep main.cpp` in the tree. A
 subject and a `good` tree must be accepted; a `bad` tree must be accepted
 unless its line is `not_parsed`, and then it must be rejected. A

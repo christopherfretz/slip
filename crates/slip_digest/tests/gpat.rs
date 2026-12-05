@@ -3821,7 +3821,8 @@ fn assert_clang19_syntax_ok(tag: &str, files: &[(&str, &str)]) {
     for (name, body) in files {
         std::fs::write(dir.join(name), body).unwrap();
     }
-    let out = oracle::command(&oracle::clangxx())
+    let out = oracle::oracle()
+        .compile()
         .args(["-std=c++20", "-fsyntax-only", "-I"])
         .arg(&dir)
         .arg(dir.join("main.cpp"))

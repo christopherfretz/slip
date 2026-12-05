@@ -10,6 +10,8 @@
 
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::ffi::OsString;
 use std::fs;
@@ -48,7 +50,7 @@ fn write_cdb(dir: &Path, files: &[&str]) -> PathBuf {
 }
 
 fn run_slip(args: &[OsString]) -> (i32, String, String) {
-    let out = oracle::non_compiler(slip_bin()).args(args).output().unwrap();
+    let out = proc::program(slip_bin()).args(args).output().unwrap();
     (
         out.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -254,7 +256,8 @@ fn assert_policy_errors(root: &Path, base_args: &[OsString]) {
 // ===========================================================================
 
 fn clang_syntax_only(root: &Path, tu: &Path) {
-    let out = oracle::command(&oracle::clangxx())
+    let out = oracle::oracle()
+        .compile()
         .arg("-std=c++20")
         .arg("-fsyntax-only")
         .arg(format!("-I{}", root.display()))

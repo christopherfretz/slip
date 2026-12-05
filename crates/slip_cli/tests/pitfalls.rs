@@ -895,33 +895,32 @@ fn slip(dir: &Path, args: &[&str]) -> Result<Out, String> {
     run_bounded(cmd).map_err(|e| format!("slip {}: {e}", args.first().unwrap_or(&"")))
 }
 
-/// Where the suite runs: the compiler of tier T2, if any.
-#[derive(Debug)]
+/// The compiler for tier T2. Only the explicitly constructed test fixtures
+/// supply a stand-in, so the other tiers can check crash reporting in isolation.
+enum Compiler {
+    Identified(&'static oracle::Oracle),
+    StandIn(PathBuf),
+}
+
 struct Env {
-    cc: Option<PathBuf>,
+    cc: Option<Compiler>,
     require_all: bool,
 }
 
 impl Env {
     fn from_process() -> Env {
-        Self::from_lookup(&|name| std::env::var_os(name))
+        Self::with_oracle(oracle::try_oracle(), std::env::var_os("SLIP_REQUIRE_ALL").as_deref())
     }
 
-    fn from_lookup(lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Env {
+    fn with_oracle(
+        oracle: Option<&'static oracle::Oracle>,
+        require_all: Option<&std::ffi::OsStr>,
+    ) -> Env {
         Env {
-            cc: compiler_from_path(lookup("PATH").as_deref()),
-            require_all: lookup("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1"),
+            cc: oracle.map(Compiler::Identified),
+            require_all: require_all.is_some_and(|v| v == "1"),
         }
     }
-}
-
-/// `clang++-19`, else `clang++`, on `PATH` (`spec/pitfalls.md` §1, tier T2).
-fn compiler() -> Option<PathBuf> {
-    compiler_from_path(std::env::var_os("PATH").as_deref())
-}
-
-fn compiler_from_path(path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
-    ["clang++-19", "clang++"].iter().find_map(|n| oracle::find_on(path, n))
 }
 
 /// Substrings of clang's standard error that mark a compiler crash even
@@ -959,12 +958,19 @@ fn compile_file(
 ) -> Result<Option<(bool, String)>, String> {
     let Some(cc) = &env.cc else {
         if env.require_all {
-            return Err("tier T2 was skipped: no clang++ (SLIP_REQUIRE_ALL=1)".to_owned());
+            return Err("tier T2 was skipped: no clang++-19 (SLIP_REQUIRE_ALL=1)".to_owned());
         }
         return Ok(None);
     };
     std::fs::create_dir_all(tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    let mut cmd = oracle::command(cc);
+    let mut cmd = match cc {
+        Compiler::Identified(driver) => driver.compile(),
+        Compiler::StandIn(script) => {
+            let mut cmd = proc::program(script);
+            cmd.env_clear().args(["--no-default-config", "-fno-crash-diagnostics"]);
+            cmd
+        }
+    };
     cmd.args([&format!("-std={std}"), "-fsyntax-only", "-I.", "-Idep", source])
         .env("TMPDIR", tmp)
         .current_dir(tree);
@@ -1725,14 +1731,8 @@ fn outcomes_end_to_end_and_pre_2() {
 #[test]
 fn wp240_gate_env_require_all_errors_without_compiler() {
     let root = work_dir("wp240-require-all");
-    let empty_path = root.join("empty-bin");
-    std::fs::create_dir_all(&empty_path).unwrap();
-    let gate_env = Env::from_lookup(&|name| match name {
-        "PATH" => Some(empty_path.as_os_str().to_os_string()),
-        "SLIP_REQUIRE_ALL" => Some("1".into()),
-        _ => None,
-    });
-    assert_eq!(gate_env.cc, None);
+    let gate_env = Env::with_oracle(None, Some(std::ffi::OsStr::new("1")));
+    assert!(gate_env.cc.is_none());
     assert!(gate_env.require_all);
 
     let pre = "int f() { return 1; }\n";
@@ -1765,7 +1765,7 @@ fn wp240_gate_env_require_all_errors_without_compiler() {
 /// §1 tier T2: the production compiler disagreeing with a line is `ERROR`.
 #[test]
 fn compiler_disagreement_is_an_error() {
-    let cc = compiler().expect("clang++ is required (checked by `cargo xtask ci` preflight)");
+    let cc = Compiler::Identified(oracle::oracle());
     let root = work_dir("t2");
     let pre = "int f() { return 1; }\n";
     // Accepted by both: the line says not_parsed, so the compiler disagrees.
@@ -2179,6 +2179,9 @@ mod executable;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
 
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
+
 fn write_executable_script(dir: &Path, name: &str, body: &str) -> PathBuf {
     let final_path = dir.join(name);
     executable::write_executable(&final_path, format!("#!/bin/sh\n{body}")).unwrap();
@@ -2203,7 +2206,7 @@ fn wp167_compile_isolates_tmp_and_disables_crash_diagnostics() {
          : > \"$TMPDIR/main-abcdef.cpp\"\n\
          exit 0\n",
     );
-    let env = Env { cc: Some(fake_cc), require_all: false };
+    let env = Env { cc: Some(Compiler::StandIn(fake_cc)), require_all: false };
     let res = compile(&env, &tree, "c++20", &tmp).unwrap();
     assert_eq!(res, Some((true, String::new())));
     assert!(tmp.join("main-abcdef.cpp").is_file(), "marker was not written into isolated TMPDIR");
@@ -2246,7 +2249,7 @@ fn wp171_compiler_crash_fails_the_run() {
 
     // Control: clean exit 1 without crash text agrees with `not_parsed`.
     let clean_reject = make_cc("cc-reject", "echo 'main.cpp:1:20: error: expected ;' >&2; exit 1");
-    let env = Env { cc: Some(clean_reject), require_all: false };
+    let env = Env { cc: Some(Compiler::StandIn(clean_reject)), require_all: false };
     let r = run_row(&dir, &root.join("work-reject"), &env, Places::Mandatory);
     let o: Vec<(&str, Outcome)> = r.iter().map(|r| (r.tree.as_str(), r.outcome)).collect();
     assert_eq!(
@@ -2273,7 +2276,7 @@ fn wp171_compiler_crash_fails_the_run() {
         ),
         ("sigsegv", "kill -SEGV $$", "killed by signal"),
     ] {
-        let cc = make_cc(&format!("cc-{tag}"), body);
+        let cc = Compiler::StandIn(make_cc(&format!("cc-{tag}"), body));
         let env = Env { cc: Some(cc), require_all: false };
         let direct_err =
             compile(&env, &dir.join("bad"), "c++20", &root.join(format!("compile-tmp-{tag}")))

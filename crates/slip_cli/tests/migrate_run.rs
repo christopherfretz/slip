@@ -18,6 +18,8 @@
 
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
@@ -43,10 +45,6 @@ fn slip_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_slip"))
 }
 
-fn find_clangxx() -> PathBuf {
-    oracle::clangxx()
-}
-
 fn write_cdb(dir: &Path, compiler: &Path, files: &[&str]) -> PathBuf {
     let dir_s = dir.to_string_lossy();
     let cc = compiler.to_string_lossy();
@@ -63,7 +61,7 @@ fn write_cdb(dir: &Path, compiler: &Path, files: &[&str]) -> PathBuf {
 }
 
 fn run_slip_env(args: &[OsString], harness: Option<&str>) -> (i32, String, String) {
-    let mut cmd = oracle::non_compiler(slip_bin());
+    let mut cmd = proc::program(slip_bin());
     cmd.args(args);
     cmd.env_remove("SLIP_HARNESS");
     if let Some(v) = harness {
@@ -228,10 +226,10 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     let pre_hashes: Vec<Digest> =
         tracked_files.iter().map(|p| content_digest(&fs::read(p).unwrap())).collect();
 
-    let clangxx = find_clangxx();
+    let clangxx = oracle::oracle();
     let cdb = write_cdb(
         &src,
-        &clangxx,
+        clangxx.as_command_word(),
         &[
             "ok_tu.cpp",
             "unchanged_tu.cpp",
@@ -361,7 +359,8 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
 
     // Judge edited units with real `clang++ -fsyntax-only -ivfsoverlay`.
     let clang_exit = |tu: &Path| -> i32 {
-        oracle::command(&clangxx)
+        clangxx
+            .compile()
             .args(["-std=c++20", "-fsyntax-only"])
             .arg(format!("-I{}", src.display()))
             .arg("-ivfsoverlay")
@@ -506,8 +505,8 @@ fn migrate_run_respects_max_rounds_cap() {
         "#include \"dep/keep.h\"\nnamespace legacy {\nint dep_anchor();\nint local_mover() { return 1; }\n}\n",
     )
     .unwrap();
-    let clangxx = find_clangxx();
-    let cdb = write_cdb(&src, &clangxx, &["mixed.cpp"]);
+    let clangxx = oracle::oracle();
+    let cdb = write_cdb(&src, clangxx.as_command_word(), &["mixed.cpp"]);
 
     let (code, stdout, stderr) = run_slip_env(
         &[
@@ -561,7 +560,7 @@ fn run_migrate(
     policy: Option<&str>,
     max_rounds: Option<u64>,
 ) -> Value {
-    let cdb = write_cdb(src, &find_clangxx(), files);
+    let cdb = write_cdb(src, oracle::oracle().as_command_word(), files);
     let summary = root.join("summary.json");
     let mut args: Vec<OsString> = ["migrate", "run", "--db"].iter().map(OsString::from).collect();
     args.push(cdb.into());
@@ -770,7 +769,7 @@ fn migration_run_distinguishes_unlisted_declarations_from_other_fold_errors() {
         fs::write(root.join("outside.h"), "namespace legacy { inline int f() { return 1; } }\n")
             .unwrap();
         fs::write(src.join("a.cpp"), source).unwrap();
-        let cdb = write_cdb(&src, &find_clangxx(), &["a.cpp"]);
+        let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
         let summary = root.join("summary.json");
         let (status, stdout, stderr) = run_slip_env(
             &[

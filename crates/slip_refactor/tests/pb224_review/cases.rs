@@ -16,7 +16,7 @@ const DEP: &str = "#pragma once\nnamespace dep { inline int g(double) { return 1
 /// against `zz_pre` and `zz_post`, runs both and returns the exit codes (`None`: the
 /// image does not compile, with the diagnostic).
 fn checker(done: &Done, inc: &str, expr: &str) -> [Result<i32, String>; 2] {
-    let cc = compiler();
+    let cc = oracle::oracle();
     let root = done.fx.tree.root();
     ["zz_pre", "zz_post"].map(|img| {
         let dir = root.join(img);
@@ -29,7 +29,7 @@ fn checker(done: &Done, inc: &str, expr: &str) -> [Result<i32, String>; 2] {
         )
         .unwrap();
         let exe = dir.join("zz_checker.out");
-        let o = oracle::link(&cc)
+        let o = cc.link()
             .args(["-std=c++20", "-Wno-everything"])
             .arg(format!("-I{}", dir.display()))
             .arg(&src)
@@ -373,11 +373,11 @@ fn rb_images(tag: &str, done: &Done, obs: &[(&str, &[&str])]) {
         posts.push(format!("--- {rel}\n{post}"));
     }
     eprintln!("pb-recheck-b {tag}: post\n{}\n{}", posts.join("\n"), done.summary());
-    let cc = compiler();
+    let cc = oracle::oracle();
     for &(main, args) in obs {
-        let (ok, diag) = clang(&cc, &pre_dir, main, args);
+        let (ok, diag) = clang(cc, &pre_dir, main, args);
         assert!(ok, "{tag}: pre {main}:\n{diag}");
-        let (ok, diag) = clang(&cc, &post_dir, main, args);
+        let (ok, diag) = clang(cc, &post_dir, main, args);
         assert!(ok, "{tag}: post {main}:\n{diag}\n{}", posts.join("\n"));
     }
 }

@@ -1025,12 +1025,12 @@ fn pipeline_with(
         std::fs::write(&p, bytes).unwrap();
         let _ = writeln!(report, "--- {rel}\n{}", String::from_utf8_lossy(bytes));
     }
-    let cc = compiler();
+    let cc = oracle::oracle();
     let mut post_ok = true;
     for tu in tus {
-        let (ok, d) = clang(&cc, &case.join("pre"), tu, args);
+        let (ok, d) = clang(cc, &case.join("pre"), tu, args);
         assert!(ok, "{tag}: the pre image of {tu} does not compile: {d}");
-        let (ok, d) = clang(&cc, &post_dir, tu, args);
+        let (ok, d) = clang(cc, &post_dir, tu, args);
         post_ok &= ok;
         report.push_str(&d);
     }

@@ -2533,7 +2533,8 @@ fn fr3_clang(name: &str, files: &[(&str, &[u8])], args: &[&str]) {
     for (path, bytes) in files {
         std::fs::write(dir.join(path), bytes).unwrap();
     }
-    let out = oracle::command(&oracle::clangxx())
+    let out = oracle::oracle()
+        .compile()
         .args(["-fsyntax-only", "-Wno-backslash-newline-escape", "-Wno-trigraphs"])
         .args(args)
         .arg(files[0].0)
@@ -3168,7 +3169,8 @@ fn fr4_preprocess(name: &str, src: &[u8], args: &[&str]) -> String {
         .join(name);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("a.cc"), src).unwrap();
-    let out = oracle::command(&oracle::clangxx())
+    let out = oracle::oracle()
+        .compile()
         .args(["-E", "-P", "-Wno-trigraphs"])
         .args(args)
         .arg("a.cc")

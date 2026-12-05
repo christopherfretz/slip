@@ -608,7 +608,7 @@ impl Shards for OneShard {
 const CLANG: &str = "clang++-19";
 
 fn clang(dir: &Path, args: &[&str]) -> Output {
-    oracle::command(&oracle::clangxx()).current_dir(dir).args(args).output().unwrap()
+    oracle::oracle().compile().current_dir(dir).args(args).output().unwrap()
 }
 
 /// Design 10 §3's three error cases, on every variant, without a module
@@ -621,10 +621,7 @@ fn clang(dir: &Path, args: &[&str]) -> Output {
 #[test]
 fn g1_clang_probes() {
     assert!(
-        oracle::command(&oracle::clangxx())
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success()),
+        oracle::oracle().compile().arg("--version").output().is_ok_and(|o| o.status.success()),
         "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
     );
     let root = scratch("clang");
@@ -786,10 +783,7 @@ fn config_dirs_refused() {
     }
     assert!(passed.is_empty(), "G1 lets pass: {passed:?}");
     assert!(
-        oracle::command(&oracle::clangxx())
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success()),
+        oracle::oracle().compile().arg("--version").output().is_ok_and(|o| o.status.success()),
         "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
     );
     let root = fs::canonicalize(scratch("cfg")).unwrap();
@@ -809,11 +803,7 @@ fn config_dirs_refused() {
         let mut a = vec!["-std=c++20", "-fsyntax-only", "-I."];
         a.extend_from_slice(extra);
         a.push("mid.cc");
-        oracle::user_config_premise(&oracle::clangxx())
-            .current_dir(&root)
-            .args(&a)
-            .output()
-            .unwrap()
+        oracle::oracle().user_config_premise().current_dir(&root).args(&a).output().unwrap()
     };
     let base = syntax(&[]);
     assert_ne!(base.status.code(), Some(0), "premise: {}", text(&base));
@@ -847,10 +837,7 @@ fn config_dirs_refused() {
 #[test]
 fn implicit_pch_is_not_g1_but_rejected() {
     assert!(
-        oracle::command(&oracle::clangxx())
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success()),
+        oracle::oracle().compile().arg("--version").output().is_ok_and(|o| o.status.success()),
         "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
     );
     for suffix in ["pch", "gch"] {

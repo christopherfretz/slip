@@ -2373,7 +2373,7 @@ fn clang_dump_command(
     tmp: &std::path::Path,
 ) -> std::process::Command {
     let target = side.target.as_deref().unwrap_or("x86_64-unknown-linux-gnu");
-    let mut cmd = oracle::command(&oracle::clangxx());
+    let mut cmd = oracle::oracle().compile();
     cmd.current_dir(dir)
         .env("TMPDIR", tmp)
         .arg(format!("-std={}", side.std))
@@ -2674,10 +2674,7 @@ fn kiln_sides(dir: &std::path::Path, std: &str) -> Vec<(String, Vec<Side>)> {
 #[test]
 fn review086_differential_on_the_review_programs() {
     assert!(
-        oracle::command(&oracle::clangxx())
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success()),
+        oracle::oracle().compile().arg("--version").output().is_ok_and(|o| o.status.success()),
         "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
     );
     let src = "\
@@ -2753,10 +2750,7 @@ fn review086_differential_refuses_an_oversized_dump() {
     });
     assert_eq!(calls, Ok(0));
     assert!(
-        oracle::command(&oracle::clangxx())
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success()),
+        oracle::oracle().compile().arg("--version").output().is_ok_and(|o| o.status.success()),
         "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
     );
     let side = Side {
@@ -2781,7 +2775,7 @@ fn review086_differential_refuses_an_oversized_dump() {
 #[test]
 #[allow(clippy::too_many_lines, reason = "the run, then the report of both directions")]
 fn item7_differential_against_clang() {
-    let version = oracle::command(&oracle::clangxx()).arg("--version").output().map_or_else(
+    let version = oracle::oracle().compile().arg("--version").output().map_or_else(
         |e| panic!("`{CLANG}` is required (checked by `cargo xtask ci` preflight): {e}"),
         |o| String::from_utf8_lossy(&o.stdout).into_owned(),
     );
@@ -3020,10 +3014,7 @@ fn run_isolated_child_test(child_name: &str, scratch_tag: &str) -> Vec<std::ffi:
 #[test]
 fn wp167_clang_dump_crash_leaves_no_tmp_files() {
     assert!(
-        oracle::command(&oracle::clangxx())
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success()),
+        oracle::oracle().compile().arg("--version").output().is_ok_and(|o| o.status.success()),
         "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
     );
     let leaked = run_isolated_child_test("wp167_clang_dump_crash_child", "wp167-isolated-tmp");
@@ -3097,10 +3088,7 @@ fn wp171_clang_crash_classification_and_allowlist() {
 #[test]
 fn wp171_differential_records_clang_crash_separately_from_errors() {
     assert!(
-        oracle::command(&oracle::clangxx())
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success()),
+        oracle::oracle().compile().arg("--version").output().is_ok_and(|o| o.status.success()),
         "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
     );
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

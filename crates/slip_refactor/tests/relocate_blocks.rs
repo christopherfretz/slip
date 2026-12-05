@@ -1014,7 +1014,8 @@ fn assert_post_compiles_cxx20(tag: &str, post_files: &BTreeMap<String, Vec<u8>>)
         {
             continue;
         }
-        let out = oracle::command(&oracle::clangxx())
+        let out = oracle::oracle()
+            .compile()
             .args(["-std=c++20", "-fsyntax-only", &inc])
             .arg(root.join(rel))
             .output()

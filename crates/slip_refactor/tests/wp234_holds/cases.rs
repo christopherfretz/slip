@@ -141,11 +141,11 @@ fn run_full_expect_verify_rejected(
         }
         posts.push(format!("--- {rel}\n{post}"));
     }
-    let cc = compiler();
+    let cc = oracle::oracle();
     for &(main, args) in obs {
-        let (ok, diag) = clang(&cc, &pre_dir, main, args);
+        let (ok, diag) = clang(cc, &pre_dir, main, args);
         assert!(ok, "{tag}: pre image of {main} failed to compile:\n{diag}");
-        let (ok, diag) = clang(&cc, &post_dir, main, args);
+        let (ok, diag) = clang(cc, &post_dir, main, args);
         assert!(ok, "{tag}: post image of {main} failed to compile:\n{diag}\n{}", posts.join("\n"));
     }
     link_run(tag, &done, mains);
@@ -206,10 +206,11 @@ fn run_full_rule(
 /// Verifies with `nm -C` on the post-image executable (compiled with `-O0` so moved non-inline
 /// functions remain visible symbols) that every `expected` demangled symbol substring is present.
 fn assert_nm_post(tag: &str, done: &Done, mains: &[&str], expected: &[&str]) {
-    let cc = compiler();
+    let cc = oracle::oracle();
     let post_dir = done.fx.tree.root().join("zz_post");
     let bin = post_dir.join("nm_check.out");
-    let st = oracle::link(&cc)
+    let st = cc
+        .link()
         .args(["-std=c++20", "-O0", "-Wno-everything"])
         .arg(format!("-I{}", post_dir.display()))
         .arg(format!("-I{}/dep", post_dir.display()))
@@ -226,14 +227,7 @@ fn assert_nm_post(tag: &str, done: &Done, mains: &[&str], expected: &[&str]) {
     // `llvm-nm` of the oracle's own installation (beside the real file of
     // the identified `clang++-19`, its `InstalledDir:`), not an `nm` from
     // `PATH` (WP-283 fix round 1, N-2).
-    let real = std::fs::canonicalize(&cc).expect("the oracle's real file");
-    let llvm_nm = real.with_file_name("llvm-nm");
-    let nm = oracle::non_compiler(&llvm_nm)
-        .env_clear()
-        .arg("-C")
-        .arg(&bin)
-        .output()
-        .expect("run llvm-nm -C");
+    let nm = cc.tool(oracle::LlvmTool::Nm).arg("-C").arg(&bin).output().expect("run llvm-nm -C");
     assert!(nm.status.success(), "{tag}: nm failed");
     let syms = String::from_utf8_lossy(&nm.stdout);
     for needle in expected {
@@ -1400,7 +1394,7 @@ fn adl_hold_f1() {
     assert!(r.reasons("legacy::operator|").contains(&StayReason::S4Adl), "{}", r.summary());
     assert!(!stays_either(&r, "legacy::K"), "K over-stays:\n{}", r.summary());
 
-    let cc = compiler();
+    let cc = oracle::oracle();
     let bad_dir = r.fx.tree.root().join("bad_post");
     std::fs::create_dir_all(&bad_dir).unwrap();
     let bad_x = "namespace acme {\nnamespace detail {\ntemplate <class E> constexpr E operator|(E a, E b) { return E(unsigned(a) | unsigned(b)); }\n}\n\
@@ -1410,7 +1404,8 @@ fn adl_hold_f1() {
     std::fs::write(bad_dir.join("x.h"), bad_x).unwrap();
     std::fs::write(bad_dir.join("m.cpp"), bad_m).unwrap();
     let bin = bad_dir.join("bad.out");
-    let st = oracle::link(&cc)
+    let st = cc
+        .link()
         .args(["-std=c++20", "-I"])
         .arg(&bad_dir)
         .arg(bad_dir.join("m.cpp"))
@@ -2304,10 +2299,11 @@ fn adl_hold_f1_var1_extern_c_variable() {
             std::fs::write(d.join(rel), text).unwrap();
         }
     }
-    let cc = compiler();
+    let cc = oracle::oracle();
     let run_exe = |dir: &Path| -> i32 {
         let bin = dir.join("p.out");
-        let o = oracle::link(&cc)
+        let o = cc
+            .link()
             .args(["-std=c++20", "-O0", "-Wno-everything"])
             .arg(format!("-I{}", dir.display()))
             .arg(format!("-I{}/dep", dir.display()))

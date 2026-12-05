@@ -269,7 +269,8 @@ fn compile_with(
             .collect(),
     };
     for (tu, flags) in tus {
-        let out = oracle::command(&oracle::clangxx())
+        let out = oracle::oracle()
+            .compile()
             .args(["-std=c++20", "-fsyntax-only"])
             .args(extra)
             .arg(format!("-I{}", root.display()))

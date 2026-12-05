@@ -22,7 +22,7 @@ mod oracle;
 mod wp222_oracle;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::ParseOptions;
@@ -72,13 +72,9 @@ impl Shards for VecShards {
     }
 }
 
-fn compiler() -> PathBuf {
-    oracle::clangxx()
-}
-
 fn check_clang(dir: &Path, main: &str, label: &str) {
-    let cc = compiler();
-    let o = oracle::command(&cc)
+    let o = oracle::oracle()
+        .compile()
         .args(["-std=c++20", "-fsyntax-only", "-Wno-everything"])
         .arg(format!("-I{}", dir.display()))
         .arg(format!("-I{}/dep", dir.display()))

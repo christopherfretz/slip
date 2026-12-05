@@ -217,9 +217,15 @@ fn cohort_source(fixtures: &[&str]) -> String {
     src
 }
 
-fn oracle_run(root: &Path, clang: &Path, mode: ProofMode, args: &[&str], source: &str) -> Output {
-    // S4 will replace oracle::command(clang) with Oracle::compile.
-    oracle::command(clang)
+fn oracle_run(
+    root: &Path,
+    clang: &oracle::Oracle,
+    mode: ProofMode,
+    args: &[&str],
+    source: &str,
+) -> Output {
+    clang
+        .compile()
         .current_dir(root)
         .env("TMPDIR", root.join(".oracle-tmp"))
         .arg("-std=c++20")
@@ -230,7 +236,12 @@ fn oracle_run(root: &Path, clang: &Path, mode: ProofMode, args: &[&str], source:
         .expect("run the K7 proof oracle")
 }
 
-fn macro_dump(root: &Path, clang: &Path, mode: ProofMode, source: &str) -> Result<Vec<u8>, String> {
+fn macro_dump(
+    root: &Path,
+    clang: &oracle::Oracle,
+    mode: ProofMode,
+    source: &str,
+) -> Result<Vec<u8>, String> {
     let out = oracle_run(root, clang, mode, &["-E", "-dM", "-x", "c++"], source);
     if out.status.success() {
         Ok(out.stdout)
@@ -272,7 +283,7 @@ fn compare_macro_dumps(mode: ProofMode, baseline: &[u8], actual: &[u8]) -> Resul
 
 fn run_cohort(
     root: &Path,
-    clang: &Path,
+    clang: &oracle::Oracle,
     fixtures: &[&str],
     baselines: &mut [Option<Vec<u8>>; MODES.len()],
 ) -> Result<(), String> {
@@ -316,7 +327,7 @@ fn run_clang_proofs(root: &Path, names: &[String]) -> Result<(), String> {
         .expect("write the complete proof inventory");
     check_inventory(root, names)?;
     fs::create_dir(root.join(".oracle-tmp")).expect("create the oracle's temporary directory");
-    let clang = oracle::clangxx();
+    let clang = oracle::oracle();
     let mut baselines = std::array::from_fn(|_| None);
     // Bound clang's diagnostic recovery work per translation unit.
     let mut cohort = Vec::with_capacity(64);
@@ -324,17 +335,17 @@ fn run_clang_proofs(root: &Path, names: &[String]) -> Result<(), String> {
         if name == "ours_class_qualifier_mx" {
             // The binding error's typo correction can suggest a sibling's
             // W::v when this case shares a translation unit.
-            run_cohort(root, &clang, &[name.as_str()], &mut baselines)?;
+            run_cohort(root, clang, &[name.as_str()], &mut baselines)?;
             continue;
         }
         cohort.push(name.as_str());
         if cohort.len() == 64 {
-            run_cohort(root, &clang, &cohort, &mut baselines)?;
+            run_cohort(root, clang, &cohort, &mut baselines)?;
             cohort.clear();
         }
     }
     if !cohort.is_empty() {
-        run_cohort(root, &clang, &cohort, &mut baselines)?;
+        run_cohort(root, clang, &cohort, &mut baselines)?;
     }
     Ok(())
 }

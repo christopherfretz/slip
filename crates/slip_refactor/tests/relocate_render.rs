@@ -17,12 +17,14 @@
 pub(crate) mod common;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use common::verify_cli;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use slip_kiln::ParseOptions;
 use slip_kiln::kiln::ast::decl::DeclKind;
@@ -383,12 +385,9 @@ impl Done {
     }
 }
 
-fn compiler() -> PathBuf {
-    oracle::clangxx()
-}
-
-fn clang(cc: &Path, dir: &Path, main: &str, args: &[&str]) -> (bool, String) {
-    let o = oracle::command(cc)
+fn clang(cc: &oracle::Oracle, dir: &Path, main: &str, args: &[&str]) -> (bool, String) {
+    let o = cc
+        .compile()
         .args(["-std=c++20", "-fsyntax-only", "-Wno-everything"])
         .args(args)
         .arg(format!("-I{}", dir.display()))
@@ -775,11 +774,11 @@ fn check_compiles(tag: &str, done: &Done, obs: &[(&str, &[&str])]) -> Vec<String
         }
         posts.push(format!("--- {rel}\n{post}"));
     }
-    let cc = compiler();
+    let cc = oracle::oracle();
     for &(main, args) in obs {
-        let (ok, diag) = clang(&cc, &pre_dir, main, args);
+        let (ok, diag) = clang(cc, &pre_dir, main, args);
         assert!(ok, "{tag}: the pre image of {main} does not compile:\n{diag}");
-        let (ok, diag) = clang(&cc, &post_dir, main, args);
+        let (ok, diag) = clang(cc, &post_dir, main, args);
         assert!(
             ok,
             "{tag}: the post image of {main} does not compile:\n{diag}\n{}\n{}",
@@ -895,11 +894,11 @@ fn run_n3_rejected(
         }
         posts.push(format!("--- {rel}\n{post}"));
     }
-    let cc = compiler();
+    let cc = oracle::oracle();
     for &(main, args) in obs {
-        let (ok, diag) = clang(&cc, &pre_dir, main, args);
+        let (ok, diag) = clang(cc, &pre_dir, main, args);
         assert!(ok, "{tag}: pre image of {main} failed to compile:\n{diag}");
-        let (ok, diag) = clang(&cc, &post_dir, main, args);
+        let (ok, diag) = clang(cc, &post_dir, main, args);
         assert!(
             !ok && diag.contains(expected_post_err),
             "{tag}: expected post compile failure containing `{expected_post_err}` \
@@ -3868,11 +3867,12 @@ fn render_sfg3_keyword_in_header() {
 /// program with `clang++-19` (gate prerequisite checked by `cargo xtask ci` preflight):
 /// the pre image must link, and so must the post image.
 fn link(tag: &str, done: &Done, mains: &[&str]) {
-    let cc = compiler();
+    let cc = oracle::oracle();
     let root = done.fx.tree.root();
     for img in ["zz_pre", "zz_post"] {
         let dir = root.join(img);
-        let o = oracle::link(&cc)
+        let o = cc
+            .link()
             .args(["-std=c++20", "-Wno-everything"])
             .arg(format!("-I{}", dir.display()))
             .arg(format!("-I{}/dep", dir.display()))
@@ -5480,7 +5480,7 @@ fn link_run(tag: &str, done: &Done, mains: &[&str]) {
     link(tag, done, mains);
     let root = done.fx.tree.root();
     for img in ["zz_pre", "zz_post"] {
-        let st = oracle::non_compiler(root.join(img).join("a.out")).status().expect("run a.out");
+        let st = proc::built(&root.join(img).join("a.out")).status().expect("run a.out");
         assert!(st.success(), "{tag}: the {img} program exits {st}:\n{}", done.summary());
     }
 }
@@ -6044,13 +6044,13 @@ fn render_fr11_using_enum_requalifies() {
         "stay legacy::E\n",
     );
     assert!(r.stays("legacy::E") && !r.stays("legacy::g"), "{}", r.summary());
-    let cc = compiler();
+    let cc = oracle::oracle();
     let dir = r.fx.tree.root().join("zz_post");
     for (rel, pre, marks) in &r.fx.sources {
         std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
         std::fs::write(dir.join(rel), render(&r, rel, pre, marks)).unwrap();
     }
-    let (ok, _) = clang(&cc, &dir, "m.cpp", &[]);
+    let (ok, _) = clang(cc, &dir, "m.cpp", &[]);
     assert!(!ok, "the kept spelling `legacy::b` compiles:\n{}", r.summary());
 }
 
@@ -6421,12 +6421,12 @@ fn render_fr12_keyless_holder_rows() {
                     std::fs::write(d.join(rel), text).unwrap();
                 }
             }
-            let cc = compiler();
+            let cc = oracle::oracle();
             for &(main, args) in &obs {
-                let (ok, diag) = clang(&cc, &pre_dir, main, args);
+                let (ok, diag) = clang(cc, &pre_dir, main, args);
                 assert!(ok, "{tag}: pre image of {main} failed:\n{diag}");
             }
-            let (ok, diag) = clang(&cc, &post_dir, "c.cpp", &[]);
+            let (ok, diag) = clang(cc, &post_dir, "c.cpp", &[]);
             assert!(
                 !ok && diag.contains("call to 'rf' is ambiguous"),
                 "{tag}: expected S5 arrival ambiguity in c.cpp, got ok={ok}:\n{diag}"
@@ -6510,7 +6510,7 @@ fn render_fr12_keyless_unheld_fails_closed() {
         ),
         "{e}"
     );
-    let cc = compiler();
+    let cc = oracle::oracle();
     let t = Tree::new(
         &common::work_root(),
         "fr12_unheld_pre",
@@ -6527,7 +6527,8 @@ fn render_fr12_keyless_unheld_fails_closed() {
     .expect("create tree");
     for (srcs, exe) in [(&["y.cpp", "m.cpp"][..], "a.out"), (&["m2.cpp"][..], "b.out")] {
         let dir = t.root();
-        let o = oracle::link(&cc)
+        let o = cc
+            .link()
             .args(["-std=c++20", "-Wno-everything"])
             .arg(format!("-I{}", dir.display()))
             .args(srcs.iter().map(|m| dir.join(m)))
@@ -6536,7 +6537,7 @@ fn render_fr12_keyless_unheld_fails_closed() {
             .output()
             .expect("run clang++");
         assert!(o.status.success(), "{exe}: {}", String::from_utf8_lossy(&o.stderr));
-        let st = oracle::non_compiler(dir.join(exe)).status().expect("run");
+        let st = proc::built(&dir.join(exe)).status().expect("run");
         assert!(st.success(), "{exe} exits {st}");
     }
 }
@@ -9367,10 +9368,10 @@ fn render_wp232_variant_keyless_excluded_from_kept() {
             std::fs::write(d.join(rel), text).unwrap();
         }
     }
-    let cc = compiler();
-    let (ok, diag) = clang(&cc, &pre_dir, "m.cpp", &[]);
+    let cc = oracle::oracle();
+    let (ok, diag) = clang(cc, &pre_dir, "m.cpp", &[]);
     assert!(ok, "pre compile failed:\n{diag}");
-    let (ok, diag) = clang(&cc, &post_dir, "m.cpp", &[]);
+    let (ok, diag) = clang(cc, &post_dir, "m.cpp", &[]);
     assert!(ok, "post compile failed:\n{diag}");
     // Extract recorded 1 unkeyed (`rf`), 1 keyed unnamed (`using namespace ext;`), and `K`.
     let mut unkeyed_names = Vec::new();

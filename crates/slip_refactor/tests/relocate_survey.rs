@@ -16,6 +16,8 @@
 mod common;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -45,29 +47,47 @@ fn rule() -> MigrateRule {
 }
 
 fn check_clang_syntax(root: &std::path::Path, main: &str, extra_args: &[&str]) {
-    // `SLIP_CLANGXX` (a path, or a name on `PATH`) overrides when the test
-    // runs outside the gate, which removes it (WP-246).
-    let clang = std::env::var("SLIP_CLANGXX").unwrap_or_else(|_| "clang++-19".to_owned());
-    let bin = if clang.contains('/') {
-        Some(std::path::PathBuf::from(&clang))
-    } else if clang == "clang++-19" {
-        oracle::find(&["clang++-19", "clang++"])
-    } else {
-        oracle::find(&[clang.as_str()])
-    };
-    let bin = bin.unwrap_or_else(|| panic!("`{clang}` (or `clang++`) is not on PATH"));
-    let out = oracle::command(&bin)
+    let out = oracle::oracle()
+        .compile()
         .arg("-std=c++20")
         .arg("-fsyntax-only")
         .arg(format!("-I{}", root.display()))
         .args(extra_args)
         .arg(root.join(main))
         .output()
-        .unwrap_or_else(|e| panic!("failed to run {}: {e}", bin.display()));
+        .expect("run the identified clang++-19");
     assert!(
         out.status.success(),
-        "{clang} -std=c++20 -fsyntax-only failed on `{main}`:\n{}",
+        "clang++-19 -std=c++20 -fsyntax-only failed on `{main}`:\n{}",
         String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn wp283_survey_verdict_ignores_direct_compiler_override() {
+    const CHILD_ROOT: &str = "SLIP_WP283_SURVEY_CHILD_ROOT";
+    if let Some(root) = std::env::var_os(CHILD_ROOT) {
+        check_clang_syntax(std::path::Path::new(&root), "identified.cpp", &[]);
+        println!("identified Clang checked the survey fixture");
+        return;
+    }
+    let fixture = Tree::new(
+        &common::work_root(),
+        "wp283-survey-oracle",
+        &[("identified.cpp", b"static_assert(__clang_major__ == 19);\n")],
+    )
+    .unwrap();
+    let output = proc::program(std::env::current_exe().unwrap())
+        .args(["--exact", "wp283_survey_verdict_ignores_direct_compiler_override", "--nocapture"])
+        .env(CHILD_ROOT, fixture.root())
+        .env("SLIP_CLANGXX", fixture.root().join("bogus-clang"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("identified Clang checked the survey fixture"),
+        "{output:?}"
     );
 }
 
