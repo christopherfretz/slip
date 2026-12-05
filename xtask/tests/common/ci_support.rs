@@ -322,6 +322,7 @@ impl FakeHost {
                  fi\n\
                  printf 'Debian clang version 19.1.7 (fake clang++-19)\\n' >&2\n\
                  printf 'Selected GCC installation: %s\\n' '{gcc}' >&2\n\
+                 printf 'InstalledDir: %s\\n' '{inst}' >&2\n\
                  printf '#include \"...\" search starts here:\\n' >&2\n\
                  printf '#include <...> search starts here:\\n' >&2\n\
                  if [ \"$is_libcxx\" = 1 ]; then\n\
@@ -336,6 +337,7 @@ impl FakeHost {
                  printf 'End of search list.\\n' >&2\n\
                  exit 0\n",
                 gcc = gcc_dir.display(),
+                inst = bin_dir.canonicalize().unwrap().display(),
                 lc = libcxx_dir.display(),
                 lstd = libstdcxx_dir.display(),
                 ob = oracle_builtin.display(),

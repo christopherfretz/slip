@@ -209,7 +209,7 @@ fn assert_nm_post(tag: &str, done: &Done, mains: &[&str], expected: &[&str]) {
     let cc = compiler();
     let post_dir = done.fx.tree.root().join("zz_post");
     let bin = post_dir.join("nm_check.out");
-    let st = std::process::Command::new(&cc)
+    let st = oracle::link(&cc)
         .args(["-std=c++20", "-O0", "-Wno-everything"])
         .arg(format!("-I{}", post_dir.display()))
         .arg(format!("-I{}/dep", post_dir.display()))
@@ -1400,7 +1400,7 @@ fn adl_hold_f1() {
     std::fs::write(bad_dir.join("x.h"), bad_x).unwrap();
     std::fs::write(bad_dir.join("m.cpp"), bad_m).unwrap();
     let bin = bad_dir.join("bad.out");
-    let st = std::process::Command::new(&cc)
+    let st = oracle::link(&cc)
         .args(["-std=c++20", "-I"])
         .arg(&bad_dir)
         .arg(bad_dir.join("m.cpp"))
@@ -2297,7 +2297,7 @@ fn adl_hold_f1_var1_extern_c_variable() {
     let cc = compiler();
     let run_exe = |dir: &Path| -> i32 {
         let bin = dir.join("p.out");
-        let o = std::process::Command::new(&cc)
+        let o = oracle::link(&cc)
             .args(["-std=c++20", "-O0", "-Wno-everything"])
             .arg(format!("-I{}", dir.display()))
             .arg(format!("-I{}/dep", dir.display()))

@@ -27,6 +27,8 @@
 #![forbid(unsafe_code)]
 
 mod common;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -606,7 +608,7 @@ impl Shards for OneShard {
 const CLANG: &str = "clang++-19";
 
 fn clang(dir: &Path, args: &[&str]) -> Output {
-    Command::new(CLANG).current_dir(dir).args(args).output().unwrap()
+    oracle::command(&oracle::clangxx()).current_dir(dir).args(args).output().unwrap()
 }
 
 /// Design 10 §3's three error cases, on every variant, without a module
@@ -619,7 +621,10 @@ fn clang(dir: &Path, args: &[&str]) -> Output {
 #[test]
 fn g1_clang_probes() {
     assert!(
-        Command::new(CLANG).arg("--version").output().is_ok_and(|o| o.status.success()),
+        oracle::command(&oracle::clangxx())
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success()),
         "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
     );
     let root = scratch("clang");
@@ -781,7 +786,10 @@ fn config_dirs_refused() {
     }
     assert!(passed.is_empty(), "G1 lets pass: {passed:?}");
     assert!(
-        Command::new(CLANG).arg("--version").output().is_ok_and(|o| o.status.success()),
+        oracle::command(&oracle::clangxx())
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success()),
         "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
     );
     let root = fs::canonicalize(scratch("cfg")).unwrap();
@@ -833,7 +841,10 @@ fn config_dirs_refused() {
 #[test]
 fn implicit_pch_is_not_g1_but_rejected() {
     assert!(
-        Command::new(CLANG).arg("--version").output().is_ok_and(|o| o.status.success()),
+        oracle::command(&oracle::clangxx())
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success()),
         "`{CLANG}` is required (checked by `cargo xtask ci` preflight)"
     );
     for suffix in ["pch", "gch"] {

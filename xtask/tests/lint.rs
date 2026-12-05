@@ -841,3 +841,43 @@ fn s3_retired_causes() {
         ]
     );
 }
+
+// §3 `oracle-spawn` (WP-283): no test crate spawns a compiler but through
+// `tests/common/oracle.rs`. The sites WP-278's review found (SF-2): a named
+// constant, a literal, a variable named for the compiler; and what the lint
+// does not read: the constructor itself, non-test sources, xtask's tests, a
+// `Command::new` of another program, a compiler named in an argument.
+#[test]
+fn s3_oracle_spawn() {
+    let f = Fixture::new("oracle-spawn");
+    let bad = "const CLANG: &str = \"clang++-19\";\n\
+               fn a(cc: &std::path::Path) {\n\
+               \x20   std::process::Command::new(CLANG).arg(\"--version\");\n\
+               \x20   let out = std::process::Command::new(\"clang++-19\").output();\n\
+               \x20   std::process::Command::new(&cc).status();\n\
+               \x20   std::process::Command::new(\"patch\").arg(\"clang++-19\");\n\
+               \x20   std::process::Command::new(SLIP).args([\"--cc\", \"clang++-19\"]);\n\
+               }\n";
+    f.write("crates/slip_cli/tests/g1.rs", bad);
+    f.write("crates/slip_refactor/tests/wp234_holds/cases.rs", bad);
+    f.write("tests/common/helper.rs", "fn h() { std::process::Command::new(\"gcc\"); }\n");
+    // Not read: the constructor, non-test code, xtask's tests.
+    f.write("tests/common/oracle.rs", bad);
+    f.write("crates/slip_cli/src/x.rs", bad);
+    f.write("xtask/tests/x.rs", bad);
+    let msg = "oracle-spawn: spawns a compiler with `Command::new`; build the process with \
+               `tests/common/oracle.rs` (`oracle::command`, `oracle::link`), the constructor \
+               whose clang the gate identifies (spec/harness.md §2)";
+    assert_eq!(
+        lint(&f),
+        [
+            format!("crates/slip_cli/tests/g1.rs:3: {msg}"),
+            format!("crates/slip_cli/tests/g1.rs:4: {msg}"),
+            format!("crates/slip_cli/tests/g1.rs:5: {msg}"),
+            format!("crates/slip_refactor/tests/wp234_holds/cases.rs:3: {msg}"),
+            format!("crates/slip_refactor/tests/wp234_holds/cases.rs:4: {msg}"),
+            format!("crates/slip_refactor/tests/wp234_holds/cases.rs:5: {msg}"),
+            format!("tests/common/helper.rs:1: {msg}"),
+        ]
+    );
+}

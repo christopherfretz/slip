@@ -161,7 +161,10 @@ nothing runs.
   in the gate, Kiln must select an LLVM 19 installation (`opt`, `llc`,
   and `clang++` in `bin/`, apt package `llvm-19`), and the oracle is the
   `clang++` of the LLVM installation Kiln selected (same real path:
-  `realpath(clang++-19 on PATH) == realpath(kiln.clangxx)`), started
+  `realpath(clang++-19 on PATH) == realpath(kiln.clangxx)`, and clang's
+  `-v` output for each probe command reports as `InstalledDir:` exactly
+  the directory of `realpath(kiln.clangxx)`, so a wrapper Kiln itself
+  selected, which runs another clang, is refused; WP-283), started
   only by `oracles::clang_command` (§6.4): an exact environment
   (`TMPDIR`), `--no-default-config`, and the arguments xtask gives it.
   Preflight observes the oracle only through that same constructor, in a
@@ -192,6 +195,19 @@ nothing runs.
 - `kiln` runs the same clippy and test with
   `-p slip_kiln -p slip_digest -p slip_script -p slip_refactor -p slip_cli`,
   the test only if clippy passed.
+- **Each step that runs the oracle identifies it first (WP-283).** The
+  test binaries of `test` and `kiln` start `clang++-19` (only through
+  `tests/common/oracle.rs`, §6.4, held by the `oracle-spawn` lint, §3),
+  and `transform` and `clang-lint` start it through `xtask transform`.
+  Before running anything, each of these steps repeats preflight's
+  checks of the oracle: the probes ran, `clang++-19` is on `PATH`, Kiln's
+  toolchain query succeeded and names a `clangxx`, the identity, the
+  `InstalledDir:` of every probe command, the oracle's LLVM major (19)
+  and Kiln's `llvm_major` against it, and the search lists. Any failure
+  is printed as `<step>: <reason>` and fails the step before cargo or
+  `xtask transform` runs. Under `--quick` the `test` step builds no
+  `slip` and does not identify the oracle; it prints
+  ``test: note: the clang oracle is not identified under `--quick` (spec/harness.md §2)``.
 - The `test` and `kiln` steps build every test target and do not run those
   of `NOT_IN_GATE` (`xtask/src/ci.rs`), each covered whole by another
   target the gate runs; the step prints `<step>: note: not run in the gate
@@ -247,7 +263,8 @@ POSIX locale. Cargo is `$CARGO` if set and non-empty, else `cargo` on
 **What a green gate does not show.** The gate is built against the
 configuration a host happens to have, not against one made to fool it.
 (1) Preflight refuses any wrapper, copy, or other driver for `clang++-19`
-whose real path differs from `kiln.clangxx`, whereas `clang-19` and the
+whose real path differs from `kiln.clangxx` or that reports another
+`InstalledDir:`, whereas `clang-19` and the
 other tools are still only recorded or required (see L7). Nor does it
 record what else the `PATH` that cargo's children see selects: the
 linker (`cc`) rustc runs and the programs a build script runs (`git`, a
@@ -307,11 +324,15 @@ and `clang++` in `/usr/lib/llvm-19/bin`) so Kiln selects LLVM 19 and
 exposes `kiln.clangxx` for preflight's identity check. Even with a green
 preflight, the following remain outside what the gate checks:
 
-- **L1, files (extends limit 4).** Identity is a path, not contents. A
-  changed driver file at the selected installation's `bin/clang++`, or
-  changed files inside a compared directory or inside either resource
-  directory, are not seen. The canary (§6.4) still fails an oracle that
-  cannot reject.
+- **L1, files (extends limit 4).** Identity is a path and clang's own
+  report of its installation (`InstalledDir:`), not contents. A wrapper
+  at the selected installation's `bin/clang++` that runs another clang is
+  refused (that clang reports its own directory), but a changed driver
+  that still reports the selected directory (a binary rebuilt in place, or
+  a wrapper running clang with `-no-canonical-prefixes` and its own path
+  as `argv[0]`), or changed files inside a compared directory or inside
+  either resource directory, are not seen. The canary (§6.4) still fails
+  an oracle that cannot reject.
 - **L2, builtin headers.** Kiln's and clang's builtin headers are
   different files by design. Preflight compares where they are searched,
   not what they hold; a header only one of them ships resolves
@@ -337,6 +358,16 @@ preflight, the following remain outside what the gate checks:
   (`KILN_RESOURCE_DIR`, `KILN_LLVM_DIR`) work there as before.
 - **L7, other tools.** Identity covers `clang++-19` only. `clang-19` and
   the remaining tools are recorded or required, not identified.
+- **L8, `--quick`.** The commit tier's `test` step identifies no oracle
+  (above); a test binary's clang is then whatever `clang++-19` is first
+  on `PATH`.
+- **L9, the test crates' spawns.** The `oracle-spawn` lint (§3) sees a
+  `Command::new` whose argument names a compiler; a compiler reached
+  under another name, or started another way, is not seen. `InstalledDir:`
+  is checked for the four probe commands, not for each test's own flags
+  (L4): a test passing `-no-canonical-prefixes` to a link elsewhere is not
+  seen. `xtask`'s own tests start stand-ins and clang as the subjects of
+  the harness they test and are outside the lint.
 
 A cargo that cannot be started fails the step with
 ``cannot run `<cargo> <args>`: <error>``.
@@ -619,6 +650,7 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
 | `metered` | The metered views behind the digest and inclusion cost guards cannot be bypassed: `crates/slip_digest/src/units.rs` (`mod chain_list`), `crates/slip_digest/src/walk.rs` (`mod metered`) and `crates/slip_kiln/src/inclusions.rs` (`mod metered`) keep their module, read none of its guarded fields outside it, implement no borrowing trait for a metered list and define no `as_slice` (WP-235). |
 | `retired-causes` | No digest cause deleted from the code (the table `RETIRED` of `xtask/src/lint/retired_causes.rs`) is named in a listed file under `spec/`, `docs/` or `crates/*/src/`, except the dated records `spec/landed/`, `docs/wp/` and `docs/design/notes/` (WP-231). |
+| `oracle-spawn` | No `.rs` file under `crates/*/tests/` or `tests/common/` but `tests/common/oracle.rs` starts a compiler with `Command::new` (WP-283, §2, §6.4). |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -772,6 +804,19 @@ in both places.
   lint's own tests may spell the causes. A retired cause left in a spec, a
   ledger row or a request reads as a guard that still fails closed (WP-231
   re-check c N1); reviving one means taking it off the table.
+- **`oracle-spawn`.** Each listed `.rs` file under `crates/<crate>/tests/`
+  or `tests/common/`, but `tests/common/oracle.rs`, is read as Rust
+  tokens (comments skipped, string literals whole). A `Command::new(…)`,
+  where the type is any identifier ending in `Command`, is a violation
+  at its line when its argument holds a string literal naming a compiler
+  (containing `clang`, `gcc` or `g++`, or exactly `cc`, `c++` or `cxx`, in
+  any case), an identifier with a `_`-separated part that is `cc`, `cxx`,
+  `gcc`, `gxx`, `compiler` or `compilers` or starts with `clang`, or a
+  name the file binds with `const`, `static` or `let` directly to such a
+  literal: ``spawns a compiler with `Command::new`; build the process with
+  `tests/common/oracle.rs` (`oracle::command`, `oracle::link`), the
+  constructor whose clang the gate identifies (spec/harness.md §2)``. A
+  compiler reached under another name is not seen (§2, L9).
 
 ## 4. Work packages
 
@@ -1160,7 +1205,14 @@ runs that absolute program path with a cleared environment holding
 `TMPDIR` only, `--no-default-config` as its first argument, the command
 arguments, `-fsyntax-only`, `-fno-crash-diagnostics`, and (on written
 trees) `-MD -MF`. A compiler needing more environment, or older than
-clang 16 (`--no-default-config`), is not supported as the oracle. When a
+clang 16 (`--no-default-config`), is not supported as the oracle. In the
+test crates, clang is started only through `tests/common/oracle.rs`
+(WP-283): `oracle::command` gives the same shape (absolute program,
+cleared environment holding `TMPDIR` only, `--no-default-config` first,
+then `-fno-crash-diagnostics`) and `oracle::link` adds `-fuse-ld=lld`
+for a test that links, since no `PATH` finds `ld`; `oracle::clangxx()`
+is the `clang++-19` on `PATH`, the one the gate's `test` and `kiln` steps
+identify (§2). When a
 compiler is selected, `xtask transform`
 (normal runs and `--clang-lint`) prints
 `clang: <resolved-abs-path> (<--version>)`, the path resolved as on the
@@ -1254,7 +1306,11 @@ checks, in order:
    `frontend command failed due to signal`) fails the check, naming the
    command, even when both images fail the same way (the two units
    clang rejects in `llvm`, §8.7, must be rejected with status 1 the
-   same way);
+   same way). Before any of it, the drivers the plan's commands use (and
+   only those) are resolved on `PATH` and identified as `corpus migrate`'s
+   judge does (§6.6): each the same real file as Kiln's `clangxx`, and
+   each command, run with its own arguments and `-###`, reporting that
+   file's directory as `InstalledDir:`;
 5. with `--build`: the patch is applied to a copy of the source
    directory under the corpus's build directory; the copy is configured
    and generated as the corpus is (§8.3) and built with clang (`all`);
@@ -1490,12 +1546,19 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   including when an earlier run's directory was kept.
 - **Judges on the final image.** For each selected TU whose inputs include a
   file changed in the final overlay:
-  - **(a) `clang`:** resolves the corpus's `c_compiler` / `cxx_compiler` to
-    absolute paths (`resolve_clang_path`), verifies every distinct judge
-    compiler's canonical path equals Kiln's selected `clang++` from
-    `slip toolchain --json` (`realpath(judge) == realpath(kiln.clangxx)`,
-    Design 257r §2 D3 — refusing wrappers, copies, and other drivers before
-    spawning), and spawns each TU's compile command strictly through
+  - **(a) `clang`:** resolves the drivers the edited TUs use (the corpus's
+    `c_compiler` for C, `cxx_compiler` otherwise; a driver no edited TU
+    uses is not looked up) to absolute paths (`resolve_clang_path`), asks
+    Kiln once (`slip toolchain --json` with `PATH` set to the one the
+    drivers were found in), verifies every distinct judge compiler's
+    canonical path equals Kiln's selected `clang++`
+    (`realpath(judge) == realpath(kiln.clangxx)`, Design 257r §2 D3 —
+    refusing wrappers, copies, and other drivers before spawning; a failed
+    or malformed query, or no `clangxx`, refuses too), runs each TU's
+    command with its own arguments and `-###` through the same constructor
+    and requires `InstalledDir:` to be the directory of
+    `realpath(kiln.clangxx)` (WP-283: `-no-canonical-prefixes` with a link
+    elsewhere would read another installation), and spawns each TU's compile command strictly through
     `oracles::clang_command` (Design 257r §2 D1: `env_clear()`, `TMPDIR` only,
     `--no-default-config` first, `-fsyntax-only`, `-fno-crash-diagnostics`,
     plus `-ivfsoverlay <vfs>`), bounded by the jobserver and `-j`, matching

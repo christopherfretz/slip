@@ -17,6 +17,8 @@
 //!   and variadic class templates with deduction guides).
 
 mod common;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
 mod wp222_oracle;
 
 use std::collections::BTreeMap;
@@ -71,22 +73,12 @@ impl Shards for VecShards {
 }
 
 fn compiler() -> PathBuf {
-    if let Some(path) = std::env::var_os("PATH") {
-        for name in ["clang++-19", "clang++"] {
-            for d in std::env::split_paths(&path) {
-                let p = d.join(name);
-                if p.is_file() {
-                    return p;
-                }
-            }
-        }
-    }
-    panic!("clang++-19 (or clang++) is required on PATH (checked by `cargo xtask ci` preflight)");
+    oracle::clangxx()
 }
 
 fn check_clang(dir: &Path, main: &str, label: &str) {
     let cc = compiler();
-    let o = std::process::Command::new(&cc)
+    let o = oracle::command(&cc)
         .args(["-std=c++20", "-fsyntax-only", "-Wno-everything"])
         .arg(format!("-I{}", dir.display()))
         .arg(format!("-I{}/dep", dir.display()))

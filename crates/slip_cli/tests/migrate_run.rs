@@ -16,6 +16,9 @@
 //!   `verified`, `unchanged`, `refused`, `clang_rejected`, and `verify_rejected`.
 //! - `--max-rounds 1` stops after round 1 with `stop_reason == "max_rounds"`.
 
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
@@ -41,17 +44,7 @@ fn slip_bin() -> PathBuf {
 }
 
 fn find_clangxx() -> PathBuf {
-    for candidate in ["clang++-19", "clang++"] {
-        if let Some(paths) = std::env::var_os("PATH") {
-            for dir in std::env::split_paths(&paths) {
-                let p = dir.join(candidate);
-                if p.is_file() {
-                    return p;
-                }
-            }
-        }
-    }
-    panic!("clang++-19 or clang++ not found on PATH");
+    oracle::clangxx()
 }
 
 fn write_cdb(dir: &Path, compiler: &Path, files: &[&str]) -> PathBuf {
@@ -368,8 +361,8 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
 
     // Judge edited units with real `clang++ -fsyntax-only -ivfsoverlay`.
     let clang_exit = |tu: &Path| -> i32 {
-        Command::new(&clangxx)
-            .args(["-std=c++20", "-fsyntax-only", "-fno-crash-diagnostics"])
+        oracle::command(&clangxx)
+            .args(["-std=c++20", "-fsyntax-only"])
             .arg(format!("-I{}", src.display()))
             .arg("-ivfsoverlay")
             .arg(&vfs_path)

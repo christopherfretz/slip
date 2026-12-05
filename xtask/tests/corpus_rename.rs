@@ -117,7 +117,8 @@ esac
 exit 99
 "#;
 
-/// The stand-in clang: rejects the units named in `reject` always and
+/// The stand-in clang: answers `-###` with its real directory as
+/// `InstalledDir:` (as clang does), rejects the units named in `reject` always and
 /// those in `reject.after` only with `-ivfsoverlay`; crashes on units
 /// listed in `crash` (exit 139 on both), `crash.before` / `crash.after`
 /// (exit 139 on pre/post), `crash.text` / `crash.signal_text` (exit 1 with
@@ -134,6 +135,7 @@ while [ $# -gt 0 ]; do
     -ivfsoverlay) vfs=$2; shift ;;
     -fsyntax-only) syntax=1 ;;
     -fno-crash-diagnostics) no_crash=1 ;;
+    '-###') hash=1 ;;
     *.cpp) file=$(basename "$1") ;;
   esac
   shift
@@ -144,6 +146,11 @@ case "$TMPDIR" in
   */rename/accept-tmp) ;;
   *) exit 10 ;;
 esac
+if [ -n "$hash" ]; then
+  # As clang: its own real directory (WP-283's identity check).
+  printf 'InstalledDir: %s\n' "$(dirname "$(readlink -f "$0")")" >&2
+  exit 0
+fi
 : > "$TMPDIR/touched-$file"
 [ -n "$vfs" ] && [ ! -f "$vfs" ] && exit 7
 echo "$file ${vfs:+post}" >> "$D/clang.log"
@@ -343,7 +350,7 @@ impl World {
             common::write_executable(&p, text.replace("@DIR@", &dir)).unwrap();
         }
         // Mirror real LLVM (`clang-19` and `clang++-19` both symlink to the same
-        // multicall `clang` binary) so `verify_judge_identity` accepts both.
+        // multicall `clang` binary) so `corpus::judge::identify` accepts both.
         std::os::unix::fs::symlink("fakecxx", f.path("bin/fakecc")).unwrap();
         let fakecxx_real = std::fs::canonicalize(f.path("bin/fakecxx")).unwrap();
         std::fs::write(f.path("fake/toolchain.clangxx"), fakecxx_real.to_string_lossy().as_bytes())
@@ -2579,23 +2586,29 @@ fn wp278_fu2_corpus_judge_is_d1_shaped_and_verified() {
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fake-cargo"), &judge).unwrap();
         let mut cfg_path = judge.as_os_str().to_os_string();
         cfg_path.push(".cfg");
+        // `slip toolchain --json` reports the compiled stand-in's real path
+        // (mirroring `clang++-19 -> /usr/lib/llvm-19/bin/clang`), and it
+        // answers `-###` with that path's directory, as clang does (WP-283).
+        let judge_real = std::fs::canonicalize(&judge).unwrap();
         std::fs::write(
             PathBuf::from(cfg_path),
-            format!("dump_env_seq={}|judge\n", dumps.display()),
+            format!(
+                "dump_env_seq={}|judge\ninstalled_dir={}\n",
+                dumps.display(),
+                judge_real.parent().unwrap().display()
+            ),
         )
         .unwrap();
-        // `slip toolchain --json` reports the compiled stand-in's real path
-        // (mirroring `clang++-19 -> /usr/lib/llvm-19/bin/clang`).
-        let judge_real = std::fs::canonicalize(&judge).unwrap();
         std::fs::write(w.f.path("fake/toolchain.clangxx"), judge_real.to_string_lossy().as_bytes())
             .unwrap();
 
         let (r, out) = w.run(&["--accept", "-j", "1"]);
         assert!(matches!(r, Ok(true)), "D1 stand-in judge must pass:\n{r:?}\n{out}");
 
-        // 3 observers × 2 images (pre + post) = 6 spawns.
+        // 3 observers × (the `-###` identity run, then pre and post images)
+        // = 9 spawns, every one D1-shaped.
         let mut count = 0usize;
-        for idx in 0.. {
+        for idx in 0usize.. {
             let ep = dumps.join(format!("judge-{idx}.env"));
             if !ep.is_file() {
                 break;
@@ -2633,14 +2646,14 @@ fn wp278_fu2_corpus_judge_is_d1_shaped_and_verified() {
                 "spawn {idx} must pass -fsyntax-only and -fno-crash-diagnostics: {argv:?}"
             );
             let has_vfs = argv.iter().any(|a| a == "-ivfsoverlay");
+            let has_hash = argv.iter().any(|a| a == "-###");
             assert_eq!(
-                has_vfs,
-                idx % 2 == 1,
-                "spawn {idx}: expected has_vfs={}, got argv={argv:?}",
-                idx % 2 == 1
+                (has_hash, has_vfs),
+                (idx.is_multiple_of(3), idx % 3 == 2),
+                "spawn {idx}: expected `-###`, pre, post in turn, got argv={argv:?}"
             );
         }
-        assert_eq!(count, 6, "expected 6 judge spawns (3 units × pre/post)");
+        assert_eq!(count, 9, "expected 9 judge spawns (3 units × `-###`/pre/post)");
     }
 
     // (b) Real `clang++-19` with `--config-user-dir` holding `clang++.cfg`

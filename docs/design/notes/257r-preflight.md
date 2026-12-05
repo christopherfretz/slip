@@ -204,13 +204,17 @@ A probe whose result is not the one this design predicts is reported as such, no
 
 ## 7. Residue: written limits for `spec/harness.md` §2
 
-- **L1, files (extends limit 4).** Identity is a path, not contents. A changed driver file at the selected installation's `bin/clang++`, or changed files inside a compared directory or inside either resource directory, are not seen. The canary still fails an oracle that cannot reject.
+- **L1, files (extends limit 4).** Identity is a path and clang's own report of its installation (`InstalledDir:`), not contents. A wrapper at the selected installation's `bin/clang++` that runs another clang is refused (WP-283), but a changed driver that still reports the selected directory (a binary rebuilt in place, or a wrapper running clang with `-no-canonical-prefixes` and its own path as `argv[0]`), or changed files inside a compared directory or inside either resource directory, are not seen. The canary still fails an oracle that cannot reject.
 - **L2, builtin headers.** Kiln's and clang's builtin headers are different files by design. Preflight compares where they are searched, not what they hold; a header only one of them ships resolves differently.
 - **L3, predefined state (limit 5, widened).** Predefined macros, the default language standard, default `-f` settings and the target triple are each tool's own and are not compared. Kiln parses at `kiln.clang_compat=22`, the oracle is clang 19.
 - **L4, four commands.** Preflight compares C++ with the default library and with libc++, with and without builtin headers. What a test's own command flags change (`--sysroot`, `-isysroot`, `-nostdinc`, `-nostdlibinc`, `--gcc-toolchain`, `--target`, `-resource-dir`, its own search directories) is decided by each tool's driver and compared by no one. C commands are not probed.
 - **L5, directories, not headers.** Lists are compared as real paths of directories. Per-header effects beyond order (a file changed between preflight and a compile, a directory replaced after preflight) are not seen; the `transform` step still must print the `host:` line's compiler path and version.
 - **L6, outside the gate.** A direct `xtask transform`, with or without `SLIP_CLANG`, gets the spawn shape of D1 and nothing else: no identity, no comparison. Kiln's own variables (`KILN_RESOURCE_DIR`, `KILN_LLVM_DIR`) work there as before.
 - **L7, other tools.** Identity covers `clang++-19` only. `clang-19` and the remaining tools are recorded or required, not identified.
+- **L8, `--quick`.** The commit tier's `test` step identifies no oracle (WP-283).
+- **L9, the test crates' spawns.** The `oracle-spawn` lint sees a `Command::new` whose argument names a compiler, not a compiler reached under another name; `InstalledDir:` is checked for the four probe commands, not each test's own flags (L4). `xtask`'s own tests are outside the lint.
+
+**WP-283 amendment (D1 and D3 made to hold).** D1's single constructor now covers the test crates too (`tests/common/oracle.rs`, the same shape, `-fuse-ld=lld` added for a link), held by the `oracle-spawn` lint, and the gate's `test` and `kiln` steps identify the oracle before any test binary runs, as `transform` and `clang-lint` do. D3 gains one check that covers the gate and the corpus judges: clang's `InstalledDir:` must be the directory of `realpath(kiln.clangxx)`, per probe command in the gate and per unit's own arguments (with `-###`) in the judges, so neither a wrapper Kiln itself selected nor `-no-canonical-prefixes` through a link elsewhere passes. Each step also repeats preflight's two LLVM-major checks.
 
 ## 8. Kiln request text (for kiln-helper; it cannot read Slip's repository)
 

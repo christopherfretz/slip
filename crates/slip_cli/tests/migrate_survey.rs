@@ -8,6 +8,9 @@
 //! - Both policy errors of `09` §3.1 exit 3 with exact stderr messages.
 //! - Both `--format text` and `--format json` (`slip.survey.v1`) are valid and deterministic.
 
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -252,7 +255,7 @@ fn assert_policy_errors(root: &Path, base_args: &[OsString]) {
 // ===========================================================================
 
 fn clang_syntax_only(root: &Path, tu: &Path) {
-    let out = Command::new("clang++-19")
+    let out = oracle::command(&oracle::clangxx())
         .arg("-std=c++20")
         .arg("-fsyntax-only")
         .arg(format!("-I{}", root.display()))

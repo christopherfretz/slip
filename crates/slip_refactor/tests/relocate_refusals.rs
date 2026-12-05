@@ -10,6 +10,8 @@
 //! `clang++-19 -std=c++20` under every observer's flags.
 
 mod common;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -267,7 +269,7 @@ fn compile_with(
             .collect(),
     };
     for (tu, flags) in tus {
-        let out = std::process::Command::new("clang++-19")
+        let out = oracle::command(&oracle::clangxx())
             .args(["-std=c++20", "-fsyntax-only"])
             .args(extra)
             .arg(format!("-I{}", root.display()))

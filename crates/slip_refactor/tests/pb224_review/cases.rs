@@ -29,7 +29,7 @@ fn checker(done: &Done, inc: &str, expr: &str) -> [Result<i32, String>; 2] {
         )
         .unwrap();
         let exe = dir.join("zz_checker.out");
-        let o = std::process::Command::new(&cc)
+        let o = oracle::link(&cc)
             .args(["-std=c++20", "-Wno-everything"])
             .arg(format!("-I{}", dir.display()))
             .arg(&src)

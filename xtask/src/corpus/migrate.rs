@@ -36,7 +36,7 @@ use slip_model::json::{self, Value};
 use slip_model::overlay::Overlay;
 use slip_model::{Digest, Language, Plan, RunRecord};
 
-use crate::corpus::{self, Corpus, Layout, rename, rows};
+use crate::corpus::{self, Corpus, Layout, judge, rename, rows};
 use crate::slip_run;
 use crate::transform::run::{Bounded, Finished, run_measured, run_sampled};
 
@@ -776,28 +776,33 @@ fn execute_run(
     let mut clang_verdicts = BTreeMap::new();
     let mut clang_rss = RssPeaks::default();
     if !edited_units.is_empty() && summary.overlay_id.is_some() {
-        let cc_raw = corpus::find_tool(&c.c_compiler, env.path.as_deref())?;
-        let cxx_raw = corpus::find_tool(&c.cxx_compiler, env.path.as_deref())?;
-        let cc = crate::transform::resolve_clang_path(&cc_raw, repo, env.path.as_deref());
-        let cxx = crate::transform::resolve_clang_path(&cxx_raw, repo, env.path.as_deref());
-        let mut jobs_list: Vec<ClangJob> = Vec::with_capacity(edited_units.len());
+        // Only the drivers of edited units are resolved and identified
+        // (`corpus::judge`, the rule `corpus rename --accept` follows too).
+        let mut edited_obs = Vec::with_capacity(edited_units.len());
         for u in &edited_units {
             let obs = obs_by_id
                 .get(&u.observer)
                 .ok_or_else(|| format!("observer {} missing from plan", u.observer))?;
-            let compiler = if matches!(obs.language, Language::C | Language::ObjC) {
-                cc.clone()
+            let name = if matches!(obs.language, Language::C | Language::ObjC) {
+                c.c_compiler.as_str()
             } else {
-                cxx.clone()
+                c.cxx_compiler.as_str()
             };
-            jobs_list.push(ClangJob {
+            edited_obs.push((*u, *obs, name));
+        }
+        let drivers =
+            judge::resolve_drivers(edited_obs.iter().map(|e| e.2), repo, env.path.as_deref())?;
+        let jobs_list: Vec<ClangJob> = edited_obs
+            .iter()
+            .map(|(u, obs, name)| ClangJob {
                 observer: u.observer.clone(),
                 main: u.main_path.clone(),
-                compiler,
+                compiler: drivers[name].clone(),
                 command: obs.command.clone(),
-            });
-        }
-        verify_judge_clang_identity(slip, &jobs_list)?;
+            })
+            .collect();
+        let judges: Vec<&Path> = drivers.values().map(PathBuf::as_path).collect();
+        let identified = judge::identify(slip, &judges, env.path.as_deref(), "corpus migrate")?;
         let pool = Pool::from_env();
         let max_jobs = opts.jobs.unwrap_or_else(|| pool.jobs()).max(1);
         let pool = pool.with_jobs(max_jobs);
@@ -811,7 +816,8 @@ fn execute_run(
                 jobs_list.len()
             ),
         );
-        let verdicts = run_clang_judge(&jobs_list, &vfs_path, &clang_tmp, &pool, max_jobs);
+        let verdicts =
+            run_clang_judge(&jobs_list, &identified, &vfs_path, &clang_tmp, &pool, max_jobs);
         let _ = fs::remove_dir_all(&clang_tmp);
         (clang_verdicts, clang_rss) = verdicts?;
         say(out, &format!("step clang: done ({} unit(s))", clang_verdicts.len()));
@@ -1177,25 +1183,6 @@ struct ClangJob {
     command: slip_model::Command,
 }
 
-/// Verifies every distinct judge compiler against `slip toolchain --json`
-/// (`realpath(judge) == realpath(kiln.clangxx)`, Design 257r §2 D3).
-fn verify_judge_clang_identity(slip: &Path, jobs_list: &[ClangJob]) -> Result<(), String> {
-    let tc = crate::ci::query_kiln_toolchain(slip, None)?;
-    let Some(kiln_clangxx) = tc.clangxx.as_deref() else {
-        return Err(
-            "corpus migrate: Kiln's selected toolchain (`slip toolchain --json`) reports no \
-             `clangxx` binary; cannot verify clang judge identity"
-                .to_owned(),
-        );
-    };
-    let compilers: BTreeSet<&Path> = jobs_list.iter().map(|j| j.compiler.as_path()).collect();
-    for compiler in compilers {
-        let desc = compiler.display().to_string();
-        crate::ci::verify_clang_identity(compiler, kiln_clangxx, &desc, "corpus migrate")?;
-    }
-    Ok(())
-}
-
 #[derive(Default)]
 struct ConcurrentRss {
     pids: BTreeSet<u32>,
@@ -1239,15 +1226,18 @@ impl Drop for ClangSample<'_> {
 
 fn run_one_clang(
     job: &ClangJob,
+    identified: &judge::Identified,
     vfs: &Path,
     tmp: &Path,
     concurrent: &Mutex<ConcurrentRss>,
 ) -> Result<(ClangVerdict, u64), String> {
     let mut args: Vec<OsString> =
         job.command.argv.iter().skip(1).map(|a| OsStr::from_bytes(a).to_owned()).collect();
+    let dir = Path::new(OsStr::from_bytes(&job.command.directory));
+    let own: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
+    identified.check_unit(&job.compiler, &own, dir, tmp, CLANG_TIMEOUT, &job.main)?;
     args.push(OsString::from("-ivfsoverlay"));
     args.push(vfs.as_os_str().to_owned());
-    let dir = Path::new(OsStr::from_bytes(&job.command.directory));
     // D1 (`spec/harness.md` §6.6, Design 257r §2): `env_clear()`, `TMPDIR` only,
     // `--no-default-config` first, `-fsyntax-only`, `-fno-crash-diagnostics`,
     // absolute compiler path.
@@ -1298,6 +1288,7 @@ fn first_error_line(stderr: &str) -> String {
 
 fn run_clang_judge(
     jobs_list: &[ClangJob],
+    identified: &judge::Identified,
     vfs: &Path,
     tmp: &Path,
     pool: &Pool,
@@ -1317,7 +1308,7 @@ fn run_clang_judge(
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some(job) = jobs_list.get(i) else { break };
                     let token = pool.acquire();
-                    let r = run_one_clang(job, vfs, tmp, concurrent);
+                    let r = run_one_clang(job, identified, vfs, tmp, concurrent);
                     drop(token);
                     if tx.send((job.observer.clone(), r)).is_err() {
                         break;

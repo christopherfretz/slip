@@ -1715,6 +1715,7 @@ fn wp240_transform_and_clang_lint_skips_feed_summary_and_require_no_skips() {
         keep_going: false,
         require_no_skips: Vec::new(),
         shard: None,
+        quick: false,
     };
     let mut out = Vec::new();
     let ok = ci::run(&opts, env.f.root(), fake_cargo.as_os_str(), &fake_xtask, &step_env, &mut out);
@@ -1733,6 +1734,7 @@ fn wp240_transform_and_clang_lint_skips_feed_summary_and_require_no_skips() {
         keep_going: false,
         require_no_skips: vec!["case-insensitive".to_owned()],
         shard: None,
+        quick: false,
     };
     let mut out2 = Vec::new();
     let ok2 =
@@ -1870,6 +1872,7 @@ fn wp240_show_output_and_transform_env_contract() {
             keep_going: false,
             require_no_skips: Vec::new(),
             shard: None,
+            quick: false,
         };
         let mut out_xf = Vec::new();
         let ok = ci::run(
@@ -1968,6 +1971,7 @@ fn wp240_cargo_command_strips_pair_test_vars_from_all_steps() {
         keep_going: false,
         require_no_skips: Vec::new(),
         shard: None,
+        quick: false,
     };
     let mut out_strip = Vec::new();
     let ok = ci::run(
@@ -2070,6 +2074,7 @@ fn wp246_slip_clang_never_reaches_transform_and_clang_lint() {
             keep_going: false,
             require_no_skips: Vec::new(),
             shard: None,
+            quick: false,
         };
         let mut out = Vec::new();
         let ok =
@@ -2236,6 +2241,7 @@ fn wp246_tool_overrides_never_reach_any_cargo_command_or_test_binary() {
             keep_going: false,
             require_no_skips: Vec::new(),
             shard: None,
+            quick: false,
         };
         let mut xout = Vec::new();
         assert!(ci::run(
@@ -2367,6 +2373,7 @@ fn wp246_only_the_gate_environment_reaches_children() {
              if [ \"$is_v\" = 1 ]; then\n\
                printf 'Debian clang version 19.1.7 (fake-pp)\\n' >&2\n\
                printf 'Selected GCC installation: %s\\n' '{gcc}' >&2\n\
+               printf 'InstalledDir: %s\\n' '{inst}' >&2\n\
                printf '#include \"...\" search starts here:\\n' >&2\n\
                printf '#include <...> search starts here:\\n' >&2\n\
                if [ \"$is_libcxx\" = 1 ]; then\n\
@@ -2387,6 +2394,14 @@ fn wp246_only_the_gate_environment_reaches_children() {
              [ -n \"$mf\" ] && printf 'dep: %s\\n' \"$f\" > \"$mf\"\n\
              exit 0\n",
             gcc = fake_gcc.display(),
+            // `fake_bin/clang++-19` is the compiled `fake-cargo`, whose real
+            // directory a clang there would report (WP-283).
+            inst = Path::new(env!("CARGO_BIN_EXE_fake-cargo"))
+                .canonicalize()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .display(),
             lc = fake_libcxx.display(),
             lstd = fake_libstdcxx.display(),
             ob = fake_oracle_builtin.display(),
@@ -2750,6 +2765,7 @@ fn wp246_transform_steps_do_not_run_through_cargo() {
         keep_going: false,
         require_no_skips: Vec::new(),
         shard: None,
+        quick: false,
     };
     let mut out = Vec::new();
     let ok = ci::run(&opts, env.f.root(), fake_cargo.as_os_str(), &fake_xtask, &step_env, &mut out);
@@ -4881,7 +4897,7 @@ fn write_wp256_build_dep_workspace(repo: &Path, default_members: &str, extra_on_
     repo_write(
         "Cargo.toml",
         &format!(
-            "[workspace]\nmembers = [\"xtask\", \"tiny\", \"p\", \"q\"]\n\
+            "[workspace]\nmembers = [\"xtask\", \"tiny\", \"p\", \"q\", \"slip_cli\"]\n\
              default-members = [{default_members}]\nresolver = \"2\"\n"
         ),
     );
@@ -5409,8 +5425,11 @@ fn test_profile_is_pinned() { assert_profile(); }
 #[test]
 fn wp275_gate_pins_the_profile_against_cargo_overrides() {
     let f = Fixture::empty("wp275-profile-precedence");
-    let manifest = "[workspace]\nmembers = [\"xtask\", \"profile_fixture\"]\ndefault-members = [\"profile_fixture\"]\nresolver = \"3\"\n";
+    // `slip_cli` is the proxy whose `slip toolchain --json` the `test` step
+    // queries to identify its clang oracle (WP-283).
+    let manifest = "[workspace]\nmembers = [\"xtask\", \"profile_fixture\", \"slip_cli\"]\ndefault-members = [\"profile_fixture\"]\nresolver = \"3\"\n";
     write_profile_precedence_fixture(&f);
+    write_proxy_slip_cli(f.root());
     let profiles = ["dev", "test"]
         .map(|profile| {
             format!(

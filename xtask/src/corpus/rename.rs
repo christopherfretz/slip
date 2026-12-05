@@ -28,7 +28,7 @@
 
 use crate::census;
 use crate::corpus::rows::{ExpectedExcluded, ExpectedUnparsed};
-use crate::corpus::{self, Corpus, Ctx, Layout, build_tree, rows};
+use crate::corpus::{self, Corpus, Ctx, Layout, build_tree, judge, rows};
 use crate::invariants::{self, Failure, Side};
 use crate::perf::{self, Measured};
 use crate::slip_run::{self, Ran};
@@ -1253,29 +1253,19 @@ struct Unit {
     command: slip_model::Command,
 }
 
-/// Queries `slip toolchain --json` and verifies that every corpus judge
-/// compiler resolves to the exact same real file as Kiln's selected `clang++`
-/// (`realpath(judge) == realpath(kiln.clangxx)`), refusing wrappers, copies,
-/// and other drivers (WP-278 FU-2).
-pub fn verify_judge_identity(
-    slip: &Path,
-    judges: &[&Path],
-    path_env: Option<&OsStr>,
-) -> Result<(), String> {
-    let tc = crate::ci::query_kiln_toolchain(slip, path_env).map_err(|e| format!("accept: {e}"))?;
-    let kiln_clangxx = tc.clangxx.as_deref().ok_or_else(|| {
-        "accept: Kiln selected no LLVM installation (no clang++ driver)".to_owned()
-    })?;
-    for &judge in judges {
-        let desc = judge.display().to_string();
-        crate::ci::verify_clang_identity(judge, kiln_clangxx, &desc, "accept")?;
-    }
-    Ok(())
+/// The unit's own arguments (its command without the compiler).
+fn unit_args(u: &Unit) -> Vec<&OsStr> {
+    u.command.argv.iter().skip(1).map(|a| OsStr::from_bytes(a)).collect()
+}
+
+/// The judge's identity check of `u` before its runs ([`judge::Identified`]).
+fn check_unit(id: &judge::Identified, u: &Unit, tmp: &Path) -> Result<(), String> {
+    let dir = Path::new(OsStr::from_bytes(&u.command.directory));
+    id.check_unit(&u.clang, &unit_args(u), dir, tmp, CLANG_TIMEOUT, &u.main)
 }
 
 fn clang_run(u: &Unit, vfs: Option<&Path>, tmp: &Path) -> Result<(Exit, String), String> {
-    let mut args: Vec<&OsStr> =
-        u.command.argv.iter().skip(1).map(|a| OsStr::from_bytes(a)).collect();
+    let mut args = unit_args(u);
     if let Some(v) = vfs {
         args.push(OsStr::new("-ivfsoverlay"));
         args.push(v.as_os_str());
@@ -1866,34 +1856,35 @@ impl Rename<'_> {
         let text = vfs_overlay(&mapped)?;
         std::fs::write(&self.paths.vfs, text)
             .map_err(|e| format!("cannot write {}: {e}", self.paths.vfs.display()))?;
-        let mut compilers = BTreeMap::new();
-        let mut units = Vec::with_capacity(plan.observers.len());
-        for o in &plan.observers {
-            let name = if matches!(o.language, Language::C | Language::ObjC) {
-                &self.c.c_compiler
+        // Only the drivers the commands use are resolved and identified
+        // (`corpus::judge`, the rule `corpus migrate` follows too).
+        let driver_of = |o: &slip_model::Observer| {
+            if matches!(o.language, Language::C | Language::ObjC) {
+                self.c.c_compiler.as_str()
             } else {
-                &self.c.cxx_compiler
-            };
-            let clang = match compilers.entry(name) {
-                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(crate::transform::resolve_clang_path(
-                        &self.tool(name)?,
-                        self.repo,
-                        self.env.path.as_deref(),
-                    ))
-                }
-            };
-            units.push(Unit {
+                self.c.cxx_compiler.as_str()
+            }
+        };
+        let compilers = judge::resolve_drivers(
+            plan.observers.iter().map(driver_of),
+            self.repo,
+            self.env.path.as_deref(),
+        )?;
+        let units: Vec<Unit> = plan
+            .observers
+            .iter()
+            .map(|o| Unit {
                 main: String::from_utf8_lossy(&o.main.path).into_owned(),
-                clang: clang.clone(),
+                clang: compilers[driver_of(o)].clone(),
                 command: o.command.clone(),
-            });
-        }
+            })
+            .collect();
         let judges: Vec<_> = compilers.values().map(PathBuf::as_path).collect();
-        if !judges.is_empty() {
-            verify_judge_identity(&self.slip, &judges, self.env.path.as_deref())?;
-        }
+        let identified = if judges.is_empty() {
+            None
+        } else {
+            Some(judge::identify(&self.slip, &judges, self.env.path.as_deref(), "accept")?)
+        };
         let pool = Pool::from_env();
         let jobs = self.opts.jobs.unwrap_or_else(|| pool.jobs()).max(1);
         let pool = pool.with_jobs(jobs);
@@ -1910,7 +1901,8 @@ impl Rename<'_> {
         let accept_tmp = self.paths.files.join("accept-tmp");
         std::fs::create_dir_all(&accept_tmp)
             .map_err(|e| format!("cannot create {}: {e}", accept_tmp.display()))?;
-        let results = run_units(&units, &self.paths.vfs, &accept_tmp, &pool, jobs, out);
+        let results =
+            run_units(&units, identified.as_ref(), &self.paths.vfs, &accept_tmp, &pool, jobs, out);
         let _ = std::fs::remove_dir_all(&accept_tmp);
         let results = results?;
         say(out, &format!("step accept: done in {}", secs(t)));
@@ -2165,6 +2157,7 @@ fn write_file(path: &Path, text: &str) -> Result<(), String> {
 #[allow(clippy::type_complexity, reason = "a pair of (exit, first error line) per unit")]
 fn run_units(
     units: &[Unit],
+    identified: Option<&judge::Identified>,
     vfs: &Path,
     tmp: &Path,
     pool: &Pool,
@@ -2183,7 +2176,9 @@ fn run_units(
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some(u) = units.get(i) else { break };
                     let token = pool.acquire();
-                    let pair = clang_run(u, None, tmp)
+                    let pair = identified
+                        .map_or(Ok(()), |id| check_unit(id, u, tmp))
+                        .and_then(|()| clang_run(u, None, tmp))
                         .and_then(|pre| Ok((pre, clang_run(u, Some(vfs), tmp)?)));
                     drop(token);
                     if tx.send((i, pair)).is_err() {

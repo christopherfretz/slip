@@ -26,6 +26,7 @@
 //! stamps of the steps after it.
 
 pub mod build_tree;
+pub mod judge;
 pub mod migrate;
 pub mod migrate_plot;
 pub mod rename;

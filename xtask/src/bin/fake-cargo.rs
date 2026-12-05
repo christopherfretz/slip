@@ -178,6 +178,9 @@ struct Config {
     exec_path: Option<PathBuf>,
     exec_argv: bool,
     extra_env: Vec<(String, String)>,
+    /// Answer to a run with `-###`: `InstalledDir: <this>` on stderr, exit 0
+    /// (a stand-in clang under WP-283's identity check).
+    installed_dir: Option<String>,
 }
 
 impl Config {
@@ -226,6 +229,7 @@ impl Config {
                 }
                 "exec" => cfg.exec_path = Some(PathBuf::from(v)),
                 "exec_argv" => cfg.exec_argv = v == "1",
+                "installed_dir" => cfg.installed_dir = Some(v.to_owned()),
                 other if other.starts_with("env.") => {
                     cfg.extra_env.push((other["env.".len()..].to_owned(), v.to_owned()));
                 }
@@ -496,6 +500,13 @@ fn main() -> ExitCode {
     if let Err(e) = maybe_dump_envs(&cfg, &str_args) {
         eprintln!("{e}");
         return ExitCode::from(1);
+    }
+
+    if let Some(dir) = &cfg.installed_dir
+        && str_args.iter().any(|a| a == "-###")
+    {
+        eprintln!("InstalledDir: {dir}");
+        return ExitCode::SUCCESS;
     }
 
     if cfg.exec_argv {
