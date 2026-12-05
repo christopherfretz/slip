@@ -491,3 +491,43 @@ fn view_dependent_nesting_refuses_at_fold() {
     c.assert_clang_ok();
     assert_eq!(c.verify, "verified");
 }
+
+/// P-open over the chain (194r §6 `anonymous_chain_refuses`): a run in an unnamed
+/// opening of the root has no name to reopen, so the root refuses
+/// `not_plain:anonymous`, pins the basis root movers and cures in one round.
+#[test]
+fn anonymous_chain_refuses() {
+    let c = run_checked(
+        &case(
+            "w1-anonymous-chain",
+            "stay legacy::(anonymous namespace)::s()\n",
+            &[(
+                "a.cpp",
+                "namespace legacy {\nint m() { return 1; }\nnamespace {\nint s() { return 2; }\nint n() { return 3; }\n}\n}\nint main() { return legacy::m() + legacy::s() + legacy::n(); }\n",
+            )],
+            None,
+        ),
+        &rule(),
+    );
+    assert_refuses_once(
+        &c,
+        &["not_plain:anonymous"],
+        "legacy::m(), legacy::(anonymous namespace)::n()",
+    );
+}
+
+/// Comments around a run (194r §6 `wrap_trailing_comment_and_block_comment`): the
+/// halves sit at the run's bound tokens (Kiln extents), never inside a comment: the
+/// line comment after `m1` stays before the leading half, and the block comment
+/// after `s` follows the trailing half.
+#[test]
+fn wrap_trailing_comment_and_block_comment() {
+    let src = "namespace legacy {\nint m1() { return 1; } // one\nint s() { return 2; } /* two */\nint m2() { return 3; }\n}\n";
+    let files = [("a.cpp", src)];
+    let c = run_checked(&case("w1-comments", "stay legacy::s()\n", &files, None), &rule());
+    assert_wraps(
+        &c,
+        "a.cpp",
+        "namespace acme {\nint m1() { return 1; } // one\n} namespace legacy {\nint s() { return 2; }\n} namespace acme {\n /* two */\nint m2() { return 3; }\n}\n",
+    );
+}
