@@ -189,7 +189,7 @@ fn run_once_with_rebuilt(
         "verified",
         &[],
         views,
-        Wraps::Unwired,
+        Wraps::Wired,
         rebuilt,
     )
     .unwrap_or_else(|e| panic!("{name}: driver error {e}"))

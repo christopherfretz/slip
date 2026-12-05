@@ -332,7 +332,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             track.rounds.push(UnitRound { round, ..UnitRound::default() });
         }
         let mut fold_opts =
-            FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Unwired, Derived::Unwired);
+            FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
         fold_opts.unlisted_readonly = a.unlisted_readonly;
         fold_opts.policy = policy.clone();
         fold_opts.pins = pins.iter().copied().collect();
@@ -529,7 +529,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if unparsed == 0 {
             let round_shards = StoreShards::new(&store, plan_id, &plan, round, &sel_indices);
             let mut verify_opts =
-                FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Unwired, Derived::Unwired);
+                FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
             verify_opts.unlisted_readonly = a.unlisted_readonly;
             verify_opts.policy = policy.clone();
             verify_opts.pins = pins.iter().copied().collect();

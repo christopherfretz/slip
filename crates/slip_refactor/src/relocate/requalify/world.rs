@@ -1,11 +1,12 @@
 //! The placement world π (`spec/migrate.md` §11.2; design 195-K §2.2; WP-248).
 //!
 //! π gives every lexical namespace-scope declaration of the unit its side after
-//! the plan: `M` when its root opening is renamed by `plan_blocks` (and it is in
-//! no wrap run a wrap claim is emitted for: none is, until WP-194), `S` when it
-//! is under the root otherwise, `Out` when it is not under the root. Any other
-//! declaration takes the side of the namespace-scope declaration that holds it
-//! lexically (a member of a class, a local, a hidden friend: its carrier).
+//! the plan: `M` when its root opening is renamed by `plan_blocks` and it is in
+//! no run the plan wraps (the root's [`RootSegments`], WP-300), `S` when it is
+//! in such a run or under the root otherwise, `Out` when it is not under the
+//! root. Any other declaration takes the side of the namespace-scope declaration
+//! that holds it lexically (a member of a class, a local, a hidden friend: its
+//! carrier).
 //!
 //! **RQ-25** (design 253r3 §5). π is lexical; lookup finds a name in the views
 //! of its namespace where its entity is introduced. The side of a *found*
@@ -28,13 +29,16 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::source::FileId;
+use slip_kiln::kiln::source::{FileId, SourceManager};
 use slip_kiln::sites::{Located, Sites};
 use slip_model::edits::{Stance, tiers};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule};
 use slip_model::transform::Ownership;
 
-use super::super::blocks::{MigrateClaimBuilder, opening_anchor, opening_file_span, opening_start};
+use super::super::blocks::{
+    MigrateClaimBuilder, RootSegments, opening_anchor, opening_file_span, opening_start,
+};
+use super::super::members::file_span_offsets;
 use super::super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key};
 
 /// Bound on every walk up a context chain.
@@ -111,6 +115,10 @@ pub struct World<'u> {
     /// the plan writes a `refuse` (WP-253): their blocks are not applied this
     /// round, so π read in them is not the round's answer. π itself is unchanged.
     refused: HashSet<DeclId>,
+    /// The renamed root openings whose runs the plan wraps (WP-300), with their
+    /// segments: a declaration in an `S` segment stays.
+    wrapped: HashMap<DeclId, RootSegments>,
+    sm: &'u SourceManager,
     /// Memo of [`World::side`].
     memo: HashMap<DeclId, Side>,
     /// Memo of [`World::found_side`].
@@ -129,24 +137,17 @@ impl<'u> World<'u> {
     ///
     /// # Errors
     ///
-    /// When `builder` holds an insertion claim: a wrap run is placed `S` inside a
-    /// renamed opening, which this world does not read yet (WP-194 and package K6
-    /// wire it); failing closed is the only honest answer until then. Likewise
-    /// when the plan holds a `replace` anywhere but at the tier-0 name token of a
-    /// root opening (a macro body or argument, a macro invocation).
+    /// When the plan records segments for a root opening it does not rename, or
+    /// malformed ones (not a tiling of the body), or holds an insertion claim in no
+    /// renamed root's segments: a wrap π cannot place (WP-300). Likewise when the
+    /// plan holds a `replace` anywhere but at the tier-0 name token of a root
+    /// opening (a macro body or argument, a macro invocation).
     pub fn build(
         unit: &Unit<'u>,
         rule: &MigrateRule,
         ownership: &Ownership,
         builder: &MigrateClaimBuilder,
     ) -> Result<World<'u>, String> {
-        if builder.has_insertions() {
-            return Err(
-                "requalify world: the plan holds an insertion claim (a wrap); π of a wrap run \
-                 is not read before package K6"
-                    .to_owned(),
-            );
-        }
         let ast = unit.ast();
         let old_ident = rule.from.last().ok_or("migrate rule `from` is empty")?.as_slice();
         let sites = Sites::new(unit, ownership);
@@ -218,7 +219,39 @@ impl<'u> World<'u> {
                 unit.sm().file_name(file)
             ));
         }
-        Ok(World { ast, roots, refused, memo: HashMap::new(), found_memo: HashMap::new() })
+        // WP-300: the segments of a root renamed with wraps; every insertion (a wrap
+        // half) lies in one of them.
+        let mut wrapped = HashMap::new();
+        for root in builder.segment_roots() {
+            let segs = builder.root_segments(root).expect("a listed root has segments");
+            if roots.get(&root) != Some(&Planned::Renamed) {
+                return Err(
+                    "requalify world: the plan records wrap segments for a root opening it \
+                     does not rename"
+                        .to_owned(),
+                );
+            }
+            validate_segments(segs)?;
+            wrapped.insert(root, segs.clone());
+        }
+        if let Some((file, at)) = builder.insertion_sites().find(|&(file, at)| {
+            !wrapped.values().any(|s| s.file == file && s.body_lo <= at && at <= s.body_hi)
+        }) {
+            return Err(format!(
+                "requalify world: the plan holds an insertion at {}+{at} in no renamed root's \
+                 segments; π of that wrap is not read",
+                unit.sm().file_name(file)
+            ));
+        }
+        Ok(World {
+            ast,
+            roots,
+            refused,
+            wrapped,
+            sm: unit.sm(),
+            memo: HashMap::new(),
+            found_memo: HashMap::new(),
+        })
     }
 
     /// The openings the plan refuses (WP-253): the root openings
@@ -334,7 +367,46 @@ impl<'u> World<'u> {
     }
 
     fn compute_side(&self, d: DeclId) -> Side {
-        self.root_of(d).and_then(|r| self.root_side(r)).unwrap_or(Side::Out)
+        let Some(r) = self.root_of(d) else { return Side::Out };
+        let Some(side) = self.root_side(r) else { return Side::Out };
+        match self.wrapped.get(&r) {
+            Some(segs) if side == Side::M && d != r => self.segment_side(segs, d),
+            _ => side,
+        }
+    }
+
+    /// The side of `d` under a root renamed with wraps (WP-300): that of the segment
+    /// holding its carrier, the declaration on its lexical chain written directly in a
+    /// namespace opening (a nested opening is its own carrier), at the span its
+    /// member row is recorded at (`members.rs`'s `file_span_offsets`). Text in no
+    /// segment of the root's file (an `#include`d header, a macro expansion) is in no
+    /// run: `M`. A carrier across a segment boundary is `Out`, which H reports.
+    fn segment_side(&self, segs: &RootSegments, d: DeclId) -> Side {
+        let ast = self.ast;
+        let mut carrier = d;
+        for _ in 0..MAX_CTX {
+            let Some(lex) = ast.decls.lexical_ctx(carrier) else { return Side::M };
+            if ast.decls.get(carrier).kind() == DeclKind::Namespace
+                || ast.decls.get(lex).kind() == DeclKind::Namespace
+            {
+                break;
+            }
+            carrier = lex;
+        }
+        let Some(ext) = ast.decl_extents.get(carrier) else { return Side::M };
+        let span = if ast.decls.get(carrier).kind() == DeclKind::Namespace {
+            opening_start(self.sm, ext.full).map(|(f, lo)| (f, lo, lo))
+        } else {
+            file_span_offsets(self.sm, ext.full)
+        };
+        let Some((file, lo, hi)) = span else { return Side::M };
+        if file != segs.file || hi <= segs.body_lo || segs.body_hi <= lo {
+            return Side::M;
+        }
+        segs.segments
+            .iter()
+            .find(|s| s.lo <= lo && hi <= s.hi && (lo < s.hi || s.lo == s.hi))
+            .map_or(Side::Out, |s| s.side)
     }
 
     /// The root opening whose plan places `d`: the one on the lexical chain of the
@@ -444,6 +516,27 @@ impl<'u> World<'u> {
         }
         Ok(out)
     }
+}
+
+/// Whether `segs` tiles `[body_lo, body_hi)` with non-empty segments in order (an
+/// empty body: one empty segment).
+fn validate_segments(segs: &RootSegments) -> Result<(), String> {
+    let bad = |what: &str| Err(format!("requalify world: wrap segments {what}"));
+    let Some(first) = segs.segments.first() else { return bad("are empty") };
+    if first.lo != segs.body_lo {
+        return bad("do not start at the root's body");
+    }
+    let mut cursor = segs.body_lo;
+    for s in &segs.segments {
+        if s.lo != cursor || (s.hi <= s.lo && segs.body_lo != segs.body_hi) {
+            return bad("are not contiguous");
+        }
+        cursor = s.hi;
+    }
+    if cursor != segs.body_hi {
+        return bad("do not end at the root's body end");
+    }
+    Ok(())
 }
 
 /// θ's chain rule (design 253r3 §5.2) over three hand-buildable facts: when `d`
