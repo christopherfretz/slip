@@ -48,6 +48,10 @@ pub mod test_runner;
 pub mod transform;
 pub mod wp;
 
+#[cfg(test)]
+#[path = "../../tests/common/scratch.rs"]
+mod case_scratch;
+
 use std::path::PathBuf;
 
 /// The root of the Slip checkout (the parent of `xtask/`).

@@ -2235,10 +2235,11 @@ pub fn signal_name(sig: i32) -> Option<&'static str> {
 #[cfg(test)]
 mod scratch_cleanup_tests {
     use super::*;
+    use crate::case_scratch::Scratch;
     use std::sync::Barrier;
 
-    fn test_base(tag: &str) -> case_scratch::Scratch {
-        case_scratch::Scratch::in_test_root_or(&format!("xtask-scratch-reg-{tag}"), || {
+    fn test_base(tag: &str) -> Scratch {
+        Scratch::in_test_root_or(&format!("xtask-scratch-reg-{tag}"), || {
             std::env::var_os("CARGO_TARGET_DIR")
                 .filter(|v| !v.is_empty())
                 .map_or_else(|| PathBuf::from("target"), PathBuf::from)
@@ -2339,7 +2340,3 @@ mod scratch_cleanup_tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/common/scratch.rs"]
-mod case_scratch;

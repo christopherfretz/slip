@@ -80,20 +80,17 @@ impl ProbeCache {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/common/scratch.rs"]
-mod test_scratch;
-
-#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::case_scratch::Scratch;
     use std::os::unix::process::ExitStatusExt as _;
     use std::process::ExitStatus;
     use std::time::Duration;
 
-    fn copy_of_clang() -> (test_scratch::Scratch, PathBuf) {
+    fn copy_of_clang() -> (Scratch, PathBuf) {
         let path = std::env::var_os("PATH");
         let driver = crate::corpus::find_tool("clang++-19", path.as_deref()).unwrap();
-        let guard = test_scratch::Scratch::in_temp("wp283-probe-cache").unwrap();
+        let guard = Scratch::in_temp("wp283-probe-cache").unwrap();
         let file = guard.join("clang++");
         fs::copy(driver, &file).unwrap();
         (guard, file)

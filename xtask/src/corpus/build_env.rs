@@ -92,18 +92,14 @@ impl BuildEnv {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/common/scratch.rs"]
-mod test_scratch;
-
-#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::case_scratch::Scratch;
     use std::os::unix::ffi::OsStringExt;
 
     #[test]
     fn wp283_jobserver_fifo_path_shapes() {
-        let scratch =
-            test_scratch::Scratch::in_absolute_test_root_or_temp("xtask-build-env", "").unwrap();
+        let scratch = Scratch::in_absolute_test_root_or_temp("xtask-build-env", "").unwrap();
         let root = scratch.path();
         let fifo = |name: &OsStr| {
             let path = root.join(name);
