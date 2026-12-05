@@ -1526,6 +1526,42 @@ fn fold_wp304_friend_declaration_with_an_external_definition_has_only_an_s7_link
     assert_eq!(out.physical_friend_links, 0);
 }
 
+#[test]
+fn fold_wp304_hidden_declaration_without_a_definition_or_redeclaration_has_no_edge() {
+    let source = "namespace legacy { struct C { friend void f(C); }; }\n";
+    let (_scratch, _tree, facts) =
+        try_extract("wp304_hidden_declaration", &[("a.cpp", source)], "a.cpp");
+    let facts = facts.expect("a hidden friend declaration is a valid observer");
+    assert!(
+        facts
+            .blobs
+            .values()
+            .all(|(blob, _)| { blob.row(slip_model::migrate::FACT_KIND_PRIMARIES).is_none() })
+    );
+}
+
+/// Kiln WP-4560: only the missing pattern record uses the legacy tie.
+#[test]
+fn fold_wp304_class_template_friend_fallback_is_limited_to_the_unbound_pattern() {
+    let body = "template<class T> struct C { template<class U> friend struct F; private: int p = 3; };\n\
+                template<class U> struct F { int get() { return C<int>{}.p; } };\n";
+    for (tag, prior, expected) in [
+        ("wp304_class_friend_fallback", "", 1),
+        ("wp304_class_friend_recorded", "template<class U> struct F;\n", 0),
+    ] {
+        let source = format!(
+            "namespace legacy {{\n{prior}{body}}}\nint g() {{ return legacy::F<long>{{}}.get(); }}\n"
+        );
+        let fx = Fixture::build(tag, &[("a.cpp", &source)], &[("a.cpp", &[])]);
+        assert_eq!(fx.extracted[0].ft1_unbound_pattern_fallback, expected, "{tag}");
+        let class = fx.key_named("legacy::C");
+        let mut opts = fx.opts();
+        opts.policy = Policy::parse("stay legacy::F\n").unwrap();
+        let out = fx.fold_with(&mut opts).unwrap();
+        assert_eq!(out.stay_set.get(&class), Some([StayReason::S7Primary].as_slice()), "{tag}");
+    }
+}
+
 /// Review N-1, follow-up "unselected overloads": `h.update(s)` selects `update(S)`
 /// (defined), and the scan also records the declared-only `update(A)`, which is not
 /// selected and which clang++-19 does not need (LLVM: `MD5::update`). Kiln does not
