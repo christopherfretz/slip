@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 use xtask::ci::{self, STEPS};
 use xtask::ci_shard::{self, CostTable, Item, Shard};
 use xtask::test_runner::BinarySpec;
@@ -189,9 +190,17 @@ fn partition_balances_by_the_table() {
     assert_eq!(of("concurrency = 3\n"), (4, 26));
 }
 
-fn list_binaries(step: &str) -> Vec<String> {
-    let env = ci::StepEnv::from_process();
-    ci::list_binaries(step, &repo(), &env.cargo(), &env).unwrap()
+/// The `test` step's binaries, listed once per test binary: the listing is
+/// A0 (`cargo test --no-run` on the workspace), and two tests asking for it
+/// at once wait on each other's build-directory lock (cost ruling (a)).
+fn test_binaries() -> Vec<String> {
+    static LISTED: OnceLock<Vec<String>> = OnceLock::new();
+    LISTED
+        .get_or_init(|| {
+            let env = ci::StepEnv::from_process();
+            ci::list_binaries("test", &repo(), &env.cargo(), &env).unwrap()
+        })
+        .clone()
 }
 
 /// The union of all slices is the unsharded step, on the real workspace's
@@ -206,7 +215,7 @@ fn the_real_steps_slices_cover_them() {
     let t = CostTable::load(&repo()).unwrap();
     let wf_n = workflow_kiln_shards().len();
     for step in ["test"] {
-        let binaries = list_binaries(step);
+        let binaries = test_binaries();
         assert!(binaries.len() > 10, "{step}: {binaries:?}");
         let sorted = {
             let mut b = binaries.clone();
@@ -233,7 +242,7 @@ fn the_real_steps_slices_cover_them() {
 /// fix round 4, cost ruling (a)).
 #[test]
 fn list_binaries_names_the_steps() {
-    let test = list_binaries("test");
+    let test = test_binaries();
     assert!(test.iter().any(|b| b == "xtask::test::ci_github"), "{test:?}");
     for (p, t) in ci::NOT_IN_GATE {
         assert!(!test.iter().any(|b| b == &format!("{p}::test::{t}")), "{p}/{t} is listed");
