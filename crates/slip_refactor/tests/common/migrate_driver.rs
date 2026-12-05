@@ -1458,7 +1458,7 @@ pub struct EngineImage {
 
 /// Runs round 1 of a migration on `observers` under a converged `basis` (its parts
 /// `parts`), then reduce and apply, over `files` (absolute path to bytes). `tag`
-/// names the scratch directory.
+/// identifies the reduction plan.
 ///
 /// # Errors
 ///
