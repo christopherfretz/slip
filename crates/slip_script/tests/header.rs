@@ -468,7 +468,11 @@ fn assert_process_shape(command: &Command, args: &[&str], tmp: &Path) {
 
 fn run_header_child(test: &str) -> Command {
     let mut command = proc::program(std::env::current_exe().unwrap());
-    command.args(["--exact", test, "--nocapture"]);
+    command.env_clear().env("PATH", std::env::var_os("PATH").unwrap_or_default()).args([
+        "--exact",
+        test,
+        "--nocapture",
+    ]);
     command
 }
 
