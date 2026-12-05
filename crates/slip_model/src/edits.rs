@@ -188,6 +188,43 @@ pub enum Reason {
     /// pinning the root's subtree movers. Added by WP-252 (31: design 195-Ka
     /// named 30, which is reserved).
     StayNotHonoured = 31,
+    // 32 to 39 are WP-194's (wraps, design 195-Ka K6a).
+    /// A written name whose route Kiln's records do not show whole (P0
+    /// `unseen`, `spec/migrate.md` §11.3, RQ-16); its cause is counted as
+    /// `m4.rq.unseen.<cause>`. Added by WP-249 (195-K K2).
+    RouteUnseen = 40,
+    /// A written name whose found declarations are on more than one side (P0
+    /// `split`): no one spelling keeps them all (`migrate.md` §11.9). Added by
+    /// WP-249.
+    FoundSplit = 41,
+    /// A written name whose found declarations are on one side, held by no one
+    /// namespace (P0 `view_split`): its view is undefined (§11.3). Added by
+    /// WP-249.
+    ViewSplit = 42,
+    /// A declaring elaborated-type-specifier (class T) whose spelling would have
+    /// to change: a qualified one declares nothing, so it is never qualified
+    /// (RQ-5; Kiln RQ1, RQ2). Added by WP-249.
+    TagDeclares = 43,
+    /// The proposed spelling is not admitted (`migrate.md` §11.5): its path does
+    /// not name the target namespace, or the name is not on the respellable
+    /// list (interim, until Kiln KR-4/KR-5). Added by WP-249.
+    SpellRejected = 44,
+    /// The target view's path holds an inline namespace the written name did not
+    /// write: any spelling would write past it, and whether a shorter one names
+    /// the same set is lookup (Kiln KR-5), so it is refused (R4, `migrate.md`
+    /// §11.5). Added by WP-249.
+    InlineView = 45,
+    /// The target view's path holds an unnamed namespace, which no spelling can
+    /// write (R4, `migrate.md` §11.4). Added by WP-249.
+    UnnamedView = 46,
+    /// The name is trusted through a using-declaration whose own claim this plan
+    /// declines (A-applied, RQ-24, `migrate.md` §11.8). Added by WP-249.
+    ShadowDeclined = 47,
+    /// The written name's file text holds something other than its tokens, `::`
+    /// and whitespace between them (a comment, a line splice): a respelling of
+    /// the whole name would drop it (`migrate.md` §11.5, interim until Kiln
+    /// records the name's trivia). Added by WP-249 fix round 1.
+    CommentInName = 48,
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.

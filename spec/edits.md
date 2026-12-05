@@ -544,6 +544,9 @@ Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4
         | include_split = 24 | nested_opening = 25 | unkeyed_unit = 26
         | inline_mismatch = 27 | to_ambiguous = 28 | inline_unknown = 29
         | stay_not_honoured = 31
+        | route_unseen = 40 | found_split = 41 | view_split = 42 | tag_declares = 43
+        | spell_rejected = 44 | inline_view = 45 | unnamed_view = 46 | shadow_declined = 47
+        | comment_in_name = 48
           30 is reserved (content_key_split, WP-232 fix rounds 1-2), never reused
 
 MacroSite := name_start: uv          offset, in the claim's file, of the name token of the outermost
@@ -608,7 +611,19 @@ named 30, which is reserved.) From package K1 `inline_mismatch` compares entity
 flags only, and `nested_opening` is no longer produced (a `--to` tail of more
 than one component is refused at the rule, `to_tail`). All were added without
 a change of shard format version, as `instantiated`, `rebuilt` and
-`captured_at_instance` were.
+`captured_at_instance` were. 40 to 47 are the requalifier's (WP-249, design
+195-K K2; `migrate.md` §11.9): `route_unseen`, `found_split`, `view_split`
+(P0's outcomes that propose no spelling), `tag_declares` (a declaring
+elaborated-type-specifier is never qualified), `spell_rejected` (the
+spelling is not admitted, §11.5), `inline_view` and `unnamed_view` (R4: the
+target's path holds an inline namespace the name did not write, or an
+unnamed one) and `shadow_declined` (a name trusted through a
+using-declaration whose own claim the plan declines). 48, `comment_in_name`
+(WP-249 fix round 1; length rule fix round 2), refuses a name whose
+recorded tokens are not separated by exactly two bytes each (a comment, a
+blank or a line break would be dropped by the respelling).
+32 to 39 are left to WP-194's wraps. Added without a change of shard format
+version.
 
 **Pieces** are those of `api.md` §7.1, and mean what it says:
 
