@@ -77,9 +77,16 @@ fn hold_rows_golden(done: &Done) -> Vec<String> {
                                 format!("adl_ns({f}, [{}])", bs.join(", "))
                             }
                             HoldRouteKind::OrdNs => format!("ord_ns({f})"),
-                            HoldRouteKind::OrdUdir { directive } => {
-                                format!("ord_udir({f}, {})", fmt_uref(&by_key, *directive))
-                            }
+                            // One directive prints as before WP-245; a chain prints
+                            // its directive units as a list.
+                            HoldRouteKind::OrdUdir { directives } => match &directives[..] {
+                                [d] => format!("ord_udir({f}, {})", fmt_uref(&by_key, *d)),
+                                ds => {
+                                    let ds: Vec<String> =
+                                        ds.iter().map(|&d| fmt_uref(&by_key, d)).collect();
+                                    format!("ord_udir({f}, [{}])", ds.join(", "))
+                                }
+                            },
                         }
                     })
                     .collect();

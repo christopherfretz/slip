@@ -280,7 +280,7 @@ pub fn extract_facts_from_digest(
     }
 
     let (survey_fact_bytes, directive_table_passes) =
-        collect_survey_rows(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut by_file);
+        collect_survey_rows(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut by_file)?;
     let (blobs, blob_rows) = build_fact_blobs(by_file)?;
 
     let work = ExtractWork {
@@ -326,7 +326,8 @@ fn build_fact_blobs(
 
 /// Collects WP-192 survey raw facts (kinds `16..=28`) into `by_file`, sharing
 /// one pre-filtered written-reference scan, and returns
-/// `(survey_fact_bytes, directive_table_passes)`.
+/// `(survey_fact_bytes, directive_table_passes)`, or the directives survey's
+/// `lookup_unknown` (a `FailClosed` directive path, WP-245).
 fn collect_survey_rows(
     unit: &Unit<'_>,
     rule: &MigrateRule,
@@ -334,7 +335,7 @@ fn collect_survey_rows(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     by_file: &mut BTreeMap<Vec<u8>, Vec<FactRow>>,
-) -> (u64, u64) {
+) -> Result<(u64, u64), String> {
     let ast = unit.ast();
     let sm = unit.sm();
     let has_using_to = ast.decls.ids().any(|d| {
@@ -381,7 +382,7 @@ fn collect_survey_rows(
         keys,
         ns_cache,
         file_cache,
-    );
+    )?;
     let pp_out = survey_pp::collect(unit, &all_refs, rule, keys, ns_cache, file_cache);
 
     let mut survey_fact_bytes: u64 = 0;
@@ -428,7 +429,7 @@ fn collect_survey_rows(
     for (file, fact) in names_out.generated {
         push_survey(file, fact.into_row());
     }
-    (survey_fact_bytes, dir_out.directive_table_passes)
+    Ok((survey_fact_bytes, dir_out.directive_table_passes))
 }
 
 /// Convenience wrapper over [`extract_facts_from_digest`] for callers that do

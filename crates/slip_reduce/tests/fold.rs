@@ -5813,7 +5813,7 @@ fn ord_ns_route(found: UnitRef) -> HoldRoute {
 }
 
 fn ord_udir_route(found: UnitRef, directive: UnitRef) -> HoldRoute {
-    HoldRoute { found, kind: RouteKind::OrdUdir { directive } }
+    HoldRoute { found, kind: RouteKind::OrdUdir { directives: vec![directive] } }
 }
 
 /// WP-226 / F1-ADL §7 `split_bringers`: disjunction, NOT iff.

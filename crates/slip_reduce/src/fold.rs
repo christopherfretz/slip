@@ -3288,10 +3288,9 @@ fn route_is_alive(
             bringers.iter().any(|&b| unit_side(b, stays) == found_side)
         }
         RouteKind::OrdNs => holder.is_some_and(|h| unit_side(h, stays) == found_side),
-        RouteKind::OrdUdir { directive } => holder.is_some_and(|h| {
-            let d_side = unit_side(*directive, stays);
+        RouteKind::OrdUdir { directives } => holder.is_some_and(|h| {
             let h_side = unit_side(h, stays);
-            found_side == d_side && d_side == h_side
+            found_side == h_side && directives.iter().all(|&d| unit_side(d, stays) == h_side)
         }),
     }
 }
@@ -3339,10 +3338,10 @@ fn route_repair(
             }
             if movers.is_empty() { None } else { Some(movers.into_iter().collect()) }
         }
-        RouteKind::OrdUdir { directive } => {
+        RouteKind::OrdUdir { directives } => {
             let h = holder?;
             let mut movers = BTreeSet::new();
-            for u in [route.found, *directive, h] {
+            for &u in [route.found, h].iter().chain(directives) {
                 if let UnitRef::Keyed(k) = u
                     && !stays(&k)
                 {
@@ -3561,8 +3560,10 @@ fn check_hold_units(
                     }
                 }
                 RouteKind::OrdNs => {}
-                RouteKind::OrdUdir { directive } => {
-                    check_ref(*directive)?;
+                RouteKind::OrdUdir { directives } => {
+                    for &d in directives {
+                        check_ref(d)?;
+                    }
                 }
             }
         }

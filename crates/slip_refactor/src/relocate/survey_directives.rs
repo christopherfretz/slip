@@ -18,7 +18,7 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclKind, TemplLinkKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::types::TypeNames;
-use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
+use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, RefUdirPath, WrittenRefId};
 use slip_kiln::kiln::pp::{Origin, PpRecord};
 use slip_kiln::kiln::source::{Loc, SourceManager};
 use slip_kiln::ranges::unit_order;
@@ -44,6 +44,24 @@ pub(super) struct DirectivesSurveyOutput {
     pub aliases: BTreeMap<Vec<u8>, AliasesFact>,
     /// Number of token-table passes made for this translation unit (must always be 1).
     pub directive_table_passes: u64,
+}
+
+/// The first row whose directive path Kiln could not verify (`FailClosed`, Kiln
+/// `spec/ast.md` §18.16.4), kept while crediting reach: it fails the extract closed when
+/// the unit writes a directive this fact records (WP-245).
+#[derive(Default)]
+struct PathUnknown {
+    first: Option<String>,
+    count: u64,
+}
+
+impl PathUnknown {
+    fn note(&mut self, ast: &Ast, referent: DeclId) {
+        self.count += 1;
+        if self.first.is_none() {
+            self.first = Some(slip_digest::display_name(ast, referent));
+        }
+    }
 }
 
 struct RawTableToken {
@@ -89,6 +107,11 @@ impl ReachAcc {
     }
 }
 
+/// # Errors
+///
+/// `lookup_unknown` when the unit writes an owned using-directive nominating a namespace
+/// under `--from` and a reference's directive path is `FailClosed` (Kiln could not
+/// verify which directives found it, so which directives it reaches is unknown; WP-245).
 #[allow(
     clippy::too_many_lines,
     reason = "single-pass directive table build plus O(D log T) directive and alias fact extraction"
@@ -101,7 +124,7 @@ pub(super) fn collect(
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-) -> DirectivesSurveyOutput {
+) -> Result<DirectivesSurveyOutput, String> {
     let ast = unit.ast();
     let sm = unit.sm();
     let pp = unit.pp_record();
@@ -178,18 +201,25 @@ pub(super) fn collect(
     //     keyless/unkeyed reached units, WA3; routing closures through `unit_holding`, SF2).
     let mut reached_by_udir: HashMap<DeclId, ReachAcc> = HashMap::new();
     let mut reached_by_alias: HashMap<DeclId, ReachAcc> = HashMap::new();
+    let mut path_unknown = PathUnknown::default();
 
     // Helper: resolve a non-namespace/non-alias referent to `Some(key)` or `None` (unkeyed).
+    // WP-245: a namespace or alias found through a directive path (`inner` in
+    // `inner::D`, through `using namespace hub;`) is reached through every directive of
+    // its path: it has no unit key, so it is credited as an unkeyed reach (U1 reads it as
+    // a reached stayer, `spec/migrate.md` §2.2); with no path it is skipped as before
+    // (its members are credited by their own rows).
     let resolve_reached = |keys: &mut Keys<'_>,
                            params: &mut Option<HashMap<DeclId, DeclId>>,
                            file_cache: &mut FileCache<'_>,
-                           referent: DeclId|
+                           referent: DeclId,
+                           has_path: bool|
      -> Option<Option<Digest>> {
         if matches!(
             ast.decls.get(referent).kind(),
             DeclKind::Namespace | DeclKind::NamespaceAlias | DeclKind::TranslationUnit
         ) {
-            return None;
+            return has_path.then_some(None);
         }
         let unit_opt = match unit_holding(ast, keys, params, referent) {
             Holder::Unit(u) => unit_key(ast, sm, keys, file_cache, u),
@@ -199,10 +229,18 @@ pub(super) fn collect(
     };
 
     for r in all_refs {
-        let Some(unit_opt) = resolve_reached(keys, &mut params, file_cache, r.referent) else {
+        // WP-245 (DU-1): every directive of Kiln's path reached the referent, not only
+        // its innermost link; a path Kiln could not verify is noted (fails closed below).
+        let path = r.udir_path.directives(ast);
+        let has_path = !path.is_empty() || r.udir_path.is_fail_closed();
+        let Some(unit_opt) = resolve_reached(keys, &mut params, file_cache, r.referent, has_path)
+        else {
             continue;
         };
-        if let Some(udir) = r.using_directive {
+        if r.udir_path.is_fail_closed() {
+            path_unknown.note(ast, r.referent);
+        }
+        for &udir in path {
             reached_by_udir.entry(udir).or_default().record(unit_opt);
         }
         // Walk the qualifier link chain to see if this reference passed through any NamespaceAlias.
@@ -217,10 +255,18 @@ pub(super) fn collect(
     // resolved inside template instantiations (`GL::rf(t)`, `rf(t)` via directive) are credited.
     for (_, inst) in wr_table.specs() {
         let Some(referent) = inst.entity else { continue };
-        let Some(unit_opt) = resolve_reached(keys, &mut params, file_cache, referent) else {
+        let status = ast.spec_udir_path_status(inst);
+        let fail_closed = status == RefUdirPath::FailClosed;
+        let path = ast.spec_udir_path(inst);
+        let has_path = !path.is_empty() || fail_closed;
+        let Some(unit_opt) = resolve_reached(keys, &mut params, file_cache, referent, has_path)
+        else {
             continue;
         };
-        if let Some(udir) = inst.udir {
+        if fail_closed {
+            path_unknown.note(ast, referent);
+        }
+        for &udir in path {
             reached_by_udir.entry(udir).or_default().record(unit_opt);
         }
         collect_qual_aliases(ast, &redecls, inst.entry, &mut |q_alias| {
@@ -378,6 +424,21 @@ pub(super) fn collect(
         }
     }
 
+    // WP-245: a `FailClosed` path may run through any directive this fact records, so
+    // its reach is unknown. Only a unit that writes such a directive fails (no fact is
+    // written otherwise, and nothing reads the reach).
+    if !udir_decls.is_empty()
+        && let Some(first) = path_unknown.first
+    {
+        return Err(format!(
+            "lookup_unknown: {} reference(s) found through a using-directive path Kiln could \
+             not verify (`FailClosed`, first: {first}), in a unit that writes a using-directive \
+             under --from: which directives they reach is unknown (`spec/migrate.md` §2.2, \
+             kind 21)",
+            path_unknown.count
+        ));
+    }
+
     // 4. Build `DirectivesFact` per owned file (O(D_dir log T) via binary search on `table_locs`).
     let mut dirs_by_file: BTreeMap<Vec<u8>, BTreeMap<(u64, u64), DirectiveEntry>> = BTreeMap::new();
     for (d, target_path, file, file_offset) in udir_decls {
@@ -490,7 +551,7 @@ pub(super) fn collect(
         })
         .collect();
 
-    DirectivesSurveyOutput { directives, directive_table, aliases, directive_table_passes }
+    Ok(DirectivesSurveyOutput { directives, directive_table, aliases, directive_table_passes })
 }
 
 fn push_unique(map: &mut HashMap<DeclId, Vec<DeclId>>, key: DeclId, val: DeclId) {

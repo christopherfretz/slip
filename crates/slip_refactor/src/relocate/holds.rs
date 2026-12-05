@@ -400,7 +400,8 @@ fn process_row(
     // Design 227r §2.4: translate holder-independent routes first, checking for any
     // always-alive route that drops the entire row.
     let mut adl_routes: Vec<HoldRoute> = Vec::new();
-    let mut ord_pending: Vec<(UnitRef, bool, Option<DeclId>)> = Vec::new();
+    // `(found, passes_bold, the route's explicit directives, entry first)`.
+    let mut ord_pending: Vec<(UnitRef, bool, Vec<DeclId>)> = Vec::new();
 
     for route in routes {
         match route.kind {
@@ -448,24 +449,15 @@ fn process_row(
                 // WP-3961 (`refs.route_udirs(route)`): collect explicit using-directives on
                 // the path. Implicit unnamed-namespace directives (`DeclFlags::IMPLICIT`,
                 // `[namespace.unnamed]/1`) have no separate declaration and move with the
-                // unnamed namespace's members (Ruling #2). A chain of 2+ explicit directives
-                // exceeds fact kind 7's single-directive `ord_udir` format -> fail closed
-                // `lookup_unknown` (Design 227r §7 item 4b).
+                // unnamed namespace's members (Ruling #2). Every explicit directive of the
+                // path is held (WP-245, DU-1: `ord_udir` holds the whole path, so a chain
+                // of 2+ no longer fails closed).
                 let explicit_udirs: Vec<DeclId> = refs
                     .route_udirs(route)
                     .iter()
                     .copied()
                     .filter(|&d| !ast.decls.get(d).has(DeclFlags::IMPLICIT))
                     .collect();
-                if explicit_udirs.len() > 1 {
-                    return Err(format!(
-                        "lookup_unknown: {} is reached through a {}-hop using-directive chain \
-                         (kind 7 supports single-directive ord_udir only; `spec/migrate.md` \
-                         §2.2, kind 7)",
-                        row_label(ast, row),
-                        explicit_udirs.len(),
-                    ));
-                }
                 let eff_udir = explicit_udirs.first().copied();
                 if eff_udir.is_none() && ast.decls.get(scope).kind().is_function() {
                     // Block scope: the declaration is in the holder's own text -> always alive.
@@ -492,7 +484,7 @@ fn process_row(
                     // Bold test: scope encloses the holder post-image on both sides -> always alive.
                     return Ok(());
                 }
-                ord_pending.push((f, passes_bold, eff_udir));
+                ord_pending.push((f, passes_bold, explicit_udirs));
             }
         }
     }
@@ -580,39 +572,44 @@ fn process_row(
         let mut always_alive = false;
         let mut always_alive_without_udir_pin = false;
 
-        for &(f, passes_bold, eff_udir) in &ord_pending {
-            match eff_udir {
-                None => {
-                    if f == UnitRef::Fixed {
-                        if is_constant(h) {
-                            always_alive = true;
-                            always_alive_without_udir_pin = true;
-                            break;
-                        }
-                        ord_routes
-                            .push(HoldRoute { found: UnitRef::Fixed, kind: ModelRouteKind::OrdNs });
-                    } else {
-                        if f == h || (is_constant(f) && is_constant(h)) {
-                            always_alive = true;
-                            always_alive_without_udir_pin = true;
-                            break;
-                        }
-                        ord_routes.push(HoldRoute { found: f, kind: ModelRouteKind::OrdNs });
+        for (f, passes_bold, udirs) in &ord_pending {
+            let (f, passes_bold) = (*f, *passes_bold);
+            if udirs.is_empty() {
+                if f == UnitRef::Fixed {
+                    if is_constant(h) {
+                        always_alive = true;
+                        always_alive_without_udir_pin = true;
+                        break;
                     }
+                    ord_routes
+                        .push(HoldRoute { found: UnitRef::Fixed, kind: ModelRouteKind::OrdNs });
+                } else {
+                    if f == h || (is_constant(f) && is_constant(h)) {
+                        always_alive = true;
+                        always_alive_without_udir_pin = true;
+                        break;
+                    }
+                    ord_routes.push(HoldRoute { found: f, kind: ModelRouteKind::OrdNs });
                 }
-                Some(udir_decl) => {
-                    let d = match resolve_decl_unit(
+            } else {
+                // Every directive of the path, entry first (WP-245).
+                let mut ds: Vec<UnitRef> = Vec::with_capacity(udirs.len());
+                let mut route_pins: Vec<DeclId> = Vec::new();
+                let mut dropped = false;
+                for &udir_decl in udirs {
+                    match resolve_decl_unit(
                         ast, sm, keys, ns_cache, file_cache, params, ties, udir_decl,
                     ) {
-                        ResolvedUnit::Ref(u) => u,
+                        ResolvedUnit::Ref(u) => ds.push(u),
                         ResolvedUnit::ContentKeyed(w) => {
                             if !adl_routes.is_empty() {
                                 // Stricter disjunction: drop this ordinary directive route when an
                                 // ADL route already exists rather than pinning the directive's root.
-                                continue;
+                                dropped = true;
+                                break;
                             }
-                            pin_udirs.push(w);
-                            UnitRef::Pinned
+                            route_pins.push(w);
+                            ds.push(UnitRef::Pinned);
                         }
                         ResolvedUnit::Text => {
                             // Rule 6: directive at `Holder::Text`.
@@ -622,27 +619,45 @@ fn process_row(
                                 row_label(ast, row),
                             ));
                         }
-                    };
-                    if f == UnitRef::Fixed && passes_bold {
-                        // Row 6: directive stands in for the found declaration.
-                        if d == h || (is_constant(d) && is_constant(h)) {
-                            always_alive = true;
-                            break;
-                        }
+                    }
+                }
+                if dropped {
+                    continue;
+                }
+                pin_udirs.extend(route_pins);
+                let all_one = |u: UnitRef| ds.iter().all(|&d| d == u);
+                let all_constant = ds.iter().all(|&d| is_constant(d));
+                if f == UnitRef::Fixed && passes_bold {
+                    // Row 6: the directives stand in for the found declaration.
+                    if all_one(h) || (all_constant && is_constant(h)) {
+                        always_alive = true;
+                        break;
+                    }
+                    if let [d] = ds[..] {
                         ord_routes.push(HoldRoute { found: d, kind: ModelRouteKind::OrdNs });
                     } else {
-                        // Row 7: `ord_udir(f, d, h)`.
-                        if (is_constant(f) && is_constant(d) && is_constant(h))
-                            || (f == d && d == h)
-                        {
-                            always_alive = true;
-                            break;
-                        }
+                        // A chain: its least directive unit stands in for `found`, and
+                        // every directive is held (`ord_udir(d, {d1..dn}, h)`).
+                        ds.sort_unstable();
+                        ds.dedup();
                         ord_routes.push(HoldRoute {
-                            found: f,
-                            kind: ModelRouteKind::OrdUdir { directive: d },
+                            found: ds[0],
+                            kind: ModelRouteKind::OrdUdir { directives: ds },
                         });
                     }
+                } else {
+                    // Row 7: `ord_udir(f, {d1..dn}, h)`.
+                    if (is_constant(f) && all_constant && is_constant(h)) || (f == h && all_one(h))
+                    {
+                        always_alive = true;
+                        break;
+                    }
+                    ds.sort_unstable();
+                    ds.dedup();
+                    ord_routes.push(HoldRoute {
+                        found: f,
+                        kind: ModelRouteKind::OrdUdir { directives: ds },
+                    });
                 }
             }
         }
