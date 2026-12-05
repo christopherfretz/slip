@@ -465,7 +465,11 @@ fn fold_members_all_stayers_with_skipped_group_is_kept() {
 // `AllStayers` (the `Mixed` rows of WP-193 FR4 flipped).
 
 /// The disposition of `h.h`'s one root block, every unit staying.
-fn all_stay_disposition(name: &str, h: &str, observers: &[(&str, &[&str])]) -> BlockDisposition {
+fn all_stay_disposition(
+    name: &str,
+    h: &str,
+    observers: &[(&str, &[&str])],
+) -> (Fixture, BlockDisposition) {
     let mains: Vec<(String, String)> =
         observers.iter().map(|(m, _)| ((*m).to_owned(), "#include \"h.h\"\n".to_owned())).collect();
     let mut files: Vec<(&str, &str)> = vec![("h.h", h)];
@@ -480,7 +484,7 @@ fn all_stay_disposition(name: &str, h: &str, observers: &[(&str, &[&str])]) -> B
     let out = fx.fold_with(&mut opts).unwrap();
     let part = out.file_parts.get(&fx.path("h.h")).expect("file basis part for h.h");
     assert_eq!(part.blocks.len(), 1, "{name}");
-    part.blocks[0].disposition
+    (fx, part.blocks[0].disposition)
 }
 
 #[test]
@@ -538,7 +542,8 @@ fn fold_members_a_skipped_group_another_reading_read_is_not_unread() {
             BlockDisposition::AllStayers,
         ),
     ] {
-        assert_eq!(all_stay_disposition(name, h, &obs), want, "{name}");
+        let (_fixture, disposition) = all_stay_disposition(name, h, &obs);
+        assert_eq!(disposition, want, "{name}");
     }
 }
 
@@ -1504,10 +1509,11 @@ fn stay_of(
     files: &[(&str, &str)],
     obs: &[(&str, &[&str])],
     key: &str,
-) -> Option<Vec<StayReason>> {
+) -> (Fixture, Option<Vec<StayReason>>) {
     let fx = Fixture::build(tag, files, obs);
     let out = fx.fold_default();
-    out.stay_set.get(&fx.key_named(key)).map(<[StayReason]>::to_vec)
+    let reasons = out.stay_set.get(&fx.key_named(key)).map(<[StayReason]>::to_vec);
+    (fx, reasons)
 }
 
 /// Re-check b's WA-1 (`zz217b_extern_tmpl_variants` v3 and v4,
@@ -1545,11 +1551,9 @@ fn fold_wp217_fr2_extern_template_in_class_member_stays() {
         let f = f.expect(tag);
         assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 1, false)], "{tag}");
         assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0), "{tag}");
-        assert_eq!(
-            stay_of(&format!("wp217_fr2_{tag}_fold"), &files, &[("u.cpp", &[])], "legacy::TM"),
-            Some(vec![StayReason::S2DeclaredOnly]),
-            "{tag}"
-        );
+        let (_fixture, stays) =
+            stay_of(&format!("wp217_fr2_{tag}_fold"), &files, &[("u.cpp", &[])], "legacy::TM");
+        assert_eq!(stays, Some(vec![StayReason::S2DeclaredOnly]), "{tag}");
     }
 }
 
@@ -1634,16 +1638,13 @@ fn fold_wp217_fr2_extern_template_variants_stay() {
     ] {
         let h = format!("struct Z {{ Z(); ~Z(); }};\nnamespace legacy {{\n{body}\n}}\n");
         let u = format!("#include \"h.h\"\nZ::Z() {{}}\nZ::~Z() {{}}\n{use_}\n");
-        assert_eq!(
-            stay_of(
-                &format!("wp217_fr2_v_{tag}"),
-                &[("h.h", &h), ("u.cpp", &u)],
-                &[("u.cpp", &[])],
-                key
-            ),
-            Some(vec![StayReason::S2DeclaredOnly]),
-            "{tag}"
+        let (_fixture, stays) = stay_of(
+            &format!("wp217_fr2_v_{tag}"),
+            &[("h.h", &h), ("u.cpp", &u)],
+            &[("u.cpp", &[])],
+            key,
         );
+        assert_eq!(stays, Some(vec![StayReason::S2DeclaredOnly]), "{tag}");
     }
 }
 
@@ -1734,11 +1735,9 @@ fn fold_wp217_fr2_extern_template_emitted_here_moves() {
         let (_f_scratch, _f_tree, f) = try_extract(&format!("wp217_fr2_mx_{tag}"), &files, "u.cpp");
         let f = f.expect(tag);
         assert_eq!(declared_only_members(&f), usize::from(overpinned), "{tag}");
-        assert_eq!(
-            stay_of(&format!("wp217_fr2_m_{tag}"), &files, &[("u.cpp", &[])], "legacy::TM"),
-            overpinned.then(|| vec![StayReason::S2DeclaredOnly]),
-            "{tag}"
-        );
+        let (_fixture, stays) =
+            stay_of(&format!("wp217_fr2_m_{tag}"), &files, &[("u.cpp", &[])], "legacy::TM");
+        assert_eq!(stays, overpinned.then(|| vec![StayReason::S2DeclaredOnly]), "{tag}");
     }
 }
 
@@ -1899,11 +1898,9 @@ fn fr3_vtable_shapes() -> [(&'static str, String, String); 3] {
 fn fold_wp217_fr3_extern_template_vtable_stays() {
     for (tag, h, u) in fr3_vtable_shapes() {
         let files = [("h.h", h.as_str()), ("u.cpp", u.as_str())];
-        assert_eq!(
-            stay_of(&format!("wp217_fr3_vt_{tag}"), &files, &[("u.cpp", &[])], "legacy::TM"),
-            Some(vec![StayReason::S2DeclaredOnly]),
-            "{tag}"
-        );
+        let (_fixture, stays) =
+            stay_of(&format!("wp217_fr3_vt_{tag}"), &files, &[("u.cpp", &[])], "legacy::TM");
+        assert_eq!(stays, Some(vec![StayReason::S2DeclaredOnly]), "{tag}");
     }
 }
 
@@ -1917,16 +1914,13 @@ fn fold_wp217_fr3_extern_template_vtable_defined_in_plan_moves() {
     let l = "#include \"h.h\"\ntemplate struct legacy::TM<int>;\n";
     for (tag, h, u) in fr3_vtable_shapes() {
         let files = [("h.h", h.as_str()), ("u.cpp", u.as_str()), ("lib.cpp", l)];
-        assert_eq!(
-            stay_of(
-                &format!("wp217_fr3_vtp_{tag}"),
-                &files,
-                &[("u.cpp", &[]), ("lib.cpp", &[])],
-                "legacy::TM"
-            ),
-            None,
-            "{tag}"
+        let (_fixture, stays) = stay_of(
+            &format!("wp217_fr3_vtp_{tag}"),
+            &files,
+            &[("u.cpp", &[]), ("lib.cpp", &[])],
+            "legacy::TM",
         );
+        assert_eq!(stays, None, "{tag}");
     }
 }
 
@@ -2027,21 +2021,20 @@ fn fold_wp217_fr3_extern_template_vtable_variants() {
         let u = format!("#include \"h.h\"\n{u}\n");
         let l = format!("#include \"h.h\"\n{l}\n");
         let files = [("h.h", h.as_str()), ("u.cpp", u.as_str()), ("lib.cpp", l.as_str())];
+        let (_fixture, stays) =
+            stay_of(&format!("wp217_fr3_vv_{tag}"), &files, &[("u.cpp", &[])], "legacy::TM");
         assert_eq!(
-            stay_of(&format!("wp217_fr3_vv_{tag}"), &files, &[("u.cpp", &[])], "legacy::TM"),
+            stays,
             stays_alone.then(|| vec![StayReason::S2DeclaredOnly]),
             "{tag}: u.cpp alone"
         );
-        assert_eq!(
-            stay_of(
-                &format!("wp217_fr3_vvl_{tag}"),
-                &files,
-                &[("u.cpp", &[]), ("lib.cpp", &[])],
-                "legacy::TM"
-            ),
-            None,
-            "{tag}: with lib.cpp"
+        let (_fixture, stays) = stay_of(
+            &format!("wp217_fr3_vvl_{tag}"),
+            &files,
+            &[("u.cpp", &[]), ("lib.cpp", &[])],
+            "legacy::TM",
         );
+        assert_eq!(stays, None, "{tag}: with lib.cpp");
     }
 }
 
@@ -2055,10 +2048,9 @@ fn fold_wp217_fr3_extern_template_nondynamic_overpin() {
     let h = "namespace legacy { template <class T> struct P { int i; };\n\
              extern template struct P<int>; }\n";
     let u = "#include \"h.h\"\nint f() { return 0; }\n";
-    assert_eq!(
-        stay_of("wp217_fr3_overpin", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])], "legacy::P"),
-        Some(vec![StayReason::S2DeclaredOnly])
-    );
+    let (_fixture, stays) =
+        stay_of("wp217_fr3_overpin", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])], "legacy::P");
+    assert_eq!(stays, Some(vec![StayReason::S2DeclaredOnly]));
 }
 
 /// Re-check c's WA-3 (open): a pure virtual destructor always needs a definition, and a
@@ -2084,16 +2076,13 @@ fn fold_wp217_fr3_pure_body_elsewhere_stays() {
              int g() { D d; return d.f(); }\n",
         ),
     ] {
-        assert_eq!(
-            stay_of(
-                &format!("wp217_fr3_pure_{tag}"),
-                &[("h.h", h), ("u.cpp", u)],
-                &[("u.cpp", &[])],
-                "legacy::B"
-            ),
-            Some(vec![StayReason::S2DeclaredOnly]),
-            "{tag}"
+        let (_fixture, stays) = stay_of(
+            &format!("wp217_fr3_pure_{tag}"),
+            &[("h.h", h), ("u.cpp", u)],
+            &[("u.cpp", &[])],
+            "legacy::B",
         );
+        assert_eq!(stays, Some(vec![StayReason::S2DeclaredOnly]), "{tag}");
     }
 }
 
@@ -2106,27 +2095,23 @@ fn fold_wp217_fr3_unused_pure_interface_moves() {
     let fh = "namespace legacy { struct B { virtual int f() = 0; }; }\n";
     let fu = "#include \"h.h\"\nstruct D : legacy::B { int f() override { return 1; } };\n\
               int g() { D d; legacy::B *b = &d; return b->f(); }\n";
-    assert_eq!(
-        stay_of(
-            "wp217_fr3_pure_unused",
-            &[("h.h", fh), ("u.cpp", fu)],
-            &[("u.cpp", &[])],
-            "legacy::B"
-        ),
-        None
+    let (_fixture, stays) = stay_of(
+        "wp217_fr3_pure_unused",
+        &[("h.h", fh), ("u.cpp", fu)],
+        &[("u.cpp", &[])],
+        "legacy::B",
     );
+    assert_eq!(stays, None);
     let dh = "namespace legacy { struct B { virtual ~B() = 0; }; }\n";
     let du = "#include \"h.h\"\nstruct D : legacy::B {};\nint f() { D d; (void)d; return 0; }\n";
     let dl = "#include \"h.h\"\nlegacy::B::~B() {}\n";
-    assert_eq!(
-        stay_of(
-            "wp217_fr3_pure_dtor_in_plan",
-            &[("h.h", dh), ("u.cpp", du), ("lib.cpp", dl)],
-            &[("u.cpp", &[]), ("lib.cpp", &[])],
-            "legacy::B"
-        ),
-        None
+    let (_fixture, stays) = stay_of(
+        "wp217_fr3_pure_dtor_in_plan",
+        &[("h.h", dh), ("u.cpp", du), ("lib.cpp", dl)],
+        &[("u.cpp", &[]), ("lib.cpp", &[])],
+        "legacy::B",
     );
+    assert_eq!(stays, None);
 }
 
 /// Re-check c's WA-4: a GNU inline function's definition is not externally visible in
@@ -2268,19 +2253,16 @@ fn fold_wp217_fr3_implicit_instantiation_does_not_provide() {
              int fb() { legacy::TM<int> x; return x.h(); }\n";
     let l = "#include \"h.h\"\ntemplate int legacy::TM<int>::h();\n";
     let files = [("h.h", h), ("a.cpp", a), ("b.cpp", b), ("lib.cpp", l)];
-    assert_eq!(
-        stay_of("wp217_fr3_w5", &files, &[("a.cpp", &[]), ("b.cpp", &[])], "legacy::TM"),
-        Some(vec![StayReason::S2DeclaredOnly])
+    let (_fixture, stays) =
+        stay_of("wp217_fr3_w5", &files, &[("a.cpp", &[]), ("b.cpp", &[])], "legacy::TM");
+    assert_eq!(stays, Some(vec![StayReason::S2DeclaredOnly]));
+    let (_fixture, stays) = stay_of(
+        "wp217_fr3_w5_in_plan",
+        &files,
+        &[("a.cpp", &[]), ("b.cpp", &[]), ("lib.cpp", &[])],
+        "legacy::TM",
     );
-    assert_eq!(
-        stay_of(
-            "wp217_fr3_w5_in_plan",
-            &files,
-            &[("a.cpp", &[]), ("b.cpp", &[]), ("lib.cpp", &[])],
-            "legacy::TM"
-        ),
-        None
-    );
+    assert_eq!(stays, None);
 }
 
 /// W-5 with the class-level `extern template struct TM<int>;` in `b.cpp` (the shape of
@@ -2297,19 +2279,16 @@ fn fold_wp217_fr3_implicit_instantiation_class_level_overpinned() {
              int fb() { legacy::TM<int> x; return x.h(); }\n";
     let l = "#include \"h.h\"\ntemplate struct legacy::TM<int>;\n";
     let files = [("h.h", h), ("a.cpp", a), ("b.cpp", b), ("lib.cpp", l)];
-    assert_eq!(
-        stay_of("wp217_fr3_w5c", &files, &[("a.cpp", &[]), ("b.cpp", &[])], "legacy::TM"),
-        Some(vec![StayReason::S2DeclaredOnly])
+    let (_fixture, stays) =
+        stay_of("wp217_fr3_w5c", &files, &[("a.cpp", &[]), ("b.cpp", &[])], "legacy::TM");
+    assert_eq!(stays, Some(vec![StayReason::S2DeclaredOnly]));
+    let (_fixture, stays) = stay_of(
+        "wp217_fr3_w5c_in_plan",
+        &files,
+        &[("a.cpp", &[]), ("b.cpp", &[]), ("lib.cpp", &[])],
+        "legacy::TM",
     );
-    assert_eq!(
-        stay_of(
-            "wp217_fr3_w5c_in_plan",
-            &files,
-            &[("a.cpp", &[]), ("b.cpp", &[]), ("lib.cpp", &[])],
-            "legacy::TM"
-        ),
-        None
-    );
+    assert_eq!(stays, None);
 }
 
 /// G-1 (re-check d of WP-217-I; pre-existing on `main`; class: a moving unit named in
@@ -2368,14 +2347,16 @@ fn fold_g1_signature_mentions_stay() {
         ),
     ];
     let mut moved = Vec::new();
+    let mut failed_fixtures = Vec::new();
     for (tag, h, u) in shapes {
-        let s = stay_of(
+        let (fixture, s) = stay_of(
             &format!("g1_mentions_{tag}"),
             &[("h.h", h), ("u.cpp", u)],
             &[("u.cpp", &[])],
             "legacy::X",
         );
         if s.is_none() {
+            failed_fixtures.push(fixture);
             moved.push(tag);
         }
     }
@@ -2403,7 +2384,7 @@ fn fold_g1_unmangled_mentions_move() {
             "#include \"h.h\"\nint f() { cg(nullptr); return 0; }\n",
         ),
     ] {
-        let s = stay_of(
+        let (_fixture, s) = stay_of(
             &format!("g1_unmangled_{tag}"),
             &[("h.h", h), ("u.cpp", u)],
             &[("u.cpp", &[])],

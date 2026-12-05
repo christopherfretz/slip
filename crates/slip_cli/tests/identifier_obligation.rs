@@ -97,8 +97,8 @@ fn transform_file() -> (scratch::Scratch, PathBuf) {
 }
 
 /// The transform run in the host over `pre`.
-fn run(pre: &'static str) -> (RunOutput, PathBuf) {
-    let (_dir, file) = transform_file();
+fn run(pre: &'static str) -> (scratch::Scratch, RunOutput, PathBuf) {
+    let (dir, file) = transform_file();
     let resource = resource();
     let output = std::thread::scope(|s| {
         std::thread::Builder::new()
@@ -128,7 +128,7 @@ fn run(pre: &'static str) -> (RunOutput, PathBuf) {
             .join()
             .unwrap()
     });
-    (output, file)
+    (dir, output, file)
 }
 
 struct Mem(BTreeMap<Vec<u8>, Vec<u8>>);
@@ -233,17 +233,20 @@ fn parallel_identifier_cases_own_separate_transforms() {
         starts.wait();
         run(source)
     };
-    let ((negative, left), (positive, right)) = std::thread::scope(|s| {
+    let ((left_guard, negative, left), (right_guard, positive, right)) = std::thread::scope(|s| {
         let left = s.spawn(|| make(PRE));
         let right = s.spawn(|| make(RIGHT));
         (left.join().unwrap(), right.join().unwrap())
     });
 
     assert_ne!(left, right, "both cases wrote {}", left.display());
-    assert!(!left.exists());
-    assert!(!right.exists());
+    assert_eq!(std::fs::read(&left).unwrap(), TRANSFORM.as_bytes());
+    assert_eq!(std::fs::read(&right).unwrap(), TRANSFORM.as_bytes());
     wp132_a_keyed_identifier_piece_that_denotes_another_entity_fails_located(&negative);
     wp132_a_right_rename_with_identifier_pieces_holds(&positive);
+    drop((left_guard, right_guard));
+    assert!(!left.exists());
+    assert!(!right.exists());
 }
 
 fn wp132_a_keyed_identifier_piece_that_denotes_another_entity_fails_located(out: &RunOutput) {

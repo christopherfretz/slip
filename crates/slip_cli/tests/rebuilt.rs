@@ -2382,7 +2382,7 @@ fn read_only_cuts_caps_and_order_independence() {
 /// `opt/big.h` (read-only) includes, for observer `mK` (`-DSET_mK`), the owned
 /// headers `s/hNN.h` of its range; each observer calls what it includes.
 /// Returns the run's notes for `big.h` and the report JSON.
-fn plus_n_run(name: &str, sets: &[(&str, std::ops::Range<usize>)]) -> (Vec<String>, String) {
+fn plus_n_run(name: &str, sets: &[(&str, std::ops::Range<usize>)]) -> (Tree, Vec<String>, String) {
     use std::fmt::Write as _;
     let top = sets.iter().map(|(_, r)| r.end).max().unwrap_or(0);
     let mut files: Vec<(String, String)> = Vec::new();
@@ -2443,7 +2443,7 @@ fn plus_n_run(name: &str, sets: &[(&str, std::ops::Range<usize>)]) -> (Vec<Strin
         .map(str::to_owned)
         .collect();
     assert_eq!(notes.len(), 1, "{}", ran.text);
-    (notes, ran.json)
+    (t, notes, ran.json)
 }
 
 /// PR #69 re-check b SF1 (`zzb_plus_n_more_exact_across_observers`): the
@@ -2456,31 +2456,31 @@ fn plus_n_run(name: &str, sets: &[(&str, std::ops::Range<usize>)]) -> (Vec<Strin
 fn read_only_cuts_plus_n_more_is_a_bound_across_capped_observers() {
     // The reviewer's case: m1 enters h00..h16 (keeps 16, omits h16), m2 enters h16..h19, which
     // lists the file m1 omitted. 20 distinct files, 16 not shown; `+17 more` was wrong.
-    let (n, j) = plus_n_run("roc-plusn-2", &[("m1", 0..17), ("m2", 16..20)]);
+    let (_tree, n, j) = plus_n_run("roc-plusn-2", &[("m1", 0..17), ("m2", 16..20)]);
     assert!(n[0].contains("h03.h, at least 16 more)"), "{}", n[0]);
     assert!(j.contains(r#""entered_more":1,"#), "{j}");
 
     // Three observers, one capped: union h00..h21 (22), true 22: at least 18.
-    let (n, _) = plus_n_run("roc-plusn-3", &[("m1", 0..17), ("m2", 16..20), ("m3", 18..22)]);
+    let (_tree, n, _) = plus_n_run("roc-plusn-3", &[("m1", 0..17), ("m2", 16..20), ("m3", 18..22)]);
     assert!(n[0].contains("h03.h, at least 18 more)"), "{}", n[0]);
 
     // One observer, no cap: exact.
-    let (n, j) = plus_n_run("roc-plusn-1", &[("m1", 0..10)]);
+    let (_tree, n, j) = plus_n_run("roc-plusn-1", &[("m1", 0..10)]);
     assert!(n[0].contains("h03.h, +6 more)"), "{}", n[0]);
     assert!(j.contains(r#""entered_more":0,"#), "{j}");
 
     // One observer, capped: 17 files; the bound 16 + 1 - 4 = 13 is reached.
-    let (n, _) = plus_n_run("roc-plusn-1c", &[("m1", 0..17)]);
+    let (_tree, n, _) = plus_n_run("roc-plusn-1c", &[("m1", 0..17)]);
     assert!(n[0].contains("h03.h, at least 13 more)"), "{}", n[0]);
 
     // Two observers, neither capped, lists overlapping: union 15, exact.
-    let (n, _) = plus_n_run("roc-plusn-2u", &[("m1", 0..10), ("m2", 5..15)]);
+    let (_tree, n, _) = plus_n_run("roc-plusn-2u", &[("m1", 0..10), ("m2", 5..15)]);
     assert!(n[0].contains("h03.h, +11 more)"), "{}", n[0]);
     assert!(!n[0].contains("at least"), "{}", n[0]);
 
     // All observers capped: m1 keeps h00..h15 (omits 1), m2 keeps h03..h18 (omits 4). Union
     // 19, max(19, 16 + 4) - 4 = 16; true 23 files, 19 not shown.
-    let (n, j) = plus_n_run("roc-plusn-all", &[("m1", 0..17), ("m2", 3..23)]);
+    let (_tree, n, j) = plus_n_run("roc-plusn-all", &[("m1", 0..17), ("m2", 3..23)]);
     assert!(n[0].contains("h03.h, at least 16 more)"), "{}", n[0]);
     assert!(j.contains(r#""entered_more":4,"#), "{j}");
 }

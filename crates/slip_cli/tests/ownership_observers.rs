@@ -245,6 +245,7 @@ struct Shape<'a> {
 /// file, its verdict, its findings by kind and name, its rule use) and
 /// one for the run (verdict, stale pairs, unused rules).
 struct Ran {
+    _tree: Tree,
     summary: String,
     verdict: RunVerdict,
     /// The run's report as text (`Report::to_text`).
@@ -316,12 +317,13 @@ fn run(shape: Shape<'_>) -> Ran {
         }
         mains.push(o.main.path);
     }
-    if let Some(f) = folder {
-        let peak = f
-            .finish(&mut report, params.limit, &|pos| {
-                mains.get(pos as usize).cloned().unwrap_or_default()
-            })
-            .expect("ownership fold finish");
+    let peak = folder.map(|f| {
+        f.finish(&mut report, params.limit, &|pos| {
+            mains.get(pos as usize).cloned().unwrap_or_default()
+        })
+        .expect("ownership fold finish")
+    });
+    if let Some(peak) = peak {
         report.set_ownership_counters(peak.counters());
     }
     let verdict = report.verdict();
@@ -333,7 +335,7 @@ fn run(shape: Shape<'_>) -> Ran {
     );
     let text = report.to_text();
     let json = report.to_json();
-    Ran { summary, verdict, text, json }
+    Ran { _tree: tree, summary, verdict, text, json }
 }
 
 /// Pins today's summary of `shape`.

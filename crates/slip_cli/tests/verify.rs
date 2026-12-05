@@ -3006,7 +3006,7 @@ fn v_probe(
     pre: &[(&str, &str)],
     post: &[(&str, &str)],
     text: &str,
-) -> Result<(Out, Value), String> {
+) -> (Fixture, Result<(Out, Value), String>) {
     let f = Fixture::new(name);
     for (rel, t) in pre {
         f.both(rel, t);
@@ -3023,14 +3023,12 @@ fn v_probe(
     extra.extend(["--owned", "s"]);
     let out = declare(&f, &plan, "t.txt", &extra);
     if out.code() != Some(0) {
-        return Err(out
-            .stderr
-            .lines()
-            .find(|l| l.starts_with("slip: t.txt:"))
-            .unwrap_or("")
-            .to_owned());
+        let error =
+            out.stderr.lines().find(|l| l.starts_with("slip: t.txt:")).unwrap_or("").to_owned();
+        return (f, Err(error));
     }
-    Ok(verify_declared(&f, &plan))
+    let answer = verify_declared(&f, &plan);
+    (f, Ok(answer))
 }
 
 /// `(name, held, via, unfit)` of each `agreement.kept` entry; the name is
@@ -3083,7 +3081,8 @@ fn wp220_v_declared_lines_are_observed() {
                       int ub() { return legacy::s() + acme::m(); }\n";
     let pre = [("a.cpp", PRE)];
     let refused = |name: &str, text: &str, line: u32, kind: &str| {
-        let e = v_probe(name, &pre, &[("a.cpp", RIGHT)], text).map(|(o, _)| o).unwrap_err();
+        let (_fixture, result) = v_probe(name, &pre, &[("a.cpp", RIGHT)], text);
+        let e = result.map(|(o, _)| o).unwrap_err();
         assert!(e.starts_with(&format!("slip: t.txt:{line}: {kind}: ")), "{name}: {e}");
     };
     // A key no unit has, in every list: `no unit` in the images the list
@@ -3107,13 +3106,13 @@ fn wp220_v_declared_lines_are_observed() {
     for (list, name) in
         [("created", "acme::C::f()"), ("removed", "legacy::C::f()"), ("changed", "legacy::C::f()")]
     {
-        let (out, report) = v_probe(
+        let (_fixture, result) = v_probe(
             &format!("v-unfit-{list}"),
             &pre,
             &[("a.cpp", RIGHT)],
             &format!("{R}kept legacy::s()\n{list} {name}\n"),
-        )
-        .unwrap();
+        );
+        let (out, report) = result.unwrap();
         assert_verdict(&out, &report, "verified");
         assert_eq!(v_kept(&report), [("-".to_owned(), 1, 0, 0)], "{list}: {out:?}");
     }
@@ -3139,13 +3138,13 @@ fn wp220_v_declared_lines_are_observed() {
     for list in ["kept", "removed", "changed", "existing"] {
         refused(&format!("v-produced-{list}"), &format!("{R}{list} acme\n"), 2, "no unit");
     }
-    let (out, report) = v_probe(
+    let (_fixture, result) = v_probe(
         "v-produced-created",
         &pre,
         &[("a.cpp", RIGHT)],
         &format!("{R}created acme\nkept legacy::s()\n"),
-    )
-    .unwrap();
+    );
+    let (out, report) = result.unwrap();
     assert_verdict(&out, &report, "verified");
     assert!(
         out.stdout
@@ -3175,13 +3174,13 @@ fn wp220_v_declared_lines_are_observed() {
         "duplicate",
     );
     for list in ["changed", "created"] {
-        let (out, report) = v_probe(
+        let (_fixture, result) = v_probe(
             &format!("v-two-kept-{list}"),
             &pre,
             &[("a.cpp", RIGHT)],
             &format!("{R}kept legacy::s()\n{list} legacy::s()\n"),
-        )
-        .unwrap();
+        );
+        let (out, report) = result.unwrap();
         assert_verdict(&out, &report, "verified");
         assert_eq!(v_kept(&report), [("-".to_owned(), 1, 0, 0)], "{list}: {out:?}");
     }
@@ -3191,16 +3190,16 @@ fn wp220_v_declared_lines_are_observed() {
     // `placed` of a unit the pre-image has: it is a kept key, proved held
     // when it stays; when it moved, `placed` by its new name is `via` and
     // the run is not verified, and by its old name binds nothing.
-    let (out, report) =
-        v_probe("v-placed-stayer", &pre, &[("a.cpp", RIGHT)], &format!("{R}placed legacy::s()\n"))
-            .unwrap();
+    let (_fixture, result) =
+        v_probe("v-placed-stayer", &pre, &[("a.cpp", RIGHT)], &format!("{R}placed legacy::s()\n"));
+    let (out, report) = result.unwrap();
     assert_verdict(&out, &report, "verified");
     assert_eq!(v_kept(&report), [("-".to_owned(), 1, 0, 0)], "{out:?}");
     for (name, text) in
         [("v-moved-kept", "kept legacy::s()"), ("v-moved-placed", "placed acme::s()")]
     {
-        let (out, report) =
-            v_probe(name, &pre, &[("a.cpp", MOVED)], &format!("{R}{text}\n")).unwrap();
+        let (_fixture, result) = v_probe(name, &pre, &[("a.cpp", MOVED)], &format!("{R}{text}\n"));
+        let (out, report) = result.unwrap();
         assert_verdict(&out, &report, "not_verified");
         assert_eq!(v_kept(&report), [("acme::s()".to_owned(), 0, 1, 0)], "{name}: {out:?}");
         assert!(
@@ -3208,24 +3207,25 @@ fn wp220_v_declared_lines_are_observed() {
             "{out:?}"
         );
     }
-    let e = v_probe(
+    let (_fixture, result) = v_probe(
         "v-moved-placed-old",
         &pre,
         &[("a.cpp", MOVED)],
         &format!("{R}placed legacy::s()\n"),
-    )
-    .map(|(o, _)| o)
-    .unwrap_err();
+    );
+    let e = result.map(|(o, _)| o).unwrap_err();
     assert!(e.starts_with("slip: t.txt:2: no unit: "), "{e}");
     // `kept` of a TU-local unit two observers see (one key, two entities):
     // held by both when both stay; with no line, stale in both.
     let local = [("a.cpp", LA), ("b.cpp", LB)];
     let post = [("a.cpp", PA), ("b.cpp", PB)];
-    let (out, report) =
-        v_probe("v-local-kept", &local, &post, &format!("{R}kept legacy::s()\n")).unwrap();
+    let (_fixture, result) =
+        v_probe("v-local-kept", &local, &post, &format!("{R}kept legacy::s()\n"));
+    let (out, report) = result.unwrap();
     assert_verdict(&out, &report, "verified");
     assert_eq!(v_kept(&report), [("-".to_owned(), 2, 0, 0)], "{out:?}");
-    let (out, report) = v_probe("v-local-none", &local, &post, R).unwrap();
+    let (_fixture, result) = v_probe("v-local-none", &local, &post, R);
+    let (out, report) = result.unwrap();
     assert_verdict(&out, &report, "not_verified");
     assert_eq!(get(&report, "agreement.stale").as_array().unwrap().len(), 2, "{out:?}");
 }

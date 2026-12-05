@@ -3351,7 +3351,7 @@ fn run_gstr_pair(
     name: &str,
     pre_src: &str,
     edits: &[(&str, usize, &str, Option<&str>)],
-) -> (Shard, Report) {
+) -> (Fx, Shard, Report) {
     let fx = Fx::new(name, &[("a.cpp", pre_src)]);
     let o = fx.observer("a.cpp", &[], 0);
     let (_, pre_id) = fx.map_and_publish(&o);
@@ -3373,7 +3373,7 @@ fn run_gstr_pair(
     let declared = ns_declared("acme", "legacy", vec![]);
     let (v, decl_id) = fx.verify_overlay(&o, ovly_id, &overlay, declared.clone());
     let rep = fx.fold_overlay(ovly_id, &overlay, &declared, decl_id, false, &[(&o, &v, pre_id)]);
-    (v, rep)
+    (fx, v, rep)
 }
 
 /// SF-a + SF-c: all 6 reviewer gtest multi-hop pairs (`q2-eq`, `q2-eq-nospace`,
@@ -3395,7 +3395,7 @@ fn gstr_sfa_gtest_reviewer_pairs() {
         ),
     ] {
         let pre = format!("{GTEST_HEADER}{body}");
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             case,
             &pre,
             &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f()"))],
@@ -3416,7 +3416,7 @@ fn gstr_sfa_gtest_reviewer_pairs() {
         let pre = format!(
             "{GTEST_HEADER}void check() {{\n    EXPECT_EQ(legacy::f(), legacy::g());\n}}\n"
         );
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "q2-eq-both",
             &pre,
             &[
@@ -3436,7 +3436,7 @@ fn gstr_sfa_gtest_reviewer_pairs() {
         let pre = format!(
             "{GTEST_HEADER}void check() {{\n    EXPECT_TRUE(legacy::f()) << \"msg\";\n}}\n"
         );
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "q2-true-unexplained",
             &pre,
             &[
@@ -3495,7 +3495,7 @@ void check() {
 ";
     // 1a: honest 3-hop -> Verified
     {
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfa-3hop-honest",
             hop3_pre,
             &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f()"))],
@@ -3507,7 +3507,7 @@ void check() {
     }
     // 1b: 3-hop unexplained adjacent space -> Mismatch
     {
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfa-3hop-space",
             hop3_pre,
             &[
@@ -3521,7 +3521,7 @@ void check() {
     }
     // 1c: 3-hop binding change (`legacy::f` -> `acme::g`) -> Mismatch
     {
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfa-3hop-binding",
             hop3_pre,
             &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::g", Some("legacy::f()"))],
@@ -3543,7 +3543,7 @@ void check() {
 ";
     // 2a: honest `__VA_ARGS__` hop -> Verified
     {
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfa-va-args-honest",
             va_pre,
             &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f()"))],
@@ -3555,7 +3555,7 @@ void check() {
     }
     // 2b: `__VA_ARGS__` unexplained space -> Mismatch
     {
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfa-va-args-space",
             va_pre,
             &[
@@ -3580,7 +3580,7 @@ void check() {
     ASSERT_PASTE(legacy::f());
 }
 ";
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfa-paste-placemarker",
             pre,
             &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f()"))],
@@ -3600,7 +3600,7 @@ void check() {
     ASSERT_PASTE_UDL(legacy::f());
 }
 ";
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfa-paste-udl",
             pre,
             &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f()"))],
@@ -3619,7 +3619,7 @@ void check() {
     ASSERT_PASTE_U8(legacy::f());
 }
 ";
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfa-paste-u8",
             pre,
             &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f()"))],
@@ -3640,7 +3640,7 @@ void check() {
     ASSERT_RESTR(legacy::f());
 }
 ";
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfa-restringize-direct",
             pre,
             &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f()"))],
@@ -3660,7 +3660,7 @@ void check() {
     ASSERT_RESTR_HOP(legacy::f());
 }
 ";
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfa-restringize-hop",
             pre,
             &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f()"))],
@@ -3674,7 +3674,7 @@ void check() {
         format!("{GTEST_HEADER}void check() {{\n    EXPECT_EQ(legacy::f(), 0) << \"msg\";\n}}\n");
     // 5a: honest -> Verified
     {
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfa-eq-msg-honest",
             &eq_msg_pre,
             &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f()"))],
@@ -3686,7 +3686,7 @@ void check() {
     }
     // 5b: unexplained space in expr -> Mismatch
     {
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfa-eq-msg-bad-expr",
             &eq_msg_pre,
             &[
@@ -3700,7 +3700,7 @@ void check() {
     }
     // 5c: unexplained change in streamed `"msg"` -> Mismatch
     {
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfa-eq-msg-bad-msg",
             &eq_msg_pre,
             &[
@@ -3718,7 +3718,7 @@ void check() {
     let eq_base = format!("{GTEST_HEADER}void check() {{\n    EXPECT_EQ(legacy::f(), 1);\n}}\n");
     // 6a: space right after marked run in 2-hop EXPECT_EQ
     {
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfa-gtest-2hop-space-after",
             &eq_base,
             &[
@@ -3732,7 +3732,7 @@ void check() {
     }
     // 6b: comment right after marked run in 2-hop EXPECT_EQ
     {
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfa-gtest-2hop-comment-after",
             &eq_base,
             &[
@@ -3746,7 +3746,7 @@ void check() {
     }
     // 6c: space + line-splice right after marked run in 2-hop EXPECT_EQ
     {
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfa-gtest-2hop-splice-after",
             &eq_base,
             &[
@@ -3763,7 +3763,7 @@ void check() {
         let pre = format!(
             "{GTEST_HEADER}void check() {{\n    EXPECT_TRUE(0 || legacy::f()) << \"msg\";\n}}\n"
         );
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfa-gtest-3hop-rmspace-before",
             &pre,
             &[
@@ -3780,7 +3780,7 @@ void check() {
         let pre = format!(
             "{GTEST_HEADER}void check() {{\n    EXPECT_TRUE(legacy::f()) << \"msg\";\n}}\n"
         );
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfa-gtest-3hop-comment-after",
             &pre,
             &[
@@ -3819,7 +3819,7 @@ void check() {
     WRAP(legacy::v);
 }
 ";
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfb-m4-kill-doubled",
             pre,
             &[
@@ -3849,7 +3849,7 @@ void check() {
     WRAP(legacy::v);
 }
 ";
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfb-m4-honest-doubled",
             pre,
             &[("legacy", 0, "acme", None), ("legacy::v", 0, "acme::v", Some("legacy::v"))],
@@ -3883,7 +3883,7 @@ void check() {
     M(legacy::v);
 }
 ";
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfb-m5-kill-truncated",
             pre,
             &[
@@ -3917,7 +3917,7 @@ void check() {
     M(legacy::v);
 }
 ";
-        let (v, rep) = run_gstr_pair(
+        let (_fx, v, rep) = run_gstr_pair(
             "sfb-m5-kill-symmetric-prefix",
             pre,
             &[("legacy", 0, "acme", None), ("legacy::v", 0, "acme::v", Some("legacy::v"))],

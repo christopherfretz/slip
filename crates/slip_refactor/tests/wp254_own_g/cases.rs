@@ -696,7 +696,7 @@ struct Differential {
 /// `using_enum_unkept` (ledger row 73) and `c_linkage_stayer`, and by the TU-local
 /// using-shadow exported to `kept` by its scoped key, a pre-existing owned-path defect
 /// reported with fix round 2.)
-fn differential(tag: &str, k_text: &str, a: &dyn Fn(&str) -> String) -> Differential {
+fn differential(tag: &str, k_text: &str, a: &dyn Fn(&str) -> String) -> (Done, Done, Differential) {
     differential_with(tag, k_text, &[], a)
 }
 
@@ -709,7 +709,7 @@ fn differential_with(
     k_text: &str,
     extra: &[(&str, &str)],
     a: &dyn Fn(&str) -> String,
-) -> Differential {
+) -> (Done, Done, Differential) {
     let side = |dir: &str| -> Vec<(String, String)> {
         let mut v = vec![(format!("{dir}k.h"), k_text.replace("{D}", dir))];
         v.extend(extra.iter().map(|(n, t)| (format!("{dir}{n}"), t.replace("{D}", dir))));
@@ -780,7 +780,7 @@ fn differential_with(
     let mut local_only_rebuilt: Vec<String> =
         local_only.iter().map(|k| name(&names_rb, k)).collect();
     local_only_rebuilt.sort();
-    Differential { only_rebuilt, only_owned, local_only_rebuilt }
+    (rb, ow, Differential { only_rebuilt, only_owned, local_only_rebuilt })
 }
 
 fn names(v: &[&str]) -> BTreeSet<String> {
@@ -810,7 +810,7 @@ fn own_g_rebuilt_root_kept_equals_owned_all_stayers_kept() {
              int main() {{ return $(legacy::mv|legacy::mv)(); }}\n"
         )
     };
-    let d = differential("own_g_c12", &c12_text("namespace legacy {", "}"), &a);
+    let (_rebuilt, _owned, d) = differential("own_g_c12", &c12_text("namespace legacy {", "}"), &a);
     assert_eq!(
         d,
         Differential {
@@ -850,7 +850,7 @@ fn own_g_rebuilt_root_kept_equals_owned_all_stayers_kept() {
             },
         }
     };
-    for (placement, d) in kept_matrix_more_placements() {
+    for (placement, (_rebuilt, _owned, d)) in kept_matrix_more_placements() {
         assert_eq!(d, want(placement), "{placement}");
     }
 }
@@ -867,7 +867,7 @@ fn own_g_rebuilt_root_kept_differential_variants() {
              int main() {{ return $(legacy::inner::mv|legacy::inner::mv)(); }}\n"
         )
     };
-    let d = differential(
+    let (_rebuilt, _owned, d) = differential(
         "own_g_c12_nested",
         &c12_text("namespace legacy { namespace inner {", "} }"),
         &nested,
@@ -895,7 +895,7 @@ fn own_g_rebuilt_root_kept_differential_variants() {
              int main() {{ return $(legacy::mv|legacy::mv)(); }}\n"
         )
     };
-    let d = differential(
+    let (_rebuilt, _owned, d) = differential(
         "own_g_c12_linkage",
         &c12_text("namespace legacy { extern \"C++\" {", "} }"),
         &flat,
@@ -921,7 +921,7 @@ fn own_g_rebuilt_root_kept_differential_variants() {
     // (pre-existing, owned path; reported with fix round 2).
     let text = c12_text("namespace legacy { namespace {", "} }")
         .replace("extern \"C\" { int kc(); }\n", "");
-    let d = differential("own_g_c12_unnamed", &text, &unnamed);
+    let (_rebuilt, _owned, d) = differential("own_g_c12_unnamed", &text, &unnamed);
     assert_eq!(
         d,
         Differential {
@@ -1831,7 +1831,7 @@ fn own_g_keyword_only_opening_variants_are_owned_binding() {
 /// constructs in a file included inside the opening, in a nested opening written by one
 /// macro call, and explicit instantiations (in the root) of templates declared in
 /// another opening; each as a rebuilt root and as an owned all-stayers opening.
-fn kept_matrix_more_placements() -> Vec<(&'static str, Differential)> {
+fn kept_matrix_more_placements() -> Vec<(&'static str, (Done, Done, Differential))> {
     let flat = |hdr: &str| {
         format!(
             "#include \"{hdr}\"\nnamespace legacy {{ int mv() {{ return $(kau|legacy::kau) + (int)$(KE|legacy::KE)::ka; }} }}\n\

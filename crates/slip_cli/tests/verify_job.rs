@@ -1482,7 +1482,7 @@ fn o2_outside_drift_at_the_sums() {
 /// edit `"inc/x.h"` from the includer's directory. The main file is
 /// absolute, or `../s/a.cpp` when `relative_main`. The verdict and whether
 /// the truth differs.
-fn two_routes(name: &str, head: &str, spelling: &str, relative_main: bool) -> (Shard, bool) {
+fn two_routes(name: &str, head: &str, spelling: &str, relative_main: bool) -> (Tree, Shard, bool) {
     let xh = format!("{head}\ninline char where[__builtin_strlen({spelling}) + 1] = {{}};\n");
     let tree = Tree::new(
         name,
@@ -1498,7 +1498,7 @@ fn two_routes(name: &str, head: &str, spelling: &str, relative_main: bool) -> (S
     assert_eq!(m.outcome.status, Status::Ok, "{:?}", m.outcome);
     let v = tree.verify(&o);
     let truth = tree.truth_differs(&o, &m);
-    (v, truth)
+    (tree, v, truth)
 }
 
 /// A hand-written `std::source_location` of the shape Kiln's
@@ -1527,7 +1527,7 @@ fn f6_two_routes_to_one_file() {
         ("f6-builtin", "", "__builtin_FILE()"),
         ("f6-srcloc", SOURCE_LOCATION, "std::source_location::current().file_name()"),
     ] {
-        let (v, truth) = two_routes(name, head, spelling, false);
+        let (_tree, v, truth) = two_routes(name, head, spelling, false);
         assert_eq!(kind(&v), VerdictKind::Mismatch, "{name}: {}", reason(&v));
         assert!(truth, "{name}");
     }
@@ -1536,7 +1536,7 @@ fn f6_two_routes_to_one_file() {
         ("f6-base-file", "__BASE_FILE__", false),
         ("f6-base-file-rel", "__BASE_FILE__", true),
     ] {
-        let (v, truth) = two_routes(name, "", spelling, relative_main);
+        let (_tree, v, truth) = two_routes(name, "", spelling, relative_main);
         assert_eq!(kind(&v), VerdictKind::Verified, "{name}: {}", reason(&v));
         assert!(!truth, "{name}");
     }
@@ -5400,7 +5400,7 @@ fn wp189_fr2_n_a_read_only_member_with_moved_key_refused_e2e() {
 
 /// One `verify_job` run of `files` (pre) against `post` (the files that
 /// change), observer `main.cpp`; `w.h` read-only, the rest owned.
-fn wp189_fr3_run(name: &str, files: &[(&str, &str)], post: &[(&str, &str)]) -> Shard {
+fn wp189_fr3_run(name: &str, files: &[(&str, &str)], post: &[(&str, &str)]) -> (Tree, Shard) {
     let tree = Tree::new(name, files);
     for (f, text) in post {
         write(&tree.post.join(f), text);
@@ -5419,7 +5419,7 @@ fn wp189_fr3_run(name: &str, files: &[(&str, &str)], post: &[(&str, &str)]) -> S
     let params = tree.params(declared);
     let v = tree.verify_with(&obs, &params).unwrap();
     v.validate().unwrap();
-    v
+    (tree, v)
 }
 
 /// WP-189 FR3: the pre-image ownership `verify_job` passes to G-pat (kills
@@ -5452,7 +5452,7 @@ fn wp189_fr3_lost_mover_needs_pre_ownership_and_main_file_e2e() {
     let stay = "#include \"own.h\"\n#include \"w.h\"\n\
                 namespace legacy { template <class T> int g(T t) { return f(t); } }\n\
                 int u() { return legacy::g(adl::S{}); }\n";
-    let v = wp189_fr3_run(
+    let (_tree, v) = wp189_fr3_run(
         "wp189_fr3_stayer",
         &[
             ("w.h", w),
@@ -5476,7 +5476,7 @@ fn wp189_fr3_lost_mover_needs_pre_ownership_and_main_file_e2e() {
     let use_post = "int u() { return acme::g(adl::S{}); }\n";
     let (hdr_pre, hdr_post) =
         (format!("#include \"own.h\"\n{use_pre}"), format!("#include \"own.h\"\n{use_post}"));
-    let v = wp189_fr3_run(
+    let (_tree, v) = wp189_fr3_run(
         "wp189_fr3_reorder_header",
         &[("w.h", w), ("own.h", tpl_pre), ("main.cpp", &hdr_pre)],
         &[("own.h", tpl_post), ("main.cpp", &hdr_post)],
@@ -5490,7 +5490,7 @@ fn wp189_fr3_lost_mover_needs_pre_ownership_and_main_file_e2e() {
     assert!(not_accepted(&v), "the header template is not accepted: {:?}", v.relaxed);
 
     let (main_pre, main_post) = (format!("{tpl_pre}{use_pre}"), format!("{tpl_post}{use_post}"));
-    let v = wp189_fr3_run(
+    let (_tree, v) = wp189_fr3_run(
         "wp189_fr3_reorder_main",
         &[("w.h", w), ("main.cpp", &main_pre)],
         &[("main.cpp", &main_post)],
@@ -5517,7 +5517,7 @@ fn wp189_fr4_run(
     links: &[(&str, &str)],
     main: &str,
     flags: &[&str],
-) -> Shard {
+) -> (Tree, Shard) {
     let tree = Tree::new(name, files);
     for (f, text) in post {
         write(&tree.post.join(f), text);
@@ -5550,7 +5550,7 @@ fn wp189_fr4_run(
     let params = tree.params(declared);
     let v = tree.verify_with(&obs, &params).unwrap();
     v.validate().unwrap();
-    v
+    (tree, v)
 }
 
 /// WP-189 FR4 ruling 1 end-to-end: the bug class "an exemption that rests on
@@ -5618,7 +5618,7 @@ fn wp189_fr4_main_file_exposure_by_build_shape_e2e() {
         let mut files = vec![("w.h", w), (file, p), ("all.cpp", all), ("main2.cpp", main2)];
         files.dedup_by(|a, b| a.0 == b.0);
         let links: &[(&str, &str)] = if main == "link.cpp" { &[("link.cpp", "r.h")] } else { &[] };
-        let v =
+        let (_tree, v) =
             wp189_fr4_run(&format!("wp189_fr4_{label}"), &files, &[(file, q)], links, main, flags);
         let findings = &v.verdict.as_ref().expect("a verdict").findings;
         let by_main = v.relaxed.as_ref().is_some_and(|r| {
@@ -5671,7 +5671,7 @@ fn wp189_fr5_extern_c_gained_mover_e2e() {
             format!("#include \"tpl.h\"\n{}", call("legacy")),
             format!("#include \"tpl.h\"\n{}", call("acme")),
         );
-        let v = wp189_fr4_run(
+        let (_tree, v) = wp189_fr4_run(
             &format!("wp189_fr5_{label}_header"),
             &[("w.h", w), ("tpl.h", &hp), ("main.cpp", &mp)],
             &[("tpl.h", &hq), ("main.cpp", &mq)],
@@ -5689,7 +5689,7 @@ fn wp189_fr5_extern_c_gained_mover_e2e() {
     let c = "extern \"C\" ";
     let ap = format!("#include \"w.h\"\n{}{}", tpl("legacy", c, false), call("legacy"));
     let aq = format!("#include \"w.h\"\n{}{}", tpl("acme", c, true), call("acme"));
-    let v = wp189_fr4_run(
+    let (_tree, v) = wp189_fr4_run(
         "wp189_fr5_c_main",
         &[("w.h", w), ("main.cpp", &ap)],
         &[("main.cpp", &aq)],

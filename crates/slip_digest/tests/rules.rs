@@ -5961,7 +5961,7 @@ struct Wp216R5Case {
 /// [`Wp216R5Case`]'s answer: the `<order>` cause, the command-line groups
 /// counted (section 47) and the predefine-only skipped inclusions counted
 /// (`Output::predefine_skipped_includes`).
-fn wp216_r5_answer(c: &Wp216R5Case) -> (Option<Cause>, u64, u64) {
+fn wp216_r5_answer(c: &Wp216R5Case) -> (scratch::Scratch, (Option<Cause>, u64, u64)) {
     let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
     let main = format!(
         "{}#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) {{ return p->v; }}\n",
@@ -5983,7 +5983,7 @@ fn wp216_r5_answer(c: &Wp216R5Case) -> (Option<Cause>, u64, u64) {
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &args, |_| {});
     let cause = out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
     let counted: u64 = out.cmdline_skipped_groups.iter().map(|g| g.count).sum();
-    (cause, counted, out.predefine_skipped_includes)
+    (root, (cause, counted, out.predefine_skipped_includes))
 }
 
 /// KNOWN LIMIT, pinned (WP-216 round 5, re-check SF-1, probes `rv-l1-ro`
@@ -6049,7 +6049,8 @@ fn known_limit_wp216_r5_l1_absence_counted_as_predefine() {
         ),
     ];
     for (case, want) in &cases {
-        assert_eq!(wp216_r5_answer(case), *want, "{}", case.name);
+        let (_scratch, answer) = wp216_r5_answer(case);
+        assert_eq!(answer, *want, "{}", case.name);
     }
 }
 
@@ -6133,7 +6134,8 @@ fn known_limit_wp216_r5_gnu_source_repeats_a_predefine() {
         ),
     ];
     for (case, want) in &cases {
-        assert_eq!(wp216_r5_answer(case), *want, "{}", case.name);
+        let (_scratch, answer) = wp216_r5_answer(case);
+        assert_eq!(answer, *want, "{}", case.name);
     }
 }
 
@@ -6240,7 +6242,8 @@ fn wp216_r5_flag_driven_predefines() {
         ),
     ];
     for (c, want) in &cases {
-        assert_eq!(wp216_r5_answer(c), *want, "{}", c.name);
+        let (_scratch, answer) = wp216_r5_answer(c);
+        assert_eq!(answer, *want, "{}", c.name);
     }
 }
 
@@ -6265,7 +6268,8 @@ fn known_limit_wp216_r5_undef_of_a_predefine_not_counted() {
               #ifdef __STDC_HOSTED__\n#include \"../own/own.h\"\n#endif\n",
         args: &[],
     };
-    assert_eq!(wp216_r5_answer(&case), (None, 0, 0), "{}", case.name);
+    let (_scratch, answer) = wp216_r5_answer(&case);
+    assert_eq!(answer, (None, 0, 0), "{}", case.name);
 }
 
 /// WP-216 round 5, re-check N-3 (probe `rv-undef-under-d`; `spec/verify.md`
@@ -6285,7 +6289,8 @@ fn wp216_r5_undef_of_a_predefine() {
               #include \"../own/own.h\"\n#endif\n",
         args: &[b"-DCMD_X"],
     };
-    assert_eq!(wp216_r5_answer(&case), (iii, 1, 0), "{}", case.name);
+    let (_scratch, answer) = wp216_r5_answer(&case);
+    assert_eq!(answer, (iii, 1, 0), "{}", case.name);
 }
 
 /// KNOWN LIMIT, pinned (WP-216 closing commit, re-check r5 SF-A, probes
@@ -6356,7 +6361,8 @@ fn known_limit_wp216_r5_forced_include_hides_a_predefine() {
         (case("wp216-r5-i2-undef-u", &[], IFDEF, &[b"-U_GNU_SOURCE"]), (iii, 1, 0)),
     ];
     for (c, want) in &cases {
-        assert_eq!(wp216_r5_answer(c), *want, "{}", c.name);
+        let (_scratch, answer) = wp216_r5_answer(c);
+        assert_eq!(answer, *want, "{}", c.name);
     }
 }
 
@@ -6379,7 +6385,7 @@ const WA1_DERIVED: &[(&str, &str)] = &[
 
 /// One [`WA1_DERIVED`] case under `-DCMD_A`: the `<order>` cause, the
 /// command-line groups counted, and whether `acme::T` is `made`.
-fn wa1_derived(name: &str, dep: &str) -> (Option<Cause>, u64, bool) {
+fn wa1_derived(name: &str, dep: &str) -> (scratch::Scratch, (Option<Cause>, u64, bool)) {
     let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
     let main =
         "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
@@ -6391,7 +6397,8 @@ fn wa1_derived(name: &str, dep: &str) -> (Option<Cause>, u64, bool) {
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_A"], |_| {});
     let cause = out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
     let counted: u64 = out.cmdline_skipped_groups.iter().map(|g| g.count).sum();
-    (cause, counted, out.made.iter().any(|m| m.name == "acme::T"))
+    let made = out.made.iter().any(|m| m.name == "acme::T");
+    (root, (cause, counted, made))
 }
 
 /// WA-1's right answer: `<order>` indeterminate with limit (iii)'s cause.
@@ -6408,7 +6415,8 @@ fn wp216_r3_wa1_derived_definition_is_indeterminate() {
     // `#else` (it read `CMD_A`) and `#if USE_OWN`.
     let want = [(iii, 1, true), (iii, 2, true)];
     for (&(name, dep), want) in WA1_DERIVED.iter().zip(want) {
-        assert_eq!(wa1_derived(name, dep), want, "{name}");
+        let (_scratch, answer) = wa1_derived(name, dep);
+        assert_eq!(answer, want, "{name}");
     }
 }
 
