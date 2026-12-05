@@ -70,6 +70,9 @@ pub const FACT_KIND_DESTINATION: u64 = 32;
 /// the role each reading gives each namespace opening (`spec/migrate.md` §2.2,
 /// [`ReadingFact`]; the reading guard of WA-K1, role rows from WA-K3).
 pub const FACT_KIND_READING: u64 = 33;
+/// Fact kind 34 (WP-304): the subset of the same blob's primary links
+/// whose units share the text of a friend declaration.
+pub const FACT_KIND_PHYSICAL_FRIENDS: u64 = 34;
 /// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
 /// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
 pub const BASIS_EXT_DESTINATION: u64 = 32;
@@ -823,7 +826,7 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_MEMBERS => {
             MembersFact::from_bytes(payload)?;
         }
-        FACT_KIND_PRIMARIES => {
+        FACT_KIND_PRIMARIES | FACT_KIND_PHYSICAL_FRIENDS => {
             PrimariesFact::from_bytes(payload)?;
         }
         FACT_KIND_EXISTING => {
@@ -844,7 +847,7 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_READING => {
             ReadingFact::from_bytes(payload)?;
         }
-        // Unknown future fact kinds (`8..=15`, `29..=31`, `34..`) are admitted without error
+        // Unknown future fact kinds (`8..=15`, `29..=31`, `35..`) are admitted without error
         // so later packages never require a FactBlob version change.
         _ => {}
     }
@@ -1899,6 +1902,11 @@ impl PrimariesFact {
     /// Wraps as a [`FactRow`].
     pub fn into_row(&self) -> FactRow {
         FactRow { kind: FACT_KIND_PRIMARIES, payload: self.to_bytes() }
+    }
+
+    /// Annotates links also present in this blob's ordinary primaries row.
+    pub fn into_physical_friends_row(&self) -> FactRow {
+        FactRow { kind: FACT_KIND_PHYSICAL_FRIENDS, payload: self.to_bytes() }
     }
 }
 
@@ -3353,6 +3361,8 @@ pub enum StayReason {
     /// OWN-G3: unit with a declaration in a root opening written in a `--rebuilt`
     /// file, held until derived edits (M4-G1) are wired.
     S1gGenerated = 8,
+    /// The entity and the class that physically writes its friend declaration stay together.
+    PhysicalFriend = 9,
 }
 
 impl StayReason {
@@ -3370,6 +3380,7 @@ impl StayReason {
             6 => Some(StayReason::S6Pin),
             7 => Some(StayReason::S7Primary),
             8 => Some(StayReason::S1gGenerated),
+            9 => Some(StayReason::PhysicalFriend),
             _ => None,
         }
     }

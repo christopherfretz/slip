@@ -1075,6 +1075,10 @@ fn execute_run(
         ("blocked_by_fold", u64_val(if fold_failed { totals.total } else { 0 })),
         ("rounds_run", u64_val(summary.rounds_run)),
         ("stop_reason", Value::Str(summary.stop_reason.clone())),
+        (
+            "ft1_unbound_pattern_fallback",
+            summary.ft1_unbound_pattern_fallback.map_or(Value::Null, u64_val),
+        ),
         ("rounds", relative_json(&summary.rounds_raw, &prefixes)),
         ("totals", totals_json(&totals)),
         (
@@ -1152,6 +1156,10 @@ fn execute_run(
     let mut history = vec![
         ("rounds", u64_val(summary.rounds_run)),
         ("stop_reason", Value::Str(summary.stop_reason)),
+        (
+            "ft1_unbound_pattern_fallback",
+            summary.ft1_unbound_pattern_fallback.map_or(Value::Null, u64_val),
+        ),
         ("status", Value::Str(status.to_owned())),
         ("blocked_by_fold", u64_val(if fold_failed { totals.total } else { 0 })),
         ("totals", totals_json(&totals)),
@@ -1677,6 +1685,7 @@ struct MigrateSummary {
     plan_id: String,
     rounds_run: u64,
     stop_reason: String,
+    ft1_unbound_pattern_fallback: Option<u64>,
     /// WP-295 (D-C): the pins every round added, the run's pin budget (design 09
     /// §11.3) and whether the pins passed it; the last round's movers, stayers and
     /// stay set by first rule.
@@ -1860,6 +1869,9 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
     let plan_id = summary_string(v, "plan")?.to_owned();
     let rounds_run = summary_number(v, "rounds_run")?;
     let stop_reason = summary_string(v, "stop_reason")?.to_owned();
+    let ft1_unbound_pattern_fallback = get_field(v, "ft1_unbound_pattern_fallback")
+        .map(|_| summary_number(v, "ft1_unbound_pattern_fallback"))
+        .transpose()?;
     let overlay_id = match get_field(v, "overlay") {
         Some(Value::Null) => None,
         Some(Value::Str(id)) => Some(id.clone()),
@@ -1929,6 +1941,7 @@ fn parse_migrate_summary(v: &Value) -> Result<MigrateSummary, String> {
         plan_id,
         rounds_run,
         stop_reason,
+        ft1_unbound_pattern_fallback,
         pins,
         overlay_id,
         changed_files,

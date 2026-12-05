@@ -1,0 +1,63 @@
+diff --git a/crates/slip_refactor/src/relocate/mod.rs b/crates/slip_refactor/src/relocate/mod.rs
+index 8c92e6e9e..e582f0b8e 100644
+--- a/crates/slip_refactor/src/relocate/mod.rs
++++ b/crates/slip_refactor/src/relocate/mod.rs
+@@ -938,8 +938,29 @@ pub(super) fn friend_ties(
+             );
+         }
+
++        let form = ast.decls.friend_form_row(d);
++        // WP-4560: a pattern's unqualified declaration can be deferred
++        // without a producer record of that deferral. Keep the old ties
++        // only for the written hidden declaration in that pattern.
++        if binding.rule == FriendBindingRule::InnermostNamespace
++            && binding.via.is_none()
++            && !binding.introduces
++            && form.is_none()
++            && ast.decls.get(class).has(DeclFlags::DEPENDENT_CTX)
++            && let FriendTarget::Decl(target) = written_target
++            && let Some(target) = legacy_pattern_target(ast, keys, ns_cache, class, target)
++        {
++            record_unbound_pattern_ties(
++                unit,
++                (keys, ns_cache, file_cache),
++                &mut out,
++                &mut by_name,
++                target,
++                class_ent,
++            );
++            continue;
++        }
+         let Some(bound) = binding.bound else {
+-            let form = ast.decls.friend_form_row(d);
+             let dependent_form =
+                 form.is_some_and(|row| row.flags.contains(FriendFormFlags::DEPENDENT));
+             let dependent_type = matches!(
+@@ -949,27 +970,6 @@ pub(super) fn friend_ties(
+             if dependent_form || dependent_type {
+                 continue;
+             }
+-            // WP-4560: a pattern's unqualified declaration can be deferred
+-            // without a producer record of that deferral. Keep the old ties
+-            // only for the written hidden declaration in that pattern.
+-            if binding.rule == FriendBindingRule::InnermostNamespace
+-                && binding.via.is_none()
+-                && !binding.introduces
+-                && form.is_none()
+-                && ast.decls.get(class).has(DeclFlags::DEPENDENT_CTX)
+-                && let FriendTarget::Decl(target) = written_target
+-                && let Some(target) = legacy_pattern_target(ast, keys, ns_cache, class, target)
+-            {
+-                record_unbound_pattern_ties(
+-                    unit,
+-                    (keys, ns_cache, file_cache),
+-                    &mut out,
+-                    &mut by_name,
+-                    target,
+-                    class_ent,
+-                );
+-                continue;
+-            }
+             return Err(format!(
+                 "unit_unknown: friend of {} under --from has no recorded binding",
+                 slip_digest::display_name(ast, class_ent)

@@ -431,6 +431,7 @@ impl MigrateFixture {
             ("max_rounds".to_owned(), Value::Int(4)),
             ("rounds_run".to_owned(), Value::Int(2)),
             ("stop_reason".to_owned(), Value::Str("refusal_free".to_owned())),
+            ("ft1_unbound_pattern_fallback".to_owned(), Value::Int(3)),
             ("pins_added".to_owned(), Value::Int(3)),
             ("pin_budget".to_owned(), Value::Int(1)),
             ("pins_over_budget".to_owned(), Value::Bool(true)),
@@ -2031,9 +2032,17 @@ fn history_records_movers_and_budget() {
     assert_eq!(get_u64(&point, "pins_added"), Some(3));
     assert_eq!(get_u64(&point, "pin_budget"), Some(1));
     assert_eq!(get_field(&point, "pins_over_budget"), Some(&Value::Bool(true)));
+    assert_eq!(get_u64(&point, "ft1_unbound_pattern_fallback"), Some(3));
+    assert_eq!(get_u64(&fixture_result(&fx), "ft1_unbound_pattern_fallback"), Some(3));
 
     let path = fx.stage.join("summary.json");
     let original = read_json(&path);
+    let mut older = original.clone();
+    let Value::Object(fields) = &mut older else { unreachable!() };
+    fields.retain(|(name, _)| name != "ft1_unbound_pattern_fallback");
+    write_json(&path, &older);
+    assert!(run_fixture(&fx, &fx.env()).unwrap());
+    assert_eq!(get_field(&fixture_result(&fx), "ft1_unbound_pattern_fallback"), Some(&Value::Null));
     for key in ["movers", "stayers", "stay_seeds_by_rule"] {
         let mut summary = original.clone();
         let Value::Array(rounds) = edit_field(&mut summary, "rounds") else { unreachable!() };
@@ -2200,6 +2209,7 @@ fn malformed_migration_summary_cannot_default_to_evidence() {
         (None, "stop_reason", None),
         (None, "rounds_run", Some(Value::Str("2".into()))),
         (None, "rounds_run", Some(Value::Int(1))),
+        (None, "ft1_unbound_pattern_fallback", Some(Value::Int(-1))),
         (None, "overlay", Some(Value::Bool(false))),
         (None, "changed_files", Some(Value::Array(vec![Value::Int(2)]))),
         (None, "phases", Some(Value::Array(Vec::new()))),

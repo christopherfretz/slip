@@ -425,6 +425,11 @@ fn clang(cc: &oracle::Oracle, dir: &Path, main: &str, args: &[&str]) -> (bool, S
     (o.status.success(), String::from_utf8_lossy(&o.stderr).into_owned())
 }
 
+#[allow(dead_code, reason = "used by the CLI verifier fixture")]
+pub(crate) fn clang_main_syntax(dir: &Path, main: &str) -> (bool, String) {
+    clang(oracle::oracle(), dir, main, &[])
+}
+
 /// One object's external symbols (WP-249 FR3, SF-1): each demangled name and its
 /// `llvm-nm` type letter, upper case for a defined symbol (`T`, `D`, `B`, `R`, `W`,
 /// `V`, …), `U`, `w` or `v` for an undefined one ([`is_undefined`]), `u` for a
@@ -1867,6 +1872,16 @@ fn engine_exit(cc: &oracle::Oracle, done: &Done) -> Option<i32> {
     })
 }
 
+/// Build and run one image with the same Clang lane as the render checks.
+#[allow(dead_code, reason = "used by the CLI verifier fixture")]
+pub(crate) fn clang_image_exit(
+    dir: &Path,
+    object_dir: &Path,
+    observers: &[(&str, &[&str])],
+) -> Option<i32> {
+    image_exit(oracle::oracle(), dir, object_dir, &owned_observers(observers))
+}
+
 /// The exit statuses of a case's pre image and of its engine's image, run as the
 /// program of `mains` (WP-249 FR3, SF-2): from the oracle's objects when `mains`
 /// are the case's observers (no words), else compiled here ([`exit_of`]).
@@ -2126,6 +2141,9 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         // the paired directive.
         "namespace_reference_under_rule" => {
             (P1, "P1: verify gap: namespace references under the rule (09 U1/U3)")
+        }
+        "friend_declaration_in_staying_specialisation" => {
+            (P1, "P1: a declaration-only friend stays in the text of an outside specialisation")
         }
         // (`anonymous_union_object` (2 pins) and `using_directive_unkept` (62 pins) were
         // retired by WP-232: `fold.rs` now exports every keyed unnamed unit of a staying
@@ -2738,7 +2756,13 @@ fn render_wb4_variants() {
         "",
     );
     assert!(r.stays("legacy::TM"), "{}", r.summary());
-    assert!(!r.stays("legacy::Other"), "{}", r.summary());
+    // The deferred pattern is a declaration without a physical definition.
+    // Only the instantiated friend binds the separate namespace declaration.
+    // The two dispositions meet in the member span and the renderer refuses
+    // that opening in round one, then keeps its units together via pins.
+    assert!(r.refused(0, "h.h", BlockRefusalKind::StayNotHonoured), "{}", r.summary());
+    assert!(r.refused(0, "h.h", IS), "{}", r.summary());
+    assert_eq!(r.reasons("legacy::Other"), [StayReason::S6Pin], "{}", r.summary());
 
     let r = run(
         "wb4_two_classes",
@@ -2759,7 +2783,9 @@ fn render_wb4_variants() {
         "stay legacy::A\n",
     );
     assert!(r.stays("legacy::B") && r.stays("legacy::fab"), "{}", r.summary());
-    assert!(!r.stays("legacy::Other"), "{}", r.summary());
+    assert!(r.refused(0, "h.h", BlockRefusalKind::StayNotHonoured), "{}", r.summary());
+    assert!(r.refused(0, "h.h", IS), "{}", r.summary());
+    assert_eq!(r.reasons("legacy::Other"), [StayReason::S6Pin], "{}", r.summary());
 
     for (tag, policy) in
         [("wb4_other_tu_pin_class", "stay legacy::Mine\n"), ("wb4_other_tu_free", "")]
@@ -2821,7 +2847,10 @@ fn render_wb4_variants() {
         &one("c.cpp"),
         "stay legacy::Bar\n",
     );
-    assert!(r.stays("legacy::Mine") && !r.stays("legacy::Other"), "{}", r.summary());
+    assert!(r.refused(0, "h.h", BlockRefusalKind::StayNotHonoured), "{}", r.summary());
+    assert!(r.refused(0, "h.h", IS), "{}", r.summary());
+    assert_eq!(r.reasons("legacy::Mine"), [StayReason::S6Pin], "{}", r.summary());
+    assert_eq!(r.reasons("legacy::Other"), [StayReason::S6Pin], "{}", r.summary());
 
     let r = run(
         "wb4_friend_fn_template",
@@ -2839,7 +2868,9 @@ fn render_wb4_variants() {
         "",
     );
     assert_eq!(r.reasons("legacy::Mine"), [StayReason::S2DeclaredOnly], "{}", r.summary());
-    assert!(!r.stays("legacy::Other"), "{}", r.summary());
+    assert!(r.refused(0, "h.h", BlockRefusalKind::StayNotHonoured), "{}", r.summary());
+    assert!(r.refused(0, "h.h", IS), "{}", r.summary());
+    assert_eq!(r.reasons("legacy::Other"), [StayReason::S6Pin], "{}", r.summary());
 
     let r = run(
         "wb4_friend_class_template",
@@ -2853,7 +2884,10 @@ fn render_wb4_variants() {
         &one("c.cpp"),
         "stay legacy::FT\n",
     );
-    assert!(r.stays("legacy::Mine") && !r.stays("legacy::Other"), "{}", r.summary());
+    assert!(r.refused(0, "h.h", BlockRefusalKind::StayNotHonoured), "{}", r.summary());
+    assert!(r.refused(0, "h.h", IS), "{}", r.summary());
+    assert_eq!(r.reasons("legacy::Mine"), [StayReason::S6Pin], "{}", r.summary());
+    assert_eq!(r.reasons("legacy::Other"), [StayReason::S6Pin], "{}", r.summary());
 }
 
 // ===================================================================================
@@ -3009,9 +3043,99 @@ fn render_c1_variants() {
     }
 }
 
+fn wp304_bound_function_case(tag: &str, before_class: &str) {
+    let source = format!(
+        "{before_class}\n\
+         namespace legacy {{ struct C {{ friend int f(); private: static constexpr int n = 3; }}; }}\n\
+         namespace legacy {{ int f() {{ return C::n; }} }}\n\
+         namespace legacy {{ struct Other {{}}; }}\n\
+         int main() {{ return $(legacy::f)() != 3; }}\n"
+    );
+    let r = run(tag, &[("a.cpp", &source)], &one("a.cpp"), "stay legacy::f\n");
+    assert_eq!(r.reasons("legacy::C"), [StayReason::S7Primary], "{}", r.summary());
+    assert!(!r.stays("legacy::Other"), "{}", r.summary());
+}
+
+#[test]
+fn wp304_visible_unqualified_friend_ties_to_its_existing_function() {
+    wp304_bound_function_case("wp304_visible_friend", "namespace legacy { int f(); }");
+}
+
+#[test]
+fn wp304_hidden_friend_ties_to_its_later_namespace_definition() {
+    wp304_bound_function_case("wp304_later_friend", "");
+}
+
+#[test]
+fn wp304_non_dependent_pattern_ties_without_an_instance() {
+    let source = "namespace legacy { struct Peer {}; }\n\
+                  namespace legacy { template<class T> struct C { friend struct Peer; }; }\n\
+                  namespace legacy { struct Other {}; }\n";
+    let r = run("wp304_final_pattern", &[("a.cpp", source)], &one("a.cpp"), "stay legacy::Peer\n");
+    assert_eq!(r.reasons("legacy::C"), [StayReason::S7Primary], "{}", r.summary());
+    assert!(!r.stays("legacy::Other"), "{}", r.summary());
+}
+
+#[test]
+fn wp304_deferred_friend_ties_union_the_instance_bindings() {
+    let h = "#pragma once\n\
+             namespace legacy { inline void f(int) {} }\n\
+             namespace legacy { inline void f(long) {} }\n\
+             namespace legacy { inline void f(double) {} }\n\
+             namespace legacy { template<class T> struct C { friend void f(T); }; }\n";
+    let a = "#include \"h.h\"\nusing AI = $(legacy::C)<int>;\nstatic_assert(sizeof(AI) > 0);\n";
+    let b = "#include \"h.h\"\nusing BL = $(legacy::C)<long>;\nstatic_assert(sizeof(BL) > 0);\n";
+    let uninstantiated = run(
+        "wp304_no_instance",
+        &[("h.h", h), ("a.cpp", "#include \"h.h\"\n")],
+        &one("a.cpp"),
+        "stay legacy::f(int)\n",
+    );
+    assert!(!uninstantiated.stays("legacy::C"), "{}", uninstantiated.summary());
+    assert!(!uninstantiated.stays("legacy::f(long)"), "{}", uninstantiated.summary());
+
+    let instantiated = run(
+        "wp304_two_observers",
+        &[("h.h", h), ("a.cpp", a), ("b.cpp", b)],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+        "stay legacy::f(int)\n",
+    );
+    for name in ["legacy::C", "legacy::f(long)"] {
+        assert_eq!(
+            instantiated.reasons(name),
+            [StayReason::S7Primary],
+            "{}",
+            instantiated.summary()
+        );
+    }
+    assert!(!instantiated.stays("legacy::f(double)"), "{}", instantiated.summary());
+}
+
+#[test]
+fn wp304_qualified_friend_is_an_ordinary_reference() {
+    let source = "namespace legacy { int f() { return 3; } }\n\
+                  namespace legacy { struct C { friend int $(legacy::f)(); }; }\n\
+                  int main() { return $(legacy::f)() != 3; }\n";
+    let r = run("wp304_qualified_friend", &[("a.cpp", source)], &one("a.cpp"), "stay legacy::f\n");
+    assert!(!r.stays("legacy::C"), "{}", r.summary());
+}
+
+#[test]
+fn wp304_non_dependent_friend_with_no_entity_refuses() {
+    let source = "namespace legacy { struct C { friend int; }; }\n";
+    let Err((tree, _scratch, error)) =
+        Fixture::try_build("wp304_unbound_friend", &[("a.cpp", source)], &one("a.cpp"))
+    else {
+        panic!("the unbound friend produced a plan input");
+    };
+    let (ok, diag) = clang_main_syntax(tree.root(), "a.cpp");
+    assert!(ok, "{diag}");
+    assert_eq!(error, "unit_unknown: friend of legacy::C under --from has no recorded binding");
+}
+
 /// C2: a hidden friend of a read-only class template (the review's reduction). The
-/// friend in the pattern is an entity of its own (WJ3), tied to `R`; `R` stays (S1), so
-/// the friend does (S7). It is read-only, so it needs no member span: its ownership
+/// friend in the pattern is an entity of its own (WJ3), defined in `R`. Both are
+/// read-only and stay (S1). The friend needs no member span: its ownership
 /// entry says so. `fa` moves; an owned use finds the friend by ADL as before.
 #[test]
 fn render_c2_readonly_template_hidden_friend() {
@@ -7026,11 +7150,9 @@ fn render_fr11_keyless_friend_users() {
     );
 }
 
-/// WJ3: a friend function (or function template) first declared in a class TEMPLATE,
-/// keyed or keyless, defined in another header: the friend has one disposition with the
-/// class (the pattern's friend is its own entity, so the tie is made by name to the
-/// namespace's functions). Before FR11 the keyed class template's `fz` and `C` split
-/// under `stay legacy::C` / `stay legacy::fz`, and the keyless ones lost the friend.
+/// WJ3: a friend function or function template of a keyed or keyless class template.
+/// The bound friend has one disposition with its class. An unrecorded
+/// deferred pattern keeps the old tie until Kiln WP-4560.
 #[test]
 fn render_fr11_class_template_friend_functions() {
     let fc = ("f.cpp", "#include \"f.h\"\nint fv() { return 0; }\n");
@@ -11432,7 +11554,8 @@ fn friend_function_template() {
     assert!(post.contains("friend constexpr int ::acme::h(U);"), "not requalified:\n{post}");
 }
 
-/// Review 232b Q1 control: the class stays, the befriended template moves: respelled.
+/// Review 232b Q1: an unqualified template-id keeps its binding with the class.
+/// The qualified spelling permits the split and is respelled on the move.
 #[test]
 fn friend_spec_split() {
     let x = "#pragma once\n\
@@ -11444,9 +11567,17 @@ fn friend_spec_split() {
              static_assert($(legacy::g)($(legacy::C){}) == 1);\n";
     let r =
         run("wp232b_friend_split", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), "stay legacy::C\n");
+    assert_eq!(r.reasons("legacy::g"), [StayReason::S7Primary], "{}", r.summary());
+    let qualified = x.replace("$(g|legacy::g)", "$(::legacy::g|legacy::g)");
+    let r = run(
+        "wp232b_friend_split_qualified",
+        &[("x.h", &qualified), ("m.cpp", m)],
+        &one("m.cpp"),
+        "stay legacy::C\n",
+    );
     assert!(r.stays("legacy::C") && !r.stays("legacy::g"), "{}", r.summary());
     let post = post_of(&r, "x.h");
-    assert!(post.contains("friend constexpr int ::acme::g<>(C);"), "not requalified:\n{post}");
+    assert!(post.contains("friend constexpr int acme::g<>(C);"), "not requalified:\n{post}");
 }
 
 /// Design 232r `a3` (both move): a non-template friend `f` of `legacy::inner::C`, with
@@ -11474,8 +11605,8 @@ fn render_wp232r_a3_friend_both_move() {
     assert!(post.contains("friend constexpr int ::acme::inner::f(C);"), "not requalified:\n{post}");
 }
 
-/// Design 232r `a3s` (split): `legacy::C` stays and befriends the moving template `h`
-/// (kept unqualified, clang 19 returns 3: `h` in `legacy` is a new template).
+/// Design 232r `a3s`: an unqualified friend template stays with `legacy::C`.
+/// The qualified form can keep access across the split by respelling `h`.
 #[test]
 fn render_wp232r_a3s_friend_template_split() {
     let x = "#pragma once\n\
@@ -11486,9 +11617,17 @@ fn render_wp232r_a3s_friend_template_split() {
     let m = "#include \"x.h\"\n\
              static_assert($(legacy::h)($(legacy::C){}) == 1);\n";
     let r = run("wp232r_a3s", &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), "stay legacy::C\n");
+    assert_eq!(r.reasons("legacy::h"), [StayReason::S7Primary], "{}", r.summary());
+    let qualified = x.replace("$(h|legacy::h)", "$(::legacy::h|legacy::h)");
+    let r = run(
+        "wp232r_a3s_qualified",
+        &[("x.h", &qualified), ("m.cpp", m)],
+        &one("m.cpp"),
+        "stay legacy::C\n",
+    );
     assert!(r.stays("legacy::C") && !r.stays("legacy::h"), "{}", r.summary());
     let post = post_of(&r, "x.h");
-    assert!(post.contains("friend constexpr int ::acme::h(U);"), "not requalified:\n{post}");
+    assert!(post.contains("friend constexpr int acme::h(U);"), "not requalified:\n{post}");
 }
 
 /// Design 232r `a6`: `friend X;` in `legacy::inner::C`, with `acme::inner::X` in a
@@ -11970,12 +12109,21 @@ fn render_wp232r_var_friend_class_split() {
         &one("m.cpp"),
         "stay legacy::C\n",
     );
+    assert_eq!(r.reasons("legacy::X"), [StayReason::S7Primary], "{}", r.summary());
+    let qualified = x.replace("$(X|legacy::X)", "$(::legacy::X|legacy::X)");
+    let r = run(
+        "wp232r_var_friend_class_split_qualified",
+        &[("x.h", &qualified), ("m.cpp", m)],
+        &one("m.cpp"),
+        "stay legacy::C\n",
+    );
     assert!(r.stays("legacy::C") && !r.stays("legacy::X"), "{}", r.summary());
     let post = post_of(&r, "x.h");
-    assert!(post.contains("friend class ::acme::X;"), "not requalified:\n{post}");
+    assert!(post.contains("friend class acme::X;"), "not requalified:\n{post}");
 }
 
-/// Class A variant: the class moves and the befriended template stays.
+/// Class A variant: only the qualified friend can move away from the
+/// befriended template.
 #[test]
 fn render_wp232r_var_friend_class_moves_function_stays() {
     let x = "#pragma once\n\
@@ -11991,9 +12139,17 @@ fn render_wp232r_var_friend_class_moves_function_stays() {
         &one("m.cpp"),
         "stay legacy::g\n",
     );
+    assert_eq!(r.reasons("legacy::C"), [StayReason::S7Primary], "{}", r.summary());
+    let qualified = x.replace("$(g|legacy::g)", "$(::legacy::g|legacy::g)");
+    let r = run(
+        "wp232r_var_friend_fn_stays_qualified",
+        &[("x.h", &qualified), ("m.cpp", m)],
+        &one("m.cpp"),
+        "stay legacy::g\n",
+    );
     assert!(r.stays("legacy::g") && !r.stays("legacy::C"), "{}", r.summary());
     let post = post_of(&r, "x.h");
-    assert!(post.contains("friend constexpr int ::legacy::g<>(C);"), "not requalified:\n{post}");
+    assert!(post.contains("friend constexpr int legacy::g<>(C);"), "not requalified:\n{post}");
 }
 
 /// Class A variant: the befriending class is in an inline namespace.

@@ -1,0 +1,16 @@
+diff --git a/crates/slip_refactor/src/relocate/mod.rs b/crates/slip_refactor/src/relocate/mod.rs
+index 8c92e6e9e..78cd6d6db 100644
+--- a/crates/slip_refactor/src/relocate/mod.rs
++++ b/crates/slip_refactor/src/relocate/mod.rs
+@@ -1113,10 +1113,7 @@ fn functions_by_name(ast: &Ast, keys: &Keys<'_>, ns_cache: &mut NsCache<'_>) ->
+ /// substituted friend has no extent of its own, so use Kiln's written pattern.
+ fn written_friend_definition(ast: &Ast, sm: &SourceManager, decl: DeclId) -> Option<Loc> {
+     let written = ast.function_pattern(decl);
+-    let function = ast.decls.function(written)?;
+-    if ast.definition(written) != Some(written) && !function.spec.is_deleted() {
+-        return None;
+-    }
++    ast.decls.function(written)?;
+     let class = ast.decls.lexical_ctx(written)?;
+     ast.decls.record(class)?;
+     let extent = ast.decl_extent(written)?.full;

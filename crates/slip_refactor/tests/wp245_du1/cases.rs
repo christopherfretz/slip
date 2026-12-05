@@ -371,26 +371,31 @@ fn render_wp245_referent_moved_namespace() {
 /// for clang is the other shape, a directive above the innermost namespace
 /// (`class-key-nominee-outer-directive-run.cpp`, no binding, so no path). So the proof
 /// is clang 19's: the `static_assert` reads `S`'s private `z` through the friendship in
-/// the pre and the post image. `ea::X` moves, `S` stays: R4 writes `::acme::in::ea::X`.
+/// the pre and the post image. FT1 keeps `ea::X` with `S`, and R4 writes
+/// `::legacy::in::ea::X`. The moved directive with the relative nominee changes
+/// what it names, which verify rejects (WP-305). The anchored nominee keeps its
+/// binding and the complete image verifies.
 #[test]
 fn render_wp245_friend_through_directive() {
-    let x = frame(
-        "",
-        "",
-        "namespace ea { struct X { template <class T> static constexpr int peek(const T& t) \
-         { return t.z; } }; } using namespace ea;",
-        "friend class X; private: int z = 4; public:",
-    );
-    let r = frame_run(
-        "wp245_friend",
-        &x,
-        "static_assert($(legacy::in::ea::X)::peek($(legacy::in::S){}) == 4);",
-        STAY_S,
-    );
-    assert_du(&r, "x.h", &[("X", "R4 ::acme::in::ea::X")]);
-    assert!(
-        post_of(&r, "x.h").contains("friend class ::acme::in::ea::X;"),
-        "{}",
-        post_of(&r, "x.h")
-    );
+    for (tag, nominee) in [("wp245_friend", "ea"), ("wp304_friend_anchored", "::legacy::in::ea")] {
+        let x = frame(
+            "",
+            "",
+            &format!(
+                "namespace ea {{ struct X {{ template <class T> static constexpr int peek(const T& t) \
+                 {{ return t.z; }} }}; }} using namespace {nominee};"
+            ),
+            "friend class X; private: int z = 4; public:",
+        );
+        let r = frame_run(
+            tag,
+            &x,
+            "static_assert($(legacy::in::ea::X)::peek($(legacy::in::S){}) == 4);",
+            STAY_S,
+        );
+        assert_eq!(r.reasons("legacy::in::ea::X"), [StayReason::S7Primary], "{}", r.summary());
+        assert_du(&r, "x.h", &[("X", "R4 ::legacy::in::ea::X")]);
+        let post = post_of(&r, "x.h");
+        assert!(post.contains("friend class ::legacy::in::ea::X;"), "{post}");
+    }
 }

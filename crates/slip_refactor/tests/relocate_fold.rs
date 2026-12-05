@@ -1465,18 +1465,11 @@ fn fold_wp217_n1_followup_constant_static_read() {
     assert!(m_stays("wp217_n1_k_fold", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])]));
 }
 
-/// WP-295 diagnosis, follow-up "name-wide friend tie" (ledger row 113): WJ3 ties a hidden
-/// friend of a class template to every namespace-scope function of its name, so a
-/// staying `operator==(S, S)` keeps `It` (S7) although `It`'s friend, whose parameters
-/// are `It<T>`, can never redeclare it. On LLVM `lib/Support` (`Twine` -> `operator+`
-/// -> `StringRef` -> `operator==(StringRef, StringRef)` -> `DenseMapIterator` and
-/// every iterator template with a hidden-friend `operator==` or `operator<`) this held
-/// about 190 units. Pins today's over-tie until Kiln records which namespace-scope
-/// functions a hidden friend's instantiations redeclare; it never fails open.
+/// FT1: the hidden friend belongs to the class's text. Its name alone
+/// provides no S7 edge to the staying overload on `S`.
 #[test]
-fn fold_wp295_followup_friend_tie_name_wide() {
-    // The control: a friend of another name ties `It` to nothing that stays.
-    for (tag, op, it_stays) in [("same_name", "==", true), ("other_name", "!=", false)] {
+fn fold_wp304_unrelated_overload_does_not_keep_a_hidden_friend_class() {
+    for (tag, op) in [("same_name", "=="), ("other_name", "!=")] {
         let h = format!(
             "namespace legacy {{\nstruct S {{ int n; }};\ninline bool operator==(S, S) {{ return true; }}\n\
              template <class T> struct It {{ T v; friend bool operator{op}(const It &, const It &) \
@@ -1494,13 +1487,119 @@ fn fold_wp295_followup_friend_tie_name_wide() {
         let mut opts = fx.opts();
         opts.policy = Policy::parse("stay legacy::operator==(legacy::S, legacy::S)\n").unwrap();
         let out = fx.fold_with(&mut opts).unwrap();
-        let it = out.stay_set.get(&fx.key_named("legacy::It"));
-        if it_stays {
-            assert_eq!(it, Some(&[StayReason::S7Primary][..]), "{tag}");
-        } else {
-            assert_eq!(it, None, "{tag}");
-        }
+        assert!(!out.stay_set.contains(&fx.key_named("legacy::It")), "{tag}");
         assert!(!out.stay_set.contains(&fx.key_named("legacy::Other")), "{tag}");
+    }
+}
+
+/// A friend defined in the class contributes a member span, but has
+/// no separate namespace redeclaration to tie to the class.
+#[test]
+fn fold_wp304_hidden_definition_follows_the_class_without_an_s7_stay() {
+    let source = "namespace legacy { struct C { friend int f(C) { return 3; } }; }\n\
+                  int g() { return f(legacy::C{}); }\n";
+    let fx = Fixture::build("wp304_hidden_definition", &[("a.cpp", source)], &[("a.cpp", &[])]);
+    let class = fx.key_named("legacy::C");
+    let friend = fx.key_named("legacy::f");
+    let moving = fx.fold_default();
+    assert!(!moving.stay_set.contains(&class) && !moving.stay_set.contains(&friend));
+    assert_eq!(moving.physical_friend_links, 1);
+
+    let mut opts = fx.opts();
+    opts.policy = Policy::parse("stay legacy::C\n").unwrap();
+    let staying = fx.fold_with(&mut opts).unwrap();
+    assert_eq!(staying.stay_set.get(&class), Some([StayReason::S3Policy].as_slice()));
+    assert_eq!(staying.stay_set.get(&friend), Some([StayReason::PhysicalFriend].as_slice()));
+    assert_eq!(staying.physical_friend_links, 1);
+}
+
+#[test]
+fn fold_wp304_friend_declaration_with_an_external_definition_has_only_an_s7_link() {
+    let source = "namespace legacy { struct C { friend int f(C); }; }\n\
+                  namespace legacy { int f(C) { return 3; } }\n";
+    let fx = Fixture::build("wp304_friend_declaration", &[("a.cpp", source)], &[("a.cpp", &[])]);
+    let friend = fx.key_named("legacy::f");
+    let mut opts = fx.opts();
+    opts.policy = Policy::parse("stay legacy::C\n").unwrap();
+    let out = fx.fold_with(&mut opts).unwrap();
+    assert_eq!(out.stay_set.get(&friend), Some([StayReason::S7Primary].as_slice()));
+    assert_eq!(out.physical_friend_links, 0);
+}
+
+#[test]
+fn fold_wp304_hidden_declaration_without_a_definition_or_redeclaration_has_no_edge() {
+    let source = "namespace legacy { struct C { friend void f(C); }; }\n";
+    let (_scratch, _tree, facts) =
+        try_extract("wp304_hidden_declaration", &[("a.cpp", source)], "a.cpp");
+    let facts = facts.expect("a hidden friend declaration is a valid observer");
+    assert!(
+        facts
+            .blobs
+            .values()
+            .all(|(blob, _)| { blob.row(slip_model::migrate::FACT_KIND_PRIMARIES).is_none() })
+    );
+}
+
+/// Kiln WP-4560: only the missing pattern record uses the legacy tie.
+#[test]
+fn fold_wp304_class_template_friend_fallback_is_limited_to_the_unbound_pattern() {
+    let body = "template<class T> struct C { template<class U> friend struct F; private: int p = 3; };\n\
+                template<class U> struct F { int get() { return C<int>{}.p; } };\n";
+    for (tag, prior, expected) in [
+        ("wp304_class_friend_fallback", "", 1),
+        ("wp304_class_friend_recorded", "template<class U> struct F;\n", 0),
+    ] {
+        let source = format!(
+            "namespace legacy {{\n{prior}{body}}}\nint g() {{ return legacy::F<long>{{}}.get(); }}\n"
+        );
+        let fx = Fixture::build(tag, &[("a.cpp", &source)], &[("a.cpp", &[])]);
+        assert_eq!(fx.extracted[0].ft1_unbound_pattern_fallback, expected, "{tag}");
+        let class = fx.key_named("legacy::C");
+        let mut opts = fx.opts();
+        opts.policy = Policy::parse("stay legacy::F\n").unwrap();
+        let out = fx.fold_with(&mut opts).unwrap();
+        assert_eq!(out.stay_set.get(&class), Some([StayReason::S7Primary].as_slice()), "{tag}");
+    }
+}
+
+#[test]
+fn fold_wp304_nested_class_friend_uses_its_pattern_context() {
+    let source = "namespace legacy {\n\
+                  template<class T> struct C {\n\
+                    struct B { template<class U> friend struct F; private: int p = 3; };\n\
+                  };\n\
+                  template<class U> struct F { int get() { return C<int>::B{}.p; } };\n\
+                  }\nint g() { return legacy::F<long>{}.get(); }\n";
+    let fx = Fixture::build("wp304_nested_pattern", &[("a.cpp", source)], &[("a.cpp", &[])]);
+    assert_eq!(fx.extracted[0].ft1_unbound_pattern_fallback, 1);
+    let mut opts = fx.opts();
+    opts.policy = Policy::parse("stay legacy::F\n").unwrap();
+    let out = fx.fold_with(&mut opts).unwrap();
+    assert_eq!(
+        out.stay_set.get(&fx.key_named("legacy::C")),
+        Some([StayReason::S7Primary].as_slice())
+    );
+}
+
+#[test]
+fn fold_wp304_function_pattern_fallback_reaches_only_its_namespace() {
+    let source = "namespace legacy {\n\
+                  int f(double) { return 2; }\n\
+                  namespace nested { int f(double) { return 4; } }\n\
+                  template<class T> struct C { friend int f(); private: int p = 3; };\n\
+                  inline int f() { return C<int>{}.p; }\n\
+                  }\nint g() { return legacy::f(); }\n";
+    let fx = Fixture::build("wp304_function_pattern", &[("a.cpp", source)], &[("a.cpp", &[])]);
+    assert_eq!(fx.extracted[0].ft1_unbound_pattern_fallback, 1);
+    let class = fx.key_named("legacy::C");
+    for (target, expected) in [("legacy::f(double)", true), ("legacy::nested::f(double)", false)] {
+        let mut opts = fx.opts();
+        opts.policy = Policy::parse(&format!("stay {target}\n")).unwrap();
+        let out = fx.fold_with(&mut opts).unwrap();
+        assert_eq!(
+            out.stay_set.get(&class),
+            expected.then_some([StayReason::S7Primary].as_slice())
+        );
     }
 }
 
@@ -6447,7 +6546,7 @@ fn fold_name_target_using_declarations() {
 }
 
 /// Row 100 (`224r` §1.3 & §6): hidden friend (`how == FriendFirst`) binds by name target
-/// `stay legacy::tget` and pulls its befriending class into the stay set via S7.
+/// `stay legacy::tget` and keeps the class that physically writes its definition.
 #[test]
 fn fold_name_target_hidden_friend() {
     let fx = Fixture::build(
@@ -6472,7 +6571,7 @@ fn fold_name_target_hidden_friend() {
     let out = fx.fold_with(&mut opts).unwrap();
     assert_eq!(out.bindings[0].form, PolicyTargetForm::Name);
     assert_eq!(out.bindings[0].units.len(), 1);
-    assert!(out.stay_set.contains(&k_box), "S7 must pull Box when hidden friend tget stays");
+    assert_eq!(out.stay_set.get(&k_box), Some([StayReason::PhysicalFriend].as_slice()));
 }
 
 /// Row 100 (`224r` §1.2 row 7 & §6): unnamed class named by typedef (`typedef struct {} TdS;`)
