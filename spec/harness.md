@@ -1718,6 +1718,23 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   round 1's movers, rounded up) and `pins_over_budget` (`pins_added` above
   it). The harness passes no `--max-pins`: the budget is recorded and the
   run keeps measuring past it (WP-295, D-C).
+  Each round also writes the stay explanation `stay-explain.<round>` into
+  its store (kept with `--keep`; diagnostic, read by nothing): a line
+  `incomplete_use TAB <file>` per file whose use record is incomplete, then
+  a line per stay-set entry, sorted by rule, arm, name and key, giving its
+  lowest rule, the arm of that rule that put it there (`declared_only`;
+  `member[virtual=…,used=…,incomplete=…]`, its declared-only members counted
+  by the first arm that holds each; `policy`; `pin`; `primary_to_dependent`,
+  `dependent_to_primary`, `unit_text` or `unnamed_positional`; `adl:<hold
+  class>`; `dependency`; `rebuilt_opening`), its name and key, what it came
+  through (`via=<count>:` and at most three `<name>=<key>`: the holding
+  members, the S7 neighbour, the S4 row's staying units) and where it was
+  recorded (`at=<file>@<offset>`). Beside it, the pin explanation
+  `pins-explain.<round>`: a line `class TAB <class> TAB sites=… TAB
+  pin_none=… TAB pins=… TAB only=…` per class of blocking refusal (a site
+  refusal's reason, any other refusal's cause; `only` counts the keys no
+  other class pins), then a line `pin TAB <key> TAB sites=… TAB
+  classes=<a>,<b>` per pinned key, by key (WP-295).
 - **Defaults and read-only corpus trees.** Relative paths given to `--owned`,
   `--readonly`, and `--rebuilt` resolve under `<corpus>` (`$SLIP_CORPUS_DIR`
   or `.corpus/<corpus>/`). For `llvm`, defaults match Design 195-Ka §6.2:

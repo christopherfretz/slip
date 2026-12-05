@@ -389,6 +389,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             .publish_blob(&basis_bytes)
             .map_err(|e| commands::store_failure(store.root(), &e))?;
         write_store_file_atomic(&store, &format!("basis.{round}"), &basis_bytes)?;
+        write_store_file_atomic(
+            &store,
+            &format!("stay-explain.{round}"),
+            stay_explain_text(&fold_out).as_bytes(),
+        )?;
 
         // Scratch directory for per-observer requalify site proposals (`ContestTally`).
         let sites_dir =
@@ -562,6 +567,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         attribute_edit_set_refusals(&edit_set, &mut tracks);
 
         let refusal_pins = collect_refusal_pins(&edit_set);
+        write_store_file_atomic(
+            &store,
+            &format!("pins-explain.{round}"),
+            pins_explain_text(&edit_set).as_bytes(),
+        )?;
         let mut pins_added = 0u64;
         let step = next_step(
             &refusal_pins,
@@ -800,6 +810,66 @@ impl PinBudget {
     const fn over(self) -> bool {
         self.pins_added > self.budget
     }
+}
+
+/// The stay explanation of one round, `stay-explain.<round>` in the store
+/// (`spec/harness.md` §6.6; WP-295): a line per file whose use record is incomplete,
+/// then a line per stay-set entry, sorted by rule, arm, name and key, as
+/// `rule TAB arm TAB name TAB key TAB via=<count>:<name>=<key>;… TAB at=<file>@<offset>`.
+fn stay_explain_text(fold_out: &FoldOutput) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for f in &fold_out.incomplete_use_files {
+        let _ = writeln!(out, "incomplete_use\t{}", String::from_utf8_lossy(f));
+    }
+    let mut rows: Vec<_> = fold_out.stay_why.iter().collect();
+    rows.sort_by(|a, b| (a.rule, &a.arm, &a.name, a.key).cmp(&(b.rule, &b.arm, &b.name, b.key)));
+    for w in rows {
+        let via: Vec<String> = w
+            .via
+            .iter()
+            .map(|(k, n)| if n.is_empty() { k.to_string() } else { format!("{n}={k}") })
+            .collect();
+        let at =
+            w.at.as_ref()
+                .map(|(f, o)| format!("{}@{o}", String::from_utf8_lossy(f)))
+                .unwrap_or_default();
+        let _ = writeln!(
+            out,
+            "{}\t{}\t{}\t{}\tvia={}:{}\tat={at}",
+            w.rule.map_or("-", stay_rule_name),
+            w.arm,
+            w.name,
+            w.key,
+            w.via_count,
+            via.join(";"),
+        );
+    }
+    out
+}
+
+/// The pin explanation of one round, `pins-explain.<round>` in the store
+/// (`spec/harness.md` §6.6; WP-295): a line per refusal class
+/// (`class TAB sites=… TAB pin_none=… TAB pins=… TAB only=…`, `only` counting the keys
+/// no other class pins), then a line per pinned key (`pin TAB key TAB sites=… TAB
+/// classes=a,b`), by key.
+fn pins_explain_text(edit_set: &EditSet) -> String {
+    use std::fmt::Write as _;
+    let p = slip_refactor::relocate::harness::pins_by_class(edit_set);
+    let mut out = String::new();
+    for (class, (sites, none, keys)) in &p.classes {
+        let only = keys.iter().filter(|k| p.keys.get(*k).is_some_and(|e| e.0.len() == 1)).count();
+        let _ = writeln!(
+            out,
+            "class\t{class}\tsites={sites}\tpin_none={none}\tpins={}\tonly={only}",
+            keys.len()
+        );
+    }
+    for (k, (classes, sites)) in &p.keys {
+        let classes: Vec<&str> = classes.iter().map(String::as_str).collect();
+        let _ = writeln!(out, "pin\t{k}\tsites={sites}\tclasses={}", classes.join(","));
+    }
+    out
 }
 
 /// The stay set's entries counted once each, by their first (lowest) rule.

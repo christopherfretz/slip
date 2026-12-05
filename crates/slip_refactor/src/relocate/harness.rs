@@ -159,6 +159,60 @@ pub fn collect_refusal_pins(edit_set: &EditSet) -> RefusalPins {
     out
 }
 
+/// The pins of a reduced [`EditSet`]'s blocking refusals by class (WP-295, the pin
+/// explanation, `spec/harness.md` §6.6): a site refusal's class is its reason
+/// (`spell_rejected`, `macro_body`, …), any other refusal's its cause (`contested`, …).
+/// Per class: the sites, the sites with `pin none`, and the keys they pin; per key, the
+/// classes and the number of sites that pin it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PinsByClass {
+    /// Class -> (sites, `pin none` sites, pinned keys).
+    pub classes: BTreeMap<String, (u64, u64, BTreeSet<Digest>)>,
+    /// Key -> (classes, sites).
+    pub keys: BTreeMap<Digest, (BTreeSet<String>, u64)>,
+}
+
+/// Attributes each blocking refusal's pins to its class (see [`PinsByClass`]).
+pub fn pins_by_class(edit_set: &EditSet) -> PinsByClass {
+    let mut out = PinsByClass::default();
+    if edit_set.state == SetState::Accepted {
+        return out;
+    }
+    let mut note = |class: String, site: Option<PinSite>| {
+        let pins = site.and_then(|s| edit_set.pins_of(s)).unwrap_or(&[]);
+        let e = out.classes.entry(class.clone()).or_default();
+        e.0 += 1;
+        if pins.is_empty() {
+            e.1 += 1;
+        }
+        for k in pins {
+            e.2.insert(*k);
+            let ke = out.keys.entry(*k).or_default();
+            ke.0.insert(class.clone());
+            ke.1 += 1;
+        }
+    };
+    let class_of = |cause: Cause, reason: Reason| {
+        if cause == Cause::SiteRefused { reason.name() } else { cause.name() }.to_owned()
+    };
+    for r in &edit_set.refusals {
+        if r.cause == Cause::NoEdit {
+            continue;
+        }
+        let site = r.file.map(|fi| PinSite::Range(Place { file: fi, lo: r.lo, hi: r.hi }));
+        note(class_of(r.cause, r.reason), site);
+    }
+    for r in &edit_set.insertions.refusals {
+        if r.cause == Cause::NoEdit {
+            continue;
+        }
+        let site =
+            PinSite::Insert(InsertSite { file: r.file, at: r.at, side: r.side, rank: r.rank });
+        note(class_of(r.cause, r.reason), Some(site));
+    }
+    out
+}
+
 /// Per-round refusal and wrap counts computed from a reduced [`EditSet`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RoundRefusalCounts {

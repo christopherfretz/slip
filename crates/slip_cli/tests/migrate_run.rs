@@ -1004,3 +1004,97 @@ fn migrate_run_records_movers_and_enforces_max_pins() {
     assert_eq!(get_u64(&summary, "rounds_run"), Some(1));
     assert_eq!(get_field(&summary, "overlay"), Some(&Value::Null));
 }
+
+/// The stay explanation (WP-295, `spec/harness.md` §6.6): each round writes
+/// `stay-explain.<round>` to the store, a line per stay-set entry with its first rule,
+/// the arm that fired and what it came through: a namespace-scope function declared
+/// only (S2 `declared_only`), a class held by a used declared-only member (S2
+/// `member[…]`), the primary template of a declared-only explicit specialization (S7,
+/// `dependent_to_primary`) and the policy (S3).
+#[test]
+fn migrate_run_writes_stay_explanation() {
+    let root = test_root("stay-explain");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    let h = "#pragma once\nnamespace legacy {\n\
+             struct C { int f(); int g() { return 1; } };\n\
+             int only();\n\
+             template <class T> int t(T) { return 0; }\n\
+             template <> int t<char>(char);\n\
+             inline int s() { return 0; }\n}\n";
+    let a = "#include \"h.h\"\nnamespace legacy {\ninline int m() { return 1; }\n}\n\
+             int u() { legacy::C c; return c.f() + legacy::only() + legacy::m() + legacy::s(); }\n";
+    fs::write(src.join("h.h"), h).unwrap();
+    fs::write(src.join("a.cpp"), a).unwrap();
+    let cdb = write_cdb(&src, &find_clangxx(), &["a.cpp"]);
+    let policy = root.join("policy.txt");
+    fs::write(&policy, "stay legacy::s()\n").unwrap();
+    let mut args: Vec<OsString> = os(&["migrate", "run", "--db"]);
+    args.push(cdb.into());
+    args.extend(os(&["--from", "legacy", "--to", "acme", "--owned"]));
+    args.push(src.into());
+    for (flag, path) in [
+        ("--policy", policy),
+        ("--store", root.join("store")),
+        ("--summary", root.join("summary.json")),
+    ] {
+        args.push(flag.into());
+        args.push(path.into());
+    }
+    args.extend(os(&["-j", "1"]));
+    let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
+    let text = fs::read_to_string(root.join("store").join("stay-explain.1")).unwrap();
+    // Each line without its key column and with the `at` file reduced to its name.
+    let lines: Vec<String> = text
+        .lines()
+        .map(|l| {
+            let mut cols: Vec<&str> = l.split('\t').collect();
+            assert_eq!(cols.len(), 6, "{l}");
+            cols.remove(3);
+            let at = cols[4].trim_start_matches("at=").rsplit('/').next().unwrap_or("");
+            format!(
+                "{} {} {} {} at={at}",
+                cols[0],
+                cols[1],
+                cols[2],
+                cols[3].split(':').next().unwrap()
+            )
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "S2 declared_only legacy::only() via=0 at=h.h@0",
+            "S2 declared_only legacy::t<char>(char) via=0 at=h.h@0",
+            "S2 member[virtual=0,used=1,incomplete=0] legacy::C via=1 at=h.h@0",
+            "S3 policy legacy::s() via=0 at=",
+            "S7 dependent_to_primary legacy::t via=1 at=",
+        ],
+        "{text}"
+    );
+    // The S7 line names the specialization it came from.
+    let t = text.lines().find(|l| l.starts_with("S7\t")).unwrap();
+    assert!(t.contains("\tvia=1:legacy::t<char>(char)="), "{t}");
+    // Sorted, deterministic: a second run writes the same bytes.
+    let again = test_root("stay-explain-again");
+    let mut args2 = args.clone();
+    let store_at = args2.iter().position(|a| a == "--store").unwrap() + 1;
+    args2[store_at] = again.join("store").into();
+    let sum_at = args2.iter().position(|a| a == "--summary").unwrap() + 1;
+    args2[sum_at] = again.join("summary.json").into();
+    let (code, stdout, stderr) = run_slip_env(&args2, Some("1"));
+    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
+    assert_eq!(fs::read_to_string(again.join("store").join("stay-explain.1")).unwrap(), text);
+    // The round's pins by refusal class sit next to it, well formed and as deterministic.
+    let pins = fs::read_to_string(root.join("store").join("pins-explain.1")).unwrap();
+    for l in pins.lines() {
+        let cols: Vec<&str> = l.split('\t').collect();
+        match cols[0] {
+            "class" => assert!(cols.len() == 6 && cols[2].starts_with("sites="), "{l}"),
+            "pin" => assert!(cols.len() == 4 && cols[3].starts_with("classes="), "{l}"),
+            _ => panic!("{l}"),
+        }
+    }
+    assert_eq!(fs::read_to_string(again.join("store").join("pins-explain.1")).unwrap(), pins);
+}

@@ -701,7 +701,12 @@ fn emitted_where_used(
     }
     match ast.fn_emission(d, EmissionOpts::default()) {
         Emission::OnUse(OnUse::ImplicitInstantiation) => {
-            let Some(body) = pattern_body(ast, first) else { return Ok(false) };
+            // The pattern's definition: Kiln's `Ast::function_pattern` (clang's
+            // `getTemplateInstantiationPattern`) and `Ast::definition`. With none, the
+            // old rule decides (`is_func_defined_here`), on the side that stays.
+            let Some(body) = ast.definition(ast.function_pattern(first)) else {
+                return Ok(false);
+            };
             Ok(file_cache
                 .expansion_file(sm, ast.decls.get(body).loc())
                 .is_some_and(|(_, class)| class != FileClass::ReadOnly))
@@ -713,25 +718,6 @@ fn emitted_where_used(
         )),
         _ => Ok(false),
     }
-}
-
-/// The declaration with the body that instantiation `first` is instantiated from: its
-/// pattern's, or that pattern's own pattern's (a member template of a class template),
-/// read from Kiln's `Ast::instantiated_from` and the function records. Kiln's
-/// `fn_emission` answered `OnUse(ImplicitInstantiation)` from the same chain
-/// (`Emit::pattern_defined`, private), which says that it has a body, not where.
-fn pattern_body(ast: &Ast, first: DeclId) -> Option<DeclId> {
-    let mut cur = ast.instantiated_from(first);
-    for _ in 0..16 {
-        let p = cur?;
-        if let Some(b) =
-            ast.redecls_of(p).find(|&r| ast.decls.function(r).is_some_and(|f| f.body.is_some()))
-        {
-            return Some(b);
-        }
-        cur = ast.instantiated_from(ast.first(p));
-    }
-    None
 }
 
 /// Function `d` carries GNU `gnu_inline` on any of its declarations (Kiln's
