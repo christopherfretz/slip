@@ -1,44 +1,45 @@
 # slip logo
 
-**The slip logo is concept A, the bracket S.** It is a sibling of Kiln's
-B3 mark (`kiln/assets/logo/`): Kiln bakes the code; slip shapes it before
-it goes in to be fired. Its canonical files live here at the top level:
+**The slip logo is the fired-to-clay S**, a revision of concept A (the
+bracket S). It is a sibling of Kiln's B3 mark (`kiln/assets/logo/`): Kiln
+bakes the code; slip reshapes it before it goes back in to be fired. Its
+canonical files live here at the top level:
 
 | File | Use |
 | --- | --- |
 | `slip-logo.svg` / `slip-logo-dark.svg` | mark + wordmark lockup |
-| `slip-banner.svg` / `slip-banner-dark.svg` | lockup + tagline "C++ CODE TRANSFORMER IN RUST" (README header) |
+| `slip-banner.svg` / `slip-banner-dark.svg` | lockup + tagline "SEMANTIC C++ REFACTORING IN RUST" (README header) |
 | `slip-mark.svg` / `slip-mark-dark.svg` | square mark with the C++ plate (avatars, 64 px and up) |
 | `slip-favicon.svg` / `slip-favicon-dark.svg` | square mark without the plate (favicon, 16-48 px) |
 | `slip-social.svg` | 1280x640 repository social card (dark) |
 
 The mark uses Kiln's 16-tooth steel gear ring, charcoal hub and bolted
-`C++` plate unchanged, so the two read as a set. Inside, the S is drawn
-as **`<` over `>` sharing one spine**: the template bracket that Kiln heats
-white-hot, still soft, unfired clay with rounded corners. Kiln's
-K = `|` + `<`; slip's S = `<` + `>`. Kiln's material is fire, glowing
-up from below. Slip's is clay: cream slip at the top through buff to
-terracotta, an opaque shape with a short highlight on each arm that
-casts a soft shadow, under a cool, damp light from above. As in Kiln,
-the plate-free favicon centres the glyph in the hub and enlarges it.
+`C++` plate unchanged, so the two read as a set. Inside is an S that
+changes material halfway down. Its top is a hard, fired `<` in steel:
+Kiln's template bracket, the code as it stands. Below the midline the
+stroke softens into a bowl of wet clay (rust to terracotta) with a round
+end and a drip. Slip is the liquid clay potters use to reshape and join
+pieces before firing, so the S is a bracket being reworked: code made
+malleable and shaped back into form, which is what refactoring is.
 
 All files are self-contained SVG: no fonts, no `<text>`, no rasters, no
 external references, no scripts. The wordmark uses Kiln's geometric
-letterforms (x-height 100 u, ascender 144 u, descender 44 u, stem 28 u)
-and lockup geometry. Its `s` repeats the bracket S in clay, as Kiln's `k`
-repeats its chevron in fire, and the `i` carries a drop of slip where
-Kiln's carries a flame. The tagline is stroked monoline caps on Kiln's
-spacing. Each `-dark` file is tuned for dark backgrounds (GitHub dark is
-`#0d1117`): light wordmark ink, no outline on the gear, lighter tagline.
+letterforms and lockup geometry. Its `s` turns from ink to clay at the
+same midline as the mark, and the `i` carries a drop of slip where
+Kiln's carries a flame. Each `-dark` file is tuned for dark backgrounds
+(GitHub dark is `#0d1117`).
 
-The exploration that led here is kept below: three first-round concepts
+The exploration that led here is kept below (concept A's first version is
+`concept-a/`): three first-round concepts
 (`concept-a/`, `concept-b/`, `concept-c/`) and a rejected wet-clay
 variant of A (`concept-a/variants/wet/`). Each has `slip-mark` and
 `slip-logo`, each with a `-dark` version.
 
-## Concept A: the bracket S (`concept-a/`, chosen)
+## Concept A: the bracket S (`concept-a/`, revised into the top-level set)
 
-As described above; the top-level set is this concept.
+The S drawn as `<` over `>` sharing one spine, all in soft clay. The
+revision keeps the bracket but makes the top half fired steel and only
+the bottom half clay, so the mark shows the change instead of the material.
 
 ### Variant: wet clay (`concept-a/variants/wet/`, rejected)
 

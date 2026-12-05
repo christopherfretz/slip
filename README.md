@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo/slip-banner-dark.svg">
-    <img src="assets/logo/slip-banner.svg" alt="slip: C++ code transformer in Rust" width="480">
+    <img src="assets/logo/slip-banner.svg" alt="slip: semantic C++ refactoring in Rust" width="480">
   </picture>
 </p>
 
