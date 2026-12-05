@@ -226,6 +226,13 @@ pub struct CaseError {
     _evidence: Option<Box<CaseEvidence>>,
 }
 
+impl CaseError {
+    /// The input tree retained by a failed pipeline run.
+    pub fn input_root(&self) -> Option<&Path> {
+        self._evidence.as_ref().map(|evidence| evidence.tree.root())
+    }
+}
+
 impl From<String> for CaseError {
     fn from(message: String) -> Self {
         Self { message, _evidence: None }

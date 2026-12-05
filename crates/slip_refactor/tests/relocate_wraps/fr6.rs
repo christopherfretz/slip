@@ -229,13 +229,8 @@ fn unjudged_row(case: &Variant<'_>, rebuilt: &[&str]) -> String {
     let message = error.to_string();
     let (diagnostic, location) = message.split_once("root opening at ").unwrap();
     let (scratch, detail) = location.split_once("/gen/u.h:2:1").unwrap();
-    // test-scratch: never written: this assertion compares the initialized root to a reported path.
-    let root = crate::common::work_root();
-    let scratch = std::path::Path::new(scratch)
-        .strip_prefix(root)
-        .expect("the diagnostic names this run's input tree");
-    assert_eq!(scratch.components().count(), 1);
-    assert!(scratch.to_string_lossy().starts_with("drv-fr6-rebuilt-unjudged-"));
+    let root = error.input_root().expect("the failed pipeline retains its input tree");
+    assert_eq!(std::path::Path::new(scratch), root, "the diagnostic names this run's input tree");
     format!(
         "{}\t{}\tmap-refused\t{diagnostic}root opening at gen/u.h:2:1{detail}",
         case.class, case.name,
