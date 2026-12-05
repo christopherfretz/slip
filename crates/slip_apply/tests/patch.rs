@@ -320,16 +320,18 @@ fn round_trip(
 #[test]
 fn s7_2_patch_applies_with_patch_1() {
     assert!(have("patch"), "patch(1) is required (checked by `cargo xtask ci` preflight)");
-    let (_scratch, checked) = round_trip("patch", b"ab \t{}", 150, 0x63_0001);
+    let (scratch, checked) = round_trip("patch", b"ab \t{}", 150, 0x63_0001);
     assert_eq!(checked, 300);
+    common::remove_tree(&scratch);
 }
 
 // §7.2, the same property through a second tool, `git apply`.
 #[test]
 fn s7_2_patch_applies_with_git_apply() {
     assert!(have("git"), "git is required (checked by `cargo xtask ci` preflight)");
-    let (_scratch, checked) = round_trip("git", b"ab \t{}", 150, 0x63_0002);
+    let (scratch, checked) = round_trip("git", b"ab \t{}", 150, 0x63_0002);
     assert_eq!(checked, 300);
+    common::remove_tree(&scratch);
 }
 
 // §7.2 and §7.4: a file with NUL bytes or invalid UTF-8 is written the
