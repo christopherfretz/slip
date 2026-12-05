@@ -1,0 +1,6 @@
+# WP-267: the substitution unit of the match differs (WP-153 §8), and no other derived unit.
+exact derived
+derived-changed bindings in the match of hv<type-parameter-0-0, decltype(void(T::s()))> for <n::S, void>
+changed n::S
+added n::S::h()
+removed n::S::s()

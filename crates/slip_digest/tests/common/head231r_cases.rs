@@ -604,8 +604,8 @@ pub const K7: &[Case<'static>] = &[
 /// partial matches in both images and binds `T::X`. Since Kiln WP-4210
 /// (pin `d3d1d6964`) Kiln substitutes the NTTP's type during the match
 /// and, as clang, rejects the Nope twin (it selects the primary: no `v`).
-/// The wrong image still verifies: Slip reads only the match's outcome
-/// (limit `partial-match-outcome-only`, WP-267). Expected-wrong pins.
+/// Since WP-267 Slip compares what the match binds, so the wrong image
+/// is rejected (`k7_partial_head_bindings_are_compared`).
 pub const K7_PARTIAL: &[Case<'static>] = &[
     Case::new(
         "k7_partial_class",
@@ -713,8 +713,8 @@ pub const ALIAS_DEFAULT_CONTROLS: &[Case<'static>] = &[
 ];
 
 /// §10 item 5 (V3, class C4): partial-specialisation matching binds
-/// `T::X` and nothing reads it. Expected-wrong pins naming limit
-/// `partial-match-outcome-only` (WP-153 stage a, WP-267). The Nope twins
+/// `T::X`. Since WP-267 (WP-153 stage a) the substitution unit compares
+/// that binding; the former limit was `partial-match-outcome-only`. The Nope twins
 /// SFINAE to the primary, in clang and in Kiln.
 pub const PARTIAL: &[Case<'static>] = &[
     Case::new(

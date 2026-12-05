@@ -862,12 +862,13 @@ fn build_origins(w: &Walk<'_>) -> HashMap<DeclId, Vec<DeclId>> {
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WalkUnit {
-    /// The entity (for a resolved or `default_argument` unit, its owner).
+    /// The entity (for a resolved, `default_argument`, operand or
+    /// substitution unit, its owner).
     pub entity: DeclId,
     pub key: Digest,
     /// In a derived group (digest §2.2).
     pub derived: bool,
-    /// A resolved or `default_argument` unit.
+    /// A resolved, `default_argument`, operand or substitution unit.
     pub part: bool,
     /// For an entity's own unit, the cause the walk's `Walk::key` gives
     /// its key (`KeyRes::Key { cause }`), read from the walk's own memo
@@ -965,7 +966,8 @@ pub fn walk_units(
                 let entity = u.entity?;
                 let part = u.resolved().is_some()
                     || u.default_argument().is_some()
-                    || u.operands.is_some();
+                    || u.operands.is_some()
+                    || u.substitution().is_some();
                 let key_cause = match (part, w.key(entity)) {
                     (false, KeyRes::Key { cause, .. }) => cause,
                     _ => None,

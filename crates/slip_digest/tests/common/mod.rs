@@ -465,7 +465,7 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
         args: &args,
         target: head.target.as_deref(),
         defines: &defines,
-        undefines: &[],
+        ..Default::default()
     };
     let out = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         // `Parsed` is not `Sync`: the walk's thread gets the AST, the
@@ -616,7 +616,7 @@ fn with_side_inner<R: Send>(
         args: &args,
         target: head.target.as_deref(),
         defines: &defines,
-        undefines: &[],
+        ..Default::default()
     };
     let run_cb = |p: &slip_kiln::snippet::Parsed<'_>| {
         let paths: Vec<Vec<u8>> =

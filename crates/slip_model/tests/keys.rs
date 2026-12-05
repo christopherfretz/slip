@@ -54,6 +54,7 @@ fn every_name() -> Vec<Name> {
         Name::Property(7),
         Name::Order,
         Name::Parameter(1),
+        Name::Substitution(1),
         Name::Operands,
     ]
 }
@@ -75,10 +76,9 @@ fn unnamed_by(depth: usize, inner: Name) -> Name {
 // round-trips; 24 (`explicit_instantiation`) reads although it is unused.
 #[test]
 fn every_key_kind_round_trips() {
-    assert_eq!(KeyKind::ALL.len(), 34);
+    assert_eq!(KeyKind::ALL.len(), 35);
     for (i, kind) in KeyKind::ALL.into_iter().enumerate() {
-        // 34 is reserved (WP-156): the last kind, `operands`, is 35.
-        let code = if i == 33 { 35 } else { i as u64 + 1 };
+        let code = i as u64 + 1;
         assert_eq!(kind.code(), code);
         let k = key(kind, Parent::Root, id("x"), None);
         let bytes = k.to_bytes();
@@ -90,8 +90,10 @@ fn every_key_kind_round_trips() {
     assert_eq!(KeyKind::UnresolvedIfExists.name(), "unresolved_if_exists");
     assert_eq!(KeyKind::Operands.code(), 35);
     assert_eq!(KeyKind::Operands.name(), "operands");
-    // 34 is reserved and unlisted.
-    assert_eq!(Key::from_bytes(&[34]).map(|_| ()).unwrap_err().what, "unlisted KeyKind value");
+    // 34 is `substitution` (WP-267); 36 is unlisted.
+    assert_eq!(KeyKind::Substitution.code(), 34);
+    assert_eq!(KeyKind::Substitution.name(), "substitution");
+    assert_eq!(Key::from_bytes(&[36]).map(|_| ()).unwrap_err().what, "unlisted KeyKind value");
     assert_eq!(KeyKind::Namespace.name(), "namespace");
 }
 
@@ -99,7 +101,7 @@ fn every_key_kind_round_trips() {
 // round-trips.
 #[test]
 fn every_name_form_round_trips() {
-    let expected: [(&str, String); 16] = [
+    let expected: [(&str, String); 17] = [
         ("identifier", "01 01 66".into()),
         ("operator", "02 05".into()),
         ("constructor", "03".into()),
@@ -115,11 +117,11 @@ fn every_name_form_round_trips() {
         ("property", "0d 07".into()),
         ("order", "0e".into()),
         ("parameter", "0f 01".into()),
-        // 16 is reserved (WP-156).
+        ("substitution", "10 01".into()),
         ("operands", "11".into()),
     ];
     for (i, (name, (form, bytes))) in every_name().into_iter().zip(expected).enumerate() {
-        assert_eq!(name.code(), if i == 15 { 17 } else { i as u64 + 1 });
+        assert_eq!(name.code(), i as u64 + 1);
         assert_eq!(name.form(), form);
         let mut e = Encoder::new();
         name.encode(&mut e);
@@ -277,7 +279,7 @@ fn keys_differing_in_one_field_differ() {
         .collect();
     ids.sort();
     ids.dedup();
-    assert_eq!(ids.len(), 16);
+    assert_eq!(ids.len(), 17);
 }
 
 // ---------------------------------------------------------------------------
@@ -286,7 +288,7 @@ fn keys_differing_in_one_field_differ() {
 // An unknown KeyKind number: Malformed at its first byte.
 #[test]
 fn rejects_unknown_key_kind() {
-    for kind in ["00", "22", "80 01"] {
+    for kind in ["00", "24", "80 01"] {
         let bytes = hex(&[kind, "00 03 00"]);
         assert_eq!(key_error(&bytes), (ErrorKind::Malformed, 0, "unlisted KeyKind value"));
     }
@@ -300,7 +302,7 @@ fn rejects_unknown_key_kind() {
 // An unknown Name number: Malformed at its first byte.
 #[test]
 fn rejects_unknown_name() {
-    for name in ["00", "10", "12", "ff 01"] {
+    for name in ["00", "12", "ff 01"] {
         let bytes = hex(&["01 00", name, "00"]);
         assert_eq!(key_error(&bytes), (ErrorKind::Malformed, 2, "unlisted Name value"));
     }

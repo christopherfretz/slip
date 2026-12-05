@@ -1,1 +1,0 @@
-# Side A triggers ClassPartialAmbiguity on a::X<a::S, a::S> before its explicit specialisation; side B does not (Kiln WP-3697).

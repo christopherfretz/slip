@@ -1451,3 +1451,91 @@ fn known_limit_wp216_r3_an_imported_image_carries_no_conditional() {
     assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
     assert_eq!(seen, Some((0, 0, false)), "the image's skipped group is not in the record");
 }
+
+/// WP-267 review N-4: substitution keys on the module path. An importer
+/// parsed with the written table (so with keys, `parse.rs`) that builds
+/// a module from its declaration image records what the image lacks:
+/// no table, `Unrecorded::Module`; the table without keys,
+/// `Unrecorded::ModuleKeys` (Kiln `spec/ast.md` §18.14.5), which the
+/// digest turns into its `substitution/module-keys` sentinel
+/// (`slip_digest/tests/subst_partial_match.rs` `fail_closed_module_keys`);
+/// table and keys, neither. A module the image cannot carry (here, one
+/// with a partial specialisation) gets no image: the importer replays
+/// its source, with keys, and nothing is missing. (PCH is out of reach:
+/// an observer with a PCH is refused before any unit is made, `check.rs`.)
+#[test]
+fn wp267_module_image_without_keys_is_recorded() {
+    use slip_kiln::kiln::ast::written_refs::Unrecorded;
+    let fx = Fixture::new("wp267-module-keys");
+    // Kiln's `written_refs_carry.rs` module: one the image carries.
+    let carried = "export module m;\n\
+                   export namespace m { inline int one() { return 1; } }\n\
+                   export inline int two() { return m::one() + 1; }\n";
+    let replayed = "export module m;\n\
+                    export struct X { int m; };\n\
+                    export template <class T, class = void> struct PS { static constexpr int v = 0; };\n\
+                    export template <class T> struct PS<T, decltype(T::m, void())> { static constexpr int v = 1; };\n\
+                    export int w = PS<X>::v;\n";
+    fx.write("c/m.cppm", carried);
+    fx.write("c/u.cpp", "import m;\nint f() { return m::one(); }\n");
+    fx.write("r/m.cppm", replayed);
+    fx.write("r/u.cpp", "import m;\nint f() { return w + PS<X>::v; }\n");
+    let precompile = |dir: &str, flags: &[&str], out: &str| {
+        let iface = fx.root.join(dir).join("m.cppm");
+        let pcm = fx.root.join(dir).join(out);
+        let mut args: Vec<String> = ["-std=c++20", "-fkiln-bmi-image"].map(str::to_owned).to_vec();
+        args.extend(flags.iter().map(ToString::to_string));
+        args.extend(
+            [
+                "-x",
+                "c++-module",
+                "--precompile",
+                iface.to_str().unwrap(),
+                "-o",
+                pcm.to_str().unwrap(),
+            ]
+            .map(str::to_owned),
+        );
+        let io = kiln_driver::Io {
+            stdout: Box::new(std::io::sink()),
+            stderr: kiln_driver::SharedWriter::new(std::io::sink()),
+            stdin: Box::new(std::io::empty()),
+        };
+        assert_eq!(kiln_driver::run_as("kiln++", &args, io), 0, "precompiling {dir}/{out}");
+        pcm
+    };
+    // `(keys on, the module's gaps as "Module"/"ModuleKeys", keys)`.
+    let observe = |dir: &str, pcm: &Path| {
+        let fmod = format!("-fmodule-file=m={}", pcm.display());
+        let o = fx.observer(dir, &["c++", "-std=c++20", "-fkiln-bmi-image", &fmod, "u.cpp"]);
+        let mut opts = ParseOptions::default();
+        opts.written = true;
+        let (shard, seen) = parse_observer_with(&o, Phase::Verify, 1, opts, |unit| {
+            let refs = &unit.ast().written_refs;
+            let gaps: Vec<&'static str> = refs
+                .unrecorded()
+                .iter()
+                .map(|u| match u {
+                    Unrecorded::Module { module, .. } if module == "m" => "Module",
+                    Unrecorded::ModuleKeys { module, .. } if module == "m" => "ModuleKeys",
+                    _ => "other",
+                })
+                .collect();
+            (refs.subst_keys_on(), gaps, refs.subst_keys().count())
+        })
+        .expect("parse_observer_with");
+        assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
+        seen.expect("a unit")
+    };
+    let keyed = ["-fkiln-written-refs", "-fkiln-written-ref-keys"];
+    let bare = precompile("c", &[], "bare.pcm");
+    assert_eq!(observe("c", &bare), (true, vec!["Module"], 0), "carried, no table");
+    let plain = precompile("c", &["-fkiln-written-refs"], "plain.pcm");
+    assert_eq!(observe("c", &plain), (true, vec!["ModuleKeys"], 0), "carried, no keys");
+    let keys = precompile("c", &keyed, "keys.pcm");
+    assert_eq!(observe("c", &keys), (true, vec![], 0), "carried, keys");
+    for (flags, out) in [(&[][..], "bare.pcm"), (&["-fkiln-written-refs"][..], "plain.pcm")] {
+        let pcm = precompile("r", flags, out);
+        assert_eq!(observe("r", &pcm), (true, vec![], 1), "replayed {out}: keys from the source");
+    }
+}

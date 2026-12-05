@@ -245,12 +245,13 @@ pub(crate) fn empty_file() -> Arc<[u8]> {
     Arc::from([])
 }
 
-/// Part metadata of a derived part or operand unit (boxed on [`Written`] so
-/// non-part units pay 8 bytes instead of 64; WP-210).
+/// Part metadata of a derived part, operand or substitution unit (boxed on
+/// [`Written`] so non-part units pay 8 bytes instead of 64; WP-210).
 #[derive(Clone, Debug)]
 pub(crate) struct WrittenPart {
-    /// The key of the unit this part is keyed under.
-    pub owner: Digest,
+    /// The key of the unit this part is keyed under (`None`: a
+    /// substitution unit keyed under the root, `subst.rs`).
+    pub owner: Option<Digest>,
     /// For a resolved unit, its property (`demand.rs`); its `entity` is
     /// the owner's.
     pub resolved: Option<crate::demand::Resolved>,
@@ -258,6 +259,8 @@ pub(crate) struct WrittenPart {
     /// resolved unit of one, the parameter's index (0 for a field); its
     /// `entity` is the function's or field's.
     pub default_argument: Option<u64>,
+    /// For a substitution unit (`subst.rs`, WP-267), what it is.
+    pub substitution: Option<crate::subst::SubstPart>,
 }
 
 /// Cold metadata of a [`Written`] unit (indeterminate cause, view `denotes`,
@@ -338,7 +341,13 @@ impl Written {
 
     #[inline]
     pub(crate) fn owner(&self) -> Option<Digest> {
-        self.part.as_deref().map(|p| p.owner)
+        self.part.as_deref().and_then(|p| p.owner)
+    }
+
+    /// For a substitution unit (`subst.rs`), what it is.
+    #[inline]
+    pub(crate) fn substitution(&self) -> Option<&crate::subst::SubstPart> {
+        self.part.as_deref().and_then(|p| p.substitution.as_ref())
     }
 
     #[inline]
@@ -1702,9 +1711,12 @@ pub(crate) fn multi_runs(written: &[Written]) -> Vec<Vec<usize>> {
 }
 
 /// A unit keyed under another unit's key (digest-kinds §11.1, §11.4,
-/// §11.11).
+/// §11.11; a substitution unit, `spec/digest.md` §2.5).
 fn is_part(kind: KeyKind) -> bool {
-    matches!(kind, KeyKind::Resolved | KeyKind::DefaultArgument | KeyKind::Operands)
+    matches!(
+        kind,
+        KeyKind::Resolved | KeyKind::DefaultArgument | KeyKind::Substitution | KeyKind::Operands
+    )
 }
 
 fn collides(written: &[Written], run: &[usize]) -> bool {
@@ -2524,6 +2536,36 @@ mod tests {
         .expect("parse")
     }
 
+    /// The names of `out`'s substitution units (`spec/digest.md` §2.5).
+    fn subst_names(out: &crate::Output) -> Vec<&str> {
+        let mut v: Vec<&str> = out
+            .names
+            .iter()
+            .map(|(_, n)| n.as_str())
+            .filter(|n| n.starts_with("bindings in the match of"))
+            .collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// Every unit of `out` but its substitution units, as
+    /// `(class, file, key, digest, flags)`, sorted.
+    fn without_subst(out: &crate::Output) -> Vec<(u8, Vec<u8>, Digest, Digest, u64)> {
+        let subst = |k: &Digest| {
+            out.names.iter().any(|(n, s)| n == k && s.starts_with("bindings in the match of"))
+        };
+        let mut v: Vec<_> = out
+            .digests
+            .groups
+            .iter()
+            .flat_map(|g| g.units.iter().flatten().map(move |u| (g.class as u8, g.file.clone(), u)))
+            .filter(|(_, _, u)| !subst(&u.key))
+            .map(|(c, f, u)| (c, f, u.key, u.digest, u.flags))
+            .collect();
+        v.sort_unstable();
+        v
+    }
+
     fn counter(out: &crate::Output, name: &str) -> u64 {
         out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
     }
@@ -2724,7 +2766,24 @@ CB<lib::X> cb;
         assert_eq!((err_a, err_b), (0, 0));
         assert!(a.causes.is_empty(), "kind4 tried: {:?}", a.causes);
         assert!(b.causes.is_empty(), "kind4 untried: {:?}", b.causes);
-        assert_eq!(a.digests, b.digests, "kind4: failed attempt and no attempt must be equal");
+        // WP-267: both partials matched before the ambiguity failed the
+        // probe, so the tried side has a substitution unit per match
+        // (WP-153 §3.11). A substitution unit on one side only is no
+        // finding (WP-153 §3.9); every other unit is equal.
+        assert_eq!(
+            subst_names(&a),
+            [
+                "bindings in the match of a::X<a::S, type-parameter-0-0> for <a::S, a::S>",
+                "bindings in the match of a::X<type-parameter-0-0, a::S> for <a::S, a::S>",
+            ],
+            "kind4 tried"
+        );
+        assert!(subst_names(&b).is_empty(), "kind4 untried");
+        assert_eq!(
+            without_subst(&a),
+            without_subst(&b),
+            "kind4: failed attempt and no attempt must be equal"
+        );
         assert_eq!(counter(&a, "digest.invalid.unmarked"), 0);
 
         // Kind 4 + later explicit specialisation (Kiln WP-3697, WP-191):
@@ -2761,7 +2820,8 @@ CB<lib::X> cb;
         assert!(k4_out.causes.is_empty(), "WP-3697: expected determinate, got {:?}", k4_out.causes);
         assert!(k4_untried.causes.is_empty(), "{:?}", k4_untried.causes);
         assert_eq!(
-            k4_out.digests, k4_untried.digests,
+            without_subst(&k4_out),
+            without_subst(&k4_untried),
             "WP-3697: explicit spec after ClassPartialAmbiguity must equal untried explicit spec"
         );
 
