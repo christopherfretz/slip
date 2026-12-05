@@ -256,7 +256,8 @@ fn written_argument(error: &ArgError, line: &[String]) -> String {
         | ArgError::DeprecatedArg(a, _)
         | ArgError::NoSuchFile(a)
         | ArgError::MalformedIgnorelist(a)
-        | ArgError::MalformedCoverageList(_, a) => a.clone(),
+        | ArgError::MalformedCoverageList(_, a)
+        | ArgError::ClangConfigOption(a) => a.clone(),
         ArgError::InvalidValue(option, value)
         | ArgError::UnsupportedValue(option, value)
         | ArgError::UnsupportedValueForTarget(option, value, _) => joined(option, value),
@@ -265,6 +266,9 @@ fn written_argument(error: &ArgError, line: &[String]) -> String {
         ArgError::PatchableEntryOffset => "-fpatchable-function-entry=".to_owned(),
         ArgError::IncompatibleFpEvalMethod(_) => "-ffp-eval-method=".to_owned(),
         ArgError::MemtagStackRequiresMte => "-fsanitize=memtag-stack".to_owned(),
+        ArgError::ClangClMode { explicit: true } => "--driver-mode=cl".to_owned(),
+        ArgError::ClangClMode { explicit: false } => "clang-cl".to_owned(),
+        ArgError::WindowsResponseFiles => "--rsp-quoting=windows".to_owned(),
     };
     if key.is_empty() {
         return key;

@@ -405,10 +405,12 @@ fn process_row(
 
     for route in routes {
         match route.kind {
-            KilnRouteKind::AdlFriend { .. } | KilnRouteKind::Qualified { .. } => {
+            KilnRouteKind::AdlFriend { .. }
+            | KilnRouteKind::Qualified { .. }
+            | KilnRouteKind::Member { .. } => {
                 // AdlFriend: always alive (the class is associated wherever it is, and the
                 // friend's text is the class's).
-                // Qualified (Kiln WP-4142): outside Design 227r kind 7.
+                // Qualified (WP-4142) and Member (WP-4537): outside Design 227r kind 7.
                 return Ok(());
             }
             KilnRouteKind::AdlNamespace { ns } => {
