@@ -155,3 +155,22 @@ fn zz_review_249r4_blind_variants() {
     assert!(was.is_empty(), "WA:\n{}", lines.join("\n"));
     eprintln!("ZZR4 all:\n{}", lines.join("\n"));
 }
+
+/// Own mutant `r4_fold_noninjective` survives the suite: no test needs the matching
+/// to be one for one. Two declared-only overloads (a `moves` target names them)
+/// folded into one post name: the injective matching rejects it.
+#[test]
+fn zz_review_249r4_fold_two_declared_into_one() {
+    let root = test_root("zz249r4_fold");
+    let t = "#pragma once\nnamespace legacy { struct T {}; }\nnamespace acme { struct T {}; }\n";
+    let pre = "#include \"t.h\"\nnamespace legacy { int g(T); int g(acme::T); }\nint use() { return legacy::g(legacy::T{}) + legacy::g(acme::T{}); }\n";
+    let bad = "#include \"t.h\"\nnamespace acme { int g(acme::T); }\nint use() { return acme::g(acme::T{}) + acme::g(acme::T{}); }\n";
+    let ok = "#include \"t.h\"\nnamespace acme { int g(legacy::T); int g(acme::T); }\nint use() { return acme::g(legacy::T{}) + acme::g(acme::T{}); }\n";
+    let files: &[(&str, &str)] = &[("dep/t.h", t), ("m.cpp", pre)];
+    let policy = OraclePolicy { stays: Vec::new(), moves: vec!["legacy::g".to_owned()] };
+    let (got_bad, ..) = link_pair_with(&root, &("fold_bad", files, &[("m.cpp", bad)], &["m.cpp"]), &policy);
+    let (got_ok, ..) = link_pair_with(&root, &("fold_ok", files, &[("m.cpp", ok)], &["m.cpp"]), &policy);
+    eprintln!("ZZR4 fold bad={got_bad:?} ok={got_ok:?}");
+    assert!(matches!(got_bad, Link::Rejected(_)), "a fold of two names maps: {got_bad:?}");
+    assert_eq!(got_ok, Link::Linked);
+}
