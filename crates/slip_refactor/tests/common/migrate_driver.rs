@@ -223,12 +223,19 @@ struct CaseEvidence {
 #[derive(Debug)]
 pub struct CaseError {
     message: String,
-    _evidence: Option<Box<CaseEvidence>>,
+    evidence: Option<Box<CaseEvidence>>,
+}
+
+impl CaseError {
+    /// The input tree retained by a failed pipeline run.
+    pub fn input_root(&self) -> Option<&Path> {
+        self.evidence.as_ref().map(|evidence| evidence.tree.root())
+    }
 }
 
 impl From<String> for CaseError {
     fn from(message: String) -> Self {
-        Self { message, _evidence: None }
+        Self { message, evidence: None }
     }
 }
 
@@ -247,6 +254,10 @@ pub struct CaseResult {
     pub edit_set: Option<EditSet>,
     pub fold_error: Option<String>,
     pub fold_notes: Vec<String>,
+    /// A named input refusal at the fold, with the case root rendered relative.
+    pub input_refusal: Option<String>,
+    /// The final basis stay set and the source root used for its TU-local keys.
+    pub stay_set: Option<(slip_model::migrate::StaySetPart, String)>,
     pub actual_post: BTreeMap<String, Vec<u8>>,
     pub expected_post: BTreeMap<String, Vec<u8>>,
     pub file_diffs: Vec<FileDiff>,
@@ -358,6 +369,8 @@ fn run_case_with(
                 edit_set: None,
                 fold_error: Some(e.to_string()),
                 fold_notes: Vec::new(),
+                input_refusal: None,
+                stay_set: None,
                 actual_post: BTreeMap::new(),
                 expected_post: BTreeMap::new(),
                 file_diffs: Vec::new(),
@@ -430,12 +443,14 @@ pub fn run_inline_case(
         expected_refusals,
         observers,
         Wraps::Unwired,
+        &[],
     )
 }
 
 /// [`run_inline_case`] folding (and verifying the basis) under `wraps`. Under
 /// [`Wraps::Wired`] the map still writes no wrap (WP-194, K6a): what such a run
 /// shows is the fold's answer and the map's refusal paths, never a right image.
+/// Rebuilt paths come from the fixture's stated ownership.
 #[allow(clippy::too_many_arguments)]
 pub fn run_inline_case_wraps(
     name: &str,
@@ -447,6 +462,7 @@ pub fn run_inline_case_wraps(
     expected_refusals: &[&str],
     observers: Option<&[(&str, &[&str])]>,
     wraps: Wraps,
+    rebuilt: &[&str],
 ) -> Result<CaseResult, CaseError> {
     let t0 = Instant::now();
     let policy = Policy::parse(policy_text).map_err(|e| e.to_string())?;
@@ -474,7 +490,7 @@ pub fn run_inline_case_wraps(
         } else {
             Vec::new()
         },
-        rebuilt: Vec::new(),
+        rebuilt: rebuilt.iter().map(|path| (*path).to_owned()).collect(),
         policy: None,
         post_none: expected_post_overrides.is_empty() && expected_state != "refused",
         xfail: None,
@@ -626,7 +642,7 @@ fn run_pipeline(
         &mut evidence,
     ) {
         Ok(result) => Ok(CaseResult { _evidence: Some(std::sync::Arc::new(evidence)), ..result }),
-        Err(message) => Err(CaseError { message, _evidence: Some(Box::new(evidence)) }),
+        Err(message) => Err(CaseError { message, evidence: Some(Box::new(evidence)) }),
     }
 }
 
@@ -763,6 +779,8 @@ fn run_pipeline_in(
                     edit_set: None,
                     fold_error: Some(e),
                     fold_notes: Vec::new(),
+                    input_refusal: None,
+                    stay_set: None,
                     actual_post: pre_files.clone(),
                     expected_post: expected_post.clone(),
                     file_diffs: Vec::new(),
@@ -852,6 +870,8 @@ fn run_pipeline_in(
                 edit_set: None,
                 fold_error: Some(e.to_string()),
                 fold_notes: Vec::new(),
+                input_refusal: is_input.then(|| e.to_string().replace(&format!("{root_str}/"), "")),
+                stay_set: None,
                 actual_post: pre_files.clone(),
                 expected_post: expected_post.clone(),
                 file_diffs: Vec::new(),
@@ -1024,6 +1044,7 @@ fn run_pipeline_in(
     )
     .map_err(|e| format!("reduce: {e}"))?;
     let edit_set = reduced.edits;
+    wd4_contested_sites_pin(&edit_set)?;
     let edit_set_bytes = edit_set.to_bytes();
     let edit_set_id = slip_model::formats::content_id(&edit_set_bytes)
         .map_err(|e| format!("edit_set content_id: {e}"))?;
@@ -1095,6 +1116,8 @@ fn run_pipeline_in(
         edit_set: Some(edit_set),
         fold_error: None,
         fold_notes: fold_out.notes,
+        input_refusal: None,
+        stay_set: Some((fold_out.stay_set, root_str)),
         actual_post,
         expected_post: expected_post.clone(),
         file_diffs,
@@ -1109,6 +1132,50 @@ fn run_pipeline_in(
         reduce_edts_bytes: edit_set_bytes.len() as u64,
         applied_files,
     })
+}
+
+/// WD4 over every driven case (WP-295, D-A): a `contested` site pins the
+/// movers its `replace` names (`spec/migrate.md` §8.3, §11.8), never `pin none`.
+/// Range sites and insertion sites alike (review of WP-295, SF-3); no migrate
+/// claim is an insertion today, so the insertion arm waits for the first one.
+///
+/// Its reach: a `contested` site needs two observers that vote differently at
+/// it, which few driven cases have (`relocate_refusals`
+/// `contested_replace_pins_holder_and_found` and
+/// `contested_replace_at_global_scope_pins_the_found_mover`), so against "a
+/// `replace` names no subject" (review mutant M1) it bites only there. A map-side
+/// form, "every requalifier `replace` names a subject", is wider than §11.8: a
+/// `replace` whose spelling changes because a namespace on its route moves (a
+/// using-directive hop, for one) has no §11.9 mover, as seven
+/// `relocate_requalify` cases show (`rq_route_udir_first_hop_moves_reroot`, …),
+/// so it is not checked. `relocate_requalify` does not go through this driver.
+fn wd4_contested_sites_pin(edit_set: &EditSet) -> Result<(), String> {
+    let path = |file: u64| String::from_utf8_lossy(&edit_set.files[file as usize].path);
+    for r in &edit_set.refusals {
+        let Some(file) = r.file else { continue };
+        if r.cause != Cause::Contested {
+            continue;
+        }
+        let site = PinSite::Range(Place { file, lo: r.lo, hi: r.hi });
+        if edit_set.pins_of(site).is_none_or(<[_]>::is_empty) {
+            return Err(format!("WD4: contested site {}:{}..{} pins none", path(file), r.lo, r.hi));
+        }
+    }
+    for r in &edit_set.insertions.refusals {
+        if r.cause != Cause::Contested {
+            continue;
+        }
+        let site =
+            PinSite::Insert(InsertSite { file: r.file, at: r.at, side: r.side, rank: r.rank });
+        if edit_set.pins_of(site).is_none_or(<[_]>::is_empty) {
+            return Err(format!(
+                "WD4: contested insertion site {}:{} pins none",
+                path(r.file),
+                r.at
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn render_refusals(

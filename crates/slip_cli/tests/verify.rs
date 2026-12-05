@@ -5342,5 +5342,31 @@ fn wp279_dependent_libraries_pragma_renamed_by_macro_not_verified() {
     wp279_indeterminate_order(&out, &report);
 }
 
+/// WP-297 design stop 4. Qualifying the lookup through `v` keeps the
+/// inline flag as the only difference beyond the declared relocation.
+#[test]
+fn verify_rejects_inline_flip() {
+    let image = |root, written_inline| {
+        format!(
+            "namespace {root} {{ {written_inline}namespace v {{ int f() {{ return 1; }} }} }}\n\
+             int u() {{ return {root}::v::f(); }}\n"
+        )
+    };
+    for (label, pre_inline, flipped_inline) in
+        [("remove-inline", "inline ", ""), ("add-inline", "", "inline ")]
+    {
+        let pre = image("legacy", pre_inline);
+        let correct = image("acme", pre_inline);
+        wp261_verifies(&format!("wp297-{label}-control"), &pre, &correct, None);
+
+        let flipped = image("acme", flipped_inline);
+        let (out, report) = wp261_one(&format!("wp297-{label}"), &pre, &flipped, None);
+        assert_verdict(&out, &report, "not_verified");
+        assert_eq!(states(&report), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
+        assert_eq!(u64_at(&report, "findings.total"), 1, "{out:?}");
+        assert_eq!(groups(&report), [("changed".to_owned(), "legacy::v".to_owned())], "{out:?}");
+    }
+}
+
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
