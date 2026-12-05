@@ -1,13 +1,15 @@
 # WP-285 attribute neighbours, including the regenerated WP-268 FR4 inventory.
 # Clang 19.1.7. Slip 5cc654788d745b0e55d43b2a8d30d8b96c6ad563 with Kiln 07530ba1eb4b1bf90238f128db27edcb1b5435ab.
 # Kiln main fdbce93ed410b9a111b0fe934a3a8de92ce36662 at -fclang-compat=22 and =19.
+# WP-293 added ctsm-redb and ctsm-uncalled at Slip e189bdc05 and Kiln pin 07530ba1e.
+# Their compiler lanes use Clang 19.1.7 and Kiln 444a6c6db at -fclang-compat=22 and =19.
 # Compiler letters are pre and post: S = compiles, R = syntax reject,
 # C = object emission reject, D = external symbol identities or bindings differ.
 # Slip: V = verified, N = not_verified, I = incomplete, P = pre declaration refused.
 # The symbol column gives [removed,added] entries after mapping legacy to acme.
 # A pin names the owner for each post R/C/D with a compiling Clang pre and Slip V.
-# sources-fnv1a64 579b5a599804d837
-# records-fnv1a64 221a8ddeccfa78a1
+# sources-fnv1a64 4e4eceb8d0e0f98f
+# records-fnv1a64 b9ce8958fc2c0fb1
 shape	clang	kiln22	kiln19	slip	clang_error	kiln22_error	kiln19_error	pre_error	owner	symbols
 att-call-ctmem-def-aa	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
 att-call-ctmem-def-al	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
@@ -33,6 +35,14 @@ att-call-ctsm-first-aa	SR	SS	SS	V	'argument_with_type_tag' attribute parameter 2
 att-call-ctsm-first-al	SR	SS	SS	V	'argument_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
 att-call-ctsm-first-xa	SR	SS	SS	V	'argument_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
 att-call-ctsm-first-xl	SR	SS	SS	V	'argument_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
+att-call-ctsm-redb-aa	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-call-ctsm-redb-al	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-call-ctsm-redb-xa	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-call-ctsm-redb-xl	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-call-ctsm-uncalled-aa	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-call-ctsm-uncalled-al	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-call-ctsm-uncalled-xa	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-call-ctsm-uncalled-xl	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
 att-call-ctspec-def-aa	SR	SR	SR	V	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
 att-call-ctspec-def-al	SR	SR	SR	V	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
 att-call-ctspec-def-xa	SR	SR	SR	V	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
@@ -161,6 +171,14 @@ att-cxxclang-ctsm-first-aa	SR	SS	SS	V	'argument_with_type_tag' attribute paramet
 att-cxxclang-ctsm-first-al	SR	SS	SS	V	'argument_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
 att-cxxclang-ctsm-first-xa	SR	SS	SS	V	'argument_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
 att-cxxclang-ctsm-first-xl	SR	SS	SS	V	'argument_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
+att-cxxclang-ctsm-redb-aa	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-cxxclang-ctsm-redb-al	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-cxxclang-ctsm-redb-xa	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-cxxclang-ctsm-redb-xl	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-cxxclang-ctsm-uncalled-aa	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-cxxclang-ctsm-uncalled-al	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-cxxclang-ctsm-uncalled-xa	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-cxxclang-ctsm-uncalled-xl	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
 att-cxxclang-ctspec-def-aa	SR	SR	SR	V	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'clang::argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
 att-cxxclang-ctspec-def-al	SR	SR	SR	V	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'clang::argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
 att-cxxclang-ctspec-def-xa	SR	SR	SR	V	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'clang::argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
@@ -225,6 +243,14 @@ att-cxxgnu-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 att-cxxgnu-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 att-cxxgnu-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 att-cxxgnu-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+att-cxxgnu-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+att-cxxgnu-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+att-cxxgnu-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+att-cxxgnu-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+att-cxxgnu-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+att-cxxgnu-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+att-cxxgnu-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+att-cxxgnu-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 att-cxxgnu-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 att-cxxgnu-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 att-cxxgnu-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -261,6 +287,14 @@ att-gnu-ctsm-first-aa	SR	SS	SS	V	'argument_with_type_tag' attribute parameter 2 
 att-gnu-ctsm-first-al	SR	SS	SS	V	'argument_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
 att-gnu-ctsm-first-xa	SR	SS	SS	V	'argument_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
 att-gnu-ctsm-first-xl	SR	SS	SS	V	'argument_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
+att-gnu-ctsm-redb-aa	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-gnu-ctsm-redb-al	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-gnu-ctsm-redb-xa	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-gnu-ctsm-redb-xl	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-gnu-ctsm-uncalled-aa	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-gnu-ctsm-uncalled-al	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-gnu-ctsm-uncalled-xa	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-gnu-ctsm-uncalled-xl	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
 att-gnu-ctspec-def-aa	SR	SR	SR	V	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
 att-gnu-ctspec-def-al	SR	SR	SR	V	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
 att-gnu-ctspec-def-xa	SR	SR	SR	V	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
@@ -377,6 +411,14 @@ att-obj-ctsm-first-aa	SR	SS	SS	V	'argument_with_type_tag' attribute parameter 2 
 att-obj-ctsm-first-al	SR	SS	SS	V	'argument_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
 att-obj-ctsm-first-xa	SR	SS	SS	V	'argument_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
 att-obj-ctsm-first-xl	SR	SS	SS	V	'argument_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
+att-obj-ctsm-redb-aa	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-obj-ctsm-redb-al	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-obj-ctsm-redb-xa	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-obj-ctsm-redb-xl	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-obj-ctsm-uncalled-aa	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-obj-ctsm-uncalled-al	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-obj-ctsm-uncalled-xa	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+att-obj-ctsm-uncalled-xl	SR	SS	SS	V	'argument_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
 att-obj-ctspec-def-aa	SR	SR	SR	V	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
 att-obj-ctspec-def-al	SR	SR	SR	V	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
 att-obj-ctspec-def-xa	SR	SR	SR	V	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	'argument_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
@@ -505,6 +547,14 @@ att-pmacro-ctsm-first-aa	SR	SR	SR	N	attribute 'argument_with_type_tag' is not su
 att-pmacro-ctsm-first-al	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 att-pmacro-ctsm-first-xa	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 att-pmacro-ctsm-first-xl	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+att-pmacro-ctsm-redb-aa	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+att-pmacro-ctsm-redb-al	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+att-pmacro-ctsm-redb-xa	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+att-pmacro-ctsm-redb-xl	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+att-pmacro-ctsm-uncalled-aa	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+att-pmacro-ctsm-uncalled-al	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+att-pmacro-ctsm-uncalled-xa	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+att-pmacro-ctsm-uncalled-xl	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 att-pmacro-ctspec-def-aa	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 att-pmacro-ctspec-def-al	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 att-pmacro-ctspec-def-xa	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
@@ -605,6 +655,14 @@ att-pragma-ctsm-first-aa	SR	SR	SR	N	attribute 'argument_with_type_tag' is not su
 att-pragma-ctsm-first-al	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 att-pragma-ctsm-first-xa	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 att-pragma-ctsm-first-xl	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+att-pragma-ctsm-redb-aa	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+att-pragma-ctsm-redb-al	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+att-pragma-ctsm-redb-xa	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+att-pragma-ctsm-redb-xl	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+att-pragma-ctsm-uncalled-aa	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+att-pragma-ctsm-uncalled-al	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+att-pragma-ctsm-uncalled-xa	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+att-pragma-ctsm-uncalled-xl	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 att-pragma-ctspec-def-aa	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 att-pragma-ctspec-def-al	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 att-pragma-ctspec-def-xa	SR	SR	SR	N	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'argument_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
@@ -693,6 +751,14 @@ bare-call-ctsm-first-aa	SR	SS	SS	V	'availability' attribute takes one argument	-
 bare-call-ctsm-first-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-call-ctsm-first-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-call-ctsm-first-xl	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-call-ctsm-redb-aa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-call-ctsm-redb-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-call-ctsm-redb-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-call-ctsm-redb-xl	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-call-ctsm-uncalled-aa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-call-ctsm-uncalled-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-call-ctsm-uncalled-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-call-ctsm-uncalled-xl	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-call-ctspec-def-aa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-call-ctspec-def-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-call-ctspec-def-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
@@ -793,6 +859,14 @@ bare-cxxclang-ctsm-first-aa	SR	SS	SS	V	'availability' attribute takes one argume
 bare-cxxclang-ctsm-first-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-cxxclang-ctsm-first-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-cxxclang-ctsm-first-xl	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-cxxclang-ctsm-redb-aa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-cxxclang-ctsm-redb-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-cxxclang-ctsm-redb-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-cxxclang-ctsm-redb-xl	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-cxxclang-ctsm-uncalled-aa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-cxxclang-ctsm-uncalled-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-cxxclang-ctsm-uncalled-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-cxxclang-ctsm-uncalled-xl	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-cxxclang-ctspec-def-aa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-cxxclang-ctspec-def-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-cxxclang-ctspec-def-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
@@ -893,6 +967,14 @@ bare-cxxgnu-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 bare-cxxgnu-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 bare-cxxgnu-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 bare-cxxgnu-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+bare-cxxgnu-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+bare-cxxgnu-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+bare-cxxgnu-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+bare-cxxgnu-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+bare-cxxgnu-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+bare-cxxgnu-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+bare-cxxgnu-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+bare-cxxgnu-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 bare-cxxgnu-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 bare-cxxgnu-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 bare-cxxgnu-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -993,6 +1075,14 @@ bare-gnu-ctsm-first-aa	SR	SS	SS	V	'availability' attribute takes one argument	-	
 bare-gnu-ctsm-first-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-gnu-ctsm-first-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-gnu-ctsm-first-xl	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-gnu-ctsm-redb-aa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-gnu-ctsm-redb-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-gnu-ctsm-redb-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-gnu-ctsm-redb-xl	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-gnu-ctsm-uncalled-aa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-gnu-ctsm-uncalled-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-gnu-ctsm-uncalled-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-gnu-ctsm-uncalled-xl	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-gnu-ctspec-def-aa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-gnu-ctspec-def-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-gnu-ctspec-def-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
@@ -1145,6 +1235,14 @@ bare-obj-ctsm-first-aa	SR	SS	SS	V	'availability' attribute takes one argument	-	
 bare-obj-ctsm-first-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-obj-ctsm-first-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-obj-ctsm-first-xl	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-obj-ctsm-redb-aa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-obj-ctsm-redb-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-obj-ctsm-redb-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-obj-ctsm-redb-xl	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-obj-ctsm-uncalled-aa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-obj-ctsm-uncalled-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-obj-ctsm-uncalled-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-obj-ctsm-uncalled-xl	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-obj-ctspec-def-aa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-obj-ctspec-def-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-obj-ctspec-def-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
@@ -1245,6 +1343,14 @@ bare-pmacro-ctsm-first-aa	SR	SS	SS	V	'availability' attribute takes one argument
 bare-pmacro-ctsm-first-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-pmacro-ctsm-first-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-pmacro-ctsm-first-xl	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-pmacro-ctsm-redb-aa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-pmacro-ctsm-redb-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-pmacro-ctsm-redb-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-pmacro-ctsm-redb-xl	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-pmacro-ctsm-uncalled-aa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-pmacro-ctsm-uncalled-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-pmacro-ctsm-uncalled-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-pmacro-ctsm-uncalled-xl	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-pmacro-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 bare-pmacro-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 bare-pmacro-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -1345,6 +1451,14 @@ bare-pragma-ctsm-first-aa	SR	SS	SS	V	'availability' attribute takes one argument
 bare-pragma-ctsm-first-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-pragma-ctsm-first-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-pragma-ctsm-first-xl	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-pragma-ctsm-redb-aa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-pragma-ctsm-redb-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-pragma-ctsm-redb-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-pragma-ctsm-redb-xl	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-pragma-ctsm-uncalled-aa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-pragma-ctsm-uncalled-al	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-pragma-ctsm-uncalled-xa	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
+bare-pragma-ctsm-uncalled-xl	SR	SS	SS	V	'availability' attribute takes one argument	-	-	-	WP-4415	-
 bare-pragma-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 bare-pragma-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 bare-pragma-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -1497,6 +1611,14 @@ err-call-ctsm-first-aa	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'err
 err-call-ctsm-first-al	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'error' attribute: boom	call to acme::X<int>::a() marked "dontcall-error": boom	call to acme::X<int>::a() marked "dontcall-error": boom	-	WP-4308+ERROR	-
 err-call-ctsm-first-xa	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'error' attribute: boom	call to acme::X<int>::a() marked "dontcall-error": boom	call to acme::X<int>::a() marked "dontcall-error": boom	-	WP-4308+ERROR	-
 err-call-ctsm-first-xl	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'error' attribute: boom	call to acme::X<int>::a() marked "dontcall-error": boom	call to acme::X<int>::a() marked "dontcall-error": boom	-	WP-4308+ERROR	-
+err-call-ctsm-redb-aa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-call-ctsm-redb-al	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-call-ctsm-redb-xa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-call-ctsm-redb-xl	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-call-ctsm-uncalled-aa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-call-ctsm-uncalled-al	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-call-ctsm-uncalled-xa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-call-ctsm-uncalled-xl	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
 err-call-ctspec-def-aa	SR	SR	SR	V	'error' attribute only applies to functions	'error' attribute only applies to functions	'error' attribute only applies to functions	-	WP-4308	-
 err-call-ctspec-def-al	SR	SR	SR	V	'error' attribute only applies to functions	'error' attribute only applies to functions	'error' attribute only applies to functions	-	WP-4308	-
 err-call-ctspec-def-xa	SR	SR	SR	V	'error' attribute only applies to functions	'error' attribute only applies to functions	'error' attribute only applies to functions	-	WP-4308	-
@@ -1605,6 +1727,14 @@ err-cxxclang-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 err-cxxclang-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 err-cxxclang-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 err-cxxclang-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+err-cxxclang-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+err-cxxclang-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+err-cxxclang-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+err-cxxclang-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+err-cxxclang-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+err-cxxclang-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+err-cxxclang-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+err-cxxclang-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 err-cxxclang-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 err-cxxclang-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 err-cxxclang-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -1713,6 +1843,14 @@ err-cxxgnu-ctsm-first-aa	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'e
 err-cxxgnu-ctsm-first-al	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'error' attribute: boom	call to acme::X<int>::a() marked "dontcall-error": boom	call to acme::X<int>::a() marked "dontcall-error": boom	-	WP-4308+ERROR	-
 err-cxxgnu-ctsm-first-xa	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'error' attribute: boom	call to acme::X<int>::a() marked "dontcall-error": boom	call to acme::X<int>::a() marked "dontcall-error": boom	-	WP-4308+ERROR	-
 err-cxxgnu-ctsm-first-xl	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'error' attribute: boom	call to acme::X<int>::a() marked "dontcall-error": boom	call to acme::X<int>::a() marked "dontcall-error": boom	-	WP-4308+ERROR	-
+err-cxxgnu-ctsm-redb-aa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'gnu::error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-cxxgnu-ctsm-redb-al	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'gnu::error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-cxxgnu-ctsm-redb-xa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'gnu::error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-cxxgnu-ctsm-redb-xl	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'gnu::error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-cxxgnu-ctsm-uncalled-aa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'gnu::error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-cxxgnu-ctsm-uncalled-al	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'gnu::error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-cxxgnu-ctsm-uncalled-xa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'gnu::error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-cxxgnu-ctsm-uncalled-xl	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'gnu::error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
 err-cxxgnu-ctspec-def-aa	SR	SR	SR	V	'error' attribute only applies to functions	'gnu::error' attribute only applies to functions	'error' attribute only applies to functions	-	WP-4308	-
 err-cxxgnu-ctspec-def-al	SR	SR	SR	V	'error' attribute only applies to functions	'gnu::error' attribute only applies to functions	'error' attribute only applies to functions	-	WP-4308	-
 err-cxxgnu-ctspec-def-xa	SR	SR	SR	V	'error' attribute only applies to functions	'gnu::error' attribute only applies to functions	'error' attribute only applies to functions	-	WP-4308	-
@@ -1821,6 +1959,14 @@ err-gnu-ctsm-first-aa	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'erro
 err-gnu-ctsm-first-al	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'error' attribute: boom	call to acme::X<int>::a() marked "dontcall-error": boom	call to acme::X<int>::a() marked "dontcall-error": boom	-	WP-4308+ERROR	-
 err-gnu-ctsm-first-xa	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'error' attribute: boom	call to acme::X<int>::a() marked "dontcall-error": boom	call to acme::X<int>::a() marked "dontcall-error": boom	-	WP-4308+ERROR	-
 err-gnu-ctsm-first-xl	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'error' attribute: boom	call to acme::X<int>::a() marked "dontcall-error": boom	call to acme::X<int>::a() marked "dontcall-error": boom	-	WP-4308+ERROR	-
+err-gnu-ctsm-redb-aa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-gnu-ctsm-redb-al	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-gnu-ctsm-redb-xa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-gnu-ctsm-redb-xl	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-gnu-ctsm-uncalled-aa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-gnu-ctsm-uncalled-al	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-gnu-ctsm-uncalled-xa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-gnu-ctsm-uncalled-xl	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
 err-gnu-ctspec-def-aa	SR	SR	SR	V	'error' attribute only applies to functions	'error' attribute only applies to functions	'error' attribute only applies to functions	-	WP-4308	-
 err-gnu-ctspec-def-al	SR	SR	SR	V	'error' attribute only applies to functions	'error' attribute only applies to functions	'error' attribute only applies to functions	-	WP-4308	-
 err-gnu-ctspec-def-xa	SR	SR	SR	V	'error' attribute only applies to functions	'error' attribute only applies to functions	'error' attribute only applies to functions	-	WP-4308	-
@@ -1981,6 +2127,14 @@ err-obj-ctsm-first-aa	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'erro
 err-obj-ctsm-first-al	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'error' attribute: boom	call to acme::X<int>::a() marked "dontcall-error": boom	call to acme::X<int>::a() marked "dontcall-error": boom	-	WP-4308+ERROR	-
 err-obj-ctsm-first-xa	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'error' attribute: boom	call to acme::X<int>::a() marked "dontcall-error": boom	call to acme::X<int>::a() marked "dontcall-error": boom	-	WP-4308+ERROR	-
 err-obj-ctsm-first-xl	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'error' attribute: boom	call to acme::X<int>::a() marked "dontcall-error": boom	call to acme::X<int>::a() marked "dontcall-error": boom	-	WP-4308+ERROR	-
+err-obj-ctsm-redb-aa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-obj-ctsm-redb-al	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-obj-ctsm-redb-xa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-obj-ctsm-redb-xl	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-obj-ctsm-uncalled-aa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-obj-ctsm-uncalled-al	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-obj-ctsm-uncalled-xa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-obj-ctsm-uncalled-xl	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
 err-obj-ctspec-def-aa	SR	SR	SR	V	'error' attribute only applies to functions	'error' attribute only applies to functions	'error' attribute only applies to functions	-	WP-4308	-
 err-obj-ctspec-def-al	SR	SR	SR	V	'error' attribute only applies to functions	'error' attribute only applies to functions	'error' attribute only applies to functions	-	WP-4308	-
 err-obj-ctspec-def-xa	SR	SR	SR	V	'error' attribute only applies to functions	'error' attribute only applies to functions	'error' attribute only applies to functions	-	WP-4308	-
@@ -2089,6 +2243,14 @@ err-pmacro-ctsm-first-aa	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'e
 err-pmacro-ctsm-first-al	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'error' attribute: boom	call to acme::X<int>::a() marked "dontcall-error": boom	call to acme::X<int>::a() marked "dontcall-error": boom	-	WP-4308+ERROR	-
 err-pmacro-ctsm-first-xa	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'error' attribute: boom	call to acme::X<int>::a() marked "dontcall-error": boom	call to acme::X<int>::a() marked "dontcall-error": boom	-	WP-4308+ERROR	-
 err-pmacro-ctsm-first-xl	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'error' attribute: boom	call to acme::X<int>::a() marked "dontcall-error": boom	call to acme::X<int>::a() marked "dontcall-error": boom	-	WP-4308+ERROR	-
+err-pmacro-ctsm-redb-aa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-pmacro-ctsm-redb-al	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-pmacro-ctsm-redb-xa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-pmacro-ctsm-redb-xl	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-pmacro-ctsm-uncalled-aa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-pmacro-ctsm-uncalled-al	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-pmacro-ctsm-uncalled-xa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-pmacro-ctsm-uncalled-xl	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
 err-pmacro-ctspec-def-aa	SR	SR	SR	N	attribute 'error' can't be applied to 'record'	attribute 'error' can't be applied to 'record'	attribute 'error' can't be applied to 'record'	-	-	-
 err-pmacro-ctspec-def-al	SR	SR	SR	N	attribute 'error' can't be applied to 'record'	attribute 'error' can't be applied to 'record'	attribute 'error' can't be applied to 'record'	-	-	-
 err-pmacro-ctspec-def-xa	SR	SR	SR	N	attribute 'error' can't be applied to 'record'	attribute 'error' can't be applied to 'record'	attribute 'error' can't be applied to 'record'	-	-	-
@@ -2197,6 +2359,14 @@ err-pragma-ctsm-first-aa	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'e
 err-pragma-ctsm-first-al	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'error' attribute: boom	call to acme::X<int>::a() marked "dontcall-error": boom	call to acme::X<int>::a() marked "dontcall-error": boom	-	WP-4308+ERROR	-
 err-pragma-ctsm-first-xa	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'error' attribute: boom	call to acme::X<int>::a() marked "dontcall-error": boom	call to acme::X<int>::a() marked "dontcall-error": boom	-	WP-4308+ERROR	-
 err-pragma-ctsm-first-xl	SC	SC	SC	V	call to 'acme::X<int>::a()' declared with 'error' attribute: boom	call to acme::X<int>::a() marked "dontcall-error": boom	call to acme::X<int>::a() marked "dontcall-error": boom	-	WP-4308+ERROR	-
+err-pragma-ctsm-redb-aa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-pragma-ctsm-redb-al	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-pragma-ctsm-redb-xa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-pragma-ctsm-redb-xl	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-pragma-ctsm-uncalled-aa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-pragma-ctsm-uncalled-al	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-pragma-ctsm-uncalled-xa	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
+err-pragma-ctsm-uncalled-xl	SR	SR	SR	V	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	'error' attribute does not appear on the first declaration	-	WP-4308	-
 err-pragma-ctspec-def-aa	SR	SR	SR	N	attribute 'error' can't be applied to 'record'	attribute 'error' can't be applied to 'record'	attribute 'error' can't be applied to 'record'	-	-	-
 err-pragma-ctspec-def-al	SR	SR	SR	N	attribute 'error' can't be applied to 'record'	attribute 'error' can't be applied to 'record'	attribute 'error' can't be applied to 'record'	-	-	-
 err-pragma-ctspec-def-xa	SR	SR	SR	N	attribute 'error' can't be applied to 'record'	attribute 'error' can't be applied to 'record'	attribute 'error' can't be applied to 'record'	-	-	-
@@ -2357,6 +2527,14 @@ fut-call-ctsm-first-aa	SD	SD	SD	V	-	-	-	-	WP-4306+AVAILABILITY	{"clang":[[["_ZNs
 fut-call-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 fut-call-ctsm-first-xa	SD	SD	SD	V	-	-	-	-	WP-4306+AVAILABILITY	{"clang":[[["_ZNscope1XIiE1aEv","NOTYPE","GLOBAL","DEFAULT","UND"]],[["_ZNscope1XIiE1aEv","NOTYPE","WEAK","DEFAULT","UND"]]],"kiln22":[[["_ZNscope1XIiE1aEv","NOTYPE","GLOBAL","DEFAULT","UND"]],[["_ZNscope1XIiE1aEv","NOTYPE","WEAK","DEFAULT","UND"]]],"kiln19":[[["_ZNscope1XIiE1aEv","NOTYPE","GLOBAL","DEFAULT","UND"]],[["_ZNscope1XIiE1aEv","NOTYPE","WEAK","DEFAULT","UND"]]]}
 fut-call-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+fut-call-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+fut-call-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+fut-call-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+fut-call-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+fut-call-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+fut-call-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+fut-call-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+fut-call-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 fut-call-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 fut-call-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 fut-call-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -2457,6 +2635,14 @@ fut-cxxclang-ctsm-first-aa	SD	SD	SD	V	-	-	-	-	WP-4306+AVAILABILITY	{"clang":[[["
 fut-cxxclang-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 fut-cxxclang-ctsm-first-xa	SD	SD	SD	V	-	-	-	-	WP-4306+AVAILABILITY	{"clang":[[["_ZNscope1XIiE1aEv","NOTYPE","GLOBAL","DEFAULT","UND"]],[["_ZNscope1XIiE1aEv","NOTYPE","WEAK","DEFAULT","UND"]]],"kiln22":[[["_ZNscope1XIiE1aEv","NOTYPE","GLOBAL","DEFAULT","UND"]],[["_ZNscope1XIiE1aEv","NOTYPE","WEAK","DEFAULT","UND"]]],"kiln19":[[["_ZNscope1XIiE1aEv","NOTYPE","GLOBAL","DEFAULT","UND"]],[["_ZNscope1XIiE1aEv","NOTYPE","WEAK","DEFAULT","UND"]]]}
 fut-cxxclang-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+fut-cxxclang-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+fut-cxxclang-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+fut-cxxclang-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+fut-cxxclang-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+fut-cxxclang-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+fut-cxxclang-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+fut-cxxclang-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+fut-cxxclang-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 fut-cxxclang-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 fut-cxxclang-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 fut-cxxclang-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -2557,6 +2743,14 @@ fut-cxxgnu-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 fut-cxxgnu-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 fut-cxxgnu-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 fut-cxxgnu-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+fut-cxxgnu-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+fut-cxxgnu-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+fut-cxxgnu-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+fut-cxxgnu-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+fut-cxxgnu-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+fut-cxxgnu-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+fut-cxxgnu-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+fut-cxxgnu-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 fut-cxxgnu-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 fut-cxxgnu-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 fut-cxxgnu-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -2657,6 +2851,14 @@ fut-gnu-ctsm-first-aa	SD	SD	SD	V	-	-	-	-	WP-4306+AVAILABILITY	{"clang":[[["_ZNsc
 fut-gnu-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 fut-gnu-ctsm-first-xa	SD	SD	SD	V	-	-	-	-	WP-4306+AVAILABILITY	{"clang":[[["_ZNscope1XIiE1aEv","NOTYPE","GLOBAL","DEFAULT","UND"]],[["_ZNscope1XIiE1aEv","NOTYPE","WEAK","DEFAULT","UND"]]],"kiln22":[[["_ZNscope1XIiE1aEv","NOTYPE","GLOBAL","DEFAULT","UND"]],[["_ZNscope1XIiE1aEv","NOTYPE","WEAK","DEFAULT","UND"]]],"kiln19":[[["_ZNscope1XIiE1aEv","NOTYPE","GLOBAL","DEFAULT","UND"]],[["_ZNscope1XIiE1aEv","NOTYPE","WEAK","DEFAULT","UND"]]]}
 fut-gnu-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+fut-gnu-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+fut-gnu-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+fut-gnu-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+fut-gnu-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+fut-gnu-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+fut-gnu-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+fut-gnu-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+fut-gnu-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 fut-gnu-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 fut-gnu-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 fut-gnu-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -2809,6 +3011,14 @@ fut-obj-ctsm-first-aa	SD	SD	SD	V	-	-	-	-	WP-4306+AVAILABILITY	{"clang":[[["_ZNsc
 fut-obj-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 fut-obj-ctsm-first-xa	SD	SD	SD	V	-	-	-	-	WP-4306+AVAILABILITY	{"clang":[[["_ZNscope1XIiE1aEv","NOTYPE","GLOBAL","DEFAULT","UND"]],[["_ZNscope1XIiE1aEv","NOTYPE","WEAK","DEFAULT","UND"]]],"kiln22":[[["_ZNscope1XIiE1aEv","NOTYPE","GLOBAL","DEFAULT","UND"]],[["_ZNscope1XIiE1aEv","NOTYPE","WEAK","DEFAULT","UND"]]],"kiln19":[[["_ZNscope1XIiE1aEv","NOTYPE","GLOBAL","DEFAULT","UND"]],[["_ZNscope1XIiE1aEv","NOTYPE","WEAK","DEFAULT","UND"]]]}
 fut-obj-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+fut-obj-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+fut-obj-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+fut-obj-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+fut-obj-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+fut-obj-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+fut-obj-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+fut-obj-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+fut-obj-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 fut-obj-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 fut-obj-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 fut-obj-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -2909,6 +3119,14 @@ fut-pmacro-ctsm-first-aa	SD	SD	SD	V	-	-	-	-	WP-4306+AVAILABILITY	{"clang":[[["_Z
 fut-pmacro-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 fut-pmacro-ctsm-first-xa	SD	SD	SD	V	-	-	-	-	WP-4306+AVAILABILITY	{"clang":[[["_ZNscope1XIiE1aEv","NOTYPE","GLOBAL","DEFAULT","UND"]],[["_ZNscope1XIiE1aEv","NOTYPE","WEAK","DEFAULT","UND"]]],"kiln22":[[["_ZNscope1XIiE1aEv","NOTYPE","GLOBAL","DEFAULT","UND"]],[["_ZNscope1XIiE1aEv","NOTYPE","WEAK","DEFAULT","UND"]]],"kiln19":[[["_ZNscope1XIiE1aEv","NOTYPE","GLOBAL","DEFAULT","UND"]],[["_ZNscope1XIiE1aEv","NOTYPE","WEAK","DEFAULT","UND"]]]}
 fut-pmacro-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+fut-pmacro-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+fut-pmacro-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+fut-pmacro-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+fut-pmacro-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+fut-pmacro-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+fut-pmacro-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+fut-pmacro-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+fut-pmacro-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 fut-pmacro-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 fut-pmacro-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 fut-pmacro-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -3009,6 +3227,14 @@ fut-pragma-ctsm-first-aa	SD	SD	SD	V	-	-	-	-	WP-4306+AVAILABILITY	{"clang":[[["_Z
 fut-pragma-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 fut-pragma-ctsm-first-xa	SD	SD	SD	V	-	-	-	-	WP-4306+AVAILABILITY	{"clang":[[["_ZNscope1XIiE1aEv","NOTYPE","GLOBAL","DEFAULT","UND"]],[["_ZNscope1XIiE1aEv","NOTYPE","WEAK","DEFAULT","UND"]]],"kiln22":[[["_ZNscope1XIiE1aEv","NOTYPE","GLOBAL","DEFAULT","UND"]],[["_ZNscope1XIiE1aEv","NOTYPE","WEAK","DEFAULT","UND"]]],"kiln19":[[["_ZNscope1XIiE1aEv","NOTYPE","GLOBAL","DEFAULT","UND"]],[["_ZNscope1XIiE1aEv","NOTYPE","WEAK","DEFAULT","UND"]]]}
 fut-pragma-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+fut-pragma-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+fut-pragma-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+fut-pragma-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+fut-pragma-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+fut-pragma-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+fut-pragma-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+fut-pragma-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+fut-pragma-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 fut-pragma-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 fut-pragma-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 fut-pragma-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -3161,6 +3387,14 @@ obs-call-ctsm-first-aa	SR	SR	SR	V	'a' is unavailable: obsoleted in Android 29	'a
 obs-call-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 obs-call-ctsm-first-xa	SR	SR	SR	V	'a' is unavailable: obsoleted in Android 29	'a' is unavailable: obsoleted in Android 29	'a' is unavailable: obsoleted in Android 29	-	WP-4306	-
 obs-call-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+obs-call-ctsm-redb-aa	SR	SS	SS	V	'a' is unavailable: obsoleted in Android 29	-	-	-	WP-4468	-
+obs-call-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+obs-call-ctsm-redb-xa	SR	SS	SS	V	'a' is unavailable: obsoleted in Android 29	-	-	-	WP-4468	-
+obs-call-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+obs-call-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+obs-call-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+obs-call-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+obs-call-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 obs-call-ctspec-def-aa	SR	SR	SR	V	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	-	WP-4306	-
 obs-call-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 obs-call-ctspec-def-xa	SR	SR	SR	V	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	-	WP-4306	-
@@ -3261,6 +3495,14 @@ obs-cxxclang-ctsm-first-aa	SR	SR	SR	V	'a' is unavailable: obsoleted in Android 2
 obs-cxxclang-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 obs-cxxclang-ctsm-first-xa	SR	SR	SR	V	'a' is unavailable: obsoleted in Android 29	'a' is unavailable: obsoleted in Android 29	'a' is unavailable: obsoleted in Android 29	-	WP-4306	-
 obs-cxxclang-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+obs-cxxclang-ctsm-redb-aa	SR	SS	SS	V	'a' is unavailable: obsoleted in Android 29	-	-	-	WP-4468	-
+obs-cxxclang-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+obs-cxxclang-ctsm-redb-xa	SR	SS	SS	V	'a' is unavailable: obsoleted in Android 29	-	-	-	WP-4468	-
+obs-cxxclang-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+obs-cxxclang-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+obs-cxxclang-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+obs-cxxclang-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+obs-cxxclang-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 obs-cxxclang-ctspec-def-aa	SR	SR	SR	V	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	-	WP-4306	-
 obs-cxxclang-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 obs-cxxclang-ctspec-def-xa	SR	SR	SR	V	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	-	WP-4306	-
@@ -3361,6 +3603,14 @@ obs-cxxgnu-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 obs-cxxgnu-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 obs-cxxgnu-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 obs-cxxgnu-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+obs-cxxgnu-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+obs-cxxgnu-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+obs-cxxgnu-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+obs-cxxgnu-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+obs-cxxgnu-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+obs-cxxgnu-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+obs-cxxgnu-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+obs-cxxgnu-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 obs-cxxgnu-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 obs-cxxgnu-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 obs-cxxgnu-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -3461,6 +3711,14 @@ obs-gnu-ctsm-first-aa	SR	SR	SR	V	'a' is unavailable: obsoleted in Android 29	'a'
 obs-gnu-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 obs-gnu-ctsm-first-xa	SR	SR	SR	V	'a' is unavailable: obsoleted in Android 29	'a' is unavailable: obsoleted in Android 29	'a' is unavailable: obsoleted in Android 29	-	WP-4306	-
 obs-gnu-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+obs-gnu-ctsm-redb-aa	SR	SS	SS	V	'a' is unavailable: obsoleted in Android 29	-	-	-	WP-4468	-
+obs-gnu-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+obs-gnu-ctsm-redb-xa	SR	SS	SS	V	'a' is unavailable: obsoleted in Android 29	-	-	-	WP-4468	-
+obs-gnu-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+obs-gnu-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+obs-gnu-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+obs-gnu-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+obs-gnu-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 obs-gnu-ctspec-def-aa	SR	SR	SR	V	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	-	WP-4306	-
 obs-gnu-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 obs-gnu-ctspec-def-xa	SR	SR	SR	V	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	-	WP-4306	-
@@ -3613,6 +3871,14 @@ obs-obj-ctsm-first-aa	SR	SR	SR	V	'a' is unavailable: obsoleted in Android 29	'a'
 obs-obj-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 obs-obj-ctsm-first-xa	SR	SR	SR	V	'a' is unavailable: obsoleted in Android 29	'a' is unavailable: obsoleted in Android 29	'a' is unavailable: obsoleted in Android 29	-	WP-4306	-
 obs-obj-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+obs-obj-ctsm-redb-aa	SR	SS	SS	V	'a' is unavailable: obsoleted in Android 29	-	-	-	WP-4468	-
+obs-obj-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+obs-obj-ctsm-redb-xa	SR	SS	SS	V	'a' is unavailable: obsoleted in Android 29	-	-	-	WP-4468	-
+obs-obj-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+obs-obj-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+obs-obj-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+obs-obj-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+obs-obj-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 obs-obj-ctspec-def-aa	SR	SR	SR	V	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	-	WP-4306	-
 obs-obj-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 obs-obj-ctspec-def-xa	SR	SR	SR	V	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	-	WP-4306	-
@@ -3713,6 +3979,14 @@ obs-pmacro-ctsm-first-aa	SR	SR	SR	V	'a' is unavailable: obsoleted in Android 29	
 obs-pmacro-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 obs-pmacro-ctsm-first-xa	SR	SR	SR	V	'a' is unavailable: obsoleted in Android 29	'a' is unavailable: obsoleted in Android 29	'a' is unavailable: obsoleted in Android 29	-	WP-4306	-
 obs-pmacro-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+obs-pmacro-ctsm-redb-aa	SR	SS	SS	V	'a' is unavailable: obsoleted in Android 29	-	-	-	WP-4468	-
+obs-pmacro-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+obs-pmacro-ctsm-redb-xa	SR	SS	SS	V	'a' is unavailable: obsoleted in Android 29	-	-	-	WP-4468	-
+obs-pmacro-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+obs-pmacro-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+obs-pmacro-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+obs-pmacro-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+obs-pmacro-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 obs-pmacro-ctspec-def-aa	SS	SR	SR	V	-	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	-	-	-
 obs-pmacro-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 obs-pmacro-ctspec-def-xa	SS	SR	SR	V	-	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	-	-	-
@@ -3813,6 +4087,14 @@ obs-pragma-ctsm-first-aa	SR	SR	SR	V	'a' is unavailable: obsoleted in Android 29	
 obs-pragma-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 obs-pragma-ctsm-first-xa	SR	SR	SR	V	'a' is unavailable: obsoleted in Android 29	'a' is unavailable: obsoleted in Android 29	'a' is unavailable: obsoleted in Android 29	-	WP-4306	-
 obs-pragma-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+obs-pragma-ctsm-redb-aa	SR	SS	SS	V	'a' is unavailable: obsoleted in Android 29	-	-	-	WP-4468	-
+obs-pragma-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+obs-pragma-ctsm-redb-xa	SR	SS	SS	V	'a' is unavailable: obsoleted in Android 29	-	-	-	WP-4468	-
+obs-pragma-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+obs-pragma-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+obs-pragma-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+obs-pragma-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+obs-pragma-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 obs-pragma-ctspec-def-aa	SS	SR	SR	V	-	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	-	-	-
 obs-pragma-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 obs-pragma-ctspec-def-xa	SS	SR	SR	V	-	'X<int>' is unavailable: obsoleted in Android 29	'X<int>' is unavailable: obsoleted in Android 29	-	-	-
@@ -3965,6 +4247,14 @@ ptt-call-ctsm-first-aa	SR	SS	SS	V	'pointer_with_type_tag' attribute parameter 2 
 ptt-call-ctsm-first-al	SR	SS	SS	V	'pointer_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
 ptt-call-ctsm-first-xa	SR	SS	SS	V	'pointer_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
 ptt-call-ctsm-first-xl	SR	SS	SS	V	'pointer_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
+ptt-call-ctsm-redb-aa	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-call-ctsm-redb-al	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-call-ctsm-redb-xa	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-call-ctsm-redb-xl	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-call-ctsm-uncalled-aa	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-call-ctsm-uncalled-al	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-call-ctsm-uncalled-xa	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-call-ctsm-uncalled-xl	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
 ptt-call-ctspec-def-aa	SR	SR	SR	V	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
 ptt-call-ctspec-def-al	SR	SR	SR	V	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
 ptt-call-ctspec-def-xa	SR	SR	SR	V	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
@@ -4093,6 +4383,14 @@ ptt-cxxclang-ctsm-first-aa	SR	SS	SS	V	'pointer_with_type_tag' attribute paramete
 ptt-cxxclang-ctsm-first-al	SR	SS	SS	V	'pointer_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
 ptt-cxxclang-ctsm-first-xa	SR	SS	SS	V	'pointer_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
 ptt-cxxclang-ctsm-first-xl	SR	SS	SS	V	'pointer_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
+ptt-cxxclang-ctsm-redb-aa	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-cxxclang-ctsm-redb-al	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-cxxclang-ctsm-redb-xa	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-cxxclang-ctsm-redb-xl	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-cxxclang-ctsm-uncalled-aa	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-cxxclang-ctsm-uncalled-al	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-cxxclang-ctsm-uncalled-xa	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-cxxclang-ctsm-uncalled-xl	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
 ptt-cxxclang-ctspec-def-aa	SR	SR	SR	V	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'clang::pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
 ptt-cxxclang-ctspec-def-al	SR	SR	SR	V	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'clang::pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
 ptt-cxxclang-ctspec-def-xa	SR	SR	SR	V	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'clang::pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
@@ -4157,6 +4455,14 @@ ptt-cxxgnu-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 ptt-cxxgnu-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 ptt-cxxgnu-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 ptt-cxxgnu-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+ptt-cxxgnu-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+ptt-cxxgnu-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+ptt-cxxgnu-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+ptt-cxxgnu-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+ptt-cxxgnu-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+ptt-cxxgnu-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+ptt-cxxgnu-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+ptt-cxxgnu-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 ptt-cxxgnu-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 ptt-cxxgnu-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 ptt-cxxgnu-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -4193,6 +4499,14 @@ ptt-gnu-ctsm-first-aa	SR	SS	SS	V	'pointer_with_type_tag' attribute parameter 2 i
 ptt-gnu-ctsm-first-al	SR	SS	SS	V	'pointer_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
 ptt-gnu-ctsm-first-xa	SR	SS	SS	V	'pointer_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
 ptt-gnu-ctsm-first-xl	SR	SS	SS	V	'pointer_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
+ptt-gnu-ctsm-redb-aa	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-gnu-ctsm-redb-al	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-gnu-ctsm-redb-xa	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-gnu-ctsm-redb-xl	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-gnu-ctsm-uncalled-aa	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-gnu-ctsm-uncalled-al	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-gnu-ctsm-uncalled-xa	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-gnu-ctsm-uncalled-xl	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
 ptt-gnu-ctspec-def-aa	SR	SR	SR	V	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
 ptt-gnu-ctspec-def-al	SR	SR	SR	V	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
 ptt-gnu-ctspec-def-xa	SR	SR	SR	V	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
@@ -4309,6 +4623,14 @@ ptt-obj-ctsm-first-aa	SR	SS	SS	V	'pointer_with_type_tag' attribute parameter 2 i
 ptt-obj-ctsm-first-al	SR	SS	SS	V	'pointer_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
 ptt-obj-ctsm-first-xa	SR	SS	SS	V	'pointer_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
 ptt-obj-ctsm-first-xl	SR	SS	SS	V	'pointer_with_type_tag' attribute parameter 2 is out of bounds	-	-	-	WP-4467	-
+ptt-obj-ctsm-redb-aa	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-obj-ctsm-redb-al	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-obj-ctsm-redb-xa	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-obj-ctsm-redb-xl	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-obj-ctsm-uncalled-aa	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-obj-ctsm-uncalled-al	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-obj-ctsm-uncalled-xa	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
+ptt-obj-ctsm-uncalled-xl	SR	SS	SS	V	'pointer_with_type_tag' attribute is invalid for the implicit this argument	-	-	-	WP-4467	-
 ptt-obj-ctspec-def-aa	SR	SR	SR	V	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
 ptt-obj-ctspec-def-al	SR	SR	SR	V	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
 ptt-obj-ctspec-def-xa	SR	SR	SR	V	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	'pointer_with_type_tag' attribute only applies to non-K&R-style functions	-	WP-4307	-
@@ -4437,6 +4759,14 @@ ptt-pmacro-ctsm-first-aa	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not sup
 ptt-pmacro-ctsm-first-al	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 ptt-pmacro-ctsm-first-xa	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 ptt-pmacro-ctsm-first-xl	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+ptt-pmacro-ctsm-redb-aa	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+ptt-pmacro-ctsm-redb-al	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+ptt-pmacro-ctsm-redb-xa	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+ptt-pmacro-ctsm-redb-xl	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+ptt-pmacro-ctsm-uncalled-aa	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+ptt-pmacro-ctsm-uncalled-al	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+ptt-pmacro-ctsm-uncalled-xa	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+ptt-pmacro-ctsm-uncalled-xl	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 ptt-pmacro-ctspec-def-aa	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 ptt-pmacro-ctspec-def-al	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 ptt-pmacro-ctspec-def-xa	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
@@ -4537,6 +4867,14 @@ ptt-pragma-ctsm-first-aa	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not sup
 ptt-pragma-ctsm-first-al	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 ptt-pragma-ctsm-first-xa	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 ptt-pragma-ctsm-first-xl	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+ptt-pragma-ctsm-redb-aa	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+ptt-pragma-ctsm-redb-al	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+ptt-pragma-ctsm-redb-xa	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+ptt-pragma-ctsm-redb-xl	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+ptt-pragma-ctsm-uncalled-aa	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+ptt-pragma-ctsm-uncalled-al	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+ptt-pragma-ctsm-uncalled-xa	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
+ptt-pragma-ctsm-uncalled-xl	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 ptt-pragma-ctspec-def-aa	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 ptt-pragma-ctspec-def-al	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
 ptt-pragma-ctspec-def-xa	SR	SR	SR	N	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	attribute 'pointer_with_type_tag' is not supported by '#pragma clang attribute'	-	-	-
@@ -4625,6 +4963,14 @@ reinit-call-ctsm-first-aa	SR	SS	SS	V	'reinitializes' attribute only applies to n
 reinit-call-ctsm-first-al	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
 reinit-call-ctsm-first-xa	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
 reinit-call-ctsm-first-xl	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
+reinit-call-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-call-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+reinit-call-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-call-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+reinit-call-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-call-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+reinit-call-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-call-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 reinit-call-ctspec-def-aa	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
 reinit-call-ctspec-def-al	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
 reinit-call-ctspec-def-xa	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
@@ -4737,6 +5083,14 @@ reinit-cxxclang-ctsm-first-aa	SR	SS	SS	V	'reinitializes' attribute only applies 
 reinit-cxxclang-ctsm-first-al	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
 reinit-cxxclang-ctsm-first-xa	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
 reinit-cxxclang-ctsm-first-xl	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
+reinit-cxxclang-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-cxxclang-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+reinit-cxxclang-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-cxxclang-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+reinit-cxxclang-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-cxxclang-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+reinit-cxxclang-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-cxxclang-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 reinit-cxxclang-ctspec-def-aa	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
 reinit-cxxclang-ctspec-def-al	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
 reinit-cxxclang-ctspec-def-xa	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
@@ -4849,6 +5203,14 @@ reinit-cxxgnu-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 reinit-cxxgnu-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 reinit-cxxgnu-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 reinit-cxxgnu-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+reinit-cxxgnu-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-cxxgnu-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+reinit-cxxgnu-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-cxxgnu-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+reinit-cxxgnu-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-cxxgnu-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+reinit-cxxgnu-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-cxxgnu-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 reinit-cxxgnu-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 reinit-cxxgnu-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 reinit-cxxgnu-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -4961,6 +5323,14 @@ reinit-gnu-ctsm-first-aa	SR	SS	SS	V	'reinitializes' attribute only applies to no
 reinit-gnu-ctsm-first-al	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
 reinit-gnu-ctsm-first-xa	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
 reinit-gnu-ctsm-first-xl	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
+reinit-gnu-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-gnu-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+reinit-gnu-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-gnu-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+reinit-gnu-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-gnu-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+reinit-gnu-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-gnu-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 reinit-gnu-ctspec-def-aa	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
 reinit-gnu-ctspec-def-al	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
 reinit-gnu-ctspec-def-xa	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
@@ -5125,6 +5495,14 @@ reinit-obj-ctsm-first-aa	SR	SS	SS	V	'reinitializes' attribute only applies to no
 reinit-obj-ctsm-first-al	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
 reinit-obj-ctsm-first-xa	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
 reinit-obj-ctsm-first-xl	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
+reinit-obj-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-obj-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+reinit-obj-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-obj-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+reinit-obj-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-obj-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+reinit-obj-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+reinit-obj-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 reinit-obj-ctspec-def-aa	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
 reinit-obj-ctspec-def-al	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
 reinit-obj-ctspec-def-xa	SR	SS	SS	V	'reinitializes' attribute only applies to non-static non-const member functions	-	-	-	WP-4370	-
@@ -5237,6 +5615,14 @@ reinit-pmacro-ctsm-first-aa	SR	SR	SR	N	attribute 'reinitializes' is not supporte
 reinit-pmacro-ctsm-first-al	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
 reinit-pmacro-ctsm-first-xa	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
 reinit-pmacro-ctsm-first-xl	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
+reinit-pmacro-ctsm-redb-aa	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
+reinit-pmacro-ctsm-redb-al	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
+reinit-pmacro-ctsm-redb-xa	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
+reinit-pmacro-ctsm-redb-xl	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
+reinit-pmacro-ctsm-uncalled-aa	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
+reinit-pmacro-ctsm-uncalled-al	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
+reinit-pmacro-ctsm-uncalled-xa	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
+reinit-pmacro-ctsm-uncalled-xl	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
 reinit-pmacro-ctspec-def-aa	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
 reinit-pmacro-ctspec-def-al	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
 reinit-pmacro-ctspec-def-xa	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
@@ -5349,6 +5735,14 @@ reinit-pragma-ctsm-first-aa	SR	SR	SR	N	attribute 'reinitializes' is not supporte
 reinit-pragma-ctsm-first-al	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
 reinit-pragma-ctsm-first-xa	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
 reinit-pragma-ctsm-first-xl	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
+reinit-pragma-ctsm-redb-aa	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
+reinit-pragma-ctsm-redb-al	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
+reinit-pragma-ctsm-redb-xa	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
+reinit-pragma-ctsm-redb-xl	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
+reinit-pragma-ctsm-uncalled-aa	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
+reinit-pragma-ctsm-uncalled-al	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
+reinit-pragma-ctsm-uncalled-xa	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
+reinit-pragma-ctsm-uncalled-xl	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
 reinit-pragma-ctspec-def-aa	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
 reinit-pragma-ctspec-def-al	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
 reinit-pragma-ctspec-def-xa	SR	SR	SR	N	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	attribute 'reinitializes' is not supported by '#pragma clang attribute'	-	-	-
@@ -5513,6 +5907,14 @@ sfut-call-ctsm-first-aa	SR	SR	SR	V	'a' is unavailable: introduced in Android 31 
 sfut-call-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 sfut-call-ctsm-first-xa	SR	SR	SR	V	'a' is unavailable: introduced in Android 31 android	'a' is unavailable: introduced in Android 31 android	'a' is unavailable: introduced in Android 31 android	-	WP-4306	-
 sfut-call-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+sfut-call-ctsm-redb-aa	SR	SS	SS	V	'a' is unavailable: introduced in Android 31 android	-	-	-	WP-4468	-
+sfut-call-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+sfut-call-ctsm-redb-xa	SR	SS	SS	V	'a' is unavailable: introduced in Android 31 android	-	-	-	WP-4468	-
+sfut-call-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+sfut-call-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+sfut-call-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+sfut-call-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+sfut-call-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 sfut-call-ctspec-def-aa	SR	SR	SR	V	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	-	WP-4306	-
 sfut-call-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 sfut-call-ctspec-def-xa	SR	SR	SR	V	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	-	WP-4306	-
@@ -5613,6 +6015,14 @@ sfut-cxxclang-ctsm-first-aa	SR	SR	SR	V	'a' is unavailable: introduced in Android
 sfut-cxxclang-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 sfut-cxxclang-ctsm-first-xa	SR	SR	SR	V	'a' is unavailable: introduced in Android 31 android	'a' is unavailable: introduced in Android 31 android	'a' is unavailable: introduced in Android 31 android	-	WP-4306	-
 sfut-cxxclang-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+sfut-cxxclang-ctsm-redb-aa	SR	SS	SS	V	'a' is unavailable: introduced in Android 31 android	-	-	-	WP-4468	-
+sfut-cxxclang-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+sfut-cxxclang-ctsm-redb-xa	SR	SS	SS	V	'a' is unavailable: introduced in Android 31 android	-	-	-	WP-4468	-
+sfut-cxxclang-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+sfut-cxxclang-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+sfut-cxxclang-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+sfut-cxxclang-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+sfut-cxxclang-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 sfut-cxxclang-ctspec-def-aa	SR	SR	SR	V	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	-	WP-4306	-
 sfut-cxxclang-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 sfut-cxxclang-ctspec-def-xa	SR	SR	SR	V	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	-	WP-4306	-
@@ -5713,6 +6123,14 @@ sfut-cxxgnu-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 sfut-cxxgnu-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 sfut-cxxgnu-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 sfut-cxxgnu-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+sfut-cxxgnu-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+sfut-cxxgnu-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+sfut-cxxgnu-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+sfut-cxxgnu-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+sfut-cxxgnu-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+sfut-cxxgnu-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+sfut-cxxgnu-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+sfut-cxxgnu-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 sfut-cxxgnu-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 sfut-cxxgnu-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 sfut-cxxgnu-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -5813,6 +6231,14 @@ sfut-gnu-ctsm-first-aa	SR	SR	SR	V	'a' is unavailable: introduced in Android 31 a
 sfut-gnu-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 sfut-gnu-ctsm-first-xa	SR	SR	SR	V	'a' is unavailable: introduced in Android 31 android	'a' is unavailable: introduced in Android 31 android	'a' is unavailable: introduced in Android 31 android	-	WP-4306	-
 sfut-gnu-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+sfut-gnu-ctsm-redb-aa	SR	SS	SS	V	'a' is unavailable: introduced in Android 31 android	-	-	-	WP-4468	-
+sfut-gnu-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+sfut-gnu-ctsm-redb-xa	SR	SS	SS	V	'a' is unavailable: introduced in Android 31 android	-	-	-	WP-4468	-
+sfut-gnu-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+sfut-gnu-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+sfut-gnu-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+sfut-gnu-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+sfut-gnu-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 sfut-gnu-ctspec-def-aa	SR	SR	SR	V	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	-	WP-4306	-
 sfut-gnu-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 sfut-gnu-ctspec-def-xa	SR	SR	SR	V	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	-	WP-4306	-
@@ -5965,6 +6391,14 @@ sfut-obj-ctsm-first-aa	SR	SR	SR	V	'a' is unavailable: introduced in Android 31 a
 sfut-obj-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 sfut-obj-ctsm-first-xa	SR	SR	SR	V	'a' is unavailable: introduced in Android 31 android	'a' is unavailable: introduced in Android 31 android	'a' is unavailable: introduced in Android 31 android	-	WP-4306	-
 sfut-obj-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+sfut-obj-ctsm-redb-aa	SR	SS	SS	V	'a' is unavailable: introduced in Android 31 android	-	-	-	WP-4468	-
+sfut-obj-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+sfut-obj-ctsm-redb-xa	SR	SS	SS	V	'a' is unavailable: introduced in Android 31 android	-	-	-	WP-4468	-
+sfut-obj-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+sfut-obj-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+sfut-obj-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+sfut-obj-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+sfut-obj-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 sfut-obj-ctspec-def-aa	SR	SR	SR	V	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	-	WP-4306	-
 sfut-obj-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 sfut-obj-ctspec-def-xa	SR	SR	SR	V	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	-	WP-4306	-
@@ -6065,6 +6499,14 @@ sfut-pmacro-ctsm-first-aa	SR	SR	SR	V	'a' is unavailable: introduced in Android 3
 sfut-pmacro-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 sfut-pmacro-ctsm-first-xa	SR	SR	SR	V	'a' is unavailable: introduced in Android 31 android	'a' is unavailable: introduced in Android 31 android	'a' is unavailable: introduced in Android 31 android	-	WP-4306	-
 sfut-pmacro-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+sfut-pmacro-ctsm-redb-aa	SR	SS	SS	V	'a' is unavailable: introduced in Android 31 android	-	-	-	WP-4468	-
+sfut-pmacro-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+sfut-pmacro-ctsm-redb-xa	SR	SS	SS	V	'a' is unavailable: introduced in Android 31 android	-	-	-	WP-4468	-
+sfut-pmacro-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+sfut-pmacro-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+sfut-pmacro-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+sfut-pmacro-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+sfut-pmacro-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 sfut-pmacro-ctspec-def-aa	SS	SR	SR	V	-	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	-	-	-
 sfut-pmacro-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 sfut-pmacro-ctspec-def-xa	SS	SR	SR	V	-	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	-	-	-
@@ -6165,6 +6607,14 @@ sfut-pragma-ctsm-first-aa	SR	SR	SR	V	'a' is unavailable: introduced in Android 3
 sfut-pragma-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 sfut-pragma-ctsm-first-xa	SR	SR	SR	V	'a' is unavailable: introduced in Android 31 android	'a' is unavailable: introduced in Android 31 android	'a' is unavailable: introduced in Android 31 android	-	WP-4306	-
 sfut-pragma-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+sfut-pragma-ctsm-redb-aa	SR	SS	SS	V	'a' is unavailable: introduced in Android 31 android	-	-	-	WP-4468	-
+sfut-pragma-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+sfut-pragma-ctsm-redb-xa	SR	SS	SS	V	'a' is unavailable: introduced in Android 31 android	-	-	-	WP-4468	-
+sfut-pragma-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+sfut-pragma-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+sfut-pragma-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+sfut-pragma-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+sfut-pragma-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 sfut-pragma-ctspec-def-aa	SS	SR	SR	V	-	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	-	-	-
 sfut-pragma-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 sfut-pragma-ctspec-def-xa	SS	SR	SR	V	-	'X<int>' is unavailable: introduced in Android 31 android	'X<int>' is unavailable: introduced in Android 31 android	-	-	-
@@ -6317,6 +6767,14 @@ tacq-call-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 tacq-call-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 tacq-call-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 tacq-call-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacq-call-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-call-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+tacq-call-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-call-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacq-call-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-call-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+tacq-call-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-call-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 tacq-call-ctspec-def-aa	SR	SS	SR	V	'try_acquire_capability' attribute only applies to functions	-	'try_acquire_capability' attribute only applies to functions	-	WP-284	-
 tacq-call-ctspec-def-al	SR	SS	SR	V	'try_acquire_capability' attribute only applies to functions	-	'try_acquire_capability' attribute only applies to functions	-	WP-284	-
 tacq-call-ctspec-def-xa	SR	SS	SR	V	'try_acquire_capability' attribute only applies to functions	-	'try_acquire_capability' attribute only applies to functions	-	WP-284	-
@@ -6417,6 +6875,14 @@ tacq-cxxclang-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 tacq-cxxclang-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 tacq-cxxclang-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 tacq-cxxclang-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacq-cxxclang-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-cxxclang-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+tacq-cxxclang-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-cxxclang-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacq-cxxclang-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-cxxclang-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+tacq-cxxclang-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-cxxclang-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 tacq-cxxclang-ctspec-def-aa	SR	SS	SR	V	'try_acquire_capability' attribute only applies to functions	-	'try_acquire_capability' attribute only applies to functions	-	WP-284	-
 tacq-cxxclang-ctspec-def-al	SR	SS	SR	V	'try_acquire_capability' attribute only applies to functions	-	'try_acquire_capability' attribute only applies to functions	-	WP-284	-
 tacq-cxxclang-ctspec-def-xa	SR	SS	SR	V	'try_acquire_capability' attribute only applies to functions	-	'try_acquire_capability' attribute only applies to functions	-	WP-284	-
@@ -6517,6 +6983,14 @@ tacq-cxxgnu-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 tacq-cxxgnu-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 tacq-cxxgnu-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 tacq-cxxgnu-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacq-cxxgnu-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-cxxgnu-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+tacq-cxxgnu-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-cxxgnu-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacq-cxxgnu-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-cxxgnu-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+tacq-cxxgnu-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-cxxgnu-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 tacq-cxxgnu-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 tacq-cxxgnu-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 tacq-cxxgnu-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -6617,6 +7091,14 @@ tacq-gnu-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 tacq-gnu-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 tacq-gnu-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 tacq-gnu-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacq-gnu-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-gnu-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+tacq-gnu-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-gnu-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacq-gnu-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-gnu-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+tacq-gnu-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-gnu-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 tacq-gnu-ctspec-def-aa	SR	SS	SR	V	'try_acquire_capability' attribute only applies to functions	-	'try_acquire_capability' attribute only applies to functions	-	WP-284	-
 tacq-gnu-ctspec-def-al	SR	SS	SR	V	'try_acquire_capability' attribute only applies to functions	-	'try_acquire_capability' attribute only applies to functions	-	WP-284	-
 tacq-gnu-ctspec-def-xa	SR	SS	SR	V	'try_acquire_capability' attribute only applies to functions	-	'try_acquire_capability' attribute only applies to functions	-	WP-284	-
@@ -6769,6 +7251,14 @@ tacq-obj-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 tacq-obj-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 tacq-obj-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 tacq-obj-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacq-obj-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-obj-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+tacq-obj-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-obj-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacq-obj-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-obj-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+tacq-obj-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacq-obj-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 tacq-obj-ctspec-def-aa	SR	SS	SR	V	'try_acquire_capability' attribute only applies to functions	-	'try_acquire_capability' attribute only applies to functions	-	WP-284	-
 tacq-obj-ctspec-def-al	SR	SS	SR	V	'try_acquire_capability' attribute only applies to functions	-	'try_acquire_capability' attribute only applies to functions	-	WP-284	-
 tacq-obj-ctspec-def-xa	SR	SS	SR	V	'try_acquire_capability' attribute only applies to functions	-	'try_acquire_capability' attribute only applies to functions	-	WP-284	-
@@ -6869,6 +7359,14 @@ tacq-pmacro-ctsm-first-aa	SR	SR	SR	N	attribute 'try_acquire_capability' is not s
 tacq-pmacro-ctsm-first-al	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacq-pmacro-ctsm-first-xa	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacq-pmacro-ctsm-first-xl	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacq-pmacro-ctsm-redb-aa	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacq-pmacro-ctsm-redb-al	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacq-pmacro-ctsm-redb-xa	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacq-pmacro-ctsm-redb-xl	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacq-pmacro-ctsm-uncalled-aa	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacq-pmacro-ctsm-uncalled-al	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacq-pmacro-ctsm-uncalled-xa	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacq-pmacro-ctsm-uncalled-xl	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacq-pmacro-ctspec-def-aa	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacq-pmacro-ctspec-def-al	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacq-pmacro-ctspec-def-xa	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
@@ -6969,6 +7467,14 @@ tacq-pragma-ctsm-first-aa	SR	SR	SR	N	attribute 'try_acquire_capability' is not s
 tacq-pragma-ctsm-first-al	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacq-pragma-ctsm-first-xa	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacq-pragma-ctsm-first-xl	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacq-pragma-ctsm-redb-aa	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacq-pragma-ctsm-redb-al	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacq-pragma-ctsm-redb-xa	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacq-pragma-ctsm-redb-xl	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacq-pragma-ctsm-uncalled-aa	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacq-pragma-ctsm-uncalled-al	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacq-pragma-ctsm-uncalled-xa	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacq-pragma-ctsm-uncalled-xl	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacq-pragma-ctspec-def-aa	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacq-pragma-ctspec-def-al	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacq-pragma-ctspec-def-xa	SR	SR	SR	N	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_capability' is not supported by '#pragma clang attribute'	-	-	-
@@ -7121,6 +7627,14 @@ tacqs-call-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-call-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-call-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-call-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-call-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-call-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-call-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-call-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-call-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-call-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-call-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-call-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-call-ctspec-def-aa	SR	SS	SR	V	'try_acquire_shared_capability' attribute only applies to functions	-	'try_acquire_shared_capability' attribute only applies to functions	-	WP-284	-
 tacqs-call-ctspec-def-al	SR	SS	SR	V	'try_acquire_shared_capability' attribute only applies to functions	-	'try_acquire_shared_capability' attribute only applies to functions	-	WP-284	-
 tacqs-call-ctspec-def-xa	SR	SS	SR	V	'try_acquire_shared_capability' attribute only applies to functions	-	'try_acquire_shared_capability' attribute only applies to functions	-	WP-284	-
@@ -7221,6 +7735,14 @@ tacqs-cxxclang-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-cxxclang-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-cxxclang-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-cxxclang-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-cxxclang-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-cxxclang-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-cxxclang-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-cxxclang-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-cxxclang-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-cxxclang-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-cxxclang-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-cxxclang-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-cxxclang-ctspec-def-aa	SR	SS	SR	V	'try_acquire_shared_capability' attribute only applies to functions	-	'try_acquire_shared_capability' attribute only applies to functions	-	WP-284	-
 tacqs-cxxclang-ctspec-def-al	SR	SS	SR	V	'try_acquire_shared_capability' attribute only applies to functions	-	'try_acquire_shared_capability' attribute only applies to functions	-	WP-284	-
 tacqs-cxxclang-ctspec-def-xa	SR	SS	SR	V	'try_acquire_shared_capability' attribute only applies to functions	-	'try_acquire_shared_capability' attribute only applies to functions	-	WP-284	-
@@ -7321,6 +7843,14 @@ tacqs-cxxgnu-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-cxxgnu-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-cxxgnu-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-cxxgnu-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-cxxgnu-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-cxxgnu-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-cxxgnu-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-cxxgnu-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-cxxgnu-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-cxxgnu-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-cxxgnu-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-cxxgnu-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-cxxgnu-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-cxxgnu-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-cxxgnu-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -7421,6 +7951,14 @@ tacqs-gnu-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-gnu-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-gnu-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-gnu-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-gnu-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-gnu-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-gnu-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-gnu-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-gnu-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-gnu-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-gnu-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-gnu-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-gnu-ctspec-def-aa	SR	SS	SR	V	'try_acquire_shared_capability' attribute only applies to functions	-	'try_acquire_shared_capability' attribute only applies to functions	-	WP-284	-
 tacqs-gnu-ctspec-def-al	SR	SS	SR	V	'try_acquire_shared_capability' attribute only applies to functions	-	'try_acquire_shared_capability' attribute only applies to functions	-	WP-284	-
 tacqs-gnu-ctspec-def-xa	SR	SS	SR	V	'try_acquire_shared_capability' attribute only applies to functions	-	'try_acquire_shared_capability' attribute only applies to functions	-	WP-284	-
@@ -7573,6 +8111,14 @@ tacqs-obj-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-obj-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-obj-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-obj-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-obj-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-obj-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-obj-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-obj-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-obj-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-obj-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-obj-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+tacqs-obj-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 tacqs-obj-ctspec-def-aa	SR	SS	SR	V	'try_acquire_shared_capability' attribute only applies to functions	-	'try_acquire_shared_capability' attribute only applies to functions	-	WP-284	-
 tacqs-obj-ctspec-def-al	SR	SS	SR	V	'try_acquire_shared_capability' attribute only applies to functions	-	'try_acquire_shared_capability' attribute only applies to functions	-	WP-284	-
 tacqs-obj-ctspec-def-xa	SR	SS	SR	V	'try_acquire_shared_capability' attribute only applies to functions	-	'try_acquire_shared_capability' attribute only applies to functions	-	WP-284	-
@@ -7673,6 +8219,14 @@ tacqs-pmacro-ctsm-first-aa	SR	SR	SR	N	attribute 'try_acquire_shared_capability' 
 tacqs-pmacro-ctsm-first-al	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacqs-pmacro-ctsm-first-xa	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacqs-pmacro-ctsm-first-xl	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacqs-pmacro-ctsm-redb-aa	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacqs-pmacro-ctsm-redb-al	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacqs-pmacro-ctsm-redb-xa	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacqs-pmacro-ctsm-redb-xl	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacqs-pmacro-ctsm-uncalled-aa	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacqs-pmacro-ctsm-uncalled-al	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacqs-pmacro-ctsm-uncalled-xa	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacqs-pmacro-ctsm-uncalled-xl	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacqs-pmacro-ctspec-def-aa	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacqs-pmacro-ctspec-def-al	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacqs-pmacro-ctspec-def-xa	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
@@ -7773,6 +8327,14 @@ tacqs-pragma-ctsm-first-aa	SR	SR	SR	N	attribute 'try_acquire_shared_capability' 
 tacqs-pragma-ctsm-first-al	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacqs-pragma-ctsm-first-xa	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacqs-pragma-ctsm-first-xl	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacqs-pragma-ctsm-redb-aa	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacqs-pragma-ctsm-redb-al	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacqs-pragma-ctsm-redb-xa	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacqs-pragma-ctsm-redb-xl	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacqs-pragma-ctsm-uncalled-aa	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacqs-pragma-ctsm-uncalled-al	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacqs-pragma-ctsm-uncalled-xa	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
+tacqs-pragma-ctsm-uncalled-xl	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacqs-pragma-ctspec-def-aa	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacqs-pragma-ctspec-def-al	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
 tacqs-pragma-ctspec-def-xa	SR	SR	SR	N	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	attribute 'try_acquire_shared_capability' is not supported by '#pragma clang attribute'	-	-	-
@@ -7925,6 +8487,14 @@ unav-call-ctsm-first-aa	SR	SR	SR	V	'a' is unavailable: not available on Android	
 unav-call-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 unav-call-ctsm-first-xa	SR	SR	SR	V	'a' is unavailable: not available on Android	'a' is unavailable: not available on Android	'a' is unavailable: not available on Android	-	WP-4306	-
 unav-call-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+unav-call-ctsm-redb-aa	SR	SS	SS	V	'a' is unavailable: not available on Android	-	-	-	WP-4468	-
+unav-call-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+unav-call-ctsm-redb-xa	SR	SS	SS	V	'a' is unavailable: not available on Android	-	-	-	WP-4468	-
+unav-call-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+unav-call-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+unav-call-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+unav-call-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+unav-call-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 unav-call-ctspec-def-aa	SR	SR	SR	V	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	-	WP-4306	-
 unav-call-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 unav-call-ctspec-def-xa	SR	SR	SR	V	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	-	WP-4306	-
@@ -8025,6 +8595,14 @@ unav-cxxclang-ctsm-first-aa	SR	SR	SR	V	'a' is unavailable: not available on Andr
 unav-cxxclang-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 unav-cxxclang-ctsm-first-xa	SR	SR	SR	V	'a' is unavailable: not available on Android	'a' is unavailable: not available on Android	'a' is unavailable: not available on Android	-	WP-4306	-
 unav-cxxclang-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+unav-cxxclang-ctsm-redb-aa	SR	SS	SS	V	'a' is unavailable: not available on Android	-	-	-	WP-4468	-
+unav-cxxclang-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+unav-cxxclang-ctsm-redb-xa	SR	SS	SS	V	'a' is unavailable: not available on Android	-	-	-	WP-4468	-
+unav-cxxclang-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+unav-cxxclang-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+unav-cxxclang-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+unav-cxxclang-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+unav-cxxclang-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 unav-cxxclang-ctspec-def-aa	SR	SR	SR	V	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	-	WP-4306	-
 unav-cxxclang-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 unav-cxxclang-ctspec-def-xa	SR	SR	SR	V	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	-	WP-4306	-
@@ -8125,6 +8703,14 @@ unav-cxxgnu-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 unav-cxxgnu-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 unav-cxxgnu-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 unav-cxxgnu-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+unav-cxxgnu-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+unav-cxxgnu-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+unav-cxxgnu-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+unav-cxxgnu-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+unav-cxxgnu-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+unav-cxxgnu-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+unav-cxxgnu-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+unav-cxxgnu-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 unav-cxxgnu-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 unav-cxxgnu-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 unav-cxxgnu-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -8225,6 +8811,14 @@ unav-gnu-ctsm-first-aa	SR	SR	SR	V	'a' is unavailable: not available on Android	'
 unav-gnu-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 unav-gnu-ctsm-first-xa	SR	SR	SR	V	'a' is unavailable: not available on Android	'a' is unavailable: not available on Android	'a' is unavailable: not available on Android	-	WP-4306	-
 unav-gnu-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+unav-gnu-ctsm-redb-aa	SR	SS	SS	V	'a' is unavailable: not available on Android	-	-	-	WP-4468	-
+unav-gnu-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+unav-gnu-ctsm-redb-xa	SR	SS	SS	V	'a' is unavailable: not available on Android	-	-	-	WP-4468	-
+unav-gnu-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+unav-gnu-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+unav-gnu-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+unav-gnu-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+unav-gnu-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 unav-gnu-ctspec-def-aa	SR	SR	SR	V	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	-	WP-4306	-
 unav-gnu-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 unav-gnu-ctspec-def-xa	SR	SR	SR	V	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	-	WP-4306	-
@@ -8377,6 +8971,14 @@ unav-obj-ctsm-first-aa	SR	SR	SR	V	'a' is unavailable: not available on Android	'
 unav-obj-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 unav-obj-ctsm-first-xa	SR	SR	SR	V	'a' is unavailable: not available on Android	'a' is unavailable: not available on Android	'a' is unavailable: not available on Android	-	WP-4306	-
 unav-obj-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+unav-obj-ctsm-redb-aa	SR	SS	SS	V	'a' is unavailable: not available on Android	-	-	-	WP-4468	-
+unav-obj-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+unav-obj-ctsm-redb-xa	SR	SS	SS	V	'a' is unavailable: not available on Android	-	-	-	WP-4468	-
+unav-obj-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+unav-obj-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+unav-obj-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+unav-obj-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+unav-obj-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 unav-obj-ctspec-def-aa	SR	SR	SR	V	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	-	WP-4306	-
 unav-obj-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 unav-obj-ctspec-def-xa	SR	SR	SR	V	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	-	WP-4306	-
@@ -8477,6 +9079,14 @@ unav-pmacro-ctsm-first-aa	SR	SR	SR	V	'a' is unavailable: not available on Androi
 unav-pmacro-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 unav-pmacro-ctsm-first-xa	SR	SR	SR	V	'a' is unavailable: not available on Android	'a' is unavailable: not available on Android	'a' is unavailable: not available on Android	-	WP-4306	-
 unav-pmacro-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+unav-pmacro-ctsm-redb-aa	SR	SS	SS	V	'a' is unavailable: not available on Android	-	-	-	WP-4468	-
+unav-pmacro-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+unav-pmacro-ctsm-redb-xa	SR	SS	SS	V	'a' is unavailable: not available on Android	-	-	-	WP-4468	-
+unav-pmacro-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+unav-pmacro-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+unav-pmacro-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+unav-pmacro-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+unav-pmacro-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 unav-pmacro-ctspec-def-aa	SS	SR	SR	V	-	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	-	-	-
 unav-pmacro-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 unav-pmacro-ctspec-def-xa	SS	SR	SR	V	-	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	-	-	-
@@ -8577,6 +9187,14 @@ unav-pragma-ctsm-first-aa	SR	SR	SR	V	'a' is unavailable: not available on Androi
 unav-pragma-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 unav-pragma-ctsm-first-xa	SR	SR	SR	V	'a' is unavailable: not available on Android	'a' is unavailable: not available on Android	'a' is unavailable: not available on Android	-	WP-4306	-
 unav-pragma-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+unav-pragma-ctsm-redb-aa	SR	SS	SS	V	'a' is unavailable: not available on Android	-	-	-	WP-4468	-
+unav-pragma-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+unav-pragma-ctsm-redb-xa	SR	SS	SS	V	'a' is unavailable: not available on Android	-	-	-	WP-4468	-
+unav-pragma-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+unav-pragma-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+unav-pragma-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+unav-pragma-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+unav-pragma-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 unav-pragma-ctspec-def-aa	SS	SR	SR	V	-	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	-	-	-
 unav-pragma-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 unav-pragma-ctspec-def-xa	SS	SR	SR	V	-	'X<int>' is unavailable: not available on Android	'X<int>' is unavailable: not available on Android	-	-	-
@@ -8729,6 +9347,14 @@ warn-call-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 warn-call-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 warn-call-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 warn-call-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+warn-call-ctsm-redb-aa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-call-ctsm-redb-al	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-call-ctsm-redb-xa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-call-ctsm-redb-xl	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-call-ctsm-uncalled-aa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-call-ctsm-uncalled-al	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-call-ctsm-uncalled-xa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-call-ctsm-uncalled-xl	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
 warn-call-ctspec-def-aa	SR	SR	SR	V	'warning' attribute only applies to functions	'warning' attribute only applies to functions	'warning' attribute only applies to functions	-	WP-4308	-
 warn-call-ctspec-def-al	SR	SR	SR	V	'warning' attribute only applies to functions	'warning' attribute only applies to functions	'warning' attribute only applies to functions	-	WP-4308	-
 warn-call-ctspec-def-xa	SR	SR	SR	V	'warning' attribute only applies to functions	'warning' attribute only applies to functions	'warning' attribute only applies to functions	-	WP-4308	-
@@ -8837,6 +9463,14 @@ warn-cxxclang-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 warn-cxxclang-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 warn-cxxclang-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 warn-cxxclang-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+warn-cxxclang-ctsm-redb-aa	SS	SS	SS	V	-	-	-	-	-	-
+warn-cxxclang-ctsm-redb-al	SS	SS	SS	V	-	-	-	-	-	-
+warn-cxxclang-ctsm-redb-xa	SS	SS	SS	V	-	-	-	-	-	-
+warn-cxxclang-ctsm-redb-xl	SS	SS	SS	V	-	-	-	-	-	-
+warn-cxxclang-ctsm-uncalled-aa	SS	SS	SS	V	-	-	-	-	-	-
+warn-cxxclang-ctsm-uncalled-al	SS	SS	SS	V	-	-	-	-	-	-
+warn-cxxclang-ctsm-uncalled-xa	SS	SS	SS	V	-	-	-	-	-	-
+warn-cxxclang-ctsm-uncalled-xl	SS	SS	SS	V	-	-	-	-	-	-
 warn-cxxclang-ctspec-def-aa	SS	SS	SS	V	-	-	-	-	-	-
 warn-cxxclang-ctspec-def-al	SS	SS	SS	V	-	-	-	-	-	-
 warn-cxxclang-ctspec-def-xa	SS	SS	SS	V	-	-	-	-	-	-
@@ -8945,6 +9579,14 @@ warn-cxxgnu-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 warn-cxxgnu-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 warn-cxxgnu-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 warn-cxxgnu-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+warn-cxxgnu-ctsm-redb-aa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'gnu::warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-cxxgnu-ctsm-redb-al	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'gnu::warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-cxxgnu-ctsm-redb-xa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'gnu::warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-cxxgnu-ctsm-redb-xl	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'gnu::warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-cxxgnu-ctsm-uncalled-aa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'gnu::warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-cxxgnu-ctsm-uncalled-al	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'gnu::warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-cxxgnu-ctsm-uncalled-xa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'gnu::warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-cxxgnu-ctsm-uncalled-xl	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'gnu::warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
 warn-cxxgnu-ctspec-def-aa	SR	SR	SR	V	'warning' attribute only applies to functions	'gnu::warning' attribute only applies to functions	'warning' attribute only applies to functions	-	WP-4308	-
 warn-cxxgnu-ctspec-def-al	SR	SR	SR	V	'warning' attribute only applies to functions	'gnu::warning' attribute only applies to functions	'warning' attribute only applies to functions	-	WP-4308	-
 warn-cxxgnu-ctspec-def-xa	SR	SR	SR	V	'warning' attribute only applies to functions	'gnu::warning' attribute only applies to functions	'warning' attribute only applies to functions	-	WP-4308	-
@@ -9053,6 +9695,14 @@ warn-gnu-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 warn-gnu-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 warn-gnu-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 warn-gnu-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+warn-gnu-ctsm-redb-aa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-gnu-ctsm-redb-al	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-gnu-ctsm-redb-xa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-gnu-ctsm-redb-xl	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-gnu-ctsm-uncalled-aa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-gnu-ctsm-uncalled-al	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-gnu-ctsm-uncalled-xa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-gnu-ctsm-uncalled-xl	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
 warn-gnu-ctspec-def-aa	SR	SR	SR	V	'warning' attribute only applies to functions	'warning' attribute only applies to functions	'warning' attribute only applies to functions	-	WP-4308	-
 warn-gnu-ctspec-def-al	SR	SR	SR	V	'warning' attribute only applies to functions	'warning' attribute only applies to functions	'warning' attribute only applies to functions	-	WP-4308	-
 warn-gnu-ctspec-def-xa	SR	SR	SR	V	'warning' attribute only applies to functions	'warning' attribute only applies to functions	'warning' attribute only applies to functions	-	WP-4308	-
@@ -9213,6 +9863,14 @@ warn-obj-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 warn-obj-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 warn-obj-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 warn-obj-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+warn-obj-ctsm-redb-aa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-obj-ctsm-redb-al	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-obj-ctsm-redb-xa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-obj-ctsm-redb-xl	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-obj-ctsm-uncalled-aa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-obj-ctsm-uncalled-al	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-obj-ctsm-uncalled-xa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-obj-ctsm-uncalled-xl	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
 warn-obj-ctspec-def-aa	SR	SR	SR	V	'warning' attribute only applies to functions	'warning' attribute only applies to functions	'warning' attribute only applies to functions	-	WP-4308	-
 warn-obj-ctspec-def-al	SR	SR	SR	V	'warning' attribute only applies to functions	'warning' attribute only applies to functions	'warning' attribute only applies to functions	-	WP-4308	-
 warn-obj-ctspec-def-xa	SR	SR	SR	V	'warning' attribute only applies to functions	'warning' attribute only applies to functions	'warning' attribute only applies to functions	-	WP-4308	-
@@ -9321,6 +9979,14 @@ warn-pmacro-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 warn-pmacro-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 warn-pmacro-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 warn-pmacro-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+warn-pmacro-ctsm-redb-aa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-pmacro-ctsm-redb-al	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-pmacro-ctsm-redb-xa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-pmacro-ctsm-redb-xl	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-pmacro-ctsm-uncalled-aa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-pmacro-ctsm-uncalled-al	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-pmacro-ctsm-uncalled-xa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-pmacro-ctsm-uncalled-xl	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
 warn-pmacro-ctspec-def-aa	SR	SR	SR	N	attribute 'warning' can't be applied to 'record'	attribute 'warning' can't be applied to 'record'	attribute 'warning' can't be applied to 'record'	-	-	-
 warn-pmacro-ctspec-def-al	SR	SR	SR	N	attribute 'warning' can't be applied to 'record'	attribute 'warning' can't be applied to 'record'	attribute 'warning' can't be applied to 'record'	-	-	-
 warn-pmacro-ctspec-def-xa	SR	SR	SR	N	attribute 'warning' can't be applied to 'record'	attribute 'warning' can't be applied to 'record'	attribute 'warning' can't be applied to 'record'	-	-	-
@@ -9429,6 +10095,14 @@ warn-pragma-ctsm-first-aa	SS	SS	SS	V	-	-	-	-	-	-
 warn-pragma-ctsm-first-al	SS	SS	SS	V	-	-	-	-	-	-
 warn-pragma-ctsm-first-xa	SS	SS	SS	V	-	-	-	-	-	-
 warn-pragma-ctsm-first-xl	SS	SS	SS	V	-	-	-	-	-	-
+warn-pragma-ctsm-redb-aa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-pragma-ctsm-redb-al	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-pragma-ctsm-redb-xa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-pragma-ctsm-redb-xl	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-pragma-ctsm-uncalled-aa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-pragma-ctsm-uncalled-al	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-pragma-ctsm-uncalled-xa	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
+warn-pragma-ctsm-uncalled-xl	SR	SR	SR	V	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	'warning' attribute does not appear on the first declaration	-	WP-4308	-
 warn-pragma-ctspec-def-aa	SR	SR	SR	N	attribute 'warning' can't be applied to 'record'	attribute 'warning' can't be applied to 'record'	attribute 'warning' can't be applied to 'record'	-	-	-
 warn-pragma-ctspec-def-al	SR	SR	SR	N	attribute 'warning' can't be applied to 'record'	attribute 'warning' can't be applied to 'record'	attribute 'warning' can't be applied to 'record'	-	-	-
 warn-pragma-ctspec-def-xa	SR	SR	SR	N	attribute 'warning' can't be applied to 'record'	attribute 'warning' can't be applied to 'record'	attribute 'warning' can't be applied to 'record'	-	-	-
