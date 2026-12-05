@@ -1,0 +1,14 @@
+namespace N {
+template<class T> int g(T);
+inline namespace I {
+template<class T> int g(T);
+}
+class S {
+    static constexpr int secret = 7;
+    template<class T> friend int I::g(T);
+};
+template<class T> int I::g(T) {
+    return T::secret;
+}
+}
+int main() { return N::I::g(N::S{}) == 7 ? 0 : 1; }
