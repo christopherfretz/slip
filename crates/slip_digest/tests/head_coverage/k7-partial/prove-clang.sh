@@ -81,9 +81,10 @@ check_macros() {
 # The dump supplies candidate names only. Clang tests their actual state at
 # each fixture boundary, even if the dump also contains directive-like text.
 collect_macro_guards() {
-    local mode=$1 candidates name
+    local mode=$1 name
     shift
-    candidates=$(awk -v isolated="${fixture_macros[*]} push_macro pop_macro" '
+    : >macro-candidates.txt
+    awk -v isolated="${fixture_macros[*]} push_macro pop_macro" '
         BEGIN {
             n = split(isolated, names, " ")
             for (i = 1; i <= n; i++) excluded[names[i]] = 1
@@ -96,41 +97,66 @@ collect_macro_guards() {
             # them. In C++, the alternative operator tokens cannot be names.
             if (name !~ /^[_A-Za-z$\200-\377][_A-Za-z0-9$\200-\377]*$/ ||
                 name ~ /^(and|and_eq|bitand|bitor|compl|not|not_eq|or|or_eq|xor|xor_eq)$/) next
-            if (FILENAME == ARGV[1]) excluded[name] = 1
-            else if (!(name in excluded)) {
-                print name
-                excluded[name] = 1
+            if (FILENAME == ARGV[1]) {
+                baseline[name] = $0
+            } else if (FILENAME == ARGV[2]) {
+                preamble[name]++
+            } else if (name in baseline) {
+                # The empty Clang dump accounts for predefined occurrences.
+                # A subsequent spelling adds the original definition as a guard.
+                if (++seen[name] > preamble[name] && !(name in guarded)) {
+                    printf "#ifndef %s\n#error k7-proof-macro-leak %s\n#endif\n%s\n", name, name, baseline[name]
+                    guarded[name] = 1
+                }
+            } else if (!(name in excluded) && !(name in guarded)) {
+                print name > "macro-candidates.txt"
+                guarded[name] = 1
             }
         }
-    ' "macros-${mode}.baseline" macro-definitions.log) || return 1
-    if [[ -z "$candidates" ]]; then
+    ' "macros-${mode}.baseline" "macro-preamble-${mode}.log" macro-definitions.log || return 1
+    if [[ ! -s macro-candidates.txt ]]; then
         return 0
     fi
     # Clang's special built-ins, such as __LINE__, are defined even though
     # the -dM baseline omits them. Query the remaining names in an empty TU.
     while IFS= read -r name; do
-        printf '#ifndef %s\n"%s"\n#endif\n' "$name" "$name"
-    done <<<"$candidates" >macro-baseline.cpp
+        # Have Clang validate undefined candidates as macro names too.
+        printf '#ifndef %s\n#define %s\n"%s"\n#undef %s\n#endif\n' "$name" "$name" "$name" "$name"
+    done <macro-candidates.txt >macro-baseline.cpp
     if ! clang++-19 -std=c++20 -E -P -x c++ "$@" macro-baseline.cpp >macro-baseline.log 2>macro-diagnostics.log; then
         printf '%s: clang++-19 macro baseline probe failed\n' "$mode" >&2
         cat macro-diagnostics.log >&2
         return 1
     fi
-    awk -F '"' '/^"[^"]+"$/ {
-        printf "#ifdef %s\n#error k7-proof-macro-leak %s\n#endif\n", $2, $2
-    }' macro-baseline.log
+    awk -F '"' '
+        FILENAME == ARGV[1] {
+            if ($0 ~ /^"[^"]+"$/) absent[$2] = 1
+            next
+        }
+        {
+            directive = ($0 in absent) ? "ifdef" : "ifndef"
+            printf "#%s %s\n#error k7-proof-macro-leak %s\n#endif\n", directive, $0, $0
+        }
+    ' macro-baseline.log macro-candidates.txt
 }
 
 compile_mode() {
-    local mode=$1 wanted=$2 status=0 guards
+    local mode=$1 wanted=$2 status=0 dump_status=0 guards
     shift 2
-    if ! clang++-19 -std=c++20 -E -dD -ferror-limit=0 -x c++ "$@" cohort.cpp >macro-definitions.log 2>macro-diagnostics.log; then
+    clang++-19 -std=c++20 -E -dD -ferror-limit=0 -Werror=builtin-macro-redefined \
+        -x c++ "$@" cohort.cpp >macro-definitions.log 2>macro-diagnostics.log || dump_status=$?
+    if (( dump_status != 0 )); then
         printf '%s: clang++-19 macro definition dump failed\n' "$mode" >&2
         cat macro-diagnostics.log >&2
-        return 1
+        # A recovered dump can still supply names for the other fixtures'
+        # diagnostics. Its failure remains a refusal regardless of their results.
+        if [[ ! -s macro-definitions.log ]]; then
+            return 1
+        fi
     fi
     if (( first_cohort )); then
         clang++-19 -std=c++20 -E -dM -x c++ "$@" /dev/null >"macros-${mode}.baseline"
+        clang++-19 -std=c++20 -E -dD -x c++ "$@" /dev/null >"macro-preamble-${mode}.log"
     fi
     guards=$(collect_macro_guards "$mode" "$@")
     if [[ -n "$guards" ]]; then
@@ -149,6 +175,9 @@ compile_mode() {
         exit 1
     fi
     check_diagnostics "$mode"
+    if (( dump_status != 0 )); then
+        return 1
+    fi
     check_macros "$mode" "$@"
     if [[ -n "$guards" ]]; then
         mv cohort-unguarded.cpp cohort.cpp

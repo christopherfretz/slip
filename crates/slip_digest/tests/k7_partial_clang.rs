@@ -116,30 +116,6 @@ fn assert_macro_boundary_refused(output: &Output, mode: &str, fixture: &str, nam
     );
 }
 
-fn assert_macro_leak(label: &str, later_fixture: &str) {
-    let root = proof_root(label);
-    let cases = [("Global-Plain-Nested", LEAK_DEFINITION), ("Global-Plain-Three", later_fixture)];
-    for (name, source) in cases {
-        write_case(&root, name, source, PROOF_BOX, &[]);
-    }
-    let names = cases.map(|(name, _)| name.to_owned());
-    let output = run_clang_proofs(&root, &names);
-    assert_macro_boundary_refused(&output, "A", "Global-Plain-Nested", "LEAKMX");
-    fs::remove_dir_all(root).expect("remove completed proof directory");
-}
-
-/// WP-276 FR4 B4. The second input can use LEAKMX only in the cohort.
-#[test]
-fn clang_proof_cohort_rejects_a_macro_leak() {
-    assert_macro_leak("macro-leak", LEAK_USE);
-}
-
-/// WP-287 B4u. The second input hides the leak from the end-of-cohort dump.
-#[test]
-fn clang_proof_cohort_rejects_a_later_undef_of_a_leak() {
-    assert_macro_leak("macro-leak-later-undef", &format!("{LEAK_USE}#undef LEAKMX\n"));
-}
-
 const STACK_DEF: &str = "#define MX(x) x
 #define MX2(x) MX(x)
 template <class T, class Q, void *P> struct W {};
@@ -221,13 +197,6 @@ fn assert_forged_undef_cannot_hide_leak(label: &str, first: &str, second: &str) 
     let cohort = run_clang_proofs(&root, &["Leak-A1".to_owned(), "Leak-A2".to_owned()]);
     fs::remove_dir_all(root).expect("remove completed cohort directory");
     assert_macro_boundary_refused(&cohort, "A", "Leak-A1", "LEAKMX");
-
-    let alone_root = proof_root(&format!("{label}-alone"));
-    write_case(&alone_root, "Leak-A2", second, PROOF_BOX, &[]);
-    let alone = run_clang_proofs(&alone_root, &["Leak-A2".to_owned()]);
-    fs::remove_dir_all(alone_root).expect("remove completed isolated proof directory");
-    assert_eq!(alone.status.code(), Some(1), "{alone:?}");
-    assert!(String::from_utf8_lossy(&alone.stderr).contains("Leak-A2/main.cpp:"), "{alone:?}");
 }
 
 #[test]
@@ -270,20 +239,151 @@ fn clang_proof_boundary_guards_are_checked_when_binding_errors_are_expected() {
     );
 }
 
+/// Check every fixture boundary in one B-mode cohort. The A-mode control
+/// paths keep that run valid before the proof reaches B and its diagnostics.
 #[test]
-fn clang_proof_boundary_guards_keep_clang_macro_name_spellings() {
-    for (label, spelling, name) in
-        [("cxx-ucn-macro", r"LEAK\u00E9", "LEAKé"), ("cxx-dollar-macro", "LEAK$MX", "LEAK$MX")]
-    {
-        let root = proof_root(label);
-        let first = format!("#define {spelling}(x) x\n{STACK_DEF}");
-        let second = format!("{}\n#undef {spelling}\n", LEAK_USE.replace("LEAKMX", spelling));
-        write_case(&root, "Leak-A1", &first, PROOF_BOX, &[]);
-        write_case(&root, "Leak-A2", &second, PROOF_BOX, &[]);
-        let output = run_clang_proofs(&root, &["Leak-A1".to_owned(), "Leak-A2".to_owned()]);
-        fs::remove_dir_all(root).expect("remove completed proof directory");
-        assert_macro_boundary_refused(&output, "A", "Leak-A1", name);
+fn clang_proof_checks_each_macro_boundary_in_cohorts() {
+    let cases = [
+        (
+            "leak",
+            LEAK_DEFINITION.to_owned(),
+            LEAK_USE.to_owned(),
+            "first",
+            "error: k7-proof-macro-leak LEAKMX",
+        ),
+        (
+            "later-undef",
+            LEAK_DEFINITION.replace("LEAKMX", "LEAK_UNDEF"),
+            format!("{}#undef LEAK_UNDEF\n", LEAK_USE.replace("LEAKMX", "LEAK_UNDEF")),
+            "first",
+            "error: k7-proof-macro-leak LEAK_UNDEF",
+        ),
+        (
+            "ucn-name",
+            format!("#define LEAK\\u00E9(x) x\n{STACK_DEF}"),
+            format!("{}#undef LEAK\\u00E9\n", LEAK_USE.replace("LEAKMX", r"LEAK\u00E9")),
+            "first",
+            "error: k7-proof-macro-leak LEAKé",
+        ),
+        (
+            "dollar-name",
+            format!("#define LEAK$MX(x) x\n{STACK_DEF}"),
+            format!("{}#undef LEAK$MX\n", LEAK_USE.replace("LEAKMX", "LEAK$MX")),
+            "first",
+            "error: k7-proof-macro-leak LEAK$MX",
+        ),
+        (
+            "baseline-function",
+            format!("#undef __clang_patchlevel__\n#define __clang_patchlevel__(x) x\n{STACK_DEF}"),
+            format!(
+                "{}#undef __clang_patchlevel__\n#define __clang_patchlevel__ 7\n",
+                LEAK_USE.replace("LEAKMX", "__clang_patchlevel__"),
+            ),
+            "first",
+            "error: '__clang_patchlevel__' macro redefined",
+        ),
+        (
+            "baseline-value",
+            format!("#undef __clang_minor__\n#define __clang_minor__ 99\n{STACK_DEF}"),
+            format!(
+                "#if __clang_minor__ == 99\n#define LEAK_VALUE(x) x\n#endif\n{}\
+                 #undef LEAK_VALUE\n#undef __clang_minor__\n#define __clang_minor__ 1\n",
+                LEAK_USE.replace("LEAKMX", "LEAK_VALUE"),
+            ),
+            "first",
+            "error: '__clang_minor__' macro redefined",
+        ),
+        (
+            "builtin-name",
+            format!("#undef __FILE_NAME__\n#define __FILE_NAME__(x) x\n{STACK_DEF}"),
+            format!("{}#undef __FILE_NAME__\n", LEAK_USE.replace("LEAKMX", "__FILE_NAME__")),
+            "second",
+            "error: k7-proof-macro-leak __FILE_NAME__",
+        ),
+        (
+            "command-line",
+            format!("#undef B\n#define B(x) x\n{STACK_DEF}"),
+            format!("{}#undef B\n#define B 1\n", LEAK_USE.replace("LEAKMX", "B")),
+            "first",
+            "error: 'B' macro redefined",
+        ),
+    ];
+    let in_b = |body: &str| format!("#ifdef B\n{body}\n#else\n{STACK_DEF}\n#endif\n");
+    let cohort = proof_root("macro-boundaries");
+    let alone = proof_root("macro-boundaries-alone");
+    let mut cohort_names = Vec::new();
+    let mut alone_names = Vec::new();
+    for (name, first, second, _, _) in &cases {
+        let definer = format!("{name}-first");
+        let consumer = format!("{name}-second");
+        write_case(&cohort, &definer, &in_b(first), PROOF_BOX, &[]);
+        let second = in_b(second);
+        write_case(&cohort, &consumer, &second, PROOF_BOX, &[]);
+        write_case(&alone, &consumer, &second, PROOF_BOX, &[]);
+        cohort_names.extend([definer, consumer.clone()]);
+        alone_names.push(consumer);
     }
+    for (name, source) in [
+        ("raw-string-second", format!("{LEAK_USE}#undef LEAKMX\n")),
+        ("expanded-undef-second", REVIEW_LEAK_USE.to_owned()),
+    ] {
+        write_case(&alone, name, &in_b(&source), PROOF_BOX, &[]);
+        alone_names.push(name.to_owned());
+    }
+    let output = run_clang_proofs(&cohort, &cohort_names);
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{diagnostics}");
+    assert!(diagnostics.starts_with("B: "), "{diagnostics}");
+    for (name, _, _, region, error) in cases {
+        let boundary = format!("{name}-{region}/macro-boundary:");
+        assert!(
+            diagnostics.lines().any(|line| line.starts_with(&boundary) && line.contains(error)),
+            "missing {boundary} {error}\n{diagnostics}",
+        );
+    }
+    assert!(
+        diagnostics.lines().any(|line| {
+            line.trim_start_matches("./").starts_with("builtin-name-first/main.cpp:")
+                && line.contains("error: undefining builtin macro")
+        }),
+        "{diagnostics}",
+    );
+
+    let output = run_clang_proofs(&alone, &alone_names);
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{diagnostics}");
+    assert!(diagnostics.starts_with("B: "), "{diagnostics}");
+    for name in alone_names {
+        let path = format!("{name}/main.cpp:");
+        assert!(
+            diagnostics.lines().any(|line| {
+                line.trim_start_matches("./").starts_with(&path)
+                    && line.contains("error:")
+                    && !line.contains("undefining builtin macro")
+            }),
+            "missing isolated fixture error {path}\n{diagnostics}",
+        );
+    }
+    fs::remove_dir_all(cohort).expect("remove completed proof directory");
+    fs::remove_dir_all(alone).expect("remove completed proof directory");
+}
+
+#[test]
+fn clang_proof_refuses_a_forged_defined_directive() {
+    let root = proof_root("forged-defined");
+    let source = format!("const char *text = R\"(\n#define defined(x) x\n)\";\n{STACK_DEF}");
+    write_case(&root, "Forged-Defined", &source, PROOF_BOX, &[]);
+    let output = run_clang_proofs(&root, &["Forged-Defined".to_owned()]);
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{diagnostics}");
+    assert!(
+        diagnostics.starts_with("A: clang++-19 macro baseline probe failed\n")
+            && diagnostics.contains(
+                "macro-baseline.cpp:2:9: error: 'defined' cannot be used as a macro name"
+            ),
+        "{diagnostics}",
+    );
+    fs::remove_dir_all(root).expect("remove completed proof directory");
 }
 
 #[test]
