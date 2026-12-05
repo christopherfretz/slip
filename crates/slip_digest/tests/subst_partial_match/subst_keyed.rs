@@ -85,8 +85,11 @@ fn in_match(name: &str, fixture: [&str; 3], std: &str, swap: bool, units: usize)
         "{name}: every match key is partly unaccounted at this pin: {:?}",
         pre.1
     );
-    refused_images(name, [&pre, &wrong, &control], "substitution/unaccounted", &[]);
+    // The verdict first, so that a reader that drops the account fails
+    // here, on the wrong answer, and not only on the missing cause.
     let verdict = compare(&pre.0, &wrong.0);
+    assert_ne!(verdict.kind, VerdictKind::Verified, "{name}: the wrong image verifies: {verdict:?}");
+    refused_images(name, [&pre, &wrong, &control], "substitution/unaccounted", &[]);
     let moved: &[&str] = if swap { &["n2::A", "n1::B"] } else { &["n2::A"] };
     for class in moved {
         assert!(
