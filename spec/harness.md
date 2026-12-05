@@ -1560,7 +1560,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     copies the final `OVLY` and its changed blobs into that store, and runs
     `slip verify --declared <decl> --overlay <id> --report <file>`. It
     passes the exact edited observer IDs via the harness-only
-    `--harness-selection <file>` (one hex ID per line). Acceptance requires
+    `--harness-selection <file>` (one hex ID per line). The report's
+    plan, round and overlay must match the judge invocation. An identity
+    mismatch in a parsed report fails the run. Acceptance requires
     the matching report selection and count, a positive state, and no
     applicable per-observer or run-wide failure. `--verify-timeout <seconds>`
     sets the deadline for each of `slip parse` and `slip verify`, with a
@@ -1572,10 +1574,16 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     Each judged child must print exactly one `run <path>` line identifying
     a readable, valid worker run record. The path uses the line escaping
     rule of `spec/verify.md` §7.1. The map record must name the plan from
-    parse's single `plan <id>` line and round 0. The verify record must
-    name the plan and round passed to verify (round 1). A missing or
-    repeated line, an unreadable or invalid record, or a mismatch in
-    plan, round or phase fails the run before counting the record's RSS.
+    parse's single `plan <id>` line and round 0. Its jobs must cover
+    exactly the observers selected from that plan by the parse invocation
+    (respecting `--only`), including unsuccessful attempts and allowing
+    retries. The verify record must name the plan and round
+    passed to verify (round 1). Each path must resolve beneath
+    `<verify-store>/runs/<plan>/`, and the record's start time must be at
+    least the wall-clock sample taken immediately before the child was
+    spawned. A missing or repeated line, an unreadable or invalid record,
+    or a mismatch in provenance, plan, round or phase fails the run
+    before counting the record's RSS.
     A readable report that does not establish a consistent verdict gives
     `indeterminate:verify_report`.
 - **Mutually exclusive outcomes.** Every selected TU receives **exactly one**

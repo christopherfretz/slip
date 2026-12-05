@@ -34,7 +34,7 @@ use slip_exec::store::{Access, Object, Store};
 use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
 use slip_model::overlay::Overlay;
-use slip_model::{Digest, Language, Phase, Plan, RunRecord};
+use slip_model::{Digest, Language, Observer, Phase, Plan, RunRecord};
 
 use crate::corpus::{self, Corpus, Layout, rename, rows};
 use crate::slip_run;
@@ -732,25 +732,11 @@ fn execute_run(
     let plan = read_store_plan(&migrate_store_dir, plan_id, "migrate")?;
     let mut excluded_entries = excluded_entry_counts(&plan);
 
-    let obs_by_id: BTreeMap<String, &slip_model::Observer> =
+    let obs_by_id: BTreeMap<String, &Observer> =
         plan.observers.iter().map(|o| (o.id.to_string(), o)).collect();
 
-    let selected: BTreeSet<_> = plan
-        .observers
-        .iter()
-        .filter(|obs| {
-            opts.only.is_empty()
-                || opts.only.iter().any(|pattern| {
-                    pattern.is_empty()
-                        || obs
-                            .main
-                            .path
-                            .windows(pattern.len())
-                            .any(|part| part == pattern.as_bytes())
-                })
-        })
-        .map(|obs| obs.id.to_string())
-        .collect();
+    let selected: BTreeSet<_> =
+        selected_observers(&plan, &opts.only).map(|obs| obs.id.to_string()).collect();
     let summarized: BTreeSet<_> = summary.units.iter().map(|unit| unit.observer.clone()).collect();
     if summarized != selected || summarized.len() != summary.units.len() {
         return Err("migration summary units do not match the plan's selected observers"
@@ -853,9 +839,19 @@ fn execute_run(
             return Err(format!("`slip parse` failed ({}): {}", p_out.status, stderr.trim()).into());
         }
         let verify_plan = parse_judge_plan(&p_out.stdout)?;
-        verify_rss = subprocess_peaks(&p_out, "parse", Phase::Map, verify_plan, 0)?;
         let parsed_plan = read_store_plan(&verify_store_dir, verify_plan, "verify")?;
         excluded_entries = excluded_entry_counts(&parsed_plan);
+        let parse_selected =
+            selected_observers(&parsed_plan, &opts.only).map(|obs| obs.id).collect();
+        verify_rss = subprocess_peaks(
+            &p_out,
+            "parse",
+            Phase::Map,
+            verify_plan,
+            0,
+            &verify_store_dir,
+            Some(parse_selected),
+        )?;
 
         // Copy overlay + post-image blobs from migrate-store into verify-store.
         copy_overlay_between_stores(&migrate_store_dir, &verify_store_dir, ov_id)?;
@@ -909,16 +905,18 @@ fn execute_run(
             Phase::Verify,
             verify_plan,
             verify_round,
+            &verify_store_dir,
+            None,
         )?);
 
         let report_bytes = fs::read(&verify_report_path)
             .map_err(|error| format!("cannot read slip verify report: {error}"))?;
-        let report = json::parse(&report_bytes).ok();
-        if let Some(report) = report.as_ref()
-            && verify_status(report) == v_out.status.code()
-            && let Some(verdicts) = parse_verify_verdicts(report, &edited_units)
-        {
-            verify_verdicts = verdicts;
+        if let Ok(report) = json::parse(&report_bytes) {
+            let verdicts =
+                parse_verify_verdicts(&report, &edited_units, verify_plan, verify_round, ov_id)?;
+            if verify_status(&report) == v_out.status.code() {
+                verify_verdicts = verdicts.unwrap_or_default();
+            }
         }
         say(out, &format!("step verify: done ({} unit(s))", verify_verdicts.len()));
     }
@@ -1372,6 +1370,19 @@ fn excluded_entry_counts(plan: &Plan) -> BTreeMap<&'static str, u64> {
     counts
 }
 
+fn selected_observers<'a>(
+    plan: &'a Plan,
+    only: &'a [String],
+) -> impl Iterator<Item = &'a Observer> {
+    plan.observers.iter().filter(move |obs| {
+        only.is_empty()
+            || only.iter().any(|pattern| {
+                pattern.is_empty()
+                    || obs.main.path.windows(pattern.len()).any(|part| part == pattern.as_bytes())
+            })
+    })
+}
+
 fn copy_overlay_between_stores(
     src_dir: &Path,
     dst_dir: &Path,
@@ -1421,6 +1432,28 @@ fn members(value: &Value) -> Option<&[Value]> {
 /// Reads the exact observer selection and reconciles the report's positive
 /// state count with its exhaustive list of non-accepting states.
 pub fn parse_verify_verdicts(
+    report: &Value,
+    edited_units: &[&SummaryUnit],
+    expected_plan: Digest,
+    expected_round: u64,
+    expected_overlay: Digest,
+) -> Result<Option<BTreeMap<String, VerifyVerdict>>, String> {
+    for (field, expected) in [
+        ("plan", Value::Str(expected_plan.to_string())),
+        ("round", Value::Int(i128::from(expected_round))),
+        ("overlay", Value::Str(expected_overlay.to_string())),
+    ] {
+        if get_field(report, field) != Some(&expected) {
+            return Err(format!(
+                "slip verify report has mismatched {field}: expected {expected:?}, got {:?}",
+                get_field(report, field)
+            ));
+        }
+    }
+    Ok(parse_report_outcomes(report, edited_units))
+}
+
+fn parse_report_outcomes(
     report: &Value,
     edited_units: &[&SummaryUnit],
 ) -> Option<BTreeMap<String, VerifyVerdict>> {
@@ -1964,6 +1997,8 @@ fn subprocess_peaks(
     expected_phase: Phase,
     expected_plan: Digest,
     expected_round: u64,
+    verify_store: &Path,
+    parse_observers: Option<BTreeSet<Digest>>,
 ) -> Result<RssPeaks, String> {
     let mut run_paths =
         child.stdout.split(|&byte| byte == b'\n').filter_map(|line| line.strip_prefix(b"run "));
@@ -1975,6 +2010,14 @@ fn subprocess_peaks(
     }
     let path = slip_run::decode_path(run_path)
         .map_err(|error| format!("invalid `slip {phase}` run record path: {error}"))?;
+    let path = fs::canonicalize(path)
+        .map_err(|error| format!("cannot read `slip {phase}` run record: {error}"))?;
+    let store = fs::canonicalize(verify_store)
+        .map_err(|error| format!("cannot resolve verify store: {error}"))?;
+    let run_root = store.join("runs").join(expected_plan.to_string());
+    if path == run_root || !path.starts_with(&run_root) {
+        return Err(format!("`slip {phase}` run record is outside {}", run_root.display()));
+    }
     let bytes = fs::read(path)
         .map_err(|error| format!("cannot read `slip {phase}` run record: {error}"))?;
     let run = RunRecord::from_bytes(&bytes)
@@ -1996,6 +2039,21 @@ fn subprocess_peaks(
             "`slip {phase}` run record has round {}, expected {expected_round}",
             run.run.round
         ));
+    }
+    let spawned_at = child
+        .spawned_at
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| format!("invalid `slip {phase}` spawn time: {error}"))?
+        .as_nanos();
+    if u128::from(run.run.started_unix_ns) < spawned_at {
+        return Err(format!("`slip {phase}` run record started before its child was spawned"));
+    }
+    if let Some(selected) = parse_observers {
+        let attempted: BTreeSet<_> = run.jobs.iter().map(|job| job.observer).collect();
+        if attempted != selected {
+            return Err("`slip parse` run record jobs do not cover the plan's selected observers"
+                .to_owned());
+        }
     }
     let worker_max = run.jobs.iter().map(|job| job.peak_rss).max().unwrap_or(0);
     Ok(RssPeaks::new(child.peak_rss.max(worker_max), run.run.peak_rss_sum))
