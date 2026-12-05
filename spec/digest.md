@@ -846,30 +846,31 @@ substituted it", not "nothing substituted it" (an unused alias template
 such as libstdc++'s `std::aligned_storage_t` contributes nothing). The
 cases not covered are named limits:
 
-- `spec-rows-set-semantics`: Kiln keys three substitutions by the
-  template and not by the arguments (Kiln `spec/ast.md` §18.9.2): an
-  alias template's type-id, a default template argument, and a
-  constraint. Their `specs()` rows are compared as a set over the
+- `spec-rows-set-semantics`: The legacy rows for an alias template's
+  type-id, a default template argument and a constraint are keyed by
+  the template (Kiln `spec/ast.md` §18.9.2). Their `specs()` rows are
+  compared as a set over the
   template's substitutions, so an image that changes which substitution
   resolves to which entity, leaving the set equal, verifies. One class
   moved between two namespaces that each declare the function an alias
   finds by argument-dependent lookup is enough (`move_plain`). Inside a
-  partial-specialisation match the limit does not apply: the match's key
-  is not whole and its unit refuses (§2.5). Outside one it is closed kind
-  by kind as Kiln commits a key per substitution: alias templates
-  (KR-267r2-1), default template arguments (KR-267r2-2), constraints
-  (Kiln WP-3550). Pinned by
-  `subst_keyed::move_plain_verifies_until_kiln_alias_keys_everywhere`,
-  `…move_default_plain_verifies_until_kiln_default_keys_everywhere`,
-  `…move_concept_plain_verifies_until_kiln_wp3550` and
-  `head_coverage::lset_swap_pin_verifies_until_alias_keys`.
+  partial-specialisation match the incomplete account refuses (§2.5).
+  Where Kiln now commits these keys, an unread kind refuses through
+  `substitution/kind`. The linked forms are covered by Kiln WP-4432 and
+  WP-4465. The plain Alias, DefaultArg and Satisfaction forms use Kiln
+  WP-4479/4480, WP-4481 and WP-4483. Pinned by
+  `subst_keyed::move_plain_refused_until_alias_units`,
+  `…move_default_plain_refused_until_default_arg_units`,
+  `…move_concept_plain_refused_until_satisfaction_units` and
+  `head_coverage::lset_swap_refused_by_unread_alias_keys`.
 - `partial-match-args-unrowed`: a dependent name in a partial's written
-  argument list for which Kiln notes a miss instead of a keyed row: one
-  written through a macro (Kiln WP-4456), a qualified template name in a
-  dependent qualifier (Kiln WP-4470). Its substitution unit refuses
-  through `substitution/row-miss`, including a binding-preserving
-  relocation. The tests named `verifies_once_kiln_wp4456_lands` and
-  `qtn_refused_until_kiln_wp4470` pin that refusal.
+  argument list for which Kiln notes a miss instead of a keyed row. A
+  qualified template name in a dependent qualifier (Kiln WP-4470)
+  still refuses through `substitution/row-miss`, including a
+  binding-preserving relocation (`qtn_refused_until_kiln_wp4470`).
+  Kiln WP-4456 supplies the macro-written rows. The tests named
+  `…_rows_since_kiln_wp4456` reject the wrong bindings through those rows
+  and verify the relocation controls.
 - `partial-match-delegations-unread` (267r delegation addendum): a
   partial can delegate a binding to a nontrivial alias template. Since
   Kiln WP-4432, the linked Alias key owns the bindings in the
@@ -877,9 +878,10 @@ cases not covered are named limits:
   even when the parent's rows omit those bindings. Form A refuses the
   unread key through `substitution/kind`, including a binding-preserving
   relocation. `subst_partial_match::review_cases::n8_alias_underlying`
-  pins that refusal. The account check follows the recorded delegations
-  transitively (§2.5). The addendum will define how to compare the
-  delegated bindings.
+  pins that refusal. Kiln WP-4465 also links the match's DefaultArg
+  keys. `…r_ttp_default_in_qualifier_refused_until_default_arg_units`
+  pins that refusal until WP-267 §4's DefaultArg units read those keys.
+  The account check follows the recorded delegations transitively (§2.5).
 
 **Trust boundary.** These records prove that every substitution Kiln
 performed is compared. They do not prove that Kiln performed every
@@ -1059,9 +1061,10 @@ naming class) is not written, as for a specialisation's own row (§2.4).
 A real instantiation the match triggers is not the match's: its names are
 rows of its own specialisation and are read by that specialisation's units.
 In `typename E3<T>::type`, what `E3`'s member typedef binds is in the units
-of `E3<n::S>` (`n8_member_typedef_underlying`). What an alias template's
-type-id binds is in the alias template's units, and in this unit too when
-Kiln gives the row (`n8_alias_underlying`).
+of `E3<n::S>` (`n8_member_typedef_underlying`). When Kiln keeps an alias
+expansion in the match, its rows carry the type-id's bindings. When it
+links an Alias key, that key carries the bindings in the alias template's
+own written coordinates (`n8_alias_underlying`).
 
 **When the rows are not whole.** A `SpecMiss` whose `spec` is `D` (Kiln
 §18.9.1: a name a match of `D` resolved has no row) makes every substitution
@@ -1079,7 +1082,8 @@ indeterminate (`substitution/folded`). The match also substitutes the
 partial specialisation's own non-type parameter types (Kiln WP-4210), for
 which a root has no slot: their names are rows; when such a type holds an
 expression operand the unit is indeterminate (`substitution/head-operand`,
-until Kiln gives the slot, KR-267r-2). `substitution/head-operand` is
+until Kiln gives the slot, KR-267r-2, Kiln WP-4246 and WP-4483).
+`substitution/head-operand` is
 wider than the bindings it protects: a literal in such a type is an
 operand and refuses (`head_literal_operand_verifies_once_kiln_kr267r2_lands`).
 Slip does not decide which expressions can hold a selection.

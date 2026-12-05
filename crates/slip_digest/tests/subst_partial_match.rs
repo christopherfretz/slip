@@ -13,8 +13,8 @@
 //! - **Control**: the post relocates `NS` from `n` to `m` (rule `m -> n`),
 //!   a refactor that keeps every binding. It must verify.
 //!
-//! Repeated plain arguments get separate keyed rows. Macro-written
-//! arguments covered by Kiln WP-4456 retain explicit misses.
+//! Repeated arguments get separate keyed rows, including the macro-written
+//! arguments covered by Kiln WP-4456.
 //!
 //! Every case declares which sections of the unit's stream carry the
 //! wrong image's difference (`carried`, design 267r2 §3 step 6): the
@@ -344,6 +344,47 @@ fn compare(pre: &Output, post: &Output) -> Pair {
     Pair { kind: v.kind, findings }
 }
 
+/// A whole partial match can still refuse when its linked key kind is
+/// unread. Pin the key's own finding and the wrong image's binding witnesses.
+fn assert_unread_match(
+    name: &str,
+    [pre, wrong, control]: [&(Output, Table); 3],
+    kind: SubstKind,
+    count: usize,
+    rows: usize,
+    carried: &[Section],
+    wrong_witnesses: &[&str],
+) {
+    let index = kind_index(kind);
+    let word = KIND_WORDS[index];
+    let unit = format!("<substitution kind {word}>");
+    let expected_causes = [(unit.clone(), Cause::Unaccounted("substitution/kind"))];
+    let mut keys = [0; KIND_WORDS.len()];
+    keys[kind_index(SubstKind::PartialMatch)] = 1;
+    keys[index] = count;
+    for (image, (out, table)) in [("pre", pre), ("wrong", wrong), ("control", control)] {
+        assert_eq!(table.keys, keys, "{name} {image}: {table:?}");
+        assert_eq!(table.unaccounted, [Some(0)], "{name} {image}: {table:?}");
+        assert_eq!(table.keyed_rows, rows, "{name} {image}: {table:?}");
+        assert_row_count(out, table);
+        assert_eq!(counter(out, &format!("digest.substitution.unread.{word}")), count as u64);
+        assert_eq!(substitution_causes(out), expected_causes, "{name} {image}");
+    }
+    assert_sections(name, &pre.1, &wrong.1, &control.1, carried);
+    let finding = (FindingKind::DerivedIndeterminate, unit);
+    let mut expected_wrong: Vec<_> = wrong_witnesses
+        .iter()
+        .map(|unit| (FindingKind::DerivedChanged, (*unit).to_owned()))
+        .collect();
+    expected_wrong.push(finding.clone());
+    let wrong = compare(&pre.0, &wrong.0);
+    let control = compare(&pre.0, &control.0);
+    assert_eq!(wrong.kind, VerdictKind::Mismatch, "{name}: wrong {wrong:?}");
+    assert_eq!(wrong.findings, expected_wrong, "{name}: wrong {wrong:?}");
+    assert_eq!(control.kind, VerdictKind::Mismatch, "{name}: control {control:?}");
+    assert_eq!(control.findings, [finding], "{name}: control {control:?}");
+}
+
 /// Runs the wrong image and the control of one case and checks both.
 /// `units` is how many substitution units the pre has; `rows`, how many
 /// keyed rows Kiln records for its matches (0: only the root sees the
@@ -387,43 +428,6 @@ fn case(name: &str, body: &str, units: usize, rows: usize, carried: &[Section]) 
     let control = compare(&pre, &relocated);
     assert_eq!(control.kind, VerdictKind::Verified, "{name}: control {:?}", control.findings);
     assert_row_count(&pre, &table);
-}
-
-/// These macro-written argument spellings retain an explicit miss on this
-/// pin. A later Kiln pin with keyed rows must flip the relocation verdict.
-fn macro_written_argument_miss(body: &str, unaccounted: u16, carried: &[Section]) {
-    let (pre, pre_table) = digest_cpp(&source(body, "n", "X"), &RuleTable::empty(), &[]);
-    let (wrong, wrong_table) = digest_cpp(&source(body, "n", "h"), &rename_rule(), &[]);
-    let (control, control_table) = digest_cpp(&source(body, "m", "X"), &relocate_rule(), &[]);
-    assert_sections("macro", &pre_table, &wrong_table, &control_table, carried);
-    for (out, table) in [(&pre, pre_table), (&wrong, wrong_table), (&control, control_table)] {
-        assert_eq!(table.partial_keys, 1, "{table:?}");
-        assert_eq!(table.keyed_rows, 0, "{table:?}");
-        assert_eq!(table.unaccounted, [Some(unaccounted)], "{table:?}");
-        assert_row_count(out, &table);
-        assert_eq!(counter(out, "digest.substitution.unaccounted"), 1);
-        let causes = causes(out);
-        assert!(
-            causes.iter().any(|(name, cause)| {
-                name.starts_with(UNIT_NAME) && *cause == Cause::Unaccounted("substitution/row-miss")
-            }),
-            "{causes:?}"
-        );
-        assert!(
-            causes.iter().any(|(_, cause)| *cause == Cause::Unsupported("kiln/spec-row-miss")),
-            "{causes:?}"
-        );
-    }
-    for post in [&wrong, &control] {
-        let verdict = compare(&pre, post);
-        assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
-        assert!(
-            verdict.findings.iter().any(|(kind, name)| {
-                *kind == FindingKind::DerivedIndeterminate && name.starts_with(UNIT_NAME)
-            }),
-            "{verdict:?}"
-        );
-    }
 }
 
 /// A case whose substitution units refuse on every image for `cause`
@@ -574,24 +578,28 @@ fn ps_in_fn() {
 }
 
 #[test]
-fn ps_macro_verifies_once_kiln_wp4456_lands() {
-    macro_written_argument_miss(
+fn ps_macro_rows_since_kiln_wp4456() {
+    case(
+        "ps_macro",
         "template <class T, class = void> struct PS { static constexpr int v = 0; };\n\
          template <class T> struct PS<T, void_t<MX(typename T::X)>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
-        2,
-        &[Slots],
+        1,
+        1,
+        &[Slots, Rows],
     );
 }
 
 #[test]
-fn ps_macro_twice_verifies_once_kiln_wp4456_lands() {
-    macro_written_argument_miss(
+fn ps_macro_twice_rows_since_kiln_wp4456() {
+    case(
+        "ps_macro_twice",
         "template <class T, class = void, class = void> struct PS3 { static constexpr int v = 0; };\n\
          template <class T> struct PS3<T, void_t<MX(typename T::X)>, void_t<MX(typename T::X)>> { static constexpr int v = 0; };\n\
          int u = PS3<NS::S>::v;\n",
-        4,
-        &[Slots],
+        1,
+        2,
+        &[Slots, Rows],
     );
 }
 
@@ -638,24 +646,28 @@ fn probe_tw3() {
 }
 
 #[test]
-fn probe_pm1_verifies_once_kiln_wp4456_lands() {
-    macro_written_argument_miss(
+fn probe_pm1_rows_since_kiln_wp4456() {
+    case(
+        "probe_pm1",
         "template <class T, class = void, class = void> struct PS { static constexpr int v = 0; };\n\
          template <class T> struct PS<T, void_t<MX(typename T::X)>, void_t<MX(typename T::X)>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
-        4,
-        &[Slots],
+        1,
+        2,
+        &[Slots, Rows],
     );
 }
 
 #[test]
-fn probe_pm2_verifies_once_kiln_wp4456_lands() {
-    macro_written_argument_miss(
+fn probe_pm2_rows_since_kiln_wp4456() {
+    case(
+        "probe_pm2",
         "template <class T, class = void, class = void> struct PS { static constexpr int v = 0; };\n\
          template <class T> struct PS<T, void_t<TX(T)>, void_t<TX(T) *>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
-        4,
-        &[Slots],
+        1,
+        2,
+        &[Slots, Rows],
     );
 }
 
@@ -737,13 +749,15 @@ fn variant_from_deduced_fn_template() {
 
 /// The bound type written by a macro that spells the whole name.
 #[test]
-fn variant_macro_whole_name_verifies_once_kiln_wp4456_lands() {
-    macro_written_argument_miss(
+fn variant_macro_whole_name_rows_since_kiln_wp4456() {
+    case(
+        "variant_macro_whole_name",
         "template <class T, class = void> struct PS { static constexpr int v = 0; };\n\
          template <class T> struct PS<T, void_t<TX(T)>> { static constexpr int v = 0; };\n\
          int u = PS<NS::S>::v;\n",
-        2,
-        &[Slots],
+        1,
+        1,
+        &[Slots, Rows],
     );
 }
 

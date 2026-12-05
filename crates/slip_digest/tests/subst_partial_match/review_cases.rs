@@ -137,45 +137,35 @@ binding_proof!(r_bound_in_function_type, "r_bound_in_function_type", [Slots, Row
 binding_proof!(r_noexcept_operand, "r_noexcept_operand", [Slots, Rows], Type, "X");
 binding_proof!(r_alignof_in_bound, "r_alignof_in_bound", [Slots, Rows], Type, "X");
 
-/// A case Kiln's account refuses on every image (form B, design 267r2
-/// §3.2: `r_designator`, `r_ttp_default_in_qualifier` and
-/// `n8_alias_underlying` are the three controls form A verified; fix
-/// round 3's stop ruling adds `recheck_cases::nested_alias_underlying`).
-pub(super) fn account_refused(fixture: &str, carried: &[Section]) {
-    let pre = proof_image(fixture, "PRE_IMAGE", &RuleTable::empty());
-    let wrong = proof_image(fixture, "B", &proof_rename_rule());
-    let control = proof_image(fixture, "n=m", &relocate_rule());
-    refused_images(
-        "account_refused",
-        [&pre, &wrong, &control],
-        "substitution/unaccounted",
-        carried,
-    );
-}
-
-/// Kiln's census: `silent=designator:1` (the designator's member lookup
-/// is not accounted). Flips to `binding_proof!` when Kiln accounts for it.
+/// Kiln WP-4256 records the designator's member lookup.
 #[test]
-fn r_designator_refused_until_kiln_wp4465() {
+fn r_designator_rows_since_kiln_wp4256() {
     let source = include_str!("../../../../docs/design/notes/267r-cxx/r_designator.cpp");
-    let (_, table) = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
-        assert_bound_row(ast, RefRole::Expr, &["n", "S", "k"]);
-    });
-    assert_eq!(table.unaccounted, [Some(1)]);
-    account_refused(source, &[Slots, Rows]);
+    proof_case(source, RefRole::Expr, &["n", "S", "k"], &[Slots, Rows]);
 }
 
-/// Kiln's census: `unlinked_default=1` (the template template parameter's
-/// default is delegated with no key). Flips at the WP-4465 pin.
+/// Kiln WP-4465 links the default of the template template parameter.
+/// The DefaultArg unit from WP-267 §4 is still needed to read that key.
 #[test]
-fn r_ttp_default_in_qualifier_refused_until_kiln_wp4465() {
+fn r_ttp_default_in_qualifier_refused_until_default_arg_units() {
     let source =
         include_str!("../../../../docs/design/notes/267r-cxx/r_ttp_default_in_qualifier.cpp");
-    let (_, table) = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
+    let pre = inspect_cpp(source, &RuleTable::empty(), &[], |ast| {
         assert_bound_row(ast, RefRole::Template, &["n", "S", "X", "Z"]);
     });
-    assert_eq!(table.unaccounted, [Some(1)]);
-    account_refused(source, &[Rows]);
+    let wrong = proof_image(source, "B", &proof_rename_rule());
+    let control = proof_image(source, "n=m", &relocate_rule());
+    assert_unread_match(
+        "r_ttp_default_in_qualifier",
+        [&pre, &wrong, &control],
+        SubstKind::DefaultArg,
+        1,
+        3,
+        &[Rows],
+        &[
+            "bindings in the match of PP<type-parameter-0-0, typename FD<type-parameter-0-0::X::template Z, typename type-parameter-0-0::X::template Z<int>>::type> for <n::S, void>",
+        ],
+    );
 }
 
 #[test]
@@ -250,43 +240,18 @@ fn rows_still_dependent() {
 #[test]
 fn n8_alias_underlying() {
     let source = include_str!("../../../../docs/design/notes/267r-cxx/n8_alias_underlying.cpp");
-    let (pre, table) = digest_cpp(source, &RuleTable::empty(), &[]);
-    assert_eq!(counter(&pre, "digest.substitution.rows.expanded"), 0);
-    let (post, post_table) = proof_image(source, "B", &proof_rename_rule());
-    let (control, control_table) = proof_image(source, "n=m", &relocate_rule());
-    assert_sections("n8_alias_underlying", &table, &post_table, &control_table, &[]);
-    let wrong = compare(&pre, &post);
-    assert_eq!(wrong.kind, VerdictKind::Mismatch, "{wrong:?}");
-    assert!(
-        wrong.findings.iter().any(|(kind, name)| {
-            *kind == FindingKind::DerivedChanged
-                && name.contains("A1")
-                && name.ends_with("::<operands>")
-        }),
-        "{wrong:?}"
-    );
-    // WP-4432 links A1: the PartialMatch has no local row and a zero
-    // account. The unread Alias still makes the binding-preserving control
-    // indeterminate while Form A declines the delegation.
-    for (out, table) in [(&pre, table), (&post, post_table), (&control, control_table)] {
-        assert_eq!(table.partial_keys, 1);
-        assert_eq!(table.keys[kind_index(SubstKind::Alias)], 1);
-        assert_eq!(table.keys.iter().sum::<usize>(), 2);
-        assert_eq!(table.keyed_rows, 0);
-        assert_eq!(table.unaccounted, [Some(0)]);
-        assert_row_count(out, &table);
-        assert_eq!(counter(out, "digest.substitution.unread.alias"), 1);
-        assert!(causes(out).contains(&(
-            "<substitution kind alias>".to_owned(),
-            Cause::Unaccounted("substitution/kind"),
-        )));
-    }
-    let good = compare(&pre, &control);
-    assert_eq!(good.kind, VerdictKind::Mismatch, "{good:?}");
-    assert_eq!(
-        good.findings,
-        [(FindingKind::DerivedIndeterminate, "<substitution kind alias>".to_owned())],
-        "{good:?}"
+    let pre = digest_cpp(source, &RuleTable::empty(), &[]);
+    assert_eq!(counter(&pre.0, "digest.substitution.rows.expanded"), 0);
+    let wrong = proof_image(source, "B", &proof_rename_rule());
+    let control = proof_image(source, "n=m", &relocate_rule());
+    assert_unread_match(
+        "n8_alias_underlying",
+        [&pre, &wrong, &control],
+        SubstKind::Alias,
+        1,
+        0,
+        &[],
+        &["A1::<operands>"],
     );
 }
 
