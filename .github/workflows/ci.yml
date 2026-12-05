@@ -163,10 +163,13 @@ jobs:
       run: { shell: bash }
     steps:
       # Checkout makes the timing script available after either verdict fails.
+      # `bench` holds the cost table check-step-lists.py reads.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/scripts
+            bench
       - name: every job succeeded
         env:
           RESULTS: ${{ toJSON(needs) }}
@@ -187,6 +190,17 @@ jobs:
         with: { pattern: gate-*, path: .build/records }
       - name: every slice of the gate ran and passed
         run: python3 -I .github/scripts/check-records.py .build/records
+      # The test steps' accounting files (gate-slice.sh passes `--accounting`;
+      # docs/design/notes/258r2-test-step-accounting.md §6): every item of the
+      # `test` and `kiln` steps ran in exactly one slice and passed, and the
+      # slices agree on the list.
+      - name: every item of the test steps ran in exactly one slice
+        run: python3 -I .github/scripts/check-accounting.py --step test --step kiln .build/records
+      # The real binary lists, from the same files (WP-258 fix round 4, cost
+      # ruling (a)): what three ci_github tests checked by building the Kiln
+      # crates' tests in the test job.
+      - name: the test steps list the binaries the tests expect
+        run: python3 -I .github/scripts/check-step-lists.py bench/ci-shards.toml .build/records
       - name: record runner timing
         id: runner_timing
         if: ${{ !cancelled() }}
